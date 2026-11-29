@@ -51,70 +51,132 @@ func (s *Service) SeedOwned(ctx context.Context, id, agent, cwd string) (err err
 	if d.staging == nil {
 		d.staging = make(map[string]map[string][]json.RawMessage)
 	}
-	if d.staging[agent] != nil {
+	if _, pending := d.staging[agent]; pending {
 		d.captureMu.Unlock()
 		return errors.New("agent already has a seed in progress")
 	}
+	// OwnedSend publishes its live entry before restoreOwnedBinding checks
+	// this reservation. Inspect current nav identities while holding the
+	// admission lock, including a conversation created since the list above.
+	d.live.Range(func(id, _ any) bool {
+		var c methods.ACPNavConversation
+		c, err = s.nav.ControlConversation(ctx, id.(string))
+		if err == nil && acpproxy.NormalizeAgentServerName(c.AgentServer) == agent {
+			err = errors.New("agent has a running owned turn")
+		}
+		return err == nil
+	})
+	if err != nil {
+		d.captureMu.Unlock()
+		return err
+	}
 	d.staging[agent] = make(map[string][]json.RawMessage)
 	d.captureMu.Unlock()
-	defer func() { d.captureMu.Lock(); delete(d.staging, agent); d.captureMu.Unlock() }()
-	v := View{ACPNavConversation: methods.ACPNavConversation{ID: id, AgentServer: agent, Cwd: cwd, WorkspacePath: cwd, WorkingDirectories: []string{cwd}, Title: id}, Record: Record{Status: "idle"}}
-	if _, err = s.nav.UpsertConversation(ctx, &methods.ACPNavUpsertConversationParams{Conversation: v.ACPNavConversation}, d.g); err != nil {
+	defer func() {
+		d.captureMu.Lock()
+		delete(d.staging, agent)
+		d.captureMu.Unlock()
+	}()
+	if err = s.initialize(ctx, agent, d.g); err != nil {
 		return err
 	}
+	gen, err := s.ownedGeneration(agent)
+	if err != nil {
+		return err
+	}
+	owners, err := gen.BeginSeed()
+	if err != nil {
+		return err
+	}
+	v := View{ACPNavConversation: methods.ACPNavConversation{ID: id, AgentServer: agent, Cwd: cwd, WorkspacePath: cwd, WorkingDirectories: []string{cwd}, Title: id}, Record: Record{Status: "idle"}}
+	defer gen.EndSeed()
 	defer func() {
 		if err != nil {
-			cleanup := context.WithoutCancel(ctx)
-			_ = s.abandonSpawn(cleanup, &v, err, false, d.g)
-			_, deleteErr := s.nav.DeleteConversation(cleanup, &methods.ACPNavDeleteConversationParams{ConversationID: id}, d.g)
-			err = errors.Join(err, deleteErr)
+			gen.Retire()
+			if proxy, ok := s.agent.(interface {
+				StopOwnedGeneration(string, *acpproxy.OwnedCaptureGeneration) error
+			}); ok {
+				err = errors.Join(err, proxy.StopOwnedGeneration(agent, gen))
+			}
+			if v.SessionID != "" {
+				d.captureMu.Lock()
+				err = errors.Join(err, s.flushOtherSeedFramesLocked(v, owners))
+				d.captureMu.Unlock()
+			}
 		}
 	}()
-	if err = s.openSession(ctx, &v, d.g); err != nil {
+
+	if err = s.openOwnedSeed(ctx, &v); err != nil {
 		return err
 	}
-	if v.SessionID == "" {
-		return errors.New("new agent session has no session ID")
-	}
-	for _, existing := range state.Conversations {
-		if existing.AgentServer == agent && existing.SessionID == v.SessionID {
-			v.SessionID = ""
-			return errors.New("agent returned a session ID already in use")
+	return gen.Bind(v.SessionID, v.ID, func() error {
+		d.captureMu.Lock()
+		defer d.captureMu.Unlock()
+		if err := s.flushOtherSeedFramesLocked(v, owners); err != nil {
+			return err
 		}
+		return s.commitOwnedSeedLocked(ctx, v, d.staging[agent][v.SessionID])
+	})
+}
+
+// Notifications for other confirmed owners were held because any one of
+// their IDs might have been returned. Once the reply identifies the candidate
+// they can be released in per-session order, even on a candidate conflict.
+func (s *Service) flushOtherSeedFramesLocked(v View, owners map[string]string) error {
+	stage := s.owned.staging[v.AgentServer]
+	for session, frames := range stage {
+		owner := owners[session]
+		if session == v.SessionID || owner == "" {
+			continue
+		}
+		err := s.nav.OwnedWrite(s.owned.ctx, owner, func(tx *acpnav.OwnedTx) error {
+			for _, frame := range frames {
+				if _, err := tx.Append("acp", frame); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		delete(stage, session)
 	}
-	if _, err = s.nav.UpsertConversation(ctx, &methods.ACPNavUpsertConversationParams{Conversation: v.ACPNavConversation}, d.g); err != nil {
+	return nil
+}
+
+func (s *Service) commitOwnedSeedLocked(ctx context.Context, v View, frames []json.RawMessage) error {
+	d := &s.owned
+	id := v.ID
+	if owner := d.routes[sessionKey{v.AgentServer, v.SessionID}]; owner != "" && owner != id {
+		return errors.New("agent returned a session ID already in use")
+	}
+	if err := setOwnedSeedConfig(&v); err != nil {
 		return err
 	}
-	if err = s.persistSessionConfig(ctx, &v, d.g); err != nil {
-		return err
-	}
-	d.captureMu.Lock()
-	defer d.captureMu.Unlock()
-	err = s.nav.EnrollOwned(ctx, id, func(tx *acpnav.OwnedTx) error {
-		for _, frame := range d.staging[agent][v.SessionID] {
+	err := s.nav.CreateOwnedSeed(ctx, v.ACPNavConversation, "first", func(tx *acpnav.OwnedTx) error {
+		for _, frame := range frames {
 			if _, err := tx.Append("acp", frame); err != nil {
 				return err
 			}
 		}
 		return tx.SetControlRecord("conversation/"+id, storedRecord{Record: v.Record})
 	})
-	if err == nil {
-		d.bindLocked(v)
+	if err != nil {
+		return err
 	}
-	return err
-}
-
-func (d *ownedDriver) bindLocked(v View) {
-	if d.routes == nil {
-		d.routes = make(map[sessionKey]string)
-	}
-	d.routes[sessionKey{v.AgentServer, v.SessionID}] = v.ID
+	d.staging[v.AgentServer] = nil
+	return d.bindLocked(v)
 }
 
 func (s *Service) captureOwned(agent, session string, frame json.RawMessage) error {
 	d := &s.owned
 	d.captureMu.Lock()
 	defer d.captureMu.Unlock()
+	if stage := d.staging[agent]; stage != nil {
+		stage[session] = append(stage[session], bytes.Clone(frame))
+		return nil
+	}
 	if id := d.routes[sessionKey{agent, session}]; id != "" {
 		err := s.nav.OwnedWrite(d.ctx, id, func(tx *acpnav.OwnedTx) error {
 			_, err := tx.Append("acp", frame)
@@ -123,8 +185,6 @@ func (s *Service) captureOwned(agent, session string, frame json.RawMessage) err
 		if err != nil {
 			return ownedStorageError(err)
 		}
-	} else if stage := d.staging[agent]; stage != nil {
-		stage[session] = append(stage[session], bytes.Clone(frame))
 	}
 	return nil
 }
@@ -137,21 +197,8 @@ func (s *Service) RecoverOwned(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	members, err := s.nav.OwnedList(ctx)
-	if err != nil {
-		return err
-	}
-	visible := make(map[string]bool, len(members))
-	for _, member := range members {
-		visible[member.ConversationID] = true
-	}
 	records := make(map[string]storedRecord)
 	for _, c := range state.Conversations {
-		if visible[c.ID] {
-			s.owned.captureMu.Lock()
-			s.owned.bindLocked(View{ACPNavConversation: c})
-			s.owned.captureMu.Unlock()
-		}
 		var rec storedRecord
 		if err := s.nav.ReadControlState(ctx, "conversation/"+c.ID, &rec); err != nil {
 			return err

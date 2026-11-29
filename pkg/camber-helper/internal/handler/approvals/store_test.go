@@ -233,3 +233,14 @@ func TestUnkeyablePermissionIsCancelledImmediately(t *testing.T) {
 	require.NotNil(t, resp.Outcome.Cancelled)
 	assert.Empty(t, store.Pending())
 }
+
+func TestPermissionReplacementWithoutOwnedHooks(t *testing.T) {
+	store, pushed := newPushedStore()
+	first := startPermission(t, store, pushed, "s1", "read")
+	second := startPermission(t, store, pushed, "s1", "read")
+	assert.NotNil(t, (<-first).Outcome.Cancelled)
+	require.Len(t, store.Pending(), 1)
+	assert.Equal(t, methods.ACPApprovalOutcomeAccepted, store.Respond(respondPermission("s1", "read", "allow")).Outcome)
+	assert.NotNil(t, (<-second).Outcome.Selected)
+	assert.Empty(t, <-pushed)
+}

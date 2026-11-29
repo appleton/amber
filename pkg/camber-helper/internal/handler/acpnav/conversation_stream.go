@@ -3,7 +3,6 @@ package acpnav
 import (
 	"context"
 	"database/sql"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +16,7 @@ var (
 	ErrOwnedNotFound        = errors.New("owned conversation not found")
 	ErrOwnedCursorAhead     = errors.New("conversation cursor exceeds log head")
 	ErrOwnedReceiptConflict = errors.New("conversation command receipt conflicts with existing receipt")
+	ErrOwnedBindingConflict = errors.New("agent session binding already in use")
 )
 
 // OwnedTx is valid only during its callback. Return an error to roll back all
@@ -28,24 +28,13 @@ type OwnedTx struct {
 	controlLinkChanged bool
 }
 
-//go:embed conversation_stream.sql
-var ownedSchema string
-
 // EnableOwnedSchema adds standalone session storage to the dedicated navigation
 // database without changing the shared navigation migration version.
 func (s *Server) EnableOwnedSchema(ctx context.Context) error {
 	if s.store == nil {
 		return sql.ErrConnDone
 	}
-	tx, err := s.store.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, ownedSchema); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.store.migrateOwned(ctx)
 }
 
 // EnrollOwned enrolls an existing navigation row. The optional initializer
@@ -285,4 +274,55 @@ func (t *OwnedTx) requireMember(includeArchived bool) error {
 		return ErrOwnedNotFound
 	}
 	return nil
+}
+
+// CreateOwnedSeed commits a new navigation row, its first binding, and any
+// staged events/control record together. The caller handles same-seed retries
+// before contacting the agent. Never close an ambiguous session on conflict.
+func (s *Server) CreateOwnedSeed(ctx context.Context, c methods.ACPNavConversation, legID string, init func(*OwnedTx) error) error {
+	if c.ID == "" || legID == "" || c.AgentServer == "" || c.SessionID == "" || c.WorkspacePath == "" {
+		return errors.New("incomplete owned seed")
+	}
+	c.AgentServer = normalizeAgentServerName(c.AgentServer)
+	return s.withOwnedTx(ctx, c.ID, func(t *OwnedTx) error {
+		// The default provider was also stored under these legacy aliases.
+		names := []string{c.AgentServer, c.AgentServer, c.AgentServer}
+		if c.AgentServer == defaultAgentServerName {
+			names[1], names[2] = "default", ""
+		}
+		var used bool
+		err := t.tx.QueryRowContext(ctx, `SELECT
+			EXISTS(SELECT 1 FROM conversations WHERE id=?1 OR
+				(agent_server IN (?2,?3,?4) AND session_id=?5))
+			OR EXISTS(SELECT 1 FROM conversation_legs WHERE committed=1 AND
+				((agent_server IN (?2,?3,?4) AND session_id=?5) OR
+				(target_agent_server IN (?2,?3,?4) AND target_session_id=?5)))
+			OR EXISTS(SELECT 1 FROM owned_legs WHERE agent_server=?2 AND session_id=?5)
+			OR EXISTS(SELECT 1 FROM owned_deletions WHERE conversation_id=?1)`,
+			c.ID, names[0], names[1], names[2], c.SessionID).Scan(&used)
+		if err != nil {
+			return err
+		}
+		if used {
+			return ErrOwnedBindingConflict
+		}
+		archived, err := s.store.upsertConversationTx(ctx, t.tx, c, nowString())
+		if err != nil {
+			return err
+		}
+		if archived {
+			return ErrOwnedNotFound
+		}
+		if _, err = t.tx.ExecContext(ctx, "INSERT INTO owned_conversations VALUES(?)", c.ID); err != nil {
+			return err
+		}
+		if _, err = t.tx.ExecContext(ctx, `INSERT INTO owned_legs(conversation_id,leg_id,agent_server,session_id,import_revision)
+			VALUES(?,?,?,?,0)`, c.ID, legID, c.AgentServer, c.SessionID); err != nil {
+			return err
+		}
+		if init != nil {
+			return init(t)
+		}
+		return nil
+	})
 }

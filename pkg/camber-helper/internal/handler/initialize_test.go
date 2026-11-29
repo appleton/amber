@@ -57,6 +57,8 @@ func TestInitializeSurvivesMalformedAssistantConfig(t *testing.T) {
 func TestStandaloneInitializeReadsSharedAgentConfig(t *testing.T) {
 	ctx := t.Context()
 	stateDir := t.TempDir()
+	// The owned store refuses directories other users can read.
+	require.NoError(t, os.Chmod(stateDir, 0700))
 	navPath := filepath.Join(stateDir, "owned-nav.db")
 	t.Setenv("CAMBER_ACP_NAV_DB_PATH", navPath)
 

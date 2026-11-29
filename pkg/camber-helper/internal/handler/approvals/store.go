@@ -53,7 +53,7 @@ type Store struct {
 	mu        sync.Mutex
 	entries   map[key]*entry
 	nextSeq   uint64
-	requested func(methods.ACPApproval) (OwnedRequest, error)
+	requested func(methods.ACPApproval, OwnedRequest) (OwnedRequest, error)
 	abandoned func(OwnedRequest) error
 
 	notifyMu sync.Mutex
@@ -73,8 +73,9 @@ func (s *Store) SetNotifier(notify Notifier) {
 }
 
 // SetOwnedHooks installs durable transition hooks before serving requests.
+// requested receives the displaced generation (zero for a fresh request).
 // Hooks run with the store locked and must not call back into the store.
-func (s *Store) SetOwnedHooks(requested func(methods.ACPApproval) (OwnedRequest, error), abandoned func(OwnedRequest) error) {
+func (s *Store) SetOwnedHooks(requested func(methods.ACPApproval, OwnedRequest) (OwnedRequest, error), abandoned func(OwnedRequest) error) {
 	s.requested, s.abandoned = requested, abandoned
 }
 
@@ -213,10 +214,10 @@ func (s *Store) respond(params methods.ACPApprovalsRespondParams, request OwnedR
 		}
 	}
 	delete(s.entries, k)
-	e.resolve <- params // buffered; the durable decision is already visible
 	pending := s.pendingLocked()
 	s.mu.Unlock()
 
+	e.resolve <- params // buffered; the durable decision is already visible
 	s.push(pending)
 	return methods.ACPApprovalsRespondOutput{Outcome: methods.ACPApprovalOutcomeAccepted}, nil
 }
@@ -314,19 +315,20 @@ func (s *Store) wait(
 	s.mu.Lock()
 	// A re-registered key (agent retrying the same tool call) supersedes the
 	// old entry; the superseded waiter unblocks as cancelled.
-	if old := s.entries[k]; old != nil && old.owned.Seq != 0 {
-		s.mu.Unlock()
-		return methods.ACPApprovalsRespondParams{}, false, fmt.Errorf("owned approval already pending for %s", k.id)
-	}
+	old := s.entries[k]
 	if s.requested != nil {
+		var previous OwnedRequest
+		if old != nil {
+			previous = old.owned
+		}
 		var err error
-		e.owned, err = s.requested(approval)
+		e.owned, err = s.requested(approval, previous)
 		if err != nil {
 			s.mu.Unlock()
 			return methods.ACPApprovalsRespondParams{}, false, err
 		}
 	}
-	if old, exists := s.entries[k]; exists {
+	if old != nil {
 		close(old.resolve)
 	}
 	s.nextSeq++
@@ -341,22 +343,18 @@ func (s *Store) wait(
 		return answer, ok, nil
 	case <-ctx.Done():
 		s.mu.Lock()
-		if s.entries[k] != e {
-			if e.owned.Seq == 0 {
+		if s.entries[k] == e {
+			if err := s.abandonLocked(e); err != nil {
 				s.mu.Unlock()
-				return methods.ACPApprovalsRespondParams{}, false, nil
+				return methods.ACPApprovalsRespondParams{}, false, err
 			}
-			// Another transition already won. Consume its selected answer or
-			// cancellation even when the request context ended at the same time.
+			delete(s.entries, k)
+		} else if e.owned.Seq != 0 {
+			// Another durable transition won before cancellation.
 			s.mu.Unlock()
 			answer, ok := <-e.resolve
 			return answer, ok, nil
 		}
-		if err := s.abandonLocked(e); err != nil {
-			s.mu.Unlock()
-			return methods.ACPApprovalsRespondParams{}, false, err
-		}
-		delete(s.entries, k)
 		pending := s.pendingLocked()
 		s.mu.Unlock()
 		s.push(pending)

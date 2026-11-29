@@ -1,0 +1,95 @@
+package acpproxy
+
+import (
+	"bufio"
+	"encoding/json"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestOwnedCaptureGeneration(t *testing.T) {
+	const delta = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"session_info_update","title":"candidate"}}}` + "\n"
+	const reply = `{"jsonrpc":"2.0","id":1,"result":{"sessionId":"s"}}` + "\n"
+	h := NewHandler(dummyConfig(), nil, nil)
+	var captured []string
+	h.SetOwnedCapture(func(_, _ string, raw json.RawMessage) error {
+		captured = append(captured, string(raw))
+		return nil
+	})
+	oldCache := &sessionConfigurationCache{}
+	old := h.ownedProcessReader("agent", oldCache, bufio.NewReader(strings.NewReader(delta+reply+delta)))
+	g, err := h.OwnedGeneration("agent")
+	require.NoError(t, err)
+	_, err = g.BeginSeed()
+	require.NoError(t, err)
+	b := make([]byte, len(reply))
+	_, err = io.ReadFull(old, b)
+	require.NoError(t, err)
+	assert.Equal(t, reply, string(b))
+	assert.Equal(t, []string{delta}, captured)
+	require.NoError(t, g.Bind("s", "original", func() error { return nil }))
+	g.EndSeed()
+	require.ErrorContains(t, g.Bind("s", "other", func() error { t.Fatal("conflicting publish"); return nil }), "different owner")
+	oldCache.invalidate()
+	_, err = io.ReadAll(old)
+	require.ErrorContains(t, err, "exited")
+	reader := h.ownedProcessReader("agent", &sessionConfigurationCache{}, bufio.NewReader(strings.NewReader(delta+reply+delta)))
+	next, err := h.OwnedGeneration("agent")
+	require.NoError(t, err)
+	_, err = io.ReadFull(reader, b)
+	require.NoError(t, err)
+	assert.Equal(t, reply, string(b))
+	assert.Equal(t, []string{delta}, captured)
+	_, err = g.BeginSeed()
+	require.ErrorContains(t, err, "unavailable")
+	require.NoError(t, next.Bind("s", "restored", func() error { return nil }))
+	live, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	assert.Equal(t, delta, string(live))
+	assert.Equal(t, []string{delta, delta}, captured)
+}
+
+func TestOwnedCaptureLateReaderAfterReplacement(t *testing.T) {
+	const frame = `{"jsonrpc":"2.0","method":"_future","params":{"sessionId":"session"}}` + "\n"
+	h := NewHandler(dummyConfig(), nil, nil)
+	var calls int
+	h.SetOwnedCapture(func(string, string, json.RawMessage) error { calls++; return nil })
+	open := func() io.Reader {
+		return h.ownedProcessReader("test", &sessionConfigurationCache{}, bufio.NewReader(strings.NewReader(frame)))
+	}
+	old := open()
+	prior, err := h.OwnedGeneration("test")
+	require.NoError(t, err)
+	require.NoError(t, prior.Bind("session", "incumbent", func() error { return nil }))
+	newReader := open()
+	current, err := h.OwnedGeneration("test")
+	require.NoError(t, err)
+	require.NoError(t, current.Bind("session", "restored", func() error { return nil }))
+	_, err = io.ReadAll(old)
+	require.ErrorContains(t, err, "exited")
+	assert.Zero(t, calls)
+	_, err = io.ReadAll(newReader)
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+}
+
+func TestOwnedCaptureProvisionalPermission(t *testing.T) {
+	const request = `{"jsonrpc":"2.0","id":4,"method":"session/request_permission","params":{"sessionId":"s"}}` + "\n"
+	h := NewHandler(dummyConfig(), nil, nil)
+	var captured int
+	h.SetOwnedCapture(func(string, string, json.RawMessage) error { captured++; return nil })
+	r := h.ownedProcessReader("test", &sessionConfigurationCache{}, bufio.NewReader(strings.NewReader(request)))
+	g, err := h.OwnedGeneration("test")
+	require.NoError(t, err)
+	require.NoError(t, g.Bind("s", "incumbent", func() error { return nil }))
+	_, err = g.BeginSeed()
+	require.NoError(t, err)
+	sdk, err := io.ReadAll(r)
+	require.ErrorContains(t, err, "unconfirmed")
+	assert.Empty(t, sdk)
+	assert.Zero(t, captured)
+}

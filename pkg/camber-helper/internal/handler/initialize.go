@@ -226,7 +226,7 @@ func (h *CamberHandler) ensureACPNavStore(ctx context.Context) error {
 			if h.serveOptions.StateDir == "" {
 				return errors.New("standalone helper requires a state directory")
 			}
-			store, err := acpnav.Open(ctx, filepath.Join(h.serveOptions.StateDir, "owned-nav.db"))
+			store, err := acpnav.OpenOwned(ctx, filepath.Join(h.serveOptions.StateDir, "owned-nav.db"))
 			if err != nil {
 				return err
 			}
@@ -235,7 +235,7 @@ func (h *CamberHandler) ensureACPNavStore(ctx context.Context) error {
 		h.acpNavHandler.SetAgentServerStore(readOnlyAgentConfig{
 			acpnav.NewAssistantConfigAgentServerStore(acpnav.AssistantConfigPath()),
 		})
-		return h.acpNavHandler.EnableOwnedSchema(ctx)
+		return nil
 	}
 
 	var assistantConfigStore *acpnav.AssistantConfigAgentServerStore

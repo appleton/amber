@@ -240,7 +240,7 @@ func (s *Service) startOwnedLocked(v View, p methods.ConversationSend, t *ownedT
 	t.id = v.ID + "/" + p.CommandID
 	err := s.checkPromptEscalation(ctx, v, "", "sending to", g)
 	if err == nil {
-		err = s.restoreIfCold(ctx, &v, "", g)
+		err = s.restoreOwnedBinding(ctx, &v)
 	}
 	if err == nil {
 		t.session = sessionKey{v.AgentServer, v.SessionID}

@@ -51,11 +51,14 @@ func (s *Service) OwnedRespond(ctx context.Context, p *methods.ConversationRespo
 
 // Called under the approval store lock. Never acquire the conversation lock
 // here: cancel and completion hold it while withdrawing pending permissions.
-func (s *Service) requestOwnedApproval(card methods.ACPApproval) (approvals.OwnedRequest, error) {
+func (s *Service) requestOwnedApproval(card methods.ACPApproval, previous approvals.OwnedRequest) (approvals.OwnedRequest, error) {
 	d := &s.owned
 	d.captureMu.Lock()
 	id := d.routes[sessionKey{card.AgentServer, card.SessionID}]
 	d.captureMu.Unlock()
+	if previous.Seq != 0 && previous.ConversationID != id {
+		return approvals.OwnedRequest{}, ownedError("STALE_TURN", "Permission request owner changed")
+	}
 	if id == "" {
 		return approvals.OwnedRequest{}, nil
 	}
@@ -68,6 +71,11 @@ func (s *Service) requestOwnedApproval(card methods.ACPApproval) (approvals.Owne
 	}
 	request := approvals.OwnedRequest{ConversationID: id}
 	err := s.nav.OwnedWrite(d.ctx, id, func(tx *acpnav.OwnedTx) error {
+		if previous.Seq != 0 {
+			if _, err := tx.Append("approvalResolved", methods.ConversationApprovalResolved{RequestSeq: previous.Seq, Reason: "replaced"}); err != nil {
+				return err
+			}
+		}
 		var err error
 		request.Seq, err = tx.Append("approvalRequested", methods.ConversationApprovalRequested{Approval: card})
 		return err

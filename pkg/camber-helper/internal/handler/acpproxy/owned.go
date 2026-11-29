@@ -13,19 +13,30 @@ func (h *Handler) SetOwnedCapture(capture func(agent, session string, frame json
 	h.ownedFrame = capture
 }
 
-func (h *Handler) captureOwnedFrame(agent string, frame []byte) error {
-	var msg struct {
-		JSONRPC string
-		ID      json.RawMessage
-		Method  string
-		Params  struct {
-			SessionID string
-			Update    json.RawMessage
-		}
+type ownedEnvelope struct {
+	JSONRPC string
+	ID      json.RawMessage
+	Method  string
+	Params  struct {
+		SessionID string
+		Update    json.RawMessage
 	}
+}
+
+func (h *Handler) captureOwnedFrame(agent string, frame []byte) error {
+	var msg ownedEnvelope
 	if json.Unmarshal(frame, &msg) != nil || msg.JSONRPC != "2.0" || msg.ID != nil || msg.Method == "" || msg.Params.SessionID == "" {
 		return nil
 	}
+	if h.observeOwnedNotification(agent, &msg, frame) {
+		return nil
+	}
+	return h.ownedFrame(agent, msg.Params.SessionID, frame)
+}
+
+// observeOwnedNotification inspects original bytes before either staging or
+// forwarding. It returns true for suppressed restore replay.
+func (h *Handler) observeOwnedNotification(agent string, msg *ownedEnvelope, frame []byte) bool {
 	var update struct {
 		SessionUpdate string
 		CompactionID  string
@@ -41,10 +52,8 @@ func (h *Handler) captureOwnedFrame(agent string, frame []byte) error {
 		stream = "owned/" + update.SessionUpdate + "/" + update.CompactionID
 	}
 	h.observeOutputForCallerTokens(agent, msg.Params.SessionID, stream, update.Content.Text, frame, false)
-	if _, replay := h.ownedLoads.Load(promptSessionKey{agentServer: agent, sessionID: msg.Params.SessionID}); replay {
-		return nil
-	}
-	return h.ownedFrame(agent, msg.Params.SessionID, frame)
+	_, replay := h.ownedLoads.Load(promptSessionKey{agentServer: agent, sessionID: msg.Params.SessionID})
+	return replay
 }
 
 // The SDK writes one JSON-RPC frame at a time. Signal after the complete

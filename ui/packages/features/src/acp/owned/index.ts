@@ -2,6 +2,9 @@ export type { SessionEvent } from "../types";
 export {
   OwnedSession,
   type CommandState,
+  type EndedTurn,
+  type InterruptedTurn,
+  type OwnedHistoryError,
   type OwnedSessionStatus,
   type OwnedTransport,
   type PendingApproval,

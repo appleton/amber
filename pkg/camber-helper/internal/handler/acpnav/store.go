@@ -74,12 +74,19 @@ type controlLink struct {
 func Open(ctx context.Context, dbPath string) (*Store, error) {
 	region := trace.StartRegion(ctx, "acpnav.open")
 	defer region.End()
-	params := url.Values{
+	return openNavDB(ctx, fmt.Sprintf("file:%s?%s", dbPath, navOpenParams().Encode()))
+}
+
+func navOpenParams() url.Values {
+	return url.Values{
 		"mode":          {"rwc"},
 		"_busy_timeout": {"5000"},
 		"_foreign_keys": {"true"},
 	}
-	db, err := sql.Open("sqlite3", fmt.Sprintf("file:%s?%s", dbPath, params.Encode()))
+}
+
+func openNavDB(ctx context.Context, uri string) (*Store, error) {
+	db, err := sql.Open("sqlite3", uri)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}

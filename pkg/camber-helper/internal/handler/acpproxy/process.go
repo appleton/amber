@@ -436,11 +436,12 @@ func (p *process) spawnAndInitializeLocked(ctx context.Context, cfg startConfig,
 	go scanForAuthUpdates(cfg.serverName, sniffPipeR, client.notify)
 
 	configuration := &sessionConfigurationCache{}
-	reader := &compactionNotificationReader{input: bufio.NewReader(teedStdout)}
+	input := bufio.NewReader(teedStdout)
+	var reader io.Reader = &compactionNotificationReader{input: input}
 	var writer io.Writer = compactionInitializeWriter{stdin}
 	if cfg.standalone {
 		writer = ownedPromptWriter{writer, client}
-		reader.capture = func(frame []byte) error { return client.handler.captureOwnedFrame(client.agentServer, frame) }
+		reader = client.handler.ownedProcessReader(client.agentServer, configuration, input)
 	}
 	conn := acpsdk.NewClientSideConnection(
 		&configurationClient{acpClient: client, configuration: configuration},

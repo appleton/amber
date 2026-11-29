@@ -129,62 +129,121 @@ export type UnknownEvent = {
   data: unknown;
 };
 
+export type DecodedEvent =
+  /** Valid envelope and a valid payload for a kind this client knows. */
+  | { status: "known"; event: Event }
+  /** Valid envelope, a kind this client does not know: safe to advance past. */
+  | { status: "unknown"; event: UnknownEvent }
+  /** Unusable row. The reader must stop before it; it is never skipped. */
+  | { status: "malformed"; reason: string; seq?: number };
+
+const DISPATCHES: readonly string[] = ["start", "queue", "steer"];
+const TURN_STATUSES: readonly string[] = ["completed", "cancelled", "failed", "interrupted"];
+const RESOLVED_REASONS: readonly string[] = ["answered", "abandoned", "replaced"];
+const QUEUE_ACTIONS: readonly string[] = ["added", "started", "dropped"];
+
 /**
- * Validates the envelope and the discriminated payload. Returns null for a
- * malformed envelope, `{known: false}` for an unknown kind or a payload that
- * fails validation (the cursor still advances past it).
+ * Validates the envelope and the discriminated payload. An unknown kind with a
+ * valid envelope is `unknown` (the cursor may advance). An invalid envelope, or
+ * a known kind whose payload fails validation, is `malformed`: the caller must
+ * stop before the row rather than skip it. `expectedConversationId` rejects a
+ * row from another conversation.
  */
-export function decodeEvent(
-  raw: unknown,
-): { known: true; event: Event } | { known: false; event: UnknownEvent } | null {
-  if (!isRecord(raw)) return null;
+export function decodeEvent(raw: unknown, expectedConversationId?: string): DecodedEvent {
+  if (!isRecord(raw)) return { status: "malformed", reason: "event is not an object" };
   const { conversationId, seq, at, kind, data } = raw;
-  if (
-    typeof conversationId !== "string" ||
-    typeof seq !== "number" ||
-    !Number.isSafeInteger(seq) ||
-    seq < 1 ||
-    typeof at !== "string" ||
-    typeof kind !== "string"
-  ) {
-    return null;
+  const validSeq = typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 1;
+  const knownSeq = validSeq ? seq : undefined;
+  if (!validSeq) {
+    return { status: "malformed", reason: "seq is not a safe positive integer" };
+  }
+  if (typeof conversationId !== "string" || conversationId === "") {
+    return { status: "malformed", reason: "conversationId is missing", seq: knownSeq };
+  }
+  if (expectedConversationId !== undefined && conversationId !== expectedConversationId) {
+    return {
+      status: "malformed",
+      reason: `event belongs to conversation ${conversationId}`,
+      seq: knownSeq,
+    };
+  }
+  if (typeof at !== "string" || at === "") {
+    return { status: "malformed", reason: "at is missing", seq: knownSeq };
+  }
+  if (typeof kind !== "string" || kind === "") {
+    return { status: "malformed", reason: "kind is missing", seq: knownSeq };
   }
   const envelope = { conversationId, seq, at, kind, data };
-  return payloadValid(kind, data)
-    ? { known: true, event: envelope as Event }
-    : { known: false, event: envelope };
+  if (!Object.hasOwn(PAYLOAD_VALIDATORS, kind)) return { status: "unknown", event: envelope };
+  const problem = PAYLOAD_VALIDATORS[kind as keyof Payloads](data);
+  return problem
+    ? { status: "malformed", reason: `invalid ${kind} payload: ${problem}`, seq: knownSeq }
+    : { status: "known", event: envelope as Event };
 }
 
-function payloadValid(kind: string, data: unknown): boolean {
-  if (!isRecord(data)) return false;
-  switch (kind) {
-    case "acp":
-      return typeof data.method === "string" && isRecord(data.params);
-    case "userMessage":
-      return (
-        typeof data.turnId === "string" &&
-        typeof data.commandId === "string" &&
-        typeof data.text === "string" &&
-        typeof data.dispatch === "string"
-      );
-    case "turnStarted":
-    case "cancelRequested":
-      return typeof data.turnId === "string";
-    case "turnEnded":
-      return typeof data.turnId === "string" && typeof data.status === "string";
-    case "approvalRequested":
-      return isRecord(data.approval) && typeof data.approval.id === "string";
-    case "approvalResolved":
-      return typeof data.requestSeq === "number";
-    case "queueChanged":
-      return (
-        typeof data.commandId === "string" &&
-        typeof data.text === "string" &&
-        typeof data.action === "string"
-      );
-    default:
-      return false;
-  }
+/** Each validator returns a description of the first problem, or null. */
+const PAYLOAD_VALIDATORS: { [K in keyof Payloads]: (data: unknown) => string | null } = {
+  acp: (data) => {
+    if (!isRecord(data)) return "not an object";
+    if (typeof data.method !== "string" || data.method === "") return "method";
+    if (!isRecord(data.params)) return "params";
+    // Standard updates must carry a discriminated update. Unknown variants and
+    // extension methods keep their original params untouched.
+    if (data.method === "session/update") {
+      const { update } = data.params;
+      if (!isRecord(update) || typeof update.sessionUpdate !== "string") return "update";
+    }
+    return null;
+  },
+  userMessage: (data) => {
+    if (!isRecord(data)) return "not an object";
+    if (!nonEmpty(data.turnId)) return "turnId";
+    if (!nonEmpty(data.commandId)) return "commandId";
+    if (typeof data.text !== "string") return "text";
+    if (!oneOf(data.dispatch, DISPATCHES)) return "dispatch";
+    return null;
+  },
+  turnStarted: (data) => (isRecord(data) && nonEmpty(data.turnId) ? null : "turnId"),
+  cancelRequested: (data) => (isRecord(data) && nonEmpty(data.turnId) ? null : "turnId"),
+  turnEnded: (data) => {
+    if (!isRecord(data)) return "not an object";
+    if (!nonEmpty(data.turnId)) return "turnId";
+    if (!oneOf(data.status, TURN_STATUSES)) return "status";
+    if (data.detail !== undefined && typeof data.detail !== "string") return "detail";
+    return null;
+  },
+  approvalRequested: (data) => {
+    if (!isRecord(data) || !isRecord(data.approval)) return "approval";
+    const { approval } = data;
+    for (const field of ["agentServer", "sessionId", "kind", "id"] as const) {
+      if (!nonEmpty(approval[field])) return `approval.${field}`;
+    }
+    return null;
+  },
+  approvalResolved: (data) => {
+    if (!isRecord(data)) return "not an object";
+    if (typeof data.requestSeq !== "number" || !Number.isSafeInteger(data.requestSeq)) {
+      return "requestSeq";
+    }
+    if (data.requestSeq < 1) return "requestSeq";
+    if (!oneOf(data.reason, RESOLVED_REASONS)) return "reason";
+    return null;
+  },
+  queueChanged: (data) => {
+    if (!isRecord(data)) return "not an object";
+    if (!nonEmpty(data.commandId)) return "commandId";
+    if (typeof data.text !== "string") return "text";
+    if (!oneOf(data.action, QUEUE_ACTIONS)) return "action";
+    return null;
+  },
+};
+
+function nonEmpty(value: unknown): value is string {
+  return typeof value === "string" && value !== "";
+}
+
+function oneOf(value: unknown, allowed: readonly string[]): boolean {
+  return typeof value === "string" && allowed.includes(value);
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
