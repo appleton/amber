@@ -454,6 +454,7 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 	for _, extension := range commandExtensions {
 		extension(kit)
 	}
+	root.AddCommand(newAttachCommand())
 	return root
 }
 

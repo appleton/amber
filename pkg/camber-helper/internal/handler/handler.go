@@ -90,6 +90,8 @@ type CamberHandler struct {
 	// fan-out of helper->client traffic to remote access clients
 	remoteHub    *remoteaccess.Hub
 	remoteAccess *remoteaccess.Server
+	serveOptions *ServeOptions
+	ownedDriver  OwnedSessionDriver
 	// sequenced live session events for stamping, fan-out, and cursor resume
 	sessionLog *remoteaccess.SessionLog
 	// helper-side PTYs for remote (mobile) clients
@@ -126,7 +128,17 @@ type overlayFs interface {
 }
 
 func New() *CamberHandler {
+	return NewWithOptions(nil)
+}
+
+// NewWithOptions constructs the handler without starting a standalone listener.
+// Passing nil selects ordinary desktop remote-access setup.
+func NewWithOptions(options *ServeOptions) *CamberHandler {
 	handler := newHandlerBaseState()
+	handler.serveOptions = options
+	if options != nil {
+		handler.ownedDriver = handler.controlHandler
+	}
 
 	// Note: potentially we could switch over to golsp's LSP handler, and drop glsp. glsp was
 	// used before we vendored the golsp code
@@ -819,7 +831,10 @@ func New() *CamberHandler {
 	publishClientSideTypes(handler, methods.ACPNavAgentServersDidChangeMethod, methods.ACPNavAgentServersDidChangeParams{},
 		"notifies every surface that the agent server store changed")
 
-	setupRemoteAccess(handler)
+	setupConversation(handler)
+	if options == nil {
+		setupRemoteAccess(handler)
+	}
 	setupRemoteTerminal(handler)
 	setupVoiceInput(handler)
 

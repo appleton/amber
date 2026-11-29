@@ -8,6 +8,7 @@ go_library(
         "cancellation.go",
         "config.go",
         "control_tools.go",
+        "conversation.go",
         "did_change_configuration.go",
         "file_utils.go",
         "get_user_config.go",
@@ -24,6 +25,7 @@ go_library(
         "remote_terminal.go",
         "runtime_files.go",
         "search_files.go",
+        "serve.go",
         "session_events.go",
         "text_document_did_change.go",
         "text_document_synchronization.go",
@@ -85,6 +87,7 @@ go_test(
     srcs = [
         "config_test.go",
         "control_tools_test.go",
+        "conversation_test.go",
         "file_utils_test.go",
         "git_methods_test.go",
         "handler_test.go",
@@ -99,6 +102,7 @@ go_test(
     deps = [
         "//pkg/camber-helper/gopls/pkg/protocol",
         "//pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2",
+        "//pkg/camber-helper/internal/handler/acpnav",
         "//pkg/camber-helper/internal/handler/acpproxy",
         "//pkg/camber-helper/internal/lsptest",
         "//pkg/camber-helper/methods",

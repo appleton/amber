@@ -1,0 +1,288 @@
+package acpnav
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/appleton/camber/pkg/camber-helper/methods"
+)
+
+var (
+	ErrOwnedNotFound        = errors.New("owned conversation not found")
+	ErrOwnedCursorAhead     = errors.New("conversation cursor exceeds log head")
+	ErrOwnedReceiptConflict = errors.New("conversation command receipt conflicts with existing receipt")
+)
+
+// OwnedTx is valid only during its callback. Return an error to roll back all
+// events, receipts and control records. Use only tx methods inside a callback.
+type OwnedTx struct {
+	ctx                context.Context
+	tx                 *sql.Tx
+	id                 string
+	controlLinkChanged bool
+}
+
+//go:embed conversation_stream.sql
+var ownedSchema string
+
+// EnableOwnedSchema adds standalone session storage to the dedicated navigation
+// database without changing the shared navigation migration version.
+func (s *Server) EnableOwnedSchema(ctx context.Context) error {
+	if s.store == nil {
+		return sql.ErrConnDone
+	}
+	tx, err := s.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, ownedSchema); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// EnrollOwned enrolls an existing navigation row. The optional initializer
+// runs once, in the same transaction as enrollment. SeedOwned owns creation.
+func (s *Server) EnrollOwned(ctx context.Context, id string, init func(*OwnedTx) error) error {
+	return s.withOwnedTx(ctx, id, func(t *OwnedTx) error {
+		result, err := t.tx.ExecContext(ctx, `INSERT INTO owned_conversations(conversation_id)
+			SELECT id FROM conversations WHERE id=? AND archived=0
+			ON CONFLICT(conversation_id) DO NOTHING`, id)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return t.requireMember(false)
+		}
+		if init != nil {
+			return init(t)
+		}
+		return nil
+	})
+}
+
+func (s *Server) OwnedList(ctx context.Context) ([]methods.ConversationSummary, error) {
+	if s.store == nil {
+		return nil, sql.ErrConnDone
+	}
+	rows, err := s.store.db.QueryContext(ctx, `SELECT c.id,c.title,c.agent_server FROM owned_conversations o
+		JOIN conversations c ON c.id=o.conversation_id WHERE c.archived=0 ORDER BY c.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []methods.ConversationSummary{}
+	for rows.Next() {
+		var item methods.ConversationSummary
+		if err := rows.Scan(&item.ConversationID, &item.Title, &item.AgentServer); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}
+
+// OwnedHeadPage reads membership, head and rows in a single WAL snapshot.
+func (s *Server) OwnedHeadPage(ctx context.Context, id string, after int64, limit int) (int64, []methods.ConversationEvent, error) {
+	if s.store == nil {
+		return 0, nil, sql.ErrConnDone
+	}
+	tx, err := s.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return 0, nil, err
+	}
+	defer tx.Rollback()
+	t := OwnedTx{ctx: ctx, tx: tx, id: id}
+	if err := t.requireMember(false); err != nil {
+		return 0, nil, err
+	}
+	return t.HeadPage(after, limit)
+}
+
+func (s *Server) OwnedWrite(ctx context.Context, id string, fn func(*OwnedTx) error) error {
+	return s.withOwnedTx(ctx, id, func(t *OwnedTx) error {
+		if err := t.requireMember(false); err != nil {
+			return err
+		}
+		return fn(t)
+	})
+}
+
+// WalkOwnedForRecovery includes archived conversations. Each visit is a
+// separate write transaction. Call before exposing the standalone listener.
+func (s *Server) WalkOwnedForRecovery(ctx context.Context, fn func(id string, tx *OwnedTx) error) error {
+	if s.store == nil {
+		return sql.ErrConnDone
+	}
+	rows, err := s.store.db.QueryContext(ctx, `SELECT conversation_id FROM owned_conversations ORDER BY conversation_id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := s.withOwnedTx(ctx, id, func(t *OwnedTx) error {
+			if err := t.requireMember(true); err != nil {
+				return err
+			}
+			return fn(id, t)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *OwnedTx) HeadPage(after int64, limit int) (int64, []methods.ConversationEvent, error) {
+	if after < 0 || after > methods.ConversationMaxSeq || limit < 1 || limit > methods.ConversationPageSize {
+		return 0, nil, fmt.Errorf("invalid conversation page after %d limit %d", after, limit)
+	}
+	var head int64
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT COALESCE(MAX(seq),0) FROM conversation_events WHERE conversation_id=?`, t.id).Scan(&head); err != nil {
+		return 0, nil, err
+	}
+	if after > head {
+		return head, nil, ErrOwnedCursorAhead
+	}
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT seq,at,kind,data_json FROM conversation_events WHERE conversation_id=? AND seq>? ORDER BY seq LIMIT ?`, t.id, after, limit)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	events := []methods.ConversationEvent{}
+	for rows.Next() {
+		event := methods.ConversationEvent{ConversationID: t.id}
+		var raw []byte
+		if err := rows.Scan(&event.Seq, &event.At, &event.Kind, &raw); err != nil {
+			return 0, nil, err
+		}
+		event.Data = raw
+		events = append(events, event)
+	}
+	return head, events, rows.Err()
+}
+
+func (t *OwnedTx) Append(kind string, data any) (int64, error) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return 0, err
+	}
+	var seq int64
+	err = t.tx.QueryRowContext(t.ctx, `INSERT INTO conversation_events(conversation_id,seq,at,kind,data_json)
+		SELECT ?, COALESCE(MAX(seq),0)+1, ?, ?, ? FROM conversation_events WHERE conversation_id=?
+		RETURNING seq`, t.id, time.Now().UTC().Format(time.RFC3339Nano), kind, raw, t.id).Scan(&seq)
+	return seq, err
+}
+
+// Receipt returns empty state and nil error on a miss.
+func (t *OwnedTx) Receipt(commandID string) (digest, state string, result json.RawMessage, err error) {
+	var raw []byte
+	err = t.tx.QueryRowContext(t.ctx, `SELECT digest,state,result_json FROM conversation_receipts WHERE conversation_id=? AND command_id=?`, t.id, commandID).Scan(&digest, &state, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil, nil
+	}
+	return digest, state, raw, err
+}
+
+// PutReceipt allows a new receipt or the settlement of a matching reservation.
+// The terminal result is immutable. A duplicate caller reads it with Receipt.
+func (t *OwnedTx) PutReceipt(commandID, digest, state string, result json.RawMessage) error {
+	if (state == "pending" && result != nil) || (state != "pending" && !json.Valid(result)) {
+		return errors.New("invalid result for conversation receipt state")
+	}
+	res, err := t.tx.ExecContext(t.ctx, `INSERT INTO conversation_receipts(conversation_id,command_id,digest,state,result_json)
+		VALUES(?,?,?,?,?) ON CONFLICT(conversation_id,command_id) DO UPDATE SET state=excluded.state,result_json=excluded.result_json
+		WHERE conversation_receipts.digest=excluded.digest AND conversation_receipts.state='pending' AND excluded.state!='pending'`, t.id, commandID, digest, state, []byte(result))
+	if err != nil {
+		return err
+	}
+	count, err := res.RowsAffected()
+	if err == nil && count == 0 {
+		return ErrOwnedReceiptConflict
+	}
+	return err
+}
+
+func (t *OwnedTx) FailPending() error {
+	const unknown = `{"code":-32040,"message":"Command delivery is unknown after helper restart","data":{"reason":"DELIVERY_UNKNOWN"}}`
+	_, err := t.tx.ExecContext(t.ctx, `UPDATE conversation_receipts SET state='error',result_json=? WHERE conversation_id=? AND state='pending'`, []byte(unknown), t.id)
+	return err
+}
+
+// SetControlRecord takes the same unprefixed key as Server.WriteControlState.
+func (t *OwnedTx) SetControlRecord(key string, record any) error {
+	raw, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	_, err = t.tx.ExecContext(t.ctx, `INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "control/"+key, string(raw))
+	if err == nil && strings.HasPrefix(key, "conversation/") {
+		t.controlLinkChanged = true
+	}
+	return err
+}
+
+func (s *Server) withOwnedTx(ctx context.Context, id string, fn func(*OwnedTx) error) error {
+	if s.store == nil {
+		return sql.ErrConnDone
+	}
+	// Same lock order as writeControlState: parent-links cache, then DB.
+	s.store.linksMu.Lock()
+	defer s.store.linksMu.Unlock()
+	tx, err := s.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// First SQL statement is a write, even with no matching rows. SQLite
+	// reserves the writer before any receipt/sequence reads (also across DB
+	// handles), avoiding a deferred read-to-write upgrade / BUSY_SNAPSHOT.
+	if _, err := tx.ExecContext(ctx, `UPDATE owned_conversations SET conversation_id=conversation_id WHERE 0`); err != nil {
+		return err
+	}
+	t := OwnedTx{ctx: ctx, tx: tx, id: id}
+	if err := fn(&t); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if t.controlLinkChanged {
+		s.store.parentLinks = nil
+	}
+	return nil
+}
+
+func (t *OwnedTx) requireMember(includeArchived bool) error {
+	var exists bool
+	err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM owned_conversations o JOIN conversations c
+		ON c.id=o.conversation_id WHERE o.conversation_id=? AND (? OR c.archived=0))`, t.id, includeArchived).Scan(&exists)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return ErrOwnedNotFound
+	}
+	return nil
+}

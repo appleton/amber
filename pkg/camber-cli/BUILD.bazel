@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "camber-cli",
     srcs = [
+        "attach.go",
         "client.go",
         "command.go",
         "command_manage.go",
@@ -12,12 +13,13 @@ go_library(
     ],
     importpath = "github.com/appleton/camber/pkg/camber-cli",
     visibility = ["//visibility:public"],
-    deps = ["@com_github_spf13_cobra//:cobra"],
+    deps = ["@com_github_gorilla_websocket//:websocket", "@com_github_spf13_cobra//:cobra"],
 )
 
 go_test(
     name = "camber-cli_test",
     srcs = [
+        "attach_test.go",
         "client_test.go",
         "command_manage_test.go",
         "command_test.go",
@@ -26,6 +28,8 @@ go_test(
     ],
     embed = [":camber-cli"],
     deps = [
+        "@com_github_gorilla_websocket//:websocket",
+        "@com_github_spf13_cobra//:cobra",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

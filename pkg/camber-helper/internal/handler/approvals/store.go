@@ -9,6 +9,7 @@ package approvals
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -31,8 +32,16 @@ type key struct {
 	id          string
 }
 
+// OwnedRequest identifies the exact approvalRequested event in an owned log.
+type OwnedRequest struct {
+	ConversationID string
+	Seq            int64
+}
+
 type entry struct {
-	approval methods.ACPApproval
+	owned       OwnedRequest
+	withdrawing bool // abandonment is pending a successful ledger write
+	approval    methods.ACPApproval
 	// Valid option ids for kind=permission; Respond rejects unknown options
 	// so a stale or corrupted answer cannot resolve the agent's request.
 	validOptions map[string]struct{}
@@ -41,9 +50,11 @@ type entry struct {
 }
 
 type Store struct {
-	mu      sync.Mutex
-	entries map[key]*entry
-	nextSeq uint64
+	mu        sync.Mutex
+	entries   map[key]*entry
+	nextSeq   uint64
+	requested func(methods.ACPApproval) (OwnedRequest, error)
+	abandoned func(OwnedRequest) error
 
 	notifyMu sync.Mutex
 	notify   Notifier
@@ -59,6 +70,12 @@ func (s *Store) SetNotifier(notify Notifier) {
 	s.notifyMu.Lock()
 	defer s.notifyMu.Unlock()
 	s.notify = notify
+}
+
+// SetOwnedHooks installs durable transition hooks before serving requests.
+// Hooks run with the store locked and must not call back into the store.
+func (s *Store) SetOwnedHooks(requested func(methods.ACPApproval) (OwnedRequest, error), abandoned func(OwnedRequest) error) {
+	s.requested, s.abandoned = requested, abandoned
 }
 
 // Pending returns the current pending set in registration order.
@@ -109,9 +126,9 @@ func (s *Store) RequestPermission(
 		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
 	}
 
-	answer, ok := s.wait(ctx, k, approval, validOptions)
+	answer, ok, err := s.wait(ctx, k, approval, validOptions)
 	if !ok {
-		return cancelled, nil
+		return cancelled, err
 	}
 	outcome := acpsdk.NewRequestPermissionOutcomeSelected(acpsdk.PermissionOptionId(answer.OptionID))
 	if meta := acp.EncodeOverrideRules(answer.OverrideRules); meta != nil {
@@ -146,9 +163,9 @@ func (s *Store) RequestElicitation(
 		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
 	}
 
-	answer, ok := s.wait(ctx, k, approval, nil)
+	answer, ok, err := s.wait(ctx, k, approval, nil)
 	if !ok {
-		return cancelled, nil
+		return cancelled, err
 	}
 	return methods.ACPElicitationOutput{
 		Action:  methods.ElicitationAction(answer.Action),
@@ -161,6 +178,17 @@ func (s *Store) RequestElicitation(
 // later (or unknown) reports already_resolved so the answering surface just
 // drops its card. Invalid permission options are rejected without resolving.
 func (s *Store) Respond(params methods.ACPApprovalsRespondParams) methods.ACPApprovalsRespondOutput {
+	out, _ := s.respond(params, OwnedRequest{}, nil)
+	return out
+}
+
+// RespondOwned uses the same validation and first-winner lock as Respond.
+// It commits the command receipt and resolution before releasing the waiter.
+func (s *Store) RespondOwned(params methods.ACPApprovalsRespondParams, request OwnedRequest, commit func() error) (methods.ACPApprovalsRespondOutput, error) {
+	return s.respond(params, request, commit)
+}
+
+func (s *Store) respond(params methods.ACPApprovalsRespondParams, request OwnedRequest, commit func() error) (methods.ACPApprovalsRespondOutput, error) {
 	k := key{
 		agentServer: params.AgentServer,
 		sessionID:   params.SessionID,
@@ -170,23 +198,27 @@ func (s *Store) Respond(params methods.ACPApprovalsRespondParams) methods.ACPApp
 
 	s.mu.Lock()
 	e, exists := s.entries[k]
-	if !exists {
+	if !exists || request != e.owned || e.withdrawing {
 		s.mu.Unlock()
-		return methods.ACPApprovalsRespondOutput{Outcome: methods.ACPApprovalOutcomeAlreadyResolved}
+		return methods.ACPApprovalsRespondOutput{Outcome: methods.ACPApprovalOutcomeAlreadyResolved}, nil
 	}
 	if !validAnswer(e, params) {
 		s.mu.Unlock()
-		return methods.ACPApprovalsRespondOutput{Outcome: methods.ACPApprovalOutcomeInvalid}
+		return methods.ACPApprovalsRespondOutput{Outcome: methods.ACPApprovalOutcomeInvalid}, nil
+	}
+	if commit != nil {
+		if err := commit(); err != nil {
+			s.mu.Unlock()
+			return methods.ACPApprovalsRespondOutput{}, err
+		}
 	}
 	delete(s.entries, k)
+	e.resolve <- params // buffered; the durable decision is already visible
 	pending := s.pendingLocked()
 	s.mu.Unlock()
 
-	// Buffered(1): the waiter may have already left on ctx cancellation; the
-	// send must not block Respond in that race.
-	e.resolve <- params
 	s.push(pending)
-	return methods.ACPApprovalsRespondOutput{Outcome: methods.ACPApprovalOutcomeAccepted}
+	return methods.ACPApprovalsRespondOutput{Outcome: methods.ACPApprovalOutcomeAccepted}, nil
 }
 
 // ResolveElicitation answers a pending URL elicitation as accepted,
@@ -230,11 +262,16 @@ func (s *Store) ResolveElicitation(agentServer, elicitationID string) bool {
 
 // CancelSession resolves every pending approval for a session as abandoned.
 // Used when the session's turn is torn down outside the per-request ctx path.
-func (s *Store) CancelSession(agentServer, sessionID string) {
+func (s *Store) CancelSession(agentServer, sessionID string) error {
+	var result error
 	s.mu.Lock()
 	var cancelled []*entry
 	for k, e := range s.entries {
 		if k.agentServer == agentServer && k.sessionID == sessionID {
+			if err := s.abandonLocked(e); err != nil {
+				result = errors.Join(result, err)
+				continue
+			}
 			delete(s.entries, k)
 			cancelled = append(cancelled, e)
 		}
@@ -243,12 +280,21 @@ func (s *Store) CancelSession(agentServer, sessionID string) {
 	s.mu.Unlock()
 
 	if len(cancelled) == 0 {
-		return
+		return result
 	}
 	for _, e := range cancelled {
 		close(e.resolve)
 	}
 	s.push(pending)
+	return result
+}
+
+func (s *Store) abandonLocked(e *entry) error {
+	if e.owned.Seq == 0 {
+		return nil
+	}
+	e.withdrawing = true
+	return s.abandoned(e.owned)
 }
 
 // wait registers the entry, pushes the grown set, and blocks until an answer
@@ -258,7 +304,7 @@ func (s *Store) wait(
 	k key,
 	approval methods.ACPApproval,
 	validOptions map[string]struct{},
-) (methods.ACPApprovalsRespondParams, bool) {
+) (methods.ACPApprovalsRespondParams, bool, error) {
 	e := &entry{
 		approval:     approval,
 		validOptions: validOptions,
@@ -268,6 +314,18 @@ func (s *Store) wait(
 	s.mu.Lock()
 	// A re-registered key (agent retrying the same tool call) supersedes the
 	// old entry; the superseded waiter unblocks as cancelled.
+	if old := s.entries[k]; old != nil && old.owned.Seq != 0 {
+		s.mu.Unlock()
+		return methods.ACPApprovalsRespondParams{}, false, fmt.Errorf("owned approval already pending for %s", k.id)
+	}
+	if s.requested != nil {
+		var err error
+		e.owned, err = s.requested(approval)
+		if err != nil {
+			s.mu.Unlock()
+			return methods.ACPApprovalsRespondParams{}, false, err
+		}
+	}
 	if old, exists := s.entries[k]; exists {
 		close(old.resolve)
 	}
@@ -280,23 +338,29 @@ func (s *Store) wait(
 
 	select {
 	case answer, ok := <-e.resolve:
-		if !ok {
-			// Superseded or session-cancelled: entry removal (and its push)
-			// happened wherever the channel was closed.
-			return methods.ACPApprovalsRespondParams{}, false
-		}
-		return answer, true
+		return answer, ok, nil
 	case <-ctx.Done():
 		s.mu.Lock()
-		// Respond may have won this race and already removed the entry — the
-		// buffered answer exists but the agent is gone; drop it.
-		if current, exists := s.entries[k]; exists && current == e {
-			delete(s.entries, k)
+		if s.entries[k] != e {
+			if e.owned.Seq == 0 {
+				s.mu.Unlock()
+				return methods.ACPApprovalsRespondParams{}, false, nil
+			}
+			// Another transition already won. Consume its selected answer or
+			// cancellation even when the request context ended at the same time.
+			s.mu.Unlock()
+			answer, ok := <-e.resolve
+			return answer, ok, nil
 		}
+		if err := s.abandonLocked(e); err != nil {
+			s.mu.Unlock()
+			return methods.ACPApprovalsRespondParams{}, false, err
+		}
+		delete(s.entries, k)
 		pending := s.pendingLocked()
 		s.mu.Unlock()
 		s.push(pending)
-		return methods.ACPApprovalsRespondParams{}, false
+		return methods.ACPApprovalsRespondParams{}, false, nil
 	}
 }
 

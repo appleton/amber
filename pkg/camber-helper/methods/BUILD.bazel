@@ -14,6 +14,7 @@ go_library(
         "app.go",
         "client_origin.go",
         "control.go",
+        "conversation.go",
         "doc.go",
         "elicitation.go",
         "environment.go",

@@ -187,6 +187,7 @@ func (p *process) initializeRequest() *acpsdk.InitializeRequest {
 }
 
 type startConfig struct {
+	standalone bool
 	serverName string
 	binary     string
 	extraArgs  []string
@@ -435,10 +436,16 @@ func (p *process) spawnAndInitializeLocked(ctx context.Context, cfg startConfig,
 	go scanForAuthUpdates(cfg.serverName, sniffPipeR, client.notify)
 
 	configuration := &sessionConfigurationCache{}
+	reader := &compactionNotificationReader{input: bufio.NewReader(teedStdout)}
+	var writer io.Writer = compactionInitializeWriter{stdin}
+	if cfg.standalone {
+		writer = ownedPromptWriter{writer, client}
+		reader.capture = func(frame []byte) error { return client.handler.captureOwnedFrame(client.agentServer, frame) }
+	}
 	conn := acpsdk.NewClientSideConnection(
 		&configurationClient{acpClient: client, configuration: configuration},
-		compactionInitializeWriter{stdin},
-		&compactionNotificationReader{input: bufio.NewReader(teedStdout)},
+		writer,
+		reader,
 	)
 
 	initCtx, cancelInitialize := context.WithTimeout(ctx, initializeHandshakeTimeout)
@@ -761,6 +768,7 @@ func (p *process) ensureStarted(ctx context.Context, cfgFn ConfigFn, serverName 
 	}
 
 	startCfg := startConfig{
+		standalone: client != nil && client.handler != nil && client.handler.ownedFrame != nil,
 		serverName: serverName,
 		env:        serverCfg.Env,
 		onExit:     onExit,
@@ -903,6 +911,9 @@ func buildProcessEnv(cfg startConfig) ([]string, error) {
 	// can leave HOME empty, which makes agents resolve ~/.poolside to "/.poolside"
 	// and fail on the read-only root filesystem.
 	env = ensureHomeEnv(env)
+	if cfg.standalone {
+		env = filterEnvKeys(env, "CAMBER_SERVE_TOKEN")
+	}
 
 	return env, nil
 }

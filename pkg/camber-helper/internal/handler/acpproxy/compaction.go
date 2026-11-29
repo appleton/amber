@@ -71,6 +71,7 @@ func (w compactionInitializeWriter) Write(frame []byte) (int, error) {
 }
 
 type compactionNotificationReader struct {
+	capture func([]byte) error
 	input   *bufio.Reader
 	pending bytes.Reader
 	err     error
@@ -90,6 +91,12 @@ func (r *compactionNotificationReader) Read(buf []byte) (int, error) {
 		r.err = err
 		if len(frame) == 0 {
 			return 0, err
+		}
+		if r.capture != nil {
+			if err := r.capture(frame); err != nil {
+				r.err = err
+				return 0, err
+			}
 		}
 		r.pending.Reset(rewriteCompactionNotification(frame))
 	}

@@ -45,6 +45,7 @@
     "@camber/features": "workspace:*",
     "@camber/helperapi": "workspace:*",
     "@camber/lib": "workspace:*",
+    "@camber/remote-client": "workspace:*",
     "@camber/rpc": "workspace:*",
     "@iconify-json/vscode-icons": "^1.2.50",
     "@tauri-apps/api": "2",

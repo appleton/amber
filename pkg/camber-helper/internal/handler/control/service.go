@@ -47,6 +47,7 @@ type CallerResolver interface {
 }
 
 type Service struct {
+	owned      ownedDriver
 	nav        *acpnav.Server
 	agent      Agent
 	log        *remoteaccess.SessionLog
@@ -609,17 +610,10 @@ func (s *Service) create(ctx context.Context, a Args, caller string, mode create
 	if _, err := s.nav.UpsertConversation(ctx, &methods.ACPNavUpsertConversationParams{Conversation: v.ACPNavConversation}, g); err != nil {
 		return nil, s.abandonSpawn(ctx, &v, err, false, g)
 	}
-	if err := s.initialize(ctx, a.AgentServer, g); err != nil {
-		return nil, s.abandonSpawn(ctx, &v, err, false, g)
-	}
-	resp, err := s.agent.NewSession(ctx, &methods.ACPNewSessionParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: a.AgentServer}, NewSessionRequest: acpsdk.NewSessionRequest{Cwd: v.Cwd, McpServers: []acpsdk.McpServer{}, Meta: map[string]any{acp.MetaKeySessionConversationID: id}}}, g)
+	err := s.openSession(ctx, &v, g)
 	if err != nil {
 		return nil, s.abandonSpawn(ctx, &v, err, false, g)
 	}
-	// From here on the child has an open agent session: every failure must
-	// go through abandonSpawn so the session is closed and the status recorded.
-	v.SessionID = string(resp.SessionId)
-	v.ConfigOptions, v.Modes = captureConfig(resp)
 	if _, err = s.nav.UpsertConversation(ctx, &methods.ACPNavUpsertConversationParams{Conversation: v.ACPNavConversation}, g); err != nil {
 		return nil, s.abandonSpawn(ctx, &v, err, false, g)
 	}
@@ -873,7 +867,27 @@ func (s *Service) abandonSpawn(ctx context.Context, v *View, cause error, archiv
 	return cause
 }
 
+func (s *Service) openSession(ctx context.Context, v *View, g *glsp.Context) error {
+	if err := s.initialize(ctx, v.AgentServer, g); err != nil {
+		return err
+	}
+	resp, err := s.agent.NewSession(ctx, &methods.ACPNewSessionParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: v.AgentServer}, NewSessionRequest: acpsdk.NewSessionRequest{Cwd: v.Cwd, McpServers: []acpsdk.McpServer{}, Meta: map[string]any{acp.MetaKeySessionConversationID: v.ID}}}, g)
+	if err != nil {
+		return err
+	}
+	// From here on the child has an open agent session: every failure must
+	// go through abandonSpawn so the session is closed and the status recorded.
+	v.SessionID = string(resp.SessionId)
+	v.ConfigOptions, v.Modes = captureConfig(resp)
+	return nil
+}
+
 func (s *Service) launch(ctx context.Context, v *View, a Args, g *glsp.Context) error {
+	return s.launchTurn(ctx, v, a, g, nil)
+}
+
+// settled runs with the conversation lock after Prompt and its event drain.
+func (s *Service) launchTurn(ctx context.Context, v *View, a Args, g *glsp.Context, settled func(View)) error {
 	if v.SessionID == "" {
 		return pkgerrors.Errorf("conversation has no agent session")
 	}
@@ -909,14 +923,18 @@ func (s *Service) launch(ctx context.Context, v *View, a Args, g *glsp.Context) 
 	if settings, err := s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: settingsPath}, g); err == nil && strings.TrimSpace(settings.Settings.UserPrompt) != "" {
 		taskPrompt = append(taskPrompt, acpsdk.TextBlock("<camber-system-instructions>\n<project-instructions>\n"+settings.Settings.UserPrompt+"\n</project-instructions>\n</camber-system-instructions>"))
 	}
-	// A request disconnect must not terminate a delegated agent turn.
+	// Legacy control detaches once preparation has finished. Owned turns
+	// already run on the helper lifetime.
+	if settled == nil {
+		ctx = context.WithoutCancel(ctx)
+	}
 	go func() {
-		resp, err := s.agent.Prompt(context.WithoutCancel(ctx), &methods.ACPPromptParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: copyView.AgentServer}, PromptRequest: acpsdk.PromptRequest{SessionId: acpsdk.SessionId(copyView.SessionID), Prompt: taskPrompt, Meta: map[string]any{"camber/turnId": turn}}}, g)
+		resp, err := s.agent.Prompt(ctx, &methods.ACPPromptParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: copyView.AgentServer}, PromptRequest: acpsdk.PromptRequest{SessionId: acpsdk.SessionId(copyView.SessionID), Prompt: taskPrompt, Meta: map[string]any{"camber/turnId": turn}}}, g)
 		endCursor := s.log.ControlCursor(copyView.AgentServer, copyView.SessionID)
 		if boundaries, ok := s.agent.(interface {
 			TurnEndCursor(context.Context, string, string, string) (string, int64, bool, error)
 		}); ok {
-			epoch, seq, found, boundaryErr := boundaries.TurnEndCursor(context.WithoutCancel(ctx), copyView.AgentServer, copyView.SessionID, turn)
+			epoch, seq, found, boundaryErr := boundaries.TurnEndCursor(ctx, copyView.AgentServer, copyView.SessionID, turn)
 			if boundaryErr != nil && err == nil {
 				err = boundaryErr
 			}
@@ -929,9 +947,13 @@ func (s *Service) launch(ctx context.Context, v *View, a Args, g *glsp.Context) 
 			return
 		}
 		defer release()
-		latest, e := s.view(context.Background(), copyView.ID, g)
-		if e != nil || latest.TurnID != turn {
-			return
+		latest := copyView
+		if settled == nil {
+			var e error
+			latest, e = s.view(context.Background(), copyView.ID, g)
+			if e != nil || latest.TurnID != turn {
+				return
+			}
 		}
 		latest.EndCursor = endCursor
 		latest.Result = resp
@@ -942,6 +964,10 @@ func (s *Service) launch(ctx context.Context, v *View, a Args, g *glsp.Context) 
 		if err != nil {
 			latest.Status = "failed"
 			latest.Error = err.Error()
+		}
+		if settled != nil {
+			settled(latest)
+			return
 		}
 		_ = s.nav.WriteControlState(context.Background(), "turn/"+turn, latest.Record)
 		_ = s.save(context.Background(), latest)
@@ -986,21 +1012,26 @@ func (s *Service) send(ctx context.Context, a Args, caller string, g *glsp.Conte
 	if v.Status == "running" || s.log.Cursor(v.AgentServer, v.SessionID).TurnActive {
 		return nil, pkgerrors.Errorf("conversation already has a running turn")
 	}
-	if source, ok := s.agent.(interface {
-		SessionConfiguration(string, string) (json.RawMessage, json.RawMessage, bool)
-	}); ok {
-		if _, _, found := source.SessionConfiguration(v.AgentServer, v.SessionID); !found {
-			if err = s.restoreSession(ctx, &v, caller, g); err != nil {
-				return nil, err
-			}
-		}
+	if err = s.restoreIfCold(ctx, &v, caller, g); err != nil {
+		return nil, err
 	}
-
 	if err = s.launch(ctx, &v, a, g); err != nil {
 		return nil, err
 	}
 	return map[string]any{"conversationId": v.ID, "turnId": v.TurnID, "cursor": v.Cursor}, nil
 }
+func (s *Service) restoreIfCold(ctx context.Context, v *View, caller string, g *glsp.Context) error {
+	if source, ok := s.agent.(interface {
+		SessionConfiguration(string, string) (json.RawMessage, json.RawMessage, bool)
+	}); ok {
+		if _, _, found := source.SessionConfiguration(v.AgentServer, v.SessionID); !found {
+			return s.restoreSession(ctx, v, caller, g)
+		}
+	}
+
+	return nil
+}
+
 func (s *Service) steer(ctx context.Context, a Args, caller string, g *glsp.Context) (any, error) {
 	if a.RequestID != "" {
 		return nil, pkgerrors.Errorf("steering does not support requestId; inspect the turn before retrying an uncertain delivery")

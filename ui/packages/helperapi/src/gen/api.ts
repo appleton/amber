@@ -65,6 +65,15 @@ import type {
   AppSetDefaultAgentServerParams,
   CloseSessionResponse,
   ControlDispatchParams,
+  ConversationAck,
+  ConversationCancel,
+  ConversationEmpty,
+  ConversationListResult,
+  ConversationRespond,
+  ConversationSend,
+  ConversationSubscribe,
+  ConversationSubscription,
+  ConversationUnsubscribe,
   DeleteSecretOutput,
   DeleteSecretParams,
   DeleteSessionResponse,
@@ -570,6 +579,66 @@ export const camberControlDispatch = async (
   return await runtime.jsonrpcCall(
     toJsonrpcMethod("/camber/control/dispatch"),
     controlDispatchParams,
+  );
+};
+/**
+ * Requests cancellation of a specific turn.
+ */
+export const camberConversationCancel = async (
+  conversationCancel: NonReadonly<ConversationCancel>,
+): Promise<ConversationAck> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/cancel"),
+    conversationCancel,
+  );
+};
+/**
+ * Lists server-owned conversations.
+ */
+export const camberConversationList = async (
+  conversationEmpty: NonReadonly<ConversationEmpty>,
+): Promise<ConversationListResult> => {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/conversation/list"), conversationEmpty);
+};
+/**
+ * Answers a pending approval by request sequence.
+ */
+export const camberConversationRespond = async (
+  conversationRespond: NonReadonly<ConversationRespond>,
+): Promise<ConversationAck> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/respond"),
+    conversationRespond,
+  );
+};
+/**
+ * Submits an idempotent user message.
+ */
+export const camberConversationSend = async (
+  conversationSend: NonReadonly<ConversationSend>,
+): Promise<ConversationAck> => {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/conversation/send"), conversationSend);
+};
+/**
+ * Subscribes after an exclusive sequence and returns the first page.
+ */
+export const camberConversationSubscribe = async (
+  conversationSubscribe: NonReadonly<ConversationSubscribe>,
+): Promise<ConversationSubscription> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/subscribe"),
+    conversationSubscribe,
+  );
+};
+/**
+ * Stops an owned subscription on this connection.
+ */
+export const camberConversationUnsubscribe = async (
+  conversationUnsubscribe: NonReadonly<ConversationUnsubscribe>,
+): Promise<ConversationEmpty> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/unsubscribe"),
+    conversationUnsubscribe,
   );
 };
 /**

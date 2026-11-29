@@ -20,7 +20,10 @@ func main() {
 
 	slog.Info("camber-helper", slog.String("version", version.Human()), "pid", os.Getpid())
 
-	if err := rootCmd.Execute(); err != nil {
+	if cmd, err := rootCmd.ExecuteC(); err != nil {
+		if cmd.Name() == "serve" {
+			os.Exit(1)
+		}
 		fmt.Println(err)
 	}
 }
@@ -32,6 +35,7 @@ func rootCommandCreate() *cobra.Command {
 	rootCmd.FParseErrWhitelist.UnknownFlags = true
 
 	rootCmd.AddCommand(apiDocsCommand())
+	rootCmd.AddCommand(serveCommand())
 	rootCmd.AddCommand(tailCommand())
 
 	return rootCmd

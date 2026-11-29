@@ -283,11 +283,17 @@ func (h *Handler) beginSessionLoad(ctx context.Context, agentServer, sessionID, 
 				return nil, activeSessionLoadError()
 			}
 			done := make(chan struct{})
+			if h.ownedFrame != nil {
+				h.ownedLoads.Store(key, struct{}{})
+			}
 			h.loadScopes[key] = originID
 			h.loadDone[key] = done
 			h.mu.Unlock()
 			return func() {
 				h.mu.Lock()
+				if h.ownedFrame != nil {
+					h.ownedLoads.Delete(key)
+				}
 				delete(h.loadScopes, key)
 				delete(h.loadDone, key)
 				h.mu.Unlock()

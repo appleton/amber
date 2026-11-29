@@ -201,6 +201,9 @@ importers:
       '@camber/lib':
         specifier: workspace:*
         version: link:../../packages/lib
+      '@camber/remote-client':
+        specifier: workspace:*
+        version: link:../../packages/remote-client
       '@camber/rpc':
         specifier: workspace:*
         version: link:../../packages/rpc

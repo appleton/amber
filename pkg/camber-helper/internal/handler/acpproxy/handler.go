@@ -69,6 +69,8 @@ func isSteeringTurnBoundaryError(err error) bool {
 // Handler proxies ACP methods to one `pool acp` (or third-party) subprocess
 // per configured agent server.
 type Handler struct {
+	ownedLoads      sync.Map // load scopes visible to the synchronous stdio reader without h.mu
+	ownedFrame      func(agent, session string, frame json.RawMessage) error
 	mu              sync.Mutex
 	procs           map[string]*process
 	clients         map[string]*acpClient
@@ -150,6 +152,9 @@ func NewHandler(cfg ConfigFn, readFile ReadFileFn, liveStatusSink LiveStatusSink
 func (h *Handler) SetApprovals(store *approvals.Store) {
 	h.approvals = store
 }
+
+// ApprovalStore returns the store shared with agent permission waiters.
+func (h *Handler) ApprovalStore() *approvals.Store { return h.approvals }
 
 // RespondApproval answers one pending approval on behalf of a surface.
 func (h *Handler) RespondApproval(ctx context.Context, params *methods.ACPApprovalsRespondParams, gCtx *glsp.Context) (methods.ACPApprovalsRespondOutput, error) {
@@ -1352,6 +1357,9 @@ type activeTurn struct {
 	endCursor      SessionCursor
 	startCursor    SessionCursor
 
+	// Standalone cancel waits for the prompt write or early settlement.
+	promptWritten, promptReturned chan struct{}
+
 	// Claude adapters before 0.65.0 return from session/prompt at the result
 	// boundary interrupted by steering, while the injected continuation keeps
 	// streaming. These fields let the helper extend its logical prompt through
@@ -1404,11 +1412,18 @@ func (h *Handler) beginPromptInFlight(serverName, sessionID, turnID string) (att
 	if turn.turnID == "" {
 		turn.turnID = uuid.NewString()
 	}
+	if h.ownedFrame != nil {
+		turn.promptWritten = make(chan struct{})
+		turn.promptReturned = make(chan struct{})
+	}
 	h.promptsInFlight[key] = turn
 	return turn, true
 }
 
 func (h *Handler) completeTurn(serverName, sessionID string, turn *activeTurn, resp *methods.ACPPromptOutput, err error) {
+	if turn.promptReturned != nil {
+		close(turn.promptReturned)
+	}
 	turn.resp = resp
 	turn.err = err
 	for {
@@ -1670,6 +1685,19 @@ func (h *Handler) Cancel(ctx context.Context, params *methods.ACPCancelParams, g
 		return nil, err
 	}
 	defer releaseControl()
+	if h.ownedFrame != nil && expectedTurnID(params.Meta) != "" {
+		// The reservation pins this turn until Cancel releases it.
+		h.mu.Lock()
+		turn := h.promptsInFlight[promptSessionKey{agentServer: normalizeServerName(params.AgentServer), sessionID: string(sessionID)}]
+		h.mu.Unlock()
+		select {
+		case <-turn.promptWritten:
+		case <-turn.promptReturned:
+			return nil, errors.New("prompt settled before cancel was dispatched")
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	if h.liveStatusSink != nil {
 		defer func() {
 			if statusErr := h.liveStatusSink.CompletePrompt(context.Background(), gCtx, params.AgentServer, string(sessionID)); statusErr != nil {
@@ -1687,7 +1715,9 @@ func (h *Handler) Cancel(ctx context.Context, params *methods.ACPCancelParams, g
 	// resolves the store entries via ctx); this covers agents that don't, so
 	// no surface is left showing approvals for a dead turn.
 	if h.approvals != nil {
-		h.approvals.CancelSession(normalizeServerName(params.AgentServer), string(sessionID))
+		if err := h.approvals.CancelSession(normalizeServerName(params.AgentServer), string(sessionID)); err != nil {
+			return nil, err
+		}
 	}
 	if err := conn.Cancel(ctx, acpsdk.CancelNotification{
 		SessionId: sessionID,

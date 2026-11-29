@@ -18,6 +18,12 @@
       "svelte": "./dist/acp/navTypes.js",
       "default": "./dist/acp/navTypes.js"
     },
+    "./acp/owned": {
+      "types": "./src/acp/owned/index.ts",
+      "development": "./src/acp/owned/index.ts",
+      "svelte": "./dist/acp/owned/index.js",
+      "default": "./dist/acp/owned/index.js"
+    },
     "./context": {
       "types": "./src/context/index.ts",
       "development": "./src/context/index.ts",

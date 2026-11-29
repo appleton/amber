@@ -6,6 +6,7 @@ go_library(
         "main.go",
         "openapi.go",
         "root_command.go",
+        "serve.go",
         "tail.go",
     ],
     importpath = "github.com/appleton/camber/cmd/camber-helper",

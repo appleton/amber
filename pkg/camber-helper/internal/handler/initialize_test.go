@@ -54,6 +54,41 @@ func TestInitializeSurvivesMalformedAssistantConfig(t *testing.T) {
 	require.Equal(t, "custom-agent", state.AgentServers["custom"].Command)
 }
 
+func TestStandaloneInitializeReadsSharedAgentConfig(t *testing.T) {
+	ctx := t.Context()
+	stateDir := t.TempDir()
+	navPath := filepath.Join(stateDir, "owned-nav.db")
+	t.Setenv("CAMBER_ACP_NAV_DB_PATH", navPath)
+
+	// A leftover agent in the private DB triggers the desktop migration's
+	// rewrite even when the shared config already contains agents.
+	store, err := acpnav.Open(ctx, navPath)
+	require.NoError(t, err)
+	require.NoError(t, store.SetAgentServers(ctx, methods.ACPAgentServers{
+		"private-agent": {Command: "private-command"},
+	}, nil, nil))
+	require.NoError(t, store.Close())
+
+	configPath := filepath.Join(t.TempDir(), "assistant.json")
+	t.Setenv("CAMBER_ASSISTANT_CONFIG_PATH", configPath)
+	before := []byte(`{ "agent_servers": { "shared-agent": { "command": "shared-command" } } }`)
+	require.NoError(t, os.WriteFile(configPath, before, 0600))
+	h := NewWithOptions(&ServeOptions{StateDir: stateDir})
+	h.pprofStarted.Do(func() {})
+	g := &glsp.Context{Context: ctx}
+	t.Cleanup(func() { require.NoError(t, h.shutdown(g)) })
+	_, err = h.initialize(g, &protocol.InitializeParams{})
+	require.NoError(t, err)
+
+	agents, err := h.acpNavHandler.AgentServers(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "shared-command", agents["shared-agent"].Command)
+	require.NotContains(t, agents, "private-agent")
+	after, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
+
 // BenchmarkInitializeReady measures the actual initialize request, separately
 // from handler construction. Everything stays in temporary stores; the custom
 // camber entry prevents background registry/network repair in this fixture.

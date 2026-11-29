@@ -79,7 +79,8 @@ type Options struct {
 // with the handler and started/stopped via the camber/remoteAccess/*
 // JSON-RPC methods (desktop settings UI owns the lifecycle).
 type Server struct {
-	opts Options
+	opts  Options
+	owned *ownedTransport
 
 	mu         sync.Mutex
 	auth       *authStore
@@ -721,23 +722,41 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string) {
 	connID := deviceID + "/" + uuid.NewString()
 	originID := "remote:" + connID
 
+	// Set read handlers before jsonrpc2 starts its reader goroutine.
+	_ = socket.SetReadDeadline(time.Now().Add(wsReadDeadline))
+	socket.SetPongHandler(func(string) error {
+		return socket.SetReadDeadline(time.Now().Add(wsReadDeadline))
+	})
+
 	adapter := &connHandler{
 		connID:       originID,
 		dispatch:     s.opts.Dispatch,
 		isConcurrent: s.opts.IsConcurrentMethod,
 		head:         closedChan(),
 	}
-	conn := jsonrpc2.NewConn(
-		context.Background(),
-		wsjsonrpc2.NewObjectStream(socket),
-		adapter,
-	)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stream jsonrpc2.ObjectStream = wsjsonrpc2.NewObjectStream(socket)
+
+	s.mu.Lock()
+	if s.owned != nil {
+		if !s.enabled {
+			s.mu.Unlock()
+			_ = socket.Close()
+			return
+		}
+		s.owned.connections.Add(1)
+		defer s.owned.connections.Done()
+		stream = ownedSocketStream{Conn: socket}
+		adapter.ownedStreams = s.owned.streams
+		adapter.ownedStreams.attach(originID, ctx)
+	}
+	conn := jsonrpc2.NewConn(ctx, stream, adapter)
+	s.connected[deviceID]++
+	s.closeFns[connID] = func() { _ = conn.Close() }
+	s.mu.Unlock()
 
 	// Keepalive: ping on an interval, extend the read deadline on pong.
-	_ = socket.SetReadDeadline(time.Now().Add(wsReadDeadline))
-	socket.SetPongHandler(func(string) error {
-		return socket.SetReadDeadline(time.Now().Add(wsReadDeadline))
-	})
 	stopPing := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(wsPingInterval)
@@ -752,18 +771,16 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string) {
 		}
 	}()
 
-	notify := func(ctx context.Context, method string, params any) error {
-		return conn.Notify(ctx, method, params)
+	var unregister func()
+	if adapter.ownedStreams != nil {
+		unregister = func() { adapter.ownedStreams.detach(originID) }
+	} else {
+		unregister = s.opts.Hub.RegisterRemote(originID, connNotify(conn), func() { _ = conn.Close() })
 	}
-	unregister := s.opts.Hub.RegisterRemote(originID, notify, func() { _ = conn.Close() })
-
-	s.mu.Lock()
-	s.connected[deviceID]++
-	s.closeFns[connID] = func() { _ = conn.Close() }
-	s.mu.Unlock()
 
 	slog.Info("remoteaccess: client connected", "device", deviceID, "conn", connID)
 	<-conn.DisconnectNotify()
+	cancel()
 	close(stopPing)
 	unregister()
 
@@ -785,6 +802,12 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string) {
 	slog.Info("remoteaccess: client disconnected", "device", deviceID, "conn", connID)
 }
 
+func connNotify(conn *jsonrpc2.Conn) func(context.Context, string, any) error {
+	return func(ctx context.Context, method string, params any) error {
+		return conn.Notify(ctx, method, params)
+	}
+}
+
 func closedChan() chan struct{} {
 	ch := make(chan struct{})
 	close(ch)
@@ -798,6 +821,7 @@ type connHandler struct {
 	connID       string
 	dispatch     DispatchFunc
 	isConcurrent func(string) bool
+	ownedStreams *OwnedStreamRegistry
 
 	// inflight counts running request goroutines so disconnect cleanup can
 	// drain them: a handler racing the disconnect (e.g. an acpnav view-state
@@ -810,8 +834,15 @@ type connHandler struct {
 }
 
 func (h *connHandler) Handle(ctx context.Context, conn *jsonrpc2.Conn, req *jsonrpc2.Request) {
+	if h.ownedStreams != nil && req.Notif {
+		return
+	}
 	h.inflight.Add(1)
-	if req.Method == "$/cancelRequest" || h.isConcurrent(req.Method) {
+	concurrent := req.Method == "$/cancelRequest" || h.isConcurrent(req.Method)
+	if h.ownedStreams != nil && (req.Method == methods.ConversationSubscribeMethod || req.Method == methods.ConversationUnsubscribeMethod) {
+		concurrent = false
+	}
+	if concurrent {
 		go func() {
 			defer h.inflight.Done()
 			h.handleOne(ctx, conn, req)
@@ -850,19 +881,29 @@ func (h *connHandler) handleOne(ctx context.Context, conn *jsonrpc2.Conn, req *j
 	if req.Notif {
 		return
 	}
-	if rpcErr != nil {
-		if err := conn.ReplyWithError(ctx, req.ID, rpcErr); err != nil {
-			slog.Debug("remoteaccess: reply error failed", "error", err)
-		}
-		return
+	var err error
+	if rpcErr == nil {
+		err = conn.Reply(ctx, req.ID, result)
+	} else {
+		err = conn.ReplyWithError(ctx, req.ID, rpcErr)
 	}
-	if err := conn.Reply(ctx, req.ID, result); err != nil {
+	if h.ownedStreams != nil && req.Method == methods.ConversationSubscribeMethod {
+		h.ownedStreams.finishReply(h.connID, h.namespacedID(req.ID).String(), conn, rpcErr == nil && err == nil)
+	}
+	if err != nil {
 		slog.Debug("remoteaccess: reply failed", "error", err)
+		if h.ownedStreams != nil {
+			_ = conn.Close()
+		}
 	}
 }
 
 func (h *connHandler) process(ctx context.Context, conn *jsonrpc2.Conn, req *jsonrpc2.Request) (any, *jsonrpc2.Error) {
-	if !MethodAllowed(req.Method) {
+	allowed := MethodAllowed(req.Method)
+	if h.ownedStreams != nil {
+		allowed = ownedMethodAllowed(req.Method)
+	}
+	if !allowed {
 		slog.Warn("remoteaccess: denied method", "method", req.Method, "conn", h.connID)
 		return nil, &jsonrpc2.Error{
 			Code:    jsonrpc2.CodeMethodNotFound,
@@ -874,12 +915,16 @@ func (h *connHandler) process(ctx context.Context, conn *jsonrpc2.Conn, req *jso
 		Method:    req.Method,
 		RequestID: h.namespacedID(req.ID),
 		Context:   ctx,
-		Notify: func(ctx context.Context, method string, params any) error {
-			return conn.Notify(ctx, method, params)
-		},
+		Notify:    connNotify(conn),
 		Call: func(ctx context.Context, method string, params any, result any) error {
 			return conn.Call(ctx, method, params, result)
 		},
+	}
+	if h.ownedStreams != nil {
+		glspCtx.Notify = func(context.Context, string, any) error { return nil }
+		glspCtx.Call = func(context.Context, string, any, any) error {
+			return errors.New("owned conversation connections do not accept server requests")
+		}
 	}
 	if req.Params != nil {
 		glspCtx.Params = *req.Params

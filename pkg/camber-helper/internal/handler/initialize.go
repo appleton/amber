@@ -37,6 +37,11 @@ func (h *CamberHandler) initialize(gCtx *glsp.Context, params *protocol.Initiali
 		return nil, err
 	}
 
+	// Serve passes its process-lifetime context here, before recovery, seeding or listen.
+	if h.serveOptions != nil {
+		h.controlHandler.SetupOwned(gCtx.Context)
+	}
+
 	defer slog.Info("initialized", "workspace_folders", params.WorkspaceFolders)
 
 	/**
@@ -48,7 +53,9 @@ func (h *CamberHandler) initialize(gCtx *glsp.Context, params *protocol.Initiali
 			h.startPprofNonBlocking()
 		})
 	}
-	goroutine.WithRecover(removeLegacyEngagementState)
+	if h.serveOptions == nil {
+		goroutine.WithRecover(removeLegacyEngagementState)
+	}
 
 	ret := protocol2.InitializeResult{
 		// this informs the clients which methods we support, opting in to things like text doc synchronisation
@@ -214,6 +221,23 @@ func acpNavDB() (string, error) {
 }
 
 func (h *CamberHandler) ensureACPNavStore(ctx context.Context) error {
+	if h.serveOptions != nil {
+		if !h.acpNavHandler.HasStore() {
+			if h.serveOptions.StateDir == "" {
+				return errors.New("standalone helper requires a state directory")
+			}
+			store, err := acpnav.Open(ctx, filepath.Join(h.serveOptions.StateDir, "owned-nav.db"))
+			if err != nil {
+				return err
+			}
+			h.acpNavHandler.SetStore(store)
+		}
+		h.acpNavHandler.SetAgentServerStore(readOnlyAgentConfig{
+			acpnav.NewAssistantConfigAgentServerStore(acpnav.AssistantConfigPath()),
+		})
+		return h.acpNavHandler.EnableOwnedSchema(ctx)
+	}
+
 	var assistantConfigStore *acpnav.AssistantConfigAgentServerStore
 	assistantConfigUsable := true
 	if !h.acpNavHandler.HasStore() {
@@ -256,6 +280,18 @@ func (h *CamberHandler) ensureACPNavStore(ctx context.Context) error {
 		repairACPRegistryAgentServerInstalls(ctx, assistantConfigStore)
 	}
 	return nil
+}
+
+// Standalone resolves the desktop's configured agents and installed registry
+// entries on read. Only the desktop owns config migration, seeding and repair.
+type readOnlyAgentConfig struct{ acpnav.AgentServerStore }
+
+func (readOnlyAgentConfig) SetAgentServers(context.Context, methods.ACPAgentServers, *string, *bool) error {
+	return errors.New("standalone helper cannot change shared agent configuration")
+}
+
+func (readOnlyAgentConfig) SeedAgentServersIfNeeded(context.Context, methods.ACPAgentServers) error {
+	return errors.New("standalone helper cannot seed shared agent configuration")
 }
 
 // initializePhase makes the readiness boundary observable without changing its
