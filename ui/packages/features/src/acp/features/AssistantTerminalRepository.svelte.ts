@@ -1,6 +1,7 @@
 import type { AssistantTerminalTab, AssistantTerminalUpdate } from "@camber/rpc";
 import { createContext } from "svelte";
 import { rpc } from "../hostRpc";
+import { TerminalOutputStream } from "./terminalOutputStream";
 
 type NoSetters<T> = { readonly [K in keyof T]: T[K] };
 
@@ -46,14 +47,7 @@ interface RunCommandAndWaitOptions {
 const MAX_BUFFER_LENGTH = 200_000;
 const COMMAND_DONE_PREFIX = "\x1b]1337;CamberCommandDone=";
 const COMMAND_DONE_RE = /\x1b]1337;CamberCommandDone=([^:\x07]+):(\d+)\x07/g;
-// Terminal panes usually keep a stable size across sessions (the layout is
-// restored), so the last measured size is a good guess at the spawn size for
-// the next terminal. A shell spawned at the size its pane will actually have
-// paints its first prompt at the right width, making the compensating startup
-// clear (and its briefly visible `^L`) unnecessary. The size is a single
-// global — in a split layout with differently sized panes, whichever pane
-// resized last wins and a terminal opened in the other pane falls back to the
-// (now silent) clear+repaint path.
+// Reuse the last pane size so a new shell can lay out its first prompt immediately.
 const LAST_MEASURED_SIZE_STORAGE_KEY = "camber.assistantTerminal.lastMeasuredSize";
 
 export interface AssistantTerminalSize {
@@ -110,12 +104,7 @@ export class AssistantTerminalRepositoryWriter {
   private pendingCommandTokens = new Set<string>();
   private partialCommandMarkers: Record<string, string> = {};
   private visibleTerminalOpeners = new Set<AssistantTerminalOpener>();
-  // Size each newly created interactive terminal was spawned at. After its
-  // first fit, the view compares the measured size against this and requests
-  // a clear+repaint only when they differ — so the common case (pane size
-  // matched) shows the first prompt untouched, with no `^L` flash from the
-  // compensating Ctrl+L.
-  private pendingInitialSpawnSizes = new Map<string, AssistantTerminalSize>();
+  private outputStreams = new Map<string, TerminalOutputStream>();
   // Last size a terminal view actually measured (kept fresh by resize()).
   // Used as the spawn size for new interactive terminals so their first
   // prompt paints at the right width. Null only before any terminal has ever
@@ -155,10 +144,6 @@ export class AssistantTerminalRepositoryWriter {
         size?.rows,
       );
       this.upsertTab(tab);
-      // Without a measured size the host spawns at its 80x24 default, which
-      // the first fit will almost certainly contradict, triggering the
-      // clear+repaint fallback.
-      this.pendingInitialSpawnSizes.set(tab.id, size ?? { cols: 80, rows: 24 });
       this.selectTab(tab.id);
     } finally {
       this.creatingForWorktree.delete(worktreePath);
@@ -170,7 +155,8 @@ export class AssistantTerminalRepositoryWriter {
     const buffers = { ...this.buffers };
     const bufferStartOffsets = { ...this.bufferStartOffsets };
     for (const tab of tabs) {
-      if (tab.buffer !== undefined) {
+      if (tab.buffer !== undefined && tab.buffer !== buffers[tab.id]) {
+        this.outputStreams.set(tab.id, new TerminalOutputStream(tab.buffer.length));
         buffers[tab.id] = tab.buffer;
         bufferStartOffsets[tab.id] = 0;
       }
@@ -208,9 +194,6 @@ export class AssistantTerminalRepositoryWriter {
       size?.rows,
     );
     this.upsertTab(tab);
-    if (interactive) {
-      this.pendingInitialSpawnSizes.set(tab.id, size ?? { cols: 80, rows: 24 });
-    }
     this.selectTab(tab.id);
     return tab;
   }
@@ -243,6 +226,7 @@ export class AssistantTerminalRepositoryWriter {
   async clear(id: string): Promise<void> {
     // Drop the replayable buffer first so the cleared state survives a re-render
     // or tab switch; the host then wipes its own buffer and redraws the prompt.
+    this.outputStreams.delete(id);
     this.buffers = { ...this.buffers, [id]: "" };
     this.bufferStartOffsets = { ...this.bufferStartOffsets, [id]: 0 };
     await rpc.clearAssistantTerminal(id);
@@ -278,7 +262,7 @@ export class AssistantTerminalRepositoryWriter {
     }
   }
 
-  terminalDidWrite(terminalId: string, data: string): void {
+  terminalDidWrite(terminalId: string, data: string, historical = false): void {
     const commandOutputListener = this.commandOutputListeners.get(terminalId);
     data = this.stripCommandDoneMarkers(terminalId, data);
     if (!data) return;
@@ -286,6 +270,8 @@ export class AssistantTerminalRepositoryWriter {
     const previousBuffer = this.buffers[terminalId] ?? "";
     const previousStartOffset = this.bufferStartOffsets[terminalId] ?? 0;
     const nextBuffer = `${previousBuffer}${data}`;
+    if (historical)
+      this.outputStream(terminalId).markHistorical(previousStartOffset + nextBuffer.length);
     const trimmedLength = Math.max(0, nextBuffer.length - MAX_BUFFER_LENGTH);
     this.buffers = {
       ...this.buffers,
@@ -310,23 +296,13 @@ export class AssistantTerminalRepositoryWriter {
     this.removeTab(terminalId);
   }
 
-  /**
-   * Called by the terminal view after its first fit, with the size the pane
-   * actually measured. Returns true when the shell was spawned at a different
-   * size, i.e. its already painted prompt is wrapped wrongly and the view
-   * should request a clear+repaint. When the spawn size matched (the common
-   * case now that terminals spawn at the last measured size), no clear — and
-   * none of its `^L` echo flash — is needed.
-   *
-   * Called without a measured size, this behaves like the old API: the
-   * pending entry is consumed and the clear is always requested.
-   */
-  consumeInitialResizeClear(id: string, measuredCols?: number, measuredRows?: number): boolean {
-    const spawnSize = this.pendingInitialSpawnSizes.get(id);
-    if (!spawnSize) return false;
-    this.pendingInitialSpawnSizes.delete(id);
-    if (measuredCols === undefined || measuredRows === undefined) return true;
-    return spawnSize.cols !== measuredCols || spawnSize.rows !== measuredRows;
+  outputStream(id: string): TerminalOutputStream {
+    let stream = this.outputStreams.get(id);
+    if (!stream) {
+      stream = new TerminalOutputStream(0);
+      this.outputStreams.set(id, stream);
+    }
+    return stream;
   }
 
   async closeWorktree(worktreePath: string): Promise<void> {
@@ -482,7 +458,7 @@ export class AssistantTerminalRepositoryWriter {
     this.buffers = buffers;
     this.bufferStartOffsets = bufferStartOffsets;
     delete this.partialCommandMarkers[id];
-    this.pendingInitialSpawnSizes.delete(id);
+    this.outputStreams.delete(id);
     this.emitTabsChanged();
     if (!tab || this.activeTabByWorktree[tab.worktreePath] !== id) return;
     const next = this.tabs.find((candidate) => candidate.worktreePath === tab.worktreePath);
@@ -500,7 +476,7 @@ export class AssistantTerminalRepositoryWriter {
     );
     for (const id of removed) {
       delete this.partialCommandMarkers[id];
-      this.pendingInitialSpawnSizes.delete(id);
+      this.outputStreams.delete(id);
     }
     if (removed.size > 0) {
       this.emitTabsChanged();

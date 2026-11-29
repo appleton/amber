@@ -64,7 +64,11 @@ export interface Assistant {
   }): void;
   assistantTerminalDidOpen(tab: AssistantTerminalTab): void;
   assistantTerminalDidUpdate(params: AssistantTerminalUpdate): void;
-  assistantTerminalDidWrite(params: { terminalId: string; data: string }): void;
+  assistantTerminalDidWrite(params: {
+    terminalId: string;
+    data: string;
+    historical?: boolean;
+  }): void;
   assistantTerminalDidExit(params: { terminalId: string; exitCode?: number }): void;
   assistantTerminalDidClose(params: { terminalId: string }): void;
   jsonrpcNotify(params: any): void;

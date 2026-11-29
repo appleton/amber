@@ -68,10 +68,9 @@ describe("AssistantTerminalRepositoryWriter", () => {
       undefined,
     ]);
     expect(repo.activeTabId).toBe("terminal-1");
-    expect(repo.consumeInitialResizeClear("terminal-1")).toBe(true);
   });
 
-  it("spawns new terminals at the last measured size and skips the startup clear", async () => {
+  it("spawns new terminals at the last measured size", async () => {
     sender.mockResolvedValue(undefined);
     const seeded = new AssistantTerminalRepositoryWriter();
     seeded.terminalDidOpen(tab("seed", "/repo", "2026-05-20T09:00:00Z"));
@@ -96,23 +95,6 @@ describe("AssistantTerminalRepositoryWriter", () => {
       191,
       53,
     ]);
-    // The first fit measured the size the shell spawned at: no clear (and no
-    // `^L` flash from the compensating Ctrl+L) is needed.
-    expect(repo.consumeInitialResizeClear("terminal-1", 191, 53)).toBe(false);
-  });
-
-  it("requests the startup clear when the measured size differs from the spawn size", async () => {
-    sender
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce(tab("terminal-1", "/repo", "2026-05-20T10:00:00Z"));
-    const repo = new AssistantTerminalRepositoryWriter();
-
-    await repo.ensureTabForWorktree("/repo");
-
-    // Spawned at the 80x24 default (nothing measured yet) but the pane
-    // measured something else: the wrongly-wrapped prompt must be cleared.
-    expect(repo.consumeInitialResizeClear("terminal-1", 191, 53)).toBe(true);
-    expect(repo.consumeInitialResizeClear("terminal-1", 191, 53)).toBe(false);
   });
 
   it("creates explicit tabs, writes, resizes, and deletes through rpc", async () => {
@@ -140,26 +122,6 @@ describe("AssistantTerminalRepositoryWriter", () => {
     expect(sender).toHaveBeenNthCalledWith(3, "resizeAssistantTerminal", ["terminal-1", 100, 24]);
     expect(sender).toHaveBeenNthCalledWith(4, "deleteAssistantTerminal", ["terminal-1"]);
     expect(repo.tabs).toEqual([]);
-  });
-
-  it("marks only newly-created interactive empty terminals for initial resize clear", async () => {
-    sender
-      .mockResolvedValueOnce(tab("interactive", "/repo", "2026-05-20T10:00:00Z"))
-      .mockResolvedValueOnce(tab("command", "/repo", "2026-05-20T10:01:00Z"))
-      .mockResolvedValueOnce(tab("non-interactive", "/repo", "2026-05-20T10:02:00Z"))
-      .mockResolvedValueOnce([tab("restored", "/repo", "2026-05-20T10:03:00Z")]);
-    const repo = new AssistantTerminalRepositoryWriter();
-
-    await repo.createTab("/repo");
-    await repo.createTab("/repo", "pnpm test");
-    await repo.createTab("/repo", undefined, undefined, "nonInteractive");
-    await repo.setWorktreePath("/repo");
-
-    expect(repo.consumeInitialResizeClear("interactive")).toBe(true);
-    expect(repo.consumeInitialResizeClear("interactive")).toBe(false);
-    expect(repo.consumeInitialResizeClear("command")).toBe(false);
-    expect(repo.consumeInitialResizeClear("non-interactive")).toBe(false);
-    expect(repo.consumeInitialResizeClear("restored")).toBe(false);
   });
 
   it("tracks terminal lifecycle notifications and buffers", () => {
@@ -252,7 +214,6 @@ describe("AssistantTerminalRepositoryWriter", () => {
     expect(sender).toHaveBeenCalledWith("closeAssistantTerminalsForProject", ["/repo"]);
     expect(repo.tabs.map((candidate) => candidate.id)).toEqual(["other"]);
     expect(repo.buffers).toEqual({ other: "other buffer" });
-    expect(repo.consumeInitialResizeClear("pending")).toBe(false);
   });
 
   it("runs a command and resolves when the terminal exits", async () => {
