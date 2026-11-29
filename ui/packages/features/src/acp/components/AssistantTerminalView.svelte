@@ -29,8 +29,10 @@
   let renderedBufferEndOffset = $state(0);
   let styleRevision = $state(0);
   let lastNotifiedSize: { terminalId: string; cols: number; rows: number } | null = null;
-  // Number of replayed-buffer writes still being parsed; see writeReplayedBuffer.
-  let replayWritesInFlight = 0;
+  let renderLifetime = new AbortController();
+  let replaying = false;
+  let parsing = $state(false);
+  let renderedStream: ReturnType<typeof assistantTerminals.outputStream> | undefined;
   let resizeObserver: ResizeObserver | null = null;
   let resizeSettleTimer: number | null = null;
   // Trailing-edge debounce for container resizes. Panel open/close animations
@@ -75,14 +77,27 @@
   });
 
   $effect(() => {
-    if (!term || renderedTabId !== tab?.id) return;
-    if (renderedBufferEndOffset < bufferStartOffset || renderedBufferEndOffset > bufferEndOffset) {
+    if (!term || !tab || renderedTabId !== tab.id || parsing) return;
+    const stream = assistantTerminals.outputStream(tab.id);
+    if (
+      (renderedStream && stream !== renderedStream) ||
+      renderedBufferEndOffset < bufferStartOffset ||
+      renderedBufferEndOffset > bufferEndOffset
+    ) {
       term.reset();
-      writeReplayedBuffer(term, buffer);
-    } else if (bufferEndOffset > renderedBufferEndOffset) {
-      term.write(buffer.slice(renderedBufferEndOffset - bufferStartOffset));
+      renderedBufferEndOffset = bufferStartOffset;
     }
+    renderedStream = stream;
+    if (bufferEndOffset <= renderedBufferEndOffset) return;
+    const start = renderedBufferEndOffset;
     renderedBufferEndOffset = bufferEndOffset;
+    parsing = true;
+    const signal = renderLifetime.signal;
+    // Keep at most one outstanding range per view. Output arriving during a
+    // parse is picked up together on the next pass from the bounded buffer.
+    void writeOutput(term, tab.id, start, buffer.slice(start - bufferStartOffset)).finally(() => {
+      if (!signal.aborted) parsing = false;
+    });
   });
 
   // Focus requests are one-shot. This effect also depends on `term` and `tab`,
@@ -147,7 +162,6 @@
     await ensureTerminalFont(fontFamily, fontSize);
     if (generation !== renderGeneration || !container || tab?.id !== terminalTab.id) return;
 
-    const initialBuffer = assistantTerminals.buffers[terminalTab.id] ?? "";
     container.replaceChildren();
     const nextTerm = new Terminal({
       allowTransparency: false,
@@ -185,9 +199,8 @@
     nextTerm.onData((data) => {
       if (generation !== renderGeneration || terminalTab.exitCode !== undefined) return;
       // While a stored buffer is replaying, anything xterm emits is its answer
-      // to a replayed capability query, not user input (focus arrives after the
-      // replay); see writeReplayedBuffer.
-      if (replayWritesInFlight > 0) return;
+      // to a replayed capability query, not user input (focus arrives after the replay).
+      if (replaying) return;
       assistantTerminals
         .write(terminalTab.id, data)
         .then(() => {
@@ -219,35 +232,14 @@
       console.warn("Canvas renderer unavailable; using DOM renderer", error);
     }
     nextFit.fit();
-    // Only clear+repaint when the shell was spawned at a size other than the
-    // one just measured. The common case — terminals spawn at the repository's
-    // last measured pane size — keeps the first prompt untouched and avoids
-    // the `^L` that the compensating Ctrl+L briefly echoes while the shell is
-    // still starting up.
-    const resetStartupPrompt = assistantTerminals.consumeInitialResizeClear(
-      terminalTab.id,
-      nextTerm.cols,
-      nextTerm.rows,
-    );
     await notifySizeIfChanged(terminalTab.id, nextTerm.cols, nextTerm.rows);
     if (generation !== renderGeneration || !container || tab?.id !== terminalTab.id) {
       nextTerm.dispose();
       return;
     }
-    if (resetStartupPrompt) {
-      await assistantTerminals.clear(terminalTab.id);
-    }
-    if (generation !== renderGeneration || !container || tab?.id !== terminalTab.id) {
-      nextTerm.dispose();
-      return;
-    }
-
-    renderedBufferEndOffset = resetStartupPrompt
-      ? 0
-      : (assistantTerminals.bufferStartOffsets[terminalTab.id] ?? 0) + initialBuffer.length;
-    if (!resetStartupPrompt) {
-      writeReplayedBuffer(nextTerm, initialBuffer);
-    }
+    // Let the output effect consume the current buffer after resize. Startup
+    // bytes may contain a query the shell needs answered before its first prompt.
+    renderedBufferEndOffset = assistantTerminals.bufferStartOffsets[terminalTab.id] ?? 0;
     term = nextTerm;
     fit = nextFit;
     renderedTabId = terminalTab.id;
@@ -267,20 +259,25 @@
     }
   }
 
-  // The stored buffer includes capability queries (DA1, DECRQM, OSC 10/11, DSR,
-  // ...) that apps in the PTY sent when they started. Re-parsing the buffer into
-  // a fresh xterm makes xterm answer those queries again through onData, and the
-  // duplicate replies would land at whatever is reading the PTY now — usually a
-  // shell prompt, which renders them as typed garbage like "2026;0$y…1;2c". The
-  // querying app already got the real replies from the xterm that was live at
-  // the time, so onData output during a replay is dropped. Live writes stay
-  // unguarded: xterm parses its write queue in order, so a replay's completion
-  // callback runs before any later live chunk is parsed.
-  function writeReplayedBuffer(terminal: Terminal, data: string) {
-    replayWritesInFlight += 1;
-    terminal.write(data, () => {
-      replayWritesInFlight = Math.max(0, replayWritesInFlight - 1);
-    });
+  function writeOutput(terminal: Terminal, id: string, start: number, data: string) {
+    const signal = renderLifetime.signal;
+    return assistantTerminals.outputStream(id).render(
+      start,
+      data,
+      signal,
+      (chunk, replay) =>
+        new Promise<void>((resolve) => {
+          replaying = replay;
+          const finish = () => {
+            signal.removeEventListener("abort", finish);
+            if (!signal.aborted) replaying = false;
+            resolve();
+          };
+          // Disposing xterm discards queued writes and their callbacks.
+          signal.addEventListener("abort", finish, { once: true });
+          terminal.write(chunk, finish);
+        }),
+    );
   }
 
   async function applyTerminalStyles() {
@@ -396,9 +393,11 @@
     term?.dispose();
     term = null;
     fit = null;
-    // Disposing mid-replay discards xterm's write queue without running the
-    // completion callbacks; reset so the counter can't stay stuck above zero.
-    replayWritesInFlight = 0;
+    renderedStream = undefined;
+    parsing = false;
+    renderLifetime.abort();
+    renderLifetime = new AbortController();
+    replaying = false;
     renderedTabId = null;
     renderedBufferEndOffset = 0;
     lastNotifiedSize = null;
@@ -500,7 +499,10 @@
     };
   }
 
-  onDestroy(disposeTerminal);
+  onDestroy(() => {
+    renderGeneration += 1;
+    disposeTerminal();
+  });
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->

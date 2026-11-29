@@ -75,6 +75,9 @@ describe("AssistantTerminalView", () => {
 
   it("does not send xterm's replies to replayed capability queries back to the PTY", async () => {
     const repo = makeRepo("t1", `$ claude\r\n${CAPABILITY_QUERIES}`);
+    hostMessageSender.mockResolvedValueOnce([{ ...repo.tabs[0], buffer: repo.buffers.t1 }]);
+    delete repo.buffers.t1;
+    await repo.setWorktreePath("/workspace");
     render(Harness, { props: { repo, terminalId: "t1" } });
     await waitFor(() =>
       expect(hostMessageSender).toHaveBeenCalledWith("resizeAssistantTerminal", expect.anything()),
@@ -88,27 +91,63 @@ describe("AssistantTerminalView", () => {
     expect(ptyWrites()).toEqual([["writeAssistantTerminal", ["t1", LIVE_PROBE_REPLY]]]);
   });
 
-  it("suppresses query replies when a buffer trim jump forces a full re-write", async () => {
-    const repo = makeRepo("t1", "$ ");
-    render(Harness, { props: { repo, terminalId: "t1" } });
-    await waitFor(() =>
-      expect(hostMessageSender).toHaveBeenCalledWith("resizeAssistantTerminal", expect.anything()),
-    );
-    repo.terminalDidWrite("t1", LIVE_PROBE);
+  it("answers a startup query once across two views and a remount", async () => {
+    const repo = makeRepo("t1", "");
+    await repo.resize("previous", 191, 53);
+    hostMessageSender.mockResolvedValueOnce(repo.tabs[0]);
+    await repo.createTab("/workspace");
+    repo.terminalDidWrite("t1", "\x1b[0c");
+    const props = { repo, terminalId: "t1" };
+    const first = render(Harness, { props });
+    const second = render(Harness, { props });
     await waitFor(() => expect(ptyWrites()).toHaveLength(1));
+    expect(ptyWrites()[0]).toEqual(["writeAssistantTerminal", ["t1", "\x1b[?1;2c"]]);
+    expect(hostMessageSender).not.toHaveBeenCalledWith("clearAssistantTerminal", expect.anything());
+    first.unmount();
+    second.unmount();
 
-    // Jump the buffer window past everything rendered so far, as a large
-    // trimmed burst of output would, forcing the reset-and-rewrite path.
-    repo.bufferStartOffsets = { t1: 100_000 };
-    repo.buffers = { t1: CAPABILITY_QUERIES };
-    // Flush so the rewrite is enqueued before the probe: appended in the same
-    // batch, the probe would be part of the rewritten buffer and its reply
-    // (correctly) suppressed along with the rest.
-    await tick();
     repo.terminalDidWrite("t1", LIVE_PROBE);
+    render(Harness, { props });
     await waitFor(() => expect(ptyWrites()).toHaveLength(2));
-
     expect(ptyWrites()[1]).toEqual(["writeAssistantTerminal", ["t1", LIVE_PROBE_REPLY]]);
+  });
+
+  it("treats cold-attach scrollback as history and answers the next live query", async () => {
+    const repo = makeRepo("t1", "");
+    render(Harness, { props: { repo, terminalId: "t1" } });
+    repo.terminalDidWrite("t1", CAPABILITY_QUERIES, true);
+    repo.terminalDidWrite("t1", LIVE_PROBE);
+    await waitFor(() =>
+      expect(ptyWrites()).toEqual([["writeAssistantTerminal", ["t1", LIVE_PROBE_REPLY]]]),
+    );
+  });
+
+  it("coalesces pending output and drops pre-clear bytes before parsing the new prompt", async () => {
+    const repo = makeRepo("t1", "");
+    const original = Terminal.prototype.write;
+    let finish: (() => void) | undefined;
+    const writes = vi.spyOn(Terminal.prototype, "write").mockImplementation(function (
+      this: Terminal,
+      data,
+      done,
+    ) {
+      if (data === "hold") finish = done;
+      else original.call(this, data, done);
+    });
+    try {
+      render(Harness, { props: { repo, terminalId: "t1" } });
+      repo.terminalDidWrite("t1", "hold");
+      await waitFor(() => expect(finish).toBeDefined());
+      repo.terminalDidWrite("t1", "obsolete");
+      await tick();
+      await repo.clear("t1");
+      repo.terminalDidWrite("t1", LIVE_PROBE);
+      finish?.();
+      await waitFor(() => expect(ptyWrites()).toHaveLength(1));
+      expect(writes.mock.calls.map(([data]) => data)).toEqual(["hold", LIVE_PROBE]);
+    } finally {
+      writes.mockRestore();
+    }
   });
 
   describe("focus", () => {
