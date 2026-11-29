@@ -2,6 +2,7 @@ import type {
   ACPElicitationOutput,
   ACPElicitationParams,
   ACPNavDidChangeParams,
+  ConversationEventV2,
   LocalInferenceDidChangeParams,
 } from "@camber/helperapi/schemas";
 import type { Client, Error, Messages, Responses } from "./generics";
@@ -20,6 +21,8 @@ import type {
  * assistant instance
  */
 export interface Assistant {
+  conversationDidAppend(params: { subscriptionId: string; event: ConversationEventV2 }): void;
+  conversationResyncRequired(params: { subscriptionId?: string }): void;
   elicitation(params: ACPElicitationParams): Promise<ACPElicitationOutput>;
   /**
    * The helper's pending-approval set changed (permission prompts and
@@ -111,6 +114,8 @@ export function isError(m: AssistantResponse | AssistantError): m is AssistantEr
 // as explicit cases BEFORE consulting the table. VS Code routes helper
 // notifications in its extension process instead (see acpChatPanels.ts).
 export const HELPER_NOTIFICATION_WEBVIEW_COMMANDS = {
+  "camber/conversation/didAppend": "conversationDidAppend",
+  "camber/primary/resync": "conversationResyncRequired",
   "camber/jsonrpc/notify": "jsonrpcNotify",
   // Pushed nav state carries per-conversation liveStatus (working, waiting,
   // unread) — it is how a surface learns about turns started on OTHER

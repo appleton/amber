@@ -4,36 +4,59 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/sourcegraph/jsonrpc2"
+
+	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
-// OwnedStreamRegistry stages subscriptions until their reply is on the wire.
+const ownedStageTTL = 30 * time.Second
+
+type OwnedStreamWorker = func(context.Context, func(method string, params any) error) error
+
+// OwnedStreamRegistry tracks subscriptions scoped to authenticated sockets.
 type OwnedStreamRegistry struct {
 	mu          sync.Mutex
 	connections map[string]*ownedStreamConnection
+	stageTTL    time.Duration
 }
 
 func NewOwnedStreamRegistry() *OwnedStreamRegistry {
-	return &OwnedStreamRegistry{connections: make(map[string]*ownedStreamConnection)}
+	return &OwnedStreamRegistry{
+		connections: make(map[string]*ownedStreamConnection),
+		stageTTL:    ownedStageTTL,
+	}
 }
 
-func (r *OwnedStreamRegistry) Stage(origin, requestID, subscriptionID string, worker func(context.Context, func(method string, params any) error) error) error {
+// Stage starts a standalone v1 worker after the subscribe reply is written.
+func (r *OwnedStreamRegistry) Stage(origin, requestID, subscriptionID string, worker OwnedStreamWorker) error {
+	return r.stage(origin, requestID, subscriptionID, worker, false)
+}
+
+// StageV2 reserves a subscription until the reply is written and its origin
+// activates it. requestID is the namespaced subscribe request ID.
+func (r *OwnedStreamRegistry) StageV2(origin, requestID, subscriptionID string, worker OwnedStreamWorker) error {
+	return r.stage(origin, requestID, subscriptionID, worker, true)
+}
+
+// Activate releases a replied v2 subscription. Repeating activation on a
+// running subscription is harmless.
+func (r *OwnedStreamRegistry) Activate(origin, subscriptionID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c := r.connections[origin]
 	if c == nil || c.ctx.Err() != nil {
 		return &jsonrpc2.Error{Code: jsonrpc2.CodeInternalError, Message: "connection is closed"}
 	}
-	if c.subscriptions[subscriptionID] != nil || c.pending[requestID] != nil {
-		err := &jsonrpc2.Error{Code: -32040, Message: "subscription or request ID already in use"}
-		err.SetError(map[string]string{"reason": "ID_CONFLICT"})
-		return err
+	stream := c.subscriptions[subscriptionID]
+	if stream == nil || stream.ctx.Err() != nil || !stream.explicitActivation {
+		return ownedStreamError(methods.ConversationReasonNotFound, "subscription is unavailable")
 	}
-	ctx, cancel := context.WithCancel(c.ctx)
-	stream := &ownedStream{requestID: requestID, subscriptionID: subscriptionID, ctx: ctx, cancel: cancel, worker: worker}
-	c.subscriptions[subscriptionID] = stream
-	c.pending[requestID] = stream
+	if stream.conn == nil {
+		return ownedStreamError(methods.ConversationReasonBusy, "subscribe reply is pending")
+	}
+	r.startLocked(c, stream)
 	return nil
 }
 
@@ -47,6 +70,7 @@ func (r *OwnedStreamRegistry) Stop(origin, subscriptionID string) {
 	}
 	stream := c.subscriptions[subscriptionID]
 	stream.cancel()
+	stream.stopExpiry()
 	c.removePendingLocked(stream)
 	r.mu.Unlock()
 
@@ -56,6 +80,37 @@ func (r *OwnedStreamRegistry) Stop(origin, subscriptionID string) {
 	r.mu.Lock()
 	c.removeSubscriptionLocked(stream)
 	r.mu.Unlock()
+}
+
+func (r *OwnedStreamRegistry) stage(origin, requestID, subscriptionID string, worker OwnedStreamWorker, explicitActivation bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c := r.connections[origin]
+	if c == nil || c.ctx.Err() != nil {
+		return &jsonrpc2.Error{Code: jsonrpc2.CodeInternalError, Message: "connection is closed"}
+	}
+	if c.subscriptions[subscriptionID] != nil || c.pending[requestID] != nil {
+		return ownedStreamError(methods.ConversationReasonIDConflict, "subscription or request ID already in use")
+	}
+
+	ctx, cancel := context.WithCancel(c.ctx)
+	stream := &ownedStream{
+		requestID: requestID, subscriptionID: subscriptionID, ctx: ctx, cancel: cancel,
+		worker: worker, explicitActivation: explicitActivation,
+	}
+	// Standalone v1 has always used the reply as its only barrier.
+	if explicitActivation {
+		stream.expiry = time.AfterFunc(r.stageTTL, func() {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if !stream.started {
+				c.removeStreamLocked(stream)
+			}
+		})
+	}
+	c.subscriptions[subscriptionID] = stream
+	c.pending[requestID] = stream
+	return nil
 }
 
 func (r *OwnedStreamRegistry) attach(origin string, parent context.Context) {
@@ -74,6 +129,9 @@ func (r *OwnedStreamRegistry) detach(origin string) {
 	c := r.connections[origin]
 	delete(r.connections, origin)
 	c.cancel()
+	for _, stream := range c.subscriptions {
+		c.removeStreamLocked(stream)
+	}
 	r.mu.Unlock()
 	c.workers.Wait()
 }
@@ -88,37 +146,42 @@ func (r *OwnedStreamRegistry) finishReply(origin, requestID string, conn *jsonrp
 	stream := c.pending[requestID]
 	c.removePendingLocked(stream)
 	if !succeeded || stream.ctx.Err() != nil {
-		stream.cancel()
-		c.removeSubscriptionLocked(stream)
+		c.removeStreamLocked(stream)
 		return
 	}
+	stream.conn = conn
+	if !stream.explicitActivation {
+		r.startLocked(c, stream)
+	}
+}
+
+func (r *OwnedStreamRegistry) startLocked(c *ownedStreamConnection, stream *ownedStream) {
+	if stream.started {
+		return
+	}
+	stream.started = true
+	stream.stopExpiry()
 
 	c.workers.Go(func() {
 		defer func() {
 			r.mu.Lock()
 			defer r.mu.Unlock()
-			stream.cancel()
-			c.removeSubscriptionLocked(stream)
+			c.removeStreamLocked(stream)
 		}()
 		if stream.ctx.Err() != nil {
 			return
 		}
-		if err := stream.worker(stream.ctx, func(method string, params any) error {
-			stream.writeMu.Lock()
-			defer stream.writeMu.Unlock()
-			if err := stream.ctx.Err(); err != nil {
-				return err
-			}
-			err := conn.Notify(stream.ctx, method, params)
-			if err != nil {
-				_ = conn.Close()
-			}
-			return err
-		}); err != nil && stream.ctx.Err() == nil {
+		if err := stream.worker(stream.ctx, stream.notify); err != nil && stream.ctx.Err() == nil {
 			slog.Warn("remoteaccess: owned stream failed", "error", err)
-			_ = conn.Close()
+			_ = stream.conn.Close()
 		}
 	})
+}
+
+func ownedStreamError(reason, message string) *jsonrpc2.Error {
+	err := &jsonrpc2.Error{Code: methods.ConversationErrorCode, Message: message}
+	err.SetError(methods.ConversationErrorData{Reason: reason})
+	return err
 }
 
 type ownedStreamConnection struct {
@@ -127,6 +190,13 @@ type ownedStreamConnection struct {
 	subscriptions map[string]*ownedStream
 	pending       map[string]*ownedStream
 	workers       sync.WaitGroup
+}
+
+func (c *ownedStreamConnection) removeStreamLocked(stream *ownedStream) {
+	stream.cancel()
+	stream.stopExpiry()
+	c.removePendingLocked(stream)
+	c.removeSubscriptionLocked(stream)
 }
 
 func (c *ownedStreamConnection) removePendingLocked(stream *ownedStream) {
@@ -142,10 +212,33 @@ func (c *ownedStreamConnection) removeSubscriptionLocked(stream *ownedStream) {
 }
 
 type ownedStream struct {
-	requestID      string
-	subscriptionID string
-	ctx            context.Context
-	cancel         context.CancelFunc
-	worker         func(context.Context, func(method string, params any) error) error
-	writeMu        sync.Mutex
+	requestID          string
+	subscriptionID     string
+	ctx                context.Context
+	cancel             context.CancelFunc
+	worker             OwnedStreamWorker
+	explicitActivation bool
+	expiry             *time.Timer
+	started            bool
+	conn               *jsonrpc2.Conn
+	writeMu            sync.Mutex
+}
+
+func (s *ownedStream) stopExpiry() {
+	if s.expiry != nil {
+		s.expiry.Stop()
+	}
+}
+
+func (s *ownedStream) notify(method string, params any) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.ctx.Err(); err != nil {
+		return err
+	}
+	err := s.conn.Notify(s.ctx, method, params)
+	if err != nil {
+		_ = s.conn.Close()
+	}
+	return err
 }

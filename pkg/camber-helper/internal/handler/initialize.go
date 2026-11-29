@@ -2,14 +2,17 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime/trace"
+	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/tliron/glsp"
 	protocol "github.com/tliron/glsp/protocol_3_16"
 
@@ -17,6 +20,9 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/internal/filesystem"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpproxy"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/control"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/ownedwriter"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteaccess"
 	"github.com/appleton/camber/pkg/camber-helper/logging"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 	"github.com/appleton/camber/pkg/common/goroutine"
@@ -133,7 +139,13 @@ func (h *CamberHandler) initialize(gCtx *glsp.Context, params *protocol.Initiali
 		},
 	}
 
+	if owned := h.desktopOwned.Load(); owned != nil {
+		ret.Capabilities.Experimental = map[string]any{"conversation": owned.capability}
+	}
 	h.SetInitialized(true)
+	if h.remoteAccess != nil && h.deferRemoteStartup {
+		autoStartRemoteAccess(h.remoteAccess)
+	}
 
 	// N.B. think carefully about adding places that initialize can fail - see docs at top of method
 	return ret, nil
@@ -149,6 +161,14 @@ func (h *CamberHandler) criticalPathDependencies(gCtx *glsp.Context, params *pro
 		return err
 	}
 
+	opts, _ := params.InitializationOptions.(map[string]any)
+	if enabled, present := opts["serverOwnedConversations"]; present && enabled != false && h.serveOptions == nil {
+		h.ownedNegotiating.Store(true)
+		if h.tcpTransport || h.legacyRemoteStarted || enabled != true || opts["conversationProtocolVersion"] != float64(methods.ConversationProtocolVersion) {
+			return conversationError(methods.ConversationReasonUnsupportedVersion)
+		}
+		return h.initializeDesktopConversations(gCtx)
+	}
 	if err := h.ensureACPNavStore(gCtx.Context); err != nil {
 		return err
 	}
@@ -221,6 +241,10 @@ func acpNavDB() (string, error) {
 }
 
 func (h *CamberHandler) ensureACPNavStore(ctx context.Context) error {
+	return h.ensureNavStore(ctx, acpnav.Open)
+}
+
+func (h *CamberHandler) ensureNavStore(ctx context.Context, open func(context.Context, string) (*acpnav.Store, error)) error {
 	if h.serveOptions != nil {
 		if !h.acpNavHandler.HasStore() {
 			if h.serveOptions.StateDir == "" {
@@ -248,7 +272,7 @@ func (h *CamberHandler) ensureACPNavStore(ctx context.Context) error {
 		var acpNavStore *acpnav.Store
 		err = initializePhase(ctx, "navigation_database", func() error {
 			var openErr error
-			acpNavStore, openErr = acpnav.Open(ctx, acpNavDBName)
+			acpNavStore, openErr = open(ctx, acpNavDBName)
 			return openErr
 		})
 		if err != nil {
@@ -458,4 +482,110 @@ func toProxyAgentServerBinaries(binaries map[string]methods.ACPAgentServerBinary
 		}
 	}
 	return converted
+}
+
+type desktopConversations struct {
+	capability methods.ConversationCapability
+	primary    *PrimaryConversationStreams
+	paired     *remoteaccess.OwnedStreamRegistry
+	instance   string
+	writer     *ownedwriter.Writer
+	cancel     context.CancelFunc
+}
+
+func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context) error {
+	path, err := acpNavDB()
+	if err != nil {
+		return err
+	}
+	// The legacy opener creates the application cache directory with the
+	// user's umask. Tighten only our own default directory on first opt-in.
+	// An explicit DB path must already have a private parent.
+	if os.Getenv("CAMBER_ACP_NAV_DB_PATH") == "" {
+		dir, err := os.OpenFile(filepath.Dir(path), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+		if err != nil {
+			return err
+		}
+		info, err := dir.Stat()
+		if err == nil && info.Mode().Perm()&0077 != 0 {
+			if info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0022 != 0 {
+				err = errors.New("unsafe default navigation cache directory")
+			} else {
+				err = dir.Chmod(0700)
+			}
+		}
+		err = errors.Join(err, dir.Close())
+		if err != nil {
+			return err
+		}
+	}
+	lifetime, cancel := context.WithCancel(context.Background())
+	instance := os.Getenv("CAMBER_INSTANCE_ID")
+	if instance == "" {
+		instance = uuid.NewString()
+	}
+	mode := &desktopConversations{primary: NewPrimaryConversationStreams(lifetime), paired: remoteaccess.NewOwnedStreamRegistry(), instance: instance, cancel: cancel}
+	ready := make(chan struct{})
+	writer, err := ownedwriter.Open(path, func(canonical string) (ownedwriter.Dispatch, func(), error) {
+		store, err := acpnav.OpenOwned(lifetime, canonical)
+		if err != nil {
+			return nil, nil, err
+		}
+		id, err := store.OwnedStoreID(lifetime)
+		if err == nil {
+			err = control.RecoverOwnedWriter(lifetime, canonical, id)
+		}
+		err = errors.Join(err, store.Close())
+		if err != nil {
+			return nil, nil, err
+		}
+		stopAgent := func() {
+			if err := h.acpProxyHandler.Close(); err != nil {
+				slog.Error("failed to stop owned ACP processes", "error", err)
+			}
+		}
+		if err := h.controlHandler.SetupOwnedHost(lifetime, host, func(error) { stopAgent() }); err != nil {
+			return nil, nil, err
+		}
+		return func(ctx context.Context, r ownedwriter.Request) (json.RawMessage, error) {
+			select {
+			case <-ready:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-lifetime.Done():
+				return nil, lifetime.Err()
+			}
+			return h.dispatchDesktopCommand(ctx, r)
+		}, func() { stopAgent(); h.controlHandler.WaitOwnedTurns() }, nil
+	})
+	if err != nil {
+		cancel()
+		return err
+	}
+	mode.writer = writer
+	err = h.ensureNavStore(host.Context, func(ctx context.Context, _ string) (*acpnav.Store, error) {
+		store, err := acpnav.OpenOwnedPeer(ctx, writer.Path())
+		if err != nil {
+			return nil, err
+		}
+		id, err := store.OwnedStoreID(ctx)
+		if err != nil {
+			_ = store.Close()
+			return nil, err
+		}
+		mode.capability = methods.NewConversationCapability(id)
+		return store, nil
+	})
+	if err == nil && h.remoteAccess != nil {
+		err = h.remoteAccess.ConfigureOwnedStreams(mode.paired, mode.capability)
+	}
+	if err != nil {
+		cancel()
+		_ = writer.Close()
+		return err
+	}
+	h.remoteHub.UseOwnedDelivery()
+	h.desktopOwned.Store(mode)
+	close(ready)
+	return nil
 }

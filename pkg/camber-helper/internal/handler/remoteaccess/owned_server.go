@@ -21,6 +21,27 @@ import (
 
 const ownedDeviceID = "standalone"
 
+// ConfigureOwnedStreams enables the v2 transport for paired devices. Call
+// during helper initialization, before starting the paired listener.
+func (s *Server) ConfigureOwnedStreams(streams *OwnedStreamRegistry, capability methods.ConversationCapability) error {
+	if streams == nil || !capability.SupportsVersion(methods.ConversationProtocolVersion) || capability.StoreID == "" {
+		return errors.New("remoteaccess: paired owned transport requires a registry and v2 store capability")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.enabled || s.owned != nil || s.pairedOwned != nil {
+		return errors.New("remoteaccess: paired owned transport must be configured once before serving")
+	}
+	s.pairedOwned = &pairedOwnedTransport{streams: streams, capability: capability}
+	return nil
+}
+
+func (s *Server) pairedOwnedTransport() *pairedOwnedTransport {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pairedOwned
+}
+
 func NewOwnedServer(opts Options, streams *OwnedStreamRegistry, token, webOrigin string) (*Server, error) {
 	if streams == nil {
 		return nil, errors.New("remoteaccess: standalone server requires a stream registry")
@@ -133,6 +154,11 @@ func ownedMethodAllowed(method string) bool {
 	default:
 		return false
 	}
+}
+
+type pairedOwnedTransport struct {
+	streams    *OwnedStreamRegistry
+	capability methods.ConversationCapability
 }
 
 type ownedTransport struct {

@@ -83,6 +83,21 @@ func OpenOwned(ctx context.Context, path string) (*Store, error) {
 	return s, nil
 }
 
+// OpenOwnedPeer opens the canonical DB after the elected writer has migrated it.
+func OpenOwnedPeer(ctx context.Context, path string) (*Store, error) {
+	params := navOpenParams()
+	params.Set("mode", "rw")
+	u := url.URL{Scheme: "file", Path: path, RawQuery: params.Encode()}
+	db, err := sql.Open("sqlite3", u.String())
+	if err != nil {
+		return nil, err
+	}
+	if err := db.PingContext(ctx); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	return newNavStore(db), nil
+}
+
 // OwnedStoreID identifies the history behind a subscription cursor across restarts.
 func (s *Store) OwnedStoreID(ctx context.Context) (string, error) {
 	var id string

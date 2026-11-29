@@ -283,6 +283,7 @@ type ownedWireMessage struct {
 	ID     string          `json:"id"`
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
+	Result json.RawMessage `json:"result"`
 	Error  *jsonrpc2.Error `json:"error"`
 }
 

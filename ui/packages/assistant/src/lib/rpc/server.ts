@@ -78,6 +78,10 @@ export class WebviewRPCServer implements Assistant {
     readonly acpConversationRepo?: ACPConversationRepository,
     readonly localInferenceRepo?: LocalInferenceRepository,
     readonly acpWorktreeRepo?: Pick<ACPWorktreeRepository, "closeProject">,
+    readonly conversationStream?: Pick<
+      Assistant,
+      "conversationDidAppend" | "conversationResyncRequired"
+    >,
   ) {
     const handler = this.route.bind(this);
     win.addEventListener("message", handler);
@@ -113,6 +117,15 @@ export class WebviewRPCServer implements Assistant {
         },
       });
     }
+  }
+
+  conversationDidAppend(params: Parameters<Assistant["conversationDidAppend"]>[0]): void {
+    if (!this.conversationStream) throw new Error("Conversation subscription is unavailable");
+    this.conversationStream.conversationDidAppend(params);
+  }
+
+  conversationResyncRequired(params: Parameters<Assistant["conversationResyncRequired"]>[0]): void {
+    this.conversationStream?.conversationResyncRequired(params);
   }
 
   acpNavDidChange(params: ACPNavDidChangeParams): void {

@@ -24,7 +24,11 @@ type Pending = {
   reject: (reason: unknown) => void;
 };
 
-export type NotificationHandler = (method: string, params: unknown) => void;
+export type NotificationHandler = (
+  method: string,
+  params: unknown,
+  isCurrent: () => boolean,
+) => void;
 export type RequestHandler = (method: string, params: unknown) => Promise<unknown>;
 
 export type WsRpcStatus = "connecting" | "open" | "closed";
@@ -137,8 +141,9 @@ export class WsRpc {
       this.#outbox = [];
       for (const frame of queued) ws.send(frame);
     };
+    const isCurrent = () => this.#ws === ws && ws.readyState === WebSocket.OPEN;
     ws.onmessage = (event) => {
-      void this.#handleMessage(event.data);
+      void this.#handleMessage(event.data, isCurrent);
     };
     ws.onclose = () => {
       if (this.#ws !== ws) return;
@@ -170,7 +175,7 @@ export class WsRpc {
     this.#pending.clear();
   }
 
-  async #handleMessage(data: unknown) {
+  async #handleMessage(data: unknown, isCurrent: () => boolean) {
     if (typeof data !== "string") return;
     let msg: any;
     try {
@@ -209,7 +214,7 @@ export class WsRpc {
 
     // Server -> client notification.
     if ("method" in msg) {
-      this.#opts.onNotification(msg.method, msg.params);
+      this.#opts.onNotification(msg.method, msg.params, isCurrent);
     }
   }
 
@@ -232,6 +237,25 @@ export class WsRpc {
     });
     this.#send({ jsonrpc: "2.0", id, method, params });
     return promise;
+  }
+
+  // Owned requests belong to the negotiated socket. A later socket must
+  // subscribe anew from the consumer's last applied cursor.
+  callOnOpenSocket(method: string, params: unknown): Promise<unknown> {
+    const ws = this.#ws;
+    if (ws?.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error(CONNECTION_LOST_MESSAGE));
+    }
+    const id = this.#nextId++;
+    return new Promise((resolve, reject) => {
+      this.#pending.set(id, { resolve, reject });
+      try {
+        ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+      } catch (error) {
+        this.#pending.delete(id);
+        reject(error);
+      }
+    });
   }
 
   notify(method: string, params: unknown): void {

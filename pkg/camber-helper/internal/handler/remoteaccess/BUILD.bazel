@@ -44,6 +44,7 @@ go_test(
         "file_test.go",
         "hub_test.go",
         "owned_server_test.go",
+        "owned_paired_test.go",
         "server_test.go",
         "session_cookie_test.go",
         "sessionlog_history_test.go",

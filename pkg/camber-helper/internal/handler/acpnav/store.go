@@ -109,12 +109,16 @@ func openNavDB(ctx context.Context, uri string) (*Store, error) {
 		return nil, fmt.Errorf("migrating acp nav db: %w", migrationErr)
 	}
 
-	store := &Store{db: db, preparedWorktrees: map[string]struct{}{}, runGit: runGitCommand}
+	store := newNavStore(db)
 	if _, err := store.reconcileArchivedOrphans(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("reconciling archived sub-agents: %w", err)
 	}
 	return store, nil
+}
+
+func newNavStore(db *sql.DB) *Store {
+	return &Store{db: db, preparedWorktrees: map[string]struct{}{}, runGit: runGitCommand}
 }
 
 // runGitCommand runs git. With a nil env git inherits the helper's

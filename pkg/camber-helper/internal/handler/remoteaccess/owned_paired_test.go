@@ -1,0 +1,471 @@
+package remoteaccess
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/sourcegraph/jsonrpc2"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/tliron/glsp"
+
+	"github.com/appleton/camber/pkg/camber-helper/methods"
+)
+
+const (
+	pairedStoreID        = "87197113-4f71-4fc7-afbf-91452f9b397e"
+	pairedSubscriptionID = "3354b522-3201-4fae-bf50-76a3e339a974"
+)
+
+func TestPairedFlagOffBootstrap(t *testing.T) {
+	h := newHarness(t)
+	h.pairAndLogin()
+	resp := h.get("/api/ws-ticket")
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var body map[string]string
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	assert.Len(t, body, 1)
+	assert.NotEmpty(t, body["ticket"])
+
+	conn, _ := h.dialWS()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var result map[string]string
+	require.NoError(t, conn.Call(ctx, methods.ACPNavListMethod, struct{}{}, &result))
+	assert.Equal(t, methods.ACPNavListMethod, result["echo"])
+}
+
+func TestPairedOwnedSocketIsolation(t *testing.T) {
+	streams := NewOwnedStreamRegistry()
+	started := make(chan string, 4)
+	h := newPairedOwnedHarness(t, streams, func(origin string, req *glsp.Context) (any, bool, bool, error) {
+		return dispatchPairedOwned(streams, origin, req, func(ctx context.Context, notify func(string, any) error) error {
+			started <- origin
+			for i, kind := range []string{methods.ConversationKindTurnStarted, methods.ConversationKindApprovalRequested} {
+				if err := notify(methods.ConversationDidAppendMethod, pairedDelivery("conversation", int64(i+2), kind)); err != nil {
+					return err
+				}
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		})
+	})
+
+	h.dialVersion("", http.StatusUpgradeRequired)
+	h.dialVersion("1", http.StatusUpgradeRequired)
+	first := h.dialVersion("2", http.StatusSwitchingProtocols)
+	second := h.dialVersion("2", http.StatusSwitchingProtocols)
+	for _, socket := range []*websocket.Conn{first, second} {
+		for _, method := range []string{"camber/control/dispatch", methods.ConversationSubscribeMethod} {
+			sendOwnedRequest(t, socket, "denied", method)
+			reply := readOwnedMessage(t, socket)
+			require.NotNil(t, reply.Error)
+			assert.EqualValues(t, jsonrpc2.CodeMethodNotFound, reply.Error.Code)
+		}
+	}
+
+	subscribePaired(t, first, 0)
+	callPaired(t, second, "activate", methods.ConversationActivateSubscriptionMethod, pairedActivation())
+	assertOwnedReason(t, readOwnedMessage(t, second), methods.ConversationReasonNotFound)
+	subscribePaired(t, second, 0)
+	select {
+	case <-started:
+		t.Fatal("subscription started before activation")
+	default:
+	}
+
+	var primaryDeliveries atomic.Int32
+	h.server.opts.Hub.SetPrimary(func(_ context.Context, method string, _ any) error {
+		if method == methods.ConversationDidAppendMethod {
+			primaryDeliveries.Add(1)
+		}
+		return nil
+	})
+
+	callPaired(t, first, "activate", methods.ConversationActivateSubscriptionMethod, pairedActivation())
+	requirePairedDelivery(t, first, "activate")
+	firstOrigin := <-started
+	// Ordinary pushes still reach both paired sockets. Owned deliveries
+	// cannot reach either socket through the hub, even if published by mistake.
+	broadcast := pairedDelivery("broadcast", 4, methods.ConversationKindTurnStarted)
+	h.server.opts.Hub.NotifyAll(methods.ConversationDidAppendMethod, broadcast)
+	h.server.opts.Hub.NotifyRemotes(methods.ConversationDidAppendMethod, broadcast)
+	wrapped := h.server.opts.Hub.WrapNotify(firstOrigin, func(context.Context, string, any) error {
+		primaryDeliveries.Add(1)
+		return nil
+	})
+	assert.Error(t, wrapped(context.Background(), methods.ConversationDidAppendMethod, broadcast))
+	assert.NoError(t, wrapped(context.Background(), methods.NotifyOthersMethod, methods.NotifyOthersParams{
+		Method: methods.ConversationDidAppendMethod, Params: broadcast,
+	}))
+	h.server.opts.Hub.NotifyAll(methods.ACPApprovalsDidChangeMethod, struct{}{})
+	assert.Equal(t, methods.ACPApprovalsDidChangeMethod, readOwnedMessage(t, second).Method)
+	assert.Equal(t, methods.ACPApprovalsDidChangeMethod, readOwnedMessage(t, first).Method)
+	assert.Zero(t, primaryDeliveries.Load())
+
+	callPaired(t, first, "again", methods.ConversationActivateSubscriptionMethod, pairedActivation())
+	assert.Equal(t, "again", readOwnedMessage(t, first).ID)
+	callPaired(t, first, "stop", methods.ConversationUnsubscribeMethod, methods.ConversationUnsubscribe{SubscriptionID: pairedSubscriptionID})
+	assert.Equal(t, "stop", readOwnedMessage(t, first).ID)
+
+	callPaired(t, second, "activate", methods.ConversationActivateSubscriptionMethod, pairedActivation())
+	requirePairedDelivery(t, second, "activate")
+	secondOrigin := <-started
+	assert.NotEqual(t, firstOrigin, secondOrigin)
+	sendOwnedRequest(t, first, "still-online", "camber/hello")
+	assert.Equal(t, "still-online", readOwnedMessage(t, first).ID)
+	assert.Len(t, started, 0)
+}
+
+func TestPairedOwnedFailedSubscribeReply(t *testing.T) {
+	streams := NewOwnedStreamRegistry()
+	var starts atomic.Int32
+	staged := make(chan string, 2)
+	h := newPairedOwnedHarness(t, streams, func(origin string, req *glsp.Context) (any, bool, bool, error) {
+		result, method, params, err := dispatchPairedOwned(streams, origin, req, func(context.Context, func(string, any) error) error {
+			starts.Add(1)
+			return nil
+		})
+		if req.Method == methods.ConversationSubscribeV2Method && err == nil {
+			staged <- origin
+			var p methods.ConversationSubscribeV2
+			if err := json.Unmarshal(req.Params, &p); err != nil {
+				return nil, true, false, err
+			}
+			if p.AfterSeq == 0 {
+				return nil, true, true, ownedStreamError(methods.ConversationReasonBusy, "test refusal")
+			}
+			return make(chan struct{}), true, true, nil // Force a reply encoding failure.
+		}
+		return result, method, params, err
+	})
+	socket := h.dialVersion("2", http.StatusSwitchingProtocols)
+	params := pairedSubscribe(0)
+	callPaired(t, socket, "business-error", methods.ConversationSubscribeV2Method, params)
+	assertOwnedReason(t, readOwnedMessage(t, socket), methods.ConversationReasonBusy)
+	origin := <-staged
+	requireNoPairedStage(t, streams, origin)
+	callPaired(t, socket, "activate", methods.ConversationActivateSubscriptionMethod, pairedActivation())
+	assertOwnedReason(t, readOwnedMessage(t, socket), methods.ConversationReasonNotFound)
+
+	callPaired(t, socket, "failed-write", methods.ConversationSubscribeV2Method, pairedSubscribe(1))
+	_, _, err := socket.ReadMessage()
+	require.Error(t, err)
+	requireNoPairedStage(t, streams, <-staged)
+	assert.Zero(t, starts.Load())
+}
+
+func TestPairedOwnedStageExpiry(t *testing.T) {
+	streams := NewOwnedStreamRegistry()
+	streams.stageTTL = 100 * time.Millisecond
+	origins := make(chan string, 1)
+	var starts atomic.Int32
+	h := newPairedOwnedHarness(t, streams, func(origin string, req *glsp.Context) (any, bool, bool, error) {
+		if req.Method == methods.ConversationSubscribeV2Method {
+			origins <- origin
+		}
+		return dispatchPairedOwned(streams, origin, req, func(context.Context, func(string, any) error) error {
+			starts.Add(1)
+			return nil
+		})
+	})
+	socket := h.dialVersion("2", http.StatusSwitchingProtocols)
+	subscribePaired(t, socket, 0)
+	origin := <-origins
+	requireNoPairedStage(t, streams, origin)
+	callPaired(t, socket, "expired", methods.ConversationActivateSubscriptionMethod, pairedActivation())
+	assertOwnedReason(t, readOwnedMessage(t, socket), methods.ConversationReasonNotFound)
+	assert.Zero(t, starts.Load())
+	subscribePaired(t, socket, 2)
+	callPaired(t, socket, "activate", methods.ConversationActivateSubscriptionMethod, pairedActivation())
+	require.Nil(t, readOwnedMessage(t, socket).Error)
+	require.Eventually(t, func() bool { return starts.Load() == 1 }, time.Second, time.Millisecond)
+}
+
+func TestPairedOwnedDisconnectDuringStage(t *testing.T) {
+	streams := NewOwnedStreamRegistry()
+	staged := make(chan string, 1)
+	var starts atomic.Int32
+	h := newPairedOwnedHarness(t, streams, func(origin string, req *glsp.Context) (any, bool, bool, error) {
+		result, method, params, err := dispatchPairedOwned(streams, origin, req, func(context.Context, func(string, any) error) error {
+			starts.Add(1)
+			return nil
+		})
+		if req.Method == methods.ConversationSubscribeV2Method && err == nil {
+			staged <- origin
+			<-req.Context.Done()
+		}
+		return result, method, params, err
+	})
+	socket := h.dialVersion("2", http.StatusSwitchingProtocols)
+	callPaired(t, socket, "subscribe", methods.ConversationSubscribeV2Method, pairedSubscribe(0))
+	var origin string
+	select {
+	case origin = <-staged:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for stage")
+	}
+	require.NoError(t, socket.Close())
+	requireNoPairedStage(t, streams, origin)
+	assert.Zero(t, starts.Load())
+
+	newSocket := h.dialVersion("2", http.StatusSwitchingProtocols)
+	callPaired(t, newSocket, "activate", methods.ConversationActivateSubscriptionMethod, pairedActivation())
+	assertOwnedReason(t, readOwnedMessage(t, newSocket), methods.ConversationReasonNotFound)
+}
+
+func TestPairedOwnedBlockedWriter(t *testing.T) {
+	streams := NewOwnedStreamRegistry()
+	started, writeFailed := make(chan struct{}), make(chan error, 1)
+	payload := strings.Repeat("x", 96<<10)
+	h := newPairedOwnedHarness(t, streams, func(origin string, req *glsp.Context) (any, bool, bool, error) {
+		return dispatchPairedOwned(streams, origin, req, func(ctx context.Context, notify func(string, any) error) error {
+			// The resumed reader sends a small event, while the slow reader
+			// streams enough individually bounded rows to fill its TCP window.
+			var p methods.ConversationSubscribeV2
+			if err := json.Unmarshal(req.Params, &p); err != nil {
+				return err
+			}
+			if p.AfterSeq > 0 {
+				if err := notify(methods.ConversationDidAppendMethod, pairedDelivery(p.ConversationID, p.AfterSeq+1, methods.ConversationKindTurnStarted)); err != nil {
+					return err
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			close(started)
+			for seq := int64(2); ; seq++ {
+				event := pairedDelivery(p.ConversationID, seq, methods.ConversationKindUserMessage)
+				event.Event.Data, _ = json.Marshal(methods.ConversationUserMessage{TurnID: "turn", Text: payload, Dispatch: "start"})
+				if err := notify(methods.ConversationDidAppendMethod, event); err != nil {
+					writeFailed <- err
+					return err
+				}
+			}
+		})
+	})
+	slow := h.dialVersion("2", http.StatusSwitchingProtocols)
+	require.NoError(t, slow.UnderlyingConn().(*net.TCPConn).SetReadBuffer(4096))
+	subscribePaired(t, slow, 0)
+	callPaired(t, slow, "activate", methods.ConversationActivateSubscriptionMethod, pairedActivation())
+	requireSignal(t, started, "start the slow writer")
+
+	fast := h.dialVersion("2", http.StatusSwitchingProtocols)
+	subscribePaired(t, fast, 20)
+	callPaired(t, fast, "activate", methods.ConversationActivateSubscriptionMethod, pairedActivation())
+	var delivery methods.ConversationDeliveryV2
+	for range 2 {
+		message := readOwnedMessage(t, fast)
+		require.Nil(t, message.Error)
+		if message.Method == methods.ConversationDidAppendMethod {
+			require.NoError(t, json.Unmarshal(message.Params, &delivery))
+		} else {
+			assert.Equal(t, "activate", message.ID)
+		}
+	}
+	assert.EqualValues(t, 21, delivery.Event.Seq)
+	select {
+	case err := <-writeFailed:
+		var timeout net.Error
+		require.True(t, errors.As(err, &timeout), "expected a write deadline, got %v", err)
+		assert.True(t, timeout.Timeout())
+	case <-time.After(wsWriteTimeout + 4*time.Second):
+		t.Fatal("blocked writer had no deadline")
+	}
+	sendOwnedRequest(t, fast, "healthy", "camber/hello")
+	assert.Equal(t, "healthy", readOwnedMessage(t, fast).ID)
+}
+
+type pairedOwnedHarness struct{ *testHarness }
+
+func newPairedOwnedHarness(t *testing.T, streams *OwnedStreamRegistry, dispatch DispatchFunc) pairedOwnedHarness {
+	t.Helper()
+	h := newHarness(t)
+	require.NoError(t, h.server.ConfigureOwnedStreams(streams, methods.NewConversationCapability(pairedStoreID)))
+	h.server.opts.Dispatch = dispatch
+	// The HTTP listener is owned by the existing httptest harness.
+	h.server.mu.Lock()
+	h.server.enabled = true
+	h.server.mu.Unlock()
+	t.Cleanup(func() { assert.NoError(t, h.server.Disable()) })
+	unauth := h.get("/api/ws-ticket")
+	defer unauth.Body.Close()
+	require.Equal(t, http.StatusUnauthorized, unauth.StatusCode)
+	h.pairAndLogin()
+	return pairedOwnedHarness{h}
+}
+
+func (h pairedOwnedHarness) dialVersion(version string, wantStatus int) *websocket.Conn {
+	t := h.t
+	t.Helper()
+	resp := h.get("/api/ws-ticket")
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var ticket struct {
+		Ticket                 string                         `json:"ticket"`
+		ConversationCapability methods.ConversationCapability `json:"conversationCapability"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&ticket))
+	require.NotEmpty(t, ticket.Ticket)
+	assert.Equal(t, methods.NewConversationCapability(pairedStoreID), ticket.ConversationCapability)
+
+	query := url.Values{"ticket": {ticket.Ticket}}
+	if version != "" {
+		query.Set("conversationProtocol", version)
+	}
+	header := http.Header{"Origin": {h.http.URL}}
+	socket, upgrade, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(h.http.URL, "http")+"/api/ws?"+query.Encode(), header)
+	require.NotNil(t, upgrade, "dial error: %v", err)
+	defer upgrade.Body.Close()
+	require.Equal(t, wantStatus, upgrade.StatusCode)
+	if wantStatus != http.StatusSwitchingProtocols {
+		require.ErrorIs(t, err, websocket.ErrBadHandshake)
+		return nil
+	}
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = socket.Close() })
+	require.NoError(t, socket.SetReadDeadline(time.Now().Add(20*time.Second)))
+	return socket
+}
+
+func dispatchPairedOwned(streams *OwnedStreamRegistry, origin string, req *glsp.Context, worker OwnedStreamWorker) (any, bool, bool, error) {
+	switch req.Method {
+	case methods.ConversationSubscribeV2Method:
+		p, err := methods.DecodeConversationV2[methods.ConversationSubscribeV2](req.Params)
+		if err != nil {
+			return nil, true, false, err
+		}
+		if p.StoreID != pairedStoreID {
+			return nil, true, true, ownedStreamError(methods.ConversationReasonStaleRevision, "wrong store")
+		}
+		err = streams.StageV2(origin, req.RequestID.String(), p.SubscriptionID, worker)
+		result := methods.ConversationSubscriptionV2{
+			SubscriptionID: p.SubscriptionID, StoreID: p.StoreID, HeadSeq: p.AfterSeq,
+			Events: []methods.ConversationEventV2{},
+		}
+		if p.AfterSeq == 0 {
+			result.HeadSeq = 1
+			result.Events = append(result.Events, pairedDelivery(p.ConversationID, 1, methods.ConversationKindTurnStarted).Event)
+		}
+		return result, true, true, err
+	case methods.ConversationActivateSubscriptionMethod:
+		p, err := methods.DecodeConversationV2[methods.ConversationActivateSubscription](req.Params)
+		if err != nil {
+			return nil, true, false, err
+		}
+		return methods.ConversationEmpty{}, true, true, streams.Activate(origin, p.SubscriptionID)
+	case methods.ConversationUnsubscribeMethod:
+		p, err := methods.DecodeConversationV2[methods.ConversationUnsubscribe](req.Params)
+		if err != nil {
+			return nil, true, false, err
+		}
+		streams.Stop(origin, p.SubscriptionID)
+	}
+	return methods.ConversationEmpty{}, true, true, nil
+}
+
+func pairedSubscribe(cursor int64) methods.ConversationSubscribeV2 {
+	return methods.ConversationSubscribeV2{
+		ConversationSubscribe: methods.ConversationSubscribe{
+			SubscriptionID: pairedSubscriptionID, ConversationID: "conversation", AfterSeq: cursor,
+		},
+		StoreID: pairedStoreID,
+	}
+}
+
+func pairedActivation() methods.ConversationActivateSubscription {
+	return methods.ConversationActivateSubscription{SubscriptionID: pairedSubscriptionID}
+}
+
+func subscribePaired(t *testing.T, socket *websocket.Conn, cursor int64) {
+	t.Helper()
+	callPaired(t, socket, "subscribe", methods.ConversationSubscribeV2Method, pairedSubscribe(cursor))
+	reply := readOwnedMessage(t, socket)
+	require.Nil(t, reply.Error)
+	require.Equal(t, "subscribe", reply.ID)
+	page, err := methods.DecodeConversationV2[methods.ConversationSubscriptionV2](reply.Result)
+	require.NoError(t, err)
+	assert.Equal(t, pairedStoreID, page.StoreID)
+	assert.Equal(t, pairedSubscriptionID, page.SubscriptionID)
+	if cursor == 0 {
+		require.Len(t, page.Events, 1)
+		assert.EqualValues(t, 1, page.Events[0].Seq)
+	} else {
+		assert.Empty(t, page.Events)
+		assert.Equal(t, cursor, page.HeadSeq)
+	}
+}
+
+func callPaired(t *testing.T, socket *websocket.Conn, id, method string, params any) {
+	t.Helper()
+	require.NoError(t, socket.WriteJSON(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+}
+
+func pairedDelivery(conversationID string, seq int64, kind string) methods.ConversationDeliveryV2 {
+	data := json.RawMessage(`{"turnId":"turn"}`)
+	if kind == methods.ConversationKindApprovalRequested {
+		data = json.RawMessage(`{"generation":"generation","approval":{"agentServer":"claude","sessionId":"session","kind":"permission","id":"permission","acpPermission":{"options":[],"toolCall":{"toolCallId":"tool"}}}}`)
+	}
+	return methods.ConversationDeliveryV2{
+		SubscriptionID: pairedSubscriptionID,
+		Event: methods.ConversationEventV2{ConversationEvent: methods.ConversationEvent{
+			ConversationID: conversationID, Seq: seq, Kind: kind, At: "2026-01-01T00:00:00Z", Data: data,
+		}},
+	}
+}
+
+func requirePairedDelivery(t *testing.T, socket *websocket.Conn, replyID string) {
+	t.Helper()
+	var events []methods.ConversationEventV2
+	var replies []string
+	for range 3 {
+		message := readOwnedMessage(t, socket)
+		require.Nil(t, message.Error)
+		if message.Method == methods.ConversationDidAppendMethod {
+			var delivery methods.ConversationDeliveryV2
+			require.NoError(t, json.Unmarshal(message.Params, &delivery))
+			assert.Equal(t, pairedSubscriptionID, delivery.SubscriptionID)
+			events = append(events, delivery.Event)
+		} else {
+			replies = append(replies, message.ID)
+		}
+	}
+	assert.Equal(t, []string{replyID}, replies)
+	require.Len(t, events, 2)
+	assert.Equal(t, methods.ConversationKindTurnStarted, events[0].Kind)
+	assert.Equal(t, methods.ConversationKindApprovalRequested, events[1].Kind)
+	assert.EqualValues(t, 2, events[0].Seq)
+	assert.EqualValues(t, 3, events[1].Seq)
+	assert.Equal(t, "conversation", events[0].ConversationID)
+	assert.Equal(t, "conversation", events[1].ConversationID)
+}
+
+func assertOwnedReason(t *testing.T, reply ownedWireMessage, reason string) {
+	t.Helper()
+	require.NotNil(t, reply.Error)
+	require.NotNil(t, reply.Error.Data)
+	var data methods.ConversationErrorData
+	require.NoError(t, json.Unmarshal(*reply.Error.Data, &data))
+	assert.EqualValues(t, methods.ConversationErrorCode, reply.Error.Code)
+	assert.Equal(t, reason, data.Reason)
+}
+
+func requireNoPairedStage(t *testing.T, streams *OwnedStreamRegistry, origin string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		streams.mu.Lock()
+		defer streams.mu.Unlock()
+		c := streams.connections[origin]
+		return c == nil || (len(c.subscriptions) == 0 && len(c.pending) == 0)
+	}, 3*time.Second, time.Millisecond)
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 
 	"github.com/tliron/glsp"
 
@@ -80,6 +81,7 @@ func (c *remoteClient) run(notify glsp.NotifyFunc) {
 // requests stay on their originating connection; anything every surface must
 // see travels as pushed state (nav didChange, approvals didChange) instead.
 type Hub struct {
+	owned         atomic.Bool
 	mu            sync.Mutex
 	primaryNotify glsp.NotifyFunc
 	remotes       map[string]*remoteClient
@@ -87,6 +89,14 @@ type Hub struct {
 
 func NewHub() *Hub {
 	return &Hub{remotes: map[string]*remoteClient{}}
+}
+
+// UseOwnedDelivery disables legacy transcript and pending-card delivery once
+// the negotiated subscription endpoints own these events.
+func (h *Hub) UseOwnedDelivery() { h.owned.Store(true) }
+
+func (h *Hub) legacyDelivery(method string) bool {
+	return h.owned.Load() && (method == methods.JSONRPCNotifyMethod || method == methods.ACPApprovalsDidChangeMethod)
 }
 
 // SetPrimary records the primary connection's raw notify function. Call this
@@ -138,6 +148,12 @@ func (h *Hub) RemoteCount() int {
 // already rendered locally (e.g. the user message of a prompt).
 func (h *Hub) WrapNotify(originID string, orig glsp.NotifyFunc) glsp.NotifyFunc {
 	return func(ctx context.Context, method string, params any) error {
+		if h.legacyDelivery(method) {
+			return nil
+		}
+		if method == methods.ConversationDidAppendMethod {
+			return errors.New("remoteaccess: conversation delivery requires a subscription endpoint")
+		}
 		if method == methods.NotifyOthersMethod {
 			relay, ok := params.(methods.NotifyOthersParams)
 			if !ok {
@@ -153,6 +169,9 @@ func (h *Hub) WrapNotify(originID string, orig glsp.NotifyFunc) glsp.NotifyFunc 
 }
 
 func (h *Hub) fanOutNotify(originID string, method string, params any) {
+	if method == methods.ConversationDidAppendMethod || h.legacyDelivery(method) {
+		return
+	}
 	h.mu.Lock()
 	primary := h.primaryNotify
 	clients := make([]*remoteClient, 0, len(h.remotes))
@@ -179,6 +198,9 @@ func (h *Hub) fanOutNotify(originID string, method string, params any) {
 // didChange set) that must reach every surface, including the one that
 // triggered the underlying change.
 func (h *Hub) NotifyAll(method string, params any) {
+	if method == methods.ConversationDidAppendMethod || h.legacyDelivery(method) {
+		return
+	}
 	h.mu.Lock()
 	primary := h.primaryNotify
 	clients := make([]*remoteClient, 0, len(h.remotes))
@@ -207,6 +229,9 @@ func (h *Hub) NotifyRemotes(method string, params any) {
 // excludeID. The SessionLog calls this under its own lock so a Resume replay
 // and subsequent live events cannot interleave out of order per client.
 func (h *Hub) enqueueRemotesExcept(excludeID string, msg notifyMsg) {
+	if msg.method == methods.ConversationDidAppendMethod || h.legacyDelivery(msg.method) {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for id, c := range h.remotes {
@@ -220,6 +245,9 @@ func (h *Hub) enqueueRemotesExcept(excludeID string, msg notifyMsg) {
 // enqueueTo queues a notification for one remote client, reporting whether
 // the client is still registered.
 func (h *Hub) enqueueTo(id string, msg notifyMsg) bool {
+	if h.legacyDelivery(msg.method) {
+		return false
+	}
 	h.mu.Lock()
 	c := h.remotes[id]
 	h.mu.Unlock()
@@ -232,6 +260,9 @@ func (h *Hub) enqueueTo(id string, msg notifyMsg) bool {
 
 // NotifyPrimary sends a notification to the primary connection only.
 func (h *Hub) NotifyPrimary(ctx context.Context, method string, params any) {
+	if h.legacyDelivery(method) {
+		return
+	}
 	h.mu.Lock()
 	primary := h.primaryNotify
 	h.mu.Unlock()

@@ -13,6 +13,12 @@ import (
 func (h *CamberHandler) shutdown(context *glsp.Context) error {
 	h.receivedShutdown.Store(true)
 
+	if mode := h.desktopOwned.Load(); mode != nil {
+		mode.cancel()
+		if err := mode.writer.Close(); err != nil {
+			slog.Error("owned writer shutdown", "err", err)
+		}
+	}
 	for _, closable := range h.cleanupFns {
 		if err := closable(); err != nil {
 			slog.Error("cleanup function errored", "err", err)

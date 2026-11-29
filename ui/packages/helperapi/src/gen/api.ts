@@ -66,14 +66,52 @@ import type {
   CloseSessionResponse,
   ControlDispatchParams,
   ConversationAck,
+  ConversationActivateSubscription,
+  ConversationAgentAuthenticate,
+  ConversationAgentHistory,
+  ConversationAgentHistoryResult,
+  ConversationAgentOperation,
+  ConversationAgentOperationResult,
+  ConversationAgentState,
+  ConversationAgentStateResult,
+  ConversationBeginUpload,
   ConversationCancel,
+  ConversationCancelTurn,
+  ConversationConfigure,
+  ConversationDebugRead,
+  ConversationDebugReadResult,
+  ConversationDebugSetCapture,
+  ConversationDebugState,
+  ConversationDebugTarget,
   ConversationEmpty,
+  ConversationFinishUpload,
+  ConversationFinishUploadResult,
+  ConversationGoalAction,
   ConversationListResult,
+  ConversationMCPChange,
+  ConversationMCPSettings,
+  ConversationManage,
+  ConversationMarkRead,
+  ConversationOpen,
+  ConversationOpenResult,
+  ConversationOverview,
+  ConversationOverviewResult,
+  ConversationReadPayload,
+  ConversationReadPayloadResult,
+  ConversationRename,
   ConversationRespond,
+  ConversationRetry,
   ConversationSend,
+  ConversationSendBlocks,
+  ConversationSetPresence,
+  ConversationStageHandoff,
   ConversationSubscribe,
+  ConversationSubscribeV2,
   ConversationSubscription,
+  ConversationSubscriptionV2,
   ConversationUnsubscribe,
+  ConversationUpdateQueue,
+  ConversationWriteUpload,
   DeleteSecretOutput,
   DeleteSecretParams,
   DeleteSessionResponse,
@@ -109,6 +147,7 @@ import type {
   MCPServersTestConnectionParams,
   MCPServersUpsertOutput,
   MCPServersUpsertParams,
+  MCPSettingsResponse,
   SearchFilesOutput,
   SearchFilesParams,
   SessionRenameResponse,
@@ -581,6 +620,70 @@ export const camberControlDispatch = async (
     controlDispatchParams,
   );
 };
+export const camberConversationActivateSubscription = async (
+  conversationActivateSubscription: NonReadonly<ConversationActivateSubscription>,
+): Promise<ConversationEmpty> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/activateSubscription"),
+    conversationActivateSubscription,
+  );
+};
+export const camberConversationAgentAuthenticate = async (
+  conversationAgentAuthenticate: NonReadonly<ConversationAgentAuthenticate>,
+): Promise<ConversationAgentOperationResult> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/agent/authenticate"),
+    conversationAgentAuthenticate,
+  );
+};
+export const camberConversationAgentHistory = async (
+  conversationAgentHistory: NonReadonly<ConversationAgentHistory>,
+): Promise<ConversationAgentHistoryResult> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/agent/history"),
+    conversationAgentHistory,
+  );
+};
+export const camberConversationAgentLogout = async (
+  conversationAgentOperation: NonReadonly<ConversationAgentOperation>,
+): Promise<ConversationAgentOperationResult> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/agent/logout"),
+    conversationAgentOperation,
+  );
+};
+export const camberConversationAgentRefreshConfig = async (
+  conversationAgentState: NonReadonly<ConversationAgentState>,
+): Promise<ConversationAgentStateResult> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/agent/refreshConfig"),
+    conversationAgentState,
+  );
+};
+export const camberConversationAgentRestart = async (
+  conversationAgentOperation: NonReadonly<ConversationAgentOperation>,
+): Promise<ConversationAgentOperationResult> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/agent/restart"),
+    conversationAgentOperation,
+  );
+};
+export const camberConversationAgentState = async (
+  conversationAgentState: NonReadonly<ConversationAgentState>,
+): Promise<ConversationAgentStateResult> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/agent/state"),
+    conversationAgentState,
+  );
+};
+export const camberConversationBeginUpload = async (
+  conversationBeginUpload: NonReadonly<ConversationBeginUpload>,
+): Promise<ConversationEmpty> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/beginUpload"),
+    conversationBeginUpload,
+  );
+};
 /**
  * Requests cancellation of a specific turn.
  */
@@ -592,6 +695,62 @@ export const camberConversationCancel = async (
     conversationCancel,
   );
 };
+export const camberConversationCancelTurn = async (
+  conversationCancelTurn: NonReadonly<ConversationCancelTurn>,
+): Promise<ConversationAck> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/cancelTurn"),
+    conversationCancelTurn,
+  );
+};
+export const camberConversationConfigure = async (
+  conversationConfigure: NonReadonly<ConversationConfigure>,
+): Promise<ConversationAck> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/configure"),
+    conversationConfigure,
+  );
+};
+export const camberConversationDebugClear = async (
+  conversationDebugTarget: NonReadonly<ConversationDebugTarget>,
+): Promise<ConversationDebugState> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/debug/clear"),
+    conversationDebugTarget,
+  );
+};
+export const camberConversationDebugRead = async (
+  conversationDebugRead: NonReadonly<ConversationDebugRead>,
+): Promise<ConversationDebugReadResult> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/debug/read"),
+    conversationDebugRead,
+  );
+};
+export const camberConversationDebugSetCapture = async (
+  conversationDebugSetCapture: NonReadonly<ConversationDebugSetCapture>,
+): Promise<ConversationDebugState> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/debug/setCapture"),
+    conversationDebugSetCapture,
+  );
+};
+export const camberConversationFinishUpload = async (
+  conversationFinishUpload: NonReadonly<ConversationFinishUpload>,
+): Promise<ConversationFinishUploadResult> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/finishUpload"),
+    conversationFinishUpload,
+  );
+};
+export const camberConversationGoalAction = async (
+  conversationGoalAction: NonReadonly<ConversationGoalAction>,
+): Promise<ConversationAck> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/goalAction"),
+    conversationGoalAction,
+  );
+};
 /**
  * Lists server-owned conversations.
  */
@@ -599,6 +758,67 @@ export const camberConversationList = async (
   conversationEmpty: NonReadonly<ConversationEmpty>,
 ): Promise<ConversationListResult> => {
   return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/conversation/list"), conversationEmpty);
+};
+export const camberConversationManage = async (
+  conversationManage: NonReadonly<ConversationManage>,
+): Promise<ConversationAck> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/manage"),
+    conversationManage,
+  );
+};
+export const camberConversationMarkRead = async (
+  conversationMarkRead: NonReadonly<ConversationMarkRead>,
+): Promise<ConversationAck> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/markRead"),
+    conversationMarkRead,
+  );
+};
+export const camberConversationMcpChange = async (
+  conversationMCPChange: NonReadonly<ConversationMCPChange>,
+): Promise<ConversationAck> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/mcpChange"),
+    conversationMCPChange,
+  );
+};
+export const camberConversationMcpSettings = async (
+  conversationMCPSettings: NonReadonly<ConversationMCPSettings>,
+): Promise<MCPSettingsResponse> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/mcpSettings"),
+    conversationMCPSettings,
+  );
+};
+export const camberConversationOpen = async (
+  conversationOpen: NonReadonly<ConversationOpen>,
+): Promise<ConversationOpenResult> => {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/conversation/open"), conversationOpen);
+};
+export const camberConversationOverview = async (
+  conversationOverview: NonReadonly<ConversationOverview>,
+): Promise<ConversationOverviewResult> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/overview"),
+    conversationOverview,
+  );
+};
+export const camberConversationReadPayload = async (
+  conversationReadPayload: NonReadonly<ConversationReadPayload>,
+): Promise<ConversationReadPayloadResult> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/readPayload"),
+    conversationReadPayload,
+  );
+};
+export const camberConversationRename = async (
+  conversationRename: NonReadonly<ConversationRename>,
+): Promise<ConversationAck> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/rename"),
+    conversationRename,
+  );
 };
 /**
  * Answers a pending approval by request sequence.
@@ -611,6 +831,14 @@ export const camberConversationRespond = async (
     conversationRespond,
   );
 };
+export const camberConversationRetry = async (
+  conversationRetry: NonReadonly<ConversationRetry>,
+): Promise<ConversationAck> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/retry"),
+    conversationRetry,
+  );
+};
 /**
  * Submits an idempotent user message.
  */
@@ -618,6 +846,30 @@ export const camberConversationSend = async (
   conversationSend: NonReadonly<ConversationSend>,
 ): Promise<ConversationAck> => {
   return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/conversation/send"), conversationSend);
+};
+export const camberConversationSendBlocks = async (
+  conversationSendBlocks: NonReadonly<ConversationSendBlocks>,
+): Promise<ConversationAck> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/sendBlocks"),
+    conversationSendBlocks,
+  );
+};
+export const camberConversationSetPresence = async (
+  conversationSetPresence: NonReadonly<ConversationSetPresence>,
+): Promise<ConversationEmpty> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/setPresence"),
+    conversationSetPresence,
+  );
+};
+export const camberConversationStageHandoff = async (
+  conversationStageHandoff: NonReadonly<ConversationStageHandoff>,
+): Promise<ConversationAck> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/stageHandoff"),
+    conversationStageHandoff,
+  );
 };
 /**
  * Subscribes after an exclusive sequence and returns the first page.
@@ -630,6 +882,14 @@ export const camberConversationSubscribe = async (
     conversationSubscribe,
   );
 };
+export const camberConversationSubscribeV2 = async (
+  conversationSubscribeV2: NonReadonly<ConversationSubscribeV2>,
+): Promise<ConversationSubscriptionV2> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/subscribeV2"),
+    conversationSubscribeV2,
+  );
+};
 /**
  * Stops an owned subscription on this connection.
  */
@@ -639,6 +899,22 @@ export const camberConversationUnsubscribe = async (
   return await runtime.jsonrpcCall(
     toJsonrpcMethod("/camber/conversation/unsubscribe"),
     conversationUnsubscribe,
+  );
+};
+export const camberConversationUpdateQueue = async (
+  conversationUpdateQueue: NonReadonly<ConversationUpdateQueue>,
+): Promise<ConversationAck> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/updateQueue"),
+    conversationUpdateQueue,
+  );
+};
+export const camberConversationWriteUpload = async (
+  conversationWriteUpload: NonReadonly<ConversationWriteUpload>,
+): Promise<ConversationEmpty> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/writeUpload"),
+    conversationWriteUpload,
   );
 };
 /**

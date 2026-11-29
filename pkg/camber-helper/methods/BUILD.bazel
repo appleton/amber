@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "methods",
@@ -15,6 +15,11 @@ go_library(
         "client_origin.go",
         "control.go",
         "conversation.go",
+        "conversation_events_v2.go",
+        "conversation_openapi.go",
+        "conversation_unions.go",
+        "conversation_v2.go",
+        "conversation_validation.go",
         "doc.go",
         "elicitation.go",
         "environment.go",
@@ -29,6 +34,7 @@ go_library(
         "local_inference.go",
         "mcp_oauth.go",
         "mcp_servers.go",
+        "owned_agent.go",
         "remote_access.go",
         "remote_terminal.go",
         "runtime_files.go",
@@ -46,5 +52,16 @@ go_library(
         "@com_github_coder_acp_go_sdk//:acp-go-sdk",
         "@com_github_danielgtaylor_huma_v2//:huma",
         "@com_github_pkg_errors//:errors",
+    ],
+)
+
+go_test(
+    name = "methods_test",
+    srcs = ["conversation_v2_test.go"],
+    embed = [":methods"],
+    deps = [
+        "@com_github_danielgtaylor_huma_v2//:huma",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

@@ -19,6 +19,8 @@ import (
 )
 
 type Server struct {
+	ownedWakeMu      sync.Mutex
+	ownedWake        chan struct{}
 	store            *Store
 	agentServerStore AgentServerStore
 	stateFilter      func(methods.ACPNavState) methods.ACPNavState

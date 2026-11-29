@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,10 +13,12 @@ import (
 	"sync/atomic"
 
 	"github.com/google/uuid"
+	"github.com/mattn/go-sqlite3"
 	"github.com/tliron/glsp"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpproxy"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/approvals"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
@@ -25,25 +28,64 @@ func (s *Service) SetupOwned(ctx context.Context) {
 	// Standalone provisioning needs to see every row, including rows hidden
 	// by the desktop host filter, to reject seed ID collisions.
 	s.nav.SetStateFilter(nil)
-	s.owned.ctx = ctx
-	s.owned.g = &glsp.Context{Context: ctx, Notify: func(context.Context, string, any) error { return nil },
+	g := &glsp.Context{Context: ctx, Notify: func(context.Context, string, any) error { return nil },
 		Call: func(context.Context, string, any, any) error {
 			return errors.New("standalone client calls are unavailable")
 		}}
+	s.setupOwned(ctx, g)
+}
+
+// SetupOwnedHost installs the elected driver on the helper lifetime, retaining
+// the host filter and real GLSP callbacks. onFault must retire and reap owned
+// agent processes; it runs outside ACP and approval callback locks.
+func (s *Service) SetupOwnedHost(ctx context.Context, host *glsp.Context, onFault func(error)) error {
+	if host == nil || onFault == nil {
+		return errors.New("owned host requires host services and a fault handler")
+	}
+	ctx, s.owned.cancel = context.WithCancelCause(ctx)
+	s.owned.onFault = onFault
+	g := *host
+	g.Context = ctx
+	s.setupOwned(ctx, &g)
+	return nil
+}
+
+func (s *Service) setupOwned(ctx context.Context, g *glsp.Context) {
+	s.owned.ctx, s.owned.g = ctx, g
 	if agent, ok := s.agent.(interface {
 		SetOwnedCapture(func(string, string, json.RawMessage) error)
 	}); ok {
-		agent.SetOwnedCapture(s.captureOwned)
+		agent.SetOwnedCapture(func(agent, session string, frame json.RawMessage) error {
+			if err := context.Cause(ctx); err != nil {
+				return err
+			}
+			err := s.captureOwned(agent, session, frame)
+			return s.owned.checkWrite(err)
+		})
 	}
 	if agent, ok := s.agent.(interface{ ApprovalStore() *approvals.Store }); ok {
 		s.owned.approvals = agent.ApprovalStore()
 		if s.owned.approvals != nil {
-			s.owned.approvals.SetOwnedHooks(s.requestOwnedApproval, s.abandonOwnedApproval)
+			s.owned.approvals.SetOwnedHooks(func(card methods.ACPApproval, prev approvals.OwnedRequest) (approvals.OwnedRequest, error) {
+				if err := context.Cause(ctx); err != nil {
+					return approvals.OwnedRequest{}, err
+				}
+				req, err := s.requestOwnedApproval(card, prev)
+				var storage *ownedPersistenceFailure
+				if errors.As(err, &storage) {
+					err = s.owned.checkWrite(err)
+				}
+				return req, err
+			}, func(req approvals.OwnedRequest) error { return s.owned.checkWrite(s.abandonOwnedApproval(req)) })
 		}
 	}
 }
 
 type ownedDriver struct {
+	cancel    context.CancelCauseFunc
+	onFault   func(error)
+	faultOnce sync.Once
+	turns     sync.WaitGroup
 	approvals *approvals.Store
 	ctx       context.Context
 	g         *glsp.Context
@@ -53,12 +95,20 @@ type ownedDriver struct {
 	staging   map[string]map[string][]json.RawMessage // agent -> session -> frames during seed
 }
 
+// WaitOwnedTurns drains settlement after admissions stop and the helper cancels its lifetime.
+func (s *Service) WaitOwnedTurns() { s.owned.turns.Wait() }
+
 type sessionKey struct{ agent, session string }
 type ownedTurn struct {
 	permissionsOpen atomic.Bool
 	session         sessionKey
 	id              string
-	queue           []methods.ConversationSend
+	queue           []ownedPrompt
+}
+
+type ownedPrompt struct {
+	methods.ConversationSend
+	instance string
 }
 
 func ownedError(reason, message string) *jsonrpc2.WireError {
@@ -69,15 +119,43 @@ func ownedError(reason, message string) *jsonrpc2.WireError {
 
 func invalidOwned(message string) error { return &jsonrpc2.WireError{Code: -32602, Message: message} }
 
+// The wire error preserves standalone v1, while the cause lets the elected
+// driver distinguish a full volume at the raw tap and approval hooks.
+type ownedPersistenceFailure struct {
+	wire  *jsonrpc2.WireError
+	cause error
+}
+
+func (e *ownedPersistenceFailure) Error() string   { return e.wire.Error() }
+func (e *ownedPersistenceFailure) Unwrap() []error { return []error{e.wire, e.cause} }
+
 func ownedStorageError(err error) error {
 	if errors.Is(err, acpnav.ErrOwnedNotFound) {
 		return ownedError("NOT_FOUND", "Owned conversation not found")
 	}
 	slog.Error("control: owned conversation persistence failed", "error", err)
-	return &jsonrpc2.WireError{Code: -32603, Message: err.Error()}
+	return &ownedPersistenceFailure{wire: &jsonrpc2.WireError{Code: -32603, Message: err.Error()}, cause: err}
+}
+
+// Once a durable boundary fails no callback may close or promote this turn.
+func (d *ownedDriver) checkWrite(err error) error {
+	if err == nil || d.cancel == nil || errors.Is(err, acpnav.ErrOwnedNotFound) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	d.faultOnce.Do(func() {
+		var sqlite sqlite3.Error
+		var fault error = &jsonrpc2.WireError{Code: -32603, Message: "Owned storage failed; restart and recover before issuing commands"}
+		if errors.As(err, &sqlite) && sqlite.Code == sqlite3.ErrFull {
+			fault = ownedError("STORAGE_FULL", "Owned storage is full")
+		}
+		d.cancel(fault)
+		go d.onFault(fault)
+	})
+	return context.Cause(d.ctx)
 }
 
 type ownedReceipt struct {
+	driver    *ownedDriver
 	command   methods.ConversationCommand
 	digest    string
 	ack       methods.ConversationAck
@@ -86,12 +164,15 @@ type ownedReceipt struct {
 
 // beginOwned returns with the conversation lock held only for a new command.
 func (s *Service) beginOwned(ctx context.Context, c methods.ConversationCommand, method string, params any) (ownedReceipt, func(), error) {
-	r := ownedReceipt{command: c}
+	r := ownedReceipt{command: c, driver: &s.owned}
 	if c.ConversationID == "" || len(c.CommandID) != 36 || uuid.Validate(c.CommandID) != nil {
 		return r, nil, invalidOwned("Invalid conversationId or commandId")
 	}
 	if s.owned.ctx == nil {
 		return r, nil, &jsonrpc2.WireError{Code: -32603, Message: "Owned service is not initialized"}
+	}
+	if err := context.Cause(s.owned.ctx); err != nil {
+		return r, nil, err
 	}
 	raw, err := json.Marshal(params)
 	if err != nil {
@@ -100,6 +181,10 @@ func (s *Service) beginOwned(ctx context.Context, c methods.ConversationCommand,
 	r.digest = fmt.Sprintf("%x", sha256.Sum256(append([]byte(method+"\x00"), raw...)))
 	unlock, err := s.lockConversation(ctx, c.ConversationID)
 	if err != nil {
+		return r, nil, err
+	}
+	if err := context.Cause(s.owned.ctx); err != nil {
+		unlock()
 		return r, nil, err
 	}
 	var found bool
@@ -123,6 +208,9 @@ func (s *Service) beginOwned(ctx context.Context, c methods.ConversationCommand,
 	})
 	if err != nil {
 		unlock()
+		if fault := s.owned.checkWrite(err); s.owned.ctx.Err() != nil {
+			return r, nil, fault
+		}
 		return r, nil, ownedStorageError(err)
 	}
 	if found {
@@ -136,6 +224,9 @@ func (s *Service) beginOwned(ctx context.Context, c methods.ConversationCommand,
 }
 
 func (r *ownedReceipt) save(tx *acpnav.OwnedTx, seq int64) error {
+	if err := context.Cause(r.driver.ctx); err != nil {
+		return err
+	}
 	state := "ok"
 	r.ack = methods.ConversationAck{CommandID: r.command.CommandID, Seq: seq}
 	var result any = r.ack
@@ -153,6 +244,9 @@ func (r *ownedReceipt) save(tx *acpnav.OwnedTx, seq int64) error {
 
 func (r *ownedReceipt) result(err error) (methods.ConversationAck, error) {
 	if err != nil {
+		if fault := r.driver.checkWrite(err); r.driver.ctx.Err() != nil {
+			return methods.ConversationAck{}, fault
+		}
 		return methods.ConversationAck{}, ownedStorageError(err)
 	}
 	if r.rejection != nil {
@@ -184,7 +278,7 @@ func (s *Service) OwnedSend(ctx context.Context, p *methods.ConversationSend) (m
 	defer unlock()
 	v, err := s.view(ctx, p.ConversationID, s.owned.g)
 	if err != nil {
-		return r.result(err)
+		return methods.ConversationAck{}, ownedStorageError(err)
 	}
 	current, _ := s.owned.live.Load(p.ConversationID)
 	busy := current != nil
@@ -212,13 +306,14 @@ func (s *Service) OwnedSend(ctx context.Context, p *methods.ConversationSend) (m
 		return r.save(tx, seq)
 	})
 	if err == nil && r.rejection == nil {
+		prompt := ownedPrompt{ConversationSend: *p, instance: acpproxy.ControlInstance(ctx)}
 		if busy {
 			t := current.(*ownedTurn)
-			t.queue = append(t.queue, *p)
+			t.queue = append(t.queue, prompt)
 		} else {
 			t := &ownedTurn{}
 			s.owned.live.Store(v.ID, t)
-			s.startOwnedLocked(v, *p, t)
+			s.startOwnedLocked(v, prompt, t)
 		}
 	}
 	return r.result(err)
@@ -235,9 +330,15 @@ func appendStart(tx *acpnav.OwnedTx, p methods.ConversationSend) (int64, error) 
 	return tx.Append("userMessage", methods.ConversationUserMessage{CommandID: p.CommandID, Text: p.Text, TurnID: turn, Dispatch: p.Dispatch})
 }
 
-func (s *Service) startOwnedLocked(v View, p methods.ConversationSend, t *ownedTurn) {
+func (s *Service) startOwnedLocked(v View, p ownedPrompt, t *ownedTurn) {
 	ctx, g := s.owned.ctx, s.owned.g
+	if p.instance != "" {
+		ctx = acpproxy.WithControlInstance(ctx, p.instance)
+	}
 	t.id = v.ID + "/" + p.CommandID
+	if ctx.Err() != nil {
+		return
+	}
 	err := s.checkPromptEscalation(ctx, v, "", "sending to", g)
 	if err == nil {
 		err = s.restoreOwnedBinding(ctx, &v)
@@ -245,9 +346,18 @@ func (s *Service) startOwnedLocked(v View, p methods.ConversationSend, t *ownedT
 	if err == nil {
 		t.session = sessionKey{v.AgentServer, v.SessionID}
 		t.permissionsOpen.Store(true)
-		err = s.launchTurn(ctx, &v, Args{ConversationID: v.ID, RequestID: p.CommandID, Text: p.Text}, g, func(done View) { s.finishOwnedLocked(done, t) })
+		s.owned.turns.Add(1)
+		err = s.launchTurn(ctx, &v, Args{ConversationID: v.ID, RequestID: p.CommandID, Text: p.Text}, g, func(done View) { defer s.owned.turns.Done(); s.finishOwnedLocked(done, t) })
+		if err != nil {
+			s.owned.turns.Done()
+		}
 	}
 	if err != nil {
+		var sqlite sqlite3.Error
+		if s.owned.cancel != nil && (errors.As(err, &sqlite) || errors.Is(err, sql.ErrConnDone)) {
+			s.owned.checkWrite(err)
+			return
+		}
 		v.Status = "failed"
 		v.Error = s.redactError(err).Error()
 		v.TurnID = t.id
@@ -260,6 +370,7 @@ func (s *Service) finishOwnedLocked(v View, t *ownedTurn) {
 		return
 	} // restart recovery closes this turn
 	if err := s.closePermissionsLocked(t); err != nil {
+		s.owned.checkWrite(err)
 		return
 	} // recovery closes the turn after a failed durable write
 	end := methods.ConversationTurnEnded{TurnID: t.id, Status: v.Status}
@@ -278,15 +389,16 @@ func (s *Service) finishOwnedLocked(v View, t *ownedTurn) {
 			return err
 		}
 		if len(t.queue) > 0 {
-			if _, err := appendQueue(tx, t.queue[0], "started"); err != nil {
+			if _, err := appendQueue(tx, t.queue[0].ConversationSend, "started"); err != nil {
 				return err
 			}
-			_, err := appendStart(tx, t.queue[0])
+			_, err := appendStart(tx, t.queue[0].ConversationSend)
 			return err
 		}
 		return nil
 	})
 	if err != nil {
+		s.owned.checkWrite(err)
 		ownedStorageError(err)
 		return
 	}
@@ -315,6 +427,9 @@ func (s *Service) OwnedCancel(ctx context.Context, p *methods.ConversationCancel
 	err = s.nav.OwnedWrite(ctx, p.ConversationID, func(tx *acpnav.OwnedTx) error {
 		if r.rejection != nil {
 			return r.save(tx, 0)
+		}
+		if err := context.Cause(s.owned.ctx); err != nil {
+			return err
 		}
 		return tx.PutReceipt(p.CommandID, r.digest, "pending", nil)
 	})

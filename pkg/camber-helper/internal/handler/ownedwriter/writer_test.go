@@ -1,0 +1,143 @@
+package ownedwriter
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/appleton/camber/pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2"
+	"github.com/stretchr/testify/require"
+)
+
+func TestForwardSourceAndElect(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nav.db")
+	calls := make(chan Request, 1)
+	expected := &jsonrpc2.WireError{Code: -32040, Message: "denied"}
+	expected.SetError(map[string]string{"reason": "FORBIDDEN"})
+	owner, err := Open(path, func(string) (Dispatch, func(), error) {
+		return func(_ context.Context, r Request) (json.RawMessage, error) { calls <- r; return nil, expected }, func() {}, nil
+	})
+	require.NoError(t, err)
+	defer owner.Close()
+	alias := filepath.Join(t.TempDir(), "alias")
+	require.NoError(t, os.Symlink(path, alias))
+	starts := 0
+	follower, err := Open(alias, func(p string) (Dispatch, func(), error) {
+		starts++
+		return func(context.Context, Request) (json.RawMessage, error) { return json.RawMessage("true"), nil }, func() {}, nil
+	})
+	require.NoError(t, err)
+	defer follower.Close()
+	req := Request{Source: Source{Instance: "second", Endpoint: "window/3", Principal: "caller/parent", Workspace: "worktree", AgentConfig: "pool"}, Method: "send", Params: json.RawMessage(`{"text":"hello"}`)}
+	invalid := req
+	invalid.Source.Principal = ""
+	_, err = follower.Call(t.Context(), invalid)
+	require.Error(t, err)
+	require.Empty(t, calls)
+	_, err = follower.Call(t.Context(), req)
+	var wire *jsonrpc2.WireError
+	require.ErrorAs(t, err, &wire)
+	require.Equal(t, expected, wire)
+	require.Equal(t, req, <-calls)
+	require.Zero(t, starts)
+	require.NoError(t, owner.Close())
+	result, err := follower.Call(t.Context(), req)
+	require.NoError(t, err)
+	require.Equal(t, "true", string(result))
+	require.Equal(t, 1, starts)
+}
+
+func TestFailedRecoveryReleasesElection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nav.db")
+	fault := errors.New("failed to read recovery index")
+	_, err := Open(path, func(string) (Dispatch, func(), error) { return nil, nil, fault })
+	require.ErrorIs(t, err, fault)
+	w, err := Open(path, func(string) (Dispatch, func(), error) {
+		return func(context.Context, Request) (json.RawMessage, error) { return nil, nil }, func() {}, nil
+	})
+	require.NoError(t, err)
+	require.NotNil(t, w.dispatch)
+	require.NoError(t, w.Close())
+}
+
+func TestCloseDrainsForwardedCallBeforeTakeover(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nav.db")
+	entered := make(chan struct{})
+	finished := make(chan struct{})
+	owner, err := Open(path, func(string) (Dispatch, func(), error) {
+		return func(ctx context.Context, _ Request) (json.RawMessage, error) {
+			close(entered)
+			<-ctx.Done()
+			close(finished)
+			return nil, ctx.Err()
+		}, func() {}, nil
+	})
+	require.NoError(t, err)
+	defer owner.Close()
+	follower, err := Open(path, func(string) (Dispatch, func(), error) {
+		select {
+		case <-finished:
+		default:
+			return nil, nil, errors.New("started before previous dispatch exited")
+		}
+		return func(context.Context, Request) (json.RawMessage, error) { return json.RawMessage("true"), nil }, func() {}, nil
+	})
+	require.NoError(t, err)
+	defer follower.Close()
+	source := Source{Instance: "second", Endpoint: "primary", Principal: "desktop"}
+	done := make(chan error, 1)
+	go func() { _, err := follower.Call(t.Context(), Request{Method: "wait", Source: source}); done <- err }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("forwarded call failed to enter")
+	}
+	require.NoError(t, owner.Close())
+	require.Error(t, <-done)
+	v, err := follower.Call(t.Context(), Request{Method: "check", Source: source})
+	require.NoError(t, err)
+	require.Equal(t, "true", string(v))
+}
+
+func TestFollowerWaitsForRecovery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nav.db")
+	recovering := make(chan struct{})
+	resume := make(chan struct{})
+	type opened struct {
+		w   *Writer
+		err error
+	}
+	owner := make(chan opened, 1)
+	go func() {
+		w, err := Open(path, func(string) (Dispatch, func(), error) {
+			close(recovering)
+			<-resume
+			return func(context.Context, Request) (json.RawMessage, error) { return nil, nil }, func() {}, nil
+		})
+		owner <- opened{w, err}
+	}()
+	<-recovering
+	follower := make(chan opened, 1)
+	go func() {
+		w, err := Open(path, func(string) (Dispatch, func(), error) { return nil, nil, errors.New("second recovery") })
+		follower <- opened{w, err}
+	}()
+	select {
+	case <-follower:
+		close(resume)
+		t.Fatal("follower became ready during recovery")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(resume)
+	a := <-owner
+	require.NoError(t, a.err)
+	defer a.w.Close()
+	b := <-follower
+	require.NoError(t, b.err)
+	defer b.w.Close()
+	require.Equal(t, a.w.Path(), b.w.Path())
+}

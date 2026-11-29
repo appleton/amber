@@ -31,8 +31,23 @@ type controlConversationSource interface {
 	List(context.Context, *methods.ACPNavListParams, *glsp.Context) (methods.ACPNavState, error)
 }
 
+type controlInstanceKey struct{}
+
+// WithControlInstance identifies the native instance that admitted a forwarded
+// owned prompt. Only authenticated ingress supplies this value.
+func WithControlInstance(ctx context.Context, instance string) context.Context {
+	return context.WithValue(ctx, controlInstanceKey{}, instance)
+}
+func ControlInstance(ctx context.Context) string {
+	instance, _ := ctx.Value(controlInstanceKey{}).(string)
+	return instance
+}
+
 func (h *Handler) promptControlContext(ctx context.Context, serverName, sessionID string) *controlContext {
-	instanceID := os.Getenv("CAMBER_INSTANCE_ID")
+	instanceID := ControlInstance(ctx)
+	if instanceID == "" {
+		instanceID = os.Getenv("CAMBER_INSTANCE_ID")
+	}
 	source, ok := h.liveStatusSink.(controlConversationSource)
 	if instanceID == "" || !ok {
 		return nil

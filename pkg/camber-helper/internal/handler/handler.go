@@ -88,10 +88,15 @@ type CamberHandler struct {
 	ignoredCheckerCache *expirable.LRU[string, ignore.CheckIgnoredFunc]
 
 	// fan-out of helper->client traffic to remote access clients
-	remoteHub    *remoteaccess.Hub
-	remoteAccess *remoteaccess.Server
-	serveOptions *ServeOptions
-	ownedDriver  OwnedSessionDriver
+	remoteHub           *remoteaccess.Hub
+	remoteAccess        *remoteaccess.Server
+	serveOptions        *ServeOptions
+	ownedDriver         OwnedSessionDriver
+	tcpTransport        bool
+	deferRemoteStartup  bool
+	legacyRemoteStarted bool
+	ownedNegotiating    atomic.Bool
+	desktopOwned        atomic.Pointer[desktopConversations]
 	// sequenced live session events for stamping, fan-out, and cursor resume
 	sessionLog *remoteaccess.SessionLog
 	// helper-side PTYs for remote (mobile) clients
@@ -126,6 +131,10 @@ type overlayFs interface {
 	ReadFile(ctx context.Context, uri protocol3.DocumentURI) (file2.Handle, error)
 	ApplyModifications(ctx context.Context, changes []file2.Modification) error
 }
+
+// SetTCPTransport is called before listening. The private native window
+// bridge is available only on the desktop's framed stdio connection.
+func (h *CamberHandler) SetTCPTransport() { h.tcpTransport = true }
 
 func New() *CamberHandler {
 	return NewWithOptions(nil)
@@ -1011,6 +1020,9 @@ func (h *CamberHandler) registerSchema(register func(huma.API)) {
 // all method calls go via Handle (primary stdio/TCP client) or HandleRemote
 // (authenticated remote access clients).
 func (h *CamberHandler) Handle(req *glsp.Context) (r any, validMethod bool, validParams bool, err error) {
+	if mode := h.desktopOwned.Load(); mode != nil && !h.receivedShutdown.Load() && IsPrimaryConversationMethod(req.Method) {
+		return mode.primary.Handle(req, h.handleCore)
+	}
 	if h.remoteHub != nil {
 		// Record the primary connection's raw notify, then wrap the request's
 		// Notify so helper->client notifications (including closures captured
@@ -1034,6 +1046,9 @@ func (h *CamberHandler) HandleRemote(originID string, req *glsp.Context) (any, b
 }
 
 func (h *CamberHandler) handleCore(req *glsp.Context, originID string) (r any, validMethod bool, validParams bool, err error) {
+	if h.ownedNegotiating.Load() && h.desktopOwned.Load() == nil && req.Method != "shutdown" && req.Method != "exit" {
+		return nil, true, true, conversationError(methods.ConversationReasonUnsupportedVersion)
+	}
 	if h.receivedShutdown.Load() && req.Method != "exit" {
 		return r, true, true,
 			jsonrpc2.NewError(-32602, "shutdown has been received, no message but exit should be sent")
@@ -1092,6 +1107,11 @@ func (h *CamberHandler) handleCore(req *glsp.Context, originID string) (r any, v
 		}
 	}
 
+	if mode := h.desktopOwned.Load(); mode != nil {
+		if handled, result, err := h.handleDesktopConversation(ctx, mode, req, originID); handled {
+			return result, true, !isInvalidParams(err), err
+		}
+	}
 	if handler, ok := h.extensionHandlers[req.Method]; ok {
 		validMethod = true
 		res, err := handler(ctx, req)
@@ -1108,6 +1128,9 @@ const (
 )
 
 func (h *CamberHandler) newRequestContext(method string) (context.Context, context.CancelFunc) {
+	if h.desktopOwned.Load() != nil && (method == methods.ConversationSendBlocksMethod || method == methods.ConversationRespondMethod || method == methods.ConversationCancelTurnMethod) {
+		return context.WithCancel(context.Background())
+	}
 	if _, ok := h.noDeadlineMethods[method]; ok {
 		return context.WithCancel(context.Background())
 	}

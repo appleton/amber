@@ -82,15 +82,16 @@ type Server struct {
 	opts  Options
 	owned *ownedTransport
 
-	mu         sync.Mutex
-	auth       *authStore
-	httpServer *http.Server
-	listener   net.Listener
-	bind       string
-	port       int
-	staticDir  string
-	enabled    bool
-	tls        bool
+	mu          sync.Mutex
+	pairedOwned *pairedOwnedTransport
+	auth        *authStore
+	httpServer  *http.Server
+	listener    net.Listener
+	bind        string
+	port        int
+	staticDir   string
+	enabled     bool
+	tls         bool
 	// tsDNSName is this node's MagicDNS name when a trusted Tailscale cert is
 	// in use; advertised URLs use it so the cert validates.
 	tsDNSName string
@@ -693,7 +694,16 @@ func (s *Server) handleWSTicket(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"ticket": s.auth.createWSTicket(deviceID)})
+	ticket := s.auth.createWSTicket(deviceID)
+	if owned := s.pairedOwnedTransport(); owned != nil {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ticket":                 ticket,
+			"conversationCapability": owned.capability,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"ticket": ticket})
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
@@ -706,6 +716,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		slog.Warn("remoteaccess: websocket auth failed", "remote", r.RemoteAddr)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	if owned := s.pairedOwnedTransport(); owned != nil &&
+		r.URL.Query().Get("conversationProtocol") != strconv.Itoa(owned.capability.ProtocolVersion) {
+		http.Error(w, "reload with a compatible conversation client", http.StatusUpgradeRequired)
 		return
 	}
 	upgrader := websocket.Upgrader{CheckOrigin: checkOrigin}
@@ -747,8 +762,18 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string) {
 		}
 		s.owned.connections.Add(1)
 		defer s.owned.connections.Done()
-		stream = ownedSocketStream{Conn: socket}
 		adapter.ownedStreams = s.owned.streams
+		adapter.standalone = true
+	} else if s.pairedOwned != nil {
+		if !s.enabled {
+			s.mu.Unlock()
+			_ = socket.Close()
+			return
+		}
+		adapter.ownedStreams = s.pairedOwned.streams
+	}
+	if adapter.ownedStreams != nil {
+		stream = ownedSocketStream{Conn: socket}
 		adapter.ownedStreams.attach(originID, ctx)
 	}
 	conn := jsonrpc2.NewConn(ctx, stream, adapter)
@@ -771,10 +796,8 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string) {
 		}
 	}()
 
-	var unregister func()
-	if adapter.ownedStreams != nil {
-		unregister = func() { adapter.ownedStreams.detach(originID) }
-	} else {
+	unregister := func() {}
+	if !adapter.standalone {
 		unregister = s.opts.Hub.RegisterRemote(originID, connNotify(conn), func() { _ = conn.Close() })
 	}
 
@@ -783,6 +806,9 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string) {
 	cancel()
 	close(stopPing)
 	unregister()
+	if adapter.ownedStreams != nil {
+		adapter.ownedStreams.detach(originID)
+	}
 
 	s.mu.Lock()
 	s.connected[deviceID]--
@@ -822,6 +848,7 @@ type connHandler struct {
 	dispatch     DispatchFunc
 	isConcurrent func(string) bool
 	ownedStreams *OwnedStreamRegistry
+	standalone   bool
 
 	// inflight counts running request goroutines so disconnect cleanup can
 	// drain them: a handler racing the disconnect (e.g. an acpnav view-state
@@ -834,12 +861,12 @@ type connHandler struct {
 }
 
 func (h *connHandler) Handle(ctx context.Context, conn *jsonrpc2.Conn, req *jsonrpc2.Request) {
-	if h.ownedStreams != nil && req.Notif {
+	if req.Notif && (h.standalone || (h.ownedStreams != nil && ownedSubscriptionMethod(req.Method))) {
 		return
 	}
 	h.inflight.Add(1)
 	concurrent := req.Method == "$/cancelRequest" || h.isConcurrent(req.Method)
-	if h.ownedStreams != nil && (req.Method == methods.ConversationSubscribeMethod || req.Method == methods.ConversationUnsubscribeMethod) {
+	if h.ownedStreams != nil && ownedSubscriptionMethod(req.Method) {
 		concurrent = false
 	}
 	if concurrent {
@@ -887,7 +914,7 @@ func (h *connHandler) handleOne(ctx context.Context, conn *jsonrpc2.Conn, req *j
 	} else {
 		err = conn.ReplyWithError(ctx, req.ID, rpcErr)
 	}
-	if h.ownedStreams != nil && req.Method == methods.ConversationSubscribeMethod {
+	if h.ownedStreams != nil && (req.Method == methods.ConversationSubscribeMethod || req.Method == methods.ConversationSubscribeV2Method) {
 		h.ownedStreams.finishReply(h.connID, h.namespacedID(req.ID).String(), conn, rpcErr == nil && err == nil)
 	}
 	if err != nil {
@@ -900,8 +927,10 @@ func (h *connHandler) handleOne(ctx context.Context, conn *jsonrpc2.Conn, req *j
 
 func (h *connHandler) process(ctx context.Context, conn *jsonrpc2.Conn, req *jsonrpc2.Request) (any, *jsonrpc2.Error) {
 	allowed := MethodAllowed(req.Method)
-	if h.ownedStreams != nil {
+	if h.standalone {
 		allowed = ownedMethodAllowed(req.Method)
+	} else if h.ownedStreams != nil {
+		allowed = allowed && pairedOwnedMethodAllowed(req.Method)
 	}
 	if !allowed {
 		slog.Warn("remoteaccess: denied method", "method", req.Method, "conn", h.connID)
@@ -920,7 +949,7 @@ func (h *connHandler) process(ctx context.Context, conn *jsonrpc2.Conn, req *jso
 			return conn.Call(ctx, method, params, result)
 		},
 	}
-	if h.ownedStreams != nil {
+	if h.standalone {
 		glspCtx.Notify = func(context.Context, string, any) error { return nil }
 		glspCtx.Call = func(context.Context, string, any, any) error {
 			return errors.New("owned conversation connections do not accept server requests")

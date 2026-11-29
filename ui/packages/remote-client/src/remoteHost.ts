@@ -11,8 +11,13 @@
 import { webviewCommandForHelperNotification } from "@camber/rpc/assistant";
 
 import { recoverSession, type SessionRecovery } from "./deviceSession";
+import {
+  OWNED_DELIVERY_METHOD,
+  readOwnedConversationCapability,
+  type OwnedConversationCapability,
+} from "./ownedStream";
 import { SessionStreamGate, type StaleSession } from "./sessionStreamGate";
-import { CONNECTION_LOST_MESSAGE, WsRpc, type WsRpcStatus } from "./wsRpc";
+import { CONNECTION_LOST_MESSAGE, RemoteRpcError, WsRpc, type WsRpcStatus } from "./wsRpc";
 
 // Structurally identical to @camber/assistant's WebviewRPCListener runtime
 // prop (Pick<Window, ...>); declared here so this transport package does not
@@ -61,6 +66,10 @@ const UNRENDERED_ON_MOBILE = new Set(["camber/localInference/didChange"]);
 
 export interface RemoteHostCallbacks {
   onStatusChange?: (status: WsRpcStatus) => void;
+  // On each socket open, the runtime can select the negotiated driver and
+  // re-subscribe using its materialized state. Undefined denotes legacy mode.
+  onConversationCapability?: (capability: OwnedConversationCapability | undefined) => void;
+  onConversationCompatibilityError?: (error: RemoteRpcError) => void;
   // A file open requested by the shared UI (file chips, tool cards, markdown
   // links). The mobile app pushes its file viewer screen; without a handler
   // the request is dropped, matching the old stubbed behavior.
@@ -96,6 +105,7 @@ export class RemoteHost {
   #openWaiters: (() => void)[] = [];
   #recovering: Promise<SessionRecovery> | null = null;
   #authExpiredFired = false;
+  #conversationCapability?: OwnedConversationCapability;
   // Live helper-side terminals this client is subscribed to. lastSeq is the
   // absolute output byte offset already forwarded to the webview, used to
   // dedupe live events against an attach backfill after a reconnect.
@@ -112,7 +122,8 @@ export class RemoteHost {
     });
     this.#rpc = new WsRpc({
       resolveUrl: () => this.#resolveWsUrl(),
-      onNotification: (method, params) => this.#dispatchHelperNotification(method, params),
+      onNotification: (method, params, isCurrent) =>
+        this.#dispatchHelperNotification(method, params, isCurrent),
       onRequest: (method, params) => this.#dispatchHelperRequest(method, params),
       onStatusChange: (status) => this.#handleStatusChange(status),
     });
@@ -136,6 +147,7 @@ export class RemoteHost {
   #handleStatusChange(status: WsRpcStatus) {
     this.#callbacks.onStatusChange?.(status);
     if (status !== "open") return;
+    this.#callbacks.onConversationCapability?.(this.#conversationCapability);
     const waiters = this.#openWaiters;
     this.#openWaiters = [];
     for (const resolve of waiters) resolve();
@@ -294,9 +306,21 @@ export class RemoteHost {
       resp = await fetch("/api/ws-ticket", { credentials: "same-origin" });
     }
     if (!resp.ok) throw new Error(`ws-ticket ${resp.status}`);
-    const { ticket } = (await resp.json()) as { ticket: string };
+    const { ticket, conversationCapability } = (await resp.json()) as {
+      ticket: string;
+      conversationCapability?: unknown;
+    };
+    try {
+      this.#conversationCapability = readOwnedConversationCapability(conversationCapability);
+    } catch (error) {
+      if (error instanceof RemoteRpcError)
+        this.#callbacks.onConversationCompatibilityError?.(error);
+      throw error;
+    }
     const wsProto = location.protocol === "https:" ? "wss" : "ws";
-    return `${wsProto}://${location.host}/api/ws?ticket=${encodeURIComponent(ticket)}`;
+    const protocol = this.#conversationCapability?.protocolVersion;
+    const version = protocol === undefined ? "" : `&conversationProtocol=${protocol}`;
+    return `${wsProto}://${location.host}/api/ws?ticket=${encodeURIComponent(ticket)}${version}`;
   }
 
   // Fetch a file's bytes from the helper's session-gated /api/file endpoint,
@@ -364,6 +388,9 @@ export class RemoteHost {
     switch (method) {
       case "jsonrpc": {
         const rpcMethod = args[0] as string;
+        if (this.#conversationCapability && rpcMethod.startsWith("camber/conversation/")) {
+          return await this.#rpc.callOnOpenSocket(rpcMethod, args[1]);
+        }
         if (rpcMethod === "camber/acp/session/prompt") {
           return await this.#promptWithRetry(args[1]);
         }
@@ -517,8 +544,13 @@ export class RemoteHost {
     }
   };
 
-  async #callWebview(command: string, payload: unknown[]): Promise<unknown> {
+  async #callWebview(
+    command: string,
+    payload: unknown[],
+    isCurrent?: () => boolean,
+  ): Promise<unknown> {
     await this.#webviewReady;
+    if (isCurrent && !isCurrent()) return undefined;
     return await new Promise((resolve, reject) => {
       const requestId = crypto.randomUUID();
       this.#pendingWebviewCalls.set(requestId, { resolve, reject });
@@ -589,7 +621,7 @@ export class RemoteHost {
     }
   }
 
-  #dispatchHelperNotification(method: string, params: unknown): void {
+  #dispatchHelperNotification(method: string, params: unknown, isCurrent: () => boolean): void {
     // Mobile-specific handling first (the live-session seq gate and terminal
     // output dedup); everything else routes through the shared helper
     // notification table so a notification added there reaches this surface
@@ -636,7 +668,12 @@ export class RemoteHost {
       console.debug("remoteHost: unhandled helper notification", method);
       return;
     }
-    void this.#callWebview(command, [params]);
+    if (method === OWNED_DELIVERY_METHOD && !this.#conversationCapability) return;
+    void this.#callWebview(
+      command,
+      [params],
+      method === OWNED_DELIVERY_METHOD ? isCurrent : undefined,
+    );
   }
 
   async #dispatchHelperRequest(method: string, params: unknown): Promise<unknown> {

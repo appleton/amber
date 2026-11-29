@@ -1,6 +1,10 @@
 package remoteaccess
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/appleton/camber/pkg/camber-helper/methods"
+)
 
 // Remote clients may invoke every JSON-RPC method EXCEPT the deny list below.
 //
@@ -42,4 +46,24 @@ func MethodAllowed(method string) bool {
 		}
 	}
 	return true
+}
+
+func pairedOwnedMethodAllowed(method string) bool {
+	switch method {
+	case methods.ConversationListMethod, methods.ConversationSubscribeMethod,
+		methods.ConversationSendMethod, methods.ConversationCancelMethod, methods.ConversationDidAppendMethod:
+		return false
+	default:
+		return true
+	}
+}
+
+func ownedSubscriptionMethod(method string) bool {
+	switch method {
+	case methods.ConversationSubscribeMethod, methods.ConversationSubscribeV2Method,
+		methods.ConversationActivateSubscriptionMethod, methods.ConversationUnsubscribeMethod:
+		return true
+	default:
+		return false
+	}
 }

@@ -1,0 +1,208 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tliron/glsp"
+
+	"github.com/appleton/camber/pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2"
+	"github.com/appleton/camber/pkg/camber-helper/methods"
+)
+
+// PrimaryConversationStreams belongs to one initialized stdio helper. Handle
+// is called only by the enabled primary entry point, before wrapping Notify.
+type PrimaryConversationStreams struct {
+	mu        sync.Mutex
+	parent    context.Context
+	stageTTL  time.Duration
+	endpoints map[string]*primaryEndpoint
+}
+
+func NewPrimaryConversationStreams(lifetime context.Context) *PrimaryConversationStreams {
+	return &PrimaryConversationStreams{parent: lifetime, stageTTL: 30 * time.Second, endpoints: make(map[string]*primaryEndpoint)}
+}
+
+type primaryEnvelope struct {
+	Endpoint string `json:"endpoint" minLength:"1" maxLength:"64"`
+}
+type primaryRequest struct {
+	Endpoint string          `json:"endpoint" minLength:"1" maxLength:"64"`
+	Method   string          `json:"method" minLength:"1"`
+	Params   json.RawMessage `json:"params"`
+}
+
+const primaryPrefix = "camber/primary/"
+
+func IsPrimaryConversationMethod(method string) bool { return strings.HasPrefix(method, primaryPrefix) }
+
+// Handle unwraps the private Rust bridge. The ordinary v2 adapter still
+// validates the inner params and handles both stdio and socket operations.
+func (r *PrimaryConversationStreams) Handle(req *glsp.Context, dispatch func(*glsp.Context, string) (any, bool, bool, error)) (any, bool, bool, error) {
+	switch req.Method {
+	case primaryPrefix + "attach", primaryPrefix + "detach":
+		p, err := methods.DecodeConversationV2[primaryEnvelope](req.Params)
+		if err != nil {
+			return nil, true, false, primaryInvalid()
+		}
+		origin := "window/" + p.Endpoint
+		if req.Method == primaryPrefix+"detach" {
+			r.detach(origin)
+		} else {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if r.endpoints[origin] != nil {
+				return nil, true, true, primaryError(methods.ConversationReasonIDConflict)
+			}
+			ctx, cancel := context.WithCancel(r.parent)
+			r.endpoints[origin] = &primaryEndpoint{ctx: ctx, cancel: cancel, call: req.Call, streams: make(map[string]*primaryStream), id: p.Endpoint}
+		}
+		return methods.ConversationEmpty{}, true, true, nil
+	case primaryPrefix + "request":
+		p, err := methods.DecodeConversationV2[primaryRequest](req.Params)
+		if err != nil || !strings.HasPrefix(p.Method, "camber/conversation/") {
+			return nil, true, false, primaryInvalid()
+		}
+		origin := "window/" + p.Endpoint
+		r.mu.Lock()
+		e := r.endpoints[origin]
+		r.mu.Unlock()
+		if e == nil || e.ctx.Err() != nil {
+			return nil, true, true, primaryError(methods.ConversationReasonNotFound)
+		}
+		inner := *req
+		inner.Method, inner.Params = p.Method, p.Params
+		return dispatch(&inner, origin)
+	default:
+		return nil, false, false, nil
+	}
+}
+
+// StageV2 matches the paired stream registry interface. Stdio uses explicit
+// activation by the window after the first page has been installed.
+func (r *PrimaryConversationStreams) StageV2(origin, _, subscriptionID string, worker func(context.Context, func(string, any) error) error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := r.endpoints[origin]
+	if e == nil || e.ctx.Err() != nil {
+		return primaryError(methods.ConversationReasonNotFound)
+	}
+	if e.streams[subscriptionID] != nil {
+		return primaryError(methods.ConversationReasonIDConflict)
+	}
+	ctx, cancel := context.WithCancel(e.ctx)
+	s := &primaryStream{ctx: ctx, cancel: cancel, worker: worker, done: make(chan struct{})}
+	e.streams[subscriptionID] = s
+	s.timer = time.AfterFunc(r.stageTTL, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if !s.active && e.streams[subscriptionID] == s {
+			delete(e.streams, subscriptionID)
+			s.cancel()
+		}
+	})
+	return nil
+}
+
+// Activate starts at most one stream worker for the current endpoint.
+func (r *PrimaryConversationStreams) Activate(origin, subscriptionID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := r.endpoints[origin]
+	if e == nil || e.ctx.Err() != nil {
+		return primaryError(methods.ConversationReasonNotFound)
+	}
+	s := e.streams[subscriptionID]
+	if s == nil || s.ctx.Err() != nil {
+		return primaryError(methods.ConversationReasonNotFound)
+	}
+	if s.active {
+		return nil
+	}
+	s.active = true
+	s.timer.Stop()
+	go func() {
+		defer close(s.done)
+		deliver := func(method string, params any) error {
+			if err := s.ctx.Err(); err != nil {
+				return err
+			}
+			// Stop waits for the applied acknowledgement of an in-flight row.
+			write, cancel := context.WithTimeout(e.ctx, 15*time.Second)
+			defer cancel()
+			return e.call(write, primaryPrefix+"deliver", map[string]any{"endpoint": e.id, "method": method, "params": params}, &methods.ConversationEmpty{})
+		}
+		err := s.worker(s.ctx, deliver)
+		if err != nil && s.ctx.Err() == nil {
+			_ = deliver("camber/primary/resync", methods.ConversationUnsubscribe{SubscriptionID: subscriptionID})
+		}
+		r.mu.Lock()
+		if e.streams[subscriptionID] == s {
+			delete(e.streams, subscriptionID)
+		}
+		s.cancel()
+		r.mu.Unlock()
+	}()
+	return nil
+}
+
+// Stop fences new deliveries and waits for the last in-flight acknowledgement.
+func (r *PrimaryConversationStreams) Stop(origin, subscriptionID string) {
+	r.mu.Lock()
+	e := r.endpoints[origin]
+	if e == nil || e.streams[subscriptionID] == nil {
+		r.mu.Unlock()
+		return
+	}
+	s := e.streams[subscriptionID]
+	s.cancel()
+	s.timer.Stop()
+	if !s.active {
+		delete(e.streams, subscriptionID)
+	}
+	r.mu.Unlock()
+	if s.active {
+		<-s.done
+	}
+}
+
+type primaryEndpoint struct {
+	id      string
+	ctx     context.Context
+	cancel  context.CancelFunc
+	call    glsp.CallFunc
+	streams map[string]*primaryStream
+}
+type primaryStream struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	timer  *time.Timer
+	worker func(context.Context, func(string, any) error) error
+	done   chan struct{}
+	active bool
+}
+
+func (r *PrimaryConversationStreams) detach(origin string) {
+	r.mu.Lock()
+	e := r.endpoints[origin]
+	delete(r.endpoints, origin)
+	if e != nil {
+		e.cancel()
+		for _, s := range e.streams {
+			s.timer.Stop()
+		}
+	}
+	r.mu.Unlock()
+}
+
+func primaryInvalid() error {
+	return &jsonrpc2.WireError{Code: -32602, Message: "invalid primary conversation envelope"}
+}
+func primaryError(reason string) error {
+	e := &jsonrpc2.WireError{Code: methods.ConversationErrorCode, Message: "primary conversation endpoint or subscription unavailable"}
+	e.SetError(methods.ConversationErrorData{Reason: reason})
+	return e
+}

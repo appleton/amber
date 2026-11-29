@@ -26,6 +26,7 @@ type OwnedTx struct {
 	tx                 *sql.Tx
 	id                 string
 	controlLinkChanged bool
+	appended           bool
 }
 
 // EnableOwnedSchema adds standalone session storage to the dedicated navigation
@@ -80,6 +81,18 @@ func (s *Server) OwnedList(ctx context.Context) ([]methods.ConversationSummary, 
 		result = append(result, item)
 	}
 	return result, rows.Err()
+}
+
+// OwnedAppendWake closes after the next local append commits. Subscribe to
+// the signal before reading the snapshot to cover commits racing that read.
+// Other processes observe the same WAL via their fallback poll.
+func (s *Server) OwnedAppendWake() <-chan struct{} {
+	s.ownedWakeMu.Lock()
+	defer s.ownedWakeMu.Unlock()
+	if s.ownedWake == nil {
+		s.ownedWake = make(chan struct{})
+	}
+	return s.ownedWake
 }
 
 // OwnedHeadPage reads membership, head and rows in a single WAL snapshot.
@@ -181,6 +194,9 @@ func (t *OwnedTx) Append(kind string, data any) (int64, error) {
 	err = t.tx.QueryRowContext(t.ctx, `INSERT INTO conversation_events(conversation_id,seq,at,kind,data_json)
 		SELECT ?, COALESCE(MAX(seq),0)+1, ?, ?, ? FROM conversation_events WHERE conversation_id=?
 		RETURNING seq`, t.id, time.Now().UTC().Format(time.RFC3339Nano), kind, raw, t.id).Scan(&seq)
+	if err == nil {
+		t.appended = true
+	}
 	return seq, err
 }
 
@@ -256,6 +272,14 @@ func (s *Server) withOwnedTx(ctx context.Context, id string, fn func(*OwnedTx) e
 	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	if t.appended {
+		s.ownedWakeMu.Lock()
+		if s.ownedWake != nil {
+			close(s.ownedWake)
+			s.ownedWake = nil
+		}
+		s.ownedWakeMu.Unlock()
 	}
 	if t.controlLinkChanged {
 		s.store.parentLinks = nil

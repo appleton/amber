@@ -8,6 +8,7 @@ import {
 
 describe("client", () => {
   let server: WebviewRPCServer;
+  let conversationStream: { conversationDidAppend: Mock; conversationResyncRequired: Mock };
   let addEventListener: Mock;
   let removeEventListener: Mock;
   let send: MockInstance<WebViewRPCResponseSender>;
@@ -22,6 +23,7 @@ describe("client", () => {
   };
 
   beforeEach(async () => {
+    conversationStream = { conversationDidAppend: vi.fn(), conversationResyncRequired: vi.fn() };
     addEventListener = vi.fn();
     removeEventListener = vi.fn();
     acpTransport = { receive: vi.fn() };
@@ -48,6 +50,8 @@ describe("client", () => {
       undefined,
       undefined,
       localInferenceRepo as any,
+      undefined,
+      conversationStream,
     );
 
     send = vi.spyOn(server, "sendMessage");
@@ -99,6 +103,45 @@ describe("client", () => {
     it("skips when no handler is configured", async () => {
       await server.route({ data: {} } as MessageEvent<AssistantMessage>);
       expect(send).not.toHaveBeenCalled();
+    });
+
+    it("acknowledges an owned row after application and reports a rejected row", async () => {
+      const delivery = {
+        subscriptionId: "dc1c788a-39f3-4c32-ab95-5599f26afc48",
+        event: {
+          conversationId: "chat",
+          seq: 1,
+          at: "2026-01-01T00:00:00Z",
+          kind: "turnStarted" as const,
+          data: { turnId: "turn" },
+        },
+      };
+      const append = (requestId: string) =>
+        server.route({
+          data: { command: "conversationDidAppend", payload: [delivery], requestId },
+        });
+      conversationStream.conversationDidAppend.mockImplementationOnce(() =>
+        expect(send).not.toHaveBeenCalled(),
+      );
+      await append("applied");
+      expect(conversationStream.conversationDidAppend).toHaveBeenCalledWith(delivery);
+      expect(send).toHaveBeenCalledWith("conversationDidAppend", {
+        requestId: "applied",
+        response: undefined,
+      });
+      conversationStream.conversationDidAppend.mockImplementationOnce(() => {
+        throw new Error("stale cursor");
+      });
+      await append("failed");
+      expect(send).toHaveBeenCalledWith("conversationDidAppend", {
+        requestId: "failed",
+        error: expect.objectContaining({ message: "stale cursor" }),
+      });
+      const reset = { subscriptionId: delivery.subscriptionId };
+      await server.route({
+        data: { command: "conversationResyncRequired", requestId: "reload", payload: [reset] },
+      });
+      expect(conversationStream.conversationResyncRequired).toHaveBeenCalledWith(reset);
     });
 
     it("applies local inference notifications to the injected repository", async () => {

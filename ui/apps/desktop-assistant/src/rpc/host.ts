@@ -320,6 +320,25 @@ export interface HelperJsonRpcNotificationBatchEvent {
   notifications: HelperJsonRpcNotificationEvent[];
 }
 
+interface PrimaryConversationBridge {
+  endpoint: string;
+  capability: { protocolVersion: 2; storeId: string; mode: "owned" };
+}
+
+// Module state belongs to this document and is discarded on webview reload.
+let primaryBridge: PrimaryConversationBridge | null = null;
+let bridgeStartupError: unknown;
+let bridgeRetired = false;
+let reconnect: Promise<void> | undefined;
+let finishBridgeSetup!: () => void;
+const bridgeSetup = new Promise<void>((resolve) => {
+  finishBridgeSetup = resolve;
+});
+let applyPrivateBatch: (
+  batch: HelperJsonRpcNotificationBatchEvent,
+  isCurrent: () => boolean,
+) => Promise<HelperNotificationBatchApplyResult>;
+
 type WebviewResponsePayload = {
   requestId: string;
   response?: unknown;
@@ -342,6 +361,8 @@ export class DesktopHost {
       requestId: string;
     }) => void,
   ) {
+    applyPrivateBatch = (batch, isCurrent) =>
+      this.handleHelperNotifications(batch.notifications, isCurrent);
     this.webviewReady = new Promise((resolve) => {
       this.resolveReady = resolve;
     });
@@ -372,6 +393,7 @@ export class DesktopHost {
 
   async handleHelperNotifications(
     notifications: readonly HelperJsonRpcNotificationEvent[],
+    isCurrent?: () => boolean,
   ): Promise<HelperNotificationBatchApplyResult> {
     let applied = 0;
     let acpNotifications: unknown[] = [];
@@ -408,7 +430,7 @@ export class DesktopHost {
       const flushError = await flushACPNotifications();
       if (flushError) return { applied, error: flushError };
       try {
-        await this.dispatchHelperNotification(method, params);
+        await this.dispatchHelperNotification(method, params, isCurrent);
         applied += 1;
       } catch (error) {
         return { applied, error: getUnknownErrorMessage(error) };
@@ -894,6 +916,12 @@ export class DesktopHost {
     await writeImageDataToPasteboard(data);
   }
 
+  async getConversationCapability() {
+    await ensureConversationBridge(true);
+    if (bridgeStartupError) throw bridgeStartupError;
+    return primaryBridge?.capability ?? null;
+  }
+
   async getConfiguration() {
     return this.initialState.userSettings;
   }
@@ -955,11 +983,29 @@ export class DesktopHost {
     }
   }
 
-  private async dispatchHelperNotification(method: string, params: unknown): Promise<void> {
+  private async dispatchHelperNotification(
+    method: string,
+    params: unknown,
+    isCurrent?: () => boolean,
+  ): Promise<void> {
     // Desktop-specific handling first; everything that forwards into the
     // webview as-is routes through the shared table so a new helper
     // notification needs one entry there instead of a case per host.
     switch (method) {
+      case "camber/conversation/didAppend":
+      case "camber/primary/resync":
+        if (isCurrent) {
+          await this.callWebview(
+            method === "camber/primary/resync"
+              ? "conversationResyncRequired"
+              : "conversationDidAppend",
+            [params],
+            HELPER_NOTIFICATION_WEBVIEW_TIMEOUT_MS,
+            isCurrent,
+          );
+          return;
+        }
+        break;
       case "camber/mcpOAuthURL":
         this.openExternalURL(helperAuthURL(params));
         return;
@@ -982,6 +1028,7 @@ export class DesktopHost {
     command: string,
     payload: unknown[],
     timeoutMs?: number,
+    isCurrent?: () => boolean,
   ): Promise<unknown> {
     if (timeoutMs === undefined) {
       await this.webviewReady;
@@ -998,6 +1045,7 @@ export class DesktopHost {
       });
     }
 
+    if (isCurrent && !isCurrent()) throw new Error("Conversation window has expired");
     return await new Promise((resolve, reject) => {
       const requestId = crypto.randomUUID();
       let timeoutId: number | undefined;
@@ -1054,6 +1102,12 @@ export function createWebviewResponseSender(): WebviewResponseSender {
 
 async function helperJsonRpc(method: string, params: object): Promise<unknown> {
   try {
+    if (method.startsWith("camber/conversation/")) {
+      await ensureConversationBridge(method === "camber/conversation/subscribeV2");
+      if (bridgeStartupError) throw bridgeStartupError;
+      if (primaryBridge)
+        return await invoke("helper_jsonrpc", { method, params, endpoint: primaryBridge.endpoint });
+    }
     return await invoke("helper_jsonrpc", { method, params });
   } catch (error) {
     throw toHelperJsonRpcError(error);
@@ -1075,8 +1129,89 @@ export async function acknowledgeHelperNotificationBatch(
   await invoke("helper_jsonrpc_notification_batch_ack", { id, applied });
 }
 
+async function ensureConversationBridge(canReconnect: boolean): Promise<void> {
+  await bridgeSetup;
+  if (bridgeRetired && canReconnect) {
+    // Only a fresh capability read or subscribe initiates reattachment. Never
+    // replay a mutation that may have reached the previous sidecar.
+    reconnect ??= markHelperNotificationBridgeReady().finally(() => {
+      reconnect = undefined;
+    });
+    await reconnect;
+  }
+}
+
 export async function markHelperNotificationBridgeReady(): Promise<void> {
-  await invoke("helper_jsonrpc_notification_bridge_ready");
+  try {
+    const mode = await invoke<PrimaryConversationBridge | null>(
+      "helper_jsonrpc_notification_bridge_ready",
+    );
+    if (!mode) {
+      if (bridgeRetired) throw new Error("Owned conversation transport is unavailable");
+      return;
+    }
+    let closed = false;
+    let bridge: PrimaryConversationBridge | undefined;
+    const detach = () => {
+      if (!bridge || primaryBridge !== bridge) return;
+      primaryBridge = null;
+      void invoke("helper_jsonrpc", {
+        method: "camber/primary/detach",
+        params: {},
+        endpoint: bridge.endpoint,
+      }).catch(() => {});
+    };
+    // Tauri binds this channel to the actual invoking webview. Its callback
+    // and the native endpoint both belong to this document generation.
+    const channel = new Channel<HelperJsonRpcNotificationBatchEvent | { closed: true }>(
+      (payload) => {
+        if ("closed" in payload) {
+          closed = true;
+          if (!bridge || primaryBridge !== bridge) return;
+          bridgeRetired = true;
+          bridgeStartupError = { message: "Conversation helper disconnected" };
+          primaryBridge = null;
+          window.removeEventListener("pagehide", detach);
+          void applyPrivateBatch(
+            {
+              id: 0,
+              notifications: [{ method: "camber/primary/resync", params: {} }],
+            },
+            () => bridgeRetired,
+          ).catch(() => {});
+          return;
+        }
+        if (!bridge || primaryBridge !== bridge) return;
+        const { endpoint } = bridge;
+        void applyPrivateBatch(payload, () => primaryBridge === bridge)
+          .then(
+            (result) => result.applied,
+            () => 0,
+          )
+          .then((applied) =>
+            invoke("helper_jsonrpc_notification_batch_ack", { id: payload.id, endpoint, applied }),
+          )
+          .catch((error) => console.warn("Unable to acknowledge conversation delivery", error));
+      },
+    );
+    bridge = await invoke<PrimaryConversationBridge>("helper_jsonrpc_notification_bridge_ready", {
+      channel,
+      endpoint: mode.endpoint,
+    });
+    if (closed) {
+      bridgeRetired = true;
+      throw new Error("Conversation helper disconnected during attach");
+    }
+    bridgeRetired = false;
+    bridgeStartupError = undefined;
+    primaryBridge = bridge;
+    window.addEventListener("pagehide", detach, { once: true });
+  } catch (error) {
+    bridgeStartupError = toHelperJsonRpcError(error);
+    throw bridgeStartupError;
+  } finally {
+    finishBridgeSetup();
+  }
 }
 
 async function helperJsonRpcRespond(
