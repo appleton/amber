@@ -122,7 +122,12 @@ func (t *OwnedTx) ProjectOwnedEvent(kind string, seq int64, raw json.RawMessage,
 	case "turnStarted":
 		status := "running"
 		result.LiveStatus = &status
-		result.ChangedFields = append(result.ChangedFields, "liveStatus", "touchedAt")
+		result.ChangedFields = append(result.ChangedFields, "liveStatus")
+		if t.keepRecency {
+			t.keepRecency = false
+			break
+		}
+		result.ChangedFields = append(result.ChangedFields, "touchedAt")
 		now := nowString()
 		_, err = t.tx.ExecContext(t.ctx, `UPDATE conversations SET updated_at=?,touched_at=? WHERE id=?`, now, now, t.id)
 	case "userMessage":

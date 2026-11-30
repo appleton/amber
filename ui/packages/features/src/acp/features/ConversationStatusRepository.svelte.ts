@@ -92,7 +92,7 @@ export class ACPConversationStatusRepositoryWriter {
       const local = this.localCompletions.get(key);
       if (local && (summary.readOnly || local.legId !== summary.binding?.legId))
         this.localCompletions.delete(key);
-      const completion = Math.max(summary.unreadThrough, this.localCompletions.get(key)?.seq ?? 0);
+      const completed = this.localCompletions.get(key);
       const status: ACPConversationLiveStatus = {
         working,
         waitingForUser: card !== undefined,
@@ -111,14 +111,13 @@ export class ACPConversationStatusRepositoryWriter {
           agentServer,
           toolCall: card.approval.permission?.toolCall as NotificationShowParams["toolCall"],
         });
-      } else if (
-        completion > 0 &&
-        summary.liveStatus === "idle" &&
-        summary.notifyCompletion !== false
-      ) {
+      } else if (completed) {
+        // Like legacy markUnread, only a turn this surface submitted alerts
+        // here. CLI, phone and other-window turns still mark the shared row
+        // unread, which drives the sidebar and Dock badge.
         attention.push({
           type: "turn_completed",
-          generation: JSON.stringify([summary.conversationId, completion]),
+          generation: JSON.stringify([summary.conversationId, completed.seq]),
           sessionId,
           agentServer,
         });

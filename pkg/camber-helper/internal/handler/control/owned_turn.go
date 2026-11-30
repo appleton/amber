@@ -265,6 +265,9 @@ func (d *OwnedSessions) prepareActionLocked(ctx context.Context, r *ownedReceipt
 }
 
 func (s *Service) appendTurnStart(tx *acpnav.OwnedTx, v View, p ownedPrompt) (int64, error) {
+	if p.origin == "control" {
+		tx.KeepRecency()
+	}
 	if p.rich == nil {
 		return appendStart(tx, p)
 	}
@@ -368,6 +371,7 @@ func (s *Service) launchOwnedBlocksLocked(v View, p ownedPrompt, t *ownedTurn) {
 		blocks, err = p.blocks()
 	}
 	if err != nil {
+		p.previousDebug.Publish()
 		v.Status = "failed"
 		v.Error = s.redactError(err).Error()
 		v.TurnID = t.id
@@ -398,17 +402,20 @@ func (s *Service) launchOwnedBlocksLocked(v View, p ownedPrompt, t *ownedTurn) {
 		t.proxyID = turn + "/restore"
 	}
 	proxyID := t.proxyID
+	ctx, boundary := acpproxy.WithOwnedDebugTurn(ctx, p.previousDebug)
 	returned := make(chan struct{})
 	t.returned = returned
 	t.permissionsOpen.Store(true)
 	s.owned.turns.Add(1)
 	go func() {
 		defer s.owned.turns.Done()
+		defer func() { boundary.Publish() }()
 		meta := map[string]any{"camber/turnId": proxyID}
 		if p.fallback {
 			meta[methods.ACPSteerFallbackMetaKey] = true
 		}
 		res, err := s.agent.Prompt(ctx, &methods.ACPPromptParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: v.AgentServer}, PromptRequest: acpsdk.PromptRequest{SessionId: acpsdk.SessionId(v.SessionID), Prompt: blocks, Meta: meta}}, s.owned.g)
+		p.previousDebug.Publish() // Also release when dispatch failed before the stdio write.
 		close(returned)
 		v.EndCursor = s.log.ControlCursor(v.AgentServer, v.SessionID)
 		if b, ok := s.agent.(interface {
@@ -469,6 +476,7 @@ func (s *Service) launchOwnedBlocksLocked(v View, p ownedPrompt, t *ownedTurn) {
 		} else if res != nil && res.StopReason == acpsdk.StopReasonCancelled {
 			v.Status = "cancelled"
 		}
+		t.debug, boundary = boundary, nil // Settlement owns debug publication from here.
 		s.finishOwnedLocked(v, t)
 	}()
 }

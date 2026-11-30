@@ -152,7 +152,8 @@ func (d *OwnedSessions) switchDraftAgentLocked(ctx context.Context, id, expected
 		}
 	}
 	err = d.s.nav.WriteOwnedBinding(ctx, id, func(tx *acpnav.OwnedTx, db *sql.Tx) error {
-		res, err := db.ExecContext(ctx, `UPDATE conversations SET agent_server=?,metadata_json=CASE WHEN metadata_json='' THEN '' ELSE json_remove(metadata_json,'$.sessionConfig') END WHERE id=? AND agent_server=? AND session_id IS NULL AND archived=0`, target, id, expected)
+		now := d.now().UTC().Format(time.RFC3339Nano)
+		res, err := db.ExecContext(ctx, `UPDATE conversations SET agent_server=?,updated_at=?,touched_at=?,metadata_json=CASE WHEN metadata_json='' THEN '' ELSE json_remove(metadata_json,'$.sessionConfig') END WHERE id=? AND agent_server=? AND session_id IS NULL AND archived=0`, target, now, now, id, expected)
 		if err = oneOwnedRow(res, err); err != nil {
 			return err
 		}

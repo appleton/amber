@@ -35,3 +35,17 @@ macOS only.
 
 For development, `CAMBER_DESKTOP_LOCAL_HELPER=1` builds the helper locally;
 `CAMBER_HELPER_VERSION=helper/vM.m.p` pins a downloaded release.
+
+## Helper-owned conversations
+
+Publish the protocol-v2 helper with its matched embedded mobile UI first.
+Package the desktop and bundled CLI against that exact helper tag. Keep the
+default off through the compatibility rehearsal, packaged smoke, parity
+checks and manual sign-off in the [thick-helper plan](docs/thick-helper/PLAN.md).
+The default flip is a separate release change. Keep the previous installers and
+runtime archives available through the rollback window.
+
+Use the [rollback runbook](docs/thick-helper/rollback.md) to rehearse both
+release versions on a populated copy. It covers draining the writers sharing
+the navigation database, sealing the owned history, verifying a restorable
+backup, and launching the same desktop release with explicit off.

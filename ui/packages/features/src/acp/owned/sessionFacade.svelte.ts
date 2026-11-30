@@ -61,7 +61,7 @@ export class OwnedAgentExitError extends ACPError {
 }
 
 export interface SessionServices {
-  debug?: Pick<OwnedDebug, "prepareConversation" | "capture">;
+  debug?: Pick<OwnedDebug, "prepareConversation" | "refreshAfterTurn" | "capture">;
   port: SessionTransport;
   agents: PublicAgentRepository;
   emitter: EventTarget;
@@ -231,6 +231,8 @@ export class OwnedChatSession implements PublicSession {
         row.data.sessionId,
       );
     if (!live || this.staging) return;
+    if (row.kind === "turnEnded" && !("queuePending" in row.data && row.data.queuePending))
+      void this.services.debug?.refreshAfterTurn(this.agentServer, this.conversationId);
     const detail = {
       sessionId: this.sessionId,
       conversationId: this.conversationId,
@@ -328,6 +330,7 @@ export class OwnedChatSession implements PublicSession {
         Object.assign(params, this.services.draftScope?.(this.cwd, this.isChat));
       }
     }
+    const exit = this.services.agents.nonSessionErrorFor(this.agentServer);
     const reply = await this.services.port.methods.open(params);
     this.expectedAgent = undefined;
     if (this.closed) throw new Error("Session closed");
@@ -343,6 +346,16 @@ export class OwnedChatSession implements PublicSession {
     }
     if (this.sessionInfo)
       this.model.sessionInfo = { ...this.sessionInfo, readOnly: this.model.readOnly };
+    if (
+      params.intent === "view" &&
+      reply.binding &&
+      reply.state.loadState === "ready" &&
+      !reply.readOnly &&
+      exit instanceof OwnedAgentExitError &&
+      this.services.agents.nonSessionErrorFor(reply.binding.agentServer) === exit
+    ) {
+      this.services.agents.clearNonSessionError(reply.binding.agentServer);
+    }
     this.opened = true;
     clearTimeout(this.busyRetry);
     this.model.historyReloadPending = false;
@@ -391,7 +404,8 @@ export class OwnedChatSession implements PublicSession {
   get loadState(): PublicSession["loadState"] {
     const err = this.stream.error ?? this.openError ?? this.model.historyFailure;
     if (err) return failure(err);
-    if (this.opening || this.setup) return loading;
+    // Saving a local draft while typing leaves the composer mounted.
+    if (this.setup || (this.opening && this.intent !== "draft")) return loading;
     if (!this.sessionId) return waiting;
     return success({
       sessionId: this.sessionId,

@@ -195,6 +195,33 @@ func TestOwnedOpenDraftAndInspect(t *testing.T) {
 	_, err = d.Open(ctx, p, "")
 	require.ErrorIs(t, err, acpnav.ErrOwnedNotFound)
 }
+func TestOwnedAdoptEmptyDraftTitleAndRecency(t *testing.T) {
+	d, _, db := openFixture(t)
+	ctx := t.Context()
+	agent := "fixture-agent"
+	p := methods.ConversationOpen{ConversationID: "legacy-sessionless", Intent: "draft", AgentServer: &agent}
+	now := time.Date(2026, 10, 4, 12, 0, 0, 0, time.UTC)
+	d.now = func() time.Time { return now }
+	check := func(agent string, when time.Time) {
+		t.Helper()
+		var title, updated, server string
+		require.NoError(t, db.QueryRow("SELECT title,updated_at,agent_server FROM conversations WHERE id=?", p.ConversationID).Scan(&title, &updated, &server))
+		assert.Equal(t, "New conversation", title)
+		assert.Equal(t, when.Format(time.RFC3339Nano), updated)
+		assert.Equal(t, agent, server)
+	}
+	_, err := d.Open(ctx, p, "")
+	require.NoError(t, err)
+	first := now
+	check(agent, first)
+	now = now.Add(time.Hour)
+	_, err = d.Open(ctx, p, "")
+	require.NoError(t, err)
+	check(agent, first)
+	require.NoError(t, d.SwitchDraftAgent(ctx, p.ConversationID, agent, "local"))
+	check("local", now)
+}
+
 func TestOwnedOpenRebase(t *testing.T) {
 	d, a, _ := openFixture(t)
 	ctx := t.Context()

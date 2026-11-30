@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
@@ -25,7 +26,58 @@ var (
 	ErrOwnedDebugCursor = errors.New("debug capture cursor expired or invalid")
 )
 
+// OwnedDebugTurn separates publication to the Events pane from the durable
+// session event queued by the proxy. A promoted prompt publishes its
+// predecessor immediately after capturing the outgoing request.
+type OwnedDebugTurn struct {
+	mu       sync.Mutex
+	released bool
+	end      func()
+}
+
+type debugTurnKey struct{}
+type debugTurnPublication struct{ current, previous *OwnedDebugTurn }
+
+func WithOwnedDebugTurn(ctx context.Context, previous *OwnedDebugTurn) (context.Context, *OwnedDebugTurn) {
+	t := &OwnedDebugTurn{}
+	return context.WithValue(ctx, debugTurnKey{}, debugTurnPublication{t, previous}), t
+}
+
+func (t *OwnedDebugTurn) captureEnd(end func()) {
+	if t != nil {
+		t.mu.Lock()
+		if !t.released {
+			t.end = end
+			t.mu.Unlock()
+			return
+		}
+		t.mu.Unlock()
+	}
+	end()
+}
+
+func (t *OwnedDebugTurn) Publish() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	end := t.end
+	t.end = nil
+	t.released = true
+	t.mu.Unlock()
+	if end != nil {
+		end()
+	}
+}
+
+type debugPromptKey struct{ generation, session string }
+type debugPrompt struct {
+	content  []acpsdk.ContentBlock
+	previous *OwnedDebugTurn
+}
+
 type OwnedDebug struct {
+	prompts   sync.Map // debugPromptKey -> debugPrompt during one reserved prompt
 	ordinals  map[string]int64
 	mu        sync.Mutex
 	sanitizer *OwnedSanitizer
@@ -240,14 +292,24 @@ func (d *OwnedDebug) Record(agent, generation, direction, conversation string, f
 	}
 	agent = normalizeServerName(agent)
 	d.mu.Lock()
-	changes := d.recordLocked(agent, generation, direction, conversation, frame, raw)
+	var prompt *debugPrompt
+	if direction == "outgoing" && raw.Method == "session/prompt" {
+		key := debugPromptKey{generation, ownedDebugSession(raw.Params)}
+		if v, ok := d.prompts.Load(key); ok {
+			prompt = v.(*debugPrompt)
+		}
+	}
+	changes := d.recordLocked(agent, generation, direction, conversation, frame, raw, prompt)
 	d.mu.Unlock()
 	for _, change := range changes {
 		d.publish(change)
 	}
+	if prompt != nil {
+		prompt.previous.Publish()
+	}
 }
 
-func (d *OwnedDebug) recordLocked(agent, generation, direction, conversation string, frame json.RawMessage, raw ownedDebugFrame) []ownedDebugChange {
+func (d *OwnedDebug) recordLocked(agent, generation, direction, conversation string, frame json.RawMessage, raw ownedDebugFrame, prompt *debugPrompt) []ownedDebugChange {
 	a := d.agents[agent]
 	if a == nil {
 		a = &ownedDebugAgent{requests: make(map[ownedDebugRPCKey]*list.Element)}
@@ -289,6 +351,20 @@ func (d *OwnedDebug) recordLocked(agent, generation, direction, conversation str
 	}
 	if len(captures) == 0 {
 		return nil
+	}
+	// The legacy observer sees the client request before helper injection.
+	if prompt != nil {
+		var envelope, params map[string]json.RawMessage
+		if json.Unmarshal(frame, &envelope) != nil || json.Unmarshal(raw.Params, &params) != nil {
+			return nil
+		}
+		content, err := json.Marshal(prompt.content)
+		if err != nil {
+			return nil
+		}
+		params["prompt"] = content
+		envelope["params"], _ = json.Marshal(params)
+		frame, _ = json.Marshal(envelope)
 	}
 	clean, err := d.sanitizer.Notification(agent+"\x00"+generation+"\x00"+direction, session, method, frame)
 	if err != nil {

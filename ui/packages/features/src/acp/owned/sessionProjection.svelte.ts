@@ -10,6 +10,7 @@ import type {
   ConversationBinding,
   ConversationLegacyLeg,
 } from "@camber/helperapi/schemas";
+import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "../agentServers";
 import { parseClaudePromptSuggestion, type ACPPromptSuggestion } from "../claudePromptSuggestions";
 import { ACPError } from "../errors";
 import {
@@ -80,7 +81,12 @@ export class SessionProjection {
   readonly extension = new CamberSessionExtensions();
   private standardCompacting = $state(false);
   get compacting() {
-    return this.standardCompacting || this.extension.compacting;
+    return this.standardCompacting || (this.camberAgent() && this.extension.compacting);
+  }
+  // Like the legacy session, apply Camber's own extensions only to the
+  // default Poolside agent. Other agents' _poolside frames stay in history.
+  private camberAgent() {
+    return normalizeAgentServerName(this.binding?.agentServer ?? "") === DEFAULT_AGENT_SERVER;
   }
   get usage() {
     return this.usageState.value;
@@ -421,7 +427,8 @@ export class SessionProjection {
           return;
         }
         if (method === "_poolside/compaction_update" || method === "camber/acp/compaction_update") {
-          this.extension.handleCompactionUpdate(params as unknown as ACPCompactionNotification);
+          if (this.camberAgent())
+            this.extension.handleCompactionUpdate(params as unknown as ACPCompactionNotification);
           return;
         }
         if (method !== "session/update" && method !== STANDARD_COMPACTION_NOTIFICATION) return;

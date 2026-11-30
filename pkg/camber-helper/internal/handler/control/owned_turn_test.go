@@ -508,3 +508,43 @@ func (a *actionAgent) OwnedLoadSession(ctx context.Context, p acpproxy.OwnedLoad
 	res := &acpproxy.OwnedLoadResult{Cwd: p.Cwd}
 	return res, p.Publish(*res)
 }
+
+// The legacy desktop moves a conversation up the sidebar when a UI surface
+// starts a turn. A control CLI prompt, including its queued successor, leaves
+// the row where it was (6K-attention phase 7).
+func TestOwnedTurnRecencyByOrigin(t *testing.T) {
+	for _, origin := range []string{methods.PrimaryClientOrigin, "remote:phone/test", "control"} {
+		t.Run(origin, func(t *testing.T) {
+			ctx := methods.WithClientOrigin(t.Context(), origin)
+			d, a := actionFixture(t)
+			require.NoError(t, d.s.nav.EnableOwnedProjections(ctx))
+			d.s.nav.SetOwnedProjectionHooks(acpnav.OwnedProjectionHooks{CompletionViewed: d.OwnedCompletionViewed, SessionCommands: ProjectOwnedSessionCommands, CommandsCommitted: func(string) {}})
+			updated := func() string {
+				state, err := d.s.nav.List(ctx, &methods.ACPNavListParams{}, nil)
+				require.NoError(t, err)
+				for _, c := range state.Conversations {
+					if c.ID == actionID {
+						return c.UpdatedAt
+					}
+				}
+				require.FailNow(t, "missing conversation")
+				return ""
+			}
+			before := updated()
+			_, err := d.SendBlocks(ctx, actionSend("start", "first"), "")
+			require.NoError(t, err)
+			receiveAction(t, a.prompts)
+			_, err = d.SendBlocks(ctx, actionSend("queue", "next"), "")
+			require.NoError(t, err)
+			a.finishPrompt <- nil
+			receiveAction(t, a.prompts)
+			if origin == "control" {
+				assert.Equal(t, before, updated())
+			} else {
+				assert.NotEqual(t, before, updated())
+			}
+			a.finishPrompt <- nil
+			d.s.WaitOwnedTurns()
+		})
+	}
+}

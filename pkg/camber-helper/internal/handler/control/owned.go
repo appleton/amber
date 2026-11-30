@@ -115,6 +115,7 @@ func (s *Service) WaitOwnedTurns() { s.owned.turns.Wait() }
 
 type sessionKey struct{ agent, session string }
 type ownedTurn struct {
+	debug           *acpproxy.OwnedDebugTurn
 	cancelSeq       int64
 	failure         *methods.ConversationFailure
 	proxyID         string
@@ -131,11 +132,12 @@ type ownedTurn struct {
 }
 
 type ownedPrompt struct {
-	spawnDefault *spawnDefault
-	origin       string
-	generation   *acpproxy.OwnedCaptureGeneration
-	sessions     *OwnedSessions
-	restored     bool
+	previousDebug *acpproxy.OwnedDebugTurn
+	spawnDefault  *spawnDefault
+	origin        string
+	generation    *acpproxy.OwnedCaptureGeneration
+	sessions      *OwnedSessions
+	restored      bool
 	methods.ConversationSend
 	requestID   string
 	instance    string
@@ -521,12 +523,16 @@ func (s *Service) startOwnedLocked(v View, p ownedPrompt, t *ownedTurn) {
 
 func (s *Service) finishOwnedLocked(v View, t *ownedTurn) {
 	if s.owned.ctx.Err() != nil {
+		t.debug.Publish()
 		return
 	} // restart recovery closes this turn
 	if t.resolving != nil {
 		t.settlement = &v
 		return
 	}
+	boundary := t.debug
+	t.debug = nil
+	defer func() { boundary.Publish() }()
 	if err := s.closePermissionsLocked(t); err != nil {
 		s.owned.checkWrite(err)
 		return
@@ -568,6 +574,9 @@ func (s *Service) finishOwnedLocked(v View, t *ownedTurn) {
 		return
 	}
 	next := t.queue[0]
+	if next.rich != nil {
+		next.previousDebug, boundary = boundary, nil
+	}
 	t.queue = t.queue[1:]
 	s.startOwnedLocked(v, next, t)
 }

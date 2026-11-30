@@ -31,7 +31,13 @@ type OwnedTx struct {
 	changedAgent       string
 	controlLinkChanged bool
 	appended           bool
+	keepRecency        bool
 }
+
+// KeepRecency leaves the conversation's sidebar position unchanged for the
+// next turnStarted in this transaction. The legacy desktop moves a row up only
+// when a UI surface starts the turn, never for a control CLI prompt.
+func (t *OwnedTx) KeepRecency() { t.keepRecency = true }
 
 // EnableOwnedSchema adds standalone session storage to the dedicated navigation
 // database without changing the shared navigation migration version.

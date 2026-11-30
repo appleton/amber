@@ -13,6 +13,25 @@ function deferred<T>() {
 }
 
 describe("owned repository and pane", () => {
+  it("keeps the editable draft visible during its first background save", async () => {
+    const f = fixture();
+    const save = deferred<void>();
+    const open = f.methods.open.getMockImplementation()!;
+    f.methods.open.mockImplementationOnce(async (params) => {
+      await save.promise;
+      return open(params);
+    });
+    const draft = f.repo.createSession("/repo", "codex", "a");
+    draft.persistPendingConversation();
+    await vi.waitFor(() => expect(f.methods.open).toHaveBeenCalledTimes(1));
+    expect(draft.loadState.status).toBe("waiting");
+    expect(f.scope.isSessionSetupPending).toBe(false);
+    save.resolve();
+    await draft.open();
+    expect(draft.persisted).toBe(true);
+    f.repo.dispose();
+  });
+
   it("switches the agent of a persisted draft without sending creation fields or replaying the switch", async () => {
     const f = fixture();
     await f.repo.createSession("/repo", "codex", "a").open();
@@ -140,6 +159,25 @@ describe("owned repository and pane", () => {
     expect(f.scope.promptError).toBeNull();
     f.repo.dispose();
   });
+
+  it.each([false, true])(
+    "clears the restored agent exit unless a newer exit arrived: %s",
+    async (exitDuringOpen) => {
+      const f = fixture();
+      const session = await f.open();
+      f.repo.handleAgentServerDidExit("codex", "old process");
+      const open = f.methods.open.getMockImplementation()!;
+      f.methods.open.mockImplementationOnce(async (params) => {
+        if (exitDuringOpen) f.repo.handleAgentServerDidExit("codex", "new process");
+        return open(params);
+      });
+      await session!.reopen();
+      if (exitDuringOpen) expect(f.scope.error?.message).toBe("ACP agent server exited");
+      else expect(f.scope.error).toBeNull();
+      expect(f.methods.sendBlocks).not.toHaveBeenCalled();
+      f.repo.dispose();
+    },
+  );
 
   it.each([true, false])(
     "reconnects without resending when process exit precedes settlement: %s",

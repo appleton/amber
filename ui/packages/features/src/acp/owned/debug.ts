@@ -5,6 +5,7 @@ import {
   camberConversationDebugSetCapture,
 } from "@camber/helperapi";
 import type { ConversationDebugTarget } from "@camber/helperapi/schemas";
+import { coalesceACPTextChunkNotificationBatch } from "@camber/rpc/assistant";
 import { normalizeAgentServerName } from "../agentServers";
 import {
   ACPDebugLog,
@@ -46,7 +47,7 @@ interface OwnedDebugOptions {
   reportError(error: unknown): void;
 }
 
-type OrderedEntry = ACPDumpEntry & { ordinal?: number; epoch?: number };
+type OrderedEntry = ACPDumpEntry & { ordinal?: number; epoch?: number; batch?: number };
 interface Capture {
   agentServer: string;
   conversationId: string;
@@ -61,6 +62,7 @@ interface Capture {
   entries: OrderedEntry[];
   bytes: number;
   work: Promise<void>;
+  lastReadAt?: number;
   refreshTimer?: ReturnType<typeof setTimeout>;
   refreshQueued: boolean;
 }
@@ -76,6 +78,7 @@ export class OwnedDebug implements ACPDebugAPI {
   private readonly importedAgents = new Set<string>();
   private readonly unsubscribe: (() => void)[];
   private generation = 0;
+  private nextBatch = 0;
   private disposed = false;
 
   constructor(private readonly options: OwnedDebugOptions) {
@@ -129,6 +132,14 @@ export class OwnedDebug implements ACPDebugAPI {
     await this.applyCapture(capture);
   }
 
+  /** A live turn can settle before the endpoint's next debug revision notification. */
+  async refreshAfterTurn(agentServer: string, conversationId: string): Promise<void> {
+    const capture = this.captures.get(this.key(agentServer, conversationId));
+    if (capture?.enabled && capture.captureId) {
+      await this.enqueue(capture, (current) => this.readCapture(capture, current));
+    }
+  }
+
   subscribeEntries(listener: (agentServer: string) => void): () => void {
     this.entryListeners.add(listener);
     return () => this.entryListeners.delete(listener);
@@ -146,7 +157,18 @@ export class OwnedDebug implements ACPDebugAPI {
         entry.epoch !== ordered[i - 1]?.epoch ||
         entry.ordinal !== ordered[i - 1]?.ordinal,
     );
-    return structuredClone(frames.map(({ ordinal: _ordinal, epoch: _epoch, ...entry }) => entry));
+    // Use the desktop notification coalescer on each newly observed burst.
+    // Keep revision, routing and sequence boundaries out of the exported ACP.
+    const envelopes = frames.map(({ ordinal, epoch, batch, ...message }) => ({
+      epoch,
+      batch,
+      sessionSeq: ordinal,
+      message,
+    }));
+    const { notifications } = coalesceACPTextChunkNotificationBatch(envelopes);
+    return structuredClone(
+      notifications.map((item) => (item as (typeof envelopes)[number]).message),
+    );
   }
 
   dumpJSON(agentServer?: string): string {
@@ -295,19 +317,19 @@ export class OwnedDebug implements ACPDebugAPI {
     capture.wantedRevision = Math.max(capture.wantedRevision, revision);
     if (capture.refreshQueued) return;
     capture.refreshQueued = true;
+    // Deliver an idle capture on the next task. Throttle repeated reads during
+    // a burst without adding a fixed delay to a terminal notification.
+    const delay =
+      capture.lastReadAt === undefined
+        ? 0
+        : Math.max(0, capture.lastReadAt + REFRESH_INTERVAL_MS - performance.now());
     capture.refreshTimer = setTimeout(() => {
       capture.refreshTimer = undefined;
       void this.enqueue(capture, async (current) => {
+        capture.lastReadAt = performance.now();
         const requested = capture.wantedRevision;
         try {
-          try {
-            await this.readCapture(capture, current);
-          } catch (error) {
-            if (!current()) return;
-            // Eviction can invalidate a cursor while a page is in flight.
-            if (!(error instanceof DebugCursorError)) throw error;
-            await this.readCapture(capture, current);
-          }
+          await this.readCapture(capture, current);
         } finally {
           if (current()) {
             capture.refreshQueued = false;
@@ -320,14 +342,31 @@ export class OwnedDebug implements ACPDebugAPI {
           }
         }
       });
-    }, REFRESH_INTERVAL_MS);
+    }, delay);
   }
 
   private async readCapture(capture: Capture, current: () => boolean): Promise<void> {
+    try {
+      await this.readPages(capture, current);
+    } catch (error) {
+      if (!current()) return;
+      // Eviction can invalidate a cursor while a page is in flight.
+      if (!(error instanceof DebugCursorError)) throw error;
+      await this.readPages(capture, current);
+    }
+  }
+
+  private async readPages(capture: Capture, current: () => boolean): Promise<void> {
     if (!capture.captureId) return;
     let cursor: string | undefined;
     let revision = -1;
     let bytes = 0;
+    const previousBatches = new Map(
+      capture.entries
+        .filter((entry) => entry.epoch === this.generation)
+        .map((entry) => [entry.ordinal, entry.batch]),
+    );
+    const batch = ++this.nextBatch;
     const entries: OrderedEntry[] = [];
     do {
       const page = await this.options.transport
@@ -345,7 +384,11 @@ export class OwnedDebug implements ACPDebugAPI {
       }
       revision = page.state.revision;
       for (const entry of page.entries) {
-        const dumpEntry = { ...entry, epoch: this.generation };
+        const dumpEntry = {
+          ...entry,
+          epoch: this.generation,
+          batch: previousBatches.get(entry.ordinal) ?? batch,
+        };
         entries.push(dumpEntry);
         bytes += estimatedEntryBytes(dumpEntry);
       }

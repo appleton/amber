@@ -1281,13 +1281,16 @@ func (h *Handler) runTurn(ctx context.Context, params *methods.ACPPromptParams, 
 	// prompt while a load scopes the session's updates to the loading client
 	// (SESSION_LOADING), and beginSessionLoad refuses a load while this turn
 	// holds the reservation, so the turn's output reaches every client.
+	var generation *OwnedCaptureGeneration
+	var publication debugTurnPublication
 	if h.events != nil {
 		h.events.BeginTurn(serverName, string(sessionID))
 		h.mu.Lock()
 		turn.eventsQueued = true
 		h.mu.Unlock()
-		var generation *OwnedCaptureGeneration
 		if h.ownedDebug != nil {
+			publication, _ = ctx.Value(debugTurnKey{}).(debugTurnPublication)
+			turn.debug = publication.current
 			proc.mu.Lock()
 			if proc.conn == conn && proc.ownedReplay != nil {
 				generation = proc.ownedReplay.generation
@@ -1344,6 +1347,11 @@ func (h *Handler) runTurn(ctx context.Context, params *methods.ACPPromptParams, 
 	// relay above keeps the user's original content and existing host context.
 	initResp, _ := proc.initializeResponse()
 	embeddedContext := initResp != nil && initResp.AgentCapabilities.PromptCapabilities.EmbeddedContext
+	if generation != nil && generation.debug != nil {
+		key := debugPromptKey{generation.id, string(sessionID)}
+		generation.debug.prompts.Store(key, &debugPrompt{req.Prompt, publication.previous})
+		defer generation.debug.prompts.Delete(key)
+	}
 	req.Prompt = withControlContext(req.Prompt, h.promptControlContext(ctx, serverName, string(sessionID)), embeddedContext)
 
 	resp, promptErr := conn.Prompt(promptCtx, req)
@@ -1392,6 +1400,7 @@ func (h *Handler) runTurn(ctx context.Context, params *methods.ACPPromptParams, 
 // the client-generated idempotency key from the prompt's _meta, or a helper
 // generated identity when omitted; resp/err are set before done closes.
 type activeTurn struct {
+	debug          *OwnedDebugTurn
 	key            promptSessionKey
 	turnID         string
 	done           chan struct{}

@@ -26,6 +26,14 @@ const prompt: WireEntry = {
   params: { sessionId, prompt: [{ type: "text", text: "Question" }] },
 };
 
+const reply: WireEntry = {
+  _type: "response",
+  _direction: "incoming",
+  method: "session/prompt",
+  id: 1,
+  params: { stopReason: "end_turn" },
+};
+
 function answer(text: string, session = sessionId): WireEntry {
   return {
     _type: "notification",
@@ -154,13 +162,6 @@ describe("OwnedDebug", () => {
 
   it("publishes paged bidirectional frames through the synchronous dump and trajectory", async () => {
     const { debug, transport, change } = fixture();
-    const reply: WireEntry = {
-      _type: "response",
-      _direction: "incoming",
-      method: "session/prompt",
-      id: 1,
-      params: { stopReason: "end_turn" },
-    };
     const entry = answer("Answer");
     transport.read
       .mockResolvedValueOnce({
@@ -195,6 +196,66 @@ describe("OwnedDebug", () => {
     await vi.advanceTimersByTimeAsync(50);
     expect(transport.read).toHaveBeenCalledTimes(2);
     unsubscribe();
+    debug.dispose();
+  });
+
+  it("publishes new frames promptly after an idle capture and bounds reads during a burst", async () => {
+    const { debug, transport, change } = fixture();
+    debug.capture.setConversationCollecting(agentServer, conversationId, sessionId, true);
+    await debug.prepareConversation(agentServer, conversationId);
+    await vi.advanceTimersByTimeAsync(100);
+    transport.read.mockResolvedValueOnce({ state: captureState(2), entries: [prompt] });
+    change(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(debug.dump()).toEqual([prompt]);
+    transport.read.mockResolvedValueOnce({
+      state: captureState(4),
+      entries: [prompt, answer("ok")],
+    });
+    change(3);
+    change(4);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(transport.read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(40);
+    expect(transport.read).toHaveBeenCalledTimes(3);
+    expect(debug.dump()).toEqual([prompt, answer("ok")]);
+    debug.dispose();
+  });
+
+  it("refreshes the settled conversation before the next private capture notification", async () => {
+    const { debug, transport, change } = fixture();
+    debug.capture.setConversationCollecting(agentServer, conversationId, sessionId, true);
+    await debug.prepareConversation(agentServer, conversationId);
+    await vi.advanceTimersByTimeAsync(50);
+    transport.read.mockResolvedValueOnce({ state: captureState(3), entries: [prompt, reply] });
+    await debug.refreshAfterTurn(agentServer, "uncaptured");
+    expect(transport.read).toHaveBeenCalledTimes(1);
+    await debug.refreshAfterTurn(agentServer, conversationId);
+    expect(debug.dump()).toEqual([prompt, reply]);
+    change(3);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(transport.read).toHaveBeenCalledTimes(2);
+    debug.dispose();
+  });
+
+  it("coalesces adjacent reply chunks within a publication and keeps later chunks separate", async () => {
+    const { debug, transport, change } = fixture();
+    const pair = [
+      { ...answer("Hello"), ordinal: 1 },
+      { ...answer(" world"), ordinal: 2 },
+    ];
+    transport.read.mockResolvedValueOnce({ state: captureState(3), entries: pair });
+    debug.capture.setConversationCollecting(agentServer, conversationId, sessionId, true);
+    await debug.prepareConversation(agentServer, conversationId);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(debug.dump()).toEqual([answer("Hello world")]);
+    transport.read.mockResolvedValueOnce({
+      state: captureState(4),
+      entries: [...pair, { ...answer("!"), ordinal: 3 }],
+    });
+    change(4);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(debug.dump()).toEqual([answer("Hello world"), answer("!")]);
     debug.dispose();
   });
 

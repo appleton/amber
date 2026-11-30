@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -82,6 +83,29 @@ func TestOwnedDebugCaptureScopesAndCorrelation(t *testing.T) {
 	d.DropEndpoint("one")
 	_, err = d.Read("one", pageParams)
 	require.ErrorIs(t, err, ErrOwnedDebugTarget)
+}
+
+func TestOwnedDebugPromotedPrompt(t *testing.T) {
+	d := NewOwnedDebug(NewHandler(nil, nil, nil), nil)
+	id := "chat"
+	target := methods.ConversationDebugTarget{ConversationID: &id, AgentServer: "agent"}
+	_, err := d.SetCapture("desktop", methods.ConversationDebugSetCapture{ConversationDebugTarget: target, Enabled: true}, "g", "s")
+	require.NoError(t, err)
+	_, previous := WithOwnedDebugTurn(t.Context(), nil)
+	end := func() {
+		d.Record("agent", "g", "incoming", "", json.RawMessage(`{"method":"camber/acp/turn_ended","params":{"sessionId":"s"}}`))
+	}
+	previous.captureEnd(end)
+	d.prompts.Store(debugPromptKey{"g", "s"}, &debugPrompt{[]acpsdk.ContentBlock{acpsdk.TextBlock("queued")}, previous})
+	d.Record("agent", "g", "outgoing", "", json.RawMessage(`{"id":2,"method":"session/prompt","params":{"sessionId":"s","prompt":[{"type":"text","text":"queued"},{"type":"resource","resource":{"uri":"camber://host-context.md","text":"helper origin"}}]}}`))
+	previous.Publish()
+	d.Record("agent", "g", "incoming", "", ownedDebugTestChunk("s", "response"))
+	page, err := d.Read("desktop", methods.ConversationDebugRead{ConversationDebugTarget: target})
+	require.NoError(t, err)
+	require.Len(t, page.Entries, 3)
+	assert.JSONEq(t, `{"sessionId":"s","prompt":[{"type":"text","text":"queued"}]}`, string(page.Entries[0].Params))
+	assert.Equal(t, methods.ACPTurnEndedMethod, page.Entries[1].Method)
+	assert.Equal(t, "session/update", page.Entries[2].Method)
 }
 
 func TestOwnedDebugAgentBudgets(t *testing.T) {

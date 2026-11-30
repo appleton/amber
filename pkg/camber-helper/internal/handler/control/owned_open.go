@@ -217,7 +217,20 @@ func (d *OwnedSessions) openDraftLocked(ctx context.Context, p methods.Conversat
 		if err := d.s.nav.EnrollOwned(ctx, c.ID, nil); err != nil {
 			return out, err
 		}
-		err = d.s.nav.OwnedWrite(ctx, c.ID, func(tx *acpnav.OwnedTx) error { return tx.SetControlRecord("ownedDraft/"+c.ID, p) })
+		// Legacy persists the empty composer's preview when it first opens a
+		// saved draft. A repeated owned open above must not bump recency.
+		err = d.s.nav.WriteOwnedBinding(ctx, c.ID, func(tx *acpnav.OwnedTx, db *sql.Tx) error {
+			now := d.now().UTC().Format(time.RFC3339Nano)
+			res, err := db.ExecContext(ctx, `UPDATE conversations SET title=CASE WHEN nickname='' THEN 'New conversation' ELSE title END,
+ updated_at=?, touched_at=? WHERE id=? AND session_id IS NULL AND archived=0 AND agent_server=?`, now, now, c.ID, c.AgentServer)
+			if err = oneOwnedRow(res, err); err != nil {
+				return err
+			}
+			return tx.SetControlRecord("ownedDraft/"+c.ID, p)
+		})
+		if err == nil {
+			d.s.nav.NotifyDidChange(ctx, d.s.owned.g)
+		}
 		return out, err
 	}
 	cwd, workspace := "", ""
