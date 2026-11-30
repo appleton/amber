@@ -54,7 +54,7 @@ export type WebViewRPCResponseSender = (
 interface AssistantTerminalEventSink {
   terminalDidOpen(tab: AssistantTerminalTab): void;
   terminalDidUpdate(update: AssistantTerminalUpdate): void;
-  terminalDidWrite(terminalId: string, data: string): void;
+  terminalDidWrite(terminalId: string, data: string, historical?: boolean): void;
   terminalDidExit(terminalId: string, exitCode?: number): void;
   terminalDidClose(terminalId: string): void;
 }
@@ -291,8 +291,12 @@ export class WebviewRPCServer implements Assistant {
     this.assistantTerminals.terminalDidUpdate(params);
   }
 
-  assistantTerminalDidWrite(params: { terminalId: string; data: string }): void {
-    this.assistantTerminals.terminalDidWrite(params.terminalId, params.data);
+  assistantTerminalDidWrite(params: {
+    terminalId: string;
+    data: string;
+    historical?: boolean;
+  }): void {
+    this.assistantTerminals.terminalDidWrite(params.terminalId, params.data, params.historical);
   }
 
   assistantTerminalDidExit(params: { terminalId: string; exitCode?: number }): void {

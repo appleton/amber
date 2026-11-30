@@ -46,6 +46,8 @@ type RemoteTerminalTab = {
   exitCode?: number;
 };
 
+type RemoteTerminalWrite = { terminalId: string; data: string; seq: number };
+
 type RemoteTerminalAttachResult = {
   terminalId: string;
   alive: boolean;
@@ -123,6 +125,7 @@ export class RemoteHost {
   // absolute output byte offset already forwarded to the webview, used to
   // dedupe live events against an attach backfill after a reconnect.
   #terminals = new Map<string, { lastSeq: number }>();
+  #coldAttachWrites = new Map<string, RemoteTerminalWrite[]>();
 
   constructor(callbacks: RemoteHostCallbacks = {}) {
     this.#callbacks = callbacks;
@@ -282,11 +285,17 @@ export class RemoteHost {
   // whatever was missed. Terminals the helper lost (restart) are closed in
   // the webview.
   async #reattachTerminals(sessions?: { terminalId: string; sinceSeq: number }[]): Promise<void> {
+    const coldAttach = sessions !== undefined;
     sessions ??= [...this.#terminals.entries()].map(([terminalId, t]) => ({
       terminalId,
       sinceSeq: t.lastSeq,
     }));
     if (sessions.length === 0) return;
+    // The helper subscribes before its attach response reaches the client.
+    // Preserve the boundary between historical scrollback and new output.
+    if (coldAttach) {
+      for (const { terminalId } of sessions) this.#coldAttachWrites.set(terminalId, []);
+    }
     try {
       const result = (await this.#rpc.call("camber/remoteTerminal/attach", { sessions })) as {
         sessions?: RemoteTerminalAttachResult[];
@@ -300,7 +309,7 @@ export class RemoteHost {
         const tracked = this.#terminals.get(session.terminalId);
         if (session.data) {
           void this.#callWebview("assistantTerminalDidWrite", [
-            { terminalId: session.terminalId, data: session.data },
+            { terminalId: session.terminalId, data: session.data, historical: coldAttach },
           ]);
         }
         if (tracked && typeof session.seq === "number" && session.seq > tracked.lastSeq) {
@@ -314,6 +323,16 @@ export class RemoteHost {
       }
     } catch (error) {
       console.warn("camber: terminal reattach failed", error);
+    } finally {
+      if (coldAttach) {
+        for (const { terminalId } of sessions) {
+          const pending = this.#coldAttachWrites.get(terminalId) ?? [];
+          this.#coldAttachWrites.delete(terminalId);
+          if (this.#terminals.has(terminalId)) {
+            for (const write of pending) this.#forwardTerminalWrite(write);
+          }
+        }
+      }
     }
   }
 
@@ -688,6 +707,20 @@ export class RemoteHost {
     }
   }
 
+  #forwardTerminalWrite(write: RemoteTerminalWrite): void {
+    const tracked = this.#terminals.get(write.terminalId);
+    // Drop chunks an attach backfill already covered.
+    if (tracked && write.seq <= tracked.lastSeq) return;
+    if (tracked) {
+      tracked.lastSeq = write.seq;
+    } else {
+      this.#terminals.set(write.terminalId, { lastSeq: write.seq });
+    }
+    void this.#callWebview("assistantTerminalDidWrite", [
+      { terminalId: write.terminalId, data: write.data },
+    ]);
+  }
+
   #dispatchHelperNotification(method: string, params: unknown, isCurrent: () => boolean): void {
     // Mobile-specific handling first (the live-session seq gate and terminal
     // output dedup); everything else routes through the shared helper
@@ -720,18 +753,10 @@ export class RemoteHost {
         return;
       }
       case "camber/remoteTerminal/didWrite": {
-        const write = params as { terminalId: string; data: string; seq: number };
-        const tracked = this.#terminals.get(write.terminalId);
-        // Drop chunks an attach backfill already covered.
-        if (tracked && write.seq <= tracked.lastSeq) return;
-        if (tracked) {
-          tracked.lastSeq = write.seq;
-        } else {
-          this.#terminals.set(write.terminalId, { lastSeq: write.seq });
-        }
-        void this.#callWebview("assistantTerminalDidWrite", [
-          { terminalId: write.terminalId, data: write.data },
-        ]);
+        const write = params as RemoteTerminalWrite;
+        const pending = this.#coldAttachWrites.get(write.terminalId);
+        if (pending) pending.push(write);
+        else this.#forwardTerminalWrite(write);
         return;
       }
       case "camber/remoteTerminal/didExit": {
