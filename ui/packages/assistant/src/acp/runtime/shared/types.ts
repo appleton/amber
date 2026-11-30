@@ -1,6 +1,6 @@
 import type {
-  ACPConnectionPoolHandle as ACPConnectionPoolType,
   ACPConversationRepository,
+  ACPDebugAPI,
   ACPProjectRepository,
   ACPSessionRepository,
   Notifier,
@@ -23,7 +23,7 @@ export interface RuntimeProps {
   initialState?: CamberInitialState;
   conversationCapability?: { protocolVersion: 2; mode: "owned"; storeId: string };
   notifier?: Notifier;
-  onACPConnectionPoolReady?: (pool: ACPConnectionPoolType) => void;
+  onACPDebugReady?: (debug: ACPDebugAPI) => void;
   onACPAttentionCountChange?: (count: number) => void;
   repositories?: Repositories | (() => Repositories);
   skipCoreEffects?: boolean;

@@ -15,8 +15,7 @@ func (s *Server) WriteOwnedBinding(ctx context.Context, id string, fn func(*Owne
 }
 
 // OwnedImportBinding looks up the imported leg for the current nav binding,
-// including archives. The revision is conversation-wide and survives a change
-// of the nav binding while the feature was disabled. A nil binding means the
+// including archives. The revision is conversation-wide. A nil binding means the
 // current nav identity has no matching owned leg.
 func (s *Server) OwnedImportBinding(ctx context.Context, id string) (*methods.ConversationBindingIdentity, int64, error) {
 	if s.store == nil {
@@ -105,23 +104,6 @@ func (s *Server) ReadOwnedBinding(ctx context.Context, id string, fn func(*Owned
 	}
 	defer tx.Rollback()
 	return fn(&OwnedTx{ctx: ctx, tx: tx, id: id}, tx)
-}
-
-// CheckUnimportedBinding validates an existing native target for a live
-// config mutation, including hidden conversations and historical legs.
-func (s *Server) CheckUnimportedBinding(ctx context.Context, id, agent, session string) error {
-	a := OwnedImport{id: id, revision: 1, binding: methods.ConversationBindingIdentity{AgentServer: normalizeAgentServerName(agent), SessionID: session}}
-	return s.ReadOwnedBinding(ctx, id, func(tx *OwnedTx, db *sql.Tx) error {
-		var wasOwned bool
-		err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM owned_legs WHERE conversation_id=?) OR EXISTS(SELECT 1 FROM metadata WHERE key=?)`, id, "control/ownedSeal/"+id).Scan(&wasOwned)
-		if err != nil {
-			return err
-		}
-		if wasOwned {
-			return ErrOwnedImportStale
-		}
-		return a.checkSource(tx)
-	})
 }
 
 // StageDiscoveredHistory creates a hidden identity for the existing import protocol.

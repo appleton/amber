@@ -6,9 +6,6 @@ import (
 	"sync"
 
 	acpsdk "github.com/coder/acp-go-sdk"
-	"github.com/tliron/glsp"
-
-	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
 // SessionConfiguration returns the last configuration witnessed on this live
@@ -40,34 +37,6 @@ func (h *Handler) InvalidateSessionConfiguration(agentServer, sessionID string) 
 	cache := proc.configuration
 	proc.mu.Unlock()
 	cache.closeSession(sessionID)
-}
-
-// UI callers apply setter responses themselves. Control callers have no local
-// selector to update, and ACP does not require agents to also emit a session
-// update, so fan out the accepted state through the shared update path. These
-// full-state assignments remain idempotent if the agent emits its own update.
-func (h *Handler) publishControlConfiguration(ctx context.Context, agentServer string, sessionID acpsdk.SessionId, update acpsdk.SessionUpdate, gCtx *glsp.Context) error {
-	if methods.ClientOriginFromContext(ctx) != "control" {
-		return nil
-	}
-	_, client := h.processFor(normalizeServerName(agentServer), gCtx)
-	notification := acpsdk.SessionNotification{SessionId: sessionID, Update: update}
-	client.asyncNotifications.enqueue(func(ctx context.Context, method string, params any) {
-		if h.events != nil {
-			// This is a live accepted mutation, never transcript replay. A
-			// concurrent load must not scope it away from existing clients.
-			client.publishSessionEvent(h.events, string(sessionID), "", false,
-				map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
-		} else {
-			client.notify(ctx, method, params)
-		}
-	}, acpsdk.ClientMethodSessionUpdate, notification)
-	// Publish before the setter response so the native helper bridge's usual
-	// notification barrier orders the desktop selectors ahead of CLI success.
-	if err := client.waitForSessionUpdates(ctx); err != nil {
-		return preserveACPError("acpproxy: control configuration notifications", err)
-	}
-	return nil
 }
 
 // Each connection owns a separate observer, so late notifications from a

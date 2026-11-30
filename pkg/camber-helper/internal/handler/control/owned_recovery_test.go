@@ -206,7 +206,7 @@ func newRecoveryService(ctx context.Context, path, root, boundary string) (*Serv
 	}
 	nav := acpnav.NewServer()
 	nav.SetStore(store)
-	log := remoteaccess.NewSessionLog(remoteaccess.NewHub())
+	log := remoteaccess.NewSessionLog()
 	fake := &fakeAgent{options: testOptions, log: log, started: make(chan struct{}), finish: make(chan struct{})}
 	s := New(nav, &crashAgent{fakeAgent: fake, root: root, boundary: boundary}, log, fakeCallers{})
 	err = s.SetupOwnedHost(ctx, &glsp.Context{Context: ctx, Notify: func(context.Context, string, any) error { return nil }}, func(error) {})
@@ -324,7 +324,7 @@ func TestOwnedFault(t *testing.T) {
 			id, err := store.OwnedStoreID(ctx)
 			require.NoError(t, err)
 			require.NoError(t, RecoverOwnedWriter(ctx, path, id))
-			log := remoteaccess.NewSessionLog(remoteaccess.NewHub())
+			log := remoteaccess.NewSessionLog()
 			a := &ownedTestAgent{fakeAgent: &fakeAgent{options: testOptions, log: log}, prompts: make(chan string, 4), release: make(chan struct{}, 1)}
 			s := New(nav, a, log, fakeCallers{})
 			stopped := make(chan error, 1)

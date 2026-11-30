@@ -185,7 +185,7 @@ func newReplacementFixture(t *testing.T) *replacementFixture {
 	nav := acpnav.NewServer()
 	nav.SetStore(db)
 	t.Cleanup(func() { require.NoError(t, nav.Close()) })
-	log := remoteaccess.NewSessionLog(remoteaccess.NewHub())
+	log := remoteaccess.NewSessionLog()
 	fake := &fakeAgent{options: testOptions, log: log, started: make(chan struct{}), finish: make(chan struct{})}
 	agent := &replacementAgent{fakeAgent: fake, store: approvals.NewStore()}
 	s := New(nav, agent, log, fakeCallers{})

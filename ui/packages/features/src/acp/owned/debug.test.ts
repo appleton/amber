@@ -368,6 +368,20 @@ describe("OwnedDebug", () => {
     expect(transport.read).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps imported dumps under the selected agent and clears only the default agent", async () => {
+    const { debug, loadLocalDump } = fixture();
+    const entries = [prompt, answer("hello")];
+    await debug.load(entries, "selected-agent");
+    expect(loadLocalDump).toHaveBeenCalledWith(entries, "selected-agent");
+    expect(debug.dumpJSON("selected-agent")).toBe(JSON.stringify(entries, null, 2));
+    await debug.load(JSON.stringify([prompt]));
+    expect(loadLocalDump).toHaveBeenCalledWith([prompt], agentServer);
+    debug.clear();
+    expect(debug.dump()).toEqual([]);
+    expect(debug.dump("selected-agent")).toEqual(entries);
+    debug.dispose();
+  });
+
   it("loads locally without touching live history or sending a helper request", async () => {
     const { debug, transport, loadLocalDump } = fixture((id) => id === conversationId);
     const live = materializeLocalDebugDump([prompt, answer("Live")], agentServer);
@@ -460,7 +474,7 @@ it("shares helper readiness in flight and checks again after a later agent chang
   };
   const handle = createOwnedConnectionPoolHandle(debug, requests);
   expect(handle.debug).toBe(debug);
-  const pending = handle.connect(agentServer);
+  const pending = handle.ensureReady(agentServer);
   expect(handle.ensureReady(agentServer)).toBe(pending);
   await pending;
   await handle.ensureReady(agentServer);

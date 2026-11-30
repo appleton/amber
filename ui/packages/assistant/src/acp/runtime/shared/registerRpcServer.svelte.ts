@@ -37,8 +37,6 @@ export function registerRpcServer({
       props.webviewRpcListener ?? window,
       props.rpcWebViewResponseHandler,
       appState,
-      repositories.elicitation,
-      repositories.transport,
       repositories.acpContextRepo,
       repositories.assistantTerminals,
       repositories.acpRepo.publicAPI(),

@@ -73,10 +73,13 @@ const webIssues: WebIssue[] = [];
 let webIssueCaptureStarted = false;
 type ACPDebugCommands = Pick<ACPDebugAPI, "dumpJSON" | "load" | "restartServer">;
 
-let getACPDebugAPI: (() => ACPDebugCommands | undefined) | undefined;
+let debugAPI: ACPDebugCommands | undefined;
 
-export function startCamberQABridge(getDebugAPI?: () => ACPDebugCommands | undefined) {
-  getACPDebugAPI = getDebugAPI;
+export function startCamberQABridge() {
+  debugAPI = undefined;
+  const onACPDebugReady = (debug: ACPDebugCommands) => {
+    debugAPI = debug;
+  };
   const params = new URLSearchParams(window.location.search);
   const bridgeUrl =
     params.get("camberqaBridgeUrl") ??
@@ -84,10 +87,11 @@ export function startCamberQABridge(getDebugAPI?: () => ACPDebugCommands | undef
   const token =
     params.get("camberqaBridgeToken") ??
     (import.meta.env.VITE_CAMBERQA_BRIDGE_TOKEN as string | undefined);
-  if (!bridgeUrl || !token) return;
-
-  startWebIssueCapture();
-  void poll(bridgeUrl, token);
+  if (bridgeUrl && token) {
+    startWebIssueCapture();
+    void poll(bridgeUrl, token);
+  }
+  return onACPDebugReady;
 }
 
 /**
@@ -318,8 +322,8 @@ function formatConsoleArg(arg: unknown): string {
   }
 }
 
-function acpDebugBridge(): Pick<ACPDebugCommands, "dumpJSON" | "load"> {
-  const bridge = getACPDebugAPI?.();
+function acpDebugBridge(): ACPDebugCommands {
+  const bridge = debugAPI;
   if (!bridge) {
     throw new Error("ACP debug bridge is not available");
   }
@@ -1422,9 +1426,7 @@ async function camberqaDebugGo(args: string[]): Promise<string> {
 async function restartACPServer(args: string[]): Promise<string> {
   const agentServer = args[0]?.trim();
   if (!agentServer) throw new Error('Usage: restartACPServer "agent-server"');
-  const debug = getACPDebugAPI?.();
-  if (!debug) throw new Error("ACP debug API is not available");
-  await debug.restartServer(agentServer);
+  await acpDebugBridge().restartServer(agentServer);
   return `ACP server restarted: ${agentServer}`;
 }
 

@@ -5,7 +5,7 @@ import { normalizeAgentServerName } from "./agentServers";
 import type { ACPConnectionPoolHandle } from "./connectionPoolContext";
 
 const refreshIntervalMs = 10_000;
-type QuotaConnection = Pick<ACPConnectionPoolHandle, "connect" | "ensureReady">;
+type QuotaConnection = Pick<ACPConnectionPoolHandle, "ensureReady">;
 const quotasByPool = new WeakMap<
   QuotaConnection,
   Map<string, ReturnType<typeof createAccountQuota>>
@@ -16,8 +16,7 @@ export function getAccountQuota(agentServer: string, connectionPool?: QuotaConne
   const server = normalizeAgentServerName(agentServer);
   const create = () =>
     createAccountQuota(async () => {
-      if (connectionPool?.ensureReady) await connectionPool.ensureReady(server);
-      else await connectionPool?.connect(server);
+      await connectionPool?.ensureReady(server);
       return await camberAcpQuotaRead({ agentServer: server });
     });
 

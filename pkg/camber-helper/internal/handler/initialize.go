@@ -145,7 +145,7 @@ func (h *CamberHandler) initialize(gCtx *glsp.Context, params *protocol.Initiali
 		ret.Capabilities.Experimental = map[string]any{"conversation": owned.capability}
 	}
 	h.SetInitialized(true)
-	if h.remoteAccess != nil && h.deferRemoteStartup {
+	if h.remoteAccess != nil {
 		autoStartRemoteAccess(h.remoteAccess)
 	}
 
@@ -163,10 +163,8 @@ func (h *CamberHandler) criticalPathDependencies(gCtx *glsp.Context, params *pro
 		return err
 	}
 
-	opts, _ := params.InitializationOptions.(map[string]any)
-	if enabled, present := opts["serverOwnedConversations"]; present && enabled != false && h.serveOptions == nil {
-		h.ownedNegotiating.Store(true)
-		if h.tcpTransport || h.legacyRemoteStarted || enabled != true || opts["conversationProtocolVersion"] != float64(methods.ConversationProtocolVersion) {
+	if h.serveOptions == nil {
+		if h.tcpTransport {
 			return conversationError(methods.ConversationReasonUnsupportedVersion)
 		}
 		var version string
@@ -175,11 +173,7 @@ func (h *CamberHandler) criticalPathDependencies(gCtx *glsp.Context, params *pro
 		}
 		return h.initializeDesktopConversations(gCtx, version)
 	}
-	if err := h.ensureACPNavStore(gCtx.Context); err != nil {
-		return err
-	}
-
-	return nil
+	return h.ensureNavStore(gCtx.Context, acpnav.OpenOwned)
 }
 
 func clientSupportsWatchedFiles(params *protocol.InitializeParams) bool {
@@ -244,10 +238,6 @@ func acpNavDB() (string, error) {
 	}
 
 	return filepath.Join(camberCache, fmt.Sprintf("%s.db", acpnav.DBName)), nil
-}
-
-func (h *CamberHandler) ensureACPNavStore(ctx context.Context) error {
-	return h.ensureNavStore(ctx, acpnav.Open)
 }
 
 func (h *CamberHandler) ensureNavStore(ctx context.Context, open func(context.Context, string) (*acpnav.Store, error)) error {
@@ -504,6 +494,18 @@ func toProxyAgentServerBinaries(binaries map[string]methods.ACPAgentServerBinary
 	return converted
 }
 
+type conversationWriter interface {
+	Path() string
+	Call(context.Context, ownedwriter.Request) (json.RawMessage, error)
+	Close() error
+}
+
+type electConversationWriter func(string, ownedwriter.Start) (conversationWriter, error)
+
+func electDesktopWriter(path string, start ownedwriter.Start) (conversationWriter, error) {
+	return ownedwriter.Open(path, start)
+}
+
 type desktopConversations struct {
 	authProgress     sync.Map // one private mailbox per active authenticate call
 	overviewDone     chan struct{}
@@ -518,7 +520,7 @@ type desktopConversations struct {
 	primary          *PrimaryConversationStreams
 	paired           *remoteaccess.OwnedStreamRegistry
 	instance         string
-	writer           *ownedwriter.Writer
+	writer           conversationWriter
 	cancel           context.CancelFunc
 }
 
@@ -528,7 +530,7 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, versi
 		return err
 	}
 	// The legacy opener creates the application cache directory with the
-	// user's umask. Tighten only our own default directory on first opt-in.
+	// user's umask. Tighten only our own default directory before writer election.
 	// An explicit DB path must already have a private parent.
 	if os.Getenv("CAMBER_ACP_NAV_DB_PATH") == "" {
 		dir, err := os.OpenFile(filepath.Dir(path), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
@@ -555,7 +557,7 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, versi
 	}
 	mode := &desktopConversations{overviewDone: make(chan struct{}), primary: NewPrimaryConversationStreams(lifetime), paired: remoteaccess.NewOwnedStreamRegistry(), instance: instance, cancel: cancel}
 	ready := make(chan struct{})
-	writer, err := ownedwriter.Open(path, func(canonical string) (ownedwriter.Dispatch, func(), error) {
+	writer, err := h.electWriter(path, func(canonical string) (ownedwriter.Dispatch, func(), error) {
 		// The initial leader opens the store under the election lock. A
 		// promoted peer already holds its read handle on the same database.
 		err := h.ensureNavStore(lifetime, func(ctx context.Context, _ string) (*acpnav.Store, error) {
@@ -706,7 +708,6 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, versi
 		return err
 	}
 	h.acpNavHandler.EnableOwnedProjectionReads()
-	h.remoteHub.UseOwnedDelivery()
 	h.desktopOwned.Store(mode)
 	close(ready)
 	go func() {

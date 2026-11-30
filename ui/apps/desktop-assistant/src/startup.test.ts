@@ -21,18 +21,14 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it.each(["0", "1"])(
-  "enters and reveals normal main in production even with compiled flag %s",
-  async (flag) => {
-    vi.resetModules();
-    vi.stubEnv("DEV", false);
-    vi.stubEnv("PROD", true);
-    vi.stubEnv("VITE_CAMBER_SERVER_OWNED", flag);
-    document.body.innerHTML = '<div id="desktop-startup-logo"></div>';
-    vi.stubGlobal("matchMedia", () => ({ matches: false }));
-    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => callback(0));
-    await import("./startup");
-    await vi.waitFor(() => expect(complete).toHaveBeenCalledOnce());
-    expect(start).toHaveBeenCalledOnce();
-  },
-);
+it("enters and reveals normal main in production", async () => {
+  vi.resetModules();
+  vi.stubEnv("DEV", false);
+  vi.stubEnv("PROD", true);
+  document.body.innerHTML = '<div id="desktop-startup-logo"></div>';
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => callback(0));
+  await import("./startup");
+  await vi.waitFor(() => expect(complete).toHaveBeenCalledOnce());
+  expect(start).toHaveBeenCalledOnce();
+});

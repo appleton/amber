@@ -44,7 +44,11 @@ import {
   type SessionEvent,
   type TurnMetadata,
 } from "../TurnMaterializer";
-import { STANDARD_COMPACTION_NOTIFICATION, type TranscriptUpdate } from "../types";
+import {
+  STANDARD_COMPACTION_NOTIFICATION,
+  type TranscriptUpdate,
+  type UserMessage,
+} from "../types";
 import type { SessionRow } from "./sessionEvents";
 import { isRecord } from "./wire";
 
@@ -60,6 +64,7 @@ export class SessionProjection {
   modes = $state.raw<SessionModeState | null>(null);
   availableCommands = $state.raw<AvailableCommand[]>([]);
   readOnly = $state(false);
+  supportsSteer: boolean | undefined;
   restoredWithoutHistory = $state(false);
   historyReloadPending = $state(false);
   lastStateSeq = 0;
@@ -196,7 +201,7 @@ export class SessionProjection {
     clearTimeout(this.timer);
     this.timer = undefined;
   }
-  reduce(row: SessionRow, live = false) {
+  reduce(row: SessionRow, live = false, localMessages?: readonly UserMessage[]) {
     const m = this.materializer;
     switch (row.kind) {
       case "sessionBound":
@@ -213,6 +218,7 @@ export class SessionProjection {
         this.firstDraftTurn =
           row.data.historyState === "empty" && !this.importedLeg && !this.seen.size;
         this.readOnly = row.data.readOnly;
+        this.supportsSteer = row.data.capabilities.steer;
         if (this.sessionInfo) this.sessionInfo = { ...this.sessionInfo, readOnly: this.readOnly };
         this.restoredWithoutHistory =
           row.data.historyState === "unavailable" ||
@@ -298,15 +304,19 @@ export class SessionProjection {
         if (this.seen.has(id)) return;
         this.seen.add(id);
         m.resetContinuation();
-        for (const block of content)
-          m.apply({
-            sessionUpdate: "user_message_chunk",
-            messageId: id,
-            content: block,
-            ...(d.dispatch === "steer"
-              ? { _meta: { [ACP_USER_MESSAGE_STEER_META_KEY]: true } }
-              : {}),
-          });
+        // A follow-up carries both prompts to the provider after a local failure.
+        // Keep the separate composer submissions visible when the ledger confirms it.
+        for (const message of localMessages ?? [{ messageId: id, content }]) {
+          for (const block of message.content)
+            m.apply({
+              sessionUpdate: "user_message_chunk",
+              messageId: message.messageId,
+              content: block,
+              ...(d.dispatch === "steer"
+                ? { _meta: { [ACP_USER_MESSAGE_STEER_META_KEY]: true } }
+                : {}),
+            });
+        }
         // The legacy draft already displayed the initial bubble before starting
         // its provider turn. Preserve that boundary for live delivery and replay.
         if (this.draftTurnStartedAt && d.dispatch === "start") {
@@ -423,7 +433,7 @@ export class SessionProjection {
             this.fallbackGoal = false;
           }
           const hint = parseClaudePromptSuggestion(params);
-          if (hint) this.promptSuggestion = hint;
+          if (hint && live) this.promptSuggestion = hint;
           return;
         }
         if (method === "_poolside/compaction_update" || method === "camber/acp/compaction_update") {
@@ -432,6 +442,7 @@ export class SessionProjection {
           return;
         }
         if (method !== "session/update" && method !== STANDARD_COMPACTION_NOTIFICATION) return;
+        this.promptSuggestion = null;
         const update = params.update as TranscriptUpdate;
         if (
           update.sessionUpdate === "user_message_chunk" &&

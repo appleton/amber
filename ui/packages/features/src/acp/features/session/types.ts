@@ -1,7 +1,6 @@
 import type {
   AvailableCommand,
   ContentBlock,
-  McpServer,
   PermissionOption,
   Plan,
   RequestPermissionRequest,
@@ -9,12 +8,9 @@ import type {
   SessionId,
   SessionModeState,
 } from "@agentclientprotocol/sdk";
-import type { ACPNavPrepareConversationHandoffParams } from "@camber/helperapi/schemas";
 import type { ACPRequestError } from "../../errors";
 import type { ACPResolvedSessionInfo } from "../../sessionInfo";
 import type { SessionEvent } from "../../TurnMaterializer";
-import type { ACPAgentRepository } from "../AgentRepository.svelte";
-import type { ACPSession } from "./Session.svelte";
 
 export const ACP_SESSION_NEW_EVENT = "session:new";
 export const ACP_SESSION_TURN_EVENT = "session:turn";
@@ -108,22 +104,6 @@ export interface ACPSessionCancelOptions {
   sendQueuedPrompt?: boolean;
 }
 
-export interface ACPPendingHandoff {
-  handoffId: string;
-  sourceAgentServer: string;
-  sourceSessionId: string;
-  targetAgentServer: string;
-  context: ContentBlock;
-  /** Undefined when the source was untitled, so the target falls back to normal title generation. */
-  initialTitle: string | undefined;
-  /**
-   * The still-live source leg. It remains agent-owned while the target is only
-   * staged, so the user can redirect the handoff or return to the source.
-   */
-  sourceSession: ACPSession;
-  prepareParams: ACPNavPrepareConversationHandoffParams;
-}
-
 export type ACPSessionSendCoreArgs = [
   gen: number,
   text: string,
@@ -138,15 +118,6 @@ export type ACPSessionSendCoreArgs = [
   },
 ];
 
-// What a refused live attach needs to reload the conversation once its turn
-// ends (see ACPSession.retryHistoryReload).
-export interface ACPHistoryReloadArgs {
-  cwd: string;
-  mcpServers: McpServer[];
-  seedInfo?: Partial<ACPResolvedSessionInfo>;
-  fallbackCwds: string[];
-}
-
 export interface ACPSessionLoadState {
   sessionId: SessionId;
   agentServer: string;
@@ -156,20 +127,4 @@ export interface ACPSessionLoadState {
   configOptions: SessionConfigOption[];
   availableCommands: AvailableCommand[];
   modes: SessionModeState | null;
-}
-
-export interface ACPSessionEnvironment {
-  agents: ACPAgentRepository;
-  emitter: EventTarget;
-  isClaudeAgent(agentServer: string): boolean;
-  applyCachedConfigToLocalSessionsForAgent(
-    agentServer: string,
-    exceptConversationId?: string,
-  ): void;
-  cancelPendingPermissionRequestsForSession(sessionId: SessionId, agentServer?: string): void;
-  markUnread(sessionId: SessionId, agentServer: string): void;
-  publishLiveStatuses(): void;
-  // Helper-reported working state merged with local flags: the only signal for
-  // a turn driven from another surface (CLI, remote) on this conversation.
-  isConversationWorking(sessionId: SessionId, agentServer: string): boolean;
 }

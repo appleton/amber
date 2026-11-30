@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  appliedSourceNotificationCount,
   coalesceACPTextChunkNotificationBatch,
   webviewCommandForHelperNotification,
 } from "./assistant";
@@ -34,7 +33,7 @@ function chunkText(value: unknown): string | undefined {
 }
 
 describe("coalesceACPTextChunkNotificationBatch", () => {
-  it("tracks how many source notifications each coalesced message represents", () => {
+  it("keeps debug messages ordered across text, tools and message IDs", () => {
     const toolUpdate = {
       agentServer: "codex-acp",
       message: {
@@ -56,15 +55,10 @@ describe("coalesceACPTextChunkNotificationBatch", () => {
       textChunk("e", 5, { messageId: "message-2" }),
     ]);
 
-    expect(result.sourceCounts).toEqual([3, 1, 2]);
     expect(result.notifications).toHaveLength(3);
     expect(chunkText(result.notifications[0])).toBe("abc");
     expect(result.notifications[1]).toBe(toolUpdate);
     expect(chunkText(result.notifications[2])).toBe("de");
-    expect(appliedSourceNotificationCount(result.sourceCounts, 0)).toBe(0);
-    expect(appliedSourceNotificationCount(result.sourceCounts, 1)).toBe(3);
-    expect(appliedSourceNotificationCount(result.sourceCounts, 2)).toBe(4);
-    expect(appliedSourceNotificationCount(result.sourceCounts, 3)).toBe(6);
   });
 });
 
@@ -76,4 +70,14 @@ describe("conversation invalidation routing", () => {
   ])("routes %s to its webview listener", (method, command) => {
     expect(webviewCommandForHelperNotification(method)).toBe(command);
   });
+});
+
+it.each([
+  ["authenticate/update", "jsonrpcNotify"],
+  ["_authenticate/update", "jsonrpcNotify"],
+  ["session/update", undefined],
+])("routes only live auth progress from wrapped messages (%s)", (method, command) => {
+  expect(
+    webviewCommandForHelperNotification("camber/jsonrpc/notify", { message: { method } }),
+  ).toBe(command);
 });

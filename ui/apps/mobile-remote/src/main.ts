@@ -10,7 +10,6 @@ import {
   deviceTokenHandoffHash,
   recoverSession,
   RemoteHost,
-  type StaleSession,
 } from "@camber/remote-client";
 import { mount } from "svelte";
 
@@ -70,22 +69,7 @@ function mountPairScreen() {
   });
 }
 
-const LEGACY_BOOTSTRAP_KEY = "camber.remote.legacyBootstrap";
-
-// Same-origin navigation metadata is available even if the next API request
-// fails. Older helpers omit it and negotiate on the authenticated ticket.
-function documentSelectsLegacy(): boolean {
-  const navigation = performance.getEntriesByType?.("navigation")[0] as
-    | PerformanceNavigationTiming
-    | undefined;
-  return (
-    navigation?.serverTiming?.some(
-      (entry) => entry.name === "camberConversation" && entry.description === "legacy",
-    ) ?? false
-  );
-}
-
-async function mountApp(offline: boolean) {
+async function mountApp() {
   let themePreference = loadMobileSettings().theme;
   const resolvedTheme = applyMobileTheme(themePreference);
 
@@ -112,9 +96,8 @@ async function mountApp(offline: boolean) {
     homeDirectory: "",
   };
 
-  // Registered by MobileShell once mounted; re-syncs the conversation list
-  // and force-reloads sessions whose live stream could not be resumed.
-  let resyncShell: ((staleSessions?: StaleSession[]) => void) | null = null;
+  // Refresh the conversation list after the authenticated socket reconnects.
+  let resyncShell: (() => void) | null = null;
   // Registered by MobileShell once mounted; pushes the file viewer page when
   // the shared UI asks the host to open a file (chips, tool cards, links).
   let openFileInShell: ((path: string, line?: number) => void) | null = null;
@@ -152,16 +135,7 @@ async function mountApp(offline: boolean) {
   const connectionPill = createConnectionPill();
   let mounted = false;
   const host = new RemoteHost({
-    legacyBootstrap:
-      documentSelectsLegacy() || (offline && localStorage.getItem(LEGACY_BOOTSTRAP_KEY) === "1"),
-    onConversationCapability: (capability) => {
-      if (capability) localStorage.removeItem(LEGACY_BOOTSTRAP_KEY);
-      else localStorage.setItem(LEGACY_BOOTSTRAP_KEY, "1");
-    },
-    onConversationStoreChanged: () => {
-      localStorage.removeItem(LEGACY_BOOTSTRAP_KEY);
-      window.location.reload();
-    },
+    onConversationStoreChanged: () => window.location.reload(),
     onConversationCompatibilityError: (error) => {
       if (mounted) window.location.reload();
       else target!.textContent = error.message;
@@ -179,12 +153,7 @@ async function mountApp(offline: boolean) {
       // drops us into the boot path, which lands on the pairing screen.
       window.location.reload();
     },
-    onReconnected: (staleSessions) => {
-      resyncShell?.(staleSessions);
-    },
-    onStaleSessions: (staleSessions) => {
-      resyncShell?.(staleSessions);
-    },
+    onReconnected: () => resyncShell?.(),
   });
 
   // Appearance is a mobile-local setting (see settings.ts): persist it here
@@ -218,7 +187,7 @@ async function mountApp(offline: boolean) {
   mount(MobilePanel, {
     target: target!,
     props: {
-      ...(conversationCapability && { conversationCapability }),
+      conversationCapability,
       rpcHostRequestHandler: host.handleHostRequest,
       rpcWebViewResponseHandler: host.webviewResponseHandler,
       webviewRpcListener: host.webviewRpcListener,
@@ -229,7 +198,7 @@ async function mountApp(offline: boolean) {
         theme: themePreference,
         onThemeChange: applyThemePreference,
       },
-      registerResync: (resync: (staleSessions?: StaleSession[]) => void) => {
+      registerResync: (resync: () => void) => {
         resyncShell = resync;
       },
       registerOpenFile: (open: (path: string, line?: number) => void) => {
@@ -265,5 +234,5 @@ void (async () => {
   // "offline" mounts the app too: the cookie may be perfectly valid and the
   // socket layer owns reconnection (with its status pill). Showing the
   // pairing screen during a network blip would be wrong on both counts.
-  await mountApp(state === "offline");
+  await mountApp();
 })();

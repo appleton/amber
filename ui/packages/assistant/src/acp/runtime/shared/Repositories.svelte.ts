@@ -1,7 +1,5 @@
 import {
-  ACP_DESKTOP_CONVERSATIONS_EVENT,
   ACPAgentRepository,
-  ACPConnectionPool,
   agentName,
   createACPWorktreeRepository,
   createAssistantTerminalCommandRunner,
@@ -19,7 +17,6 @@ import {
   setACPAgentServersContext,
   setACPAgentUpdateContext,
   setACPConnectionPoolContext,
-  setACPContext,
   setACPConversationContext,
   setACPConversationStatusContext,
   setACPGithubContext,
@@ -36,9 +33,7 @@ import {
   terminalPlacementForWorktreeSetupSurface,
   wireACPGithubSync,
   type ACPConnectionPoolHandle,
-  type ACPConversationsState,
   type ACPSessionRepository,
-  type ACPTransport,
   type Notifier,
 } from "@camber/features/acp";
 import { setContextRepoContext } from "@camber/features/context";
@@ -60,13 +55,10 @@ import type { RuntimeProps } from "./types";
 interface RepositoriesOptions {
   conversationCapability?: RuntimeProps["conversationCapability"];
   notifier?: Notifier;
-  onACPConnectionPoolReady?: RuntimeProps["onACPConnectionPoolReady"];
+  onACPDebugReady?: RuntimeProps["onACPDebugReady"];
 }
 
-// Builds and provides the ACP repositories, helper API client, connection pool, and notifications.
-// The constructor provides every context (which must happen during component init); initialize()
-// installs the debug RPC bridge. Construction order matters: notification → conversation-status →
-// elicitation → session repo (see #175); the task repo feeds the connection pool (see #130).
+// Install Svelte contexts during component initialization, before starting endpoint delivery.
 export class Repositories {
   readonly acpRegistry = setACPAgentRegistryContext();
   readonly assistantTerminals = setAssistantTerminalContext();
@@ -81,9 +73,8 @@ export class Repositories {
   readonly acpConversationStatusRepo: ReturnType<typeof setACPConversationStatusContext>;
   readonly elicitation: ReturnType<typeof setElicitationContext>;
   readonly acpRepo: ACPSessionRepository;
-  readonly ownedEndpoint?: OwnedEndpoint;
-  readonly overview?: OwnedOverview;
-  readonly transport: ACPTransport;
+  readonly ownedEndpoint: OwnedEndpoint;
+  readonly overview: OwnedOverview;
   readonly acpConnectionPool: ACPConnectionPoolHandle;
   readonly acpAgentServers: ReturnType<typeof setACPAgentServersContext>;
   readonly acpAgentUpdates: ReturnType<typeof setACPAgentUpdateContext>;
@@ -92,7 +83,8 @@ export class Repositories {
   readonly secrets: ReturnType<typeof setSecretsContext>;
   readonly acpWorktreeRepo: ReturnType<typeof setACPWorktreeContext>;
 
-  constructor({ conversationCapability, notifier, onACPConnectionPoolReady }: RepositoriesOptions) {
+  constructor({ conversationCapability, notifier, onACPDebugReady }: RepositoriesOptions) {
+    if (!conversationCapability?.storeId) throw new Error("Missing helper conversation store ID");
     initializeHelperApi(this.helperApiClient);
     this.secrets = setSecretsContext({ rpc });
     this.acpWorktreeRepo = setACPWorktreeContext(
@@ -114,143 +106,90 @@ export class Repositories {
       () => get(appState).isEditorFocused,
       notifier,
     );
-    const overview = (this.overview = conversationCapability ? new OwnedOverview() : undefined);
+    const overview = (this.overview = new OwnedOverview());
     this.acpConversationStatusRepo = setACPConversationStatusContext(
       this.notificationRepo.publicAPI(),
       overview,
     );
-    this.elicitation = setElicitationContext(this.acpConversationStatusRepo.publicAPI());
+    this.elicitation = setElicitationContext();
     const claude = (agent: string) => isClaudeAgent(this.acpRegistry, agent);
-    if (conversationCapability && overview) {
-      const endpoint = (this.ownedEndpoint = new OwnedEndpoint());
-      const agents = new ACPAgentRepository(ownedAgentServices);
-      const permissions = new OwnedPermissionCoordinator(overview);
-      const debug = new OwnedDebug({
-        transport: {
-          ...ownedDebugRequests,
-          onDidChange: endpoint.debug.subscribe,
-          onReconnect: (listener) =>
-            endpoint.reconnect.subscribe((id) => {
-              if (!id) listener();
-            }),
-        },
-        defaultAgentServer: () => agents.defaultAgentServer,
-        isConversationPersisted: (id) =>
-          this.acpConversationRepo.sessions.some((row) => row.id === id),
-        loadLocalDump: (entries, agent) => this.acpRepo.loadDebugDump(entries, agent),
-        reportError: (error) => console.error("Conversation capture failed", error),
-      });
-      const repo = createOwnedSessionRepository({
-        port: {
-          storeId: conversationCapability.storeId,
-          methods: sessionMethods,
-          onAppend: endpoint.append.subscribe,
-          onReconnect: endpoint.reconnect.subscribe,
-          onDisconnect: endpoint.disconnect.subscribe,
-        },
-        agents,
-        permissions,
-        overview,
-        debug,
-        isClaudeAgent: claude,
-        status: this.acpConversationStatusRepo.publicAPI(),
-      });
-      this.acpRepo = setACPRepositoryContext(repo.publicAPI());
-      this.acpConnectionPool = createOwnedConnectionPoolHandle(debug);
-      this.transport = {
-        receive(payload) {
-          if (
-            !payload ||
-            typeof payload !== "object" ||
-            !("message" in payload) ||
-            !("agentServer" in payload) ||
-            typeof payload.agentServer !== "string"
-          )
-            return;
-          const msg = payload.message;
-          if (
-            msg &&
-            typeof msg === "object" &&
-            "method" in msg &&
-            (msg.method === "_authenticate/update" || msg.method === "authenticate/update") &&
-            "params" in msg &&
-            msg.params &&
-            typeof msg.params === "object"
-          )
-            agents.handleAuthenticateUpdate({ ...msg.params }, payload.agentServer);
-        },
-        async sendRequest() {
-          throw new Error("Agent requests are handled by the helper");
-        },
-      };
-      const refreshAgent = (agent: string, revision?: number) => {
-        void agents
-          .readOwnedAgentState(agent, revision)
-          .then(() => repo.applyCachedConfigToLocalSessionsForAgent(agent))
-          .catch(console.error);
-      };
-      onDestroy(
-        endpoint.agent.subscribe(({ agentServer, revision }) =>
-          refreshAgent(agentServer, revision),
-        ),
-      );
-      onDestroy(
-        endpoint.disconnect.subscribe(() => {
-          overview.disconnect();
-          agents.resetOwnedAgentState();
-          this.notificationRepo.syncOwnedAttention([], false);
-        }),
-      );
-      onDestroy(
-        endpoint.reconnect.subscribe((id) => {
-          if (id) return;
-          overview.reconnect();
-          agents.resetOwnedAgentState();
-          agents.agentServerNames.forEach((agent) => refreshAgent(agent));
-        }),
-      );
-      onMount(() =>
-        overview.start(endpoint.overview.subscribe, (snapshot, live) => {
-          this.acpConversationStatusRepo.syncOwnedOverview(snapshot, live);
-          for (const state of snapshot.agentStates) {
-            agents.applyOwnedOverviewState(state);
-            repo.applyCachedConfigToLocalSessionsForAgent(state.agentServer);
-          }
-          permissions.reconcile(snapshot.pending);
-          this.elicitation.reconcileOwnedApprovals(snapshot.pending, overview);
-        }),
-      );
-      onDestroy(() => {
-        repo.dispose();
-        debug.dispose();
+    const endpoint = (this.ownedEndpoint = new OwnedEndpoint());
+    const agents = new ACPAgentRepository(ownedAgentServices);
+    const permissions = new OwnedPermissionCoordinator(overview);
+    const debug = new OwnedDebug({
+      transport: {
+        ...ownedDebugRequests,
+        onDidChange: endpoint.debug.subscribe,
+        onReconnect: (listener) =>
+          endpoint.reconnect.subscribe((id) => {
+            if (!id) listener();
+          }),
+      },
+      defaultAgentServer: () => agents.defaultAgentServer,
+      isConversationPersisted: (id) =>
+        this.acpConversationRepo.sessions.some((row) => row.id === id),
+      loadLocalDump: (entries, agent) => this.acpRepo.loadDebugDump(entries, agent),
+      reportError: (error) => console.error("Conversation capture failed", error),
+    });
+    const repo = createOwnedSessionRepository({
+      port: {
+        storeId: conversationCapability.storeId,
+        methods: sessionMethods,
+        onAppend: endpoint.append.subscribe,
+        onReconnect: endpoint.reconnect.subscribe,
+        onDisconnect: endpoint.disconnect.subscribe,
+      },
+      agents,
+      permissions,
+      overview,
+      debug,
+      isClaudeAgent: claude,
+      status: this.acpConversationStatusRepo.publicAPI(),
+    });
+    this.acpRepo = setACPRepositoryContext(repo.publicAPI());
+    this.acpConnectionPool = createOwnedConnectionPoolHandle(debug);
+    const refreshAgent = (agent: string, revision?: number) => {
+      void agents
+        .readOwnedAgentState(agent, revision)
+        .then(() => repo.applyCachedConfigToLocalSessionsForAgent(agent))
+        .catch(console.error);
+    };
+    onDestroy(
+      endpoint.agent.subscribe(({ agentServer, revision }) => refreshAgent(agentServer, revision)),
+    );
+    onDestroy(
+      endpoint.disconnect.subscribe(() => {
+        overview.disconnect();
         agents.resetOwnedAgentState();
         this.notificationRepo.syncOwnedAttention([], false);
-      });
-    } else {
-      const repo = setACPContext(
-        this.acpConversationStatusRepo.publicAPI(),
-        this.elicitation,
-        claude,
-      );
-      this.acpRepo = repo;
-      const pool = new ACPConnectionPool(this.helperApiClient, repo);
-      this.transport = this.acpConnectionPool = pool;
-      repo.agents.setConnectionPool(pool);
-    }
+      }),
+    );
+    onDestroy(
+      endpoint.reconnect.subscribe((id) => {
+        if (id) return;
+        overview.reconnect();
+        agents.resetOwnedAgentState();
+        agents.agentServerNames.forEach((agent) => refreshAgent(agent));
+      }),
+    );
+    onMount(() =>
+      overview.start(endpoint.overview.subscribe, (snapshot, live) => {
+        this.acpConversationStatusRepo.syncOwnedOverview(snapshot, live);
+        for (const state of snapshot.agentStates) {
+          agents.applyOwnedOverviewState(state);
+          repo.applyCachedConfigToLocalSessionsForAgent(state.agentServer);
+        }
+        permissions.reconcile(snapshot.pending);
+        this.elicitation.reconcileOwnedApprovals(snapshot.pending, overview);
+      }),
+    );
+    onDestroy(() => {
+      repo.dispose();
+      debug.dispose();
+      agents.resetOwnedAgentState();
+      this.notificationRepo.syncOwnedAttention([], false);
+    });
     this.acpConversationRepo = setACPConversationContext(overview);
-    // Feed the helper-pushed per-conversation liveStatus into the status
-    // repository: it is the only signal for turns driven on another surface,
-    // and the session repository's eviction / idle-close protection consults
-    // the status repository.
-    if (!overview)
-      this.acpConversationRepo.emitter.addEventListener(
-        ACP_DESKTOP_CONVERSATIONS_EVENT,
-        (event) => {
-          const detail = (event as CustomEvent<ACPConversationsState>).detail;
-          this.acpConversationStatusRepo.syncRemoteStatuses(detail?.sessions ?? []);
-        },
-      );
-
     // Renaming a worktree renames its git branch: refresh the cached branch
     // whichever surface (UI, deferred rename, CLI) performed the rename.
     onDestroy(
@@ -262,7 +201,7 @@ export class Repositories {
 
     this.acpRepo.agents.setHelperApiClient(this.helperApiClient);
     setACPConnectionPoolContext(this.acpConnectionPool);
-    onACPConnectionPoolReady?.(this.acpConnectionPool);
+    onACPDebugReady?.(debug);
 
     this.acpAgentServers = setACPAgentServersContext({ appState, sessionRepo: this.acpRepo });
     this.acpAgentUpdates = setACPAgentUpdateContext({
@@ -285,7 +224,7 @@ export class Repositories {
     }
   }
 
-  // Installs the debug RPC bridge over the connection pool; torn down on unmount.
+  // Install the helper debug bridge for the lifetime of this surface.
   initialize() {
     onDestroy(installDebugRPC(acpDebugRPCHandlers(this.acpConnectionPool.debug)));
   }

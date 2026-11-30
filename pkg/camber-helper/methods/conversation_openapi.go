@@ -10,6 +10,12 @@ import (
 // OpenAPI document. It declares schemas only. The handler controls availability
 // and dispatch for each transport and protocol profile.
 func RegisterConversationV2Schemas(api huma.API) {
+	// The owned projection and the elicitation UI still share these payload types.
+	// Register them independently of the retired RPC operations.
+	schemas := api.OpenAPI().Components.Schemas
+	conversationSchemaRef[ACPCompactionNotification](schemas)
+	conversationSchemaRef[ACPElicitationParams](schemas)
+	conversationSchemaRef[ACPElicitationOutput](schemas)
 	registerConversationSchema[ConversationOpen, ConversationOpenResult](api, ConversationOpenMethod)
 	registerConversationSchema[ConversationSubscribeV2, ConversationSubscriptionV2](api, ConversationSubscribeV2Method)
 	registerConversationSchema[ConversationActivateSubscription, ConversationEmpty](api, ConversationActivateSubscriptionMethod)

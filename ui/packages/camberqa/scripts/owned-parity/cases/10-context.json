@@ -39,6 +39,10 @@
         {
           "type": "text",
           "text": "fixture workspace context"
+        },
+        {
+          "type": "text",
+          "text": "<camber-system-instructions>\n<project-instructions>\nFixture project instructions\n</project-instructions>\n</camber-system-instructions>"
         }
       ],
       "owned": {
@@ -50,18 +54,6 @@
           }
         },
         "sandboxDefinitionId": "fixture-sandbox"
-      },
-      "off": {
-        "content": [
-          {
-            "type": "text",
-            "text": "fixture workspace context"
-          },
-          {
-            "type": "text",
-            "text": "<camber-system-instructions>\n<project-instructions>\nFixture project instructions\n</project-instructions>\n</camber-system-instructions>"
-          }
-        ]
       }
     },
     {
@@ -72,12 +64,16 @@
       "emitted": [3]
     },
     {
-      "action": "visible",
+      "action": "stored",
       "only": "owned",
       "content": [
         {
           "type": "text",
           "text": "fixture workspace context"
+        },
+        {
+          "type": "text",
+          "text": "<camber-system-instructions>\n<project-instructions>\nFixture project instructions\n</project-instructions>\n</camber-system-instructions>"
         }
       ]
     }

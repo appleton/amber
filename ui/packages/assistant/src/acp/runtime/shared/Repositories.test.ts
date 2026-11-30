@@ -2,16 +2,6 @@ import { render, waitFor } from "@testing-library/svelte";
 import { expect, it, vi } from "vitest";
 import type { Repositories } from "./Repositories.svelte";
 import Harness from "./Repositories.test.svelte";
-const legacy = vi.hoisted(() =>
-  vi.fn(() => {
-    throw new Error("legacy driver constructed");
-  }),
-);
-vi.mock("@camber/features/acp", async (original) => ({
-  ...(await original<typeof import("@camber/features/acp")>()),
-  setACPContext: legacy,
-  ACPConnectionPool: legacy,
-}));
 it("mounts owned contexts, routes cold overview revisions and retires their listeners", async () => {
   let repo!: Repositories;
   const sender = vi.fn(async (_method: string, args: unknown[]) => {
@@ -30,30 +20,42 @@ it("mounts owned contexts, routes cold overview revisions and retires their list
       };
     throw new Error("unexpected request " + args[0]);
   });
+  const debugReady = vi.fn();
   const view = render(Harness, {
     props: {
       sender,
+      onACPDebugReady: debugReady,
       created: (value: Repositories) => {
         repo = value;
       },
     },
   });
   await waitFor(() => expect(repo.overview?.snapshot?.revision).toBe(2));
-  repo.ownedEndpoint!.conversationDisconnected();
-  repo.ownedEndpoint!.conversationResyncRequired({});
+  expect(debugReady).toHaveBeenCalledExactlyOnceWith(repo.acpConnectionPool.debug);
+  repo.ownedEndpoint.conversationDisconnected();
+  repo.ownedEndpoint.conversationResyncRequired({});
   await waitFor(() =>
     expect(
       sender.mock.calls.filter(([, args]) => args[0] === "camber/conversation/overview"),
     ).toHaveLength(2),
   );
   await view.unmount();
-  repo.ownedEndpoint!.conversationOverviewDidChange({ revision: 3 });
-  repo.ownedEndpoint!.conversationResyncRequired({});
+  repo.ownedEndpoint.conversationOverviewDidChange({ revision: 3 });
+  repo.ownedEndpoint.conversationResyncRequired({});
   await Promise.resolve();
   expect(sender.mock.calls.map(([, args]) => args[0])).toEqual([
     "camber/conversation/overview",
     "camber/conversation/agent/state",
     "camber/conversation/overview",
   ]);
-  expect(legacy).not.toHaveBeenCalled();
+});
+
+it("requires the helper store identity before issuing any request", () => {
+  const sender = vi.fn(),
+    created = vi.fn();
+  expect(() => render(Harness, { props: { sender, created, storeId: "" } })).toThrow(
+    "Missing helper conversation store ID",
+  );
+  expect(sender).not.toHaveBeenCalled();
+  expect(created).not.toHaveBeenCalled();
 });

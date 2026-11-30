@@ -25,7 +25,6 @@ export function registerAgentEffects(repositories: Repositories) {
   $effect(() => {
     repositories.acpRegistry.state;
     repositories.acpRepo.agents.initializeResponses;
-    repositories.acpRepo.agents.connectionsByAgentServer;
     appStateSnapshot.userSettings.acpAgentServers;
     untrack(() => {
       repositories.acpAgentUpdates.refresh();

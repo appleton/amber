@@ -3,19 +3,19 @@
 Run the matrix from the repository root with the pinned Node and Go toolchain.
 
 ```sh
-node ui/packages/camberqa/scripts/owned-parity/cases/headless.mjs both
+node ui/packages/camberqa/scripts/owned-parity/cases/headless.mjs
 node --test ui/packages/camberqa/scripts/owned-parity/cases/suite.test.mjs
-CAMBER_PARITY_HELPER_TEST=both GOCACHE=/tmp/camber-gocache go test -tags=fts5 ./pkg/camber-cli/testdata/owned-agent -run '^TestFixtureHelperScenarios$' -count=1 -v
+CAMBER_PARITY_HELPER_TEST=owned GOCACHE=/tmp/camber-gocache go test -tags=fts5 ./pkg/camber-cli/testdata/owned-agent -run '^TestFixtureHelperScenarios$' -count=1 -v
 ```
 
-Use `off` or `owned` to select one mode. Optional case IDs narrow the run.
+Append case IDs after `owned` to narrow the run.
 `CAMBER_HELPER_BIN` and `CAMBER_OWNED_AGENT_BIN` select prebuilt executables.
 The default builds the current worktree with `fts5` and
 `GOCACHE=/tmp/camber-gocache`. Owned startup needs local Unix-socket access.
 
-The runner starts one normal stdio helper per case and mode with private
-state. The off path uses the absent startup flag and legacy ACP RPCs.
-The owned path checks v2 negotiation, issues commands through a primary
+The runner starts one normal stdio helper per case with private state.
+The native desktop comparison also runs each case on main using its original API.
+The candidate checks v2 negotiation, issues commands through a primary
 endpoint, and reads the event log through v2 subscription pages. Case inputs
 cover helper behavior including the native CLI skills dispatcher. The cases
 do not launch the app or certify renderer, desktop or phone parity.

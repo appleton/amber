@@ -76,7 +76,7 @@ jobs:
       - name: Visualization navigation regressions
         if: matrix.name == 'Test'
         run: |
-          pnpm -F @camber/desktop-assistant exec vitest run --project unit src/externalLinks.test.ts
+          pnpm -F @camber/desktop-assistant exec vitest run --project unit src/externalLinks.test.ts src/camberqaBridge.test.ts src/rpc/host.test.ts
           pnpm -F @camber/components exec playwright install --with-deps chromium
           pnpm -F @camber/components test:storybook src/lib/components/markdown/Visualization.stories.svelte
 

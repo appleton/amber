@@ -1,7 +1,6 @@
 package control
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -22,6 +21,13 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpproxy"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
+
+func TestClaudeAliasSessionMeta(t *testing.T) {
+	meta := ownedSessionMeta("my-claude", &acpsdk.Implementation{Name: "@agentclientprotocol/claude-agent-acp"})
+	require.NotNil(t, meta)
+	assert.Equal(t, ownedSessionMeta("claude-acp", nil), meta)
+	assert.Nil(t, ownedSessionMeta("my-claude", &acpsdk.Implementation{Name: "other"}))
+}
 
 type openTestAgent struct {
 	*fakeAgent
@@ -222,126 +228,17 @@ func TestOwnedAdoptEmptyDraftTitleAndRecency(t *testing.T) {
 	check("local", now)
 }
 
-func TestOwnedOpenRebase(t *testing.T) {
-	d, a, _ := openFixture(t)
-	ctx := t.Context()
-	p := methods.ConversationOpen{ConversationID: "legacy-multileg", Intent: "view"}
-	a.errorAfterStage = errors.New("failed load")
-	_, err := d.Open(ctx, p, "")
-	require.ErrorIs(t, err, a.errorAfterStage)
-	a.errorAfterStage = nil
-	out, err := d.Open(ctx, p, "")
+func TestOwnedAdoptRetainsSavedDraftTitle(t *testing.T) {
+	d, _, db := openFixture(t)
+	const id = "legacy-sessionless"
+	_, err := db.Exec("UPDATE conversations SET title=? WHERE id=?", "Original draft", id)
 	require.NoError(t, err)
-	assert.EqualValues(t, 1, out.Revision)
-	head, rows, err := d.s.nav.OwnedHeadPage(ctx, p.ConversationID, 0, 128)
+	agent := "fixture-agent"
+	_, err = d.Open(t.Context(), methods.ConversationOpen{ConversationID: id, Intent: "draft", AgentServer: &agent}, "")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"legacyLeg", "legacyLeg", "sessionBound", "acp", "sessionState", "configState", "importCompleted"}, kinds(rows))
-	require.NoError(t, d.Seal(ctx, p.ConversationID))
-	a.text = "different"
-	_, err = d.Open(ctx, p, "")
-	require.ErrorContains(t, err, "diverges")
-	next, _, err := d.s.nav.OwnedHeadPage(ctx, p.ConversationID, 0, 128)
-	require.NoError(t, err)
-	assert.Equal(t, head, next)
-	a.text = "imported"
-	out, err = d.Open(ctx, p, "")
-	require.NoError(t, err)
-	assert.EqualValues(t, 2, out.Revision)
-	next, rows, err = d.s.nav.OwnedHeadPage(ctx, p.ConversationID, head, 128)
-	require.NoError(t, err)
-	require.Equal(t, []string{"sessionBound", "acp", "historyRebased", "sessionState", "configState", "importCompleted"}, kinds(rows))
-	var rebase methods.ConversationHistoryRebased
-	require.NoError(t, json.Unmarshal(rows[2].Data, &rebase))
-	assert.Len(t, rebase.LegacyLegs, 2)
-	require.NotNil(t, rebase.StagedReplayRange)
-	assert.Equal(t, rows[1].Seq, rebase.StagedReplayRange.FirstSeq)
-	_, err = d.Open(ctx, p, "")
-	require.NoError(t, err)
-	final, _, err := d.s.nav.OwnedHeadPage(ctx, p.ConversationID, next, 1)
-	require.NoError(t, err)
-	assert.Equal(t, next, final)
-}
-
-func TestOwnedOpenSealedPrefix(t *testing.T) {
-	d, agent, db := openFixture(t)
-	ctx := t.Context()
-	p := methods.ConversationOpen{ConversationID: "legacy-native", Intent: "view"}
-	// Adopt an empty history, then append the same record shapes as a live send.
-	agent.replay = []json.RawMessage{}
-	out, err := d.Open(ctx, p, "")
-	require.NoError(t, err)
-	session := out.Binding.SessionID
-	chunk := func(kind, id, block string) json.RawMessage {
-		return json.RawMessage(fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":%q,"messageId":%q,"_meta":{"provider":true},"content":%s}}}`, session, kind, id, block))
-	}
-	const question = `{"type":"text","text":"look"}`
-	const image = `{"type":"image","mimeType":"image/png","data":"YWJj"}`
-	const answer = `{"type":"text","text":"done"}`
-	user := func(id, block string) json.RawMessage { return chunk("user_message_chunk", id, block) }
-	reply := func(id, block string) json.RawMessage { return chunk("agent_message_chunk", id, block) }
-	require.NoError(t, d.s.nav.WriteOwnedBinding(ctx, p.ConversationID, func(tx *acpnav.OwnedTx, _ *sql.Tx) error {
-		_, err := tx.Append("userMessage", json.RawMessage(`{"messageId":"command","content":[`+question+","+image+`]}`))
-		if err != nil {
-			return err
-		}
-		_, err = tx.Append("acp", reply("live-answer", answer))
-		return err
-	}))
-	head, original, err := d.s.nav.OwnedHeadPage(ctx, p.ConversationID, 0, 128)
-	require.NoError(t, err)
-	require.NoError(t, d.Seal(ctx, p.ConversationID))
-	q, img, a := user("replay-user", question), user("replay-user", image), reply("replay-answer", answer)
-	for _, tc := range []struct {
-		name   string
-		replay []json.RawMessage
-	}{
-		{"changed text", []json.RawMessage{user("replay-user", answer), img, a}},
-		{"changed attachment", []json.RawMessage{q, user("replay-user", `{"type":"image","mimeType":"image/png","data":"ZGVm"}`), a}},
-		{"reordered blocks", []json.RawMessage{img, q, a}},
-		{"reordered messages", []json.RawMessage{a, q, img}},
-		{"missing answer", []json.RawMessage{q, img}},
-		{"missing turn", []json.RawMessage{}},
-		{"inserted turn", []json.RawMessage{user("extra", answer), reply("extra-answer", question), q, img, a}},
-		{"split user message", []json.RawMessage{q, user("separate", image), a}},
-		{"reparented reply", []json.RawMessage{q, img, bytes.Replace(a, []byte(`"provider":true`), []byte(`"claudeCode":{"parentToolUseId":"another-tool"}`), 1)}},
-		{"changed steer marker", []json.RawMessage{bytes.Replace(q, []byte(`"provider":true`), []byte(`"camber/steer":true`), 1), img, a}},
-		{"extended sealed answer", []json.RawMessage{q, img, a, reply("replay-answer", question)}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			agent.replay = tc.replay
-			_, err := d.Open(ctx, p, "")
-			require.ErrorContains(t, err, "diverges")
-			gotHead, rows, err := d.s.nav.OwnedHeadPage(ctx, p.ConversationID, 0, 128)
-			require.NoError(t, err)
-			assert.Equal(t, head, gotHead)
-			assert.Equal(t, original, rows)
-		})
-	}
-	// The legacy writer can change saved selections while ownership is off.
-	_, err = db.Exec("UPDATE conversations SET metadata_json=? WHERE id=?", `{"sessionConfig":{"selections":{"model":"large"}}}`, p.ConversationID)
-	require.NoError(t, err)
-	agent.replay = []json.RawMessage{
-		q, img, reply("replay-answer", `{"type":"text","text":"do"}`), reply("replay-answer", `{"type":"text","text":"ne"}`),
-		user("off-user", answer), reply("off-answer", question),
-	}
-	reopened, err := d.Open(ctx, p, "")
-	require.NoError(t, err)
-	assert.Equal(t, out.Revision+1, reopened.Revision)
-	var model string
-	require.NoError(t, db.QueryRow("SELECT json_extract(metadata_json,'$.sessionConfig.selections.model') FROM conversations WHERE id=?", p.ConversationID).Scan(&model))
-	assert.Equal(t, "large", model)
-	_, rows, err := d.s.nav.OwnedHeadPage(ctx, p.ConversationID, head, 128)
-	require.NoError(t, err)
-	var frames []json.RawMessage
-	for _, row := range rows {
-		if row.Kind == "acp" {
-			frames = append(frames, row.Data)
-		}
-	}
-	require.Len(t, frames, len(agent.replay))
-	for i, f := range frames {
-		assert.JSONEq(t, string(agent.replay[i]), string(f))
-	}
+	var title string
+	require.NoError(t, db.QueryRow("SELECT title FROM conversations WHERE id=?", id).Scan(&title))
+	assert.Equal(t, "Original draft", title)
 }
 
 func TestOwnedOpenIdleTwoViewersAndRestore(t *testing.T) {

@@ -206,7 +206,6 @@ func (a *ownedReplayAttempt) consume(h *Handler, agent string, msg *ownedEnvelop
 func (t *ownedReplayTransport) begin(session, method string, stage func(json.RawMessage) error) (*ownedReplayAttempt, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.generation.legacyConfig.Store(nil)
 	if t.probe != nil {
 		return nil, errors.New("owned agent has an unresolved config probe")
 	}

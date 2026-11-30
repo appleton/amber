@@ -1,39 +1,15 @@
-//! The desktop process resolves mode once, including across sidecar restarts.
+//! Owned protocol negotiation and per-window stream delivery.
 use std::collections::HashMap;
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::Value;
 use tokio::sync::oneshot;
 
-pub(super) fn enabled() -> bool {
-    static MODE: OnceLock<bool> = OnceLock::new();
-    *MODE.get_or_init(|| {
-        resolve(
-            std::env::var("VITE_CAMBER_SERVER_OWNED").ok().as_deref(),
-            option_env!("VITE_CAMBER_SERVER_OWNED"),
-        )
-    })
-}
-
-pub(super) fn resolve(runtime: Option<&str>, compiled: Option<&str>) -> bool {
-    match runtime {
-        Some("0") => false,
-        Some("1") => true,
-        _ => compiled == Some("1"),
-    }
-}
-
-pub(super) fn initialize_options(options: &mut Value, owned: bool) {
-    if owned {
-        options["serverOwnedConversations"] = Value::Bool(true);
-        options["conversationProtocolVersion"] = Value::from(2);
-    }
-}
+pub(super) const PROTOCOL_VERSION: u8 = 2;
 
 pub(super) fn capability(result: &Value) -> Option<&Value> {
     let cap = result.pointer("/capabilities/experimental/conversation")?;
-    (cap["protocolVersion"] == 2
+    (cap["protocolVersion"] == PROTOCOL_VERSION
         && cap["mode"] == "owned"
         && cap["storeId"].as_str().is_some_and(valid_store_id))
     .then_some(cap)

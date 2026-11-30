@@ -56,7 +56,7 @@ func TestSendAndSteerToBypassConversationNeedProvenCaller(t *testing.T) {
 		s, agent := tokenFixture(t, `{}`, true)
 		_, err := dispatchAs(s, "tok-parent", "chat.steer", Args{ConversationID: "parent", Text: "go"})
 		require.NoError(t, err)
-		assert.Equal(t, []string{"steer"}, agent.callList())
+		assert.Equal(t, []string{"load", "steer"}, agent.callList())
 	})
 	t.Run("safe target needs no token", func(t *testing.T) {
 		s, agent := tokenFixture(t, savedSafe, false)
@@ -396,7 +396,7 @@ func TestModelSwitchRelabellingModeNeedsProof(t *testing.T) {
 			agent.options = json.RawMessage(relabelSchema("small", "ask", "Auto"))
 			_, err := dispatchAs(s, token, "chat.config.set", batch)
 			require.ErrorContains(t, err, "PERMISSION_ESCALATION")
-			assert.Equal(t, []string{"set:model"}, agent.callList(), "no value applied after the refusal")
+			assert.Equal(t, []string{"load", "set:model"}, agent.callList(), "no value applied after the refusal")
 			assert.Equal(t, "ask", childMode(t, agent.driftAgent))
 		}
 	})
@@ -413,7 +413,7 @@ func TestModelSwitchRelabellingModeNeedsProof(t *testing.T) {
 		agent.options = json.RawMessage(relabelSchema("small", "bypassPermissions", "Auto"))
 		_, err := dispatchAs(s, "tok-parent", "chat.config.set", batch)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"set:model", "set:mode"}, agent.callList())
+		assert.Equal(t, []string{"load", "set:model", "set:mode"}, agent.callList())
 		assert.Equal(t, "x-auto", childMode(t, agent.driftAgent))
 	})
 

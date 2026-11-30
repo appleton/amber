@@ -187,72 +187,8 @@ func (RemoteAccessRevokeDeviceParams) Description() string {
 	return "Revokes a paired device token and disconnects its live sessions."
 }
 
-// Keys stamped onto the {agentServer, message} bridge envelope of
-// session/update notifications so clients can deduplicate and resume the
-// stream. Only live events get stamps; session/load replay traffic is scoped
-// to the loading client and never stamped.
+// The CLI preserves these envelope keys in poll and output responses.
 const (
 	BridgeSessionSeqKey   = "sessionSeq"
 	BridgeSessionEpochKey = "sessionEpoch"
-	// BridgeOriginDeviceKey tags an event mirrored from one device's own
-	// action (its prompt's user message). Every remote receives every stamped
-	// event so the seq stream stays gapless; the tagged device's transport
-	// drops the content (it rendered the prompt locally) and just advances
-	// its cursor.
-	BridgeOriginDeviceKey = "originDevice"
 )
-
-// LoadSessionCursorMetaKey is the _meta key on a session/load response
-// carrying the session's live-event cursor at replay time (see
-// RemoteResumeCursor): {"epoch": string, "seq": number, "turnActive": bool}.
-const LoadSessionCursorMetaKey = "camber/sessionCursor"
-
-// RemoteResumeMethod lets a reconnecting remote client catch up on live
-// session/update events it missed while its socket was down, instead of
-// re-loading whole conversations.
-const RemoteResumeMethod = "camber/remote/resume"
-
-// RemoteResumeCursor names the last stamped event a client has applied for
-// one session. Epoch pins the helper run the seq belongs to.
-type RemoteResumeCursor struct {
-	AgentServer string `json:"agentServer"`
-	SessionID   string `json:"sessionId"`
-	Epoch       string `json:"epoch"`
-	Seq         int64  `json:"seq"`
-}
-
-type RemoteResumeParams struct {
-	Sessions []RemoteResumeCursor `json:"sessions"`
-}
-
-func (RemoteResumeParams) MethodName() string { return RemoteResumeMethod }
-func (RemoteResumeParams) Description() string {
-	return "Replays buffered live session events after a cursor to the calling remote client; sessions it cannot resume must be reloaded."
-}
-
-// RemoteResumeResult reports, per requested session, whether buffered events
-// after the cursor were replayed to the caller. Resumed=false (epoch change,
-// cursor evicted from the buffer, or unknown session) means the client's copy
-// can no longer be patched and must be re-loaded.
-type RemoteResumeResult struct {
-	AgentServer string `json:"agentServer"`
-	SessionID   string `json:"sessionId"`
-	Resumed     bool   `json:"resumed"`
-}
-
-type RemoteResumeOutput struct {
-	Sessions []RemoteResumeResult `json:"sessions"`
-}
-
-// NotifyOthersMethod is an internal routing sentinel, not a real client
-// method: the remote-access hub intercepts it in WrapNotify and relays the
-// wrapped notification to every connected client EXCEPT the originating one,
-// which already rendered the action locally. It never reaches a client
-// verbatim.
-const NotifyOthersMethod = "camber/hub/notifyOthers"
-
-// NotifyOthersParams wraps the notification to relay via NotifyOthersMethod.
-type NotifyOthersParams struct {
-	Method string `json:"method"`
-	Params any    `json:"params"`
-}

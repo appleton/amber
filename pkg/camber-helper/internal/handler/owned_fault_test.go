@@ -2,7 +2,6 @@ package handler
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"os"
 	"os/exec"
@@ -13,7 +12,6 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/control"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
-	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/require"
 )
 
@@ -119,68 +117,4 @@ func TestOwnedFaultConsent(t *testing.T) {
 			}
 		})
 	}
-}
-
-// A pre-v2 host attempting to enable the driver must fail negotiation before
-// it acquires the database. The same client can explicitly launch legacy.
-func TestOwnedFaultMixedProtocol(t *testing.T) {
-	root := t.TempDir()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	for key, name := range map[string]string{"CAMBER_ACP_NAV_DB_PATH": "nav.db", "CAMBER_ASSISTANT_CONFIG_PATH": "assistant.json", "CAMBER_REMOTE_ACCESS_STATE": "remote.json", "CAMBER_LOCAL_INFERENCE_MODELS_DIR": "models", "CAMBER_SHELL_ENV_CACHE_PATH": "shell.json"} {
-		t.Setenv(key, filepath.Join(root, name))
-	}
-	t.Setenv("CAMBER_HELPER_BIN", fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/camber-helper"))
-	bad := transportObject{"assistantHost": "desktop", "serverOwnedConversations": true, "conversationProtocolVersion": 1}
-	_, _, err := startFramedHelper(t, ctx, bad)
-	require.ErrorContains(t, err, "UNSUPPORTED_VERSION")
-	require.NoFileExists(t, filepath.Join(root, "nav.db.owned.lock"))
-	off, init, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop", "serverOwnedConversations": false})
-	require.NoError(t, err)
-	require.NotContains(t, init["capabilities"], "experimental")
-	require.NoError(t, off.conn.Call(ctx, methods.ACPNavListMethod, transportObject{}, nil))
-	require.NoError(t, off.conn.Call(ctx, "shutdown", nil, nil))
-	db, err := sql.Open("sqlite3", filepath.Join(root, "nav.db"))
-	require.NoError(t, err)
-	defer db.Close()
-	var tables int
-	require.NoError(t, db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name='owned_schema'").Scan(&tables))
-	require.Zero(t, tables)
-}
-
-// No subset of the cohort can look sealed if a seal write fails.
-func TestOwnedFaultSealBatch(t *testing.T) {
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "profile", "nav.db")
-	store, err := acpnav.OpenOwned(ctx, path)
-	require.NoError(t, err)
-	defer store.Close()
-	nav := acpnav.NewServer()
-	nav.SetStore(store)
-	for _, id := range []string{"active", "archived"} {
-		row := methods.ACPNavConversation{ID: id, SessionID: id, AgentServer: "fixture", WorkspacePath: "/fixture"}
-		require.NoError(t, nav.CreateOwnedSeed(ctx, row, id, nil))
-	}
-	db, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	defer db.Close()
-	_, err = db.Exec(`UPDATE conversations SET archived=1 WHERE id='archived';
-		CREATE TRIGGER fail_seal BEFORE INSERT ON metadata WHEN NEW.key GLOB 'control/ownedSeal/*' AND EXISTS(SELECT 1 FROM metadata WHERE key GLOB 'control/ownedSeal/*')
-		BEGIN SELECT RAISE(ABORT,'second seal failed'); END`)
-	require.NoError(t, err)
-	driver := control.NewOwnedSessions(control.New(nav, nil, nil, nil), acpsdk.InitializeRequest{})
-	require.ErrorContains(t, driver.Seal(ctx), "second seal failed")
-	count := func() int {
-		var n int
-		require.NoError(t, db.QueryRow("SELECT count(*) FROM metadata WHERE key GLOB 'control/ownedSeal/*'").Scan(&n))
-		return n
-	}
-	require.Zero(t, count())
-	_, err = db.Exec(`DROP TRIGGER fail_seal; INSERT INTO metadata VALUES('control/ownedHandoff/active','{"phase":"staged"}')`)
-	require.NoError(t, err)
-	require.ErrorContains(t, driver.Seal(ctx), "settled")
-	require.Zero(t, count())
-	require.NoError(t, nav.DeleteControlState(ctx, "ownedHandoff/active"))
-	require.NoError(t, driver.Seal(ctx))
-	require.Equal(t, 2, count())
 }

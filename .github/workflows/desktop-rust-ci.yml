@@ -99,7 +99,7 @@ jobs:
         run: |
           pnpm -F @camber/desktop-assistant download:binaries aarch64-apple-darwin
           pnpm -F @camber/features exec playwright install chromium
-      - name: Compare oracle, default-off and owned
+      - name: Compare main oracle and candidate
         shell: bash
         run: |
           set -eo pipefail
@@ -116,10 +116,10 @@ jobs:
           mkdir evidence
           cp "$root/comparison.json" evidence/
           if test -f "$root/pixels.json"; then cp "$root/pixels.json" evidence/; fi
-          for mode in main-off branch-off branch-on; do
+          for mode in main-off branch-on; do
             if test -d "$root/$mode"; then
               mkdir "evidence/$mode"
-              find "$root/$mode" -maxdepth 1 -type f \( -name '*.png' -o -name '*.snapshot.txt' -o -name trace.json -o -name failure.json -o -name build.json -o -name mobile-transport.json -o -name '*.case.json' \) -exec cp {} "evidence/$mode/" \;
+              find "$root/$mode" -maxdepth 1 -type f \( -name '*.png' -o -name '*.snapshot.txt' -o -name trace.json -o -name failure.json -o -name build.json -o -name mobile-transport.json -o -name webview-transport.json -o -name '*.case.json' \) -exec cp {} "evidence/$mode/" \;
             fi
           done
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

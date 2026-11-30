@@ -103,7 +103,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS owned_overview_nav_delete AFTER DELETE ON conversations BEGIN
  UPDATE owned_overview_revision SET revision=revision+1;
  DELETE FROM metadata WHERE key IN (
-  'control/ownedOpen/'||OLD.id,'control/ownedDraft/'||OLD.id,'control/ownedSeal/'||OLD.id,
+  'control/ownedOpen/'||OLD.id,'control/ownedDraft/'||OLD.id,
   'control/ownedCommands/'||OLD.id,'control/ownedHandoff/'||OLD.id,'control/ownedRetry/'||OLD.id,
   'control/ownedQueueRevision/'||OLD.id,'control/ownedTurnControl/'||OLD.id,'control/ownedDraftRestore/'||OLD.id,
   'control/ownedConnectorRefresh/'||OLD.id

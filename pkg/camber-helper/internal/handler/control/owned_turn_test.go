@@ -212,7 +212,7 @@ func TestOwnedTurnConcurrentQueue(t *testing.T) {
 }
 
 func TestOwnedTurnSteerOutcomes(t *testing.T) {
-	for _, out := range []methods.ACPSteerOutcome{"injected", "failed", "promptRequired", "startedNewTurn"} {
+	for _, out := range []methods.ACPSteerOutcome{"injected", "failed", "promptRequired", "startedNewTurn", "futureOutcome"} {
 		t.Run(string(out), func(t *testing.T) {
 			ctx := t.Context()
 			d, a := actionFixture(t)
@@ -234,6 +234,12 @@ func TestOwnedTurnSteerOutcomes(t *testing.T) {
 			a.finishPrompt <- nil
 			a.steerReply <- out
 			err = receiveAction(t, reply)
+			if out == "futureOutcome" {
+				require.ErrorContains(t, err, string(out))
+				_, duplicate := d.SendBlocks(ctx, steer, "")
+				require.ErrorContains(t, duplicate, string(out))
+				return
+			}
 			if out == "failed" {
 				require.ErrorContains(t, err, "could not apply")
 			} else {

@@ -36,16 +36,35 @@ func TestOwnedSubagentProvider(t *testing.T) {
 		var req struct {
 			ID     json.RawMessage
 			Method string
-			Params struct{ SessionID string }
+			Params struct {
+				SessionID string
+				Meta      map[string]any `json:"_meta"`
+			}
 		}
 		if json.Unmarshal(scanner.Bytes(), &req) != nil {
 			os.Exit(2)
 		}
 		switch req.Method {
 		case "initialize":
+			if os.Getenv("CAMBER_TEST_READONLY") != "" || os.Getenv("CAMBER_TEST_LIVE_CONFIG") != "" {
+				reply(req.ID, `{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}`)
+				continue
+			}
 			reply(req.ID, `{"protocolVersion":1,"agentCapabilities":{}}`)
+		case "session/load":
+			if os.Getenv("CAMBER_TEST_LIVE_CONFIG") != "" {
+				reply(req.ID, `{"configOptions":`+relabelSchema("small", "ask", "Auto")+`}`)
+				continue
+			}
+			reply(req.ID, `{"_meta":{"camber/read_only":true}}`)
 		case "_session/steering":
 			outcome, configured := os.LookupEnv("CAMBER_TEST_IDLE_OUTCOME")
+			if outcome == "providerDefault" {
+				outcome = "startedNewTurn"
+				if req.Params.Meta["steering"] != nil {
+					outcome = "promptRequired"
+				}
+			}
 			if !configured {
 				outcome = "promptRequired"
 			}
@@ -135,7 +154,7 @@ func TestOwnedSubagentBesideRunningParent(t *testing.T) {
 	}
 }
 
-func TestOwnedCLIConfigBeforeHistoryAdoption(t *testing.T) {
+func TestOwnedCLIConfigAdoptsHistoryBeforeMutation(t *testing.T) {
 	ctx := t.Context()
 	sessions, agent := newSubagentDriver(t, map[string]string{"CAMBER_TEST_LIVE_CONFIG": "1"})
 	s := sessions.s
@@ -150,12 +169,13 @@ func TestOwnedCLIConfigBeforeHistoryAdoption(t *testing.T) {
 	require.Equal(t, "ask", recoveryValues(options)["mode"])
 	binding, rev, err := s.nav.OwnedImportBinding(ctx, "parent")
 	require.NoError(t, err)
-	require.Nil(t, binding)
-	require.Zero(t, rev)
+	require.NotNil(t, binding)
+	require.Equal(t, "legacy", binding.SessionID)
+	require.Positive(t, rev)
 }
 
 func TestOwnedCLIIdleSteerFromLiveOrigin(t *testing.T) {
-	for _, outcome := range []string{"promptRequired", "startedNewTurn", ""} {
+	for _, outcome := range []string{"promptRequired", "startedNewTurn", "providerDefault", ""} {
 		name := outcome
 		if name == "" {
 			name = "emptyReply"
@@ -182,7 +202,11 @@ func TestOwnedCLIIdleSteerFromLiveOrigin(t *testing.T) {
 				require.ErrorContains(t, err, "no verified terminal outcome")
 			} else {
 				require.NoError(t, err)
-				require.Equal(t, outcome, result["outcome"])
+				expected := outcome
+				if outcome == "providerDefault" {
+					expected = "startedNewTurn"
+				}
+				require.Equal(t, expected, result["outcome"])
 			}
 			current, running := s.owned.live.Load(targetID)
 			require.Equal(t, outcome != "promptRequired", running)
@@ -215,7 +239,7 @@ func newSubagentDriver(t *testing.T, env map[string]string) (*OwnedSessions, *ac
 	return NewOwnedSessions(s, init), agent
 }
 
-func TestOwnedCLIReadOnlyLiveConfigCannotPin(t *testing.T) {
+func TestOwnedCLIReadOnlySessionRefusesConfig(t *testing.T) {
 	sessions, agent := newSubagentDriver(t, map[string]string{"CAMBER_TEST_READONLY": "1"})
 	ctx := t.Context()
 	s := sessions.s
@@ -224,6 +248,6 @@ func TestOwnedCLIReadOnlyLiveConfigCannotPin(t *testing.T) {
 	require.NoError(t, err)
 	_, _, live := agent.SessionConfiguration("test", "legacy")
 	require.True(t, live)
-	_, pinned := agent.PinLiveCLIConfig(ctx, "test", "legacy", "parent")
-	require.False(t, pinned)
+	_, err = sessions.cliConfigure(ctx, Args{ConversationID: "parent", Mode: "plan", RequestID: "test-read-only"}, "", true)
+	require.ErrorContains(t, err, "read-only")
 }

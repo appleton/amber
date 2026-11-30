@@ -146,14 +146,9 @@ export class ChatOnlyRuntime {
       void (async () => {
         const services = this.#core.acpRepo.agents.ownedServices;
         const conversationId = this.#activeSession?.conversationId;
-        const value =
-          services && !conversationId
-            ? null
-            : await fetchAllowCustomMCPServers(
-                agentServer,
-                sessionId,
-                services && conversationId ? { services, conversationId } : undefined,
-              );
+        const value = conversationId
+          ? await fetchAllowCustomMCPServers(services, conversationId)
+          : null;
         if (this.#lastMcpSettingsKey !== key) return;
         this.#activeAllowCustomMcp = value;
       })();

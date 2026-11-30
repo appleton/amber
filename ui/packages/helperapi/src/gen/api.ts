@@ -8,20 +8,14 @@ import { runtime, toJsonrpcMethod } from "../orval/clientHelpers";
 
 import type {
   ACPAgentServerParams,
-  ACPCloseSessionParams,
-  ACPDeleteSessionParams,
-  ACPNavAbortConversationHandoffParams,
   ACPNavAgentRuntimesState,
   ACPNavAgentServersState,
-  ACPNavArchiveConversationParams,
   ACPNavCheckAgentRuntimesParams,
   ACPNavConfigCacheState,
-  ACPNavConversationHandoffOutput,
   ACPNavConversationHistory,
   ACPNavCreateChatOutput,
   ACPNavCreateChatParams,
   ACPNavCreateWorktreeParams,
-  ACPNavDeleteConversationParams,
   ACPNavGetConfigCacheParams,
   ACPNavGetConversationHistoryParams,
   ACPNavGetProjectSettingsParams,
@@ -29,7 +23,6 @@ import type {
   ACPNavInstallAgentServerParams,
   ACPNavListAgentServersParams,
   ACPNavListParams,
-  ACPNavPrepareConversationHandoffParams,
   ACPNavPrepareWorktreeParams,
   ACPNavProject,
   ACPNavProjectSettingsState,
@@ -37,33 +30,22 @@ import type {
   ACPNavReleasePreparedWorktreeParams,
   ACPNavRemoveProjectParams,
   ACPNavRemoveWorktreeParams,
-  ACPNavRenameConversationParams,
   ACPNavRenameProjectParams,
   ACPNavReorderProjectsParams,
   ACPNavReorderWorktreesParams,
-  ACPNavRestoreConversationParams,
   ACPNavSetAgentServersParams,
   ACPNavSetProjectCollapsedParams,
   ACPNavSetProjectSettingsParams,
   ACPNavState,
-  ACPNavUpsertConfigCacheParams,
-  ACPNavUpsertConversationParams,
   ACPNavUpsertProjectParams,
   ACPReadQuotaOutput,
-  ACPRenameSessionParams,
-  ACPRestartServerOutput,
   AppAgentServersOutput,
-  AppArchiveConversationOutput,
-  AppArchiveConversationParams,
-  AppDeleteConversationParams,
   AppInstallAgentServerOutput,
   AppInstallAgentServerParams,
   AppRemoveAgentServerOutput,
   AppRemoveAgentServerParams,
-  AppRenameConversationParams,
   AppSetAgentDefaultConfigOptionParams,
   AppSetDefaultAgentServerParams,
-  CloseSessionResponse,
   ControlDispatchParams,
   ConversationAck,
   ConversationActivateSubscription,
@@ -114,7 +96,6 @@ import type {
   ConversationWriteUpload,
   DeleteSecretOutput,
   DeleteSecretParams,
-  DeleteSessionResponse,
   GetSecretOutput,
   GetSecretParams,
   GetUserConfigOutput,
@@ -150,7 +131,6 @@ import type {
   MCPSettingsResponse,
   SearchFilesOutput,
   SearchFilesParams,
-  SessionRenameResponse,
   UpsertSecretOutput,
   UpsertSecretParams,
 } from "./schemas";
@@ -176,78 +156,12 @@ type NonReadonly<T> = [T] extends [UnionToIntersection<T>]
   : DistributeReadOnlyOverUnions<T>;
 
 /**
- * renames an ACP session when the agent supports the extension
- */
-export const camberAcpPoolsideRenameSession = async (
-  aCPRenameSessionParams: NonReadonly<ACPRenameSessionParams>,
-): Promise<SessionRenameResponse> => {
-  return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/acp/_poolside/rename_session"),
-    aCPRenameSessionParams,
-  );
-};
-/**
  * reads the active agent account's usage quota windows
  */
 export const camberAcpQuotaRead = async (
   aCPAgentServerParams: NonReadonly<ACPAgentServerParams>,
 ): Promise<ACPReadQuotaOutput> => {
   return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/acp/quota/read"), aCPAgentServerParams);
-};
-/**
- * restarts the ACP agent subprocess
- */
-export const camberAcpServerRestart = async (
-  aCPAgentServerParams: NonReadonly<ACPAgentServerParams>,
-): Promise<ACPRestartServerOutput> => {
-  return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/acp/server/restart"),
-    aCPAgentServerParams,
-  );
-};
-/**
- * closes an ACP session's agent-side resources, keeping it reopenable
- */
-export const camberAcpSessionClose = async (
-  aCPCloseSessionParams: NonReadonly<ACPCloseSessionParams>,
-): Promise<CloseSessionResponse> => {
-  return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/acp/session/close"),
-    aCPCloseSessionParams,
-  );
-};
-/**
- * deletes an ACP session
- */
-export const camberAcpSessionDelete = async (
-  aCPDeleteSessionParams: NonReadonly<ACPDeleteSessionParams>,
-): Promise<DeleteSessionResponse> => {
-  return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/acp/session/delete"),
-    aCPDeleteSessionParams,
-  );
-};
-/**
- * discards an uncommitted ACP conversation handoff
- */
-export const camberAcpNavAbortConversationHandoff = async (
-  aCPNavAbortConversationHandoffParams: NonReadonly<ACPNavAbortConversationHandoffParams>,
-): Promise<ACPNavConversationHandoffOutput> => {
-  return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/acpNav/abortConversationHandoff"),
-    aCPNavAbortConversationHandoffParams,
-  );
-};
-/**
- * archives a conversation from the locally active ACP navigation list
- */
-export const camberAcpNavArchiveConversation = async (
-  aCPNavArchiveConversationParams: NonReadonly<ACPNavArchiveConversationParams>,
-): Promise<ACPNavState> => {
-  return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/acpNav/archiveConversation"),
-    aCPNavArchiveConversationParams,
-  );
 };
 /**
  * reports whether the runtimes registry ACP agent distributions launch through are available
@@ -280,17 +194,6 @@ export const camberAcpNavCreateWorktree = async (
   return await runtime.jsonrpcCall(
     toJsonrpcMethod("/camber/acpNav/createWorktree"),
     aCPNavCreateWorktreeParams,
-  );
-};
-/**
- * deletes conversations with a matching ACP session from local navigation state
- */
-export const camberAcpNavDeleteConversation = async (
-  aCPNavDeleteConversationParams: NonReadonly<ACPNavDeleteConversationParams>,
-): Promise<ACPNavState> => {
-  return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/acpNav/deleteConversation"),
-    aCPNavDeleteConversationParams,
   );
 };
 /**
@@ -357,17 +260,6 @@ export const camberAcpNavListAgentServers = async (
   );
 };
 /**
- * durably freezes the current ACP session leg before handing a conversation to another agent
- */
-export const camberAcpNavPrepareConversationHandoff = async (
-  aCPNavPrepareConversationHandoffParams: NonReadonly<ACPNavPrepareConversationHandoffParams>,
-): Promise<ACPNavConversationHandoffOutput> => {
-  return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/acpNav/prepareConversationHandoff"),
-    aCPNavPrepareConversationHandoffParams,
-  );
-};
-/**
  * reserves a name for the next ACP worktree without touching the filesystem or database
  */
 export const camberAcpNavPrepareWorktree = async (
@@ -412,17 +304,6 @@ export const camberAcpNavRemoveWorktree = async (
   );
 };
 /**
- * renames a conversation in local ACP navigation state
- */
-export const camberAcpNavRenameConversation = async (
-  aCPNavRenameConversationParams: NonReadonly<ACPNavRenameConversationParams>,
-): Promise<ACPNavState> => {
-  return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/acpNav/renameConversation"),
-    aCPNavRenameConversationParams,
-  );
-};
-/**
  * renames a locally known ACP project or worktree
  */
 export const camberAcpNavRenameProject = async (
@@ -453,17 +334,6 @@ export const camberAcpNavReorderWorktrees = async (
   return await runtime.jsonrpcCall(
     toJsonrpcMethod("/camber/acpNav/reorderWorktrees"),
     aCPNavReorderWorktreesParams,
-  );
-};
-/**
- * restores an archived ACP conversation and recreates its project entry
- */
-export const camberAcpNavRestoreConversation = async (
-  aCPNavRestoreConversationParams: NonReadonly<ACPNavRestoreConversationParams>,
-): Promise<ACPNavState> => {
-  return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/acpNav/restoreConversation"),
-    aCPNavRestoreConversationParams,
   );
 };
 /**
@@ -500,28 +370,6 @@ export const camberAcpNavSetProjectSettings = async (
   );
 };
 /**
- * updates cached ACP session configuration options for an agent server
- */
-export const camberAcpNavUpsertConfigCache = async (
-  aCPNavUpsertConfigCacheParams: NonReadonly<ACPNavUpsertConfigCacheParams>,
-): Promise<ACPNavConfigCacheState> => {
-  return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/acpNav/upsertConfigCache"),
-    aCPNavUpsertConfigCacheParams,
-  );
-};
-/**
- * adds or restores a conversation in the locally active ACP navigation list
- */
-export const camberAcpNavUpsertConversation = async (
-  aCPNavUpsertConversationParams: NonReadonly<ACPNavUpsertConversationParams>,
-): Promise<ACPNavState> => {
-  return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/acpNav/upsertConversation"),
-    aCPNavUpsertConversationParams,
-  );
-};
-/**
  * adds or updates a locally known ACP project or worktree
  */
 export const camberAcpNavUpsertProject = async (
@@ -530,28 +378,6 @@ export const camberAcpNavUpsertProject = async (
   return await runtime.jsonrpcCall(
     toJsonrpcMethod("/camber/acpNav/upsertProject"),
     aCPNavUpsertProjectParams,
-  );
-};
-/**
- * archives a conversation as the desktop does: archives it with the sub-agents rendered under it, then closes its agent session, cancelling a running turn
- */
-export const camberAppArchiveConversation = async (
-  appArchiveConversationParams: NonReadonly<AppArchiveConversationParams>,
-): Promise<AppArchiveConversationOutput> => {
-  return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/app/archiveConversation"),
-    appArchiveConversationParams,
-  );
-};
-/**
- * deletes a conversation as the desktop does: removes its navigation row, then deletes its agent session
- */
-export const camberAppDeleteConversation = async (
-  appDeleteConversationParams: NonReadonly<AppDeleteConversationParams>,
-): Promise<ACPNavState> => {
-  return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/app/deleteConversation"),
-    appDeleteConversationParams,
   );
 };
 /**
@@ -574,17 +400,6 @@ export const camberAppRemoveAgentServer = async (
   return await runtime.jsonrpcCall(
     toJsonrpcMethod("/camber/app/removeAgentServer"),
     appRemoveAgentServerParams,
-  );
-};
-/**
- * renames a conversation as the desktop does: sets its nickname and, when the agent supports it, its title and agent session title
- */
-export const camberAppRenameConversation = async (
-  appRenameConversationParams: NonReadonly<AppRenameConversationParams>,
-): Promise<ACPNavState> => {
-  return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/app/renameConversation"),
-    appRenameConversationParams,
   );
 };
 /**

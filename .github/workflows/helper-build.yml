@@ -198,18 +198,20 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version-file: .tool-versions
-      - name: Rollback, fixture and mapped process tests
+      - name: Fixture and mapped process tests
         shell: bash
         run: |
           set -eo pipefail
           node --test "$P/coverage.test.mjs" "$P/cases/suite.test.mjs" "$P/desktop.test.mjs"
           mkdir evidence
           go test -tags=fts5 ./pkg/camber-cli/testdata/owned-agent -run '^TestScenarioStrictSequence$' -count=1
-          node "$P/run.mjs" rollback | tee evidence/rollback.log
-          drill=$(awk '/^Rollback evidence /{print $3}' evidence/rollback.log)
-          export CAMBER_HELPER_BIN="$drill/camber-helper" CAMBER_BASELINE_HELPER_BIN="$drill/main-helper" CAMBER_OWNED_AGENT_BIN="$drill/agent" CAMBER_CLI_BIN="$RUNNER_TEMP/camber"
+          export CAMBER_HELPER_BIN="$RUNNER_TEMP/camber-helper" CAMBER_BASELINE_HELPER_BIN="$RUNNER_TEMP/main-helper" CAMBER_CLI_BIN="$RUNNER_TEMP/camber"
+          git worktree add --detach "$RUNNER_TEMP/main" 312003d
+          (cd "$RUNNER_TEMP/main" && go build -tags=fts5 -o "$CAMBER_BASELINE_HELPER_BIN" ./cmd/camber-helper)
+          go build -tags=fts5 -o "$CAMBER_HELPER_BIN" ./cmd/camber-helper
           go build -tags=fts5 -o "$CAMBER_CLI_BIN" ./cmd/camber
-          node "$P/cases/headless.mjs" both | tee evidence/fixture.log
+          node "$P/releaseSmoke.mjs"
+          node "$P/cases/headless.mjs" | tee evidence/fixture.log
           cases=$(awk '/^Parity evidence /{print $3}' evidence/fixture.log)
           cp "$cases/results.json" evidence/fixtures.json
           go test -json -tags=fts5,integration -count=1 ./pkg/camber-helper/internal/handler/... ./pkg/camber-cli -run "$(node "$P/coverage.mjs" --go-filter)" > evidence/go.jsonl
@@ -219,17 +221,10 @@ jobs:
         if: always()
         shell: bash
         run: |
-          if test -f evidence/rollback.log; then
-            drill=$(awk '/^Rollback evidence /{print $3;exit}' evidence/rollback.log)
-            if test -d "$drill"; then
-              mkdir -p evidence/rollback
-              find "$drill" -maxdepth 1 -type f \( -name trace.json -o -name build.json -o -name calls.jsonl -o -name reopen-errors.json \) -exec cp {} evidence/rollback/ \;
-            fi
-          fi
           if test -f evidence/fixture.log; then
             cases=$(awk '/^Parity evidence /{print $3;exit}' evidence/fixture.log)
             if test -d "$cases"; then
-              for run in "$cases"/*-off "$cases"/*-owned; do
+              for run in "$cases"/*-owned; do
                 test -d "$run" || continue
                 dest="evidence/cases/$(basename "$run")"
                 mkdir -p "$dest"

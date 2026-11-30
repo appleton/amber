@@ -77,7 +77,7 @@ func TestUnrelatedStopRemainsAvailableDuringPreparation(t *testing.T) {
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		_, _ = s.create(context.Background(), Args{ParentID: "parent", Text: "prepare", RequestID: "blocked"}, "", createLegacySpawn, nil)
+		_, _ = s.createWithSessions(context.Background(), Args{ParentID: "parent", Text: "prepare", RequestID: "blocked"}, "", createLegacySpawn, nil, s.testCLI())
 	}()
 	defer func() { close(agent.release); <-finished }()
 	select {
@@ -124,7 +124,7 @@ func TestPollDrainsRetainedUITurnAfterNextTurnStarts(t *testing.T) {
 	_, err := s.nav.UpsertConversation(context.Background(), &methods.ACPNavUpsertConversationParams{Conversation: methods.ACPNavConversation{ID: "ui", AgentServer: "test", SessionID: "session", WorkspacePath: t.TempDir()}}, nil)
 	require.NoError(t, err)
 	publish := func(text string) {
-		s.log.Publish("test", "session", "", false, map[string]any{"method": "session/update", "params": map[string]any{"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}}}})
+		s.log.Publish("test", "session", map[string]any{"method": "session/update", "params": map[string]any{"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}}}})
 	}
 	publish("turn A")
 	publish("turn B")

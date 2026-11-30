@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/tliron/glsp"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpproxy"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteaccess"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
@@ -24,6 +26,9 @@ import (
 var testOptions = json.RawMessage(`[{"id":"model","name":"Model","type":"select","category":"model","currentValue":"small","options":[{"value":"small","name":"Small"},{"value":"large","name":"Large"}]},{"id":"reasoning_effort","name":"Effort","type":"select","category":"thought_level","currentValue":"medium","options":[{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]},{"id":"toggle","name":"Toggle","type":"boolean","currentValue":false}]`)
 
 type fakeAgent struct {
+	service     *Service
+	cli         *OwnedSessions
+	testCapture atomic.Bool
 	Agent
 	mu      sync.Mutex
 	calls   []string
@@ -76,8 +81,13 @@ func (f *fakeAgent) Prompt(ctx context.Context, p *methods.ACPPromptParams, _ *g
 	f.mu.Unlock()
 	f.log.BeginTurn(p.AgentServer, string(p.SessionId))
 	defer f.log.EndTurn(p.AgentServer, string(p.SessionId))
+	if f.testCapture.Load() {
+		if err := f.publishFrame(p.AgentServer, string(p.SessionId), chunk("answer")); err != nil {
+			return nil, err
+		}
+	}
 	close(f.started)
-	f.log.Publish(p.AgentServer, string(p.SessionId), "", false, map[string]any{"method": "session/update", "params": map[string]any{"sessionId": p.SessionId, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "answer"}}}})
+	f.log.Publish(p.AgentServer, string(p.SessionId), map[string]any{"method": "session/update", "params": map[string]any{"sessionId": p.SessionId, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "answer"}}}})
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -86,11 +96,40 @@ func (f *fakeAgent) Prompt(ctx context.Context, p *methods.ACPPromptParams, _ *g
 	}
 }
 
+func (f *fakeAgent) publishFrame(agent, session string, msg map[string]any) error {
+	msg["jsonrpc"] = "2.0"
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		return err
+	}
+	return f.service.captureOwnedTurnFrame(agent, session, raw)
+}
+
+func (f *fakeAgent) LoadSession(ctx context.Context, p *methods.ACPLoadSessionParams, g *glsp.Context) (*methods.ACPLoadSessionOutput, error) {
+	var r methods.ACPLoadSessionOutput
+	err := json.Unmarshal([]byte(`{"configOptions":`+string(f.options)+`}`), &r)
+	return &r, err
+}
+
+func (f *fakeAgent) OwnedLoadSession(ctx context.Context, p acpproxy.OwnedLoadParams, g *glsp.Context) (*acpproxy.OwnedLoadResult, error) {
+	if p.Begin != nil {
+		if err := p.Begin(p.Cwd); err != nil {
+			return nil, err
+		}
+	}
+	r, err := f.service.agent.LoadSession(ctx, &p.ACPLoadSessionParams, g)
+	if err != nil {
+		return nil, err
+	}
+	result := acpproxy.OwnedLoadResult{LoadSessionResponse: *r, Cwd: p.Cwd}
+	return &result, p.Publish(result)
+}
+
 func (f *fakeAgent) Steer(context.Context, *methods.ACPSteerParams, *glsp.Context) (*methods.ACPSteerOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "steer")
-	return &methods.ACPSteerOutput{}, nil
+	return &methods.ACPSteerOutput{Outcome: methods.ACPSteerOutcomePromptRequired}, nil
 }
 
 func (f *fakeAgent) Cancel(context.Context, *methods.ACPCancelParams, *glsp.Context) (*methods.ACPCancelOutput, error) {
@@ -133,15 +172,36 @@ func fixture(t *testing.T) (*Service, *fakeAgent) {
 	nav := acpnav.NewServer()
 	nav.SetStore(store)
 	t.Cleanup(func() { require.NoError(t, nav.Close()) })
-	log := remoteaccess.NewSessionLog(remoteaccess.NewHub())
+	log := remoteaccess.NewSessionLog()
 	agent := &fakeAgent{options: testOptions, started: make(chan struct{}), finish: make(chan struct{}), log: log}
 	s := New(nav, agent, log, fakeCallers{})
+	require.NoError(t, nav.EnableOwnedSchema(t.Context()))
+	s.SetupOwned(t.Context())
+	agent.service = s
+	agent.cli = NewOwnedSessions(s, acpsdk.InitializeRequest{})
 	_, err = nav.UpsertProject(context.Background(), &methods.ACPNavUpsertProjectParams{Path: t.TempDir()}, nil)
 	require.NoError(t, err)
 	_, err = nav.UpsertConversation(context.Background(), &methods.ACPNavUpsertConversationParams{Conversation: methods.ACPNavConversation{ID: "parent", AgentServer: "test", WorkspacePath: t.TempDir(), Cwd: t.TempDir()}}, nil)
 	require.NoError(t, err)
 	return s, agent
 }
+
+// Exercise the same dispatcher used by the elected writer.
+func (s *Service) Dispatch(ctx context.Context, params *methods.ControlDispatchParams, g *glsp.Context) (json.RawMessage, error) {
+	d := s.testCLI()
+	raw, err := s.dispatch(ctx, params, g, d)
+	if err != nil {
+		return nil, s.redactError(err)
+	}
+	return raw, nil
+}
+func (s *Service) testCLI() *OwnedSessions {
+	if f, ok := s.agent.(interface{ fixtureCLI() *OwnedSessions }); ok {
+		return f.fixtureCLI()
+	}
+	return NewOwnedSessions(s, acpsdk.InitializeRequest{})
+}
+func (f *fakeAgent) fixtureCLI() *OwnedSessions { f.testCapture.Store(true); return f.cli }
 func invoke(t *testing.T, s *Service, command string, args Args) map[string]any {
 	t.Helper()
 	raw, err := json.Marshal(args)
@@ -272,7 +332,7 @@ func TestRestartReconcilesPersistedRunningState(t *testing.T) {
 	v.TurnID = "parent/old"
 	v.Cursor = s.log.ControlCursor("test", "session")
 	require.NoError(t, s.save(context.Background(), v))
-	s.log = remoteaccess.NewSessionLog(remoteaccess.NewHub())
+	s.log = remoteaccess.NewSessionLog()
 	v, err = s.view(context.Background(), "parent", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "interrupted", v.Status)
@@ -296,7 +356,7 @@ func TestOutputForCompletedTurnExcludesLaterUIEvents(t *testing.T) {
 	turn := spawn["turnId"].(string)
 	require.Eventually(t, func() bool { v, e := s.view(context.Background(), id, nil); return e == nil && v.Status == "completed" }, time.Second, time.Millisecond*10)
 	s.log.BeginTurn("test", "session")
-	s.log.Publish("test", "session", "", false, map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "session", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "LATER UI TURN"}}}})
+	require.NoError(t, agent.publishFrame("test", "session", map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "session", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "LATER UI TURN"}}}}))
 	out := invoke(t, s, "chat.output", Args{ConversationID: id, TurnID: turn})
 	assert.Equal(t, "answer", out["text"])
 	assert.Equal(t, true, out["complete"])
@@ -319,6 +379,9 @@ func TestWorktreeRemovalRefusesPendingConversation(t *testing.T) {
 	raw, _ := json.Marshal(Args{WorkspacePath: path})
 	_, err = s.Dispatch(context.Background(), &methods.ControlDispatchParams{Command: "worktrees.remove", Args: raw}, nil)
 	require.ErrorContains(t, err, "preparing or running")
+	_, err = (&OwnedSessions{s: s}).RemoveNavWorktree(t.Context(), path, nil)
+	require.ErrorContains(t, err, "preparing or running")
+
 }
 
 type reloadingAgent struct {
@@ -356,7 +419,7 @@ func TestReloadRestoresPersistedConfigBeforeContinuation(t *testing.T) {
 }
 
 type followupAgent struct {
-	Agent
+	*fakeAgent
 	log  *remoteaccess.SessionLog
 	fail bool
 }
@@ -379,7 +442,7 @@ func TestSpawnRetryReturnsInitialTurnAfterFollowup(t *testing.T) {
 			<-agent.started
 			close(agent.finish)
 			require.Eventually(t, func() bool { v, e := s.view(context.Background(), id, nil); return e == nil && v.Status == "completed" }, time.Second, 10*time.Millisecond)
-			s.agent = &followupAgent{Agent: agent, log: s.log, fail: fail}
+			s.agent = &followupAgent{fakeAgent: agent, log: s.log, fail: fail}
 			followup := invoke(t, s, "chat.send", Args{ConversationID: id, Text: "followup", RequestID: "followup"})
 			require.NotEqual(t, first["turnId"], followup["turnId"])
 			require.Eventually(t, func() bool { v, e := s.view(context.Background(), id, nil); return e == nil && v.Status != "running" }, time.Second, 10*time.Millisecond)
@@ -406,7 +469,7 @@ func TestSpawnRetryReportsPreparationFailure(t *testing.T) {
 
 func TestSpawnRetryReportsInitialTurnFailure(t *testing.T) {
 	s, agent := fixture(t)
-	s.agent = &followupAgent{Agent: agent, log: s.log, fail: true}
+	s.agent = &followupAgent{fakeAgent: agent, log: s.log, fail: true}
 	args := Args{ParentID: "parent", Text: "initial task", RequestID: "failed-initial"}
 	first := invoke(t, s, "chat.spawn", args)
 	id := first["conversation"].(map[string]any)["id"].(string)
@@ -486,7 +549,7 @@ func TestOutputPagesWithNextCursorUntilExhausted(t *testing.T) {
 			for i := 0; i < 12; i++ {
 				chunk := fmt.Sprintf("[%02d]", i) + strings.Repeat("x", 100000)
 				want.WriteString(chunk)
-				s.log.Publish("test", "session", "", false, map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "session", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": chunk}}}})
+				require.NoError(t, agent.publishFrame("test", "session", map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "session", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": chunk}}}}))
 			}
 			close(agent.finish)
 			require.Eventually(t, func() bool { v, e := s.view(context.Background(), id, nil); return e == nil && v.Status == "completed" }, time.Second, time.Millisecond*10)

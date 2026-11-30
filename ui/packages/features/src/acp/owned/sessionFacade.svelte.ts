@@ -61,7 +61,9 @@ export class OwnedAgentExitError extends ACPError {
 }
 
 export interface SessionServices {
-  debug?: Pick<OwnedDebug, "prepareConversation" | "refreshAfterTurn" | "capture">;
+  debug?: Pick<OwnedDebug, "prepareConversation" | "refreshAfterTurn"> & {
+    capture: Pick<OwnedDebug["capture"], "bindConversationSession" | "resetConversationCollecting">;
+  };
   port: SessionTransport;
   agents: PublicAgentRepository;
   emitter: EventTarget;
@@ -84,10 +86,12 @@ export class OwnedChatSession implements PublicSession {
   private staging: SessionProjection | null = null;
   private visible = false;
   private suspended = false;
-  setVisible(visible: boolean) {
+  private transcriptVisible = true;
+  setVisible(visible: boolean, transcriptVisible = visible) {
+    this.transcriptVisible = transcriptVisible;
     this.visible = visible;
-    this.model.setVisible(visible);
-    this.staging?.setVisible(visible);
+    this.model.setVisible(transcriptVisible);
+    this.staging?.setVisible(transcriptVisible);
     this.reattachIfVisible();
   }
   private reattachIfVisible() {
@@ -108,6 +112,7 @@ export class OwnedChatSession implements PublicSession {
   private localQueue = new Set<string>();
   private opening = $state(false);
   private openError = $state<Error | null>(null);
+  restoringAgentExit = $state.raw<OwnedAgentExitError | null>(null);
   private opened = false;
   private openTask: Promise<void> | null = null;
   private closed = false;
@@ -119,7 +124,10 @@ export class OwnedChatSession implements PublicSession {
   private selectedMode = $state<string | null>(null);
   private configRequest = 0;
   private failedDraft: string | null = null;
-  private echo = $state.raw<UserMessage | null>(null);
+  private echoes = $state.raw<UserMessage[]>([]);
+  private mergeFailedPrompt = false;
+  private retryUnsent: (() => Promise<string | null>) | null = null;
+
   private uncertain: (() => Promise<void>) | null = null;
   private attempts = new Map<string, { turn: string | null; ended: boolean; queued: boolean }>();
   private intent: ConversationOpen["intent"];
@@ -143,7 +151,9 @@ export class OwnedChatSession implements PublicSession {
       () => {
         this.model.dispose();
         this.staging?.dispose();
-        this.echo = null;
+        this.echoes = [];
+        this.mergeFailedPrompt = false;
+        this.retryUnsent = null;
         this.uncertain = null;
         this.localTurn = null;
         this.suspended = false;
@@ -153,7 +163,7 @@ export class OwnedChatSession implements PublicSession {
         this.commands.clear();
         this.repeats.clear();
         this.model = new SessionProjection();
-        this.model.setVisible(this.visible);
+        this.model.setVisible(this.transcriptVisible);
         this.staging = null;
       },
     );
@@ -167,12 +177,20 @@ export class OwnedChatSession implements PublicSession {
       this.stream.cursor > 0
     ) {
       this.staging = new SessionProjection();
-      this.staging.setVisible(this.visible);
+      this.staging.setVisible(this.transcriptVisible);
     }
     const model = this.staging ?? this.model;
     const oldTitle = model.sessionInfo?.title;
     const previousTarget = model.pendingHandoff?.targetAgentServer;
-    model.reduce(row, live && !this.staging);
+    const lastEcho = this.echoes.at(-1);
+    const confirmsEcho =
+      row.kind === "userMessage" &&
+      lastEcho &&
+      (row.data.commandId === lastEcho.messageId ||
+        ("messageId" in row.data && row.data.messageId === lastEcho.messageId));
+    model.reduce(row, live && !this.staging, confirmsEcho ? this.echoes : undefined);
+    if (confirmsEcho) this.echoes = [];
+
     if (row.kind === "sessionState") {
       this.suspended = row.data.loadState === "idle";
       if (live && !this.staging) this.reattachIfVisible();
@@ -188,12 +206,6 @@ export class OwnedChatSession implements PublicSession {
       this.model = this.staging;
       this.staging = null;
     }
-    if (
-      row.kind === "userMessage" &&
-      (row.data.commandId === this.echo?.messageId ||
-        ("messageId" in row.data && row.data.messageId === this.echo?.messageId))
-    )
-      this.echo = null;
     if (row.kind === "userMessage" || row.kind === "queueChanged") {
       const attempt = this.attempts.get(row.data.commandId);
       if (row.kind === "queueChanged" && row.data.action === "added" && attempt)
@@ -210,6 +222,10 @@ export class OwnedChatSession implements PublicSession {
         attempt.queued = true;
     }
     if (row.kind === "turnEnded" && this.localTurn === row.data.turnId) {
+      if (live && model.promptError && isAuthRequiredError(model.promptError.error)) {
+        this.services.agents.markAuthRequired(this.agentServer);
+        model.promptError = null;
+      }
       this.localTurn = null;
       if (
         live &&
@@ -293,6 +309,9 @@ export class OwnedChatSession implements PublicSession {
     if (this.openTask) return this.openTask;
     if (this.opened && (!this.suspended || this.intent === "inspect")) return;
     this.opening = true;
+    const exit = this.services.agents.nonSessionErrorFor(this.agentServer);
+    this.restoringAgentExit =
+      this.intent === "view" && exit instanceof OwnedAgentExitError ? exit : null;
     this.openError = null;
     this.openTask = this.performOpen()
       .catch((e) => {
@@ -307,11 +326,14 @@ export class OwnedChatSession implements PublicSession {
       })
       .finally(() => {
         this.openTask = null;
+        this.restoringAgentExit = null;
         this.opening = false;
       });
     return this.openTask;
   }
   private async performOpen() {
+    const generation = this.providerGeneration;
+    const exit = this.restoringAgentExit;
     await this.predecessor;
     if (this.closed) throw new Error("Session closed");
     const beforeOpen = this.stream.cursor;
@@ -330,7 +352,6 @@ export class OwnedChatSession implements PublicSession {
         Object.assign(params, this.services.draftScope?.(this.cwd, this.isChat));
       }
     }
-    const exit = this.services.agents.nonSessionErrorFor(this.agentServer);
     const reply = await this.services.port.methods.open(params);
     this.expectedAgent = undefined;
     if (this.closed) throw new Error("Session closed");
@@ -342,6 +363,7 @@ export class OwnedChatSession implements PublicSession {
     if (!this.model.binding && reply.binding) this.model.bind(reply.binding, this.conversationId);
     if (this.model.lastStateSeq <= beforeOpen) {
       this.model.readOnly = reply.readOnly;
+      this.model.supportsSteer = reply.state.capabilities.steer;
       this.suspended = reply.state.loadState === "idle";
     }
     if (this.sessionInfo)
@@ -356,7 +378,7 @@ export class OwnedChatSession implements PublicSession {
     ) {
       this.services.agents.clearNonSessionError(reply.binding.agentServer);
     }
-    this.opened = true;
+    this.opened = generation === this.providerGeneration;
     clearTimeout(this.busyRetry);
     this.model.historyReloadPending = false;
   }
@@ -406,7 +428,7 @@ export class OwnedChatSession implements PublicSession {
     if (err) return failure(err);
     // Saving a local draft while typing leaves the composer mounted.
     if (this.setup || (this.opening && this.intent !== "draft")) return loading;
-    if (!this.sessionId) return waiting;
+    if (!this.sessionId) return this.promptError ? failure(this.promptError.error) : waiting;
     return success({
       sessionId: this.sessionId,
       sessionInfo: this.sessionInfo,
@@ -478,7 +500,7 @@ export class OwnedChatSession implements PublicSession {
           },
         ]
       : this.model.events;
-    return this.echo ? [...events, this.echo] : events;
+    return this.echoes.length ? [...events, ...this.echoes] : events;
   }
   get turns() {
     return this.model.turns;
@@ -600,58 +622,79 @@ export class OwnedChatSession implements PublicSession {
     const draft = !this.sessionId;
     const displayContent = withoutHostContextBlocks(content);
     const failed = this.promptError;
-    if (draft && this.failedDraft && failed && !this.model.interrupted && !this.uncertain) {
+    const merging = this.mergeFailedPrompt && failed && !this.model.interrupted && !this.uncertain;
+    this.mergeFailedPrompt = false;
+    if (merging) {
       text = failed.prompt ? failed.prompt + "\n\n" + text : text;
       content = [...(failed.content ?? []), ...content];
     }
     const cmd = this.command();
-    this.echo = { eventKind: "user_message", messageId: cmd.commandId, content: displayContent };
-    this.isSending = true;
-    this.setup = draft;
-    this.model.promptError = null;
-    this.model.promptSuggestion = null;
-    try {
-      await this.writable();
-      const first =
-        draft && this.services.firstPrompt
-          ? await this.services.firstPrompt(this, content, newSessionMeta)
-          : { content, newSessionMeta };
-      const payload = await prepareContent(this.services.port, this.conversationId, first.content);
-      const args = {
-        ...cmd,
-        ...payload,
-        text,
-        dispatch: "start" as const,
-        cwd: cwd || this.cwd,
-        sandboxDefinitionId,
-        newSessionMeta: first.newSessionMeta,
-        ...(draft && (this.selected.size || this.selectedMode)
-          ? {
-              draftConfig: {
-                selections: Object.fromEntries(this.selected),
-                ...(this.selectedMode ? { modeId: this.selectedMode } : {}),
-              },
-            }
-          : {}),
-      };
-      this.setup = false;
-      await this.promptAttempt(
-        cmd.commandId,
-        () => this.services.port.methods.sendBlocks(args),
-        true,
-      );
-      this.failedDraft = null;
-      return draft ? this.sessionId : null;
-    } catch (error) {
-      if (isAuthRequiredError(normalizeACPError(error)))
-        this.services.agents.markAuthRequired(this.agentServer);
-      if (!this.uncertain && draft) this.failedDraft = cmd.commandId;
-      this.model.promptError = { error: normalizeACPError(error), prompt: text, content };
-      return null;
-    } finally {
-      this.isSending = false;
-      this.setup = false;
-    }
+    this.echoes = [
+      ...(merging ? this.echoes : []),
+      { eventKind: "user_message", messageId: cmd.commandId, content: displayContent },
+    ];
+    const send = async (): Promise<string | null> => {
+      this.isSending = true;
+      this.setup = draft;
+      this.retryUnsent = null;
+      let submitted = false;
+      this.model.promptError = null;
+      this.model.promptSuggestion = null;
+      try {
+        await this.writable();
+        const first =
+          draft && this.services.firstPrompt
+            ? await this.services.firstPrompt(this, content, newSessionMeta)
+            : { content, newSessionMeta };
+        const payload = await prepareContent(
+          this.services.port,
+          this.conversationId,
+          first.content,
+        );
+        const args = {
+          ...cmd,
+          ...payload,
+          text,
+          dispatch: "start" as const,
+          cwd: cwd || this.cwd,
+          sandboxDefinitionId,
+          newSessionMeta: first.newSessionMeta,
+          ...(draft && (this.selected.size || this.selectedMode)
+            ? {
+                draftConfig: {
+                  selections: Object.fromEntries(this.selected),
+                  ...(this.selectedMode ? { modeId: this.selectedMode } : {}),
+                },
+              }
+            : {}),
+        };
+        this.setup = false;
+        submitted = true;
+        await this.promptAttempt(
+          cmd.commandId,
+          () => this.services.port.methods.sendBlocks(args),
+          true,
+        );
+        this.failedDraft = null;
+        this.mergeFailedPrompt = !!this.model.promptError && !this.model.interrupted;
+        return draft ? this.sessionId : null;
+      } catch (error) {
+        if (isAuthRequiredError(normalizeACPError(error))) {
+          this.services.agents.markAuthRequired(this.agentServer);
+          this.model.promptError = null;
+          return null;
+        }
+        this.mergeFailedPrompt = !this.uncertain;
+        if (!submitted) this.retryUnsent = send;
+        else if (!this.uncertain && draft) this.failedDraft = cmd.commandId;
+        this.model.promptError = { error: normalizeACPError(error), prompt: text, content };
+        return null;
+      } finally {
+        this.isSending = false;
+        this.setup = false;
+      }
+    };
+    return send();
   }
 
   private async promptAttempt(id: string, call: () => Promise<ConversationAck>, settle: boolean) {
@@ -698,7 +741,8 @@ export class OwnedChatSession implements PublicSession {
     p: ACPQueuedPrompt,
   ): Promise<ACPSteerOutcome | null> {
     const turn = this.model.activeTurnId;
-    if (!turn) return null;
+    if (!turn || (dispatch === "steer" && this.model.supportsSteer === false)) return null;
+    const generation = this.providerGeneration;
     try {
       await this.writable();
       const cmd = this.command();
@@ -719,12 +763,14 @@ export class OwnedChatSession implements PublicSession {
         () => this.services.port.methods.sendBlocks(params),
         false,
       );
+      if (generation !== this.providerGeneration) return null;
       return attempt.queued
         ? "promptRequired"
         : attempt.turn !== turn
           ? "startedNewTurn"
           : "injected";
     } catch (error) {
+      if (generation !== this.providerGeneration) return null;
       this.model.promptError = {
         error: normalizeACPError(error),
         prompt: p.text,
@@ -739,11 +785,12 @@ export class OwnedChatSession implements PublicSession {
     void this.sendBusy("queue", p);
   }
   async steerPrompt(text: string, content = textPromptContent(text)) {
+    const generation = this.providerGeneration;
     this.steering++;
     try {
       return await this.sendBusy("steer", { text, content, cwd: this.cwd });
     } finally {
-      this.steering--;
+      if (generation === this.providerGeneration) this.steering--;
     }
   }
   private async updateQueue(
@@ -797,6 +844,7 @@ export class OwnedChatSession implements PublicSession {
     void this.updateQueue(id, "dispatch", "idle");
   }
   async steerQueuedPrompt(id?: string): Promise<ACPSteerOutcome | null> {
+    if (this.model.supportsSteer === false) return null;
     const turn = this.model.activeTurnId;
     const item = await this.updateQueue(id, "dispatch", "steer");
     if (!item) return null;
@@ -824,6 +872,10 @@ export class OwnedChatSession implements PublicSession {
   }
 
   private async retry(intent: "restore" | "resend") {
+    if (this.retryUnsent && (intent === "resend" || !this.sessionId)) {
+      await this.retryUnsent();
+      return;
+    }
     await this.writable();
     if (this.uncertain) {
       await this.uncertain();
@@ -930,6 +982,9 @@ export class OwnedChatSession implements PublicSession {
   get collaborationModeSurface() {
     return collaborationModeSurface(this.configOptions);
   }
+  get hasPendingConfig() {
+    return [...this.pending.values()].some((option) => !option.error);
+  }
   pendingConfigOption(id: string) {
     return this.pending.get(id) ?? null;
   }
@@ -999,9 +1054,19 @@ export class OwnedChatSession implements PublicSession {
     const next = this.isPlanModeActive ? p.exit : p.plan;
     if (next) await this.configure(p.id, next);
   }
+  private providerGeneration = 0;
+  handleAgentExit() {
+    if (this.intent === "view") this.opened = false;
+    ++this.providerGeneration;
+    this.steering = 0;
+    this.model.goal = null;
+    this.pendingGoalAction = null;
+    this.goalActionError = null;
+  }
   private async goalAction(action: ACPGoalAction) {
     const leg = this.model.binding?.legId;
     if (!leg || this.pendingGoalAction) return;
+    const generation = this.providerGeneration;
     this.pendingGoalAction = action;
     this.goalActionError = null;
     try {
@@ -1011,9 +1076,10 @@ export class OwnedChatSession implements PublicSession {
         this.services.port.methods.goalAction({ ...cmd, expectedLeg: leg, action }),
       );
     } catch (e) {
-      this.goalActionError = normalizeACPError(e);
+      if (generation === this.providerGeneration) this.goalActionError = normalizeACPError(e);
+      throw e;
     } finally {
-      this.pendingGoalAction = null;
+      if (generation === this.providerGeneration) this.pendingGoalAction = null;
     }
   }
   pauseGoal() {

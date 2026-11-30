@@ -134,7 +134,7 @@ func (d *OwnedSessions) restoreTurnLocked(ctx context.Context, v View, p ownedPr
 	if err = d.s.checkPromptEscalation(ctx, v, p.caller, "restoring", d.s.owned.g); err != nil {
 		return err
 	}
-	out, err := d.loadLocked(ctx, v, *b, rev, prior, false, nil, p.caller)
+	out, err := d.loadLocked(ctx, v, *b, rev, prior, false, p.caller)
 	if err != nil {
 		return err
 	}

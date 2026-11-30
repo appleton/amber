@@ -283,13 +283,13 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 		return err
 	}
 	var readOnly bool
-	caps, err := d.capabilities(ctx, v.AgentServer)
+	caps, sessionMeta, err := d.capabilities(ctx, v.AgentServer)
 	if err != nil {
 		releaseAgent()
 		return err
 	}
 	err = d.s.createOwnedSessionLocked(ctx, v, func(target *View) error {
-		meta := ownedSessionMeta(target.AgentServer)
+		meta := sessionMeta
 		if meta == nil {
 			meta = map[string]any{}
 		}

@@ -85,7 +85,11 @@ it("renews an expired cookie after a lost send Ack, resumes conversations once a
     method: "camber/remoteTerminal/didWrite",
     params: { terminalId: "term", seq: 6, data: "before" },
   });
-  // Even a stamped own-device notification must not populate the legacy resume gate.
+  // Login progress is still delivered while wrapped session updates are ignored.
+  first.receive({
+    method: "camber/jsonrpc/notify",
+    params: { message: { method: "session/update", params: {} } },
+  });
   first.receive({
     method: "camber/jsonrpc/notify",
     params: {
@@ -100,6 +104,9 @@ it("renews an expired cookie after a lost send Ack, resumes conversations once a
   expired = true;
   first.close();
   await expect(pending).rejects.toThrow(CONNECTION_LOST_MESSAGE);
+  await expect(
+    host.handleHostRequest("jsonrpcNotify", ["camber/acp/session/cancel", {}]),
+  ).rejects.toThrow("v2 request");
   await expect(host.handleHostRequest("jsonrpc", [send, command])).rejects.toThrow(
     CONNECTION_LOST_MESSAGE,
   );
@@ -135,23 +142,26 @@ it("renews an expired cookie after a lost send Ack, resumes conversations once a
     "assistantTerminalDidWrite",
   ]);
   expect(fetch.mock.calls.filter(([url]) => url === "/api/session")).toHaveLength(1);
-  expect(onReconnected).toHaveBeenCalledExactlyOnceWith([]);
+  expect(onReconnected).toHaveBeenCalledExactlyOnceWith();
   expect(onAuthExpired).not.toHaveBeenCalled();
   expect(second.sent).toHaveLength(1);
 });
 
-it("fences queued offline legacy calls when the fresh ticket selects owned", async () => {
+it("fences a reconnect to a different store before opening the socket", async () => {
+  let ticketCapability = capability;
   const onConversationStoreChanged = vi.fn();
   vi.stubGlobal("fetch", async () =>
-    Response.json({ ticket: "ticket", conversationCapability: capability }),
+    Response.json({ ticket: "ticket", conversationCapability: ticketCapability }),
   );
-  const host = new RemoteHost({ legacyBootstrap: true, onConversationStoreChanged });
-  expect(await host.getConversationCapability()).toBeUndefined();
-  const refusal = expect(
-    host.handleHostRequest("jsonrpc", ["camber/acp/session/prompt", {}]),
-  ).rejects.toThrow("Conversation store changed");
+  const host = new RemoteHost({ onConversationStoreChanged });
   await vi.advanceTimersByTimeAsync(0);
-  await refusal;
+  const first = Socket.instances[0]!;
+  first.open();
+  expect(await host.getConversationCapability()).toEqual(capability);
+  first.close();
+  ticketCapability = { ...capability, storeId: "165bfb83-c96a-4b31-8ade-611e498985e5" };
+  await vi.advanceTimersByTimeAsync(500);
+  await expect(host.getConversationCapability()).rejects.toThrow("Conversation store changed");
   expect(onConversationStoreChanged).toHaveBeenCalledOnce();
-  expect(Socket.instances).toEqual([]);
+  expect(Socket.instances).toEqual([first]);
 });

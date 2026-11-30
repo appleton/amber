@@ -1,22 +1,18 @@
-import type {
-  ClientSideConnection,
-  InitializeResponse,
-  SessionNotification,
-} from "@agentclientprotocol/sdk";
+import type { SessionNotification } from "@agentclientprotocol/sdk";
 import type { ConversationEventV2 } from "@camber/helperapi/schemas";
-import { expect, vi } from "vitest";
-import { DEFAULT_AGENT_SERVER } from "../../agentServers";
-import type { ACPConnectionPool } from "../../ConnectionPool";
+import { vi } from "vitest";
 import { ownedAgentServices } from "../../owned/agentServices";
-import { OwnedSessionRepository } from "../../owned/sessionRepository.svelte";
+import {
+  OwnedSessionRepository,
+  type OwnedRepositoryOptions,
+} from "../../owned/sessionRepository.svelte";
 import { sessionMethods, type SessionTransport } from "../../owned/sessionTransport";
 import { ACPAgentRepository } from "../AgentRepository.svelte";
 import { ACPChatSessionScopeWriter } from "../ChatSessionScope.svelte";
 import { ACPConversationStatusRepositoryWriter } from "../ConversationStatusRepository.svelte";
 import { OwnedPermissionCoordinator } from "../PermissionCoordinator";
-import { ACPSessionRepositoryWriter } from "../SessionRepository.svelte";
 
-export function ownedSessionFixture() {
+export function ownedSessionFixture(debug?: OwnedRepositoryOptions["debug"]) {
   const logs = new Map<string, ConversationEventV2[]>();
   const subscriptions = new Map<string, string>();
   const listeners = new Set<Parameters<SessionTransport["onAppend"]>[0]>();
@@ -38,7 +34,8 @@ export function ownedSessionFixture() {
   const methods = {
     ...sessionMethods,
     open: vi.fn<typeof sessionMethods.open>().mockImplementation(async (p) => ({
-      binding: p.intent === "draft" ? null : binding,
+      binding:
+        p.intent === "draft" ? null : { ...binding, sessionId: "session-" + p.conversationId },
       state,
       revision: 1,
       readOnly: p.intent === "inspect",
@@ -91,11 +88,13 @@ export function ownedSessionFixture() {
   const agents = new ACPAgentRepository(ownedAgentServices);
   vi.spyOn(agents, "loadOrInitCachedConfig").mockResolvedValue(undefined);
   vi.spyOn(agents, "ensureConfigProbe").mockResolvedValue(undefined);
+  const permissions = new OwnedPermissionCoordinator(overview);
   const repo = new OwnedSessionRepository({
+    debug,
     port,
     agents,
     status: new ACPConversationStatusRepositoryWriter().publicAPI(),
-    permissions: new OwnedPermissionCoordinator(overview),
+    permissions,
     overview,
   });
   let selected = "a";
@@ -134,6 +133,8 @@ export function ownedSessionFixture() {
     repo.loadSessionRecord("session-" + id, "/repo", [], { conversationId: id }, "codex");
   return {
     binding,
+    overview,
+    permissions,
     repo,
     methods,
     scope,
@@ -148,77 +149,11 @@ export function ownedSessionFixture() {
   };
 }
 
-export function mockConnection(
-  overrides: Partial<ClientSideConnection> = {},
-): ClientSideConnection {
-  return {
-    initialize: vi.fn().mockResolvedValue({}),
-    newSession: vi.fn().mockResolvedValue({ sessionId: "s-new" }),
-    loadSession: vi.fn().mockResolvedValue({}),
-    resumeSession: vi.fn().mockResolvedValue({}),
-    prompt: vi.fn().mockResolvedValue({}),
-    request: vi.fn().mockResolvedValue({}),
-    cancel: vi.fn().mockResolvedValue({}),
-    setSessionMode: vi.fn().mockResolvedValue({}),
-    setSessionConfigOption: vi.fn().mockResolvedValue({}),
-    ...overrides,
-  } as unknown as ClientSideConnection;
+export function sessionRepositoryFixture() {
+  return ownedSessionFixture().repo;
 }
 
-export async function connectRepo(
-  repo: ACPSessionRepositoryWriter,
-  conn: ClientSideConnection = mockConnection(),
-  initializeResponse: InitializeResponse = {
-    protocolVersion: 1,
-    authMethods: [],
-    agentCapabilities: {
-      loadSession: true,
-      sessionCapabilities: { list: {} },
-    },
-  } as InitializeResponse,
-  agentServer = DEFAULT_AGENT_SERVER,
-): Promise<ClientSideConnection> {
-  repo.agents.setConnectionPool({
-    connect: vi.fn().mockResolvedValue({ conn, initializeResponse, transport: {} }),
-  } as unknown as ACPConnectionPool);
-  const result = await repo.agents.activate(agentServer);
-  expect(result).toBe(conn);
-  return conn;
-}
-
-export function sessionRepositoryFixture(driver: "legacy" | "owned") {
-  return driver === "owned" ? ownedSessionFixture().repo : new ACPSessionRepositoryWriter();
-}
-
-// One pending provider turn behind each transport. Tests observe the public
-// session while this fixture controls the provider's delivery and terminal reply.
-export async function pendingTurnFixture(driver: "legacy" | "owned") {
-  if (driver === "legacy") {
-    const repo = new ACPSessionRepositoryWriter();
-    let finish!: () => void;
-    const terminal = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    let cancelled = false;
-    const conn = mockConnection({
-      cancel: vi.fn(async () => {
-        cancelled = true;
-        finish();
-      }),
-      newSession: vi.fn().mockResolvedValue({ sessionId: "session-a" }),
-      prompt: vi.fn(async () => {
-        await terminal;
-        return { stopReason: cancelled ? ("cancelled" as const) : ("end_turn" as const) };
-      }),
-    });
-    await connectRepo(repo, conn, undefined, "codex");
-    return {
-      repo,
-      started: conn.prompt,
-      emitAgentUpdate: (update: SessionNotification) => repo.handleSessionUpdate("codex", update),
-      completeTurn: finish,
-    };
-  }
+export async function pendingTurnFixture() {
   const f = ownedSessionFixture();
   let revision = 0;
   f.methods.updateQueue.mockImplementation(async (p) => {
@@ -253,7 +188,11 @@ export async function pendingTurnFixture(driver: "legacy" | "owned") {
         }),
       };
 
-    f.append("sessionBound", f.binding);
+    if (!f.repo.getSessionByConversationId("a")?.sessionId)
+      f.append("sessionBound", {
+        ...f.binding,
+        agentServer: f.repo.getSessionByConversationId("a")?.agentServer ?? "codex",
+      });
     f.append("sessionState", {
       legId: f.binding.legId,
       loadState: "ready",
@@ -270,8 +209,28 @@ export async function pendingTurnFixture(driver: "legacy" | "owned") {
     emitAgentUpdate: (update: SessionNotification) => {
       f.append("acp", { jsonrpc: "2.0", method: "session/update", params: update });
     },
-    completeTurn: () => {
-      f.append("turnEnded", { turnId: "turn", status: "completed" });
+    completeTurn: (status: "completed" | "cancelled" | "failed" = "completed") => {
+      f.append("turnEnded", { turnId: "turn", status });
     },
   };
+}
+
+export async function transcriptFixture() {
+  const f = ownedSessionFixture();
+  const session = (await f.open())!;
+  const append = async (text: string) => {
+    const seq = f.append("acp", {
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: session.sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text },
+        },
+      },
+    });
+    await session.stream.waitFor(() => session.stream.cursor >= seq);
+  };
+  return { ...f, session, appendChunk: append };
 }

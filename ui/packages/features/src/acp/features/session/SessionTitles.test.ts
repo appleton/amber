@@ -2,7 +2,6 @@ import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import { describe, expect, it } from "vitest";
 import { buildSessionInfo } from "../../sessionInfo";
 import { TurnMaterializer } from "../../TurnMaterializer";
-import type { ACPSession } from "./Session.svelte";
 import { ACPSessionTitles, parseInlineSessionTitle } from "./SessionTitles";
 import { ACP_SESSION_TITLE_EVENT } from "./types";
 
@@ -18,7 +17,8 @@ function sessionStub(agentServer = "codex-acp") {
     conversationId: "conversation:c1",
     sessionInfo: null,
     env: { emitter },
-  } as unknown as ACPSession;
+    replaySessionInfo: null,
+  } as ConstructorParameters<typeof ACPSessionTitles>[0];
   return { session, titles };
 }
 

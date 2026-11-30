@@ -7,7 +7,6 @@ export {
 export { camberqaSlotForWorktree, camberqaSlotMobileUrl } from "./camberqaMobile";
 export type { MobileCamberQAInstance, MobileCamberQASlot } from "./camberqaMobile";
 export { createACPChatWorkingDirectory } from "./chatWorkspaces";
-export { ACPClient } from "./Client";
 export { default as AcpAgentConfigurationView } from "./components/AgentConfigurationView.svelte";
 export { default as AssistantTerminalView } from "./components/AssistantTerminalView.svelte";
 export { default as AcpChatPane } from "./components/chat/ChatPane.svelte";
@@ -126,9 +125,7 @@ export type {
   NativeErrorRequest,
 } from "./components/ui/nativeConfirmation";
 export { default as StreamingIndicator } from "./components/ui/StreamingIndicator.svelte";
-export { ACPConnectionPool } from "./ConnectionPool";
 export { getACPConnectionPoolContext, setACPConnectionPoolContext } from "./connectionPoolContext";
-export { createACPConnection } from "./createACPConnection";
 export { ACP_DEBUG_DUMP_LOADED_EVENT, normalizeDumpEntries } from "./debugDump";
 export type { ACPDebugAPI, ACPDebugDumpLoadedEventDetail, ACPDumpEntry } from "./debugDump";
 export type { DesktopOpenerInfo } from "./desktopOpeners";
@@ -242,12 +239,7 @@ export { ACP_SESSION_NEW_EVENT, ACP_SESSION_TITLE_EVENT } from "./features/Sessi
 export type { ACPSession } from "./features/Session.svelte";
 export { enableAcpTranscriptBatching } from "./features/session/transcriptBatching";
 export { default as AcpProvider } from "./features/SessionProvider.svelte";
-export {
-  ACPSessionRepositoryWriter,
-  getACPContext,
-  getACPSessionRepo,
-  setACPContext,
-} from "./features/SessionRepository.svelte";
+export { getACPContext, getACPSessionRepo } from "./features/SessionRepository.svelte";
 export type { ACPSessionRepository } from "./features/SessionRepository.svelte";
 export {
   AcpSetupScriptOutputRepositoryWriter,
@@ -323,10 +315,8 @@ export type {
   ACPNavProject,
   ACPNavProjectSettings,
 } from "./navTypes";
-export type { ACPTransport } from "./RPCTransport";
 export type { ACPResolvedSessionInfo } from "./sessionInfo";
 export { wireACPGithubSync } from "./wireACPGithubSync";
-export { wireACPHistorySync } from "./wireACPHistorySync";
 export { wireACPSessionSync } from "./wireACPSessionSync";
 export {
   ACP_CHAT_WORKSPACE_PATH,

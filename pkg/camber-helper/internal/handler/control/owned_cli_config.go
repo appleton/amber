@@ -87,30 +87,18 @@ func (d *OwnedSessions) cliConfigure(ctx context.Context, a Args, caller string,
 	if v.Status == "running" || s.log.Cursor(v.AgentServer, v.SessionID).TurnActive {
 		return nil, errors.New("configuration discovery and changes require an idle conversation")
 	}
-	var opened methods.ConversationOpenResult
-	pinned, releaseAgent, err := d.reserveLiveCLIConfig(ctx, v, live && set)
+	opened, err := d.openLocked(ctx, methods.ConversationOpen{ConversationID: v.ID, Intent: "view"}, caller)
 	if err != nil {
+		if !set && isPermissionEscalation(err) {
+			return savedResult()
+		}
 		return nil, err
 	}
-	deferredImport := releaseAgent != nil
-	if deferredImport {
-		defer releaseAgent()
-		ctx = pinned
+	if opened.Binding == nil {
+		return nil, errors.New("conversation has no agent session")
 	}
-	if !deferredImport {
-		opened, err = d.openLocked(ctx, methods.ConversationOpen{ConversationID: v.ID, Intent: "view"}, caller)
-		if err != nil {
-			if !set && isPermissionEscalation(err) {
-				return savedResult()
-			}
-			return nil, err
-		}
-		if opened.Binding == nil {
-			return nil, errors.New("conversation has no agent session")
-		}
-		if set && opened.ReadOnly {
-			return nil, ownedError("READ_ONLY", "Conversation is read-only")
-		}
+	if set && opened.ReadOnly {
+		return nil, ownedError("READ_ONLY", "Conversation is read-only")
 	}
 	v, err = s.view(ctx, v.ID, g)
 	if err != nil {
@@ -152,11 +140,7 @@ func (d *OwnedSessions) cliConfigure(ctx context.Context, a Args, caller string,
 	}
 	out := cliConfigResult(v)
 	err = s.nav.OwnedWrite(finish, v.ID, func(tx *acpnav.OwnedTx) error {
-		if deferredImport {
-			if err := tx.SetControlRecord("conversation/"+v.ID, storedRecord{Record: v.Record, ParentID: v.ParentID, RootID: v.RootID, OriginID: v.OriginID}); err != nil {
-				return err
-			}
-		} else if err := saveOpenProjection(tx, v, opened, true, commands); err != nil {
+		if err := saveOpenProjection(tx, v, opened, true, commands); err != nil {
 			return err
 		}
 		if applyErr != nil {
@@ -247,33 +231,4 @@ func (d *OwnedSessions) publishCLIConfig(ctx context.Context, v View) error {
 		return err
 	}
 	return d.s.nav.OwnedWrite(ctx, v.ID, func(tx *acpnav.OwnedTx) error { return saveOpenProjection(tx, v, opened, true, commands) })
-}
-
-// Keep a config-only operation on a live pre-adoption session under both
-// the conversation lock and the agent's new/load reservation.
-func (d *OwnedSessions) reserveLiveCLIConfig(ctx context.Context, v View, live bool) (context.Context, func(), error) {
-	provider, ok := d.s.agent.(interface {
-		PinLiveCLIConfig(context.Context, string, string, string) (context.Context, bool)
-	})
-	if !live || !ok {
-		return ctx, nil, nil
-	}
-	binding, rev, err := d.s.nav.OwnedImportBinding(ctx, v.ID)
-	if err != nil || binding != nil || rev != 0 {
-		return ctx, nil, err
-	}
-	release, err := d.reserveAgent(ctx, v.AgentServer)
-	if err != nil {
-		return ctx, nil, err
-	}
-	pinned, verified := provider.PinLiveCLIConfig(ctx, v.AgentServer, v.SessionID, v.ID)
-	if !verified {
-		release()
-		return ctx, nil, nil
-	}
-	if err = d.s.nav.CheckUnimportedBinding(ctx, v.ID, v.AgentServer, v.SessionID); err != nil {
-		release()
-		return ctx, nil, err
-	}
-	return pinned, release, nil
 }

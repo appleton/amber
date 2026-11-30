@@ -10,7 +10,6 @@ go_library(
         "control_tools.go",
         "conversation.go",
         "conversation_primary.go",
-        "did_change_configuration.go",
         "file_utils.go",
         "get_user_config.go",
         "handler.go",
@@ -120,6 +119,7 @@ go_test(
     },
     embed = [":handler"],
     deps = [
+        "//pkg/camber-helper/internal/handler/ownedwriter",
         "//pkg/camber-helper/gopls/pkg/protocol",
         "//pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2",
         "//pkg/camber-helper/internal/handler/acpnav",
@@ -127,7 +127,6 @@ go_test(
         "//pkg/camber-helper/internal/handler/control",
         "//pkg/camber-helper/internal/handler/remoteaccess",
         "//pkg/camber-helper/internal/lsptest",
-        "@com_github_coder_acp_go_sdk//:acp-go-sdk",
         "@com_github_google_uuid//:uuid",
         "@com_github_gorilla_websocket//:websocket",
         "@com_github_sourcegraph_jsonrpc2//:jsonrpc2",

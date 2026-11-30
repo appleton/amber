@@ -38,21 +38,9 @@ func setupRemoteAccess(h *CamberHandler) {
 			slog.Error("remoteaccess: initialization failed, remote access unavailable", "error", err)
 		} else {
 			h.remoteAccess = srv
-			// The enabled native launcher defers only listener startup. The
-			// initialize handshake remains authoritative for ownership.
-			h.deferRemoteStartup = os.Getenv("CAMBER_DEFER_REMOTE_AUTOSTART") == "1"
-			if !h.deferRemoteStartup {
-				h.legacyRemoteStarted, _ = srv.AutoStartConfig()
-				autoStartRemoteAccess(srv)
-			}
 			h.cleanupFns = append(h.cleanupFns, srv.Close)
 		}
 	}
-
-	registerExtensionMethod(h, JSONRPCOperation{
-		Method:      methods.RemoteResumeParams{}.MethodName(),
-		Description: methods.RemoteResumeParams{}.Description(),
-	}, h.remoteResume)
 
 	registerExtensionMethod(h, JSONRPCOperation{
 		Method:      methods.RemoteAccessStatusParams{}.MethodName(),

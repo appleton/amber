@@ -37,7 +37,7 @@ func TestOwnedActions(t *testing.T) {
 	require.NoError(t, os.WriteFile(os.Getenv("CAMBER_ASSISTANT_CONFIG_PATH"), cfg, 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "auth-progress.enabled"), nil, 0600))
 	const id = "actions"
-	opts := transportObject{"assistantHost": "desktop", "serverOwnedConversations": true, "conversationProtocolVersion": 2}
+	opts := transportObject{"assistantHost": "desktop"}
 	t.Setenv("CAMBER_INSTANCE_ID", "fixture-leader")
 	helper, init, err := startFramedHelper(t, ctx, opts)
 	require.NoError(t, err)
@@ -446,7 +446,7 @@ func TestOwnedShellActions(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "session-8.json"), source, 0600))
 	locked, _ := json.Marshal(transportObject{"cwd": root, "readOnly": true})
 	require.NoError(t, os.WriteFile(filepath.Join(root, "session-9.json"), locked, 0600))
-	helper, _, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop", "serverOwnedConversations": true, "conversationProtocolVersion": 2})
+	helper, _, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop"})
 	require.NoError(t, err)
 	require.NoError(t, helper.conn.Call(ctx, "camber/primary/attach", transportObject{"endpoint": "shell"}, nil))
 	call := func(method string, params, out any) error {

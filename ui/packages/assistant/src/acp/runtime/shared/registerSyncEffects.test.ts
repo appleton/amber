@@ -4,13 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import RegisterSyncEffectsHarness from "./registerSyncEffects.test.svelte";
 
 const refreshACPNavState = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-const wireACPHistorySync = vi.hoisted(() => vi.fn(() => vi.fn()));
 const wireACPSessionSync = vi.hoisted(() => vi.fn(() => vi.fn()));
 
 vi.mock("@camber/features/acp", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@camber/features/acp")>()),
   refreshACPNavState,
-  wireACPHistorySync,
   wireACPSessionSync,
 }));
 
@@ -18,7 +16,6 @@ describe("registerSyncEffects", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     refreshACPNavState.mockClear();
-    wireACPHistorySync.mockClear();
     wireACPSessionSync.mockClear();
   });
 
@@ -68,6 +65,7 @@ describe("registerSyncEffects", () => {
 
 function makeRepositories() {
   return {
+    overview: { refresh: vi.fn().mockResolvedValue(undefined) },
     acpRegistry: {
       load: vi.fn().mockResolvedValue(undefined),
     },

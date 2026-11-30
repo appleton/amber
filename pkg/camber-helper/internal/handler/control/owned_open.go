@@ -98,13 +98,6 @@ func (d *OwnedSessions) openLocked(ctx context.Context, p methods.ConversationOp
 	if err != nil {
 		return out, err
 	}
-	var seal *ownedSeal
-	if err = d.s.nav.ReadControlState(ctx, "ownedSeal/"+v.ID, &seal); err != nil {
-		return out, err
-	}
-	if seal != nil && (b == nil || *b != seal.Binding || seal.Revision != revision) {
-		return out, acpnav.ErrOwnedImportStale
-	}
 	if b != nil {
 		if err = d.s.nav.ReadControlState(ctx, "ownedOpen/"+v.ID, &out); err != nil {
 			return out, err
@@ -116,7 +109,7 @@ func (d *OwnedSessions) openLocked(ctx context.Context, p methods.ConversationOp
 			out = boundResult(*b, v.Cwd, v.WorkingDirectories, revision)
 		}
 		_, active := d.s.owned.live.Load(v.ID)
-		if seal == nil && (inspect || active || d.isWarm(v.ID, *b)) {
+		if inspect || active || d.isWarm(v.ID, *b) {
 			if inspect {
 				out.ReadOnly = true
 				out.State.ReadOnly = true
@@ -133,7 +126,7 @@ func (d *OwnedSessions) openLocked(ctx context.Context, p methods.ConversationOp
 		}
 		b = &methods.ConversationBindingIdentity{LegID: uuid.NewString(), AgentServer: acpproxy.NormalizeAgentServerName(v.AgentServer), SessionID: v.SessionID}
 	}
-	return d.loadLocked(ctx, v, *b, revision, out, inspect, seal, caller)
+	return d.loadLocked(ctx, v, *b, revision, out, inspect, caller)
 }
 
 func emptyOwnedDraft(inspect bool) methods.ConversationOpenResult {
@@ -217,11 +210,11 @@ func (d *OwnedSessions) openDraftLocked(ctx context.Context, p methods.Conversat
 		if err := d.s.nav.EnrollOwned(ctx, c.ID, nil); err != nil {
 			return out, err
 		}
-		// Legacy persists the empty composer's preview when it first opens a
-		// saved draft. A repeated owned open above must not bump recency.
+		// Normalize placeholder titles on first adoption while preserving the saved
+		// draft title. Repeated opens must not bump recency.
 		err = d.s.nav.WriteOwnedBinding(ctx, c.ID, func(tx *acpnav.OwnedTx, db *sql.Tx) error {
 			now := d.now().UTC().Format(time.RFC3339Nano)
-			res, err := db.ExecContext(ctx, `UPDATE conversations SET title=CASE WHEN nickname='' THEN 'New conversation' ELSE title END,
+			res, err := db.ExecContext(ctx, `UPDATE conversations SET title=CASE WHEN nickname='' AND title IN ('','Untitled draft','Untitled Conversation') THEN 'New conversation' ELSE title END,
  updated_at=?, touched_at=? WHERE id=? AND session_id IS NULL AND archived=0 AND agent_server=?`, now, now, c.ID, c.AgentServer)
 			if err = oneOwnedRow(res, err); err != nil {
 				return err
@@ -284,26 +277,23 @@ type ownedLoader interface {
 	OwnedLoadSession(context.Context, acpproxy.OwnedLoadParams, *glsp.Context) (*acpproxy.OwnedLoadResult, error)
 }
 
-func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.ConversationBindingIdentity, revision int64, previous methods.ConversationOpenResult, inspect bool, seal *ownedSeal, caller string) (out methods.ConversationOpenResult, resultErr error) {
+func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.ConversationBindingIdentity, revision int64, previous methods.ConversationOpenResult, inspect bool, caller string) (out methods.ConversationOpenResult, resultErr error) {
 	loader, ok := d.s.agent.(ownedLoader)
 	if !ok {
 		return out, errors.New("agent lacks owned load")
 	}
 	oldOptions, oldModes := v.ConfigOptions, v.Modes
-	restore := previous.Binding != nil && seal == nil
+	restore := previous.Binding != nil
 	state, err := d.s.nav.GetConversationHistory(ctx, &methods.ACPNavGetConversationHistoryParams{ConversationID: v.ID}, nil)
 	if err != nil {
 		return out, err
-	}
-	if seal != nil && !seal.matchesLegs(state) {
-		return out, acpnav.ErrOwnedImportStale
 	}
 	release, err := d.reserveAgent(ctx, b.AgentServer)
 	if err != nil {
 		return out, err
 	}
 	defer release()
-	caps, err := d.capabilities(ctx, b.AgentServer)
+	caps, sessionMeta, err := d.capabilities(ctx, b.AgentServer)
 	if err != nil {
 		return out, err
 	}
@@ -332,7 +322,7 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 	p := acpproxy.OwnedLoadParams{
 		ACPLoadSessionParams: methods.ACPLoadSessionParams{
 			ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: b.AgentServer},
-			LoadSessionRequest:   acpsdk.LoadSessionRequest{SessionId: acpsdk.SessionId(b.SessionID), Cwd: v.Cwd, McpServers: []acpsdk.McpServer{}, Meta: ownedSessionMeta(b.AgentServer)},
+			LoadSessionRequest:   acpsdk.LoadSessionRequest{SessionId: acpsdk.SessionId(b.SessionID), Cwd: v.Cwd, McpServers: []acpsdk.McpServer{}, Meta: sessionMeta},
 		},
 		ConversationID: v.ID, FallbackCwds: cwds, Restore: restore, InitializeRequest: &d.initialize,
 	}
@@ -403,7 +393,7 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 		reportedConfig = res.ConfigOptions != nil || res.Modes != nil
 		v.ConfigOptions, v.Modes = captureConfig(res.LoadSessionResponse)
 		if !inspect && !ro && (!proven || !stillOwnsCaller(ctx)) && restoreNeedsAuthority(v, saved) {
-			return promptEscalationError(v, "restoring")
+			return &restoreRefusedError{promptEscalationError(v, "restoring")}
 		}
 		v.Cwd = res.Cwd
 		if restore {
@@ -427,11 +417,6 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 		}
 		if attempt != nil {
 			if err := attempt.Promote(ctx, count, res.Cwd, v.WorkingDirectories, func(tx *acpnav.OwnedTx, r *methods.ConversationSeqRange) error {
-				if seal != nil {
-					if err := seal.publish(tx, v.ID, r, out); err != nil {
-						return err
-					}
-				}
 				if _, err := tx.Append("sessionState", out.State); err != nil {
 					return err
 				}
@@ -454,7 +439,7 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 		return nil
 	}
 	if _, err = loader.OwnedLoadSession(ctx, p, d.s.owned.g); err != nil {
-		return methods.ConversationOpenResult{}, err
+		return methods.ConversationOpenResult{}, d.s.closeRefusedRestore(ctx, v, err, d.s.owned.g)
 	}
 	if inspect {
 		out.ReadOnly = true
@@ -535,23 +520,23 @@ func saveOpenProjection(tx *acpnav.OwnedTx, v View, out methods.ConversationOpen
 	return tx.SetControlRecord("ownedOpen/"+v.ID, out)
 }
 
-func ownedSessionMeta(agent string) map[string]any {
-	if agent != "claude-acp" {
+func ownedSessionMeta(agent string, info *acpsdk.Implementation) map[string]any {
+	if agent != "claude-acp" && (info == nil || info.Name != "@agentclientprotocol/claude-agent-acp") {
 		return nil
 	}
 	return map[string]any{"claudeCode": map[string]any{"options": map[string]bool{"promptSuggestions": true}, "emitRawSDKMessages": []map[string]string{{"type": "prompt_suggestion"}, {"type": "active_goal"}}}}
 }
 
-func (d *OwnedSessions) capabilities(ctx context.Context, agent string) (caps methods.ConversationCapabilities, err error) {
+func (d *OwnedSessions) capabilities(ctx context.Context, agent string) (caps methods.ConversationCapabilities, sessionMeta map[string]any, err error) {
 	initializer, ok := d.s.agent.(interface {
 		Initialize(context.Context, *methods.ACPInitializeParams, *glsp.Context) (*methods.ACPInitializeOutput, error)
 	})
 	if !ok {
-		return caps, nil
+		return caps, ownedSessionMeta(agent, nil), nil
 	}
 	resp, err := initializer.Initialize(ctx, &methods.ACPInitializeParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: agent}, InitializeRequest: d.initialize}, d.s.owned.g)
 	if err != nil {
-		return caps, err
+		return caps, nil, err
 	}
 	caps.ConversationACPCapabilities = methods.ConversationACPCapabilities(resp.AgentCapabilities)
 	steering, _ := resp.Meta["steering"].(map[string]any)
@@ -559,7 +544,7 @@ func (d *OwnedSessions) capabilities(ctx context.Context, agent string) (caps me
 	caps.MCP, _ = resp.AgentCapabilities.Meta["camber/mcp_settings"].(bool)
 	caps.Rename, _ = resp.AgentCapabilities.Meta["rename_session"].(bool)
 	caps.Delete = resp.AgentCapabilities.SessionCapabilities.Delete != nil
-	return caps, nil
+	return caps, ownedSessionMeta(agent, resp.AgentInfo), nil
 }
 
 type replaySessionInfo struct {

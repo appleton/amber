@@ -227,7 +227,10 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 		}
 		return true, result, err
 	}
-	if req.Method == methods.ACPNavRemoveProjectMethod && origin == methods.PrimaryClientOrigin {
+	if req.Method == methods.ACPNavRemoveProjectMethod {
+		if origin != methods.PrimaryClientOrigin {
+			return true, nil, conversationError(methods.ConversationReasonForbidden)
+		}
 		p, err := decodeDesktop[methods.ACPNavRemoveProjectParams](req.Params)
 		if err != nil {
 			return true, nil, err
@@ -236,6 +239,7 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 			result, err := m.writer.Call(ctx, *pending.(*ownedwriter.Request))
 			return true, result, err
 		}
+		return true, nil, conversationError(methods.ConversationReasonForbidden)
 	}
 	if req.Method == methods.ACPReadQuotaMethod || ownedAgentSettingMethod(req.Method) {
 		if origin != methods.PrimaryClientOrigin && !strings.HasPrefix(origin, "remote:") {
@@ -249,9 +253,6 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 		return true, raw, err
 	}
 	if !strings.HasPrefix(req.Method, "camber/conversation/") {
-		if legacyConversationWriter(req) {
-			return true, nil, conversationError(methods.ConversationReasonUnsupported)
-		}
 		return false, nil, nil
 	}
 	var streams desktopStreams
@@ -466,39 +467,6 @@ func desktopCommandTarget(method string, raw json.RawMessage) (string, error) {
 	}
 }
 
-func legacyConversationWriter(req *glsp.Context) bool {
-	switch req.Method {
-	case "workspace/didChangeConfiguration",
-		methods.ACPNavSetConversationViewStateMethod,
-		methods.ACPNavUpsertConfigCacheMethod,
-		methods.AppSetAgentDefaultConfigOptionMethod,
-		methods.AppSetDefaultAgentServerMethod,
-		methods.AppInstallAgentServerMethod,
-		methods.ACPNavInstallAgentServerMethod,
-		methods.RemoteResumeMethod,
-		methods.AppArchiveConversationMethod,
-		methods.AppRenameConversationMethod,
-		methods.AppDeleteConversationMethod,
-		methods.AppRemoveAgentServerMethod,
-		methods.ACPNavRemoveProjectMethod,
-		methods.ACPNavRemoveWorktreeMethod,
-		methods.ACPNavCreateChatMethod,
-		methods.ACPNavRenameConversationMethod,
-		methods.ACPNavUpsertConversationMethod,
-		methods.ACPNavPrepareConversationHandoffMethod,
-		methods.ACPNavAbortConversationHandoffMethod,
-		methods.ACPNavRestoreConversationMethod,
-		methods.ACPNavArchiveConversationMethod,
-		methods.ACPNavDeleteConversationMethod,
-		methods.ACPNavSetAgentServersMethod,
-		methods.JSONRPCRequestMethod,
-		methods.JSONRPCNotifyMethod:
-		return true
-
-	}
-	return strings.HasPrefix(req.Method, "camber/acp/")
-}
-
 // Check host visibility before reading receipts. The elected writer repeats
 // this check against the authoritative binding before calling the driver.
 func (h *CamberHandler) commandSource(ctx context.Context, method string, params json.RawMessage, id, endpoint, principal, instance string) (ownedwriter.Source, error) {
@@ -595,7 +563,8 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 		}
 		return h.applyOwnedAgentSetting(ctx, mode, sessions, host, r)
 	}
-	var exclusive bool
+	interactiveRemoval := r.Method == methods.ACPNavRemoveWorktreeMethod
+	exclusive := interactiveRemoval
 	if r.Method == methods.ControlDispatchMethod || r.Method == finishProjectRemoval {
 		var p methods.ControlDispatchParams
 		if json.Unmarshal(r.Params, &p) != nil {
@@ -611,12 +580,22 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 			return nil, conversationError(methods.ConversationReasonBusy)
 		}
 		defer mode.admissions.Unlock()
-		if sessions.HasLiveTurns() {
+		if !interactiveRemoval && sessions.HasLiveTurns() {
 			return nil, conversationError(methods.ConversationReasonBusy)
 		}
 	} else {
 		mode.admissions.RLock()
 		defer mode.admissions.RUnlock()
+	}
+	if interactiveRemoval {
+		if s.Principal != "navigation" || (s.Endpoint != methods.PrimaryClientOrigin && !strings.HasPrefix(s.Endpoint, "remote:")) || h.globalSource(ctx, s.Endpoint, s.Principal, s.Instance, "") != s {
+			return nil, conversationError(methods.ConversationReasonForbidden)
+		}
+		p, err := decodeDesktop[methods.ACPNavRemoveWorktreeParams](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(sessions.RemoveNavWorktree(ctx, p.Path, host))
 	}
 	if r.Method == methods.ACPReadQuotaMethod && s.Principal == "settings" {
 		ctx, err := h.authorizeOwnedSource(ctx, r, r.Method, r.Params, "")

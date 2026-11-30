@@ -2,12 +2,13 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,7 +22,7 @@ import (
 	protocol "github.com/tliron/glsp/protocol_3_16"
 
 	protocol3 "github.com/appleton/camber/pkg/camber-helper/gopls/pkg/protocol"
-	"github.com/appleton/camber/pkg/camber-helper/internal/filesystem"
+
 	"github.com/appleton/camber/pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2"
 	cache2 "github.com/appleton/camber/pkg/camber-helper/internal/gopls/pkg/cache"
 	file2 "github.com/appleton/camber/pkg/camber-helper/internal/gopls/pkg/file"
@@ -88,17 +89,14 @@ type CamberHandler struct {
 	ignoredCheckerCache *expirable.LRU[string, ignore.CheckIgnoredFunc]
 
 	// fan-out of helper->client traffic to remote access clients
-	remoteHub           *remoteaccess.Hub
-	remoteAccess        *remoteaccess.Server
-	serveOptions        *ServeOptions
-	ownedDriver         OwnedSessionDriver
-	tcpTransport        bool
-	deferRemoteStartup  bool
-	legacyRemoteStarted bool
-	ownedNegotiating    atomic.Bool
-	desktopOwned        atomic.Pointer[desktopConversations]
-	// sequenced live session events for stamping, fan-out, and cursor resume
-	sessionLog *remoteaccess.SessionLog
+	remoteHub    *remoteaccess.Hub
+	remoteAccess *remoteaccess.Server
+	serveOptions *ServeOptions
+	ownedDriver  OwnedSessionDriver
+	tcpTransport bool
+
+	electWriter  electConversationWriter
+	desktopOwned atomic.Pointer[desktopConversations]
 	// helper-side PTYs for remote (mobile) clients
 	remoteTerminals *remoteterminal.Manager
 
@@ -160,7 +158,6 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 		LogTrace:      logTrace,
 		CancelRequest: handler.cancelRequest,
 
-		WorkspaceDidChangeConfiguration: handler.WorkspaceDidChangeConfiguration,
 		// n.b., generally we use registerLSPMethod
 		// as generally it's better to use gopls's protocol types (they
 		// handle VSCode's weird encoding. glsp's protocol package doesn't)
@@ -445,17 +442,17 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 		Description: "releases the model resident in the local sidecar's memory",
 	}, handler.localInferenceHandler.UnloadModel)
 
-	registerExtensionMethodNoDeadline(handler, JSONRPCOperation{Method: methods.ControlDispatchMethod, Description: "dispatches discoverable local desktop orchestration actions"}, handler.controlHandler.Dispatch)
+	registerExtensionMethodNoDeadline(handler, JSONRPCOperation{Method: methods.ControlDispatchMethod, Description: "dispatches discoverable local desktop orchestration actions"}, func(context.Context, *methods.ControlDispatchParams, *glsp.Context) (json.RawMessage, error) {
+		// The desktop dispatcher forwards control to the elected writer before generic RPC dispatch.
+		return nil, conversationError(methods.ConversationReasonForbidden)
+	})
 
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavCreateChatMethod, Description: "creates the XDG state working directory for a chat session"}, handler.acpNavHandler.CreateChat)
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavRemoveWorktreeMethod, Description: "removes a git worktree from disk and from local ACP navigation state"}, handler.ACPNavRemoveWorktree)
 	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.ACPNavListMethod,
 		Description: "lists locally pinned ACP projects, worktrees, and active conversations",
 	}, handler.ACPNavList)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPNavCreateChatMethod,
-		Description: "creates the XDG state working directory for a chat session",
-	}, handler.acpNavHandler.CreateChat)
 
 	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.ACPNavUpsertProjectMethod,
@@ -513,64 +510,9 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 	}, handler.ACPNavRemoveProject)
 
 	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPNavRemoveWorktreeMethod,
-		Description: "removes a git worktree from disk and from local ACP navigation state",
-	}, handler.ACPNavRemoveWorktree)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPNavUpsertConversationMethod,
-		Description: "adds or restores a conversation in the locally active ACP navigation list",
-	}, handler.acpNavHandler.UpsertConversation)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPNavPrepareConversationHandoffMethod,
-		Description: "durably freezes the current ACP session leg before handing a conversation to another agent",
-	}, handler.acpNavHandler.PrepareConversationHandoff)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPNavAbortConversationHandoffMethod,
-		Description: "discards an uncommitted ACP conversation handoff",
-	}, handler.acpNavHandler.AbortConversationHandoff)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.ACPNavGetConversationHistoryMethod,
 		Description: "loads completed ACP agent legs for a conversation",
 	}, handler.acpNavHandler.GetConversationHistory)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPNavRestoreConversationMethod,
-		Description: "restores an archived ACP conversation and recreates its project entry",
-	}, handler.acpNavHandler.RestoreConversation)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPNavArchiveConversationMethod,
-		Description: "archives a conversation from the locally active ACP navigation list",
-	}, handler.acpNavHandler.ArchiveConversation)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPNavRenameConversationMethod,
-		Description: "renames a conversation in local ACP navigation state",
-	}, handler.acpNavHandler.RenameConversation)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPNavDeleteConversationMethod,
-		Description: "deletes conversations with a matching ACP session from local navigation state",
-	}, handler.acpNavHandler.DeleteConversation)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.AppArchiveConversationMethod,
-		Description: "archives a conversation as the desktop does: archives it with the sub-agents rendered under it, then closes its agent session, cancelling a running turn",
-	}, handler.appControlHandler.ArchiveConversation)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.AppRenameConversationMethod,
-		Description: "renames a conversation as the desktop does: sets its nickname and, when the agent supports it, its title and agent session title",
-	}, handler.appControlHandler.RenameConversation)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.AppDeleteConversationMethod,
-		Description: "deletes a conversation as the desktop does: removes its navigation row, then deletes its agent session",
-	}, handler.appControlHandler.DeleteConversation)
 
 	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.AppSetDefaultAgentServerMethod,
@@ -621,16 +563,6 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 		Method:      methods.ACPNavGetConfigCacheMethod,
 		Description: "gets cached ACP session configuration options for an agent server",
 	}, handler.acpNavHandler.GetConfigCache)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPNavUpsertConfigCacheMethod,
-		Description: "updates cached ACP session configuration options for an agent server",
-	}, handler.acpNavHandler.UpsertConfigCache)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPNavSetConversationViewStateMethod,
-		Description: "updates transient editor view state for an ACP conversation",
-	}, handler.acpNavHandler.SetConversationViewState)
 
 	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.ACPNavGetFileOpenerMethod,
@@ -692,149 +624,11 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 	publishClientSideTypes(handler, methods.MCPOAuthURLParams{}.MethodName(), methods.MCPOAuthURLParams{},
 		"notifies the client to open an OAuth URL in the browser for MCP server authentication")
 
-	// ACP proxy methods
-	registerUnserializedExtensionMethodUntypedNoDeadline(handler, JSONRPCOperation{
-		Method:      methods.ACPInitializeMethod,
-		Description: "initializes the ACP agent subprocess",
-	}, handler.acpProxyHandler.Initialize)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPRestartServerMethod,
-		Description: "restarts the ACP agent subprocess",
-	}, handler.acpProxyHandler.RestartServer)
-
-	registerUnserializedExtensionMethodUntypedNoDeadline(handler, JSONRPCOperation{
-		Method:      methods.ACPAuthenticateMethod,
-		Description: "authenticates with the ACP agent using a previously advertised auth method",
-	}, handler.acpProxyHandler.Authenticate)
-
-	registerUnserializedExtensionMethodUntypedNoDeadline(handler, JSONRPCOperation{
-		Method:      methods.ACPLogoutMethod,
-		Description: "logs out of the ACP agent's current authenticated state",
-	}, handler.acpProxyHandler.Logout)
-
 	registerExtensionMethodNoDeadline(handler, JSONRPCOperation{
 		Method:      methods.ACPReadQuotaMethod,
 		Description: "reads the active agent account's usage quota windows",
 	}, handler.acpProxyHandler.ReadQuota)
 
-	// NewSession, LoadSession, and ResumeSession can take well over the default 5s serialized
-	// timeout: ACP subprocess spin-up, agent-side auth checks, and the
-	// session-creation work in the agent itself all stack up. They sit in the
-	// same no-deadline bucket as Initialize, Authenticate, and Prompt; the
-	// helper still cancels them when the client drops the request.
-	registerUnserializedExtensionMethodUntypedNoDeadline(handler, JSONRPCOperation{
-		Method:      methods.ACPNewSessionMethod,
-		Description: "creates a new ACP session",
-	}, handler.acpProxyHandler.NewSession)
-
-	registerUnserializedExtensionMethodUntypedNoDeadline(handler, JSONRPCOperation{
-		Method:      methods.ACPLoadSessionMethod,
-		Description: "loads an existing ACP session",
-	}, handler.acpProxyHandler.LoadSession)
-
-	registerUnserializedExtensionMethodUntypedNoDeadline(handler, JSONRPCOperation{
-		Method:      methods.ACPResumeSessionMethod,
-		Description: "resumes an existing ACP session without replaying its transcript",
-	}, handler.acpProxyHandler.ResumeSession)
-
-	registerExtensionMethodUntyped(handler, JSONRPCOperation{
-		Method:      methods.ACPListSessionsMethod,
-		Description: "lists ACP sessions",
-	}, handler.acpProxyHandler.ListSessions)
-
-	registerUnserializedExtensionMethodUntypedNoDeadline(handler, JSONRPCOperation{
-		Method:      methods.ACPPromptMethod,
-		Description: "sends a prompt to the ACP agent subprocess",
-	}, handler.acpProxyHandler.Prompt)
-
-	registerUnserializedExtensionMethodUntypedNoDeadline(handler, JSONRPCOperation{
-		Method:      methods.ACPSteerMethod,
-		Description: "steers an ongoing ACP agent turn through its native extension",
-	}, handler.acpProxyHandler.Steer)
-
-	registerUnserializedExtensionMethodUntyped(handler, JSONRPCOperation{
-		Method:      methods.ACPCodexGoalControlMethod,
-		Description: "pauses or clears a Codex goal through its native extension",
-	}, handler.acpProxyHandler.CodexGoalControl)
-
-	registerUnserializedExtensionMethodUntyped(handler, JSONRPCOperation{
-		Method:      methods.ACPCancelMethod,
-		Description: "cancels an ongoing ACP operation",
-	}, handler.acpProxyHandler.Cancel)
-
-	registerUnserializedExtensionMethodUntyped(handler, JSONRPCOperation{
-		Method:      methods.ACPSetModeMethod,
-		Description: "changes the ACP session mode",
-	}, handler.acpProxyHandler.SetMode)
-
-	registerUnserializedExtensionMethodUntyped(handler, JSONRPCOperation{
-		Method:      methods.ACPSetConfigOptionMethod,
-		Description: "sets a session config option",
-	}, handler.acpProxyHandler.SetConfigOption)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPDeleteSessionMethod,
-		Description: "deletes an ACP session",
-	}, handler.acpProxyHandler.DeleteSession)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPCloseSessionMethod,
-		Description: "closes an ACP session's agent-side resources, keeping it reopenable",
-	}, handler.acpProxyHandler.CloseSession)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPRenameSessionMethod,
-		Description: "renames an ACP session when the agent supports the extension",
-	}, handler.acpProxyHandler.RenameSession)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPMCPSettingsMethod,
-		Description: "returns MCP settings for an ACP session",
-	}, handler.acpProxyHandler.MCPSettings)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPMCPSetServerDisabledMethod,
-		Description: "enables or disables an MCP server for an ACP session",
-	}, handler.acpProxyHandler.MCPSetServerDisabled)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPMCPDeleteSecretsMethod,
-		Description: "deletes stored MCP secrets for an ACP session",
-	}, handler.acpProxyHandler.MCPDeleteSecrets)
-
-	registerUnserializedExtensionMethodUntypedNoDeadline(handler, JSONRPCOperation{
-		Method:      methods.ACPMCPAuthenticateMethod,
-		Description: "authenticates an MCP server for an ACP session",
-	}, handler.acpProxyHandler.MCPAuthenticate)
-
-	registerExtensionMethod(handler, JSONRPCOperation{
-		Method:      methods.ACPMCPSetInputVariableMethod,
-		Description: "sets an MCP input variable for an ACP session",
-	}, handler.acpProxyHandler.MCPSetInputVariable)
-
-	publishClientSideTypes(handler, methods.ACPElicitationCreateMethod, methods.ACPElicitationParams{},
-		"requests structured user input via ACP elicitation protocol")
-	publishClientSideTypes(handler, methods.ACPElicitationResponseMethod, methods.ACPElicitationOutput{},
-		"publishes the response schema for ACP elicitation requests")
-
-	// Approvals: helper-owned pending permission prompts / elicitations.
-	// respond must be concurrent — it is answered while the agent's prompt
-	// (and the approval-holding request) is still in flight.
-	registerUnserializedExtensionMethodUntyped(handler, JSONRPCOperation{
-		Method:      methods.ACPApprovalsRespondMethod,
-		Description: "answers one pending approval; first valid answer wins",
-	}, handler.acpProxyHandler.RespondApproval)
-	registerUnserializedExtensionMethodUntyped(handler, JSONRPCOperation{
-		Method:      methods.ACPApprovalsListMethod,
-		Description: "returns the current pending approval set",
-	}, handler.acpProxyHandler.ListApprovals)
-	publishClientSideTypes(handler, methods.ACPApprovalsDidChangeMethod, methods.ACPApprovalsDidChangeParams{},
-		"pushes the full pending approval set to every surface on change")
-	publishClientSideTypes(handler, methods.ACPCompactionUpdateMethod, methods.ACPCompactionNotification{},
-		"notifies the client of a compaction update")
-	publishClientSideTypes(handler, methods.ACPTurnEndedMethod, methods.ACPTurnEndedNotification{},
-		"notifies every surface that an ACP turn has ended")
 	publishClientSideTypes(handler, methods.MCPServersDidChangeParams{}.MethodName(), methods.MCPServersDidChangeParams{},
 		"notifies every surface that the user's MCP connector set changed")
 	publishClientSideTypes(handler, methods.ACPNavAgentServersDidChangeMethod, methods.ACPNavAgentServersDidChangeParams{},
@@ -856,6 +650,7 @@ func newHandlerBaseState() *CamberHandler {
 	cachedFS := cache2.NewOverlayFS(cache2.New(nil))
 
 	h := &CamberHandler{
+		electWriter:       electDesktopWriter,
 		requestCancelByID: make(map[string]cancelState),
 		extensionHandlers: make(map[string]MethodHandler),
 		concurrentMethods: make(map[string]struct{}),
@@ -924,14 +719,6 @@ func newHandlerBaseState() *CamberHandler {
 		h.acpNavHandler,
 	)
 
-	h.sessionLog = remoteaccess.NewSessionLog(h.remoteHub)
-	// Long transcripts retained for live attach spill to disk; each helper
-	// instance owns a subdirectory and sweeps those of exited instances.
-	if cacheDir, err := filesystem.CamberCacheDir(); err == nil {
-		h.sessionLog.UseHistoryDir(filepath.Join(cacheDir, "session-history"))
-	} else {
-		slog.Warn("session history spill dir unavailable; using the temp dir", "error", err)
-	}
 	h.appControlHandler = appcontrol.New(h.acpNavHandler, h.acpProxyHandler)
 	h.appAgentServers = appcontrol.NewAgentServers(appcontrol.AgentServerStore{
 		List:            h.ACPNavListAgentServers,
@@ -939,7 +726,7 @@ func newHandlerBaseState() *CamberHandler {
 		Install:         h.InstallACPNavAgentServer,
 		ResolveRegistry: resolveACPRegistryAgentServerConfig,
 	}, h.appControlHandler)
-	h.controlHandler = control.New(h.acpNavHandler, h.acpProxyHandler, h.sessionLog, h.acpProxyHandler)
+	h.controlHandler = control.New(h.acpNavHandler, h.acpProxyHandler, remoteaccess.NewSessionLog(), h.acpProxyHandler)
 	h.controlHandler.SetTools(h.controlTools())
 	h.acpNavHandler.SetProjectsChangedHook(h.invalidateFileSearchAfterACPNavChange)
 	h.acpNavHandler.SetArchivedSessionCloser(func(ctx context.Context, agentServer, sessionID string) {
@@ -952,19 +739,8 @@ func newHandlerBaseState() *CamberHandler {
 			slog.WarnContext(ctx, "closing archived sub-agent session failed", "agentServer", agentServer, "sessionId", sessionID, "error", err)
 		}
 	})
-	h.acpProxyHandler.SetSessionEvents(&sessionEventSink{log: h.sessionLog, hub: h.remoteHub})
 
-	// Pending approvals are helper-owned state: every change pushes the full
-	// set to all surfaces (primary + remotes), which reconcile by key — so
-	// reconnects and late joins are idempotent instead of re-raced.
-	approvalStore := approvals.NewStore()
-	approvalStore.SetNotifier(func(pending []methods.ACPApproval) {
-		if pending == nil {
-			pending = []methods.ACPApproval{}
-		}
-		h.remoteHub.NotifyAll(methods.ACPApprovalsDidChangeMethod, methods.ACPApprovalsDidChangeParams{Pending: pending})
-	})
-	h.acpProxyHandler.SetApprovals(approvalStore)
+	h.acpProxyHandler.SetApprovals(approvals.NewStore())
 
 	// The connector store is shared on disk across helper instances, but change
 	// listeners are in-memory per client — broadcast every mutation, and watch
@@ -992,7 +768,6 @@ func newHandlerBaseState() *CamberHandler {
 	h.cleanupFns = append(h.cleanupFns, h.remoteTerminals.Close)
 
 	h.cleanupFns = append(h.cleanupFns, h.acpProxyHandler.Close)
-	h.cleanupFns = append(h.cleanupFns, h.sessionLog.Close)
 	h.cleanupFns = append(h.cleanupFns, h.acpNavHandler.Close)
 	h.cleanupFns = append(h.cleanupFns, h.localInferenceHandler.Close)
 	h.cleanupFns = append(h.cleanupFns, h.voiceInputHandler.Close)
@@ -1054,8 +829,8 @@ func (h *CamberHandler) HandleRemote(originID string, req *glsp.Context) (any, b
 }
 
 func (h *CamberHandler) handleCore(req *glsp.Context, originID string) (r any, validMethod bool, validParams bool, err error) {
-	if h.ownedNegotiating.Load() && h.desktopOwned.Load() == nil && req.Method != "shutdown" && req.Method != "exit" {
-		return nil, true, true, conversationError(methods.ConversationReasonUnsupportedVersion)
+	if !h.IsInitialized() && req.Method != "initialize" && req.Method != "shutdown" && req.Method != "exit" {
+		return nil, true, true, jsonrpc2.NewError(-32002, "helper not initialized")
 	}
 	if h.receivedShutdown.Load() && req.Method != "exit" {
 		return r, true, true,
@@ -1064,8 +839,7 @@ func (h *CamberHandler) handleCore(req *glsp.Context, originID string) (r any, v
 
 	ctx, cancel := h.newRequestContext(req.Method)
 	defer cancel()
-	// Handlers that scope traffic per client connection (acpproxy load
-	// replay, remote resume) read the origin from the request context.
+	// Conversation subscriptions and commands use the authenticated transport origin.
 	ctx = methods.WithClientOrigin(ctx, originID)
 
 	// starts off nil
@@ -1201,6 +975,9 @@ func (h *CamberHandler) GetWorkspaceFolders() []protocol.WorkspaceFolder {
 
 // Checks if the method should be run concurrently
 func (h *CamberHandler) IsConcurrentMethod(method string) bool {
+	if strings.HasPrefix(method, "camber/conversation/") || strings.HasPrefix(method, "camber/primary/") {
+		return true
+	}
 	h.mx.Lock()
 	defer h.mx.Unlock()
 	_, ok := h.concurrentMethods[method]

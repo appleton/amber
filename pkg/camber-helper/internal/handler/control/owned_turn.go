@@ -268,13 +268,13 @@ func (s *Service) appendTurnStart(tx *acpnav.OwnedTx, v View, p ownedPrompt) (in
 	if p.origin == "control" {
 		tx.KeepRecency()
 	}
-	if p.rich == nil {
-		return appendStart(tx, p)
-	}
 	turn := p.ConversationID + "/" + p.requestID
 	s.setRunning(&v, p, turn)
 	if err := writeTurnRecords(tx, v); err != nil {
 		return 0, err
+	}
+	if p.rich == nil {
+		return appendStart(tx, p)
 	}
 	if err := tx.SetControlRecord("ownedRetry/"+v.ID, retryAttempt{Prompt: *p.rich, Target: turn, MessageID: p.messageID}); err != nil {
 		return 0, err
@@ -308,6 +308,9 @@ func writeTurnRecords(tx *acpnav.OwnedTx, v View) error {
 }
 
 func (p ownedPrompt) blocks() ([]acpsdk.ContentBlock, error) {
+	if p.rich == nil {
+		return append(content(p.Text), p.hidden...), nil
+	}
 	out := make([]acpsdk.ContentBlock, 0, len(p.rich.Content)+len(p.hidden))
 	for _, raw := range p.rich.Content {
 		b, err := raw.ACPContentBlock()
@@ -356,6 +359,9 @@ func (s *Service) launchOwnedBlocksLocked(v View, p ownedPrompt, t *ownedTurn) {
 	if err == nil {
 		err = p.checkEscalation(ctx, s, v)
 	}
+	if err == nil && p.rich == nil && !p.prepared {
+		err = s.restoreOwnedBinding(ctx, &v)
+	}
 	if source, ok := s.agent.(ownedGenerationSource); err == nil && ok {
 		gen, e := source.OwnedGeneration(v.AgentServer)
 		if e != nil {
@@ -380,7 +386,7 @@ func (s *Service) launchOwnedBlocksLocked(v View, p ownedPrompt, t *ownedTurn) {
 	}
 	// Interactive clients already construct first-send host context. Only the
 	// control CLI supplies project instructions separately on every prompt.
-	if p.origin == "control" {
+	if p.origin == "control" || p.rich == nil {
 		path := v.WorkspacePath
 		if state, e := s.nav.List(ctx, &methods.ACPNavListParams{}, s.owned.g); e == nil {
 			for _, project := range state.Projects {

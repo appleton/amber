@@ -1,23 +1,25 @@
 <script lang="ts">
+  import type { RuntimeProps } from "./types";
   import { untrack } from "svelte";
   import { Repositories } from "./Repositories.svelte";
   import { initializeStatefulModule, type HostMessageSender } from "../../../lib/rpc/client";
   const {
     sender,
     created,
-    owned = true,
+    onACPDebugReady,
+    storeId = "fixture",
   }: {
     sender: HostMessageSender;
     created: (repo: Repositories) => void;
-    owned?: boolean;
+    onACPDebugReady?: RuntimeProps["onACPDebugReady"];
+    storeId?: string;
   } = $props();
   untrack(() => {
     initializeStatefulModule(sender);
     created(
       new Repositories({
-        conversationCapability: owned
-          ? { mode: "owned", protocolVersion: 2, storeId: "fixture" }
-          : undefined,
+        onACPDebugReady,
+        conversationCapability: { mode: "owned", protocolVersion: 2, storeId },
       }),
     );
   });

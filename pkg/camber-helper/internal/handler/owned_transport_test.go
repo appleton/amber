@@ -66,11 +66,8 @@ func dialTransport(t *testing.T, ctx context.Context, client *http.Client, origi
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&ticket))
 	require.NotEmpty(t, ticket.Ticket)
-	if store == "" {
-		require.Nil(t, ticket.ConversationCapability)
-	} else {
-		require.Equal(t, methods.NewConversationCapability(store), *ticket.ConversationCapability)
-	}
+	require.NotNil(t, ticket.ConversationCapability)
+	require.Equal(t, methods.NewConversationCapability(store), *ticket.ConversationCapability)
 	ws, upgrade, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(origin, "http")+"/api/ws?ticket="+ticket.Ticket+"&conversationProtocol="+version, nil)
 	require.NotNil(t, upgrade)
 	defer upgrade.Body.Close()
@@ -103,21 +100,21 @@ func TestOwnedSidecarTransport(t *testing.T) {
 	for name, file := range map[string]string{"CAMBER_ASSISTANT_CONFIG_PATH": "assistant.json", "CAMBER_ACP_NAV_DB_PATH": "nav.db", "CAMBER_REMOTE_ACCESS_STATE": "remote.json", "CAMBER_LOCAL_INFERENCE_MODELS_DIR": "models", "CAMBER_SHELL_ENV_CACHE_PATH": "shell.json"} {
 		t.Setenv(name, filepath.Join(root, file))
 	}
-	t.Run("flag off", func(t *testing.T) {
+	t.Run("default owns conversations", func(t *testing.T) {
 		p, init, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop"})
 		require.NoError(t, err)
-		require.NotContains(t, init["capabilities"], "experimental")
+		require.Contains(t, init["capabilities"], "experimental")
 		origin := enableTestPairing(t, ctx, p)
-		phone := dialTransport(t, ctx, pairTransport(t, ctx, p, origin), origin, "", "", 101)
+		phone := dialTransport(t, ctx, pairTransport(t, ctx, p, origin), origin, "2", init["capabilities"].(map[string]any)["experimental"].(map[string]any)["conversation"].(map[string]any)["storeId"].(string), 101)
 		require.NoError(t, phone.conn.Call(ctx, methods.ACPNavListMethod, transportObject{}, nil))
-		require.Error(t, p.conn.Call(ctx, "camber/primary/attach", transportObject{"endpoint": "old"}, nil))
-		require.NoFileExists(t, filepath.Join(root, "nav.db.owned.lock"))
+		require.NoError(t, p.conn.Call(ctx, "camber/primary/attach", transportObject{"endpoint": "old"}, nil))
+		require.FileExists(t, filepath.Join(root, "nav.db.owned.lock"))
 		db, err := sql.Open("sqlite3", filepath.Join(root, "nav.db"))
 		require.NoError(t, err)
 		defer db.Close()
 		var n int
 		require.NoError(t, db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name LIKE 'owned_%'").Scan(&n))
-		require.Zero(t, n)
+		require.Positive(t, n)
 		require.NoError(t, p.conn.Call(ctx, "shutdown", nil, nil))
 	})
 	t.Run("main oracle", func(t *testing.T) {
@@ -128,7 +125,9 @@ func TestOwnedSidecarTransport(t *testing.T) {
 		launch := func(bin string) (transportObject, json.RawMessage) {
 			t.Helper()
 			t.Setenv("CAMBER_HELPER_BIN", bin)
-			t.Setenv("CAMBER_ACP_NAV_DB_PATH", filepath.Join(t.TempDir(), "nav.db"))
+			profile := t.TempDir()
+			require.NoError(t, os.Chmod(profile, 0700))
+			t.Setenv("CAMBER_ACP_NAV_DB_PATH", filepath.Join(profile, "nav.db"))
 			p, result, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop"})
 			require.NoError(t, err)
 			var nav json.RawMessage
@@ -139,17 +138,13 @@ func TestOwnedSidecarTransport(t *testing.T) {
 		candidate := os.Getenv("CAMBER_HELPER_BIN")
 		want, nav := launch(baseline)
 		got, actual := launch(candidate)
+		delete(got["capabilities"].(map[string]any), "experimental")
 		require.Equal(t, want, got)
 		require.Equal(t, nav, actual)
 	})
-	t.Run("old protocol", func(t *testing.T) {
-		_, _, err := startFramedHelper(t, ctx, transportObject{"serverOwnedConversations": true, "conversationProtocolVersion": 1})
-		require.Error(t, err)
-		require.NoFileExists(t, filepath.Join(root, "nav.db.owned.lock"))
-	})
 	t.Run("default desktop store", func(t *testing.T) {
 		t.Setenv("CAMBER_ACP_NAV_DB_PATH", "")
-		p, init, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop", "serverOwnedConversations": true, "conversationProtocolVersion": 2})
+		p, init, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop"})
 		require.NoError(t, err)
 		require.Contains(t, init["capabilities"], "experimental")
 		require.NoError(t, p.conn.Call(ctx, "shutdown", nil, nil))
@@ -178,7 +173,7 @@ func TestOwnedSidecarTransport(t *testing.T) {
 		require.NoError(t, nav.CreateOwnedSeed(ctx, methods.ACPNavConversation{ID: id, AgentServer: agent, SessionID: sid, WorkspacePath: root, Cwd: root}, sid, nil))
 	}
 	require.NoError(t, store.Close())
-	p, init, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop", "serverOwnedConversations": true, "conversationProtocolVersion": 2})
+	p, init, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop"})
 	require.NoError(t, err)
 	cap := init["capabilities"].(map[string]any)["experimental"].(map[string]any)["conversation"].(map[string]any)
 	storeID := cap["storeId"].(string)
@@ -211,7 +206,7 @@ func TestOwnedSidecarTransport(t *testing.T) {
 	require.NoError(t, os.WriteFile(gate, nil, 0600))
 	var ack, retry methods.ConversationAck
 	require.NoError(t, call(methods.ConversationSendBlocksMethod, command, &ack))
-	follower, peerInit, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "editor", "serverOwnedConversations": true, "conversationProtocolVersion": 2})
+	follower, peerInit, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "editor"})
 	require.NoError(t, err)
 	require.Equal(t, init, peerInit)
 	require.NoError(t, follower.conn.Call(ctx, "camber/primary/attach", transportObject{"endpoint": "window-a"}, nil))

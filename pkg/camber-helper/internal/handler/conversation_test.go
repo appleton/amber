@@ -37,6 +37,23 @@ func TestConversationMethodRegistration(t *testing.T) {
 	assert.Contains(t, spec.Paths, "/"+methods.ConversationDidAppendMethod)
 }
 
+// Raw ACP session methods used to bypass the generated schema, so check the
+// dispatch table as well as the published paths.
+func TestConversationRPCSurface(t *testing.T) {
+	h := New()
+	spec := h.OpenAPI().OpenAPI()
+	for _, name := range []string{"ACPCompactionNotification", "ACPElicitationParams", "ACPElicitationOutput"} {
+		assert.Contains(t, spec.Components.Schemas.Map(), name)
+	}
+	for _, method := range []string{methods.ACPNewSessionMethod, methods.ACPLoadSessionMethod, methods.ACPPromptMethod, methods.ACPCancelMethod, methods.ACPSteerMethod, methods.ACPSetModeMethod, methods.ACPSetConfigOptionMethod, "camber/remote/resume", methods.ACPApprovalsDidChangeMethod} {
+		assert.NotContains(t, h.extensionHandlers, method)
+		assert.NotContains(t, spec.Paths, "/"+method)
+	}
+	for _, method := range []string{methods.ConversationOpenMethod, methods.ConversationSendBlocksMethod, methods.ConversationSendMethod, methods.ConversationRespondMethod, methods.ACPNavListMethod, methods.ACPNavRemoveWorktreeMethod, methods.ACPNavCreateChatMethod, methods.ControlDispatchMethod} {
+		assert.Contains(t, spec.Paths, "/"+method)
+	}
+}
+
 func TestConversationSubscribeBacklogThenLive(t *testing.T) {
 	ctx := t.Context()
 	store, err := acpnav.Open(ctx, filepath.Join(t.TempDir(), "owned.db"))

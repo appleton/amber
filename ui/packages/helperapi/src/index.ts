@@ -1,5 +1,4 @@
 export * from "./gen/api";
-export { camberAcpPoolsideRenameSession as camberAcpRenameSession } from "./gen/api";
 export * from "./manualApi";
 import { runtime } from "./orval/clientHelpers";
 

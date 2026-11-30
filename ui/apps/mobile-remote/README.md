@@ -9,11 +9,13 @@ The app is deliberately thin. It renders no chat UI of its own:
 - **Shared UI** comes from `@camber/assistant` (`MobilePanel` →
   `MobileShell`) and `@camber/features` (dedicated `Mobile*` components).
 - **Transport** comes from `@camber/remote-client` (WebSocket JSON-RPC,
-  sequenced session-event gating, device-token auth recovery, the webview
+  versioned conversation subscriptions, device-token auth recovery, the webview
   host adapter). Read that package's README for the architecture and the
   future desktop-over-WebSocket story.
 - **This app** owns only the entry gating (pair screen vs app), the pairing
   flow, phone-local theming, the connection pill, and hash routing.
+
+The paired client negotiates conversation protocol v2 and reattaches subscriptions and terminals after reconnect.
 
 ## Storage
 

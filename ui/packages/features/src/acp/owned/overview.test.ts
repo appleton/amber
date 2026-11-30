@@ -11,14 +11,7 @@ import { ACPConversationRepositoryWriter } from "../features/ConversationReposit
 import { ACPConversationStatusRepositoryWriter } from "../features/ConversationStatusRepository.svelte";
 import { NotificationRepositoryWriter } from "../features/NotificationRepository.svelte";
 import { OwnedPermissionCoordinator } from "../features/PermissionCoordinator";
-import {
-  ACP_PENDING_CONVERSATION_AGENT_EVENT,
-  ACP_SESSION_NEW_EVENT,
-  ACP_SESSION_TITLE_EVENT,
-  ACP_SESSION_TURN_EVENT,
-} from "../features/Session.svelte";
 import { ACP_SESSION_CLOSE_EVENT, type ACPNavConversation } from "../navTypes";
-import { wireACPHistorySync } from "../wireACPHistorySync";
 import { OwnedOverview } from "./overview";
 
 const agentServer = "agent-a";
@@ -270,6 +263,26 @@ describe("owned overview", () => {
     stopDesktop();
   });
 
+  it.each(["invalid", "rejected"])(
+    "restores a hidden approval on %s reply failure",
+    async (message) => {
+      const card = permission("open", 2),
+        helper = fakeHelper({ ...page(1), pending: [card] });
+      const overview = new OwnedOverview(helper.rpc),
+        permissions = new OwnedPermissionCoordinator(overview);
+      const stop = overview.start(helper.subscribe, (s) => permissions.reconcile(s.pending));
+      await overview.refresh();
+      const original = permissions.pendingApprovals[0]!;
+      const failed = deferred<{ commandId: string; seq: number }>();
+      helper.rpc.respond.mockReturnValueOnce(failed.promise);
+      permissions.selectPermissionOption(original.id, "once");
+      expect(permissions.pendingApprovals).toEqual([]);
+      failed.reject(new Error(message));
+      await vi.waitFor(() => expect(permissions.pendingApprovals[0]).toBe(original));
+      stop();
+    },
+  );
+
   it("clears only same-group unread descendants that are not waiting for the user", async () => {
     const helper = fakeHelper({
       ...page(1),
@@ -301,7 +314,7 @@ describe("owned overview", () => {
   it("keeps form drafts across a failed reply and discards them when the generation changes", async () => {
     const helper = fakeHelper({ ...page(1), pending: [form(5)] });
     const overview = new OwnedOverview(helper.rpc);
-    const forms = new ElicitationRepository(new ACPConversationStatusRepositoryWriter());
+    const forms = new ElicitationRepository();
     const stop = overview.start(helper.subscribe, (snapshot) =>
       forms.reconcileOwnedApprovals(snapshot.pending, overview),
     );
@@ -508,43 +521,6 @@ describe("owned navigation", () => {
         }),
       );
     }
-  });
-
-  it("binds debug capture during owned replay without mutating nav or local history", () => {
-    const emitter = new EventTarget();
-    const history = {
-      refresh: vi.fn(),
-      hideSession: vi.fn(),
-      showSession: vi.fn(),
-      upsertConversation: vi.fn(),
-      updateSessionTitle: vi.fn(),
-      touchSession: vi.fn(),
-    };
-    const bindConversationSession = vi.fn();
-    const stop = wireACPHistorySync({
-      emitter,
-      history,
-      capture: { bindConversationSession },
-      helperOwnsNav: true,
-    });
-    const detail = { conversationId: "old", sessionId: "session-old", agentServer, title: "Old" };
-    for (const event of [
-      ACP_SESSION_NEW_EVENT,
-      ACP_SESSION_TITLE_EVENT,
-      ACP_SESSION_TURN_EVENT,
-      ACP_PENDING_CONVERSATION_AGENT_EVENT,
-    ]) {
-      emitter.dispatchEvent(new CustomEvent(event, { detail }));
-    }
-    expect(bindConversationSession).toHaveBeenCalledExactlyOnceWith(
-      agentServer,
-      "old",
-      "session-old",
-    );
-    for (const method of Object.values(history)) expect(method).not.toHaveBeenCalled();
-    stop();
-    emitter.dispatchEvent(new CustomEvent(ACP_SESSION_NEW_EVENT, { detail }));
-    expect(bindConversationSession).toHaveBeenCalledTimes(1);
   });
 
   it("removes exactly the acknowledged cascade even when the follow-up nav read fails", async () => {

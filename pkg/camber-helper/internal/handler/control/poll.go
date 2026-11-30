@@ -12,15 +12,11 @@ import (
 	"github.com/tliron/glsp"
 )
 
-func (s *Service) poll(ctx context.Context, a Args, command string, g *glsp.Context) (any, error) {
-	return s.pollWithSessions(ctx, a, command, g, nil)
-}
-
 func (s *Service) pollWithSessions(ctx context.Context, a Args, command string, g *glsp.Context, sessions *OwnedSessions) (any, error) {
 	deadline := time.Now().Add(time.Duration(a.WaitMs) * time.Millisecond)
 	for {
 		var wake <-chan struct{}
-		if sessions != nil && a.WaitMs > 0 {
+		if a.WaitMs > 0 {
 			wake = s.nav.OwnedAppendWake()
 		}
 		v, err := s.view(ctx, a.ConversationID, g)
@@ -30,11 +26,9 @@ func (s *Service) pollWithSessions(ctx context.Context, a Args, command string, 
 		var page remoteaccess.ControlPoll
 		var running bool
 		var owned bool
-		if sessions != nil {
-			v, page, running, owned, err = sessions.cliPollPage(ctx, v, a, command)
-			if err != nil {
-				return nil, err
-			}
+		v, page, running, owned, err = sessions.cliPollPage(ctx, v, a, command)
+		if err != nil {
+			return nil, err
 		}
 		if !owned {
 			v, page, running, err = s.legacyPollPage(ctx, v, a, command)

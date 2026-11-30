@@ -298,9 +298,9 @@ export class ACPChatSessionScopeWriter {
   }
   get error() {
     const loadState = this.session?.loadState;
-    return loadState?.status === "failure"
-      ? loadState.error
-      : this.repo.agents.nonSessionErrorFor(this.activeAgentServer);
+    if (loadState?.status === "failure") return loadState.error;
+    const error = this.repo.agents.nonSessionErrorFor(this.activeAgentServer);
+    return error === this.session?.restoringAgentExit ? null : error;
   }
   get pendingPermissionRequests() {
     const session = this.session;
@@ -434,8 +434,18 @@ export class ACPChatSessionScopeWriter {
     return createdSessionId;
   }
 
-  async cancel(options?: ACPSessionCancelOptions): Promise<void> {
-    return this.session?.cancel(options);
+  async cancel(
+    options?: ACPSessionCancelOptions,
+    pendingReplies?: Promise<unknown>,
+  ): Promise<void> {
+    const session = this.session;
+    if (!session) return;
+    if (pendingReplies) {
+      const turn = session.activeTurnStartIndex;
+      await pendingReplies;
+      if (session.activeTurnStartIndex !== turn) return;
+    }
+    return session.cancel(options);
   }
 
   async handoff(targetAgentServer: string): Promise<void> {

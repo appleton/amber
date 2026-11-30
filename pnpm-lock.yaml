@@ -605,9 +605,6 @@ importers:
 
   ui/packages/assistant:
     dependencies:
-      '@agentclientprotocol/sdk':
-        specifier: ^0.28.1
-        version: 0.28.1(zod@4.1.12)
       '@camber/components':
         specifier: workspace:*
         version: link:../components
@@ -657,6 +654,9 @@ importers:
         specifier: ^9.0.1
         version: 9.0.1
     devDependencies:
+      '@agentclientprotocol/sdk':
+        specifier: ^0.28.1
+        version: 0.28.1(zod@4.1.12)
       '@camber/eslint-config':
         specifier: workspace:*
         version: link:../../config/eslint
@@ -1071,9 +1071,6 @@ importers:
 
   ui/packages/features:
     dependencies:
-      '@agentclientprotocol/sdk':
-        specifier: ^0.28.1
-        version: 0.28.1(zod@4.1.12)
       '@camber/components':
         specifier: workspace:*
         version: link:../components
@@ -1138,6 +1135,9 @@ importers:
         specifier: 'catalog:'
         version: 4.1.16
     devDependencies:
+      '@agentclientprotocol/sdk':
+        specifier: ^0.28.1
+        version: 0.28.1(zod@4.1.12)
       '@camber/eslint-config':
         specifier: workspace:*
         version: link:../../config/eslint

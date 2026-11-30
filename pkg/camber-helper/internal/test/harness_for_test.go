@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +31,9 @@ func testHarness(
 	apiMock *httptest.Server,
 	files map[string][]byte,
 ) (*fake2.Sandbox, *fake2.Editor) {
+	profile := t.TempDir()
+	require.NoError(t, os.Chmod(profile, 0700))
+	t.Setenv("CAMBER_ACP_NAV_DB_PATH", filepath.Join(profile, "nav.db"))
 	ts := createTestServer(t, handlerV)
 
 	ctx := context.Background()
@@ -49,6 +54,8 @@ func testHarness(
 		},
 	}).Connect(ctx, ts, fake2.ClientHooks{})
 	require.NoError(t, err)
+
+	t.Cleanup(func() { require.NoError(t, ed1.Shutdown(context.Background())) })
 
 	err = ed1.Server.DidChangeConfiguration(ctx, &protocol.DidChangeConfigurationParams{
 		Settings: map[string]interface{}{

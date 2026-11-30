@@ -15,7 +15,6 @@ describe("LocalInferenceAgentSync", () => {
       upsertLocalInferenceModelConfigOptions: ReturnType<typeof vi.fn>;
     };
     applyCachedConfigToLocalSessionsForAgent: ReturnType<typeof vi.fn>;
-    applyLocalInferenceModelConfigToSessionsForAgent: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(() => {
@@ -26,7 +25,6 @@ describe("LocalInferenceAgentSync", () => {
         upsertLocalInferenceModelConfigOptions: vi.fn(async () => null),
       },
       applyCachedConfigToLocalSessionsForAgent: vi.fn(),
-      applyLocalInferenceModelConfigToSessionsForAgent: vi.fn(),
     };
     new LocalInferenceAgentSync(
       {
@@ -55,10 +53,7 @@ describe("LocalInferenceAgentSync", () => {
     });
     expect(sessions.agents.restart).not.toHaveBeenCalled();
     expect(sessions.applyCachedConfigToLocalSessionsForAgent).toHaveBeenCalledWith("local");
-    expect(sessions.applyLocalInferenceModelConfigToSessionsForAgent).toHaveBeenCalledWith(
-      "local",
-      next,
-    );
+    expect(sessions.applyCachedConfigToLocalSessionsForAgent).toHaveBeenCalledTimes(2);
   });
 
   it("refreshes when the default model changes", async () => {

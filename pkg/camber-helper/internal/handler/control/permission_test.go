@@ -25,7 +25,6 @@ const driftModes = `{"currentModeId":"code","availableModes":[{"id":"code"},{"id
 // driftAgent exposes both a mode option and legacy modes, like claude-acp.
 type driftAgent struct {
 	*fakeAgent
-	parentBinding methods.ACPNavConversation
 	parentLive    bool
 	parentOptions json.RawMessage
 	parentModes   json.RawMessage
@@ -41,14 +40,6 @@ func (a *driftAgent) SessionConfiguration(_, session string) (json.RawMessage, j
 		return append(json.RawMessage(nil), a.options...), json.RawMessage(driftModes), true
 	}
 	return nil, nil, false
-}
-
-// This in-process provider has one stable binding, installed by driftFixture.
-func (a *driftAgent) PinLiveCLIConfig(ctx context.Context, agent, session, owner string) (context.Context, bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	b := a.parentBinding
-	return ctx, a.parentLive && b.AgentServer == agent && b.SessionID == session && b.ID == owner
 }
 
 func (a *driftAgent) LoadSession(context.Context, *methods.ACPLoadSessionParams, *glsp.Context) (*methods.ACPLoadSessionOutput, error) {
@@ -75,7 +66,6 @@ func driftFixture(t *testing.T, metadata string) (*Service, *driftAgent) {
 	v.Metadata = json.RawMessage(metadata)
 	_, err = s.nav.UpsertConversation(context.Background(), &methods.ACPNavUpsertConversationParams{Conversation: v.ACPNavConversation}, nil)
 	require.NoError(t, err)
-	agent.parentBinding = v.ACPNavConversation
 	return s, agent
 }
 

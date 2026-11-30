@@ -174,6 +174,20 @@ export class OwnedSessionRepository implements PublicSessionRepository {
   async handoffSession(id: string, target: string) {
     const s = this.sessions.get(id);
     if (!s) throw new Error("Conversation is not open");
+    const binding = s.model.binding;
+    const live = binding && this.getConversationStatus(binding.sessionId, binding.agentServer);
+    if (
+      s.isPromptActive ||
+      s.isSending ||
+      s.isRemoteWorking ||
+      s.handoffTargetAgentServer ||
+      s.queuedPrompts.length ||
+      s.pendingPermissionRequests.length ||
+      live?.working ||
+      live?.waitingForUser
+    ) {
+      throw new Error("Wait for the current turn and any approval request to finish first");
+    }
     await s.handoff(normalizeAgentServerName(target));
     return s;
   }
@@ -187,7 +201,7 @@ export class OwnedSessionRepository implements PublicSessionRepository {
       (this.claims.get(id) ?? 0) > 0 && (typeof document === "undefined" || !document.hidden);
     const session = this.sessions.get(id);
     if (!session || session.localDebug) return;
-    session.setVisible(visible);
+    session.setVisible(visible, !this.claimsRegistered || visible);
     session.stream.setPresence(
       visible,
       visible && (typeof document === "undefined" || document.hasFocus()),
@@ -208,6 +222,8 @@ export class OwnedSessionRepository implements PublicSessionRepository {
           s.isRemoteWorking ||
           s.promptError ||
           s.loadState.status === "loading" ||
+          s.historyReloadPending ||
+          s.hasPendingConfig ||
           s.queuedPrompts.length ||
           s.pendingPermissionRequests.length ||
           s.compacting ||
@@ -228,6 +244,7 @@ export class OwnedSessionRepository implements PublicSessionRepository {
     }
   }
   claimVisibleConversation(id: string) {
+    const firstClaim = !this.claimsRegistered;
     this.claimsRegistered = true;
     this.recency.set(id, ++this.sequence);
     if (!this.claims.size && typeof window !== "undefined") {
@@ -236,14 +253,18 @@ export class OwnedSessionRepository implements PublicSessionRepository {
       document.addEventListener("visibilitychange", this.refreshPresence);
     }
     this.claims.set(id, (this.claims.get(id) ?? 0) + 1);
-    this.presence(id);
+    if (firstClaim) {
+      for (const sessionId of this.sessions.keys()) this.presence(sessionId);
+    } else this.presence(id);
     let held = true;
     return () => {
       if (!held) return;
       held = false;
       const count = this.claims.get(id) ?? 0;
-      if (count <= 1) this.claims.delete(id);
-      else this.claims.set(id, count - 1);
+      if (count <= 1) {
+        this.claims.delete(id);
+        this.recency.set(id, ++this.sequence);
+      } else this.claims.set(id, count - 1);
       this.presence(id);
       if (!this.claims.size) this.stopPresence();
       this.trimInactive();
@@ -274,19 +295,34 @@ export class OwnedSessionRepository implements PublicSessionRepository {
     return [...this.sessions.values()].filter(
       (s) =>
         s.agentServer === normalizeAgentServerName(agent) &&
-        (s.isPromptActive || s.isRemoteWorking || s.isSending),
+        (s.isPromptActive ||
+          s.isRemoteWorking ||
+          s.isSending ||
+          (!!s.sessionId && this.getConversationStatus(s.sessionId, s.agentServer).working)),
     );
   }
   hasActiveConversationsForAgent(agent: string) {
     return (
       this.opts.status.hasWorkingConversationForAgent(agent) ||
-      !!this.promptingSessionsForAgent(agent).length
+      !!this.promptingSessionsForAgent(agent).length ||
+      [...this.sessions.values()].some(
+        (s) =>
+          s.agentServer === normalizeAgentServerName(agent) &&
+          (s.compacting || s.queuedPrompts.length > 0),
+      )
     );
   }
   get hasActiveConversations() {
     return (
       this.opts.status.hasWorkingConversation ||
-      [...this.sessions.values()].some((s) => s.isPromptActive || s.isRemoteWorking || s.isSending)
+      [...this.sessions.values()].some(
+        (s) =>
+          s.isPromptActive ||
+          s.isRemoteWorking ||
+          s.isSending ||
+          s.compacting ||
+          s.queuedPrompts.length > 0,
+      )
     );
   }
   get isConnected() {
@@ -319,11 +355,6 @@ export class OwnedSessionRepository implements PublicSessionRepository {
       ? []
       : this.opts.permissions.unboundPermissionRequestsFor(id, agent);
   }
-  // Legacy pushes can arrive while an endpoint is negotiating. Re-read the
-  // owned projection so those generation-less payloads never become cards.
-  reconcileApprovals() {
-    void this.refreshApprovals().catch(() => {});
-  }
   handleAgentServerDidExit(agent: string, error?: string) {
     agent = normalizeAgentServerName(agent);
     if (
@@ -331,17 +362,14 @@ export class OwnedSessionRepository implements PublicSessionRepository {
       [...this.sessions.values()].some((s) => !s.localDebug && s.agentServer === agent)
     )
       this.agents.setNonSessionError(agent, new OwnedAgentExitError(agent, error));
+    this.agents.invalidateAgentProcess(agent);
+    for (const session of this.sessions.values()) {
+      if (!session.localDebug && session.agentServer === agent) session.handleAgentExit();
+    }
     void this.agents.readOwnedAgentState(agent).catch(() => {});
   }
   refreshApprovals() {
     return this.opts.overview.refresh();
-  }
-  // The helper refreshes bound connectors and local model selections after turn settlement.
-  refreshMCPServersForAllSessions() {
-    return Promise.resolve();
-  }
-  applyLocalInferenceModelConfigToSessionsForAgent(agent: string) {
-    this.applyCachedConfigToLocalSessionsForAgent(agent);
   }
   applyCachedConfigToLocalSessionsForAgent(agent: string, except?: string) {
     for (const s of this.sessions.values())
@@ -361,9 +389,13 @@ export class OwnedSessionRepository implements PublicSessionRepository {
       )
         continue;
       seen.add(s.agentServer);
+      const before = this.agents.cachedConfigFor(s.agentServer);
       void this.agents
         .ensureConfigProbe(s.agentServer, s.cwd, { quiet: true })
-        .then(() => this.applyCachedConfigToLocalSessionsForAgent(s.agentServer))
+        .then(() => {
+          if (before !== this.agents.cachedConfigFor(s.agentServer))
+            this.applyCachedConfigToLocalSessionsForAgent(s.agentServer);
+        })
         .catch(() => {});
     }
   }

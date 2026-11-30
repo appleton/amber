@@ -1,9 +1,4 @@
-import type {
-  ClientSideConnection,
-  ContentBlock,
-  InitializeResponse,
-  SessionId,
-} from "@agentclientprotocol/sdk";
+import type { InitializeResponse } from "@agentclientprotocol/sdk";
 
 export const ACP_SESSION_STEERING_METHOD = "_session/steering";
 // Keep in sync with methods.ACPUserMessageSteerMetaKey. The helper stamps
@@ -25,18 +20,6 @@ export const ACP_STEER_FALLBACK_META_KEY = "camber/steer_fallback";
 export type ACPSteerOutcome = "injected" | "failed" | "promptRequired" | "startedNewTurn";
 export type ACPSteerTransport = { kind: "extension" };
 
-export interface ACPSteerRequest {
-  sessionId: SessionId;
-  prompt: ContentBlock[];
-  _meta?: { steering: { idleBehavior: "promptRequired" } };
-}
-
-export interface ACPSteerResponse {
-  // Typed as string, not ACPSteerOutcome: the wire can carry outcomes this
-  // client does not know yet, and callers must narrow before trusting it.
-  outcome: string;
-}
-
 export function sessionSteeringTransport(
   response: InitializeResponse | null,
 ): ACPSteerTransport | null {
@@ -55,17 +38,4 @@ export function sessionSteeringTransport(
 
 export function supportsSessionSteering(response: InitializeResponse | null): boolean {
   return sessionSteeringTransport(response) !== null;
-}
-
-export function steerSession(
-  conn: ClientSideConnection,
-  request: ACPSteerRequest,
-): Promise<ACPSteerResponse> {
-  return conn.request<ACPSteerResponse, ACPSteerRequest>(ACP_SESSION_STEERING_METHOD, {
-    ...request,
-    // Opt in to being handed the message back ("promptRequired") when the
-    // turn has already ended, instead of the agent starting a detached turn
-    // no client owns. Agents that predate the opt-in ignore it.
-    _meta: { ...request._meta, steering: { idleBehavior: "promptRequired" } },
-  });
 }

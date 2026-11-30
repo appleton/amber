@@ -164,7 +164,7 @@ export class ACPAgentServersRepository {
       (state) => {
         // A ready owned composer can create a draft immediately. Publish success after
         // the configured default and pin have reached the session repository.
-        if (this.options.sessionRepo.agents.ownedServices && isSuccess(state)) return;
+        if (isSuccess(state)) return;
         if (!preserveSuccess || isSuccess(state)) this.state = state;
       },
     );
@@ -181,7 +181,7 @@ export class ACPAgentServersRepository {
       };
       this.options.appState.set(next);
       this.configureSessionRepo(agentServers);
-      if (this.options.sessionRepo.agents.ownedServices) this.state = result;
+      this.state = result;
     } else if (
       result.status === "failure" &&
       !result.error.message.startsWith("assistant config: parsing ")

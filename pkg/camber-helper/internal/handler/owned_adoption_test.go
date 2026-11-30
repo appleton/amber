@@ -162,20 +162,8 @@ func TestOwnedAdoption(t *testing.T) {
 	_, err = db.Exec("INSERT INTO conversations(id,workspace_path,agent_server,session_id,cwd,created_at,touched_at) SELECT 'cli-cold',workspace_path,agent_server,'cli-1',cwd,created_at,touched_at FROM conversations WHERE id='legacy-native'")
 	require.NoError(t, err)
 	opts := transportObject{"assistantHost": "desktop"}
-	configure(true)
-	off, init, err := startFramedHelper(t, ctx, opts)
-	require.NoError(t, err)
-	require.NotContains(t, init["capabilities"], "experimental")
-	require.NoError(t, off.conn.Call(ctx, methods.ACPInitializeMethod, transportObject{"agentServer": "fixture-agent", "protocolVersion": 1, "clientCapabilities": transportObject{}}, nil))
-	load := transportObject{"agentServer": "fixture-agent", "sessionId": "native-17", "cwd": "/fixture/project", "mcpServers": []any{}}
-	require.NoError(t, off.conn.Call(ctx, methods.ACPLoadSessionMethod, load, nil))
 	var n int
-	require.NoError(t, db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name LIKE 'owned_%'").Scan(&n))
-	require.Zero(t, n)
 	stop := func(p *transportProbe) { require.NoError(t, p.conn.Call(ctx, "shutdown", nil, nil)) }
-	stop(off)
-	opts["serverOwnedConversations"] = true
-	opts["conversationProtocolVersion"] = 2
 	var helper *transportProbe
 	var storeID string
 	boot := func() {
@@ -354,7 +342,7 @@ func TestOwnedAdoption(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT count(*) FROM conversation_legs WHERE conversation_id='new-draft' AND target_agent_server='handoff-agent' AND committed=1").Scan(&n))
 	require.Equal(t, 1, n)
 	for _, raw := range []string{methods.ACPLoadSessionMethod, methods.ACPPromptMethod, methods.ACPNewSessionMethod} {
-		code(helper.conn.Call(ctx, raw, load, nil), -32040)
+		code(helper.conn.Call(ctx, raw, transportObject{}, nil), -32601)
 	}
 	stop(helper)
 	boot()

@@ -9,7 +9,7 @@ import { assertConsumed, manifest, readCase, runCase } from "./suite.mjs";
 
 const repo = fileURLToPath(new URL("../../../../../..", import.meta.url));
 
-export async function runHeadless({ modes, ids }) {
+async function runHeadless(ids) {
   const root = mkdtempSync("/tmp/camber-6g-");
   console.log("Parity evidence " + root);
   const build = (env, name, pkg) => {
@@ -25,16 +25,14 @@ export async function runHeadless({ modes, ids }) {
   const fixture = build("CAMBER_OWNED_AGENT_BIN", "agent", "./pkg/camber-cli/testdata/owned-agent");
   const binary = build("CAMBER_HELPER_BIN", "helper", "./cmd/camber-helper");
   const results = [];
-  for (const mode of modes) {
-    for (const id of ids) {
-      try {
-        await runMode(root, binary, fixture, readCase(id), mode);
-        console.log("PASS", mode, id);
-        results.push({ mode, id, outcome: "passed" });
-      } catch (error) {
-        console.error("FAIL", mode, id, error.message);
-        results.push({ mode, id, outcome: "failed", error: error.message });
-      }
+  for (const id of ids) {
+    try {
+      await runMode(root, binary, fixture, readCase(id), "owned");
+      console.log("PASS", id);
+      results.push({ id, outcome: "passed" });
+    } catch (error) {
+      console.error("FAIL", id, error.message);
+      results.push({ id, outcome: "failed", error: error.message });
     }
   }
   writeJSON(join(root, "results.json"), results);
@@ -95,7 +93,6 @@ export async function runMode(root, binary, fixture, testCase, mode) {
       CAMBER_REMOTE_ACCESS_STATE: file("remote.json"),
       CAMBER_LOCAL_INFERENCE_MODELS_DIR: file("models"),
       CAMBER_SHELL_ENV_CACHE_PATH: file("shell.json"),
-      ...(owned ? { VITE_CAMBER_SERVER_OWNED: "1" } : {}),
     },
     file("helper.log"),
   );
@@ -107,7 +104,6 @@ export async function runMode(root, binary, fixture, testCase, mode) {
       workspaceFolders: [{ uri: pathToFileURL(workspace).href, name: "fixture-workspace" }],
       initializationOptions: {
         assistantHost: "desktop",
-        ...(owned ? { serverOwnedConversations: true, conversationProtocolVersion: 2 } : {}),
       },
     });
     const capability = init.capabilities.experimental?.conversation;
@@ -143,9 +139,8 @@ export async function runMode(root, binary, fixture, testCase, mode) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const [, , mode = "both", ...requested] = process.argv;
-  assert(["off", "owned", "both"].includes(mode), "use off, owned or both");
+  const requested = process.argv.slice(2);
   const ids = requested.length ? requested : manifest.cases.map((file) => file.slice(0, -5));
-  const results = await runHeadless({ modes: mode === "both" ? ["off", "owned"] : [mode], ids });
+  const results = await runHeadless(ids);
   if (results.some(({ outcome }) => outcome !== "passed")) process.exitCode = 1;
 }

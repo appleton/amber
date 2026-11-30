@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2"
-	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
 // ReserveWorkspace excludes new session bindings while a caller snapshots and
@@ -105,31 +104,6 @@ func (h *Handler) CurrentTurn(agentServer, sessionID string) (id, status string,
 	return "", "", false
 }
 
-// TurnEndCursor returns the stream boundary captured by the queued turnEnded
-// publication itself, so a later turn can never extend an earlier turn's poll.
-func (h *Handler) TurnEndCursor(ctx context.Context, agentServer, sessionID, turnID string) (epoch string, seq int64, ok bool, err error) {
-	key := promptSessionKey{agentServer: normalizeServerName(agentServer), sessionID: sessionID}
-	h.mu.Lock()
-	turn := h.promptsInFlight[key]
-	if turn == nil || turn.turnID != turnID {
-		turn = h.finishedTurns[turnID]
-	}
-	if turn == nil || turn.key != key || !turn.eventsQueued {
-		h.mu.Unlock()
-		return "", 0, false, nil
-	}
-	done := turn.eventsDone
-	h.mu.Unlock()
-	select {
-	case <-ctx.Done():
-		return "", 0, false, ctx.Err()
-	case <-done:
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return turn.endCursor.Epoch, turn.endCursor.Seq, true, nil
-}
-
 func (h *Handler) beginWorkspaceSession(cwd string) (func(), error) {
 	cwd = canonicalWorkspace(cwd)
 	h.mu.Lock()
@@ -206,7 +180,7 @@ func (h *Handler) promptBusyError(agentServer, sessionID string) error {
 	defer h.mu.Unlock()
 	key := promptSessionKey{agentServer: normalizeServerName(agentServer), sessionID: sessionID}
 	code, message := "CONVERSATION_BUSY", "Conversation is busy with a turn or session operation; retry after it finishes"
-	if _, loading := h.loadScopes[key]; loading {
+	if _, loading := h.loadDone[key]; loading {
 		code, message = "SESSION_LOADING", "Conversation history is loading; retry after loading finishes"
 	} else if h.promptsInFlight[key] != nil {
 		message = "a turn is already running in this conversation; wait for it to finish or stop it first"
@@ -249,43 +223,4 @@ func (h *Handler) acquireTurnControl(agentServer, sessionID, expected string) (f
 func expectedTurnID(meta map[string]any) string {
 	id, _ := meta["camber/expectedTurnId"].(string)
 	return id
-}
-
-// ObserveTurn looks up a specific retained turn, including UI-started turns.
-// The start and end cursors belong to the turn, never the latest session turn.
-func (h *Handler) ObserveTurn(ctx context.Context, agentServer, sessionID, turnID string) (methods.ControlObservedTurn, bool, error) {
-	key := promptSessionKey{agentServer: normalizeServerName(agentServer), sessionID: sessionID}
-	h.mu.Lock()
-	turn := h.promptsInFlight[key]
-	finished := turn == nil || turn.turnID != turnID
-	if finished {
-		turn = h.finishedTurns[turnID]
-	}
-	if turn == nil || turn.key != key || turn.startCursor.Epoch == "" {
-		h.mu.Unlock()
-		return methods.ControlObservedTurn{}, false, nil
-	}
-	out := methods.ControlObservedTurn{TurnID: turnID, Status: "running", Epoch: turn.startCursor.Epoch, StartSeq: turn.startCursor.Seq, Finished: finished}
-	if finished {
-		out.Status = "completed"
-		out.Result = turn.resp
-		if turn.err != nil {
-			out.Status = "failed"
-			out.Error = turn.err.Error()
-		} else if turn.cancelled || (turn.resp != nil && turn.resp.StopReason == "cancelled") {
-			out.Status = "cancelled"
-		}
-	}
-	h.mu.Unlock()
-	if finished {
-		epoch, seq, found, err := h.TurnEndCursor(ctx, agentServer, sessionID, turnID)
-		if err != nil {
-			return out, false, err
-		}
-		if !found || epoch != out.Epoch {
-			return out, false, nil
-		}
-		out.EndSeq = seq
-	}
-	return out, true, nil
 }

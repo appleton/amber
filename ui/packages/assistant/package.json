@@ -75,7 +75,6 @@
     ]
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "^0.28.1",
     "@camber/components": "workspace:*",
     "@camber/features": "workspace:*",
     "@camber/helperapi": "workspace:*",
@@ -92,6 +91,7 @@
     "uuid": "^9.0.1"
   },
   "devDependencies": {
+    "@agentclientprotocol/sdk": "^0.28.1",
     "@camber/eslint-config": "workspace:*",
     "@camber/prettier-config": "workspace:*",
     "@camber/storybook-config": "workspace:*",

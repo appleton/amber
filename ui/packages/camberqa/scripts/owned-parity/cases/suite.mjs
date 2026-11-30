@@ -233,6 +233,7 @@ export async function runCase(testCase, { helper, owned, workspace, state, count
             "ephemeral data was persisted",
           );
           break;
+        case "stored":
         case "visible": {
           const messages = (await events()).filter(({ kind }) => kind === "userMessage");
           assert.deepEqual(messages.at(-1)?.data.content, expand(step.content));

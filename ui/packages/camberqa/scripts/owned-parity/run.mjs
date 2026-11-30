@@ -50,20 +50,13 @@ const { positionals, values } = parseArgs({
 const [mode] = positionals;
 if (values.help) {
   console.log(
-    "Usage: node ui/packages/camberqa/scripts/owned-parity/run.mjs baseline|compare|mobile|rollback [--scenario PATH] " +
+    "Usage: node ui/packages/camberqa/scripts/owned-parity/run.mjs baseline|compare|mobile [--scenario PATH] " +
       "[--main-ref REF] [--candidate-ref REF] [--runtime-binaries DIR] [--store-dir DIR] [--online] [--working-tree]",
-  );
-} else if (mode === "rollback") {
-  await run(
-    process.execPath,
-    [fileURLToPath(new URL("./rollback.mjs", import.meta.url)), ...process.argv.slice(3)],
-    repo,
-    process.env,
   );
 } else {
   assert(
     positionals.length === 1 && ["baseline", "compare", "mobile"].includes(mode),
-    "Use baseline, compare, mobile or rollback",
+    "Use baseline, compare, or mobile",
   );
   process.once("SIGINT", () => signal.abort());
   process.once("SIGTERM", () => signal.abort());
@@ -193,9 +186,7 @@ async function runBuilds(root, report) {
   );
   let preferredSlot;
   let baseline;
-  for (const label of mode === "baseline"
-    ? ["main-off"]
-    : ["main-off", "branch-off", "branch-on"]) {
+  for (const label of mode === "baseline" ? ["main-off"] : ["main-off", "branch-on"]) {
     signal.signal.throwIfAborted();
     const observations = {
       label,
@@ -232,6 +223,27 @@ async function runBuilds(root, report) {
         mkdirSync(dirname(join(worktree, name)), { recursive: true });
         copyFileSync(join(root, "overlay", name), join(worktree, name));
       }
+    }
+    if (label === "branch-on") {
+      const host = join(worktree, desktop, "src/rpc/host.ts");
+      const source = readFileSync(host, "utf8");
+      const entry =
+        "async function helperJsonRpc(method: string, params: object): Promise<unknown> {";
+      assert.equal(source.split(entry).length, 2);
+      // Instrument only this disposable webview. Keep the set across a reload
+      // and record method names only, including primary-envelope requests.
+      writeFileSync(
+        host,
+        source.replace(
+          entry,
+          entry +
+            `
+        const seen = new Set<string>(JSON.parse(sessionStorage.getItem("parity.methods") || "[]"));
+        seen.add(method);
+        sessionStorage.setItem("parity.methods", JSON.stringify([...seen]));
+      `,
+        ),
+      );
     }
     const nativeSrc = join(worktree, desktop, "src-tauri/src");
     const snapshotSrc = fileURLToPath(new URL("./desktop_snapshot.rs", import.meta.url));
@@ -290,9 +302,6 @@ async function runBuilds(root, report) {
     });
     const appEnv = {
       ...env,
-      ...(label === "branch-off"
-        ? {}
-        : { VITE_CAMBER_SERVER_OWNED: label === "branch-on" ? "1" : "0" }),
       // Keep sidecars from using inherited paths or connecting to a user app.
       CAMBER_ACP_NAV_DB_PATH: dbPath,
       CAMBER_ASSISTANT_CONFIG_PATH: configPath,
@@ -378,7 +387,6 @@ exec "$OWNED_PARITY_GO" "$@"
     appEnv.PATH = `${tools}:${appEnv.PATH}`;
     writeJSON(join(state, "build.json"), {
       revision: rev,
-      flag: appEnv.VITE_CAMBER_SERVER_OWNED ?? "absent",
       seedDigest,
       clock,
       scenario: report.scenario,
@@ -584,8 +592,6 @@ exec "$OWNED_PARITY_GO" "$@"
         appEnv,
       );
       assert.equal(command, helper, "The private DB must be open in the matching prebuilt helper");
-      const boot = await invoke("get_desktop_settings", { boot: true });
-      assert.equal(boot.awaitOwnedHelper, label === "branch-on" ? true : undefined);
       const nav = await rpc("camber/acpNav/list", {});
       assert.deepEqual(
         nav.projects.map((p) => p.path),
@@ -640,6 +646,7 @@ exec "$OWNED_PARITY_GO" "$@"
         qa,
         rpc,
         invoke,
+        cli,
         cliSnapshot,
         checkpoint,
         waitUntil,
@@ -659,6 +666,28 @@ exec "$OWNED_PARITY_GO" "$@"
         slot,
         env: qaEnv,
       });
+      if (label === "branch-on") {
+        const methods = JSON.parse(
+          await qa("js", 'sessionStorage.getItem("parity.methods") || "[]"'),
+        );
+        const resources = JSON.parse(
+          await qa(
+            "js",
+            'performance.getEntriesByType("resource").map(e => new URL(e.name).pathname)',
+          ),
+        );
+        writeJSON(join(state, "webview-transport.json"), { methods, resources });
+        assert(
+          methods.some((method) => method.startsWith("camber/conversation/")),
+          "Missing conversation traffic",
+        );
+        assert(
+          !methods.some((method) =>
+            /(?:^|\/)session\/(new|load|resume|prompt|cancel)$/.test(method),
+          ),
+        );
+        assert(!resources.some((path) => /agentclientprotocol.*sdk/i.test(path)));
+      }
       assert(order.length > beforeScenario, "Scenario produced no observations");
       for (const checkpoint of Object.keys(report.inventory))
         assert(Object.hasOwn(trace, checkpoint), "Missing declared checkpoint " + checkpoint);

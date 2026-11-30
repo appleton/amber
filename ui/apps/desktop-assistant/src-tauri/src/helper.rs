@@ -29,10 +29,6 @@ use tauri_plugin_shell::{
     ShellExt,
 };
 
-pub(crate) fn server_owned_conversations_enabled() -> bool {
-    conversation_mode::enabled()
-}
-
 const HELPER_SIDECAR: &str = "camber-helper";
 const MLX_SIDECAR: &str = "camber-mlx-sidecar";
 const MLX_SIDECAR_ENV: &str = "CAMBER_MLX_SIDECAR";
@@ -332,7 +328,7 @@ pub async fn helper_jsonrpc(
         }
         return Err(HelperJsonRpcError::method_not_found());
     }
-    if conversation_mode::enabled() && method.starts_with("camber/conversation/") {
+    if method.starts_with("camber/conversation/") {
         let id = endpoint.unwrap_or_default();
         if !helper.windows.lock().unwrap().matches(window.label(), &id) {
             return Err(HelperJsonRpcError::transport(
@@ -376,9 +372,7 @@ pub async fn helper_jsonrpc_notify(
     let state = app_handle.state::<HelperState>().inner().clone();
     let helper = state.helper_when_ready().await?;
 
-    if method.starts_with("camber/primary/")
-        || (conversation_mode::enabled() && method.starts_with("camber/conversation/"))
-    {
+    if method.starts_with("camber/primary/") || method.starts_with("camber/conversation/") {
         return Err(HelperJsonRpcError::method_not_found());
     }
     helper.send_notification(&method, params).await
@@ -412,12 +406,9 @@ pub async fn helper_jsonrpc_notification_bridge_ready(
     endpoint: Option<String>,
     channel: Option<tauri::ipc::JavaScriptChannelId>,
     window: WebviewWindow,
-) -> Result<Option<Value>, HelperJsonRpcError> {
+) -> Result<Value, HelperJsonRpcError> {
     let state = app_handle.state::<HelperState>().inner().clone();
     state.mark_notification_bridge_ready().await;
-    if !conversation_mode::enabled() {
-        return Ok(None);
-    }
     let helper = state.helper_when_ready().await?;
     if let Some(channel) = channel {
         let target = channel.channel_on(window.as_ref().clone());
@@ -444,9 +435,7 @@ pub async fn helper_jsonrpc_notification_bridge_ready(
                 "Conversation window has expired",
             ));
         }
-        return Ok(Some(
-            json!({"endpoint":id,"capability":helper.conversation_capability.get()}),
-        ));
+        return Ok(json!({"endpoint":id,"capability":helper.conversation_capability.get()}));
     }
     let id = state
         .next_notification_batch_id
@@ -482,9 +471,7 @@ pub async fn helper_jsonrpc_notification_bridge_ready(
             .send_request("camber/primary/detach", json!({"endpoint":old}))
             .await?;
     }
-    Ok(Some(
-        json!({"endpoint":id,"capability":helper.conversation_capability.get()}),
-    ))
+    Ok(json!({"endpoint":id,"capability":helper.conversation_capability.get()}))
 }
 
 pub(crate) async fn send_helper_notification(
@@ -974,16 +961,6 @@ impl HelperProcess {
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let command =
             HelperCommandSpec::for_current_build(manifest_dir, debug).into_command(app)?;
-        // The helper can autostart its paired listener as soon as it spawns.
-        // Owned launches negotiate the paired protocol before opening it.
-        let command = command.env(
-            "CAMBER_DEFER_REMOTE_AUTOSTART",
-            if conversation_mode::enabled() {
-                "1"
-            } else {
-                "0"
-            },
-        );
         let (rx, child) = command.spawn().map_err(|err| err.to_string())?;
         let (notification_tx, notification_rx) =
             async_runtime::channel(HELPER_NOTIFICATION_QUEUE_CAPACITY);
@@ -1011,7 +988,7 @@ impl HelperProcess {
 
     async fn initialize(&self) -> Result<(), HelperJsonRpcError> {
         let app_version = self.app_handle.package_info().version.to_string();
-        let mut params = json!({
+        let params = json!({
             "processId": std::process::id(),
             "clientInfo": {
                 "name": "Camber",
@@ -1053,19 +1030,13 @@ impl HelperProcess {
             },
             "workspaceFolders": null
         });
-        conversation_mode::initialize_options(
-            &mut params["initializationOptions"],
-            conversation_mode::enabled(),
-        );
         let result = self.send_request(Initialize::METHOD, params).await?;
-        if conversation_mode::enabled() {
-            let cap = conversation_mode::capability(&result).ok_or_else(|| HelperJsonRpcError {
-                message: "The helper does not support owned conversation protocol v2".into(),
-                code: Some(-32040),
-                data: Some(json!({"reason":"UNSUPPORTED_VERSION"})),
-            })?;
-            let _ = self.conversation_capability.set(cap.clone());
-        }
+        let cap = conversation_mode::capability(&result).ok_or_else(|| HelperJsonRpcError {
+            message: "The helper does not support owned conversation protocol v2".into(),
+            code: Some(-32040),
+            data: Some(json!({"reason":"UNSUPPORTED_VERSION"})),
+        })?;
+        let _ = self.conversation_capability.set(cap.clone());
         self.send_notification(Initialized::METHOD, json!({}))
             .await?;
         Ok(())
@@ -1172,7 +1143,7 @@ impl HelperProcess {
                 // The owned shell needs the negotiated capability before it can
                 // acknowledge startup notifications queued prior to initialize.
                 window_request: method.starts_with("camber/primary/")
-                    || (conversation_mode::enabled() && method == Initialize::METHOD),
+                    || method == Initialize::METHOD,
             },
         );
 
@@ -1319,7 +1290,7 @@ impl HelperProcess {
             // Forwarded requests share protocol ordering with notifications.
             // The notification bridge deliberately holds a batch briefly, so
             // emitting this request immediately could otherwise let it
-            // overtake an earlier session update on helper stdout.
+            // overtake an earlier nav update on helper stdout.
             if !self.wait_for_prior_notifications().await {
                 self.send_error_response(
                     id,
@@ -1365,9 +1336,6 @@ impl HelperProcess {
             .and_then(Value::as_str)
             .unwrap_or_default();
 
-        if conversation_mode::enabled() && method == "camber/conversation/didAppend" {
-            return;
-        }
         if should_forward_helper_notification(method) {
             let params = message.get("params").cloned().unwrap_or(Value::Null);
             if self
@@ -1577,20 +1545,16 @@ fn notification_batch_has_capacity(count: usize, bytes: usize, next_bytes: usize
 // actions) that the webview answers with the app's own functions, e.g.
 // selecting a conversation or removing a project.
 fn should_forward_helper_request(method: &str) -> bool {
-    matches!(
-        method,
-        "camber/acp/elicitation/create" | "camber/jsonrpc/request"
-    ) || method.starts_with("camber/desktopApp/")
+    method.starts_with("camber/desktopApp/")
 }
 
-// Forward every camber/* notification to the TS host (host.ts), which owns
-// the routing decision via the shared helper-notification table in
-// @camber/rpc. A hand-maintained method list here silently dropped
-// notifications the webview needed (camber/acp/serverDidExit never reached
-// the desktop webview); prefix forwarding makes an unrouted notification a
-// visible console.debug in ONE place instead of an invisible gap in two.
+// Conversation appends and interactive login progress belong to a private window endpoint.
 fn should_forward_helper_notification(method: &str) -> bool {
     method.starts_with("camber/")
+        && !matches!(
+            method,
+            "camber/conversation/didAppend" | "camber/jsonrpc/notify"
+        )
 }
 
 async fn read_events(helper: Arc<HelperProcess>, mut rx: async_runtime::Receiver<CommandEvent>) {
@@ -1600,9 +1564,7 @@ async fn read_events(helper: Arc<HelperProcess>, mut rx: async_runtime::Receiver
             CommandEvent::Stdout(bytes) => match framer.push(&bytes) {
                 Ok(messages) => {
                     for message in messages {
-                        if conversation_mode::enabled()
-                            && message["method"] == "camber/primary/deliver"
-                        {
+                        if message["method"] == "camber/primary/deliver" {
                             if let Some(id) = message.get("id").cloned() {
                                 let helper = helper.clone();
                                 async_runtime::spawn(async move {
@@ -1645,11 +1607,9 @@ async fn read_events(helper: Arc<HelperProcess>, mut rx: async_runtime::Receiver
             _ => {}
         }
     }
-    if conversation_mode::enabled() {
-        helper.retire_windows();
-        helper.child.lock().await.take();
-        helper.pending.lock().await.clear();
-    }
+    helper.retire_windows();
+    helper.child.lock().await.take();
+    helper.pending.lock().await.clear();
 }
 
 #[derive(Default)]
@@ -1941,9 +1901,11 @@ mod tests {
     }
 
     #[test]
-    fn forwards_every_camber_notification_and_nothing_else() {
-        // The TS host routes; this layer only guards against non-camber
-        // traffic reaching the webview event bus.
+    fn broadcasts_host_notifications_and_preserves_endpoint_isolation() {
+        assert!(!should_forward_helper_notification(
+            "camber/conversation/didAppend"
+        ));
+        assert!(!should_forward_helper_notification("camber/jsonrpc/notify"));
         assert!(should_forward_helper_notification(
             "camber/acp/serverDidExit"
         ));
@@ -1962,7 +1924,7 @@ mod tests {
         assert!(should_forward_helper_request(
             "camber/desktopApp/removeProject"
         ));
-        assert!(should_forward_helper_request("camber/jsonrpc/request"));
+        assert!(!should_forward_helper_request("camber/jsonrpc/request"));
         assert!(!should_forward_helper_request(
             "camber/app/archiveConversation"
         ));
@@ -2149,18 +2111,7 @@ mod tests {
     }
 
     #[test]
-    fn conversation_mode_negotiates_only_the_enabled_v2_profile() {
-        assert!(!conversation_mode::resolve(None, None));
-        assert!(!conversation_mode::resolve(Some("0"), Some("1")));
-        assert!(conversation_mode::resolve(Some("1"), Some("0")));
-        assert!(conversation_mode::resolve(None, Some("1")));
-        let legacy = json!({"agentServers":{},"assistantHost":"desktop"});
-        let mut options = legacy.clone();
-        conversation_mode::initialize_options(&mut options, false);
-        assert_eq!(options, legacy);
-        conversation_mode::initialize_options(&mut options, true);
-        assert_eq!(options["serverOwnedConversations"], true);
-        assert_eq!(options["conversationProtocolVersion"], 2);
+    fn desktop_requires_the_owned_v2_profile() {
         assert!(conversation_mode::capability(&json!({})).is_none());
         let cap = json!({"storeId":"d57c4a53-ab38-4398-b347-e91082be5460","protocolVersion":2,"mode":"owned"});
         let mut result = json!({"capabilities":{"experimental":{"conversation":cap}}});

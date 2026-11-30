@@ -42,7 +42,7 @@ export interface WsRpcOptions {
   // time (tickets expire quickly, so this runs before every connect attempt).
   resolveUrl: () => Promise<string>;
   onNotification: NotificationHandler;
-  onRequest: RequestHandler;
+  onRequest?: RequestHandler;
   onStatusChange?: (status: WsRpcStatus) => void;
 }
 
@@ -201,6 +201,15 @@ export class WsRpc {
 
     // Server -> client request: dispatch and reply.
     if ("method" in msg && "id" in msg && msg.id != null) {
+      if (!isCurrent()) return;
+      if (!this.#opts.onRequest) {
+        this.#send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          error: { code: -32601, message: "Method not found" },
+        });
+        return;
+      }
       try {
         const result = await this.#opts.onRequest(msg.method, msg.params);
         this.#send({ jsonrpc: "2.0", id: msg.id, result: result ?? null });

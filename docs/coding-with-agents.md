@@ -164,6 +164,8 @@ Use `--` to chain commands so an agent can execute a small script in one shot:
 camberqa sendMessage "/help" -- waitForMessageCount 1 30000 -- getLastResponse
 ```
 
+For conversation parity runs, use the isolated desktop runner in `ui/packages/camberqa/scripts/owned-parity/`. It compares a private database on each build.
+
 ## Parallel worktrees and the desktop app
 
 Create worktrees from inside the desktop app, and Camber Assistant spawns a

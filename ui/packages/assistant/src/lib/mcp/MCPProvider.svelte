@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { onDestroy, type Snippet } from "svelte";
+  import { type Snippet } from "svelte";
   import {
     ACPMCPSettingsRepositoryWriter,
-    getUserMCPServersRepo,
     setACPMCPSettingsContext,
     type ACPSessionRepository,
   } from "@camber/features/acp";
@@ -14,8 +13,6 @@
   }
 
   let { children, acp = null, activeConversationId = null }: Props = $props();
-
-  let stopConnectorRefresh: (() => void) | undefined;
 
   if (acp) {
     const repo = new ACPMCPSettingsRepositoryWriter(acp, {
@@ -32,19 +29,7 @@
       },
     });
     setACPMCPSettingsContext(repo.publicAPI());
-
-    // Same-webview fallback trigger: keeps connector mutations refreshing
-    // sessions on helpers that predate the mcpServers/didChange broadcast
-    // (which arrives via WebviewRPCServer.mcpServersDidChange and shares the
-    // repository's coalesced sweep).
-    stopConnectorRefresh = getUserMCPServersRepo().onDidChange(() => {
-      acp.refreshMCPServersForAllSessions().catch((error) => {
-        console.error("Failed to refresh ACP sessions after connector changes", error);
-      });
-    });
   }
-
-  onDestroy(() => stopConnectorRefresh?.());
 </script>
 
 {@render children()}

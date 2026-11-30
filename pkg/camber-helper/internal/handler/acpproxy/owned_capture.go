@@ -26,7 +26,6 @@ type OwnedCaptureGeneration struct {
 	debug         *OwnedDebug
 	agent, id     string
 	seedOwner     atomic.Pointer[string]
-	legacyConfig  atomic.Pointer[legacyConfigBinding]
 	sanitizer     *OwnedSanitizer
 	cache         *sessionConfigurationCache
 }
@@ -119,14 +118,6 @@ func (h *Handler) ownedProcessReader(agent string, cache *sessionConfigurationCa
 			return true, nil
 		}
 		session := envelope.Params.SessionID
-		if binding := g.legacyConfig.Load(); binding != nil && envelope.Method == "session/update" && (binding.session == "" || binding.session == session) {
-			var update struct {
-				Meta map[string]json.RawMessage `json:"_meta"`
-			}
-			if json.Unmarshal(envelope.Params.Update, &update) == nil && update.Meta["camber/read_only"] != nil {
-				g.legacyConfig.CompareAndSwap(binding, nil)
-			}
-		}
 		confirmed := (!g.seeding || g.seedTransport) && g.owners[session] != ""
 		if envelope.ID != nil {
 			if !confirmed {
@@ -273,11 +264,9 @@ func WithOwnedSessionGuard(ctx context.Context, gen *OwnedCaptureGeneration, own
 }
 
 type ownedSessionGuardKey struct{}
-type legacyConfigBinding struct{ owner, session string }
 
 type ownedSessionGuard struct {
 	authorize      func(context.Context) error
-	legacy         *legacyConfigBinding
 	generation     *OwnedCaptureGeneration
 	owner, session string
 }
@@ -290,12 +279,6 @@ func checkOwnedSessionGuard(ctx context.Context, proc *process, conn *acpsdk.Cli
 	if pin.session != session || pin.generation.cache == nil || proc.configurationForConn(conn) != pin.generation.cache {
 		return errors.New("owned session generation changed")
 	}
-	if pin.legacy != nil {
-		if pin.legacy.session != session || !pin.generation.canConfigureLegacy(pin.legacy) {
-			return errors.New("legacy configuration binding changed")
-		}
-		return nil
-	}
 	if pin.authorize != nil {
 		if err := pin.authorize(ctx); err != nil {
 			return err
@@ -305,31 +288,4 @@ func checkOwnedSessionGuard(ctx context.Context, proc *process, conn *acpsdk.Cli
 		return errors.New("owned session generation changed")
 	}
 	return nil
-}
-
-// PinLiveCLIConfig permits setters on a writable legacy session whose new
-// reply and nav bind this process witnessed. History stays unadopted until
-// open. Each setter checks the same connection and binding again.
-func (h *Handler) PinLiveCLIConfig(ctx context.Context, agent, session, owner string) (context.Context, bool) {
-	gen, err := h.OwnedGeneration(agent)
-	if err != nil {
-		return ctx, false
-	}
-	b := gen.legacyConfig.Load()
-	if b == nil || b.owner != owner || b.session != session || session == "" || !gen.canConfigureLegacy(b) {
-		return ctx, false
-	}
-	return context.WithValue(ctx, ownedSessionGuardKey{}, ownedSessionGuard{generation: gen, owner: owner, session: session, legacy: b}), true
-}
-
-func (g *OwnedCaptureGeneration) canConfigureLegacy(b *legacyConfigBinding) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.retired || g.seeding || g.legacyConfig.Load() != b || g.owners[b.session] != "" || g.cache == nil {
-		return false
-	}
-	g.cache.mu.Lock()
-	defer g.cache.mu.Unlock()
-	state, ok := g.cache.sessions[b.session]
-	return !g.cache.invalid && ok && !state.closed
 }

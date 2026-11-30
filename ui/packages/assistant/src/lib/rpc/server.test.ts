@@ -12,7 +12,7 @@ describe("client", () => {
   let addEventListener: Mock;
   let removeEventListener: Mock;
   let send: MockInstance<WebViewRPCResponseSender>;
-  let acpTransport: { receive: Mock };
+  const handleAuthenticateUpdate = vi.fn();
   let localInferenceRepo: { applyDidChange: Mock };
   let assistantTerminals: {
     terminalDidOpen: Mock;
@@ -33,7 +33,7 @@ describe("client", () => {
     };
     addEventListener = vi.fn();
     removeEventListener = vi.fn();
-    acpTransport = { receive: vi.fn() };
+    handleAuthenticateUpdate.mockClear();
     localInferenceRepo = { applyDidChange: vi.fn() };
     assistantTerminals = {
       terminalDidOpen: vi.fn(),
@@ -47,11 +47,9 @@ describe("client", () => {
       { addEventListener, removeEventListener },
       (_command, _payload) => {}, // We intercept calls for the test
       {} as any, // appState
-      {} as any, // elicitationRepo
-      acpTransport as any,
       {} as any, // contextRepo
       assistantTerminals,
-      {} as any,
+      { agents: { handleAuthenticateUpdate } } as any,
       undefined,
       undefined,
       undefined,
@@ -251,8 +249,6 @@ describe("client", () => {
         {} as any,
         {} as any,
         {} as any,
-        {} as any,
-        {} as any,
         undefined,
         undefined,
         { removeProject: async (path: string) => void order.push(`remove:${path}`) } as any,
@@ -271,59 +267,16 @@ describe("client", () => {
       });
     });
 
-    it("delivers an ACP notification batch in order through one RPC request", async () => {
-      const notifications = [
-        { jsonrpc: "2.0", method: "session/update", params: { value: 1 } },
-        { jsonrpc: "2.0", method: "session/update", params: { value: 2 } },
-      ];
-
+    it("routes authentication progress to its agent", async () => {
+      const params = { authUri: "https://example.test/device" };
       await server.route({
         data: {
-          command: "jsonrpcNotifyBatch",
-          payload: [notifications],
-          requestId: "notification-batch-1",
+          command: "jsonrpcNotify",
+          requestId: "auth",
+          payload: [{ agentServer: "test", message: { method: "authenticate/update", params } }],
         },
       });
-
-      expect(acpTransport.receive.mock.calls).toEqual(
-        notifications.map((notification) => [notification]),
-      );
-      expect(send).toHaveBeenCalledWith("jsonrpcNotifyBatch", {
-        requestId: "notification-batch-1",
-        response: { applied: 2 },
-      });
-    });
-
-    it("reports the applied prefix when an ACP notification fails mid-batch", async () => {
-      const notifications = [
-        { jsonrpc: "2.0", method: "session/update", params: { value: 1 } },
-        { jsonrpc: "2.0", method: "session/update", params: { value: 2 } },
-        { jsonrpc: "2.0", method: "session/update", params: { value: 3 } },
-      ];
-      acpTransport.receive
-        .mockImplementationOnce(() => {})
-        .mockImplementationOnce(() => {
-          throw new Error("transport is not initialized");
-        });
-
-      await server.route({
-        data: {
-          command: "jsonrpcNotifyBatch",
-          payload: [notifications],
-          requestId: "notification-batch-partial",
-        },
-      });
-
-      expect(acpTransport.receive.mock.calls).toEqual(
-        notifications.slice(0, 2).map((notification) => [notification]),
-      );
-      expect(send).toHaveBeenCalledWith("jsonrpcNotifyBatch", {
-        requestId: "notification-batch-partial",
-        response: {
-          applied: 1,
-          error: "transport is not initialized",
-        },
-      });
+      expect(handleAuthenticateUpdate).toHaveBeenCalledExactlyOnceWith(params, "test");
     });
   });
 });

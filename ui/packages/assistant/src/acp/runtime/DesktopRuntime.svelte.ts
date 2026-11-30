@@ -557,11 +557,7 @@ export class DesktopRuntime {
   // the pending conversation, so an untouched draft never clutters the sidebar (matching the
   // project-scoped bootstrap); the first prompt persists it like any other conversation.
   async #bootstrapLaunchChat() {
-    if (
-      this.#core.acpRepo.agents.ownedServices &&
-      this.#core.acpAgentServers.state.status !== "success"
-    )
-      return;
+    if (this.#core.acpAgentServers.state.status !== "success") return;
     if (this.#isNavigationLoading) {
       return;
     }

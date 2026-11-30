@@ -1,5 +1,9 @@
-import type { SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
-import type { LocalInferenceModel, LocalInferenceState } from "@camber/helperapi/schemas";
+import type { SessionConfigOption } from "@agentclientprotocol/sdk";
+import type {
+  ConversationAgentStateResult,
+  LocalInferenceModel,
+  LocalInferenceState,
+} from "@camber/helperapi/schemas";
 import type { ACPAgentServers } from "@camber/rpc";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,11 +17,8 @@ import { applyDefaultConfigOptions } from "./session/configOptions";
 vi.mock("@camber/helperapi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@camber/helperapi")>()),
   initializeStatefulModule: vi.fn(),
-  camberAcpNavGetConfigCache: vi.fn(),
   camberAcpNavListAgentServers: vi.fn(),
   camberAcpNavSetAgentServers: vi.fn(),
-  camberAcpNavUpsertConfigCache: vi.fn(async () => ({ entry: null })),
-  camberAcpSessionClose: vi.fn(async () => ({})),
   camberAppSetDefaultAgentServer: vi.fn(),
   camberAppSetAgentDefaultConfigOption: vi.fn(),
   camberAppInstallAgentServer: vi.fn(),
@@ -754,65 +755,40 @@ describe("ACPAgentRepository", () => {
     expect(repo.defaultAgentServer).toBe("poolside");
   });
 
-  it.each(["legacy", "owned"])(
-    "%s mirrors the pin flag through configureAgentServers only when given explicitly",
-    (driver) => {
-      const repo = new ACPAgentRepository(driver === "owned" ? ownedAgentServices : undefined);
+  it("mirrors the pin flag through configureAgentServers only when given explicitly", () => {
+    const repo = new ACPAgentRepository(ownedAgentServices);
 
-      repo.configureAgentServers(["poolside"], "poolside", true);
-      expect(repo.defaultAgentServerPinned).toBe(true);
+    repo.configureAgentServers(["poolside"], "poolside", true);
+    expect(repo.defaultAgentServerPinned).toBe(true);
 
-      // Callers that don't know the pin state must not clear it.
-      repo.configureAgentServers(["poolside", "claude-acp"], "poolside");
-      expect(repo.defaultAgentServerPinned).toBe(true);
+    // Callers that don't know the pin state must not clear it.
+    repo.configureAgentServers(["poolside", "claude-acp"], "poolside");
+    expect(repo.defaultAgentServerPinned).toBe(true);
 
-      repo.configureAgentServers(["poolside", "claude-acp"], "poolside", false);
-      expect(repo.defaultAgentServerPinned).toBe(false);
-    },
-  );
-
-  it("logs out only when the agent advertises logout support", async () => {
-    const logout = vi.fn().mockResolvedValue({});
-    const repo = new ACPAgentRepository();
-    repo.setConnectionPool({
-      connect: vi.fn().mockResolvedValue({
-        conn: { logout },
-        initializeResponse: {
-          protocolVersion: 1,
-          agentCapabilities: { auth: { logout: {} } },
-          authMethods: [{ id: "login", name: "Login" }],
-        },
-      }),
-    });
-    repo.handleAuthenticateUpdate({ authUri: "https://example.com/device" }, "codex-acp");
-
-    await repo.logout("codex-acp");
-
-    expect(logout).toHaveBeenCalledWith({});
-    expect(repo.supportsLogout("codex-acp")).toBe(true);
-    expect(repo.authRequiredForAgent("codex-acp")).toBe(true);
-    expect(repo.authUriForAgent("codex-acp")).toBeNull();
+    repo.configureAgentServers(["poolside", "claude-acp"], "poolside", false);
+    expect(repo.defaultAgentServerPinned).toBe(false);
   });
 
-  it("does not call logout when the capability is omitted", async () => {
-    const logout = vi.fn().mockResolvedValue({});
-    const repo = new ACPAgentRepository();
-    repo.setConnectionPool({
-      connect: vi.fn().mockResolvedValue({
-        conn: { logout },
-        initializeResponse: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: [{ id: "login", name: "Login" }],
+  it.each([true, false])("gates logout on the advertised capability (%s)", async (supported) => {
+    const logout = vi.fn<typeof ownedAgentServices.logout>(async ({ requestId }) => ({
+      requestId,
+      outcome: "succeeded",
+    }));
+    const repo = new ACPAgentRepository({ ...ownedAgentServices, logout });
+    repo.applyOwnedOverviewState(
+      snapshot({
+        capabilities: {
+          ...snapshot().capabilities,
+          ...(supported ? { auth: { logout: {} } } : {}),
         },
       }),
-    });
-
-    await repo.logout("codex-acp");
-
-    expect(logout).not.toHaveBeenCalled();
-    expect(repo.supportsLogout("codex-acp")).toBe(false);
-    expect(repo.authRequiredForAgent("codex-acp")).toBe(false);
+    );
+    repo.handleAuthenticateUpdate({ authUri: "https://example.com/device" }, "poolside");
+    await repo.logout("poolside");
+    expect(logout).toHaveBeenCalledTimes(Number(supported));
+    expect(repo.supportsLogout("poolside")).toBe(supported);
+    expect(repo.authRequiredForAgent("poolside")).toBe(supported);
+    if (supported) expect(repo.authUriForAgent("poolside")).toBeNull();
   });
 
   it("recognizes native Claude and Codex steering but not Pool", () => {
@@ -868,39 +844,24 @@ describe("ACPAgentRepository", () => {
         message: "Authentication required",
       }),
     );
-    const repo = new ACPAgentRepository();
-    repo.setConnectionPool({
-      connect: vi.fn().mockResolvedValue({
-        conn: { authenticate },
-        initializeResponse: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: [{ id: "login", name: "Login" }],
-        },
-      }),
-    });
+    const repo = new ACPAgentRepository({ ...ownedAgentServices, authenticate });
+
     repo.markAuthRequired("poolside");
 
     await expect(repo.probeAuthentication("login", "poolside")).resolves.toBe("pending");
 
-    expect(authenticate).toHaveBeenCalledWith({ methodId: "login" });
+    expect(authenticate).toHaveBeenCalledWith(expect.objectContaining({ methodId: "login" }));
     expect(repo.authRequiredForAgent("poolside")).toBe(true);
     expect(repo.nonSessionErrorFor("poolside")).toBeNull();
   });
 
   it("clears auth-required state when an auth probe succeeds", async () => {
-    const authenticate = vi.fn().mockResolvedValue({});
-    const repo = new ACPAgentRepository();
-    repo.setConnectionPool({
-      connect: vi.fn().mockResolvedValue({
-        conn: { authenticate },
-        initializeResponse: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: [{ id: "login", name: "Login" }],
-        },
-      }),
-    });
+    const authenticate = vi.fn<typeof ownedAgentServices.authenticate>(async ({ requestId }) => ({
+      requestId,
+      outcome: "succeeded",
+    }));
+    const repo = new ACPAgentRepository({ ...ownedAgentServices, authenticate });
+
     repo.markAuthRequired("poolside");
 
     await expect(repo.probeAuthentication("login", "poolside")).resolves.toBe("authenticated");
@@ -910,17 +871,9 @@ describe("ACPAgentRepository", () => {
   });
 
   it("prefers the live agentInfo version over the cached one", async () => {
-    const repo = new ACPAgentRepository();
-    repo.setConnectionPool({
-      connect: vi.fn().mockResolvedValue({
-        conn: {},
-        initializeResponse: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: [],
-          agentInfo: { name: "pool", title: "Camber", version: "0.3.20" },
-        },
-      }),
+    const repo = new ACPAgentRepository({
+      ...ownedAgentServices,
+      refreshConfig: async () => snapshot({ info: { name: "pool", version: "0.3.20" } }),
     });
     repo.configCacheByAgentServer = {
       poolside: {
@@ -935,7 +888,7 @@ describe("ACPAgentRepository", () => {
     };
 
     expect(repo.installedVersionFor("default")).toBe("0.3.19");
-    await repo.connectServer("poolside");
+    await repo.ensureConfigProbe("poolside");
     expect(repo.installedVersionFor("default")).toBe("0.3.20");
   });
 
@@ -944,355 +897,65 @@ describe("ACPAgentRepository", () => {
     expect(repo.installedVersionFor("poolside")).toBeNull();
   });
 
-  it("persists agentInfo on refresh and serves it from the store in a fresh repository", async () => {
-    const { camberAcpNavGetConfigCache, camberAcpNavUpsertConfigCache } = await import(
-      "@camber/helperapi"
+  it("reads persisted agent info in a fresh repository", async () => {
+    const state = vi.fn(async () =>
+      snapshot({ info: { name: "pool", version: "0.3.20" }, readiness: "idle" }),
     );
-    const repo = new ACPAgentRepository();
-    repo.setConnectionPool({
-      connect: vi.fn().mockResolvedValue({
-        conn: {
-          newSession: vi.fn().mockResolvedValue({ sessionId: "probe-session", configOptions: [] }),
-        },
-        initializeResponse: {
-          protocolVersion: 1,
-          agentCapabilities: {},
-          authMethods: [],
-          agentInfo: { name: "pool", title: "Camber", version: "0.3.20" },
-        },
-      }),
-    });
-    vi.mocked(camberAcpNavUpsertConfigCache).mockImplementationOnce(async (params) => ({
-      entry: { ...params, cachedAt: "2026-07-10T00:00:00.000Z" },
-    }));
-
-    await repo.refreshCachedConfig("poolside", "/");
-
-    expect(camberAcpNavUpsertConfigCache).toHaveBeenCalledWith(
-      expect.objectContaining({
-        agentServer: "poolside",
-        agentInfo: { name: "pool", title: "Camber", version: "0.3.20" },
-      }),
-    );
-
-    const persisted = vi.mocked(camberAcpNavUpsertConfigCache).mock.calls[0][0];
-    vi.mocked(camberAcpNavGetConfigCache).mockResolvedValueOnce({
-      entry: { ...persisted, cachedAt: "2026-07-10T00:00:00.000Z" },
-    });
-
-    const fresh = new ACPAgentRepository();
+    const fresh = new ACPAgentRepository({ ...ownedAgentServices, state });
     await fresh.loadCachedConfigFromStore("poolside");
     expect(fresh.installedVersionFor("poolside")).toBe("0.3.20");
   });
 
-  it("re-probes a stale config probe and closes the superseded probe session after a drain delay", async () => {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout"] });
-    try {
-      const { camberAcpSessionClose } = await import("@camber/helperapi");
-      const newSession = vi
-        .fn()
-        .mockResolvedValueOnce({ sessionId: "probe-1", configOptions: [] })
-        .mockResolvedValueOnce({ sessionId: "probe-2", configOptions: [] });
-      const repo = new ACPAgentRepository();
-      repo.setConnectionPool({
-        connect: vi.fn().mockResolvedValue({
-          conn: { newSession },
-          initializeResponse: {
-            protocolVersion: 1,
-            agentCapabilities: { sessionCapabilities: { close: {}, resume: {} } },
-            authMethods: [],
-          },
-        }),
-      });
-
-      await repo.ensureConfigProbe("poolside", "/");
-      await repo.ensureConfigProbe("poolside", "/");
-      expect(newSession).toHaveBeenCalledTimes(1);
-      expect(camberAcpSessionClose).not.toHaveBeenCalled();
-
-      vi.setSystemTime(Date.now() + 11 * 60 * 1000);
-      await repo.ensureConfigProbe("poolside", "/");
-      expect(newSession).toHaveBeenCalledTimes(2);
-      expect(repo.configProbeSessionIdsByAgentServer.poolside).toBe("probe-2");
-      // The close waits out the drain window for in-flight probe-bound RPCs.
-      expect(camberAcpSessionClose).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(60 * 1000);
-      expect(camberAcpSessionClose).toHaveBeenCalledWith({
-        agentServer: "poolside",
-        sessionId: "probe-1",
-      });
-
-      await repo.ensureConfigProbe("poolside", "/");
-      expect(newSession).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("keeps the first probe for agents that cannot close-and-reopen sessions", async () => {
+  it("refreshes stale options once, defers after fresh reports, and rechecks after restart", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
-      const newSession = vi.fn().mockResolvedValue({ sessionId: "probe-1", configOptions: [] });
-      const repo = new ACPAgentRepository();
-      repo.setConnectionPool({
-        connect: vi.fn().mockResolvedValue({
-          conn: { newSession },
-          initializeResponse: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
-        }),
-      });
-
-      await repo.ensureConfigProbe("poolside", "/");
-      vi.setSystemTime(Date.now() + 11 * 60 * 1000);
-      // Rotation would strand probe-1 agent-side (helper close no-ops
-      // without close+reopen), so staleness must not trigger a re-probe.
-      await repo.ensureConfigProbe("poolside", "/");
-      expect(newSession).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("markAgentConfigFresh defers the next TTL re-probe", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      const newSession = vi.fn().mockResolvedValue({ sessionId: "probe-1", configOptions: [] });
-      const repo = new ACPAgentRepository();
-      repo.setConnectionPool({
-        connect: vi.fn().mockResolvedValue({
-          conn: { newSession },
-          initializeResponse: {
-            protocolVersion: 1,
-            agentCapabilities: { sessionCapabilities: { close: {}, resume: {} } },
-            authMethods: [],
-          },
-        }),
-      });
-
-      await repo.ensureConfigProbe("poolside", "/");
-      expect(newSession).toHaveBeenCalledTimes(1);
-
-      // A real session/new reports the same config a probe would; recording
-      // it (SessionPrompting does this) must reset the staleness clock.
+      const refreshConfig = vi.fn(async () => snapshot());
+      const repo = new ACPAgentRepository({ ...ownedAgentServices, refreshConfig });
+      await repo.ensureConfigProbe("poolside");
       vi.setSystemTime(Date.now() + 11 * 60 * 1000);
       repo.markAgentConfigFresh("poolside");
-      await repo.ensureConfigProbe("poolside", "/");
-      expect(newSession).toHaveBeenCalledTimes(1);
+      await repo.ensureConfigProbe("poolside");
+      expect(refreshConfig).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(Date.now() + 11 * 60 * 1000);
+      await repo.ensureConfigProbe("poolside");
+      expect(refreshConfig).toHaveBeenCalledTimes(2);
+      repo.resetOwnedAgentState();
+      await repo.ensureConfigProbe("poolside");
+      expect(refreshConfig).toHaveBeenCalledTimes(3);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("re-probes a restarted agent even while its last report is fresh", async () => {
-    const newSession = vi.fn().mockResolvedValue({ sessionId: "probe-1", configOptions: [] });
-    const repo = new ACPAgentRepository();
-    repo.setConnectionPool({
-      connect: vi.fn().mockResolvedValue({
-        conn: { newSession },
-        initializeResponse: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
-      }),
-    });
-
-    await repo.ensureConfigProbe("poolside", "/");
-    expect(newSession).toHaveBeenCalledTimes(1);
-    expect(repo.isAgentConfigFresh("poolside")).toBe(true);
-
-    // Restarting the agent drops the probe and its freshness together, so the
-    // next ensure re-probes: auth-required state is runtime-only and must be
-    // rediscovered even though the config report is minutes old.
-    repo.clearRuntimeFor("poolside");
-    expect(repo.isAgentConfigFresh("poolside")).toBe(false);
-    await repo.ensureConfigProbe("poolside", "/");
-    expect(newSession).toHaveBeenCalledTimes(2);
-  });
-
-  it("closes a forgotten probe session so a raced recovery cannot leak it", async () => {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout"] });
-    try {
-      const { camberAcpSessionClose } = await import("@camber/helperapi");
-      const newSession = vi.fn().mockResolvedValue({ sessionId: "probe-1", configOptions: [] });
-      const repo = new ACPAgentRepository();
-      repo.setConnectionPool({
-        connect: vi.fn().mockResolvedValue({
-          conn: { newSession },
-          initializeResponse: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
-        }),
-      });
-
-      await repo.ensureConfigProbe("poolside", "/");
-      repo.forgetConfigProbe("poolside");
-      expect(repo.configProbeSessionIdsByAgentServer.poolside).toBeUndefined();
-
-      // Drained first: another surface may still be mid-RPC on this id.
-      expect(camberAcpSessionClose).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(60 * 1000);
-      expect(camberAcpSessionClose).toHaveBeenCalledWith({
-        agentServer: "poolside",
-        sessionId: "probe-1",
-      });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("suppresses non-auth probe errors for quiet background refreshes", async () => {
-    const repo = new ACPAgentRepository();
-    repo.setConnectionPool({
-      connect: vi.fn().mockResolvedValue({
-        conn: { newSession: vi.fn().mockRejectedValue(new Error("agent exploded")) },
-        initializeResponse: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
-      }),
-    });
-
-    await repo.ensureConfigProbe("poolside", "/", { quiet: true });
-    expect(repo.nonSessionErrorFor("poolside")).toBeNull();
-
-    await repo.refreshCachedConfig("poolside", "/", { fresh: true });
-    expect(repo.nonSessionErrorFor("poolside")).not.toBeNull();
-  });
-
-  it("keeps a concurrent cache write instead of clobbering it with a stale upsert echo", async () => {
-    const { camberAcpNavUpsertConfigCache } = await import("@camber/helperapi");
-    let releaseEcho = () => {};
-    vi.mocked(camberAcpNavUpsertConfigCache).mockImplementationOnce(
+  it("keeps late cache replies from overwriting a newer picker selection or definitions", async () => {
+    let resolve!: (value: ConversationAgentStateResult) => void;
+    const state = vi.fn(
       () =>
-        new Promise((resolve) => {
-          releaseEcho = () => resolve({});
+        new Promise<ConversationAgentStateResult>((r) => {
+          resolve = r;
         }),
     );
-    const repo = new ACPAgentRepository();
-
-    const pending = repo.upsertCachedConfig("poolside", {
-      configOptions: [],
-      availableCommands: [],
-      modes: null,
-    });
-    const concurrent = {
-      agentServer: "poolside",
-      configOptions: [],
-      availableCommands: [{ name: "newer", description: "Newer write" }],
-      modes: null,
-      promptCapabilities: null,
-      agentInfo: null,
-      cachedAt: "2026-08-04T12:00:00.000Z",
-    };
-    repo.configCacheByAgentServer = { poolside: concurrent };
-    releaseEcho();
-    await pending;
-
-    expect(repo.configCacheByAgentServer.poolside).toBe(concurrent);
-  });
-
-  it("keeps freshly probed definitions when a picker write lands mid-persist", async () => {
-    const { camberAcpNavUpsertConfigCache } = await import("@camber/helperapi");
-    const modelOption = (currentValue: string, values: string[]) => ({
+    const repo = new ACPAgentRepository({ ...ownedAgentServices, state });
+    const late = repo.readOwnedAgentState("poolside");
+    const model = {
       id: "model",
       type: "select" as const,
       name: "Model",
-      category: "model" as const,
-      options: values.map((value) => ({ name: value, value })),
-      currentValue,
-    });
-    let releaseEcho = () => {};
-    vi.mocked(camberAcpNavUpsertConfigCache).mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          releaseEcho = () => resolve({});
-        }),
-    );
-    const repo = new ACPAgentRepository();
-
-    // The probe read a newly released model off the wire.
-    const pending = repo.upsertCachedConfig("poolside", {
-      configOptions: [modelOption("sonnet", ["sonnet", "new-model"])],
-      availableCommands: [],
-      modes: null,
-      authoritativeDefinitions: true,
-    });
-    // Mid-persist the user picks in a draft, republishing that draft's older
-    // definitions (no new-model) along with the selection.
-    repo.configCacheByAgentServer = {
-      poolside: {
-        agentServer: "poolside",
-        configOptions: [modelOption("opus", ["sonnet", "opus"])],
-        availableCommands: [],
-        modes: null,
-        promptCapabilities: null,
-        agentInfo: null,
-        cachedAt: "2026-08-04T12:00:00.000Z",
-      },
+      options: ["a", "b", "c"].map((value) => ({ value, name: value })),
+      currentValue: "a",
     };
-    releaseEcho();
-    await pending;
-
-    // The agent's definitions survive; the user's selection is dropped only
-    // because the fresh definitions no longer offer it.
-    const entry = repo.configCacheByAgentServer.poolside;
-    expect(entry.configOptions).toEqual([
-      expect.objectContaining({
-        id: "model",
-        options: [
-          { name: "sonnet", value: "sonnet" },
-          { name: "new-model", value: "new-model" },
-        ],
-      }),
-    ]);
-  });
-
-  it("keeps a concurrent picker selection when reasserting probed definitions", async () => {
-    const { camberAcpNavUpsertConfigCache } = await import("@camber/helperapi");
-    const modelOption = (currentValue: string, values: string[]) => ({
-      id: "model",
-      type: "select" as const,
-      name: "Model",
-      category: "model" as const,
-      options: values.map((value) => ({ name: value, value })),
-      currentValue,
-    });
-    let releaseEcho = () => {};
-    vi.mocked(camberAcpNavUpsertConfigCache).mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          releaseEcho = () => resolve({});
-        }),
-    );
-    const repo = new ACPAgentRepository();
-
-    const pending = repo.upsertCachedConfig("poolside", {
-      configOptions: [modelOption("sonnet", ["sonnet", "opus", "new-model"])],
-      availableCommands: [],
-      modes: null,
-      authoritativeDefinitions: true,
-    });
-    repo.configCacheByAgentServer = {
-      poolside: {
-        agentServer: "poolside",
-        configOptions: [modelOption("opus", ["sonnet", "opus"])],
-        availableCommands: [],
-        modes: null,
-        promptCapabilities: null,
-        agentInfo: null,
-        cachedAt: "2026-08-04T12:00:00.000Z",
-      },
-    };
-    releaseEcho();
-    await pending;
-
-    const entry = repo.configCacheByAgentServer.poolside;
-    expect(entry.configOptions).toEqual([
-      expect.objectContaining({
-        id: "model",
-        currentValue: "opus",
-        options: [
-          { name: "sonnet", value: "sonnet" },
-          { name: "opus", value: "opus" },
-          { name: "new-model", value: "new-model" },
-        ],
-      }),
+    repo.recordUserConfigSelection("poolside", "model", "b", { persist: false });
+    repo.applyOwnedOverviewState(snapshot({ revision: 2, options: [model] }));
+    resolve(snapshot({ revision: 1, options: [] }));
+    await late;
+    expect(repo.cachedConfigFor("poolside")?.configOptions).toEqual([
+      { ...model, currentValue: "b" },
     ]);
   });
 
   it("preserves the user's explicit selections and mode across a re-probe", async () => {
-    const repo = new ACPAgentRepository();
+    const refreshConfig = vi.fn<typeof ownedAgentServices.refreshConfig>();
+    const repo = new ACPAgentRepository({ ...ownedAgentServices, refreshConfig });
     // The user picked opus and plan; reasoning was never touched.
     repo.recordUserConfigSelection("poolside", "model", "opus");
     repo.recordUserConfigSelection("poolside", "reasoning", "ultra");
@@ -1333,44 +996,38 @@ describe("ACPAgentRepository", () => {
         cachedAt: "2026-08-04T00:00:00.000Z",
       },
     };
-    repo.setConnectionPool({
-      connect: vi.fn().mockResolvedValue({
-        conn: {
-          newSession: vi.fn().mockResolvedValue({
-            sessionId: "probe-2",
-            configOptions: [
-              {
-                id: "model",
-                type: "select",
-                name: "Model",
-                category: "model",
-                options: [
-                  { name: "Sonnet", value: "sonnet" },
-                  { name: "Opus", value: "opus" },
-                  { name: "New Model", value: "new-model" },
-                ],
-                currentValue: "sonnet",
-              },
-              {
-                id: "reasoning",
-                type: "select",
-                name: "Reasoning",
-                options: [{ name: "Standard", value: "standard" }],
-                currentValue: "standard",
-              },
+    refreshConfig.mockResolvedValue(
+      snapshot({
+        options: [
+          {
+            id: "model",
+            type: "select",
+            name: "Model",
+            category: "model",
+            options: [
+              { name: "Sonnet", value: "sonnet" },
+              { name: "Opus", value: "opus" },
+              { name: "New Model", value: "new-model" },
             ],
-            modes: {
-              currentModeId: "build",
-              availableModes: [
-                { id: "build", name: "Build" },
-                { id: "plan", name: "Plan" },
-              ],
-            },
-          }),
+            currentValue: "sonnet",
+          },
+          {
+            id: "reasoning",
+            type: "select",
+            name: "Reasoning",
+            options: [{ name: "Standard", value: "standard" }],
+            currentValue: "standard",
+          },
+        ],
+        modes: {
+          currentModeId: "build",
+          availableModes: [
+            { id: "build", name: "Build" },
+            { id: "plan", name: "Plan" },
+          ],
         },
-        initializeResponse: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
       }),
-    });
+    );
 
     await repo.refreshCachedConfig("poolside", "/");
 
@@ -1400,7 +1057,8 @@ describe("ACPAgentRepository", () => {
   });
 
   it("adopts a changed agent default for options the user never chose", async () => {
-    const repo = new ACPAgentRepository();
+    const refreshConfig = vi.fn<typeof ownedAgentServices.refreshConfig>();
+    const repo = new ACPAgentRepository({ ...ownedAgentServices, refreshConfig });
     const modelOption = (currentValue: string) => ({
       id: "model",
       type: "select" as const,
@@ -1425,18 +1083,11 @@ describe("ACPAgentRepository", () => {
         cachedAt: "2026-08-04T00:00:00.000Z",
       },
     };
-    repo.setConnectionPool({
-      connect: vi.fn().mockResolvedValue({
-        conn: {
-          newSession: vi.fn().mockResolvedValue({
-            sessionId: "probe-2",
-            // The lab shipped a model and made it the default.
-            configOptions: [modelOption("new-model")],
-          }),
-        },
-        initializeResponse: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+    refreshConfig.mockResolvedValue(
+      snapshot({
+        options: [modelOption("new-model")],
       }),
-    });
+    );
 
     await repo.refreshCachedConfig("poolside", "/");
 
@@ -1445,46 +1096,26 @@ describe("ACPAgentRepository", () => {
     ]);
   });
 
-  it("does not let a probe's mode push override the user's chosen mode", () => {
+  it("preserves the chosen mode across helper updates", () => {
     const repo = new ACPAgentRepository();
-    repo.configProbeSessionIds.set("poolside", "probe-1");
     repo.recordUserModeSelection("poolside", "plan");
-    repo.configCacheByAgentServer = {
-      poolside: {
-        agentServer: "poolside",
-        configOptions: [],
-        availableCommands: [],
-        modes: { currentModeId: "plan", availableModes: [{ id: "plan", name: "Plan" }] },
-        promptCapabilities: null,
-        agentInfo: null,
-        cachedAt: "2026-08-04T00:00:00.000Z",
-      },
-    };
-
-    const handled = repo.handleConfigProbeSessionUpdate("poolside", {
-      sessionId: "probe-1",
-      update: { sessionUpdate: "current_mode_update", currentModeId: "build" },
-    } as SessionNotification);
-
-    expect(handled).toBe(true);
-    expect(repo.configCacheByAgentServer.poolside.modes?.currentModeId).toBe("plan");
+    repo.applyOwnedOverviewState(
+      snapshot({
+        modes: { currentModeId: "build", availableModes: [{ name: "Plan", id: "plan" }] },
+      }),
+    );
+    expect(repo.cachedConfigFor("poolside")?.modes?.currentModeId).toBe("plan");
   });
 
-  it("backs off after a failed probe instead of retrying on every focus", async () => {
-    const newSession = vi.fn().mockRejectedValue(new Error("agent offline"));
-    const repo = new ACPAgentRepository();
-    repo.setConnectionPool({
-      connect: vi.fn().mockResolvedValue({
-        conn: { newSession },
-        initializeResponse: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
-      }),
-    });
-
+  it("backs off on a failing quiet probe and surfaces a foreground retry error", async () => {
+    const refreshConfig = vi.fn().mockRejectedValue(new Error("agent offline"));
+    const repo = new ACPAgentRepository({ ...ownedAgentServices, refreshConfig });
     await repo.ensureConfigProbe("poolside", "/", { quiet: true });
     await repo.ensureConfigProbe("poolside", "/", { quiet: true });
-    await repo.ensureConfigProbe("poolside", "/", { quiet: true });
-
-    expect(newSession).toHaveBeenCalledTimes(1);
+    expect(refreshConfig).toHaveBeenCalledTimes(1);
+    expect(repo.nonSessionErrorFor("poolside")).toBeNull();
+    await repo.refreshCachedConfig("poolside", "/", { fresh: true });
+    expect(repo.nonSessionErrorFor("poolside")?.message).toBe("agent offline");
   });
 
   it("does not let a loud caller reuse an in-flight quiet refresh", async () => {
@@ -1610,7 +1241,6 @@ describe("ACPAgentRepository", () => {
   });
 
   it("merges downloaded local inference models into the cached model config option", async () => {
-    const { camberAcpNavUpsertConfigCache } = await import("@camber/helperapi");
     const repo = new ACPAgentRepository();
     repo.configCacheByAgentServer = {
       local: {
@@ -1705,18 +1335,6 @@ describe("ACPAgentRepository", () => {
         ],
       },
     ]);
-    expect(camberAcpNavUpsertConfigCache).toHaveBeenCalledWith(
-      expect.objectContaining({
-        agentServer: "local",
-        configOptions: [
-          expect.objectContaining({ id: "mode", currentValue: "default" }),
-          expect.objectContaining({
-            id: "model",
-            currentValue: "mlx-community/Qwen3.6-35B-A3B-OptiQ-4bit",
-          }),
-        ],
-      }),
-    );
   });
 
   it("removes stale local model config options when no models are downloaded", async () => {
@@ -1766,56 +1384,45 @@ describe("ACPAgentRepository", () => {
     ]);
   });
 
-  it("syncs config-probe mode updates into cached mode config options", async () => {
-    const { camberAcpNavUpsertConfigCache } = await import("@camber/helperapi");
+  it("updates the cached mode and option from helper state", () => {
     const repo = new ACPAgentRepository();
-    repo.configProbeSessionIds.set("poolside", "probe-session");
-    repo.configCacheByAgentServer = {
-      poolside: {
-        agentServer: "poolside",
-        configOptions: [
+    repo.applyOwnedOverviewState(
+      snapshot({
+        options: [
           {
             id: "mode",
-            type: "select",
             name: "Mode",
-            category: "mode",
-            options: [
-              { name: "Default", value: "default" },
-              { name: "Plan", value: "plan" },
-            ],
-            currentValue: "default",
+            type: "select" as const,
+            currentValue: "plan",
+            options: [{ name: "Plan", value: "plan" }],
           },
         ],
-        availableCommands: [],
-        modes: null,
-        promptCapabilities: null,
-        agentInfo: null,
-        cachedAt: "2026-06-22T00:00:00.000Z",
-      },
-    };
-
-    const handled = repo.handleConfigProbeSessionUpdate("poolside", {
-      sessionId: "probe-session",
-      update: { sessionUpdate: "current_mode_update", currentModeId: "plan" },
-    } as SessionNotification);
-
-    expect(handled).toBe(true);
-    expect(repo.configCacheByAgentServer.poolside.configOptions).toEqual([
-      expect.objectContaining({ id: "mode", currentValue: "plan" }),
-    ]);
-    expect(repo.configCacheByAgentServer.poolside.modes).toEqual({
-      currentModeId: "plan",
-      availableModes: [],
-    });
-    expect(camberAcpNavUpsertConfigCache).toHaveBeenCalledWith(
-      expect.objectContaining({
-        agentServer: "poolside",
-        configOptions: [expect.objectContaining({ id: "mode", currentValue: "plan" })],
         modes: { currentModeId: "plan", availableModes: [] },
       }),
     );
+    expect(repo.cachedConfigFor("poolside")?.modes?.currentModeId).toBe("plan");
+    expect(repo.cachedConfigFor("poolside")?.configOptions[0]).toMatchObject({
+      id: "mode",
+      currentValue: "plan",
+    });
   });
 });
+
+function snapshot(
+  overrides: Partial<ConversationAgentStateResult> = {},
+): ConversationAgentStateResult {
+  return {
+    agentServer: "poolside",
+    revision: 1,
+    readiness: "ready",
+    capabilities: { mcp: false, goal: false, steer: false, delete: false, rename: false },
+    options: [],
+    availableCommands: [],
+    modes: null,
+    authMethods: [],
+    ...overrides,
+  };
+}
 
 function localInferenceState(catalog: LocalInferenceModel[]): LocalInferenceState {
   return {

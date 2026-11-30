@@ -3,7 +3,6 @@ package acpproxy
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -170,13 +169,11 @@ func (c *acpClient) enqueueStandardCompaction(params json.RawMessage) error {
 		}
 		c.handler.observeOutputForCallerTokens(c.agentServer, notification.SessionID, streamKind, streamText, params, false)
 	}
-	c.asyncNotifications.enqueue(func(ctx context.Context, method string, payload any) {
-		c.routeSessionEvent(ctx, method, notification.SessionID, payload)
-	}, acpsdk.ClientMethodSessionUpdate, params)
+	c.asyncNotifications.enqueue(c.notify, acpsdk.ClientMethodSessionUpdate, params)
 	return nil
 }
 
-// stdoutForACP keeps the legacy auth sniffer for off and standalone. V2
+// Standalone adapters can report authentication progress on stdout. V2
 // delivers ephemeral auth progress from its generation-scoped reader.
 func (c *acpClient) stdoutForACP(stdout io.Reader) io.Reader {
 	if c.approvalStore().InteractionsEnabled() {

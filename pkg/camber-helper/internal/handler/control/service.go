@@ -19,7 +19,6 @@ import (
 	pkgerrors "github.com/pkg/errors"
 	"github.com/tliron/glsp"
 
-	"github.com/appleton/camber/pkg/acp"
 	"github.com/appleton/camber/pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteaccess"
@@ -131,14 +130,6 @@ var coreCommands = []string{"actions.list", "actions.describe", "skill.show", "c
 
 // Dispatch runs one control action. Results and errors alike pass through
 // caller-token redaction: an error can quote agent or nav text too.
-func (s *Service) Dispatch(ctx context.Context, params *methods.ControlDispatchParams, g *glsp.Context) (json.RawMessage, error) {
-	raw, err := s.dispatch(ctx, params, g, nil)
-	if err != nil {
-		return nil, s.redactError(err)
-	}
-	return raw, nil
-}
-
 // redactError returns err with caller tokens removed from its message,
 // keeping the JSON-RPC error code and data the wire encoding uses.
 func (s *Service) redactError(err error) error {
@@ -181,25 +172,23 @@ func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchP
 	if s.callers != nil && params.CallerToken != "" {
 		caller, _ = s.callers.ResolveCallerToken(params.CallerToken)
 	}
-	if sessions != nil {
-		if err := checkOwnedSource(ctx); err != nil {
-			return nil, err
-		}
-		if caller != "" {
-			token := params.CallerToken
-			ctx = context.WithValue(ctx, ownedCallerProofKey{}, func() bool {
-				id, ok := s.callers.ResolveCallerToken(token)
-				return ok && id == caller
-			})
-		}
-		if err := s.checkCLIArguments(params); err != nil {
-			return nil, err
-		}
+	if err := checkOwnedSource(ctx); err != nil {
+		return nil, err
+	}
+	if caller != "" {
+		token := params.CallerToken
+		ctx = context.WithValue(ctx, ownedCallerProofKey{}, func() bool {
+			id, ok := s.callers.ResolveCallerToken(token)
+			return ok && id == caller
+		})
+	}
+	if err := s.checkCLIArguments(params); err != nil {
+		return nil, err
 	}
 	if action, ok := registeredActions[params.Command]; ok {
 		var out any
 		var err error
-		if sessions != nil && (params.Command == "chat.archive" || params.Command == "chat.restore" || params.Command == "chat.rename" || params.Command == "chat.delete") {
+		if params.Command == "chat.archive" || params.Command == "chat.restore" || params.Command == "chat.rename" || params.Command == "chat.delete" {
 			out, err = sessions.cliManage(ctx, params.Command, params.Args, caller, action)
 		} else {
 			out, err = action.Run(ctx, s, params.Args, caller, g)
@@ -224,7 +213,7 @@ func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchP
 			return nil, pkgerrors.Errorf("arguments must contain one JSON object")
 		}
 	}
-	if sessions != nil && s.callers != nil && cliCreateAction(params.Command) {
+	if s.callers != nil && cliCreateAction(params.Command) {
 		a.Text = string(s.callers.RedactCallerTokens([]byte(a.Text)))
 	}
 	if a.WaitMs < 0 || a.WaitMs > 30000 {
@@ -273,11 +262,7 @@ func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchP
 		sort.Slice(descriptors, func(i, j int) bool { return descriptors[i]["id"].(string) < descriptors[j]["id"].(string) })
 		out = map[string]any{"agents": descriptors, "defaultAgentServer": state.DefaultAgentServer}
 	case "agents.inspect", "agents.config.options":
-		if sessions != nil {
-			out, err = sessions.cliProbe(ctx, a)
-		} else {
-			out, err = s.probe(ctx, a, g)
-		}
+		out, err = sessions.cliProbe(ctx, a)
 	case "projects.list", "worktrees.list", "worktrees.inspect":
 		out, err = s.projects(ctx, params.Command, a, g)
 	case "worktrees.create":
@@ -287,11 +272,7 @@ func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchP
 	case "chat.list", "chat.children":
 		out, err = s.list(ctx, a, params.Command == "chat.children", g)
 	case "chat.inspect":
-		if sessions != nil {
-			out, err = sessions.cliDisplayView(ctx, a.ConversationID)
-		} else {
-			out, err = s.displayView(ctx, a.ConversationID, g)
-		}
+		out, err = sessions.cliDisplayView(ctx, a.ConversationID)
 	case "chat.subagent":
 		out, err = s.createWithSessions(ctx, a, caller, createSubagent, g, sessions)
 	case "chat.new":
@@ -299,31 +280,15 @@ func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchP
 	case "chat.spawn":
 		out, err = s.createWithSessions(ctx, a, caller, createLegacySpawn, g, sessions)
 	case "chat.send":
-		if sessions != nil {
-			out, err = sessions.cliSend(ctx, a, caller)
-		} else {
-			out, err = s.send(ctx, a, caller, g)
-		}
+		out, err = sessions.cliSend(ctx, a, caller)
 	case "chat.steer":
-		if sessions != nil {
-			out, err = sessions.cliTurnControl(ctx, a, caller, true)
-		} else {
-			out, err = s.steer(ctx, a, caller, g)
-		}
+		out, err = sessions.cliTurnControl(ctx, a, caller, true)
 	case "chat.stop":
-		if sessions != nil {
-			out, err = sessions.cliTurnControl(ctx, a, caller, false)
-		} else {
-			out, err = s.stop(ctx, a, g)
-		}
+		out, err = sessions.cliTurnControl(ctx, a, caller, false)
 	case "chat.poll", "chat.output", "chat.snapshot":
 		out, err = s.pollWithSessions(ctx, a, params.Command, g, sessions)
 	case "chat.config.list", "chat.config.set":
-		if sessions != nil {
-			out, err = sessions.cliConfigure(ctx, a, caller, params.Command == "chat.config.set")
-		} else {
-			out, err = s.configure(ctx, a, params.Command == "chat.config.set", caller, g)
-		}
+		out, err = sessions.cliConfigure(ctx, a, caller, params.Command == "chat.config.set")
 	default:
 		err = pkgerrors.Errorf("unknown control action %q; run actions.list", params.Command)
 	}
@@ -472,10 +437,6 @@ const (
 // its task. chat.subagent, chat.new and the legacy chat.spawn share it; mode
 // decides the workspace, the parent or origin link, and the authority for
 // permission-bypass modes.
-func (s *Service) create(ctx context.Context, a Args, caller string, mode createMode, g *glsp.Context) (any, error) {
-	return s.createWithSessions(ctx, a, caller, mode, g, nil)
-}
-
 func (s *Service) createWithSessions(ctx context.Context, a Args, caller string, mode createMode, g *glsp.Context, sessions *OwnedSessions) (any, error) {
 	if strings.TrimSpace(a.Text) == "" {
 		return nil, pkgerrors.Errorf("text is required")
@@ -502,7 +463,7 @@ func (s *Service) createWithSessions(ctx context.Context, a Args, caller string,
 	}
 	var release func()
 	var lockErr error
-	if sessions != nil && a.ParentID != "" && a.ParentID != id {
+	if a.ParentID != "" && a.ParentID != id {
 		ids := []string{id, a.ParentID}
 		sort.Strings(ids)
 		release, lockErr = s.lockCLITargets(ctx, ids)
@@ -515,7 +476,7 @@ func (s *Service) createWithSessions(ctx context.Context, a Args, caller string,
 	defer release()
 	if a.RequestID != "" {
 		if out, done, err := s.replayCreate(ctx, id, a, mode, requestHash, g); done {
-			if sessions != nil && err == nil {
+			if err == nil {
 				v, e := s.view(ctx, id, g)
 				if e != nil {
 					return nil, e
@@ -682,15 +643,11 @@ func (s *Service) createWithSessions(ctx context.Context, a Args, caller string,
 	}
 	var err error
 	var initial spawnDefault
-	if sessions == nil {
-		err = s.openSession(ctx, &v, g)
-	} else {
-		// Worktree setup is complete. The conversation lock still excludes
-		// other opens and sends while the driver binds the initial session.
-		v.Status = "idle"
-		if err = s.save(ctx, v); err == nil {
-			err = sessions.prepareSendLocked(ctx, id, caller, &initial, nil, func(bound View, _ *methods.ConversationContentBlock) error { v = bound; return nil })
-		}
+	// Worktree setup is complete. The conversation lock still excludes
+	// other opens and sends while the driver binds the initial session.
+	v.Status = "idle"
+	if err = s.save(ctx, v); err == nil {
+		err = sessions.prepareSendLocked(ctx, id, caller, &initial, nil, func(bound View, _ *methods.ConversationContentBlock) error { v = bound; return nil })
 	}
 	if err != nil {
 		return nil, s.abandonSpawn(ctx, &v, err, false, g)
@@ -730,7 +687,7 @@ func (s *Service) createWithSessions(ctx context.Context, a Args, caller string,
 		what, who = "giving a new conversation ", "the conversation creating it"
 	}
 	guard := func(value string) error {
-		if authorityProven && (sessions == nil || stillOwnsCaller(ctx)) {
+		if authorityProven && stillOwnsCaller(ctx) {
 			return nil
 		}
 		return escalationError(what+bypassModeText(value), who)
@@ -815,25 +772,18 @@ func (s *Service) createWithSessions(ctx context.Context, a Args, caller string,
 			return nil, s.abandonSpawn(ctx, &v, pkgerrors.Errorf("parent conversation %s was archived while the child was being prepared; the child was archived and its task was not sent", a.ParentID), true, g)
 		}
 	}
-	if sessions != nil {
-		if !bytes.Equal(initialOptions, v.ConfigOptions) || !bytes.Equal(initialModes, v.Modes) {
-			err = sessions.publishCLIConfig(ctx, v)
-		}
-		if err == nil {
-			err = sessions.launchCreateLocked(ctx, &v, a, mode, caller, &initial)
-		}
-	} else {
-		err = s.launch(ctx, &v, a, g)
+	if !bytes.Equal(initialOptions, v.ConfigOptions) || !bytes.Equal(initialModes, v.Modes) {
+		err = sessions.publishCLIConfig(ctx, v)
+	}
+	if err == nil {
+		err = sessions.launchCreateLocked(ctx, &v, a, mode, caller, &initial)
 	}
 	if err != nil {
 		// launch fails only before the prompt starts, so the session is idle.
 		return nil, s.abandonSpawn(ctx, &v, err, false, g)
 	}
 	out := map[string]any{"conversation": v, "turnId": v.TurnID, "cursor": v.Cursor, "configOptions": v.ConfigOptions}
-	if sessions != nil {
-		return sessions.cliCreateResult(ctx, out)
-	}
-	return out, nil
+	return sessions.cliCreateResult(ctx, out)
 }
 
 // replayCreate answers a retried requestId from the conversation it already
@@ -963,159 +913,6 @@ func (s *Service) abandonSpawn(ctx context.Context, v *View, cause error, archiv
 	return cause
 }
 
-func (s *Service) openSession(ctx context.Context, v *View, g *glsp.Context) error {
-	if err := s.initialize(ctx, v.AgentServer, g); err != nil {
-		return err
-	}
-	resp, err := s.agent.NewSession(ctx, &methods.ACPNewSessionParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: v.AgentServer}, NewSessionRequest: acpsdk.NewSessionRequest{Cwd: v.Cwd, McpServers: []acpsdk.McpServer{}, Meta: map[string]any{acp.MetaKeySessionConversationID: v.ID}}}, g)
-	if err != nil {
-		return err
-	}
-	// From here on the child has an open agent session: every failure must
-	// go through abandonSpawn so the session is closed and the status recorded.
-	v.SessionID = string(resp.SessionId)
-	v.ConfigOptions, v.Modes = captureConfig(resp)
-	return nil
-}
-
-func (s *Service) launch(ctx context.Context, v *View, a Args, g *glsp.Context) error {
-	return s.launchTurn(ctx, v, a, g, nil)
-}
-
-// settled runs with the conversation lock after Prompt and its event drain.
-func (s *Service) launchTurn(ctx context.Context, v *View, a Args, g *glsp.Context, settled func(View), hidden ...acpsdk.ContentBlock) error {
-	if v.SessionID == "" {
-		return pkgerrors.Errorf("conversation has no agent session")
-	}
-	turn := a.RequestID
-	if turn == "" {
-		turn = uuid.NewString()
-	}
-	turn = v.ID + "/" + turn
-	textHash := sha256.Sum256([]byte(a.Text))
-	v.TurnRequestHash = hex.EncodeToString(textHash[:])
-	v.Status = "running"
-	v.TurnID = turn
-	v.Cursor = s.log.ControlCursor(v.AgentServer, v.SessionID)
-	v.Error = ""
-	v.Result = nil
-	v.EndCursor = ""
-	if err := s.nav.WriteControlState(ctx, "turn/"+turn, v.Record); err != nil {
-		return err
-	}
-	if err := s.save(ctx, *v); err != nil {
-		return err
-	}
-	copyView := *v
-	taskPrompt := append(content(a.Text), hidden...)
-	settingsPath := v.WorkspacePath
-	if state, e := s.nav.List(ctx, &methods.ACPNavListParams{}, g); e == nil {
-		for _, p := range state.Projects {
-			if p.Path == v.WorkspacePath && p.ParentPath != nil {
-				settingsPath = *p.ParentPath
-			}
-		}
-	}
-	if settings, err := s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: settingsPath}, g); err == nil && strings.TrimSpace(settings.Settings.UserPrompt) != "" {
-		taskPrompt = append(taskPrompt, acpsdk.TextBlock("<camber-system-instructions>\n<project-instructions>\n"+settings.Settings.UserPrompt+"\n</project-instructions>\n</camber-system-instructions>"))
-	}
-	// Legacy control detaches once preparation has finished. Owned turns
-	// already run on the helper lifetime.
-	if settled == nil {
-		ctx = context.WithoutCancel(ctx)
-	}
-	go func() {
-		resp, err := s.agent.Prompt(ctx, &methods.ACPPromptParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: copyView.AgentServer}, PromptRequest: acpsdk.PromptRequest{SessionId: acpsdk.SessionId(copyView.SessionID), Prompt: taskPrompt, Meta: map[string]any{"camber/turnId": turn}}}, g)
-		endCursor := s.log.ControlCursor(copyView.AgentServer, copyView.SessionID)
-		if boundaries, ok := s.agent.(interface {
-			TurnEndCursor(context.Context, string, string, string) (string, int64, bool, error)
-		}); ok {
-			epoch, seq, found, boundaryErr := boundaries.TurnEndCursor(ctx, copyView.AgentServer, copyView.SessionID, turn)
-			if boundaryErr != nil && err == nil {
-				err = boundaryErr
-			}
-			if found {
-				endCursor = s.log.CursorAt(copyView.AgentServer, copyView.SessionID, epoch, seq)
-			}
-		}
-		release, lockErr := s.lockConversation(context.Background(), copyView.ID)
-		if lockErr != nil {
-			return
-		}
-		defer release()
-		latest := copyView
-		if settled == nil {
-			var e error
-			latest, e = s.view(context.Background(), copyView.ID, g)
-			if e != nil || latest.TurnID != turn {
-				return
-			}
-		}
-		latest.EndCursor = endCursor
-		latest.Result = resp
-		latest.Status = "completed"
-		if resp != nil && resp.StopReason == acpsdk.StopReasonCancelled {
-			latest.Status = "cancelled"
-		}
-		if err != nil {
-			latest.Status = "failed"
-			latest.Error = err.Error()
-		}
-		if settled != nil {
-			settled(latest)
-			return
-		}
-		_ = s.nav.WriteControlState(context.Background(), "turn/"+turn, latest.Record)
-		_ = s.save(context.Background(), latest)
-	}()
-	return nil
-}
-func (s *Service) send(ctx context.Context, a Args, caller string, g *glsp.Context) (any, error) {
-	release, lockErr := s.lockConversation(ctx, a.ConversationID)
-	if lockErr != nil {
-		return nil, lockErr
-	}
-	defer release()
-	if strings.TrimSpace(a.Text) == "" {
-		return nil, pkgerrors.Errorf("text is required")
-	}
-	v, err := s.view(ctx, a.ConversationID, g)
-	if err != nil {
-		return nil, err
-	}
-	if err = archivedError(v); err != nil {
-		return nil, err
-	}
-	if a.RequestID != "" {
-		var saved Record
-		if err = s.nav.ReadControlState(ctx, "turn/"+v.ID+"/"+a.RequestID, &saved); err != nil {
-			return nil, err
-		}
-		if saved.TurnID != "" {
-			digest := sha256.Sum256([]byte(a.Text))
-			if saved.TurnRequestHash != hex.EncodeToString(digest[:]) {
-				return nil, pkgerrors.Errorf("requestId was already used with different text")
-			}
-			return map[string]any{"conversationId": v.ID, "turnId": saved.TurnID, "cursor": saved.Cursor}, nil
-		}
-	}
-
-	// Gate before restoring, so an unproven caller can neither prompt a bypass
-	// conversation nor have a restore re-apply its saved bypass selection.
-	if err = s.checkPromptEscalation(ctx, v, caller, "sending to", g); err != nil {
-		return nil, err
-	}
-	if v.Status == "running" || s.log.Cursor(v.AgentServer, v.SessionID).TurnActive {
-		return nil, pkgerrors.Errorf("conversation already has a running turn")
-	}
-	if err = s.restoreIfCold(ctx, &v, caller, g); err != nil {
-		return nil, err
-	}
-	if err = s.launch(ctx, &v, a, g); err != nil {
-		return nil, err
-	}
-	return map[string]any{"conversationId": v.ID, "turnId": v.TurnID, "cursor": v.Cursor}, nil
-}
 func (s *Service) restoreIfCold(ctx context.Context, v *View, caller string, g *glsp.Context) error {
 	if source, ok := s.agent.(interface {
 		SessionConfiguration(string, string) (json.RawMessage, json.RawMessage, bool)
@@ -1128,29 +925,6 @@ func (s *Service) restoreIfCold(ctx context.Context, v *View, caller string, g *
 	return nil
 }
 
-func (s *Service) steer(ctx context.Context, a Args, caller string, g *glsp.Context) (any, error) {
-	if a.RequestID != "" {
-		return nil, pkgerrors.Errorf("steering does not support requestId; inspect the turn before retrying an uncertain delivery")
-	}
-	v, err := s.view(ctx, a.ConversationID, g)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(a.Text) == "" {
-		return nil, pkgerrors.Errorf("text is required")
-	}
-	if err = archivedError(v); err != nil {
-		return nil, err
-	}
-	if err = s.checkPromptEscalation(ctx, v, caller, "steering", g); err != nil {
-		return nil, err
-	}
-
-	return s.agent.Steer(ctx, &methods.ACPSteerParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: v.AgentServer}, ACPSteerRequest: methods.ACPSteerRequest{SessionID: acpsdk.SessionId(v.SessionID), Prompt: content(a.Text), Meta: expectedTurnMeta(a.TurnID)}}, g)
-}
-
-// stop is unscoped and works on archived conversations: cancelling a turn
-// never grants an agent anything.
 func (s *Service) stop(ctx context.Context, a Args, g *glsp.Context) (any, error) {
 	v, err := s.view(ctx, a.ConversationID, g)
 	if err != nil {

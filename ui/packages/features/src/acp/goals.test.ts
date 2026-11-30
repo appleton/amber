@@ -1,8 +1,7 @@
-import type { ClientSideConnection, SessionInfoUpdate } from "@agentclientprotocol/sdk";
-import { describe, expect, it, vi } from "vitest";
+import type { SessionInfoUpdate } from "@agentclientprotocol/sdk";
+import { describe, expect, it } from "vitest";
 import {
   CODEX_GOAL_CONTROL_METHOD,
-  controlCodexGoal,
   parseClaudeGoalCommand,
   parseClaudeGoalUpdate,
   parseCodexGoalUpdate,
@@ -118,18 +117,4 @@ describe("parseClaudeGoalCommand", () => {
       expect(parseClaudeGoalCommand(text)).toBeNull();
     },
   );
-});
-
-describe("controlCodexGoal", () => {
-  it("sends the native goal control request through the ACP connection", async () => {
-    const request = vi.fn().mockResolvedValue({});
-    const conn = { request } as unknown as ClientSideConnection;
-
-    await controlCodexGoal(conn, { sessionId: "s1", action: "pause" });
-
-    expect(request).toHaveBeenCalledWith(CODEX_GOAL_CONTROL_METHOD, {
-      sessionId: "s1",
-      action: "pause",
-    });
-  });
 });

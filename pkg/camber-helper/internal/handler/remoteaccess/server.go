@@ -485,14 +485,7 @@ func (s *Server) routes(staticDir, devServerURL string) http.Handler {
 	if devServerURL != "" {
 		static = devServerHandler(devServerURL, static)
 	}
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if (r.Method == http.MethodGet && (r.Header.Get("Sec-Fetch-Dest") == "document" || strings.Contains(r.Header.Get("Accept"), "text/html"))) && s.owned == nil && s.pairedOwnedTransport() == nil {
-			if _, ok := s.sessionDevice(r); ok {
-				w.Header().Add("Server-Timing", `camberConversation;desc="legacy"`)
-			}
-		}
-		static.ServeHTTP(w, r)
-	})
+	mux.Handle("/", static)
 	return mux
 }
 
@@ -724,8 +717,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 		return
 	}
-	if owned := s.pairedOwnedTransport(); owned != nil &&
-		r.URL.Query().Get("conversationProtocol") != strconv.Itoa(owned.capability.ProtocolVersion) {
+	if paired := s.pairedOwnedTransport(); paired != nil && r.URL.Query().Get("conversationProtocol") != strconv.Itoa(paired.capability.ProtocolVersion) {
 		http.Error(w, "reload with a compatible conversation client", http.StatusUpgradeRequired)
 		return
 	}

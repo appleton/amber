@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	pkgerrors "github.com/pkg/errors"
@@ -103,117 +102,6 @@ func inheritCompatible(parent, child json.RawMessage, a Args) map[string]any {
 	return out
 }
 
-func (s *Service) configure(ctx context.Context, a Args, set bool, caller string, g *glsp.Context) (any, error) {
-	releaseOperation, lockErr := s.lockConversation(ctx, a.ConversationID)
-	if lockErr != nil {
-		return nil, lockErr
-	}
-	defer releaseOperation()
-	v, err := s.view(ctx, a.ConversationID, g)
-	if err != nil {
-		return nil, err
-	}
-	if set {
-		if err = archivedError(v); err != nil {
-			return nil, err
-		}
-	}
-	cached := false
-	if source, ok := s.agent.(interface {
-		SessionConfiguration(string, string) (json.RawMessage, json.RawMessage, bool)
-	}); ok {
-		if options, modes, found := source.SessionConfiguration(v.AgentServer, v.SessionID); found {
-			v.ConfigOptions = options
-			v.Modes = modes
-			cached = true
-			if !set {
-				return map[string]any{"conversationId": v.ID, "configOptions": options, "modes": modes}, nil
-			}
-		}
-	}
-	// Agent-origin calls may select a bypass mode only when the token-proven
-	// caller (the target, or its parent or origin) is live in one; see
-	// checkConfigEscalation.
-	refs := []View{v}
-	if set {
-		if authority := authorityID(v); authority != "" {
-			if ref, perr := s.view(ctx, authority, g); perr == nil {
-				refs = append(refs, ref)
-			}
-		}
-		if err = s.checkConfigEscalation(a, caller, false, v, refs); err != nil {
-			return nil, err
-		}
-	}
-	// A restore re-applies saved selections; it may bring back a saved bypass
-	// mode only for a proven caller (see checkPromptEscalation). Listing still
-	// works without proof, from the recorded schema and saved selections.
-	if !cached {
-		if gateErr := s.checkPromptEscalation(ctx, v, caller, "restoring", g); gateErr != nil {
-			if set {
-				return nil, gateErr
-			}
-			savedConfigurationView(&v)
-			return map[string]any{"conversationId": v.ID, "configOptions": v.ConfigOptions, "modes": v.Modes, "restored": false}, nil
-		}
-	}
-	if v.Status == "running" || s.log.Cursor(v.AgentServer, v.SessionID).TurnActive {
-		return nil, pkgerrors.Errorf("configuration discovery and changes require an idle conversation")
-	}
-	release, err := s.reserveIdle(ctx, v.AgentServer, v.SessionID)
-	if err != nil {
-		return nil, err
-	}
-	release = sync.OnceFunc(release)
-	defer release()
-	if !cached {
-		recorded := v
-		if err = s.restoreSessionReserved(ctx, &v, caller, g); err != nil {
-			// Closing a refused restore takes the idle reservation itself.
-			release()
-			err = s.closeRefusedRestore(ctx, v, err, g)
-			if !set && isPermissionEscalation(err) {
-				// The loaded schema showed the saved selection is a bypass mode
-				// the caller may not restore: list the saved view instead.
-				savedConfigurationView(&recorded)
-				return map[string]any{"conversationId": recorded.ID, "configOptions": recorded.ConfigOptions, "modes": recorded.Modes, "restored": false}, nil
-			}
-			return nil, err
-		}
-	}
-
-	if set {
-		if len(a.Config) == 0 && a.Model == "" && a.Effort == "" && a.Mode == "" {
-			return nil, pkgerrors.Errorf("config, model, effort or mode is required")
-		}
-		// Resolve against the loaded schema so display names count, before
-		// any setter runs.
-		if err = s.checkConfigEscalation(a, caller, true, v, refs); err != nil {
-			return nil, err
-		}
-		// A setter can return a new schema that relabels a later selection;
-		// the guard re-judges what is left by the same caller rule, decided
-		// now: the batch itself may change the target's live mode.
-		proven := s.provenDangerousCaller(caller, refs...)
-		guard := func(value string) error {
-			if proven {
-				return nil
-			}
-			return escalationError("selecting "+bypassModeText(value), "the conversation, or its parent or origin")
-		}
-		if err = s.applyConfig(ctx, &v, a, guard, g); err != nil {
-			return nil, err
-		}
-	}
-	if err = s.save(ctx, v); err != nil {
-		return nil, err
-	}
-	return map[string]any{"conversationId": v.ID, "configOptions": v.ConfigOptions, "modes": v.Modes}, nil
-}
-
-// bypassGuard decides whether the caller may move a session to the named
-// permission-bypass value, returning a PERMISSION_ESCALATION error if not.
-// Each path supplies its own caller rule (config set, restore, spawn).
 type bypassGuard func(value string) error
 
 func (s *Service) applyConfig(ctx context.Context, v *View, a Args, guard bypassGuard, g *glsp.Context) error {

@@ -66,17 +66,6 @@ export async function run({
     `document.querySelector('[aria-label="Collapse fixture-workspace"]').focus(); true`,
   );
   await qa("click", '[aria-label="New conversation in fixture-workspace"]');
-  // Opening a saved conversation can cancel the project draft's config
-  // probe. Start navigation at the same observed provider boundary.
-  await waitUntil(
-    async () =>
-      readFileSync(counter, "utf8")
-        .split("\n")
-        .filter(Boolean)
-        .map(JSON.parse)
-        .some((call) => call.method === "session/new"),
-    "initial draft config probe",
-  );
   const more = (await qa("snapshot", "--compact")).match(
     /^\s*(@e\d+) \[button\] "Show \d+ more"$/m,
   );
@@ -97,7 +86,9 @@ export async function run({
       .filter((u) => u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text")
       .at(-1);
     if (final?.content.text.trim()) await qa("assertMessage", final.content.text.trim());
-    await checkpoint(c.id);
+    const result = await checkpoint(c.id);
+    if (c.id === "10-context")
+      assert.deepEqual(result.view.userMessages, ["fixture workspace context"]);
     record(c.id + "-calls", c.completed);
   }
   assert.equal((await rpc("camber/acpNav/list", {})).conversations.length, cases.length);

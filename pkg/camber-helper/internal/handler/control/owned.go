@@ -469,56 +469,7 @@ func appendStart(tx *acpnav.OwnedTx, p ownedPrompt) (int64, error) {
 
 func (s *Service) startOwnedLocked(v View, p ownedPrompt, t *ownedTurn) {
 	t.current = p
-	if p.rich != nil {
-		s.launchOwnedBlocksLocked(v, p, t)
-		return
-	}
-	ctx, g := s.owned.ctx, s.owned.g
-	if p.instance != "" {
-		ctx = acpproxy.WithControlInstance(ctx, p.instance)
-	}
-	t.id = v.ID + "/" + p.requestID
-	if ctx.Err() != nil {
-		return
-	}
-	if p.checkCaller != nil {
-		ctx = context.WithValue(ctx, ownedCallerProofKey{}, p.checkCaller)
-	}
-	err := s.checkPromptEscalation(ctx, v, p.caller, "sending to", g)
-	if err == nil {
-		if !p.prepared {
-			err = s.restoreOwnedBinding(ctx, &v)
-		} else if source, ok := s.agent.(ownedGenerationSource); ok {
-			// A queued prompt may have outlived the subprocess that prepared it.
-			gen, genErr := source.OwnedGeneration(v.AgentServer)
-			if genErr != nil {
-				err = genErr
-			} else if !gen.Owns(v.SessionID, v.ID) {
-				err = errors.New("owned agent binding changed before prompt dispatch")
-			}
-		}
-	}
-
-	if err == nil {
-		t.session = sessionKey{v.AgentServer, v.SessionID}
-		t.permissionsOpen.Store(true)
-		s.owned.turns.Add(1)
-		err = s.launchTurn(ctx, &v, Args{ConversationID: v.ID, RequestID: p.requestID, Text: p.Text}, g, func(done View) { defer s.owned.turns.Done(); s.finishOwnedLocked(done, t) }, p.hidden...)
-		if err != nil {
-			s.owned.turns.Done()
-		}
-	}
-	if err != nil {
-		var sqlite sqlite3.Error
-		if s.owned.cancel != nil && (errors.As(err, &sqlite) || errors.Is(err, sql.ErrConnDone)) {
-			s.owned.checkWrite(err)
-			return
-		}
-		v.Status = "failed"
-		v.Error = s.redactError(err).Error()
-		v.TurnID = t.id
-		s.finishOwnedLocked(v, t)
-	}
+	s.launchOwnedBlocksLocked(v, p, t)
 }
 
 func (s *Service) finishOwnedLocked(v View, t *ownedTurn) {

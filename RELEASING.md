@@ -39,13 +39,4 @@ For development, `CAMBER_DESKTOP_LOCAL_HELPER=1` builds the helper locally;
 ## Helper-owned conversations
 
 Publish the protocol-v2 helper with its matched embedded mobile UI first.
-Package the desktop and bundled CLI against that exact helper tag. Keep the
-default off through the compatibility rehearsal, packaged smoke, parity
-checks and manual sign-off in the [thick-helper plan](docs/thick-helper/PLAN.md).
-The default flip is a separate release change. Keep the previous installers and
-runtime archives available through the rollback window.
-
-Use the [rollback runbook](docs/thick-helper/rollback.md) to rehearse both
-release versions on a populated copy. It covers draining the writers sharing
-the navigation database, sealing the owned history, verifying a restorable
-backup, and launching the same desktop release with explicit off.
+Package the desktop and bundled CLI against that exact helper tag. Run the release smoke and compare the desktop and paired mobile UI against the main oracle. Verify the upgrade on a copy of a populated navigation database before publication.

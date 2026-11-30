@@ -47,176 +47,56 @@ describe("ACPConversationRepositoryWriter", () => {
     expect(repo.sessions.map((session) => session.id)).toEqual(["conversation:new"]);
   });
 
-  it("persists a title override that arrives while the initial conversation upsert is pending", async () => {
-    const firstUpsert = deferredPromise<ReturnType<typeof navState>>();
-    const jsonrpcCall = vi
-      .fn()
-      .mockReturnValueOnce(firstUpsert.promise)
-      .mockResolvedValueOnce(navState("hello"));
-    initializeHelperApi({
-      jsonrpcCall,
-      jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
-    });
-
+  it("adopts the helper title and recency without moving the chat out of its workspace", () => {
     const repo = new ACPConversationRepositoryWriter();
-    const upsertPromise = repo.upsertConversation("/workspace", {
-      id: "s-new",
-      sessionId: "s-new",
-      agentServer: DEFAULT_AGENT_SERVER,
-      cwd: "/workspace",
-      workingDirectories: ["/workspace"],
-      title: "Untitled Conversation",
+    const chat = {
+      ...navConversation("chat", "poolside"),
+      workspacePath: "CHAT",
+      cwd: "/state/chat",
+    };
+    repo.replaceConversations([chat]);
+    repo.setDraftTitle(chat.id, "preview");
+    const promoted = {
+      ...chat,
+      sessionId: "bound",
+      title: "hello",
       updatedAt: "2026-03-30T10:00:00Z",
-      source: "native_session",
-      readOnly: false,
-      errorMessage: null,
-      cancellationReason: null,
-      conversationId: null,
-      conversationKind: null,
-      agentId: null,
-      _meta: {},
+    };
+    repo.replaceConversations([promoted]);
+    expect(repo.getSession("bound")).toMatchObject({
+      title: "hello",
+      workspacePath: "CHAT",
+      updatedAt: promoted.updatedAt,
     });
+    repo.replaceConversations([{ ...promoted, nickname: "Renamed by user" }]);
+    expect(repo.getSession("bound")?.title).toBe("Renamed by user");
+  });
 
-    repo.updateSessionTitle("s-new", "hello");
-    firstUpsert.resolve(navState("Untitled Conversation"));
-    await upsertPromise;
-
-    expect(jsonrpcCall).toHaveBeenCalledTimes(2);
-    expect(jsonrpcCall).toHaveBeenLastCalledWith(
-      "camber/acpNav/upsertConversation",
-      expect.objectContaining({
-        conversation: expect.objectContaining({
-          sessionId: "s-new",
-          title: "hello",
-          workspacePath: "/workspace",
-        }),
-      }),
+  it("renames through the helper and displays its persisted nickname", async () => {
+    const renamed = {
+      ...navConversation("s-new", DEFAULT_AGENT_SERVER, "session"),
+      nickname: "Renamed session",
+    };
+    const jsonrpcCall = vi.fn(async (method: string) =>
+      method === "camber/acpNav/list" ? { conversations: [renamed] } : { seq: 1 },
     );
-    expect(repo.getSession("s-new", DEFAULT_AGENT_SERVER)?.title).toBe("hello");
-  });
-
-  it("keeps chat scope while persisting turn and generated-title updates", async () => {
-    const jsonrpcCall = vi.fn().mockImplementation((method: string, params: unknown) => {
-      if (method !== "camber/acpNav/upsertConversation") {
-        return Promise.resolve({ projects: [], conversations: [] });
-      }
-      const conversation = (params as { conversation: ReturnType<typeof navConversation> })
-        .conversation;
-      return Promise.resolve({ projects: [], conversations: [conversation] });
-    });
-    initializeHelperApi({
-      jsonrpcCall,
-      jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
-    });
+    initializeHelperApi({ jsonrpcCall, jsonrpcNotify: vi.fn() });
     const repo = new ACPConversationRepositoryWriter();
-    repo.replaceConversations([
-      {
-        ...navConversation("chat-1", DEFAULT_AGENT_SERVER, "session-1"),
-        workspacePath: "CHAT",
-        cwd: "/state/camber/chat-1",
-        workingDirectories: ["/state/camber/chat-1"],
-      },
-    ]);
-
-    repo.touchSession("chat-1");
-    await vi.waitFor(() => expect(jsonrpcCall).toHaveBeenCalledTimes(1));
-    repo.updateSessionTitle("chat-1", "Generated title");
-    await vi.waitFor(() => expect(jsonrpcCall).toHaveBeenCalledTimes(2));
-
-    for (const [, params] of jsonrpcCall.mock.calls) {
-      expect(params).toEqual(
-        expect.objectContaining({
-          conversation: expect.objectContaining({ workspacePath: "CHAT" }),
-        }),
-      );
-    }
-    expect(repo.sessions[0]?.workspacePath).toBe("CHAT");
-  });
-
-  it("keeps a user nickname ahead of a generated title override", async () => {
-    const jsonrpcCall = vi.fn().mockImplementation((method: string, params: unknown) => {
-      if (method === "camber/app/renameConversation") {
-        const { conversationId, name } = params as {
-          conversationId: string;
-          name: string;
-        };
-        return Promise.resolve({
-          projects: [],
-          conversations: [
-            {
-              ...navConversation(conversationId, DEFAULT_AGENT_SERVER),
-              title: "hello",
-              nickname: name,
-            },
-          ],
-        });
-      }
-      return Promise.resolve({ projects: [], conversations: [] });
-    });
-    initializeHelperApi({
-      jsonrpcCall,
-      jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
-    });
-    const repo = new ACPConversationRepositoryWriter();
-    repo.replaceConversations([
-      {
-        ...navConversation("s-new", DEFAULT_AGENT_SERVER),
-        title: "hello",
-      },
-    ]);
-    repo.updateSessionTitle("s-new", "hello");
-
-    await repo.renameConversation("s-new", "Renamed by user");
-
-    expect(repo.sessions[0]?.title).toBe("Renamed by user");
-    expect(repo.sessions[0]?.nickname).toBe("Renamed by user");
-  });
-
-  it("renames through the helper's shared app rename", async () => {
-    const jsonrpcCall = vi.fn().mockImplementation((method: string, params: unknown) => {
-      if (method === "camber/app/renameConversation") {
-        const { conversationId, name } = params as { conversationId: string; name: string };
-        // The helper decides whether the agent supports session rename and,
-        // if so, also sets the title and renames the agent session.
-        return Promise.resolve({
-          projects: [],
-          conversations: [
-            {
-              ...navConversation(conversationId, DEFAULT_AGENT_SERVER, "s-new"),
-              title: name,
-              nickname: name,
-            },
-          ],
-        });
-      }
-      return Promise.resolve({});
-    });
-    initializeHelperApi({
-      jsonrpcCall,
-      jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
-    });
-    const repo = new ACPConversationRepositoryWriter();
-    repo.replaceConversations([
-      {
-        ...navConversation("s-new", DEFAULT_AGENT_SERVER, "s-new"),
-        title: "Original",
-      },
-    ]);
-
+    repo.replaceConversations([{ ...renamed, nickname: "" }]);
     await repo.renameConversation("s-new", "  Renamed session ");
-
-    expect(jsonrpcCall).toHaveBeenCalledTimes(1);
-    expect(jsonrpcCall).toHaveBeenCalledWith("camber/app/renameConversation", {
-      conversationId: "s-new",
-      name: "Renamed session",
+    expect(jsonrpcCall).toHaveBeenCalledWith(
+      "camber/conversation/rename",
+      expect.objectContaining({ conversationId: "s-new", title: "Renamed session" }),
+    );
+    expect(repo.sessions[0]).toMatchObject({
+      title: "Renamed session",
+      nickname: "Renamed session",
     });
-    expect(repo.sessions[0]?.title).toBe("Renamed session");
-    expect(repo.sessions[0]?.nickname).toBe("Renamed session");
   });
 
   it("refreshes conversations when rename persistence fails", async () => {
     const jsonrpcCall = vi.fn().mockImplementation((method: string) => {
-      if (method === "camber/app/renameConversation") {
+      if (method === "camber/conversation/rename") {
         return Promise.reject(new Error("rename failed"));
       }
       if (method === "camber/acpNav/list") {
@@ -373,13 +253,10 @@ describe("ACPConversationRepositoryWriter", () => {
 
     await repo.archiveSession("/repo", "s-echo", "echo", "echo-conv");
 
-    expect(jsonrpcCall).toHaveBeenCalledTimes(1);
-    expect(jsonrpcCall).toHaveBeenCalledWith("camber/app/archiveConversation", {
-      workspacePath: "/repo",
-      conversationId: "echo-conv",
-      agentServer: "echo",
-      sessionId: "s-echo",
-    });
+    expect(jsonrpcCall).toHaveBeenCalledWith(
+      "camber/conversation/manage",
+      expect.objectContaining({ action: "archive", conversationId: "echo-conv" }),
+    );
   });
 
   it("archives a pending conversation without a session", async () => {
@@ -392,11 +269,10 @@ describe("ACPConversationRepositoryWriter", () => {
 
     await repo.archiveSession("/repo", null, "echo", "echo-pending");
 
-    expect(jsonrpcCall).toHaveBeenCalledWith("camber/app/archiveConversation", {
-      workspacePath: "/repo",
-      conversationId: "echo-pending",
-      agentServer: "echo",
-    });
+    expect(jsonrpcCall).toHaveBeenCalledWith(
+      "camber/conversation/manage",
+      expect.objectContaining({ action: "archive", conversationId: "echo-pending" }),
+    );
   });
 
   it("deletes through the helper's shared app delete", async () => {
@@ -414,16 +290,12 @@ describe("ACPConversationRepositoryWriter", () => {
     await repo.deleteConversation("echo-conv", "s-echo", "echo");
     await repo.deleteConversation("echo-pending", null, "echo");
 
-    expect(jsonrpcCall).toHaveBeenCalledTimes(2);
-    expect(jsonrpcCall).toHaveBeenNthCalledWith(1, "camber/app/deleteConversation", {
-      conversationId: "echo-conv",
-      agentServer: "echo",
-      sessionId: "s-echo",
-    });
-    expect(jsonrpcCall).toHaveBeenNthCalledWith(2, "camber/app/deleteConversation", {
-      conversationId: "echo-pending",
-      agentServer: "echo",
-    });
+    for (const conversationId of ["echo-conv", "echo-pending"]) {
+      expect(jsonrpcCall).toHaveBeenCalledWith(
+        "camber/conversation/manage",
+        expect.objectContaining({ action: "delete", conversationId }),
+      );
+    }
     expect(repo.sessions).toEqual([]);
   });
 
@@ -446,11 +318,8 @@ describe("ACPConversationRepositoryWriter", () => {
   });
 });
 
-describe.each(["legacy", "owned"] as const)("%s conversation draft projection", (driver) => {
-  const create = () =>
-    new ACPConversationRepositoryWriter(
-      driver === "owned" ? { snapshot: undefined, refresh: vi.fn() } : undefined,
-    );
+describe("conversation draft projection", () => {
+  const create = () => new ACPConversationRepositoryWriter();
   it("previews a draft title from typed text and falls back to 'New conversation' when empty", () => {
     const repo = create();
     repo.replaceConversations([
@@ -593,34 +462,11 @@ function deferredPromise<T>() {
   return { promise, resolve, reject };
 }
 
-// The helper's empty answer: app archive wraps the nav state, everything else
-// returns it directly.
-function emptyHelperResponse(method: string) {
-  const state = { projects: [], conversations: [] };
-  if (method === "camber/app/archiveConversation") {
-    return Promise.resolve({ state, archived: [], descendants: [] });
+function emptyHelperResponse(method: string, params: { commandId?: string }) {
+  if (method === "camber/conversation/manage") {
+    return Promise.resolve({ commandId: params.commandId, seq: 1 });
   }
-  return Promise.resolve(state);
-}
-
-function navState(title: string) {
-  return {
-    projects: [],
-    conversations: [
-      {
-        id: "s-new",
-        workspacePath: "/workspace",
-        agentServer: DEFAULT_AGENT_SERVER,
-        sessionId: "s-new",
-        cwd: "/workspace",
-        title,
-        updatedAt: "2026-03-30T10:00:00Z",
-        active: true,
-        archived: false,
-        workingDirectories: ["/workspace"],
-      },
-    ],
-  };
+  return Promise.resolve({ projects: [], conversations: [] });
 }
 
 function pendingNavState() {

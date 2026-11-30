@@ -62,9 +62,11 @@ type attachDelivery struct {
 	Event          attachEvent `json:"event"`
 }
 type attachClient struct {
-	base  string
-	token string
-	next  atomic.Int64
+	base       string
+	token      string
+	next       atomic.Int64
+	httpClient *http.Client
+	dialer     *websocket.Dialer
 }
 type attachTicketError struct {
 	status int
@@ -166,7 +168,7 @@ func newAttachClient() *attachClient {
 	if base == "" {
 		base = attachDefaultURL
 	}
-	return &attachClient{base: strings.TrimRight(base, "/"), token: os.Getenv("CAMBER_SERVE_TOKEN")}
+	return &attachClient{httpClient: http.DefaultClient, dialer: websocket.DefaultDialer, base: strings.TrimRight(base, "/"), token: os.Getenv("CAMBER_SERVE_TOKEN")}
 }
 func attachUUID() string {
 	var b [16]byte
@@ -186,7 +188,7 @@ func (c *attachClient) ticket(ctx context.Context) (string, error) {
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Content-Type", "application/json")
-	resp, e := http.DefaultClient.Do(req)
+	resp, e := c.httpClient.Do(req)
 	if e != nil {
 		return "", e
 	}
@@ -217,7 +219,7 @@ func (c *attachClient) connect(ctx context.Context) (*websocket.Conn, error) {
 	q := u.Query()
 	q.Set("ticket", ticket)
 	u.RawQuery = q.Encode()
-	conn, _, e := websocket.DefaultDialer.DialContext(ctx, u.String(), nil)
+	conn, _, e := c.dialer.DialContext(ctx, u.String(), nil)
 	return conn, e
 }
 func (c *attachClient) call(ctx context.Context, method string, params any, out *json.RawMessage) error {

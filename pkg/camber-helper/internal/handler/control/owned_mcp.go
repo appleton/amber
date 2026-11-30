@@ -201,6 +201,9 @@ func (d *OwnedSettings) RefreshConnectors(ctx context.Context, id string, reques
 		return false, err
 	}
 	key := "ownedConnectorRefresh/" + id
+	if !d.isWarm(id, *b) {
+		return false, d.s.nav.DeleteControlState(ctx, key)
+	}
 	if requested {
 		if err = d.s.nav.WriteControlState(ctx, key, b.LegID); err != nil {
 			return false, err

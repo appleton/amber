@@ -297,6 +297,8 @@ above).
 Same-agent children also inherit saved parent selections when the parent is
 not currently loaded.
 
+CLI mutations use the same helper turn executor as the desktop and paired phone.
+
 ## Read and follow output
 
 Send to an existing conversation and follow the response:

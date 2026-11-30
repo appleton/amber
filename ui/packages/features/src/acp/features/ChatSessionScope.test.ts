@@ -35,6 +35,25 @@ describe("ACPChatSessionScopeWriter", () => {
     expect(persistPendingConversation).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps an interrupt waiting for a form reply scoped to its original turn", async () => {
+    const session = {
+      ...mockSession("conversation:1", () => {}),
+      activeTurnStartIndex: 0,
+      cancel: vi.fn(),
+    };
+    const scope = new ACPChatSessionScopeWriter(mockRepo(session), () => "conversation:1");
+    let answered!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      answered = resolve;
+    });
+    const stopped = scope.cancel({ sendQueuedPrompt: true }, pending);
+    expect(session.cancel).not.toHaveBeenCalled();
+    session.activeTurnStartIndex = 4;
+    answered();
+    await stopped;
+    expect(session.cancel).not.toHaveBeenCalled();
+  });
+
   it("allows changing a staged handoff target", () => {
     const session = {
       ...mockSession("conversation:1", () => {}),
@@ -431,9 +450,9 @@ function mockSession(conversationId: string, send: () => void) {
   };
 }
 
-describe.each(["legacy", "owned"] as const)("%s pane scope", (driver) => {
+describe("pane scope", () => {
   it("keeps draft identity and focus with the corresponding pane when switching conversations", () => {
-    const repo = sessionRepositoryFixture(driver);
+    const repo = sessionRepositoryFixture();
     const a = repo.createSession("/a", "codex", "a");
     const b = repo.createSession("/b", "codex", "b");
     let selected = "a";

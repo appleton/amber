@@ -1,4 +1,3 @@
-import type { AnyMessage } from "@agentclientprotocol/sdk";
 import type { ColorTheme, FileIconTheme, ThemeRepository } from "@camber/components/providers";
 import {
   getUserMCPServersRepo,
@@ -9,16 +8,11 @@ import {
   type ACPProjectRepository,
   type ACPSession,
   type ACPSessionRepository,
-  type ACPTransport,
   type ACPWorktreeRepository,
   type LocalInferenceRepository,
 } from "@camber/features/acp";
 import type { ContextRepository } from "@camber/features/context";
-import type { ElicitationRepository } from "@camber/features/elicitation";
-import type { ACPApproval } from "@camber/helperapi";
 import {
-  type ACPElicitationOutput,
-  type ACPElicitationParams,
   type ACPNavDidChangeParams,
   type JSONRPCErrorCode,
   type JSONRPCErrorData,
@@ -32,7 +26,7 @@ import type {
   Keybindings,
   Language,
 } from "@camber/rpc";
-import type { Assistant, AssistantMessage, JSONRPCNotifyBatchResult } from "@camber/rpc/assistant";
+import type { Assistant, AssistantMessage } from "@camber/rpc/assistant";
 import type { RPCError } from "@camber/rpc/generics";
 import { focusPrompt } from "../../shared/Helpers";
 import { type AppStore } from "../store";
@@ -67,8 +61,6 @@ export class WebviewRPCServer implements Assistant {
     win: WebviewRPCListener,
     messageSender: WebViewRPCResponseSender,
     readonly appState: AppStore,
-    readonly elicitationRepo: ElicitationRepository,
-    readonly acpTransport: ACPTransport,
     readonly contextRepo: ContextRepository,
     readonly assistantTerminals: AssistantTerminalEventSink,
     readonly acpRepo?: ACPSessionRepository,
@@ -189,27 +181,8 @@ export class WebviewRPCServer implements Assistant {
     );
   };
 
-  elicitation = async (params: ACPElicitationParams): Promise<ACPElicitationOutput> => {
-    const output = await this.elicitationRepo.register(params);
-    return {
-      action: output.action,
-      content: output.content,
-    };
-  };
-
-  // Helper-owned pending approvals (permission prompts + elicitations)
-  // changed: reconcile the complete pushed set. This is how approval cards
-  // appear, and how they disappear once answered on ANY surface.
-  acpApprovalsDidChange(params: { pending: unknown[] }): void {
-    this.acpRepo?.reconcileApprovals((params.pending ?? []) as ACPApproval[]);
-  }
-
-  // The user's MCP connector store changed — possibly on another surface or in
-  // another app instance sharing it. Re-list the store (so any open connectors
-  // UI reflects it) and re-inject the set into every live agent session.
   mcpServersDidChange(): void {
     void getUserMCPServersRepo().load();
-    void this.acpRepo?.refreshMCPServersForAllSessions();
   }
 
   // The agent server store changed — on another surface, or through a
@@ -279,7 +252,6 @@ export class WebviewRPCServer implements Assistant {
   };
 
   acpAgentServerDidExit(params: { agentServer: string; error?: string }) {
-    this.acpTransport.disconnect?.(params.agentServer);
     this.acpRepo?.handleAgentServerDidExit(params.agentServer, params.error);
   }
 
@@ -307,30 +279,26 @@ export class WebviewRPCServer implements Assistant {
     this.assistantTerminals.terminalDidClose(params.terminalId);
   }
 
-  jsonrpcNotify(params: AnyMessage) {
-    this.acpTransport.receive(params);
-  }
-
-  jsonrpcNotifyBatch(params: AnyMessage[]): JSONRPCNotifyBatchResult {
-    // Keep the protocol stream ordered and synchronous within the batch. The
-    // session materializer's publishTranscript({ batched: true }) path then
-    // exposes reactive snapshots on a bounded, frame-aligned cadence, so
-    // receiving a native bridge batch never implies one DOM update per
-    // notification.
-    for (const [index, message] of params.entries()) {
-      try {
-        this.acpTransport.receive(message);
-      } catch (error) {
-        return {
-          applied: index,
-          error: error instanceof Error ? error.message : String(error),
-        };
-      }
-    }
-    return { applied: params.length };
-  }
-
-  jsonrpcRequest(params: any): Promise<any> {
-    return this.acpTransport.sendRequest(params);
+  jsonrpcNotify(payload: unknown) {
+    if (
+      !payload ||
+      typeof payload !== "object" ||
+      !("agentServer" in payload) ||
+      typeof payload.agentServer !== "string" ||
+      !("message" in payload)
+    )
+      return;
+    const message = payload.message;
+    if (
+      !message ||
+      typeof message !== "object" ||
+      !("method" in message) ||
+      (message.method !== "authenticate/update" && message.method !== "_authenticate/update") ||
+      !("params" in message) ||
+      !message.params ||
+      typeof message.params !== "object"
+    )
+      return;
+    this.acpRepo?.agents.handleAuthenticateUpdate({ ...message.params }, payload.agentServer);
   }
 }

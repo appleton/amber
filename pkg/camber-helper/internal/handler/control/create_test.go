@@ -202,7 +202,7 @@ func TestBypassConversationAcceptsItsOrigin(t *testing.T) {
 		addOriginated(t, s, savedDangerous)
 		_, err := dispatchAs(s, "tok-parent", "chat.steer", Args{ConversationID: "solo", Text: "go"})
 		require.NoError(t, err)
-		assert.Equal(t, []string{"steer"}, agent.callList())
+		assert.Equal(t, []string{"load", "set:mode", "steer"}, agent.callList())
 	})
 	t.Run("config set with the live bypass origin's token", func(t *testing.T) {
 		s, _ := tokenFixture(t, `{}`, true)

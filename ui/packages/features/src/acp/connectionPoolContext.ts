@@ -3,9 +3,7 @@ import type { ACPDebugAPI } from "./debugDump";
 
 export interface ACPConnectionPoolHandle {
   readonly debug: ACPDebugAPI;
-  /** Compatibility with legacy readiness consumers such as the quota button. */
-  connect(agentServer: string): Promise<unknown>;
-  ensureReady?(agentServer: string): Promise<void>;
+  ensureReady(agentServer: string): Promise<void>;
 }
 
 const [getACPConnectionPoolContext, setACPConnectionPoolContext] =

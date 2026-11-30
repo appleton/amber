@@ -84,8 +84,6 @@ const required = [
     "TestOwnedUpgradeFutureLedger",
     "TestOwnedFault",
     "TestOwnedFaultConsent",
-    "TestOwnedFaultMixedProtocol",
-    "TestOwnedFaultSealBatch",
   ]),
 ];
 if (values["go-results"]) {
@@ -100,9 +98,7 @@ if (values["go-results"]) {
 }
 if (values["fixture-results"]) {
   const results = JSON.parse(readFileSync(values["fixture-results"]));
-  const expected = ["off", "owned"].flatMap((mode) =>
-    ids.map((id) => ({ mode, id, outcome: "passed" })),
-  );
+  const expected = ids.map((id) => ({ id, outcome: "passed" }));
   assert.deepEqual(results, expected);
 }
 if (values["vitest-results"]) {

@@ -13,15 +13,10 @@ type NoSetters<T> = { readonly [K in keyof T]: T[K] };
 
 const ACP_BUNDLED_POOL_AGENT_SERVER = "poolside";
 const ACP_MCP_SETTINGS_CAPABILITY = "camber/mcp_settings";
-const ACP_MCP_SETTINGS_METHOD = "camber/acp/_poolside/mcp/settings";
-const ACP_MCP_SET_SERVER_DISABLED_METHOD = "camber/acp/_poolside/mcp/set_server_disabled";
 // Helper-side global toggle: writes ~/.config/camber/settings.yaml so a pool
 // connector is disabled across all workspaces, not just the active one (which is
 // all the agent's own set_server_disabled does).
 const MCP_SET_POOL_SERVER_DISABLED_METHOD = "camber/mcpServers/setPoolServerDisabled";
-const ACP_MCP_DELETE_SECRETS_METHOD = "camber/acp/_poolside/mcp/delete_secrets";
-const ACP_MCP_AUTHENTICATE_METHOD = "camber/acp/_poolside/mcp/authenticate";
-const ACP_MCP_SET_INPUT_VARIABLE_METHOD = "camber/acp/_poolside/mcp/set_input_variable";
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 
 const rawACPHostRpc = acpHostRpc as unknown as {
@@ -64,9 +59,6 @@ export class ACPMCPSettingsRepositoryWriter {
   localMCPServerNames = $state<string[]>([]);
   selectedServerName = $state<string | null>(null);
 
-  // Consecutive fetchSettings failures per agent. Used to recover from a stale
-  // config-probe session exactly once (then stop, to avoid a retry loop).
-  #fetchFailures = new Map<string, number>();
   #ownedFetch = 0;
 
   constructor(
@@ -125,9 +117,7 @@ export class ACPMCPSettingsRepositoryWriter {
   activeSettingsKey(): string | null {
     const params = this.#activeACPParams();
     if (!params || !this.#supportsMCPSettingsCapability()) return null;
-    if (this.#acp.agents.ownedServices)
-      return `owned:${params.agentServer}:${params.conversationId}:${params.sessionId}`;
-    return `acp:${params.agentServer}:${params.sessionId}`;
+    return `owned:${params.agentServer}:${params.conversationId}:${params.sessionId}`;
   }
 
   // The desktop connectors view shares a webview with the active chat, so its
@@ -192,9 +182,7 @@ export class ACPMCPSettingsRepositoryWriter {
     }
 
     const fetchId = ++this.#ownedFetch;
-    const current = () =>
-      !this.#acp.agents.ownedServices ||
-      (fetchId === this.#ownedFetch && this.#sameConversation(params));
+    const current = () => fetchId === this.#ownedFetch && this.#sameConversation(params);
     this.isLoading = true;
     this.error = null;
     this.variableValues = {};
@@ -202,19 +190,13 @@ export class ACPMCPSettingsRepositoryWriter {
     this.disabledState = {};
 
     try {
-      const result = this.#acp.agents.ownedServices
-        ? await readOwnedMCPSettings(this.#acp.agents.ownedServices, params)
-        : ((await rawACPHostRpc.jsonrpc(ACP_MCP_SETTINGS_METHOD, {
-            agentServer: params.agentServer,
-            sessionId: params.sessionId,
-          })) as ACPMCPSettingsOutput | null);
+      const result = await readOwnedMCPSettings(this.#acp.agents.ownedServices, params);
 
       if (!current()) return;
       this.servers = result?.mcpServers ?? [];
       this.allowCustomMCPServers = result?.allowCustomMCPServers ?? true;
       this.hasLocalMCPServers = result?.hasLocalMCPServers ?? false;
       this.localMCPServerNames = result?.localMCPServerNames ?? [];
-      this.#fetchFailures.delete(params.agentServer);
     } catch (e) {
       if (!current()) return;
       if (isMethodNotFoundError(e)) {
@@ -226,18 +208,8 @@ export class ACPMCPSettingsRepositoryWriter {
       this.allowCustomMCPServers = true;
       this.hasLocalMCPServers = false;
       this.localMCPServerNames = [];
-
-      // A config-probe session can go stale (e.g. evicted after switching
-      // agents), failing every fetch with no recovery — starting a new *chat*
-      // doesn't recreate the *probe*. Forget the stale probe once so the next
-      // ensure builds a fresh one; cap at a single auto-retry to avoid a loop.
-      const failures = (this.#fetchFailures.get(params.agentServer) ?? 0) + 1;
-      this.#fetchFailures.set(params.agentServer, failures);
-      if (!this.#acp.agents.ownedServices && failures <= 1) {
-        this.#acp.agents.forgetConfigProbe(params.agentServer);
-      }
     } finally {
-      if (!this.#acp.agents.ownedServices || fetchId === this.#ownedFetch) this.isLoading = false;
+      if (fetchId === this.#ownedFetch) this.isLoading = false;
     }
   }
 
@@ -359,55 +331,32 @@ export class ACPMCPSettingsRepositoryWriter {
 
   #sameConversation(params: ACPMCPParams): boolean {
     return (
-      !this.#acp.agents.ownedServices ||
-      (params.conversationId === this.#activeACPParams()?.conversationId &&
-        params.agentServer === this.#activeACPParams()?.agentServer)
+      params.conversationId === this.#activeACPParams()?.conversationId &&
+      params.agentServer === this.#activeACPParams()?.agentServer
     );
   }
 
   async #change(params: ACPMCPParams, operation: ConversationMCPOperation): Promise<void> {
-    if (this.#acp.agents.ownedServices) {
-      const commandId = crypto.randomUUID();
-      const ack = await this.#acp.agents.ownedServices!.mcpChange({
-        ...settingsTarget(params),
-        commandId,
-        operation,
-      });
-      if (ack.commandId !== commandId) throw new Error("Mismatched MCP command acknowledgement");
-      return;
-    }
-    const methods = {
-      setServerDisabled: ACP_MCP_SET_SERVER_DISABLED_METHOD,
-      deleteSecrets: ACP_MCP_DELETE_SECRETS_METHOD,
-      authenticate: ACP_MCP_AUTHENTICATE_METHOD,
-      setInputVariable: ACP_MCP_SET_INPUT_VARIABLE_METHOD,
-    };
-    const { type, ...fields } = operation;
-    await rawACPHostRpc.jsonrpc(methods[type], { ...params, ...fields });
+    const commandId = crypto.randomUUID();
+    const ack = await this.#acp.agents.ownedServices.mcpChange({
+      ...settingsTarget(params),
+      commandId,
+      operation,
+    });
+    if (ack.commandId !== commandId) throw new Error("Mismatched MCP command acknowledgement");
   }
 
   #activeACPParams(): ACPMCPParams | null {
     const activeSession = this.#activeSession();
     const agentServer = activeSession?.agentServer ?? this.#activeAgentServer();
-    if (this.#acp.agents.ownedServices) {
-      const conversationId =
-        activeSession?.conversationId ??
-        (activeSession?.sessionId
-          ? this.#acp.getSessionById(activeSession.sessionId, agentServer)?.conversationId
-          : null);
-      return conversationId
-        ? { agentServer, conversationId, sessionId: activeSession?.sessionId ?? "" }
-        : { agentServer, sessionId: "" };
-    }
-    const sessionId =
-      activeSession?.sessionId ??
-      this.#acp.agents.configProbeSessionIdsByAgentServer[agentServer] ??
-      null;
-    if (!sessionId) return null;
-    return {
-      agentServer,
-      sessionId,
-    };
+    const conversationId =
+      activeSession?.conversationId ??
+      (activeSession?.sessionId
+        ? this.#acp.getSessionById(activeSession.sessionId, agentServer)?.conversationId
+        : null);
+    return conversationId
+      ? { agentServer, conversationId, sessionId: activeSession?.sessionId ?? "" }
+      : { agentServer, sessionId: "" };
   }
 
   #supportsMCPSettingsCapability(): boolean {
@@ -438,19 +387,11 @@ export class ACPMCPSettingsRepositoryWriter {
 // whose own config probe runs a different model and can't read it. Returns null
 // when the value is unknown (non-pool agent, older helper, or the fetch failed).
 export async function fetchAllowCustomMCPServers(
-  agentServer: string,
-  sessionId: string,
-  owned?: { services: Pick<OwnedAgentServices, "mcpSettings">; conversationId: string },
+  services: Pick<OwnedAgentServices, "mcpSettings">,
+  conversationId: string,
 ): Promise<boolean | null> {
   try {
-    if (owned)
-      return (await owned.services.mcpSettings({ conversationId: owned.conversationId }))
-        .allowCustomMCPServers;
-    const result = (await rawACPHostRpc.jsonrpc(ACP_MCP_SETTINGS_METHOD, {
-      agentServer,
-      sessionId,
-    })) as { allowCustomMCPServers?: boolean } | null;
-    return result?.allowCustomMCPServers ?? null;
+    return (await services.mcpSettings({ conversationId })).allowCustomMCPServers;
   } catch {
     // Method missing (older helper) or non-pool agent — treat as unknown.
     return null;

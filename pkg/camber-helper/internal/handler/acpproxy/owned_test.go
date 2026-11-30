@@ -33,7 +33,7 @@ func TestOwnedCaptureBeforeSDKRewrite(t *testing.T) {
 	sdk, err := io.ReadAll(reader)
 	require.NoError(t, err)
 	assert.Contains(t, string(sdk), compactionTransportMethod)
-	release, err := h.beginSessionLoad(t.Context(), "agent", "s", "control")
+	release, err := h.beginSessionLoad(t.Context(), "agent", "s")
 	require.NoError(t, err)
 	require.NoError(t, h.captureOwnedFrame("agent", []byte(compaction)))
 	release()

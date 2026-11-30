@@ -55,7 +55,7 @@ func TestScenarioStrictSequence(t *testing.T) {
 func TestFixtureHelperScenarios(t *testing.T) {
 	mode := os.Getenv("CAMBER_PARITY_HELPER_TEST")
 	if mode == "" {
-		t.Skip("set CAMBER_PARITY_HELPER_TEST=off, owned or both for the real helper matrix")
+		t.Skip("set CAMBER_PARITY_HELPER_TEST=owned for the real helper matrix")
 	}
 	// The JS driver shares the JSON cases with the fixture executable and runs
 	// the real stdio helper. Failure output includes the per-mode evidence path.

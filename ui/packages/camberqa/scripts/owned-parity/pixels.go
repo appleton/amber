@@ -30,7 +30,7 @@ func main() {
 	for _, path := range images {
 		name := filepath.Base(path)
 		before := decode(path)
-		for _, mode := range []string{"branch-off", "branch-on"} {
+		for _, mode := range []string{"branch-on"} {
 			other := filepath.Join(root, mode, name)
 			if _, err := os.Stat(other); os.IsNotExist(err) {
 				continue

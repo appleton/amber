@@ -2,10 +2,13 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 
 	"github.com/tliron/glsp"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpproxy"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/ownedwriter"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
@@ -77,7 +80,23 @@ func (h *CamberHandler) ACPNavRemoveProject(ctx context.Context, req *methods.AC
 }
 
 func (h *CamberHandler) ACPNavRemoveWorktree(ctx context.Context, req *methods.ACPNavRemoveWorktreeParams, gCtx *glsp.Context) (methods.ACPNavState, error) {
-	return h.acpNavHandler.RemoveWorktree(ctx, req, gCtx)
+	mode := h.desktopOwned.Load()
+	origin := methods.ClientOriginFromContext(ctx)
+	if mode == nil || (origin != methods.PrimaryClientOrigin && !strings.HasPrefix(origin, "remote:")) {
+		return methods.ACPNavState{}, conversationError(methods.ConversationReasonForbidden)
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return methods.ACPNavState{}, err
+	}
+	source := h.globalSource(ctx, origin, "navigation", mode.instance, "")
+	reply, err := mode.writer.Call(ctx, ownedwriter.Request{Source: source, Method: methods.ACPNavRemoveWorktreeMethod, Params: raw})
+	if err != nil {
+		return methods.ACPNavState{}, err
+	}
+	var state methods.ACPNavState
+	err = json.Unmarshal(reply, &state)
+	return h.acpNavStateForHost(state), err
 }
 
 // invalidateFileSearchAfterACPNavChange is acpnav's projects-changed hook, so

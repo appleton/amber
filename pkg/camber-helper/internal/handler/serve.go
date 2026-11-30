@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -46,6 +45,12 @@ func Serve(parent context.Context, opts ServeOptions) error {
 	if err != nil {
 		return err
 	}
+	// Hold the same election lock used by a desktop sidecar opening this database.
+	releaseWriter, err := lockServeFile(navPath + ".owned.lock")
+	if err != nil {
+		return err
+	}
+	defer releaseWriter()
 	const navEnv = "CAMBER_ACP_NAV_DB_PATH"
 	previousNavPath, hadNavPath := os.LookupEnv(navEnv)
 	if err := os.Setenv(navEnv, navPath); err != nil {
@@ -105,8 +110,7 @@ func Serve(parent context.Context, opts ServeOptions) error {
 
 func (h *CamberHandler) prepareOwnedDriver(ctx context.Context, opts *ServeOptions) error {
 	if h.ownedDriver == nil {
-		slog.Warn("serve: owned session driver unavailable, skipping recovery and seed")
-		return nil
+		return errors.New("standalone conversation driver unavailable")
 	}
 	if err := h.ownedDriver.RecoverOwned(ctx); err != nil {
 		return pkgerrors.Wrap(err, "recover owned conversations")
@@ -165,16 +169,20 @@ func lockServeStateDir(path string) (string, func(), error) {
 		return "", nil, pkgerrors.New("--state-dir must be a private directory (mode 0700)")
 	}
 
-	lockPath := filepath.Join(dir, ".camber-serve.lock")
+	release, err := lockServeFile(filepath.Join(dir, ".camber-serve.lock"))
+	return dir, release, err
+}
+
+func lockServeFile(lockPath string) (func(), error) {
 	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
-		return "", nil, pkgerrors.Wrap(err, "open serve state lock")
+		return nil, pkgerrors.Wrap(err, "open serve lock")
 	}
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = file.Close()
-		return "", nil, pkgerrors.Wrap(err, "lock serve state directory")
+		return nil, pkgerrors.Wrap(err, "acquire serve lock")
 	}
-	return dir, func() { _ = file.Close() }, nil
+	return func() { _ = file.Close() }, nil
 }
 
 func prepareServeNavDB(dir string) (string, error) {

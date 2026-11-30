@@ -68,7 +68,6 @@ it("hydrates cached options and coalesces refreshes without opening an ACP conne
   expect(agents.supportsSteering("poolside")).toBe(true);
   expect(agents.authMethodsForAgent("poolside")[0]?.id).toBe("login");
   expect(agents.installedVersionFor("poolside")).toBe("1.0.0");
-  expect(agents.connectionFor("poolside")).toBeNull();
 });
 
 it("ignores late snapshots across revisions and helper reconnects", async () => {

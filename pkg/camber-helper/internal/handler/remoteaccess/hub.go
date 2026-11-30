@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
-	"sync/atomic"
 
 	"github.com/tliron/glsp"
 
@@ -19,10 +18,7 @@ const PrimaryOrigin = "primary"
 
 // notifyQueueSize bounds the per-remote-client notification queue. A remote
 // client that cannot drain this many notifications is dropped rather than
-// letting it stall helper -> client traffic. Sized so a resume replay burst
-// (sessionLogMaxReplay, half of this) plus concurrent live traffic fits: an
-// agent streams ~50-100 session/update chunks per second, so the replay half
-// covers several seconds of mid-turn disconnection.
+// letting it stall other clients.
 const notifyQueueSize = 1024
 
 type notifyMsg struct {
@@ -82,7 +78,6 @@ func (c *remoteClient) run(notify glsp.NotifyFunc) {
 // requests stay on their originating connection; anything every surface must
 // see travels as pushed state (nav didChange, approvals didChange) instead.
 type Hub struct {
-	owned         atomic.Bool
 	mu            sync.Mutex
 	primaryNotify glsp.NotifyFunc
 	remotes       map[string]*remoteClient
@@ -92,12 +87,9 @@ func NewHub() *Hub {
 	return &Hub{remotes: map[string]*remoteClient{}}
 }
 
-// UseOwnedDelivery disables legacy transcript and pending-card delivery once
-// the negotiated subscription endpoints own these events.
-func (h *Hub) UseOwnedDelivery() { h.owned.Store(true) }
-
-func (h *Hub) legacyDelivery(method string) bool {
-	return h.owned.Load() && (method == methods.JSONRPCNotifyMethod || method == methods.ACPApprovalsDidChangeMethod)
+// Transcript and approval delivery is scoped to durable conversation subscriptions.
+func sessionBridgeMethod(method string) bool {
+	return method == methods.JSONRPCNotifyMethod || method == methods.ACPApprovalsDidChangeMethod
 }
 
 // SetPrimary records the primary connection's raw notify function. Call this
@@ -123,10 +115,6 @@ func (h *Hub) RegisterRemote(id string, notify glsp.NotifyFunc, drop func()) fun
 	h.mu.Unlock()
 	go client.run(notify)
 
-	// Pending approvals reach late joiners as state: the client pulls
-	// camber/acp/approvals/list after connecting and reconciles by key, so
-	// there is no per-connection re-delivery (and no duplicate prompts).
-
 	return func() {
 		h.mu.Lock()
 		delete(h.remotes, id)
@@ -143,25 +131,13 @@ func (h *Hub) RemoteCount() int {
 
 // WrapNotify returns a NotifyFunc that first notifies the originating
 // connection, then relays the notification to every other live client.
-//
-// The NotifyOthersMethod sentinel inverts that: the wrapped payload goes to
-// every client EXCEPT the origin. Handlers use it for actions the origin
-// already rendered locally (e.g. the user message of a prompt).
 func (h *Hub) WrapNotify(originID string, orig glsp.NotifyFunc) glsp.NotifyFunc {
 	return func(ctx context.Context, method string, params any) error {
-		if h.legacyDelivery(method) {
+		if sessionBridgeMethod(method) {
 			return nil
 		}
 		if method == methods.ConversationDidAppendMethod {
 			return errors.New("remoteaccess: conversation delivery requires a subscription endpoint")
-		}
-		if method == methods.NotifyOthersMethod {
-			relay, ok := params.(methods.NotifyOthersParams)
-			if !ok {
-				return errors.New("remoteaccess: NotifyOthersMethod requires methods.NotifyOthersParams")
-			}
-			h.fanOutNotify(originID, relay.Method, relay.Params)
-			return nil
 		}
 		err := orig(ctx, method, params)
 		h.fanOutNotify(originID, method, params)
@@ -170,7 +146,7 @@ func (h *Hub) WrapNotify(originID string, orig glsp.NotifyFunc) glsp.NotifyFunc 
 }
 
 func (h *Hub) fanOutNotify(originID string, method string, params any) {
-	if method == methods.ConversationDidAppendMethod || h.legacyDelivery(method) {
+	if method == methods.ConversationDidAppendMethod || sessionBridgeMethod(method) {
 		return
 	}
 	h.mu.Lock()
@@ -199,7 +175,7 @@ func (h *Hub) fanOutNotify(originID string, method string, params any) {
 // didChange set) that must reach every surface, including the one that
 // triggered the underlying change.
 func (h *Hub) NotifyAll(method string, params any) {
-	if method == methods.ConversationDidAppendMethod || h.legacyDelivery(method) {
+	if method == methods.ConversationDidAppendMethod || sessionBridgeMethod(method) {
 		return
 	}
 	h.mu.Lock()
@@ -230,7 +206,7 @@ func (h *Hub) NotifyRemotes(method string, params any) {
 // excludeID. The SessionLog calls this under its own lock so a Resume replay
 // and subsequent live events cannot interleave out of order per client.
 func (h *Hub) enqueueRemotesExcept(excludeID string, msg notifyMsg) {
-	if msg.method == methods.ConversationDidAppendMethod || h.legacyDelivery(msg.method) {
+	if msg.method == methods.ConversationDidAppendMethod || sessionBridgeMethod(msg.method) {
 		return
 	}
 	h.mu.Lock()
@@ -246,7 +222,7 @@ func (h *Hub) enqueueRemotesExcept(excludeID string, msg notifyMsg) {
 // enqueueTo queues a notification for one remote client, reporting whether
 // the client is still registered.
 func (h *Hub) enqueueTo(id string, msg notifyMsg) bool {
-	if h.legacyDelivery(msg.method) {
+	if sessionBridgeMethod(msg.method) {
 		return false
 	}
 	h.mu.Lock()
@@ -261,7 +237,7 @@ func (h *Hub) enqueueTo(id string, msg notifyMsg) bool {
 
 // NotifyPrimary sends a notification to the primary connection only.
 func (h *Hub) NotifyPrimary(ctx context.Context, method string, params any) {
-	if h.legacyDelivery(method) {
+	if sessionBridgeMethod(method) {
 		return
 	}
 	h.mu.Lock()
@@ -276,8 +252,7 @@ func (h *Hub) NotifyPrimary(ctx context.Context, method string, params any) {
 }
 
 // NotifyClient delivers a notification to exactly one client (primary or
-// remote), bypassing fan-out. Used to scope session/load replay traffic to
-// the client that requested the load.
+// remote), bypassing fan-out for endpoint-specific updates such as debug capture.
 func (h *Hub) NotifyClient(originID string, method string, params any) {
 	if originID == PrimaryOrigin {
 		h.NotifyPrimary(context.Background(), method, params)
@@ -289,8 +264,7 @@ func (h *Hub) NotifyClient(originID string, method string, params any) {
 }
 
 // NotifyOwnedAuthProgress sends only this request's ephemeral ACP login
-// update to its authenticated paired connection. Ordinary legacy ACP relay
-// stays suppressed on owned connections.
+// update to its authenticated paired connection.
 func (h *Hub) NotifyOwnedAuthProgress(origin, agent string, params json.RawMessage) {
 	h.mu.Lock()
 	client := h.remotes[origin]

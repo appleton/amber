@@ -1,19 +1,13 @@
 import type {
   AgentCapabilities,
   AvailableCommand,
-  ClientSideConnection,
   Implementation,
   InitializeResponse,
   PromptCapabilities,
   SessionConfigOption,
-  SessionId,
   SessionModeState,
-  SessionNotification,
 } from "@agentclientprotocol/sdk";
 import {
-  camberAcpNavGetConfigCache,
-  camberAcpNavUpsertConfigCache,
-  camberAcpSessionClose,
   camberAppInstallAgentServer,
   camberAppRemoveAgentServer,
   camberAppSetAgentDefaultConfigOption,
@@ -37,26 +31,17 @@ import {
   resolveAgentServers,
 } from "../agentServers";
 import { parseAuthMethods, type ACPAuthMethod } from "../authMethods";
-import {
-  ACPTransportNotConfiguredError,
-  normalizeACPError,
-  type ACPSessionRepositoryError,
-} from "../errors";
+import { normalizeACPError, type ACPSessionRepositoryError } from "../errors";
 import { appState } from "../hostAdapter";
 import type { HelperAPIClient } from "../hostRpc";
+import { mergeLocalInferenceModelConfigOptions } from "../localInferenceModelOptions";
 import {
-  mergeLocalInferenceModelConfigOptions,
-  preserveLocalInferenceModelConfigOptionForAgent,
-} from "../localInferenceModelOptions";
-import type { OwnedAgentServices, OwnedAgentSnapshot } from "../owned/agentServices";
-import {
-  findModeConfigOption,
-  isAuthRequiredError,
-  syncModeFromConfigOptions,
-  updateConfigOptionValue,
-  updateSessionModeValue,
-} from "./Session.svelte";
-import { currentConfigSelections, mergeConfigSelections } from "./session/configOptions";
+  ownedAgentServices,
+  type OwnedAgentServices,
+  type OwnedAgentSnapshot,
+} from "../owned/agentServices";
+import { isAuthRequiredError } from "./Session.svelte";
+import { mergeConfigSelections } from "./session/configOptions";
 import {
   sessionSteeringTransport,
   supportsSessionSteering,
@@ -71,27 +56,10 @@ import {
 // short enough that agent-side changes appear within minutes.
 const AGENT_CONFIG_FRESH_MS = 10 * 60 * 1000;
 
-// Grace period before a superseded config probe's agent-side session is
-// closed. MCP-settings RPCs resolve their sessionId from the probe map before
-// calling (including `_poolside/mcp/authenticate`, which spans a browser OAuth
-// round-trip that typically completes right around the window-focus event
-// that triggers rotation); an immediate close would fail those calls, so give
-// in-flight requests time to drain against the old session first.
-const SUPERSEDED_PROBE_CLOSE_DELAY_MS = 60 * 1000;
-
 // Backoff after a failed probe. Failures record no freshness, so without this
 // every window focus would retry a broken agent — reconnecting, respawning the
 // subprocess, and (for quiet refreshes) doing it invisibly.
 const AGENT_CONFIG_FAILURE_BACKOFF_MS = 2 * 60 * 1000;
-
-export interface ACPConnectionProvider {
-  connect(agentServer: string): Promise<{
-    conn: ClientSideConnection;
-    initializeResponse: InitializeResponse;
-  }>;
-  disconnect?(agentServer: string): void;
-  restart?(agentServer: string): Promise<void>;
-}
 
 export interface ACPConfigCacheEntry {
   agentServer: string;
@@ -123,10 +91,6 @@ export interface ACPAgentServerConfigurationChange {
 
 export type ACPAuthenticationProbeResult = "authenticated" | "pending" | "failed";
 
-interface ACPConnectionOptions {
-  surfaceErrors?: boolean;
-}
-
 /**
  * Per-agent runtime state and connection lifecycle. Distinct from
  * AcpAgentServersRepository (which manages the *configuration* of which
@@ -141,7 +105,7 @@ interface ACPConnectionOptions {
  * calls into this class for the agent-side work.
  */
 export class ACPAgentRepository {
-  constructor(readonly ownedServices?: OwnedAgentServices) {}
+  constructor(readonly ownedServices: OwnedAgentServices = ownedAgentServices) {}
 
   #agentRevisions = new Map<string, { requested: number; applied: number }>();
   #ownedReady = $state.raw<Record<string, boolean>>({});
@@ -164,7 +128,6 @@ export class ACPAgentRepository {
   }
 
   async readOwnedAgentState(agentServer: string, minRevision = 0): Promise<void> {
-    if (!this.ownedServices) return;
     agentServer = normalizeAgentServerName(agentServer);
     const revision = this.#revisionFor(agentServer);
     const service = this.ownedServices;
@@ -187,7 +150,7 @@ export class ACPAgentRepository {
   }
 
   applyOwnedOverviewState(state: OwnedAgentSnapshot) {
-    if (!this.ownedServices || this.configCacheRefreshes.has(state.agentServer)) return;
+    if (this.configCacheRefreshes.has(state.agentServer)) return;
     const revision = this.#revisionFor(state.agentServer);
     if (revision.applied >= state.revision) return;
     this.#applyOwnedState(state.agentServer, state, true);
@@ -264,12 +227,6 @@ export class ACPAgentRepository {
     }
   }
 
-  connectionPool: ACPConnectionProvider | null = null;
-
-  // Live connections keyed by agent server. Callers must ask for the agent
-  // they are operating on instead of relying on a repository-global cursor.
-  connectionsByAgentServer = $state.raw<Record<string, ClientSideConnection>>({});
-
   // initialize() responses keyed by agentServer.
   initializeResponses = $state.raw<Record<string, InitializeResponse>>({});
 
@@ -298,7 +255,6 @@ export class ACPAgentRepository {
   // Whether a given in-flight refresh suppresses error banners. Keyed by the
   // refresh itself so a loud caller can tell it must not reuse a quiet one.
   configRefreshQuiet = new WeakMap<Promise<void>, boolean>();
-  configProbeSessionIds = new Map<string, SessionId>();
   // When the agent last reported config (probe response, probe streaming
   // update, or a real session/new). Drives the ensureConfigProbe TTL; not
   // persisted, so every app run starts with one probe.
@@ -312,23 +268,10 @@ export class ACPAgentRepository {
   // agent-side default from ever reaching the UI.
   userConfigSelections = new Map<string, Map<string, string | boolean>>();
   userModeSelections = new Map<string, string>();
-  // Superseded probe sessions awaiting their close drain window, kept so a
-  // webview teardown that eats the timer doesn't strand them forever.
-  pendingProbeCloses = new Map<string, Set<SessionId>>();
-  // Reactive mirror of configProbeSessionIds so consumers (e.g. the MCP
-  // settings repo) can $derive off it. The Map above isn't reactive; this
-  // is the read surface for code that needs to track changes.
-  configProbeSessionIdsByAgentServer = $state.raw<Record<string, SessionId>>({});
-
   // Connection / agent-level error surface (auth required, transport
   // failures, agent crash). Per-session errors live on ACPSession.promptError.
   nonSessionError = $state.raw<ACPSessionRepositoryError | null>(null);
   nonSessionErrorAgentServer = $state<string | null>(null);
-
-  setConnectionPool(connectionPool: ACPConnectionProvider): void {
-    this.connectionPool = connectionPool;
-    this.connectionsByAgentServer = {};
-  }
 
   setHelperApiClient(client: HelperAPIClient): void {
     initializeHelperApi(client);
@@ -358,26 +301,12 @@ export class ACPAgentRepository {
     return this.configCacheByAgentServer[agentServer]?.agentInfo?.version ?? null;
   }
 
-  setConnection(agentServer: string, conn: ClientSideConnection): void {
-    agentServer = normalizeAgentServerName(agentServer);
-    this.connectionsByAgentServer = {
-      ...this.connectionsByAgentServer,
-      [agentServer]: conn,
-    };
-  }
-
-  connectionFor(agentServer: string): ClientSideConnection | null {
-    return this.connectionsByAgentServer[normalizeAgentServerName(agentServer)] ?? null;
-  }
-
   isConnectedTo(agentServer: string): boolean {
-    if (this.ownedServices) return !!this.#ownedReady[normalizeAgentServerName(agentServer)];
-    return this.connectionFor(agentServer) !== null;
+    return !!this.#ownedReady[normalizeAgentServerName(agentServer)];
   }
 
   hasConnections(): boolean {
-    if (this.ownedServices) return Object.values(this.#ownedReady).some(Boolean);
-    return Object.keys(this.connectionsByAgentServer).length > 0;
+    return Object.values(this.#ownedReady).some(Boolean);
   }
 
   capabilitiesFor(agentServer: string): AgentCapabilities | null {
@@ -416,80 +345,6 @@ export class ACPAgentRepository {
     this.nonSessionError = null;
   }
 
-  clearAllNonSessionErrors(): void {
-    this.nonSessionErrorAgentServer = null;
-    this.nonSessionError = null;
-  }
-
-  /**
-   * Try to open / re-open a connection to `agentServer`. Updates
-   * initializeResponses and the per-agent connection slot on success.
-   */
-  async connectServer(
-    agentServer: string,
-    options: ACPConnectionOptions = {},
-  ): Promise<ClientSideConnection | null> {
-    agentServer = normalizeAgentServerName(agentServer);
-    if (this.ownedServices) {
-      await this.ensureConfigProbe(agentServer, "/", { quiet: !options.surfaceErrors });
-      return null;
-    }
-    if (!this.connectionPool) {
-      if (options.surfaceErrors) {
-        this.setNonSessionError(agentServer, new ACPTransportNotConfiguredError());
-      }
-      return null;
-    }
-
-    try {
-      const { conn, initializeResponse } = await this.connectionPool.connect(agentServer);
-      this.initializeResponses = {
-        ...this.initializeResponses,
-        [agentServer]: initializeResponse,
-      };
-      this.setConnection(agentServer, conn);
-      if (options.surfaceErrors) {
-        this.clearNonSessionError(agentServer);
-      }
-      return conn;
-    } catch (e) {
-      if (options.surfaceErrors) {
-        this.setNonSessionError(agentServer, normalizeACPError(e));
-      }
-      return null;
-    }
-  }
-
-  async activate(agentServer: string): Promise<ClientSideConnection | null> {
-    agentServer = normalizeAgentServerName(agentServer);
-    return this.connectServer(agentServer, { surfaceErrors: true });
-  }
-
-  async useAgentServer(agentServer: string): Promise<ClientSideConnection | null> {
-    return this.activate(agentServer);
-  }
-
-  async connect(): Promise<ClientSideConnection | null> {
-    return this.useAgentServer(this.defaultAgentServer);
-  }
-
-  async connectConfiguredServers(): Promise<ClientSideConnection | null> {
-    if (!this.ownedServices && !this.connectionPool) {
-      this.setNonSessionError(this.defaultAgentServer, new ACPTransportNotConfiguredError());
-      return null;
-    }
-    this.clearAllNonSessionErrors();
-    let defaultConn: ClientSideConnection | null = null;
-    for (const agentServer of this.agentServerNames) {
-      const isDefault = agentServer === this.defaultAgentServer;
-      const conn = await this.connectServer(agentServer, { surfaceErrors: isDefault });
-      if (isDefault) {
-        defaultConn = conn;
-      }
-    }
-    return defaultConn;
-  }
-
   markAuthRequired(agentServer: string): void {
     agentServer = normalizeAgentServerName(agentServer);
     if (this.authRequiredFor[agentServer]) return;
@@ -514,15 +369,10 @@ export class ACPAgentRepository {
   async authenticate(methodId: string, agentServer = this.defaultAgentServer): Promise<void> {
     agentServer = normalizeAgentServerName(agentServer);
     if (this.authInProgressFor[agentServer]) return;
-    const conn = this.ownedServices
-      ? null
-      : await this.connectServer(agentServer, { surfaceErrors: true });
-    if (!this.ownedServices && !conn) return;
 
     this.authInProgressFor = { ...this.authInProgressFor, [agentServer]: true };
     try {
-      if (this.ownedServices) await this.#agentOperation("authenticate", agentServer, methodId);
-      else await conn!.authenticate({ methodId });
+      await this.#agentOperation("authenticate", agentServer, methodId);
       this.clearAuthRequired(agentServer);
       this.clearNonSessionError(agentServer);
     } catch (e) {
@@ -540,15 +390,10 @@ export class ACPAgentRepository {
   ): Promise<ACPAuthenticationProbeResult> {
     agentServer = normalizeAgentServerName(agentServer);
     if (this.authInProgressFor[agentServer]) return "pending";
-    const conn = this.ownedServices
-      ? null
-      : await this.connectServer(agentServer, { surfaceErrors: true });
-    if (!this.ownedServices && !conn) return "failed";
 
     this.authInProgressFor = { ...this.authInProgressFor, [agentServer]: true };
     try {
-      if (this.ownedServices) await this.#agentOperation("authenticate", agentServer, methodId);
-      else await conn!.authenticate({ methodId });
+      await this.#agentOperation("authenticate", agentServer, methodId);
       this.clearAuthRequired(agentServer);
       this.clearNonSessionError(agentServer);
       return "authenticated";
@@ -570,16 +415,11 @@ export class ACPAgentRepository {
 
   async logout(agentServer = this.defaultAgentServer): Promise<void> {
     agentServer = normalizeAgentServerName(agentServer);
-    if (this.authInProgressFor[agentServer]) return;
-    const conn = this.ownedServices
-      ? null
-      : await this.connectServer(agentServer, { surfaceErrors: true });
-    if ((!this.ownedServices && !conn) || !this.supportsLogout(agentServer)) return;
+    if (this.authInProgressFor[agentServer] || !this.supportsLogout(agentServer)) return;
 
     this.authInProgressFor = { ...this.authInProgressFor, [agentServer]: true };
     try {
-      if (this.ownedServices) await this.#agentOperation("logout", agentServer);
-      else await conn!.logout({});
+      await this.#agentOperation("logout", agentServer);
       const { [agentServer]: _authUri, ...authUriFor } = this.authUriFor;
       this.authUriFor = authUriFor;
       this.markAuthRequired(agentServer);
@@ -692,103 +532,39 @@ export class ACPAgentRepository {
     this.configCacheLoadingFor = next;
   }
 
-  /**
-   * Drop the live runtime state (connection and initializeResponse) for an
-   * agent that has exited or is being restarted. Session-level
-   * invalidation (cancel prompts, mark for restore) is the caller's
-   * responsibility — that lives on the session repository.
-   */
-  clearRuntimeFor(agentServer: string): void {
+  invalidateAgentProcess(agentServer: string): void {
     agentServer = normalizeAgentServerName(agentServer);
-    this.connectionPool?.disconnect?.(agentServer);
-    const { [agentServer]: _conn, ...connectionsByAgentServer } = this.connectionsByAgentServer;
-    this.connectionsByAgentServer = connectionsByAgentServer;
-    const { [agentServer]: _removed, ...initializeResponses } = this.initializeResponses;
-    this.initializeResponses = initializeResponses;
-    // Throwaway config probe bound to this agent is now invalid.
-    this.#removeConfigProbe(agentServer);
-  }
-
-  /**
-   * Forget only the throwaway config-probe session for an agent, leaving its
-   * live connection and cached initialize response intact. Used to recover when
-   * a probe session has gone stale (e.g. the agent evicted it) so the next
-   * ensureConfigProbe creates a fresh one without a full reconnect.
-   */
-  forgetConfigProbe(agentServer: string): void {
-    agentServer = normalizeAgentServerName(agentServer);
-    const sessionId = this.configProbeSessionIds.get(agentServer);
-    if (sessionId) {
-      // "Stale to one consumer" is not "gone agent-side": a fetch that raced
-      // a probe rotation forgets the healthy replacement, which would then
-      // leak when the next refresh has no predecessor to close. Drain first —
-      // another surface (a second webview, the VS Code sidebar) may still be
-      // mid-RPC on this id.
-      this.#closeSupersededProbe(agentServer, sessionId);
-    }
-    this.#removeConfigProbe(agentServer);
-  }
-
-  // Drop the throwaway config-probe session bound to an agent (both the Map and
-  // the by-agent record). Shared by clearRuntimeFor and forgetConfigProbe.
-  #removeConfigProbe(agentServer: string): void {
-    this.configProbeSessionIds.delete(agentServer);
+    this.#agentRevisions.delete(agentServer);
+    const { [agentServer]: _ready, ...ready } = this.#ownedReady;
+    const { [agentServer]: _response, ...responses } = this.initializeResponses;
+    this.#ownedReady = ready;
+    this.initializeResponses = responses;
     this.agentConfigFreshAt.delete(agentServer);
-    // A restart or a forced re-probe is a deliberate retry: don't hold it
-    // behind a backoff from the failure that prompted it.
     this.agentConfigFailedAt.delete(agentServer);
-    if (this.configProbeSessionIdsByAgentServer[agentServer]) {
-      const { [agentServer]: _, ...rest } = this.configProbeSessionIdsByAgentServer;
-      this.configProbeSessionIdsByAgentServer = rest;
-    }
+    this.configCacheRefreshes.delete(agentServer);
+    this.setConfigCacheLoading(agentServer, false);
   }
 
   discardRuntimeStateFor(agentServers: Set<string>): void {
-    const initializeResponses = { ...this.initializeResponses };
     const authRequiredFor = { ...this.authRequiredFor };
     const authInProgressFor = { ...this.authInProgressFor };
     const authUriFor = { ...this.authUriFor };
     const configCacheByAgentServer = { ...this.configCacheByAgentServer };
-    const configCacheLoadingFor = { ...this.configCacheLoadingFor };
-    let nextConfigProbeSessionIdsByAgentServer = this.configProbeSessionIdsByAgentServer;
-
     for (const rawAgentServer of agentServers) {
       const agentServer = normalizeAgentServerName(rawAgentServer);
-      if (this.ownedServices) {
-        this.#agentRevisions.delete(agentServer);
-        const { [agentServer]: _ready, ...remaining } = this.#ownedReady;
-        this.#ownedReady = remaining;
-      }
-      delete initializeResponses[agentServer];
+      this.invalidateAgentProcess(agentServer);
       delete authRequiredFor[agentServer];
       delete authInProgressFor[agentServer];
       delete authUriFor[agentServer];
       delete configCacheByAgentServer[agentServer];
-      delete configCacheLoadingFor[agentServer];
-      this.configProbeSessionIds.delete(agentServer);
-      this.agentConfigFreshAt.delete(agentServer);
-      this.agentConfigFailedAt.delete(agentServer);
       this.userConfigSelections.delete(agentServer);
       this.userModeSelections.delete(agentServer);
-      this.pendingProbeCloses.delete(agentServer);
-      // configRefreshQuiet is keyed by the refresh promise and weakly held,
-      // so it needs no explicit cleanup here.
-      if (nextConfigProbeSessionIdsByAgentServer[agentServer]) {
-        const { [agentServer]: _, ...rest } = nextConfigProbeSessionIdsByAgentServer;
-        nextConfigProbeSessionIdsByAgentServer = rest;
-      }
-      this.configCacheRefreshes.delete(agentServer);
-      const { [agentServer]: _conn, ...connectionsByAgentServer } = this.connectionsByAgentServer;
-      this.connectionsByAgentServer = connectionsByAgentServer;
     }
 
-    this.initializeResponses = initializeResponses;
     this.authRequiredFor = authRequiredFor;
     this.authInProgressFor = authInProgressFor;
     this.authUriFor = authUriFor;
     this.configCacheByAgentServer = configCacheByAgentServer;
-    this.configCacheLoadingFor = configCacheLoadingFor;
-    this.configProbeSessionIdsByAgentServer = nextConfigProbeSessionIdsByAgentServer;
   }
 
   async #agentOperation(
@@ -796,7 +572,7 @@ export class ACPAgentRepository {
     agentServer: string,
     methodId?: string,
   ) {
-    const service = this.ownedServices!;
+    const service = this.ownedServices;
     const requestId = crypto.randomUUID();
     const params = { agentServer, requestId };
     const result =
@@ -808,13 +584,8 @@ export class ACPAgentRepository {
 
   async restart(agentServer: string): Promise<void> {
     agentServer = normalizeAgentServerName(agentServer);
-    if (this.ownedServices) {
-      await this.#agentOperation("restart", agentServer);
-      await this.readOwnedAgentState(agentServer);
-      return;
-    }
-    this.clearRuntimeFor(agentServer);
-    await this.connectionPool?.restart?.(agentServer);
+    await this.#agentOperation("restart", agentServer);
+    await this.readOwnedAgentState(agentServer);
   }
 
   async setDefaultAgentServer(
@@ -1050,8 +821,7 @@ export class ACPAgentRepository {
     const removedAgentServers = new Set(
       previousNames.filter((agentServer) => !ordered.includes(agentServer)),
     );
-    if (this.ownedServices && removedAgentServers.size)
-      this.discardRuntimeStateFor(removedAgentServers);
+    if (removedAgentServers.size) this.discardRuntimeStateFor(removedAgentServers);
     this.agentServerNames = ordered;
     this.defaultAgentServer = preferredAgentServer(ordered, normalizedDefault);
     return { changed: true, removedAgentServers };
@@ -1155,25 +925,8 @@ export class ACPAgentRepository {
     // would retry a broken or offline agent — respawning its subprocess each
     // time, invisibly when quiet.
     if (this.#isAgentConfigFailureRecent(agentServer)) return;
-    if (this.ownedServices && this.isAgentConfigFresh(agentServer)) return;
-    if (this.configProbeSessionIdsByAgentServer[agentServer]) {
-      if (this.isAgentConfigFresh(agentServer)) return;
-      // Rotating the probe strands the predecessor's agent-side session when
-      // the agent cannot close-and-reopen sessions (the helper's close is a
-      // silent no-op then). For those agents keep the run's first probe —
-      // stale options beat leaking a session per rotation.
-      if (!this.#supportsProbeRotation(agentServer)) return;
-    }
+    if (this.isAgentConfigFresh(agentServer)) return;
     await this.refreshCachedConfig(agentServer, cwd, { quiet: options.quiet });
-  }
-
-  // Mirror of the helper's supportsSessionClose predicate (acpproxy
-  // process.go): session/close plus a reopen path. Without both, the
-  // helper's CloseSession succeeds without closing anything.
-  #supportsProbeRotation(agentServer: string): boolean {
-    const capabilities = this.capabilitiesFor(agentServer);
-    if (capabilities?.sessionCapabilities?.close == null) return false;
-    return capabilities.sessionCapabilities.resume != null || capabilities.loadSession === true;
   }
 
   /**
@@ -1362,7 +1115,7 @@ export class ACPAgentRepository {
     if (!this.configCacheByAgentServer[agentServer]) {
       this.setConfigCacheLoading(agentServer, true);
     }
-    const revision = this.ownedServices ? this.#revisionFor(agentServer) : undefined;
+    const revision = this.#revisionFor(agentServer);
     const refresh = (existing ?? Promise.resolve())
       .catch(() => {})
       .then(() => {
@@ -1387,19 +1140,8 @@ export class ACPAgentRepository {
     const cached = this.configCacheByAgentServer[agentServer];
     if (cached) return cached;
     try {
-      if (this.ownedServices) {
-        await this.readOwnedAgentState(agentServer);
-        const entry = this.cachedConfigFor(agentServer);
-        return entry ?? null;
-      }
-      const state = normalizeConfigCacheState(await camberAcpNavGetConfigCache({ agentServer }));
-      const entry = state.entry ?? null;
-      if (!entry) return null;
-      this.configCacheByAgentServer = {
-        ...this.configCacheByAgentServer,
-        [agentServer]: entry,
-      };
-      return entry;
+      await this.readOwnedAgentState(agentServer);
+      return this.cachedConfigFor(agentServer) ?? null;
     } catch (error) {
       console.error("Failed to load ACP config cache", error);
       return null;
@@ -1417,154 +1159,16 @@ export class ACPAgentRepository {
     cwd: string,
     quiet = false,
   ): Promise<void> {
-    if (this.ownedServices) {
-      const revision = this.#revisionFor(agentServer);
-      try {
-        const state = await this.ownedServices.refreshConfig({ agentServer, cwd });
-        if (revision === this.#agentRevisions.get(agentServer))
-          this.#applyOwnedState(agentServer, state, quiet);
-      } catch (error) {
-        if (revision !== this.#agentRevisions.get(agentServer)) return;
-        this.#markAgentConfigFailed(agentServer);
-        if (!quiet) this.setNonSessionError(agentServer, normalizeACPError(error));
-      }
-      return;
-    }
-    const conn = await this.connectServer(agentServer, { surfaceErrors: !quiet });
-    if (!conn) {
-      this.#markAgentConfigFailed(agentServer);
-      return;
-    }
-
+    const revision = this.#revisionFor(agentServer);
     try {
-      const res = await conn.newSession({
-        cwd,
-        mcpServers: [],
-        // Mark this as a config probe so the helper skips user-connector
-        // injection (keep the key in sync with acpproxy's configProbeMetaKey).
-        _meta: { "camber/configProbe": true },
-      });
-      const previousProbeSessionId = this.configProbeSessionIds.get(agentServer);
-      this.configProbeSessionIds.set(agentServer, res.sessionId);
-      this.configProbeSessionIdsByAgentServer = {
-        ...this.configProbeSessionIdsByAgentServer,
-        [agentServer]: res.sessionId,
-      };
-      if (previousProbeSessionId && previousProbeSessionId !== res.sessionId) {
-        this.#closeSupersededProbe(agentServer, previousProbeSessionId);
-      }
-      const cached = this.configCacheByAgentServer[agentServer];
-      const availableCommands = this.cachedAvailableCommands(agentServer);
-      const configOptions = preserveCachedSelections(
-        preserveLocalInferenceModelConfigOptionForAgent(
-          agentServer,
-          res.configOptions ?? [],
-          cached?.configOptions ?? [],
-        ),
-        this.userConfigSelectionsFor(agentServer),
-      );
-      this.markAgentConfigFresh(agentServer);
-      await this.upsertCachedConfig(agentServer, {
-        configOptions,
-        availableCommands,
-        modes: preserveCachedModeSelection(
-          res.modes ?? null,
-          this.userModeSelectionFor(agentServer),
-        ),
-        // connectServer just populated initializeResponses for this agent, so
-        // persist its capabilities alongside the config we just probed.
-        promptCapabilities:
-          this.getInitializeResponse(agentServer)?.agentCapabilities?.promptCapabilities ?? null,
-        agentInfo: this.getInitializeResponse(agentServer)?.agentInfo ?? null,
-        authoritativeDefinitions: true,
-      });
-      this.clearAuthRequired(agentServer);
-      // The agent answered, so any banner from an earlier failure is stale.
-      this.clearNonSessionError(agentServer);
-    } catch (e) {
+      const state = await this.ownedServices.refreshConfig({ agentServer, cwd });
+      if (revision === this.#agentRevisions.get(agentServer))
+        this.#applyOwnedState(agentServer, state, quiet);
+    } catch (error) {
+      if (revision !== this.#agentRevisions.get(agentServer)) return;
       this.#markAgentConfigFailed(agentServer);
-      const err = normalizeACPError(e);
-      if (!isAuthRequiredError(err)) {
-        if (!quiet) this.setNonSessionError(agentServer, err);
-        return;
-      }
-      // Auth-required detection is matched on message shape, so a transient
-      // upstream 401 can look like a logout. Acting on that in the background
-      // would replace the composer with a login panel on a conversation the
-      // user never touched — and stick, since the focus refresher skips
-      // auth-required agents. Leave it to the paths the user drove.
-      if (quiet) return;
-      this.markAuthRequired(agentServer);
-      this.clearNonSessionError(agentServer);
+      if (!quiet) this.setNonSessionError(agentServer, normalizeACPError(error));
     }
-  }
-
-  // Close a probe the client has stopped using, after a drain window for
-  // in-flight RPCs still bound to its id (MCP settings resolves its session
-  // from the probe map, including an authenticate that spans a browser OAuth
-  // round-trip). Closing twice, or closing an evicted session, no-ops
-  // helper-side. Any ids whose timer was eaten by a webview teardown are
-  // flushed on the next rotation.
-  #closeSupersededProbe(agentServer: string, sessionId: SessionId): void {
-    const pending = this.pendingProbeCloses.get(agentServer) ?? new Set<SessionId>();
-    for (const stranded of pending) {
-      if (stranded === sessionId) continue;
-      pending.delete(stranded);
-      void this.#closeProbeSession(agentServer, stranded);
-    }
-    pending.add(sessionId);
-    this.pendingProbeCloses.set(agentServer, pending);
-    setTimeout(() => {
-      if (!this.pendingProbeCloses.get(agentServer)?.delete(sessionId)) return;
-      void this.#closeProbeSession(agentServer, sessionId);
-    }, SUPERSEDED_PROBE_CLOSE_DELAY_MS);
-  }
-
-  #closeProbeSession(agentServer: string, sessionId: SessionId): Promise<void> {
-    return camberAcpSessionClose({ agentServer, sessionId })
-      .then(() => {})
-      .catch((e: unknown) => console.debug("Failed to close ACP config probe", e));
-  }
-
-  /**
-   * Merge agent-reported option definitions over a cache entry a concurrent
-   * writer produced from older ones, keeping that writer's selections. Writes
-   * through to the store so a restart can't resurrect the stale definitions.
-   */
-  #reassertDefinitions(
-    agentServer: string,
-    snapshot: ACPConfigCacheSnapshot,
-    current: ACPConfigCacheEntry,
-  ): ACPConfigCacheEntry {
-    const configOptions = mergeConfigSelections(
-      snapshot.configOptions,
-      currentConfigSelections(current.configOptions),
-    );
-    const merged: ACPConfigCacheEntry = {
-      agentServer,
-      configOptions,
-      availableCommands:
-        current.availableCommands.length > 0
-          ? current.availableCommands
-          : snapshot.availableCommands,
-      modes: syncModeFromConfigOptions(current.modes ?? snapshot.modes, configOptions),
-      promptCapabilities: snapshot.promptCapabilities,
-      agentInfo: snapshot.agentInfo,
-      cachedAt: new Date().toISOString(),
-    };
-    this.configCacheByAgentServer = {
-      ...this.configCacheByAgentServer,
-      [agentServer]: merged,
-    };
-    void camberAcpNavUpsertConfigCache({
-      agentServer,
-      configOptions: merged.configOptions,
-      availableCommands: merged.availableCommands,
-      modes: merged.modes,
-      promptCapabilities: merged.promptCapabilities,
-      agentInfo: merged.agentInfo,
-    }).catch((error: unknown) => console.error("Failed to persist ACP config cache", error));
-    return merged;
   }
 
   async upsertCachedConfig(
@@ -1624,114 +1228,7 @@ export class ACPAgentRepository {
       ...this.configCacheByAgentServer,
       [agentServer]: fallback,
     };
-    if (this.ownedServices) return fallback;
-    try {
-      const state = normalizeConfigCacheState(
-        await camberAcpNavUpsertConfigCache({
-          agentServer,
-          configOptions: snapshot.configOptions,
-          availableCommands: snapshot.availableCommands,
-          modes: snapshot.modes,
-          promptCapabilities: snapshot.promptCapabilities,
-          agentInfo: snapshot.agentInfo,
-        }),
-      );
-      const entry = state.entry ?? fallback;
-      // A concurrent writer (e.g. a draft picker selection landing while this
-      // persist round-tripped) replaced our optimistic entry.
-      const current = this.configCacheByAgentServer[agentServer];
-      if (current !== fallback) {
-        // Keep the newer state instead of clobbering it with this call's
-        // echo; the concurrent writer persists its own snapshot.
-        if (!value.authoritativeDefinitions || !current) return current ?? fallback;
-        // Except when we hold agent-reported definitions: a draft's picker
-        // write republishes whatever definitions that draft held, which may
-        // predate the ones we just read off the wire. Dropping ours would
-        // hide a newly released option until the next probe — and freshness
-        // is already recorded, so that could be the whole TTL.
-        return this.#reassertDefinitions(agentServer, snapshot, current);
-      }
-      this.configCacheByAgentServer = {
-        ...this.configCacheByAgentServer,
-        [agentServer]: entry,
-      };
-      return entry;
-    } catch (error) {
-      console.error("Failed to update ACP config cache", error);
-      return fallback;
-    }
-  }
-
-  /**
-   * Streaming session-update updates the cache when they're addressed to the
-   * throwaway config probe created by refreshCachedConfigCore. Returns true
-   * if the update was a probe update (so the caller knows it doesn't belong
-   * to a real ACPSession).
-   */
-  handleConfigProbeSessionUpdate(agentServer: string, params: SessionNotification): boolean {
-    agentServer = normalizeAgentServerName(agentServer);
-    if (this.configProbeSessionIds.get(agentServer) !== params.sessionId) return false;
-
-    const cached = this.configCacheByAgentServer[agentServer] ?? {
-      agentServer,
-      configOptions: [],
-      availableCommands: [],
-      modes: null,
-      promptCapabilities: null,
-      agentInfo: null,
-      cachedAt: new Date().toISOString(),
-    };
-    const next = { ...cached };
-
-    switch (params.update.sessionUpdate) {
-      case "config_option_update":
-        next.configOptions = preserveCachedSelections(
-          preserveLocalInferenceModelConfigOptionForAgent(
-            agentServer,
-            params.update.configOptions,
-            cached.configOptions,
-          ),
-          this.userConfigSelectionsFor(agentServer),
-        );
-        next.modes = syncModeFromConfigOptions(next.modes, next.configOptions);
-        // Only a config report defers the next probe. Commands and mode
-        // pushes say nothing about the option set, and an agent that emits
-        // them periodically on the idle probe would hold the TTL open
-        // forever, so the options would never refresh again.
-        this.markAgentConfigFresh(agentServer);
-        break;
-      case "available_commands_update":
-        next.availableCommands = params.update.availableCommands;
-        break;
-      case "current_mode_update":
-        {
-          // This describes the throwaway probe session, so it must not
-          // override a mode the user chose — that value seeds the next new
-          // conversation.
-          const modeId = this.userModeSelectionFor(agentServer) ?? params.update.currentModeId;
-          const modeConfig = findModeConfigOption(next.configOptions);
-          if (modeConfig) {
-            next.configOptions = updateConfigOptionValue(next.configOptions, modeConfig.id, modeId);
-          }
-          next.modes = next.modes
-            ? updateSessionModeValue(next.modes, modeId)
-            : { currentModeId: modeId, availableModes: [] };
-        }
-        break;
-      default:
-        return true;
-    }
-
-    void this.upsertCachedConfig(agentServer, {
-      configOptions: next.configOptions,
-      availableCommands: next.availableCommands,
-      modes: next.modes,
-      replaceAvailableCommands: params.update.sessionUpdate === "available_commands_update",
-      // Only a config_option_update carries definitions from the agent; the
-      // other kinds just republish what was already cached.
-      authoritativeDefinitions: params.update.sessionUpdate === "config_option_update",
-    });
-    return true;
+    return fallback;
   }
 }
 
@@ -1767,31 +1264,6 @@ function isConfigCacheStale(entry: ACPConfigCacheEntry): boolean {
   const cachedAt = Date.parse(entry.cachedAt);
   if (Number.isNaN(cachedAt)) return true;
   return Date.now() - cachedAt > 7 * 24 * 60 * 60 * 1000;
-}
-
-function normalizeConfigCacheState(state?: {
-  entry?: {
-    agentServer: string;
-    configOptions: unknown;
-    availableCommands: unknown;
-    modes: unknown;
-    promptCapabilities?: unknown;
-    agentInfo?: unknown;
-    cachedAt: string;
-  };
-}): ACPConfigCacheState {
-  if (!state?.entry) return { entry: null };
-  return {
-    entry: {
-      agentServer: state.entry.agentServer,
-      configOptions: state.entry.configOptions as SessionConfigOption[],
-      availableCommands: state.entry.availableCommands as AvailableCommand[],
-      modes: state.entry.modes as SessionModeState | null,
-      promptCapabilities: (state.entry.promptCapabilities as PromptCapabilities | null) ?? null,
-      agentInfo: (state.entry.agentInfo as Implementation | null) ?? null,
-      cachedAt: state.entry.cachedAt,
-    },
-  };
 }
 
 function snapshotConfigCacheValue(value: ACPConfigCacheSnapshot): ACPConfigCacheSnapshot {

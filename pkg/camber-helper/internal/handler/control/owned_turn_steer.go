@@ -210,7 +210,11 @@ func (s *Service) steerOwnedLocked(ctx context.Context, r *ownedReceipt, t *owne
 				r.rejection = ownedError("AGENT_REJECTED", "The agent could not apply the steering prompt.")
 			}
 			if r.rejection == nil {
-				r.rejection = ownedError("DELIVERY_UNKNOWN", "Steering delivery is unknown")
+				detail := "Steering delivery is unknown"
+				if outcome != "" {
+					detail += fmt.Sprintf(" (outcome %q)", outcome)
+				}
+				r.rejection = ownedError("DELIVERY_UNKNOWN", detail)
 			}
 			var wire *jsonrpc2.WireError
 			uncertain = outcome != methods.ACPSteerOutcomeFailed && !errors.As(callErr, &wire)
@@ -463,7 +467,11 @@ func (d *OwnedSessions) cliIdleSteer(ctx context.Context, observed View, args Ar
 	s.owned.turns.Add(1)
 	defer s.owned.turns.Done()
 	release()
-	result, callErr := s.agent.Steer(ctx, &methods.ACPSteerParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: v.AgentServer}, ACPSteerRequest: methods.ACPSteerRequest{SessionID: acpsdk.SessionId(v.SessionID), Prompt: content(args.Text), Meta: map[string]any{"steering": map[string]any{"idleBehavior": "promptRequired"}}}}, s.owned.g)
+	// CLI idle steer lets the provider start a new turn, as on main.
+	result, callErr := s.agent.Steer(ctx, &methods.ACPSteerParams{
+		ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: v.AgentServer},
+		ACPSteerRequest:      methods.ACPSteerRequest{SessionID: acpsdk.SessionId(v.SessionID), Prompt: content(args.Text)},
+	}, s.owned.g)
 	agentRelease()
 	finish, _ := s.lockConversation(context.Background(), v.ID)
 	defer finish()

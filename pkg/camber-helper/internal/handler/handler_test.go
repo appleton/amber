@@ -353,10 +353,8 @@ func TestConcurrentMethods(t *testing.T) {
 		h := New()
 
 		extensionMethods := []string{
-			methods.ACPInitializeMethod,
-			methods.ACPSteerMethod,
-			methods.ACPSetConfigOptionMethod,
-			methods.ACPSetModeMethod,
+			methods.ConversationSendBlocksMethod,
+			methods.ConversationConfigureMethod,
 			"camber/hello",
 		}
 		for _, method := range extensionMethods {
@@ -452,12 +450,14 @@ func TestRequestContextDeadlines(t *testing.T) {
 	assert.False(t, sawNoDeadline)
 }
 
-func TestACPInitializeHasNoRequestDeadline(t *testing.T) {
+func TestConversationOpenHasNoRequestDeadline(t *testing.T) {
 	h := New()
-
-	_, ok := h.noDeadlineMethods[methods.ACPInitializeMethod]
-	require.True(t, ok)
-	assert.True(t, h.IsConcurrentMethod(methods.ACPInitializeMethod))
+	h.desktopOwned.Store(&desktopConversations{})
+	ctx, cancel := h.newRequestContext(methods.ConversationOpenMethod)
+	defer cancel()
+	_, limited := ctx.Deadline()
+	assert.False(t, limited)
+	assert.True(t, h.IsConcurrentMethod(methods.ConversationOpenMethod))
 }
 
 func TestACPNavInstallAgentServerHasNoRequestDeadline(t *testing.T) {

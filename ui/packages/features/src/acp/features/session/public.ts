@@ -1,125 +1,182 @@
-import type { ACPAgentRepository } from "../AgentRepository.svelte";
-import type { ACPSessionRepositoryWriter } from "../SessionRepository.svelte";
-import type { ACPSession } from "./Session.svelte";
+import type {
+  AvailableCommand,
+  ContentBlock,
+  McpServer,
+  PermissionOptionId,
+  Plan,
+  SessionConfigOption,
+  SessionId,
+  SessionModeState,
+} from "@agentclientprotocol/sdk";
+import type { AsyncState } from "@camber/lib/async-state";
+import type { ACPPromptSuggestion } from "../../claudePromptSuggestions";
+import type { ACPDumpEntry } from "../../debugDump";
+import type { ACPRequestError } from "../../errors";
+import type { ACPGoalState } from "../../goals";
+import type { ACPClosedSession } from "../../navTypes";
+import type { ACPResolvedSessionInfo } from "../../sessionInfo";
+import type { SessionEvent, TurnMetadata } from "../../TurnMaterializer";
+import type {
+  ACPAgentRepository,
+  ACPAgentServerConfigurationChange,
+} from "../AgentRepository.svelte";
+import type { DescendantCandidate } from "../ConversationStatusRepository.svelte";
+import type { ACPSessionMetadataSnapshot } from "./SessionMetadata";
+import type { ACPTokenUsage } from "./SessionUsage.svelte";
+import type { ACPSteerOutcome } from "./steering";
+import type {
+  ACPCollaborationModeSurface,
+  ACPConversationLiveStatus,
+  ACPGoalAction,
+  ACPPendingConfigOption,
+  ACPPendingPermissionRequest,
+  ACPPromptError,
+  ACPQueuedPrompt,
+  ACPSessionCancelOptions,
+  ACPSessionLoadState,
+  ACPSessionSendCoreArgs,
+} from "./types";
 
-// Keep legacy signatures while excluding the ACP driver, queues and replay internals.
-export interface PublicSession
-  extends Pick<
-    ACPSession,
-    | "sessionId"
-    | "agentServer"
-    | "cwd"
-    | "conversationId"
-    | "isChat"
-    | "sessionInfo"
-    | "pendingConversationId"
-    | "pendingCwd"
-    | "events"
-    | "turns"
-    | "plan"
-    | "activeTurnStartIndex"
-    | "usage"
-    | "metadata"
-    | "compacting"
-    | "loadState"
-    | "setupStatus"
-    | "isPromptActive"
-    | "isPrompting"
-    | "isSending"
-    | "restoredWithoutHistory"
-    | "historyReloadPending"
-    | "handoffTargetAgentServer"
-    | "configOptions"
-    | "availableModes"
-    | "availableCommands"
-    | "modes"
-    | "currentModeId"
-    | "isPlanModeActive"
-    | "canTogglePlanMode"
-    | "planModeViaCollaboration"
-    | "collaborationModeSurface"
-    | "queuedPrompt"
-    | "queuedPrompts"
-    | "promptError"
-    | "promptSuggestion"
-    | "goal"
-    | "pendingGoalAction"
-    | "goalActionError"
-    | "pendingPermissionRequests"
-    | "promptFocusRequested"
-    | "persistPendingConversation"
-    | "requestPromptFocus"
-    | "consumePromptFocusRequest"
-    | "enqueuePrompt"
-    | "clearQueuedPrompt"
-    | "prioritizeQueuedPrompt"
-    | "sendQueuedPrompt"
-    | "steerPrompt"
-    | "steerQueuedPrompt"
-    | "clearPromptSuggestion"
-    | "cancel"
-    | "retryLastPrompt"
-    | "retryAfterError"
-    | "setConfigOption"
-    | "setBooleanConfigOption"
-    | "setMode"
-    | "togglePlanMode"
-    | "pauseGoal"
-    | "resumeGoal"
-    | "clearGoal"
-    | "pendingConfigOption"
-    | "setGoal"
-    | "serialize"
-    | "sendCore"
-  > {
+export type PublicAgentRepository = Pick<ACPAgentRepository, keyof ACPAgentRepository>;
+
+export interface PublicSession {
+  sessionId: SessionId | null;
+  agentServer: string;
+  cwd: string;
+  conversationId: string;
+  isChat: boolean;
+  sessionInfo: ACPResolvedSessionInfo | null;
+  pendingConversationId: string | null;
+  pendingCwd: string | null;
+  events: SessionEvent[];
+  turns: TurnMetadata[];
+  plan: Plan | null;
+  activeTurnStartIndex: number | null;
+  usage: ACPTokenUsage;
+  metadata: ACPSessionMetadataSnapshot;
+  compacting: boolean;
+  loadState: AsyncState<ACPSessionLoadState, ACPRequestError>;
+  readonly restoringAgentExit?: ACPRequestError | null;
+  setupStatus: string | null;
+  isPromptActive: boolean;
+  isPrompting: boolean;
+  isSending: boolean;
+  restoredWithoutHistory: boolean;
+  historyReloadPending: boolean;
+  handoffTargetAgentServer: string | null;
+  configOptions: SessionConfigOption[];
+  availableModes: { id: string; name: string }[];
+  availableCommands: AvailableCommand[];
+  modes: SessionModeState | null;
+  currentModeId: string | null;
+  isPlanModeActive: boolean;
+  canTogglePlanMode: boolean;
+  planModeViaCollaboration: boolean;
+  collaborationModeSurface: ACPCollaborationModeSurface;
+  queuedPrompt: ACPQueuedPrompt | null;
+  queuedPrompts: ACPQueuedPrompt[];
+  promptError: ACPPromptError | null;
+  promptSuggestion: ACPPromptSuggestion | null;
+  goal: ACPGoalState | null;
+  pendingGoalAction: ACPGoalAction | null;
+  goalActionError: ACPRequestError | null;
+  pendingPermissionRequests: ACPPendingPermissionRequest[];
+  promptFocusRequested: boolean;
+  persistPendingConversation(): void;
+  requestPromptFocus(): void;
+  consumePromptFocusRequest(): boolean;
+  enqueuePrompt(prompt: ACPQueuedPrompt): void;
+  clearQueuedPrompt(id?: string): void;
+  prioritizeQueuedPrompt(id?: string): void;
+  sendQueuedPrompt(id?: string): void;
+  steerPrompt(text: string, content?: ContentBlock[]): Promise<ACPSteerOutcome | null>;
+  steerQueuedPrompt(id?: string): Promise<ACPSteerOutcome | null>;
+  clearPromptSuggestion(): void;
+  cancel(options?: ACPSessionCancelOptions): Promise<void>;
+  retryLastPrompt(): Promise<void>;
+  retryAfterError(): Promise<void>;
+  setConfigOption(
+    configId: string,
+    value: string,
+    options?: { recordSelection?: boolean },
+  ): Promise<void>;
+  setBooleanConfigOption(
+    configId: string,
+    value: boolean,
+    options?: { recordSelection?: boolean },
+  ): Promise<void>;
+  setMode(modeId: string): Promise<void>;
+  togglePlanMode(): Promise<void>;
+  pauseGoal(): Promise<void>;
+  resumeGoal(): Promise<void>;
+  clearGoal(): Promise<void>;
+  pendingConfigOption(configId: string): ACPPendingConfigOption | null;
+  setGoal(goal: ACPGoalState | null): void;
+  serialize<T>(fn: (gen: number) => Promise<T>): Promise<T>;
+  sendCore(...args: ACPSessionSendCoreArgs): Promise<string | null>;
   readonly persisted?: boolean;
   readonly isRemoteWorking?: boolean;
   readonly pendingHandoff: { targetAgentServer: string } | null;
 }
 
-export type PublicAgentRepository = Pick<ACPAgentRepository, keyof ACPAgentRepository>;
-
-type Legacy = ACPSessionRepositoryWriter;
-type WithSession<K extends keyof Legacy, Result> = Legacy[K] extends (
-  ...args: infer Args
-) => unknown
-  ? (...args: Args) => Result
-  : never;
-
-export interface PublicSessionRepository
-  extends Pick<
-    Legacy,
-    | "emitter"
-    | "claimVisibleConversation"
-    | "hasActiveConversations"
-    | "hasActiveConversationsForAgent"
-    | "getConversationStatus"
-    | "clearUnread"
-    | "clearDescendantUnread"
-    | "unboundPermissionRequestsFor"
-    | "pendingApprovals"
-    | "selectPermissionOption"
-    | "handleAgentServerDidExit"
-    | "reconcileApprovals"
-    | "refreshApprovals"
-    | "refreshMCPServersForAllSessions"
-    | "applyCachedConfigToLocalSessionsForAgent"
-    | "applyLocalInferenceModelConfigToSessionsForAgent"
-    | "refreshStaleConfigForLocalSessions"
-    | "reconcileAgentServerConfiguration"
-    | "releaseClosedSession"
-    | "dispose"
-    | "reloadLiveSession"
-    | "supportsSessionHistory"
-    | "isConnected"
-  > {
+export interface PublicSessionRepository {
   readonly agents: PublicAgentRepository;
-  getSessionByConversationId: WithSession<"getSessionByConversationId", PublicSession | null>;
-  getSessionById: WithSession<"getSessionById", PublicSession | null>;
-  createSession: WithSession<"createSession", PublicSession>;
-  handoffSession: WithSession<"handoffSession", Promise<PublicSession>>;
-  loadSessionRecord: WithSession<"loadSessionRecord", Promise<PublicSession | null>>;
-  loadDebugDump: WithSession<"loadDebugDump", Promise<PublicSession>>;
-  promptingSessionsForAgent: WithSession<"promptingSessionsForAgent", PublicSession[]>;
+  emitter: EventTarget;
+  claimVisibleConversation(conversationId: string): () => void;
+  hasActiveConversations: boolean;
+  hasActiveConversationsForAgent(agentServer: string): boolean;
+  getConversationStatus(sessionId: SessionId, agentServer?: string): ACPConversationLiveStatus;
+  clearUnread(sessionId: SessionId, agentServer: string): void;
+  clearDescendantUnread(
+    conversationId: string,
+    conversations: readonly DescendantCandidate[],
+  ): void;
+  unboundPermissionRequestsFor(
+    sessionId: SessionId,
+    agentServer: string,
+  ): ACPPendingPermissionRequest[];
+  pendingApprovals: ACPPendingPermissionRequest[];
+  selectPermissionOption(
+    requestId: string,
+    optionId: PermissionOptionId,
+    overrideRules?: string[],
+  ): void;
+  handleAgentServerDidExit(agentServer: string, error?: string): void;
+  refreshApprovals(): Promise<void>;
+  applyCachedConfigToLocalSessionsForAgent(
+    agentServer: string,
+    exceptConversationId?: string,
+    options?: { preserveSelections?: boolean },
+  ): void;
+  refreshStaleConfigForLocalSessions(preferredConversationId?: string | null): void;
+  reconcileAgentServerConfiguration(change: ACPAgentServerConfigurationChange): void;
+  releaseClosedSession(closed: ACPClosedSession): void;
+  dispose(): void;
+  reloadLiveSession(sessionId: SessionId, agentServer: string): Promise<boolean>;
+  supportsSessionHistory: boolean;
+  isConnected: boolean;
+  getSessionByConversationId(conversationId: string | null | undefined): PublicSession | null;
+  getSessionById(sessionId: SessionId, agentServer?: string): PublicSession | null;
+  createSession(
+    cwd: string,
+    agentServer: string,
+    conversationId?: string | null,
+    options?: { isChat?: boolean; isPendingConversationPersisted?: boolean },
+  ): PublicSession;
+  handoffSession(conversationId: string, targetAgentServer: string): Promise<PublicSession>;
+  loadSessionRecord(
+    sessionId: SessionId,
+    cwd: string,
+    mcpServers: McpServer[],
+    seedInfo: Partial<ACPResolvedSessionInfo> | undefined,
+    agentServer: string,
+    options?: {
+      fallbackCwds?: string[];
+      isChat?: boolean;
+      readOnlyInspection?: boolean;
+    },
+  ): Promise<PublicSession | null>;
+  loadDebugDump(entries: ACPDumpEntry[] | unknown, agentServer: string): Promise<PublicSession>;
+  promptingSessionsForAgent(agentServer: string): PublicSession[];
   publicAPI(): PublicSessionRepository;
 }

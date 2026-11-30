@@ -22,16 +22,16 @@ func chunk(text string) map[string]any {
 }
 
 func TestOversizedEventIsReducedAndPagingContinues(t *testing.T) {
-	l := remoteaccess.NewSessionLog(remoteaccess.NewHub())
+	l := remoteaccess.NewSessionLog()
 	start := l.ControlCursor("agent", "session")
-	l.Publish("agent", "session", "", false, chunk("before "))
+	l.Publish("agent", "session", chunk("before "))
 	huge := map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "session", "update": map[string]any{
 		"sessionUpdate": "tool_call_update", "toolCallId": "tc1", "status": "completed",
 		"_meta":   map[string]any{"claudeCode": map[string]any{"toolResponse": map[string]any{"stdout": strings.Repeat("x", 3<<20)}}},
 		"content": []any{map[string]any{"type": "image", "mimeType": "image/png", "data": strings.Repeat("A", 2<<20)}},
 	}}}
-	l.Publish("agent", "session", "", false, huge)
-	l.Publish("agent", "session", "", false, chunk("after"))
+	l.Publish("agent", "session", huge)
+	l.Publish("agent", "session", chunk("after"))
 
 	cursor, delivered, truncated := start, 0, 0
 	var text strings.Builder
@@ -92,7 +92,7 @@ func TestReducedAgentTextIsNotReportedComplete(t *testing.T) {
 			<-agent.started
 			id := spawn["conversation"].(map[string]any)["id"].(string)
 			turn := spawn["turnId"].(string)
-			s.log.Publish("test", "session", "", false, chunk(strings.Repeat("y", 300*1024)))
+			require.NoError(t, agent.publishFrame("test", "session", chunk(strings.Repeat("y", 300*1024))))
 			close(agent.finish)
 			require.Eventually(t, func() bool { v, e := s.view(context.Background(), id, nil); return e == nil && v.Status == "completed" }, time.Second, time.Millisecond*10)
 
@@ -113,7 +113,7 @@ func TestNormalFinalPageIsCompleteAndNotTruncated(t *testing.T) {
 	<-agent.started
 	id := spawn["conversation"].(map[string]any)["id"].(string)
 	turn := spawn["turnId"].(string)
-	s.log.Publish("test", "session", "", false, chunk("short answer"))
+	s.log.Publish("test", "session", chunk("short answer"))
 	close(agent.finish)
 	require.Eventually(t, func() bool { v, e := s.view(context.Background(), id, nil); return e == nil && v.Status == "completed" }, time.Second, time.Millisecond*10)
 

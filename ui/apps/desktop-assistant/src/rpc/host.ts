@@ -27,12 +27,7 @@ import {
   type OpenAcpChatOptions,
   type SaveTextFileOptions,
 } from "@camber/rpc";
-import {
-  appliedSourceNotificationCount,
-  coalesceACPTextChunkNotificationBatch,
-  webviewCommandForHelperNotification,
-  type JSONRPCNotifyBatchResult,
-} from "@camber/rpc/assistant";
+import { webviewCommandForHelperNotification } from "@camber/rpc/assistant";
 import { getVersion } from "@tauri-apps/api/app";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { LogicalPosition } from "@tauri-apps/api/dpi";
@@ -99,7 +94,6 @@ export const TERMINAL_DID_EXIT_EVENT = "camber:assistant-terminal-did-exit";
 export const TERMINAL_DID_CLOSE_EVENT = "camber:assistant-terminal-did-close";
 
 export interface DesktopSettings {
-  awaitOwnedHelper?: true;
   themePreference: DesktopThemePreference;
   chatFontSize: number;
   codeFontFamily: string;
@@ -330,7 +324,7 @@ interface PrimaryConversationBridge {
 let primaryBridge: PrimaryConversationBridge | null = null;
 let bridgeStartupError: unknown;
 let bridgeRetired = false;
-let reconnect: Promise<PrimaryConversationBridge["capability"] | undefined> | undefined;
+let reconnect: Promise<PrimaryConversationBridge["capability"]> | undefined;
 let negotiatedStoreId: string | undefined;
 let documentRetired = false;
 let reconnectTimer: number | undefined;
@@ -413,40 +407,7 @@ export class DesktopHost {
     isCurrent?: () => boolean,
   ): Promise<HelperNotificationBatchApplyResult> {
     let applied = 0;
-    let acpNotifications: unknown[] = [];
-    const flushACPNotifications = async (): Promise<string | undefined> => {
-      if (acpNotifications.length === 0) return undefined;
-      const batch = coalesceACPTextChunkNotificationBatch(acpNotifications);
-      acpNotifications = [];
-      let result: JSONRPCNotifyBatchResult;
-      try {
-        result = (await this.callWebview(
-          "jsonrpcNotifyBatch",
-          [batch.notifications],
-          HELPER_NOTIFICATION_WEBVIEW_TIMEOUT_MS,
-          isCurrent,
-        )) as JSONRPCNotifyBatchResult;
-      } catch (error) {
-        return getUnknownErrorMessage(error);
-      }
-
-      const appliedMessages = Number.isInteger(result?.applied)
-        ? Math.max(0, Math.min(result.applied, batch.notifications.length))
-        : 0;
-      applied += appliedSourceNotificationCount(batch.sourceCounts, appliedMessages);
-      if (appliedMessages < batch.notifications.length) {
-        return result?.error ?? "Webview stopped before applying the full ACP notification batch";
-      }
-      return undefined;
-    };
-
     for (const { method, params } of notifications) {
-      if (method === "camber/jsonrpc/notify") {
-        acpNotifications.push(params);
-        continue;
-      }
-      const flushError = await flushACPNotifications();
-      if (flushError) return { applied, error: flushError };
       try {
         await this.dispatchHelperNotification(method, params, isCurrent);
         applied += 1;
@@ -454,8 +415,7 @@ export class DesktopHost {
         return { applied, error: getUnknownErrorMessage(error) };
       }
     }
-    const flushError = await flushACPNotifications();
-    return flushError ? { applied, error: flushError } : { applied };
+    return { applied };
   }
 
   async jsonrpc(methodName: string, params: object): Promise<unknown> {
@@ -937,7 +897,8 @@ export class DesktopHost {
   async getConversationCapability() {
     await ensureConversationBridge(true);
     if (bridgeStartupError) throw bridgeStartupError;
-    return primaryBridge?.capability ?? null;
+    if (!primaryBridge) throw new Error("Conversation endpoint is unavailable");
+    return primaryBridge.capability;
   }
 
   async getConfiguration() {
@@ -974,10 +935,6 @@ export class DesktopHost {
 
   private async dispatchHelperRequest(method: string, params: unknown): Promise<unknown> {
     switch (method) {
-      case "camber/acp/elicitation/create":
-        return await this.callWebview("elicitation", [params]);
-      case "camber/jsonrpc/request":
-        return await this.callWebview("jsonrpcRequest", [params]);
       // camber CLI control actions that need this window's own state; each
       // runs the same app function its UI uses.
       case "camber/desktopApp/openConversation": {
@@ -1034,7 +991,7 @@ export class DesktopHost {
         void this.refreshCachedAgentServers();
         break;
     }
-    const command = webviewCommandForHelperNotification(method);
+    const command = webviewCommandForHelperNotification(method, params);
     if (!command) {
       console.debug("desktop host: unhandled helper notification", method);
       return;
@@ -1128,8 +1085,8 @@ async function helperJsonRpc(method: string, params: object): Promise<unknown> {
           method === "camber/conversation/agent/state",
       );
       if (bridgeStartupError) throw bridgeStartupError;
-      if (primaryBridge)
-        return await invoke("helper_jsonrpc", { method, params, endpoint: primaryBridge.endpoint });
+      if (!primaryBridge) throw new Error("Conversation endpoint is unavailable");
+      return await invoke("helper_jsonrpc", { method, params, endpoint: primaryBridge.endpoint });
     }
     return await invoke("helper_jsonrpc", { method, params });
   } catch (error) {
@@ -1190,25 +1147,21 @@ function detachEndpoint(bridge: PrimaryConversationBridge): void {
 }
 
 export async function markHelperNotificationBridgeReady(
-  onMode?: (capability: PrimaryConversationBridge["capability"] | undefined) => void,
-): Promise<PrimaryConversationBridge["capability"] | undefined> {
+  onNegotiated?: (capability: PrimaryConversationBridge["capability"]) => void,
+): Promise<PrimaryConversationBridge["capability"]> {
   try {
-    const mode = await invoke<PrimaryConversationBridge | null>(
+    const negotiated = await invoke<PrimaryConversationBridge | null>(
       "helper_jsonrpc_notification_bridge_ready",
     );
-    if (!mode) {
-      if (bridgeRetired) throw new Error("Owned conversation transport is unavailable");
-      onMode?.(undefined);
-      return;
-    }
-    if (negotiatedStoreId && negotiatedStoreId !== mode.capability.storeId) {
+    if (!negotiated) throw new Error("Owned conversation transport is unavailable");
+    if (negotiatedStoreId && negotiatedStoreId !== negotiated.capability.storeId) {
       closeConversationDocument();
       window.location.reload();
       throw new Error("Conversation store changed");
     }
     // Mount the selected shell now. Its conversation calls await bridgeSetup,
     // while native attach can wait behind a broadcast destined for this shell.
-    onMode?.(mode.capability);
+    onNegotiated?.(negotiated.capability);
     let closed = false;
     let bridge: PrimaryConversationBridge | undefined;
     window.addEventListener("pagehide", closeConversationDocument, { once: true });
@@ -1241,7 +1194,7 @@ export async function markHelperNotificationBridgeReady(
     );
     bridge = await invoke<PrimaryConversationBridge>("helper_jsonrpc_notification_bridge_ready", {
       channel,
-      endpoint: mode.endpoint,
+      endpoint: negotiated.endpoint,
     });
     if (documentRetired) {
       detachEndpoint(bridge);

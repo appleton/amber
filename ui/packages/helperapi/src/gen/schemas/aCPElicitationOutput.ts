@@ -7,8 +7,6 @@
 import type { ACPElicitationOutputContent } from "./aCPElicitationOutputContent";
 
 export interface ACPElicitationOutput {
-  /** A URL to the JSON Schema for this object. */
-  readonly $schema?: string;
   action: string;
   content?: ACPElicitationOutputContent;
 }

@@ -4,12 +4,6 @@ import { OWNED_DELIVERY_METHOD } from "./ownedStream";
 import { RemoteHost, type RemoteHostCallbacks } from "./remoteHost";
 import { CONNECTION_LOST_MESSAGE } from "./wsRpc";
 
-// Phase 2E supplies the shared webview command registration.
-vi.mock("@camber/rpc/assistant", () => ({
-  webviewCommandForHelperNotification: (method: string) =>
-    method === "camber/conversation/didAppend" ? "conversationDidAppend" : undefined,
-}));
-
 const storeId = "87197113-4f71-4fc7-afbf-91452f9b397e";
 const capability = { mode: "owned", protocolVersion: 2, storeId };
 const subscribeMethod = "camber/conversation/subscribeV2";
@@ -93,15 +87,6 @@ function delivery(seq: number) {
   return { subscriptionId, event: event(seq) };
 }
 
-function legacyEvent(seq: number) {
-  return {
-    agentServer: "claude",
-    sessionEpoch: "legacy",
-    sessionSeq: seq,
-    message: { method: "session/update", params: { sessionId: "s1", update: {} } },
-  };
-}
-
 describe("RemoteHost owned WebSocket transport", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -116,15 +101,14 @@ describe("RemoteHost owned WebSocket transport", () => {
   });
 
   it("negotiates v2, forwards delivery separately, and preserves structured errors", async () => {
-    const onConversationCapability = vi.fn();
-    const host = bootstrap(capability, { onConversationCapability });
+    const host = bootstrap(capability);
     const commands = webviewMessages(host);
     await host.handleHostRequest("ready", []);
     const socket = await socketAt(0);
     expect(new URL(socket.url).searchParams.get("conversationProtocol")).toBe("2");
     expect(new URL(socket.url).searchParams.get("ticket")).toBe("single+use");
     socket.open();
-    expect(onConversationCapability).toHaveBeenCalledWith(capability);
+    expect(await host.getConversationCapability()).toEqual(capability);
 
     const params = { conversationId: "conversation", subscriptionId, storeId, afterSeq: 0 };
     const subscribe = host.handleHostRequest("jsonrpc", [subscribeMethod, params]);
@@ -147,8 +131,7 @@ describe("RemoteHost owned WebSocket transport", () => {
   });
 
   it("retires a closed socket and leaves resume cursor selection with the consumer", async () => {
-    const onConversationCapability = vi.fn();
-    const host = bootstrap(capability, { onConversationCapability });
+    const host = bootstrap(capability);
     const commands = webviewMessages(host);
     const first = await socketAt(0);
     first.open();
@@ -166,7 +149,7 @@ describe("RemoteHost owned WebSocket transport", () => {
     const second = await socketAt(1);
     second.open();
     expect(second.sent).toEqual([]);
-    expect(onConversationCapability).toHaveBeenCalledTimes(2);
+    expect(await host.getConversationCapability()).toEqual(capability);
     await host.handleHostRequest("ready", []);
     first.receive({ method: OWNED_DELIVERY_METHOD, params: delivery(3) });
     expect(commands).toEqual([]);
@@ -177,30 +160,16 @@ describe("RemoteHost owned WebSocket transport", () => {
     await resumed;
   });
 
-  it("keeps legacy startup requests, stamped deduplication and ticket URLs", async () => {
-    const host = bootstrap(undefined);
-    const commands = webviewMessages(host);
-    await host.handleHostRequest("ready", []);
-    const hello = host.handleHostRequest("jsonrpc", ["camber/hello", {}]);
-    const socket = await socketAt(0);
-    expect(new URL(socket.url).search).toBe("?ticket=single%2Buse");
-    socket.open();
-    expect(socket.sent).toEqual([{ id: 1, method: "camber/hello", params: {}, jsonrpc: "2.0" }]);
-    socket.receive({ id: 1, result: {} });
-    socket.receive({ method: "camber/jsonrpc/notify", params: legacyEvent(1) });
-    socket.receive({ method: "camber/jsonrpc/notify", params: legacyEvent(1) });
-    socket.receive({ method: OWNED_DELIVERY_METHOD, params: delivery(2) });
-    await hello;
-    expect(commands).toEqual([{ command: "jsonrpcNotify", payload: [legacyEvent(1)] }]);
-  });
-
-  it("reports incompatible owned bootstrap before opening a socket", async () => {
-    const onConversationCompatibilityError = vi.fn();
-    bootstrap({ ...capability, protocolVersion: 3 }, { onConversationCompatibilityError });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(FakeSocket.sockets).toEqual([]);
-    expect(onConversationCompatibilityError).toHaveBeenCalledWith(
-      expect.objectContaining({ code: -32040, data: { reason: "UNSUPPORTED_VERSION" } }),
-    );
-  });
+  it.each([undefined, { ...capability, protocolVersion: 3 }])(
+    "reports incompatible ticket %j before opening a socket",
+    async (ticket) => {
+      const onConversationCompatibilityError = vi.fn();
+      bootstrap(ticket, { onConversationCompatibilityError });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(FakeSocket.sockets).toEqual([]);
+      expect(onConversationCompatibilityError).toHaveBeenCalledWith(
+        expect.objectContaining({ code: -32040, data: { reason: "UNSUPPORTED_VERSION" } }),
+      );
+    },
+  );
 });

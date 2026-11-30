@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -105,12 +107,9 @@ func TestPairedOwnedSocketIsolation(t *testing.T) {
 		return nil
 	})
 	assert.Error(t, wrapped(context.Background(), methods.ConversationDidAppendMethod, broadcast))
-	assert.NoError(t, wrapped(context.Background(), methods.NotifyOthersMethod, methods.NotifyOthersParams{
-		Method: methods.ConversationDidAppendMethod, Params: broadcast,
-	}))
-	h.server.opts.Hub.NotifyAll(methods.ACPApprovalsDidChangeMethod, struct{}{})
-	assert.Equal(t, methods.ACPApprovalsDidChangeMethod, readOwnedMessage(t, second).Method)
-	assert.Equal(t, methods.ACPApprovalsDidChangeMethod, readOwnedMessage(t, first).Method)
+	h.server.opts.Hub.NotifyAll(methods.ConversationOverviewDidChangeMethod, struct{}{})
+	assert.Equal(t, methods.ConversationOverviewDidChangeMethod, readOwnedMessage(t, second).Method)
+	assert.Equal(t, methods.ConversationOverviewDidChangeMethod, readOwnedMessage(t, first).Method)
 	assert.Zero(t, primaryDeliveries.Load())
 
 	callPaired(t, first, "again", methods.ConversationActivateSubscriptionMethod, pairedActivation())
@@ -468,4 +467,17 @@ func requireNoPairedStage(t *testing.T, streams *OwnedStreamRegistry, origin str
 		c := streams.connections[origin]
 		return c == nil || (len(c.subscriptions) == 0 && len(c.pending) == 0)
 	}, 3*time.Second, time.Millisecond)
+}
+
+func TestPairedRejectsIncompatibleConversationVersion(t *testing.T) {
+	server, err := NewServer(Options{StatePath: filepath.Join(t.TempDir(), "state.json")})
+	require.NoError(t, err)
+	require.NoError(t, server.ConfigureOwnedStreams(NewOwnedStreamRegistry(), methods.NewConversationCapability(pairedStoreID)))
+	for _, version := range []string{"", "1"} {
+		ticket := server.auth.createWSTicket("phone")
+		request := httptest.NewRequest(http.MethodGet, "/api/ws?ticket="+ticket+"&conversationProtocol="+version, nil)
+		response := httptest.NewRecorder()
+		server.handleWS(response, request)
+		assert.Equal(t, http.StatusUpgradeRequired, response.Code)
+	}
 }

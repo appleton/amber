@@ -11,13 +11,11 @@ P=ui/packages/camberqa/scripts/owned-parity
 node "$P/run.mjs" compare
 node "$P/run.mjs" compare --scenario "$P/fixtures/cases.mjs"
 node "$P/run.mjs" mobile
-node "$P/run.mjs" rollback
-node "$P/cases/headless.mjs" both
+node "$P/cases/headless.mjs"
 node "$P/coverage.mjs"
 ```
 
-The native modes run oracle 312003d with explicit 0, candidate HEAD with the
-flag absent and the same candidate with explicit 1. Use `--working-tree` to
+The native modes run oracle 312003d and the helper-owned candidate. Use `--working-tree` to
 include local changes on top of HEAD, or `--candidate-ref REF` for a commit.
 `baseline` runs only the oracle. Each launch uses a claimed QA slot, its own
 database, helper, config and fixture. The runner compiles the same WebKit

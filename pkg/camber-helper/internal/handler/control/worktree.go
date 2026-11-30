@@ -70,21 +70,51 @@ func (s *Service) removeWorktree(ctx context.Context, a Args, g *glsp.Context) (
 	if path == "" {
 		path = a.ProjectPath
 	}
+	return s.withIdleWorktree(ctx, path, g, func(path string, project *methods.ACPNavProject) (methods.ACPNavState, error) {
+		// Reject dirty/untracked work before the teardown script runs. The check
+		// is isolated git (no hooks, fsmonitor or repo filter drivers), as is the
+		// non-force removal below.
+		if err := s.nav.CheckWorktreeClean(ctx, path); err != nil {
+			return methods.ACPNavState{}, err
+		}
+		settingsPath := path
+		if project.ParentPath != nil {
+			settingsPath = *project.ParentPath
+		}
+		settings, err := s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: settingsPath}, g)
+		if err != nil {
+			return methods.ACPNavState{}, err
+		}
+		if err = runWorktreeScript(ctx, path, settings.Settings.TeardownScript); err != nil {
+			return methods.ACPNavState{}, err
+		}
+		return s.nav.RemoveWorktreeSafely(ctx, path, g)
+	})
+}
+
+// RemoveNavWorktree completes the interactive teardown after the client ran its script.
+func (d *OwnedSessions) RemoveNavWorktree(ctx context.Context, path string, g *glsp.Context) (methods.ACPNavState, error) {
+	return d.s.withIdleWorktree(ctx, path, g, func(path string, _ *methods.ACPNavProject) (methods.ACPNavState, error) {
+		return d.s.nav.RemoveWorktree(ctx, &methods.ACPNavRemoveWorktreeParams{Path: path}, g)
+	})
+}
+
+func (s *Service) withIdleWorktree(ctx context.Context, path string, g *glsp.Context, remove func(string, *methods.ACPNavProject) (methods.ACPNavState, error)) (methods.ACPNavState, error) {
 	if path == "" {
-		return nil, pkgerrors.Errorf("workspacePath is required")
+		return methods.ACPNavState{}, pkgerrors.Errorf("workspacePath is required")
 	}
 	if source, ok := s.agent.(interface {
 		ReserveWorkspace(context.Context, string) (func(), error)
 	}); ok {
 		release, reserveErr := source.ReserveWorkspace(ctx, path)
 		if reserveErr != nil {
-			return nil, reserveErr
+			return methods.ACPNavState{}, reserveErr
 		}
 		defer release()
 	}
 	state, err := s.nav.List(ctx, &methods.ACPNavListParams{}, g)
 	if err != nil {
-		return nil, err
+		return methods.ACPNavState{}, err
 	}
 	var project *methods.ACPNavProject
 	for i := range state.Projects {
@@ -95,48 +125,37 @@ func (s *Service) removeWorktree(ctx context.Context, a Args, g *glsp.Context) (
 		}
 	}
 	if project == nil {
-		return nil, pkgerrors.Errorf("worktree %s does not exist", path)
+		return methods.ACPNavState{}, pkgerrors.Errorf("worktree %s does not exist", path)
 	}
 	for _, c := range state.Conversations {
 		if conversationUsesWorktree(c, path) && c.SessionID != "" {
 			release, reserveErr := s.reserveIdle(ctx, c.AgentServer, c.SessionID)
 			if reserveErr != nil {
-				return nil, reserveErr
+				return methods.ACPNavState{}, reserveErr
 			}
 			defer release()
 		}
 	}
 	for _, c := range state.Conversations {
+		if !conversationUsesWorktree(c, path) {
+			continue
+		}
 		view, viewErr := s.view(ctx, c.ID, g)
 		if viewErr != nil {
-			return nil, viewErr
+			return methods.ACPNavState{}, viewErr
 		}
 		record := view.Record
-		if conversationUsesWorktree(c, path) && (record.Status == "preparing" || record.Status == "running") {
-			return nil, pkgerrors.Errorf("worktree has a preparing or running conversation %s", c.ID)
+		if _, running := s.owned.live.Load(c.ID); running {
+			return methods.ACPNavState{}, pkgerrors.Errorf("worktree has a running conversation %s", c.ID)
 		}
-		if conversationUsesWorktree(c, path) && (s.log.Cursor(c.AgentServer, c.SessionID).TurnActive || (c.LiveStatus != nil && c.LiveStatus.Working)) {
-			return nil, pkgerrors.Errorf("worktree has a running conversation %s", c.ID)
+		if record.Status == "preparing" || record.Status == "running" {
+			return methods.ACPNavState{}, pkgerrors.Errorf("worktree has a preparing or running conversation %s", c.ID)
+		}
+		if s.log.Cursor(c.AgentServer, c.SessionID).TurnActive || (c.LiveStatus != nil && c.LiveStatus.Working) {
+			return methods.ACPNavState{}, pkgerrors.Errorf("worktree has a running conversation %s", c.ID)
 		}
 	}
-	// Reject dirty/untracked work before the teardown script runs. The check
-	// is isolated git (no hooks, fsmonitor or repo filter drivers), as is the
-	// non-force removal below.
-	if err = s.nav.CheckWorktreeClean(ctx, path); err != nil {
-		return nil, err
-	}
-	settingsPath := path
-	if project.ParentPath != nil {
-		settingsPath = *project.ParentPath
-	}
-	settings, err := s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: settingsPath}, g)
-	if err != nil {
-		return nil, err
-	}
-	if err = runWorktreeScript(ctx, path, settings.Settings.TeardownScript); err != nil {
-		return nil, err
-	}
-	return s.nav.RemoveWorktreeSafely(ctx, path, g)
+	return remove(path, project)
 }
 
 func conversationUsesWorktree(c methods.ACPNavConversation, root string) bool {

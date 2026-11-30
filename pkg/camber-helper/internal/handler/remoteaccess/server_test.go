@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -424,14 +425,11 @@ func TestNotificationFanOutReachesWSClient(t *testing.T) {
 
 	// Simulate helper->client traffic from the primary connection.
 	wrapped := h.server.opts.Hub.WrapNotify(PrimaryOrigin, func(context.Context, string, any) error { return nil })
-	require.NoError(t, wrapped(context.Background(), methods.JSONRPCNotifyMethod, map[string]any{
-		"agentServer": "poolside",
-		"message":     map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{}},
-	}))
+	require.NoError(t, wrapped(context.Background(), methods.ACPNavDidChangeMethod, methods.ACPNavDidChangeParams{}))
 
 	select {
 	case req := <-received:
-		assert.Equal(t, methods.JSONRPCNotifyMethod, req.Method)
+		assert.Equal(t, methods.ACPNavDidChangeMethod, req.Method)
 	case <-time.After(2 * time.Second):
 		t.Fatal("fan-out notification never reached the websocket client")
 	}
@@ -530,35 +528,42 @@ func TestSetAutoStart(t *testing.T) {
 	assert.Empty(t, status.AutoStartBind)
 }
 
-func TestLegacyDocumentTiming(t *testing.T) {
-	h := newHarness(t)
-	req, err := http.NewRequest(http.MethodGet, h.http.URL+"/", nil)
+func TestDocumentPreservesUpstreamTiming(t *testing.T) {
+	s, err := NewServer(Options{StatePath: filepath.Join(t.TempDir(), "state.json")})
 	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Sec-Fetch-Dest", "document")
-	get := func() string {
-		resp, err := h.client.Do(req)
-		require.NoError(t, err)
-		defer resp.Body.Close()
-		return strings.Join(resp.Header.Values("Server-Timing"), ",")
+	timing := func(routes http.Handler) string {
+		response := httptest.NewRecorder()
+		routes.ServeHTTP(response, req)
+		return strings.Join(response.Header().Values("Server-Timing"), ",")
 	}
-	assert.Empty(t, get())
-	h.pairAndLogin()
-	assert.Contains(t, get(), `camberConversation;desc="legacy"`)
-	req.Header.Set("Sec-Fetch-Dest", "script")
-	assert.Empty(t, get())
-	req.Header.Set("Sec-Fetch-Dest", "document")
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Add("Server-Timing", "upstream")
-	}))
-	defer upstream.Close()
-	proxy := httptest.NewServer(h.server.routes("", upstream.URL))
-	defer proxy.Close()
-	req.URL, err = url.Parse(proxy.URL + "/")
+	routes := s.routes("", "")
+	assert.Empty(t, timing(routes))
+	code, _ := s.auth.createPairingCode()
+	id, attempt, confirm, _, err := s.auth.beginPairing(code, "phone")
 	require.NoError(t, err)
-	assert.Contains(t, get(), "upstream")
-	assert.Contains(t, get(), `camberConversation;desc="legacy"`)
-	h.server.mu.Lock()
-	h.server.pairedOwned = &pairedOwnedTransport{}
-	h.server.mu.Unlock()
-	assert.NotContains(t, get(), "camberConversation")
+	require.NoError(t, s.auth.confirmPairing(id, confirm))
+	device, _, ok, err := s.auth.completePairing(attempt)
+	require.NoError(t, err)
+	require.True(t, ok)
+	token, _, err := s.auth.createSession(device)
+	require.NoError(t, err)
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
+	assert.Empty(t, timing(routes))
+	req.Header.Set("Sec-Fetch-Dest", "script")
+	assert.Empty(t, timing(routes))
+	req.Header.Set("Sec-Fetch-Dest", "document")
+	proxyRoutes := s.routes("", "http://upstream.test")
+	handler, _ := proxyRoutes.(*http.ServeMux).Handler(req)
+	handler.(*httputil.ReverseProxy).Transport = timedDocumentTransport{}
+	assert.Equal(t, "upstream", timing(proxyRoutes))
+	require.NoError(t, s.ConfigureOwnedStreams(NewOwnedStreamRegistry(), methods.NewConversationCapability(pairedStoreID)))
+	assert.Equal(t, "upstream", timing(proxyRoutes))
+}
+
+type timedDocumentTransport struct{}
+
+func (timedDocumentTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Server-Timing": {"upstream"}}, Body: http.NoBody}, nil
 }

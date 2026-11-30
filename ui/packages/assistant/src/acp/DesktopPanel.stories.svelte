@@ -27,7 +27,7 @@
   });
 
   // Create mock RPC handlers for Storybook
-  function createMockHostRequestHandler(owned = false) {
+  function createMockHostRequestHandler() {
     const subscriptions = new Map<string, string>();
     let seq = 0;
     const agentState = {
@@ -71,7 +71,7 @@
             },
           };
         case "jsonrpc":
-          if (owned && args[0].startsWith("camber/acp/"))
+          if (args[0].startsWith("camber/acp/"))
             throw new Error("Owned shell requested " + args[0]);
           switch (args[0]) {
             case "camber/conversation/overview":
@@ -146,11 +146,6 @@
             }
             case "camber/acpNav/list":
               return { projects: [], conversations: [...conversations.values()] };
-            case "camber/acpNav/upsertConversation": {
-              const row = args[1].conversation;
-              conversations.set(row.id, row);
-              return { projects: [], conversations: [...conversations.values()] };
-            }
             case "camber/acpNav/listAgentServers":
               return {
                 defaultAgentServer: "poolside",
@@ -158,14 +153,6 @@
               };
             case "camber/acpNav/getConfigCache":
               return {};
-            case "camber/acp/approvals/list":
-              return { pending: [] };
-            case "camber/acp/initialize":
-              return { protocolVersion: 1, agentCapabilities: {}, authMethods: [] };
-            case "camber/acp/session/new":
-              return { sessionId: crypto.randomUUID() };
-            case "camber/acp/session/prompt":
-              return { stopReason: "end_turn" };
             case "camber/getUserConfig":
               return {
                 settingsFilePaths: [],
@@ -231,13 +218,14 @@
     rpcWebViewResponseHandler: createMockWebViewResponseHandler(),
     webviewRpcListener: createMockWebviewRpcListener(),
     initialState: mockInitialState,
+    conversationCapability: { mode: "owned", protocolVersion: 2, storeId: "fixture" },
   }}
 />
 
 <Story
   name="Owned desktop prompt"
   args={{
-    rpcHostRequestHandler: createMockHostRequestHandler(true),
+    rpcHostRequestHandler: createMockHostRequestHandler(),
     rpcWebViewResponseHandler: createMockWebViewResponseHandler(),
     webviewRpcListener: createMockWebviewRpcListener(),
     initialState: mockInitialState,

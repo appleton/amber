@@ -20,12 +20,16 @@ beforeEach(() => {
   invoke.mockReset();
 });
 
-it("keeps the off bridge handshake and RPC arguments unchanged", async () => {
+it("rejects an incompatible native bridge before any conversation request", async () => {
   const { DesktopHost, markHelperNotificationBridgeReady } = await import("./host");
   const host = new DesktopHost(state, vi.fn());
   invoke.mockResolvedValue(null);
-  await markHelperNotificationBridgeReady();
-  expect(await host.getConversationCapability()).toBeNull();
+  await expect(markHelperNotificationBridgeReady()).rejects.toMatchObject({
+    message: "Owned conversation transport is unavailable",
+  });
+  await expect(host.jsonrpc(subscribe, {})).rejects.toMatchObject({
+    message: "Owned conversation transport is unavailable",
+  });
   await host.jsonrpc("camber/acpNav/list", {});
   expect(invoke.mock.calls).toEqual([
     [ready],
@@ -325,4 +329,49 @@ it("selects the owned shell before attach while fencing requests until the endpo
     params: {},
     endpoint: "7",
   });
+});
+
+it("shows each message once across duplicate delivery, a gap and late delivery to the retired subscription", async () => {
+  const { ownedSessionFixture } = await import(
+    "../../../../packages/features/src/acp/features/testSupport/ownedSession"
+  );
+  const { DesktopHost, createWebviewResponseSender } = await import("./host");
+  const f = ownedSessionFixture();
+  try {
+    await f.open();
+    const [receive] = f.listeners;
+    if (!receive) throw new Error("Expected an active conversation view");
+    const rows: Parameters<typeof receive>[0][] = [];
+    // Control the native deliveries while keeping the helper fixture's replay log intact.
+    f.listeners.delete(receive);
+    f.listeners.add((row) => rows.push(row));
+    const respond = createWebviewResponseSender();
+    const host = new DesktopHost(state, ({ command, payload, requestId }) => {
+      if (command === "conversationDidAppend") receive(payload[0] as (typeof rows)[number]);
+      respond(command, { requestId });
+    });
+    host.ready();
+    f.append("turnStarted", { turnId: "turn" });
+    f.message("1", "first");
+    f.message("2", "second");
+    f.message("3", "third");
+    const result = await host.handleHelperNotifications(
+      [rows[0], rows[1], rows[1], rows[3], rows[2]].map((params) => ({
+        method: "camber/conversation/didAppend",
+        params,
+      })),
+      () => true,
+    );
+    expect(result).toEqual({ applied: 5 });
+    await vi.waitFor(() =>
+      expect(f.scope.events).toMatchObject([
+        { eventKind: "user_message", content: [{ text: "first" }] },
+        { eventKind: "user_message", content: [{ text: "second" }] },
+        { eventKind: "user_message", content: [{ text: "third" }] },
+      ]),
+    );
+    expect(f.methods.subscribeV2.mock.calls.map(([params]) => params.afterSeq)).toEqual([0, 2]);
+  } finally {
+    f.repo.dispose();
+  }
 });

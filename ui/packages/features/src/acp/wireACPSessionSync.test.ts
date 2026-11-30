@@ -222,9 +222,9 @@ describe("wireACPSessionSync", () => {
   });
 });
 
-describe.each(["owned", "legacy"] as const)("%s session cleanup", (driver) => {
+describe("session cleanup", () => {
   it("releases the closed draft while keeping another pane's draft", () => {
-    const sessions = sessionRepositoryFixture(driver);
+    const sessions = sessionRepositoryFixture();
     const emitter = new EventTarget();
     const stop = wireACPSessionSync({ emitter, sessions });
     const a = sessions.createSession("/repo", "codex", "a");

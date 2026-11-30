@@ -168,10 +168,16 @@ describe("owned repository and pane", () => {
       f.repo.handleAgentServerDidExit("codex", "old process");
       const open = f.methods.open.getMockImplementation()!;
       f.methods.open.mockImplementationOnce(async (params) => {
-        if (exitDuringOpen) f.repo.handleAgentServerDidExit("codex", "new process");
+        expect(f.scope.error).toBeNull();
+        if (exitDuringOpen) {
+          f.repo.handleAgentServerDidExit("codex", "new process");
+          expect(f.scope.error?.message).toBe("ACP agent server exited");
+        }
         return open(params);
       });
-      await session!.reopen();
+      // Selecting the cached conversation follows normal open, including after an exit.
+      await session!.open();
+      expect(f.methods.open).toHaveBeenCalledTimes(2);
       if (exitDuringOpen) expect(f.scope.error?.message).toBe("ACP agent server exited");
       else expect(f.scope.error).toBeNull();
       expect(f.methods.sendBlocks).not.toHaveBeenCalled();

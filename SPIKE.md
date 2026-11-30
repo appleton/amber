@@ -1,5 +1,7 @@
 # Thick helper spike
 
+Historical design and v1 contract. The desktop and paired phone now use the helper-owned v2 architecture in [the integration plan](docs/thick-helper/PLAN.md).
+
 The proof is two independent clients watching and driving one conversation while either client can disconnect. The unit of ownership and replay is the navigation conversation ID. ACP session IDs are private routing keys. Run the experiment in a dedicated headless helper with its own navigation DB. Both clients connect to **that same process**. The desktop flag selects a small alternative Svelte view at startup.
 
 ## Findings from this checkout

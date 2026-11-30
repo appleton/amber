@@ -3,8 +3,8 @@ package cambercli
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,7 +19,7 @@ import (
 
 func TestAttachListAndSend(t *testing.T) {
 	upgrader := websocket.Upgrader{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newAttachTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/ws-ticket" {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"ticket":"test"}`))
@@ -46,8 +46,7 @@ func TestAttachListAndSend(t *testing.T) {
 		}
 		_ = conn.WriteJSON(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
 	}))
-	defer server.Close()
-	c := &attachClient{base: "http" + strings.TrimPrefix(server.URL, "http"), token: "secret"}
+
 	var list json.RawMessage
 	require.NoError(t, c.call(context.Background(), "camber/conversation/list", map[string]any{}, &list))
 	require.Contains(t, string(list), `"conversationId":"c1"`)
@@ -59,7 +58,7 @@ func TestAttachListAndSend(t *testing.T) {
 func TestAttachWatchBacklogAndLive(t *testing.T) {
 	upgrader := websocket.Upgrader{}
 	stop := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newAttachTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/ws-ticket" {
 			_, _ = w.Write([]byte(`{"ticket":"t"}`))
 			return
@@ -82,14 +81,13 @@ func TestAttachWatchBacklogAndLive(t *testing.T) {
 		_ = conn.WriteJSON(map[string]any{"jsonrpc": "2.0", "method": "camber/conversation/didAppend", "params": map[string]any{"subscriptionId": params.SubscriptionID, "event": testAttachEvent(2)}})
 		<-stop
 	}))
-	defer server.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var output attachSafeBuffer
 	cmd := &cobra.Command{}
 	cmd.SetOut(&output)
 	done := make(chan error, 1)
-	go func() { done <- (&attachClient{base: server.URL, token: "x"}).watch(ctx, cmd, "c1", 0) }()
+	go func() { done <- c.watch(ctx, cmd, "c1", 0) }()
 	require.Eventually(t, func() bool { return strings.Count(output.String(), "\n") == 3 }, time.Second, 5*time.Millisecond)
 	cancel()
 	close(stop)
@@ -103,7 +101,7 @@ func TestAttachWatchReconnectsFromPrintedCursor(t *testing.T) {
 	tickets := 0
 	subs := make(chan int64, 2)
 	subIDs := make(chan string, 2)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newAttachTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/ws-ticket" {
 			tickets++
 			_, _ = w.Write([]byte(`{"ticket":"fresh"}`))
@@ -133,14 +131,13 @@ func TestAttachWatchReconnectsFromPrintedCursor(t *testing.T) {
 		_ = conn.WriteJSON(map[string]any{"jsonrpc": "2.0", "method": "camber/conversation/didAppend", "params": map[string]any{"subscriptionId": req.Params.SubscriptionID, "event": testAttachEvent(2)}})
 		<-stop
 	}))
-	defer server.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var output attachSafeBuffer
 	cmd := &cobra.Command{}
 	cmd.SetOut(&output)
 	done := make(chan error, 1)
-	go func() { done <- (&attachClient{base: server.URL, token: "x"}).watch(ctx, cmd, "c1", 0) }()
+	go func() { done <- c.watch(ctx, cmd, "c1", 0) }()
 	require.Eventually(t, func() bool { return strings.Count(output.String(), "\n") == 2 }, 2*time.Second, 5*time.Millisecond)
 	cancel()
 	close(stop)
@@ -185,7 +182,7 @@ func TestAttachCommandRetriesWithSameID(t *testing.T) {
 	upgrader := websocket.Upgrader{}
 	var seen = make(chan string, 2)
 	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newAttachTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/ws-ticket" {
 			_, _ = w.Write([]byte(`{"ticket":"t"}`))
 			return
@@ -211,8 +208,7 @@ func TestAttachCommandRetriesWithSameID(t *testing.T) {
 		}
 		_ = conn.WriteJSON(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"commandId": req.Params.CommandID, "seq": 7}})
 	}))
-	defer server.Close()
-	c := &attachClient{base: server.URL, token: "x"}
+
 	var ack json.RawMessage
 	require.NoError(t, c.command(context.Background(), "camber/conversation/send", map[string]any{"commandId": "stable"}, "stable", &ack))
 	require.Equal(t, "stable", <-seen)
@@ -222,10 +218,9 @@ func TestAttachCommandRetriesWithSameID(t *testing.T) {
 
 func TestAttachWatchUnauthorizedStops(t *testing.T) {
 	calls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; http.Error(w, "no", http.StatusUnauthorized) }))
-	defer server.Close()
+	c := newAttachTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; http.Error(w, "no", http.StatusUnauthorized) }))
 	cmd := &cobra.Command{}
-	err := (&attachClient{base: server.URL}).watch(context.Background(), cmd, "c1", 0)
+	err := c.watch(context.Background(), cmd, "c1", 0)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "401")
 	require.Equal(t, 1, calls)
@@ -236,7 +231,7 @@ func TestAttachWatchGapResubscribesWithoutSkipping(t *testing.T) {
 	stop := make(chan struct{})
 	afterValues := make(chan int64, 3)
 	firstDone := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newAttachTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/ws-ticket" {
 			_, _ = w.Write([]byte(`{"ticket":"t"}`))
 			return
@@ -266,14 +261,13 @@ func TestAttachWatchGapResubscribesWithoutSkipping(t *testing.T) {
 		_ = conn.WriteJSON(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"subscriptionId": req.Params.Sub, "headSeq": 2, "events": []any{testAttachEvent(2)}}})
 		<-stop
 	}))
-	defer server.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var output attachSafeBuffer
 	cmd := &cobra.Command{}
 	cmd.SetOut(&output)
 	done := make(chan error, 1)
-	go func() { done <- (&attachClient{base: server.URL}).watch(ctx, cmd, "c1", 0) }()
+	go func() { done <- c.watch(ctx, cmd, "c1", 0) }()
 	require.Eventually(t, func() bool { return strings.Count(output.String(), "\n") == 1 }, time.Second, 5*time.Millisecond)
 	close(firstDone)
 	require.Eventually(t, func() bool { return strings.Count(output.String(), "\n") == 2 }, 2*time.Second, 5*time.Millisecond)
@@ -284,3 +278,48 @@ func TestAttachWatchGapResubscribesWithoutSkipping(t *testing.T) {
 	require.Equal(t, int64(1), <-afterValues)
 	require.Equal(t, []int{1, 2}, attachOutputSeqs(t, output.String()))
 }
+
+// Exercise the HTTP ticket exchange and WebSocket framing without binding a host port.
+func newAttachTestClient(t *testing.T, handler http.Handler) *attachClient {
+	t.Helper()
+	listener := &attachListener{connections: make(chan net.Conn), closed: make(chan struct{})}
+	server := &http.Server{Handler: handler}
+	go server.Serve(listener)
+	transport := &http.Transport{DialContext: listener.dial}
+	t.Cleanup(func() { transport.CloseIdleConnections(); server.Close() })
+	return &attachClient{base: "http://attach.test", token: "secret", httpClient: &http.Client{Transport: transport}, dialer: &websocket.Dialer{NetDialContext: listener.dial}}
+}
+
+type attachListener struct {
+	connections chan net.Conn
+	closed      chan struct{}
+	once        sync.Once
+}
+
+func (l *attachListener) dial(ctx context.Context, network, address string) (net.Conn, error) {
+	client, server := net.Pipe()
+	select {
+	case l.connections <- server:
+		return client, nil
+	case <-ctx.Done():
+		client.Close()
+		server.Close()
+		return nil, ctx.Err()
+	case <-l.closed:
+		client.Close()
+		server.Close()
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *attachListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-l.connections:
+		return conn, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *attachListener) Close() error   { l.once.Do(func() { close(l.closed) }); return nil }
+func (l *attachListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)} }

@@ -15,7 +15,7 @@ const agentReadinessRequests = {
 export function createOwnedConnectionPoolHandle(
   debug: ACPDebugAPI,
   requests = agentReadinessRequests,
-): ACPConnectionPoolHandle & { ensureReady(agentServer: string): Promise<void> } {
+): ACPConnectionPoolHandle {
   const pending = new Map<string, Promise<void>>();
 
   function ensureReady(agentServer: string): Promise<void> {
@@ -36,5 +36,5 @@ export function createOwnedConnectionPoolHandle(
     return operation;
   }
 
-  return { debug, connect: ensureReady, ensureReady };
+  return { debug, ensureReady };
 }

@@ -3778,7 +3778,7 @@ class TestRepositories {
     this.acpConversationStatusRepo = setACPConversationStatusContext(
       this.notificationRepo.publicAPI(),
     );
-    this.elicitation = setElicitationContext(this.acpConversationStatusRepo.publicAPI());
+    this.elicitation = setElicitationContext();
     return this as unknown as Repositories;
   }
 

@@ -1,5 +1,6 @@
 import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import { normalizeAgentServerName } from "../../agentServers";
+import type { ACPResolvedSessionInfo } from "../../sessionInfo";
 import {
   getSessionUpdateMessageId,
   type SessionEvent,
@@ -7,8 +8,16 @@ import {
 } from "../../TurnMaterializer";
 import { titleFromPrompt } from "./content";
 import { stripInjectedContextFromText } from "./hostContext";
-import type { ACPSession } from "./Session.svelte";
 import { ACP_SESSION_TITLE_EVENT } from "./types";
+
+interface TitleSession {
+  sessionId: string | null;
+  agentServer: string;
+  conversationId: string;
+  sessionInfo: ACPResolvedSessionInfo | null;
+  replaySessionInfo: ACPResolvedSessionInfo | null;
+  env: { emitter: EventTarget };
+}
 
 const INLINE_SESSION_TITLE_AGENT_SERVERS = new Set(["cursor", "devin"]);
 type AgentMessageEvent = Extract<SessionEvent, { eventKind: "agent_message" }>;
@@ -16,7 +25,7 @@ type AgentMessageEvent = Extract<SessionEvent, { eventKind: "agent_message" }>;
 export class ACPSessionTitles {
   private readonly completedInlineTitleMessages = new WeakSet<AgentMessageEvent>();
 
-  constructor(private readonly session: ACPSession) {}
+  constructor(private readonly session: TitleSession) {}
 
   set(title: string): void {
     const s = this.session;

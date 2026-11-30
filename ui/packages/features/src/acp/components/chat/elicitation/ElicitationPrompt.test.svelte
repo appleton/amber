@@ -1,10 +1,7 @@
 <script lang="ts">
   import { setElicitationContext, type ElicitationRepository } from "../../../../elicitation";
   import { setNotificationContext } from "../../../features/NotificationRepository.svelte";
-  import {
-    setACPConversationStatusContext,
-    type ACPConversationStatusRepository,
-  } from "../../../features/ConversationStatusRepository.svelte";
+  import { setACPConversationStatusContext } from "../../../features/ConversationStatusRepository.svelte";
   import ElicitationPrompt from "./ElicitationPrompt.svelte";
 
   interface Props {
@@ -25,10 +22,8 @@
     () => false,
     () => true,
   );
-  const conversationStatus = setACPConversationStatusContext(
-    notificationRepo.publicAPI(),
-  ).publicAPI() as ACPConversationStatusRepository;
-  const repo = setElicitationContext(conversationStatus);
+  setACPConversationStatusContext(notificationRepo.publicAPI());
+  const repo = setElicitationContext();
   onReady(repo);
 </script>
 

@@ -5,7 +5,6 @@ import {
   desktopUpdate,
   NATIVE_MENU_SET_DEFAULT_EVENT,
   sidebarToasts,
-  type ACPDebugAPI,
   type DesktopWindowCorners,
   type NativeMenuSetDefaultPayload,
   type Notifier,
@@ -308,8 +307,7 @@ async function watchDesktopWindowCorners(): Promise<void> {
 export async function start({ onShellInteractive, onInitialScreenSettled }: StartOptions = {}) {
   logStartupDiagnostic("start.begin");
   const desktopInstance = camberqaDesktopInstance();
-  let acpDebugAPI: ACPDebugAPI | undefined;
-  startCamberQABridge(() => acpDebugAPI);
+  const onACPDebugReady = startCamberQABridge();
 
   const target = document.getElementById("app");
 
@@ -630,38 +628,29 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     return result;
   };
 
-  type Capability = NonNullable<Awaited<ReturnType<typeof markHelperNotificationBridgeReady>>>;
-  let negotiated: ((mode: Capability | undefined) => void) | undefined;
-  let failed: ((error: unknown) => void) | undefined;
-  const selected = desktopSettings.awaitOwnedHelper
-    ? new Promise<Capability>((resolve, reject) => {
-        negotiated = (mode) =>
-          mode
-            ? resolve(mode)
-            : reject(new Error("Owned helper did not negotiate a conversation endpoint"));
-        failed = reject;
-      })
-    : undefined;
-  void listen<HelperJsonRpcNotificationBatchEvent>(
-    HELPER_JSONRPC_NOTIFICATION_BATCH_EVENT,
-    (event) => {
-      void applyHelperNotificationBatch(event.payload)
-        .then((result) => {
-          if (result.error) {
-            console.error("Unable to apply full helper notification batch", result.error);
-          }
-          return acknowledgeHelperNotificationBatch(event.payload.id, result.applied);
-        })
-        .catch((error) => {
-          console.error("Unable to report helper notification batch result", error);
-        });
-    },
-  )
-    .then(() => markHelperNotificationBridgeReady(negotiated))
-    .catch((error) => {
-      failed?.(error);
-      console.error("Unable to initialize helper notification bridge", error);
-    });
+  type Capability = Awaited<ReturnType<typeof markHelperNotificationBridgeReady>>;
+  const negotiatedCapability = new Promise<Capability>((resolve, reject) => {
+    void listen<HelperJsonRpcNotificationBatchEvent>(
+      HELPER_JSONRPC_NOTIFICATION_BATCH_EVENT,
+      (event) => {
+        void applyHelperNotificationBatch(event.payload)
+          .then((result) => {
+            if (result.error) {
+              console.error("Unable to apply full helper notification batch", result.error);
+            }
+            return acknowledgeHelperNotificationBatch(event.payload.id, result.applied);
+          })
+          .catch((error) => {
+            console.error("Unable to report helper notification batch result", error);
+          });
+      },
+    )
+      .then(() => markHelperNotificationBridgeReady(resolve))
+      .catch((error) => {
+        reject(error);
+        console.error("Unable to initialize helper notification bridge", error);
+      });
+  });
 
   void listen<DesktopFileTreeChangedPayload>(DESKTOP_FILE_TREE_CHANGED_EVENT, (event) => {
     window.dispatchEvent(
@@ -734,16 +723,14 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     },
   };
 
-  let conversationCapability: Capability | undefined;
-  if (selected) [, conversationCapability] = await Promise.all([init(), selected]);
-  else await init();
+  const [, conversationCapability] = await Promise.all([init(), negotiatedCapability]);
   logStartupDiagnostic("start.mounting");
   let conversationsActive = false;
   let waitingToApply = false;
   mount(DesktopPanel, {
     target,
     props: {
-      ...(conversationCapability && { conversationCapability }),
+      conversationCapability,
       rpcHostRequestHandler,
       rpcWebViewResponseHandler,
       initialState,
@@ -752,9 +739,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       tauriDragDropSubscriber,
       onShellInteractive,
       onInitialScreenSettled,
-      onACPConnectionPoolReady: (pool) => {
-        acpDebugAPI = pool.debug;
-      },
+      onACPDebugReady,
       onACPAttentionCountChange: (count) => {
         if (count === lastAttentionBadgeCount) return;
         lastAttentionBadgeCount = count;

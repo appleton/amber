@@ -8,10 +8,7 @@ export interface OwnedConversationCapability {
   storeId: string;
 }
 
-export function readOwnedConversationCapability(
-  value: unknown,
-): OwnedConversationCapability | undefined {
-  if (value === undefined) return undefined;
+export function readOwnedConversationCapability(value: unknown): OwnedConversationCapability {
   if (
     typeof value === "object" &&
     value !== null &&

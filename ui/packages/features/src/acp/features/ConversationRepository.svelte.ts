@@ -1,13 +1,6 @@
 import type { SessionId } from "@agentclientprotocol/sdk";
 import {
-  camberAcpNavDeleteConversation,
   camberAcpNavList,
-  camberAcpNavRestoreConversation,
-  camberAcpNavUpsertConversation,
-  camberAcpSessionDelete,
-  camberAppArchiveConversation,
-  camberAppDeleteConversation,
-  camberAppRenameConversation,
   camberConversationManage,
   camberConversationOpen,
   camberConversationRename,
@@ -26,7 +19,6 @@ import {
   ACP_DESKTOP_CONVERSATIONS_EVENT,
   ACP_SESSION_CLOSE_EVENT,
   ACP_SESSION_DELETE_EVENT,
-  conversationToNav,
   dedupeConversationSummaries,
   navToConversationSummary,
   newConversationID,
@@ -86,33 +78,23 @@ export class ACPConversationRepositoryWriter {
     workspacePath: string,
     session: ACPConversationSummary,
   ): Promise<ACPConversationSummary | undefined> {
-    if (this.owned && session.sessionId) {
+    if (session.sessionId) {
       return this.sessions.find((candidate) => candidate.id === session.id);
     }
     // Pending drafts should appear with the view switch, not after the helper
     // round trip. The response reconciles this preview by the same stable id.
-    if (!session.sessionId) {
-      this.setSessions(
-        this.applySessionOverrides(dedupeConversationSummaries([...this.sessions, session])),
-      );
-    }
-    if (this.owned) {
-      await camberConversationOpen({
-        intent: "draft",
-        conversationId: session.id,
-        agentServer: normalizeAgentServerName(session.agentServer),
-        cwd: session.cwd || workspacePath,
-        workspace: workspacePath,
-        workingDirectories: session.workingDirectories,
-      });
-      await this.refresh({ showLoading: false });
-      return this.sessions.find((candidate) => candidate.id === session.id);
-    }
-    const state = await camberAcpNavUpsertConversation({
-      conversation: conversationToNav(workspacePath, session),
+    this.setSessions(
+      this.applySessionOverrides(dedupeConversationSummaries([...this.sessions, session])),
+    );
+    await camberConversationOpen({
+      intent: "draft",
+      conversationId: session.id,
+      agentServer: normalizeAgentServerName(session.agentServer),
+      cwd: session.cwd || workspacePath,
+      workspace: workspacePath,
+      workingDirectories: session.workingDirectories,
     });
-    this.applyNavState(state);
-    await this.persistPendingTitleOverride(workspacePath, session);
+    await this.refresh({ showLoading: false });
     return this.sessions.find((candidate) => candidate.id === session.id);
   }
 
@@ -120,30 +102,22 @@ export class ACPConversationRepositoryWriter {
     workspacePath: string,
     session: ACPConversationSummary,
   ): Promise<ACPConversationSummary | undefined> {
-    if (this.owned) {
-      let id = session.id;
-      if (session.sessionId && id === session.sessionId) {
-        const agent = normalizeAgentServerName(session.agentServer);
-        const known = (await camberAcpNavList({})).conversations?.find(
-          (row) =>
-            row.sessionId === session.sessionId &&
-            normalizeAgentServerName(row.agentServer) === agent,
-        );
-        id =
-          known?.id ??
-          (await inspectProviderHistory(agent, session.sessionId, workspacePath, session.cwd))
-            .conversationId;
-      }
-      await this.manageOwned("restore", id, session, workspacePath);
-      this.showSession(id);
-      await this.refresh({ showLoading: false });
-      return this.findRestoredSession(session);
+    let id = session.id;
+    if (session.sessionId && id === session.sessionId) {
+      const agent = normalizeAgentServerName(session.agentServer);
+      const known = (await camberAcpNavList({})).conversations?.find(
+        (row) =>
+          row.sessionId === session.sessionId &&
+          normalizeAgentServerName(row.agentServer) === agent,
+      );
+      id =
+        known?.id ??
+        (await inspectProviderHistory(agent, session.sessionId, workspacePath, session.cwd))
+          .conversationId;
     }
-    this.applyNavState(
-      await camberAcpNavRestoreConversation({
-        conversation: conversationToNav(workspacePath, session),
-      }),
-    );
+    await this.manageOwned("restore", id, session, workspacePath);
+    this.showSession(id);
+    await this.refresh({ showLoading: false });
     return this.findRestoredSession(session);
   }
 
@@ -176,16 +150,6 @@ export class ACPConversationRepositoryWriter {
     return this.sessions.find(
       (session) => session.sessionId === sessionId && session.agentServer === agentServer,
     );
-  }
-
-  updateSessionTitle(conversationId: string, title: string): void {
-    if (this.owned) return;
-    this.titleOverrides.set(conversationId, title);
-    this.setSessions(this.sessions.map((s) => (s.id === conversationId ? { ...s, title } : s)));
-    const session = this.sessions.find((s) => s.id === conversationId);
-    if (session) {
-      void this.upsertConversation(session.workspacePath || session.cwd, { ...session, title });
-    }
   }
 
   // Front-end-only preview of a draft's title from the text being composed, so the
@@ -231,19 +195,6 @@ export class ACPConversationRepositoryWriter {
     );
   }
 
-  // Advances a conversation's updatedAt to "now" when the user sends a prompt.
-  // Optimistically patches the local list and persists through upsert so the
-  // sidebar reorders/relabels by last user turn. No-ops for unknown ids (e.g.
-  // a brand new session whose record was just created by upsertConversation).
-  touchSession(conversationId: string): void {
-    if (this.owned) return;
-    const session = this.sessions.find((s) => s.id === conversationId);
-    if (!session) return;
-    const updatedAt = new Date().toISOString();
-    this.setSessions(this.sessions.map((s) => (s.id === conversationId ? { ...s, updatedAt } : s)));
-    void this.upsertConversation(session.workspacePath || session.cwd, { ...session, updatedAt });
-  }
-
   hideSession(conversationId: string): void {
     this.hiddenSessions.add(conversationId);
     this.setSessions(this.sessions.filter((s) => s.id !== conversationId));
@@ -254,64 +205,47 @@ export class ACPConversationRepositoryWriter {
   }
 
   async archiveSession(
-    workspacePath: string,
+    _workspacePath: string,
     sessionId: SessionId | null,
     agentServer = DEFAULT_AGENT_SERVER,
     conversationId?: string,
   ): Promise<string[]> {
     agentServer = normalizeAgentServerName(agentServer);
-    if (this.owned) {
-      // Older archive receipts lack cascade IDs. Keep the pre-command tree for those receipts.
-      const before = await camberAcpNavList({});
-      const id =
-        conversationId ??
-        (before.conversations ?? []).find(
-          (item) =>
-            item.sessionId === sessionId &&
-            normalizeAgentServerName(item.agentServer) === agentServer,
-        )?.id;
-      if (!id) return [];
-      const candidates = collectSubAgentDescendants(before.conversations ?? [], id).filter(
-        (item) => !item.archived,
-      );
-      const ack = await this.manageOwned("archive", id, { sessionId, agentServer });
-      const after = await camberAcpNavList({}).catch((error) => {
-        console.debug("acp: nav refresh after archive failed", error);
-        return undefined;
-      });
-      if (!after) {
-        const archived = new Set(ack.archivedIds ?? [id]);
-        this.setSessions(this.sessions.filter((item) => !archived.has(item.id)));
-        this.emitClosedSession({ agentServer, sessionId, conversationId: id });
-        return ack.archivedIds ?? [id];
-      }
-      this.applyNavState(after);
-      const archived = new Set(
-        (after.conversations ?? []).filter((item) => item.archived).map(({ id }) => id),
-      );
-      this.emitClosedSession({ agentServer, sessionId, conversationId: id });
-      return (
-        ack.archivedIds ?? [
-          id,
-          ...candidates.filter((item) => archived.has(item.id)).map((item) => item.id),
-        ]
-      );
-    }
-    // The helper archives the row (cascading to the sub-agents rendered under
-    // it) and then closes the agent session with cancelInFlight, logging a
-    // failed close: archiving means the user is done with the work, and
-    // restoring reopens the session through session/resume or session/load.
-    // The camber CLI's chat archive runs the same helper code.
-    const archived = await camberAppArchiveConversation({
-      workspacePath,
-      ...(conversationId ? { conversationId } : {}),
-      agentServer,
-      ...(sessionId ? { sessionId } : {}),
+    // Older archive receipts lack cascade IDs. Keep the pre-command tree for those receipts.
+    const before = await camberAcpNavList({});
+    const id =
+      conversationId ??
+      (before.conversations ?? []).find(
+        (item) =>
+          item.sessionId === sessionId &&
+          normalizeAgentServerName(item.agentServer) === agentServer,
+      )?.id;
+    if (!id) return [];
+    const candidates = collectSubAgentDescendants(before.conversations ?? [], id).filter(
+      (item) => !item.archived,
+    );
+    const ack = await this.manageOwned("archive", id, { sessionId, agentServer });
+    const after = await camberAcpNavList({}).catch((error) => {
+      console.debug("acp: nav refresh after archive failed", error);
+      return undefined;
     });
-    this.applyNavState(archived.state);
-    this.emitClosedSession({ agentServer, sessionId, conversationId });
-    // Every conversation the archive took: the selected ones and their sub-agents.
-    return [...(archived.archived ?? []), ...(archived.descendants ?? [])];
+    if (!after) {
+      const archived = new Set(ack.archivedIds ?? [id]);
+      this.setSessions(this.sessions.filter((item) => !archived.has(item.id)));
+      this.emitClosedSession({ agentServer, sessionId, conversationId: id });
+      return ack.archivedIds ?? [id];
+    }
+    this.applyNavState(after);
+    const archived = new Set(
+      (after.conversations ?? []).filter((item) => item.archived).map(({ id }) => id),
+    );
+    this.emitClosedSession({ agentServer, sessionId, conversationId: id });
+    return (
+      ack.archivedIds ?? [
+        id,
+        ...candidates.filter((item) => archived.has(item.id)).map((item) => item.id),
+      ]
+    );
   }
 
   /**
@@ -353,36 +287,15 @@ export class ACPConversationRepositoryWriter {
 
   async deleteSession(sessionId: SessionId, agentServer = DEFAULT_AGENT_SERVER): Promise<void> {
     agentServer = normalizeAgentServerName(agentServer);
-    if (this.owned) {
-      const { conversations } = await camberAcpNavList({});
-      const target = (conversations ?? []).find(
-        (item) =>
-          item.sessionId === sessionId &&
-          normalizeAgentServerName(item.agentServer) === agentServer,
-      );
-      const id =
-        target?.id ?? (await inspectProviderHistory(agentServer, sessionId, "IDE")).conversationId;
-      await this.deleteConversation(id, sessionId, agentServer);
-      return;
-    }
-    const deleted = { sessionId, agentServer };
-
-    this.setSessions(
-      this.sessions.filter(
-        (s) => !(s.sessionId === deleted.sessionId && s.agentServer === deleted.agentServer),
-      ),
+    const { conversations } = await camberAcpNavList({});
+    const target = (conversations ?? []).find(
+      (item) =>
+        item.sessionId === sessionId && normalizeAgentServerName(item.agentServer) === agentServer,
     );
-    this.deleteState = success(deleted);
-    this.emitter.dispatchEvent(new CustomEvent(ACP_SESSION_DELETE_EVENT, { detail: deleted }));
-    this.emitClosedSession(deleted);
-
-    try {
-      await camberAcpNavDeleteConversation({ agentServer, sessionId });
-      await camberAcpSessionDelete({ agentServer, sessionId });
-    } catch (e) {
-      this.deleteState = failure(normalizeACPError(e));
-      console.error("Failed to delete ACP session", e);
-    }
+    const id =
+      target?.id ?? (await inspectProviderHistory(agentServer, sessionId, "IDE")).conversationId;
+    await this.deleteConversation(id, sessionId, agentServer);
+    return;
   }
 
   async deleteConversation(
@@ -401,19 +314,9 @@ export class ACPConversationRepositoryWriter {
     }
 
     try {
-      if (this.owned) {
-        await this.manageOwned("delete", conversationId, { sessionId, agentServer });
-        await this.refresh({ showLoading: false });
-        return;
-      }
-      // Removes the nav row, then deletes the agent session (the camber CLI's
-      // chat delete runs the same helper code). Passing the agent with no
-      // session deletes only the row.
-      await camberAppDeleteConversation({
-        conversationId,
-        agentServer,
-        ...(sessionId ? { sessionId } : {}),
-      });
+      await this.manageOwned("delete", conversationId, { sessionId, agentServer });
+      await this.refresh({ showLoading: false });
+      return;
     } catch (e) {
       this.deleteState = failure(normalizeACPError(e));
       console.error("Failed to delete ACP conversation", e);
@@ -427,9 +330,7 @@ export class ACPConversationRepositoryWriter {
   ): Promise<ACPConversationSummary | undefined> {
     const trimmed = nickname.trim();
     if (!conversationId || !trimmed) return undefined;
-    const session = this.owned
-      ? this.sessions.find((item) => item.id === conversationId)
-      : undefined;
+    const session = this.sessions.find((item) => item.id === conversationId);
     this.titleOverrides.delete(conversationId);
     this.setSessions(
       this.sessions.map((session) =>
@@ -437,30 +338,20 @@ export class ACPConversationRepositoryWriter {
       ),
     );
     try {
-      if (this.owned) {
-        const expectedBinding = await this.ownedBinding(conversationId, session);
-        await camberConversationRename({
-          commandId: crypto.randomUUID(),
-          conversationId,
-          expectedBinding,
-          ...(!expectedBinding && session?.sessionId
-            ? { expectedSessionId: session.sessionId }
-            : {}),
-          title: trimmed,
-        });
-        await this.refresh({ showLoading: false });
-        return this.sessions.find((item) => item.id === conversationId);
-      }
-      // The helper sets the nickname and, when the agent advertises session
-      // rename, the title and the agent-side session title (in the
-      // background). The camber CLI's chat rename runs the same helper code.
-      this.applyNavState(await camberAppRenameConversation({ conversationId, name: trimmed }));
+      const expectedBinding = await this.ownedBinding(conversationId, session);
+      await camberConversationRename({
+        commandId: crypto.randomUUID(),
+        conversationId,
+        expectedBinding,
+        ...(!expectedBinding && session?.sessionId ? { expectedSessionId: session.sessionId } : {}),
+        title: trimmed,
+      });
+      await this.refresh({ showLoading: false });
+      return this.sessions.find((item) => item.id === conversationId);
     } catch (error) {
       await this.refresh({ showLoading: false });
       throw error;
     }
-
-    return this.sessions.find((session) => session.id === conversationId);
   }
 
   replaceConversations(conversations: ACPNavConversation[]): void {
@@ -546,6 +437,7 @@ export class ACPConversationRepositoryWriter {
     return sessions
       .filter((session) => !this.hiddenSessions.has(session.id))
       .map((session) => {
+        if (session.sessionId) this.titleOverrides.delete(session.id);
         const title = this.titleOverrides.get(session.id);
         const draftPromptPresent = this.draftPromptPresence.get(session.id);
         const withDraftPromptPresence =
@@ -567,29 +459,6 @@ export class ACPConversationRepositoryWriter {
   private emitClosedSession(detail: ACPClosedSession): void {
     this.emitter.dispatchEvent(
       new CustomEvent<ACPClosedSession>(ACP_SESSION_CLOSE_EVENT, { detail }),
-    );
-  }
-
-  private async persistPendingTitleOverride(
-    workspacePath: string,
-    session: ACPConversationSummary,
-  ): Promise<void> {
-    if (!session.sessionId) return;
-
-    const title = this.titleOverrides.get(session.id);
-    if (!title || session.title === title) return;
-
-    const updatedSession =
-      this.sessions.find(
-        (candidate) =>
-          candidate.sessionId === session.sessionId &&
-          candidate.agentServer === normalizeAgentServerName(session.agentServer),
-      ) ?? session;
-
-    this.applyNavState(
-      await camberAcpNavUpsertConversation({
-        conversation: conversationToNav(workspacePath, { ...updatedSession, title }),
-      }),
     );
   }
 

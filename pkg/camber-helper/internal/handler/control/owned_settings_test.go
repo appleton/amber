@@ -124,6 +124,20 @@ func TestOwnedSettingsPendingConfigExit(t *testing.T) {
 	assert.Equal(t, []string{"set:model"}, a.calls)
 }
 
+func TestConnectorRefreshAfterIdleClose(t *testing.T) {
+	d, agent, _ := settingsFixture(t)
+	p := boundConfig(t, d)
+	// The connector sweep has selected this ID. Idle eviction obtains the
+	// conversation lock first and drops the warm binding.
+	d.mu.Lock()
+	delete(d.warm, p.ConversationID)
+	d.mu.Unlock()
+	refreshed, err := d.RefreshConnectors(t.Context(), p.ConversationID, true)
+	require.NoError(t, err)
+	assert.False(t, refreshed)
+	assert.Equal(t, []bool{false}, agent.loads)
+}
+
 func TestOwnedSettingsDeferredConnectors(t *testing.T) {
 	d, a, _ := settingsFixture(t)
 	p := boundConfig(t, d)

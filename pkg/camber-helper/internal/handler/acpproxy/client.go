@@ -25,11 +25,6 @@ import (
 // to the VS Code extension client via the generic jsonrpc/notify bridge.
 type notifyFn func(ctx context.Context, method string, params any)
 
-// requestFn sends an ACP request (wrapped in a JSON-RPC 2.0 envelope)
-// to the VS Code extension client via the generic jsonrpc/request bridge
-// and unmarshals the result.
-type requestFn func(ctx context.Context, method string, params any, result any) error
-
 // ReadFileFn reads a file by URI, returning unsaved editor content when available.
 type ReadFileFn func(ctx context.Context, uri protocol.DocumentURI) ([]byte, error)
 
@@ -46,7 +41,6 @@ type lspCallFn func(ctx context.Context, method string, params any, result any) 
 
 type acpClient struct {
 	notify        notifyFn
-	request       requestFn
 	readFile      ReadFileFn
 	lspNotify     lspNotifyFn
 	lspCall       lspCallFn
@@ -57,7 +51,6 @@ type acpClient struct {
 	handler       *Handler
 
 	asyncNotifications asyncNotificationQueue
-	probes             probeGate
 }
 
 var _ acpsdk.Client = (*acpClient)(nil)
@@ -115,7 +108,7 @@ func (c *acpClient) handleExtensionMethod(ctx context.Context, method string, pa
 		// guessing from the process's active session is both ambiguous during a
 		// concurrent session/load and unsafe while that operation holds proc.mu.
 		// The UI has a conservative live-prompt fallback for this legacy shape.
-		c.asyncNotifications.enqueue(c.routeCompactionUpdate, methods.ACPCompactionUpdateMethod, notif)
+		c.asyncNotifications.enqueue(c.notify, methods.ACPCompactionUpdateMethod, notif)
 		return nil, nil
 	case methods.ACPClaudeSDKMessageMethod:
 		var notif methods.ACPClaudeSDKMessageNotification
@@ -126,7 +119,7 @@ func (c *acpClient) handleExtensionMethod(ctx context.Context, method string, pa
 		if notif.SessionID == "" || !validClaudeSDKMessage(notif.Message) {
 			return nil, nil
 		}
-		c.asyncNotifications.enqueue(c.routeClaudeSessionEvent, method, notif)
+		c.asyncNotifications.enqueue(c.notify, method, notif)
 		return nil, nil
 	default:
 		return nil, acpsdk.NewMethodNotFound(method)
@@ -186,132 +179,20 @@ func (c *acpClient) SessionUpdate(_ context.Context, params acpsdk.SessionNotifi
 	return nil
 }
 
-// routeSessionUpdate delivers one agent session/update from the async queue.
-// Live updates go through the event sink: stamped with a sequence number,
-// buffered for resume, and fanned out to every client. Updates emitted while
-// a session/load is in flight are an unclassifiable mix of replay and live
-// traffic (pool acp interleaves them, see the mid-turn load probe), so they
-// go unstamped to only the loading client — replayed history must never reach
-// clients that already have the transcript.
 func (c *acpClient) routeSessionUpdate(ctx context.Context, method string, params any) {
-	notif, ok := params.(acpsdk.SessionNotification)
-	if ok {
+	if notif, ok := params.(acpsdk.SessionNotification); ok {
 		c.persistSessionTitle(ctx, notif)
 	}
-	if !ok {
-		c.notify(ctx, method, params)
-		return
-	}
-	c.routeSessionEvent(ctx, method, string(notif.SessionId), params)
+	c.notify(ctx, method, params)
 }
 
-func (c *acpClient) routeClaudeSessionEvent(ctx context.Context, method string, params any) {
-	notif, ok := params.(methods.ACPClaudeSDKMessageNotification)
-	if !ok {
-		c.notify(ctx, method, params)
-		return
-	}
-	c.routeSessionEvent(ctx, method, notif.SessionID, params)
-}
-
-func (c *acpClient) routeCompactionUpdate(ctx context.Context, method string, params any) {
-	notif, ok := params.(methods.ACPCompactionNotification)
-	if !ok {
-		c.notify(ctx, method, params)
-		return
-	}
-	if notif.SessionID == "" {
-		// Legacy agents cannot identify the session. Broadcast the unscoped
-		// update so the surface that owns the one live prompt can conservatively
-		// claim it; notifying only the primary loses remote-origin compactions.
-		if c.handler != nil && c.handler.events != nil {
-			message := map[string]any{"jsonrpc": "2.0", "method": method, "params": params}
-			c.handler.events.NotifyAll(
-				methods.JSONRPCNotifyMethod,
-				bridgeMessage(c.agentServer, message),
-			)
-			return
-		}
-		c.notify(ctx, method, params)
-		return
-	}
-	c.routeSessionEvent(ctx, method, string(notif.SessionID), params)
-}
-
-// enqueueTurnEnded places the helper-owned terminal boundary behind every
-// agent notification already observed for the turn. This closes compaction
-// state on all surfaces even when the agent omits phase=completed, and avoids
-// a queued phase=started racing after the prompting surface's local finally.
-func (c *acpClient) enqueueTurnEnded(sessionID acpsdk.SessionId) {
-	c.asyncNotifications.enqueue(c.routeTurnEnded, methods.ACPTurnEndedMethod, methods.ACPTurnEndedNotification{
-		SessionID: sessionID,
-	})
-}
-
-func (c *acpClient) enqueueTurnEndedForTurn(sessionID acpsdk.SessionId, turn *activeTurn, generation *OwnedCaptureGeneration) {
-	c.asyncNotifications.enqueue(func(ctx context.Context, method string, params any) {
-		if generation != nil && generation.debug != nil {
+func (c *acpClient) enqueueDebugTurnEnded(sessionID acpsdk.SessionId, turn *activeTurn, generation *OwnedCaptureGeneration) {
+	c.asyncNotifications.enqueue(func(_ context.Context, method string, params any) {
+		if generation.debug != nil {
 			frame, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
 			turn.debug.captureEnd(func() { generation.debug.Record(generation.agent, generation.id, "incoming", "", frame) })
 		}
-		c.routeTurnEnded(ctx, method, params)
-		cursor := c.handler.events.Cursor(c.agentServer, string(sessionID))
-		c.handler.mu.Lock()
-		turn.endCursor = cursor
-		close(turn.eventsDone)
-		c.handler.mu.Unlock()
 	}, methods.ACPTurnEndedMethod, methods.ACPTurnEndedNotification{SessionID: sessionID})
-}
-
-func (c *acpClient) routeTurnEnded(ctx context.Context, method string, params any) {
-	notif, ok := params.(methods.ACPTurnEndedNotification)
-	if !ok {
-		c.notify(ctx, method, params)
-		return
-	}
-	if c.handler == nil || c.handler.events == nil {
-		c.notify(ctx, method, params)
-		return
-	}
-	events := c.handler.events
-	defer events.EndTurn(c.agentServer, string(notif.SessionID))
-
-	// This is always live helper traffic, never session/load replay. Broadcast
-	// it even if a load begins after the prompt returns but before this queued
-	// callback runs; scoping it to the loader would strand other surfaces.
-	message := map[string]any{"jsonrpc": "2.0", "method": method, "params": params}
-	c.publishSessionEvent(events, string(notif.SessionID), "", false, message)
-}
-
-// routeSessionEvent preserves the agent connection's event order while
-// delivering session-scoped extension notifications through the same
-// multi-surface fan-out and load scoping as standard session/update traffic.
-func (c *acpClient) routeSessionEvent(
-	ctx context.Context,
-	method string,
-	sessionID string,
-	params any,
-) {
-	if c.handler == nil || c.handler.events == nil {
-		c.notify(ctx, method, params)
-		return
-	}
-	events := c.handler.events
-	message := map[string]any{
-		"jsonrpc": "2.0",
-		"method":  method,
-		"params":  params,
-	}
-	if origin, scoped := c.handler.loadScopeFor(c.agentServer, sessionID); scoped {
-		// The loader is rebuilding the transcript from exactly these messages;
-		// keep the same sequence as the session's history snapshot.
-		c.handler.recordLoadHistory(c.agentServer, sessionID, message)
-		if origin != historyCaptureOrigin {
-			events.NotifyClient(origin, methods.JSONRPCNotifyMethod, bridgeMessage(c.agentServer, message))
-		}
-		return
-	}
-	c.publishSessionEvent(events, sessionID, "", false, message)
 }
 
 func (c *acpClient) persistSessionTitle(ctx context.Context, notif acpsdk.SessionNotification) {
