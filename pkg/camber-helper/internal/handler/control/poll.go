@@ -12,21 +12,19 @@ import (
 	"github.com/tliron/glsp"
 )
 
-func (s *Service) pollWithSessions(ctx context.Context, a Args, command string, g *glsp.Context, sessions *OwnedSessions) (any, error) {
+func (sessions *OwnedSessions) poll(ctx context.Context, a Args, command string, g *glsp.Context) (any, error) {
+	s := sessions.s
 	deadline := time.Now().Add(time.Duration(a.WaitMs) * time.Millisecond)
 	for {
 		var wake <-chan struct{}
 		if a.WaitMs > 0 {
 			wake = s.nav.OwnedAppendWake()
 		}
-		v, err := s.view(ctx, a.ConversationID, g)
+		v, err := s.view(ctx, a.ConversationID)
 		if err != nil {
 			return nil, err
 		}
-		var page remoteaccess.ControlPoll
-		var running bool
-		var owned bool
-		v, page, running, owned, err = sessions.cliPollPage(ctx, v, a, command)
+		v, page, running, owned, err := sessions.cliPollPage(ctx, v, a, command)
 		if err != nil {
 			return nil, err
 		}
@@ -42,16 +40,9 @@ func (s *Service) pollWithSessions(ctx context.Context, a Args, command string, 
 				for _, live := range s.owned.approvals.PendingOwned(v.ID) {
 					card := live.Approval
 					if card.Elicitation != nil {
-						display := *card.Elicitation
-						display.URL = ""
-						if len(display.RequestedSchema) > 0 {
-							clean, _, err := safeSchema(display.RequestedSchema, false, false)
-							if err != nil {
-								return nil, err
-							}
-							display.RequestedSchema = clean
+						if err := redactElicitation(&card); err != nil {
+							return nil, err
 						}
-						card.Elicitation = &display
 					}
 					pending = append(pending, card)
 				}
@@ -142,27 +133,6 @@ func (s *Service) pollWithSessions(ctx context.Context, a Args, command string, 
 		fitPollResponse(out, pending, s.redactor())
 		return out, nil
 	}
-}
-
-func (s *Service) observedTurn(ctx context.Context, v View, id string) (Record, bool, error) {
-	source, ok := s.agent.(interface {
-		ObserveTurn(context.Context, string, string, string) (methods.ControlObservedTurn, bool, error)
-	})
-	if !ok {
-		return Record{}, false, nil
-	}
-	observed, found, err := source.ObserveTurn(ctx, v.AgentServer, v.SessionID, id)
-	if err != nil || !found {
-		return Record{}, false, err
-	}
-	record := v.Record
-	record.TurnID, record.Status, record.Result, record.Error = observed.TurnID, observed.Status, observed.Result, observed.Error
-	record.Cursor = s.log.CursorAt(v.AgentServer, v.SessionID, observed.Epoch, observed.StartSeq)
-	record.EndCursor = ""
-	if observed.Finished {
-		record.EndCursor = s.log.CursorAt(v.AgentServer, v.SessionID, observed.Epoch, observed.EndSeq)
-	}
-	return record, true, nil
 }
 
 const (
@@ -293,85 +263,35 @@ func encodedLen(v any) int {
 }
 
 func (s *Service) legacyPollPage(ctx context.Context, v View, a Args, command string) (View, remoteaccess.ControlPoll, bool, error) {
-	var err error
-	actualID, actualStatus, actualFound := "", "", false
-	if source, ok := s.agent.(interface {
-		CurrentTurn(string, string) (string, string, bool)
-	}); ok {
-		actualID, actualStatus, actualFound = source.CurrentTurn(v.AgentServer, v.SessionID)
-	}
-	selected := v.Record
+	actualID, status, live := s.currentTurn(v)
 	if a.TurnID != "" {
 		var saved Record
-		if err = s.nav.ReadControlState(ctx, "turn/"+a.TurnID, &saved); err != nil {
+		if err := s.nav.ReadControlState(ctx, "turn/"+a.TurnID, &saved); err != nil {
 			return v, remoteaccess.ControlPoll{}, false, err
 		}
 		if saved.TurnID != "" && strings.HasPrefix(saved.TurnID, v.ID+"/") {
-			selected = saved
-		} else if observed, found, observeErr := s.observedTurn(ctx, v, a.TurnID); observeErr != nil {
-			return v, remoteaccess.ControlPoll{}, false, observeErr
-		} else if found {
-			selected = observed
-		} else if actualFound && actualID == a.TurnID {
-			selected.TurnID = actualID
-			selected.Status = actualStatus
-			selected.Cursor = s.log.TurnCursor(v.AgentServer, v.SessionID)
-			selected.EndCursor = ""
-			selected.Result = nil
-			selected.Error = ""
+			v.Record = saved
+		} else if live && actualID == a.TurnID {
+			s.selectLiveTurn(&v, actualID, status)
 		} else {
 			return v, remoteaccess.ControlPoll{}, false, pkgerrors.Errorf("turnId does not belong to this conversation or is no longer retained")
 		}
+	} else if live && actualID != v.TurnID {
+		s.selectLiveTurn(&v, actualID, status)
 	}
-	if a.TurnID == "" && actualFound && actualID != v.TurnID {
-		selected.TurnID = actualID
-		selected.Status = actualStatus
-		selected.Cursor = s.log.TurnCursor(v.AgentServer, v.SessionID)
-		selected.EndCursor = ""
-		selected.Result = nil
-		selected.Error = ""
-		if observed, found, observeErr := s.observedTurn(ctx, v, actualID); observeErr != nil {
-			return v, remoteaccess.ControlPoll{}, false, observeErr
-		} else if found {
-			selected = observed
-		}
-	}
-	if selected.EndCursor == "" && selected.Status != "running" && selected.TurnID != "" {
-		if boundaries, ok := s.agent.(interface {
-			TurnEndCursor(context.Context, string, string, string) (string, int64, bool, error)
-		}); ok {
-			epoch, seq, found, e := boundaries.TurnEndCursor(ctx, v.AgentServer, v.SessionID, selected.TurnID)
-			if e != nil {
-				return v, remoteaccess.ControlPoll{}, false, e
-			}
-			if found {
-				selected.EndCursor = s.log.CursorAt(v.AgentServer, v.SessionID, epoch, seq)
-			}
-		}
-	}
-	v.Record = selected
 	cursor := a.Cursor
-	if cursor == "" {
-		cursor = selected.Cursor
-	}
-	// An explicit cursor (a previous page's nextCursor) always wins;
-	// otherwise output starts at the turn and snapshot at the oldest
-	// retained event.
-	if command == "chat.output" && a.Cursor == "" {
-		cursor = selected.Cursor
-		if cursor == "" {
+	if cursor == "" && command != "chat.snapshot" {
+		cursor = v.Cursor
+		if cursor == "" && command == "chat.output" {
 			cursor = s.log.TurnCursor(v.AgentServer, v.SessionID)
 		}
 	}
-	if command == "chat.snapshot" && a.Cursor == "" {
-		cursor = ""
-	}
-	page, err := s.log.PollBetweenRedacted(v.AgentServer, v.SessionID, cursor, selected.EndCursor, s.redactor())
+	page, err := s.log.PollBetweenRedacted(v.AgentServer, v.SessionID, cursor, v.EndCursor, s.redactor())
 	if err != nil {
 		return v, remoteaccess.ControlPoll{}, false, err
 	}
 	running := page.TurnActive || v.Status == "running"
-	if selected.EndCursor != "" {
+	if v.EndCursor != "" {
 		running = false
 	}
 	if v.Status == "running" && v.Cursor != "" {
@@ -383,7 +303,7 @@ func (s *Service) legacyPollPage(ctx context.Context, v View, a Args, command st
 			page.ResetRequired = true
 		}
 	}
-	if selected.EndCursor == "" && v.LiveStatus != nil && v.LiveStatus.Working {
+	if v.EndCursor == "" && v.LiveStatus != nil && v.LiveStatus.Working {
 		running = true
 	}
 	return v, page, running, nil

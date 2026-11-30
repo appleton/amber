@@ -216,7 +216,7 @@ func (d *OwnedSettings) RefreshConnectors(ctx context.Context, id string, reques
 	if leg != b.LegID {
 		return false, d.s.nav.DeleteControlState(ctx, key)
 	}
-	v, err := d.s.view(ctx, id, d.s.owned.g)
+	v, err := d.s.view(ctx, id)
 	if err != nil {
 		return false, err
 	}

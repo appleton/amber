@@ -109,14 +109,11 @@ func Serve(parent context.Context, opts ServeOptions) error {
 }
 
 func (h *CamberHandler) prepareOwnedDriver(ctx context.Context, opts *ServeOptions) error {
-	if h.ownedDriver == nil {
-		return errors.New("standalone conversation driver unavailable")
-	}
-	if err := h.ownedDriver.RecoverOwned(ctx); err != nil {
+	if err := h.controlHandler.RecoverOwned(ctx); err != nil {
 		return pkgerrors.Wrap(err, "recover owned conversations")
 	}
 	if opts.SeedID != "" {
-		return pkgerrors.Wrap(h.ownedDriver.SeedOwned(ctx, opts.SeedID, opts.Agent, opts.Workspace), "seed owned conversation")
+		return pkgerrors.Wrap(h.controlHandler.SeedOwned(ctx, opts.SeedID, opts.Agent, opts.Workspace), "seed owned conversation")
 	}
 	return nil
 }

@@ -1,6 +1,5 @@
 {
   "id": "28-quota",
-  "inventory": [28],
   "agentServer": "codex-acp",
   "input": [
     {
@@ -41,8 +40,7 @@
           }
         ],
         "availableResets": 2
-      },
-      "record": true
+      }
     }
   ],
   "expectedACP": [

@@ -54,7 +54,7 @@ func TestConfigurationRecoveryBeforeDiscoveryUpdateAndSend(t *testing.T) {
 			assert.Equal(t, "load", calls[0])
 			assert.Equal(t, "prompt", calls[len(calls)-1])
 
-			stored, err := s.view(context.Background(), "parent", nil)
+			stored, err := s.view(context.Background(), "parent")
 			require.NoError(t, err)
 			saved, found, err := savedConfiguration(stored.Metadata)
 			require.NoError(t, err)
@@ -95,7 +95,7 @@ func TestFailedConfigurationRecoveryPreservesSelectionsAndBlocksSend(t *testing.
 			agent := &configurationRecoveryAgent{fakeAgent: base, loadOptions: loadOptions}
 			s.agent = agent
 			setRecoveryParent(t, s)
-			before, err := s.view(context.Background(), "parent", nil)
+			before, err := s.view(context.Background(), "parent")
 			require.NoError(t, err)
 			before.ConfigOptions, before.Modes = testOptions, recoveryModes()
 			require.NoError(t, s.save(context.Background(), before))
@@ -107,7 +107,7 @@ func TestFailedConfigurationRecoveryPreservesSelectionsAndBlocksSend(t *testing.
 				require.NoError(t, err)
 				_, err = s.Dispatch(context.Background(), &methods.ControlDispatchParams{Command: action, Args: raw}, nil)
 				require.ErrorContains(t, err, "unsupported value for configuration option "+unavailable)
-				after, err := s.view(context.Background(), "parent", nil)
+				after, err := s.view(context.Background(), "parent")
 				require.NoError(t, err)
 				assert.JSONEq(t, string(before.Metadata), string(after.Metadata))
 				assert.JSONEq(t, string(before.ConfigOptions), string(after.ConfigOptions))
@@ -156,7 +156,7 @@ func TestSpawnInheritsSavedParentConfiguration(t *testing.T) {
 			setRecoveryParent(t, s)
 			// The old CLI record can disagree with a newer UI selection. Saved
 			// navigation metadata wins when there is no live parent session.
-			parent, err := s.view(context.Background(), "parent", nil)
+			parent, err := s.view(context.Background(), "parent")
 			require.NoError(t, err)
 			parent.ConfigOptions = testOptions
 			require.NoError(t, s.save(context.Background(), parent))
@@ -200,7 +200,7 @@ func TestSpawnInheritsSavedParentConfiguration(t *testing.T) {
 
 func setRecoveryParent(t *testing.T, s *Service) {
 	t.Helper()
-	v, err := s.view(context.Background(), "parent", nil)
+	v, err := s.view(context.Background(), "parent")
 	require.NoError(t, err)
 	v.SessionID = "parent-session"
 	v.Metadata = json.RawMessage(`{"explored":["keep"],"sessionConfig":{"selections":{"model":"large","reasoning_effort":"high","toggle":true},"modeId":"plan"}}`)
@@ -212,7 +212,7 @@ func finishRecoveryTurn(t *testing.T, s *Service, base *fakeAgent, id string) {
 	t.Helper()
 	close(base.finish)
 	require.Eventually(t, func() bool {
-		v, err := s.view(context.Background(), id, nil)
+		v, err := s.view(context.Background(), id)
 		return err == nil && v.Status == "completed"
 	}, time.Second, 10*time.Millisecond)
 }

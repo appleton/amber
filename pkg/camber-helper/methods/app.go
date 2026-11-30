@@ -6,10 +6,6 @@ package methods
 const appMethodPrefix = "camber/app/"
 
 const (
-	AppArchiveConversationMethod = appMethodPrefix + "archiveConversation"
-	AppRenameConversationMethod  = appMethodPrefix + "renameConversation"
-	AppDeleteConversationMethod  = appMethodPrefix + "deleteConversation"
-
 	AppSetDefaultAgentServerMethod       = appMethodPrefix + "setDefaultAgentServer"
 	AppSetAgentDefaultConfigOptionMethod = appMethodPrefix + "setAgentDefaultConfigOption"
 	AppInstallAgentServerMethod          = appMethodPrefix + "installAgentServer"
@@ -138,5 +134,3 @@ type DesktopAppOpenConversationParams struct {
 type DesktopAppRemoveProjectParams struct {
 	Path string `json:"path"`
 }
-
-type DesktopAppOutput struct{}

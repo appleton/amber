@@ -13,7 +13,7 @@ import (
 
 func TestSubagentRunsInParentWorkspaceAndRecordsParentLinks(t *testing.T) {
 	s, agent := tokenFixture(t, `{}`, false)
-	parent, err := s.view(context.Background(), "parent", nil)
+	parent, err := s.view(context.Background(), "parent")
 	require.NoError(t, err)
 	require.NotEqual(t, parent.WorkspacePath, parent.Cwd, "the fixture distinguishes workspace and cwd")
 

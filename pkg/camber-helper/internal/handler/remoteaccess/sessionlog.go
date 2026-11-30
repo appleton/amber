@@ -27,15 +27,9 @@ type sessionLogKey struct {
 	sessionID   string
 }
 
-type loggedEvent struct {
-	seq    int64
-	method string
-	params any
-}
-
 type sessionLogEntry struct {
 	seq    int64
-	events []loggedEvent
+	events []ControlEvent
 	// activeTurns counts BeginTurn calls not yet matched by EndTurn. A turn's
 	// EndTurn rides the per-client notification queue behind the turn's final
 	// publishes, so it can land after the next turn's synchronous BeginTurn;
@@ -73,10 +67,10 @@ func (l *SessionLog) Publish(agentServer, sessionID string, message map[string]a
 		methods.BridgeSessionSeqKey:   seq,
 		methods.BridgeSessionEpochKey: l.epoch,
 	}
-	entry.events = append(entry.events, loggedEvent{
-		seq:    seq,
-		method: methods.JSONRPCNotifyMethod,
-		params: params,
+	entry.events = append(entry.events, ControlEvent{
+		Seq:    seq,
+		Method: methods.JSONRPCNotifyMethod,
+		Params: params,
 	})
 	l.compactLocked(entry)
 	l.mu.Unlock()
@@ -112,18 +106,6 @@ func (l *SessionLog) Cursor(agentServer, sessionID string) SessionCursorInfo {
 		Seq:          entry.seq,
 		TurnActive:   entry.activeTurns > 0,
 		TurnStartSeq: entry.turnStartSeq,
-	}
-}
-
-// ForgetSession drops a session's slot and buffered events. It is for
-// throwaway sessions (config probes) closed right after creation; a session
-// with a turn in flight is kept so its stream stays intact.
-func (l *SessionLog) ForgetSession(agentServer, sessionID string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	key := sessionLogKey{agentServer: agentServer, sessionID: sessionID}
-	if entry := l.sessions[key]; entry != nil && entry.activeTurns == 0 {
-		delete(l.sessions, key)
 	}
 }
 
@@ -164,7 +146,7 @@ func (l *SessionLog) compactLocked(entry *sessionLogEntry) {
 	if excess <= 0 {
 		return
 	}
-	entry.events = append([]loggedEvent(nil), entry.events[excess:]...)
+	entry.events = append([]ControlEvent(nil), entry.events[excess:]...)
 }
 
 // evictIdleSessionLocked removes the least recently used session that has no

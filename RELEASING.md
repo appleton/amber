@@ -39,22 +39,9 @@ For development, `CAMBER_DESKTOP_LOCAL_HELPER=1` builds the helper locally;
 ## Helper-owned conversations
 
 Publish the protocol-v2 helper with its matched embedded mobile UI first.
-Package the desktop and bundled CLI against that exact helper tag. Run the release smoke and compare the desktop and paired mobile UI against the main oracle. Verify the upgrade on a copy of a populated navigation database before publication.
-
-On first desktop launch, the helper copies the main navigation database into
-a private sibling directory. On macOS the original is
-`~/Library/Caches/poolside/acp-nav-v1.db` and the new database is
-`~/Library/Caches/poolside/acp-nav-v1.db.owned-v2/nav.db`. A custom
-`CAMBER_ACP_NAV_DB_PATH` names the original and uses the same
-`.owned-v2/nav.db` suffix. Camber's conversation and project databases
-diverge after the copy. Main continues to open its original database.
-Desktop settings and paired-device records remain shared and compatible.
-A provider can return newer history to either build when it reopens the
-same provider session. To retire the original database later, quit
-every main-build instance, back up the original database with its SQLite
-sidecars, and remove only the original file and its exact `-wal`, `-shm` and
-`-journal` siblings if present. Keep the entire `.owned-v2` directory.
-If a pre-release owned helper also used the original path, retire that
-helper before backing up and removing its original
-`<legacy database>.owned-answer-key` and `<legacy database>.owned.lock`.
-There is no automatic removal or reverse synchronization.
+Package the desktop and bundled CLI against that exact helper tag. Run the
+[headless release smoke](ui/packages/camberqa/README.md#headless-conversation-checks)
+against the bundled helper. Verify desktop and paired mobile with the matched
+runtime and rehearse upgrade on a copy of a populated navigation database.
+See [Desktop upgrade and cleanup](docs/thick-helper/README.md#desktop-upgrade-and-cleanup)
+for store paths and the procedure for retiring the original database.

@@ -86,7 +86,7 @@ func (d *OwnedSessions) openConversationLocked(ctx context.Context, p methods.Co
 	if p.Intent == "draft" {
 		return d.openDraftLocked(ctx, p, caller)
 	}
-	v, err := d.s.view(ctx, p.ConversationID, d.s.owned.g)
+	v, err := d.s.view(ctx, p.ConversationID)
 	if err != nil {
 		return out, err
 	}
@@ -325,7 +325,7 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 	if err != nil {
 		return out, err
 	}
-	proven := d.s.provenPromptCaller(ctx, caller, v, d.s.owned.g)
+	proven := d.s.provenPromptCaller(ctx, caller, v)
 	var info replaySessionInfo
 	var reportedConfig bool
 	if restore {
@@ -543,7 +543,7 @@ func saveOpenProjection(tx *acpnav.OwnedTx, v View, out methods.ConversationOpen
 			return err
 		}
 	}
-	if err := tx.SetControlRecord("conversation/"+v.ID, storedRecord{Record: v.Record, ParentID: v.ParentID, RootID: v.RootID, OriginID: v.OriginID}); err != nil {
+	if err := tx.SetControlRecord("conversation/"+v.ID, v.storedRecord()); err != nil {
 		return err
 	}
 	return tx.SetControlRecord("ownedOpen/"+v.ID, out)
@@ -567,13 +567,17 @@ func (d *OwnedSessions) capabilities(ctx context.Context, agent string) (caps me
 	if err != nil {
 		return caps, nil, err
 	}
+	applyCapabilities(&caps, resp)
+	return caps, ownedSessionMeta(agent, resp.AgentInfo), nil
+}
+
+func applyCapabilities(caps *methods.ConversationCapabilities, resp *methods.ACPInitializeOutput) {
 	caps.ConversationACPCapabilities = methods.ConversationACPCapabilities(resp.AgentCapabilities)
 	steering, _ := resp.Meta["steering"].(map[string]any)
 	caps.Steer, _ = steering["supported"].(bool)
 	caps.MCP, _ = resp.AgentCapabilities.Meta["camber/mcp_settings"].(bool)
 	caps.Rename, _ = resp.AgentCapabilities.Meta["rename_session"].(bool)
 	caps.Delete = resp.AgentCapabilities.SessionCapabilities.Delete != nil
-	return caps, ownedSessionMeta(agent, resp.AgentInfo), nil
 }
 
 type replaySessionInfo struct {
@@ -622,20 +626,11 @@ func (d *OwnedSessions) syncOwnedNavConfig(ctx context.Context, v View) error {
 			return err
 		}
 	}
-	next := v
-	next.Metadata = nil
-	if err := setOwnedSeedConfig(&next); err != nil {
+	desired, err := sessionConfigSnapshot(&v)
+	if err != nil {
 		return err
 	}
-	var desired struct {
-		Config json.RawMessage `json:"sessionConfig"`
-	}
-	if len(next.Metadata) > 0 {
-		if err := json.Unmarshal(next.Metadata, &desired); err != nil {
-			return err
-		}
-	}
-	if bytes.Equal(previous.Config, desired.Config) {
+	if bytes.Equal(previous.Config, desired) {
 		return nil
 	}
 	nav, err := d.s.nav.ControlConversation(ctx, v.ID)
@@ -645,8 +640,8 @@ func (d *OwnedSessions) syncOwnedNavConfig(ctx context.Context, v View) error {
 	if nav.SessionID != v.SessionID || acpproxy.NormalizeAgentServerName(nav.AgentServer) != v.AgentServer || nav.Archived {
 		return acpnav.ErrOwnedImportStale
 	}
-	if desired.Config != nil {
-		return d.s.nav.SetConversationConfig(ctx, v.ID, nav.AgentServer, v.SessionID, desired.Config, d.s.owned.g)
+	if desired != nil {
+		return d.s.nav.SetConversationConfig(ctx, v.ID, nav.AgentServer, v.SessionID, desired, d.s.owned.g)
 	}
 
 	return d.s.nav.WriteOwnedBinding(ctx, v.ID, func(_ *acpnav.OwnedTx, db *sql.Tx) error {

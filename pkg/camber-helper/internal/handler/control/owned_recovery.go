@@ -63,7 +63,7 @@ func RecoverOwnedWriter(ctx context.Context, path, storeID string) error {
 	return tx.Commit()
 }
 
-// Triggers keep the Phase 1 outstanding-work tables in the append transaction,
+// Triggers keep the outstanding-work tables in the append transaction,
 // including appends made by approval callbacks outside the command dispatcher.
 type projection struct{ name, when, body string }
 

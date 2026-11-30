@@ -3,7 +3,6 @@ package control
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -249,20 +248,18 @@ func TestOwnedTurnSteerOutcomes(t *testing.T) {
 				require.Empty(t, a.prompts)
 				_, err = d.SendBlocks(ctx, actionSend("start", "collision"), "")
 				require.Error(t, err)
-				result := &methods.ACPPromptOutput{StopReason: acpsdk.StopReasonEndTurn}
-				require.Error(t, d.SettleDetachedTurn(ctx, actionID, turn, result))
-				require.NoError(t, d.SettleDetachedTurn(ctx, actionID, actionID+"/"+steer.CommandID, result))
-			}
-			if out == "promptRequired" {
-				fallback := receiveAction(t, a.prompts)
-				assert.Equal(t, "two", fallback.Prompt[0].Text.Text)
-				assert.Equal(t, true, fallback.Meta[methods.ACPSteerFallbackMetaKey])
+			} else {
+				if out == "promptRequired" {
+					fallback := receiveAction(t, a.prompts)
+					assert.Equal(t, "two", fallback.Prompt[0].Text.Text)
+					assert.Equal(t, true, fallback.Meta[methods.ACPSteerFallbackMetaKey])
+					a.finishPrompt <- nil
+				}
+				next := receiveAction(t, a.prompts)
+				assert.Equal(t, "later", next.Prompt[0].Text.Text)
 				a.finishPrompt <- nil
+				d.s.WaitOwnedTurns()
 			}
-			next := receiveAction(t, a.prompts)
-			assert.Equal(t, "later", next.Prompt[0].Text.Text)
-			a.finishPrompt <- nil
-			d.s.WaitOwnedTurns()
 			messages, frames := 0, 0
 			for _, row := range actionEvents(t, d, ack.Seq) {
 				switch row.Kind {
@@ -450,47 +447,22 @@ func TestOwnedTurnEmptyRebind(t *testing.T) {
 			ctx := t.Context()
 			d, a := actionFixture(t)
 			a.emptyLoad = empty
-			rebinds := 0
-			d.s.owned.rebindEmpty = func(ctx context.Context, v View, b methods.ConversationBindingIdentity, head int64, caller string) (View, error) {
-				rebinds++
-				target := v
-				target.SessionID = "replacement"
-				next := boundResult(methods.ConversationBindingIdentity{LegID: uuid.NewString(), AgentServer: b.AgentServer, SessionID: target.SessionID}, v.Cwd, v.WorkingDirectories, 2)
-				err := d.s.nav.WriteOwnedBinding(ctx, v.ID, func(tx *acpnav.OwnedTx, db *sql.Tx) error {
-					actual, _, e := tx.HeadPage(head, 1)
-					if e != nil {
-						return e
-					}
-					if actual != head {
-						return acpnav.ErrOwnedImportStale
-					}
-					if e = writeOwnedSuccessor(ctx, tx, db, v, next, nil); e != nil {
-						return e
-					}
-					if _, e = tx.Append("sessionBound", next.Binding); e != nil {
-						return e
-					}
-					return saveOpenProjection(tx, target, next, false, nil)
-				})
-				return target, err
-			}
 			p := actionSend("start", "retained prompt")
 			p.ConversationID = "legacy-native"
 			_, err := d.SendBlocks(ctx, p, "")
 			require.NoError(t, err)
-			receiveAction(t, a.prompts)
+			first := receiveAction(t, a.prompts)
 			a.finishPrompt <- &jsonrpc2.WireError{Code: -32603, Message: "agent_session_pkey"}
 			if empty {
 				sent := receiveAction(t, a.prompts)
-				assert.EqualValues(t, "replacement", sent.SessionId)
+				assert.NotEqual(t, first.SessionId, sent.SessionId)
 				a.finishPrompt <- nil
 			}
 			d.s.WaitOwnedTurns()
-			if empty {
-				require.Equal(t, 1, rebinds)
-			} else {
-				require.Zero(t, rebinds)
-			}
+			binding, _, err := d.s.nav.OwnedImportBinding(ctx, p.ConversationID)
+			require.NoError(t, err)
+			require.NotNil(t, binding)
+			assert.Equal(t, empty, binding.SessionID != string(first.SessionId))
 			_, rows, err := d.s.nav.OwnedHeadPage(ctx, p.ConversationID, 0, 128)
 			require.NoError(t, err)
 			messages := 0

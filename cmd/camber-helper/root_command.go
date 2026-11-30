@@ -47,5 +47,8 @@ func rootCommand() *cobra.Command {
 		return s.RunTCP(fmt.Sprintf("0.0.0.0:%d", *listenPort))
 	}
 
+	// LSP clients may pass their own flags.
+	rootCmd.FParseErrWhitelist.UnknownFlags = true
+	rootCmd.AddCommand(apiDocsCommand(), serveCommand(), tailCommand())
 	return rootCmd
 }

@@ -26,7 +26,7 @@ func TestOwnedAgentProbeCommands(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			transcript = nil
 			tr, r, w := h.ownedReplayIO("agent", &sessionConfigurationCache{}, bufio.NewReader(strings.NewReader(early+real+reply+tc.post)), io.Discard)
-			observeOwnedProbeReader(tr, r.(*ownedCaptureReader))
+			observeOwnedProbeReader(tr, r)
 			require.NoError(t, tr.generation.Bind("chat", "owner", func() error { return nil }))
 			_, err := io.WriteString(w, `{"jsonrpc":"2.0","method":"session/new","id":7,"params":{"_meta":{"camber/configProbe":true}}}`)
 			require.NoError(t, err)

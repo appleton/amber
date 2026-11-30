@@ -1,39 +1,8 @@
 {
   "id": "41-42-auth-restart",
-  "inventory": [41, 42],
   "input": [
     {
-      "action": "call",
-      "only": "off",
-      "method": "camber/acp/initialize",
-      "params": {
-        "agentServer": "$agentServer",
-        "protocolVersion": 1,
-        "clientCapabilities": {}
-      },
-      "expect": {
-        "authMethods": [
-          {
-            "id": "fixture-login",
-            "name": "Fixture Login"
-          }
-        ]
-      }
-    },
-    {
-      "action": "call",
-      "only": "off",
-      "method": "camber/acp/session/new",
-      "params": {
-        "agentServer": "$agentServer",
-        "cwd": "$workspace",
-        "mcpServers": []
-      },
-      "error": "[Aa]uthentication required"
-    },
-    {
-      "action": "open",
-      "only": "owned"
+      "action": "open"
     },
     {
       "action": "prompt",
@@ -44,35 +13,24 @@
           "text": "fixture unauthorized"
         }
       ],
-      "only": "owned",
       "error": "Authentication required"
     },
     {
       "action": "call",
-      "off": {
-        "method": "camber/acp/authenticate",
-        "params": {
-          "agentServer": "$agentServer",
-          "methodId": "fixture-login"
-        }
+      "method": "agent/authenticate",
+      "driver": true,
+      "params": {
+        "agentServer": "$agentServer",
+        "requestId": "$uuid",
+        "methodId": "fixture-login"
       },
-      "owned": {
-        "method": "agent/authenticate",
-        "driver": true,
-        "params": {
-          "agentServer": "$agentServer",
-          "requestId": "$uuid",
-          "methodId": "fixture-login"
-        },
-        "expect": {
-          "outcome": "succeeded"
-        }
+      "expect": {
+        "outcome": "succeeded"
       }
     },
     {
       "action": "observe",
       "live": true,
-      "only": "owned",
       "frames": [
         {
           "method": "camber/jsonrpc/notify",
@@ -87,10 +45,6 @@
           }
         }
       ]
-    },
-    {
-      "action": "open",
-      "only": "off"
     },
     {
       "action": "gate",
@@ -131,8 +85,7 @@
     },
     {
       "action": "settle",
-      "status": "interrupted",
-      "ownedStatus": "failed"
+      "status": "failed"
     },
     {
       "action": "observe",
@@ -148,48 +101,18 @@
     },
     {
       "action": "call",
-      "off": {
-        "method": "camber/acp/server/restart",
-        "params": {
-          "agentServer": "$agentServer"
-        }
+      "method": "agent/restart",
+      "driver": true,
+      "params": {
+        "agentServer": "$agentServer",
+        "requestId": "$uuid"
       },
-      "owned": {
-        "method": "agent/restart",
-        "driver": true,
-        "params": {
-          "agentServer": "$agentServer",
-          "requestId": "$uuid"
-        },
-        "expect": {
-          "outcome": "succeeded"
-        }
+      "expect": {
+        "outcome": "succeeded"
       }
     },
     {
       "action": "call",
-      "only": "off",
-      "method": "camber/acp/initialize",
-      "params": {
-        "agentServer": "$agentServer",
-        "protocolVersion": 1,
-        "clientCapabilities": {}
-      }
-    },
-    {
-      "action": "call",
-      "only": "off",
-      "method": "camber/acp/session/load",
-      "params": {
-        "agentServer": "$agentServer",
-        "sessionId": "$sessionId",
-        "cwd": "$workspace",
-        "mcpServers": []
-      }
-    },
-    {
-      "action": "call",
-      "only": "owned",
       "method": "open",
       "driver": true,
       "params": {

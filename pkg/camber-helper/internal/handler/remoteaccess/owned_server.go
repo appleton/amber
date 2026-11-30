@@ -143,7 +143,7 @@ func (s *Server) handleOwnedWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	s.serveConn(socket, deviceID)
+	s.serveConn(socket, deviceID, s.owned.streams)
 }
 
 func ownedMethodAllowed(method string) bool {

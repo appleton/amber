@@ -1,26 +1,13 @@
 package acpproxy
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
-	"io"
 	"slices"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
-// agentReplayIO composes the v2 probe observer with the interaction reader.
-// Each subprocess has its own observer and validated probe session identity.
-func (c *acpClient) agentReplayIO(cache *sessionConfigurationCache, input *bufio.Reader, w io.Writer) (*ownedReplayTransport, io.Reader, io.Writer) {
-	t, r, out := c.interactionReplayIO(cache, input, w)
-	if !c.handler.approvals.InteractionsEnabled() {
-		return t, r, out
-	}
-	reader := r.(*ownedCaptureReader)
-	observeOwnedProbeReader(t, reader)
-	return t, r, out
-}
 func observeOwnedProbeReader(t *ownedReplayTransport, reader *ownedCaptureReader) {
 	var observer ownedProbeObserver
 	forward := reader.accept

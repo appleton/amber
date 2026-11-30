@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
-	"github.com/appleton/camber/pkg/camber-helper/internal/handler/ownedwriter"
 	"github.com/stretchr/testify/require"
 	"github.com/tliron/glsp"
 	protocol "github.com/tliron/glsp/protocol_3_16"
@@ -30,7 +29,6 @@ func TestInitializeSurvivesMalformedAssistantConfig(t *testing.T) {
 	t.Setenv("CAMBER_ACP_NAV_DB_PATH", filepath.Join(dir, "acp-nav.db"))
 
 	h := New()
-	h.electWriter = electTestWriter
 	gCtx := lsptest.NewDefaultGLSPTestCtx(t)
 	_, err := h.Initialize(gCtx, &protocol.InitializeParams{})
 	require.NoError(t, err)
@@ -153,71 +151,36 @@ func BenchmarkInitializeReady(b *testing.B) {
 	}
 }
 
-// The in-process transport exercises writer setup and dispatch without a socket.
-type localTestWriter struct {
-	path     string
-	dispatch ownedwriter.Dispatch
-	stop     func()
-}
-
-func electTestWriter(path string, start ownedwriter.Start) (conversationWriter, error) {
-	d, stop, err := start(path)
-	if err != nil {
-		return nil, err
-	}
-	return &localTestWriter{path: path, dispatch: d, stop: stop}, nil
-}
-func (w *localTestWriter) Path() string { return w.path }
-func (w *localTestWriter) Close() error { w.stop(); return nil }
-func (w *localTestWriter) Call(ctx context.Context, r ownedwriter.Request) (json.RawMessage, error) {
-	return w.dispatch(ctx, r)
-}
-
 func TestInitializeAlwaysElectsConversationWriter(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CAMBER_ACP_NAV_DB_PATH", filepath.Join(dir, "profile", "nav.db"))
 	t.Setenv("CAMBER_REMOTE_ACCESS_STATE", filepath.Join(dir, "remote.json"))
 	t.Setenv("CAMBER_ASSISTANT_CONFIG_PATH", filepath.Join(dir, "assistant.json"))
 	var storeID string
-	for _, opts := range []map[string]any{{"assistantHost": "desktop"}, {"assistantHost": "desktop", "serverOwnedConversations": false}} {
+	for range 2 {
 		h := New()
-		elections := 0
-		h.electWriter = func(path string, start ownedwriter.Start) (conversationWriter, error) {
-			elections++
-			return electTestWriter(path, start)
-		}
 		h.pprofStarted.Do(func() {})
 		g := lsptest.NewDefaultGLSPTestCtx(t)
-		_, err := h.initialize(g, &protocol.InitializeParams{InitializationOptions: opts})
+		_, err := h.initialize(g, &protocol.InitializeParams{InitializationOptions: map[string]any{"assistantHost": "desktop"}})
 		require.NoError(t, err)
 		mode := h.desktopOwned.Load()
 		require.NotNil(t, mode)
 		require.NotNil(t, mode.settings.Load())
-		require.Equal(t, 1, elections)
 		require.NotEmpty(t, mode.capability.StoreID)
 		if storeID != "" {
 			require.Equal(t, storeID, mode.capability.StoreID)
 		}
 		storeID = mode.capability.StoreID
-		raw, err := h.dispatchControlForTest(g)
+		req := *g
+		req.Method = methods.ControlDispatchMethod
+		req.Params = []byte(`{"command":"status"}`)
+		result, _, _, err := h.Handle(&req)
+		require.NoError(t, err)
+		raw, err := json.Marshal(result)
 		require.NoError(t, err)
 		require.Contains(t, string(raw), `"ready":true`)
 		require.NoError(t, h.shutdown(g))
 	}
-}
-
-func (h *CamberHandler) dispatchControlForTest(g *glsp.Context) (json.RawMessage, error) {
-	req := *g
-	req.Method = methods.ControlDispatchMethod
-	req.Params = []byte(`{"command":"status"}`)
-	handled, out, err := h.handleDesktopConversation(g.Context, h.desktopOwned.Load(), &req, methods.PrimaryClientOrigin)
-	if !handled {
-		return nil, fmt.Errorf("control dispatcher missed the elected writer")
-	}
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(out)
 }
 
 func TestServeHoldsExclusiveDatabaseLock(t *testing.T) {
@@ -262,7 +225,6 @@ func TestInitializeAdoptsExistingConversation(t *testing.T) {
 	for range 2 {
 		func() {
 			h := New()
-			h.electWriter = electTestWriter
 			h.pprofStarted.Do(func() {})
 			g := lsptest.NewDefaultGLSPTestCtx(t)
 			_, err := h.initialize(g, &protocol.InitializeParams{InitializationOptions: transportObject{"assistantHost": "desktop"}})
@@ -365,7 +327,6 @@ func TestInitializeForwardsNavWorktreeRemoval(t *testing.T) {
 	t.Setenv("CAMBER_REMOTE_ACCESS_STATE", filepath.Join(dir, "remote.json"))
 	t.Setenv("CAMBER_ASSISTANT_CONFIG_PATH", filepath.Join(dir, "assistant.json"))
 	h := New()
-	h.electWriter = electTestWriter
 	h.pprofStarted.Do(func() {})
 	g := lsptest.NewDefaultGLSPTestCtx(t)
 	_, err := h.initialize(g, &protocol.InitializeParams{InitializationOptions: transportObject{"assistantHost": "desktop"}})

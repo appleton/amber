@@ -3,7 +3,7 @@ import type {
   ConversationEventV2,
   LocalInferenceDidChangeParams,
 } from "@camber/helperapi/schemas";
-import type { Client, Error, Messages, Responses } from "./generics";
+import type { Messages } from "./generics";
 import type {
   ActiveFileContext,
   AssistantTerminalTab,
@@ -25,11 +25,6 @@ export interface Assistant {
   conversationDebugDidChange(params: { captureId: string; revision: number }): void;
   conversationDidAppend(params: { subscriptionId: string; event: ConversationEventV2 }): void;
   conversationResyncRequired(params: { subscriptionId?: string }): void;
-  /**
-   * The helper's pending-approval set changed (permission prompts and
-   * elicitations are helper-owned state). Carries the COMPLETE set; the
-   * webview reconciles by (agentServer, sessionId, kind, id).
-   */
   /**
    * The user's MCP connector store changed — possibly on another surface or in
    * another app instance sharing it. The webview re-lists the store and
@@ -77,38 +72,9 @@ export interface Assistant {
   jsonrpcNotify(params: unknown): void;
 }
 
-/**
- * AssistantClient is the interface which should be implemented to respond to messages from the host
- * process to the assistant webview
- */
-export type AssistantClient = Client<Assistant>;
-
 type AssistantMessages = Messages<Assistant>;
 export type AssistantMessage = AssistantMessages[keyof AssistantMessages];
 
-type AssistantResponses = Responses<Assistant>;
-export type AssistantResponse = AssistantResponses[keyof AssistantResponses];
-
-export type AssistantError = Error<AssistantResponse>;
-
-export function isError(m: AssistantResponse | AssistantError): m is AssistantError {
-  return m.payload.hasOwnProperty("error");
-}
-
-// --- Helper notification routing ---
-//
-// Single mapping from a camber-helper JSON-RPC notification to the webview
-// command that delivers it. Every host that bridges the helper to the shared
-// webview (the desktop app's DesktopHost, the mobile remote's RemoteHost)
-// routes through this table, so adding a helper notification means adding ONE
-// entry here — not editing each host's hand-written switch, where a missing
-// case silently drops the notification on that surface only.
-//
-// Hosts keep their genuinely host-specific handling (the desktop opens
-// camber/mcpOAuthURL externally; the
-// mobile remote deduplicates terminal output)
-// as explicit cases BEFORE consulting the table. VS Code routes helper
-// notifications in its extension process instead (see acpChatPanels.ts).
 export const HELPER_NOTIFICATION_WEBVIEW_COMMANDS = {
   "camber/conversation/overviewDidChange": "conversationOverviewDidChange",
   "camber/conversation/agent/didChange": "conversationAgentDidChange",
@@ -120,11 +86,6 @@ export const HELPER_NOTIFICATION_WEBVIEW_COMMANDS = {
   // surfaces (e.g. a phone remote prompting while the desktop watches).
   "camber/acpNav/didChange": "acpNavDidChange",
   "camber/acp/serverDidExit": "acpAgentServerDidExit",
-  // Helper-owned pending approvals (permission prompts, elicitations) as a
-  // reconciled state push — how every surface renders and clears approval
-  // cards, including for conversations it does not have open.
-  // The user MCP connector store changed (any surface or app instance sharing
-  // it) — the webview re-lists it and re-injects its live agent sessions.
   "camber/mcpServers/didChange": "mcpServersDidChange",
   // The agent server store changed (any surface, or a CLI action) — the
   // webview re-lists it so agent pickers and settings stay current.

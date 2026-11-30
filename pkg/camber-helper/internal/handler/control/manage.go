@@ -113,7 +113,7 @@ func runConversationAction(action func(*Service, context.Context, View, conversa
 		if err := decodeActionArgs(raw, &a); err != nil {
 			return nil, err
 		}
-		v, err := s.view(ctx, a.ConversationID, g)
+		v, err := s.view(ctx, a.ConversationID)
 		if err != nil {
 			return nil, err
 		}
@@ -122,7 +122,7 @@ func runConversationAction(action func(*Service, context.Context, View, conversa
 }
 
 func (s *Service) archiveConversation(ctx context.Context, v View, _ conversationActionArgs, caller string, g *glsp.Context) (any, error) {
-	if err := s.checkPromptEscalation(ctx, v, caller, "archiving", g); err != nil {
+	if err := s.checkPromptEscalation(ctx, v, caller, "archiving"); err != nil {
 		return nil, err
 	}
 	// The sidebar archives with the conversation's working directory as the
@@ -140,7 +140,7 @@ func (s *Service) archiveConversation(ctx context.Context, v View, _ conversatio
 }
 
 func (s *Service) restoreConversation(ctx context.Context, v View, _ conversationActionArgs, caller string, g *glsp.Context) (any, error) {
-	if err := s.checkPromptEscalation(ctx, v, caller, "restoring", g); err != nil {
+	if err := s.checkPromptEscalation(ctx, v, caller, "restoring"); err != nil {
 		return nil, err
 	}
 	if !v.Archived {
@@ -152,20 +152,20 @@ func (s *Service) restoreConversation(ctx context.Context, v View, _ conversatio
 	if _, err := s.nav.RestoreConversation(ctx, &methods.ACPNavRestoreConversationParams{Conversation: restorableConversation(v.ACPNavConversation)}, g); err != nil {
 		return nil, err
 	}
-	return s.managedResult(ctx, v.ID, ManagedConversation{ConversationID: v.ID, Restored: true}, g), nil
+	return s.managedResult(ctx, v.ID, ManagedConversation{ConversationID: v.ID, Restored: true}), nil
 }
 
 func (s *Service) renameConversation(ctx context.Context, v View, a conversationActionArgs, caller string, g *glsp.Context) (any, error) {
 	if strings.TrimSpace(a.Name) == "" {
 		return nil, pkgerrors.New("name is required")
 	}
-	if err := s.checkPromptEscalation(ctx, v, caller, "renaming", g); err != nil {
+	if err := s.checkPromptEscalation(ctx, v, caller, "renaming"); err != nil {
 		return nil, err
 	}
 	if _, err := s.app().RenameConversation(ctx, &methods.AppRenameConversationParams{ConversationID: v.ID, Name: a.Name}, g); err != nil {
 		return nil, err
 	}
-	return s.managedResult(ctx, v.ID, ManagedConversation{ConversationID: v.ID}, g), nil
+	return s.managedResult(ctx, v.ID, ManagedConversation{ConversationID: v.ID}), nil
 }
 
 func (s *Service) deleteConversation(ctx context.Context, v View, a conversationActionArgs, caller string, g *glsp.Context) (any, error) {
@@ -190,7 +190,7 @@ func (s *Service) checkDelete(ctx context.Context, v View, a conversationActionA
 	if !a.Confirm {
 		return pkgerrors.Errorf("chat.delete permanently deletes conversation %s and its agent session; pass confirm=true (CLI --yes) to proceed, or use chat.archive to keep it restorable", v.ID)
 	}
-	if err := s.checkPromptEscalation(ctx, v, caller, "deleting", g); err != nil {
+	if err := s.checkPromptEscalation(ctx, v, caller, "deleting"); err != nil {
 		return err
 	}
 	app := s.app()
@@ -204,7 +204,7 @@ func (s *Service) openConversation(ctx context.Context, v View, _ conversationAc
 	if err := archivedError(v); err != nil {
 		return nil, err
 	}
-	if err := s.checkPromptEscalation(ctx, v, caller, "opening", g); err != nil {
+	if err := s.checkPromptEscalation(ctx, v, caller, "opening"); err != nil {
 		return nil, err
 	}
 	if err := s.app().OpenConversation(ctx, v.ID, g); err != nil {
@@ -218,7 +218,7 @@ func addProject(ctx context.Context, s *Service, raw json.RawMessage, caller str
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkProjectChange(ctx, caller, "adding a project", g); err != nil {
+	if err := s.checkProjectChange(ctx, caller, "adding a project"); err != nil {
 		return nil, err
 	}
 	info, err := os.Stat(path)
@@ -237,7 +237,7 @@ func removeProject(ctx context.Context, s *Service, raw json.RawMessage, caller 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkProjectChange(ctx, caller, "removing a project", g); err != nil {
+	if err := s.checkProjectChange(ctx, caller, "removing a project"); err != nil {
 		return nil, err
 	}
 	root, err := s.registeredRootProject(ctx, path, g)
@@ -297,9 +297,9 @@ func (s *Service) app() *appcontrol.Service {
 // checkProjectChange guards changes to the registered folders, which decide
 // where agents may work: only a token-proven conversation that is live in a
 // permission-bypass mode may make them.
-func (s *Service) checkProjectChange(ctx context.Context, caller, what string, g *glsp.Context) error {
+func (s *Service) checkProjectChange(ctx context.Context, caller, what string) error {
 	if caller != "" {
-		if v, err := s.view(ctx, caller, g); err == nil && s.provenDangerousCaller(caller, v) {
+		if v, err := s.view(ctx, caller); err == nil && s.provenDangerousCaller(caller, v) {
 			return nil
 		}
 	}
@@ -308,8 +308,8 @@ func (s *Service) checkProjectChange(ctx context.Context, caller, what string, g
 
 // managedResult attaches the conversation's updated summary when it can be
 // read; the action already succeeded either way.
-func (s *Service) managedResult(ctx context.Context, id string, out ManagedConversation, g *glsp.Context) ManagedConversation {
-	if v, err := s.displayView(ctx, id, g); err == nil {
+func (s *Service) managedResult(ctx context.Context, id string, out ManagedConversation) ManagedConversation {
+	if v, err := s.displayView(ctx, id); err == nil {
 		summary := summarize(v)
 		out.Conversation = &summary
 	}

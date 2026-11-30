@@ -24,11 +24,11 @@ func (d *OwnedSessions) Retry(ctx context.Context, p *methods.ConversationRetry,
 		return methods.ConversationAck{}, err
 	}
 	s := d.s
-	r, unlock, err := s.beginOwned(ctx, p.ConversationCommand, "retry", p)
-	if unlock == nil {
+	r, err := s.beginOwned(ctx, p.ConversationCommand, "retry", p)
+	if r.release == nil {
 		return r.ack, err
 	}
-	defer unlock()
+	defer r.release()
 	var attempt retryAttempt
 	if err = s.nav.ReadControlState(ctx, "ownedRetry/"+p.ConversationID, &attempt); err != nil {
 		return r.ack, err
@@ -47,14 +47,14 @@ func (d *OwnedSessions) Retry(ctx context.Context, p *methods.ConversationRetry,
 	if _, active := s.owned.live.Load(p.ConversationID); active {
 		return s.rejectAction(ctx, &r, "BUSY", "Conversation is active")
 	}
-	v, err := s.view(ctx, p.ConversationID, s.owned.g)
+	v, err := s.view(ctx, p.ConversationID)
 	if err != nil {
 		return r.ack, err
 	}
-	if v.Archived || s.checkPromptEscalation(ctx, v, caller, "retrying", s.owned.g) != nil {
+	if v.Archived || s.checkPromptEscalation(ctx, v, caller, "retrying") != nil {
 		return s.rejectAction(ctx, &r, "FORBIDDEN", "Retry is unavailable for this conversation")
 	}
-	if err = s.nav.OwnedWrite(ctx, v.ID, func(tx *acpnav.OwnedTx) error { return tx.PutReceipt(p.CommandID, r.digest, "pending", nil) }); err != nil {
+	if err = s.nav.OwnedWrite(ctx, v.ID, r.savePending); err != nil {
 		return r.result(err)
 	}
 	releaseAgent, err := d.reserveAgent(ctx, v.AgentServer)
@@ -91,7 +91,7 @@ func (d *OwnedSessions) Retry(ctx context.Context, p *methods.ConversationRetry,
 	rich.Dispatch = "start"
 	rich.TurnID = nil
 	rich.ItemID = nil
-	prompt := ownedPrompt{rich: &rich, ConversationSend: methods.ConversationSend{ConversationCommand: p.ConversationCommand, Dispatch: "start", Text: rich.Text}, messageID: attempt.MessageID, requestID: p.CommandID, caller: caller, prepared: true, instance: acpproxy.ControlInstance(ctx)}
+	prompt := ownedPrompt{rich: &rich, ConversationSend: methods.ConversationSend{ConversationCommand: p.ConversationCommand, Dispatch: "start", Text: rich.Text}, messageID: attempt.MessageID, requestID: p.CommandID, caller: caller, instance: acpproxy.ControlInstance(ctx)}
 	if !attempt.Draft {
 		prompt.retryOf = &attempt.Target
 	}
@@ -131,7 +131,7 @@ func (d *OwnedSessions) restoreTurnLocked(ctx context.Context, v View, p ownedPr
 	if prior.Binding == nil || prior.Binding.ConversationBindingIdentity != *b {
 		return acpnav.ErrOwnedImportStale
 	}
-	if err = d.s.checkPromptEscalation(ctx, v, p.caller, "restoring", d.s.owned.g); err != nil {
+	if err = d.s.checkPromptEscalation(ctx, v, p.caller, "restoring"); err != nil {
 		return err
 	}
 	out, err := d.loadLocked(ctx, v, *b, rev, prior, false, p.caller)
@@ -159,12 +159,6 @@ func (d *OwnedSessions) restoreTurnLocked(ctx context.Context, v View, p ownedPr
 	d.s.launchOwnedBlocksLocked(v, p, t)
 	return nil
 }
-
-// ownedEmptySessionRebinder creates a same-agent replacement under the caller's
-// conversation reservation. The implementation must compare the source binding
-// and head in its publish transaction, preserve title/config, and return the
-// newly confirmed generation's view.
-type ownedEmptySessionRebinder func(ctx context.Context, source View, expected methods.ConversationBindingIdentity, head int64, caller string) (View, error)
 
 func unresumableOwnedSession(err error) bool {
 	var rpc *jsonrpc2.WireError
@@ -235,14 +229,10 @@ func (d *OwnedSessions) replaceEmptyTurnLocked(ctx context.Context, v View, p ow
 	if !empty || starts != 1 || messages != 1 {
 		return false, nil
 	}
-	if err = d.s.checkPromptEscalation(ctx, v, p.caller, "restoring", d.s.owned.g); err != nil {
+	if err = d.s.checkPromptEscalation(ctx, v, p.caller, "restoring"); err != nil {
 		return false, err
 	}
-	rebind := d.rebindEmptySessionLocked
-	if d.s.owned.rebindEmpty != nil {
-		rebind = d.s.owned.rebindEmpty
-	}
-	next, err := rebind(ctx, v, *binding, cursor, p.caller)
+	next, err := d.rebindEmptySessionLocked(ctx, v, *binding, cursor, p.caller)
 	if err != nil {
 		return false, err
 	}
@@ -300,7 +290,7 @@ func (p *ownedEmptyReplacement) checkPublish(ctx context.Context, tx *sql.Tx, so
 func (d *OwnedSessions) rebindEmptySessionLocked(ctx context.Context, v View, expected methods.ConversationBindingIdentity, head int64, caller string) (View, error) {
 	ctx = context.WithValue(ctx, ownedEmptyReplacementKey{}, &ownedEmptyReplacement{id: v.ID, binding: expected, head: head})
 	var next View
-	err := d.PrepareSendLocked(ctx, v.ID, caller, func(confirmed View, _ *methods.ConversationContentBlock) error {
+	err := d.prepareSendLocked(ctx, v.ID, caller, nil, nil, func(confirmed View, _ *methods.ConversationContentBlock) error {
 		if confirmed.SessionID == v.SessionID {
 			return acpnav.ErrOwnedImportStale
 		}

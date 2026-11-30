@@ -13,8 +13,6 @@ type ControlDispatchParams struct {
 	CallerToken string `json:"callerToken,omitempty" doc:"Caller token from the issuing conversation's Camber host context"`
 }
 
-type ControlDispatchOutput = json.RawMessage
-
 // ControlObservedTurn describes a retained helper-owned turn independently of
 // which surface started it or which turn is currently running in the session.
 type ControlObservedTurn struct {

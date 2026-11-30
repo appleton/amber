@@ -396,11 +396,6 @@ func notifyAgentServerDidExit(gCtx *glsp.Context, serverName string, err error) 
 	}
 }
 
-// refreshAuthAfterCallError is retained as a no-op. The helper is ACP-only and
-// no longer brokers Camber backend tokens; ACP agents authenticate
-// themselves, so there is nothing to refresh after an agent call error.
-func (h *Handler) refreshAuthAfterCallError(_ context.Context, _ string, _ error) {}
-
 func (h *Handler) initializedProcess(gCtx *glsp.Context, serverName string) (*process, error) {
 	serverName = normalizeServerName(serverName)
 	if err := h.validateServerName(serverName); err != nil {
@@ -410,18 +405,9 @@ func (h *Handler) initializedProcess(gCtx *glsp.Context, serverName string) (*pr
 	return proc, nil
 }
 
-func (h *Handler) processReadyForCall(ctx context.Context, gCtx *glsp.Context, serverName string) (*process, error) {
-	_ = ctx
-	proc, err := h.initializedProcess(gCtx, serverName)
-	if err != nil {
-		return nil, err
-	}
-	return proc, nil
-}
-
 func (h *Handler) processReadyForSession(ctx context.Context, gCtx *glsp.Context, serverName string) (*process, error) {
 	serverName = normalizeServerName(serverName)
-	proc, err := h.processReadyForCall(ctx, gCtx, serverName)
+	proc, err := h.initializedProcess(gCtx, serverName)
 	if err != nil {
 		return nil, err
 	}
@@ -497,7 +483,7 @@ func (h *Handler) RestartServer(_ context.Context, params *methods.ACPAgentServe
 }
 
 func (h *Handler) Authenticate(ctx context.Context, params *methods.ACPAuthenticateParams, gCtx *glsp.Context) (*methods.ACPAuthenticateOutput, error) {
-	proc, err := h.processReadyForCall(ctx, gCtx, params.AgentServer)
+	proc, err := h.initializedProcess(gCtx, params.AgentServer)
 	if err != nil {
 		return nil, err
 	}
@@ -519,7 +505,6 @@ func (h *Handler) Authenticate(ctx context.Context, params *methods.ACPAuthentic
 	}
 	resp, err := conn.Authenticate(ctx, params.AuthenticateRequest)
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, preserveACPError("acpproxy: authenticate", err)
 	}
 
@@ -527,7 +512,7 @@ func (h *Handler) Authenticate(ctx context.Context, params *methods.ACPAuthentic
 }
 
 func (h *Handler) Logout(ctx context.Context, params *methods.ACPLogoutParams, gCtx *glsp.Context) (*methods.ACPLogoutOutput, error) {
-	proc, err := h.processReadyForCall(ctx, gCtx, params.AgentServer)
+	proc, err := h.initializedProcess(gCtx, params.AgentServer)
 	if err != nil {
 		return nil, err
 	}
@@ -615,7 +600,6 @@ func (h *Handler) NewSession(ctx context.Context, params *methods.ACPNewSessionP
 	resp, err := proc.newSessionLocked(ctx, req)
 	proc.mu.Unlock()
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, err
 	}
 	if claudeAuthResult != nil {
@@ -676,7 +660,6 @@ func (h *Handler) LoadSession(ctx context.Context, params *methods.ACPLoadSessio
 	resp, err := proc.loadSessionLocked(ctx, req)
 	proc.mu.Unlock()
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return resp, err
 	}
 	if flushErr := client.waitForSessionUpdates(ctx); flushErr != nil {
@@ -686,40 +669,8 @@ func (h *Handler) LoadSession(ctx context.Context, params *methods.ACPLoadSessio
 	return resp, nil
 }
 
-func (h *Handler) ResumeSession(ctx context.Context, params *methods.ACPResumeSessionParams, gCtx *glsp.Context) (*methods.ACPResumeSessionOutput, error) {
-	serverName := normalizeServerName(params.AgentServer)
-	proc, err := h.processReadyForSession(ctx, gCtx, serverName)
-	if err != nil {
-		return nil, err
-	}
-
-	req := params.ResumeSessionRequest
-	releaseIdle, err := h.ReserveIdleSession(ctx, serverName, string(req.SessionId))
-	if err != nil {
-		return nil, err
-	}
-	defer releaseIdle()
-	releaseWorkspace, err := h.beginWorkspaceSession(req.Cwd)
-	if err != nil {
-		return nil, err
-	}
-	defer releaseWorkspace()
-	unavailable := h.injectUserMCPServers(ctx, proc, serverName, req.Meta, &req.McpServers)
-
-	proc.mu.Lock()
-	resp, err := proc.resumeSessionLocked(ctx, req)
-	proc.mu.Unlock()
-	if err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
-		return resp, err
-	}
-
-	notifySessionResolved(ctx, gCtx, serverName, string(req.SessionId), req.McpServers, unavailable)
-	return resp, nil
-}
-
 func (h *Handler) ListSessions(ctx context.Context, params *methods.ACPListSessionsParams, gCtx *glsp.Context) (*methods.ACPListSessionsOutput, error) {
-	proc, err := h.processReadyForCall(ctx, gCtx, params.AgentServer)
+	proc, err := h.initializedProcess(gCtx, params.AgentServer)
 	if err != nil {
 		return nil, err
 	}
@@ -731,7 +682,6 @@ func (h *Handler) ListSessions(ctx context.Context, params *methods.ACPListSessi
 
 	resp, err := conn.ListSessions(ctx, params.ListSessionsRequest)
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, preserveACPError("acpproxy: list sessions", err)
 	}
 
@@ -739,7 +689,7 @@ func (h *Handler) ListSessions(ctx context.Context, params *methods.ACPListSessi
 }
 
 func (h *Handler) DeleteSession(ctx context.Context, params *methods.ACPDeleteSessionParams, gCtx *glsp.Context) (*methods.ACPDeleteSessionOutput, error) {
-	proc, err := h.processReadyForCall(ctx, gCtx, params.AgentServer)
+	proc, err := h.initializedProcess(gCtx, params.AgentServer)
 	if err != nil {
 		return nil, err
 	}
@@ -751,7 +701,6 @@ func (h *Handler) DeleteSession(ctx context.Context, params *methods.ACPDeleteSe
 
 	resp, err := conn.DeleteSession(ctx, params.DeleteSessionRequest)
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, preserveACPError("acpproxy: delete session", err)
 	}
 
@@ -804,7 +753,6 @@ func (h *Handler) CloseSession(ctx context.Context, params *methods.ACPCloseSess
 			proc.forgetClosedSession(conn, string(params.SessionId))
 			return &methods.ACPCloseSessionOutput{}, nil
 		}
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, preserveACPError("acpproxy: close session", err)
 	}
 
@@ -863,7 +811,7 @@ func (h *Handler) RenameSession(ctx context.Context, params *methods.ACPRenameSe
 
 func (h *Handler) Steer(ctx context.Context, params *methods.ACPSteerParams, gCtx *glsp.Context) (*methods.ACPSteerOutput, error) {
 	serverName := normalizeServerName(params.AgentServer)
-	proc, err := h.processReadyForCall(ctx, gCtx, serverName)
+	proc, err := h.initializedProcess(gCtx, serverName)
 	if err != nil {
 		return nil, err
 	}
@@ -895,7 +843,6 @@ func (h *Handler) Steer(ctx context.Context, params *methods.ACPSteerParams, gCt
 
 	raw, err := conn.CallExtension(ctx, methods.ACPSessionSteeringExtensionMethod, params.ACPSteerRequest)
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, serverName, err)
 		return nil, preserveACPError("acpproxy: steer session", err)
 	}
 
@@ -908,7 +855,7 @@ func (h *Handler) Steer(ctx context.Context, params *methods.ACPSteerParams, gCt
 }
 
 func (h *Handler) callExtension(ctx context.Context, gCtx *glsp.Context, agentServer, extensionMethod, prefix string, request any, output any) error {
-	proc, err := h.processReadyForCall(ctx, gCtx, agentServer)
+	proc, err := h.initializedProcess(gCtx, agentServer)
 	if err != nil {
 		return err
 	}
@@ -920,7 +867,6 @@ func (h *Handler) callExtension(ctx context.Context, gCtx *glsp.Context, agentSe
 
 	raw, err := conn.CallExtension(ctx, extensionMethod, request)
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, agentServer, err)
 		return preserveACPError(prefix, err)
 	}
 	if output == nil || len(raw) == 0 {
@@ -1043,7 +989,7 @@ func (h *Handler) Prompt(ctx context.Context, params *methods.ACPPromptParams, g
 		}
 	}
 
-	proc, err := h.processReadyForCall(ctx, gCtx, serverName)
+	proc, err := h.initializedProcess(gCtx, serverName)
 	if err != nil {
 		return nil, err
 	}
@@ -1198,7 +1144,6 @@ func (h *Handler) runTurn(ctx context.Context, params *methods.ACPPromptParams, 
 		if cause := context.Cause(promptCtx); errors.As(cause, &connectorErr) {
 			return nil, cause
 		}
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, promptErr)
 		return nil, preserveACPError("acpproxy: prompt", promptErr)
 	}
 
@@ -1445,7 +1390,7 @@ func (h *Handler) finishedTurn(turnID string) *activeTurn {
 }
 
 func (h *Handler) Cancel(ctx context.Context, params *methods.ACPCancelParams, gCtx *glsp.Context) (*methods.ACPCancelOutput, error) {
-	proc, err := h.processReadyForCall(ctx, gCtx, params.AgentServer)
+	proc, err := h.initializedProcess(gCtx, params.AgentServer)
 	if err != nil {
 		return nil, err
 	}
@@ -1503,7 +1448,6 @@ func (h *Handler) Cancel(ctx context.Context, params *methods.ACPCancelParams, g
 	if err := conn.Cancel(ctx, acpsdk.CancelNotification{
 		SessionId: sessionID,
 	}); err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, preserveACPError("acpproxy: cancel", err)
 	}
 	h.cancelPromptWait(params.AgentServer, string(sessionID))
@@ -1512,7 +1456,7 @@ func (h *Handler) Cancel(ctx context.Context, params *methods.ACPCancelParams, g
 }
 
 func (h *Handler) SetMode(ctx context.Context, params *methods.ACPSetModeParams, gCtx *glsp.Context) (*methods.ACPSetModeOutput, error) {
-	proc, err := h.processReadyForCall(ctx, gCtx, params.AgentServer)
+	proc, err := h.initializedProcess(gCtx, params.AgentServer)
 	if err != nil {
 		return nil, err
 	}
@@ -1536,7 +1480,6 @@ func (h *Handler) SetMode(ctx context.Context, params *methods.ACPSetModeParams,
 		ModeId:    params.ModeId,
 	})
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, preserveACPError("acpproxy: set mode", err)
 	}
 	proc.configurationForConn(conn).setMode(string(sessionID), params.ModeId)
@@ -1545,7 +1488,7 @@ func (h *Handler) SetMode(ctx context.Context, params *methods.ACPSetModeParams,
 }
 
 func (h *Handler) SetConfigOption(ctx context.Context, params *methods.ACPSetConfigOptionParams, gCtx *glsp.Context) (*methods.ACPSetConfigOptionOutput, error) {
-	proc, err := h.processReadyForCall(ctx, gCtx, params.AgentServer)
+	proc, err := h.initializedProcess(gCtx, params.AgentServer)
 	if err != nil {
 		return nil, err
 	}
@@ -1564,7 +1507,6 @@ func (h *Handler) SetConfigOption(ctx context.Context, params *methods.ACPSetCon
 	}
 	resp, err := conn.SetSessionConfigOption(ctx, req)
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, preserveACPError("acpproxy: set config option", err)
 	}
 	proc.configurationForConn(conn).capture(string(sessionID), resp.ConfigOptions, nil)

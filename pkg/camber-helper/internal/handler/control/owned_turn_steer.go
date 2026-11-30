@@ -89,11 +89,11 @@ func (s *Service) waitOwnedTarget(ctx context.Context, t *ownedTurn) error {
 }
 
 func (s *Service) steerOwnedLocked(ctx context.Context, r *ownedReceipt, t *ownedTurn, p ownedPrompt, queued bool) (methods.ConversationAck, error) {
-	v, err := s.view(ctx, p.ConversationID, s.owned.g)
+	v, err := s.view(ctx, p.ConversationID)
 	if err != nil {
 		return r.ack, err
 	}
-	if v.Archived || s.checkPromptEscalation(ctx, v, p.caller, "steering", s.owned.g) != nil {
+	if v.Archived || s.checkPromptEscalation(ctx, v, p.caller, "steering") != nil {
 		return s.rejectAction(ctx, r, "FORBIDDEN", "Permission mode disallows this steer")
 	}
 	if err = s.waitOwnedTarget(ctx, t); err != nil {
@@ -104,7 +104,7 @@ func (s *Service) steerOwnedLocked(ctx context.Context, r *ownedReceipt, t *owne
 		return r.ack, err
 	}
 	ctx = p.deliveryContext(s.owned.ctx)
-	if !stillOwnsCaller(ctx) || s.checkPromptEscalation(ctx, v, p.caller, "steering", s.owned.g) != nil {
+	if !stillOwnsCaller(ctx) || s.checkPromptEscalation(ctx, v, p.caller, "steering") != nil {
 		return s.rejectAction(ctx, r, "FORBIDDEN", "Permission mode disallows this steer")
 	}
 	target := t.proxyTarget()
@@ -253,38 +253,6 @@ func (s *Service) steerOwnedLocked(ctx context.Context, r *ownedReceipt, t *owne
 	return r.result(err)
 }
 
-// SettleDetachedTurn accepts a terminal indication positively correlated by a
-// provider adapter. Session-only idle notifications cannot prove this boundary.
-func (d *OwnedSessions) SettleDetachedTurn(ctx context.Context, id, expected string, result *methods.ACPPromptOutput) error {
-	if result == nil || result.StopReason == "" {
-		return invalidOwned("Detached settlement requires a terminal result")
-	}
-	release, err := d.s.lockConversation(ctx, id)
-	if err != nil {
-		return err
-	}
-	defer release()
-	live, ok := d.s.owned.live.Load(id)
-	if !ok || !live.(*ownedTurn).detached || live.(*ownedTurn).id != expected {
-		return ownedError("STALE_TURN", "Detached turn changed")
-	}
-	t := live.(*ownedTurn)
-	v, err := d.s.view(ctx, id, d.s.owned.g)
-	if err != nil {
-		return err
-	}
-	v.TurnID = expected
-	v.Status = "completed"
-	if result.StopReason == acpsdk.StopReasonCancelled {
-		v.Status = "cancelled"
-	}
-	v.Result = result
-	v.EndCursor = d.s.log.ControlCursor(v.AgentServer, v.SessionID)
-	t.detached = false
-	d.s.finishOwnedLocked(v, t)
-	return context.Cause(d.s.owned.ctx)
-}
-
 func (t *ownedTurn) proxyTarget() string {
 	if t.proxyID != "" {
 		return t.proxyID
@@ -372,9 +340,8 @@ func (d *OwnedSessions) cliIdleSteer(ctx context.Context, observed View, args Ar
 	if err != nil {
 		return nil, err
 	}
-	release = sync.OnceFunc(release)
 	defer release()
-	v, err := s.view(ctx, observed.ID, s.owned.g)
+	v, err := s.view(ctx, observed.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -384,7 +351,7 @@ func (d *OwnedSessions) cliIdleSteer(ctx context.Context, observed View, args Ar
 	if err = checkOwnedSource(ctx); err != nil {
 		return nil, err
 	}
-	if err = s.checkPromptEscalation(ctx, v, caller, "steering", s.owned.g); err != nil {
+	if err = s.checkPromptEscalation(ctx, v, caller, "steering"); err != nil {
 		return nil, err
 	}
 	opened, err := d.openLocked(ctx, methods.ConversationOpen{ConversationID: v.ID, Intent: "view"}, caller)
@@ -423,10 +390,10 @@ func (d *OwnedSessions) cliIdleSteer(ctx context.Context, observed View, args Ar
 			if !stillOwnsCaller(atWrite) {
 				return ownedError("FORBIDDEN", "Caller proof expired")
 			}
-			return s.checkPromptEscalation(atWrite, v, caller, "steering", s.owned.g)
+			return s.checkPromptEscalation(atWrite, v, caller, "steering")
 		})
 	}
-	v, err = s.view(ctx, v.ID, s.owned.g)
+	v, err = s.view(ctx, v.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -436,7 +403,7 @@ func (d *OwnedSessions) cliIdleSteer(ctx context.Context, observed View, args Ar
 	if !stillOwnsCaller(ctx) {
 		return nil, ownedError("FORBIDDEN", "Caller proof expired")
 	}
-	if err = s.checkPromptEscalation(ctx, v, caller, "steering", s.owned.g); err != nil {
+	if err = s.checkPromptEscalation(ctx, v, caller, "steering"); err != nil {
 		return nil, err
 	}
 	command := cliCommand(v.ID, "chat.steer", "")

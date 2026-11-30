@@ -12,11 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func newTestSessionLog(t *testing.T) *SessionLog {
-	t.Helper()
-	return NewSessionLog()
-}
-
 // A failed load stays private. Both a fresh viewer and a reconnected viewer
 // can page through an imported transcript longer than the old replay buffer.
 func TestDurableHistoryAcrossLoadAndLiveUpdates(t *testing.T) {

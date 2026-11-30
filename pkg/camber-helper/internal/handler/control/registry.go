@@ -22,7 +22,19 @@ type RegisteredAction struct {
 	InputSchema map[string]any
 	// Run executes the action. raw is the arguments object (may be empty);
 	// caller is the token-proven calling conversation, or "".
-	Run func(ctx context.Context, s *Service, raw json.RawMessage, caller string, g *glsp.Context) (any, error)
+	Run actionRunner
+}
+
+type actionRunner func(context.Context, *Service, json.RawMessage, string, *glsp.Context) (any, error)
+
+func withArgs[T any](run func(*Service, context.Context, T, string, *glsp.Context) (any, error)) actionRunner {
+	return func(ctx context.Context, s *Service, raw json.RawMessage, caller string, g *glsp.Context) (any, error) {
+		var args T
+		if err := decodeActionArgs(raw, &args); err != nil {
+			return nil, err
+		}
+		return run(s, ctx, args, caller, g)
+	}
 }
 
 var registeredActions = map[string]RegisteredAction{}

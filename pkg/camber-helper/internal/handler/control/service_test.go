@@ -188,12 +188,7 @@ func fixture(t *testing.T) (*Service, *fakeAgent) {
 
 // Exercise the same dispatcher used by the elected writer.
 func (s *Service) Dispatch(ctx context.Context, params *methods.ControlDispatchParams, g *glsp.Context) (json.RawMessage, error) {
-	d := s.testCLI()
-	raw, err := s.dispatch(ctx, params, g, d)
-	if err != nil {
-		return nil, s.redactError(err)
-	}
-	return raw, nil
+	return s.testCLI().dispatchCLI(ctx, params, g, nil)
 }
 func (s *Service) testCLI() *OwnedSessions {
 	if f, ok := s.agent.(interface{ fixtureCLI() *OwnedSessions }); ok {
@@ -233,7 +228,7 @@ func TestSpawnConfigBeforePromptAndDetachedPolling(t *testing.T) {
 	require.NoError(t, json.Unmarshal(result, &out))
 	assert.Equal(t, "parent", out.Conversation.ParentID)
 	assert.Equal(t, "parent", out.Conversation.RootID)
-	stored, storedErr := s.view(context.Background(), out.Conversation.ID, nil)
+	stored, storedErr := s.view(context.Background(), out.Conversation.ID)
 	require.NoError(t, storedErr)
 	var metadata struct {
 		Config struct {
@@ -256,7 +251,7 @@ func TestSpawnConfigBeforePromptAndDetachedPolling(t *testing.T) {
 	agent.mu.Unlock()
 	close(agent.finish)
 	require.Eventually(t, func() bool {
-		v, e := s.view(context.Background(), out.Conversation.ID, nil)
+		v, e := s.view(context.Background(), out.Conversation.ID)
 		return e == nil && v.Status == "completed"
 	}, time.Second, time.Millisecond*10)
 	output := invoke(t, s, "chat.output", Args{ConversationID: out.Conversation.ID})
@@ -291,7 +286,7 @@ func TestUnknownArgumentsRejected(t *testing.T) {
 }
 func TestControlRecordSurvivesFrontendMetadataUpdate(t *testing.T) {
 	s, _ := fixture(t)
-	v, err := s.view(context.Background(), "parent", nil)
+	v, err := s.view(context.Background(), "parent")
 	require.NoError(t, err)
 	v.Record = Record{}
 	v.ParentID, v.RootID = "root", "root"
@@ -299,7 +294,7 @@ func TestControlRecordSurvivesFrontendMetadataUpdate(t *testing.T) {
 	v.Metadata = json.RawMessage(`{"client":"updated"}`)
 	_, err = s.nav.UpsertConversation(context.Background(), &methods.ACPNavUpsertConversationParams{Conversation: v.ACPNavConversation}, nil)
 	require.NoError(t, err)
-	loaded, err := s.view(context.Background(), "parent", nil)
+	loaded, err := s.view(context.Background(), "parent")
 	require.NoError(t, err)
 	assert.Equal(t, "root", loaded.ParentID)
 	assert.Equal(t, "root", loaded.RootID)
@@ -326,14 +321,14 @@ func TestInheritanceExplicitOverridesAndCompatibility(t *testing.T) {
 }
 func TestRestartReconcilesPersistedRunningState(t *testing.T) {
 	s, _ := fixture(t)
-	v, err := s.view(context.Background(), "parent", nil)
+	v, err := s.view(context.Background(), "parent")
 	require.NoError(t, err)
 	v.Status = "running"
 	v.TurnID = "parent/old"
 	v.Cursor = s.log.ControlCursor("test", "session")
 	require.NoError(t, s.save(context.Background(), v))
 	s.log = remoteaccess.NewSessionLog()
-	v, err = s.view(context.Background(), "parent", nil)
+	v, err = s.view(context.Background(), "parent")
 	require.NoError(t, err)
 	assert.Equal(t, "interrupted", v.Status)
 	assert.Contains(t, v.Error, "unknown")
@@ -354,7 +349,7 @@ func TestOutputForCompletedTurnExcludesLaterUIEvents(t *testing.T) {
 	close(agent.finish)
 	id := spawn["conversation"].(map[string]any)["id"].(string)
 	turn := spawn["turnId"].(string)
-	require.Eventually(t, func() bool { v, e := s.view(context.Background(), id, nil); return e == nil && v.Status == "completed" }, time.Second, time.Millisecond*10)
+	require.Eventually(t, func() bool { v, e := s.view(context.Background(), id); return e == nil && v.Status == "completed" }, time.Second, time.Millisecond*10)
 	s.log.BeginTurn("test", "session")
 	require.NoError(t, agent.publishFrame("test", "session", map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "session", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "LATER UI TURN"}}}}))
 	out := invoke(t, s, "chat.output", Args{ConversationID: id, TurnID: turn})
@@ -399,7 +394,7 @@ func TestReloadRestoresPersistedConfigBeforeContinuation(t *testing.T) {
 	s, base := fixture(t)
 	agent := &reloadingAgent{fakeAgent: base}
 	s.agent = agent
-	v, err := s.view(context.Background(), "parent", nil)
+	v, err := s.view(context.Background(), "parent")
 	require.NoError(t, err)
 	v.SessionID = "session"
 	v.Metadata = json.RawMessage(`{"explored":["keep"],"sessionConfig":{"selections":{"model":"large","reasoning_effort":"high"},"modeId":null}}`)
@@ -410,7 +405,7 @@ func TestReloadRestoresPersistedConfigBeforeContinuation(t *testing.T) {
 	base.mu.Lock()
 	assert.Equal(t, []string{"set:model", "set:reasoning_effort"}, base.calls)
 	base.mu.Unlock()
-	stored, err := s.view(context.Background(), "parent", nil)
+	stored, err := s.view(context.Background(), "parent")
 	require.NoError(t, err)
 	var metadata map[string]any
 	require.NoError(t, json.Unmarshal(stored.Metadata, &metadata))
@@ -441,11 +436,11 @@ func TestSpawnRetryReturnsInitialTurnAfterFollowup(t *testing.T) {
 			id := first["conversation"].(map[string]any)["id"].(string)
 			<-agent.started
 			close(agent.finish)
-			require.Eventually(t, func() bool { v, e := s.view(context.Background(), id, nil); return e == nil && v.Status == "completed" }, time.Second, 10*time.Millisecond)
+			require.Eventually(t, func() bool { v, e := s.view(context.Background(), id); return e == nil && v.Status == "completed" }, time.Second, 10*time.Millisecond)
 			s.agent = &followupAgent{fakeAgent: agent, log: s.log, fail: fail}
 			followup := invoke(t, s, "chat.send", Args{ConversationID: id, Text: "followup", RequestID: "followup"})
 			require.NotEqual(t, first["turnId"], followup["turnId"])
-			require.Eventually(t, func() bool { v, e := s.view(context.Background(), id, nil); return e == nil && v.Status != "running" }, time.Second, 10*time.Millisecond)
+			require.Eventually(t, func() bool { v, e := s.view(context.Background(), id); return e == nil && v.Status != "running" }, time.Second, 10*time.Millisecond)
 			retry := invoke(t, s, "chat.spawn", args)
 			assert.Equal(t, first["turnId"], retry["turnId"])
 			assert.Equal(t, first["cursor"], retry["cursor"])
@@ -473,7 +468,7 @@ func TestSpawnRetryReportsInitialTurnFailure(t *testing.T) {
 	args := Args{ParentID: "parent", Text: "initial task", RequestID: "failed-initial"}
 	first := invoke(t, s, "chat.spawn", args)
 	id := first["conversation"].(map[string]any)["id"].(string)
-	require.Eventually(t, func() bool { v, e := s.view(context.Background(), id, nil); return e == nil && v.Status == "failed" }, time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { v, e := s.view(context.Background(), id); return e == nil && v.Status == "failed" }, time.Second, 10*time.Millisecond)
 	raw, _ := json.Marshal(args)
 	_, err := s.Dispatch(context.Background(), &methods.ControlDispatchParams{Command: "chat.spawn", Args: raw}, nil)
 	require.ErrorContains(t, err, "previous spawn")
@@ -488,7 +483,7 @@ func spawnWithParentMode(t *testing.T, args Args) (map[string]any, *fakeAgent) {
 	s, agent := fixture(t)
 	agent.options = json.RawMessage(modeTestOptions)
 	agent.modes = modeTestModes
-	parent, err := s.view(context.Background(), "parent", nil)
+	parent, err := s.view(context.Background(), "parent")
 	require.NoError(t, err)
 	parent.Metadata = json.RawMessage(`{"sessionConfig":{"modeId":"edit","selections":{}}}`)
 	_, err = s.nav.UpsertConversation(context.Background(), &methods.ACPNavUpsertConversationParams{Conversation: parent.ACPNavConversation}, nil)
@@ -552,7 +547,7 @@ func TestOutputPagesWithNextCursorUntilExhausted(t *testing.T) {
 				require.NoError(t, agent.publishFrame("test", "session", map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "session", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": chunk}}}}))
 			}
 			close(agent.finish)
-			require.Eventually(t, func() bool { v, e := s.view(context.Background(), id, nil); return e == nil && v.Status == "completed" }, time.Second, time.Millisecond*10)
+			require.Eventually(t, func() bool { v, e := s.view(context.Background(), id); return e == nil && v.Status == "completed" }, time.Second, time.Millisecond*10)
 
 			args := Args{ConversationID: id, TurnID: turn}
 			seen := map[int64]int{}

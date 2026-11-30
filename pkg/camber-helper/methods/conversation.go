@@ -132,12 +132,6 @@ type ConversationEvent struct {
 	Data           json.RawMessage `json:"data"`
 }
 
-type ConversationAgentNotification struct {
-	JSONRPC string          `json:"jsonrpc"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params"`
-}
-
 type ConversationUserMessage struct {
 	TurnID    string `json:"turnId"`
 	CommandID string `json:"commandId"`

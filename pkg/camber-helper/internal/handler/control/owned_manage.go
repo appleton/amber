@@ -37,11 +37,11 @@ func (d *OwnedSessions) manage(ctx context.Context, c methods.ConversationComman
 	s := d.s
 	id := c.ConversationID
 	key := "ownedDelete/" + id
-	r, release, err := s.beginOwned(ctx, c, "manage", params)
-	if release == nil {
+	r, err := s.beginOwned(ctx, c, "manage", params)
+	if r.release == nil {
 		return r.ack, err
 	}
-	defer release()
+	defer r.release()
 	var tomb *OwnedDeleteReceipt
 	if err = s.nav.ReadControlState(ctx, key, &tomb); err != nil {
 		return r.ack, err
@@ -109,12 +109,12 @@ func (d *OwnedSessions) manage(ctx context.Context, c methods.ConversationComman
 		if _, err := db.ExecContext(ctx, `INSERT INTO owned_conversations(conversation_id) SELECT id FROM conversations WHERE id=? ON CONFLICT DO NOTHING`, id); err != nil {
 			return err
 		}
-		return tx.PutReceipt(c.CommandID, r.digest, "pending", nil)
+		return r.savePending(tx)
 	})
 	if err != nil {
 		return r.ack, err
 	}
-	release() // The shared management path takes the hierarchy locks in sorted order.
+	r.release() // The shared management path takes the hierarchy locks in sorted order.
 	command := "chat." + action
 	registered := registeredActions[command]
 	run := registered.Run

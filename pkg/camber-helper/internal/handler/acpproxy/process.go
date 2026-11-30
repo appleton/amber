@@ -244,23 +244,23 @@ type HandlerConfig struct {
 
 func DefaultAgentServers() map[string]AgentServerConfig {
 	return map[string]AgentServerConfig{
-		DefaultAgentServerName: defaultAgentServerConfig(),
+		DefaultAgentServerName: {},
 	}
 }
 
 func NormalizeAgentServers(agentServers map[string]AgentServerConfig) map[string]AgentServerConfig {
 	normalized := DefaultAgentServers()
 	for name, cfg := range agentServers {
-		normalizedName := NormalizeAgentServerName(name)
-		if normalizedName == DefaultAgentServerName {
-			normalized[DefaultAgentServerName] = mergeDefaultAgentServerConfig(cfg)
-			continue
+		name = NormalizeAgentServerName(name)
+		if name == LocalAgentServerName && cfg.Type == "" {
+			cfg.Type = "local"
 		}
-		if normalizedName == LocalAgentServerName {
-			normalized[LocalAgentServerName] = mergeLocalAgentServerConfig(cfg)
-			continue
+		if name == LocalAgentServerName || name == DefaultAgentServerName {
+			if cfg.Command == "" || isLegacySelfCommand(cfg.Command) {
+				cfg.Command, cfg.Args = "", nil
+			}
 		}
-		normalized[normalizedName] = cfg
+		normalized[name] = cfg
 	}
 	return normalized
 }
@@ -270,47 +270,6 @@ func NormalizeAgentServerName(serverName string) string {
 		return DefaultAgentServerName
 	}
 	return serverName
-}
-
-func defaultAgentServerConfig() AgentServerConfig {
-	return AgentServerConfig{
-		Command: "",
-	}
-}
-
-func defaultLocalAgentServerConfig() AgentServerConfig {
-	return AgentServerConfig{
-		Type:    "local",
-		Command: "",
-	}
-}
-
-func mergeDefaultAgentServerConfig(cfg AgentServerConfig) AgentServerConfig {
-	merged := defaultAgentServerConfig()
-	merged.Type = cfg.Type
-	if cfg.Command != "" && !isLegacySelfCommand(cfg.Command) {
-		merged.Command = cfg.Command
-		merged.Args = cfg.Args
-	}
-	merged.Env = cfg.Env
-	merged.Binary = cfg.Binary
-	merged.DefaultConfigOptions = cfg.DefaultConfigOptions
-	return merged
-}
-
-func mergeLocalAgentServerConfig(cfg AgentServerConfig) AgentServerConfig {
-	merged := defaultLocalAgentServerConfig()
-	if cfg.Command != "" && !isLegacySelfCommand(cfg.Command) {
-		merged.Command = cfg.Command
-		merged.Args = cfg.Args
-	}
-	if cfg.Type != "" {
-		merged.Type = cfg.Type
-	}
-	merged.Env = cfg.Env
-	merged.Binary = cfg.Binary
-	merged.DefaultConfigOptions = cfg.DefaultConfigOptions
-	return merged
 }
 
 func isLegacySelfCommand(command string) bool {
@@ -592,33 +551,9 @@ func (p *process) loadSessionLocked(ctx context.Context, req acpsdk.LoadSessionR
 	if err != nil {
 		return nil, preserveACPError("acpproxy: load session", err)
 	}
-	// No client sends the probe marker on load today, but the marker is
-	// documented as valid here too (configProbeMetaKey), so route this path
-	// through the same rule and the bug cannot come back.
 	p.adoptSessionLocked(req.SessionId, isConfigProbeSession(req.Meta))
 	p.configuration.capture(string(req.SessionId), resp.ConfigOptions, resp.Modes)
 	slog.Info("acpproxy: session loaded", "session_id", string(req.SessionId))
-	return &resp, nil
-}
-
-// resumeSessionLocked resumes an existing ACP session on an already-running
-// process without replaying its transcript. Must be called with p.mu held.
-func (p *process) resumeSessionLocked(ctx context.Context, req acpsdk.ResumeSessionRequest) (*acpsdk.ResumeSessionResponse, error) {
-	if !p.isRunningLocked() {
-		return nil, fmt.Errorf("acpproxy: not initialized; call initialize first")
-	}
-
-	if !isConfigProbeSession(req.Meta) {
-		p.promptRuntimeErr = nil
-	}
-	resp, err := p.conn.ResumeSession(ctx, req)
-	if err != nil {
-		return nil, preserveACPError("acpproxy: resume session", err)
-	}
-	// See loadSessionLocked: same latent-probe path, kept consistent.
-	p.adoptSessionLocked(req.SessionId, isConfigProbeSession(req.Meta))
-	p.configuration.capture(string(req.SessionId), resp.ConfigOptions, resp.Modes)
-	slog.Info("acpproxy: session resumed", "session_id", string(req.SessionId))
 	return &resp, nil
 }
 
@@ -731,13 +666,6 @@ func (p *process) supportsSessionClose() bool {
 		return false
 	}
 	return caps.SessionCapabilities.Resume != nil || caps.LoadSession
-}
-
-// supportsLoadSession reports whether the connected agent advertises
-// session/load.
-func (p *process) supportsLoadSession() bool {
-	initResp, err := p.initializeResponse()
-	return err == nil && initResp.AgentCapabilities.LoadSession
 }
 
 // ConfigFn provides dynamic access to handler configuration.

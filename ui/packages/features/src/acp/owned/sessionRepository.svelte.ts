@@ -10,7 +10,6 @@ import type {
   ACPConversationStatusRepository,
   DescendantCandidate,
 } from "../features/ConversationStatusRepository.svelte";
-import { supportsSessionList } from "../features/HistoryRepository.svelte";
 import type { OwnedPermissionCoordinator } from "../features/PermissionCoordinator";
 import type { PublicAgentRepository, PublicSessionRepository } from "../features/session/public";
 import { newConversationID, type ACPClosedSession } from "../navTypes";
@@ -23,7 +22,6 @@ import {
   OwnedChatSession,
   type SessionServices,
 } from "./sessionFacade.svelte";
-import { draftScope, firstPrompt } from "./sessionHost";
 import type { SessionTransport } from "./sessionTransport";
 
 export interface OwnedRepositoryOptions {
@@ -57,9 +55,7 @@ export class OwnedSessionRepository implements PublicSessionRepository {
       emitter: this.emitter,
       localCompletion: (binding, seq) => opts.status.markOwnedLocalCompletion(binding, seq),
       permissions: (id, agent) => opts.permissions.unboundPermissionRequestsFor(id, agent),
-      draftScope,
-      firstPrompt: (session, blocks, meta) =>
-        firstPrompt(opts.agents, opts.isClaudeAgent, session, blocks, meta),
+      isClaudeAgent: opts.isClaudeAgent,
     };
   }
   getSessionByConversationId(id: string | null | undefined) {
@@ -330,11 +326,6 @@ export class OwnedSessionRepository implements PublicSessionRepository {
   get isConnected() {
     return this.agents.hasConnections();
   }
-  get supportsSessionHistory() {
-    return this.agents.agentServerNames.some((a) =>
-      supportsSessionList(this.agents.getInitializeResponse(a)?.agentCapabilities ?? null),
-    );
-  }
   getConversationStatus(id: string, agent = DEFAULT_AGENT_SERVER) {
     return this.opts.status.getConversationStatus(id, normalizeAgentServerName(agent));
   }
@@ -373,9 +364,9 @@ export class OwnedSessionRepository implements PublicSessionRepository {
   refreshApprovals() {
     return this.opts.overview.refresh();
   }
-  applyCachedConfigToLocalSessionsForAgent(agent: string, except?: string) {
+  applyCachedConfigToLocalSessionsForAgent(agent: string) {
     for (const s of this.sessions.values())
-      if (!s.localDebug && s.agentServer === agent && s.conversationId !== except) s.applyCache();
+      if (!s.localDebug && s.agentServer === agent) s.applyCache();
   }
   refreshStaleConfigForLocalSessions(preferred?: string | null) {
     const seen = new Set<string>();
@@ -437,8 +428,4 @@ export class OwnedSessionRepository implements PublicSessionRepository {
     this.claims.clear();
     this.recency.clear();
   }
-}
-
-export function createOwnedSessionRepository(options: OwnedRepositoryOptions) {
-  return new OwnedSessionRepository(options);
 }

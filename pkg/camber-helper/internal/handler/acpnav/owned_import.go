@@ -43,9 +43,11 @@ func (s *Server) BeginOwnedImport(ctx context.Context, id string, binding method
 		if err := a.checkSource(t); err != nil {
 			return err
 		}
-		if err := t.tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq),0) FROM conversation_events WHERE conversation_id=?", id).Scan(&a.head); err != nil {
+		head, err := t.ownedHead()
+		if err != nil {
 			return err
 		}
+		a.head = head
 		res, err := t.tx.ExecContext(ctx, `INSERT INTO owned_imports(attempt_id,conversation_id,leg_id,revision)
 			SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM owned_imports WHERE conversation_id=?)`, a.attemptID, id, binding.LegID, a.revision, id)
 		if err != nil {
@@ -111,8 +113,8 @@ func (a *OwnedImport) Promote(ctx context.Context, count int64, cwd string, dirs
 		if err := a.checkSource(t); err != nil {
 			return err
 		}
-		var head int64
-		if err := t.tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq),0) FROM conversation_events WHERE conversation_id=?", a.id).Scan(&head); err != nil {
+		head, err := t.ownedHead()
+		if err != nil {
 			return err
 		}
 		if head != a.head {

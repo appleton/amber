@@ -69,6 +69,27 @@ func ownedOffValue(s string) bool {
 	return false
 }
 
+func (d *OwnedSessions) agentDefaults(ctx context.Context, name string) (map[string]string, error) {
+	list := d.s.currentTools().AgentServers.List
+	if list == nil {
+		return nil, nil
+	}
+	servers, err := list(ctx, &methods.ACPNavListAgentServersParams{}, d.s.owned.g)
+	return servers.AgentServers[name].DefaultConfigOptions, err
+}
+
+func (d *OwnedSessions) optionsWithLocalModels(ctx context.Context, name string, options []acpsdk.SessionConfigOption) ([]acpsdk.SessionConfigOption, error) {
+	local := d.s.currentTools().LocalInference
+	if name != "local" || local == nil {
+		return options, nil
+	}
+	state, err := local.GetState(ctx, &methods.LocalInferenceGetStateParams{}, d.s.owned.g)
+	if err != nil {
+		return nil, err
+	}
+	return ownedLocalOptions(options, state), nil
+}
+
 func ownedDraftOptions(options []acpsdk.SessionConfigOption, defaults map[string]string, explicit map[string]any) []methods.ConversationConfigOption {
 	target := draftPlanTarget(options)
 	out := make([]methods.ConversationConfigOption, 0, len(options))
@@ -213,18 +234,13 @@ func ownedSelectEntries(raw []json.RawMessage) []ownedChoice {
 // prepareDraftConfig computes the desired selections against the installed catalog,
 // keeping the actual reported current value for the subsequent ACP setter.
 func (d *OwnedSessions) prepareDraftConfig(ctx context.Context, target *View, resp *methods.ACPNewSessionOutput, defaults map[string]string, selections Args) error {
-	options := resp.ConfigOptions
-	if target.AgentServer == "local" && d.s.currentTools().LocalInference != nil {
-		state, err := d.s.currentTools().LocalInference.GetState(ctx, &methods.LocalInferenceGetStateParams{}, d.s.owned.g)
-		if err != nil {
-			return err
-		}
-		options = ownedLocalOptions(options, state)
+	options, err := d.optionsWithLocalModels(ctx, target.AgentServer, resp.ConfigOptions)
+	if err != nil {
+		return err
 	}
 	draft := ownedDraftOptions(options, defaults, selections.Config)
 	modes := ownedDraftModes(resp.Modes, draft, selections.Mode)
 	desired := *target
-	var err error
 	desired.ConfigOptions, err = json.Marshal(draft)
 	if err != nil {
 		return err

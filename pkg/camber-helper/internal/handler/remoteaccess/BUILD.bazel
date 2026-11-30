@@ -26,7 +26,6 @@ go_library(
         "@com_github_gorilla_websocket//:websocket",
         "@com_github_pkg_errors//:errors",
         "@com_github_sourcegraph_jsonrpc2//:jsonrpc2",
-        "@com_github_sourcegraph_jsonrpc2//websocket",
         "@com_github_tliron_glsp//:glsp",
     ],
 )

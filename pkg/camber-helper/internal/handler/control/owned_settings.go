@@ -92,7 +92,7 @@ func (d *OwnedSettings) targetLocked(ctx context.Context, id, leg, caller string
 		return t, ownedError("STALE_REVISION", "Conversation leg changed")
 	}
 	t.open = opened
-	t.view, err = d.s.view(ctx, id, d.s.owned.g)
+	t.view, err = d.s.view(ctx, id)
 	if err != nil {
 		return t, err
 	}
@@ -176,11 +176,11 @@ func (d *OwnedSettings) mutate(ctx context.Context, c methods.ConversationComman
 }
 
 func (d *OwnedSettings) withSettingTarget(ctx context.Context, c methods.ConversationCommand, method, leg, caller string, params any, dispatch func(*ownedReceipt, settingTarget) (methods.ConversationAck, error)) (methods.ConversationAck, error) {
-	r, release, err := d.s.beginOwned(ctx, c, method, params)
-	if release == nil {
+	r, err := d.s.beginOwned(ctx, c, method, params)
+	if r.release == nil {
 		return r.ack, err
 	}
-	defer release()
+	defer r.release()
 	t, err := d.targetLocked(ctx, c.ConversationID, leg, caller)
 	if err != nil {
 		var refusal *jsonrpc2.WireError
@@ -205,7 +205,7 @@ func (d *OwnedSettings) withSettingTarget(ctx context.Context, c methods.Convers
 }
 func (d *OwnedSettings) settleSetting(ctx context.Context, r *ownedReceipt, method string, apply func() (settingsProjection, error)) (methods.ConversationAck, error) {
 	c := r.command
-	err := d.s.nav.OwnedWrite(ctx, c.ConversationID, func(tx *acpnav.OwnedTx) error { return tx.PutReceipt(c.CommandID, r.digest, "pending", nil) })
+	err := d.s.nav.OwnedWrite(ctx, c.ConversationID, r.savePending)
 	if err != nil {
 		return r.result(err)
 	}
@@ -377,22 +377,10 @@ func (d *OwnedSettings) changeSetting(ctx context.Context, v *View, p methods.Co
 		return invalidOwned("Invalid option value")
 	}
 	values := map[string]any{*p.OptionID: value}
-	if err := validateConfigKeys(v.ConfigOptions, values); err != nil {
+	if err := validateConfigKeys(parseOptions(v.ConfigOptions), values); err != nil {
 		return invalidOwned(err.Error())
 	}
-	req := map[string]any{"sessionId": v.SessionID, "configId": *p.OptionID, "value": value}
-	if _, ok := value.(bool); ok {
-		req["type"] = "boolean"
-	}
-	raw, err := json.Marshal(req)
-	if err != nil {
-		return err
-	}
-	params := methods.ACPSetConfigOptionParams{ACPAgentServerParams: agent}
-	if err = json.Unmarshal(raw, &params.SetSessionConfigOptionRequest); err != nil {
-		return err
-	}
-	res, err := d.s.agent.SetConfigOption(ctx, &params, d.s.owned.g)
+	res, err := d.s.setConfigOption(ctx, *v, *p.OptionID, value, d.s.owned.g)
 	if err != nil {
 		return err
 	}
@@ -409,7 +397,7 @@ func (d *OwnedSettings) changeSetting(ctx context.Context, v *View, p methods.Co
 // draft presentation, rebuilt by a probe if its independent write fails.
 func (d *OwnedSettings) cacheConfiguredSession(ctx context.Context, t settingTarget) error {
 	name := t.view.AgentServer
-	v, err := d.s.view(ctx, t.view.ID, d.s.owned.g)
+	v, err := d.s.view(ctx, t.view.ID)
 	if err != nil {
 		return err
 	}
@@ -430,20 +418,13 @@ func (d *OwnedSettings) cacheConfiguredSession(ctx context.Context, t settingTar
 			return err
 		}
 	}
-	defaults := map[string]string{}
-	if list := d.s.currentTools().AgentServers.List; list != nil {
-		servers, err := list(ctx, &methods.ACPNavListAgentServersParams{}, d.s.owned.g)
-		if err != nil {
-			return err
-		}
-		defaults = servers.AgentServers[name].DefaultConfigOptions
+	defaults, err := d.agentDefaults(ctx, name)
+	if err != nil {
+		return err
 	}
-	if name == "local" && d.s.currentTools().LocalInference != nil {
-		local, err := d.s.currentTools().LocalInference.GetState(ctx, &methods.LocalInferenceGetStateParams{}, d.s.owned.g)
-		if err != nil {
-			return err
-		}
-		options = ownedLocalOptions(options, local)
+	options, err = d.optionsWithLocalModels(ctx, name, options)
+	if err != nil {
+		return err
 	}
 	state.Options = ownedDraftOptions(options, defaults, nil)
 	state.Modes = ownedDraftModes(state.Modes, state.Options, "")

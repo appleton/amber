@@ -32,7 +32,6 @@ func setupRemoteAccess(h *CamberHandler) {
 			Dispatch:           h.HandleRemote,
 			IsConcurrentMethod: h.IsConcurrentMethod,
 			Hub:                h.remoteHub,
-			OnDisconnect:       h.acpNavHandler.ClearClientViewState,
 		})
 		if err != nil {
 			slog.Error("remoteaccess: initialization failed, remote access unavailable", "error", err)

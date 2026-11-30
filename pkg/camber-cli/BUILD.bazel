@@ -8,12 +8,11 @@ go_library(
         "command.go",
         "command_manage.go",
         "command_tools.go",
-        "extensions.go",
         "install.go",
     ],
     importpath = "github.com/appleton/camber/pkg/camber-cli",
     visibility = ["//visibility:public"],
-    deps = ["@com_github_gorilla_websocket//:websocket", "@com_github_spf13_cobra//:cobra"],
+    deps = ["@com_github_google_uuid//:uuid", "@com_github_gorilla_websocket//:websocket", "@com_github_spf13_cobra//:cobra"],
 )
 
 go_test(

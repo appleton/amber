@@ -2,8 +2,7 @@ package cambercli
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/spf13/cobra"
 )
@@ -28,15 +28,6 @@ type attachEvent struct {
 	At             string          `json:"at"`
 	Kind           string          `json:"kind"`
 	Data           json.RawMessage `json:"data"`
-}
-type attachSummary struct {
-	ConversationID string `json:"conversationId"`
-	Title          string `json:"title"`
-	AgentServer    string `json:"agentServer"`
-}
-type attachAck struct {
-	CommandID string `json:"commandId"`
-	Seq       int64  `json:"seq"`
 }
 type attachSubscription struct {
 	SubscriptionID string        `json:"subscriptionId"`
@@ -106,7 +97,7 @@ func newAttachCommand() *cobra.Command {
 		c := newAttachClient()
 		id := commandID
 		if id == "" {
-			id = attachUUID()
+			id = uuid.NewString()
 		}
 		p := map[string]any{"conversationId": args[0], "commandId": id, "dispatch": dispatch, "text": text}
 		if turnID != "" {
@@ -127,7 +118,7 @@ func newAttachCommand() *cobra.Command {
 	cancel := &cobra.Command{Use: "cancel ID", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		id := cancelID
 		if id == "" {
-			id = attachUUID()
+			id = uuid.NewString()
 		}
 		var out json.RawMessage
 		err := newAttachClient().command(cmd.Context(), "camber/conversation/cancel", map[string]any{"conversationId": args[0], "commandId": id, "turnId": cancelTurn}, id, &out)
@@ -148,7 +139,7 @@ func newAttachCommand() *cobra.Command {
 		}
 		id := respondID
 		if id == "" {
-			id = attachUUID()
+			id = uuid.NewString()
 		}
 		var out json.RawMessage
 		err := newAttachClient().command(cmd.Context(), "camber/conversation/respond", map[string]any{"conversationId": args[0], "commandId": id, "requestSeq": reqSeq, "answer": answer}, id, &out)
@@ -170,19 +161,8 @@ func newAttachClient() *attachClient {
 	}
 	return &attachClient{httpClient: http.DefaultClient, dialer: websocket.DefaultDialer, base: strings.TrimRight(base, "/"), token: os.Getenv("CAMBER_SERVE_TOKEN")}
 }
-func attachUUID() string {
-	var b [16]byte
-	if _, e := rand.Read(b[:]); e != nil {
-		return strconv.FormatInt(time.Now().UnixNano(), 10)
-	}
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	h := hex.EncodeToString(b[:])
-	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
-}
 func (c *attachClient) ticket(ctx context.Context) (string, error) {
-	body, _ := json.Marshal(map[string]string{})
-	req, e := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/api/ws-ticket", strings.NewReader(string(body)))
+	req, e := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/api/ws-ticket", strings.NewReader("{}"))
 	if e != nil {
 		return "", e
 	}
@@ -286,7 +266,7 @@ func (c *attachClient) watch(ctx context.Context, cmd *cobra.Command, conversati
 		// A blocked socket read does not observe ctx; closing the socket on cancel lets SIGINT/SIGTERM end watch.
 		stopClose := context.AfterFunc(ctx, func() { conn.Close() })
 		connEnded := func() { stopClose(); _ = conn.Close() }
-		sub := attachUUID()
+		sub := uuid.NewString()
 		var subID int64 = 1
 		if e = conn.WriteJSON(map[string]any{"jsonrpc": "2.0", "id": subID, "method": "camber/conversation/subscribe", "params": map[string]any{"conversationId": conversation, "subscriptionId": sub, "afterSeq": cursor}}); e != nil {
 			connEnded()
@@ -369,11 +349,7 @@ func (c *attachClient) watch(ctx context.Context, cmd *cobra.Command, conversati
 	}
 }
 func nextAttachBackoff(d time.Duration) time.Duration {
-	d *= 2
-	if d > 5*time.Second {
-		return 5 * time.Second
-	}
-	return d
+	return min(2*d, 5*time.Second)
 }
 func waitAttachRetry(ctx context.Context, d time.Duration) bool {
 	t := time.NewTimer(d)

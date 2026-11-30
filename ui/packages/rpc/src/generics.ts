@@ -26,25 +26,6 @@ export type Messages<T> = {
     : never;
 };
 
-/**
- * Responses is the list of RPC responses that can be returned to the Client
- */
-export type Responses<T> = {
-  [Command in keyof T]: T[Command] extends anyFunction
-    ? {
-        command: Command;
-        payload: {
-          response: ReturnType<T[Command]>;
-          requestId: string;
-        };
-      }
-    : never;
-};
-
-interface hasCommand {
-  command: string;
-}
-
 // TODO: discriminate by specific error codes
 export type RPCError = { message: string } | ({ message: string } & { code: number; data?: any });
 
@@ -60,13 +41,3 @@ export function isRPCError(e: unknown): e is RPCError {
 export function isUserConfigInvalidError(e: unknown): e is RPCError & { code: number } {
   return isRPCError(e) && "code" in e && e.code === 1423;
 }
-
-/**
- * Error is returned to a RPC request when an error has happened
- */
-export type Error<T extends hasCommand> = Pick<T, "command"> & {
-  payload: {
-    error: RPCError;
-    requestId: string;
-  };
-};

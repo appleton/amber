@@ -1,5 +1,5 @@
 import type { ConversationEventV2, ConversationExternalPayload } from "@camber/helperapi/schemas";
-import { decodeEvent, isRecord } from "./wire";
+import { isRecord } from "./wire";
 
 type Inline<E> = E extends { data: infer D }
   ? Omit<E, "data"> & { data: Exclude<D, ConversationExternalPayload> }
@@ -222,6 +222,35 @@ function valid(kind: string, d: Record<string, unknown>): boolean {
   }
 }
 
+const fieldChecks: Partial<
+  Record<SessionRow["kind"], (data: Record<string, unknown>) => string | null>
+> = {
+  turnStarted: (data) => (string(data.turnId) ? null : "turnId"),
+  cancelRequested: (data) => (string(data.turnId) ? null : "turnId"),
+  turnEnded: (data) => {
+    if (!string(data.turnId)) return "turnId";
+    if (!choices(data.status, "completed", "cancelled", "failed", "interrupted")) return "status";
+    if (data.detail !== undefined && typeof data.detail !== "string") return "detail";
+    return null;
+  },
+  approvalRequested: (data) => {
+    if (!isRecord(data.approval)) return "approval";
+    const { approval } = data;
+    for (const field of ["agentServer", "sessionId", "kind", "id"] as const) {
+      if (!string(approval[field])) return `approval.${field}`;
+    }
+    return null;
+  },
+  approvalResolved: (data) => {
+    if (typeof data.requestSeq !== "number" || !Number.isSafeInteger(data.requestSeq)) {
+      return "requestSeq";
+    }
+    if (data.requestSeq < 1) return "requestSeq";
+    if (!choices(data.reason, "answered", "abandoned", "replaced")) return "reason";
+    return null;
+  },
+};
+
 export function sessionRow(event: ConversationEventV2): SessionRow {
   // Older helper builds stored a nil SDK slice after a mode-only replay.
   if (
@@ -236,9 +265,7 @@ export function sessionRow(event: ConversationEventV2): SessionRow {
   }
   const d: unknown = event.data;
   if (!isRecord(d) || !valid(event.kind, d)) throw new Error("Invalid " + event.kind + " payload");
-  if (event.kind !== "queueChanged") {
-    const checked = decodeEvent(event);
-    if (checked.status === "malformed") throw new Error(checked.reason);
-  }
+  const field = fieldChecks[event.kind]?.(d);
+  if (field) throw new Error(`invalid ${event.kind} payload: ${field}`);
   return event as SessionRow;
 }

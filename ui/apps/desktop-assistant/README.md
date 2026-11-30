@@ -1,6 +1,8 @@
 # Desktop assistant
 
-Tauri v2 shell for the Camber desktop assistant.
+Tauri v2 shell for the Camber desktop assistant. The native host starts
+the helper and bridges commands and subscription events between helper
+stdio and the webview. See [Helper-owned conversations](../../../docs/thick-helper/README.md).
 
 To install the prebuilt desktop app, see
 [Install the desktop app on macOS Apple Silicon](../../../INSTALL.md#desktop-app-on-macos-apple-silicon).

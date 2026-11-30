@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
-	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tliron/glsp"
@@ -77,7 +76,7 @@ func TestUnrelatedStopRemainsAvailableDuringPreparation(t *testing.T) {
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		_, _ = s.createWithSessions(context.Background(), Args{ParentID: "parent", Text: "prepare", RequestID: "blocked"}, "", createLegacySpawn, nil, s.testCLI())
+		_, _ = s.testCLI().create(context.Background(), Args{ParentID: "parent", Text: "prepare", RequestID: "blocked"}, "", createLegacySpawn, nil)
 	}()
 	defer func() { close(agent.release); <-finished }()
 	select {
@@ -106,35 +105,4 @@ func TestConversationLockWaitIsCancellable(t *testing.T) {
 	other, err := s.lockConversation(context.Background(), "b")
 	require.NoError(t, err)
 	other()
-}
-
-type observedAgent struct {
-	*fakeAgent
-	turn methods.ControlObservedTurn
-}
-
-func (f *observedAgent) CurrentTurn(string, string) (string, string, bool) {
-	return "ui-b", "running", true
-}
-func (f *observedAgent) ObserveTurn(_ context.Context, _, _, id string) (methods.ControlObservedTurn, bool, error) {
-	return f.turn, id == f.turn.TurnID, nil
-}
-func TestPollDrainsRetainedUITurnAfterNextTurnStarts(t *testing.T) {
-	s, base := fixture(t)
-	_, err := s.nav.UpsertConversation(context.Background(), &methods.ACPNavUpsertConversationParams{Conversation: methods.ACPNavConversation{ID: "ui", AgentServer: "test", SessionID: "session", WorkspacePath: t.TempDir()}}, nil)
-	require.NoError(t, err)
-	publish := func(text string) {
-		s.log.Publish("test", "session", map[string]any{"method": "session/update", "params": map[string]any{"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}}}})
-	}
-	publish("turn A")
-	publish("turn B")
-	s.log.BeginTurn("test", "session")
-	s.agent = &observedAgent{fakeAgent: base, turn: methods.ControlObservedTurn{TurnID: "ui-a", Status: "completed", Epoch: s.log.ProcessEpoch(), StartSeq: 0, EndSeq: 1, Finished: true, Result: &methods.ACPPromptOutput{StopReason: acpsdk.StopReasonEndTurn}}}
-	out := invoke(t, s, "chat.output", Args{ConversationID: "ui", TurnID: "ui-a"})
-	assert.Equal(t, "turn A", out["text"])
-	assert.Equal(t, true, out["complete"])
-	assert.Equal(t, "completed", out["status"])
-	page := invoke(t, s, "chat.poll", Args{ConversationID: "ui", TurnID: "ui-a", Cursor: out["nextCursor"].(string)})
-	assert.Empty(t, page["events"])
-	assert.Equal(t, true, page["terminal"])
 }

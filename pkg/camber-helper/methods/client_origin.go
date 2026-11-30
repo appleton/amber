@@ -2,7 +2,6 @@ package methods
 
 import (
 	"context"
-	"strings"
 )
 
 // PrimaryClientOrigin identifies the primary (stdio/TCP) client connection.
@@ -25,17 +24,4 @@ func ClientOriginFromContext(ctx context.Context) string {
 		return v
 	}
 	return PrimaryClientOrigin
-}
-
-// ClientOriginDevice extracts the paired device ID from a remote origin ID
-// ("remote:<deviceID>/<connUUID>"). It returns "" for the primary connection,
-// so device-scoped bookkeeping (e.g. skipping a device's own relayed user
-// messages during resume) never matches the desktop.
-func ClientOriginDevice(originID string) string {
-	rest, ok := strings.CutPrefix(originID, "remote:")
-	if !ok {
-		return ""
-	}
-	device, _, _ := strings.Cut(rest, "/")
-	return device
 }

@@ -1,5 +1,5 @@
 // Package ownedwriter elects the sidecar allowed to dispatch and recover owned
-// commands for a physical navigation database. It is used only in owned mode.
+// commands for a physical navigation database.
 package ownedwriter
 
 import (

@@ -1,6 +1,5 @@
 {
   "id": "46-local-inference",
-  "inventory": [46],
   "files": {
     "models/fixture/Local-4bit/config.json": "{}",
     "models/fixture/Local-4bit/tokenizer.json": "{}",
@@ -57,25 +56,14 @@
     },
     {
       "action": "call",
-      "off": {
-        "method": "camber/acp/session/set_config_option",
-        "params": {
-          "agentServer": "$agentServer",
-          "sessionId": "$sessionId",
-          "configId": "model",
-          "value": "fixture/Local-4bit"
-        }
-      },
-      "owned": {
-        "method": "configure",
-        "driver": true,
-        "params": {
-          "conversationId": "$conversationId",
-          "commandId": "$uuid",
-          "expectedLeg": "$legId",
-          "optionId": "model",
-          "value": "fixture/Local-4bit"
-        }
+      "method": "configure",
+      "driver": true,
+      "params": {
+        "conversationId": "$conversationId",
+        "commandId": "$uuid",
+        "expectedLeg": "$legId",
+        "optionId": "model",
+        "value": "fixture/Local-4bit"
       }
     }
   ],

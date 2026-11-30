@@ -72,75 +72,42 @@ func estimateRunFit(model methods.LocalInferenceModel, machine machineProfile, d
 		fmt.Sprintf("Runtime overhead: %s", formatBytesIEC(overheadBytes)),
 	}
 
-	if machine.MemoryBytes <= 0 {
-		return methods.LocalInferenceRunEstimate{
-			Confidence:           methods.LocalInferenceRunConfidenceLow,
-			Summary:              "Low: machine memory could not be detected",
-			EstimatedMemoryBytes: estimatedBytes,
-			WeightBytes:          weightBytes,
-			KVCacheBytes:         kvBytes,
-			OverheadBytes:        overheadBytes,
-			Details:              details,
-		}
-	}
-	if weightBytes <= 0 {
-		return methods.LocalInferenceRunEstimate{
-			Confidence:           methods.LocalInferenceRunConfidenceLow,
-			Summary:              "Low: model size metadata is missing",
-			EstimatedMemoryBytes: estimatedBytes,
-			MachineMemoryBytes:   machine.MemoryBytes,
-			WeightBytes:          weightBytes,
-			KVCacheBytes:         kvBytes,
-			OverheadBytes:        overheadBytes,
-			Details:              details,
-		}
-	}
-
-	ratio := float64(estimatedBytes) / float64(machine.MemoryBytes)
-	details = append(details, fmt.Sprintf("Estimated peak: %s, %.0f%% of unified memory.", formatBytesIEC(estimatedBytes), ratio*100))
-
-	confidence := methods.LocalInferenceRunConfidenceLow
-	summary := "Low: estimated memory is likely above local limits"
-	switch {
-	case ratio <= 0.85:
-		confidence = methods.LocalInferenceRunConfidenceHigh
-		summary = "High: estimated memory fits with headroom"
-	case ratio <= 1.20:
-		confidence = methods.LocalInferenceRunConfidenceMedium
-		summary = "Medium: may run, but memory is close to or above the machine limit"
-	}
-
-	return methods.LocalInferenceRunEstimate{
-		Confidence:           confidence,
-		Summary:              summary,
+	result := methods.LocalInferenceRunEstimate{
+		Confidence:           methods.LocalInferenceRunConfidenceLow,
 		EstimatedMemoryBytes: estimatedBytes,
-		MachineMemoryBytes:   machine.MemoryBytes,
 		WeightBytes:          weightBytes,
 		KVCacheBytes:         kvBytes,
 		OverheadBytes:        overheadBytes,
 		Details:              details,
 	}
+	if machine.MemoryBytes <= 0 {
+		result.Summary = "Low: machine memory could not be detected"
+		return result
+	}
+	result.MachineMemoryBytes = machine.MemoryBytes
+	if weightBytes <= 0 {
+		result.Summary = "Low: model size metadata is missing"
+		return result
+	}
+	ratio := float64(estimatedBytes) / float64(machine.MemoryBytes)
+	result.Details = append(details, fmt.Sprintf("Estimated peak: %s, %.0f%% of unified memory.", formatBytesIEC(estimatedBytes), ratio*100))
+	switch {
+	case ratio <= 0.85:
+		result.Confidence = methods.LocalInferenceRunConfidenceHigh
+		result.Summary = "High: estimated memory fits with headroom"
+	case ratio <= 1.20:
+		result.Confidence = methods.LocalInferenceRunConfidenceMedium
+		result.Summary = "Medium: may run, but memory is close to or above the machine limit"
+	default:
+		result.Summary = "Low: estimated memory is likely above local limits"
+	}
+	return result
 }
 
 func estimateWeightBytes(model methods.LocalInferenceModel, download *methods.LocalInferenceDownloadState) (int64, string) {
-	var candidates []int64
-	if download != nil && download.BytesTotal > 0 {
-		candidates = append(candidates, download.BytesTotal)
-	}
-	if model.InstalledBytes > 0 {
-		candidates = append(candidates, model.InstalledBytes)
-	}
-	if model.DownloadBytes > 0 {
-		candidates = append(candidates, model.DownloadBytes)
-	}
-	if parameterBytes := estimateWeightBytesFromParameters(model.ParameterSize, model.Quantization); parameterBytes > 0 {
-		candidates = append(candidates, parameterBytes)
-	}
-	var weightBytes int64
-	for _, candidate := range candidates {
-		if candidate > weightBytes {
-			weightBytes = candidate
-		}
+	weightBytes := max(model.InstalledBytes, model.DownloadBytes, estimateWeightBytesFromParameters(model.ParameterSize, model.Quantization))
+	if download != nil {
+		weightBytes = max(weightBytes, download.BytesTotal)
 	}
 	if weightBytes <= 0 {
 		return 0, "Weights: unknown; no disk, download, or parameter metadata available."

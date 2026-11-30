@@ -376,27 +376,6 @@ export function exitModeForModes(modes: SessionModeState): string | null {
   );
 }
 
-export function currentConfigSelections(
-  configOptions: SessionConfigOption[],
-): Map<string, string | boolean> {
-  const selections = new Map<string, string | boolean>();
-  for (const option of configOptions) {
-    if (option.type === "select" || option.type === "boolean") {
-      selections.set(option.id, option.currentValue);
-    }
-  }
-  return selections;
-}
-
-// A captured selection is only re-applicable when the option still has the
-// same shape and, for selects, still offers the captured value. Sending a
-// vanished value would make the agent reject the whole restore.
-export function selectionApplies(option: SessionConfigOption, value: string | boolean): boolean {
-  if (option.type === "boolean") return typeof value === "boolean";
-  if (option.type === "select") return typeof value === "string" && optionHasValue(option, value);
-  return false;
-}
-
 // Overlay captured selections onto an agent's config response so the picker
 // keeps showing the user's choice while the selections are re-applied over
 // the wire, instead of flashing the agent's defaults.
@@ -422,17 +401,6 @@ export type ACPSessionConfigSnapshot = {
   selections: Record<string, string | boolean>; // select/boolean config option id → currentValue
   modeId: string | null; // modes.currentModeId at capture time
 };
-
-export function sessionConfigSnapshot(
-  configOptions: SessionConfigOption[],
-  modes: SessionModeState | null,
-): ACPSessionConfigSnapshot | undefined {
-  if (configOptions.length === 0 && modes === null) return undefined;
-  return {
-    selections: Object.fromEntries(currentConfigSelections(configOptions)),
-    modeId: modes?.currentModeId ?? null,
-  };
-}
 
 export function normalizeSessionConfigSnapshot(
   value: unknown,

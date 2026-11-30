@@ -126,10 +126,12 @@ type storedRecord struct {
 	OriginID string `json:"originId,omitempty"`
 }
 
+func (v View) storedRecord() storedRecord {
+	return storedRecord{Record: v.Record, ParentID: v.ParentID, RootID: v.RootID, OriginID: v.OriginID}
+}
+
 var coreCommands = []string{"actions.list", "actions.describe", "skill.show", "context", "status", "agents.list", "agents.inspect", "agents.config.options", "projects.list", "worktrees.list", "worktrees.inspect", "worktrees.create", "worktrees.remove", "chat.list", "chat.inspect", "chat.children", "chat.subagent", "chat.new", "chat.spawn", "chat.send", "chat.steer", "chat.stop", "chat.poll", "chat.output", "chat.snapshot", "chat.config.list", "chat.config.set"}
 
-// Dispatch runs one control action. Results and errors alike pass through
-// caller-token redaction: an error can quote agent or nav text too.
 // redactError returns err with caller tokens removed from its message,
 // keeping the JSON-RPC error code and data the wire encoding uses.
 func (s *Service) redactError(err error) error {
@@ -159,7 +161,8 @@ func (s *Service) redactError(err error) error {
 	return err
 }
 
-func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchParams, g *glsp.Context, sessions *OwnedSessions) (json.RawMessage, error) {
+func (sessions *OwnedSessions) runCLI(ctx context.Context, params *methods.ControlDispatchParams, g *glsp.Context, settings *OwnedSettings) (any, error) {
+	s := sessions.s
 	// CLI actions arrive over the primary desktop connection but render no local
 	// transcript. Tag them separately so user prompts reach every GUI surface.
 	ctx = methods.WithClientOrigin(ctx, "control")
@@ -186,21 +189,10 @@ func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchP
 		return nil, err
 	}
 	if action, ok := registeredActions[params.Command]; ok {
-		var out any
-		var err error
 		if params.Command == "chat.archive" || params.Command == "chat.restore" || params.Command == "chat.rename" || params.Command == "chat.delete" {
-			out, err = sessions.cliManage(ctx, params.Command, params.Args, caller, action)
-		} else {
-			out, err = action.Run(ctx, s, params.Args, caller, g)
+			return sessions.cliManage(ctx, params.Command, params.Args, caller, action)
 		}
-		if err != nil {
-			return nil, err
-		}
-		raw, err := json.Marshal(out)
-		if err == nil && s.callers != nil {
-			raw = s.callers.RedactCallerTokens(raw)
-		}
-		return raw, pkgerrors.WithStack(err)
+		return action.Run(ctx, s, params.Args, caller, g)
 	}
 	var a Args
 	if len(params.Args) > 0 {
@@ -262,7 +254,7 @@ func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchP
 		sort.Slice(descriptors, func(i, j int) bool { return descriptors[i]["id"].(string) < descriptors[j]["id"].(string) })
 		out = map[string]any{"agents": descriptors, "defaultAgentServer": state.DefaultAgentServer}
 	case "agents.inspect", "agents.config.options":
-		out, err = sessions.cliProbe(ctx, a)
+		out, err = sessions.cliProbe(ctx, a, settings)
 	case "projects.list", "worktrees.list", "worktrees.inspect":
 		out, err = s.projects(ctx, params.Command, a, g)
 	case "worktrees.create":
@@ -274,11 +266,11 @@ func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchP
 	case "chat.inspect":
 		out, err = sessions.cliDisplayView(ctx, a.ConversationID)
 	case "chat.subagent":
-		out, err = s.createWithSessions(ctx, a, caller, createSubagent, g, sessions)
+		out, err = sessions.create(ctx, a, caller, createSubagent, g)
 	case "chat.new":
-		out, err = s.createWithSessions(ctx, a, caller, createIndependent, g, sessions)
+		out, err = sessions.create(ctx, a, caller, createIndependent, g)
 	case "chat.spawn":
-		out, err = s.createWithSessions(ctx, a, caller, createLegacySpawn, g, sessions)
+		out, err = sessions.create(ctx, a, caller, createLegacySpawn, g)
 	case "chat.send":
 		out, err = sessions.cliSend(ctx, a, caller)
 	case "chat.steer":
@@ -286,23 +278,16 @@ func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchP
 	case "chat.stop":
 		out, err = sessions.cliTurnControl(ctx, a, caller, false)
 	case "chat.poll", "chat.output", "chat.snapshot":
-		out, err = s.pollWithSessions(ctx, a, params.Command, g, sessions)
+		out, err = sessions.poll(ctx, a, params.Command, g)
 	case "chat.config.list", "chat.config.set":
 		out, err = sessions.cliConfigure(ctx, a, caller, params.Command == "chat.config.set")
 	default:
 		err = pkgerrors.Errorf("unknown control action %q; run actions.list", params.Command)
 	}
-	if err != nil {
-		return nil, err
-	}
-	raw, err := json.Marshal(out)
-	if err == nil && s.callers != nil {
-		raw = s.callers.RedactCallerTokens(raw)
-	}
-	return raw, pkgerrors.WithStack(err)
+	return out, err
 }
 
-func (s *Service) view(ctx context.Context, id string, g *glsp.Context) (View, error) {
+func (s *Service) view(ctx context.Context, id string) (View, error) {
 	if id == "" {
 		return View{}, pkgerrors.Errorf("conversationId is required")
 	}
@@ -383,7 +368,7 @@ func (s *Service) projects(ctx context.Context, command string, a Args, g *glsp.
 	return map[string]any{"projects": out}, nil
 }
 func (s *Service) save(ctx context.Context, v View) error {
-	return s.nav.WriteControlState(ctx, "conversation/"+v.ID, storedRecord{Record: v.Record, ParentID: v.ParentID, RootID: v.RootID, OriginID: v.OriginID})
+	return s.nav.WriteControlState(ctx, "conversation/"+v.ID, v.storedRecord())
 }
 func captureConfig(value any) (json.RawMessage, json.RawMessage) {
 	raw, _ := json.Marshal(value)
@@ -392,29 +377,23 @@ func captureConfig(value any) (json.RawMessage, json.RawMessage) {
 	return m["configOptions"], m["modes"]
 }
 func content(text string) []acpsdk.ContentBlock {
-	var blocks []acpsdk.ContentBlock
-	raw, _ := json.Marshal([]map[string]any{{"type": "text", "text": text}})
-	_ = json.Unmarshal(raw, &blocks)
-	return blocks
+	return []acpsdk.ContentBlock{acpsdk.TextBlock(text)}
 }
-func (s *Service) probe(ctx context.Context, a Args, g *glsp.Context) (any, error) {
-	if a.AgentServer == "" {
-		return nil, pkgerrors.Errorf("agentServer is required")
+func (s *Service) probeConfigOptions(ctx context.Context, agent string, g *glsp.Context) (json.RawMessage, json.RawMessage, error) {
+	if agent == "" {
+		return nil, nil, pkgerrors.Errorf("agentServer is required")
 	}
-	if err := s.checkRegisteredWorkspace(ctx, a.WorkspacePath, g); err != nil {
-		return nil, err
+	if err := s.initialize(ctx, agent, g); err != nil {
+		return nil, nil, err
 	}
-	if err := s.initialize(ctx, a.AgentServer, g); err != nil {
-		return nil, err
-	}
-	resp, err := s.agent.NewSession(ctx, &methods.ACPNewSessionParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: a.AgentServer}, NewSessionRequest: acpsdk.NewSessionRequest{Cwd: a.WorkspacePath, McpServers: []acpsdk.McpServer{}, Meta: map[string]any{"camber/configProbe": true}}}, g)
+	resp, err := s.agent.NewSession(ctx, &methods.ACPNewSessionParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: agent}, NewSessionRequest: acpsdk.NewSessionRequest{McpServers: []acpsdk.McpServer{}, Meta: map[string]any{"camber/configProbe": true}}}, g)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Closing a probe is best effort: some ACP agents do not implement close.
-	defer s.agent.CloseSession(context.WithoutCancel(ctx), &methods.ACPCloseSessionParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: a.AgentServer}, CloseSessionRequest: acpsdk.CloseSessionRequest{SessionId: resp.SessionId}}, g)
+	defer s.agent.CloseSession(context.WithoutCancel(ctx), &methods.ACPCloseSessionParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: agent}, CloseSessionRequest: acpsdk.CloseSessionRequest{SessionId: resp.SessionId}}, g)
 	options, modes := captureConfig(resp)
-	return map[string]any{"agentServer": a.AgentServer, "configOptions": options, "modes": modes}, nil
+	return options, modes, nil
 }
 
 // createMode selects how create relates a new conversation to the
@@ -437,7 +416,8 @@ const (
 // its task. chat.subagent, chat.new and the legacy chat.spawn share it; mode
 // decides the workspace, the parent or origin link, and the authority for
 // permission-bypass modes.
-func (s *Service) createWithSessions(ctx context.Context, a Args, caller string, mode createMode, g *glsp.Context, sessions *OwnedSessions) (any, error) {
+func (sessions *OwnedSessions) create(ctx context.Context, a Args, caller string, mode createMode, g *glsp.Context) (any, error) {
+	s := sessions.s
 	if strings.TrimSpace(a.Text) == "" {
 		return nil, pkgerrors.Errorf("text is required")
 	}
@@ -475,13 +455,13 @@ func (s *Service) createWithSessions(ctx context.Context, a Args, caller string,
 	}
 	defer release()
 	if a.RequestID != "" {
-		if out, done, err := s.replayCreate(ctx, id, a, mode, requestHash, g); done {
+		if out, done, err := s.replayCreate(ctx, id, a, mode, requestHash); done {
 			if err == nil {
-				v, e := s.view(ctx, id, g)
+				v, e := s.view(ctx, id)
 				if e != nil {
 					return nil, e
 				}
-				if e = s.checkPromptEscalation(ctx, v, caller, "replaying", g); e != nil {
+				if e = s.checkPromptEscalation(ctx, v, caller, "replaying"); e != nil {
 					return nil, e
 				}
 				return sessions.cliCreateResult(ctx, out)
@@ -492,7 +472,7 @@ func (s *Service) createWithSessions(ctx context.Context, a Args, caller string,
 	var parent View
 	if a.ParentID != "" {
 		var err error
-		parent, err = s.view(ctx, a.ParentID, g)
+		parent, err = s.view(ctx, a.ParentID)
 		if err != nil {
 			return nil, err
 		}
@@ -505,7 +485,7 @@ func (s *Service) createWithSessions(ctx context.Context, a Args, caller string,
 	// of inherited settings.
 	var originView View
 	if origin != "" {
-		if loaded, err := s.view(ctx, origin, g); err == nil {
+		if loaded, err := s.view(ctx, origin); err == nil {
 			originView = loaded
 		}
 	}
@@ -659,23 +639,13 @@ func (s *Service) createWithSessions(ctx context.Context, a Args, caller string,
 	// Only a parent passes settings on; an independent conversation has none.
 	inherit := a.ParentID != "" && parent.AgentServer == v.AgentServer
 	if inherit {
-		parentLive := false
-		if source, ok := s.agent.(interface {
-			SessionConfiguration(string, string) (json.RawMessage, json.RawMessage, bool)
-		}); ok {
-			if options, modes, found := source.SessionConfiguration(parent.AgentServer, parent.SessionID); found {
-				parent.ConfigOptions = options
-				parent.Modes = modes
-				parentLive = true
-			}
-		}
-		if !parentLive {
-			if err = useSavedParentConfiguration(&parent); err != nil {
-				return nil, s.abandonSpawn(ctx, &v, err, false, g)
-			}
+		if options, modes, live := s.liveConfiguration(parent); live {
+			parent.ConfigOptions, parent.Modes = options, modes
+		} else if err = useSavedParentConfiguration(&parent); err != nil {
+			return nil, s.abandonSpawn(ctx, &v, err, false, g)
 		}
 	}
-	if err = validateConfigKeys(v.ConfigOptions, a.Config); err != nil {
+	if err = validateConfigKeys(parseOptions(v.ConfigOptions), a.Config); err != nil {
 		return nil, s.abandonSpawn(ctx, &v, err, false, g)
 	}
 	// A setter's new schema can give a pending selection a bypass meaning;
@@ -764,7 +734,7 @@ func (s *Service) createWithSessions(ctx context.Context, a Args, caller string,
 	// Preparation can take minutes; the parent may have been archived
 	// meanwhile. Never start a task under an archived parent.
 	if a.ParentID != "" {
-		latest, viewErr := s.view(ctx, a.ParentID, g)
+		latest, viewErr := s.view(ctx, a.ParentID)
 		if viewErr != nil {
 			return nil, s.abandonSpawn(ctx, &v, viewErr, false, g)
 		}
@@ -788,7 +758,7 @@ func (s *Service) createWithSessions(ctx context.Context, a Args, caller string,
 
 // replayCreate answers a retried requestId from the conversation it already
 // created. done is false when the request is new and creation should proceed.
-func (s *Service) replayCreate(ctx context.Context, id string, a Args, mode createMode, requestHash string, g *glsp.Context) (any, bool, error) {
+func (s *Service) replayCreate(ctx context.Context, id string, a Args, mode createMode, requestHash string) (any, bool, error) {
 	label := mode.label()
 	var saved Record
 	if e := s.nav.ReadControlState(ctx, "conversation/"+id, &saved); e != nil {
@@ -797,7 +767,7 @@ func (s *Service) replayCreate(ctx context.Context, id string, a Args, mode crea
 	if saved.RequestHash != "" && saved.RequestHash != requestHash {
 		return nil, true, pkgerrors.Errorf("requestId was already used with different arguments")
 	}
-	existing, e := s.view(ctx, id, g)
+	existing, e := s.view(ctx, id)
 	if e != nil && saved.Status != "" {
 		return nil, true, pkgerrors.Errorf("previous %s %s did not finish preparation: %s", label, id, saved.Error)
 	}
@@ -926,7 +896,7 @@ func (s *Service) restoreIfCold(ctx context.Context, v *View, caller string, g *
 }
 
 func (s *Service) stop(ctx context.Context, a Args, g *glsp.Context) (any, error) {
-	v, err := s.view(ctx, a.ConversationID, g)
+	v, err := s.view(ctx, a.ConversationID)
 	if err != nil {
 		return nil, err
 	}
@@ -982,10 +952,25 @@ func (s *Service) initialize(ctx context.Context, agent string, g *glsp.Context)
 	return nil
 }
 
+func (s *Service) currentTurn(v View) (string, string, bool) {
+	if source, ok := s.agent.(interface {
+		CurrentTurn(string, string) (string, string, bool)
+	}); ok {
+		return source.CurrentTurn(v.AgentServer, v.SessionID)
+	}
+	return "", "", false
+}
+
+func (s *Service) selectLiveTurn(v *View, turn, status string) {
+	v.TurnID, v.Status = turn, status
+	v.Cursor = s.log.TurnCursor(v.AgentServer, v.SessionID)
+	v.EndCursor, v.Result, v.Error = "", nil, ""
+}
+
 // displayView combines durable lineage/results with actual live UI or CLI
 // session state, without overwriting orchestration records owned by a turn.
-func (s *Service) displayView(ctx context.Context, id string, g *glsp.Context) (View, error) {
-	v, err := s.view(ctx, id, g)
+func (s *Service) displayView(ctx context.Context, id string) (View, error) {
+	v, err := s.view(ctx, id)
 	if err != nil {
 		return v, err
 	}
@@ -993,27 +978,15 @@ func (s *Service) displayView(ctx context.Context, id string, g *glsp.Context) (
 }
 
 func (s *Service) withLiveState(v View) View {
-	if source, ok := s.agent.(interface {
-		CurrentTurn(string, string) (string, string, bool)
-	}); ok {
-		if turn, status, found := source.CurrentTurn(v.AgentServer, v.SessionID); found {
-			if turn != v.TurnID {
-				v.TurnID = turn
-				v.Cursor = s.log.TurnCursor(v.AgentServer, v.SessionID)
-				v.EndCursor = ""
-				v.Result = nil
-				v.Error = ""
-			}
+	if turn, status, live := s.currentTurn(v); live {
+		if turn != v.TurnID {
+			s.selectLiveTurn(&v, turn, status)
+		} else {
 			v.Status = status
 		}
 	}
-	if source, ok := s.agent.(interface {
-		SessionConfiguration(string, string) (json.RawMessage, json.RawMessage, bool)
-	}); ok {
-		if options, modes, found := source.SessionConfiguration(v.AgentServer, v.SessionID); found {
-			v.ConfigOptions = options
-			v.Modes = modes
-		}
+	if options, modes, live := s.liveConfiguration(v); live {
+		v.ConfigOptions, v.Modes = options, modes
 	}
 	if v.LiveStatus != nil && v.LiveStatus.WaitingForUser {
 		v.Status = "waiting_for_input"
@@ -1053,7 +1026,11 @@ func (s *Service) lockConversation(ctx context.Context, id string) (func(), erro
 		done := make(chan struct{})
 		s.operations[id] = done
 		s.mu.Unlock()
-		var once sync.Once
-		return func() { once.Do(func() { s.mu.Lock(); delete(s.operations, id); close(done); s.mu.Unlock() }) }, nil
+		return sync.OnceFunc(func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			delete(s.operations, id)
+			close(done)
+		}), nil
 	}
 }

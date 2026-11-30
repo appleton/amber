@@ -11,6 +11,7 @@ import (
 	pkgerrors "github.com/pkg/errors"
 	"github.com/tliron/glsp"
 
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpproxy"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/appcontrol"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
@@ -27,13 +28,9 @@ func init() {
 	registerAction("agents.install", RegisteredAction{
 		Summary:     "Install an agent from the ACP registry and enable it, as Settings > Agents does. Needs --caller-token from a conversation live in a permission-bypass mode.",
 		InputSchema: objectSchema(map[string]any{"agentServer": agent}, "agentServer"),
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, caller string, g *glsp.Context) (any, error) {
-			var a agentServerArgs
-			if err := decodeActionArgs(raw, &a); err != nil {
-				return nil, err
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, a agentServerArgs, caller string, g *glsp.Context) (any, error) {
 			return s.installAgentServer(ctx, a.AgentServer, caller, g)
-		},
+		}),
 	})
 	definition := objectSchema(map[string]any{
 		"agentServer": agent,
@@ -45,35 +42,23 @@ func init() {
 	registerAction("agents.add", RegisteredAction{
 		Summary:     "Add a custom agent server definition (an assistant.json entry). Needs --caller-token from a conversation live in a permission-bypass mode.",
 		InputSchema: definition,
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, caller string, g *glsp.Context) (any, error) {
-			var a agentDefinitionArgs
-			if err := decodeActionArgs(raw, &a); err != nil {
-				return nil, err
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, a agentDefinitionArgs, caller string, g *glsp.Context) (any, error) {
 			return s.defineAgentServer(ctx, a, true, caller, g)
-		},
+		}),
 	})
 	registerAction("agents.edit", RegisteredAction{
 		Summary:     "Change a custom agent server's command, arguments or environment. Needs --caller-token from a conversation live in a permission-bypass mode.",
 		InputSchema: definition,
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, caller string, g *glsp.Context) (any, error) {
-			var a agentDefinitionArgs
-			if err := decodeActionArgs(raw, &a); err != nil {
-				return nil, err
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, a agentDefinitionArgs, caller string, g *glsp.Context) (any, error) {
 			return s.defineAgentServer(ctx, a, false, caller, g)
-		},
+		}),
 	})
 	registerAction("agents.remove", RegisteredAction{
 		Summary:     "Remove (disable) an agent and archive its conversations, as Settings > Agents does. Needs --caller-token from a conversation live in a permission-bypass mode.",
 		InputSchema: objectSchema(map[string]any{"agentServer": agent}, "agentServer"),
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, caller string, g *glsp.Context) (any, error) {
-			var a agentServerArgs
-			if err := decodeActionArgs(raw, &a); err != nil {
-				return nil, err
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, a agentServerArgs, caller string, g *glsp.Context) (any, error) {
 			return s.removeAgentServer(ctx, a.AgentServer, caller, g)
-		},
+		}),
 	})
 	registerAction("agents.default", RegisteredAction{
 		Summary: "Pin the default agent for new conversations, or release the pin so the default follows the last used agent.",
@@ -81,13 +66,9 @@ func init() {
 			"agentServer": agent,
 			"unpin":       map[string]any{"type": "boolean", "description": "Release the pin instead (agentServer must be empty)"},
 		}),
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, _ string, g *glsp.Context) (any, error) {
-			var a agentDefaultArgs
-			if err := decodeActionArgs(raw, &a); err != nil {
-				return nil, err
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, a agentDefaultArgs, _ string, g *glsp.Context) (any, error) {
 			return s.setDefaultAgentServer(ctx, a, g)
-		},
+		}),
 	})
 	registerAction("agents.config.default", RegisteredAction{
 		Summary: "Pin an agent's default value for a configuration option (the star in the chat config menus), or unpin it. Pinning a permission-bypass mode needs --caller-token from a conversation live in a permission-bypass mode.",
@@ -98,13 +79,7 @@ func init() {
 			"unpin":       map[string]any{"type": "boolean", "description": "Release the pin; the stored default stays unless clearValue"},
 			"clearValue":  map[string]any{"type": "boolean", "description": "With unpin, also remove the stored default value"},
 		}, "agentServer", "optionId"),
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, caller string, g *glsp.Context) (any, error) {
-			var a agentConfigDefaultArgs
-			if err := decodeActionArgs(raw, &a); err != nil {
-				return nil, err
-			}
-			return s.setAgentConfigDefault(ctx, a, caller, g)
-		},
+		Run: withArgs((*Service).setAgentConfigDefault),
 	})
 	registerAction("agents.restart", RegisteredAction{
 		Summary: "Restart an agent's subprocess, as the app's Restart agent does. Refuses while its conversations are working unless force.",
@@ -112,20 +87,13 @@ func init() {
 			"agentServer": agent,
 			"force":       map[string]any{"type": "boolean", "description": "Restart even while conversations are working (their turns are interrupted)"},
 		}, "agentServer"),
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, _ string, g *glsp.Context) (any, error) {
-			var a agentRestartArgs
-			if err := decodeActionArgs(raw, &a); err != nil {
-				return nil, err
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, a agentRestartArgs, _ string, g *glsp.Context) (any, error) {
 			return s.restartAgentServer(ctx, a, g)
-		},
+		}),
 	})
 	registerAction("agents.runtimes", RegisteredAction{
 		Summary: "Report whether the runtimes registry agents launch through (npx) are available.",
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, _ string, g *glsp.Context) (any, error) {
-			if err := decodeActionArgs(raw, &struct{}{}); err != nil {
-				return nil, err
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, _ struct{}, _ string, g *glsp.Context) (any, error) {
 			tools, err := s.agentServerTools()
 			if err != nil {
 				return nil, err
@@ -134,15 +102,13 @@ func init() {
 				return nil, unavailableTool("agent runtime checks")
 			}
 			return tools.CheckRuntimes(ctx, &methods.ACPNavCheckAgentRuntimesParams{}, g)
-		},
+		}),
 	})
 }
 
 const (
-	defaultAgentServerName       = "poolside"
-	legacyDefaultAgentServerName = "default"
-	registryAgentServerType      = "registry"
-	customAgentServerType        = "custom"
+	registryAgentServerType = "registry"
+	customAgentServerType   = "custom"
 )
 
 var agentServerNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -199,7 +165,7 @@ func (s *Service) installAgentServer(ctx context.Context, name, caller string, g
 	if err != nil {
 		return nil, err
 	}
-	if err = s.requireBypassCaller(ctx, caller, "installing agent "+strconv.Quote(name), g); err != nil {
+	if err = s.requireBypassCaller(ctx, caller, "installing agent "+strconv.Quote(name)); err != nil {
 		return nil, err
 	}
 	tools, err := s.agentServerTools()
@@ -250,7 +216,7 @@ func (s *Service) defineAgentServer(ctx context.Context, a agentDefinitionArgs, 
 	if add {
 		verb = "adding"
 	}
-	if err = s.requireBypassCaller(ctx, caller, verb+" agent "+strconv.Quote(name), g); err != nil {
+	if err = s.requireBypassCaller(ctx, caller, verb+" agent "+strconv.Quote(name)); err != nil {
 		return nil, err
 	}
 	tools, err := s.agentServerTools()
@@ -315,7 +281,7 @@ func (s *Service) removeAgentServer(ctx context.Context, name, caller string, g 
 	if err != nil {
 		return nil, err
 	}
-	if err = s.requireBypassCaller(ctx, caller, "removing agent "+strconv.Quote(name), g); err != nil {
+	if err = s.requireBypassCaller(ctx, caller, "removing agent "+strconv.Quote(name)); err != nil {
 		return nil, err
 	}
 	tools, err := s.agentServerTools()
@@ -383,7 +349,7 @@ func (s *Service) setAgentConfigDefault(ctx context.Context, a agentConfigDefaul
 			return nil, err
 		}
 		if isDangerousModeValue(a.Value) || isDangerousModeValue(displayName) {
-			if err = s.requireBypassCaller(ctx, caller, "pinning "+bypassModeText(a.Value)+" as a default", g); err != nil {
+			if err = s.requireBypassCaller(ctx, caller, "pinning "+bypassModeText(a.Value)+" as a default"); err != nil {
 				return nil, err
 			}
 		}
@@ -461,13 +427,9 @@ func (s *Service) agentOptionValueName(ctx context.Context, agentServer, optionI
 	if cache, err := s.nav.GetConfigCache(ctx, &methods.ACPNavGetConfigCacheParams{AgentServer: agentServer}, g); err == nil && cache.Entry != nil {
 		options, modes = cache.Entry.ConfigOptions, cache.Entry.Modes
 	} else {
-		probed, probeErr := s.probe(ctx, Args{AgentServer: agentServer}, g)
-		if probeErr != nil {
-			return "", pkgerrors.Wrapf(probeErr, "reading agent %q configuration options", agentServer)
-		}
-		if result, ok := probed.(map[string]any); ok {
-			options, _ = result["configOptions"].(json.RawMessage)
-			modes, _ = result["modes"].(json.RawMessage)
+		options, modes, err = s.probeConfigOptions(ctx, agentServer, g)
+		if err != nil {
+			return "", pkgerrors.Wrapf(err, "reading agent %q configuration options", agentServer)
 		}
 	}
 	for _, o := range parseOptions(options) {
@@ -513,7 +475,7 @@ func editableAgentServerName(name string) (string, error) {
 	if !agentServerNamePattern.MatchString(name) {
 		return "", pkgerrors.Errorf("agent id %q may only contain letters, digits, '.', '_' and '-'", name)
 	}
-	if normalized := normalizeAgentServerID(name); normalized == defaultAgentServerName || normalized == methods.LocalAgentServerName {
+	if normalized := normalizeAgentServerID(name); normalized == acpproxy.DefaultAgentServerName || normalized == methods.LocalAgentServerName {
 		return "", pkgerrors.Errorf("agent %q is managed by the app; update it from Settings > Agents", normalized)
 	}
 	return name, nil
@@ -522,11 +484,7 @@ func editableAgentServerName(name string) (string, error) {
 // normalizeAgentServerID maps the legacy and empty ids to the default agent,
 // as the helper's stores do.
 func normalizeAgentServerID(name string) string {
-	name = strings.TrimSpace(name)
-	if name == "" || name == legacyDefaultAgentServerName {
-		return defaultAgentServerName
-	}
-	return name
+	return acpproxy.NormalizeAgentServerName(strings.TrimSpace(name))
 }
 
 func summarizeAgentServer(name string, cfg methods.ACPAgentServerConfig, defaultAgentServer string) agentServerSummary {

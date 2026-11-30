@@ -24,7 +24,6 @@ const rawACPHostRpc = acpHostRpc as unknown as {
 };
 
 export type MCPServerStatus = "ready" | "needs_setup";
-export type MCPGlobalStatus = "ready" | "needs_setup" | "loading" | "error" | "idle";
 
 export type ACPMCPSettingsRepository = NoSetters<ACPMCPSettingsRepositoryWriter>;
 
@@ -57,7 +56,6 @@ export class ACPMCPSettingsRepositoryWriter {
   allowCustomMCPServers = $state(true);
   hasLocalMCPServers = $state(false);
   localMCPServerNames = $state<string[]>([]);
-  selectedServerName = $state<string | null>(null);
 
   #ownedFetch = 0;
 
@@ -68,23 +66,6 @@ export class ACPMCPSettingsRepositoryWriter {
     this.#acp = acp;
     this.#activeSessionResolver = options.getActiveSession ?? this.#activeSessionResolver;
   }
-
-  readonly globalStatus: MCPGlobalStatus = $derived.by(() => {
-    return this.isLoading
-      ? "loading"
-      : this.error
-        ? "error"
-        : this.servers.length === 0
-          ? "idle"
-          : this.servers.some(
-                (server) =>
-                  !this.isServerDisabled(server) && this.getServerStatus(server) !== "ready",
-              )
-            ? "needs_setup"
-            : "ready";
-  });
-
-  readonly needsSetup = $derived(this.globalStatus === "needs_setup");
 
   readonly localServers = $derived(
     this.servers
@@ -98,20 +79,8 @@ export class ACPMCPSettingsRepositoryWriter {
       .sort((a, b) => a.serverName.localeCompare(b.serverName)),
   );
 
-  readonly selectedServer = $derived(
-    this.servers.find((s) => s.serverName === this.selectedServerName) ?? null,
-  );
-
   publicAPI(): ACPMCPSettingsRepository {
     return this as ACPMCPSettingsRepository;
-  }
-
-  selectServer(serverName: string): void {
-    this.selectedServerName = serverName;
-  }
-
-  clearSelectedServer(): void {
-    this.selectedServerName = null;
   }
 
   activeSettingsKey(): string | null {
@@ -163,7 +132,6 @@ export class ACPMCPSettingsRepositoryWriter {
     this.allowCustomMCPServers = true;
     this.hasLocalMCPServers = false;
     this.localMCPServerNames = [];
-    this.selectedServerName = null;
   }
 
   async refresh(): Promise<void> {

@@ -9,7 +9,7 @@ import type {
   UpsertSecretParams,
 } from "@camber/helperapi/schemas";
 import type { ErrorObject } from "serialize-error";
-import type { Client, Messages } from "./generics";
+import type { Client } from "./generics";
 
 interface LineRange {
   start: number;
@@ -104,9 +104,6 @@ export const INFO_MESSAGE_EVENT = "camber:info-message";
  * HostClient is the interface which should be implemented to communicate with the RPC Host process
  */
 export type HostClient = Client<Host>;
-
-type HostMessages = Messages<Host>;
-export type HostMessage = HostMessages[keyof HostMessages];
 
 export interface AttachedFile {
   path?: string;

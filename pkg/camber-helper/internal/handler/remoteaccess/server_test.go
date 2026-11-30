@@ -47,6 +47,11 @@ type testHarness struct {
 
 func newHarness(t *testing.T) *testHarness {
 	t.Helper()
+	return newHarnessWithStreams(t, NewOwnedStreamRegistry())
+}
+
+func newHarnessWithStreams(t *testing.T, streams *OwnedStreamRegistry) *testHarness {
+	t.Helper()
 	h := &testHarness{t: t}
 	srv, err := NewServer(Options{
 		StatePath: filepath.Join(t.TempDir(), "state.json"),
@@ -59,6 +64,8 @@ func newHarness(t *testing.T) *testHarness {
 		},
 	})
 	require.NoError(t, err)
+	require.NoError(t, srv.ConfigureOwnedStreams(streams, methods.NewConversationCapability(pairedStoreID)))
+	srv.enabled = true // httptest owns the listener.
 	h.server = srv
 	h.http = httptest.NewServer(srv.routes("", ""))
 	t.Cleanup(h.http.Close)
@@ -119,9 +126,9 @@ func (h *testHarness) pairAndLogin() {
 
 func (h *testHarness) dialWS() (*jsonrpc2.Conn, *websocket.Conn) {
 	h.t.Helper()
-	wsURL := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/ws"
+	wsURL := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/ws?conversationProtocol=2"
 	header := http.Header{}
-	u, err := neturl(h.http.URL)
+	u, err := url.Parse(h.http.URL)
 	require.NoError(h.t, err)
 	for _, c := range h.client.Jar.Cookies(u) {
 		header.Add("Cookie", c.String())
@@ -219,7 +226,7 @@ func TestWSTicketAuthConnects(t *testing.T) {
 	resp.Body.Close()
 	require.NotEmpty(t, body.Ticket)
 
-	wsURL := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/ws?ticket=" + body.Ticket
+	wsURL := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/ws?conversationProtocol=2&ticket=" + body.Ticket
 	socket, wsResp, err := websocket.DefaultDialer.Dial(wsURL, nil) // no cookie header
 	require.NoError(t, err)
 	if wsResp != nil && wsResp.Body != nil {
@@ -243,7 +250,7 @@ func TestWSTicketIsSingleUse(t *testing.T) {
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 	resp.Body.Close()
 
-	wsURL := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/ws?ticket=" + body.Ticket
+	wsURL := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/ws?conversationProtocol=2&ticket=" + body.Ticket
 	s1, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
 	require.NoError(t, err)
 	s1.Close()
@@ -272,7 +279,7 @@ func TestUnauthenticatedRequestsRejected(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	resp.Body.Close()
 
-	resp, err = h.client.Get(h.http.URL + "/api/ws")
+	resp, err = h.client.Get(h.http.URL + "/api/ws?conversationProtocol=2")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	resp.Body.Close()
@@ -400,9 +407,9 @@ func TestNotificationFanOutReachesWSClient(t *testing.T) {
 	h.pairAndLogin()
 
 	received := make(chan *jsonrpc2.Request, 1)
-	wsURL := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/ws"
+	wsURL := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/ws?conversationProtocol=2"
 	header := http.Header{}
-	u, err := neturl(h.http.URL)
+	u, err := url.Parse(h.http.URL)
 	require.NoError(t, err)
 	for _, c := range h.client.Jar.Cookies(u) {
 		header.Add("Cookie", c.String())
@@ -487,8 +494,6 @@ func freePort(t *testing.T) int {
 	require.NoError(t, l.Close())
 	return port
 }
-
-func neturl(raw string) (*url.URL, error) { return url.Parse(raw) }
 
 func TestSetAutoStart(t *testing.T) {
 	srv, err := NewServer(Options{

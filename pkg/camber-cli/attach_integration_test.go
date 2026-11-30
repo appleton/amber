@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -42,7 +43,7 @@ func TestAttachEndToEnd(t *testing.T) {
 		left := h.watch(0)
 
 		const prompt = "fixture long approval"
-		id := attachUUID()
+		id := uuid.NewString()
 		// Only write the request on this connection. The approval on another
 		// socket proves the helper dispatched it before we discard its reply.
 		conn, err := newAttachClient().connect(t.Context())
@@ -65,11 +66,11 @@ func TestAttachEndToEnd(t *testing.T) {
 		right.stop()
 
 		ack := h.send(id, "start", prompt)
-		assert.Equal(t, attachAck{CommandID: id, Seq: 2}, ack)
+		assert.Equal(t, methods.ConversationAck{CommandID: id, Seq: 2}, ack)
 		assert.Equal(t, 1, countAttachKinds(live, "userMessage"))
 		assert.Equal(t, 1, h.calls("session/prompt"))
 
-		queued := h.send(attachUUID(), "queue", "fixture hello")
+		queued := h.send(uuid.NewString(), "queue", "fixture hello")
 		right = h.watch(live[len(live)-1].Seq)
 		leftBefore := left.through("queueChanged")
 		rightBefore := right.through("queueChanged")
@@ -102,7 +103,7 @@ func TestAttachEndToEnd(t *testing.T) {
 		h := newAttachHarness(t, helper, fixture, true)
 		h.start()
 		view := h.watch(0)
-		h.send(attachUUID(), "start", "fixture approval")
+		h.send(uuid.NewString(), "start", "fixture approval")
 		pending := view.through("approvalRequested")
 		event := pending[len(pending)-1]
 		var approval methods.ConversationApprovalRequested
@@ -113,7 +114,7 @@ func TestAttachEndToEnd(t *testing.T) {
 		}
 		answerJSON, err := json.Marshal(answer)
 		require.NoError(t, err)
-		var answerAck attachAck
+		var answerAck methods.ConversationAck
 		h.command(&answerAck, "respond", attachTestConversation, "--request-seq", strconv.FormatInt(event.Seq, 10), "--answer-json", string(answerJSON))
 		settled := view.through("turnEnded")
 		assert.Equal(t, 1, countAttachKinds(settled, "approvalResolved"))
@@ -125,10 +126,10 @@ func TestAttachEndToEnd(t *testing.T) {
 		h.stop(false)
 		h.start()
 		view = h.watch(head)
-		id := attachUUID()
+		id := uuid.NewString()
 		h.send(id, "start", "fixture approval")
 		view.through("approvalRequested")
-		var cancelAck attachAck
+		var cancelAck methods.ConversationAck
 		h.command(&cancelAck, "cancel", attachTestConversation, "--turn-id", attachTestConversation+"/"+id)
 		stopped := view.through("turnEnded")
 		assert.Equal(t, 1, countAttachKinds(stopped, "userMessage"))
@@ -150,7 +151,7 @@ func TestAttachEndToEnd(t *testing.T) {
 		assert.Contains(t, string(seed.Events[0].Data), `"sessionId":"session-1"`)
 
 		view := h.watch(seed.HeadSeq)
-		h.send(attachUUID(), "start", "fixture hello")
+		h.send(uuid.NewString(), "start", "fixture hello")
 		settled := view.through("turnEnded")
 		assert.Contains(t, string(settled[len(settled)-1].Data), `"status":"completed"`)
 		view.stop()
@@ -258,7 +259,7 @@ func (h *attachHarness) start() {
 		err := newAttachClient().call(ctx, "camber/conversation/list", struct{}{}, &result)
 		cancel()
 		if err == nil {
-			var list struct{ Conversations []attachSummary }
+			var list methods.ConversationListResult
 			h.command(&list, "list")
 			require.Len(h.t, list.Conversations, 1)
 			require.Equal(h.t, attachTestConversation, list.Conversations[0].ConversationID)
@@ -320,9 +321,9 @@ func (h *attachHarness) command(result any, args ...string) {
 	require.NoError(h.t, json.Unmarshal(output.Bytes(), result), "%s", output.String())
 }
 
-func (h *attachHarness) send(id, dispatch, text string) attachAck {
+func (h *attachHarness) send(id, dispatch, text string) methods.ConversationAck {
 	h.t.Helper()
-	var ack attachAck
+	var ack methods.ConversationAck
 	h.command(&ack, "send", attachTestConversation, "--command-id", id, "--dispatch", dispatch, "--text", text)
 	return ack
 }
@@ -332,7 +333,7 @@ func (h *attachHarness) page(after int64) attachSubscription {
 	ctx, cancel := context.WithTimeout(h.t.Context(), 5*time.Second)
 	defer cancel()
 	var result json.RawMessage
-	id := attachUUID()
+	id := uuid.NewString()
 	require.NoError(h.t, newAttachClient().call(ctx, "camber/conversation/subscribe", map[string]any{
 		"conversationId": attachTestConversation, "subscriptionId": id, "afterSeq": after,
 	}, &result))

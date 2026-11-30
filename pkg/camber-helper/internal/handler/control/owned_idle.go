@@ -109,7 +109,7 @@ func (d *OwnedSessions) closeIdle(ctx context.Context, id string, now time.Time)
 	if !ok {
 		return nil
 	}
-	v, err := d.s.view(ctx, id, d.s.owned.g)
+	v, err := d.s.view(ctx, id)
 	if err != nil {
 		return err
 	}

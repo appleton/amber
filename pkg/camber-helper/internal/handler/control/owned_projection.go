@@ -99,7 +99,6 @@ func RunOwnedOverview(ctx context.Context, nav *acpnav.Server, publish func(meth
 }
 
 // RedactOwnedCLIError includes structured helper error data in v2 redaction.
-// The legacy Dispatch path retains its existing envelope handling.
 func (d *OwnedSessions) RedactOwnedCLIError(err error) error {
 	var rpcErr *methods.JSONRPCError
 	if d.s.callers == nil || !errors.As(err, &rpcErr) || rpcErr.Data == nil {

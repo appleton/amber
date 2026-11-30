@@ -208,13 +208,13 @@ it.each([true, false])(
     service.mcpChange.mockImplementation(async ({ commandId }) => ({ commandId, seq: 1 }));
     await repo.fetchSettings();
     const server = repo.servers[0]!;
-    expect(repo.globalStatus).toBe("needs_setup");
+    expect(repo.getServerStatus(server)).toBe("needs_setup");
     expect(service.mcpSettings).toHaveBeenCalledExactlyOnceWith(
       persisted ? { conversationId: "draft" } : { agentServer: "poolside" },
     );
     await repo.setVariableValue(server, "account", "value");
     await repo.authenticate(server);
-    expect(repo.globalStatus).toBe("ready");
+    expect(repo.getServerStatus(server)).toBe("ready");
     await repo.deleteSecrets(server);
     await repo.persistServerDisabled("mail", true);
     expect(repo.isServerDisabled(server)).toBe(true);

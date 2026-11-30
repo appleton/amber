@@ -1,51 +1,42 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { launch } from "./stdio.mjs";
-import { assertConsumed, manifest, readCase, runCase } from "./suite.mjs";
+import { assertConsumed, caseIds, readCase, runCase } from "./suite.mjs";
 
 const repo = fileURLToPath(new URL("../../../../../..", import.meta.url));
 
 async function runHeadless(ids) {
-  const root = mkdtempSync("/tmp/camber-6g-");
-  console.log("Parity evidence " + root);
+  const root = mkdtempSync("/tmp/camber-fixture-");
   const build = (env, name, pkg) => {
     if (process.env[env]) return resolve(process.env[env]);
     const path = join(root, name);
     execFileSync("go", ["build", "-tags=fts5", "-o", path, pkg], {
       cwd: repo,
-      env: { ...process.env, GOCACHE: "/tmp/camber-gocache" },
       stdio: "inherit",
     });
     return path;
   };
   const fixture = build("CAMBER_OWNED_AGENT_BIN", "agent", "./pkg/camber-cli/testdata/owned-agent");
   const binary = build("CAMBER_HELPER_BIN", "helper", "./cmd/camber-helper");
-  const results = [];
   for (const id of ids) {
     try {
-      await runMode(root, binary, fixture, readCase(id), "owned");
+      await runFixture(root, binary, fixture, readCase(id));
       console.log("PASS", id);
-      results.push({ id, outcome: "passed" });
     } catch (error) {
       console.error("FAIL", id, error.message);
-      results.push({ id, outcome: "failed", error: error.message });
+      process.exitCode = 1;
     }
   }
-  writeJSON(join(root, "results.json"), results);
-  return results;
+  if (process.exitCode) console.error("Fixture logs:", root);
+  else rmSync(root, { recursive: true });
 }
 
-function writeJSON(path, value) {
-  writeFileSync(path, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
-}
-
-export async function runMode(root, binary, fixture, testCase, mode) {
-  const owned = mode === "owned";
-  const state = join(root, testCase.id + "-" + mode);
+async function runFixture(root, binary, fixture, testCase) {
+  const state = join(root, testCase.id);
   const file = (name) => join(state, name);
   const workspace = file("workspace");
   const counter = file("calls.jsonl");
@@ -57,7 +48,7 @@ export async function runMode(root, binary, fixture, testCase, mode) {
     writeFileSync(file(path), data, { mode: 0o600 });
   }
   const config = file("assistant.json");
-  writeJSON(config, {
+  const settings = {
     agent_servers: {
       [agentServer]: {
         type: "custom",
@@ -75,7 +66,8 @@ export async function runMode(root, binary, fixture, testCase, mode) {
         env: { CAMBER_FIXTURE_WORKSPACE: workspace },
       },
     },
-  });
+  };
+  writeFileSync(config, JSON.stringify(settings), { mode: 0o600 });
   const helper = launch(
     binary,
     {
@@ -100,47 +92,30 @@ export async function runMode(root, binary, fixture, testCase, mode) {
   try {
     const init = await helper.call("initialize", {
       capabilities: {},
-      clientInfo: { name: "6G parity case", version: "fixture-6g" },
       workspaceFolders: [{ uri: pathToFileURL(workspace).href, name: "fixture-workspace" }],
       initializationOptions: {
         assistantHost: "desktop",
       },
     });
     const capability = init.capabilities.experimental?.conversation;
-    if (owned) {
-      assert.equal(
-        capability?.protocolVersion,
-        2,
-        "owned initialization failed: " + readFileSync(file("helper.log"), "utf8").slice(-1200),
-      );
-      await helper.call("camber/primary/attach", { endpoint: "parity" });
-    } else assert.equal(capability, undefined);
-    const trace = await runCase(testCase, {
-      helper,
-      owned,
-      workspace,
-      state,
-      counter,
-      storeId: capability?.storeId,
-    });
+    assert.equal(
+      capability?.protocolVersion,
+      2,
+      "conversation capability missing: " + readFileSync(file("helper.log"), "utf8").slice(-1200),
+    );
+    await helper.call("camber/primary/attach", { endpoint: "fixture" });
+    await runCase(testCase, { helper, workspace, state, counter, storeId: capability.storeId });
     await helper.call("shutdown", null);
     const code = await helper.close(true);
     closed = true;
     assert.equal(code, 0, "helper did not exit cleanly");
-    const completed = assertConsumed(testCase, counter);
-    writeJSON(file("trace.json"), {
-      inventory: testCase.inventory,
-      completed,
-      observations: trace,
-    });
+    assertConsumed(testCase, counter);
   } finally {
     if (!closed) await helper.close();
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const requested = process.argv.slice(2);
-  const ids = requested.length ? requested : manifest.cases.map((file) => file.slice(0, -5));
-  const results = await runHeadless(ids);
-  if (results.some(({ outcome }) => outcome !== "passed")) process.exitCode = 1;
-}
+// TestFixtureHelperScenarios still passes "owned" as its first argument.
+const requested = process.argv.slice(2);
+if (requested[0] === "owned") requested.shift();
+await runHeadless(requested.length ? requested : caseIds);

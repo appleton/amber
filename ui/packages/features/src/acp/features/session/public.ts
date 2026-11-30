@@ -10,7 +10,6 @@ import type {
 } from "@agentclientprotocol/sdk";
 import type { AsyncState } from "@camber/lib/async-state";
 import type { ACPPromptSuggestion } from "../../claudePromptSuggestions";
-import type { ACPDumpEntry } from "../../debugDump";
 import type { ACPRequestError } from "../../errors";
 import type { ACPGoalState } from "../../goals";
 import type { ACPClosedSession } from "../../navTypes";
@@ -144,17 +143,12 @@ export interface PublicSessionRepository {
   ): void;
   handleAgentServerDidExit(agentServer: string, error?: string): void;
   refreshApprovals(): Promise<void>;
-  applyCachedConfigToLocalSessionsForAgent(
-    agentServer: string,
-    exceptConversationId?: string,
-    options?: { preserveSelections?: boolean },
-  ): void;
+  applyCachedConfigToLocalSessionsForAgent(agentServer: string): void;
   refreshStaleConfigForLocalSessions(preferredConversationId?: string | null): void;
   reconcileAgentServerConfiguration(change: ACPAgentServerConfigurationChange): void;
   releaseClosedSession(closed: ACPClosedSession): void;
   dispose(): void;
   reloadLiveSession(sessionId: SessionId, agentServer: string): Promise<boolean>;
-  supportsSessionHistory: boolean;
   isConnected: boolean;
   getSessionByConversationId(conversationId: string | null | undefined): PublicSession | null;
   getSessionById(sessionId: SessionId, agentServer?: string): PublicSession | null;
@@ -177,7 +171,7 @@ export interface PublicSessionRepository {
       readOnlyInspection?: boolean;
     },
   ): Promise<PublicSession | null>;
-  loadDebugDump(entries: ACPDumpEntry[] | unknown, agentServer: string): Promise<PublicSession>;
+  loadDebugDump(entries: unknown, agentServer: string): Promise<PublicSession>;
   promptingSessionsForAgent(agentServer: string): PublicSession[];
   publicAPI(): PublicSessionRepository;
 }

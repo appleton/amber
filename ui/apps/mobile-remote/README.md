@@ -15,7 +15,9 @@ The app is deliberately thin. It renders no chat UI of its own:
 - **This app** owns only the entry gating (pair screen vs app), the pairing
   flow, phone-local theming, the connection pill, and hash routing.
 
-The paired client negotiates conversation protocol v2 and reattaches subscriptions and terminals after reconnect.
+The paired client negotiates conversation protocol v2 and reattaches
+subscriptions and terminals after reconnect. See
+[Helper-owned conversations](../../../docs/thick-helper/README.md).
 
 ## Storage
 

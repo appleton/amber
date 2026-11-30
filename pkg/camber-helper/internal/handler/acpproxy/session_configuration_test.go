@@ -178,13 +178,11 @@ func TestSessionConfigurationTracksLifecycleAndSettings(t *testing.T) {
 	proc.mu.Lock()
 	created, newErr := proc.newSessionLocked(ctx, acpsdk.NewSessionRequest{Cwd: "/tmp"})
 	_, loadErr := proc.loadSessionLocked(ctx, acpsdk.LoadSessionRequest{SessionId: "loaded", Cwd: "/tmp"})
-	_, resumeErr := proc.resumeSessionLocked(ctx, acpsdk.ResumeSessionRequest{SessionId: "resumed", Cwd: "/tmp"})
 	proc.mu.Unlock()
 	require.NoError(t, newErr)
 	require.NoError(t, loadErr)
-	require.NoError(t, resumeErr)
 	require.Equal(t, acpsdk.SessionId("created"), created.SessionId)
-	for _, session := range []string{"created", "loaded", "resumed"} {
+	for _, session := range []string{"created", "loaded"} {
 		gotOptions, gotModes, ok := h.SessionConfiguration(DefaultAgentServerName, session)
 		require.True(t, ok, session)
 		assert.JSONEq(t, string(options), string(gotOptions))

@@ -395,13 +395,6 @@ func TestSupportsSessionClose(t *testing.T) {
 	})
 }
 
-// newProcessWithFakeSessionAgent wires a running process to a fake agent that
-// answers every session/new call with a fresh sequential session id, and
-// answers session/load and session/resume with an empty result, so tests can
-// drive newSessionLocked, loadSessionLocked, and resumeSessionLocked without a
-// real subprocess. The returned func performs one session/new call (tagged as
-// a config probe when probe is true) and returns the session id the fake
-// agent assigned.
 func newProcessWithFakeSessionAgent(t *testing.T) (*process, func(probe bool) acpsdk.SessionId) {
 	t.Helper()
 
@@ -428,7 +421,7 @@ func newProcessWithFakeSessionAgent(t *testing.T) (*process, func(probe bool) ac
 			case "session/new":
 				n++
 				result = map[string]any{"sessionId": fmt.Sprintf("session-%d", n)}
-			case "session/load", "session/resume":
+			case "session/load":
 				result = map[string]any{}
 			default:
 				continue
@@ -568,10 +561,6 @@ func TestNewSessionLockedConfigProbePreservesPromptRuntimeErr(t *testing.T) {
 	})
 }
 
-// newLoadSessionRequest and newResumeSessionRequest build minimal requests for
-// driving loadSessionLocked/resumeSessionLocked against the fake agent set up
-// by newProcessWithFakeSessionAgent, tagged as a config probe when probe is
-// true.
 func newLoadSessionRequest(id acpsdk.SessionId, probe bool) acpsdk.LoadSessionRequest {
 	req := acpsdk.LoadSessionRequest{SessionId: id, Cwd: "/tmp", McpServers: []acpsdk.McpServer{}}
 	if probe {
@@ -580,18 +569,6 @@ func newLoadSessionRequest(id acpsdk.SessionId, probe bool) acpsdk.LoadSessionRe
 	return req
 }
 
-func newResumeSessionRequest(id acpsdk.SessionId, probe bool) acpsdk.ResumeSessionRequest {
-	req := acpsdk.ResumeSessionRequest{SessionId: id, Cwd: "/tmp"}
-	if probe {
-		req.Meta = map[string]any{configProbeMetaKey: true}
-	}
-	return req
-}
-
-// TestLoadSessionLockedConfigProbeFallback covers FIX 2's loadSessionLocked
-// half: no client sends the probe marker on session/load today (it is latent,
-// see the configProbeMetaKey comment in handler.go), but the guard must match
-// newSessionLocked's so the bug cannot come back on this path either.
 func TestLoadSessionLockedConfigProbeFallback(t *testing.T) {
 	t.Run("adopts a probe session as the fallback when none is set", func(t *testing.T) {
 		proc, _ := newProcessWithFakeSessionAgent(t)
@@ -638,57 +615,6 @@ func TestLoadSessionLockedConfigProbeFallback(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, acpsdk.SessionId("loaded-session"), fallback)
-	})
-}
-
-// TestResumeSessionLockedConfigProbeFallback mirrors
-// TestLoadSessionLockedConfigProbeFallback for resumeSessionLocked.
-func TestResumeSessionLockedConfigProbeFallback(t *testing.T) {
-	t.Run("adopts a probe session as the fallback when none is set", func(t *testing.T) {
-		proc, _ := newProcessWithFakeSessionAgent(t)
-
-		proc.mu.Lock()
-		_, err := proc.resumeSessionLocked(context.Background(), newResumeSessionRequest("probe-session", true))
-		fallback := proc.session
-		proc.mu.Unlock()
-
-		require.NoError(t, err)
-		assert.Equal(t, acpsdk.SessionId("probe-session"), fallback)
-	})
-
-	t.Run("does not repoint an established fallback to a probe resume", func(t *testing.T) {
-		proc, newSession := newProcessWithFakeSessionAgent(t)
-		realID := newSession(false)
-		require.NotEmpty(t, realID)
-		proc.mu.Lock()
-		proc.promptRuntimeErr = &mcpConnectorCredentialsError{}
-		proc.mu.Unlock()
-
-		proc.mu.Lock()
-		_, err := proc.resumeSessionLocked(context.Background(), newResumeSessionRequest("probe-session", true))
-		fallback := proc.session
-		latched := proc.promptRuntimeErr
-		proc.mu.Unlock()
-
-		require.NoError(t, err)
-		assert.Equal(t, realID, fallback, "a probe resume must not repoint an established fallback")
-		var connectorErr *mcpConnectorCredentialsError
-		assert.ErrorAs(t, latched, &connectorErr,
-			"a probe resume must not clear the runtime-error latch either")
-	})
-
-	t.Run("a non-probe resume still repoints the fallback", func(t *testing.T) {
-		proc, newSession := newProcessWithFakeSessionAgent(t)
-		realID := newSession(false)
-		require.NotEmpty(t, realID)
-
-		proc.mu.Lock()
-		_, err := proc.resumeSessionLocked(context.Background(), newResumeSessionRequest("resumed-session", false))
-		fallback := proc.session
-		proc.mu.Unlock()
-
-		require.NoError(t, err)
-		assert.Equal(t, acpsdk.SessionId("resumed-session"), fallback)
 	})
 }
 

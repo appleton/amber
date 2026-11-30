@@ -100,7 +100,7 @@ func (h *CamberHandler) prepareCLIHostCall(ctx context.Context, d *control.Owned
 			if !ok {
 				return conversationError(methods.ConversationReasonForbidden)
 			}
-			navState, err = h.ACPNavRemoveProject(ctx, &methods.ACPNavRemoveProjectParams{Path: target.Path}, host)
+			navState, err = h.acpNavHandler.RemoveProject(ctx, &methods.ACPNavRemoveProjectParams{Path: target.Path}, host)
 		}
 		return err
 	})

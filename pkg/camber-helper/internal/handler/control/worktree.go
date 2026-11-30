@@ -140,7 +140,7 @@ func (s *Service) withIdleWorktree(ctx context.Context, path string, g *glsp.Con
 		if !conversationUsesWorktree(c, path) {
 			continue
 		}
-		view, viewErr := s.view(ctx, c.ID, g)
+		view, viewErr := s.view(ctx, c.ID)
 		if viewErr != nil {
 			return methods.ACPNavState{}, viewErr
 		}

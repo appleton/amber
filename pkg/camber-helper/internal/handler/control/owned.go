@@ -88,7 +88,6 @@ func (s *Service) setupOwned(ctx context.Context, g *glsp.Context) {
 
 type ownedDriver struct {
 	onIdle      func(string)
-	rebindEmpty ownedEmptySessionRebinder
 	cancel      context.CancelCauseFunc
 	onFault     func(error)
 	faultOnce   sync.Once
@@ -143,7 +142,6 @@ type ownedPrompt struct {
 	instance    string
 	caller      string
 	hidden      []acpsdk.ContentBlock
-	prepared    bool
 	checkCaller func() bool
 	rich        *methods.ConversationSendBlocks
 	retryOf     *string
@@ -204,16 +202,16 @@ type ownedReceipt struct {
 }
 
 // beginOwned returns with the conversation lock held only for a new command.
-func (s *Service) beginOwned(ctx context.Context, c methods.ConversationCommand, method string, params any) (ownedReceipt, func(), error) {
+func (s *Service) beginOwned(ctx context.Context, c methods.ConversationCommand, method string, params any) (ownedReceipt, error) {
 	r := ownedReceipt{command: c, driver: &s.owned}
 	if c.ConversationID == "" || len(c.CommandID) != 36 || uuid.Validate(c.CommandID) != nil {
-		return r, nil, invalidOwned("Invalid conversationId or commandId")
+		return r, invalidOwned("Invalid conversationId or commandId")
 	}
 	if s.owned.ctx == nil {
-		return r, nil, &jsonrpc2.WireError{Code: -32603, Message: "Owned service is not initialized"}
+		return r, &jsonrpc2.WireError{Code: -32603, Message: "Owned service is not initialized"}
 	}
 	if err := context.Cause(s.owned.ctx); err != nil {
-		return r, nil, err
+		return r, err
 	}
 	raw, err := json.Marshal(params)
 	switch params.(type) {
@@ -228,9 +226,9 @@ func (s *Service) beginOwned(ctx context.Context, c methods.ConversationCommand,
 		}
 	}
 	if err != nil {
-		return r, nil, invalidOwned(err.Error())
+		return r, invalidOwned(err.Error())
 	}
-	// Phase 2 used the standalone text digest for this v2 command.
+	// Text and block sends share the persisted receipt namespace.
 	digestMethod := method
 	if method == "sendBlocks" {
 		digestMethod = "send"
@@ -238,15 +236,15 @@ func (s *Service) beginOwned(ctx context.Context, c methods.ConversationCommand,
 	r.digest = fmt.Sprintf("%x", sha256.Sum256(append([]byte(digestMethod+"\x00"), raw...)))
 	unlock, err := s.lockOwnedCommand(ctx, c.ConversationID, method)
 	if err != nil {
-		return r, nil, err
+		return r, err
 	}
 	if err := context.Cause(s.owned.ctx); err != nil {
 		unlock()
-		return r, nil, err
+		return r, err
 	}
 	if err := checkOwnedSource(ctx); err != nil {
 		unlock()
-		return r, nil, err
+		return r, err
 	}
 	var found bool
 	lookup := func(tx *acpnav.OwnedTx) error {
@@ -275,19 +273,19 @@ func (s *Service) beginOwned(ctx context.Context, c methods.ConversationCommand,
 	if err != nil {
 		unlock()
 		if fault := s.owned.checkWrite(err); s.owned.ctx.Err() != nil {
-			return r, nil, fault
+			return r, fault
 		}
-		return r, nil, ownedStorageError(err)
+		return r, ownedStorageError(err)
 	}
 	if found {
 		unlock()
 		if r.rejection != nil {
-			return r, nil, r.rejection
+			return r, r.rejection
 		}
-		return r, nil, nil
+		return r, nil
 	}
 	r.release = unlock
-	return r, unlock, nil
+	return r, nil
 }
 
 // The provider can ask for approval before replying to a steer. Other commands
@@ -312,6 +310,10 @@ func (s *Service) lockOwnedCommand(ctx context.Context, id, method string) (func
 			return nil, context.Cause(s.owned.ctx)
 		}
 	}
+}
+
+func (r *ownedReceipt) savePending(tx *acpnav.OwnedTx) error {
+	return tx.PutReceipt(r.command.CommandID, r.digest, "pending", nil)
 }
 
 func (r *ownedReceipt) save(tx *acpnav.OwnedTx, seq int64) error {
@@ -346,16 +348,6 @@ func (r *ownedReceipt) result(err error) (methods.ConversationAck, error) {
 	return r.ack, nil
 }
 
-func (s *Service) OwnedSend(ctx context.Context, p *methods.ConversationSend) (methods.ConversationAck, error) {
-	return s.sendOwned(ctx, p)
-}
-func (d *OwnedSessions) Send(ctx context.Context, p *methods.ConversationSend, caller string) (methods.ConversationAck, error) {
-	if p == nil {
-		return methods.ConversationAck{}, invalidOwned("Missing prompt")
-	}
-	return d.sendText(ctx, p, caller)
-}
-
 type ownedSourceCheckKey struct{}
 
 // WithOwnedSourceCheck repeats ingress host/config authorization after waiting
@@ -377,19 +369,7 @@ func stillOwnsCaller(ctx context.Context) bool {
 	return !ok || check()
 }
 
-// DispatchSend retains the normal CLI argument validation, output and redaction.
-func (d *OwnedSessions) DispatchSend(ctx context.Context, p *methods.ControlDispatchParams) (json.RawMessage, error) {
-	if p.Command != "chat.send" {
-		return nil, invalidOwned("expected chat.send")
-	}
-	raw, err := d.s.dispatch(ctx, p, d.s.owned.g, d)
-	if err != nil {
-		return nil, d.s.redactError(err)
-	}
-	return raw, nil
-}
-
-func (s *Service) sendOwned(ctx context.Context, p *methods.ConversationSend) (methods.ConversationAck, error) {
+func (s *Service) OwnedSend(ctx context.Context, p *methods.ConversationSend) (methods.ConversationAck, error) {
 	if p == nil || strings.TrimSpace(p.Text) == "" {
 		return methods.ConversationAck{}, invalidOwned("Text is required")
 	}
@@ -405,27 +385,27 @@ func (s *Service) sendOwned(ctx context.Context, p *methods.ConversationSend) (m
 	default:
 		return methods.ConversationAck{}, invalidOwned("Unknown dispatch")
 	}
-	r, unlock, err := s.beginOwned(ctx, p.ConversationCommand, "send", p)
-	if unlock == nil {
+	r, err := s.beginOwned(ctx, p.ConversationCommand, "send", p)
+	if r.release == nil {
 		return r.ack, err
 	}
-	defer unlock()
+	defer r.release()
 	prompt := ownedPrompt{requestID: p.CommandID, ConversationSend: *p, instance: acpproxy.ControlInstance(ctx)}
-	v, err := s.view(ctx, p.ConversationID, s.owned.g)
+	v, err := s.view(ctx, p.ConversationID)
 	if err != nil {
 		return r.ack, ownedStorageError(err)
 	}
-	return s.admitOwnedLocked(ctx, p, &r, v, prompt)
+	return s.admitOwnedLocked(ctx, &r, v, prompt)
 }
-func (s *Service) admitOwnedLocked(ctx context.Context, p *methods.ConversationSend, r *ownedReceipt, v View, prompt ownedPrompt) (methods.ConversationAck, error) {
-	current, _ := s.owned.live.Load(p.ConversationID)
+func (s *Service) admitOwnedLocked(ctx context.Context, r *ownedReceipt, v View, prompt ownedPrompt) (methods.ConversationAck, error) {
+	current, _ := s.owned.live.Load(prompt.ConversationID)
 	busy := current != nil
 	switch {
-	case p.Dispatch == "steer":
+	case prompt.Dispatch == "steer":
 		r.rejection = ownedError("UNSUPPORTED", "Steering is unavailable for owned sessions")
 	case prompt.checkEscalation(ctx, s, v) != nil:
 		r.rejection = ownedError("FORBIDDEN", "Permission mode disallows this prompt")
-	case busy && p.Dispatch == "start":
+	case busy && prompt.Dispatch == "start":
 		r.rejection = ownedError("BUSY", "Conversation already has a running turn")
 	}
 	err := s.nav.OwnedWrite(ctx, v.ID, func(tx *acpnav.OwnedTx) error {
@@ -454,17 +434,6 @@ func (s *Service) admitOwnedLocked(ctx context.Context, p *methods.ConversationS
 		}
 	}
 	return r.result(err)
-}
-
-func appendQueue(tx *acpnav.OwnedTx, p methods.ConversationSend, action string) (int64, error) {
-	return tx.Append("queueChanged", methods.ConversationQueueChanged{CommandID: p.CommandID, Text: p.Text, Action: action})
-}
-func appendStart(tx *acpnav.OwnedTx, p ownedPrompt) (int64, error) {
-	turn := p.ConversationID + "/" + p.requestID
-	if _, err := tx.Append("turnStarted", methods.ConversationTurnStarted{TurnID: turn}); err != nil {
-		return 0, err
-	}
-	return tx.Append("userMessage", methods.ConversationUserMessage{CommandID: p.CommandID, Text: p.Text, TurnID: turn, Dispatch: p.Dispatch})
 }
 
 func (s *Service) startOwnedLocked(v View, p ownedPrompt, t *ownedTurn) {
@@ -500,7 +469,7 @@ func (s *Service) finishOwnedLocked(v View, t *ownedTurn) {
 		if err := tx.SetControlRecord("turn/"+t.id, v.Record); err != nil {
 			return err
 		}
-		if err := tx.SetControlRecord("conversation/"+v.ID, storedRecord{Record: v.Record, ParentID: v.ParentID, RootID: v.RootID, OriginID: v.OriginID}); err != nil {
+		if err := tx.SetControlRecord("conversation/"+v.ID, v.storedRecord()); err != nil {
 			return err
 		}
 		if len(t.queue) > 0 {
@@ -536,36 +505,29 @@ func (s *Service) OwnedCancel(ctx context.Context, p *methods.ConversationCancel
 	if p == nil || p.TurnID == "" {
 		return methods.ConversationAck{}, invalidOwned("Cancel requires turnId")
 	}
-	r, unlock, err := s.beginOwned(ctx, p.ConversationCommand, "cancel", p)
-	if unlock == nil {
+	r, err := s.beginOwned(ctx, p.ConversationCommand, "cancel", p)
+	if r.release == nil {
 		return r.ack, err
 	}
-	defer unlock()
+	defer r.release()
 	current, _ := s.owned.live.Load(p.ConversationID)
 	if current == nil || current.(*ownedTurn).id != p.TurnID {
-		r.rejection = ownedError("STALE_TURN", "Target turn is no longer running")
+		return s.rejectAction(ctx, &r, "STALE_TURN", "Target turn is no longer running")
 	}
 	err = s.nav.OwnedWrite(ctx, p.ConversationID, func(tx *acpnav.OwnedTx) error {
-		if r.rejection != nil {
-			return r.save(tx, 0)
-		}
 		if err := context.Cause(s.owned.ctx); err != nil {
 			return err
 		}
-		return tx.PutReceipt(p.CommandID, r.digest, "pending", nil)
+		return r.savePending(tx)
 	})
-	if err != nil || r.rejection != nil {
+	if err != nil {
 		return r.result(err)
 	}
 	ctx = s.owned.ctx
 	if _, err = s.stop(ctx, Args{ConversationID: p.ConversationID, TurnID: p.TurnID}, s.owned.g); err != nil {
 		reason := "AGENT_REJECTED"
-		var wire *jsonrpc2.WireError
-		if errors.As(err, &wire) && wire.Data != nil {
-			var data struct{ Code string }
-			if json.Unmarshal(*wire.Data, &data) == nil && data.Code == "TURN_MISMATCH" {
-				reason = "STALE_TURN"
-			}
+		if targetMismatch(err) {
+			reason = "STALE_TURN"
 		}
 		r.rejection = ownedError(reason, s.redactError(err).Error())
 	} else if err = s.closePermissionsLocked(current.(*ownedTurn)); err != nil {

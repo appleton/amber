@@ -34,7 +34,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/sourcegraph/jsonrpc2"
-	wsjsonrpc2 "github.com/sourcegraph/jsonrpc2/websocket"
 	"github.com/tliron/glsp"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteaccess/webui"
@@ -69,10 +68,6 @@ type Options struct {
 	IsConcurrentMethod func(method string) bool
 	// Hub fans helper->client traffic out to remote connections.
 	Hub *Hub
-	// OnDisconnect, when set, is called with a connection's origin ID after
-	// it closes, so per-connection handler state (e.g. acpnav view-state
-	// entries) does not outlive the connection.
-	OnDisconnect func(originID string)
 }
 
 // Server is the remote access HTTP/WebSocket server. It is constructed once
@@ -693,16 +688,13 @@ func (s *Server) handleWSTicket(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 		return
 	}
-	ticket := s.auth.createWSTicket(deviceID)
-	if owned := s.pairedOwnedTransport(); owned != nil {
-		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ticket":                 ticket,
-			"conversationCapability": owned.capability,
-		})
+	paired := s.pairedOwnedTransport()
+	if paired == nil {
+		http.Error(w, "conversation store unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"ticket": ticket})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"ticket": s.auth.createWSTicket(deviceID), "conversationCapability": paired.capability})
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
@@ -717,7 +709,8 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 		return
 	}
-	if paired := s.pairedOwnedTransport(); paired != nil && r.URL.Query().Get("conversationProtocol") != strconv.Itoa(paired.capability.ProtocolVersion) {
+	paired := s.pairedOwnedTransport()
+	if paired == nil || r.URL.Query().Get("conversationProtocol") != strconv.Itoa(paired.capability.ProtocolVersion) {
 		http.Error(w, "reload with a compatible conversation client", http.StatusUpgradeRequired)
 		return
 	}
@@ -727,11 +720,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("remoteaccess: websocket upgrade failed", "error", err)
 		return
 	}
-	s.serveConn(socket, deviceID)
+	s.serveConn(socket, deviceID, paired.streams)
 }
 
 // serveConn runs one authenticated remote JSON-RPC connection to completion.
-func (s *Server) serveConn(socket *websocket.Conn, deviceID string) {
+func (s *Server) serveConn(socket *websocket.Conn, deviceID string, streams *OwnedStreamRegistry) {
 	connID := deviceID + "/" + uuid.NewString()
 	originID := "remote:" + connID
 
@@ -749,32 +742,20 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	var stream jsonrpc2.ObjectStream = wsjsonrpc2.NewObjectStream(socket)
-
 	s.mu.Lock()
+	if !s.enabled {
+		s.mu.Unlock()
+		_ = socket.Close()
+		return
+	}
 	if s.owned != nil {
-		if !s.enabled {
-			s.mu.Unlock()
-			_ = socket.Close()
-			return
-		}
 		s.owned.connections.Add(1)
 		defer s.owned.connections.Done()
-		adapter.ownedStreams = s.owned.streams
 		adapter.standalone = true
-	} else if s.pairedOwned != nil {
-		if !s.enabled {
-			s.mu.Unlock()
-			_ = socket.Close()
-			return
-		}
-		adapter.ownedStreams = s.pairedOwned.streams
 	}
-	if adapter.ownedStreams != nil {
-		stream = ownedSocketStream{Conn: socket}
-		adapter.ownedStreams.attach(originID, ctx)
-	}
-	conn := jsonrpc2.NewConn(ctx, stream, adapter)
+	adapter.ownedStreams = streams
+	streams.attach(originID, ctx)
+	conn := jsonrpc2.NewConn(ctx, ownedSocketStream{Conn: socket}, adapter)
 	s.connected[deviceID]++
 	s.closeFns[connID] = func() { _ = conn.Close() }
 	s.mu.Unlock()
@@ -804,9 +785,7 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string) {
 	cancel()
 	close(stopPing)
 	unregister()
-	if adapter.ownedStreams != nil {
-		adapter.ownedStreams.detach(originID)
-	}
+	streams.detach(originID)
 
 	s.mu.Lock()
 	s.connected[deviceID]--
@@ -815,14 +794,6 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string) {
 	}
 	delete(s.closeFns, connID)
 	s.mu.Unlock()
-	if s.opts.OnDisconnect != nil {
-		// Drain in-flight handlers first so a request racing the disconnect
-		// cannot re-register per-connection state after cleanup. Bounded so a
-		// still-streaming prompt does not pin this goroutine; the only
-		// handlers that write per-connection state finish in milliseconds.
-		adapter.drain(2 * time.Second)
-		s.opts.OnDisconnect(originID)
-	}
 	slog.Info("remoteaccess: client disconnected", "device", deviceID, "conn", connID)
 }
 
@@ -848,30 +819,20 @@ type connHandler struct {
 	ownedStreams *OwnedStreamRegistry
 	standalone   bool
 
-	// inflight counts running request goroutines so disconnect cleanup can
-	// drain them: a handler racing the disconnect (e.g. an acpnav view-state
-	// write) must not re-register per-connection state after OnDisconnect
-	// already cleared it.
-	inflight sync.WaitGroup
-
 	mx   sync.Mutex
 	head chan struct{}
 }
 
 func (h *connHandler) Handle(ctx context.Context, conn *jsonrpc2.Conn, req *jsonrpc2.Request) {
-	if req.Notif && (h.standalone || (h.ownedStreams != nil && ownedSubscriptionMethod(req.Method))) {
+	if req.Notif && (h.standalone || ownedSubscriptionMethod(req.Method)) {
 		return
 	}
-	h.inflight.Add(1)
 	concurrent := req.Method == "$/cancelRequest" || h.isConcurrent(req.Method)
-	if h.ownedStreams != nil && ownedSubscriptionMethod(req.Method) {
+	if ownedSubscriptionMethod(req.Method) {
 		concurrent = false
 	}
 	if concurrent {
-		go func() {
-			defer h.inflight.Done()
-			h.handleOne(ctx, conn, req)
-		}()
+		go h.handleOne(ctx, conn, req)
 		return
 	}
 	h.mx.Lock()
@@ -880,25 +841,10 @@ func (h *connHandler) Handle(ctx context.Context, conn *jsonrpc2.Conn, req *json
 	h.head = thisReq
 	h.mx.Unlock()
 	go func() {
-		defer h.inflight.Done()
 		defer close(thisReq)
 		<-previous
 		h.handleOne(ctx, conn, req)
 	}()
-}
-
-// drain waits for in-flight request goroutines, giving up after timeout so a
-// long-running handler (a streaming prompt) cannot pin the cleanup goroutine.
-func (h *connHandler) drain(timeout time.Duration) {
-	done := make(chan struct{})
-	go func() {
-		h.inflight.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(timeout):
-	}
 }
 
 func (h *connHandler) handleOne(ctx context.Context, conn *jsonrpc2.Conn, req *jsonrpc2.Request) {
@@ -912,14 +858,12 @@ func (h *connHandler) handleOne(ctx context.Context, conn *jsonrpc2.Conn, req *j
 	} else {
 		err = conn.ReplyWithError(ctx, req.ID, rpcErr)
 	}
-	if h.ownedStreams != nil && (req.Method == methods.ConversationSubscribeMethod || req.Method == methods.ConversationSubscribeV2Method) {
+	if req.Method == methods.ConversationSubscribeMethod || req.Method == methods.ConversationSubscribeV2Method {
 		h.ownedStreams.finishReply(h.connID, h.namespacedID(req.ID).String(), conn, rpcErr == nil && err == nil)
 	}
 	if err != nil {
 		slog.Debug("remoteaccess: reply failed", "error", err)
-		if h.ownedStreams != nil {
-			_ = conn.Close()
-		}
+		_ = conn.Close()
 	}
 }
 
@@ -927,7 +871,7 @@ func (h *connHandler) process(ctx context.Context, conn *jsonrpc2.Conn, req *jso
 	allowed := MethodAllowed(req.Method)
 	if h.standalone {
 		allowed = ownedMethodAllowed(req.Method)
-	} else if h.ownedStreams != nil {
+	} else {
 		allowed = allowed && pairedOwnedMethodAllowed(req.Method)
 	}
 	if !allowed {

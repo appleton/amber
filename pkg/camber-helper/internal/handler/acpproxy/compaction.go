@@ -72,7 +72,6 @@ func (w compactionInitializeWriter) Write(frame []byte) (int, error) {
 }
 
 type compactionNotificationReader struct {
-	capture func([]byte) error
 	input   *bufio.Reader
 	pending bytes.Reader
 	err     error
@@ -92,12 +91,6 @@ func (r *compactionNotificationReader) Read(buf []byte) (int, error) {
 		r.err = err
 		if len(frame) == 0 {
 			return 0, err
-		}
-		if r.capture != nil {
-			if err := r.capture(frame); err != nil {
-				r.err = err
-				return 0, err
-			}
 		}
 		r.pending.Reset(rewriteCompactionNotification(frame))
 	}
@@ -184,18 +177,17 @@ func (c *acpClient) stdoutForACP(stdout io.Reader) io.Reader {
 	return io.TeeReader(stdout, writer)
 }
 
-// interactionReplayIO installs the v2 extension policy before replay staging and
+// agentReplayIO installs the v2 extension policy before replay staging and
 // before the SDK rewrites standard compaction. Both storage routes consume the
 // same raw frame, without injecting a session ID into legacy pool compaction.
-func (c *acpClient) interactionReplayIO(cache *sessionConfigurationCache, input *bufio.Reader, writer io.Writer) (*ownedReplayTransport, io.Reader, io.Writer) {
+func (c *acpClient) agentReplayIO(cache *sessionConfigurationCache, input *bufio.Reader, writer io.Writer) (*ownedReplayTransport, io.Reader, io.Writer) {
 	h, agent := c.handler, c.agentServer
 	t, reader, out := h.ownedReplayIO(agent, cache, input, writer)
 	if !h.approvals.InteractionsEnabled() {
 		return t, reader, out
 	}
-	capture := reader.(*ownedCaptureReader)
-	forward := capture.accept
-	capture.accept = func(frame []byte) (bool, error) {
+	forward := reader.accept
+	reader.accept = func(frame []byte) (bool, error) {
 		var msg struct {
 			JSONRPC, Method string
 			ID              json.RawMessage
@@ -263,6 +255,7 @@ func (c *acpClient) interactionReplayIO(cache *sessionConfigurationCache, input 
 			return forward(frame)
 		}
 	}
+	observeOwnedProbeReader(t, reader)
 	return t, reader, out
 }
 

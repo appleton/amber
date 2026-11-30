@@ -58,7 +58,7 @@ func (d *OwnedSettings) GoalAction(ctx context.Context, p methods.ConversationGo
 			}
 		}
 		basic := methods.ConversationSend{ConversationCommand: p.ConversationCommand, Dispatch: req.Dispatch, TurnID: req.TurnID, Text: req.Text}
-		prompt := ownedPrompt{ConversationSend: basic, rich: &req, requestID: p.CommandID, messageID: p.CommandID, caller: t.view.ID, instance: acpproxy.ControlInstance(ctx), prepared: true}
+		prompt := ownedPrompt{ConversationSend: basic, rich: &req, requestID: p.CommandID, messageID: p.CommandID, caller: t.view.ID, instance: acpproxy.ControlInstance(ctx)}
 		if active, ok := d.s.owned.live.Load(t.view.ID); ok {
 			turn := active.(*ownedTurn)
 			if turn.detached {
@@ -68,7 +68,7 @@ func (d *OwnedSettings) GoalAction(ctx context.Context, p methods.ConversationGo
 				return d.s.steerOwnedLocked(ctx, r, turn, prompt, false)
 			}
 		}
-		return d.s.admitOwnedLocked(ctx, &basic, r, t.view, prompt)
+		return d.s.admitOwnedLocked(ctx, r, t.view, prompt)
 	})
 }
 

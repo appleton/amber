@@ -14,7 +14,7 @@ import (
 
 // PrimaryOrigin identifies the primary (stdio/TCP) client connection in the
 // hub. Remote WebSocket connections get unique generated origin IDs.
-const PrimaryOrigin = "primary"
+const PrimaryOrigin = methods.PrimaryClientOrigin
 
 // notifyQueueSize bounds the per-remote-client notification queue. A remote
 // client that cannot drain this many notifications is dropped rather than
@@ -153,7 +153,7 @@ func (h *Hub) fanOutNotify(originID string, method string, params any) {
 	primary := h.primaryNotify
 	clients := make([]*remoteClient, 0, len(h.remotes))
 	for id, c := range h.remotes {
-		if id == originID {
+		if originID != "" && id == originID {
 			continue
 		}
 		clients = append(clients, c)
@@ -170,54 +170,8 @@ func (h *Hub) fanOutNotify(originID string, method string, params any) {
 	}
 }
 
-// NotifyAll queues a notification for the primary and every remote client with
-// no origin exclusion. Used for helper-owned state pushes (e.g. the approvals
-// didChange set) that must reach every surface, including the one that
-// triggered the underlying change.
-func (h *Hub) NotifyAll(method string, params any) {
-	if method == methods.ConversationDidAppendMethod || sessionBridgeMethod(method) {
-		return
-	}
-	h.mu.Lock()
-	primary := h.primaryNotify
-	clients := make([]*remoteClient, 0, len(h.remotes))
-	for _, c := range h.remotes {
-		clients = append(clients, c)
-	}
-	h.mu.Unlock()
-
-	if primary != nil {
-		if err := primary(context.Background(), method, params); err != nil {
-			slog.Debug("remoteaccess: NotifyAll to primary failed", "error", err)
-		}
-	}
-	for _, c := range clients {
-		c.enqueue(notifyMsg{method: method, params: params})
-	}
-}
-
-// NotifyRemotes queues helper-owned state for every remote client without
-// sending an irrelevant notification to the primary desktop/IDE connection.
-func (h *Hub) NotifyRemotes(method string, params any) {
-	h.enqueueRemotesExcept("", notifyMsg{method: method, params: params})
-}
-
-// enqueueRemotesExcept queues a notification for every live remote client but
-// excludeID. The SessionLog calls this under its own lock so a Resume replay
-// and subsequent live events cannot interleave out of order per client.
-func (h *Hub) enqueueRemotesExcept(excludeID string, msg notifyMsg) {
-	if msg.method == methods.ConversationDidAppendMethod || sessionBridgeMethod(msg.method) {
-		return
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for id, c := range h.remotes {
-		if id == excludeID {
-			continue
-		}
-		c.enqueue(msg)
-	}
-}
+// NotifyAll sends shared state changes to every surface.
+func (h *Hub) NotifyAll(method string, params any) { h.fanOutNotify("", method, params) }
 
 // enqueueTo queues a notification for one remote client, reporting whether
 // the client is still registered.

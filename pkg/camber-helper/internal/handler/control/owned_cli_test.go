@@ -50,7 +50,7 @@ func TestOwnedCLIConcurrentAdmissionAndFollow(t *testing.T) {
 	<-entered
 	racing := make(chan error, 1)
 	go func() {
-		_, err := d.Send(ctx, &methods.ConversationSend{ConversationCommand: methods.ConversationCommand{ConversationID: id, CommandID: uuid.NewString()}, Text: "ui", Dispatch: "start"}, id)
+		_, err := d.SendBlocks(ctx, &methods.ConversationSendBlocks{ConversationCommand: methods.ConversationCommand{ConversationID: id, CommandID: uuid.NewString()}, Dispatch: "start", Text: "ui", Content: []methods.ConversationContentBlock{{RawMessage: json.RawMessage(`{"type":"text","text":"ui"}`)}}}, id)
 		racing <- err
 	}()
 	close(agent.release)
@@ -84,7 +84,7 @@ func TestOwnedCLIConcurrentAdmissionAndFollow(t *testing.T) {
 	}
 	cancel()
 	require.ErrorIs(t, <-done, context.Canceled)
-	v, err := d.s.view(ctx, id, nil)
+	v, err := d.s.view(ctx, id)
 	require.NoError(t, err)
 	assert.Equal(t, "running", v.Status)
 	pageArgs.WaitMs = 0
@@ -113,7 +113,7 @@ func TestOwnedCLIHistoricalOutput(t *testing.T) {
 	id := "legacy-native"
 	_, err := d.Open(ctx, methods.ConversationOpen{ConversationID: id, Intent: "view"}, "")
 	require.NoError(t, err)
-	v, err := d.s.view(ctx, id, nil)
+	v, err := d.s.view(ctx, id)
 	require.NoError(t, err)
 	for _, word := range []string{"first", "second"} {
 		v.TurnID = id + "/" + word
@@ -226,7 +226,7 @@ func TestOwnedCLIPartialConfigRestore(t *testing.T) {
 	agent := &configurationRecoveryAgent{fakeAgent: base, live: true, modes: recoveryModes()}
 	s.agent = agent
 	setRecoveryParent(t, s)
-	v, err := s.view(ctx, "parent", nil)
+	v, err := s.view(ctx, "parent")
 	require.NoError(t, err)
 	s.SetupOwned(ctx)
 	d := NewOwnedSessions(s, acpsdk.InitializeRequest{})
@@ -247,7 +247,7 @@ func TestOwnedCLIPartialConfigRestore(t *testing.T) {
 	assert.Contains(t, base.calls, "set:model")
 	assert.NotContains(t, base.calls, "prompt")
 	assert.False(t, agent.live)
-	stored, err := s.view(ctx, "parent", nil)
+	stored, err := s.view(ctx, "parent")
 	require.NoError(t, err)
 	assert.JSONEq(t, string(v.Metadata), string(stored.Metadata))
 }
@@ -278,7 +278,7 @@ func TestOwnedCLIArchiveWaitsForSettlement(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := cliTestDispatch(ctx, d, "chat.archive", Args{ConversationID: id}, ""); done <- err }()
 	require.Eventually(t, func() bool { agent.mu.Lock(); defer agent.mu.Unlock(); return slices.Contains(agent.calls, "cancel") }, time.Second, 5*time.Millisecond)
-	v, err := d.s.view(ctx, id, nil)
+	v, err := d.s.view(ctx, id)
 	require.NoError(t, err)
 	assert.False(t, v.Archived)
 	close(agent.finish)
@@ -295,7 +295,7 @@ func TestOwnedCLIRequestIDCannotReplayUITurn(t *testing.T) {
 	ctx := t.Context()
 	id, request := "legacy-native", uuid.NewString()
 	close(agent.finish)
-	_, err := d.Send(ctx, &methods.ConversationSend{ConversationCommand: methods.ConversationCommand{ConversationID: id, CommandID: request}, Dispatch: "start", Text: "same"}, id)
+	_, err := d.SendBlocks(ctx, &methods.ConversationSendBlocks{ConversationCommand: methods.ConversationCommand{ConversationID: id, CommandID: request}, Dispatch: "start", Text: "same", Content: []methods.ConversationContentBlock{{RawMessage: json.RawMessage(`{"type":"text","text":"same"}`)}}}, id)
 	require.NoError(t, err)
 	d.s.WaitOwnedTurns()
 	_, err = cliTestDispatch(ctx, d, "chat.send", Args{ConversationID: id, RequestID: request, Text: "same"}, "")

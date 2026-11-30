@@ -13,7 +13,7 @@ func testMessage(i int) map[string]any {
 }
 
 func TestIdleSessionEviction(t *testing.T) {
-	log := newTestSessionLog(t)
+	log := NewSessionLog()
 	log.BeginTurn("poolside", "busy")
 	log.Publish("poolside", "busy", testMessage(0))
 	for i := 0; i < sessionLogMaxSessions+10; i++ {
@@ -31,7 +31,7 @@ func TestIdleSessionEviction(t *testing.T) {
 // after the next turn's BeginTurn. The late EndTurn must close its own turn,
 // not the one now in flight.
 func TestOverlappingTurnBoundariesKeepSessionActive(t *testing.T) {
-	log := newTestSessionLog(t)
+	log := NewSessionLog()
 	log.BeginTurn("poolside", "s1")
 	log.BeginTurn("poolside", "s1")
 	log.EndTurn("poolside", "s1")
@@ -59,7 +59,7 @@ func TestOverlappingTurnBoundariesKeepSessionActive(t *testing.T) {
 // of idle sessions) must not take slots from, or reorder eviction against, a
 // session whose retained history is still needed.
 func TestReadsOfUnknownSessionsDoNotEvictHistory(t *testing.T) {
-	log := newTestSessionLog(t)
+	log := NewSessionLog()
 	for i := 0; i < 3; i++ {
 		log.Publish("claude", "child", testMessage(i))
 	}
@@ -85,7 +85,7 @@ func TestReadsOfUnknownSessionsDoNotEvictHistory(t *testing.T) {
 // Reads must not bump recency: under slot pressure the least recently
 // *written* idle session is the one evicted, however often others are read.
 func TestReadsDoNotBumpEvictionRecency(t *testing.T) {
-	log := newTestSessionLog(t)
+	log := NewSessionLog()
 	log.Publish("claude", "old", testMessage(0))
 	log.Publish("claude", "kept", testMessage(0))
 	for i := 0; i < sessionLogMaxSessions-2; i++ {
@@ -108,7 +108,7 @@ func TestReadsDoNotBumpEvictionRecency(t *testing.T) {
 // A cursor taken before a session has any entry must replay everything the
 // session publishes afterwards.
 func TestPollBeforeFirstEventReplaysLaterEvents(t *testing.T) {
-	log := newTestSessionLog(t)
+	log := NewSessionLog()
 	start := log.ControlCursor("claude", "fresh")
 	page, err := log.Poll("claude", "fresh", "")
 	require.NoError(t, err)
@@ -125,21 +125,4 @@ func TestPollBeforeFirstEventReplaysLaterEvents(t *testing.T) {
 		assert.Equal(t, int64(1), next.Events[0].Seq)
 		assert.Equal(t, int64(3), next.Events[2].Seq)
 	}
-}
-
-func TestForgetSessionDropsIdleEntryOnly(t *testing.T) {
-	log := newTestSessionLog(t)
-	log.Publish("claude", "probe", testMessage(0))
-	log.BeginTurn("claude", "busy")
-	log.ForgetSession("claude", "probe")
-	log.ForgetSession("claude", "busy")
-	log.ForgetSession("claude", "unknown")
-
-	log.mu.Lock()
-	defer log.mu.Unlock()
-	_, probeKept := log.sessions[sessionLogKey{agentServer: "claude", sessionID: "probe"}]
-	_, busyKept := log.sessions[sessionLogKey{agentServer: "claude", sessionID: "busy"}]
-	assert.False(t, probeKept)
-	assert.True(t, busyKept, "a session with a turn in flight keeps its stream")
-	assert.Len(t, log.sessions, 1)
 }

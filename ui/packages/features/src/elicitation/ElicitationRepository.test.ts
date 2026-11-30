@@ -130,18 +130,6 @@ describe("ElicitationRepository", () => {
     expect(repo.isElicitationPending("tc-6")).toBe(true);
   });
 
-  it("detects pending elicitations for a session", () => {
-    const repo = new ElicitationRepository();
-    repo.register({
-      ...request("tc-7"),
-      sessionId: "session-1",
-      agentServer: "agent-a",
-    });
-
-    expect(repo.hasPendingForSession("session-1", "agent-a")).toBe(true);
-    expect(repo.hasPendingForSession("session-1", "agent-b")).toBe(false);
-  });
-
   it("scopes chat visibility to the tagged session", () => {
     const repo = new ElicitationRepository();
     repo.register({
@@ -155,6 +143,7 @@ describe("ElicitationRepository", () => {
     expect(repo.firstPendingForChat("session-2", "agent-a")).toBeUndefined();
     expect(repo.hasPendingForChat("session-2", "agent-a")).toBe(false);
     expect(repo.hasPendingForChat(null, null)).toBe(false);
+    expect(repo.hasPendingForChat("session-1", "agent-b")).toBe(false);
   });
 
   it("shows unattributed elicitations in every chat", () => {

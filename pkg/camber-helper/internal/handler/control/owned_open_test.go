@@ -143,7 +143,7 @@ func TestOwnedOpenConcurrentSend(t *testing.T) {
 	close(a.finish)
 	sent := make(chan View, 1)
 	go func() {
-		results <- d.WithSendSession(ctx, p.ConversationID, "", func(v View, _ *methods.ConversationContentBlock) error { sent <- v; return probeSend(ctx, d, v) })
+		results <- d.withSendSession(ctx, p.ConversationID, "", func(v View, _ *methods.ConversationContentBlock) error { sent <- v; return probeSend(ctx, d, v) })
 	}()
 	_, _, err := d.s.nav.OwnedHeadPage(ctx, p.ConversationID, 0, 1)
 	require.ErrorIs(t, err, acpnav.ErrOwnedNotFound)
@@ -173,9 +173,9 @@ func TestOwnedOpenDraftAndInspect(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, out.Binding)
 	assert.Empty(t, a.loads)
-	require.NoError(t, d.SwitchDraftAgent(ctx, p.ConversationID, "fixture-agent", "other"))
-	require.ErrorIs(t, d.SwitchDraftAgent(ctx, p.ConversationID, "fixture-agent", "late"), acpnav.ErrOwnedImportStale)
-	err = d.WithSendSession(ctx, p.ConversationID, "", func(v View, _ *methods.ConversationContentBlock) error {
+	require.NoError(t, d.switchDraftAgent(ctx, p.ConversationID, "fixture-agent", "other"))
+	require.ErrorIs(t, d.switchDraftAgent(ctx, p.ConversationID, "fixture-agent", "late"), acpnav.ErrOwnedImportStale)
+	err = d.withSendSession(ctx, p.ConversationID, "", func(v View, _ *methods.ConversationContentBlock) error {
 		assert.Equal(t, "other", v.AgentServer)
 		return nil
 	})
@@ -229,7 +229,7 @@ func TestOwnedAdoptEmptyDraftTitleAndRecency(t *testing.T) {
 	_, err = d.Open(ctx, p, "")
 	require.NoError(t, err)
 	check(agent, first)
-	require.NoError(t, d.SwitchDraftAgent(ctx, p.ConversationID, agent, "local"))
+	require.NoError(t, d.switchDraftAgent(ctx, p.ConversationID, agent, "local"))
 	check("local", now)
 }
 
@@ -284,7 +284,7 @@ func TestOwnedViewAfterHelperRestartDefersLoadUntilSend(t *testing.T) {
 	assert.Equal(t, []bool{false}, agent.loads)
 	agent.restoreTitle = "The full title the provider supplied when restoring the session"
 	close(agent.finish)
-	require.NoError(t, restarted.WithSendSession(ctx, p.ConversationID, "", func(v View, _ *methods.ConversationContentBlock) error {
+	require.NoError(t, restarted.withSendSession(ctx, p.ConversationID, "", func(v View, _ *methods.ConversationContentBlock) error {
 		return probeSend(ctx, restarted, v)
 	}))
 	assert.Equal(t, []bool{false, true}, agent.loads)
@@ -356,14 +356,14 @@ func TestOwnedHandoffReturnAndRejectedTarget(t *testing.T) {
 	stage("target")
 	stage("redirect")
 	stage("fixture-agent")
-	require.NoError(t, d.WithSendSession(ctx, id, "", func(v View, b *methods.ConversationContentBlock) error {
+	require.NoError(t, d.withSendSession(ctx, id, "", func(v View, b *methods.ConversationContentBlock) error {
 		assert.Equal(t, "native-17", v.SessionID)
 		assert.Nil(t, b)
 		return nil
 	}))
 	stage("target")
 	a.newErr = errors.New("target refused new")
-	err = d.WithSendSession(ctx, id, "", func(View, *methods.ConversationContentBlock) error { return fmt.Errorf("unexpected admission") })
+	err = d.withSendSession(ctx, id, "", func(View, *methods.ConversationContentBlock) error { return fmt.Errorf("unexpected admission") })
 	require.ErrorIs(t, err, a.newErr)
 	history, err := d.s.nav.GetConversationHistory(ctx, &methods.ACPNavGetConversationHistoryParams{ConversationID: id}, nil)
 	require.NoError(t, err)
@@ -371,7 +371,7 @@ func TestOwnedHandoffReturnAndRejectedTarget(t *testing.T) {
 	a.newErr = nil
 	denied := errors.New("target refused prompt")
 	a.promptErr = denied
-	err = d.WithSendSession(ctx, id, "", func(v View, b *methods.ConversationContentBlock) error {
+	err = d.withSendSession(ctx, id, "", func(v View, b *methods.ConversationContentBlock) error {
 		assert.Equal(t, "target", v.AgentServer)
 		assert.NotNil(t, b)
 		return probeSend(ctx, d, v)
@@ -382,11 +382,11 @@ func TestOwnedHandoffReturnAndRejectedTarget(t *testing.T) {
 	require.Len(t, history.Legs, 1)
 	assert.Equal(t, "native-17", history.Legs[0].SessionID)
 	assert.Equal(t, "session", history.Legs[0].TargetSessionID)
-	v, err := d.s.view(ctx, id, nil)
+	v, err := d.s.view(ctx, id)
 	require.NoError(t, err)
 	assert.Equal(t, "target", v.AgentServer)
 	assert.Equal(t, "Native history", v.Title)
-	require.NoError(t, d.WithSendSession(ctx, id, "", func(v View, b *methods.ConversationContentBlock) error { assert.Nil(t, b); return nil }))
+	require.NoError(t, d.withSendSession(ctx, id, "", func(v View, b *methods.ConversationContentBlock) error { assert.Nil(t, b); return nil }))
 }
 
 func TestOwnedHandoffStorageFailure(t *testing.T) {
@@ -407,7 +407,7 @@ func TestOwnedHandoffStorageFailure(t *testing.T) {
 	_, err = db.Exec(`CREATE TRIGGER reject_commit BEFORE INSERT ON conversation_events WHEN new.kind='handoffChanged' AND json_extract(new.data_json,'$.phase')='committed' BEGIN SELECT RAISE(ABORT,'commit failed'); END`)
 	require.NoError(t, err)
 	attempted := false
-	err = d.WithSendSession(ctx, id, "", func(View, *methods.ConversationContentBlock) error { attempted = true; return nil })
+	err = d.withSendSession(ctx, id, "", func(View, *methods.ConversationContentBlock) error { attempted = true; return nil })
 	require.ErrorContains(t, err, "commit failed")
 	assert.False(t, attempted)
 	b, revision, err := d.s.nav.OwnedImportBinding(ctx, id)
@@ -421,4 +421,18 @@ func TestOwnedHandoffStorageFailure(t *testing.T) {
 	history, err := d.s.nav.GetConversationHistory(ctx, &methods.ACPNavGetConversationHistoryParams{ConversationID: id}, nil)
 	require.NoError(t, err)
 	assert.Empty(t, history.Legs)
+}
+
+func (d *OwnedSessions) switchDraftAgent(ctx context.Context, id, expected, target string) error {
+	_, err := d.Open(ctx, methods.ConversationOpen{Intent: "draft", ConversationID: id, AgentServer: &target, ExpectedDraftAgentServer: &expected}, "")
+	return err
+}
+
+func (d *OwnedSessions) withSendSession(ctx context.Context, id, caller string, admit func(View, *methods.ConversationContentBlock) error) error {
+	release, err := d.s.lockConversation(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return d.prepareSendLocked(ctx, id, caller, nil, nil, admit)
 }

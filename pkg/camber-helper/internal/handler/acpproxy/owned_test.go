@@ -29,15 +29,20 @@ func TestOwnedCaptureBeforeSDKRewrite(t *testing.T) {
 		captured = append(captured, strings.TrimSpace(string(frame)))
 		return nil
 	})
-	reader := &compactionNotificationReader{input: bufio.NewReader(strings.NewReader(strings.Join([]string{compaction, request, extension}, "\n"))), capture: func(frame []byte) error { return h.captureOwnedFrame("agent", frame) }}
+	reader := h.ownedProcessReader("agent", &sessionConfigurationCache{}, bufio.NewReader(strings.NewReader(strings.Join([]string{compaction, request, extension}, "\n"))))
+	g, err := h.OwnedGeneration("agent")
+	require.NoError(t, err)
+	require.NoError(t, g.Bind("s", "chat", func() error { return nil }))
 	sdk, err := io.ReadAll(reader)
 	require.NoError(t, err)
 	assert.Contains(t, string(sdk), compactionTransportMethod)
 	release, err := h.beginSessionLoad(t.Context(), "agent", "s")
 	require.NoError(t, err)
-	require.NoError(t, h.captureOwnedFrame("agent", []byte(compaction)))
+	_, err = reader.accept([]byte(compaction))
+	require.NoError(t, err)
 	release()
-	require.NoError(t, h.captureOwnedFrame("agent", []byte(extension)))
+	_, err = reader.accept([]byte(extension))
+	require.NoError(t, err)
 	assert.Equal(t, []string{compaction, extension, extension}, captured)
 }
 

@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"maps"
 	"sync"
 	"sync/atomic"
@@ -91,7 +90,7 @@ func (h *Handler) OwnedGeneration(agent string) (*OwnedCaptureGeneration, error)
 // ownedProcessReader is the standalone SDK input. Unconfirmed session
 // notifications go only to seed staging. Passing them to the SDK here would
 // also update the incumbent's title, cached config and legacy session log.
-func (h *Handler) ownedProcessReader(agent string, cache *sessionConfigurationCache, input *bufio.Reader) io.Reader {
+func (h *Handler) ownedProcessReader(agent string, cache *sessionConfigurationCache, input *bufio.Reader) *ownedCaptureReader {
 	g := &OwnedCaptureGeneration{cache: cache}
 	if h.ownedDebug != nil {
 		g.agent, g.id, g.debug = agent, uuid.NewString(), h.ownedDebug

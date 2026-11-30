@@ -463,13 +463,7 @@ func toMethodsAgentServerBinaries(binaries map[string]acpproxy.AgentServerBinary
 	}
 	converted := map[string]methods.ACPAgentServerBinaryDistribution{}
 	for target, binary := range binaries {
-		converted[target] = methods.ACPAgentServerBinaryDistribution{
-			Archive: binary.Archive,
-			SHA256:  binary.SHA256,
-			Cmd:     binary.Cmd,
-			Args:    binary.Args,
-			Env:     binary.Env,
-		}
+		converted[target] = methods.ACPAgentServerBinaryDistribution(binary)
 	}
 	return converted
 }
@@ -480,27 +474,9 @@ func toProxyAgentServerBinaries(binaries map[string]methods.ACPAgentServerBinary
 	}
 	converted := map[string]acpproxy.AgentServerBinaryDistribution{}
 	for target, binary := range binaries {
-		converted[target] = acpproxy.AgentServerBinaryDistribution{
-			Archive: binary.Archive,
-			SHA256:  binary.SHA256,
-			Cmd:     binary.Cmd,
-			Args:    binary.Args,
-			Env:     binary.Env,
-		}
+		converted[target] = acpproxy.AgentServerBinaryDistribution(binary)
 	}
 	return converted
-}
-
-type conversationWriter interface {
-	Path() string
-	Call(context.Context, ownedwriter.Request) (json.RawMessage, error)
-	Close() error
-}
-
-type electConversationWriter func(string, ownedwriter.Start) (conversationWriter, error)
-
-func electDesktopWriter(path string, start ownedwriter.Start) (conversationWriter, error) {
-	return ownedwriter.Open(path, start)
 }
 
 type desktopConversations struct {
@@ -517,7 +493,7 @@ type desktopConversations struct {
 	primary          *PrimaryConversationStreams
 	paired           *remoteaccess.OwnedStreamRegistry
 	instance         string
-	writer           conversationWriter
+	writer           *ownedwriter.Writer
 	cancel           context.CancelFunc
 }
 
@@ -537,11 +513,9 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, versi
 	}
 	mode := &desktopConversations{overviewDone: make(chan struct{}), primary: NewPrimaryConversationStreams(lifetime), paired: remoteaccess.NewOwnedStreamRegistry(), instance: instance, cancel: cancel}
 	ready := make(chan struct{})
-	writer, err := h.electWriter(path, func(canonical string) (ownedwriter.Dispatch, func(), error) {
-		// The initial leader opens the store under the election lock. A
-		// promoted peer already holds its read handle on the same database.
-		err := h.ensureNavStore(lifetime, canonical, func(ctx context.Context, path string) (*acpnav.Store, error) {
-			store, err := acpnav.OpenOwned(ctx, path)
+	ensureStore := func(ctx context.Context, path string, open func(context.Context, string) (*acpnav.Store, error)) error {
+		return h.ensureNavStore(ctx, path, func(ctx context.Context, path string) (*acpnav.Store, error) {
+			store, err := open(ctx, path)
 			if err != nil {
 				return nil, err
 			}
@@ -553,6 +527,11 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, versi
 			mode.capability = methods.NewConversationCapability(id)
 			return store, nil
 		})
+	}
+	writer, err := ownedwriter.Open(path, func(canonical string) (ownedwriter.Dispatch, func(), error) {
+		// The initial leader opens the store under the election lock. A
+		// promoted peer already holds its read handle on the same database.
+		err := ensureStore(lifetime, canonical, acpnav.OpenOwned)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -665,19 +644,7 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, versi
 	}
 	mode.writer = writer
 	if !h.acpNavHandler.HasStore() {
-		err = h.ensureNavStore(host.Context, writer.Path(), func(ctx context.Context, path string) (*acpnav.Store, error) {
-			store, err := acpnav.OpenOwnedPeer(ctx, path)
-			if err != nil {
-				return nil, err
-			}
-			id, err := store.OwnedStoreID(ctx)
-			if err != nil {
-				_ = store.Close()
-				return nil, err
-			}
-			mode.capability = methods.NewConversationCapability(id)
-			return store, nil
-		})
+		err = ensureStore(host.Context, writer.Path(), acpnav.OpenOwnedPeer)
 	}
 	if err == nil && h.remoteAccess != nil {
 		err = h.remoteAccess.ConfigureOwnedStreams(mode.paired, mode.capability)

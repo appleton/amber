@@ -174,7 +174,7 @@ func TestSpawnConflictingValuesClosesPreparedSession(t *testing.T) {
 	assert.Equal(t, []string{"new", "close:cancel"}, agent.calls)
 	agent.mu.Unlock()
 	digest := sha256.Sum256([]byte("parent\x00conflict"))
-	child, err := s.view(context.Background(), "child-"+hex.EncodeToString(digest[:16]), nil)
+	child, err := s.view(context.Background(), "child-"+hex.EncodeToString(digest[:16]))
 	require.NoError(t, err)
 	assert.Equal(t, "failed", child.Status)
 	assert.Contains(t, child.Error, "conflicting values")
@@ -272,7 +272,7 @@ func TestRestoreJudgesSavedSelectionsAgainstLoadedSchema(t *testing.T) {
 				assert.Equal(t, []string{"load", "close"}, agent.callList(), "loaded to read the schema, then closed without applying or prompting")
 				_, _, live := agent.SessionConfiguration("test", "parent-session")
 				assert.False(t, live, "no loaded session is left behind")
-				parent, viewErr := s.view(context.Background(), "parent", nil)
+				parent, viewErr := s.view(context.Background(), "parent")
 				require.NoError(t, viewErr)
 				assert.NotEqual(t, "running", parent.Status)
 				assert.JSONEq(t, tc.metadata, string(parent.Metadata), "saved selections untouched")
@@ -311,7 +311,7 @@ func TestSavedBypassJudgedByRecordedSchemaBeforeLoading(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, agent := schemaFixture(t, tc.schema, tc.metadata)
-			v, err := s.view(context.Background(), "parent", nil)
+			v, err := s.view(context.Background(), "parent")
 			require.NoError(t, err)
 			v.ConfigOptions = json.RawMessage(tc.schema)
 			require.NoError(t, s.save(context.Background(), v))
@@ -426,7 +426,7 @@ func TestModelSwitchRelabellingModeNeedsProof(t *testing.T) {
 			assert.Equal(t, []string{"load", "set:model", "close"}, agent.callList())
 			_, _, live := agent.SessionConfiguration("test", "parent-session")
 			assert.False(t, live, "no loaded session is left behind")
-			parent, viewErr := s.view(context.Background(), "parent", nil)
+			parent, viewErr := s.view(context.Background(), "parent")
 			require.NoError(t, viewErr)
 			assert.JSONEq(t, saved, string(parent.Metadata), "saved selections untouched")
 		}

@@ -28,25 +28,6 @@ const (
 	pairedSubscriptionID = "3354b522-3201-4fae-bf50-76a3e339a974"
 )
 
-func TestPairedFlagOffBootstrap(t *testing.T) {
-	h := newHarness(t)
-	h.pairAndLogin()
-	resp := h.get("/api/ws-ticket")
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	var body map[string]string
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	assert.Len(t, body, 1)
-	assert.NotEmpty(t, body["ticket"])
-
-	conn, _ := h.dialWS()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	var result map[string]string
-	require.NoError(t, conn.Call(ctx, methods.ACPNavListMethod, struct{}{}, &result))
-	assert.Equal(t, methods.ACPNavListMethod, result["echo"])
-}
-
 func TestPairedOwnedSocketIsolation(t *testing.T) {
 	streams := NewOwnedStreamRegistry()
 	started := make(chan string, 4)
@@ -101,7 +82,6 @@ func TestPairedOwnedSocketIsolation(t *testing.T) {
 	// cannot reach either socket through the hub, even if published by mistake.
 	broadcast := pairedDelivery("broadcast", 4, methods.ConversationKindTurnStarted)
 	h.server.opts.Hub.NotifyAll(methods.ConversationDidAppendMethod, broadcast)
-	h.server.opts.Hub.NotifyRemotes(methods.ConversationDidAppendMethod, broadcast)
 	wrapped := h.server.opts.Hub.WrapNotify(firstOrigin, func(context.Context, string, any) error {
 		primaryDeliveries.Add(1)
 		return nil
@@ -289,13 +269,8 @@ type pairedOwnedHarness struct{ *testHarness }
 
 func newPairedOwnedHarness(t *testing.T, streams *OwnedStreamRegistry, dispatch DispatchFunc) pairedOwnedHarness {
 	t.Helper()
-	h := newHarness(t)
-	require.NoError(t, h.server.ConfigureOwnedStreams(streams, methods.NewConversationCapability(pairedStoreID)))
+	h := newHarnessWithStreams(t, streams)
 	h.server.opts.Dispatch = dispatch
-	// The HTTP listener is owned by the existing httptest harness.
-	h.server.mu.Lock()
-	h.server.enabled = true
-	h.server.mu.Unlock()
 	t.Cleanup(func() { assert.NoError(t, h.server.Disable()) })
 	unauth := h.get("/api/ws-ticket")
 	defer unauth.Body.Close()

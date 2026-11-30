@@ -41,8 +41,8 @@ type ownedReplayAttempt struct {
 	err               error
 }
 
-func (h *Handler) ownedReplayIO(agent string, cache *sessionConfigurationCache, input *bufio.Reader, writer io.Writer) (*ownedReplayTransport, io.Reader, io.Writer) {
-	reader := h.ownedProcessReader(agent, cache, input).(*ownedCaptureReader)
+func (h *Handler) ownedReplayIO(agent string, cache *sessionConfigurationCache, input *bufio.Reader, writer io.Writer) (*ownedReplayTransport, *ownedCaptureReader, io.Writer) {
+	reader := h.ownedProcessReader(agent, cache, input)
 	generation, _ := h.OwnedGeneration(agent)
 	t := &ownedReplayTransport{generation: generation}
 	generation.mu.Lock()

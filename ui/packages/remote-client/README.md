@@ -14,7 +14,7 @@ and theming UI; nothing in here renders anything.
 | `deviceSession.ts` | Exchanges the persisted device token for a new session cookie after expiry.                                  |
 | `remoteHost.ts`    | Connects shared webview requests, helper notifications and terminal reattachment to the paired socket.       |
 
-The device token lives in browser local storage. The helper owns navigation and conversation history. The phone obtains a ticket from `/api/ws-ticket` and presents the conversation protocol version when opening `/api/ws`. A stale paired client receives HTTP 426. Reconnect resumes conversation subscriptions from their cursors and reattaches terminals.
+The device token lives in browser local storage. The helper owns navigation and conversation history. The phone obtains a ticket from `/api/ws-ticket` and presents the conversation protocol version when opening `/api/ws`. An authenticated client with an incompatible conversation protocol receives HTTP 426. Reconnect resumes conversation subscriptions from their cursors and reattaches terminals.
 
 ## Stripping the feature
 

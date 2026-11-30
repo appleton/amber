@@ -225,28 +225,6 @@ func (s *Store) GetDefaultAgentServerPinned(ctx context.Context) (bool, error) {
 	return false, nil
 }
 
-func (s *Store) SetDefaultAgentServer(ctx context.Context, agentServer string) error {
-	agentServer = strings.TrimSpace(normalizeAgentServerName(agentServer))
-	if agentServer == "" {
-		_, err := s.db.ExecContext(ctx, `DELETE FROM metadata WHERE key = ?`, defaultAgentServerKey)
-		if err != nil {
-			return fmt.Errorf("clearing default agent server: %w", err)
-		}
-		return nil
-	}
-	_, err := s.db.ExecContext(ctx, `
-INSERT INTO metadata(key, value)
-VALUES (?, ?)
-ON CONFLICT(key) DO UPDATE SET value = excluded.value
-`, defaultAgentServerKey, agentServer)
-	if err != nil {
-		return fmt.Errorf("setting default agent server: %w", err)
-	}
-	return nil
-}
-
-// GetFileOpener returns the user's preferred desktop file opener id, or an empty
-// string when no explicit choice has been persisted.
 func (s *Store) GetFileOpener(ctx context.Context) (string, error) {
 	var fileOpener string
 	err := s.db.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = ?`, fileOpenerKey).Scan(&fileOpener)
@@ -421,7 +399,7 @@ func (s *Store) SetAgentServers(ctx context.Context, agentServers methods.ACPAge
 	if err != nil {
 		return fmt.Errorf("starting tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_servers`); err != nil {
 		return fmt.Errorf("clearing agent servers: %w", err)
@@ -437,12 +415,8 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value
 		return fmt.Errorf("recording agent server seed marker: %w", err)
 	}
 	if defaultAgentServer != nil {
-		agentServer := strings.TrimSpace(normalizeAgentServerName(*defaultAgentServer))
-		if agentServer == "" {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM metadata WHERE key = ?`, defaultAgentServerKey); err != nil {
-				return fmt.Errorf("clearing default agent server: %w", err)
-			}
-		} else if _, err := tx.ExecContext(ctx, `
+		agentServer := normalizeAgentServerName(*defaultAgentServer)
+		if _, err := tx.ExecContext(ctx, `
 INSERT INTO metadata(key, value)
 VALUES (?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value
@@ -454,10 +428,7 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value
 }
 
 func (s *Store) GetConfigCache(ctx context.Context, agentServer string) (*methods.ACPNavConfigCacheEntry, error) {
-	agentServer = strings.TrimSpace(normalizeAgentServerName(agentServer))
-	if agentServer == "" {
-		return nil, fmt.Errorf("agentServer is required")
-	}
+	agentServer = normalizeAgentServerName(agentServer)
 
 	var entry methods.ACPNavConfigCacheEntry
 	var configOptionsJSON, modesJSON, availableCommandsJSON, promptCapabilitiesJSON, agentInfoJSON string
@@ -489,10 +460,7 @@ WHERE agent_server = ?
 }
 
 func (s *Store) UpsertConfigCache(ctx context.Context, entry methods.ACPNavUpsertConfigCacheParams) (*methods.ACPNavConfigCacheEntry, error) {
-	agentServer := strings.TrimSpace(normalizeAgentServerName(entry.AgentServer))
-	if agentServer == "" {
-		return nil, fmt.Errorf("agentServer is required")
-	}
+	agentServer := normalizeAgentServerName(entry.AgentServer)
 	configOptionsJSON := rawJSONOrDefault(entry.ConfigOptions, "[]")
 	modesJSON := rawJSONOrDefault(entry.Modes, "null")
 	availableCommandsJSON := rawJSONOrDefault(entry.AvailableCommands, "[]")
@@ -545,7 +513,7 @@ func (s *Store) SeedAgentServersIfNeeded(ctx context.Context, agentServers metho
 	if err != nil {
 		return fmt.Errorf("starting tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	if err := insertAgentServers(ctx, tx, normalized); err != nil {
 		return err
@@ -566,7 +534,7 @@ func (s *Store) UpsertProject(ctx context.Context, p methods.ACPNavUpsertProject
 	if err != nil {
 		return methods.ACPNavProject{}, fmt.Errorf("starting tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 	if parent != nil {
 		if err := s.upsertProjectTx(ctx, tx, *parent, now); err != nil {
 			return methods.ACPNavProject{}, err
@@ -715,7 +683,7 @@ func (s *Store) ReorderProjects(ctx context.Context, paths []string) error {
 	if err != nil {
 		return fmt.Errorf("starting project reorder: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	now := nowString()
 	for index, path := range paths {
@@ -755,7 +723,7 @@ func (s *Store) ReorderWorktrees(ctx context.Context, parentPath string, paths [
 	if err != nil {
 		return fmt.Errorf("starting worktree reorder: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	now := nowString()
 	for index, path := range paths {
@@ -1441,7 +1409,7 @@ func (s *Store) PrepareConversationHandoff(ctx context.Context, params methods.A
 	if err != nil {
 		return fmt.Errorf("starting conversation handoff: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	var existingConversationID, existingSourceAgentServer, existingSourceSessionID, existingTargetAgentServer string
 	var existingCommitted int
@@ -1512,21 +1480,6 @@ WHERE conversation_legs.committed = 0
 	return nil
 }
 
-func (s *Store) AbortConversationHandoff(ctx context.Context, handoffID string) error {
-	handoffID = strings.TrimSpace(handoffID)
-	if handoffID == "" {
-		return nil
-	}
-	_, err := s.db.ExecContext(ctx, `
-DELETE FROM conversation_legs
-WHERE handoff_id = ? AND committed = 0
-`, handoffID)
-	if err != nil {
-		return fmt.Errorf("aborting conversation handoff: %w", err)
-	}
-	return nil
-}
-
 func (s *Store) BindConversationSessionHandoff(ctx context.Context, conversationID, agentServer, sessionID, cwd, handoffID string) error {
 	conversationID = strings.TrimSpace(conversationID)
 	agentServer = strings.TrimSpace(agentServer)
@@ -1540,7 +1493,7 @@ func (s *Store) BindConversationSessionHandoff(ctx context.Context, conversation
 	if err != nil {
 		return fmt.Errorf("starting handoff binding: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	var sourceAgentServer, sourceSessionID, targetAgentServer, targetSessionID string
 	var committed int
@@ -1725,7 +1678,7 @@ func (s *Store) RestoreConversation(ctx context.Context, c methods.ACPNavConvers
 	if err != nil {
 		return fmt.Errorf("starting tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	now := nowString()
 	if c.WorkspacePath != ideWorkspacePath && c.WorkspacePath != chatWorkspacePath {
@@ -1801,7 +1754,7 @@ func (s *Store) RemoveProject(ctx context.Context, path string) error {
 	if err != nil {
 		return fmt.Errorf("starting tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx, `
 DELETE FROM conversations
@@ -1875,7 +1828,7 @@ func (s *Store) removeWorktree(ctx context.Context, path string, force bool) err
 	if err != nil {
 		return fmt.Errorf("starting tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	// Conversations with an agent-side session survive worktree removal:
 	// archive them under the parent project so they stay reachable from the
@@ -1935,11 +1888,6 @@ WHERE workspace_path = ?3 AND session_id != ''
 	return nil
 }
 
-func (s *Store) ArchiveConversation(ctx context.Context, workspacePath, conversationID, agentServer, sessionID string) error {
-	_, _, err := s.archiveConversation(ctx, workspacePath, conversationID, agentServer, sessionID)
-	return err
-}
-
 // archiveConversation archives the matching conversations and cascades to
 // the sub-agents rendered under them. It returns the ids it archived directly
 // and the ids the cascade archived.
@@ -1951,7 +1899,7 @@ func (s *Store) archiveConversation(ctx context.Context, workspacePath, conversa
 	if err != nil {
 		return nil, nil, fmt.Errorf("starting tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	// Archiving is idempotent: an already-archived conversation succeeds, so
 	// racing archive callers (UI cascade vs. helper cascade) never error.
@@ -2053,7 +2001,7 @@ func (s *Store) deleteConversations(ctx context.Context, where string, args ...a
 	if err != nil {
 		return fmt.Errorf("starting conversation deletion: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	rows, err := tx.QueryContext(ctx, `
 SELECT id, workspace_path, cwd
@@ -2317,9 +2265,6 @@ func normalizeAgentServers(agentServers methods.ACPAgentServers) (methods.ACPAge
 	normalized := methods.ACPAgentServers{}
 	for name, cfg := range agentServers {
 		name = normalizeAgentServerName(name)
-		if name == "" {
-			return nil, fmt.Errorf("agent server name is required")
-		}
 		cfg.Command = strings.TrimSpace(cfg.Command)
 		// The built-in camber agent may have no command; acpproxy
 		// resolves it at process start. Its entry still needs to be

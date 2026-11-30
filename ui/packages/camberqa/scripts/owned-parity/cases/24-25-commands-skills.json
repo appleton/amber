@@ -1,6 +1,5 @@
 {
   "id": "24-25-commands-skills",
-  "inventory": [24, 25],
   "files": {
     "workspace/.claude/skills/fixture-skill/SKILL.md": "---\nname: fixture-skill\ndescription: A synthetic installed skill\n---\nFixture skill body.\n"
   },
@@ -27,23 +26,13 @@
     },
     {
       "action": "call",
-      "off": {
-        "method": "camber/acp/session/set_mode",
-        "params": {
-          "agentServer": "$agentServer",
-          "sessionId": "$sessionId",
-          "modeId": "plan"
-        }
-      },
-      "owned": {
-        "method": "configure",
-        "driver": true,
-        "params": {
-          "conversationId": "$conversationId",
-          "commandId": "$uuid",
-          "expectedLeg": "$legId",
-          "modeId": "plan"
-        }
+      "method": "configure",
+      "driver": true,
+      "params": {
+        "conversationId": "$conversationId",
+        "commandId": "$uuid",
+        "expectedLeg": "$legId",
+        "modeId": "plan"
       }
     },
     {
@@ -62,8 +51,7 @@
             }
           ]
         }
-      },
-      "record": true
+      }
     },
     {
       "action": "prompt",

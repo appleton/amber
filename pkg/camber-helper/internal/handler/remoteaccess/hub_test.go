@@ -162,22 +162,3 @@ func TestNotifyAllReachesPrimaryAndEveryRemote(t *testing.T) {
 		assert.Equal(t, methods.ConversationOverviewDidChangeMethod, got[0].method)
 	}
 }
-
-func TestNotifyRemotesSkipsPrimary(t *testing.T) {
-	hub := NewHub()
-
-	primary := newRecordedNotify(1)
-	hub.SetPrimary(primary.fn)
-	remote := newRecordedNotify(1)
-	unregister := hub.RegisterRemote("remote:a", remote.fn, nil)
-	defer unregister()
-
-	hub.NotifyRemotes("camber/test", map[string]any{"enabled": true})
-
-	got := remote.wait(t, 1)
-	require.Len(t, got, 1)
-	assert.Equal(t, "camber/test", got[0].method)
-	primary.mu.Lock()
-	defer primary.mu.Unlock()
-	assert.Empty(t, primary.calls)
-}

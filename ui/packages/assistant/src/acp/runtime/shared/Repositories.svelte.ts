@@ -43,7 +43,7 @@ import { initializeStatefulModule as initializeHelperApi } from "@camber/helpera
 import { onDestroy, onMount } from "svelte";
 import { get } from "svelte/store";
 
-import { createOwnedSessionRepository, sessionMethods } from "@camber/features/acp/owned";
+import { OwnedSessionRepository, sessionMethods } from "@camber/features/acp/owned";
 import { acpDebugRPCHandlers } from "../../../lib/rpc/acpDebugRPC";
 import { createHelperApiClient, rpc } from "../../../lib/rpc/client";
 import { installDebugRPC } from "../../../lib/rpc/debugRPC";
@@ -131,7 +131,7 @@ export class Repositories {
       loadLocalDump: (entries, agent) => this.acpRepo.loadDebugDump(entries, agent),
       reportError: (error) => console.error("Conversation capture failed", error),
     });
-    const repo = createOwnedSessionRepository({
+    const repo = new OwnedSessionRepository({
       draftTitleReset: (id) => this.acpConversationRepo.draftTitleReset(id),
       port: {
         storeId: conversationCapability.storeId,
@@ -200,7 +200,6 @@ export class Repositories {
     setACPHostStateStore(appState);
     setACPHostActions({ trackClick });
 
-    this.acpRepo.agents.setHelperApiClient(this.helperApiClient);
     setACPConnectionPoolContext(this.acpConnectionPool);
     onACPDebugReady?.(debug);
 

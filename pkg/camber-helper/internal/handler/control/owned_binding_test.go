@@ -174,7 +174,7 @@ func TestOwnedBindingRestore(t *testing.T) {
 	s.SetupOwned(ctx)
 	require.NoError(t, s.RecoverOwned(ctx))
 	require.NoError(t, s.captureOwned("test", "session", json.RawMessage(finalFrame)))
-	v, err := s.view(ctx, "demo", s.owned.g)
+	v, err := s.view(ctx, "demo")
 	require.NoError(t, err)
 	require.NoError(t, s.restoreOwnedBinding(ctx, &v))
 	require.NoError(t, s.restoreOwnedBinding(ctx, &v))

@@ -19,6 +19,17 @@ type Caller interface {
 	Call(context.Context, string, any) (json.RawMessage, error)
 }
 
+type commandKit struct {
+	// Group returns the named top-level group, creating it if needed.
+	Group func(name, summary string) *cobra.Command
+	// Add registers a subcommand that dispatches the named control action with
+	// the arguments build returns, and prints the result.
+	Add func(parent *cobra.Command, use, summary, action string, args cobra.PositionalArgs, build func(*cobra.Command, []string) (map[string]any, error)) *cobra.Command
+	// ChatArgs resolves a conversation ID from the first positional argument or
+	// CAMBER_CONVERSATION_ID, as {"conversationId": id}.
+	ChatArgs func(*cobra.Command, []string) (map[string]any, error)
+}
+
 // NewCommand builds the CLI without starting or owning an agent process.
 func NewCommand() *cobra.Command { return NewCommandWithClient(&Client{}) }
 
@@ -45,10 +56,7 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 		if !json.Valid(value) {
 			return errors.New("desktop returned invalid JSON")
 		}
-		if jsonOutput {
-			return writeJSON(cmd.OutOrStdout(), value, false)
-		}
-		return writeJSON(cmd.OutOrStdout(), value, true)
+		return writeJSON(cmd.OutOrStdout(), value, !jsonOutput)
 	}
 	dispatch := func(cmd *cobra.Command, name string, args map[string]any) (json.RawMessage, error) {
 		params := map[string]any{"command": name, "args": args}
@@ -74,21 +82,13 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 			return emit(cmd, value)
 		}
 	}
-	empty := func(*cobra.Command, []string) (map[string]any, error) { return map[string]any{}, nil }
 	add := func(parent *cobra.Command, use, summary, name string, args cobra.PositionalArgs, build func(*cobra.Command, []string) (map[string]any, error)) *cobra.Command {
 		cmd := &cobra.Command{Use: use, Short: summary, Args: args, RunE: run(name, build)}
 		parent.AddCommand(cmd)
 		return cmd
 	}
 	group := func(name, summary string) *cobra.Command {
-		for _, existing := range root.Commands() {
-			if existing.Name() == name {
-				return existing
-			}
-		}
-		cmd := &cobra.Command{Use: name, Short: summary}
-		root.AddCommand(cmd)
-		return cmd
+		return subcommand(root, name, summary)
 	}
 	chatArgs := func(cmd *cobra.Command, args []string) (map[string]any, error) {
 		id := os.Getenv("CAMBER_CONVERSATION_ID")
@@ -127,7 +127,7 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 		return map[string]any{"conversationId": os.Getenv("CAMBER_CONVERSATION_ID"), "projectPath": os.Getenv("CAMBER_PROJECT_PATH"), "workspacePath": os.Getenv("CAMBER_WORKSPACE_PATH")}, nil
 	})
 	actions := group("actions", "Discover registered desktop actions")
-	add(actions, "list", "List supported actions", "actions.list", cobra.NoArgs, empty)
+	add(actions, "list", "List supported actions", "actions.list", cobra.NoArgs, noActionArgs)
 	add(actions, "describe ACTION", "Inspect an action's contract", "actions.describe", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) (map[string]any, error) {
 		return map[string]any{"name": args[0]}, nil
 	})
@@ -146,7 +146,7 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 	do.Flags().StringVar(&actionInput, "input", "{}", "JSON argument object, @file, or @- for stdin")
 	root.AddCommand(do)
 	agents := group("agents", "Discover, install and configure agents")
-	add(agents, "list", "List available agents", "agents.list", cobra.NoArgs, empty)
+	add(agents, "list", "List available agents", "agents.list", cobra.NoArgs, noActionArgs)
 	agentArgs := func(cmd *cobra.Command, args []string) (map[string]any, error) {
 		return map[string]any{"agentServer": args[0], "workspacePath": getPath(cmd, "workspace")}, nil
 	}
@@ -157,7 +157,7 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 	options := add(agentConfig, "options AGENT", "Discover option schemas, allowed values, and defaults", "agents.config.options", cobra.ExactArgs(1), agentArgs)
 	options.Flags().String("workspace", "", "Workspace path used for session-specific options")
 	projects := group("projects", "List, add and remove projects")
-	add(projects, "list", "List projects", "projects.list", cobra.NoArgs, empty)
+	add(projects, "list", "List projects", "projects.list", cobra.NoArgs, noActionArgs)
 	worktrees := group("worktrees", "Inspect and manage project worktrees")
 	listWorktrees := add(worktrees, "list", "List project worktrees", "worktrees.list", cobra.NoArgs, func(cmd *cobra.Command, args []string) (map[string]any, error) {
 		return map[string]any{"projectPath": getPath(cmd, "project")}, nil
@@ -266,9 +266,21 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 		_ = subagent.Flags().MarkHidden(name)
 	}
 	newChat := add(chat, "new", "Create an independent conversation in a workspace, project, or new worktree", "chat.new", cobra.NoArgs, func(cmd *cobra.Command, args []string) (map[string]any, error) {
+		asChat, _ := cmd.Flags().GetBool("chat")
+		if asChat {
+			for _, name := range []string{"workspace", "worktree", "project", "new-worktree"} {
+				if cmd.Flags().Changed(name) {
+					return nil, fmt.Errorf("chat new --chat creates a chat in the Chats section and does not accept --%s", name)
+				}
+			}
+		}
 		input, err := creationTask(cmd)
 		if err != nil {
 			return nil, err
+		}
+		if asChat {
+			input["workspacePath"] = chatWorkspace
+			return input, nil
 		}
 		worktree := getString(cmd, "new-worktree")
 		project := getPath(cmd, "project")
@@ -282,6 +294,7 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 		return input, nil
 	})
 	creationFlags(newChat)
+	newChat.Flags().Bool("chat", false, "Create the conversation in the Chats section instead of a workspace")
 	newChat.Flags().String("workspace", "", "Existing registered workspace path")
 	newChat.Flags().String("worktree", "", "Alias for --workspace")
 	newChat.Flags().String("project", "", "Registered project path (default $CAMBER_PROJECT_PATH with --new-worktree)")
@@ -291,11 +304,7 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 		if len(args) > 0 {
 			parent = args[0]
 		}
-		cfg, err := configuration(cmd, nil)
-		if err != nil {
-			return nil, err
-		}
-		text, err := readText(getString(cmd, "text"), cmd.InOrStdin())
+		input, err := creationTask(cmd)
 		if err != nil {
 			return nil, err
 		}
@@ -305,17 +314,17 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 			// --project a child stays in its parent's workspace.
 			project = ""
 		}
-		return map[string]any{"parentId": parent, "agentServer": getString(cmd, "agent"), "workspacePath": getPath(cmd, "workspace"), "projectPath": project, "worktreeName": getString(cmd, "new-worktree"), "config": cfg, "model": getString(cmd, "model"), "effort": getString(cmd, "effort"), "mode": getString(cmd, "mode"), "text": text, "requestId": getString(cmd, "request-id")}, nil
+		input["parentId"] = parent
+		input["workspacePath"] = getPath(cmd, "workspace")
+		input["projectPath"] = project
+		input["worktreeName"] = getString(cmd, "new-worktree")
+		return input, nil
 	})
-	configFlags(spawn)
-	spawn.Flags().String("agent", "", "Destination agent ID")
+	creationFlags(spawn)
 	spawn.Flags().String("workspace", "", "Existing workspace path")
 	spawn.Flags().String("worktree", "", "Alias for --workspace")
 	spawn.Flags().String("project", os.Getenv("CAMBER_PROJECT_PATH"), "Project path")
 	spawn.Flags().String("new-worktree", "", "New worktree name")
-	spawn.Flags().String("text", "", "Initial prompt, @file, or @- for stdin")
-	spawn.Flags().String("request-id", "", "Caller-supplied request ID")
-	spawn.Flags().String("idempotency-key", "", "Alias for --request-id")
 	for _, name := range []string{"send", "steer"} {
 		command := &cobra.Command{Use: name + " [CHAT]", Short: "Submit a prompt to an existing conversation", Args: cobra.MaximumNArgs(1)}
 		command.Flags().String("text", "", "Prompt text, @file, or @- for stdin")
@@ -450,10 +459,11 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 	}}
 	skill.AddCommand(show)
 	addInstallCommands(root, skill, emit)
-	kit := CommandKit{Root: root, Group: group, Add: add, ChatArgs: chatArgs}
-	for _, extension := range commandExtensions {
-		extension(kit)
-	}
+	kit := commandKit{Group: group, Add: add, ChatArgs: chatArgs}
+	addManageCommands(kit)
+	addAgentToolCommands(kit)
+	addMCPCommands(kit)
+	addSkillsAndModelsCommands(kit)
 	root.AddCommand(newAttachCommand())
 	return root
 }

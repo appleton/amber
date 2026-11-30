@@ -81,7 +81,7 @@ func TestChatDeleteRequiresConfirmationAndSupport(t *testing.T) {
 	out, err := dispatchRaw(s, "", "chat.delete", map[string]any{"conversationId": "parent", "confirm": true}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, true, out["deleted"])
-	_, err = s.view(context.Background(), "parent", nil)
+	_, err = s.view(context.Background(), "parent")
 	require.Error(t, err)
 	assert.Equal(t, []string{"parent-session"}, agent.deletedSessions())
 	assert.Equal(t, []string{"parent-session"}, agent.cancelledTurns(), "a control delete always cancels a running turn first")
@@ -325,7 +325,7 @@ func desktopContext(call func(method string, params any)) *glsp.Context {
 
 func mustView(t *testing.T, s *Service, id string) View {
 	t.Helper()
-	v, err := s.view(context.Background(), id, nil)
+	v, err := s.view(context.Background(), id)
 	require.NoError(t, err)
 	return v
 }

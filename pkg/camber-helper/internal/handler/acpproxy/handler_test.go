@@ -385,9 +385,6 @@ func TestMethodsRequireInitialization(t *testing.T) {
 	_, err = h.LoadSession(context.Background(), &methods.ACPLoadSessionParams{}, gCtx)
 	require.ErrorContains(t, err, "call initialize first")
 
-	_, err = h.ResumeSession(context.Background(), &methods.ACPResumeSessionParams{}, gCtx)
-	require.ErrorContains(t, err, "call initialize first")
-
 	_, err = h.ListSessions(context.Background(), &methods.ACPListSessionsParams{}, gCtx)
 	require.ErrorContains(t, err, "call initialize first")
 

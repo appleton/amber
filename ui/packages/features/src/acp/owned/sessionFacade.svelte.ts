@@ -1,9 +1,7 @@
-import type { ContentBlock } from "@agentclientprotocol/sdk";
 import type {
   ConversationAck,
   ConversationBinding,
   ConversationEventV2,
-  ConversationNewSessionMeta,
   ConversationOpen,
   ConversationUpdateQueueAction,
   ConversationUpdateQueueDispatchPolicy,
@@ -48,6 +46,7 @@ import type { UserMessage } from "../types";
 import { ACP_CHAT_WORKSPACE_PATH } from "../workspaceScope";
 import type { OwnedDebug } from "./debug";
 import { sessionRow } from "./sessionEvents";
+import { draftScope, firstPrompt } from "./sessionHost";
 import { SessionProjection } from "./sessionProjection.svelte";
 import { SessionStream } from "./sessionStream.svelte";
 import { prepareContent, type SessionTransport } from "./sessionTransport";
@@ -71,16 +70,8 @@ export interface SessionServices {
   agents: PublicAgentRepository;
   emitter: EventTarget;
   localCompletion(binding: ConversationBinding, seq: number): void;
+  isClaudeAgent?: (agent: string) => boolean;
   permissions(sessionId: string, agent: string): ACPPendingPermissionRequest[];
-  draftScope?(
-    cwd: string,
-    isChat: boolean,
-  ): Pick<ConversationOpen, "workspace" | "workingDirectories">;
-  firstPrompt?(
-    session: PublicSession,
-    content: ContentBlock[],
-    newSessionMeta?: Record<string, unknown>,
-  ): Promise<{ content: ContentBlock[]; newSessionMeta?: ConversationNewSessionMeta }>;
 }
 
 export class OwnedChatSession implements PublicSession {
@@ -102,8 +93,8 @@ export class OwnedChatSession implements PublicSession {
       void this.open().catch(() => {});
   }
   readonly conversationId: string;
-  private draftAgent = $state("");
-  private draftCwd = $state("");
+  private readonly draftAgent: string;
+  private readonly draftCwd: string;
   isChat = $state(false);
   isSending = $state(false);
   promptFocusRequested = $state(false);
@@ -163,8 +154,6 @@ export class OwnedChatSession implements PublicSession {
         this.localQueue.clear();
         this.failedDraft = null;
         this.attempts.clear();
-        this.commands.clear();
-        this.repeats.clear();
         this.model = new SessionProjection();
         this.model.setVisible(this.transcriptVisible);
         this.staging = null;
@@ -227,8 +216,10 @@ export class OwnedChatSession implements PublicSession {
     }
     if (row.kind === "userMessage" || row.kind === "queueChanged") {
       const attempt = this.attempts.get(row.data.commandId);
-      if (row.kind === "queueChanged" && row.data.action === "added" && attempt)
+      if (row.kind === "queueChanged" && row.data.action === "added" && attempt) {
+        attempt.queued = true;
         this.localQueue.add(row.data.commandId);
+      }
       if (row.kind === "queueChanged" && row.data.action === "dropped")
         this.localQueue.delete(row.data.commandId);
       if (row.kind === "userMessage") {
@@ -237,8 +228,6 @@ export class OwnedChatSession implements PublicSession {
         if ((attempt || localQueued) && row.data.dispatch !== "steer")
           this.localTurn = row.data.turnId;
       }
-      if (attempt && row.kind === "queueChanged" && row.data.action === "added")
-        attempt.queued = true;
     }
     if (row.kind === "turnEnded" && this.localTurn === row.data.turnId) {
       if (live && model.promptError && isAuthRequiredError(model.promptError.error)) {
@@ -275,7 +264,7 @@ export class OwnedChatSession implements PublicSession {
       cwd: this.cwd,
       workspacePath: this.isChat
         ? ACP_CHAT_WORKSPACE_PATH
-        : this.services.draftScope?.(this.cwd, this.isChat).workspace,
+        : draftScope(this.cwd, this.isChat).workspace,
     };
     const emit = (name: string, extra = {}) =>
       this.services.emitter.dispatchEvent(
@@ -291,19 +280,6 @@ export class OwnedChatSession implements PublicSession {
   }
 
   localDebug = false;
-  commands = new SvelteMap<string, "sending" | "acked" | "uncertain" | "failed">();
-  private repeats = new Map<string, { store: string; call: () => Promise<ConversationAck> }>();
-  async retryCommand(id: string) {
-    const entry = this.repeats.get(id);
-    if (
-      !entry ||
-      this.commands.get(id) !== "uncertain" ||
-      entry.store !== this.services.port.storeId
-    )
-      return;
-    await this.writable();
-    await this.receipt(id, entry.call);
-  }
   private debugPermissions: ACPPendingPermissionRequest[] = [];
   installDebug(dump: ReturnType<typeof import("./debugReplay").materializeLocalDebugDump>) {
     this.localDebug = true;
@@ -368,7 +344,7 @@ export class OwnedChatSession implements PublicSession {
       if (this.expectedAgent) params.expectedDraftAgentServer = this.expectedAgent;
       else {
         params.cwd = this.draftCwd;
-        Object.assign(params, this.services.draftScope?.(this.cwd, this.isChat));
+        Object.assign(params, draftScope(this.cwd, this.isChat));
       }
     }
     const reply = await this.services.port.methods.open(params);
@@ -605,25 +581,11 @@ export class OwnedChatSession implements PublicSession {
     if (this.closed) throw new Error("Session closed");
     if (this.stream.error || !this.stream.ready)
       throw this.stream.error ?? new Error("Conversation is reconnecting");
-    this.commands.set(id, "sending");
-    this.repeats.set(id, { store: this.services.port.storeId, call });
-    try {
-      const ack = await call();
-      if (signal?.aborted || this.closed) return;
-      if (ack.commandId !== id || !Number.isSafeInteger(ack.seq) || ack.seq < 1)
-        throw new Error("Invalid command receipt");
-      this.commands.set(id, "acked");
-      await this.stream.waitFor(() => this.stream.cursor >= ack.seq, signal);
-      this.commands.delete(id);
-      this.repeats.delete(id);
-    } catch (error) {
-      if (!this.closed && !signal?.aborted) {
-        const uncertain = ownedErrorReason(error) === "DELIVERY_UNKNOWN" || !isRpcReply(error);
-        this.commands.set(id, uncertain ? "uncertain" : "failed");
-        if (!uncertain) this.repeats.delete(id);
-      }
-      throw error;
-    }
+    const ack = await call();
+    if (signal?.aborted || this.closed) return;
+    if (ack.commandId !== id || !Number.isSafeInteger(ack.seq) || ack.seq < 1)
+      throw new Error("Invalid command receipt");
+    await this.stream.waitFor(() => this.stream.cursor >= ack.seq, signal);
   }
   async sendCore(
     gen: number,
@@ -664,10 +626,15 @@ export class OwnedChatSession implements PublicSession {
       this.model.promptSuggestion = null;
       try {
         await this.writable();
-        const first =
-          draft && this.services.firstPrompt
-            ? await this.services.firstPrompt(this, content, newSessionMeta)
-            : { content, newSessionMeta };
+        const first = draft
+          ? await firstPrompt(
+              this.services.agents,
+              this.services.isClaudeAgent,
+              this,
+              content,
+              newSessionMeta,
+            )
+          : { content, newSessionMeta };
         const payload = await prepareContent(
           this.services.port,
           this.conversationId,
@@ -740,8 +707,7 @@ export class OwnedChatSession implements PublicSession {
       } catch (error) {
         if (isRpcReply(error) && ownedErrorReason(error) !== "DELIVERY_UNKNOWN") throw error;
         if (!attempt.turn && !attempt.queued) {
-          if (!isRpcReply(error) || ownedErrorReason(error) === "DELIVERY_UNKNOWN")
-            this.uncertain = finish;
+          this.uncertain = finish;
           throw error;
         }
       } finally {
@@ -749,8 +715,6 @@ export class OwnedChatSession implements PublicSession {
       }
       if (settle) await this.stream.waitFor(() => attempt.ended);
       this.attempts.delete(id);
-      this.commands.delete(id);
-      this.repeats.delete(id);
       if (this.uncertain === finish) this.uncertain = null;
     };
     try {
@@ -1174,8 +1138,6 @@ export class OwnedChatSession implements PublicSession {
     clearTimeout(this.busyRetry);
     this.model.dispose();
     this.staging?.dispose();
-    this.commands.clear();
-    this.repeats.clear();
     this.attempts.clear();
     this.uncertain = null;
     this.closed = true;

@@ -26,14 +26,6 @@ func WithOwnedUploadOwner(ctx context.Context, owner string) context.Context {
 	return context.WithValue(ctx, ownedUploadOwnerKey{}, owner)
 }
 
-func (d *OwnedSessions) SendBlocks(ctx context.Context, p *methods.ConversationSendBlocks, caller string) (methods.ConversationAck, error) {
-	frozen, err := freezeOwnedAction(d, p)
-	if err != nil {
-		return methods.ConversationAck{}, err
-	}
-	return d.sendBlocks(ctx, frozen, caller)
-}
-
 func (d *OwnedSessions) actionJSON(p any) (json.RawMessage, error) {
 	raw, err := json.Marshal(p)
 	if err != nil {
@@ -69,30 +61,25 @@ func freezeOwnedAction[T any](d *OwnedSessions, p *T) (*T, error) {
 	return &value, nil
 }
 
-func (d *OwnedSessions) sendText(ctx context.Context, p *methods.ConversationSend, caller string) (methods.ConversationAck, error) {
-	raw, _ := json.Marshal(acpsdk.TextBlock(p.Text))
-	rich := methods.ConversationSendBlocks{ConversationCommand: p.ConversationCommand, Dispatch: p.Dispatch, Text: p.Text, TurnID: p.TurnID, Content: []methods.ConversationContentBlock{{RawMessage: raw}}}
-	return d.SendBlocks(ctx, &rich, caller)
-}
-
-func (d *OwnedSessions) sendBlocks(ctx context.Context, p *methods.ConversationSendBlocks, caller string) (methods.ConversationAck, error) {
+func (d *OwnedSessions) SendBlocks(ctx context.Context, request *methods.ConversationSendBlocks, caller string) (methods.ConversationAck, error) {
+	p, err := freezeOwnedAction(d, request)
+	if err != nil {
+		return methods.ConversationAck{}, err
+	}
 	s := d.s
 	basic := methods.ConversationSend{ConversationCommand: p.ConversationCommand, Dispatch: p.Dispatch, Text: p.Text, TurnID: p.TurnID}
 	var digest any = p
 
-	// Retain receipts made by Phase 2/3 for exactly the original text shape.
-	if len(p.Content) == 1 && p.Cwd == nil && p.NewSessionMeta == nil && p.SandboxDefinitionID == nil && p.UploadHandle == nil && p.ItemID == nil && p.DraftConfig == nil {
-		var block map[string]any
-		if json.Unmarshal(p.Content[0].RawMessage, &block) == nil && len(block) == 2 && block["type"] == "text" && block["text"] == p.Text {
-			digest = &basic
-		}
+	// Plain text sends must replay existing text-command receipts.
+	if p.Cwd == nil && p.NewSessionMeta == nil && p.SandboxDefinitionID == nil && p.UploadHandle == nil && p.ItemID == nil && p.DraftConfig == nil && plainTextPrompt(p) {
+		digest = &basic
 	}
-	r, unlock, err := s.beginOwned(ctx, p.ConversationCommand, "sendBlocks", digest)
-	if unlock == nil {
+	r, err := s.beginOwned(ctx, p.ConversationCommand, "sendBlocks", digest)
+	if r.release == nil {
 		return r.ack, err
 	}
-	defer unlock()
-	prompt := ownedPrompt{sessions: d, ConversationSend: basic, rich: p, requestID: p.CommandID, caller: caller, messageID: p.CommandID, prepared: true, instance: acpproxy.ControlInstance(ctx)}
+	defer r.release()
+	prompt := ownedPrompt{sessions: d, ConversationSend: basic, rich: p, requestID: p.CommandID, caller: caller, messageID: p.CommandID, instance: acpproxy.ControlInstance(ctx)}
 	prompt.origin = methods.ClientOriginFromContext(ctx)
 	prompt.checkCaller, _ = ctx.Value(ownedCallerProofKey{}).(func() bool)
 	if p.UploadHandle != nil {
@@ -140,11 +127,11 @@ func (d *OwnedSessions) prepareActionLocked(ctx context.Context, r *ownedReceipt
 	if opened.ReadOnly {
 		return s.rejectAction(ctx, r, "READ_ONLY", "Read-only conversation")
 	}
-	v, err := s.view(ctx, p.ConversationID, s.owned.g)
+	v, err := s.view(ctx, p.ConversationID)
 	if err != nil {
 		return r.ack, err
 	}
-	if err = s.checkPromptEscalation(ctx, v, p.caller, "sending to", s.owned.g); err != nil {
+	if err = s.checkPromptEscalation(ctx, v, p.caller, "sending to"); err != nil {
 		return s.rejectAction(ctx, r, "FORBIDDEN", "Permission mode disallows this prompt")
 	}
 	if p.rich.Cwd != nil && *p.rich.Cwd != v.Cwd {
@@ -205,7 +192,7 @@ func (d *OwnedSessions) prepareActionLocked(ctx context.Context, r *ownedReceipt
 		if reserved {
 			return nil
 		}
-		return tx.PutReceipt(r.command.CommandID, r.digest, "pending", nil)
+		return r.savePending(tx)
 	})
 	if errors.Is(err, acpnav.ErrOwnedStorageFull) {
 		return r.ack, ownedError("STORAGE_FULL", "Owned storage is full")
@@ -235,7 +222,7 @@ func (d *OwnedSessions) prepareActionLocked(ctx context.Context, r *ownedReceipt
 			}
 		}
 		called = true
-		_, err := s.admitOwnedLocked(ctx, &p.ConversationSend, r, view, p)
+		_, err := s.admitOwnedLocked(ctx, r, view, p)
 		return err
 	})
 	if setup && s.owned.ctx.Err() == nil {
@@ -273,25 +260,28 @@ func (s *Service) appendTurnStart(tx *acpnav.OwnedTx, v View, p ownedPrompt) (in
 	if err := writeTurnRecords(tx, v); err != nil {
 		return 0, err
 	}
-	if p.rich == nil {
-		return appendStart(tx, p)
-	}
-	if err := tx.SetControlRecord("ownedRetry/"+v.ID, retryAttempt{Prompt: *p.rich, Target: turn, MessageID: p.messageID}); err != nil {
-		return 0, err
+	if p.rich != nil {
+		if err := tx.SetControlRecord("ownedRetry/"+v.ID, retryAttempt{Prompt: *p.rich, Target: turn, MessageID: p.messageID}); err != nil {
+			return 0, err
+		}
 	}
 	seq, err := tx.Append("turnStarted", methods.ConversationTurnStarted{TurnID: turn})
 	if err != nil || p.fallback {
 		return seq, err
 	}
 	seq, err = p.appendMessage(tx, turn)
-	if err == nil && p.rich.DraftTitleReset != nil {
+	if err == nil && p.rich != nil && p.rich.DraftTitleReset != nil {
 		err = tx.ApplyOwnedDraftTitleReset(*p.rich.DraftTitleReset)
 	}
 	return seq, err
 }
 
 func (p ownedPrompt) appendMessage(tx *acpnav.OwnedTx, turn string) (int64, error) {
-	return tx.Append("userMessage", methods.ConversationUserMessageV2{ConversationUserMessage: methods.ConversationUserMessage{CommandID: p.CommandID, Text: p.Text, TurnID: turn, Dispatch: p.Dispatch}, Content: p.rich.Content, MessageID: p.messageID, RetryOf: p.retryOf})
+	message := methods.ConversationUserMessage{CommandID: p.CommandID, Text: p.Text, TurnID: turn, Dispatch: p.Dispatch}
+	if p.rich == nil {
+		return tx.Append("userMessage", message)
+	}
+	return tx.Append("userMessage", methods.ConversationUserMessageV2{ConversationUserMessage: message, Content: p.rich.Content, MessageID: p.messageID, RetryOf: p.retryOf})
 }
 
 func (s *Service) setRunning(v *View, p ownedPrompt, turn string) {
@@ -308,7 +298,7 @@ func writeTurnRecords(tx *acpnav.OwnedTx, v View) error {
 	if err := tx.SetControlRecord("turn/"+v.TurnID, v.Record); err != nil {
 		return err
 	}
-	return tx.SetControlRecord("conversation/"+v.ID, storedRecord{Record: v.Record, ParentID: v.ParentID, RootID: v.RootID, OriginID: v.OriginID})
+	return tx.SetControlRecord("conversation/"+v.ID, v.storedRecord())
 }
 
 func (p ownedPrompt) blocks() ([]acpsdk.ContentBlock, error) {
@@ -350,7 +340,7 @@ func (s *Service) launchOwnedBlocksLocked(v View, p ownedPrompt, t *ownedTurn) {
 	t.id = v.ID + "/" + p.requestID
 	t.session = sessionKey{v.AgentServer, v.SessionID}
 	// Load the exact cursor committed with admission, and the latest config.
-	latest, err := s.view(ctx, v.ID, s.owned.g)
+	latest, err := s.view(ctx, v.ID)
 	if err == nil {
 		if latest.Archived || !stillOwnsCaller(ctx) {
 			err = errors.New("caller or conversation no longer permits dispatch")
@@ -363,7 +353,7 @@ func (s *Service) launchOwnedBlocksLocked(v View, p ownedPrompt, t *ownedTurn) {
 	if err == nil {
 		err = p.checkEscalation(ctx, s, v)
 	}
-	if err == nil && p.rich == nil && !p.prepared {
+	if err == nil && p.rich == nil {
 		err = s.restoreOwnedBinding(ctx, &v)
 	}
 	if source, ok := s.agent.(ownedGenerationSource); err == nil && ok {
@@ -428,17 +418,6 @@ func (s *Service) launchOwnedBlocksLocked(v View, p ownedPrompt, t *ownedTurn) {
 		p.previousDebug.Publish() // Also release when dispatch failed before the stdio write.
 		close(returned)
 		v.EndCursor = s.log.ControlCursor(v.AgentServer, v.SessionID)
-		if b, ok := s.agent.(interface {
-			TurnEndCursor(context.Context, string, string, string) (string, int64, bool, error)
-		}); ok {
-			epoch, seq, found, e := b.TurnEndCursor(ctx, v.AgentServer, v.SessionID, proxyID)
-			if found {
-				v.EndCursor = s.log.CursorAt(v.AgentServer, v.SessionID, epoch, seq)
-			}
-			if err == nil {
-				err = e
-			}
-		}
 		release, e := s.lockConversation(ctx, v.ID)
 		if e != nil {
 			return
@@ -465,7 +444,7 @@ func (s *Service) launchOwnedBlocksLocked(v View, p ownedPrompt, t *ownedTurn) {
 			}
 		}
 		endCursor := v.EndCursor
-		if latest, readErr := s.view(ctx, v.ID, s.owned.g); readErr != nil {
+		if latest, readErr := s.view(ctx, v.ID); readErr != nil {
 			s.owned.checkWrite(readErr)
 			return
 		} else {
@@ -492,7 +471,7 @@ func (s *Service) launchOwnedBlocksLocked(v View, p ownedPrompt, t *ownedTurn) {
 }
 
 // RecoverOwnedDraftSetups restores the immutable draft-open inputs when the
-// owner died while temporarily supplying first-send overrides to Phase 3.
+// helper stopped while applying first-send overrides.
 func RecoverOwnedDraftSetups(ctx context.Context, tx *sql.Tx) error {
 	for {
 		var id string

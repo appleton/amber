@@ -405,10 +405,16 @@ describe("owned repository and pane", () => {
     f.repo.dispose();
   });
 
-  it("retains the good prefix, retries one malformed page, and fences a stale view", async () => {
+  it.each([
+    ["configState", { legId: "leg", options: "broken" }],
+    ["cancelRequested", {}],
+    ["turnEnded", { turnId: "t", status: "invalid" }],
+    ["approvalRequested", { approval: { id: "missing-identity" } }],
+    ["approvalResolved", { requestSeq: 0, reason: "answered" }],
+  ])("retains the good prefix and fences writes after malformed %s", async (kind, data) => {
     const f = fixture();
     f.message("one", "first");
-    f.append("configState", { legId: "leg", options: "broken" });
+    f.append(kind as string, data);
     expect(await f.open()).toBeNull();
     expect(f.scope.events).toHaveLength(1);
     expect(f.scope.error?.message).toContain("a seq 2");

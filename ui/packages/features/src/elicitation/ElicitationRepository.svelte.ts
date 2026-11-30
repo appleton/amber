@@ -4,7 +4,6 @@ import type {
   ACPElicitationParams,
   ConversationPendingApproval,
 } from "@camber/helperapi/schemas";
-import { find } from "lodash";
 import { normalizeAgentServerName } from "../acp/agentServers";
 import { ownedApprovalId, type OwnedOverview } from "../acp/owned/overview";
 import type { FieldValue } from "./types";
@@ -99,18 +98,6 @@ export class ElicitationRepository {
   isElicitationPending(elicitationId: string): boolean {
     const entry = this.pendingByElicitationId.get(elicitationId);
     return entry !== undefined && !entry.owned?.overview.approvalHidden(elicitationId);
-  }
-
-  hasPendingForSession(sessionId: SessionId, agentServer: string): boolean {
-    return (
-      find(
-        Array.from(this.pendingByElicitationId.values()),
-        ({ request, owned }) =>
-          request.sessionId === sessionId &&
-          request.agentServer === agentServer &&
-          !owned?.overview.approvalHidden(request.elicitationId),
-      ) != null
-    );
   }
 
   reconcileOwnedApprovals(

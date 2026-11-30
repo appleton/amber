@@ -394,14 +394,6 @@ export class DesktopHost {
     }
   }
 
-  async handleHelperNotification({
-    method,
-    params,
-  }: HelperJsonRpcNotificationEvent): Promise<void> {
-    const result = await this.handleHelperNotifications([{ method, params }]);
-    if (result.error) throw new Error(result.error);
-  }
-
   async handleHelperNotifications(
     notifications: readonly HelperJsonRpcNotificationEvent[],
     isCurrent?: () => boolean,

@@ -1,6 +1,5 @@
 {
   "id": "08-content",
-  "inventory": [8, 9],
   "input": [
     {
       "action": "open"
@@ -20,8 +19,7 @@
       "action": "settle"
     },
     {
-      "action": "visible",
-      "only": "owned",
+      "action": "stored",
       "content": [
         {
           "type": "image",
@@ -80,8 +78,7 @@
       "action": "settle"
     },
     {
-      "action": "visible",
-      "only": "owned",
+      "action": "stored",
       "content": [
         {
           "type": "text",
@@ -127,7 +124,6 @@
     },
     {
       "action": "call",
-      "only": "owned",
       "driver": true,
       "method": "open",
       "params": {

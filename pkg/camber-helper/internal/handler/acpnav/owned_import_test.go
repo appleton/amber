@@ -185,7 +185,7 @@ func TestOwnedImportArchivedInspect(t *testing.T) {
 	ctx := t.Context()
 	s := openImportServer(t, filepath.Join(t.TempDir(), "nav.db"))
 	seedImportSource(t, s)
-	require.NoError(t, s.store.ArchiveConversation(ctx, "/repo", "chat", "fixture", "s"))
+	require.NoError(t, s.store.archiveForTest(ctx, "/repo", "chat", "fixture", "s"))
 	var before, after string
 	readTouched := func(out *string) {
 		require.NoError(t, s.store.db.QueryRow("SELECT touched_at FROM conversations WHERE archived=1 AND id='chat'").Scan(out))

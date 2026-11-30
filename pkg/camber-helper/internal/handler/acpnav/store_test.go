@@ -167,7 +167,7 @@ func TestStoreProjectsAndConversations(t *testing.T) {
 	require.Equal(t, "pnpm stop", state.Projects[0].TeardownScript)
 	require.Equal(t, "Reply like a pirate.", state.Projects[0].UserPrompt)
 
-	require.NoError(t, store.ArchiveConversation(ctx, "/repo", "", "poolside", "s-1"))
+	require.NoError(t, store.archiveForTest(ctx, "/repo", "", "poolside", "s-1"))
 	state, err = store.List(ctx)
 	require.NoError(t, err)
 	require.Len(t, state.Conversations, 1)
@@ -775,7 +775,7 @@ func TestUpdateConversationTitleByAgentSession(t *testing.T) {
 		Title:         "First prompt fallback",
 		Nickname:      "My pinned name",
 	}))
-	require.NoError(t, store.ArchiveConversation(ctx, "/repo", "conv-1", "claude-acp", "s-1"))
+	require.NoError(t, store.archiveForTest(ctx, "/repo", "conv-1", "claude-acp", "s-1"))
 
 	changed, err := store.UpdateConversationTitle(ctx, "claude-acp", "s-1", "Generated title")
 	require.NoError(t, err)
@@ -841,7 +841,7 @@ func TestArchiveConversationMatchesCwdWhenWorkspacePathDiffers(t *testing.T) {
 		Title:         "Run pwd",
 	}))
 
-	require.NoError(t, store.ArchiveConversation(ctx, "/repo-worktree", "", "claude-acp", "s-1"))
+	require.NoError(t, store.archiveForTest(ctx, "/repo-worktree", "", "claude-acp", "s-1"))
 
 	state, err := store.List(ctx)
 	require.NoError(t, err)
@@ -863,7 +863,7 @@ func TestArchiveConversationBySessionFallsBackWhenWorkspacePathDiffers(t *testin
 		Title:         "Existing conversation",
 	}))
 
-	require.NoError(t, store.ArchiveConversation(ctx, ideWorkspacePath, "", "poolside", "s-1"))
+	require.NoError(t, store.archiveForTest(ctx, ideWorkspacePath, "", "poolside", "s-1"))
 
 	state, err := store.List(ctx)
 	require.NoError(t, err)
@@ -885,7 +885,7 @@ func TestArchiveSessionlessConversationByID(t *testing.T) {
 		Title:         "New conversation",
 	}))
 
-	require.NoError(t, store.ArchiveConversation(ctx, "/repo-worktree", "conv-1", "poolside", ""))
+	require.NoError(t, store.archiveForTest(ctx, "/repo-worktree", "conv-1", "poolside", ""))
 
 	state, err := store.List(ctx)
 	require.NoError(t, err)
@@ -907,7 +907,7 @@ func TestArchiveSessionlessConversationByIDIgnoresWorkspacePath(t *testing.T) {
 		Title:         "New conversation",
 	}))
 
-	require.NoError(t, store.ArchiveConversation(ctx, ideWorkspacePath, "conv-1", "poolside", ""))
+	require.NoError(t, store.archiveForTest(ctx, ideWorkspacePath, "conv-1", "poolside", ""))
 
 	state, err := store.List(ctx)
 	require.NoError(t, err)
@@ -1097,7 +1097,7 @@ func TestRestoreConversationUsesExistingConversationIDForSession(t *testing.T) {
 		Cwd:           projectPath,
 		Title:         "Archived",
 	}))
-	require.NoError(t, store.ArchiveConversation(ctx, projectPath, "local-conv-1", "poolside", "s-1"))
+	require.NoError(t, store.archiveForTest(ctx, projectPath, "local-conv-1", "poolside", "s-1"))
 
 	require.NoError(t, store.RestoreConversation(ctx, methods.ACPNavConversation{
 		ID:            "s-1",
@@ -1159,7 +1159,7 @@ func TestConversationWorkingDirectoriesRoundTrip(t *testing.T) {
 	require.Len(t, state.Conversations, 1)
 	require.Equal(t, []string{"/repo", "/other"}, state.Conversations[0].WorkingDirectories)
 
-	require.NoError(t, store.ArchiveConversation(ctx, "/repo", "conv-1", "poolside", "s-1"))
+	require.NoError(t, store.archiveForTest(ctx, "/repo", "conv-1", "poolside", "s-1"))
 	state, err = store.List(ctx)
 	require.NoError(t, err)
 	require.Len(t, state.Conversations, 1)
@@ -1741,4 +1741,9 @@ func BenchmarkOpenUpgrade(b *testing.B) {
 		require.NoError(b, store.Close())
 		b.StartTimer()
 	}
+}
+
+func (s *Store) archiveForTest(ctx context.Context, workspacePath, conversationID, agentServer, sessionID string) error {
+	_, _, err := s.archiveConversation(ctx, workspacePath, conversationID, agentServer, sessionID)
+	return err
 }

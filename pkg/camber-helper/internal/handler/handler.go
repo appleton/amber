@@ -80,8 +80,7 @@ type CamberHandler struct {
 	config           *Config
 	workspaceFolders []protocol.WorkspaceFolder
 
-	pprofStarted   sync.Once
-	abortListeners map[string][]func()
+	pprofStarted sync.Once
 
 	// A cache based on workspace directory paths to cache the checkers for paths
 	// in the same directories. Entries expire after 15 mins to keep ingore config
@@ -92,10 +91,8 @@ type CamberHandler struct {
 	remoteHub    *remoteaccess.Hub
 	remoteAccess *remoteaccess.Server
 	serveOptions *ServeOptions
-	ownedDriver  OwnedSessionDriver
 	tcpTransport bool
 
-	electWriter  electConversationWriter
 	desktopOwned atomic.Pointer[desktopConversations]
 	// helper-side PTYs for remote (mobile) clients
 	remoteTerminals *remoteterminal.Manager
@@ -143,9 +140,6 @@ func New() *CamberHandler {
 func NewWithOptions(options *ServeOptions) *CamberHandler {
 	handler := newHandlerBaseState()
 	handler.serveOptions = options
-	if options != nil {
-		handler.ownedDriver = handler.controlHandler
-	}
 
 	// Note: potentially we could switch over to golsp's LSP handler, and drop glsp. glsp was
 	// used before we vendored the golsp code
@@ -452,12 +446,12 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.ACPNavListMethod,
 		Description: "lists locally pinned ACP projects, worktrees, and active conversations",
-	}, handler.ACPNavList)
+	}, handler.acpNavHandler.List)
 
 	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.ACPNavUpsertProjectMethod,
 		Description: "adds or updates a locally known ACP project or worktree",
-	}, handler.ACPNavUpsertProject)
+	}, handler.acpNavHandler.UpsertProject)
 
 	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.ACPNavRenameProjectMethod,
@@ -492,22 +486,22 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.ACPNavPrepareWorktreeMethod,
 		Description: "reserves a name for the next ACP worktree without touching the filesystem or database",
-	}, handler.ACPNavPrepareWorktree)
+	}, handler.acpNavHandler.PrepareWorktree)
 
 	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.ACPNavReleasePreparedWorktreeMethod,
 		Description: "releases a name previously reserved by prepareWorktree",
-	}, handler.ACPNavReleasePreparedWorktree)
+	}, handler.acpNavHandler.ReleasePreparedWorktree)
 
 	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.ACPNavCreateWorktreeMethod,
 		Description: "creates a git worktree for an ACP project and stores it locally",
-	}, handler.ACPNavCreateWorktree)
+	}, handler.acpNavHandler.CreateWorktree)
 
 	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.ACPNavRemoveProjectMethod,
 		Description: "removes an ACP project and its worktrees/conversations from local navigation state",
-	}, handler.ACPNavRemoveProject)
+	}, handler.acpNavHandler.RemoveProject)
 
 	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.ACPNavGetConversationHistoryMethod,
@@ -650,7 +644,6 @@ func newHandlerBaseState() *CamberHandler {
 	cachedFS := cache2.NewOverlayFS(cache2.New(nil))
 
 	h := &CamberHandler{
-		electWriter:       electDesktopWriter,
 		requestCancelByID: make(map[string]cancelState),
 		extensionHandlers: make(map[string]MethodHandler),
 		concurrentMethods: make(map[string]struct{}),
@@ -660,8 +653,6 @@ func newHandlerBaseState() *CamberHandler {
 		cachedFS: cachedFS,
 
 		docLocks: map[string]*sync.Mutex{},
-
-		abortListeners: map[string][]func(){},
 
 		ignoredCheckerCache: expirable.NewLRU[string, ignore.CheckIgnoredFunc](64, nil, time.Minute*15),
 		cleanupFns:          []func() error{},
@@ -803,7 +794,7 @@ func (h *CamberHandler) registerSchema(register func(huma.API)) {
 // all method calls go via Handle (primary stdio/TCP client) or HandleRemote
 // (authenticated remote access clients).
 func (h *CamberHandler) Handle(req *glsp.Context) (r any, validMethod bool, validParams bool, err error) {
-	if mode := h.desktopOwned.Load(); mode != nil && !h.receivedShutdown.Load() && IsPrimaryConversationMethod(req.Method) {
+	if mode := h.desktopOwned.Load(); mode != nil && !h.receivedShutdown.Load() && strings.HasPrefix(req.Method, primaryPrefix) {
 		return mode.primary.Handle(req, h.handleCore)
 	}
 	if h.remoteHub != nil {

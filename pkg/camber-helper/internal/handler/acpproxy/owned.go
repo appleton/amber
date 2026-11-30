@@ -29,20 +29,6 @@ type ownedEnvelope struct {
 	}
 }
 
-func (h *Handler) captureOwnedFrame(agent string, frame []byte) error {
-	var msg ownedEnvelope
-	if json.Unmarshal(frame, &msg) != nil || msg.JSONRPC != "2.0" || msg.ID != nil || msg.Method == "" || msg.Params.SessionID == "" {
-		return nil
-	}
-	if h.observeOwnedNotification(agent, &msg, frame) {
-		return nil
-	}
-	if g, err := h.OwnedGeneration(agent); err == nil {
-		return g.capture(h, agent, msg.Params.SessionID, msg.Method, frame)
-	}
-	return h.ownedFrame(agent, msg.Params.SessionID, frame)
-}
-
 // observeOwnedNotification inspects original bytes before either staging or
 // forwarding. It returns true for suppressed restore replay.
 func (h *Handler) observeOwnedNotification(agent string, msg *ownedEnvelope, frame []byte) bool {

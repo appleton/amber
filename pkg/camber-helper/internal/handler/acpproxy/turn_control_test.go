@@ -114,11 +114,6 @@ func TestWorkspaceReservationExcludesSessionSetupInBothDirections(t *testing.T) 
 		LoadSessionRequest:   acpsdk.LoadSessionRequest{SessionId: "loaded", Cwd: child},
 	}, gCtx)
 	require.ErrorContains(t, err, "operation in progress")
-	_, err = h.ResumeSession(ctx, &methods.ACPResumeSessionParams{
-		ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: DefaultAgentServerName},
-		ResumeSessionRequest: acpsdk.ResumeSessionRequest{SessionId: "resumed", Cwd: child},
-	}, gCtx)
-	require.ErrorContains(t, err, "operation in progress")
 	for _, cwd := range []string{workspace, child, filepath.Join(child, ".."), ""} {
 		_, err := h.beginWorkspaceSession(cwd)
 		require.ErrorContains(t, err, "operation in progress", cwd)

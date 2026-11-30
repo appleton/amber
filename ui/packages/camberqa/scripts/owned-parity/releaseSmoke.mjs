@@ -1,17 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { launch } from "./helper-stdio.mjs";
+import { launch } from "./cases/stdio.mjs";
 
 // Release smoke intentionally uses only synthetic state and fixture data.
 const repo = fileURLToPath(new URL("../../../../..", import.meta.url));
 const root = mkdtempSync("/tmp/camber-release-smoke-");
 const path = (name) => join(root, name);
 const env = {
-  ...process.env,
-  GOCACHE: "/tmp/camber-gocache",
+  PATH: process.env.PATH,
   HOME: root,
   XDG_CONFIG_HOME: root,
   XDG_CACHE_HOME: root,
@@ -21,32 +20,9 @@ const env = {
   CAMBER_ACP_NAV_DB_PATH: path("nav.db"),
   CAMBER_ASSISTANT_CONFIG_PATH: path("assistant.json"),
   CAMBER_REMOTE_ACCESS_STATE: path("remote.json"),
+  CAMBER_LOCAL_INFERENCE_MODELS_DIR: path("models"),
+  CAMBER_SHELL_ENV_CACHE_PATH: path("shell.json"),
 };
-
-function inspectArtifacts() {
-  const desktop = process.env.CAMBER_PACKAGED_DESKTOP;
-  const cli = process.env.CAMBER_BUNDLED_CLI;
-  const mobile = process.env.CAMBER_EMBEDDED_MOBILE_ASSETS;
-  if (![desktop, cli, mobile].some(Boolean)) return;
-  for (const [label, value] of [
-    ["packaged desktop", desktop],
-    ["bundled CLI", cli],
-    ["embedded mobile assets", mobile],
-  ]) {
-    assert(
-      value,
-      `Set CAMBER_${label.toUpperCase().replaceAll(" ", "_")} to the release artifact path`,
-    );
-    const artifact = resolve(value);
-    statSync(artifact);
-    if (label === "bundled CLI") {
-      const help = execFileSync(artifact, ["attach", "--help"], { encoding: "utf8", env });
-      assert.match(help, /camber attach/);
-    }
-  }
-  // Tauri places the helper and CLI side by side in the macOS app bundle.
-  return join(dirname(resolve(cli)), "camber-helper");
-}
 
 async function smoke(helper) {
   const child = launch(helper, env, path("helper.log"));
@@ -72,21 +48,17 @@ async function smoke(helper) {
 }
 
 try {
-  mkdirSync(path("control"));
-  writeFileSync(path("assistant.json"), JSON.stringify({ agent_servers: {} }));
-  const packaged = inspectArtifacts();
-  const helper = packaged ?? path("camber-helper");
-  if (!packaged) {
+  writeFileSync(path("assistant.json"), JSON.stringify({ agent_servers: {} }), { mode: 0o600 });
+  const binary = process.env.CAMBER_HELPER_BIN;
+  const helper = binary ? resolve(binary) : path("camber-helper");
+  if (!binary) {
     execFileSync("go", ["build", "-tags=fts5", "-o", helper, "./cmd/camber-helper"], {
       cwd: repo,
-      env: { ...process.env, GOCACHE: env.GOCACHE },
       stdio: "inherit",
     });
   }
   await smoke(helper);
-  console.log(
-    `Release smoke passed (synthetic helper state; conversation protocol v2; stale raw ACP refused; packaged artifacts ${packaged ? "checked" : "not supplied"}).`,
-  );
+  console.log("Release smoke passed (conversation protocol v2; stale raw ACP refused).");
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

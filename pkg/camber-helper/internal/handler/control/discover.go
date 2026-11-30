@@ -107,7 +107,7 @@ func (s *Service) callerContext(ctx context.Context, a Args, g *glsp.Context) (a
 		"note":           "Use the conversationId and callerToken supplied in your Camber host context. UI focus is not caller identity.",
 	}
 	if a.ConversationID != "" {
-		view, err := s.view(ctx, a.ConversationID, g)
+		view, err := s.view(ctx, a.ConversationID)
 		if err != nil {
 			return nil, err
 		}

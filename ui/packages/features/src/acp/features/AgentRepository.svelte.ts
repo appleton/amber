@@ -42,11 +42,7 @@ import {
 } from "../owned/agentServices";
 import { isAuthRequiredError } from "./Session.svelte";
 import { mergeConfigSelections } from "./session/configOptions";
-import {
-  sessionSteeringTransport,
-  supportsSessionSteering,
-  type ACPSteerTransport,
-} from "./session/steering";
+import { supportsSessionSteering } from "./session/steering";
 
 // How long a probe's config report stays trusted before ensureConfigProbe
 // re-probes. ACP only reports config options on session/new, so without
@@ -74,10 +70,6 @@ export interface ACPConfigCacheEntry {
   // Cached so settings can show the installed agent version while disconnected.
   agentInfo: Implementation | null;
   cachedAt: string;
-}
-
-export interface ACPConfigCacheState {
-  entry?: ACPConfigCacheEntry | null;
 }
 
 // A cache entry's payload, detached from Svelte proxies and without the
@@ -183,7 +175,7 @@ export class ACPAgentRepository {
     } else {
       this.initializeResponses = { ...this.initializeResponses, [agent]: response };
     }
-    const configOptions = preserveCachedSelections(
+    const configOptions = mergeConfigSelections(
       (state.options ?? []) as SessionConfigOption[],
       this.userConfigSelectionsFor(agent),
     );
@@ -318,11 +310,6 @@ export class ACPAgentRepository {
     return this.getInitializeResponse(agentServer)?.agentCapabilities?.auth?.logout != null;
   }
 
-  steeringTransport(agentServer: string): ACPSteerTransport | null {
-    agentServer = normalizeAgentServerName(agentServer);
-    return sessionSteeringTransport(this.getInitializeResponse(agentServer));
-  }
-
   supportsSteering(agentServer: string): boolean {
     agentServer = normalizeAgentServerName(agentServer);
     return supportsSessionSteering(this.getInitializeResponse(agentServer));
@@ -450,24 +437,31 @@ export class ACPAgentRepository {
     );
   }
 
-  isConfigCacheRefreshInFlightFor(agentServer: string): boolean {
-    return this.configCacheRefreshes.has(normalizeAgentServerName(agentServer));
-  }
-
-  upsertLocalInferenceModelConfigOptions(
+  async upsertLocalInferenceModelConfigOptions(
     agentServer: string,
     state: LocalInferenceState,
   ): Promise<ACPConfigCacheEntry | null> {
     agentServer = normalizeAgentServerName(agentServer);
     const cached = this.configCacheByAgentServer[agentServer];
     const configOptions = mergeLocalInferenceModelConfigOptions(cached?.configOptions ?? [], state);
-    if (!cached && configOptions.length === 0) return Promise.resolve(null);
-    return this.upsertCachedConfig(agentServer, {
-      configOptions,
-      availableCommands: cached?.availableCommands ?? [],
-      modes: cached?.modes ?? null,
-      promptCapabilities: cached?.promptCapabilities,
-    });
+    if (!cached && configOptions.length === 0) return null;
+    const live = this.getInitializeResponse(agentServer);
+    const entry = {
+      agentServer,
+      ...snapshotConfigCacheValue({
+        configOptions,
+        availableCommands: cached?.availableCommands ?? [],
+        modes: cached?.modes ?? null,
+        promptCapabilities:
+          cached?.promptCapabilities === undefined
+            ? (live?.agentCapabilities?.promptCapabilities ?? null)
+            : cached.promptCapabilities,
+        agentInfo: live?.agentInfo ?? cached?.agentInfo ?? null,
+      }),
+      cachedAt: new Date().toISOString(),
+    };
+    this.configCacheByAgentServer = { ...this.configCacheByAgentServer, [agentServer]: entry };
+    return entry;
   }
 
   authRequiredForAgent(agentServer: string): boolean {
@@ -843,26 +837,6 @@ export class ACPAgentRepository {
     );
   }
 
-  // ---- Config cache ----
-  //
-  // The cache is the snapshot of an agent's configOptions / availableCommands
-  // / modes that a freshly-created session would see. The empty-state UI
-  // reads from it to populate dropdowns before any session exists. It is
-  // refreshed from the agent on first use, again whenever ensureConfigProbe
-  // runs with the last agent report gone stale (new-conversation page open,
-  // window focus), when the user restarts the agent, or via the streaming
-  // session updates routed through `handleConfigProbeSessionUpdate`.
-  //
-  // Option *definitions* in the cache belong to the agent, but the
-  // currentValues are user state: sessionless drafts write their picker
-  // selections straight into the cache. Refreshes therefore preserve cached
-  // selections that are still valid instead of resetting them to the agent's
-  // defaults (see preserveCachedSelections).
-  //
-  // These methods are pure cache operations — they do not apply the cached
-  // values to any session. Callers that want a local session to mirror the
-  // cache call `session.applyCachedConfig()` after.
-
   cachedConfigFor(agentServer: string): ACPConfigCacheEntry | undefined {
     return this.configCacheByAgentServer[normalizeAgentServerName(agentServer)];
   }
@@ -1170,87 +1144,8 @@ export class ACPAgentRepository {
       if (!quiet) this.setNonSessionError(agentServer, normalizeACPError(error));
     }
   }
-
-  async upsertCachedConfig(
-    agentServer: string,
-    value: {
-      configOptions: SessionConfigOption[];
-      availableCommands: AvailableCommand[];
-      modes: SessionModeState | null;
-      replaceAvailableCommands?: boolean;
-      // Omit to preserve the already-cached capabilities (e.g. streaming
-      // config-option updates that don't carry capability info).
-      promptCapabilities?: PromptCapabilities | null;
-      agentInfo?: Implementation | null;
-      // The option *definitions* came straight from the agent, so they win
-      // over a concurrent write that republished older ones. Only the paths
-      // that just read them off the wire may set this.
-      authoritativeDefinitions?: boolean;
-    },
-  ): Promise<ACPConfigCacheEntry | null> {
-    agentServer = normalizeAgentServerName(agentServer);
-    const availableCommands =
-      value.replaceAvailableCommands || value.availableCommands.length > 0
-        ? value.availableCommands
-        : this.cachedAvailableCommands(agentServer);
-    // Explicit value wins; otherwise prefer the live initialize response (so a
-    // real session connecting refreshes persisted capabilities) and finally
-    // fall back to whatever was already cached.
-    const promptCapabilities =
-      value.promptCapabilities !== undefined
-        ? value.promptCapabilities
-        : (this.getInitializeResponse(agentServer)?.agentCapabilities?.promptCapabilities ??
-          this.configCacheByAgentServer[agentServer]?.promptCapabilities ??
-          null);
-    const agentInfo =
-      value.agentInfo !== undefined
-        ? value.agentInfo
-        : (this.getInitializeResponse(agentServer)?.agentInfo ??
-          this.configCacheByAgentServer[agentServer]?.agentInfo ??
-          null);
-    const snapshot = snapshotConfigCacheValue({
-      configOptions: value.configOptions,
-      availableCommands,
-      modes: value.modes,
-      promptCapabilities,
-      agentInfo,
-    });
-    const fallback: ACPConfigCacheEntry = {
-      agentServer,
-      configOptions: snapshot.configOptions,
-      availableCommands: snapshot.availableCommands,
-      modes: snapshot.modes,
-      promptCapabilities: snapshot.promptCapabilities,
-      agentInfo: snapshot.agentInfo,
-      cachedAt: new Date().toISOString(),
-    };
-    this.configCacheByAgentServer = {
-      ...this.configCacheByAgentServer,
-      [agentServer]: fallback,
-    };
-    return fallback;
-  }
 }
 
-// ---- Config cache helpers ----
-
-// Re-apply the user's explicit choices onto a fresh agent config report where
-// they are still valid. Only recorded user selections are re-applied: the
-// cache's other currentValues are just the agent's last-reported defaults, so
-// preserving those too would pin the first-seen default forever and stop an
-// agent-side default change from ever reaching the picker.
-// mergeConfigSelections drops selections whose option or value vanished from
-// the fresh definitions.
-function preserveCachedSelections(
-  fresh: SessionConfigOption[],
-  userSelections: Map<string, string | boolean>,
-): SessionConfigOption[] {
-  if (userSelections.size === 0) return fresh;
-  return mergeConfigSelections(fresh, userSelections);
-}
-
-// Same as preserveCachedSelections for legacy mode state: keep the user's
-// chosen mode when the fresh report still offers it.
 function preserveCachedModeSelection(
   fresh: SessionModeState | null,
   userModeId: string | null,

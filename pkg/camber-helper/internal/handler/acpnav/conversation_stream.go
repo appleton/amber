@@ -124,7 +124,7 @@ func (s *Server) ownedHeadPage(ctx context.Context, id string, after int64, limi
 		return 0, nil, err
 	}
 	defer tx.Rollback()
-	t := OwnedTx{ctx: ctx, tx: tx, id: id, hooks: s.projectionHooks.Load(), hydrate: s.ownedProjections.Load()}
+	t := OwnedTx{ctx: ctx, tx: tx, id: id, hydrate: s.ownedProjections.Load()}
 	if err := t.requireMember(includeArchived); err != nil {
 		return 0, nil, err
 	}
@@ -179,8 +179,8 @@ func (t *OwnedTx) HeadPage(after int64, limit int) (int64, []methods.Conversatio
 	if after < 0 || after > methods.ConversationMaxSeq || limit < 1 || limit > methods.ConversationPageSize {
 		return 0, nil, fmt.Errorf("invalid conversation page after %d limit %d", after, limit)
 	}
-	var head int64
-	if err := t.tx.QueryRowContext(t.ctx, `SELECT COALESCE(MAX(seq),0) FROM conversation_events WHERE conversation_id=?`, t.id).Scan(&head); err != nil {
+	head, err := t.ownedHead()
+	if err != nil {
 		return 0, nil, err
 	}
 	if after > head {

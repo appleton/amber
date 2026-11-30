@@ -244,11 +244,9 @@ func TestJSONRPC_Cancellation(t *testing.T) {
 		require.True(t, validMethod, "expected valid method")
 		assert.NoError(t, err)
 
-		assert.Contains(t, tlog.String(), `cancel`)
-
 		select {
 		case <-done:
-
+			assert.Contains(t, tlog.String(), `cancel`)
 		case <-time.After(10 * time.Millisecond):
 			t.Errorf("should have been cancelled")
 		}

@@ -819,9 +819,7 @@ describe("ACPAgentRepository", () => {
     };
 
     expect(repo.supportsSteering("codex-acp")).toBe(true);
-    expect(repo.steeringTransport("codex-acp")).toEqual({ kind: "extension" });
     expect(repo.supportsSteering("claude-acp")).toBe(true);
-    expect(repo.steeringTransport("poolside")).toBeNull();
     expect(repo.supportsSteering("poolside")).toBe(false);
     expect(repo.supportsSteering("other")).toBe(false);
   });
@@ -1177,14 +1175,6 @@ describe("ACPAgentRepository", () => {
     expect(core).toHaveBeenCalledTimes(1);
   });
 
-  it("reports config cache refreshes using normalized agent names", () => {
-    const repo = new ACPAgentRepository();
-    repo.configCacheRefreshes.set("poolside", Promise.resolve());
-
-    expect(repo.isConfigCacheRefreshInFlightFor("default")).toBe(true);
-    expect(repo.isConfigCacheRefreshInFlightFor("codex-acp")).toBe(false);
-  });
-
   it("returns the in-flight refresh instead of starting another", async () => {
     const repo = new ACPAgentRepository();
     let releaseFirst = () => {};
@@ -1208,7 +1198,6 @@ describe("ACPAgentRepository", () => {
     releaseFirst();
     await Promise.all([first, second]);
     expect(core).toHaveBeenCalledTimes(1);
-    expect(repo.isConfigCacheRefreshInFlightFor("local")).toBe(false);
   });
 
   it("chains a fresh refresh behind an in-flight one", async () => {
@@ -1237,7 +1226,6 @@ describe("ACPAgentRepository", () => {
     releaseFirst();
     await Promise.all([first, second]);
     expect(core).toHaveBeenCalledTimes(2);
-    expect(repo.isConfigCacheRefreshInFlightFor("local")).toBe(false);
   });
 
   it("merges downloaded local inference models into the cached model config option", async () => {

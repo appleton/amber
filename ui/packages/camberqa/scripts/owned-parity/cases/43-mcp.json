@@ -1,6 +1,5 @@
 {
   "id": "43-mcp",
-  "inventory": [43],
   "input": [
     {
       "action": "call",
@@ -32,8 +31,7 @@
             "command": "fixture-disabled-connector"
           }
         ]
-      },
-      "record": true
+      }
     },
     {
       "action": "open"
@@ -57,125 +55,64 @@
     },
     {
       "action": "call",
-      "off": {
-        "method": "camber/acp/_poolside/mcp/settings",
-        "params": {
-          "agentServer": "$agentServer",
-          "sessionId": "$sessionId"
-        },
-        "expect": {
-          "mcpServers": [
-            {
-              "serverID": "fixture-mcp",
-              "serverName": "Fixture MCP",
-              "serverURL": "https://example.test/mcp",
-              "requiresOAuth": false,
-              "isAuthenticated": false,
-              "disabled": false,
-              "source": "pool"
-            }
-          ],
-          "allowCustomMCPServers": true,
-          "hasLocalMCPServers": false,
-          "localMCPServerNames": []
-        }
+      "method": "mcpSettings",
+      "driver": true,
+      "params": {
+        "conversationId": "$conversationId"
       },
-      "owned": {
-        "method": "mcpSettings",
-        "driver": true,
-        "params": {
-          "conversationId": "$conversationId"
-        },
-        "expect": {
-          "mcpServers": [
-            {
-              "serverID": "fixture-mcp",
-              "serverName": "Fixture MCP",
-              "serverURL": "https://example.test/mcp",
-              "requiresOAuth": false,
-              "isAuthenticated": false,
-              "disabled": false,
-              "source": "pool"
-            }
-          ],
-          "allowCustomMCPServers": true,
-          "hasLocalMCPServers": false,
-          "localMCPServerNames": []
-        }
+      "expect": {
+        "mcpServers": [
+          {
+            "serverID": "fixture-mcp",
+            "serverName": "Fixture MCP",
+            "serverURL": "https://example.test/mcp",
+            "requiresOAuth": false,
+            "isAuthenticated": false,
+            "disabled": false,
+            "source": "pool"
+          }
+        ],
+        "allowCustomMCPServers": true,
+        "hasLocalMCPServers": false,
+        "localMCPServerNames": []
       }
     },
     {
       "action": "call",
-      "off": {
-        "method": "camber/acp/_poolside/mcp/set_server_disabled",
-        "params": {
-          "agentServer": "$agentServer",
-          "sessionId": "$sessionId",
+      "method": "mcpChange",
+      "driver": true,
+      "params": {
+        "conversationId": "$conversationId",
+        "commandId": "$uuid",
+        "operation": {
+          "type": "setServerDisabled",
           "serverName": "Fixture MCP",
           "disabled": true
         }
-      },
-      "owned": {
-        "method": "mcpChange",
-        "driver": true,
-        "params": {
-          "conversationId": "$conversationId",
-          "commandId": "$uuid",
-          "operation": {
-            "type": "setServerDisabled",
-            "serverName": "Fixture MCP",
-            "disabled": true
-          }
-        }
       }
     },
     {
       "action": "call",
-      "off": {
-        "method": "camber/acp/_poolside/mcp/settings",
-        "params": {
-          "agentServer": "$agentServer",
-          "sessionId": "$sessionId"
-        },
-        "expect": {
-          "mcpServers": [
-            {
-              "serverID": "fixture-mcp",
-              "serverName": "Fixture MCP",
-              "serverURL": "https://example.test/mcp",
-              "requiresOAuth": false,
-              "isAuthenticated": false,
-              "disabled": true,
-              "source": "pool"
-            }
-          ],
-          "allowCustomMCPServers": true,
-          "hasLocalMCPServers": false,
-          "localMCPServerNames": []
-        }
+      "method": "mcpSettings",
+      "driver": true,
+      "params": {
+        "conversationId": "$conversationId"
       },
-      "owned": {
-        "method": "mcpSettings",
-        "driver": true,
-        "params": {
-          "conversationId": "$conversationId"
-        },
-        "expect": {
-          "mcpServers": [
-            {
-              "serverID": "fixture-mcp",
-              "serverName": "Fixture MCP",
-              "serverURL": "https://example.test/mcp",
-              "requiresOAuth": false,
-              "isAuthenticated": false,
-              "disabled": true,
-              "source": "pool"
-            }
-          ],
-          "allowCustomMCPServers": true,
-          "hasLocalMCPServers": false,
-          "localMCPServerNames": []
-        }
+      "expect": {
+        "mcpServers": [
+          {
+            "serverID": "fixture-mcp",
+            "serverName": "Fixture MCP",
+            "serverURL": "https://example.test/mcp",
+            "requiresOAuth": false,
+            "isAuthenticated": false,
+            "disabled": true,
+            "source": "pool"
+          }
+        ],
+        "allowCustomMCPServers": true,
+        "hasLocalMCPServers": false,
+        "localMCPServerNames": []
       }
     }
   ],

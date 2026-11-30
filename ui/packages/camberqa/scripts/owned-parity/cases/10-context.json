@@ -1,6 +1,5 @@
 {
   "id": "10-context",
-  "inventory": [10],
   "input": [
     {
       "action": "call",
@@ -20,17 +19,7 @@
       }
     },
     {
-      "action": "open",
-      "off": {
-        "_meta": {
-          "sandbox_definition_id": "fixture-sandbox",
-          "claudeCode": {
-            "options": {
-              "promptSuggestions": true
-            }
-          }
-        }
-      }
+      "action": "open"
     },
     {
       "action": "prompt",
@@ -65,7 +54,6 @@
     },
     {
       "action": "stored",
-      "only": "owned",
       "content": [
         {
           "type": "text",

@@ -1,4 +1,4 @@
-import type { SessionConfigOption, SessionModeState } from "@agentclientprotocol/sdk";
+import type { SessionConfigOption } from "@agentclientprotocol/sdk";
 import { describe, expect, it } from "vitest";
 import {
   applyDefaultConfigOptions,
@@ -10,7 +10,6 @@ import {
   normalizeSessionConfigSnapshot,
   planValueForConfigOption,
   promptConfigKind,
-  sessionConfigSnapshot,
   shouldPersistConfigSelection,
   updateBooleanConfigOptionValue,
   updateConfigOptionValue,
@@ -319,42 +318,6 @@ describe("applyDefaultConfigOptions", () => {
   it("returns the options untouched when there are no stored defaults", () => {
     const options = [booleanOption("fast", false)];
     expect(applyDefaultConfigOptions(options, {})).toBe(options);
-  });
-});
-
-describe("sessionConfigSnapshot", () => {
-  it("returns undefined when configOptions is empty and modes is null", () => {
-    expect(sessionConfigSnapshot([], null)).toBeUndefined();
-  });
-
-  it("captures select and boolean option values and modeId", () => {
-    const configOptions: SessionConfigOption[] = [
-      selectOption("model", "model-b", ["model-a", "model-b"]),
-      selectOption("permission_mode", "full_access", ["default", "full_access"]),
-      booleanOption("thinking", true),
-    ];
-    const modes: SessionModeState = {
-      currentModeId: "plan",
-      availableModes: [
-        { id: "default", name: "Default" },
-        { id: "plan", name: "Plan" },
-      ],
-    };
-
-    const snapshot = sessionConfigSnapshot(configOptions, modes);
-
-    expect(snapshot).toEqual({
-      selections: { model: "model-b", permission_mode: "full_access", thinking: true },
-      modeId: "plan",
-    });
-  });
-
-  it("returns a snapshot with null modeId when modes is null but configOptions are present", () => {
-    const configOptions: SessionConfigOption[] = [
-      selectOption("model", "model-a", ["model-a", "model-b"]),
-    ];
-    const snapshot = sessionConfigSnapshot(configOptions, null);
-    expect(snapshot).toEqual({ selections: { model: "model-a" }, modeId: null });
   });
 });
 

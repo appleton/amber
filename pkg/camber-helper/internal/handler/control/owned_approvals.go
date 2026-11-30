@@ -51,11 +51,11 @@ func (s *Service) OwnedRespond(ctx context.Context, p *methods.ConversationRespo
 		}
 		digestInput = digest
 	}
-	r, unlock, err := s.beginOwned(ctx, p.ConversationCommand, "respond", digestInput)
-	if unlock == nil {
+	r, err := s.beginOwned(ctx, p.ConversationCommand, "respond", digestInput)
+	if r.release == nil {
 		return r.ack, err
 	}
-	defer unlock()
+	defer r.release()
 	request := approvals.OwnedRequest{ConversationID: p.ConversationID, Seq: p.RequestSeq}
 	switch {
 	case p.Answer.Kind == methods.ACPApprovalKindElicitation && !store.InteractionsEnabled():
@@ -111,17 +111,9 @@ func (s *Service) requestOwnedApproval(card methods.ACPApproval, previous approv
 		if card.Elicitation == nil || (card.Elicitation.Mode != methods.ElicitationModeURL && card.Elicitation.Mode != methods.ElicitationModeForm) {
 			return approvals.OwnedRequest{}, invalidOwned("Invalid elicitation mode")
 		}
-		display := *card.Elicitation
-		// URLs can contain single-use credentials. Only the live request has the URL.
-		display.URL = ""
-		if len(display.RequestedSchema) > 0 {
-			clean, _, err := safeSchema(display.RequestedSchema, false, false)
-			if err != nil {
-				return approvals.OwnedRequest{}, invalidOwned("Invalid elicitation schema")
-			}
-			display.RequestedSchema = clean
+		if err := redactElicitation(&card); err != nil {
+			return approvals.OwnedRequest{}, invalidOwned("Invalid elicitation schema")
 		}
-		card.Elicitation = &display
 	} else if card.Kind != methods.ACPApprovalKindPermission {
 		return approvals.OwnedRequest{}, ownedError("UNSUPPORTED", "Owned sessions do not support elicitations")
 	}
@@ -239,6 +231,21 @@ func interactionReceiptKey(path string) ([]byte, error) {
 	}
 	defer d.Close()
 	return key, d.Sync()
+}
+
+// URLs can carry single-use credentials. Secret defaults belong only to the live request.
+func redactElicitation(card *methods.ACPApproval) error {
+	display := *card.Elicitation
+	display.URL = ""
+	if len(display.RequestedSchema) > 0 {
+		clean, _, err := safeSchema(display.RequestedSchema, false, false)
+		if err != nil {
+			return err
+		}
+		display.RequestedSchema = clean
+	}
+	card.Elicitation = &display
+	return nil
 }
 
 // Walk the ordered JSON representation. Sorting properties would reorder form

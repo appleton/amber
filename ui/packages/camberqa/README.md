@@ -44,3 +44,27 @@ camberqa --desktop profile rust cpu [--seconds N] [-o PATH] [--format pprof|svg]
   PID and LLDB attach commands. `profile rust cpu` is wired to the dev-only
   `camberqa-profiling` Cargo feature, but currently fails fast as unavailable
   while the Tauri profiling bridge is being stabilized.
+
+## Headless conversation checks
+
+Run these from the repository root with the pinned Node and Go toolchain.
+Use an environment that permits private Unix sockets. The scripts launch
+their own helper with synthetic state.
+
+```sh
+export GOCACHE=/tmp/camber-gocache
+node ui/packages/camberqa/scripts/owned-parity/cases/headless.mjs
+node --test ui/packages/camberqa/scripts/owned-parity/cases/suite.test.mjs
+node ui/packages/camberqa/scripts/owned-parity/releaseSmoke.mjs
+```
+
+The fixture suite drives v2 commands and subscriptions over stdio and
+checks the full provider request sequence and completion log. Append case
+IDs such as `08-content` to run selected cases. Failed runs print the
+directory containing their helper logs. See the [fixture README](../../../pkg/camber-cli/testdata/owned-agent/README.md)
+for the ACP case format.
+
+Release smoke checks v2 negotiation and rejection of a stale client's raw
+ACP prompt. Set `CAMBER_HELPER_BIN` to use a prebuilt helper, such as the one
+inside a release bundle. The fixture suite also accepts `CAMBER_OWNED_AGENT_BIN`.
+By default both commands build their required binaries from the worktree.

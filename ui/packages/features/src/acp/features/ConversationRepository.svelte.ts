@@ -48,7 +48,6 @@ export class ACPConversationRepositoryWriter {
     return this.clearedDraftTitles.get(conversationId);
   }
   private draftPromptPresence = new Map<string, boolean>();
-  private hiddenSessions = new Set<string>();
 
   refreshState = $state<AsyncState<ACPConversationSummary[], ACPRequestError>>(waiting);
   deleteState = $state<AsyncState<ACPDeletedSession, ACPRequestError>>(waiting);
@@ -120,7 +119,6 @@ export class ACPConversationRepositoryWriter {
           .conversationId;
     }
     await this.manageOwned("restore", id, session, workspacePath);
-    this.showSession(id);
     await this.refresh({ showLoading: false });
     return this.findRestoredSession(session);
   }
@@ -203,15 +201,6 @@ export class ACPConversationRepositoryWriter {
         session.id === conversationId ? { ...session, draftPromptPresent } : session,
       ),
     );
-  }
-
-  hideSession(conversationId: string): void {
-    this.hiddenSessions.add(conversationId);
-    this.setSessions(this.sessions.filter((s) => s.id !== conversationId));
-  }
-
-  showSession(conversationId: string): void {
-    this.hiddenSessions.delete(conversationId);
   }
 
   async archiveSession(
@@ -444,28 +433,26 @@ export class ACPConversationRepositoryWriter {
   }
 
   private applySessionOverrides(sessions: ACPConversationSummary[]): ACPConversationSummary[] {
-    return sessions
-      .filter((session) => !this.hiddenSessions.has(session.id))
-      .map((session) => {
-        const reset = this.clearedDraftTitles.get(session.id);
-        if (
-          session.sessionId &&
-          (!reset ||
-            reset.sessionId !== session.sessionId ||
-            reset.expectedTitle !== session.title ||
-            session.nickname)
-        ) {
-          this.clearedDraftTitles.delete(session.id);
-          this.titleOverrides.delete(session.id);
-        }
-        const title = this.titleOverrides.get(session.id);
-        const draftPromptPresent = this.draftPromptPresence.get(session.id);
-        const withDraftPromptPresence =
-          draftPromptPresent === undefined ? session : { ...session, draftPromptPresent };
-        return title && !session.nickname
-          ? { ...withDraftPromptPresence, title }
-          : withDraftPromptPresence;
-      });
+    return sessions.map((session) => {
+      const reset = this.clearedDraftTitles.get(session.id);
+      if (
+        session.sessionId &&
+        (!reset ||
+          reset.sessionId !== session.sessionId ||
+          reset.expectedTitle !== session.title ||
+          session.nickname)
+      ) {
+        this.clearedDraftTitles.delete(session.id);
+        this.titleOverrides.delete(session.id);
+      }
+      const title = this.titleOverrides.get(session.id);
+      const draftPromptPresent = this.draftPromptPresence.get(session.id);
+      const withDraftPromptPresence =
+        draftPromptPresent === undefined ? session : { ...session, draftPromptPresent };
+      return title && !session.nickname
+        ? { ...withDraftPromptPresence, title }
+        : withDraftPromptPresence;
+    });
   }
 
   private emitState(): void {

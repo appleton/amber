@@ -40,7 +40,7 @@ handling it. It records method and optional session ID, so callers can count
 external delivery after killing the helper. Prompt content and permission
 responses stay out of the counter.
 
-## Scripted parity cases
+## Scripted ACP cases
 
 Pass `--scenario FILE` with a fresh private counter and the case JSON from
 `ui/packages/camberqa/scripts/owned-parity/cases/`. The fixture reads the

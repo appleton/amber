@@ -7,11 +7,7 @@ import { ACP_DEBUG_DUMP_LOADED_EVENT, type ACPDebugDumpLoadedEventDetail } from 
 import { ACPError } from "../errors";
 import { appState } from "../hostAdapter";
 import { ACPChatSessionScopeWriter } from "./ChatSessionScope.svelte";
-import {
-  ACP_PENDING_CONVERSATION_AGENT_EVENT,
-  ACP_SESSION_NEW_EVENT,
-  ACP_SESSION_TURN_COMPLETED_EVENT,
-} from "./Session.svelte";
+import { ACP_SESSION_NEW_EVENT, ACP_SESSION_TURN_COMPLETED_EVENT } from "./Session.svelte";
 import { HOST_CONTEXT_RESOURCE_URI } from "./session/hostContext";
 import {
   ownedSessionFixture,
@@ -90,17 +86,6 @@ describe("session repository", () => {
     });
     expect(first.pendingConversationId).toBe("conv-a");
     expect(first.pendingCwd).toBe("/repo/a");
-    repo.dispose();
-  });
-  it("does not publish draft conversations before first prompt", () => {
-    const repo = sessionRepositoryFixture();
-    const listener = vi.fn();
-    repo.emitter.addEventListener(ACP_PENDING_CONVERSATION_AGENT_EVENT, listener);
-
-    const session = repo.createSession("/repo", DEFAULT_AGENT_SERVER);
-    repo.createSession("/repo", "claude-acp", session.conversationId);
-
-    expect(listener).not.toHaveBeenCalled();
     repo.dispose();
   });
   it("loads ACP debug dumps as a returned read-only session", async () => {

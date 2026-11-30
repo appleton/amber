@@ -29,7 +29,6 @@ go_library(
         "get_user_config.go",
         "git.go",
         "github.go",
-        "invoke_lsp.go",
         "jsonrpc_error.go",
         "local_inference.go",
         "mcp_oauth.go",
@@ -51,7 +50,6 @@ go_library(
         "//pkg/camber-helper/gopls/pkg/protocol",
         "@com_github_coder_acp_go_sdk//:acp-go-sdk",
         "@com_github_danielgtaylor_huma_v2//:huma",
-        "@com_github_pkg_errors//:errors",
     ],
 )
 

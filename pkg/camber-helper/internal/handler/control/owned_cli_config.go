@@ -13,8 +13,7 @@ import (
 // setters. Retain applyConfig's ordering and recovery of accepted selections.
 func (d *OwnedSessions) cliConfigure(ctx context.Context, a Args, caller string, set bool) (any, error) {
 	s := d.s
-	g := s.owned.g
-	v, err := s.view(ctx, a.ConversationID, g)
+	v, err := s.view(ctx, a.ConversationID)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +36,8 @@ func (d *OwnedSessions) cliConfigure(ctx context.Context, a Args, caller string,
 		if err := s.nav.EnrollOwned(ctx, v.ID, nil); err != nil {
 			return nil, err
 		}
-		r, release, err = s.beginOwned(ctx, command, "chat.config.set", a)
+		r, err = s.beginOwned(ctx, command, "chat.config.set", a)
+		release = r.release
 		if release == nil {
 			if err != nil {
 				return nil, err
@@ -56,7 +56,7 @@ func (d *OwnedSessions) cliConfigure(ctx context.Context, a Args, caller string,
 	if err = checkOwnedSource(ctx); err != nil {
 		return nil, err
 	}
-	v, err = s.view(ctx, v.ID, g)
+	v, err = s.view(ctx, v.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +74,7 @@ func (d *OwnedSessions) cliConfigure(ctx context.Context, a Args, caller string,
 		return out, nil
 	}
 	if !live {
-		if err = s.checkPromptEscalation(ctx, v, caller, "restoring", g); err != nil {
+		if err = s.checkPromptEscalation(ctx, v, caller, "restoring"); err != nil {
 			if !set {
 				return savedResult()
 			}
@@ -100,7 +100,7 @@ func (d *OwnedSessions) cliConfigure(ctx context.Context, a Args, caller string,
 	if set && opened.ReadOnly {
 		return nil, ownedError("READ_ONLY", "Conversation is read-only")
 	}
-	v, err = s.view(ctx, v.ID, g)
+	v, err = s.view(ctx, v.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +128,7 @@ func (d *OwnedSessions) cliConfigure(ctx context.Context, a Args, caller string,
 		return nil, err
 	}
 	defer reserved()
-	err = s.nav.OwnedWrite(ctx, v.ID, func(tx *acpnav.OwnedTx) error { return tx.PutReceipt(command.CommandID, r.digest, "pending", nil) })
+	err = s.nav.OwnedWrite(ctx, v.ID, r.savePending)
 	if err != nil {
 		return nil, err
 	}
@@ -184,16 +184,10 @@ func (d *OwnedSessions) restoreCLIConfig(ctx context.Context, v *View, caller st
 	if saved.Mode != "" && configSetsCategory(v.ConfigOptions, saved.Config, "mode") {
 		saved.Mode = ""
 	}
-	if err = s.checkRestoreEscalation(ctx, *v, saved, caller, s.owned.g); err != nil {
+	if err = s.checkRestoreEscalation(ctx, *v, saved, caller); err != nil {
 		return err
 	}
-	loaded := *v
-	guard := func(string) error {
-		if s.provenPromptCaller(ctx, caller, loaded, s.owned.g) {
-			return nil
-		}
-		return promptEscalationError(loaded, "restoring")
-	}
+	guard := s.restoreGuard(ctx, *v, caller)
 	return s.applyConfigWithPersistence(ctx, v, saved, guard, s.owned.g, false)
 }
 
@@ -203,7 +197,7 @@ func (d *OwnedSessions) cliConfigAuthority(ctx context.Context, v View, a Args, 
 	}
 	refs := []View{v}
 	if id := authorityID(v); id != "" {
-		if ref, err := d.s.view(ctx, id, d.s.owned.g); err == nil {
+		if ref, err := d.s.view(ctx, id); err == nil {
 			refs = append(refs, ref)
 		}
 	}

@@ -7,7 +7,8 @@ JSON-RPC handlers, ACP proxy, and developer docs live one floor up at
 The desktop app launches the helper as a long-lived subprocess for each
 workspace, communicating over stdio with JSON-RPC framed by the LSP base
 protocol. Methods are namespaced `camber/…` so they can't collide with
-LSP itself.
+LSP itself. The helper owns ACP provider connections and the conversation
+log. See [Helper-owned conversations](../../docs/thick-helper/README.md).
 
 ```sh
 # Build the binary

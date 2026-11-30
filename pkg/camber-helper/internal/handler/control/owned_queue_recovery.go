@@ -9,7 +9,7 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
-// turnRecoveryProjections replaces the Phase 2 queue triggers during
+// turnRecoveryProjections upgrades older queue triggers during
 // installRecoveryIndex. Only a byte-exact known old definition is upgraded.
 // The caller still verifies every installed definition before recovery.
 func turnRecoveryProjections(ctx context.Context, tx *sql.Tx, installed bool) ([]projection, error) {

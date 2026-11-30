@@ -1,6 +1,5 @@
 {
   "id": "23-url",
-  "inventory": [23],
   "input": [
     {
       "action": "open"
@@ -27,18 +26,11 @@
     },
     {
       "action": "call",
-      "method": "camber/acp/session/list",
+      "driver": true,
+      "method": "agent/history",
       "params": {
         "agentServer": "$agentServer",
         "cwd": "$workspace"
-      },
-      "owned": {
-        "driver": true,
-        "method": "agent/history",
-        "params": {
-          "agentServer": "$agentServer",
-          "cwd": "$workspace"
-        }
       }
     },
     {
@@ -64,7 +56,6 @@
     },
     {
       "action": "absentFromHistory",
-      "only": "owned",
       "text": "https://example.test/fixture-authorization"
     }
   ],

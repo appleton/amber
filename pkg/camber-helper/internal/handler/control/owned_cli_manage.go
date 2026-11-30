@@ -19,7 +19,7 @@ func (d *OwnedSessions) cliManage(ctx context.Context, command string, raw json.
 	}
 	s := d.s
 	for {
-		v, err := s.view(ctx, a.ConversationID, s.owned.g)
+		v, err := s.view(ctx, a.ConversationID)
 		if err != nil {
 			return nil, err
 		}
@@ -46,12 +46,12 @@ func (d *OwnedSessions) cliManage(ctx context.Context, command string, raw json.
 			}
 		}
 		// All irreversible operations and guarded cancellation use fresh facts.
-		v, err = s.view(ctx, a.ConversationID, s.owned.g)
+		v, err = s.view(ctx, a.ConversationID)
 		if err == nil {
 			err = checkOwnedSource(ctx)
 		}
 		if err == nil {
-			err = s.checkPromptEscalation(ctx, v, caller, strings.TrimPrefix(command, "chat."), s.owned.g)
+			err = s.checkPromptEscalation(ctx, v, caller, strings.TrimPrefix(command, "chat."))
 		}
 		if err != nil {
 			releaseAll()

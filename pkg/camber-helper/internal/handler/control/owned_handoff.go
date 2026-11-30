@@ -28,7 +28,7 @@ type ownedHandoff struct {
 
 func (d *OwnedSessions) StageHandoff(ctx context.Context, p methods.ConversationStageHandoff) (methods.ConversationAck, error) {
 	// Establish host visibility before looking up even a duplicate receipt.
-	v, err := d.s.view(ctx, p.ConversationID, d.s.owned.g)
+	v, err := d.s.view(ctx, p.ConversationID)
 	if err != nil {
 		return methods.ConversationAck{}, err
 	}
@@ -45,12 +45,12 @@ func (d *OwnedSessions) StageHandoff(ctx context.Context, p methods.Conversation
 			return methods.ConversationAck{}, invalidOwned("snapshot contains private host context")
 		}
 	}
-	r, release, err := d.s.beginOwned(ctx, p.ConversationCommand, "stageHandoff", p)
-	if release == nil {
+	r, err := d.s.beginOwned(ctx, p.ConversationCommand, "stageHandoff", p)
+	if r.release == nil {
 		return r.ack, err
 	}
-	defer release()
-	v, err = d.s.view(ctx, v.ID, d.s.owned.g)
+	defer r.release()
+	v, err = d.s.view(ctx, v.ID)
 	if err != nil {
 		return r.ack, err
 	}
@@ -115,22 +115,11 @@ func (d *OwnedSessions) StageHandoff(ctx context.Context, p methods.Conversation
 	return r.result(err)
 }
 
-// SwitchDraftAgent only changes a still-sessionless draft. expected prevents
-// a delayed agent picker action from overriding a change on another surface.
-func (d *OwnedSessions) SwitchDraftAgent(ctx context.Context, id, expected, target string) error {
-	release, err := d.s.lockConversation(ctx, id)
-	if err != nil {
-		return err
-	}
-	defer release()
-	return d.switchDraftAgentLocked(ctx, id, expected, target)
-}
-
 func (d *OwnedSessions) switchDraftAgentLocked(ctx context.Context, id, expected, target string) error {
 	if target == "" || expected == "" {
 		return invalidOwned("missing draft agent")
 	}
-	v, err := d.s.view(ctx, id, d.s.owned.g)
+	v, err := d.s.view(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -165,29 +154,7 @@ func (d *OwnedSessions) switchDraftAgentLocked(ctx context.Context, id, expected
 	return err
 }
 
-// WithSendSession serializes preparation and admission with opens and idle
-// close. Use after command reservation. admit must install the active turn
-// before returning and must not re-enter a locking Service method.
-func (d *OwnedSessions) WithSendSession(ctx context.Context, id, caller string, admit func(View, *methods.ConversationContentBlock) error) error {
-	release, err := d.s.lockConversation(ctx, id)
-	if err != nil {
-		return err
-	}
-	defer release()
-	return d.PrepareSendLocked(ctx, id, caller, admit)
-}
-
-// PrepareSendLocked is the entry for a command writer already holding the
-// conversation lock after idempotency lookup. A rejected prompt after a
-// successful session/new retains the committed target, as on desktop.
-func (d *OwnedSessions) PrepareSendLocked(ctx context.Context, id, caller string, admit func(View, *methods.ConversationContentBlock) error) error {
-	return d.prepareSendLocked(ctx, id, caller, nil, nil, admit)
-}
-
 func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string, initial *spawnDefault, explicit *methods.ConversationDraftConfig, admit func(View, *methods.ConversationContentBlock) error) error {
-	if admit == nil {
-		return errors.New("missing send admission")
-	}
 	var draft methods.ConversationOpen
 	var pending *ownedHandoff
 	out, err := d.openLocked(ctx, methods.ConversationOpen{ConversationID: id, Intent: "view"}, caller)
@@ -198,11 +165,11 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 	if out.ReadOnly {
 		return ownedError("READ_ONLY", "Read-only conversation")
 	}
-	v, err := d.s.view(ctx, id, d.s.owned.g)
+	v, err := d.s.view(ctx, id)
 	if err != nil {
 		return err
 	}
-	if err = d.s.checkPromptEscalation(ctx, v, caller, "sending to", d.s.owned.g); err != nil {
+	if err = d.s.checkPromptEscalation(ctx, v, caller, "sending to"); err != nil {
 		return err
 	}
 	if err = d.s.nav.ReadControlState(ctx, "ownedHandoff/"+id, &pending); err != nil {
@@ -270,13 +237,9 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 			selections.Mode = explicit.ModeID
 		}
 	}
-	var defaults map[string]string
-	if list := d.s.currentTools().AgentServers.List; list != nil {
-		servers, err := list(ctx, &methods.ACPNavListAgentServersParams{}, d.s.owned.g)
-		if err != nil {
-			return err
-		}
-		defaults = servers.AgentServers[v.AgentServer].DefaultConfigOptions
+	defaults, err := d.agentDefaults(ctx, v.AgentServer)
+	if err != nil {
+		return err
 	}
 	releaseAgent, err := d.reserveAgent(ctx, v.AgentServer)
 	if err != nil {
@@ -467,7 +430,7 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 		}
 	}
 	d.remember(id, binding)
-	if err = d.s.checkPromptEscalation(ctx, v, caller, "sending to", d.s.owned.g); err != nil {
+	if err = d.s.checkPromptEscalation(ctx, v, caller, "sending to"); err != nil {
 		return err
 	}
 	if pending != nil {

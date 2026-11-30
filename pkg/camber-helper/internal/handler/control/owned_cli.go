@@ -18,12 +18,23 @@ import (
 // DispatchCLI accepts native control requests on the elected writer. The
 // transport must establish host visibility and native CLI origin first.
 func (d *OwnedSessions) DispatchCLI(ctx context.Context, p *methods.ControlDispatchParams) (json.RawMessage, error) {
+	return d.dispatchCLI(ctx, p, d.s.owned.g, nil)
+}
+
+func (d *OwnedSessions) dispatchCLI(ctx context.Context, p *methods.ControlDispatchParams, host *glsp.Context, settings *OwnedSettings) (json.RawMessage, error) {
 	if p == nil {
 		return nil, invalidOwned("missing control command")
 	}
-	raw, err := d.s.dispatch(ctx, p, d.s.owned.g, d)
+	out, err := d.runCLI(ctx, p, host, settings)
 	if err != nil {
 		return nil, d.RedactOwnedCLIError(err)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return nil, d.RedactOwnedCLIError(err)
+	}
+	if d.s.callers != nil {
+		raw = d.s.callers.RedactCallerTokens(raw)
 	}
 	return raw, nil
 }
@@ -57,24 +68,24 @@ func (d *OwnedSessions) cliSend(ctx context.Context, a Args, caller string) (any
 		if err := checkOwnedSource(source); err != nil {
 			return err
 		}
-		v, err := s.view(source, a.ConversationID, s.owned.g)
+		v, err := s.view(source, a.ConversationID)
 		if err != nil {
 			return err
 		}
 		if !stillOwnsCaller(source) {
 			return ownedError("FORBIDDEN", "Caller proof expired")
 		}
-		return s.checkPromptEscalation(source, v, caller, "sending to", s.owned.g)
+		return s.checkPromptEscalation(source, v, caller, "sending to")
 	})
-	r, release, err := s.beginOwned(ctx, command, "chat.send", &p)
+	r, err := s.beginOwned(ctx, command, "chat.send", &p)
 	if err != nil {
 		return nil, err
 	}
 	turn := a.ConversationID + "/" + a.RequestID
 	var saved Record
-	if release != nil {
-		defer release()
-		v, err := s.view(ctx, a.ConversationID, s.owned.g)
+	if r.release != nil {
+		defer r.release()
+		v, err := s.view(ctx, a.ConversationID)
 		if err != nil {
 			return nil, err
 		}
@@ -117,7 +128,7 @@ func (d *OwnedSessions) cliSend(ctx context.Context, a Args, caller string) (any
 func cliPrompt(ctx context.Context, p methods.ConversationSend, requestID, caller string) ownedPrompt {
 	block, _ := json.Marshal(content(p.Text)[0])
 	rich := &methods.ConversationSendBlocks{ConversationCommand: p.ConversationCommand, Dispatch: p.Dispatch, Text: p.Text, Content: []methods.ConversationContentBlock{{RawMessage: block}}}
-	prompt := ownedPrompt{ConversationSend: p, rich: rich, requestID: requestID, messageID: p.CommandID, caller: caller, origin: methods.ClientOriginFromContext(ctx), instance: acpproxy.ControlInstance(ctx), prepared: true}
+	prompt := ownedPrompt{ConversationSend: p, rich: rich, requestID: requestID, messageID: p.CommandID, caller: caller, origin: methods.ClientOriginFromContext(ctx), instance: acpproxy.ControlInstance(ctx)}
 	prompt.checkCaller, _ = ctx.Value(ownedCallerProofKey{}).(func() bool)
 	return prompt
 }
@@ -189,7 +200,7 @@ func (p ownedPrompt) checkEscalation(ctx context.Context, s *Service, v View) er
 			return nil
 		}
 	}
-	return s.checkPromptEscalation(ctx, v, p.caller, "sending to", s.owned.g)
+	return s.checkPromptEscalation(ctx, v, p.caller, "sending to")
 }
 
 // The create request digest and preparation record are already durable. Keep
@@ -209,10 +220,10 @@ func (d *OwnedSessions) launchCreateLocked(ctx context.Context, v *View, a Args,
 		prompt.spawnDefault = initial
 		prompt.generation = initial.generation
 	}
-	if _, err := d.s.admitOwnedLocked(ctx, &p, &r, *v, prompt); err != nil {
+	if _, err := d.s.admitOwnedLocked(ctx, &r, *v, prompt); err != nil {
 		return err
 	}
-	current, err := d.s.view(ctx, v.ID, d.s.owned.g)
+	current, err := d.s.view(ctx, v.ID)
 	if err == nil {
 		*v = current
 	}
@@ -220,7 +231,7 @@ func (d *OwnedSessions) launchCreateLocked(ctx context.Context, v *View, a Args,
 }
 
 func (d *OwnedSessions) cliTurnControl(ctx context.Context, a Args, caller string, steer bool) (any, error) {
-	v, err := d.s.view(ctx, a.ConversationID, d.s.owned.g)
+	v, err := d.s.view(ctx, a.ConversationID)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +245,7 @@ func (d *OwnedSessions) cliTurnControl(ctx context.Context, a Args, caller strin
 		if err := archivedError(v); err != nil {
 			return nil, err
 		}
-		if err := d.s.checkPromptEscalation(ctx, v, caller, "steering", d.s.owned.g); err != nil {
+		if err := d.s.checkPromptEscalation(ctx, v, caller, "steering"); err != nil {
 			return nil, err
 		}
 	}
@@ -264,7 +275,7 @@ func (d *OwnedSessions) cliTurnControl(ctx context.Context, a Args, caller strin
 	current, live := d.s.owned.live.Load(v.ID)
 	if !live || v.Archived {
 		defer release()
-		v, err = d.s.view(ctx, a.ConversationID, d.s.owned.g)
+		v, err = d.s.view(ctx, a.ConversationID)
 		if err != nil {
 			return nil, err
 		}
@@ -282,11 +293,9 @@ func (d *OwnedSessions) cliTurnControl(ctx context.Context, a Args, caller strin
 	return map[string]any{"conversationId": v.ID, "cancelRequested": err == nil}, err
 }
 
-type cliSettingsKey struct{}
-
 // DispatchCLI on the settings facade also enables shared agent probes.
 func (d *OwnedSettings) DispatchCLI(ctx context.Context, p *methods.ControlDispatchParams) (json.RawMessage, error) {
-	return d.OwnedSessions.DispatchCLI(context.WithValue(ctx, cliSettingsKey{}, d), p)
+	return d.dispatchCLI(ctx, p, d.s.owned.g, d)
 }
 
 // DispatchCLIHost runs the ordinary native authority and action checks while
@@ -294,22 +303,17 @@ func (d *OwnedSettings) DispatchCLI(ctx context.Context, p *methods.ControlDispa
 func (d *OwnedSettings) DispatchCLIHost(ctx context.Context, p *methods.ControlDispatchParams, call glsp.CallFunc) (json.RawMessage, error) {
 	host := *d.s.owned.g
 	host.Call = call
-	result, err := d.s.dispatch(ctx, p, &host, d.OwnedSessions)
-	if err != nil {
-		return nil, d.RedactOwnedCLIError(err)
-	}
-	return result, nil
+	return d.dispatchCLI(ctx, p, &host, nil)
 }
 
-func (d *OwnedSessions) cliProbe(ctx context.Context, a Args) (any, error) {
+func (d *OwnedSessions) cliProbe(ctx context.Context, a Args, settings *OwnedSettings) (any, error) {
 	if a.AgentServer == "" {
 		return nil, errors.New("agentServer is required")
 	}
 	if err := d.s.checkRegisteredWorkspace(ctx, a.WorkspacePath, d.s.owned.g); err != nil {
 		return nil, err
 	}
-	settings, ok := ctx.Value(cliSettingsKey{}).(*OwnedSettings)
-	if !ok {
+	if settings == nil {
 		return nil, ownedError("UNSUPPORTED", "Agent settings service unavailable")
 	}
 	state, err := settings.RefreshConfig(ctx, methods.ConversationAgentRefreshConfig{AgentServer: a.AgentServer, Cwd: &a.WorkspacePath})
@@ -323,7 +327,7 @@ func (d *OwnedSessions) cliProbe(ctx context.Context, a Args) (any, error) {
 }
 
 func (d *OwnedSessions) cliDisplayView(ctx context.Context, id string) (View, error) {
-	v, err := d.s.displayView(ctx, id, d.s.owned.g)
+	v, err := d.s.displayView(ctx, id)
 	if err != nil || v.TurnID == "" {
 		return v, err
 	}

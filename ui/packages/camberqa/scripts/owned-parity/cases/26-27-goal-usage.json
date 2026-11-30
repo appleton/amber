@@ -1,6 +1,5 @@
 {
   "id": "26-27-goal-usage",
-  "inventory": [26, 27],
   "input": [
     {
       "action": "open"
@@ -24,23 +23,13 @@
     },
     {
       "action": "call",
-      "off": {
-        "method": "camber/acp/_codex/session/goal_control",
-        "params": {
-          "agentServer": "$agentServer",
-          "sessionId": "$sessionId",
-          "action": "pause"
-        }
-      },
-      "owned": {
-        "method": "goalAction",
-        "driver": true,
-        "params": {
-          "conversationId": "$conversationId",
-          "commandId": "$uuid",
-          "expectedLeg": "$legId",
-          "action": "pause"
-        }
+      "method": "goalAction",
+      "driver": true,
+      "params": {
+        "conversationId": "$conversationId",
+        "commandId": "$uuid",
+        "expectedLeg": "$legId",
+        "action": "pause"
       }
     },
     {

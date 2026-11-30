@@ -242,17 +242,13 @@ func (s *Store) RequestElicitationFrom(ctx context.Context, params methods.ACPEl
 // later (or unknown) reports already_resolved so the answering surface just
 // drops its card. Invalid permission options are rejected without resolving.
 func (s *Store) Respond(params methods.ACPApprovalsRespondParams) methods.ACPApprovalsRespondOutput {
-	out, _ := s.respond(params, OwnedRequest{}, nil)
+	out, _ := s.RespondOwned(params, OwnedRequest{}, nil)
 	return out
 }
 
 // RespondOwned uses the same validation and first-winner lock as Respond.
 // It commits the command receipt and resolution before releasing the waiter.
 func (s *Store) RespondOwned(params methods.ACPApprovalsRespondParams, request OwnedRequest, commit func() error) (methods.ACPApprovalsRespondOutput, error) {
-	return s.respond(params, request, commit)
-}
-
-func (s *Store) respond(params methods.ACPApprovalsRespondParams, request OwnedRequest, commit func() error) (methods.ACPApprovalsRespondOutput, error) {
 	k := key{
 		agentServer: params.AgentServer,
 		sessionID:   params.SessionID,

@@ -52,7 +52,7 @@ func TestOwnedInteractionRawNotifications(t *testing.T) {
 				assert.Equal(t, authenticateUpdateMethod, method)
 				authUpdates <- params.(map[string]any)
 			}}
-			transport, reader, _ := client.interactionReplayIO(&sessionConfigurationCache{}, bufio.NewReader(client.stdoutForACP(strings.NewReader(wire))), io.Discard)
+			transport, reader, _ := client.agentReplayIO(&sessionConfigurationCache{}, bufio.NewReader(client.stdoutForACP(strings.NewReader(wire))), io.Discard)
 			require.NoError(t, transport.generation.Bind("a", "chat", func() error { return nil }))
 			sdkInput, err := io.ReadAll(reader)
 			require.NoError(t, err)

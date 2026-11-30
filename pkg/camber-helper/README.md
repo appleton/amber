@@ -32,6 +32,15 @@ Some important details about LSP:
 - Therefore, we currently assume a server has a singleton relationship with a client. If this changes, look at the stateful fields of the server to determine what needs to be updated.
 - `Call(ctx)` doesn't check for context cancellation: it will always be sent. Don't rely on context cancellation for JSON-RPC; use the abort mechanism.
 
+## Conversations
+
+The helper runs ACP providers, dispatches conversation commands and persists
+a sequenced event log in the navigation database. Desktop and paired mobile
+use the v2 command and subscription API. The desktop CLI uses the same
+executor through the control dispatcher. See
+[Helper-owned conversations](../../docs/thick-helper/README.md) for writer
+election, legacy adoption, store paths, cleanup and process tests.
+
 ## Startup readiness diagnostics
 
 `initialize` responds after configuration, navigation schema migration and agent
@@ -246,23 +255,3 @@ compatibility automatically, so review downgrade compatibility before adding
 a migration. For a breaking schema change, bump the DB filename instead —
 users get a fresh DB on upgrade and the old file stays on disk for manual
 downgrade.
-
-### Desktop conversation store upgrade
-
-The desktop helper reads the main-build database once. Its default macOS
-source is `~/Library/Caches/poolside/acp-nav-v1.db`. It publishes the copy at
-`~/Library/Caches/poolside/acp-nav-v1.db.owned-v2/nav.db` before starting
-writer election or applying owned migrations. When `CAMBER_ACP_NAV_DB_PATH`
-is set, the same suffix applies to that path. The new directory contains the
-owned SQLite files, writer lock and answer/upload key. Payload blobs are
-tables in the new database. A copied store records its source path, UTC copy
-time and original navigation migration version in `owned_upgrade_source`.
-A fresh install has no source marker. Subsequent launches use the published
-store, even if main has opened or edited its own copy in the meantime.
-Both builds still use the provider's existing session IDs. Reopening a
-session can show later provider activity in either app.
-
-Main still uses the original profile. After dogfooding, quit all main builds
-and back up the original SQLite file and sidecars together before manually
-removing them. Keep the sibling `.owned-v2` directory. The complete cleanup
-scope is in [RELEASING.md](../../RELEASING.md#helper-owned-conversations).

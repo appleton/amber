@@ -1,17 +1,22 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-export const directory = fileURLToPath(new URL(".", import.meta.url));
-const readJSON = (path) => JSON.parse(readFileSync(path, "utf8"));
-export const manifest = readJSON(join(directory, "index.json"));
+const directory = fileURLToPath(new URL(".", import.meta.url));
+export const caseIds = readdirSync(directory)
+  .filter((file) => file.endsWith(".json"))
+  .map((file) => file.slice(0, -5))
+  .sort();
+
 export function readCase(id) {
-  const filename = manifest.cases.find((file) => file === id + ".json");
-  assert(filename, "unknown parity case " + id);
-  return { ...readJSON(join(directory, filename)), path: join(directory, filename) };
+  assert(caseIds.includes(id), "unknown fixture case " + id);
+  const path = join(directory, id + ".json");
+  const scenario = JSON.parse(readFileSync(path, "utf8"));
+  assert.equal(scenario.id, id, "fixture ID must match its filename");
+  return { ...scenario, path };
 }
 
 function jsonLines(path) {
@@ -36,10 +41,9 @@ export function assertConsumed(testCase, counter) {
     methods.map((method, index) => ({ step: index + 1, method })),
     testCase.id + " has unconsumed or failed fixture steps",
   );
-  return completed;
 }
 
-export function subset(want, got) {
+function subset(want, got) {
   if (Array.isArray(want)) {
     return (
       Array.isArray(got) &&
@@ -74,18 +78,14 @@ async function until(read, description) {
   }
 }
 
-// The driver intentionally uses each mode's native RPC entry points. Capture
-// is read through the owned subscription API or the legacy host notifications.
-export async function runCase(testCase, { helper, owned, workspace, state, counter, storeId }) {
+export async function runCase(testCase, { helper, workspace, state, counter, storeId }) {
   const agentServer = testCase.agentServer ?? "fixture";
   const conversationId = "parity-case";
   const variables = { agentServer, workspace, conversationId };
   const command = () => ({ conversationId, commandId: randomUUID() });
-  const acp = (method, params = {}) =>
-    helper.call("camber/acp/" + method, { agentServer, ...params });
   const driver = (method, params = {}) =>
     helper.call("camber/primary/request", {
-      endpoint: "parity",
+      endpoint: "fixture",
       method: "camber/conversation/" + method,
       params,
     });
@@ -110,119 +110,54 @@ export async function runCase(testCase, { helper, owned, workspace, state, count
     return page.events;
   }
   const pending = async ({ id, expect }) => {
-    const result = owned ? await driver("overview") : await acp("approvals/list");
-    return result.pending?.find((entry) => {
-      const card = owned ? entry.approval : entry;
-      return card.agentServer === agentServer && (id ? card.id === id : subset(expect, card));
-    });
+    const { pending } = await driver("overview");
+    return pending?.find(
+      ({ approval }) =>
+        approval.agentServer === agentServer &&
+        (id ? approval.id === id : subset(expect, approval)),
+    );
   };
-  const raw = async () => {
-    const legacy = helper.notifications.flatMap(({ method, params }) => {
-      if (method === "camber/jsonrpc/notify" && params.agentServer === agentServer) {
-        const message = params.message;
-        if (message.method === "camber/acp/compaction_update")
-          return [{ ...message, method: "_poolside/compaction_update" }];
-        return [message];
-      }
-      if (method === "camber/acp/compaction_update")
-        return [{ method: "_poolside/compaction_update", params }];
-      return [];
-    });
-    if (!owned) return legacy;
-    return (await events()).filter((row) => row.kind === "acp").map((row) => row.data);
-  };
-  let prompt;
+  const raw = async () =>
+    (await events()).filter((row) => row.kind === "acp").map((row) => row.data);
   let turnCount = 0;
-  const results = [];
-  const globalNotifications = helper.notifications;
   for (const step of testCase.input) {
-    if (step.only && step.only !== (owned ? "owned" : "off")) continue;
     try {
       switch (step.action) {
         case "open":
-          if (owned) {
-            await driver("open", {
-              conversationId,
-              agentServer,
-              intent: "draft",
-              cwd: workspace,
-              workspace,
-              ...expand(step.owned ?? {}),
-            });
-          } else {
-            await acp("initialize", { protocolVersion: 1, clientCapabilities: {} });
-            const session = await acp("session/new", {
-              cwd: workspace,
-              mcpServers: [],
-              ...expand(step.off ?? {}),
-            });
-            variables.sessionId = session.sessionId;
-            await helper.call("camber/acpNav/upsertConversation", {
-              conversation: {
-                id: conversationId,
-                agentServer,
-                sessionId: session.sessionId,
-                cwd: workspace,
-                workspacePath: workspace,
-                title: "Parity case",
-                workingDirectories: [],
-              },
-            });
-          }
+          await driver("open", {
+            conversationId,
+            agentServer,
+            intent: "draft",
+            cwd: workspace,
+            workspace,
+            ...expand(step.owned ?? {}),
+          });
           break;
         case "prompt": {
-          assert(!prompt, "previous prompt was not settled");
-          const content = expand(step.content);
-          if (owned) {
-            const send = () =>
-              driver("sendBlocks", {
-                ...command(),
-                dispatch: "start",
-                text: step.text ?? "",
-                content,
-                ...expand(step.owned ?? {}),
-              });
-            if (step.error) await assert.rejects(send, new RegExp(step.error));
-            else await send();
-          } else {
-            prompt = acp("session/prompt", {
-              sessionId: variables.sessionId,
-              prompt: expand(step.off?.content ?? content),
-            }).then(
-              (result) => ({ result }),
-              (error) => ({ error }),
-            );
-          }
+          const send = () =>
+            driver("sendBlocks", {
+              ...command(),
+              dispatch: "start",
+              text: step.text ?? "",
+              content: expand(step.content),
+              ...expand(step.owned ?? {}),
+            });
+          if (step.error) await assert.rejects(send, new RegExp(step.error));
+          else await send();
           break;
         }
         case "settle": {
-          if (owned) {
-            const row = await until(
-              async () => (await events()).filter(({ kind }) => kind === "turnEnded")[turnCount],
-              "turn settlement",
-            );
-            assert.equal(
-              row.data.status,
-              step.ownedStatus ?? step.status ?? "completed",
-              JSON.stringify(row.data),
-            );
-            if (!variables.sessionId) {
-              const binding = (await events())
-                .filter(({ kind }) => kind === "sessionBound")
-                .at(-1)?.data;
-              variables.sessionId = binding?.sessionId;
-              variables.legId = binding?.legId;
-            }
-          } else {
-            assert(prompt, "no prompt to settle");
-            const { result, error } = await prompt;
-            if (step.status === "failed" || step.status === "interrupted") {
-              assert(error, JSON.stringify(result));
-            } else {
-              if (error) throw error;
-              assert.equal(result.stopReason, "end_turn");
-            }
-            prompt = undefined;
+          const row = await until(
+            async () => (await events()).filter(({ kind }) => kind === "turnEnded")[turnCount],
+            "turn settlement",
+          );
+          assert.equal(row.data.status, step.status ?? "completed", JSON.stringify(row.data));
+          if (!variables.sessionId) {
+            const binding = (await events())
+              .filter(({ kind }) => kind === "sessionBound")
+              .at(-1)?.data;
+            variables.sessionId = binding?.sessionId;
+            variables.legId = binding?.legId;
           }
           turnCount++;
           break;
@@ -233,8 +168,7 @@ export async function runCase(testCase, { helper, owned, workspace, state, count
             "ephemeral data was persisted",
           );
           break;
-        case "stored":
-        case "visible": {
+        case "stored": {
           const messages = (await events()).filter(({ kind }) => kind === "userMessage");
           assert.deepEqual(messages.at(-1)?.data.content, expand(step.content));
           break;
@@ -244,14 +178,12 @@ export async function runCase(testCase, { helper, owned, workspace, state, count
             () => pending(step),
             (step.id ?? step.expect.elicitation.message) + " approval",
           );
-          const card = owned ? entry.approval : entry;
+          const { approval: card, requestSeq } = entry;
           if (step.expect) assert(subset(step.expect, card), JSON.stringify(card));
           if (step.answer) {
             const { kind, id, sessionId } = card;
             const answer = { kind, id, sessionId, agentServer, ...step.answer };
-            if (owned)
-              await driver("respond", { ...command(), requestSeq: entry.requestSeq, answer });
-            else assert.equal((await acp("approvals/respond", answer)).outcome, "accepted");
+            await driver("respond", { ...command(), requestSeq, answer });
           }
           break;
         }
@@ -272,15 +204,13 @@ export async function runCase(testCase, { helper, owned, workspace, state, count
           break;
         }
         case "call": {
-          const spec = step[owned ? "owned" : "off"] ?? step;
-          const params = expand(spec.params ?? {});
+          const params = expand(step.params ?? {});
           const invoke = () =>
-            spec.driver ? driver(spec.method, params) : helper.call(spec.method, params);
-          if (spec.error) await assert.rejects(invoke, new RegExp(spec.error));
+            step.driver ? driver(step.method, params) : helper.call(step.method, params);
+          if (step.error) await assert.rejects(invoke, new RegExp(step.error));
           else {
             const result = await invoke();
-            if (spec.expect) assert(subset(spec.expect, result), JSON.stringify(result));
-            if (spec.record) results.push({ method: spec.method, result });
+            if (step.expect) assert(subset(step.expect, result), JSON.stringify(result));
           }
           break;
         }
@@ -292,18 +222,13 @@ export async function runCase(testCase, { helper, owned, workspace, state, count
               return frame && !answer ? [frame] : [];
             }),
           );
-          const want = expand(step[owned ? "owned" : "off"] ?? step.frames ?? expected);
+          const want = expand(step.frames ?? expected);
           assert(want.length, "observe needs expected frames");
-          const read = step.live ? () => globalNotifications : raw;
-          const found = await until(async () => {
-            const frames = await read();
-            const selected = [];
+          const read = step.live ? () => helper.notifications : raw;
+          await until(async () => {
             let next = 0;
-            for (const frame of frames) {
-              if (subset(want[next], frame)) {
-                selected.push(frame);
-                if (++next === want.length) return selected;
-              }
+            for (const frame of await read()) {
+              if (subset(want[next], frame) && ++next === want.length) return true;
             }
             return false;
           }, JSON.stringify(want)).catch(async (error) => {
@@ -314,8 +239,6 @@ export async function runCase(testCase, { helper, owned, workspace, state, count
             }));
             throw Error(error.message + " | observed: " + JSON.stringify(received));
           });
-          assert.equal(found.length, want.length);
-          results.push(...want);
           break;
         }
         default:
@@ -334,6 +257,4 @@ export async function runCase(testCase, { helper, owned, workspace, state, count
       );
     }
   }
-  assert(!prompt, "case left a pending prompt");
-  return results;
 }

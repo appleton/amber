@@ -94,7 +94,7 @@ func TestReducedAgentTextIsNotReportedComplete(t *testing.T) {
 			turn := spawn["turnId"].(string)
 			require.NoError(t, agent.publishFrame("test", "session", chunk(strings.Repeat("y", 300*1024))))
 			close(agent.finish)
-			require.Eventually(t, func() bool { v, e := s.view(context.Background(), id, nil); return e == nil && v.Status == "completed" }, time.Second, time.Millisecond*10)
+			require.Eventually(t, func() bool { v, e := s.view(context.Background(), id); return e == nil && v.Status == "completed" }, time.Second, time.Millisecond*10)
 
 			out := invoke(t, s, command, Args{ConversationID: id, TurnID: turn})
 			assert.Equal(t, false, out["hasMore"])
@@ -115,7 +115,7 @@ func TestNormalFinalPageIsCompleteAndNotTruncated(t *testing.T) {
 	turn := spawn["turnId"].(string)
 	s.log.Publish("test", "session", chunk("short answer"))
 	close(agent.finish)
-	require.Eventually(t, func() bool { v, e := s.view(context.Background(), id, nil); return e == nil && v.Status == "completed" }, time.Second, time.Millisecond*10)
+	require.Eventually(t, func() bool { v, e := s.view(context.Background(), id); return e == nil && v.Status == "completed" }, time.Second, time.Millisecond*10)
 
 	out := invoke(t, s, "chat.output", Args{ConversationID: id, TurnID: turn})
 	assert.Equal(t, true, out["complete"])

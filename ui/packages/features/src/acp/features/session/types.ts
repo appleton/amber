@@ -16,7 +16,6 @@ export const ACP_SESSION_NEW_EVENT = "session:new";
 export const ACP_SESSION_TURN_EVENT = "session:turn";
 export const ACP_SESSION_TURN_COMPLETED_EVENT = "session:turn-completed";
 export const ACP_SESSION_TITLE_EVENT = "session:title";
-export const ACP_PENDING_CONVERSATION_AGENT_EVENT = "pending-conversation:agent";
 
 export const ACP_PLAN_MODE_ID = "plan";
 export const ACP_DEFAULT_MODE_ID = "default";
@@ -42,8 +41,6 @@ export const ACP_COLLABORATION_MODE_CATEGORY = "collaboration_mode";
  */
 export type ACPCollaborationModeSurface = "none" | "plan-toggle" | "picker";
 
-export type ACPSessionLoadIntent = "load" | "new";
-
 export type StringSelectSessionConfigOption = SessionConfigOption & {
   type: "select";
   currentValue: string;
@@ -55,18 +52,6 @@ export interface ACPPendingPermissionRequest {
   sessionId: SessionId;
   toolCall: RequestPermissionRequest["toolCall"];
   options: PermissionOption[];
-  /**
-   * Set for requests reconciled from the helper's approval store: answering
-   * goes through camber/acp/approvals/respond with this identity instead of
-   * resolving a local promise, and removal arrives via the next didChange
-   * push. Absent on legacy (SDK-delivered) and debug-dump requests.
-   */
-  approval?: {
-    agentServer: string;
-    sessionId: string;
-    kind: "permission";
-    id: string;
-  };
 }
 
 export interface ACPPendingConfigOption {
@@ -112,11 +97,6 @@ export type ACPSessionSendCoreArgs = [
   newSessionMeta?: Record<string, unknown>,
   cwd?: string,
   content?: ContentBlock[],
-  options?: {
-    skipOptimisticUserMessage?: boolean;
-    initialTitle?: string | null;
-    preserveAgentToolDefaults?: boolean;
-  },
 ];
 
 export interface ACPSessionLoadState {

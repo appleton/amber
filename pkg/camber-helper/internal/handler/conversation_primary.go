@@ -14,7 +14,7 @@ import (
 )
 
 // PrimaryConversationStreams belongs to one initialized stdio helper. Handle
-// is called only by the enabled primary entry point, before wrapping Notify.
+// unwraps requests from the primary connection before wrapping Notify.
 type PrimaryConversationStreams struct {
 	mu        sync.Mutex
 	parent    context.Context
@@ -36,8 +36,6 @@ type primaryRequest struct {
 }
 
 const primaryPrefix = "camber/primary/"
-
-func IsPrimaryConversationMethod(method string) bool { return strings.HasPrefix(method, primaryPrefix) }
 
 // Handle unwraps the private Rust bridge. The ordinary v2 adapter still
 // validates the inner params and handles both stdio and socket operations.

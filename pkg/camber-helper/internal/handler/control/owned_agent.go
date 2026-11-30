@@ -187,12 +187,7 @@ func (d *OwnedSettings) refreshConfig(origin context.Context, name string, p met
 
 func applyAgentInitialize(state *OwnedAgentSnapshot, init *methods.ACPInitializeOutput) {
 	state.Info = init.AgentInfo
-	state.Capabilities.ConversationACPCapabilities = methods.ConversationACPCapabilities(init.AgentCapabilities)
-	steering, _ := init.Meta["steering"].(map[string]any)
-	state.Capabilities.Steer, _ = steering["supported"].(bool)
-	state.Capabilities.MCP, _ = init.AgentCapabilities.Meta["camber/mcp_settings"].(bool)
-	state.Capabilities.Delete = init.AgentCapabilities.SessionCapabilities.Delete != nil
-	state.Capabilities.Rename, _ = init.AgentCapabilities.Meta["rename_session"].(bool)
+	applyCapabilities(&state.Capabilities, init)
 	state.AuthMethods = []methods.ConversationAgentAuthMethod{}
 	for _, m := range init.AuthMethods {
 		state.AuthMethods = append(state.AuthMethods, methods.ConversationAgentAuthMethod(m))
@@ -243,21 +238,13 @@ func (d *OwnedSettings) probeConfig(ctx context.Context, name string, requestedC
 			return err
 		}
 	}
-	options := reply.ConfigOptions
-	if name == "local" && d.s.currentTools().LocalInference != nil {
-		local, err := d.s.currentTools().LocalInference.GetState(ctx, &methods.LocalInferenceGetStateParams{}, d.s.owned.g)
-		if err != nil {
-			return err
-		}
-		options = ownedLocalOptions(options, local)
+	options, err := d.optionsWithLocalModels(ctx, name, reply.ConfigOptions)
+	if err != nil {
+		return err
 	}
-	defaults := map[string]string{}
-	if list := d.s.currentTools().AgentServers.List; list != nil {
-		servers, err := list(ctx, &methods.ACPNavListAgentServersParams{}, d.s.owned.g)
-		if err != nil {
-			return err
-		}
-		defaults = servers.AgentServers[name].DefaultConfigOptions
+	defaults, err := d.agentDefaults(ctx, name)
+	if err != nil {
+		return err
 	}
 	a.mu.Lock()
 	picks := maps.Clone(a.picks)
@@ -467,7 +454,7 @@ func (d *OwnedSettings) runAgentOperation(ctx context.Context, name, action stri
 		var readErr error
 		d.s.owned.live.Range(func(id, _ any) bool {
 			var v View
-			v, readErr = d.s.view(ctx, id.(string), d.s.owned.g)
+			v, readErr = d.s.view(ctx, id.(string))
 			busy = readErr == nil && acpproxy.NormalizeAgentServerName(v.AgentServer) == name
 			return !busy && readErr == nil
 		})

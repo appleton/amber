@@ -1,23 +1,8 @@
 {
   "id": "44-45-suggestions-notices",
-  "inventory": [44, 45],
   "input": [
     {
-      "action": "open",
-      "off": {
-        "_meta": {
-          "claudeCode": {
-            "options": {
-              "promptSuggestions": true
-            },
-            "emitRawSDKMessages": [
-              {
-                "type": "prompt_suggestion"
-              }
-            ]
-          }
-        }
-      }
+      "action": "open"
     },
     {
       "action": "prompt",
@@ -90,12 +75,10 @@
             }
           ]
         }
-      },
-      "record": true
+      }
     },
     {
       "action": "absentFromHistory",
-      "only": "owned",
       "text": "Fixture agent notice"
     }
   ],

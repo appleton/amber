@@ -21,7 +21,7 @@ func (p ownedPrompt) itemID() string {
 
 func (p ownedPrompt) appendQueue(tx *acpnav.OwnedTx, action string, before *string) (int64, error) {
 	if p.rich == nil {
-		return appendQueue(tx, p.ConversationSend, action)
+		return tx.Append("queueChanged", methods.ConversationQueueChanged{CommandID: p.CommandID, Text: p.Text, Action: action})
 	}
 	// Use the append cursor as the queue revision. Intervening transcript
 	// frames never change the stored revision.
@@ -43,11 +43,11 @@ func (d *OwnedSessions) UpdateQueue(ctx context.Context, p *methods.Conversation
 		return methods.ConversationAck{}, err
 	}
 	s := d.s
-	r, unlock, err := s.beginOwned(ctx, p.ConversationCommand, "updateQueue", p)
-	if unlock == nil {
+	r, err := s.beginOwned(ctx, p.ConversationCommand, "updateQueue", p)
+	if r.release == nil {
 		return r.ack, err
 	}
-	defer unlock()
+	defer r.release()
 	var rev int64
 	if err = s.nav.ReadControlState(ctx, "ownedQueueRevision/"+p.ConversationID, &rev); err != nil {
 		return r.ack, err
@@ -62,11 +62,11 @@ func (d *OwnedSessions) UpdateQueue(ctx context.Context, p *methods.Conversation
 		return s.rejectAction(ctx, &r, "STALE_REVISION", "Queue item no longer exists")
 	}
 	item := t.queue[index]
-	v, err := s.view(ctx, p.ConversationID, s.owned.g)
+	v, err := s.view(ctx, p.ConversationID)
 	if err != nil {
 		return r.ack, err
 	}
-	if v.Archived || s.checkPromptEscalation(ctx, v, caller, "changing the queue for", s.owned.g) != nil {
+	if v.Archived || s.checkPromptEscalation(ctx, v, caller, "changing the queue for") != nil {
 		return s.rejectAction(ctx, &r, "FORBIDDEN", "Permission mode disallows this change")
 	}
 	rest := slices.Delete(slices.Clone(t.queue), index, index+1)
@@ -81,7 +81,7 @@ func (d *OwnedSessions) UpdateQueue(ctx context.Context, p *methods.Conversation
 		}
 		if p.Content != nil {
 			rich.Content = *p.Content
-		} else if p.Text != nil && plainQueueText(item) {
+		} else if p.Text != nil && plainTextPrompt(item.rich) {
 			raw, _ := json.Marshal(acpsdk.TextBlock(*p.Text))
 			rich.Content = []methods.ConversationContentBlock{{RawMessage: raw}}
 		}
@@ -153,11 +153,11 @@ func (d *OwnedSessions) CancelTurn(ctx context.Context, p *methods.ConversationC
 		method = "cancel"
 		digest = &methods.ConversationCancel{ConversationCommand: p.ConversationCommand, TurnID: p.TurnID}
 	}
-	r, unlock, err := s.beginOwned(ctx, p.ConversationCommand, method, digest)
-	if unlock == nil {
+	r, err := s.beginOwned(ctx, p.ConversationCommand, method, digest)
+	if r.release == nil {
 		return r.ack, err
 	}
-	defer unlock()
+	defer r.release()
 	active, ok := s.owned.live.Load(p.ConversationID)
 	if !ok || active.(*ownedTurn).id != p.TurnID {
 		return s.rejectAction(ctx, &r, "STALE_TURN", "Target turn is no longer running")
@@ -209,12 +209,12 @@ func (s *Service) cancelTargetLocked(ctx context.Context, r *ownedReceipt, t *ow
 
 // Text alone can replace a simple text prompt. For structured content it is
 // the display label; replacing the blocks would discard files or images.
-func plainQueueText(item ownedPrompt) bool {
-	if len(item.rich.Content) != 1 {
+func plainTextPrompt(p *methods.ConversationSendBlocks) bool {
+	if len(p.Content) != 1 {
 		return false
 	}
 	var b map[string]any
-	return json.Unmarshal(item.rich.Content[0].RawMessage, &b) == nil && len(b) == 2 && b["type"] == "text" && b["text"] == item.rich.Text
+	return json.Unmarshal(p.Content[0].RawMessage, &b) == nil && len(b) == 2 && b["type"] == "text" && b["text"] == p.Text
 }
 
 // Record the resolved target even for updateQueue dispatch, whose wire
@@ -223,7 +223,7 @@ func reserveTurnControl(tx *acpnav.OwnedTx, r *ownedReceipt, t *ownedTurn, opera
 	if err := tx.SetControlRecord("ownedTurnControl/"+r.command.ConversationID, map[string]string{"commandId": r.command.CommandID, "turnId": t.id, "proxyTurnId": t.proxyTarget(), "operation": operation}); err != nil {
 		return err
 	}
-	return tx.PutReceipt(r.command.CommandID, r.digest, "pending", nil)
+	return r.savePending(tx)
 }
 
 func (t *ownedTurn) appendCancel(tx *acpnav.OwnedTx) (int64, error) {

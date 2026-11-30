@@ -18,7 +18,8 @@ New to the repo? Set up with [`INSTALL.md`](INSTALL.md#build-from-source)
 Camber Assistant is a client for agents speaking the
 [Agent Client Protocol](https://agentclientprotocol.com/) (ACP). Upstream
 protocol and schema documentation live there. Camber's `_poolside/*`
-extension methods are defined in `pkg/acp/README.md`.
+extension methods are defined in `pkg/acp/README.md`. The helper is the only
+ACP client. Desktop, phone and CLI consume its conversation state.
 
 ## Repository map
 
@@ -27,6 +28,9 @@ extension methods are defined in `pkg/acp/README.md`.
 | Helper entry point | `cmd/camber-helper/readme.md` |
 | Helper implementation and JSON-RPC handlers | `pkg/camber-helper/README.md` |
 | ACP types and extensions | `pkg/acp/README.md` |
+| Conversation ownership, delivery and upgrade | `docs/thick-helper/README.md` |
+| Event log and navigation store | `pkg/camber-helper/internal/handler/acpnav/` |
+| Writer election and forwarding | `pkg/camber-helper/internal/handler/ownedwriter/` |
 | Helper-owned provider connections | `pkg/camber-helper/internal/handler/acpproxy/` |
 | `camber` control CLI | `docs/camber-cli.md`, `cmd/camber/`, `pkg/camber-cli/` |
 | Helper control dispatcher (CLI actions) | `pkg/camber-helper/internal/handler/control/` |

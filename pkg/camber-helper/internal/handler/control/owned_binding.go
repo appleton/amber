@@ -15,25 +15,11 @@ import (
 // Construct the initial sessionConfig nav projection in the same shape as
 // persistSessionConfig so CreateOwnedSeed can commit it with the binding.
 func setOwnedSeedConfig(v *View) error {
-	if len(v.ConfigOptions) == 0 && len(v.Modes) == 0 {
-		return nil
+	snapshot, err := sessionConfigSnapshot(v)
+	if err != nil || snapshot == nil {
+		return err
 	}
-	selections := make(map[string]any)
-	for _, option := range parseOptions(v.ConfigOptions) {
-		switch value := option.Current.(type) {
-		case string, bool:
-			selections[option.ID] = value
-		}
-	}
-	syncLegacyMode(v)
-	var mode struct {
-		Current any `json:"currentModeId"`
-	}
-	_ = json.Unmarshal(v.Modes, &mode)
-	raw, err := json.Marshal(map[string]any{
-		"sessionConfig": map[string]any{"selections": selections, "modeId": mode.Current},
-	})
-	v.Metadata = raw
+	v.Metadata, err = json.Marshal(map[string]json.RawMessage{"sessionConfig": snapshot})
 	return err
 }
 

@@ -95,8 +95,6 @@ function makeRepositories() {
     },
     acpConversationRepo: {
       emitter: new EventTarget(),
-      hideSession: vi.fn(),
-      showSession: vi.fn(),
       upsertConversation: vi.fn(),
       updateSessionTitle: vi.fn(),
       touchSession: vi.fn(),

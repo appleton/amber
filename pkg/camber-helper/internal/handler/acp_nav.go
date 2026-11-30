@@ -12,8 +12,8 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
-func (h *CamberHandler) ACPNavList(ctx context.Context, req *methods.ACPNavListParams, gCtx *glsp.Context) (methods.ACPNavState, error) {
-	return h.acpNavHandler.List(ctx, req, gCtx)
+func (h *CamberHandler) agentVisibleToHost(agent string) bool {
+	return h.config != nil && h.config.AssistantHost == "desktop" || acpproxy.NormalizeAgentServerName(agent) != methods.LocalAgentServerName
 }
 
 func (h *CamberHandler) acpNavStateForHost(state methods.ACPNavState) methods.ACPNavState {
@@ -23,7 +23,7 @@ func (h *CamberHandler) acpNavStateForHost(state methods.ACPNavState) methods.AC
 
 	conversations := make([]methods.ACPNavConversation, 0, len(state.Conversations))
 	for _, conversation := range state.Conversations {
-		if acpproxy.NormalizeAgentServerName(conversation.AgentServer) != methods.LocalAgentServerName {
+		if h.agentVisibleToHost(conversation.AgentServer) {
 			conversations = append(conversations, conversation)
 		}
 	}
@@ -55,28 +55,6 @@ func (h *CamberHandler) agentServersForHost(state methods.ACPNavAgentServersStat
 		state.DefaultAgentServer = acpproxy.DefaultAgentServerName
 	}
 	return state
-}
-
-func (h *CamberHandler) ACPNavUpsertProject(ctx context.Context, req *methods.ACPNavUpsertProjectParams, gCtx *glsp.Context) (methods.ACPNavProject, error) {
-	return h.acpNavHandler.UpsertProject(ctx, req, gCtx)
-}
-
-func (h *CamberHandler) ACPNavPrepareWorktree(ctx context.Context, req *methods.ACPNavPrepareWorktreeParams, gCtx *glsp.Context) (methods.ACPNavProject, error) {
-	// Prepare reserves a name in memory only — no DB or filesystem change,
-	// so the file-search cache does not need to be invalidated here.
-	return h.acpNavHandler.PrepareWorktree(ctx, req, gCtx)
-}
-
-func (h *CamberHandler) ACPNavReleasePreparedWorktree(ctx context.Context, req *methods.ACPNavReleasePreparedWorktreeParams, gCtx *glsp.Context) (methods.ACPNavReleasePreparedWorktreeOutput, error) {
-	return h.acpNavHandler.ReleasePreparedWorktree(ctx, req, gCtx)
-}
-
-func (h *CamberHandler) ACPNavCreateWorktree(ctx context.Context, req *methods.ACPNavCreateWorktreeParams, gCtx *glsp.Context) (methods.ACPNavProject, error) {
-	return h.acpNavHandler.CreateWorktree(ctx, req, gCtx)
-}
-
-func (h *CamberHandler) ACPNavRemoveProject(ctx context.Context, req *methods.ACPNavRemoveProjectParams, gCtx *glsp.Context) (methods.ACPNavState, error) {
-	return h.acpNavHandler.RemoveProject(ctx, req, gCtx)
 }
 
 func (h *CamberHandler) ACPNavRemoveWorktree(ctx context.Context, req *methods.ACPNavRemoveWorktreeParams, gCtx *glsp.Context) (methods.ACPNavState, error) {
