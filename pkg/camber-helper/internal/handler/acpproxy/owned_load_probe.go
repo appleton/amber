@@ -26,6 +26,9 @@ func (t *ownedReplayTransport) onNew(id string, probe bool) error {
 		return errors.New("owned agent is loading a session")
 	}
 	if !probe {
+		if t.generation.seedOwner.Load() != nil {
+			t.seed.Store(&ownedPendingProbe{id: id})
+		}
 		t.newID = id
 		t.active.Add(1)
 		return nil
@@ -107,4 +110,45 @@ func (t *ownedReplayTransport) probeFrame(msg *ownedEnvelope, frame []byte, read
 		probe.size += len(frame)
 	}
 	return true, nil
+}
+
+// seedFrames runs ahead of debug capture, interaction routing and the SDK.
+// Even an incumbent prompt reply must wait behind its preceding deltas.
+// A colliding reply cannot authorize any of the ambiguous frames.
+func (t *ownedReplayTransport) seedFrames(seed *ownedPendingProbe, frame []byte) ([][]byte, error) {
+	var msg ownedEnvelope
+	if err := json.Unmarshal(frame, &msg); err != nil {
+		return nil, err
+	}
+	if msg.Method == "" && string(msg.ID) == seed.id {
+		var reply struct{ Result struct{ SessionID string } }
+		if err := json.Unmarshal(frame, &reply); err != nil {
+			return nil, err
+		}
+		t.generation.mu.Lock()
+		owner := t.generation.owners[reply.Result.SessionID]
+		t.generation.mu.Unlock()
+		_, probe := t.probeIDs.Load(reply.Result.SessionID)
+		if owner != "" || probe || (reply.Result.SessionID == "" && len(seed.held) > 0) {
+			return nil, errors.New("agent session binding already in use or ambiguous")
+		}
+		t.seed.Store(nil)
+		return append(seed.held, frame), nil
+	}
+	// A provider awaiting a new session's permission cannot authenticate it
+	// before returning the ID. Fail closed instead of opening a provisional card.
+	if msg.Method != "" && msg.ID != nil {
+		t.generation.mu.Lock()
+		confirmed := t.generation.owners[msg.Params.SessionID] != ""
+		t.generation.mu.Unlock()
+		if !confirmed {
+			return nil, errors.New("agent request for unconfirmed owned session")
+		}
+	}
+	if len(frame) > 8<<20-seed.size {
+		return nil, errors.New("ambiguous session/new exceeds pending frame limit")
+	}
+	seed.held = append(seed.held, frame)
+	seed.size += len(frame)
+	return nil, nil
 }

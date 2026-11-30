@@ -54,6 +54,9 @@ func (s *Service) SetupOwnedHost(ctx context.Context, host *glsp.Context, onFaul
 
 func (s *Service) setupOwned(ctx context.Context, g *glsp.Context) {
 	s.owned.ctx, s.owned.g = ctx, g
+	if agent, ok := s.agent.(ownedSeedCapture); ok {
+		agent.SetOwnedSeedCapture(s.stageOwnedFrame)
+	}
 	if agent, ok := s.agent.(interface {
 		SetOwnedCapture(func(string, string, json.RawMessage) error)
 	}); ok {
@@ -128,10 +131,11 @@ type ownedTurn struct {
 }
 
 type ownedPrompt struct {
-	origin     string
-	generation *acpproxy.OwnedCaptureGeneration
-	sessions   *OwnedSessions
-	restored   bool
+	spawnDefault *spawnDefault
+	origin       string
+	generation   *acpproxy.OwnedCaptureGeneration
+	sessions     *OwnedSessions
+	restored     bool
 	methods.ConversationSend
 	requestID   string
 	instance    string
@@ -417,7 +421,7 @@ func (s *Service) admitOwnedLocked(ctx context.Context, p *methods.ConversationS
 	switch {
 	case p.Dispatch == "steer":
 		r.rejection = ownedError("UNSUPPORTED", "Steering is unavailable for owned sessions")
-	case s.checkPromptEscalation(ctx, v, prompt.caller, "sending to", s.owned.g) != nil:
+	case prompt.checkEscalation(ctx, s, v) != nil:
 		r.rejection = ownedError("FORBIDDEN", "Permission mode disallows this prompt")
 	case busy && p.Dispatch == "start":
 		r.rejection = ownedError("BUSY", "Conversation already has a running turn")

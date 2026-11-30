@@ -72,6 +72,7 @@ type Handler struct {
 	ownedDebug      *OwnedDebug
 	ownedExit       func(context.Context, string)
 	ownedLoads      sync.Map // load scopes visible to the synchronous stdio reader without h.mu
+	ownedSeedFrame  func(agent, session string, frame json.RawMessage) error
 	ownedFrame      func(agent, session string, frame json.RawMessage) error
 	mu              sync.Mutex
 	procs           map[string]*process
@@ -643,6 +644,15 @@ func (h *Handler) NewSession(ctx context.Context, params *methods.ACPNewSessionP
 		probeClient.beginProbe()
 	}
 	proc.mu.Lock()
+	var gen *OwnedCaptureGeneration
+	var pending *legacyConfigBinding
+	if transport := proc.ownedReplay; transport != nil {
+		gen = transport.generation
+		if owner := acp.DecodeSessionConversationID(req.Meta); owner != "" && !probe && gen.seedOwner.Load() == nil && acp.DecodeSessionHandoffID(req.Meta) == "" {
+			pending = &legacyConfigBinding{owner: owner}
+		}
+		gen.legacyConfig.Store(pending)
+	}
 	resp, err := proc.newSessionLocked(ctx, req)
 	proc.mu.Unlock()
 	probeID := ""
@@ -687,6 +697,11 @@ func (h *Handler) NewSession(ctx context.Context, params *methods.ACPNewSessionP
 			}
 		} else if bindErr := h.liveStatusSink.BindConversationSession(ctx, gCtx, convID, params.AgentServer, string(resp.SessionId), req.Cwd); bindErr != nil {
 			slog.Warn("acpproxy: failed to bind conversation session", "conversation", convID, "session", resp.SessionId, "error", bindErr)
+		} else if pending != nil {
+			readOnly, reported := resp.Meta["camber/read_only"]
+			if !reported || readOnly == false {
+				gen.legacyConfig.CompareAndSwap(pending, &legacyConfigBinding{owner: convID, session: string(resp.SessionId)})
+			}
 		}
 	}
 
@@ -1020,6 +1035,10 @@ func (h *Handler) Steer(ctx context.Context, params *methods.ACPSteerParams, gCt
 		return nil, err
 	}
 
+	if err := checkOwnedSessionGuard(ctx, proc, conn, string(params.SessionID)); err != nil {
+		return nil, err
+	}
+
 	// Track the attempt before doing anything that can yield to the agent's
 	// notification queue. Claude can finish the original ACP prompt immediately
 	// after accepting the injected message, racing the extension response.
@@ -1208,6 +1227,9 @@ func (h *Handler) Prompt(ctx context.Context, params *methods.ACPPromptParams, g
 	}
 	if sessionID == "" {
 		return nil, fmt.Errorf("acpproxy: no active session; call session/new first")
+	}
+	if err := checkOwnedSessionGuard(ctx, proc, conn, string(sessionID)); err != nil {
+		return nil, err
 	}
 	// Reject overlapping prompts before any side effect (live status, task
 	// turn, user-message relay): a second concurrent Prompt on the same agent
@@ -1763,6 +1785,9 @@ func (h *Handler) SetMode(ctx context.Context, params *methods.ACPSetModeParams,
 	if sessionID == "" {
 		return nil, fmt.Errorf("acpproxy: no active session; call session/new first")
 	}
+	if err := checkOwnedSessionGuard(ctx, proc, conn, string(sessionID)); err != nil {
+		return nil, err
+	}
 	resp, err := conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
 		SessionId: sessionID,
 		ModeId:    params.ModeId,
@@ -1796,6 +1821,9 @@ func (h *Handler) SetConfigOption(ctx context.Context, params *methods.ACPSetCon
 		return nil, err
 	}
 
+	if err := checkOwnedSessionGuard(ctx, proc, conn, string(sessionID)); err != nil {
+		return nil, err
+	}
 	resp, err := conn.SetSessionConfigOption(ctx, req)
 	if err != nil {
 		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)

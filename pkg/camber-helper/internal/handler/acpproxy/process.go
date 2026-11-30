@@ -588,6 +588,9 @@ func (p *process) loadSessionLocked(ctx context.Context, req acpsdk.LoadSessionR
 	if !isConfigProbeSession(req.Meta) {
 		p.promptRuntimeErr = nil
 	}
+	if p.ownedReplay != nil {
+		p.ownedReplay.generation.legacyConfig.Store(nil)
+	}
 	resp, err := p.conn.LoadSession(ctx, req)
 	if err != nil {
 		return nil, preserveACPError("acpproxy: load session", err)
@@ -610,6 +613,9 @@ func (p *process) resumeSessionLocked(ctx context.Context, req acpsdk.ResumeSess
 
 	if !isConfigProbeSession(req.Meta) {
 		p.promptRuntimeErr = nil
+	}
+	if p.ownedReplay != nil {
+		p.ownedReplay.generation.legacyConfig.Store(nil)
 	}
 	resp, err := p.conn.ResumeSession(ctx, req)
 	if err != nil {

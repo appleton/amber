@@ -3,27 +3,32 @@ package acpproxy
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
-	"github.com/google/uuid"
 	"io"
 	"maps"
 	"sync"
 	"sync/atomic"
+
+	acpsdk "github.com/coder/acp-go-sdk"
+	"github.com/google/uuid"
 )
 
 // OwnedCaptureGeneration lives for one stdout reader. A route can be
 // confirmed only by the seed/restore that witnessed the session on it.
 type OwnedCaptureGeneration struct {
-	mu        sync.Mutex
-	owners    map[string]string
-	seeding   bool
-	retired   bool
-	debug     *OwnedDebug
-	agent, id string
-	seedOwner atomic.Pointer[string]
-	sanitizer *OwnedSanitizer
-	cache     *sessionConfigurationCache
+	mu            sync.Mutex
+	owners        map[string]string
+	seeding       bool
+	seedTransport bool // stdio correlates session/new before releasing frames
+	retired       bool
+	debug         *OwnedDebug
+	agent, id     string
+	seedOwner     atomic.Pointer[string]
+	legacyConfig  atomic.Pointer[legacyConfigBinding]
+	sanitizer     *OwnedSanitizer
+	cache         *sessionConfigurationCache
 }
 
 // Bind publishes the route and its storage commit at one callback boundary.
@@ -114,7 +119,15 @@ func (h *Handler) ownedProcessReader(agent string, cache *sessionConfigurationCa
 			return true, nil
 		}
 		session := envelope.Params.SessionID
-		confirmed := !g.seeding && g.owners[session] != ""
+		if binding := g.legacyConfig.Load(); binding != nil && envelope.Method == "session/update" && (binding.session == "" || binding.session == session) {
+			var update struct {
+				Meta map[string]json.RawMessage `json:"_meta"`
+			}
+			if json.Unmarshal(envelope.Params.Update, &update) == nil && update.Meta["camber/read_only"] != nil {
+				g.legacyConfig.CompareAndSwap(binding, nil)
+			}
+		}
+		confirmed := (!g.seeding || g.seedTransport) && g.owners[session] != ""
 		if envelope.ID != nil {
 			if !confirmed {
 				return false, errors.New("agent request for unconfirmed owned session")
@@ -127,6 +140,9 @@ func (h *Handler) ownedProcessReader(agent string, cache *sessionConfigurationCa
 			return !g.seeding, nil
 		}
 		if g.seeding || confirmed {
+			if !confirmed && h.ownedSeedFrame != nil {
+				return false, g.captureWith(h.ownedSeedFrame, agent, session, envelope.Method, frame)
+			}
 			return confirmed, g.capture(h, agent, session, envelope.Method, frame)
 		}
 		return false, nil
@@ -134,21 +150,43 @@ func (h *Handler) ownedProcessReader(agent string, cache *sessionConfigurationCa
 }
 
 type ownedCaptureReader struct {
-	input   *bufio.Reader
-	accept  func([]byte) (bool, error)
-	pending bytes.Reader
-	err     error
+	input     *bufio.Reader
+	transport *ownedReplayTransport
+	ready     [][]byte
+	accept    func([]byte) (bool, error)
+	pending   bytes.Reader
+	err       error
 }
 
 func (r *ownedCaptureReader) Read(buf []byte) (int, error) {
 	for r.pending.Len() == 0 {
-		if r.err != nil {
-			return 0, r.err
+		var frame []byte
+		if len(r.ready) == 0 {
+			if r.err != nil {
+				return 0, r.err
+			}
+			frame, r.err = r.input.ReadBytes('\n')
+			if len(frame) == 0 {
+				continue
+			}
+			if r.transport != nil {
+				if seed := r.transport.seed.Load(); seed != nil {
+					held, err := r.transport.seedFrames(seed, frame)
+					if err != nil {
+						r.err = err
+						return 0, err
+					}
+					if len(held) == 0 {
+						continue
+					}
+					r.ready = held
+				}
+			}
 		}
-		frame, err := r.input.ReadBytes('\n')
-		r.err = err
-		if len(frame) == 0 {
-			continue
+		if len(r.ready) > 0 {
+			frame = r.ready[0]
+			r.ready[0] = nil
+			r.ready = r.ready[1:]
 		}
 		forward, err := r.accept(frame)
 		if err != nil {
@@ -205,6 +243,10 @@ func (h *Handler) StopOwnedGeneration(agent string, g *OwnedCaptureGeneration) e
 }
 
 func (g *OwnedCaptureGeneration) capture(h *Handler, agent, session, method string, frame json.RawMessage) error {
+	return g.captureWith(h.ownedFrame, agent, session, method, frame)
+}
+
+func (g *OwnedCaptureGeneration) captureWith(emit func(string, string, json.RawMessage) error, agent, session, method string, frame json.RawMessage) error {
 	if g.sanitizer != nil {
 		clean, err := g.sanitizer.Notification(agent, session, method, frame)
 		if err != nil {
@@ -212,7 +254,7 @@ func (g *OwnedCaptureGeneration) capture(h *Handler, agent, session, method stri
 		}
 		frame = clean
 	}
-	return h.ownedFrame(agent, session, frame)
+	return emit(agent, session, frame)
 }
 
 func (g *OwnedCaptureGeneration) DebugIdentity(session, conversation string) string {
@@ -222,4 +264,72 @@ func (g *OwnedCaptureGeneration) DebugIdentity(session, conversation string) str
 		return ""
 	}
 	return g.id
+}
+
+// WithOwnedSessionGuard pins a native mutation to the exact verified
+// connection. Reusing an ACP session ID on a replacement process is insufficient.
+func WithOwnedSessionGuard(ctx context.Context, gen *OwnedCaptureGeneration, owner, session string, authorize func(context.Context) error) context.Context {
+	return context.WithValue(ctx, ownedSessionGuardKey{}, ownedSessionGuard{generation: gen, owner: owner, session: session, authorize: authorize})
+}
+
+type ownedSessionGuardKey struct{}
+type legacyConfigBinding struct{ owner, session string }
+
+type ownedSessionGuard struct {
+	authorize      func(context.Context) error
+	legacy         *legacyConfigBinding
+	generation     *OwnedCaptureGeneration
+	owner, session string
+}
+
+func checkOwnedSessionGuard(ctx context.Context, proc *process, conn *acpsdk.ClientSideConnection, session string) error {
+	pin, ok := ctx.Value(ownedSessionGuardKey{}).(ownedSessionGuard)
+	if !ok {
+		return nil
+	}
+	if pin.session != session || pin.generation.cache == nil || proc.configurationForConn(conn) != pin.generation.cache {
+		return errors.New("owned session generation changed")
+	}
+	if pin.legacy != nil {
+		if pin.legacy.session != session || !pin.generation.canConfigureLegacy(pin.legacy) {
+			return errors.New("legacy configuration binding changed")
+		}
+		return nil
+	}
+	if pin.authorize != nil {
+		if err := pin.authorize(ctx); err != nil {
+			return err
+		}
+	}
+	if !pin.generation.Owns(session, pin.owner) {
+		return errors.New("owned session generation changed")
+	}
+	return nil
+}
+
+// PinLiveCLIConfig permits setters on a writable legacy session whose new
+// reply and nav bind this process witnessed. History stays unadopted until
+// open. Each setter checks the same connection and binding again.
+func (h *Handler) PinLiveCLIConfig(ctx context.Context, agent, session, owner string) (context.Context, bool) {
+	gen, err := h.OwnedGeneration(agent)
+	if err != nil {
+		return ctx, false
+	}
+	b := gen.legacyConfig.Load()
+	if b == nil || b.owner != owner || b.session != session || session == "" || !gen.canConfigureLegacy(b) {
+		return ctx, false
+	}
+	return context.WithValue(ctx, ownedSessionGuardKey{}, ownedSessionGuard{generation: gen, owner: owner, session: session, legacy: b}), true
+}
+
+func (g *OwnedCaptureGeneration) canConfigureLegacy(b *legacyConfigBinding) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.retired || g.seeding || g.legacyConfig.Load() != b || g.owners[b.session] != "" || g.cache == nil {
+		return false
+	}
+	g.cache.mu.Lock()
+	defer g.cache.mu.Unlock()
+	state, ok := g.cache.sessions[b.session]
+	return !g.cache.invalid && ok && !state.closed
 }

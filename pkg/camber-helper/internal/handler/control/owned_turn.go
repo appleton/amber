@@ -351,7 +351,7 @@ func (s *Service) launchOwnedBlocksLocked(v View, p ownedPrompt, t *ownedTurn) {
 		}
 	}
 	if err == nil {
-		err = s.checkPromptEscalation(ctx, v, p.caller, "sending to", s.owned.g)
+		err = p.checkEscalation(ctx, s, v)
 	}
 	if source, ok := s.agent.(ownedGenerationSource); err == nil && ok {
 		gen, e := source.OwnedGeneration(v.AgentServer)
@@ -359,6 +359,8 @@ func (s *Service) launchOwnedBlocksLocked(v View, p ownedPrompt, t *ownedTurn) {
 			err = e
 		} else if (p.generation != nil && p.generation != gen) || !gen.Owns(v.SessionID, v.ID) {
 			err = errors.New("owned agent generation changed before dispatch")
+		} else if p.spawnDefault != nil {
+			ctx = acpproxy.WithOwnedSessionGuard(ctx, gen, v.ID, v.SessionID, func(atWrite context.Context) error { return p.checkEscalation(atWrite, s, v) })
 		}
 	}
 	var blocks []acpsdk.ContentBlock

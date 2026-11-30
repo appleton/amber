@@ -142,9 +142,59 @@ func (d *OwnedSessions) cliCreateResult(ctx context.Context, out any) (any, erro
 	return response, nil
 }
 
+// spawnDefault is private to one native create and its first synchronous
+// admission. Never persist it or reconstruct it on retry or restore.
+type spawnDefault struct {
+	conversation, agent, session string
+	options, modes               json.RawMessage
+	generation                   *acpproxy.OwnedCaptureGeneration
+}
+
+// Config setters and nav persistence may re-encode JSON and synchronize the
+// legacy mode mirror. Compare the effective permission schema, including
+// display names, independently of unrelated model and effort changes.
+func spawnMode(options, modes json.RawMessage) string {
+	var permissions []option
+	for _, option := range parseOptions(options) {
+		if optionInCategory(option, "mode") {
+			permissions = append(permissions, option)
+		}
+	}
+	if len(permissions) > 0 {
+		raw, _ := json.Marshal(permissions)
+		return string(raw)
+	}
+	var legacy any
+	if json.Unmarshal(modes, &legacy) != nil {
+		return ""
+	}
+	raw, _ := json.Marshal(legacy)
+	return string(raw)
+}
+
+func (p ownedPrompt) checkEscalation(ctx context.Context, s *Service, v View) error {
+	if !stillOwnsCaller(ctx) {
+		return ownedError("FORBIDDEN", "Caller proof expired")
+	}
+	proof := p.spawnDefault
+	if proof != nil && !p.restored && v.ID == proof.conversation && v.AgentServer == proof.agent && v.SessionID == proof.session {
+		options, modes, live := s.liveConfiguration(v)
+		if !live {
+			if proof.generation != nil {
+				return ownedError("STALE_REVISION", "Provider configuration unavailable before first prompt")
+			}
+			options, modes = v.ConfigOptions, v.Modes
+		}
+		if spawnMode(options, modes) == spawnMode(proof.options, proof.modes) {
+			return nil
+		}
+	}
+	return s.checkPromptEscalation(ctx, v, p.caller, "sending to", s.owned.g)
+}
+
 // The create request digest and preparation record are already durable. Keep
 // the same conversation reservation through configuration and first admission.
-func (d *OwnedSessions) launchCreateLocked(ctx context.Context, v *View, a Args, mode createMode, caller string) error {
+func (d *OwnedSessions) launchCreateLocked(ctx context.Context, v *View, a Args, mode createMode, caller string, initial *spawnDefault) error {
 	if err := checkOwnedSource(ctx); err != nil {
 		return err
 	}
@@ -155,6 +205,10 @@ func (d *OwnedSessions) launchCreateLocked(ctx context.Context, v *View, a Args,
 	p := methods.ConversationSend{ConversationCommand: command, Text: a.Text, Dispatch: "start"}
 	r := ownedReceipt{driver: &d.s.owned, command: command, digest: v.RequestHash}
 	prompt := cliPrompt(ctx, p, a.RequestID, caller)
+	if a.Mode == "" && !configSetsCategory(v.ConfigOptions, a.Config, "mode") && optionsDangerous(initial.options, initial.modes) {
+		prompt.spawnDefault = initial
+		prompt.generation = initial.generation
+	}
 	if _, err := d.s.admitOwnedLocked(ctx, &p, &r, *v, prompt); err != nil {
 		return err
 	}
@@ -189,8 +243,8 @@ func (d *OwnedSessions) cliTurnControl(ctx context.Context, a Args, caller strin
 		turn = v.TurnID
 	}
 	if steer {
-		if turn == "" {
-			return nil, ownedError("STALE_TURN", "No active turn")
+		if a.TurnID == "" && (turn == "" || v.Status != "running") {
+			return d.cliIdleSteer(ctx, v, a, caller)
 		}
 		block, _ := json.Marshal(content(a.Text)[0])
 		p := methods.ConversationSendBlocks{ConversationCommand: cliCommand(v.ID, "chat.steer", ""), Text: a.Text, Content: []methods.ConversationContentBlock{{RawMessage: block}}, TurnID: &turn, Dispatch: "steer"}

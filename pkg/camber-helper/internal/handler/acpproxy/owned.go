@@ -15,6 +15,10 @@ func (h *Handler) SetOwnedCapture(capture func(agent, session string, frame json
 	h.ownedFrame = capture
 }
 
+func (h *Handler) SetOwnedSeedCapture(fn func(string, string, json.RawMessage) error) {
+	h.ownedSeedFrame = fn
+}
+
 type ownedEnvelope struct {
 	JSONRPC string
 	ID      json.RawMessage

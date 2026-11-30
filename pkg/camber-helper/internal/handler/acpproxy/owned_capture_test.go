@@ -93,3 +93,27 @@ func TestOwnedCaptureProvisionalPermission(t *testing.T) {
 	assert.Empty(t, sdk)
 	assert.Zero(t, captured)
 }
+
+func TestOwnedSeedQuarantinesIncumbentRequest(t *testing.T) {
+	const request = `{"jsonrpc":"2.0","id":8,"method":"session/request_permission","params":{"sessionId":"parent"}}` + "\n"
+	for _, id := range []string{"child", "parent"} {
+		t.Run(id, func(t *testing.T) {
+			reply := `{"jsonrpc":"2.0","id":1,"result":{"sessionId":"` + id + `"}}` + "\n"
+			h := NewHandler(dummyConfig(), nil, nil)
+			tr, reader, writer := h.ownedReplayIO("test", &sessionConfigurationCache{}, bufio.NewReader(strings.NewReader(request+reply)), io.Discard)
+			require.NoError(t, tr.generation.Bind("parent", "incumbent", func() error { return nil }))
+			_, err := tr.generation.BeginSeed("candidate")
+			require.NoError(t, err)
+			_, err = io.WriteString(writer, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}`)
+			require.NoError(t, err)
+			sdk, err := io.ReadAll(reader)
+			if id == "parent" {
+				require.ErrorContains(t, err, "ambiguous")
+				require.Empty(t, sdk)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, request+reply, string(sdk))
+		})
+	}
+}

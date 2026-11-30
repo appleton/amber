@@ -179,6 +179,10 @@ func (d *OwnedSessions) WithSendSession(ctx context.Context, id, caller string, 
 // conversation lock after idempotency lookup. A rejected prompt after a
 // successful session/new retains the committed target, as on desktop.
 func (d *OwnedSessions) PrepareSendLocked(ctx context.Context, id, caller string, admit func(View, *methods.ConversationContentBlock) error) error {
+	return d.prepareSendLocked(ctx, id, caller, nil, admit)
+}
+
+func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string, initial *spawnDefault, admit func(View, *methods.ConversationContentBlock) error) error {
 	if admit == nil {
 		return errors.New("missing send admission")
 	}
@@ -227,6 +231,9 @@ func (d *OwnedSessions) PrepareSendLocked(ctx context.Context, id, caller string
 		}
 	}
 
+	if initial != nil && (pending != nil || replacement != nil || v.SessionID != "") {
+		return acpnav.ErrOwnedImportStale
+	}
 	source := v
 	v.AgentServer = acpproxy.NormalizeAgentServerName(v.AgentServer)
 	if pending != nil {
@@ -295,7 +302,20 @@ func (d *OwnedSessions) PrepareSendLocked(ctx context.Context, id, caller string
 		if target.SessionID == "" {
 			return errors.New("agent returned empty session ID")
 		}
+		readOnly, _ = resp.Meta["camber/read_only"].(bool)
 		target.ConfigOptions, target.Modes = captureConfig(resp)
+		if initial != nil {
+			// Native creation applies the caller and parent selections against this
+			// exact response below the session/new boundary, in legacy setter order.
+			*initial = spawnDefault{conversation: target.ID, agent: target.AgentServer, session: target.SessionID, options: bytes.Clone(target.ConfigOptions), modes: bytes.Clone(target.Modes)}
+			if source, ok := d.s.agent.(ownedGenerationSource); ok {
+				initial.generation, err = source.OwnedGeneration(target.AgentServer)
+				if err != nil {
+					return err
+				}
+			}
+			return setOwnedSeedConfig(target)
+		}
 		return d.prepareDraftConfig(ctx, target, resp, defaults, selections)
 	}, func(target View, frames []json.RawMessage) error {
 		binding.SessionID = target.SessionID
@@ -309,10 +329,8 @@ func (d *OwnedSessions) PrepareSendLocked(ctx context.Context, id, caller string
 		for _, frame := range frames {
 			info.observe(frame)
 		}
-		if info.ReadOnly != nil {
-			out.ReadOnly = *info.ReadOnly
-			out.State.ReadOnly = out.ReadOnly
-		}
+		out.ReadOnly = readOnly || (info.ReadOnly != nil && *info.ReadOnly)
+		out.State.ReadOnly = out.ReadOnly
 		finish := func(tx *acpnav.OwnedTx, db *sql.Tx) error {
 			if err := replacement.checkPublish(ctx, db, source); err != nil {
 				return err
@@ -357,6 +375,10 @@ func (d *OwnedSessions) PrepareSendLocked(ctx context.Context, id, caller string
 	d.s.nav.NotifyDidChange(ctx, d.s.owned.g)
 	if readOnly {
 		return ownedError("READ_ONLY", "Read-only conversation")
+	}
+	if initial != nil {
+		d.remember(id, binding)
+		return admit(v, nil)
 	}
 	beforeOptions, beforeModes := v.ConfigOptions, v.Modes
 	if err = d.restoreOwnedConfig(ctx, &v, caller); err != nil {

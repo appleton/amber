@@ -2,9 +2,11 @@ package control
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 
@@ -12,6 +14,7 @@ import (
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpproxy"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
@@ -187,24 +190,7 @@ func (s *Service) steerOwnedLocked(ctx context.Context, r *ownedReceipt, t *owne
 		if err != nil {
 			return err
 		}
-		rows, err := sqlTx.QueryContext(ctx, "SELECT frame FROM owned_steer_frames WHERE conversation_id=? ORDER BY ordinal", v.ID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var frame json.RawMessage
-			if err := rows.Scan(&frame); err != nil {
-				return err
-			}
-			if _, err = tx.Append("acp", frame); err != nil {
-				return err
-			}
-		}
-		if err = rows.Err(); err != nil {
-			return err
-		}
-		if _, err = sqlTx.ExecContext(ctx, "DELETE FROM owned_steer_frames WHERE conversation_id=?", v.ID); err != nil {
+		if err = flushSteerStage(ctx, tx, sqlTx, v.ID); err != nil {
 			return err
 		}
 		if result != nil {
@@ -347,4 +333,203 @@ func (d *OwnedSessions) SteerCLI(ctx context.Context, p *methods.ConversationSen
 		return nil, err
 	}
 	return nil, ownedError("DELIVERY_UNKNOWN", "Steer outcome is unavailable")
+}
+
+func flushSteerStage(ctx context.Context, tx *acpnav.OwnedTx, sqlTx *sql.Tx, id string) error {
+	rows, err := sqlTx.QueryContext(ctx, "SELECT frame FROM owned_steer_frames WHERE conversation_id=? ORDER BY ordinal", id)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var frame json.RawMessage
+		if err := rows.Scan(&frame); err != nil {
+			return err
+		}
+		if _, err = tx.Append("acp", frame); err != nil {
+			return err
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if _, err = sqlTx.ExecContext(ctx, "DELETE FROM owned_steer_frames WHERE conversation_id=?", id); err != nil {
+		return err
+	}
+	return nil
+}
+
+// Native chat.steer without --turn can address an idle session. Serialize
+// its idle selection against admission and use the provider's idle outcome.
+// An explicit turn ID always takes the targeted path.
+func (d *OwnedSessions) cliIdleSteer(ctx context.Context, observed View, args Args, caller string) (any, error) {
+	s := d.s
+	release, err := s.lockOwnedCommand(ctx, observed.ID, "chat.steer")
+	if err != nil {
+		return nil, err
+	}
+	release = sync.OnceFunc(release)
+	defer release()
+	v, err := s.view(ctx, observed.ID, s.owned.g)
+	if err != nil {
+		return nil, err
+	}
+	if _, running := s.owned.live.Load(v.ID); running || v.TurnID != observed.TurnID || v.SessionID != observed.SessionID || v.AgentServer != observed.AgentServer || v.SessionID == "" {
+		return nil, ownedError("STALE_TURN", "Conversation changed before idle steer")
+	}
+	if err = checkOwnedSource(ctx); err != nil {
+		return nil, err
+	}
+	if err = s.checkPromptEscalation(ctx, v, caller, "steering", s.owned.g); err != nil {
+		return nil, err
+	}
+	opened, err := d.openLocked(ctx, methods.ConversationOpen{ConversationID: v.ID, Intent: "view"}, caller)
+	if err != nil {
+		return nil, err
+	}
+	if opened.ReadOnly {
+		return nil, ownedError("READ_ONLY", "Conversation is read-only")
+	}
+	if opened.Binding == nil || opened.Binding.SessionID != v.SessionID || opened.Binding.AgentServer != v.AgentServer {
+		return nil, ownedError("STALE_REVISION", "Agent binding changed")
+	}
+	agentRelease, err := d.reserveAgent(ctx, v.AgentServer)
+	if err != nil {
+		return nil, err
+	}
+	agentRelease = sync.OnceFunc(agentRelease)
+	defer agentRelease()
+	idle, err := s.reserveIdle(ctx, v.AgentServer, v.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer idle()
+	if source, ok := s.agent.(ownedGenerationSource); ok {
+		gen, err := source.OwnedGeneration(v.AgentServer)
+		if err != nil {
+			return nil, err
+		}
+		if !gen.Owns(v.SessionID, v.ID) {
+			return nil, ownedError("STALE_REVISION", "Agent generation changed")
+		}
+		ctx = acpproxy.WithOwnedSessionGuard(ctx, gen, v.ID, v.SessionID, func(atWrite context.Context) error {
+			if err := checkOwnedSource(atWrite); err != nil {
+				return err
+			}
+			if !stillOwnsCaller(atWrite) {
+				return ownedError("FORBIDDEN", "Caller proof expired")
+			}
+			return s.checkPromptEscalation(atWrite, v, caller, "steering", s.owned.g)
+		})
+	}
+	v, err = s.view(ctx, v.ID, s.owned.g)
+	if err != nil {
+		return nil, err
+	}
+	if err = checkOwnedSource(ctx); err != nil {
+		return nil, err
+	}
+	if !stillOwnsCaller(ctx) {
+		return nil, ownedError("FORBIDDEN", "Caller proof expired")
+	}
+	if err = s.checkPromptEscalation(ctx, v, caller, "steering", s.owned.g); err != nil {
+		return nil, err
+	}
+	command := cliCommand(v.ID, "chat.steer", "")
+	prompt := cliPrompt(ctx, methods.ConversationSend{ConversationCommand: command, Text: args.Text, Dispatch: "steer"}, command.CommandID, caller)
+	body, err := d.actionJSON(prompt.rich)
+	if err != nil {
+		return nil, err
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(body))
+	stage := &ownedSteerStage{id: v.ID}
+	key := sessionKey{v.AgentServer, v.SessionID}
+	err = s.nav.WriteOwnedBinding(ctx, v.ID, func(tx *acpnav.OwnedTx, db *sql.Tx) error {
+		if err := tx.PreflightOwnedAdmission(int64(len(body))); err != nil {
+			return err
+		}
+		if _, err := db.ExecContext(ctx, steerFrameSchema); err != nil {
+			return err
+		}
+		return tx.PutReceipt(command.CommandID, digest, "pending", nil)
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.owned.steerStages.Store(key, stage)
+	turn := v.ID + "/" + command.CommandID
+	t := &ownedTurn{id: turn, current: prompt, session: key, resolving: make(chan struct{})}
+	s.owned.live.Store(v.ID, t)
+	s.owned.turns.Add(1)
+	defer s.owned.turns.Done()
+	release()
+	result, callErr := s.agent.Steer(ctx, &methods.ACPSteerParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: v.AgentServer}, ACPSteerRequest: methods.ACPSteerRequest{SessionID: acpsdk.SessionId(v.SessionID), Prompt: content(args.Text), Meta: map[string]any{"steering": map[string]any{"idleBehavior": "promptRequired"}}}}, s.owned.g)
+	agentRelease()
+	finish, _ := s.lockConversation(context.Background(), v.ID)
+	defer finish()
+	defer func() { close(t.resolving); t.resolving = nil }()
+	stage.mu.Lock()
+	defer stage.mu.Unlock()
+	defer func() { stage.closed = true; s.owned.steerStages.Delete(key) }()
+	var outcome methods.ACPSteerOutcome
+	if result != nil {
+		outcome = result.Outcome
+	}
+	var rejection *jsonrpc2.WireError
+	detached := false
+	switch {
+	case callErr != nil:
+		rejection = s.turnControlFailure(callErr)
+		var wire *jsonrpc2.WireError
+		detached = !errors.As(callErr, &wire)
+	case outcome == methods.ACPSteerOutcomeStartedNewTurn:
+		detached = true
+	case outcome == methods.ACPSteerOutcomePromptRequired, outcome == methods.ACPSteerOutcomeFailed:
+	default:
+		detached = true
+		rejection = ownedError("DELIVERY_UNKNOWN", "Idle steer has no verified terminal outcome")
+	}
+	r := ownedReceipt{driver: &s.owned, command: command, digest: digest, rejection: rejection}
+	ctx = context.WithoutCancel(ctx)
+	err = s.nav.WriteOwnedBinding(ctx, v.ID, func(tx *acpnav.OwnedTx, db *sql.Tx) error {
+		if detached {
+			s.setRunning(&v, prompt, turn)
+			if err := writeTurnRecords(tx, v); err != nil {
+				return err
+			}
+			if _, err := tx.Append("turnStarted", methods.ConversationTurnStarted{TurnID: turn}); err != nil {
+				return err
+			}
+			if _, err := prompt.appendMessage(tx, turn); err != nil {
+				return err
+			}
+		}
+		if err := flushSteerStage(ctx, tx, db, v.ID); err != nil {
+			return err
+		}
+		settled := methods.ConversationOperationSettled{CommandID: command.CommandID, Operation: "steer", Outcome: "succeeded"}
+		if rejection != nil || outcome == methods.ACPSteerOutcomeFailed {
+			settled.Outcome = "failed"
+		}
+		if detached && rejection != nil {
+			settled.Outcome = "deliveryUnknown"
+		}
+		seq, err := tx.Append("operationSettled", settled)
+		if err != nil {
+			return err
+		}
+		return r.save(tx, seq)
+	})
+	if err != nil {
+		return nil, s.owned.checkWrite(err)
+	}
+	if detached {
+		t.detached = true
+	} else {
+		s.owned.live.Delete(v.ID)
+	}
+	if rejection != nil {
+		return nil, rejection
+	}
+	return result, nil
 }

@@ -16,8 +16,9 @@ import (
 // reply to the caller after stdout has already started reading the next frame.
 type ownedReplayTransport struct {
 	generation *OwnedCaptureGeneration
-	mu         sync.Mutex // admission of probes vs loads
-	newID      string     // session/new has no known session ID before this reply
+	mu         sync.Mutex                        // admission of probes vs loads
+	seed       atomic.Pointer[ownedPendingProbe] // generation-scoped session/new stdout barrier
+	newID      string                            // session/new has no known session ID before this reply
 	probe      *ownedPendingProbe
 	probeIDs   sync.Map // process-local IDs, retired on close
 	active     atomic.Int64
@@ -43,6 +44,10 @@ func (h *Handler) ownedReplayIO(agent string, cache *sessionConfigurationCache, 
 	reader := h.ownedProcessReader(agent, cache, input).(*ownedCaptureReader)
 	generation, _ := h.OwnedGeneration(agent)
 	t := &ownedReplayTransport{generation: generation}
+	generation.mu.Lock()
+	generation.seedTransport = true
+	generation.mu.Unlock()
+	reader.transport = t
 	forward := reader.accept
 	reader.accept = func(frame []byte) (bool, error) {
 		if generation.debug != nil {
@@ -201,6 +206,7 @@ func (a *ownedReplayAttempt) consume(h *Handler, agent string, msg *ownedEnvelop
 func (t *ownedReplayTransport) begin(session, method string, stage func(json.RawMessage) error) (*ownedReplayAttempt, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.generation.legacyConfig.Store(nil)
 	if t.probe != nil {
 		return nil, errors.New("owned agent has an unresolved config probe")
 	}

@@ -66,20 +66,22 @@ func (s *Service) createOwnedSessionLocked(ctx context.Context, v View, create f
 	// OwnedSend publishes its live entry before restoreOwnedBinding checks
 	// this reservation. Inspect current nav identities while holding the
 	// admission lock, including a conversation created since the list above.
-	d.live.Range(func(id, _ any) bool {
-		if id == v.ID && emptyReplacement(ctx, v.ID) != nil {
-			return true
+	if _, correlated := s.agent.(ownedSeedCapture); !correlated {
+		d.live.Range(func(id, _ any) bool {
+			if id == v.ID && emptyReplacement(ctx, v.ID) != nil {
+				return true
+			}
+			var c methods.ACPNavConversation
+			c, err = s.nav.ControlConversation(ctx, id.(string))
+			if err == nil && acpproxy.NormalizeAgentServerName(c.AgentServer) == agent {
+				err = errors.New("agent has a running owned turn")
+			}
+			return err == nil
+		})
+		if err != nil {
+			d.captureMu.Unlock()
+			return err
 		}
-		var c methods.ACPNavConversation
-		c, err = s.nav.ControlConversation(ctx, id.(string))
-		if err == nil && acpproxy.NormalizeAgentServerName(c.AgentServer) == agent {
-			err = errors.New("agent has a running owned turn")
-		}
-		return err == nil
-	})
-	if err != nil {
-		d.captureMu.Unlock()
-		return err
 	}
 	d.staging[agent] = make(map[string][]json.RawMessage)
 	d.captureMu.Unlock()
@@ -192,11 +194,26 @@ func (s *Service) commitOwnedSeedLocked(ctx context.Context, v View, frames []js
 	return d.bindLocked(v)
 }
 
-func (s *Service) captureOwned(agent, session string, frame json.RawMessage) error {
+type ownedSeedCapture interface {
+	SetOwnedSeedCapture(func(string, string, json.RawMessage) error)
+}
+
+func (s *Service) stageOwnedFrame(agent, session string, frame json.RawMessage) error {
 	d := &s.owned
 	d.captureMu.Lock()
 	defer d.captureMu.Unlock()
 	if stage := d.staging[agent]; stage != nil {
+		stage[session] = append(stage[session], bytes.Clone(frame))
+	}
+	return nil
+}
+
+func (s *Service) captureOwned(agent, session string, frame json.RawMessage) error {
+	d := &s.owned
+	d.captureMu.Lock()
+	defer d.captureMu.Unlock()
+	_, correlated := s.agent.(ownedSeedCapture)
+	if stage := d.staging[agent]; !correlated && stage != nil {
 		stage[session] = append(stage[session], bytes.Clone(frame))
 		return nil
 	}
