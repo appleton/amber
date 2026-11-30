@@ -61,6 +61,9 @@ export class OwnedAgentExitError extends ACPError {
 }
 
 export interface SessionServices {
+  draftTitleReset?(
+    conversationId: string,
+  ): { sessionId: string; expectedTitle: string } | undefined;
   debug?: Pick<OwnedDebug, "prepareConversation" | "refreshAfterTurn"> & {
     capture: Pick<OwnedDebug["capture"], "bindConversationSession" | "resetConversationCollecting">;
   };
@@ -194,6 +197,22 @@ export class OwnedChatSession implements PublicSession {
     if (row.kind === "sessionState") {
       this.suspended = row.data.loadState === "idle";
       if (live && !this.staging) this.reattachIfVisible();
+    }
+    if (row.kind === "turnStarted" || row.kind === "sessionBound") {
+      this.attachedPermissions.clear();
+      this.waitingAfterInteraction = false;
+      this.interruptedFormTurn = null;
+    }
+    // On a tab attached to a remote turn already waiting on permission, the
+    // oracle retains the yellow tab indicator when that permission settles.
+    // The card and the shared sidebar continue to follow the actual waiter.
+    if (row.kind === "approvalRequested" && !live && row.data.approval.kind === "permission")
+      this.attachedPermissions.add(row.seq);
+    if (row.kind === "approvalResolved" && this.attachedPermissions.delete(row.data.requestSeq))
+      this.waitingAfterInteraction = live && row.data.reason === "answered";
+    if (row.kind === "turnEnded" && this.interruptedFormTurn === row.data.turnId) {
+      this.waitingAfterInteraction = row.data.status === "cancelled";
+      this.interruptedFormTurn = null;
     }
     if (live && row.kind === "turnStarted") this.clearAgentExit();
 
@@ -570,10 +589,13 @@ export class OwnedChatSession implements PublicSession {
   private command() {
     return { conversationId: this.conversationId, commandId: crypto.randomUUID() };
   }
-  private async writable() {
+  private async writable(retryingFailedTurn = false) {
+    if (this.closed) throw new Error("Session closed");
     if (this.stream.error) throw this.stream.error;
     if (this.localDebug) throw new Error("Read-only local transcript");
-    await this.open();
+    // A retry restores its failed turn itself. Reopening a still-subscribed
+    // view here would load the provider immediately before retry restarts it.
+    if (!(retryingFailedTurn && this.model.failedTurnId && this.stream.ready)) await this.open();
     await this.stream.waitFor(() => this.stream.ready);
     if (this.model.readOnly || this.intent === "inspect")
       throw new Error("Conversation is read-only");
@@ -656,6 +678,10 @@ export class OwnedChatSession implements PublicSession {
           ...payload,
           text,
           dispatch: "start" as const,
+          draftTitleReset:
+            !draft && !this.isChat
+              ? this.services.draftTitleReset?.(this.conversationId)
+              : undefined,
           cwd: cwd || this.cwd,
           sandboxDefinitionId,
           newSessionMeta: first.newSessionMeta,
@@ -851,7 +877,11 @@ export class OwnedChatSession implements PublicSession {
     if (this.queuedPrompts.some((p) => p.id === item.id)) return "promptRequired";
     return turn === this.model.activeTurnId ? "injected" : "startedNewTurn";
   }
+  private attachedPermissions = new Set<number>();
+  private interruptedFormTurn: string | null = null;
+  waitingAfterInteraction = $state(false);
   async cancel(options?: ACPSessionCancelOptions) {
+    if (options?.declinedForm) this.interruptedFormTurn = this.model.activeTurnId;
     if (options?.sendQueuedPrompt && this.priority) {
       const { id } = this.priority;
       this.priority = null;
@@ -876,7 +906,7 @@ export class OwnedChatSession implements PublicSession {
       await this.retryUnsent();
       return;
     }
-    await this.writable();
+    await this.writable(true);
     if (this.uncertain) {
       await this.uncertain();
       this.model.promptError = null;

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 	"github.com/google/uuid"
 	rpc "github.com/sourcegraph/jsonrpc2"
@@ -66,7 +67,7 @@ func TestOwnedActions(t *testing.T) {
 		seen = page.HeadSeq
 		require.NoError(t, call(p, methods.ConversationActivateSubscriptionMethod, transportObject{"subscriptionId": sub}, nil))
 	}
-	db, err := sql.Open("sqlite3", os.Getenv("CAMBER_ACP_NAV_DB_PATH"))
+	db, err := sql.Open("sqlite3", acpnav.DesktopStorePath(os.Getenv("CAMBER_ACP_NAV_DB_PATH")))
 	require.NoError(t, err)
 	defer db.Close()
 	next := func(kind string) methods.ConversationEventV2 {
@@ -452,7 +453,7 @@ func TestOwnedShellActions(t *testing.T) {
 	call := func(method string, params, out any) error {
 		return helper.conn.Call(ctx, "camber/primary/request", transportObject{"endpoint": "shell", "method": method, "params": params}, out)
 	}
-	db, err := sql.Open("sqlite3", os.Getenv("CAMBER_ACP_NAV_DB_PATH"))
+	db, err := sql.Open("sqlite3", acpnav.DesktopStorePath(os.Getenv("CAMBER_ACP_NAV_DB_PATH")))
 	require.NoError(t, err)
 	defer db.Close()
 	var settings methods.ConversationMCPSettingsResult

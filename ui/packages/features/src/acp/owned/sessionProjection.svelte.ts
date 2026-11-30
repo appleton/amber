@@ -109,6 +109,17 @@ export class SessionProjection {
   private draftTurnStartedAt: string | undefined;
   private lastPrompt = { prompt: "", content: [] as ContentBlock[] };
   private parsedTitles = new WeakSet<object>();
+  // Codex reports its process default before the helper re-applies the saved
+  // session model. Keep the raw notification in history and reconcile this
+  // diagnostic against the provider's next configuration before the turn.
+  private resumeWarning?: { model: string; update: TranscriptUpdate; confirmed: boolean };
+  private reconcileResumeModel() {
+    if (!this.resumeWarning) return;
+    const model = this.configOptions.find(
+      (option) => option.category === "model" || option.id === "model",
+    );
+    this.resumeWarning.confirmed = model?.currentValue === this.resumeWarning.model;
+  }
   private approvalRows = new Map<number, string | undefined>();
   private lastSteer: { id: string; text: string; content: ContentBlock[] } | null = null;
 
@@ -205,6 +216,7 @@ export class SessionProjection {
     const m = this.materializer;
     switch (row.kind) {
       case "sessionBound":
+        this.resumeWarning = undefined;
         this.importedLeg = false;
         this.firstDraftTurn = false;
         this.bind(row.data, row.conversationId);
@@ -233,6 +245,7 @@ export class SessionProjection {
       }
       case "configState":
         this.configOptions = row.data.options as SessionConfigOption[];
+        this.reconcileResumeModel();
         this.availableCommands = row.data.availableCommands;
         this.modes = row.data.modes;
         return;
@@ -275,6 +288,8 @@ export class SessionProjection {
           throw new Error("Unknown approval request");
         return;
       case "turnStarted":
+        if (this.resumeWarning && !this.resumeWarning.confirmed) m.apply(this.resumeWarning.update);
+        this.resumeWarning = undefined;
         this.activeTurnId = row.data.turnId;
         this.promptError = null;
         this.failedTurnId = null;
@@ -449,6 +464,22 @@ export class SessionProjection {
           this.seen.has(getSessionUpdateMessageId(update) ?? "")
         )
           return;
+        if (
+          !this.activeTurnId &&
+          this.lastStateSeq &&
+          ["codex", "codex-acp"].includes(this.binding?.agentServer ?? "") &&
+          update.sessionUpdate === "agent_message_chunk" &&
+          update.content.type === "text"
+        ) {
+          const match =
+            /^Warning: This session was recorded with model `([^`]+)` but is resuming with `[^`]+`\. Consider switching back to `\1` as it may affect Codex performance\.\s*$/.exec(
+              update.content.text,
+            );
+          if (match) {
+            this.resumeWarning = { model: match[1]!, update, confirmed: false };
+            return;
+          }
+        }
         if (update.sessionUpdate !== "current_mode_update" || m.events.length) m.apply(update);
         switch (update.sessionUpdate) {
           case "usage_update":
@@ -466,6 +497,7 @@ export class SessionProjection {
             break;
           case "config_option_update":
             this.configOptions = update.configOptions;
+            this.reconcileResumeModel();
             this.modes = syncModeFromConfigOptions(this.modes, this.configOptions);
             break;
           case "available_commands_update":

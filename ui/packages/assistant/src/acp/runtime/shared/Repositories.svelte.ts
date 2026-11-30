@@ -132,6 +132,7 @@ export class Repositories {
       reportError: (error) => console.error("Conversation capture failed", error),
     });
     const repo = createOwnedSessionRepository({
+      draftTitleReset: (id) => this.acpConversationRepo.draftTitleReset(id),
       port: {
         storeId: conversationCapability.storeId,
         methods: sessionMethods,

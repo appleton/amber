@@ -134,7 +134,13 @@ func (t *OwnedTx) ProjectOwnedEvent(kind string, seq int64, raw json.RawMessage,
 		var message methods.ConversationUserMessage
 		if err = json.Unmarshal(raw, &message); err == nil {
 			if c.workspace == chatWorkspacePath || c.title == "" || c.title == "New conversation" || c.title == "Untitled Conversation" {
-				err = t.projectOwnedTitle(c, ownedPromptTitle(message.Text), &result)
+				var prior bool
+				if c.workspace != chatWorkspacePath {
+					err = t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM conversation_events WHERE conversation_id=? AND kind='userMessage' AND seq<?)`, t.id, seq).Scan(&prior)
+				}
+				if err == nil && !prior {
+					err = t.projectOwnedTitle(c, ownedPromptTitle(message.Text), &result)
+				}
 			}
 		}
 	case "turnEnded":
@@ -650,6 +656,20 @@ func firstOwnedString(values ...any) string {
 		}
 	}
 	return ""
+}
+
+// ApplyOwnedDraftTitleReset commits the cleared composer's delayed preview on the
+// next turn, provided the original session and title still own the sidebar row.
+func (t *OwnedTx) ApplyOwnedDraftTitleReset(reset methods.ConversationDraftTitleReset) error {
+	if t.hooks == nil {
+		return nil
+	}
+	c, err := t.projectionConversation()
+	if err != nil || c.archived || c.readOnly || c.workspace == chatWorkspacePath || c.nickname != "" ||
+		c.session != reset.SessionID || c.title != reset.ExpectedTitle {
+		return err
+	}
+	return t.ApplyOwnedImportTitle("New conversation")
 }
 
 func (t *OwnedTx) ApplyOwnedImportTitle(title string) error {

@@ -96,6 +96,11 @@ describe("ACP Prompt submission", () => {
     vi.useRealTimers();
   });
 
+  it("previews an empty pending draft while sign-in disables the editor", () => {
+    render(Prompt, { props: { draftKey: "sign-in-draft", disabled: true } });
+    expect(mocks.conversations.setDraftTitle).toHaveBeenCalledWith("conversation-1", "");
+  });
+
   it("clears the draft indicator when a pending conversation is submitted", async () => {
     render(Prompt, { props: { draftKey: "conversation-1" } });
 

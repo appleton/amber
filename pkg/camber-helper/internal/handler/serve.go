@@ -51,16 +51,16 @@ func Serve(parent context.Context, opts ServeOptions) error {
 		return err
 	}
 	defer releaseWriter()
-	const navEnv = "CAMBER_ACP_NAV_DB_PATH"
-	previousNavPath, hadNavPath := os.LookupEnv(navEnv)
-	if err := os.Setenv(navEnv, navPath); err != nil {
+
+	previousNavPath, hadNavPath := os.LookupEnv(navPathOverride)
+	if err := os.Setenv(navPathOverride, navPath); err != nil {
 		return pkgerrors.Wrap(err, "set standalone navigation database path")
 	}
 	defer func() {
 		if hadNavPath {
-			_ = os.Setenv(navEnv, previousNavPath)
+			_ = os.Setenv(navPathOverride, previousNavPath)
 		} else {
-			_ = os.Unsetenv(navEnv)
+			_ = os.Unsetenv(navPathOverride)
 		}
 	}()
 
@@ -211,26 +211,39 @@ func prepareServeNavDB(dir string) (string, error) {
 		if err != nil {
 			return "", pkgerrors.WithStack(err)
 		}
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Sys().(*syscall.Stat_t).Nlink != 1 {
 			return "", pkgerrors.Errorf("serve state file must be a private regular file: %s", path)
+		}
+	}
+	navInfo, err := os.Stat(navPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	legacy := filepath.Join(cacheDir, acpnav.DBName+".db")
+	for _, source := range []string{legacy, os.Getenv(navPathOverride)} {
+		if source == "" {
+			continue
+		}
+		for _, profile := range []string{source, acpnav.DesktopStorePath(source)} {
+			absolute, err := filepath.Abs(profile)
+			if err != nil {
+				return "", err
+			}
+			if absolute == navPath {
+				return "", pkgerrors.New("standalone navigation database resolves to the desktop database")
+			}
+			desktopInfo, err := os.Stat(profile)
+			if err == nil && navInfo != nil && os.SameFile(navInfo, desktopInfo) {
+				return "", pkgerrors.New("standalone navigation database resolves to the desktop database")
+			}
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return "", pkgerrors.Wrap(err, "check desktop navigation database")
+			}
 		}
 	}
 	file, err := os.OpenFile(navPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return "", pkgerrors.Wrap(err, "open standalone navigation database")
 	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return "", pkgerrors.WithStack(err)
-	}
-	desktopDB := filepath.Join(cacheDir, acpnav.DBName+".db")
-	desktopInfo, err := os.Stat(desktopDB)
-	if err == nil && os.SameFile(info, desktopInfo) {
-		return "", pkgerrors.New("standalone navigation database resolves to the desktop database")
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", pkgerrors.Wrap(err, "check desktop navigation database")
-	}
-	return navPath, nil
+	return navPath, file.Close()
 }

@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -203,7 +204,11 @@ func TestOwnedAdoption(t *testing.T) {
 		require.Equal(t, "Native history", title)
 	}
 	configure(false)
+	require.NoError(t, db.Close())
 	boot()
+	db, err = sql.Open("sqlite3", acpnav.DesktopStorePath(path))
+	require.NoError(t, err)
+	defer db.Close()
 	_, err = open("legacy-native", "view")
 	code(err, -32601)
 	untouched()
@@ -368,4 +373,89 @@ func fixtureBinary(t *testing.T, ctx context.Context, root, env, name, pkg strin
 	out, err := exec.CommandContext(ctx, "go", "build", "-tags=fts5", "-o", dest, pkg).CombinedOutput()
 	require.NoError(t, err, "%s", out)
 	return dest
+}
+
+// Exercise both binaries through their real desktop stdio transports. The main
+// process owns its checkpoint and shutdown before the byte baseline is taken.
+func TestDesktopCopyUpgradeWithMainHelper(t *testing.T) {
+	baseline := os.Getenv("CAMBER_BASELINE_HELPER_BIN")
+	if baseline == "" {
+		t.Skip("set CAMBER_BASELINE_HELPER_BIN to the main helper")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	root := t.TempDir()
+	source := filepath.Join(root, "legacy.db")
+	for key, path := range map[string]string{"CAMBER_ACP_NAV_DB_PATH": source, "CAMBER_ASSISTANT_CONFIG_PATH": filepath.Join(root, "assistant.json"), "CAMBER_REMOTE_ACCESS_STATE": filepath.Join(root, "remote.json"), "CAMBER_SHELL_ENV_CACHE_PATH": filepath.Join(root, "shell.json")} {
+		t.Setenv(key, path)
+	}
+	candidate := fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/camber-helper")
+	agent := fixtureBinary(t, ctx, root, "CAMBER_OWNED_AGENT_BIN", "agent", "../../../camber-cli/testdata/owned-agent")
+	cfg, err := json.Marshal(transportObject{"agent_servers": transportObject{"fixture": transportObject{"type": "custom", "command": agent, "args": []string{"--history-dir", root, "--counter", filepath.Join(root, "calls")}}}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(os.Getenv("CAMBER_ASSISTANT_CONFIG_PATH"), cfg, 0600))
+	const id = "upgrade-oracle"
+	opts := transportObject{"assistantHost": "desktop"}
+	var original methods.ACPNavState
+	t.Run("seed with main", func(t *testing.T) {
+		t.Setenv("CAMBER_HELPER_BIN", baseline)
+		helper, _, err := startFramedHelper(t, ctx, opts)
+		require.NoError(t, err)
+		seed := methods.ACPNavConversation{ID: id, AgentServer: "fixture", Title: "Original oracle history", Cwd: root, WorkspacePath: root, SessionID: "session-77"}
+		require.NoError(t, helper.conn.Call(ctx, methods.ACPNavUpsertConversationMethod, methods.ACPNavUpsertConversationParams{Conversation: seed}, nil))
+		require.NoError(t, helper.conn.Call(ctx, methods.ACPNavListMethod, transportObject{}, &original))
+		require.Len(t, original.Conversations, 1)
+		require.NoError(t, helper.conn.Call(ctx, "shutdown", nil, nil))
+	})
+	hashes := func() map[string][32]byte {
+		out := map[string][32]byte{}
+		files, err := filepath.Glob(source + "*")
+		require.NoError(t, err)
+		for _, file := range files {
+			if file == filepath.Dir(acpnav.DesktopStorePath(source)) {
+				continue
+			}
+			raw, err := os.ReadFile(file)
+			require.NoError(t, err)
+			out[filepath.Base(file)] = sha256.Sum256(raw)
+		}
+		return out
+	}
+	before := hashes()
+	require.Contains(t, before, filepath.Base(source))
+	history, err := json.Marshal(transportObject{"cwd": root, "updates": []any{transportObject{"sessionUpdate": "agent_message_chunk", "content": transportObject{"type": "text", "text": "Original fixture answer"}}}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "session-77.session.json"), history, 0600))
+	t.Run("adopt and send on copy", func(t *testing.T) {
+		t.Setenv("CAMBER_HELPER_BIN", candidate)
+		h, _, err := startFramedHelper(t, ctx, opts)
+		require.NoError(t, err)
+		require.NoError(t, h.conn.Call(ctx, "camber/primary/attach", transportObject{"endpoint": "copy-test"}, nil))
+		call := func(m string, params any, result any) error {
+			return h.conn.Call(ctx, "camber/primary/request", transportObject{"endpoint": "copy-test", "method": m, "params": params}, result)
+		}
+		var opened methods.ConversationOpenResult
+		require.NoError(t, call(methods.ConversationOpenMethod, methods.ConversationOpen{ConversationID: id, Intent: "view"}, &opened))
+		require.NotNil(t, opened.Binding)
+		require.Equal(t, "session-77", opened.Binding.SessionID)
+		require.NoError(t, call(methods.ConversationSendBlocksMethod, transportObject{"conversationId": id, "commandId": uuid.NewString(), "dispatch": "start", "text": "new turn on copy", "content": []any{transportObject{"type": "text", "text": "new turn on copy"}}}, nil))
+		db, err := sql.Open("sqlite3", acpnav.DesktopStorePath(source))
+		require.NoError(t, err)
+		defer db.Close()
+		require.Eventually(t, func() bool {
+			var n int
+			return db.QueryRow("SELECT count(*) FROM conversation_events WHERE conversation_id=? AND kind='turnEnded' AND json_extract(data_json,'$.status')='completed'", id).Scan(&n) == nil && n == 1
+		}, 10*time.Second, 20*time.Millisecond)
+		require.NoError(t, h.conn.Call(ctx, "shutdown", nil, nil))
+	})
+	require.Equal(t, before, hashes(), "legacy database, WAL, SHM and siblings after candidate shutdown")
+	t.Run("reopen with main", func(t *testing.T) {
+		t.Setenv("CAMBER_HELPER_BIN", baseline)
+		h, _, err := startFramedHelper(t, ctx, opts)
+		require.NoError(t, err)
+		var got methods.ACPNavState
+		require.NoError(t, h.conn.Call(ctx, methods.ACPNavListMethod, transportObject{}, &got))
+		require.Equal(t, original.Conversations, got.Conversations)
+		require.NoError(t, h.conn.Call(ctx, "shutdown", nil, nil))
+	})
 }

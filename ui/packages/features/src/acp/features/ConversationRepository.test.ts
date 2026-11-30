@@ -72,6 +72,19 @@ describe("ACPConversationRepositoryWriter", () => {
     expect(repo.getSession("bound")?.title).toBe("Renamed by user");
   });
 
+  it("preserves a late cleared preview until the bound provider title changes", () => {
+    const repo = new ACPConversationRepositoryWriter();
+    const bound = { ...navConversation("chat", DEFAULT_AGENT_SERVER, "s"), title: "First prompt" };
+    repo.replaceConversations([bound]);
+    repo.setDraftTitle("chat", "");
+    repo.replaceConversations([bound]);
+    expect(repo.sessions[0]?.title).toBe("New conversation");
+    expect(repo.draftTitleReset("chat")).toEqual({ sessionId: "s", expectedTitle: "First prompt" });
+    repo.replaceConversations([{ ...bound, title: "Full provider title" }]);
+    expect(repo.sessions[0]?.title).toBe("Full provider title");
+    expect(repo.draftTitleReset("chat")).toBeUndefined();
+  });
+
   it("renames through the helper and displays its persisted nickname", async () => {
     const renamed = {
       ...navConversation("s-new", DEFAULT_AGENT_SERVER, "session"),

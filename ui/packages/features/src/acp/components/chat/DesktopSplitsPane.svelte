@@ -589,13 +589,13 @@
   let chatTabTitle = $derived(`Chatting with ${agentName}`);
   let chatTabIconUrl = $derived(agentPickerIconUrl(registry, agentServer));
   let chatTabIconProps = $derived(agentPickerIconProps(registry, agentServer));
-  let chatTabStatus = $derived.by(() =>
-    desktopChatTabStatusKind(
-      desktopChatLiveStatusForSession(activeSession, (sessionId, statusAgentServer) =>
-        acp.getConversationStatus(sessionId, statusAgentServer),
-      ),
-    ),
-  );
+  let chatTabStatus = $derived.by(() => {
+    const status = desktopChatLiveStatusForSession(activeSession, (sessionId, statusAgentServer) =>
+      acp.getConversationStatus(sessionId, statusAgentServer),
+    );
+    if (activeSession?.waitingAfterInteraction) return "waiting";
+    return desktopChatTabStatusKind(status);
+  });
   let desktopOpenTargetKind = $derived(desktopTargetKind(terminalWorktreePath));
   let desktopCodeFontFamily = $derived($appState.environment.desktopCodeFontFamily);
   let desktopCodeFontSize = $derived($appState.environment.desktopCodeFontSize);

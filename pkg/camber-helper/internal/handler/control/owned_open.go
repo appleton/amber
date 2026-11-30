@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
@@ -57,10 +59,14 @@ func (d *OwnedSessions) Open(ctx context.Context, p methods.ConversationOpen, ca
 	if err := checkOwnedSource(ctx); err != nil {
 		return methods.ConversationOpenResult{}, err
 	}
-	return d.openLocked(ctx, p, caller)
+	return d.openConversationLocked(ctx, p, caller, false)
 }
 
 func (d *OwnedSessions) openLocked(ctx context.Context, p methods.ConversationOpen, caller string) (out methods.ConversationOpenResult, err error) {
+	return d.openConversationLocked(ctx, p, caller, true)
+}
+
+func (d *OwnedSessions) openConversationLocked(ctx context.Context, p methods.ConversationOpen, caller string, requireProvider bool) (out methods.ConversationOpenResult, err error) {
 	if p.ConversationID == "" || d.s.owned.ctx == nil {
 		return out, invalidOwned("missing conversation or uninitialized driver")
 	}
@@ -105,6 +111,17 @@ func (d *OwnedSessions) openLocked(ctx context.Context, p methods.ConversationOp
 		if out.Binding != nil && (out.Binding.ConversationBindingIdentity != *b || out.Revision != revision) {
 			return out, acpnav.ErrOwnedImportStale
 		}
+		// On helper restart the durable transcript and configuration are ready to
+		// view. Defer full history replay until a provider action needs the session.
+		// Codex supplies the full fallback title only in its load snapshot.
+		if !requireProvider && !inspect && out.Binding != nil && out.State.LoadState == "ready" && !needsCodexLoadTitle(v) {
+			d.mu.Lock()
+			_, previouslyOpened := d.warm[v.ID]
+			d.mu.Unlock()
+			if !previouslyOpened {
+				return out, nil
+			}
+		}
 		if out.Binding == nil {
 			out = boundResult(*b, v.Cwd, v.WorkingDirectories, revision)
 		}
@@ -127,6 +144,12 @@ func (d *OwnedSessions) openLocked(ctx context.Context, p methods.ConversationOp
 		b = &methods.ConversationBindingIdentity{LegID: uuid.NewString(), AgentServer: acpproxy.NormalizeAgentServerName(v.AgentServer), SessionID: v.SessionID}
 	}
 	return d.loadLocked(ctx, v, *b, revision, out, inspect, caller)
+}
+
+// Codex resume omits the replay title. When the visible label still has the
+// truncated composer fallback, use one load instead of resume on recovery.
+func needsCodexLoadTitle(v View) bool {
+	return (v.AgentServer == "codex-acp" || v.AgentServer == "codex") && v.Nickname == "" && strings.HasSuffix(v.Title, "...") && len(utf16.Encode([]rune(v.Title))) == 80
 }
 
 func emptyOwnedDraft(inspect bool) methods.ConversationOpenResult {
@@ -324,7 +347,7 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 			ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: b.AgentServer},
 			LoadSessionRequest:   acpsdk.LoadSessionRequest{SessionId: acpsdk.SessionId(b.SessionID), Cwd: v.Cwd, McpServers: []acpsdk.McpServer{}, Meta: sessionMeta},
 		},
-		ConversationID: v.ID, FallbackCwds: cwds, Restore: restore, InitializeRequest: &d.initialize,
+		ConversationID: v.ID, FallbackCwds: cwds, Restore: restore, LoadTitle: restore && needsCodexLoadTitle(v), InitializeRequest: &d.initialize,
 	}
 	var attempt *acpnav.OwnedImport
 	var count int64
@@ -398,6 +421,7 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 		v.Cwd = res.Cwd
 		if restore {
 			out.State.HistoryState = previous.State.HistoryState
+			info.Title = res.Title
 		} else {
 			out.Revision++
 			if count == 0 && len(state.Legs) == 0 {
@@ -476,6 +500,11 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 	}
 	if restore || !bytes.Equal(beforeOptions, v.ConfigOptions) || !bytes.Equal(beforeModes, v.Modes) {
 		err = d.s.nav.OwnedWrite(ctx, v.ID, func(tx *acpnav.OwnedTx) error {
+			if restore && !out.ReadOnly && info.Title != "" {
+				if err := tx.ApplyOwnedImportTitle(info.Title); err != nil {
+					return err
+				}
+			}
 			if restore && !reflect.DeepEqual(previous.State, out.State) {
 				if _, err := tx.Append("sessionState", out.State); err != nil {
 					return err

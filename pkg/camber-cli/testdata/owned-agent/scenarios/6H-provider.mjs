@@ -42,7 +42,12 @@ createInterface({ input: process.stdin })
           const origin = JSON.parse(line);
           assert.match(origin.instanceId, /^[a-f0-9]{32}$/);
           assert(existsSync(join(state, "control", origin.instanceId + ".json")));
-          const db = new DatabaseSync(join(state, "nav.db"), { readOnly: true });
+          // Each build has a fresh private profile. After copy-on-upgrade the
+          // seeded legacy database deliberately has no row for this new turn.
+          const owned = join(state, "nav.db.owned-v2", "nav.db");
+          const db = new DatabaseSync(existsSync(owned) ? owned : join(state, "nav.db"), {
+            readOnly: true,
+          });
           try {
             const row = db
               .prepare("select agent_server, session_id, cwd from conversations where id=?")

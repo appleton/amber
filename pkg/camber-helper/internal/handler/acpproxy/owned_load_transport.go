@@ -32,6 +32,7 @@ type ownedReplayAttempt struct {
 	tails             map[string]string
 	config            sessionConfigurationCache // provisional until publication
 	session, method   string
+	title             string
 	done              chan struct{}
 	mu                sync.Mutex
 	id                string
@@ -186,7 +187,11 @@ func (a *ownedReplayAttempt) consume(h *Handler, agent string, msg *ownedEnvelop
 		}
 	}
 	h.observeOwnedNotification(agent, msg, frame)
-	if a.stage != nil && a.err == nil {
+	// Restore suppresses transcript replay, but a provider can announce its
+	// authoritative title only in the session/load or session/resume snapshot.
+	restoreTitle := !a.finished && a.stage == nil && msg.Method == acpsdk.ClientMethodSessionUpdate &&
+		bytes.Contains(msg.Params.Update, []byte(`"session_info_update"`))
+	if (a.stage != nil || restoreTitle) && a.err == nil {
 		var clean json.RawMessage
 		if h.approvals != nil && h.approvals.InteractionsEnabled() {
 			if a.sanitizer == nil {
@@ -196,7 +201,18 @@ func (a *ownedReplayAttempt) consume(h *Handler, agent string, msg *ownedEnvelop
 		} else {
 			clean, a.err = a.replayFrame(h, msg, frame)
 		}
-		if a.err == nil {
+		if a.err == nil && restoreTitle {
+			var notification struct {
+				Params struct {
+					Update struct{ SessionUpdate, Title string }
+				}
+			}
+			if json.Unmarshal(clean, &notification) == nil && notification.Params.Update.SessionUpdate == "session_info_update" {
+				if title := sanitizeSessionTitle(notification.Params.Update.Title); title != "" {
+					a.title = title
+				}
+			}
+		} else if a.err == nil {
 			a.err = a.stage(clean)
 		}
 	}

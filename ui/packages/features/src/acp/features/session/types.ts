@@ -101,6 +101,7 @@ export interface ACPQueuedPrompt {
 }
 
 export interface ACPSessionCancelOptions {
+  declinedForm?: boolean;
   sendQueuedPrompt?: boolean;
 }
 

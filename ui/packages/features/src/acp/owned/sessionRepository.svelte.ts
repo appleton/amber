@@ -27,6 +27,7 @@ import { draftScope, firstPrompt } from "./sessionHost";
 import type { SessionTransport } from "./sessionTransport";
 
 export interface OwnedRepositoryOptions {
+  draftTitleReset?: SessionServices["draftTitleReset"];
   debug?: SessionServices["debug"];
   port: SessionTransport;
   agents: PublicAgentRepository;
@@ -47,6 +48,7 @@ export class OwnedSessionRepository implements PublicSessionRepository {
   constructor(private opts: OwnedRepositoryOptions) {
     this.agents = opts.agents;
     this.services = {
+      draftTitleReset: opts.draftTitleReset,
       get debug() {
         return opts.debug;
       },

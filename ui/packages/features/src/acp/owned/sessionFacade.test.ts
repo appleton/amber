@@ -13,6 +13,93 @@ function deferred<T>() {
 }
 
 describe("owned repository and pane", () => {
+  it.each(["saved", "other"])(
+    "reconciles the Codex resume warning against provider model %s",
+    async (model) => {
+      const f = fixture();
+      f.append("sessionBound", f.binding);
+      f.append("sessionState", {
+        legId: "leg",
+        loadState: "ready",
+        historyState: "ready",
+        readOnly: false,
+        capabilities: { delete: false, goal: true, mcp: false, rename: true, steer: true },
+      });
+      const session = await f.open();
+      if (!session) throw new Error("Missing fixture session");
+      const update = (payload: object) =>
+        f.append("acp", {
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: { sessionId: "session-a", update: payload },
+        });
+      const warning =
+        "Warning: This session was recorded with model `saved` but is resuming with `other`. Consider switching back to `saved` as it may affect Codex performance.";
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: warning } });
+      update({
+        sessionUpdate: "config_option_update",
+        configOptions: [
+          {
+            id: "model",
+            name: "Model",
+            type: "select",
+            category: "model",
+            currentValue: model,
+            options: [{ value: model, name: model }],
+          },
+        ],
+      });
+      f.append("turnStarted", { turnId: "turn" });
+      await vi.waitFor(() => expect(f.repo.getSessionByConversationId("a")?.stream.cursor).toBe(5));
+      expect(JSON.stringify(session.events).includes(warning)).toBe(model !== "saved");
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: warning } });
+      await vi.waitFor(() => expect(JSON.stringify(session.events)).toContain(warning));
+      f.repo.dispose();
+    },
+  );
+
+  it("keeps a declined form's settled tab waiting until the next turn", async () => {
+    const f = fixture();
+    const session = await f.open();
+    if (!session) throw new Error("Missing fixture session");
+    f.append("turnStarted", { turnId: "form-turn" });
+    await vi.waitFor(() => expect(session.activeTurnStartIndex).not.toBeNull());
+    f.methods.cancelTurn.mockImplementation(async (p) => ({
+      commandId: p.commandId,
+      seq: f.append("turnEnded", { turnId: "form-turn", status: "cancelled" }),
+    }));
+    await session.cancel({ declinedForm: true });
+    expect(session.waitingAfterInteraction).toBe(true);
+    f.append("turnStarted", { turnId: "next" });
+    await vi.waitFor(() => expect(session.waitingAfterInteraction).toBe(false));
+    f.repo.dispose();
+  });
+
+  it("retains the waiting tab when an attached permission is answered live", async () => {
+    const f = fixture();
+    f.append("sessionBound", f.binding);
+    f.append("turnStarted", { turnId: "remote" });
+    const requestSeq = f.append("approvalRequested", {
+      generation: "1",
+      approval: {
+        id: "tool",
+        kind: "permission",
+        agentServer: "codex",
+        sessionId: "session-a",
+        permission: { toolCall: { toolCallId: "tool", title: "Approve" }, options: [] },
+      },
+    });
+    const session = await f.open();
+    if (!session) throw new Error("Missing fixture session");
+    f.append("approvalResolved", { requestSeq, generation: "1", reason: "answered" });
+    f.append("turnEnded", { turnId: "remote", status: "completed" });
+    await vi.waitFor(() => expect(session.waitingAfterInteraction).toBe(true));
+    expect(session.pendingPermissionRequests).toEqual([]);
+    f.append("turnStarted", { turnId: "new" });
+    await vi.waitFor(() => expect(session.waitingAfterInteraction).toBe(false));
+    f.repo.dispose();
+  });
+
   it("keeps the editable draft visible during its first background save", async () => {
     const f = fixture();
     const save = deferred<void>();
@@ -204,7 +291,9 @@ describe("owned repository and pane", () => {
         commandId,
         seq: f.append("operationSettled", { commandId, operation: "retry", outcome: "succeeded" }),
       }));
+      const opens = f.methods.open.mock.calls.length;
       await f.scope.retryAfterError();
+      expect(f.methods.open).toHaveBeenCalledTimes(opens);
       expect(f.methods.retry).toHaveBeenCalledWith(
         expect.objectContaining({ failedTurnId: "crashed", intent: "restore" }),
       );

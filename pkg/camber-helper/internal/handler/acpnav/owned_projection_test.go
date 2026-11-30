@@ -17,6 +17,32 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
+func TestOwnedDraftTitleResetMatchesBindingAndPriorTitle(t *testing.T) {
+	s := projectionServer(t)
+	s.SetOwnedProjectionHooks(OwnedProjectionHooks{})
+	ctx := t.Context()
+	const id = "project-chat"
+	require.NoError(t, s.store.UpsertConversation(ctx, methods.ACPNavConversation{ID: id, AgentServer: "agent", SessionID: "s", Title: "New conversation", WorkspacePath: "/project", Cwd: "/project"}))
+	require.NoError(t, s.EnrollOwned(ctx, id, nil))
+	require.NoError(t, s.OwnedWrite(ctx, id, func(tx *OwnedTx) error {
+		_, err := tx.Append("userMessage", methods.ConversationUserMessage{Text: "First prompt"})
+		require.NoError(t, err)
+		for _, stale := range []methods.ConversationDraftTitleReset{{SessionID: "other", ExpectedTitle: "First prompt"}, {SessionID: "s", ExpectedTitle: "stale"}} {
+			require.NoError(t, tx.ApplyOwnedDraftTitleReset(stale))
+			c, err := tx.projectionConversation()
+			require.NoError(t, err)
+			assert.Equal(t, "First prompt", c.title)
+		}
+		require.NoError(t, tx.ApplyOwnedDraftTitleReset(methods.ConversationDraftTitleReset{SessionID: "s", ExpectedTitle: "First prompt"}))
+		_, err = tx.Append("userMessage", methods.ConversationUserMessage{Text: "Later prompt"})
+		return err
+	}))
+	out, err := s.OwnedOverview(ctx, nil, nil)
+	require.NoError(t, err)
+	require.Len(t, out.Summaries, 1)
+	assert.Equal(t, "New conversation", out.Summaries[0].Title)
+}
+
 func TestOwnedProjectionReadAfterCommit(t *testing.T) {
 	s := projectionServer(t)
 	ctx := t.Context()

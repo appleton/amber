@@ -179,8 +179,14 @@ type ConversationDraftConfig struct {
 	Selections map[string]ConversationConfigValue `json:"selections" nullable:"false"`
 	ModeID     string                             `json:"modeId,omitempty" minLength:"1"`
 }
+type ConversationDraftTitleReset struct {
+	SessionID     string `json:"sessionId" minLength:"1"`
+	ExpectedTitle string `json:"expectedTitle" minLength:"1"`
+}
+
 type ConversationSendBlocks struct {
-	DraftConfig *ConversationDraftConfig `json:"draftConfig,omitempty"`
+	DraftTitleReset *ConversationDraftTitleReset `json:"draftTitleReset,omitempty"`
+	DraftConfig     *ConversationDraftConfig     `json:"draftConfig,omitempty"`
 	ConversationCommand
 	ConversationDraftSetup
 	Dispatch     string                     `json:"dispatch" enum:"start,queue,steer"`

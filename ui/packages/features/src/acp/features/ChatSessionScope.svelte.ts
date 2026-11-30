@@ -444,6 +444,7 @@ export class ACPChatSessionScopeWriter {
       const turn = session.activeTurnStartIndex;
       await pendingReplies;
       if (session.activeTurnStartIndex !== turn) return;
+      return session.cancel({ ...options, declinedForm: true });
     }
     return session.cancel(options);
   }

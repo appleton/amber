@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +38,7 @@ type openTestAgent struct {
 	text                               string
 	promptErr, newErr, errorAfterStage error
 	loadConfig                         json.RawMessage
+	restoreTitle                       string
 }
 
 func (a *openTestAgent) Initialize(context.Context, *methods.ACPInitializeParams, *glsp.Context) (*methods.ACPInitializeOutput, error) {
@@ -48,6 +50,9 @@ func (a *openTestAgent) Initialize(context.Context, *methods.ACPInitializeParams
 func (a *openTestAgent) OwnedLoadSession(ctx context.Context, p acpproxy.OwnedLoadParams, _ *glsp.Context) (*acpproxy.OwnedLoadResult, error) {
 	a.loads = append(a.loads, p.Restore)
 	res := acpproxy.OwnedLoadResult{Cwd: p.Cwd, Resumed: p.Restore}
+	if p.Restore {
+		res.Title = a.restoreTitle
+	}
 	if len(a.loadConfig) > 0 {
 		if err := json.Unmarshal(a.loadConfig, &res.ConfigOptions); err != nil {
 			return nil, err
@@ -229,7 +234,9 @@ func TestOwnedAdoptEmptyDraftTitleAndRecency(t *testing.T) {
 }
 
 func TestOwnedAdoptRetainsSavedDraftTitle(t *testing.T) {
-	d, _, db := openFixture(t)
+	d, a, db := openFixture(t)
+	require.NoError(t, d.s.nav.EnableOwnedProjections(t.Context()))
+	d.s.nav.SetOwnedProjectionHooks(acpnav.OwnedProjectionHooks{CompletionViewed: func(string) bool { return false }})
 	const id = "legacy-sessionless"
 	_, err := db.Exec("UPDATE conversations SET title=? WHERE id=?", "Original draft", id)
 	require.NoError(t, err)
@@ -239,6 +246,52 @@ func TestOwnedAdoptRetainsSavedDraftTitle(t *testing.T) {
 	var title string
 	require.NoError(t, db.QueryRow("SELECT title FROM conversations WHERE id=?", id).Scan(&title))
 	assert.Equal(t, "Original draft", title)
+	close(a.finish)
+	_, err = d.SendBlocks(t.Context(), actionSend("start", "First actual message"), "")
+	require.NoError(t, err)
+	d.s.WaitOwnedTurns()
+	require.NoError(t, db.QueryRow("SELECT title FROM conversations WHERE id=?", id).Scan(&title))
+	assert.Equal(t, "First actual message", title)
+}
+
+func TestCodexReplayTitleOnlyForClippedComposerLabel(t *testing.T) {
+	v := View{ACPNavConversation: methods.ACPNavConversation{AgentServer: "codex-acp", Title: strings.Repeat("😀", 38) + "x..."}}
+	assert.True(t, needsCodexLoadTitle(v))
+	v.Nickname = "Custom"
+	assert.False(t, needsCodexLoadTitle(v))
+	v.Nickname = ""
+	v.AgentServer = "fixture"
+	assert.False(t, needsCodexLoadTitle(v))
+	v.AgentServer = "codex"
+	v.Title = "short..."
+	assert.False(t, needsCodexLoadTitle(v))
+}
+
+func TestOwnedViewAfterHelperRestartDefersLoadUntilSend(t *testing.T) {
+	d, agent, db := openFixture(t)
+	ctx := t.Context()
+	require.NoError(t, d.s.nav.EnableOwnedProjections(ctx))
+	d.s.nav.SetOwnedProjectionHooks(acpnav.OwnedProjectionHooks{CompletionViewed: func(string) bool { return false }})
+	p := methods.ConversationOpen{ConversationID: "legacy-native", Intent: "view"}
+	first, err := d.Open(ctx, p, "")
+	require.NoError(t, err)
+	restarted := NewOwnedSessions(d.s, d.initialize)
+	for range 2 {
+		view, err := restarted.Open(ctx, p, "")
+		require.NoError(t, err)
+		assert.Equal(t, first, view)
+	}
+	assert.Equal(t, []bool{false}, agent.loads)
+	agent.restoreTitle = "The full title the provider supplied when restoring the session"
+	close(agent.finish)
+	require.NoError(t, restarted.WithSendSession(ctx, p.ConversationID, "", func(v View, _ *methods.ConversationContentBlock) error {
+		return probeSend(ctx, restarted, v)
+	}))
+	assert.Equal(t, []bool{false, true}, agent.loads)
+	assert.Contains(t, agent.calls, "prompt")
+	var title string
+	require.NoError(t, db.QueryRow("SELECT title FROM conversations WHERE id=?", p.ConversationID).Scan(&title))
+	assert.Equal(t, agent.restoreTitle, title)
 }
 
 func TestOwnedOpenIdleTwoViewersAndRestore(t *testing.T) {

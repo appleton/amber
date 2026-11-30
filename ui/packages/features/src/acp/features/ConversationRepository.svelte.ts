@@ -43,6 +43,10 @@ export type ACPConversationRepository = NoSetters<ACPConversationRepositoryWrite
 
 export class ACPConversationRepositoryWriter {
   private titleOverrides = new Map<string, string>();
+  private clearedDraftTitles = new Map<string, { sessionId: string; expectedTitle: string }>();
+  draftTitleReset(conversationId: string) {
+    return this.clearedDraftTitles.get(conversationId);
+  }
   private draftPromptPresence = new Map<string, boolean>();
   private hiddenSessions = new Set<string>();
 
@@ -171,6 +175,12 @@ export class ACPConversationRepositoryWriter {
       return;
     }
     const title = text.trim() ? titleFromPrompt(text) : "New conversation";
+    if (session?.sessionId && !draftPromptPresent && session.title && session.title !== title) {
+      this.clearedDraftTitles.set(conversationId, {
+        sessionId: session.sessionId,
+        expectedTitle: session.title,
+      });
+    }
     this.titleOverrides.set(conversationId, title);
     if (!session) return;
     if (session.title === title && session.draftPromptPresent === draftPromptPresent) return;
@@ -437,7 +447,17 @@ export class ACPConversationRepositoryWriter {
     return sessions
       .filter((session) => !this.hiddenSessions.has(session.id))
       .map((session) => {
-        if (session.sessionId) this.titleOverrides.delete(session.id);
+        const reset = this.clearedDraftTitles.get(session.id);
+        if (
+          session.sessionId &&
+          (!reset ||
+            reset.sessionId !== session.sessionId ||
+            reset.expectedTitle !== session.title ||
+            session.nickname)
+        ) {
+          this.clearedDraftTitles.delete(session.id);
+          this.titleOverrides.delete(session.id);
+        }
         const title = this.titleOverrides.get(session.id);
         const draftPromptPresent = this.draftPromptPresence.get(session.id);
         const withDraftPromptPresence =

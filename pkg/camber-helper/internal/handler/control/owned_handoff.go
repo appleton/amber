@@ -400,6 +400,13 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 			if _, err := tx.Append("sessionBound", out.Binding); err != nil {
 				return err
 			}
+			// On the first interactive send a saved draft preview gives way to
+			// the first prompt. Subsequent provider titles still take priority.
+			if initial == nil && source.SessionID == "" && source.Title != "" && source.Title != "New conversation" && !out.ReadOnly && methods.ClientOriginFromContext(ctx) != "control" {
+				if err := tx.ApplyOwnedDraftTitleReset(methods.ConversationDraftTitleReset{ExpectedTitle: source.Title, SessionID: binding.SessionID}); err != nil {
+					return err
+				}
+			}
 			for _, frame := range frames {
 				if _, err := tx.Append("acp", frame); err != nil {
 					return err

@@ -7,7 +7,14 @@
   import { InfoMessageType } from "@camber/rpc";
   import Icon from "@camber/components/icon";
   import * as Prompt from "@camber/components/prompt";
-  import { flushSync, onDestroy, onMount, type ComponentProps, type Snippet } from "svelte";
+  import {
+    flushSync,
+    onDestroy,
+    onMount,
+    untrack,
+    type ComponentProps,
+    type Snippet,
+  } from "svelte";
   import { getOptionalACPConnectionPoolContext } from "../../connectionPoolContext";
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
   import { getACPConversationRepo } from "../../features/ConversationRepository.svelte";
@@ -580,6 +587,15 @@
 
   $effect(() => {
     promptValue = draftPrompt;
+  });
+
+  $effect(() => {
+    // A pending sign-in disables editor change callbacks. Mirror the initial
+    // draft text as the enabled editor does, keeping its saved row intact.
+    const id = chatSession.pendingConversationId;
+    if (disabled && id && !chatSession.isReadOnly) {
+      untrack(() => conversations.setDraftTitle(id, promptValue));
+    }
   });
 
   // Dictation lands in this prompt: the text present when recording started

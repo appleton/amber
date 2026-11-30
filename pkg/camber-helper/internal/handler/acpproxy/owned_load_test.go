@@ -52,6 +52,9 @@ func TestOwnedLoadFixture(t *testing.T) {
 			delta("active", "other")
 			delta("unbound-probe", "probe")
 			delta(req.Params.SessionID, req.Params.Cwd)
+			if req.Params.Cwd == "/resume" {
+				fmt.Printf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":"session_info_update","title":"Full provider title on resume"}}}`+"\n", req.Params.SessionID)
+			}
 			if req.Params.Cwd == "/config" {
 				fmt.Printf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":"config_option_update","configOptions":[]}}}`+"\n", req.Params.SessionID)
 			}
@@ -172,10 +175,16 @@ func TestOwnedLoadRestartAndRestore(t *testing.T) {
 	resp, err = h.OwnedLoadSession(ctx, p, g)
 	require.NoError(t, err)
 	assert.True(t, resp.Resumed)
+	assert.Equal(t, "Full provider title on resume", resp.Title)
+	p.LoadTitle = true
+	resp, err = h.OwnedLoadSession(ctx, p, g)
+	require.NoError(t, err)
+	assert.False(t, resp.Resumed)
+	assert.Equal(t, "Full provider title on resume", resp.Title)
 	require.Len(t, staged, 1)
 	log, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"initialize", "session/load", "/exit", "initialize", "session/resume", "/fallback", "session/load", "/fallback", "session/resume", "/resume"}, strings.Fields(string(log)))
+	assert.Equal(t, []string{"initialize", "session/load", "/exit", "initialize", "session/resume", "/fallback", "session/load", "/fallback", "session/resume", "/resume", "session/load", "/resume"}, strings.Fields(string(log)))
 }
 
 func TestOwnedLoadCancelledRequestDrainsOnWireReply(t *testing.T) {

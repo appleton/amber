@@ -18,7 +18,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { compareRuns, normalizeTree, pngDigest } from "./compare.mjs";
 import { createSeed, seedHistory } from "./desktop-seed.mjs";
-import { claimSlot } from "./desktop-slot.mjs";
+import { claimSlot, privateWebviewStore } from "./desktop-slot.mjs";
 import { run } from "./fixtures/desktop.mjs";
 
 const repo = fileURLToPath(new URL("../../../../..", import.meta.url));
@@ -28,6 +28,14 @@ function temporary(t) {
   t.after(() => rmSync(path, { recursive: true, force: true }));
   return path;
 }
+
+test("WebKit preserves the profile on restart and isolates both builds in a reused slot", () => {
+  const id = privateWebviewStore("/run/main-off");
+  assert.equal(id.length, 16);
+  assert.deepEqual(id, privateWebviewStore("/run/main-off"));
+  assert.notDeepEqual(id, privateWebviewStore("/run/branch-on"));
+  assert.notDeepEqual(id, privateWebviewStore("/another-run/main-off"));
+});
 
 test("slot requires an exclusive nonzero lock and matching service checkout through release", (t) => {
   const root = temporary(t);

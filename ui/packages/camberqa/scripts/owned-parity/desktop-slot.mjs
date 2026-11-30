@@ -2,6 +2,7 @@
 // previously empty slot and fails if another launch claimed it between builds.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -12,6 +13,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
+
+// WKWebView's default data store can survive the disposable app process.
+// Keep each build's layout/history independent, including across a reload.
+export function privateWebviewStore(profilePath) {
+  return Array.from(createHash("sha256").update(profilePath).digest().subarray(0, 16));
+}
 
 function managedFiles(dir, slot) {
   if (!existsSync(dir)) return [];

@@ -283,7 +283,11 @@ func (s *Service) appendTurnStart(tx *acpnav.OwnedTx, v View, p ownedPrompt) (in
 	if err != nil || p.fallback {
 		return seq, err
 	}
-	return p.appendMessage(tx, turn)
+	seq, err = p.appendMessage(tx, turn)
+	if err == nil && p.rich.DraftTitleReset != nil {
+		err = tx.ApplyOwnedDraftTitleReset(*p.rich.DraftTitleReset)
+	}
+	return seq, err
 }
 
 func (p ownedPrompt) appendMessage(tx *acpnav.OwnedTx, turn string) (int64, error) {

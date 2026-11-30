@@ -60,6 +60,7 @@ export interface PublicSession {
   setupStatus: string | null;
   isPromptActive: boolean;
   isPrompting: boolean;
+  readonly waitingAfterInteraction?: boolean;
   isSending: boolean;
   restoredWithoutHistory: boolean;
   historyReloadPending: boolean;

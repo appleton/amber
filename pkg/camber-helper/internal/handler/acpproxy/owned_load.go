@@ -21,6 +21,7 @@ type OwnedLoadParams struct {
 	ConversationID    string
 	FallbackCwds      []string
 	Restore           bool // prefer resume and suppress all historical notifications
+	LoadTitle         bool // get metadata supplied only by a full load
 	InitializeRequest *acpsdk.InitializeRequest
 	Begin             func(cwd string) error
 	Stage             func(json.RawMessage) error
@@ -31,6 +32,7 @@ type OwnedLoadResult struct {
 	acpsdk.LoadSessionResponse
 	Cwd     string
 	Resumed bool
+	Title   string
 }
 
 // OwnedLoadSession acquires the idle reservation itself. It pins one process,
@@ -79,7 +81,7 @@ func (h *Handler) OwnedLoadSession(ctx context.Context, p OwnedLoadParams, gCtx 
 		return nil, errors.New("owned agent binding unavailable")
 	}
 	var calls []string
-	if p.Restore && caps.SessionCapabilities.Resume != nil {
+	if p.Restore && (!p.LoadTitle || !caps.LoadSession) && caps.SessionCapabilities.Resume != nil {
 		calls = append(calls, acpsdk.AgentMethodSessionResume)
 	}
 	if caps.LoadSession {
@@ -168,6 +170,7 @@ func (h *Handler) ownedLoadAttempt(ctx context.Context, client *acpClient, conn 
 	// notification queue as well before making the binding observable.
 	attempt.mu.Lock()
 	stageErr, replied := attempt.err, attempt.replied
+	result.Title = attempt.title
 	attempt.mu.Unlock()
 	if stageErr != nil {
 		return nil, false, stageErr

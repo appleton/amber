@@ -6,6 +6,7 @@ go_library(
         "assistant_config.go",
         "cascade.go",
         "control.go",
+        "desktop_upgrade.go",
         "conversation_stream.go",
         "isolated_git.go",
         "names.go",

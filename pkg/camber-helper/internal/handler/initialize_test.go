@@ -133,6 +133,7 @@ func BenchmarkInitializeReady(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				b.StopTimer()
 				if scenario == "fresh" {
+					require.NoError(b, os.RemoveAll(filepath.Dir(acpnav.DesktopStorePath(dbPath))))
 					require.NoError(b, os.RemoveAll(dbPath))
 					require.NoError(b, os.RemoveAll(dbPath+"-wal"))
 					require.NoError(b, os.RemoveAll(dbPath+"-shm"))
@@ -288,6 +289,24 @@ func TestInitializeAdoptsExistingConversation(t *testing.T) {
 			previous = rows
 		}()
 	}
+}
+
+func TestStandaloneRejectsExplicitDesktopSource(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	state := filepath.Join(root, "private")
+	require.NoError(t, os.Mkdir(state, 0700))
+	path := filepath.Join(state, "owned-nav.db")
+	t.Setenv(navPathOverride, path)
+	_, absentErr := prepareServeNavDB(state)
+	require.ErrorContains(t, absentErr, "desktop database")
+	require.NoFileExists(t, path)
+	require.NoError(t, os.WriteFile(path, []byte("desktop"), 0600))
+	_, err := prepareServeNavDB(state)
+	require.ErrorContains(t, err, "desktop database")
+	original, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "desktop", string(original))
 }
 
 func TestStandaloneV1Exchange(t *testing.T) {

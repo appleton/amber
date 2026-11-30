@@ -195,6 +195,9 @@ func validateConversationSemantics(dst any) error {
 			return errors.New("creation fields require draft intent")
 		}
 	case *ConversationSendBlocks:
+		if p.DraftTitleReset != nil && p.Dispatch != ConversationDispatchStart {
+			return errors.New("draft title reset requires starting a turn")
+		}
 		if p.DraftConfig != nil && p.Dispatch != "start" {
 			return errors.New("draft options require first send")
 		}

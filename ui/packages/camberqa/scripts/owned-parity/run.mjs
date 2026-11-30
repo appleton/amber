@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { compareRuns, normalizeTree, pngDigest } from "./compare.mjs";
 import { createSeed, seedHistory } from "./desktop-seed.mjs";
-import { claimSlot, verifyDesktopProcesses } from "./desktop-slot.mjs";
+import { claimSlot, privateWebviewStore, verifyDesktopProcesses } from "./desktop-slot.mjs";
 
 const exec = promisify(execFile);
 const repo = fileURLToPath(new URL("../../../../..", import.meta.url));
@@ -246,6 +246,17 @@ async function runBuilds(root, report) {
       );
     }
     const nativeSrc = join(worktree, desktop, "src-tauri/src");
+    const navigation = join(nativeSrc, "navigation.rs");
+    const window = readFileSync(navigation, "utf8");
+    const buildWindow = "let window = builder.build()?;";
+    assert.equal(window.split(buildWindow).length, 2);
+    writeFileSync(
+      navigation,
+      window.replace(
+        buildWindow,
+        `let window = builder.data_store_identifier([${privateWebviewStore(state).join(",")}]).build()?;`,
+      ),
+    );
     const snapshotSrc = fileURLToPath(new URL("./desktop_snapshot.rs", import.meta.url));
     copyFileSync(snapshotSrc, join(nativeSrc, "parity_snapshot.rs"));
     const lib = join(nativeSrc, "lib.rs");
@@ -260,7 +271,8 @@ async function runBuilds(root, report) {
     report.snapshotAdapter = hash(snapshotSrc);
     const qaBin = join(worktree, "ui/packages/camberqa/camberqa.sh");
 
-    const dbPath = join(state, "nav.db");
+    const legacyPath = join(state, "nav.db");
+    const dbPath = label === "branch-on" ? join(legacyPath + ".owned-v2", "nav.db") : legacyPath;
     const configPath = join(state, "assistant.json");
     const counter = join(state, "calls.jsonl");
     const control = join(state, "control");
@@ -274,9 +286,9 @@ async function runBuilds(root, report) {
         agent,
         { priorHistory },
       );
-    copyFileSync(seed, dbPath);
-    chmodSync(dbPath, 0o600);
-    const seedDigest = hash(dbPath);
+    copyFileSync(seed, legacyPath);
+    chmodSync(legacyPath, 0o600);
+    const seedDigest = hash(legacyPath);
     assert.equal(seedDigest, hash(seed));
     for (const path of [control, workspace, gateDir, historyDir]) mkdirSync(path, { mode: 0o700 });
     if (priorHistory) writeJSON(join(historyDir, "session-99.json"), seedHistory(workspace));
@@ -303,7 +315,7 @@ async function runBuilds(root, report) {
     const appEnv = {
       ...env,
       // Keep sidecars from using inherited paths or connecting to a user app.
-      CAMBER_ACP_NAV_DB_PATH: dbPath,
+      CAMBER_ACP_NAV_DB_PATH: legacyPath,
       CAMBER_ASSISTANT_CONFIG_PATH: configPath,
       CAMBER_CONTROL_DIR: control,
       CAMBER_LOCAL_INFERENCE_MODELS_DIR: join(state, "models"),
@@ -360,7 +372,7 @@ async function runBuilds(root, report) {
           fixture,
           state,
           workspace,
-          dbPath,
+          dbPath: legacyPath,
           historyDir,
           label,
           agent,

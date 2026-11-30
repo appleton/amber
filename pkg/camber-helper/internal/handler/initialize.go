@@ -11,7 +11,6 @@ import (
 	"runtime/trace"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -173,7 +172,7 @@ func (h *CamberHandler) criticalPathDependencies(gCtx *glsp.Context, params *pro
 		}
 		return h.initializeDesktopConversations(gCtx, version)
 	}
-	return h.ensureNavStore(gCtx.Context, acpnav.OpenOwned)
+	return h.ensureNavStore(gCtx.Context, filepath.Join(h.serveOptions.StateDir, "owned-nav.db"), acpnav.OpenOwned)
 }
 
 func clientSupportsWatchedFiles(params *protocol.InitializeParams) bool {
@@ -227,8 +226,10 @@ func (h *CamberHandler) initialized(gLsp *glsp.Context, params *protocol.Initial
 	return nil
 }
 
+const navPathOverride = "CAMBER_ACP_NAV_DB_PATH"
+
 func acpNavDB() (string, error) {
-	if dbPath := os.Getenv("CAMBER_ACP_NAV_DB_PATH"); dbPath != "" {
+	if dbPath := os.Getenv(navPathOverride); dbPath != "" {
 		return dbPath, nil
 	}
 
@@ -240,13 +241,13 @@ func acpNavDB() (string, error) {
 	return filepath.Join(camberCache, fmt.Sprintf("%s.db", acpnav.DBName)), nil
 }
 
-func (h *CamberHandler) ensureNavStore(ctx context.Context, open func(context.Context, string) (*acpnav.Store, error)) error {
+func (h *CamberHandler) ensureNavStore(ctx context.Context, path string, open func(context.Context, string) (*acpnav.Store, error)) error {
 	if h.serveOptions != nil {
 		if !h.acpNavHandler.HasStore() {
 			if h.serveOptions.StateDir == "" {
 				return errors.New("standalone helper requires a state directory")
 			}
-			store, err := acpnav.OpenOwned(ctx, filepath.Join(h.serveOptions.StateDir, "owned-nav.db"))
+			store, err := open(ctx, path)
 			if err != nil {
 				return err
 			}
@@ -261,14 +262,10 @@ func (h *CamberHandler) ensureNavStore(ctx context.Context, open func(context.Co
 	var assistantConfigStore *acpnav.AssistantConfigAgentServerStore
 	assistantConfigUsable := true
 	if !h.acpNavHandler.HasStore() {
-		acpNavDBName, err := acpNavDB()
-		if err != nil {
-			return err
-		}
 		var acpNavStore *acpnav.Store
-		err = initializePhase(ctx, "navigation_database", func() error {
+		err := initializePhase(ctx, "navigation_database", func() error {
 			var openErr error
-			acpNavStore, openErr = open(ctx, acpNavDBName)
+			acpNavStore, openErr = open(ctx, path)
 			return openErr
 		})
 		if err != nil {
@@ -529,26 +526,9 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, versi
 	if err != nil {
 		return err
 	}
-	// The legacy opener creates the application cache directory with the
-	// user's umask. Tighten only our own default directory before writer election.
-	// An explicit DB path must already have a private parent.
-	if os.Getenv("CAMBER_ACP_NAV_DB_PATH") == "" {
-		dir, err := os.OpenFile(filepath.Dir(path), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
-		if err != nil {
-			return err
-		}
-		info, err := dir.Stat()
-		if err == nil && info.Mode().Perm()&0077 != 0 {
-			if info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0022 != 0 {
-				err = errors.New("unsafe default navigation cache directory")
-			} else {
-				err = dir.Chmod(0700)
-			}
-		}
-		err = errors.Join(err, dir.Close())
-		if err != nil {
-			return err
-		}
+	path, err = acpnav.PrepareDesktopStore(host.Context, path)
+	if err != nil {
+		return err
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
 	instance := os.Getenv("CAMBER_INSTANCE_ID")
@@ -560,8 +540,8 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, versi
 	writer, err := h.electWriter(path, func(canonical string) (ownedwriter.Dispatch, func(), error) {
 		// The initial leader opens the store under the election lock. A
 		// promoted peer already holds its read handle on the same database.
-		err := h.ensureNavStore(lifetime, func(ctx context.Context, _ string) (*acpnav.Store, error) {
-			store, err := acpnav.OpenOwned(ctx, canonical)
+		err := h.ensureNavStore(lifetime, canonical, func(ctx context.Context, path string) (*acpnav.Store, error) {
+			store, err := acpnav.OpenOwned(ctx, path)
 			if err != nil {
 				return nil, err
 			}
@@ -685,8 +665,8 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, versi
 	}
 	mode.writer = writer
 	if !h.acpNavHandler.HasStore() {
-		err = h.ensureNavStore(host.Context, func(ctx context.Context, _ string) (*acpnav.Store, error) {
-			store, err := acpnav.OpenOwnedPeer(ctx, writer.Path())
+		err = h.ensureNavStore(host.Context, writer.Path(), func(ctx context.Context, path string) (*acpnav.Store, error) {
+			store, err := acpnav.OpenOwnedPeer(ctx, path)
 			if err != nil {
 				return nil, err
 			}
