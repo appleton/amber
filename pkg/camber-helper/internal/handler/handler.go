@@ -1128,7 +1128,7 @@ const (
 )
 
 func (h *CamberHandler) newRequestContext(method string) (context.Context, context.CancelFunc) {
-	if h.desktopOwned.Load() != nil && (method == methods.ConversationSendBlocksMethod || method == methods.ConversationRespondMethod || method == methods.ConversationCancelTurnMethod) {
+	if h.desktopOwned.Load() != nil && (method == methods.ConversationOpenMethod || method == methods.ConversationStageHandoffMethod || method == methods.ConversationSendBlocksMethod || method == methods.ConversationRespondMethod || method == methods.ConversationCancelTurnMethod) {
 		return context.WithCancel(context.Background())
 	}
 	if _, ok := h.noDeadlineMethods[method]; ok {

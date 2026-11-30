@@ -73,6 +73,9 @@ type ConversationErrorData struct {
 }
 
 type ConversationOpen struct {
+	// ExpectedDraftAgentServer requests an explicit compare-and-set agent switch on a persisted draft.
+	ExpectedDraftAgentServer *string `json:"expectedDraftAgentServer,omitempty" minLength:"1"`
+
 	ConversationID     string                  `json:"conversationId" minLength:"1"`
 	Intent             string                  `json:"intent" enum:"view,draft,inspect"`
 	AgentServer        *string                 `json:"agentServer,omitempty" minLength:"1"`

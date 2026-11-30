@@ -46,6 +46,14 @@ func (s *Service) SeedOwned(ctx context.Context, id, agent, cwd string) (err err
 		return err
 	}
 
+	v := View{ACPNavConversation: methods.ACPNavConversation{ID: id, AgentServer: agent, Cwd: cwd, WorkspacePath: cwd, WorkingDirectories: []string{cwd}, Title: id}, Record: Record{Status: "idle"}}
+	return s.createOwnedSessionLocked(ctx, v, func(v *View) error { return s.openOwnedSeed(ctx, v) }, func(v View, frames []json.RawMessage) error { return s.commitOwnedSeedLocked(ctx, v, frames) })
+}
+
+// createOwnedSessionLocked shares the generation fence and private pre-reply
+// staging between standalone seed, first draft send and handoff.
+func (s *Service) createOwnedSessionLocked(ctx context.Context, v View, create func(*View) error, commit func(View, []json.RawMessage) error) (err error) {
+	agent := v.AgentServer
 	d := &s.owned
 	d.captureMu.Lock()
 	if d.staging == nil {
@@ -88,10 +96,22 @@ func (s *Service) SeedOwned(ctx context.Context, id, agent, cwd string) (err err
 	if err != nil {
 		return err
 	}
-	v := View{ACPNavConversation: methods.ACPNavConversation{ID: id, AgentServer: agent, Cwd: cwd, WorkspacePath: cwd, WorkingDirectories: []string{cwd}, Title: id}, Record: Record{Status: "idle"}}
 	defer gen.EndSeed()
 	defer func() {
 		if err != nil {
+			var rejected *ownedNewRejection
+			if errors.As(err, &rejected) {
+				gen.EndSeed()
+				d.captureMu.Lock()
+				ambiguous := len(d.staging[agent]) > 0
+				if !ambiguous {
+					d.staging[agent] = nil
+				}
+				d.captureMu.Unlock()
+				if !ambiguous {
+					return
+				}
+			}
 			gen.Retire()
 			if proxy, ok := s.agent.(interface {
 				StopOwnedGeneration(string, *acpproxy.OwnedCaptureGeneration) error
@@ -106,7 +126,7 @@ func (s *Service) SeedOwned(ctx context.Context, id, agent, cwd string) (err err
 		}
 	}()
 
-	if err = s.openOwnedSeed(ctx, &v); err != nil {
+	if err = create(&v); err != nil {
 		return err
 	}
 	return gen.Bind(v.SessionID, v.ID, func() error {
@@ -115,7 +135,7 @@ func (s *Service) SeedOwned(ctx context.Context, id, agent, cwd string) (err err
 		if err := s.flushOtherSeedFramesLocked(v, owners); err != nil {
 			return err
 		}
-		return s.commitOwnedSeedLocked(ctx, v, d.staging[agent][v.SessionID])
+		return commit(v, d.staging[agent][v.SessionID])
 	})
 }
 

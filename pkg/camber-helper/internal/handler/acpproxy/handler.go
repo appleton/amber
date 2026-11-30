@@ -931,14 +931,14 @@ func (h *Handler) CloseSession(ctx context.Context, params *methods.ACPCloseSess
 		// closed by another trigger — archive then evict, or an agent restart)
 		// is in the desired state.
 		if isSessionGoneError(err) {
-			proc.configurationForConn(conn).closeSession(string(params.SessionId))
+			proc.forgetClosedSession(conn, string(params.SessionId))
 			return &methods.ACPCloseSessionOutput{}, nil
 		}
 		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, preserveACPError("acpproxy: close session", err)
 	}
 
-	proc.configurationForConn(conn).closeSession(string(params.SessionId))
+	proc.forgetClosedSession(conn, string(params.SessionId))
 	return &resp, nil
 }
 

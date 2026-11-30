@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/trace"
+	"sync"
 	"syscall"
 	"time"
 
@@ -485,6 +486,7 @@ func toProxyAgentServerBinaries(binaries map[string]methods.ACPAgentServerBinary
 }
 
 type desktopConversations struct {
+	claims     sync.Map // subscription context -> *desktopClaim
 	capability methods.ConversationCapability
 	primary    *PrimaryConversationStreams
 	paired     *remoteaccess.OwnedStreamRegistry
@@ -535,6 +537,11 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context) error
 		if err == nil {
 			err = control.RecoverOwnedWriter(lifetime, canonical, id)
 		}
+		if err == nil {
+			nav := acpnav.NewServer()
+			nav.SetStore(store)
+			err = nav.DiscardOwnedImports(lifetime)
+		}
 		err = errors.Join(err, store.Close())
 		if err != nil {
 			return nil, nil, err
@@ -544,9 +551,20 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context) error
 				slog.Error("failed to stop owned ACP processes", "error", err)
 			}
 		}
+		initRequest, err := control.DesktopInitializeRequest()
+		if err != nil {
+			return nil, nil, err
+		}
 		if err := h.controlHandler.SetupOwnedHost(lifetime, host, func(error) { stopAgent() }); err != nil {
 			return nil, nil, err
 		}
+		sessions := control.NewOwnedSessions(h.controlHandler, initRequest)
+		idle, cancelIdle := context.WithCancel(lifetime)
+		idleDone := make(chan struct{})
+		go func() {
+			defer close(idleDone)
+			sessions.RunIdle(idle, func(err error) { slog.Warn("owned idle sweep", "error", err) })
+		}()
 		return func(ctx context.Context, r ownedwriter.Request) (json.RawMessage, error) {
 			select {
 			case <-ready:
@@ -555,8 +573,8 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context) error
 			case <-lifetime.Done():
 				return nil, lifetime.Err()
 			}
-			return h.dispatchDesktopCommand(ctx, r)
-		}, func() { stopAgent(); h.controlHandler.WaitOwnedTurns() }, nil
+			return h.dispatchDesktopCommand(ctx, sessions, r)
+		}, func() { cancelIdle(); stopAgent(); <-idleDone; h.controlHandler.WaitOwnedTurns() }, nil
 	})
 	if err != nil {
 		cancel()

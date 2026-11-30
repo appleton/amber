@@ -37,8 +37,9 @@ type request struct {
 }
 
 type session struct {
-	Cwd     string   `json:"cwd"`
-	Updates []object `json:"updates"`
+	Cwd      string   `json:"cwd"`
+	Updates  []object `json:"updates"`
+	filename string   // original fixture file for a pre-seeded legacy ID
 }
 
 type turn struct {
@@ -239,6 +240,12 @@ func (f *fixture) open(ctx context.Context, req request) {
 	}
 	for i, update := range updates {
 		f.update(id, update)
+		if f.gates != "" {
+			if _, err := os.Stat(filepath.Join(f.gates, "load-auth.required")); err == nil {
+				f.fail(req, -32000, "Authentication required")
+				return
+			}
+		}
 		if i == 0 && f.barrier(ctx, "load-replay") != nil {
 			return
 		}
@@ -448,7 +455,10 @@ func (f *fixture) loadHistory() error {
 		var n int
 		id := strings.TrimSuffix(file.Name(), ".json")
 		if _, err := fmt.Sscanf(id, "session-%d", &n); err != nil || n < 1 || file.Name() != fmt.Sprintf("session-%d.json", n) {
-			continue
+			if !strings.HasSuffix(file.Name(), ".session.json") {
+				continue
+			}
+			id = strings.TrimSuffix(file.Name(), ".session.json")
 		}
 		data, err := os.ReadFile(filepath.Join(f.history, file.Name()))
 		if err != nil {
@@ -458,6 +468,7 @@ func (f *fixture) loadHistory() error {
 		if err := json.Unmarshal(data, &s); err != nil {
 			return err
 		}
+		s.filename = file.Name()
 		f.sessions[id] = &s
 		f.next = max(f.next, n)
 	}
@@ -477,5 +488,9 @@ func (f *fixture) saveLocked(id string) error {
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), filepath.Join(f.history, id+".json"))
+	name := f.sessions[id].filename
+	if name == "" {
+		name = id + ".json"
+	}
+	return os.Rename(file.Name(), filepath.Join(f.history, name))
 }

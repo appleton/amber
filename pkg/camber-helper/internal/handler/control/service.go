@@ -132,7 +132,7 @@ var coreCommands = []string{"actions.list", "actions.describe", "skill.show", "c
 // Dispatch runs one control action. Results and errors alike pass through
 // caller-token redaction: an error can quote agent or nav text too.
 func (s *Service) Dispatch(ctx context.Context, params *methods.ControlDispatchParams, g *glsp.Context) (json.RawMessage, error) {
-	raw, err := s.dispatch(ctx, params, g)
+	raw, err := s.dispatch(ctx, params, g, nil)
 	if err != nil {
 		return nil, s.redactError(err)
 	}
@@ -168,7 +168,7 @@ func (s *Service) redactError(err error) error {
 	return err
 }
 
-func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchParams, g *glsp.Context) (json.RawMessage, error) {
+func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchParams, g *glsp.Context, sessions *OwnedSessions) (json.RawMessage, error) {
 	// CLI actions arrive over the primary desktop connection but render no local
 	// transcript. Tag them separately so user prompts reach every GUI surface.
 	ctx = methods.WithClientOrigin(ctx, "control")
@@ -267,7 +267,11 @@ func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchP
 	case "chat.spawn":
 		out, err = s.create(ctx, a, caller, createLegacySpawn, g)
 	case "chat.send":
-		out, err = s.send(ctx, a, caller, g)
+		if sessions != nil {
+			out, err = sessions.sendControl(ctx, a, params.CallerToken)
+		} else {
+			out, err = s.send(ctx, a, caller, g)
+		}
 	case "chat.steer":
 		out, err = s.steer(ctx, a, caller, g)
 	case "chat.stop":
@@ -887,7 +891,7 @@ func (s *Service) launch(ctx context.Context, v *View, a Args, g *glsp.Context) 
 }
 
 // settled runs with the conversation lock after Prompt and its event drain.
-func (s *Service) launchTurn(ctx context.Context, v *View, a Args, g *glsp.Context, settled func(View)) error {
+func (s *Service) launchTurn(ctx context.Context, v *View, a Args, g *glsp.Context, settled func(View), hidden ...acpsdk.ContentBlock) error {
 	if v.SessionID == "" {
 		return pkgerrors.Errorf("conversation has no agent session")
 	}
@@ -911,7 +915,7 @@ func (s *Service) launchTurn(ctx context.Context, v *View, a Args, g *glsp.Conte
 		return err
 	}
 	copyView := *v
-	taskPrompt := content(a.Text)
+	taskPrompt := append(content(a.Text), hidden...)
 	settingsPath := v.WorkspacePath
 	if state, e := s.nav.List(ctx, &methods.ACPNavListParams{}, g); e == nil {
 		for _, p := range state.Projects {
@@ -1089,14 +1093,20 @@ func expectedTurnMeta(id string) map[string]any {
 	return map[string]any{"camber/expectedTurnId": id}
 }
 
+// DesktopInitializeRequest matches the capabilities used by the desktop ACP client.
+func DesktopInitializeRequest() (acpsdk.InitializeRequest, error) {
+	var request acpsdk.InitializeRequest
+	err := json.Unmarshal([]byte(`{"protocolVersion":1,"clientInfo":{"name":"camber-desktop","version":"local"},"clientCapabilities":{"fs":{"readTextFile":true,"writeTextFile":true},"terminal":false,"auth":{"terminal":true},"_meta":{"terminal-auth":true,"subagent-transcript":true}},"_meta":{"terminal-auth":true}}`), &request)
+	return request, err
+}
+
 // initialize uses the desktop's existing ACP capabilities. Initialize is a
 // cached no-op when another surface has already started the agent process.
 func (s *Service) initialize(ctx context.Context, agent string, g *glsp.Context) error {
 	if initializer, ok := s.agent.(interface {
 		Initialize(context.Context, *methods.ACPInitializeParams, *glsp.Context) (*methods.ACPInitializeOutput, error)
 	}); ok {
-		var request acpsdk.InitializeRequest
-		err := json.Unmarshal([]byte(`{"protocolVersion":1,"clientInfo":{"name":"camber-desktop","version":"local"},"clientCapabilities":{"fs":{"readTextFile":true,"writeTextFile":true},"terminal":false,"auth":{"terminal":true},"_meta":{"terminal-auth":true,"subagent-transcript":true}},"_meta":{"terminal-auth":true}}`), &request)
+		request, err := DesktopInitializeRequest()
 		if err != nil {
 			return pkgerrors.WithStack(err)
 		}

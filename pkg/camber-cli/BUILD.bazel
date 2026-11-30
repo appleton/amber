@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library", "go_test")
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 
 go_library(
     name = "camber-cli",
@@ -33,4 +33,13 @@ go_test(
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],
+)
+
+exports_files(["testdata/legacy-nav/seed.sql"])
+
+go_binary(
+    name = "owned-agent",
+    srcs = ["testdata/owned-agent/main.go"],
+    visibility = ["//pkg/camber-helper/internal/handler:__pkg__"],
+    testonly = True,
 )

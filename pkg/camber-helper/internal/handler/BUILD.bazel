@@ -92,6 +92,7 @@ go_test(
         "control_tools_test.go",
         "conversation_test.go",
         "conversation_primary_test.go",
+        "owned_adoption_test.go",
         "owned_transport_test.go",
         "file_utils_test.go",
         "git_methods_test.go",
@@ -103,6 +104,15 @@ go_test(
         "utils_for_test.go",
         "workspace_test.go",
     ],
+    data = [
+        "//cmd/camber-helper",
+        "//pkg/camber-cli:owned-agent",
+        "//pkg/camber-cli:testdata/legacy-nav/seed.sql",
+    ],
+    env = {
+        "CAMBER_HELPER_BIN": "$(rlocationpath //cmd/camber-helper)",
+        "CAMBER_OWNED_AGENT_BIN": "$(rlocationpath //pkg/camber-cli:owned-agent)",
+    },
     embed = [":handler"],
     deps = [
         "//pkg/camber-helper/gopls/pkg/protocol",
@@ -111,6 +121,7 @@ go_test(
         "//pkg/camber-helper/internal/handler/acpproxy",
         "//pkg/camber-helper/internal/handler/remoteaccess",
         "//pkg/camber-helper/internal/lsptest",
+        "@com_github_google_uuid//:uuid",
         "@com_github_gorilla_websocket//:websocket",
         "@com_github_sourcegraph_jsonrpc2//:jsonrpc2",
         "@com_github_sourcegraph_jsonrpc2//websocket",

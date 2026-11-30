@@ -983,16 +983,16 @@ func (s *Service) checkPromptEscalation(ctx context.Context, v View, caller, act
 // and then applies checkPromptEscalation's caller rule.
 func (s *Service) checkRestoreEscalation(ctx context.Context, loaded View, saved Args, caller string, g *glsp.Context) error {
 	// An unsupported saved value is reported by applyConfig, not here.
-	value, _ := schemaDangerousValue(loaded.ConfigOptions, loaded.Modes, saved)
-	effective := loaded
-	overlaySelections(&effective, saved)
-	if value == "" && !optionsDangerous(effective.ConfigOptions, effective.Modes) {
-		return nil
-	}
-	if s.provenPromptCaller(ctx, caller, loaded, g) {
+	if !restoreNeedsAuthority(loaded, saved) || s.provenPromptCaller(ctx, caller, loaded, g) {
 		return nil
 	}
 	return promptEscalationError(loaded, "restoring")
+}
+
+func restoreNeedsAuthority(loaded View, saved Args) bool {
+	value, _ := schemaDangerousValue(loaded.ConfigOptions, loaded.Modes, saved)
+	overlaySelections(&loaded, saved)
+	return value != "" || optionsDangerous(loaded.ConfigOptions, loaded.Modes)
 }
 
 // isPermissionEscalation reports a PERMISSION_ESCALATION rejection.
@@ -1009,7 +1009,7 @@ func promptEscalationError(v View, action string) error {
 // itself, or the target's authority (control parent or origin) live in a
 // permission-bypass mode.
 func (s *Service) provenPromptCaller(ctx context.Context, caller string, v View, g *glsp.Context) bool {
-	if caller == "" {
+	if caller == "" || !stillOwnsCaller(ctx) {
 		return false
 	}
 	if caller == v.ID {
@@ -1085,4 +1085,59 @@ func (s *Service) checkConfigEscalation(a Args, caller string, schema bool, v Vi
 		return nil
 	}
 	return escalationError("selecting "+bypassModeText(value), "the conversation, or its parent or origin")
+}
+
+// restoreOwnedConfig runs after the proxy has drained the load reply and
+// released its reader lock. Setters may themselves generate notifications.
+func (d *OwnedSessions) restoreOwnedConfig(ctx context.Context, v *View, caller string) error {
+	saved, _, err := savedConfiguration(v.Metadata)
+	if err != nil {
+		return err
+	}
+	options := parseOptions(v.ConfigOptions)
+	offered := make(map[string]any)
+	for _, o := range options {
+		if optionInCategory(o, "mode") {
+			saved.Mode = ""
+		}
+		switch value := saved.Config[o.ID].(type) {
+		case bool:
+			if o.Type == "boolean" {
+				offered[o.ID] = value
+			}
+		case string:
+			if o.Type == "select" && allowed(o.Options, value) {
+				offered[o.ID] = value
+			}
+		}
+	}
+	saved.Config = offered
+	if saved.Mode != "" {
+		var modes acpsdk.SessionModeState
+		_ = json.Unmarshal(v.Modes, &modes)
+		exists := false
+		for _, m := range modes.AvailableModes {
+			if string(m.Id) == saved.Mode {
+				exists = true
+				break
+			}
+		}
+		if !exists || string(modes.CurrentModeId) == saved.Mode {
+			saved.Mode = ""
+		}
+	}
+	if err := d.s.checkRestoreEscalation(ctx, *v, saved, caller, d.s.owned.g); err != nil {
+		return err
+	}
+	if len(saved.Config) == 0 && saved.Mode == "" {
+		return nil
+	}
+	loaded := *v
+	guard := func(string) error {
+		if d.s.provenPromptCaller(ctx, caller, loaded, d.s.owned.g) {
+			return nil
+		}
+		return promptEscalationError(loaded, "restoring")
+	}
+	return d.s.applyConfigWithPersistence(ctx, v, saved, guard, d.s.owned.g, false)
 }

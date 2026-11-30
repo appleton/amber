@@ -97,6 +97,15 @@ func (s *Server) OwnedAppendWake() <-chan struct{} {
 
 // OwnedHeadPage reads membership, head and rows in a single WAL snapshot.
 func (s *Server) OwnedHeadPage(ctx context.Context, id string, after int64, limit int) (int64, []methods.ConversationEvent, error) {
+	return s.ownedHeadPage(ctx, id, after, limit, false)
+}
+
+// OwnedInspectPage reads an enrolled conversation even when the nav row is archived.
+func (s *Server) OwnedInspectPage(ctx context.Context, id string, after int64, limit int) (int64, []methods.ConversationEvent, error) {
+	return s.ownedHeadPage(ctx, id, after, limit, true)
+}
+
+func (s *Server) ownedHeadPage(ctx context.Context, id string, after int64, limit int, includeArchived bool) (int64, []methods.ConversationEvent, error) {
 	if s.store == nil {
 		return 0, nil, sql.ErrConnDone
 	}
@@ -106,7 +115,7 @@ func (s *Server) OwnedHeadPage(ctx context.Context, id string, after int64, limi
 	}
 	defer tx.Rollback()
 	t := OwnedTx{ctx: ctx, tx: tx, id: id}
-	if err := t.requireMember(false); err != nil {
+	if err := t.requireMember(includeArchived); err != nil {
 		return 0, nil, err
 	}
 	return t.HeadPage(after, limit)

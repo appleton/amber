@@ -242,3 +242,14 @@ func (s *ownedStream) notify(method string, params any) error {
 	}
 	return err
 }
+
+// SubscriptionContext ends when this subscription generation is removed.
+func (r *OwnedStreamRegistry) SubscriptionContext(origin, id string) context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c := r.connections[origin]
+	if c != nil && c.subscriptions[id] != nil {
+		return c.subscriptions[id].ctx
+	}
+	return nil
+}

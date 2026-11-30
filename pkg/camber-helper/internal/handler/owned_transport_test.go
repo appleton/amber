@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -26,66 +25,6 @@ import (
 	wsrpc "github.com/sourcegraph/jsonrpc2/websocket"
 	"github.com/stretchr/testify/require"
 )
-
-type transportObject = map[string]any
-type framedPipes struct {
-	io.Reader
-	io.WriteCloser
-}
-
-type transportProbe struct {
-	conn   *rpc.Conn
-	rows   chan methods.ConversationDeliveryV2
-	legacy chan string
-}
-
-func probeTransport(ctx context.Context, stream rpc.ObjectStream) *transportProbe {
-	p := &transportProbe{rows: make(chan methods.ConversationDeliveryV2, 512), legacy: make(chan string, 512)}
-	p.conn = rpc.NewConn(ctx, stream, rpc.HandlerWithError(func(_ context.Context, _ *rpc.Conn, r *rpc.Request) (any, error) {
-		switch r.Method {
-		case "camber/primary/deliver":
-			var envelope struct {
-				Params methods.ConversationDeliveryV2
-			}
-			if err := json.Unmarshal(*r.Params, &envelope); err != nil {
-				return nil, err
-			}
-			p.rows <- envelope.Params
-		case methods.ConversationDidAppendMethod:
-			var d methods.ConversationDeliveryV2
-			if err := json.Unmarshal(*r.Params, &d); err != nil {
-				return nil, err
-			}
-			p.rows <- d
-		case methods.JSONRPCNotifyMethod, methods.ACPApprovalsDidChangeMethod:
-			p.legacy <- r.Method
-		}
-		return transportObject{}, nil
-	}))
-	return p
-}
-
-func startFramedHelper(t *testing.T, ctx context.Context, opts transportObject) (*transportProbe, transportObject, error) {
-	t.Helper()
-	bin := os.Getenv("CAMBER_HELPER_BIN")
-	require.NotEmpty(t, bin)
-	cmd := exec.CommandContext(ctx, bin)
-	cmd.Stderr = os.Stderr
-	// Isolate macOS app cache and user state even when the test inherits a
-	// running desktop's launch environment.
-	home := t.TempDir()
-	cmd.Env = append(os.Environ(), "HOME="+home, "XDG_STATE_HOME="+home, "XDG_CONFIG_HOME="+home, "XDG_CACHE_HOME="+home, "CAMBER_CONTROL_DIR="+home)
-	in, err := cmd.StdinPipe()
-	require.NoError(t, err)
-	out, err := cmd.StdoutPipe()
-	require.NoError(t, err)
-	require.NoError(t, cmd.Start())
-	p := probeTransport(ctx, rpc.NewBufferedStream(framedPipes{out, in}, rpc.VSCodeObjectCodec{}))
-	t.Cleanup(func() { _ = p.conn.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	var init transportObject
-	err = p.conn.Call(ctx, "initialize", transportObject{"capabilities": transportObject{}, "initializationOptions": opts}, &init)
-	return p, init, err
-}
 
 func pairTransport(t *testing.T, ctx context.Context, p *transportProbe, origin string) *http.Client {
 	t.Helper()

@@ -72,6 +72,7 @@ type process struct {
 	cmd           *exec.Cmd
 	conn          *acpsdk.ClientSideConnection
 	configuration *sessionConfigurationCache
+	ownedReplay   *ownedReplayTransport
 	initResp      *acpsdk.InitializeResponse
 	initReq       *acpsdk.InitializeRequest
 	session       acpsdk.SessionId
@@ -150,6 +151,7 @@ func (p *process) adoptSessionLocked(id acpsdk.SessionId, probe bool) {
 func (p *process) resetLocked(state processState) {
 	p.configuration.invalidate()
 	p.configuration = nil
+	p.ownedReplay = nil
 	p.cmd = nil
 	p.conn = nil
 	p.initResp = nil
@@ -441,7 +443,7 @@ func (p *process) spawnAndInitializeLocked(ctx context.Context, cfg startConfig,
 	var writer io.Writer = compactionInitializeWriter{stdin}
 	if cfg.standalone {
 		writer = ownedPromptWriter{writer, client}
-		reader = client.handler.ownedProcessReader(client.agentServer, configuration, input)
+		p.ownedReplay, reader, writer = client.handler.ownedReplayIO(client.agentServer, configuration, input, writer)
 	}
 	conn := acpsdk.NewClientSideConnection(
 		&configurationClient{acpClient: client, configuration: configuration},
@@ -454,6 +456,9 @@ func (p *process) spawnAndInitializeLocked(ctx context.Context, cfg startConfig,
 
 	initResp, err := conn.Initialize(initCtx, initReq)
 	if err != nil {
+		if cfg.standalone {
+			configuration.invalidate()
+		}
 		stdin.Close()
 		_ = killProcessTree(cmd)
 		_ = cmd.Wait()
@@ -620,6 +625,20 @@ func (p *process) resumeSessionLocked(ctx context.Context, req acpsdk.ResumeSess
 	p.configuration.capture(string(req.SessionId), resp.ConfigOptions, resp.Modes)
 	slog.Info("acpproxy: session resumed", "session_id", string(req.SessionId))
 	return &resp, nil
+}
+
+// A close reply from an old connection cannot discard a replacement's
+// configuration or make its open probe ID available for adoption.
+func (p *process) forgetClosedSession(conn *acpsdk.ClientSideConnection, session string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.conn != conn {
+		return
+	}
+	p.configuration.closeSession(session)
+	if p.ownedReplay != nil {
+		p.ownedReplay.probeIDs.Delete(session)
+	}
 }
 
 // stop closes the subprocess's stdin and lets it exit on its own before
@@ -789,6 +808,9 @@ func (p *process) ensureStarted(ctx context.Context, cfgFn ConfigFn, serverName 
 	}
 	startCfg.processDir = cfg.WorkingDir
 
+	if startCfg.standalone && initReq == nil {
+		initReq = p.initReq
+	}
 	return p.startLocked(ctx, startCfg, client, buildInitializeRequest(initReq))
 }
 

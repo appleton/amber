@@ -1,0 +1,172 @@
+package control
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpproxy"
+	"github.com/appleton/camber/pkg/camber-helper/methods"
+	acpsdk "github.com/coder/acp-go-sdk"
+)
+
+// SetVisible uses the endpoint-qualified subscription identity supplied by
+// the subscription registry. Unsubscribe, expiry and disconnect release it.
+func (d *OwnedSessions) SetVisible(ctx context.Context, id, claim string, visible bool) error {
+	return d.setVisibility(ctx, id, claim, visible, time.Time{})
+}
+
+// RenewVisibility bounds a forwarded claim if its ingress helper disappears.
+func (d *OwnedSessions) RenewVisibility(ctx context.Context, id, claim string, visible bool) error {
+	return d.setVisibility(ctx, id, claim, visible, d.now().Add(3*time.Minute))
+}
+
+func (d *OwnedSessions) setVisibility(ctx context.Context, id, claim string, visible bool, until time.Time) error {
+	if id == "" || claim == "" {
+		return invalidOwned("missing presence identity")
+	}
+	release, err := d.s.lockConversation(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, exists := d.visible[id][claim]
+	if !visible && !exists {
+		return nil
+	}
+	if visible {
+		if d.visible[id] == nil {
+			d.visible[id] = map[string]time.Time{}
+		}
+		d.visible[id][claim] = until
+	} else {
+		delete(d.visible[id], claim)
+		if len(d.visible[id]) == 0 {
+			delete(d.visible, id)
+		}
+	}
+	if w, ok := d.warm[id]; ok {
+		w.since = d.now()
+		d.warm[id] = w
+	}
+	return nil
+}
+
+// RunIdle checks the same minute interval and ten minute threshold as desktop.
+func (d *OwnedSessions) RunIdle(ctx context.Context, onError func(error)) {
+	timer := time.NewTicker(time.Minute)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-timer.C:
+			if err := d.CloseIdle(ctx, now); err != nil && onError != nil {
+				onError(err)
+			}
+		}
+	}
+}
+
+func (d *OwnedSessions) CloseIdle(ctx context.Context, now time.Time) error {
+	d.mu.Lock()
+	// A peer can disappear while displaying even a cold archive or draft.
+	for id, claims := range d.visible {
+		for key, until := range claims {
+			if !until.IsZero() && !until.After(now) {
+				delete(claims, key)
+			}
+		}
+		if len(claims) == 0 {
+			delete(d.visible, id)
+		}
+	}
+	ids := make([]string, 0, len(d.warm))
+	for id := range d.warm {
+		ids = append(ids, id)
+	}
+	d.mu.Unlock()
+	var result error
+	for _, id := range ids {
+		result = errors.Join(result, d.closeIdle(ctx, id, now))
+	}
+	return result
+}
+
+func (d *OwnedSessions) closeIdle(ctx context.Context, id string, now time.Time) error {
+	release, err := d.s.lockConversation(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	d.mu.Lock()
+	w, ok := d.warm[id]
+	visible := len(d.visible[id]) > 0
+	d.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	v, err := d.s.view(ctx, id, d.s.owned.g)
+	if err != nil {
+		return err
+	}
+	if v.Archived {
+		d.mu.Lock()
+		delete(d.warm, id)
+		d.mu.Unlock()
+		return nil
+	}
+	var pending *ownedHandoff
+	if err := d.s.nav.ReadControlState(ctx, "ownedHandoff/"+id, &pending); err != nil {
+		return err
+	}
+	if _, busy := d.s.owned.live.Load(id); visible || busy || ownedBusy(v) || pending != nil || v.Error != "" {
+		d.mu.Lock()
+		w.since = now
+		d.warm[id] = w
+		d.mu.Unlock()
+		return nil
+	}
+	if now.Sub(w.since) < 10*time.Minute {
+		return nil
+	}
+	releaseAgent, err := d.reserveAgent(ctx, w.binding.AgentServer)
+	if err != nil {
+		return err
+	}
+	defer releaseAgent()
+	if !d.isWarm(id, w.binding) || v.SessionID != w.binding.SessionID || acpproxy.NormalizeAgentServerName(v.AgentServer) != w.binding.AgentServer {
+		d.mu.Lock()
+		delete(d.warm, id)
+		d.mu.Unlock()
+		return nil
+	}
+	var out methods.ConversationOpenResult
+	if err = d.s.nav.ReadControlState(ctx, "ownedOpen/"+id, &out); err != nil {
+		return err
+	}
+	caps := out.State.Capabilities.SessionCapabilities
+	if caps.Close == nil || caps.Resume == nil {
+		return nil
+	}
+	_, err = d.s.agent.CloseSession(ctx, &methods.ACPCloseSessionParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: w.binding.AgentServer}, CloseSessionRequest: acpsdk.CloseSessionRequest{SessionId: acpsdk.SessionId(w.binding.SessionID)}}, d.s.owned.g)
+	if err != nil {
+		return err
+	}
+	d.s.owned.captureMu.Lock()
+	delete(d.s.owned.routes, sessionKey{w.binding.AgentServer, w.binding.SessionID})
+	d.s.owned.captureMu.Unlock()
+	d.mu.Lock()
+	delete(d.warm, id)
+	d.mu.Unlock()
+	out.State.LoadState = "idle"
+	return d.s.nav.OwnedWrite(ctx, id, func(tx *acpnav.OwnedTx) error {
+		if _, err := tx.Append("sessionState", out.State); err != nil {
+			return err
+		}
+		return tx.SetControlRecord("ownedOpen/"+id, out)
+	})
+}

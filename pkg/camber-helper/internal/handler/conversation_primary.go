@@ -206,3 +206,14 @@ func primaryError(reason string) error {
 	e.SetError(methods.ConversationErrorData{Reason: reason})
 	return e
 }
+
+// SubscriptionContext ends when this subscription generation is removed.
+func (r *PrimaryConversationStreams) SubscriptionContext(origin, id string) context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := r.endpoints[origin]
+	if e != nil && e.streams[id] != nil {
+		return e.streams[id].ctx
+	}
+	return nil
+}
