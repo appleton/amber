@@ -57,6 +57,7 @@ type fixture struct {
 	gates        string
 	earlyNew     bool
 	authProgress bool
+	scenario     *scenario
 	output       *json.Encoder
 	outputMu     sync.Mutex
 	mu           sync.Mutex
@@ -72,14 +73,15 @@ func main() {
 	history := flag.String("history-dir", "", "Persist transcript and session IDs in this directory")
 	gates := flag.String("gate-dir", "", "Directory holding optional file barriers")
 	earlyNew := flag.Bool("early-new", false, "Emit a session update before the session/new reply")
+	script := flag.String("scenario", "", "Run an opt-in strict parity case")
 	flag.Parse()
-	if err := run(*counterPath, *history, *gates, *earlyNew); err != nil {
+	if err := run(*counterPath, *history, *gates, *earlyNew, *script); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(counterPath, history, gates string, earlyNew bool) error {
+func run(counterPath, history, gates string, earlyNew bool, script string) error {
 	if counterPath == "" {
 		return errors.New("--counter is required")
 	}
@@ -103,6 +105,12 @@ func run(counterPath, history, gates string, earlyNew bool) error {
 	}
 	defer counter.Close()
 	f.counter = counter
+	if script != "" {
+		f.scenario, err = loadScenario(script, counterPath)
+		if err != nil {
+			return err
+		}
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer func() {
@@ -131,7 +139,13 @@ func run(counterPath, history, gates string, earlyNew bool) error {
 		if err := counter.Sync(); err != nil {
 			return err
 		}
-		f.handle(ctx, req)
+		if f.scenario != nil {
+			if err := f.dispatchScenario(ctx, req, scanner.Bytes()); err != nil {
+				return err
+			}
+		} else {
+			f.handle(ctx, req)
+		}
 	}
 	return scanner.Err()
 }
@@ -343,6 +357,9 @@ func (f *fixture) prompt(ctx context.Context, id string, blocks []json.RawMessag
 
 	replyID := "reply-" + messageID
 	if err := f.record(id, chunk("agent_message_chunk", "Fixture first.", replyID), true); err != nil {
+		return err
+	}
+	if err := f.barrier(ctx, "first-delta"); err != nil {
 		return err
 	}
 	if scenario == "fixture long approval" {

@@ -6,6 +6,12 @@
 #   gh workflow run camber-helper-build --ref <YOUR_BRANCH> -f 'tag=0.0.1-build.1'
 name: camber-helper-build
 on:
+  pull_request:
+    paths:
+      - "pkg/**"
+      - "cmd/**"
+      - "ui/packages/camberqa/scripts/owned-parity/**"
+      - ".github/workflows/helper-build.yml"
   workflow_call:
     inputs:
       tag:
@@ -39,6 +45,7 @@ on:
 
 jobs:
   build:
+    if: github.event_name != 'pull_request' || inputs.ref != '' || inputs.tag != '' || inputs.version != ''
     uses: ./.github/workflows/reusable-bazel-build.yml
     with:
       bazel_target: //cmd/camber-helper:camber-helper
@@ -52,6 +59,7 @@ jobs:
     secrets: inherit
 
   mlx-sidecar:
+    if: github.event_name != 'pull_request' || inputs.ref != '' || inputs.tag != '' || inputs.version != ''
     runs-on: macos-latest
     steps:
       - name: Checkout
@@ -103,6 +111,7 @@ jobs:
           retention-days: 7
 
   whisper-server:
+    if: github.event_name != 'pull_request' || inputs.ref != '' || inputs.tag != '' || inputs.version != ''
     runs-on: macos-latest
     steps:
       - name: Checkout
@@ -169,3 +178,67 @@ jobs:
             dist/camber-whisper-server-darwin-arm64.tar.gz
             dist/camber-whisper-server-darwin-arm64.checksum
           retention-days: 7
+
+  owned-parity:
+    if: github.event_name == 'pull_request' && inputs.ref == '' && inputs.tag == '' && inputs.version == ''
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      P: ui/packages/camberqa/scripts/owned-parity
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: commit.gpgsign
+      GIT_CONFIG_VALUE_0: "false"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .tool-versions
+      - name: Rollback, fixture and mapped process tests
+        shell: bash
+        run: |
+          set -eo pipefail
+          node --test "$P/coverage.test.mjs" "$P/cases/suite.test.mjs" "$P/desktop.test.mjs"
+          mkdir evidence
+          go test -tags=fts5 ./pkg/camber-cli/testdata/owned-agent -run '^TestScenarioStrictSequence$' -count=1
+          node "$P/run.mjs" rollback | tee evidence/rollback.log
+          drill=$(awk '/^Rollback evidence /{print $3}' evidence/rollback.log)
+          export CAMBER_HELPER_BIN="$drill/camber-helper" CAMBER_BASELINE_HELPER_BIN="$drill/main-helper" CAMBER_OWNED_AGENT_BIN="$drill/agent" CAMBER_CLI_BIN="$RUNNER_TEMP/camber"
+          go build -tags=fts5 -o "$CAMBER_CLI_BIN" ./cmd/camber
+          node "$P/cases/headless.mjs" both | tee evidence/fixture.log
+          cases=$(awk '/^Parity evidence /{print $3}' evidence/fixture.log)
+          cp "$cases/results.json" evidence/fixtures.json
+          go test -json -tags=fts5,integration -count=1 ./pkg/camber-helper/internal/handler/... ./pkg/camber-cli -run "$(node "$P/coverage.mjs" --go-filter)" > evidence/go.jsonl
+          node "$P/coverage.mjs" --go-results evidence/go.jsonl --fixture-results evidence/fixtures.json > evidence/inventory.json
+          go test -tags=fts5 ./pkg/camber-helper/internal/handler -run '^$' -bench 'Benchmark(Owned|InitializeReady)' -benchmem -count=3 > evidence/bench.txt
+      - name: Retain completed and partial synthetic traces
+        if: always()
+        shell: bash
+        run: |
+          if test -f evidence/rollback.log; then
+            drill=$(awk '/^Rollback evidence /{print $3;exit}' evidence/rollback.log)
+            if test -d "$drill"; then
+              mkdir -p evidence/rollback
+              find "$drill" -maxdepth 1 -type f \( -name trace.json -o -name build.json -o -name calls.jsonl -o -name reopen-errors.json \) -exec cp {} evidence/rollback/ \;
+            fi
+          fi
+          if test -f evidence/fixture.log; then
+            cases=$(awk '/^Parity evidence /{print $3;exit}' evidence/fixture.log)
+            if test -d "$cases"; then
+              for run in "$cases"/*-off "$cases"/*-owned; do
+                test -d "$run" || continue
+                dest="evidence/cases/$(basename "$run")"
+                mkdir -p "$dest"
+                find "$run" -maxdepth 1 -type f \( -name trace.json -o -name calls.jsonl -o -name calls.jsonl.scenario \) -exec cp {} "$dest/" \;
+              done
+            fi
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: helper-parity
+          path: evidence/

@@ -184,16 +184,16 @@ func (h *Handler) ownedLoadAttempt(ctx context.Context, client *acpClient, conn 
 	if !replied {
 		return nil, false, errors.New("unwitnessed owned load reply")
 	}
-	// Some providers send configuration only as pre-reply updates. Match
-	// the SDK cache's merge: response fields, including an explicit empty
-	// option list, take precedence over provisional notifications.
+	// Resume can deliver current configuration before the reply. A full load
+	// replays historical settings and, like SessionLoader.loadExisting,
+	// takes its current model and modes from the load reply alone.
 	options, modes, _ := attempt.config.snapshot(session)
-	if result.ConfigOptions == nil && len(options) > 0 {
+	if result.Resumed && result.ConfigOptions == nil && len(options) > 0 {
 		if err := json.Unmarshal(options, &result.ConfigOptions); err != nil {
 			return nil, false, err
 		}
 	}
-	if result.Modes == nil && len(modes) > 0 {
+	if result.Resumed && result.Modes == nil && len(modes) > 0 {
 		if err := json.Unmarshal(modes, &result.Modes); err != nil {
 			return nil, false, err
 		}

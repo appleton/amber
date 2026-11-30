@@ -79,6 +79,17 @@ type ConversationConfigState struct {
 	RequestID         *string                        `json:"requestId,omitempty" format:"uuid"`
 }
 
+// A current_mode_update may arrive before the provider lists its modes.
+func (c ConversationConfigState) MarshalJSON() ([]byte, error) {
+	if c.Modes != nil && c.Modes.AvailableModes == nil {
+		modes := *c.Modes
+		modes.AvailableModes = []acpsdk.SessionMode{}
+		c.Modes = &modes
+	}
+	type wire ConversationConfigState
+	return json.Marshal(wire(c))
+}
+
 type ConversationSummaryChanged struct {
 	ChangedFields []string       `json:"changedFields" minItems:"1"`
 	Title         *string        `json:"title,omitempty"`

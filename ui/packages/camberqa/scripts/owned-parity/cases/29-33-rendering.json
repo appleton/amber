@@ -1,0 +1,312 @@
+{
+  "id": "29-33-rendering",
+  "inventory": [29, 30, 31, 32, 33],
+  "input": [
+    {
+      "action": "open"
+    },
+    {
+      "action": "prompt",
+      "text": "fixture rendering",
+      "content": [
+        {
+          "type": "text",
+          "text": "fixture rendering"
+        }
+      ]
+    },
+    {
+      "action": "settle"
+    },
+    {
+      "action": "observe",
+      "emitted": [3]
+    }
+  ],
+  "expectedACP": [
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1
+      },
+      "reply": {
+        "protocolVersion": 1,
+        "agentInfo": {
+          "name": "owned-parity",
+          "version": "1"
+        },
+        "agentCapabilities": {
+          "loadSession": true,
+          "promptCapabilities": {
+            "image": true,
+            "audio": true,
+            "embeddedContext": true
+          },
+          "sessionCapabilities": {
+            "list": {}
+          },
+          "_meta": {}
+        },
+        "authMethods": []
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$workspace"
+      },
+      "reply": {
+        "sessionId": "session-1"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "session-1",
+        "prompt": {
+          "$prefix": [
+            {
+              "type": "text",
+              "text": "fixture rendering"
+            }
+          ]
+        }
+      },
+      "rememberPrompt": [
+        {
+          "type": "text",
+          "text": "fixture rendering"
+        }
+      ],
+      "actions": [
+        {
+          "update": {
+            "sessionUpdate": "agent_thought_chunk",
+            "content": {
+              "type": "text",
+              "text": "Thinking about "
+            },
+            "messageId": "thought"
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "agent_thought_chunk",
+            "content": {
+              "type": "text",
+              "text": "the fixture."
+            },
+            "messageId": "thought"
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "plan",
+            "entries": [
+              {
+                "content": "Review fixture",
+                "priority": "high",
+                "status": "pending"
+              },
+              {
+                "content": "Write fixture",
+                "priority": "medium",
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "fixture-edit",
+            "title": "Edit README",
+            "kind": "edit",
+            "status": "pending",
+            "rawInput": {
+              "path": "/fixture/README.md"
+            },
+            "locations": [
+              {
+                "path": "/fixture/README.md",
+                "line": 1
+              }
+            ]
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "fixture-edit",
+            "status": "in_progress",
+            "content": [
+              {
+                "type": "diff",
+                "path": "/fixture/README.md",
+                "oldText": "Before\n",
+                "newText": "After\n"
+              }
+            ]
+          }
+        },
+        {
+          "frame": {
+            "method": "terminal/create",
+            "params": {
+              "sessionId": "$sessionId",
+              "command": "fixture-print"
+            }
+          },
+          "answer": {
+            "terminalId": "term-stub-1"
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "fixture-edit",
+            "status": "completed",
+            "rawOutput": {
+              "applied": true
+            },
+            "content": [
+              {
+                "type": "terminal",
+                "terminalId": "term-stub-1"
+              }
+            ]
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "fixture-task",
+            "title": "Task",
+            "kind": "other",
+            "status": "in_progress",
+            "rawInput": {
+              "description": "Inspect fixture",
+              "subagent_type": "Explore"
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Nested fixture output."
+            },
+            "messageId": "nested",
+            "_meta": {
+              "claudeCode": {
+                "parentToolUseId": "fixture-task"
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "fixture-child-tool",
+            "title": "Inspect fixture",
+            "kind": "read",
+            "status": "completed",
+            "_meta": {
+              "claudeCode": {
+                "parentToolUseId": "fixture-task"
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "fixture-task",
+            "status": "completed"
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "plan",
+            "entries": [
+              {
+                "content": "Review fixture",
+                "priority": "high",
+                "status": "completed"
+              }
+            ]
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "compaction_update",
+            "compactionId": "fixture-standard",
+            "status": "started"
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "compaction_summary_chunk",
+            "compactionId": "fixture-standard",
+            "content": {
+              "type": "text",
+              "text": "Fixture compacted summary."
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "compaction_update",
+            "compactionId": "fixture-standard",
+            "status": "completed"
+          }
+        },
+        {
+          "frame": {
+            "method": "_poolside/compaction_update",
+            "params": {
+              "sessionId": "$sessionId",
+              "id": "fixture-pool",
+              "phase": "started"
+            }
+          }
+        },
+        {
+          "frame": {
+            "method": "_poolside/compaction_update",
+            "params": {
+              "sessionId": "$sessionId",
+              "id": "fixture-pool",
+              "phase": "completed",
+              "summary": "Fixture pool summary."
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Fixture streamed "
+            },
+            "messageId": "answer"
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "answer."
+            },
+            "messageId": "answer"
+          }
+        }
+      ],
+      "reply": {
+        "stopReason": "end_turn"
+      }
+    }
+  ]
+}

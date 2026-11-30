@@ -1,0 +1,308 @@
+{
+  "id": "43-mcp",
+  "inventory": [43],
+  "input": [
+    {
+      "action": "call",
+      "method": "camber/mcpServers/list",
+      "params": {},
+      "expect": {
+        "servers": []
+      }
+    },
+    {
+      "action": "call",
+      "method": "camber/mcpServers/upsert",
+      "params": {
+        "server": {
+          "name": "fixture-disabled-connector",
+          "enabled": false,
+          "command": "fixture-disabled-connector"
+        }
+      }
+    },
+    {
+      "action": "call",
+      "method": "camber/mcpServers/list",
+      "expect": {
+        "servers": [
+          {
+            "name": "fixture-disabled-connector",
+            "enabled": false,
+            "command": "fixture-disabled-connector"
+          }
+        ]
+      },
+      "record": true
+    },
+    {
+      "action": "open"
+    },
+    {
+      "action": "prompt",
+      "text": "fixture connectors",
+      "content": [
+        {
+          "type": "text",
+          "text": "fixture connectors"
+        }
+      ]
+    },
+    {
+      "action": "settle"
+    },
+    {
+      "action": "observe",
+      "emitted": [3]
+    },
+    {
+      "action": "call",
+      "off": {
+        "method": "camber/acp/_poolside/mcp/settings",
+        "params": {
+          "agentServer": "$agentServer",
+          "sessionId": "$sessionId"
+        },
+        "expect": {
+          "mcpServers": [
+            {
+              "serverID": "fixture-mcp",
+              "serverName": "Fixture MCP",
+              "serverURL": "https://example.test/mcp",
+              "requiresOAuth": false,
+              "isAuthenticated": false,
+              "disabled": false,
+              "source": "pool"
+            }
+          ],
+          "allowCustomMCPServers": true,
+          "hasLocalMCPServers": false,
+          "localMCPServerNames": []
+        }
+      },
+      "owned": {
+        "method": "mcpSettings",
+        "driver": true,
+        "params": {
+          "conversationId": "$conversationId"
+        },
+        "expect": {
+          "mcpServers": [
+            {
+              "serverID": "fixture-mcp",
+              "serverName": "Fixture MCP",
+              "serverURL": "https://example.test/mcp",
+              "requiresOAuth": false,
+              "isAuthenticated": false,
+              "disabled": false,
+              "source": "pool"
+            }
+          ],
+          "allowCustomMCPServers": true,
+          "hasLocalMCPServers": false,
+          "localMCPServerNames": []
+        }
+      }
+    },
+    {
+      "action": "call",
+      "off": {
+        "method": "camber/acp/_poolside/mcp/set_server_disabled",
+        "params": {
+          "agentServer": "$agentServer",
+          "sessionId": "$sessionId",
+          "serverName": "Fixture MCP",
+          "disabled": true
+        }
+      },
+      "owned": {
+        "method": "mcpChange",
+        "driver": true,
+        "params": {
+          "conversationId": "$conversationId",
+          "commandId": "$uuid",
+          "operation": {
+            "type": "setServerDisabled",
+            "serverName": "Fixture MCP",
+            "disabled": true
+          }
+        }
+      }
+    },
+    {
+      "action": "call",
+      "off": {
+        "method": "camber/acp/_poolside/mcp/settings",
+        "params": {
+          "agentServer": "$agentServer",
+          "sessionId": "$sessionId"
+        },
+        "expect": {
+          "mcpServers": [
+            {
+              "serverID": "fixture-mcp",
+              "serverName": "Fixture MCP",
+              "serverURL": "https://example.test/mcp",
+              "requiresOAuth": false,
+              "isAuthenticated": false,
+              "disabled": true,
+              "source": "pool"
+            }
+          ],
+          "allowCustomMCPServers": true,
+          "hasLocalMCPServers": false,
+          "localMCPServerNames": []
+        }
+      },
+      "owned": {
+        "method": "mcpSettings",
+        "driver": true,
+        "params": {
+          "conversationId": "$conversationId"
+        },
+        "expect": {
+          "mcpServers": [
+            {
+              "serverID": "fixture-mcp",
+              "serverName": "Fixture MCP",
+              "serverURL": "https://example.test/mcp",
+              "requiresOAuth": false,
+              "isAuthenticated": false,
+              "disabled": true,
+              "source": "pool"
+            }
+          ],
+          "allowCustomMCPServers": true,
+          "hasLocalMCPServers": false,
+          "localMCPServerNames": []
+        }
+      }
+    }
+  ],
+  "expectedACP": [
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1
+      },
+      "reply": {
+        "protocolVersion": 1,
+        "agentInfo": {
+          "name": "owned-parity",
+          "version": "1"
+        },
+        "agentCapabilities": {
+          "loadSession": true,
+          "promptCapabilities": {
+            "image": true,
+            "audio": true,
+            "embeddedContext": true
+          },
+          "sessionCapabilities": {
+            "list": {}
+          },
+          "_meta": {
+            "camber/mcp_settings": true
+          }
+        },
+        "authMethods": []
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$workspace"
+      },
+      "reply": {
+        "sessionId": "session-1"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "session-1",
+        "prompt": {
+          "$prefix": [
+            {
+              "type": "text",
+              "text": "fixture connectors"
+            }
+          ]
+        }
+      },
+      "rememberPrompt": [
+        {
+          "type": "text",
+          "text": "fixture connectors"
+        }
+      ],
+      "actions": [
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Fixture connector session."
+            },
+            "messageId": "answer"
+          }
+        }
+      ],
+      "reply": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "method": "_poolside/mcp/settings",
+      "params": {
+        "sessionId": "session-1"
+      },
+      "reply": {
+        "mcpServers": [
+          {
+            "serverID": "fixture-mcp",
+            "serverName": "Fixture MCP",
+            "serverURL": "https://example.test/mcp",
+            "requiresOAuth": false,
+            "isAuthenticated": false,
+            "disabled": false,
+            "source": "pool"
+          }
+        ],
+        "allowCustomMCPServers": true,
+        "hasLocalMCPServers": false,
+        "localMCPServerNames": []
+      }
+    },
+    {
+      "method": "_poolside/mcp/set_server_disabled",
+      "params": {
+        "sessionId": "session-1",
+        "serverName": "Fixture MCP",
+        "disabled": true
+      }
+    },
+    {
+      "method": "_poolside/mcp/settings",
+      "params": {
+        "sessionId": "session-1"
+      },
+      "reply": {
+        "mcpServers": [
+          {
+            "serverID": "fixture-mcp",
+            "serverName": "Fixture MCP",
+            "serverURL": "https://example.test/mcp",
+            "requiresOAuth": false,
+            "isAuthenticated": false,
+            "disabled": true,
+            "source": "pool"
+          }
+        ],
+        "allowCustomMCPServers": true,
+        "hasLocalMCPServers": false,
+        "localMCPServerNames": []
+      }
+    }
+  ]
+}

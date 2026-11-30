@@ -1,0 +1,241 @@
+{
+  "id": "21-22-interactions",
+  "inventory": [21, 22],
+  "input": [
+    {
+      "action": "open"
+    },
+    {
+      "action": "prompt",
+      "text": "fixture interactions",
+      "content": [
+        {
+          "type": "text",
+          "text": "fixture interactions"
+        }
+      ]
+    },
+    {
+      "action": "card",
+      "id": "fixture-approval",
+      "expect": {
+        "kind": "permission",
+        "permission": {
+          "toolCall": {
+            "toolCallId": "fixture-approval",
+            "title": "Fixture permission",
+            "kind": "execute",
+            "status": "pending"
+          }
+        }
+      },
+      "answer": {
+        "optionId": "allow",
+        "overrideRules": ["fixture:allow", "fixture command *"]
+      }
+    },
+    {
+      "action": "card",
+      "expect": {
+        "elicitation": {
+          "message": "Select a fixture color",
+          "mode": "form"
+        }
+      },
+      "answer": {
+        "action": "accept",
+        "content": {
+          "color": "blue"
+        }
+      }
+    },
+    {
+      "action": "card",
+      "id": "fixture-pool-form",
+      "expect": {
+        "elicitation": {
+          "mode": "form"
+        }
+      },
+      "answer": {
+        "action": "decline"
+      }
+    },
+    {
+      "action": "settle"
+    },
+    {
+      "action": "observe",
+      "emitted": [3]
+    }
+  ],
+  "expectedACP": [
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1
+      },
+      "reply": {
+        "protocolVersion": 1,
+        "agentInfo": {
+          "name": "owned-parity",
+          "version": "1"
+        },
+        "agentCapabilities": {
+          "loadSession": true,
+          "promptCapabilities": {
+            "image": true,
+            "audio": true,
+            "embeddedContext": true
+          },
+          "sessionCapabilities": {
+            "list": {}
+          },
+          "_meta": {}
+        },
+        "authMethods": []
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$workspace"
+      },
+      "reply": {
+        "sessionId": "session-1"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "session-1",
+        "prompt": {
+          "$prefix": [
+            {
+              "type": "text",
+              "text": "fixture interactions"
+            }
+          ]
+        }
+      },
+      "rememberPrompt": [
+        {
+          "type": "text",
+          "text": "fixture interactions"
+        }
+      ],
+      "actions": [
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "fixture-approval",
+            "title": "Fixture permission",
+            "kind": "execute",
+            "status": "pending"
+          }
+        },
+        {
+          "frame": {
+            "method": "session/request_permission",
+            "params": {
+              "sessionId": "$sessionId",
+              "toolCall": {
+                "toolCallId": "fixture-approval",
+                "title": "Fixture permission",
+                "kind": "execute",
+                "status": "pending"
+              },
+              "options": [
+                {
+                  "optionId": "allow",
+                  "name": "Allow",
+                  "kind": "allow_once"
+                },
+                {
+                  "optionId": "deny",
+                  "name": "Deny",
+                  "kind": "reject_once"
+                }
+              ]
+            }
+          },
+          "answer": {
+            "outcome": {
+              "outcome": "selected",
+              "optionId": "allow",
+              "_meta": {
+                "camber/permission_override_rules": [
+                  "fixture:allow",
+                  "fixture command *"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "fixture-approval",
+            "status": "completed"
+          }
+        },
+        {
+          "frame": {
+            "method": "elicitation/create",
+            "params": {
+              "sessionId": "$sessionId",
+              "mode": "form",
+              "message": "Select a fixture color",
+              "requestedSchema": {
+                "type": "object",
+                "properties": {
+                  "color": {
+                    "type": "string",
+                    "enum": ["red", "blue"]
+                  }
+                },
+                "required": ["color"]
+              }
+            }
+          },
+          "answer": {
+            "action": "accept",
+            "content": {
+              "color": "blue"
+            }
+          }
+        },
+        {
+          "frame": {
+            "method": "_poolside/elicitation",
+            "params": {
+              "sessionId": "$sessionId",
+              "mode": "form",
+              "elicitationId": "fixture-pool-form",
+              "message": "Decline this fixture",
+              "requestedSchema": {
+                "type": "object"
+              }
+            }
+          },
+          "answer": {
+            "action": "decline"
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Fixture permission and forms settled."
+            },
+            "messageId": "answer"
+          }
+        }
+      ],
+      "reply": {
+        "stopReason": "end_turn"
+      }
+    }
+  ]
+}

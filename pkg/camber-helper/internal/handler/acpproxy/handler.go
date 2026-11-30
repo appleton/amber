@@ -1286,7 +1286,15 @@ func (h *Handler) runTurn(ctx context.Context, params *methods.ACPPromptParams, 
 		h.mu.Lock()
 		turn.eventsQueued = true
 		h.mu.Unlock()
-		defer client.enqueueTurnEndedForTurn(sessionID, turn)
+		var generation *OwnedCaptureGeneration
+		if h.ownedDebug != nil {
+			proc.mu.Lock()
+			if proc.conn == conn && proc.ownedReplay != nil {
+				generation = proc.ownedReplay.generation
+			}
+			proc.mu.Unlock()
+		}
+		defer client.enqueueTurnEndedForTurn(sessionID, turn, generation)
 		// Capture the boundary on the publication queue, after prior turns'
 		// final events and before this turn's user message or agent output.
 		client.asyncNotifications.enqueue(func(_ context.Context, _ string, _ any) {

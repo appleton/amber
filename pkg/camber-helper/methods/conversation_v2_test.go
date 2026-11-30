@@ -20,6 +20,17 @@ const (
 	fixtureCapabilities = `{"auth":{},"mcpCapabilities":{},"promptCapabilities":{"image":true},"sessionCapabilities":{},"steer":true,"goal":false,"rename":false,"delete":false,"mcp":false}`
 )
 
+func TestConversationConfigModeWithoutAvailableModes(t *testing.T) {
+	const persisted = `{"legId":"leg","options":[],"modes":{"currentModeId":"plan","availableModes":null},"availableCommands":[]}`
+	var event ConversationConfigState
+	require.NoError(t, json.Unmarshal([]byte(persisted), &event))
+	require.NotNil(t, event.Modes)
+	wire, err := json.Marshal(event)
+	require.NoError(t, err)
+	assert.JSONEq(t, strings.Replace(persisted, `"availableModes":null`, `"availableModes":[]`, 1), string(wire))
+	assert.Nil(t, event.Modes.AvailableModes)
+}
+
 func TestConversationV2CommandUnions(t *testing.T) {
 	t.Run("open", func(t *testing.T) {
 		for _, fixture := range []string{

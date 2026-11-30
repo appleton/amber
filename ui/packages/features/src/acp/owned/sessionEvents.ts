@@ -223,6 +223,17 @@ function valid(kind: string, d: Record<string, unknown>): boolean {
 }
 
 export function sessionRow(event: ConversationEventV2): SessionRow {
+  // Older helper builds stored a nil SDK slice after a mode-only replay.
+  if (
+    event.kind === "configState" &&
+    "modes" in event.data &&
+    event.data.modes?.availableModes === null
+  ) {
+    event = {
+      ...event,
+      data: { ...event.data, modes: { ...event.data.modes, availableModes: [] } },
+    };
+  }
   const d: unknown = event.data;
   if (!isRecord(d) || !valid(event.kind, d)) throw new Error("Invalid " + event.kind + " payload");
   if (event.kind !== "queueChanged") {

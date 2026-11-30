@@ -1,6 +1,9 @@
 package handler
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 
@@ -10,10 +13,28 @@ import (
 // The shutdown request is sent from the client to the server. It asks the server to shut down, but to not exit
 // (otherwise the response might not be delivered correctly to the client).
 // https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#shutdown
-func (h *CamberHandler) shutdown(context *glsp.Context) error {
+func (h *CamberHandler) shutdown(request *glsp.Context) error {
 	h.receivedShutdown.Store(true)
 
+	var sealErr error
 	if mode := h.desktopOwned.Load(); mode != nil {
+		var opts struct {
+			Seal bool `json:"sealOwnedConversations"`
+		}
+		if request != nil && len(request.Params) != 0 {
+			sealErr = json.Unmarshal(request.Params, &opts)
+		}
+		if sealErr == nil && opts.Seal {
+			// The release operation has already stopped every other sidecar in
+			// this cohort. Inspect live work before cancelling its lifetime.
+			sealErr = mode.writer.CloseForRollback(func() error {
+				defer mode.cancel()
+				if mode.settings.Load().HasLiveTurns() {
+					return errors.New("rollback requires all owned turns to be settled")
+				}
+				return nil
+			}, func() error { return mode.settings.Load().Seal(context.Background()) })
+		}
 		mode.cancel()
 		<-mode.overviewDone
 		if err := mode.writer.Close(); err != nil {
@@ -26,7 +47,7 @@ func (h *CamberHandler) shutdown(context *glsp.Context) error {
 		}
 	}
 
-	return nil
+	return sealErr
 }
 
 // "A notification to ask the server to exit its process. The server should exit with success code 0

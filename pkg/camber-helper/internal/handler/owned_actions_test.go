@@ -519,4 +519,12 @@ func TestOwnedShellActions(t *testing.T) {
 	require.NoError(t, helper.conn.Call(ctx, methods.ACPNavSetProjectSettingsMethod, transportObject{"path": project, "userPrompt": "Fixture project instructions"}, nil))
 	require.NoError(t, call(methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": "slash", "agentServer": "fixture", "cwd": project, "workspace": project}, nil))
 	require.NoError(t, call(methods.ConversationSendBlocksMethod, transportObject{"conversationId": "slash", "commandId": uuid.NewString(), "dispatch": "start", "text": "/help", "content": []any{transportObject{"type": "text", "text": "/help"}}, "newSessionMeta": transportObject{"useHostContext": true, "claudeCode": transportObject{}}}, nil))
+	// Admission returns before the fixture finishes writing its history.
+	// Let the final turn settle before removing the fixture's directory.
+	require.Eventually(t, func() bool {
+		var ended int
+		err := db.QueryRow("SELECT COUNT(*) FROM conversation_events WHERE conversation_id = 'slash' AND kind = 'turnEnded'").Scan(&ended)
+		return err == nil && ended == 1
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, helper.conn.Call(ctx, "shutdown", nil, nil))
 }

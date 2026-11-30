@@ -1,0 +1,282 @@
+{
+  "id": "24-25-commands-skills",
+  "inventory": [24, 25],
+  "files": {
+    "workspace/.claude/skills/fixture-skill/SKILL.md": "---\nname: fixture-skill\ndescription: A synthetic installed skill\n---\nFixture skill body.\n"
+  },
+  "input": [
+    {
+      "action": "open"
+    },
+    {
+      "action": "prompt",
+      "text": "/fixture arguments",
+      "content": [
+        {
+          "type": "text",
+          "text": "/fixture arguments"
+        }
+      ]
+    },
+    {
+      "action": "settle"
+    },
+    {
+      "action": "observe",
+      "emitted": [3]
+    },
+    {
+      "action": "call",
+      "off": {
+        "method": "camber/acp/session/set_mode",
+        "params": {
+          "agentServer": "$agentServer",
+          "sessionId": "$sessionId",
+          "modeId": "plan"
+        }
+      },
+      "owned": {
+        "method": "configure",
+        "driver": true,
+        "params": {
+          "conversationId": "$conversationId",
+          "commandId": "$uuid",
+          "expectedLeg": "$legId",
+          "modeId": "plan"
+        }
+      }
+    },
+    {
+      "action": "call",
+      "method": "camber/control/dispatch",
+      "params": {
+        "command": "skills.list",
+        "args": {}
+      },
+      "expect": {
+        "skills": {
+          "$includes": [
+            {
+              "name": "fixture-skill",
+              "description": "A synthetic installed skill"
+            }
+          ]
+        }
+      },
+      "record": true
+    },
+    {
+      "action": "prompt",
+      "text": "$fixture-skill",
+      "content": [
+        {
+          "type": "text",
+          "text": "$fixture-skill"
+        }
+      ]
+    },
+    {
+      "action": "settle"
+    },
+    {
+      "action": "observe",
+      "emitted": [5]
+    }
+  ],
+  "expectedACP": [
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1
+      },
+      "reply": {
+        "protocolVersion": 1,
+        "agentInfo": {
+          "name": "owned-parity",
+          "version": "1"
+        },
+        "agentCapabilities": {
+          "loadSession": true,
+          "promptCapabilities": {
+            "image": true,
+            "audio": true,
+            "embeddedContext": true
+          },
+          "sessionCapabilities": {
+            "list": {}
+          },
+          "_meta": {}
+        },
+        "authMethods": []
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$workspace"
+      },
+      "reply": {
+        "sessionId": "session-1",
+        "modes": {
+          "currentModeId": "ask",
+          "availableModes": [
+            {
+              "id": "ask",
+              "name": "Ask"
+            },
+            {
+              "id": "plan",
+              "name": "Plan"
+            }
+          ]
+        },
+        "configOptions": [
+          {
+            "id": "model",
+            "type": "select",
+            "category": "model",
+            "name": "Model",
+            "currentValue": "small",
+            "options": [
+              {
+                "value": "small",
+                "name": "small"
+              },
+              {
+                "value": "fixture/Local-4bit",
+                "name": "fixture/Local-4bit"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "session-1",
+        "prompt": {
+          "$prefix": [
+            {
+              "type": "text",
+              "text": "/fixture arguments"
+            }
+          ]
+        }
+      },
+      "rememberPrompt": [
+        {
+          "type": "text",
+          "text": "/fixture arguments"
+        }
+      ],
+      "actions": [
+        {
+          "update": {
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": [
+              {
+                "name": "fixture",
+                "description": "Run a fixture",
+                "input": {
+                  "hint": "arguments"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "current_mode_update",
+            "currentModeId": "plan"
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "config_option_update",
+            "configOptions": [
+              {
+                "id": "model",
+                "type": "select",
+                "category": "model",
+                "name": "Model",
+                "currentValue": "small",
+                "options": [
+                  {
+                    "value": "small",
+                    "name": "small"
+                  },
+                  {
+                    "value": "fixture/Local-4bit",
+                    "name": "fixture/Local-4bit"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Fixture command arguments received."
+            },
+            "messageId": "answer"
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": []
+          }
+        }
+      ],
+      "reply": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "method": "session/set_mode",
+      "params": {
+        "modeId": "plan",
+        "sessionId": "session-1"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "session-1",
+        "prompt": {
+          "$prefix": [
+            {
+              "type": "text",
+              "text": "$fixture-skill"
+            }
+          ]
+        }
+      },
+      "rememberPrompt": [
+        {
+          "type": "text",
+          "text": "$fixture-skill"
+        }
+      ],
+      "actions": [
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Fixture skill reference received."
+            },
+            "messageId": "skill"
+          }
+        }
+      ],
+      "reply": {
+        "stopReason": "end_turn"
+      }
+    }
+  ]
+}

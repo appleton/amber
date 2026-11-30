@@ -270,6 +270,22 @@ func TestOwnedLoadPrivateContext(t *testing.T) {
 	assert.False(t, valid)
 }
 
+func TestOwnedLoadUsesReplyConfigAfterHistoryReplay(t *testing.T) {
+	h, p, _, _ := newOwnedLoadFixture(t)
+	p.Cwd = "/config"
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var staged []string
+	p.Stage = func(frame json.RawMessage) error {
+		staged = append(staged, string(frame))
+		return nil
+	}
+	result, err := h.OwnedLoadSession(ctx, p, newGlspContext(nil, nil))
+	require.NoError(t, err)
+	assert.Contains(t, strings.Join(staged, "\n"), "config_option_update")
+	assert.Nil(t, result.ConfigOptions, "the load reply omits current config")
+}
+
 func TestOwnedLoadConcurrentInitialization(t *testing.T) {
 	h, p, _, path := newOwnedLoadFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

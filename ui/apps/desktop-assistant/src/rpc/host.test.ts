@@ -106,48 +106,56 @@ it("scopes activation and prefix acknowledgements to the document and preserves 
   expect(invoke.mock.calls.some(([, args]) => args?.id === 53)).toBe(false);
 });
 
-it("reattaches a fresh subscription after helper restart without retrying an old command", async () => {
-  const { DesktopHost, markHelperNotificationBridgeReady, createWebviewResponseSender } =
-    await import("./host");
-  const response = createWebviewResponseSender();
-  const host = new DesktopHost(state, ({ command, requestId }) => response(command, { requestId }));
-  let next = 0;
-  let deliver!: (payload: unknown) => void;
-  invoke.mockImplementation(async (command, args) => {
-    if (command === ready) {
-      if (args?.channel) deliver = args.channel.onmessage;
-      else next += 1;
-      return {
-        endpoint: String(next),
-        capability: {
-          protocolVersion: 2,
-          mode: "owned",
-          storeId: "47c0846a-5311-4fd3-8d54-02273f57bf1d",
-        },
-      };
-    }
-    return {};
-  });
-  host.ready();
-  await markHelperNotificationBridgeReady();
-  const retired = deliver;
-  retired({ closed: true });
-  await expect(host.jsonrpc("camber/conversation/sendBlocks", {})).rejects.toMatchObject({
-    message: "Conversation helper disconnected",
-  });
-  expect(
-    invoke.mock.calls.some(([, args]) => args?.method === "camber/conversation/sendBlocks"),
-  ).toBe(false);
-  await host.jsonrpc(subscribe, { afterSeq: 8 });
-  expect(invoke).toHaveBeenCalledWith("helper_jsonrpc", {
-    method: subscribe,
-    endpoint: "2",
-    params: { afterSeq: 8 },
-  });
-  retired({ id: 17, notifications: [] });
-  expect(invoke.mock.calls.some(([, args]) => args?.id === 17)).toBe(false);
-  window.dispatchEvent(new Event("pagehide"));
-});
+it.each([
+  [subscribe, { afterSeq: 8 }],
+  ["camber/conversation/agent/state", { agentServer: "fixture" }],
+] as const)(
+  "reattaches before %s after helper restart without retrying an old command",
+  async (method, params) => {
+    const { DesktopHost, markHelperNotificationBridgeReady, createWebviewResponseSender } =
+      await import("./host");
+    const response = createWebviewResponseSender();
+    const host = new DesktopHost(state, ({ command, requestId }) =>
+      response(command, { requestId }),
+    );
+    let next = 0;
+    let deliver!: (payload: unknown) => void;
+    invoke.mockImplementation(async (command, args) => {
+      if (command === ready) {
+        if (args?.channel) deliver = args.channel.onmessage;
+        else next += 1;
+        return {
+          endpoint: String(next),
+          capability: {
+            protocolVersion: 2,
+            mode: "owned",
+            storeId: "47c0846a-5311-4fd3-8d54-02273f57bf1d",
+          },
+        };
+      }
+      return {};
+    });
+    host.ready();
+    await markHelperNotificationBridgeReady();
+    const retired = deliver;
+    retired({ closed: true });
+    await expect(host.jsonrpc("camber/conversation/sendBlocks", {})).rejects.toMatchObject({
+      message: "Conversation helper disconnected",
+    });
+    expect(
+      invoke.mock.calls.some(([, args]) => args?.method === "camber/conversation/sendBlocks"),
+    ).toBe(false);
+    await host.jsonrpc(method, params);
+    expect(invoke).toHaveBeenCalledWith("helper_jsonrpc", {
+      method,
+      endpoint: "2",
+      params,
+    });
+    retired({ id: 17, notifications: [] });
+    expect(invoke.mock.calls.some(([, args]) => args?.id === 17)).toBe(false);
+    window.dispatchEvent(new Event("pagehide"));
+  },
+);
 
 it("delivers to concurrent desktop and phone views and fences the old desktop channel on cold reload", async () => {
   const { RemoteHost } = await import("@camber/remote-client");

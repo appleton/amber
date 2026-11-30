@@ -1089,7 +1089,10 @@ impl HelperProcess {
         let method = params["method"].as_str().unwrap_or_default();
         if !matches!(
             method,
-            "camber/conversation/didAppend" | "camber/primary/resync"
+            "camber/conversation/didAppend"
+                | "camber/primary/resync"
+                | "camber/conversation/debug/didChange"
+                | "camber/jsonrpc/notify"
         ) {
             return Err(HelperJsonRpcError::method_not_found());
         }

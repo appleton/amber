@@ -1,0 +1,208 @@
+{
+  "id": "44-45-suggestions-notices",
+  "inventory": [44, 45],
+  "input": [
+    {
+      "action": "open",
+      "off": {
+        "_meta": {
+          "claudeCode": {
+            "options": {
+              "promptSuggestions": true
+            },
+            "emitRawSDKMessages": [
+              {
+                "type": "prompt_suggestion"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "action": "prompt",
+      "text": "fixture suggestion",
+      "content": [
+        {
+          "type": "text",
+          "text": "fixture suggestion"
+        }
+      ],
+      "owned": {
+        "newSessionMeta": {
+          "claudeCode": {
+            "options": {
+              "promptSuggestions": true
+            },
+            "emitRawSDKMessages": [
+              {
+                "type": "prompt_suggestion"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "action": "settle"
+    },
+    {
+      "action": "observe",
+      "frames": [
+        {
+          "method": "_claude/sdkMessage",
+          "params": {
+            "sessionId": "$sessionId",
+            "message": {
+              "type": "prompt_suggestion",
+              "suggestion": "Run the fixture again",
+              "uuid": "fixture-suggestion"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "action": "observe",
+      "live": true,
+      "frames": [
+        {
+          "method": "window/showMessage",
+          "params": {
+            "message": "Fixture agent notice"
+          }
+        }
+      ]
+    },
+    {
+      "action": "call",
+      "method": "camber/listSecrets",
+      "params": {
+        "requiredSecrets": ["FIXTURE_SECRET"]
+      },
+      "expect": {
+        "secrets": {
+          "$includes": [
+            {
+              "name": "FIXTURE_SECRET",
+              "isRequired": true,
+              "isConfigured": false
+            }
+          ]
+        }
+      },
+      "record": true
+    },
+    {
+      "action": "absentFromHistory",
+      "only": "owned",
+      "text": "Fixture agent notice"
+    }
+  ],
+  "expectedACP": [
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1
+      },
+      "reply": {
+        "protocolVersion": 1,
+        "agentInfo": {
+          "name": "owned-parity",
+          "version": "1"
+        },
+        "agentCapabilities": {
+          "loadSession": true,
+          "promptCapabilities": {
+            "image": true,
+            "audio": true,
+            "embeddedContext": true
+          },
+          "sessionCapabilities": {
+            "list": {}
+          },
+          "_meta": {}
+        },
+        "authMethods": []
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$workspace",
+        "_meta": {
+          "claudeCode": {
+            "options": {
+              "promptSuggestions": true
+            },
+            "emitRawSDKMessages": [
+              {
+                "type": "prompt_suggestion"
+              }
+            ]
+          }
+        }
+      },
+      "reply": {
+        "sessionId": "session-1"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "session-1",
+        "prompt": {
+          "$prefix": [
+            {
+              "type": "text",
+              "text": "fixture suggestion"
+            }
+          ]
+        }
+      },
+      "rememberPrompt": [
+        {
+          "type": "text",
+          "text": "fixture suggestion"
+        }
+      ],
+      "actions": [
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Fixture answer with a suggestion."
+            },
+            "messageId": "answer"
+          }
+        },
+        {
+          "frame": {
+            "method": "_claude/sdkMessage",
+            "params": {
+              "sessionId": "$sessionId",
+              "message": {
+                "type": "prompt_suggestion",
+                "suggestion": "Run the fixture again",
+                "uuid": "fixture-suggestion"
+              }
+            }
+          }
+        },
+        {
+          "frame": {
+            "method": "_poolside/show_message",
+            "params": {
+              "message": "Fixture agent notice",
+              "type": "info"
+            }
+          }
+        }
+      ],
+      "reply": {
+        "stopReason": "end_turn"
+      }
+    }
+  ]
+}

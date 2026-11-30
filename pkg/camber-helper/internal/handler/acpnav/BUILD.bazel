@@ -89,6 +89,7 @@ go_test(
         "conversation_handoff_test.go",
         "owned_import_test.go",
         "owned_storage_test.go",
+        "owned_upgrade_test.go",
         "server_test.go",
         "store_test.go",
         "worktree_branch_test.go",
@@ -98,6 +99,7 @@ go_test(
     ],
     data = [
         "//docs:acp-agent-configuration.md",
+        "//pkg/camber-cli:testdata/legacy-nav/seed.sql",
         "//schemas/assistant:v1.json",
     ],
     embed = [":acpnav"],

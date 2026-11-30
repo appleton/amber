@@ -330,20 +330,43 @@ func (w *Writer) Call(ctx context.Context, req Request) (json.RawMessage, error)
 
 // Close after cancelling the helper lifetime. Do not unlink the lock file:
 // an already-open follower must continue to contend on the same inode.
-func (w *Writer) Close() error {
+func (w *Writer) Close() error { return w.close(nil, nil) }
+
+// CloseForRollback checks quiescence once dispatch has stopped, drains the
+// agent workers, and publishes the seals under the same election lock.
+func (w *Writer) CloseForRollback(check, seal func() error) error {
+	if check == nil || seal == nil {
+		return errors.New("rollback requires both quiescence check and seal")
+	}
+	return w.close(check, seal)
+}
+
+func (w *Writer) close(check, seal func() error) error {
 	w.cancel()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.lock == nil {
+		if seal != nil {
+			return os.ErrClosed
+		}
 		return nil
 	}
+	var err error
 	if w.dispatch != nil {
 		w.listener.Close()
 		w.server.Close()
+		if check != nil {
+			err = check()
+		}
 		w.stop()
+		if seal != nil && err == nil {
+			err = seal()
+		}
 		w.dispatch = nil
+	} else if seal != nil {
+		err = errors.New("rollback must be sealed on the elected writer")
 	}
-	err := w.lock.Close()
+	err = errors.Join(err, w.lock.Close())
 	w.lock = nil
 	return err
 }

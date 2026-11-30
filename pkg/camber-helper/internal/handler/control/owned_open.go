@@ -301,6 +301,7 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 	}
 	proven := d.s.provenPromptCaller(ctx, caller, v, d.s.owned.g)
 	var info replaySessionInfo
+	var reportedConfig bool
 	if restore {
 		if err = d.s.nav.ReadControlState(ctx, "ownedCommands/"+v.ID, &info.Commands); err != nil {
 			return out, err
@@ -386,6 +387,7 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 		ro = ro || history.ReadOnly
 		out.ReadOnly = ro
 		out.State.ReadOnly = ro
+		reportedConfig = res.ConfigOptions != nil || res.Modes != nil
 		v.ConfigOptions, v.Modes = captureConfig(res.LoadSessionResponse)
 		if !inspect && !ro && (!proven || !stillOwnsCaller(ctx)) && restoreNeedsAuthority(v, saved) {
 			return promptEscalationError(v, "restoring")
@@ -465,7 +467,9 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 			return out, d.s.closeRefusedRestore(ctx, v, &restoreRefusedError{err}, d.s.owned.g)
 		}
 	}
-	if !out.ReadOnly {
+	// A load may omit configuration altogether. Keep the saved nav selections
+	// until the provider supplies a schema to reconcile them against.
+	if !out.ReadOnly && reportedConfig {
 		// Backfill pre-snapshot rows and remove obsolete selections while
 		// retaining the title, unrelated metadata and archive state.
 		if err = d.syncOwnedNavConfig(ctx, v); err != nil {

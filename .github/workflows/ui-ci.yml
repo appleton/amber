@@ -79,3 +79,32 @@ jobs:
           pnpm -F @camber/desktop-assistant exec vitest run --project unit src/externalLinks.test.ts
           pnpm -F @camber/components exec playwright install --with-deps chromium
           pnpm -F @camber/components test:storybook src/lib/components/markdown/Visualization.stories.svelte
+
+  parity:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { package: features, suite: "test:unit", filter: "SessionRepository" }
+          - { package: features, suite: "test:unit", filter: "ChatSessionScope" }
+          - { package: features, suite: "test:unit", filter: "sessionFacade" }
+          - { package: desktop-assistant, suite: "exec", filter: "vitest run --project unit src/rpc/host.test.ts" }
+          - { package: assistant, suite: "test:unit", filter: "DesktopRuntime" }
+          - { package: features, suite: "test:storybook" }
+          - { package: assistant, suite: "test:storybook" }
+          - { package: remote-client, suite: "test:unit" }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: ./.github/actions/ui-setup
+      - if: matrix.suite == 'test:storybook'
+        run: pnpm -F @camber/features exec playwright install --with-deps chromium
+      - name: Require every discovered case to pass
+        run: |
+          pnpm -F "@camber/${{ matrix.package }}" "${{ matrix.suite }}" ${{ matrix.filter }} --reporter=json --outputFile="$RUNNER_TEMP/suite.json"
+          node ui/packages/camberqa/scripts/owned-parity/coverage.mjs --vitest-results "$RUNNER_TEMP/suite.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: suite-${{ matrix.package }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/suite.json

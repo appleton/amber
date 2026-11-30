@@ -1,0 +1,173 @@
+{
+  "id": "26-27-goal-usage",
+  "inventory": [26, 27],
+  "input": [
+    {
+      "action": "open"
+    },
+    {
+      "action": "prompt",
+      "text": "/goal Finish fixture",
+      "content": [
+        {
+          "type": "text",
+          "text": "/goal Finish fixture"
+        }
+      ]
+    },
+    {
+      "action": "settle"
+    },
+    {
+      "action": "observe",
+      "emitted": [3]
+    },
+    {
+      "action": "call",
+      "off": {
+        "method": "camber/acp/_codex/session/goal_control",
+        "params": {
+          "agentServer": "$agentServer",
+          "sessionId": "$sessionId",
+          "action": "pause"
+        }
+      },
+      "owned": {
+        "method": "goalAction",
+        "driver": true,
+        "params": {
+          "conversationId": "$conversationId",
+          "commandId": "$uuid",
+          "expectedLeg": "$legId",
+          "action": "pause"
+        }
+      }
+    },
+    {
+      "action": "observe",
+      "emitted": [4]
+    }
+  ],
+  "expectedACP": [
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1
+      },
+      "reply": {
+        "protocolVersion": 1,
+        "agentInfo": {
+          "name": "owned-parity",
+          "version": "1"
+        },
+        "agentCapabilities": {
+          "loadSession": true,
+          "promptCapabilities": {
+            "image": true,
+            "audio": true,
+            "embeddedContext": true
+          },
+          "sessionCapabilities": {
+            "list": {}
+          },
+          "_meta": {}
+        },
+        "authMethods": []
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$workspace"
+      },
+      "reply": {
+        "sessionId": "session-1"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "session-1",
+        "prompt": {
+          "$prefix": [
+            {
+              "type": "text",
+              "text": "/goal Finish fixture"
+            }
+          ]
+        }
+      },
+      "rememberPrompt": [
+        {
+          "type": "text",
+          "text": "/goal Finish fixture"
+        }
+      ],
+      "actions": [
+        {
+          "update": {
+            "sessionUpdate": "session_info_update",
+            "_meta": {
+              "codex": {
+                "goal": {
+                  "objective": "Finish fixture",
+                  "status": "active",
+                  "controlMethod": "_codex/session/goal_control"
+                }
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 13,
+            "size": 100
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 0,
+            "size": 100
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Fixture goal is active."
+            },
+            "messageId": "answer"
+          }
+        }
+      ],
+      "reply": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "method": "_codex/session/goal_control",
+      "params": {
+        "sessionId": "session-1",
+        "action": "pause"
+      },
+      "actions": [
+        {
+          "update": {
+            "sessionUpdate": "session_info_update",
+            "_meta": {
+              "codex": {
+                "goal": {
+                  "objective": "Finish fixture",
+                  "status": "paused"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

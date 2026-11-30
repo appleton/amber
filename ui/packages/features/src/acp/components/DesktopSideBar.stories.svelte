@@ -2,9 +2,15 @@
   import { defineMeta } from "@storybook/addon-svelte-csf";
   import type { LocalInferenceState } from "@camber/helperapi/schemas";
   import type { WorkspaceFolder } from "@camber/rpc";
+  import { initializeStatefulModule } from "../hostRpc";
   import DesktopSideBar from "./DesktopSideBar.svelte";
   import SidebarStoryHarness from "./SidebarStoryHarness.svelte";
   import type { ACPNavConversation, ACPNavProject } from "../navTypes";
+
+  initializeStatefulModule(async (method) => {
+    if (method === "getDesktopSettings") return undefined;
+    throw new Error(`Unsupported sidebar story RPC ${method}`);
+  });
 
   const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60 * 1000).toISOString();
 

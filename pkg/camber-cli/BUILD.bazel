@@ -39,7 +39,10 @@ exports_files(["testdata/legacy-nav/seed.sql"])
 
 go_binary(
     name = "owned-agent",
-    srcs = ["testdata/owned-agent/main.go"],
+    srcs = [
+        "testdata/owned-agent/main.go",
+        "testdata/owned-agent/scenario.go",
+    ],
     visibility = ["//pkg/camber-helper/internal/handler:__pkg__"],
     testonly = True,
 )

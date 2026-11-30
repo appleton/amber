@@ -157,7 +157,7 @@ func TestTurnEndCursorIsFixedBeforeLaterTurnEvents(t *testing.T) {
 	h.mu.Lock()
 	turn.eventsQueued = true
 	h.mu.Unlock()
-	client.enqueueTurnEndedForTurn("session", turn)
+	client.enqueueTurnEndedForTurn("session", turn, nil)
 	h.completeTurn(DefaultAgentServerName, "session", turn, nil, nil)
 	client.asyncNotifications.enqueue(func(context.Context, string, any) {
 		sink.PublishSessionUpdate(DefaultAgentServerName, "session", "", false, map[string]any{"later": true})
@@ -184,7 +184,7 @@ func TestObserveTurnRetainsBoundariesAfterAnotherTurnStarts(t *testing.T) {
 	first.eventsQueued = true
 	first.startCursor = SessionCursor{Epoch: "epoch", Seq: 0}
 	h.mu.Unlock()
-	client.enqueueTurnEndedForTurn("session", first)
+	client.enqueueTurnEndedForTurn("session", first, nil)
 	h.completeTurn(DefaultAgentServerName, "session", first, nil, nil)
 	_, reserved = h.beginPromptInFlight(DefaultAgentServerName, "session", "ui-b")
 	require.True(t, reserved)

@@ -39,3 +39,36 @@ The counter appends and syncs one JSON line per inbound ACP method before
 handling it. It records method and optional session ID, so callers can count
 external delivery after killing the helper. Prompt content and permission
 responses stay out of the counter.
+
+## Scripted parity cases
+
+Pass `--scenario FILE` with a fresh private counter and the case JSON from
+`ui/packages/camberqa/scripts/owned-parity/cases/`. The fixture reads the
+`expectedACP` array, which specifies every inbound request or notification
+in order. Include `initialize` on every expected process start. The counter
+also serves as the cursor for the next process, so preserve it across an exit
+or a quota probe.
+
+- `method` is required. `params` matches selected object keys and exact arrays.
+  `$prefix` matches the ordered front of an array with extra fields allowed
+  on each block. `$containsOnce` checks for one occurrence of a string.
+- `actions` run in order before the `reply` or `error` is sent. An action emits
+  a session `update`, emits an arbitrary ACP `frame`, waits on a named
+  `gate`, or requests an abnormal process `exit`. A frame with an `answer`
+  becomes a request and checks the correlated result against the declared
+  fields. The scanner stays open while the action waits for the reply.
+- `reply` is the result object and defaults to an empty object. Scripted
+  `session/new` requires a synthetic `sessionId`. An expected authentication
+  or provider failure uses `error` with the ACP code and message.
+- `rememberPrompt` saves only the declared synthetic blocks for history.
+  `replay` reuses the existing `session/load` path with `--history-dir`.
+- `$sessionId` in outbound actions resolves to the current session.
+  `$workspace` in request expectations resolves from
+  `CAMBER_FIXTURE_WORKSPACE`. The fixture never copies received prompt blocks
+  or agent-request answers into the audit files.
+
+The normal counter format stays the same. Script mode adds a sibling
+`<counter>.scenario` file with a one-based step, the method, and an error if
+the expectation failed. It records the step after the actions finish.
+The caller must check the full counter and completion log after the run
+to detect an unused fixture or a missing asynchronous response.

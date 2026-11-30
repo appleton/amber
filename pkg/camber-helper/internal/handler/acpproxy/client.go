@@ -248,8 +248,12 @@ func (c *acpClient) enqueueTurnEnded(sessionID acpsdk.SessionId) {
 	})
 }
 
-func (c *acpClient) enqueueTurnEndedForTurn(sessionID acpsdk.SessionId, turn *activeTurn) {
+func (c *acpClient) enqueueTurnEndedForTurn(sessionID acpsdk.SessionId, turn *activeTurn, generation *OwnedCaptureGeneration) {
 	c.asyncNotifications.enqueue(func(ctx context.Context, method string, params any) {
+		if generation != nil && generation.debug != nil {
+			frame, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
+			generation.debug.Record(generation.agent, generation.id, "incoming", "", frame)
+		}
 		c.routeTurnEnded(ctx, method, params)
 		cursor := c.handler.events.Cursor(c.agentServer, string(sessionID))
 		c.handler.mu.Lock()

@@ -272,57 +272,65 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 		if err != nil {
 			return true, nil, err
 		}
-		state, err := h.acpNavHandler.List(ctx, &methods.ACPNavListParams{}, req)
-		if err != nil {
-			return true, nil, err
-		}
-		allowed := map[string]bool{}
-		for _, c := range h.acpNavStateForHost(state).Conversations {
-			allowed[c.ID] = true
-		}
-		overview, err := h.acpNavHandler.OwnedOverview(ctx, p.Cursor, func(id string) bool { return allowed[id] })
-		if err != nil {
-			return true, nil, conversationReadError(err)
-		}
-		for i := range overview.Pending {
-			card := &overview.Pending[i]
-			if card.Approval.Elicitation == nil || card.Approval.Elicitation.Mode != methods.ElicitationModeURL {
-				continue
-			}
-			source, err := h.commandSource(ctx, ownedElicitationURLMethod, nil, card.ConversationID, origin, principal, m.instance)
+		// The first page has no requested revision. A card can settle while
+		// enriching its DB snapshot with live agent state. Read a fresh page
+		// in that case, retaining the revision fence on every returned page.
+		// A continuation is pinned to its original revision and cannot restart.
+		for attempt := 0; ; attempt++ {
+			state, err := h.acpNavHandler.List(ctx, &methods.ACPNavListParams{}, req)
 			if err != nil {
 				return true, nil, err
 			}
-			params, _ := json.Marshal(ownedElicitationURL{card.ConversationID, card.RequestSeq})
-			raw, err := m.writer.Call(ctx, ownedwriter.Request{Source: source, Method: ownedElicitationURLMethod, Params: params})
-			if err != nil {
-				return true, nil, err
+			allowed := map[string]bool{}
+			for _, c := range h.acpNavStateForHost(state).Conversations {
+				allowed[c.ID] = true
 			}
-			if err = json.Unmarshal(raw, &card.Approval.Elicitation.URL); err != nil {
-				return true, nil, err
+			overview, err := h.acpNavHandler.OwnedOverview(ctx, p.Cursor, func(id string) bool { return allowed[id] })
+			if err != nil {
+				return true, nil, conversationReadError(err)
+			}
+			for i := range overview.Pending {
+				card := &overview.Pending[i]
+				if card.Approval.Elicitation == nil || card.Approval.Elicitation.Mode != methods.ElicitationModeURL {
+					continue
+				}
+				source, err := h.commandSource(ctx, ownedElicitationURLMethod, nil, card.ConversationID, origin, principal, m.instance)
+				if err != nil {
+					return true, nil, err
+				}
+				params, _ := json.Marshal(ownedElicitationURL{card.ConversationID, card.RequestSeq})
+				raw, err := m.writer.Call(ctx, ownedwriter.Request{Source: source, Method: ownedElicitationURLMethod, Params: params})
+				if err != nil {
+					return true, nil, err
+				}
+				if err = json.Unmarshal(raw, &card.Approval.Elicitation.URL); err != nil {
+					return true, nil, err
+				}
+			}
+			for _, agent := range slices.Sorted(maps.Keys(h.activeACPAgentServers(ctx))) {
+				params, _ := json.Marshal(methods.ConversationAgentState{AgentServer: agent})
+				source, err := h.commandSource(ctx, methods.ConversationAgentStateMethod, params, "", origin, principal, m.instance)
+				if err != nil {
+					return true, nil, err
+				}
+				raw, err := m.writer.Call(ctx, ownedwriter.Request{Source: source, Method: methods.ConversationAgentStateMethod, Params: params})
+				if err != nil {
+					return true, nil, err
+				}
+				var a methods.ConversationAgentStateResult
+				if err = json.Unmarshal(raw, &a); err != nil {
+					return true, nil, err
+				}
+				overview.AgentStates = append(overview.AgentStates, a)
+			}
+			revision, err := h.acpNavHandler.OwnedOverviewRevision(ctx)
+			if err != nil || revision == overview.Revision {
+				return true, overview, err
+			}
+			if p.Cursor != nil || attempt == 3 {
+				return true, nil, conversationError(methods.ConversationReasonStaleRevision)
 			}
 		}
-		for _, agent := range slices.Sorted(maps.Keys(h.activeACPAgentServers(ctx))) {
-			params, _ := json.Marshal(methods.ConversationAgentState{AgentServer: agent})
-			source, err := h.commandSource(ctx, methods.ConversationAgentStateMethod, params, "", origin, principal, m.instance)
-			if err != nil {
-				return true, nil, err
-			}
-			raw, err := m.writer.Call(ctx, ownedwriter.Request{Source: source, Method: methods.ConversationAgentStateMethod, Params: params})
-			if err != nil {
-				return true, nil, err
-			}
-			var a methods.ConversationAgentStateResult
-			if err = json.Unmarshal(raw, &a); err != nil {
-				return true, nil, err
-			}
-			overview.AgentStates = append(overview.AgentStates, a)
-		}
-		revision, err := h.acpNavHandler.OwnedOverviewRevision(ctx)
-		if err == nil && revision != overview.Revision {
-			err = conversationError(methods.ConversationReasonStaleRevision)
-		}
-		return true, overview, err
 	case methods.ConversationSubscribeV2Method:
 		p, err := decodeDesktop[methods.ConversationSubscribeV2](req.Params)
 		if err != nil {

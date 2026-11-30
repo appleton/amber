@@ -211,6 +211,19 @@ describe("owned repository and pane", () => {
     f.repo.dispose();
   });
 
+  it("opens saved mode-only history with a null provider mode list", async () => {
+    const f = fixture();
+    f.append("configState", {
+      legId: "leg",
+      options: [],
+      availableCommands: [],
+      modes: { currentModeId: "plan", availableModes: null },
+    });
+    const session = await f.open();
+    expect(session?.modes).toEqual({ currentModeId: "plan", availableModes: [] });
+    f.repo.dispose();
+  });
+
   it("retains the good prefix, retries one malformed page, and fences a stale view", async () => {
     const f = fixture();
     f.message("one", "first");

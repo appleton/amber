@@ -1,6 +1,7 @@
 package control
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -26,6 +27,7 @@ type openTestAgent struct {
 	*fakeAgent
 	entered, release                   chan struct{}
 	loads                              []bool
+	replay                             []json.RawMessage
 	text                               string
 	promptErr, newErr, errorAfterStage error
 	loadConfig                         json.RawMessage
@@ -50,8 +52,14 @@ func (a *openTestAgent) OwnedLoadSession(ctx context.Context, p acpproxy.OwnedLo
 			return nil, err
 		}
 		frame, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": p.SessionId, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": a.text}}}})
-		if err := p.Stage(frame); err != nil {
-			return nil, err
+		frames := a.replay
+		if frames == nil {
+			frames = []json.RawMessage{frame}
+		}
+		for _, f := range frames {
+			if err := p.Stage(f); err != nil {
+				return nil, err
+			}
 		}
 		if a.errorAfterStage != nil {
 			return nil, a.errorAfterStage
@@ -221,6 +229,88 @@ func TestOwnedOpenRebase(t *testing.T) {
 	final, _, err := d.s.nav.OwnedHeadPage(ctx, p.ConversationID, next, 1)
 	require.NoError(t, err)
 	assert.Equal(t, next, final)
+}
+
+func TestOwnedOpenSealedPrefix(t *testing.T) {
+	d, agent, db := openFixture(t)
+	ctx := t.Context()
+	p := methods.ConversationOpen{ConversationID: "legacy-native", Intent: "view"}
+	// Adopt an empty history, then append the same record shapes as a live send.
+	agent.replay = []json.RawMessage{}
+	out, err := d.Open(ctx, p, "")
+	require.NoError(t, err)
+	session := out.Binding.SessionID
+	chunk := func(kind, id, block string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":%q,"messageId":%q,"_meta":{"provider":true},"content":%s}}}`, session, kind, id, block))
+	}
+	const question = `{"type":"text","text":"look"}`
+	const image = `{"type":"image","mimeType":"image/png","data":"YWJj"}`
+	const answer = `{"type":"text","text":"done"}`
+	user := func(id, block string) json.RawMessage { return chunk("user_message_chunk", id, block) }
+	reply := func(id, block string) json.RawMessage { return chunk("agent_message_chunk", id, block) }
+	require.NoError(t, d.s.nav.WriteOwnedBinding(ctx, p.ConversationID, func(tx *acpnav.OwnedTx, _ *sql.Tx) error {
+		_, err := tx.Append("userMessage", json.RawMessage(`{"messageId":"command","content":[`+question+","+image+`]}`))
+		if err != nil {
+			return err
+		}
+		_, err = tx.Append("acp", reply("live-answer", answer))
+		return err
+	}))
+	head, original, err := d.s.nav.OwnedHeadPage(ctx, p.ConversationID, 0, 128)
+	require.NoError(t, err)
+	require.NoError(t, d.Seal(ctx, p.ConversationID))
+	q, img, a := user("replay-user", question), user("replay-user", image), reply("replay-answer", answer)
+	for _, tc := range []struct {
+		name   string
+		replay []json.RawMessage
+	}{
+		{"changed text", []json.RawMessage{user("replay-user", answer), img, a}},
+		{"changed attachment", []json.RawMessage{q, user("replay-user", `{"type":"image","mimeType":"image/png","data":"ZGVm"}`), a}},
+		{"reordered blocks", []json.RawMessage{img, q, a}},
+		{"reordered messages", []json.RawMessage{a, q, img}},
+		{"missing answer", []json.RawMessage{q, img}},
+		{"missing turn", []json.RawMessage{}},
+		{"inserted turn", []json.RawMessage{user("extra", answer), reply("extra-answer", question), q, img, a}},
+		{"split user message", []json.RawMessage{q, user("separate", image), a}},
+		{"reparented reply", []json.RawMessage{q, img, bytes.Replace(a, []byte(`"provider":true`), []byte(`"claudeCode":{"parentToolUseId":"another-tool"}`), 1)}},
+		{"changed steer marker", []json.RawMessage{bytes.Replace(q, []byte(`"provider":true`), []byte(`"camber/steer":true`), 1), img, a}},
+		{"extended sealed answer", []json.RawMessage{q, img, a, reply("replay-answer", question)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent.replay = tc.replay
+			_, err := d.Open(ctx, p, "")
+			require.ErrorContains(t, err, "diverges")
+			gotHead, rows, err := d.s.nav.OwnedHeadPage(ctx, p.ConversationID, 0, 128)
+			require.NoError(t, err)
+			assert.Equal(t, head, gotHead)
+			assert.Equal(t, original, rows)
+		})
+	}
+	// The legacy writer can change saved selections while ownership is off.
+	_, err = db.Exec("UPDATE conversations SET metadata_json=? WHERE id=?", `{"sessionConfig":{"selections":{"model":"large"}}}`, p.ConversationID)
+	require.NoError(t, err)
+	agent.replay = []json.RawMessage{
+		q, img, reply("replay-answer", `{"type":"text","text":"do"}`), reply("replay-answer", `{"type":"text","text":"ne"}`),
+		user("off-user", answer), reply("off-answer", question),
+	}
+	reopened, err := d.Open(ctx, p, "")
+	require.NoError(t, err)
+	assert.Equal(t, out.Revision+1, reopened.Revision)
+	var model string
+	require.NoError(t, db.QueryRow("SELECT json_extract(metadata_json,'$.sessionConfig.selections.model') FROM conversations WHERE id=?", p.ConversationID).Scan(&model))
+	assert.Equal(t, "large", model)
+	_, rows, err := d.s.nav.OwnedHeadPage(ctx, p.ConversationID, head, 128)
+	require.NoError(t, err)
+	var frames []json.RawMessage
+	for _, row := range rows {
+		if row.Kind == "acp" {
+			frames = append(frames, row.Data)
+		}
+	}
+	require.Len(t, frames, len(agent.replay))
+	for i, f := range frames {
+		assert.JSONEq(t, string(agent.replay[i]), string(f))
+	}
 }
 
 func TestOwnedOpenIdleTwoViewersAndRestore(t *testing.T) {

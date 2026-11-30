@@ -1,0 +1,154 @@
+{
+  "id": "28-quota",
+  "inventory": [28],
+  "agentServer": "codex-acp",
+  "input": [
+    {
+      "action": "open"
+    },
+    {
+      "action": "prompt",
+      "text": "fixture quota session",
+      "content": [
+        {
+          "type": "text",
+          "text": "fixture quota session"
+        }
+      ]
+    },
+    {
+      "action": "settle"
+    },
+    {
+      "action": "observe",
+      "emitted": [3]
+    },
+    {
+      "action": "call",
+      "method": "camber/acp/quota/read",
+      "params": {
+        "agentServer": "$agentServer"
+      },
+      "expect": {
+        "buckets": [
+          {
+            "label": "5-hour limit",
+            "usedPercent": 0
+          },
+          {
+            "label": "Weekly limit",
+            "usedPercent": 42
+          }
+        ],
+        "availableResets": 2
+      },
+      "record": true
+    }
+  ],
+  "expectedACP": [
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1
+      },
+      "reply": {
+        "protocolVersion": 1,
+        "agentInfo": {
+          "name": "@agentclientprotocol/codex-acp",
+          "version": "1"
+        },
+        "agentCapabilities": {
+          "loadSession": true,
+          "promptCapabilities": {
+            "image": true,
+            "audio": true,
+            "embeddedContext": true
+          },
+          "sessionCapabilities": {
+            "list": {}
+          },
+          "_meta": {}
+        },
+        "authMethods": []
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$workspace"
+      },
+      "reply": {
+        "sessionId": "session-1"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "session-1",
+        "prompt": {
+          "$prefix": [
+            {
+              "type": "text",
+              "text": "fixture quota session"
+            }
+          ]
+        }
+      },
+      "actions": [
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Fixture quota session ready."
+            },
+            "messageId": "quota"
+          }
+        }
+      ],
+      "reply": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "method": "initialize",
+      "params": {
+        "clientInfo": {
+          "name": "camber"
+        }
+      }
+    },
+    {
+      "method": "initialized"
+    },
+    {
+      "method": "account/read",
+      "params": {
+        "refreshToken": false
+      },
+      "reply": {
+        "account": {
+          "type": "chatgpt"
+        }
+      }
+    },
+    {
+      "method": "account/rateLimits/read",
+      "reply": {
+        "rateLimits": {
+          "primary": {
+            "usedPercent": 0,
+            "windowDurationMins": 300
+          },
+          "secondary": {
+            "usedPercent": 42,
+            "windowDurationMins": 10080
+          }
+        },
+        "rateLimitResetCredits": {
+          "availableCount": 2
+        }
+      }
+    }
+  ]
+}

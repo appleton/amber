@@ -1121,7 +1121,12 @@ export function createWebviewResponseSender(): WebviewResponseSender {
 async function helperJsonRpc(method: string, params: object): Promise<unknown> {
   try {
     if (method.startsWith("camber/conversation/")) {
-      await ensureConversationBridge(method === "camber/conversation/subscribeV2");
+      // A fresh state read can discover a closed channel before the shell
+      // receives its resync notification. Reattach before issuing that read.
+      await ensureConversationBridge(
+        method === "camber/conversation/subscribeV2" ||
+          method === "camber/conversation/agent/state",
+      );
       if (bridgeStartupError) throw bridgeStartupError;
       if (primaryBridge)
         return await invoke("helper_jsonrpc", { method, params, endpoint: primaryBridge.endpoint });

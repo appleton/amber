@@ -1,40 +1,38 @@
-# Phase 1 desktop parity
+# Owned conversation parity
 
-From the repository root, use the pinned Go, Node and pnpm toolchain. This
-runner uses CamberQA's macOS desktop target and requires the local Tauri
-toolchain, `mbx`, and a warmed pnpm store. On Apple Silicon, it uses the
-cached MLX and Whisper bundles from the current checkout's desktop
-`src-tauri/binaries`. Set `--runtime-binaries DIR` to supply another copy.
+Run from the repository root with the pinned Go, Node and pnpm tools. The
+macOS runner needs a GUI session, mbx, the Tauri toolchain, Chromium for
+Playwright and the desktop runtime assets in the checkout. Use
+`--runtime-binaries DIR` for a different asset directory, `--store-dir DIR`
+for the pnpm store and `--online` for a cold store.
 
 ```sh
-node ui/packages/camberqa/scripts/owned-parity/run.mjs baseline
-node ui/packages/camberqa/scripts/owned-parity/run.mjs compare
+P=ui/packages/camberqa/scripts/owned-parity
+node "$P/run.mjs" compare
+node "$P/run.mjs" compare --scenario "$P/fixtures/cases.mjs"
+node "$P/run.mjs" mobile
+node "$P/run.mjs" rollback
+node "$P/cases/headless.mjs" both
+node "$P/coverage.mjs"
 ```
 
-`baseline` records main at `4f201bd`, which is also the spike parent.
-`compare` runs the same flag-off flow against that revision and the current
-branch's committed `HEAD`. Use `--main-ref` and `--candidate-ref` to choose
-other committed revisions. The runner uses only isolated linked worktrees in
-its temporary clone and never consumes edits in the active worktree. If a
-tool manager selects tools by checkout, put the pinned tools directly on
-`PATH` before running. Use `--store-dir DIR` to override pnpm's store or
-`--online` to let pnpm fill a cold store.
+The native modes run oracle 312003d with explicit 0, candidate HEAD with the
+flag absent and the same candidate with explicit 1. Use `--working-tree` to
+include local changes on top of HEAD, or `--candidate-ref REF` for a commit.
+`baseline` runs only the oracle. Each launch uses a claimed QA slot, its own
+database, helper, config and fixture. The runner compiles the same WebKit
+snapshot command into each disposable desktop build. The command takes a
+snapshot of the invoking webview. The mobile runner captures the paired page
+directly in Chromium.
 
-Each revision gets a matching prebuilt helper, private navigation database,
-assistant config, discovery directory, synthetic workspace and fixture
-history. The runner sets the flag to 0 and confirms that the prebuilt helper
-opened the private DB and exposes the fixture configuration before creating
-a conversation. Startup and cleanup use CamberQA's worktree slot commands.
-The runner stops each slot before starting the next one.
+The default scenario exercises old history, drafts, permission, queue,
+capture, archive, dump import and restart. The scripted case scenario runs
+each fixture with this build's helper and opens the resulting provider history
+in the shell. Its interactive permission, quota, settings and auth checks run
+through helper transports. The phone scenario holds a pending desktop card
+while querying the CLI and tests socket, auth and PTY recovery.
 
-The scenario captures the draft, the pending permission card and the
-settled conversation. The printed evidence directory contains desktop-window
-PNGs, raw accessibility snapshots, semantic trace JSON and a manifest of
-revisions and binary digests. Comparison fails on different semantic traces
-and separately lists the PNGs with different bytes. The semantic trace
-normalizes accessibility reference numbers, generated UUIDs and the private
-fixture workspace path. It retains the transcript, focus, control states,
-approval state, browser errors and the fixture's request counter. Review
-PNG differences using the corresponding checkpoint images. The native
-window's foreground state can change the traffic lights, caret and unread
-badge during capture. The runner preserves those differences in the evidence.
+Inspect comparison.json, pixels.json, each mode's build.json, trace.json,
+checkpoint snapshots and PNGs. A partial trace or a differing image fails the
+comparison. Keep the temporary state directory private. It also contains
+pairing data, debug logs, binary build trees and control endpoint credentials.
