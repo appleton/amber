@@ -155,61 +155,7 @@ func (s *Server) OwnedV2Page(ctx context.Context, id string, after int64, limit 
 	if after < 0 || after > methods.ConversationMaxSeq || limit < 1 || limit > methods.ConversationPageSize {
 		return 0, nil, ErrOwnedCursorAhead
 	}
-	tx, err := s.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return 0, nil, err
-	}
-	defer tx.Rollback()
-	t := OwnedTx{ctx: ctx, tx: tx, id: id}
-	if err := t.requireMember(true); err != nil {
-		return 0, nil, err
-	}
-	head, err := t.ownedHead()
-	if err != nil {
-		return 0, nil, err
-	}
-	if after > head {
-		return head, nil, ErrOwnedCursorAhead
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT seq,at,kind,CASE WHEN length(data_json)<=? THEN data_json END
- FROM conversation_events WHERE conversation_id=? AND seq>? ORDER BY seq LIMIT ?`, ownedInlineBytes, id, after, limit)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer rows.Close()
-	events := make([]methods.ConversationEvent, 0, limit)
-	used := 2
-	for rows.Next() {
-		event := methods.ConversationEvent{ConversationID: id}
-		var raw []byte
-		if err := rows.Scan(&event.Seq, &event.At, &event.Kind, &raw); err != nil {
-			return 0, nil, err
-		}
-		event.Data = raw
-		if raw == nil {
-			digest, total, err := t.hashInlineEvent(event.Seq)
-			if err != nil {
-				return 0, nil, err
-			}
-			event.Data, err = payloadReference(digest, total)
-			if err != nil {
-				return 0, nil, err
-			}
-		}
-		encoded, err := json.Marshal(event)
-		if err != nil {
-			return 0, nil, err
-		}
-		if used+len(encoded)+1 > ownedPageBytes {
-			if len(events) == 0 {
-				return 0, nil, ErrOwnedPayloadTooLarge
-			}
-			break
-		}
-		used += len(encoded) + 1
-		events = append(events, event)
-	}
-	return head, events, rows.Err()
+	return s.ownedHeadPage(ctx, id, after, limit, true, true)
 }
 
 func (t *OwnedTx) ownedHead() (int64, error) {
@@ -223,7 +169,7 @@ func (s *Server) ReadOwnedPayload(ctx context.Context, owner string, p methods.C
 		p.Offset > methods.ConversationMaxSeq-int64(p.Length) {
 		return methods.ConversationReadPayloadResult{}, ErrOwnedPayloadConflict
 	}
-	tx, err := s.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.store.snapshots.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return methods.ConversationReadPayloadResult{}, err
 	}
@@ -469,7 +415,7 @@ func (s *Server) ReleaseOwnedUploads(ctx context.Context, owner string) error {
 // Use a bounded decoder before command admission, then persist admitted blocks
 // with the command. Upload TTL is independent of accepted turns and receipts.
 func (s *Server) ReadOwnedUpload(ctx context.Context, id, owner, handle string, dst io.Writer) error {
-	tx, err := s.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.store.snapshots.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}

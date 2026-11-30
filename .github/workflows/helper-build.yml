@@ -199,7 +199,7 @@ jobs:
           node-version-file: .tool-versions
       - name: Build and test the helper
         env:
-          CAMBER_PARITY_HELPER_TEST: owned
+          CAMBER_FIXTURE_HELPER_TEST: "1"
         run: |
           node --test ui/packages/camberqa/scripts/owned-parity/cases/suite.test.mjs
           export CAMBER_HELPER_BIN="$RUNNER_TEMP/camber-helper"

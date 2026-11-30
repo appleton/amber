@@ -53,15 +53,14 @@ func TestScenarioStrictSequence(t *testing.T) {
 }
 
 func TestFixtureHelperScenarios(t *testing.T) {
-	mode := os.Getenv("CAMBER_PARITY_HELPER_TEST")
-	if mode == "" {
-		t.Skip("set CAMBER_PARITY_HELPER_TEST=owned for the real helper matrix")
+	if os.Getenv("CAMBER_FIXTURE_HELPER_TEST") != "1" {
+		t.Skip("set CAMBER_FIXTURE_HELPER_TEST=1 for the real helper matrix")
 	}
 	// The JS driver shares the JSON cases with the fixture executable and runs
-	// the real stdio helper. Failure output includes the per-mode evidence path.
+	// the real stdio helper. Failure output includes the fixture evidence path.
 	runner := filepath.Join("..", "..", "..", "..", "ui", "packages", "camberqa",
 		"scripts", "owned-parity", "cases", "headless.mjs")
-	out, err := exec.CommandContext(t.Context(), "node", runner, mode).CombinedOutput()
+	out, err := exec.CommandContext(t.Context(), "node", runner).CombinedOutput()
 	t.Log(string(out))
 	require.NoError(t, err)
 }

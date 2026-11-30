@@ -151,7 +151,7 @@ func (s *Server) OwnedOverview(ctx context.Context, cursor *string, allowed func
 		Pending:     []methods.ConversationPendingApproval{},
 		AgentStates: []methods.ConversationAgentStateResult{},
 	}
-	tx, err := s.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.store.snapshots.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return out, err
 	}
@@ -264,15 +264,18 @@ func ownedPending(ctx context.Context, tx *sql.Tx, id string) ([]methods.Convers
 	return pending, rows.Err()
 }
 
+// Navigation and targeted CLI reads project the same working, approval and unread flags.
+const ownedLiveStatusSQL = `SELECT c.id,
+ (coalesce(o.status IN ('running','cancelling'),0)
+ OR EXISTS(SELECT 1 FROM owned_turns WHERE conversation_id=c.id)
+ OR EXISTS(SELECT 1 FROM owned_queue WHERE conversation_id=c.id)) AND c.archived=0,
+ EXISTS(SELECT 1 FROM owned_approvals WHERE conversation_id=c.id) AND c.archived=0,
+ coalesce(o.settled_seq>o.read_seq,0) AND c.archived=0
+FROM owned_conversations m JOIN conversations c ON c.id=m.conversation_id
+LEFT JOIN owned_summary o ON o.conversation_id=c.id`
+
 func (s *Server) ownedNavStatuses(ctx context.Context, state methods.ACPNavState) error {
-	rows, err := s.store.db.QueryContext(ctx, `
-SELECT c.id,
- coalesce(o.status IN ('running','cancelling'),0) OR EXISTS(SELECT 1 FROM owned_turns WHERE conversation_id=c.id)
- OR EXISTS(SELECT 1 FROM owned_queue WHERE conversation_id=c.id),
- EXISTS(SELECT 1 FROM owned_approvals WHERE conversation_id=c.id),
- coalesce(o.settled_seq>o.read_seq,0)
-FROM conversations c LEFT JOIN owned_summary o ON o.conversation_id=c.id
-WHERE c.archived=0 AND EXISTS(SELECT 1 FROM owned_conversations WHERE conversation_id=c.id)`)
+	rows, err := s.store.db.QueryContext(ctx, ownedLiveStatusSQL+` WHERE c.archived=0`)
 	if err != nil {
 		return err
 	}
@@ -317,15 +320,8 @@ func (s *Server) OwnedConversationLiveStatus(ctx context.Context, id string) (st
 		return nil, false, nil
 	}
 	var projection methods.ACPNavConversationLiveStatus
-	err = s.store.db.QueryRowContext(ctx, `
-SELECT (coalesce(o.status IN ('running','cancelling'),0)
- OR EXISTS(SELECT 1 FROM owned_turns WHERE conversation_id=c.id)
- OR EXISTS(SELECT 1 FROM owned_queue WHERE conversation_id=c.id)) AND c.archived=0,
- EXISTS(SELECT 1 FROM owned_approvals WHERE conversation_id=c.id) AND c.archived=0,
- coalesce(o.settled_seq>o.read_seq,0) AND c.archived=0
-FROM owned_conversations m JOIN conversations c ON c.id=m.conversation_id
-LEFT JOIN owned_summary o ON o.conversation_id=c.id WHERE c.id=?`, id).
-		Scan(&projection.Working, &projection.WaitingForUser, &projection.Unread)
+	err = s.store.db.QueryRowContext(ctx, ownedLiveStatusSQL+` WHERE c.id=?`, id).
+		Scan(&id, &projection.Working, &projection.WaitingForUser, &projection.Unread)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false, nil
 	}

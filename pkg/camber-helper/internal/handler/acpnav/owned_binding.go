@@ -98,7 +98,7 @@ func (a *OwnedImport) checkSource(t *OwnedTx) error {
 
 // ReadOwnedBinding runs the control cursor adapter against one read-only WAL snapshot.
 func (s *Server) ReadOwnedBinding(ctx context.Context, id string, fn func(*OwnedTx, *sql.Tx) error) error {
-	tx, err := s.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.store.snapshots.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}

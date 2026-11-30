@@ -118,7 +118,7 @@ export class OwnedSessionRepository implements PublicSessionRepository {
     return s;
   }
   async loadSessionRecord(...args: Parameters<PublicSessionRepository["loadSessionRecord"]>) {
-    const [sessionId, cwd, , seed, agent, options] = args;
+    const [sessionId, cwd, seed, agent, options] = args;
     const seedId = seed?.conversationId ?? (seed as { id?: string } | undefined)?.id;
     const id =
       (seedId === sessionId ? undefined : seedId) ??
@@ -417,9 +417,6 @@ export class OwnedSessionRepository implements PublicSessionRepository {
       s.close();
       this.sessions.delete(s.conversationId);
     }
-  }
-  publicAPI(): PublicSessionRepository {
-    return this;
   }
   dispose() {
     this.stopPresence();

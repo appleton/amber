@@ -161,8 +161,8 @@ func (s *Service) redactError(err error) error {
 	return err
 }
 
-func (sessions *OwnedSessions) runCLI(ctx context.Context, params *methods.ControlDispatchParams, g *glsp.Context, settings *OwnedSettings) (any, error) {
-	s := sessions.s
+func (d *OwnedSessions) runCLI(ctx context.Context, params *methods.ControlDispatchParams, g *glsp.Context, settings *OwnedSettings) (any, error) {
+	s := d.s
 	// CLI actions arrive over the primary desktop connection but render no local
 	// transcript. Tag them separately so user prompts reach every GUI surface.
 	ctx = methods.WithClientOrigin(ctx, "control")
@@ -190,7 +190,7 @@ func (sessions *OwnedSessions) runCLI(ctx context.Context, params *methods.Contr
 	}
 	if action, ok := registeredActions[params.Command]; ok {
 		if params.Command == "chat.archive" || params.Command == "chat.restore" || params.Command == "chat.rename" || params.Command == "chat.delete" {
-			return sessions.cliManage(ctx, params.Command, params.Args, caller, action)
+			return d.cliManage(ctx, params.Command, params.Args, caller, action)
 		}
 		return action.Run(ctx, s, params.Args, caller, g)
 	}
@@ -254,7 +254,7 @@ func (sessions *OwnedSessions) runCLI(ctx context.Context, params *methods.Contr
 		sort.Slice(descriptors, func(i, j int) bool { return descriptors[i]["id"].(string) < descriptors[j]["id"].(string) })
 		out = map[string]any{"agents": descriptors, "defaultAgentServer": state.DefaultAgentServer}
 	case "agents.inspect", "agents.config.options":
-		out, err = sessions.cliProbe(ctx, a, settings)
+		out, err = d.cliProbe(ctx, a, settings)
 	case "projects.list", "worktrees.list", "worktrees.inspect":
 		out, err = s.projects(ctx, params.Command, a, g)
 	case "worktrees.create":
@@ -264,23 +264,23 @@ func (sessions *OwnedSessions) runCLI(ctx context.Context, params *methods.Contr
 	case "chat.list", "chat.children":
 		out, err = s.list(ctx, a, params.Command == "chat.children", g)
 	case "chat.inspect":
-		out, err = sessions.cliDisplayView(ctx, a.ConversationID)
+		out, err = d.cliDisplayView(ctx, a.ConversationID)
 	case "chat.subagent":
-		out, err = sessions.create(ctx, a, caller, createSubagent, g)
+		out, err = d.create(ctx, a, caller, createSubagent, g)
 	case "chat.new":
-		out, err = sessions.create(ctx, a, caller, createIndependent, g)
+		out, err = d.create(ctx, a, caller, createIndependent, g)
 	case "chat.spawn":
-		out, err = sessions.create(ctx, a, caller, createLegacySpawn, g)
+		out, err = d.create(ctx, a, caller, createLegacySpawn, g)
 	case "chat.send":
-		out, err = sessions.cliSend(ctx, a, caller)
+		out, err = d.cliSend(ctx, a, caller)
 	case "chat.steer":
-		out, err = sessions.cliTurnControl(ctx, a, caller, true)
+		out, err = d.cliTurnControl(ctx, a, caller, true)
 	case "chat.stop":
-		out, err = sessions.cliTurnControl(ctx, a, caller, false)
+		out, err = d.cliTurnControl(ctx, a, caller, false)
 	case "chat.poll", "chat.output", "chat.snapshot":
-		out, err = sessions.poll(ctx, a, params.Command, g)
+		out, err = d.poll(ctx, a, params.Command, g)
 	case "chat.config.list", "chat.config.set":
-		out, err = sessions.cliConfigure(ctx, a, caller, params.Command == "chat.config.set")
+		out, err = d.cliConfigure(ctx, a, caller, params.Command == "chat.config.set")
 	default:
 		err = pkgerrors.Errorf("unknown control action %q; run actions.list", params.Command)
 	}
@@ -416,8 +416,8 @@ const (
 // its task. chat.subagent, chat.new and the legacy chat.spawn share it; mode
 // decides the workspace, the parent or origin link, and the authority for
 // permission-bypass modes.
-func (sessions *OwnedSessions) create(ctx context.Context, a Args, caller string, mode createMode, g *glsp.Context) (any, error) {
-	s := sessions.s
+func (d *OwnedSessions) create(ctx context.Context, a Args, caller string, mode createMode, g *glsp.Context) (any, error) {
+	s := d.s
 	if strings.TrimSpace(a.Text) == "" {
 		return nil, pkgerrors.Errorf("text is required")
 	}
@@ -464,7 +464,7 @@ func (sessions *OwnedSessions) create(ctx context.Context, a Args, caller string
 				if e = s.checkPromptEscalation(ctx, v, caller, "replaying"); e != nil {
 					return nil, e
 				}
-				return sessions.cliCreateResult(ctx, out)
+				return d.cliCreateResult(ctx, out)
 			}
 			return out, err
 		}
@@ -627,7 +627,7 @@ func (sessions *OwnedSessions) create(ctx context.Context, a Args, caller string
 	// other opens and sends while the driver binds the initial session.
 	v.Status = "idle"
 	if err = s.save(ctx, v); err == nil {
-		err = sessions.prepareSendLocked(ctx, id, caller, &initial, nil, func(bound View, _ *methods.ConversationContentBlock) error { v = bound; return nil })
+		err = d.prepareSendLocked(ctx, id, caller, &initial, nil, func(bound View, _ *methods.ConversationContentBlock) error { v = bound; return nil })
 	}
 	if err != nil {
 		return nil, s.abandonSpawn(ctx, &v, err, false, g)
@@ -743,17 +743,17 @@ func (sessions *OwnedSessions) create(ctx context.Context, a Args, caller string
 		}
 	}
 	if !bytes.Equal(initialOptions, v.ConfigOptions) || !bytes.Equal(initialModes, v.Modes) {
-		err = sessions.publishCLIConfig(ctx, v)
+		err = d.publishCLIConfig(ctx, v)
 	}
 	if err == nil {
-		err = sessions.launchCreateLocked(ctx, &v, a, mode, caller, &initial)
+		err = d.launchCreateLocked(ctx, &v, a, mode, caller, &initial)
 	}
 	if err != nil {
 		// launch fails only before the prompt starts, so the session is idle.
 		return nil, s.abandonSpawn(ctx, &v, err, false, g)
 	}
 	out := map[string]any{"conversation": v, "turnId": v.TurnID, "cursor": v.Cursor, "configOptions": v.ConfigOptions}
-	return sessions.cliCreateResult(ctx, out)
+	return d.cliCreateResult(ctx, out)
 }
 
 // replayCreate answers a retried requestId from the conversation it already

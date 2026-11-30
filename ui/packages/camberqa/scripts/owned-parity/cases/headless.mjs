@@ -115,7 +115,5 @@ async function runFixture(root, binary, fixture, testCase) {
   }
 }
 
-// TestFixtureHelperScenarios still passes "owned" as its first argument.
 const requested = process.argv.slice(2);
-if (requested[0] === "owned") requested.shift();
 await runHeadless(requested.length ? requested : caseIds);

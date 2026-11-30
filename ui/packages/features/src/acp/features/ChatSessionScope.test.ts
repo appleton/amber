@@ -435,9 +435,7 @@ function mockSession(conversationId: string, send: () => void) {
     isPromptActive: false,
     isSending: false,
     queuedPrompts: [],
-    serialize: async (fn: (gen: number) => Promise<string | null>) => fn(0),
-    sendCore: async (
-      _gen: number,
+    send: async (
       _text: string,
       _sandboxDefinitionId: string | undefined,
       _newSessionMeta: Record<string, unknown> | undefined,

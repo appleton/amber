@@ -44,6 +44,7 @@ var migrationsFS embed.FS
 
 type Store struct {
 	db         *sql.DB
+	snapshots  *sql.DB
 	worktreeMu sync.Mutex
 	repoLocks  sync.Map
 	// runGit runs git with args. A non-nil env replaces any git config
@@ -86,13 +87,14 @@ func navOpenParams() url.Values {
 }
 
 func openNavDB(ctx context.Context, uri string) (*Store, error) {
-	db, err := sql.Open("sqlite3", uri)
+	store, err := openNavStore(uri)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 
+	db := store.db
 	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=WAL"); err != nil {
-		_ = db.Close()
+		_ = store.Close()
 		return nil, fmt.Errorf("enabling acp nav wal mode: %w", err)
 	}
 
@@ -105,20 +107,28 @@ func openNavDB(ctx context.Context, uri string) (*Store, error) {
 	})
 	migrationRegion.End()
 	if migrationErr != nil {
-		_ = db.Close()
+		_ = store.Close()
 		return nil, fmt.Errorf("migrating acp nav db: %w", migrationErr)
 	}
 
-	store := newNavStore(db)
 	if _, err := store.reconcileArchivedOrphans(ctx); err != nil {
-		_ = db.Close()
+		_ = store.Close()
 		return nil, fmt.Errorf("reconciling archived sub-agents: %w", err)
 	}
 	return store, nil
 }
 
-func newNavStore(db *sql.DB) *Store {
-	return &Store{db: db, preparedWorktrees: map[string]struct{}{}, runGit: runGitCommand}
+// go-sqlite3 configures BEGIN per connection and ignores TxOptions.ReadOnly.
+func openNavStore(uri string) (*Store, error) {
+	db, err := sql.Open("sqlite3", uri+"&_txlock=immediate")
+	if err != nil {
+		return nil, err
+	}
+	snapshots, err := sql.Open("sqlite3", uri+"&_query_only=true")
+	if err != nil {
+		return nil, stderrors.Join(err, db.Close())
+	}
+	return &Store{db: db, snapshots: snapshots, preparedWorktrees: map[string]struct{}{}, runGit: runGitCommand}, nil
 }
 
 // runGitCommand runs git. With a nil env git inherits the helper's
@@ -143,7 +153,7 @@ func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	return s.db.Close()
+	return stderrors.Join(s.snapshots.Close(), s.db.Close())
 }
 
 func (s *Store) List(ctx context.Context) (methods.ACPNavState, error) {
@@ -495,8 +505,14 @@ ON CONFLICT(agent_server) DO UPDATE SET
 }
 
 func (s *Store) SeedAgentServersIfNeeded(ctx context.Context, agentServers methods.ACPAgentServers) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("starting tx: %w", err)
+	}
+	defer tx.Rollback()
+
 	var seeded string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = ?`, agentServersSeededKey).Scan(&seeded)
+	err = tx.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = ?`, agentServersSeededKey).Scan(&seeded)
 	if err == nil {
 		return nil
 	}
@@ -508,12 +524,6 @@ func (s *Store) SeedAgentServersIfNeeded(ctx context.Context, agentServers metho
 	if err != nil {
 		return err
 	}
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("starting tx: %w", err)
-	}
-	defer tx.Rollback()
 
 	if err := insertAgentServers(ctx, tx, normalized); err != nil {
 		return err
@@ -1201,22 +1211,19 @@ func (s *Store) UpsertConversation(ctx context.Context, c methods.ACPNavConversa
 		c.Cwd = c.WorkspacePath
 	}
 	c.WorkingDirectories = normalizeWorkingDirectories(c.WorkingDirectories, c.Cwd)
-	if c.ID == "" && c.SessionID != "" {
-		id, err := s.conversationIDForSession(ctx, c.WorkspacePath, c.AgentServer, c.SessionID)
-		if err != nil {
-			return err
-		}
-		c.ID = id
-	}
-	if c.ID == "" {
-		id, err := newConversationID()
-		if err != nil {
-			return err
-		}
-		c.ID = id
-	}
-	insertedArchived, err := s.upsertConversationTx(ctx, s.db, c, nowString())
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := resolveConversationID(ctx, tx, &c, c.ID == ""); err != nil {
+		return err
+	}
+	insertedArchived, err := s.upsertConversationTx(ctx, tx, c, nowString())
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	if insertedArchived && c.SessionID != "" {
@@ -1657,29 +1664,15 @@ func (s *Store) RestoreConversation(ctx context.Context, c methods.ACPNavConvers
 	if pathToRestore != ideWorkspacePath && !pathExists(pathToRestore) {
 		return fmt.Errorf("workspace path does not exist: %s", c.WorkspacePath)
 	}
-	if c.SessionID != "" {
-		id, found, err := s.existingConversationIDForSession(ctx, c.WorkspacePath, c.AgentServer, c.SessionID)
-		if err != nil {
-			return err
-		}
-		if found {
-			c.ID = id
-		}
-	}
-	if c.ID == "" {
-		id, err := newConversationID()
-		if err != nil {
-			return err
-		}
-		c.ID = id
-	}
-
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("starting tx: %w", err)
 	}
 	defer tx.Rollback()
 
+	if err := resolveConversationID(ctx, tx, &c, true); err != nil {
+		return err
+	}
 	now := nowString()
 	if c.WorkspacePath != ideWorkspacePath && c.WorkspacePath != chatWorkspacePath {
 		originalWorkspacePath := c.WorkspacePath
@@ -1713,36 +1706,26 @@ func (s *Store) RestoreConversation(ctx context.Context, c methods.ACPNavConvers
 	return tx.Commit()
 }
 
-func (s *Store) existingConversationIDForSession(ctx context.Context, workspacePath, agentServer, sessionID string) (string, bool, error) {
-	var id string
-	err := s.db.QueryRowContext(ctx, `
-SELECT id
-FROM conversations
-WHERE workspace_path = ? AND agent_server = ? AND session_id = ?
-`, workspacePath, agentServer, sessionID).Scan(&id)
-	if err == nil {
-		return id, true, nil
+// Restore prefers the saved binding even when the caller also supplied an ID.
+func resolveConversationID(ctx context.Context, tx *sql.Tx, c *methods.ACPNavConversation, lookupBinding bool) error {
+	if lookupBinding && c.SessionID != "" {
+		var id string
+		err := tx.QueryRowContext(ctx, `SELECT id FROM conversations WHERE workspace_path=? AND agent_server=? AND session_id=?`,
+			c.WorkspacePath, c.AgentServer, c.SessionID).Scan(&id)
+		if err == nil {
+			c.ID = id
+		} else if !stderrors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("looking up conversation for session: %w", err)
+		}
 	}
-	if !stderrors.Is(err, sql.ErrNoRows) {
-		return "", false, fmt.Errorf("looking up conversation for session: %w", err)
+	if c.ID == "" {
+		id, err := newConversationID()
+		if err != nil {
+			return err
+		}
+		c.ID = id
 	}
-	return "", false, nil
-}
-
-func (s *Store) conversationIDForSession(ctx context.Context, workspacePath, agentServer, sessionID string) (string, error) {
-	var id string
-	err := s.db.QueryRowContext(ctx, `
-SELECT id
-FROM conversations
-WHERE workspace_path = ? AND agent_server = ? AND session_id = ?
-`, workspacePath, agentServer, sessionID).Scan(&id)
-	if err == nil {
-		return id, nil
-	}
-	if !stderrors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("looking up conversation for session: %w", err)
-	}
-	return newConversationID()
+	return nil
 }
 
 func (s *Store) RemoveProject(ctx context.Context, path string) error {

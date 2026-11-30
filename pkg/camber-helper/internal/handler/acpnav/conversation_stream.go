@@ -107,19 +107,19 @@ func (s *Server) OwnedAppendWake() <-chan struct{} {
 
 // OwnedHeadPage reads membership, head and rows in a single WAL snapshot.
 func (s *Server) OwnedHeadPage(ctx context.Context, id string, after int64, limit int) (int64, []methods.ConversationEvent, error) {
-	return s.ownedHeadPage(ctx, id, after, limit, false)
+	return s.ownedHeadPage(ctx, id, after, limit, false, false)
 }
 
 // OwnedInspectPage reads an enrolled conversation even when the nav row is archived.
 func (s *Server) OwnedInspectPage(ctx context.Context, id string, after int64, limit int) (int64, []methods.ConversationEvent, error) {
-	return s.ownedHeadPage(ctx, id, after, limit, true)
+	return s.ownedHeadPage(ctx, id, after, limit, true, false)
 }
 
-func (s *Server) ownedHeadPage(ctx context.Context, id string, after int64, limit int, includeArchived bool) (int64, []methods.ConversationEvent, error) {
+func (s *Server) ownedHeadPage(ctx context.Context, id string, after int64, limit int, includeArchived, bounded bool) (int64, []methods.ConversationEvent, error) {
 	if s.store == nil {
 		return 0, nil, sql.ErrConnDone
 	}
-	tx, err := s.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.store.snapshots.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return 0, nil, err
 	}
@@ -127,6 +127,9 @@ func (s *Server) ownedHeadPage(ctx context.Context, id string, after int64, limi
 	t := OwnedTx{ctx: ctx, tx: tx, id: id, hydrate: s.ownedProjections.Load()}
 	if err := t.requireMember(includeArchived); err != nil {
 		return 0, nil, err
+	}
+	if bounded {
+		return t.readPage(after, limit, true)
 	}
 	return t.HeadPage(after, limit)
 }
@@ -179,6 +182,10 @@ func (t *OwnedTx) HeadPage(after int64, limit int) (int64, []methods.Conversatio
 	if after < 0 || after > methods.ConversationMaxSeq || limit < 1 || limit > methods.ConversationPageSize {
 		return 0, nil, fmt.Errorf("invalid conversation page after %d limit %d", after, limit)
 	}
+	return t.readPage(after, limit, false)
+}
+
+func (t *OwnedTx) readPage(after int64, limit int, bounded bool) (int64, []methods.ConversationEvent, error) {
 	head, err := t.ownedHead()
 	if err != nil {
 		return 0, nil, err
@@ -186,12 +193,14 @@ func (t *OwnedTx) HeadPage(after int64, limit int) (int64, []methods.Conversatio
 	if after > head {
 		return head, nil, ErrOwnedCursorAhead
 	}
-	rows, err := t.tx.QueryContext(t.ctx, `SELECT seq,at,kind,data_json FROM conversation_events WHERE conversation_id=? AND seq>? ORDER BY seq LIMIT ?`, t.id, after, limit)
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT seq,at,kind,CASE WHEN NOT ? OR length(data_json)<=? THEN data_json END
+ FROM conversation_events WHERE conversation_id=? AND seq>? ORDER BY seq LIMIT ?`, bounded, ownedInlineBytes, t.id, after, limit)
 	if err != nil {
 		return 0, nil, err
 	}
 	defer rows.Close()
-	events := []methods.ConversationEvent{}
+	events := make([]methods.ConversationEvent, 0, limit)
+	used := 2
 	for rows.Next() {
 		event := methods.ConversationEvent{ConversationID: t.id}
 		var raw []byte
@@ -199,7 +208,29 @@ func (t *OwnedTx) HeadPage(after int64, limit int) (int64, []methods.Conversatio
 			return 0, nil, err
 		}
 		event.Data = raw
-		if t.hydrate {
+		if bounded && raw == nil {
+			digest, total, err := t.hashInlineEvent(event.Seq)
+			if err != nil {
+				return 0, nil, err
+			}
+			event.Data, err = payloadReference(digest, total)
+			if err != nil {
+				return 0, nil, err
+			}
+		}
+		if bounded {
+			encoded, err := json.Marshal(event)
+			if err != nil {
+				return 0, nil, err
+			}
+			if used+len(encoded)+1 > ownedPageBytes {
+				if len(events) == 0 {
+					return 0, nil, ErrOwnedPayloadTooLarge
+				}
+				break
+			}
+			used += len(encoded) + 1
+		} else if t.hydrate {
 			if err := t.HydrateOwnedEvent(&event); err != nil {
 				return head, nil, err
 			}
@@ -301,12 +332,6 @@ func (s *Server) withOwnedTx(ctx context.Context, id string, fn func(*OwnedTx) e
 		return err
 	}
 	defer tx.Rollback()
-	// First SQL statement is a write, even with no matching rows. SQLite
-	// reserves the writer before any receipt/sequence reads (also across DB
-	// handles), avoiding a deferred read-to-write upgrade / BUSY_SNAPSHOT.
-	if _, err := tx.ExecContext(ctx, `UPDATE owned_conversations SET conversation_id=conversation_id WHERE 0`); err != nil {
-		return err
-	}
 	t := OwnedTx{ctx: ctx, tx: tx, id: id, hooks: s.projectionHooks.Load(), hydrate: s.ownedProjections.Load()}
 	if err := fn(&t); err != nil {
 		return err

@@ -1399,7 +1399,6 @@ Workspace: \`/tmp/project-a\`
     expect(
       within(dialog).queryByRole("option", { name: /^Matching archived conversation/ }),
     ).toBeNull();
-    expect(repositories.acpConversationRepo.archivedConversations).not.toHaveBeenCalled();
 
     await fireEvent.input(input, { target: { value: "Matching" } });
 
@@ -1409,7 +1408,6 @@ Workspace: \`/tmp/project-a\`
     expect(
       within(dialog).queryByRole("option", { name: /^Matching archived conversation/ }),
     ).toBeNull();
-    expect(repositories.acpConversationRepo.archivedConversations).not.toHaveBeenCalled();
   });
 
   it("shows desktop new-tab actions in the command search", async () => {
@@ -1933,10 +1931,9 @@ Workspace: \`/tmp/project-a\`
     expect(repositories.acpRepo.loadSessionRecord).toHaveBeenCalledWith(
       "s-archived",
       "/tmp/restored-project",
-      [],
       expect.objectContaining({ id: "s-archived" }),
       "poolside",
-      { fallbackCwds: [], readOnlyInspection: true },
+      { readOnlyInspection: true },
     );
   });
 
@@ -2261,11 +2258,9 @@ Workspace: \`/tmp/project-a\`
     expect(repositories.acpRepo.loadSessionRecord).toHaveBeenCalledWith(
       "s-archived",
       "/tmp/restored-project",
-      [],
       expect.objectContaining({ id: "s-archived", readOnly: true }),
       "poolside",
       {
-        fallbackCwds: expect.arrayContaining(["/tmp/restored-project"]),
         readOnlyInspection: true,
       },
     );
@@ -2450,10 +2445,9 @@ Workspace: \`/tmp/project-a\`
     expect(repositories.acpRepo.loadSessionRecord).toHaveBeenCalledWith(
       "s-active",
       "/tmp/project-a",
-      [],
       expect.objectContaining({ id: "s-active" }),
       "poolside",
-      { fallbackCwds: [], readOnlyInspection: true },
+      { readOnlyInspection: true },
     );
     const previewDialog = await screen.findByRole("dialog", { name: "Active conversation" });
     expect(within(previewDialog).queryByRole("button", { name: "Restore" })).toBeNull();
@@ -3712,7 +3706,6 @@ class TestRepositories {
     this.acpProjectRepo = makeProjectRepo(projects);
     this.acpConversationRepo = makeConversationRepo(conversations, {
       restoreConversation,
-      archivedConversations: localHistory,
     });
     this.acpLocalHistoryRepo = makeLocalHistoryRepo(localHistory);
     this.githubBranches = githubBranches;
@@ -3819,7 +3812,6 @@ function makeSessionRepo(sessions: Map<string, any>) {
       nonSessionErrorFor: vi.fn(() => null),
       ensureConfigProbe: vi.fn().mockResolvedValue(undefined),
       setConnectionPool: vi.fn(),
-      setHelperApiClient: vi.fn(),
     },
     getSessionByConversationId: vi.fn((conversationId: string | null | undefined) =>
       conversationId ? (sessions.get(conversationId) ?? null) : null,
@@ -3852,13 +3844,7 @@ function makeSessionRepo(sessions: Map<string, any>) {
       },
     ),
     loadSessionRecord: vi.fn(
-      (
-        sessionId: string,
-        cwd: string,
-        _workspaces: unknown[] = [],
-        _conversationId?: string,
-        agentServer = "poolside",
-      ) => {
+      (sessionId: string, cwd: string, _conversationId?: string, agentServer = "poolside") => {
         const session = makeSession({
           conversationId: sessionId,
           sessionId,
@@ -3938,8 +3924,7 @@ function makeSession({
     retryAfterError: vi.fn().mockResolvedValue(undefined),
     setConfigOption: vi.fn().mockResolvedValue(undefined),
     togglePlanMode: vi.fn().mockResolvedValue(undefined),
-    serialize: (operation: (generation: number) => Promise<string | null>) => operation(0),
-    sendCore: vi.fn().mockResolvedValue(null),
+    send: vi.fn().mockResolvedValue(null),
   };
 }
 
@@ -3999,10 +3984,8 @@ function makeConversationRepo(
   conversations: ACPConversationSummary[],
   {
     restoreConversation,
-    archivedConversations = [],
   }: {
     restoreConversation?: ReturnType<typeof vi.fn>;
-    archivedConversations?: ACPConversationSummary[];
   } = {},
 ) {
   const writer = new ACPConversationRepositoryWriter();
@@ -4025,7 +4008,6 @@ function makeConversationRepo(
       return session;
     });
   repo.archiveSession = vi.fn().mockResolvedValue(undefined);
-  repo.archivedConversations = vi.fn().mockResolvedValue(archivedConversations);
   repo.deleteSession = vi.fn().mockResolvedValue(undefined);
   return repo;
 }

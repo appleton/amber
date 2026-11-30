@@ -428,8 +428,12 @@ export class ACPChatSessionScopeWriter {
   ): Promise<string | null> {
     const session = this.session;
     if (!session) throw new Error("Cannot send prompt without an active ACP session");
-    const createdSessionId = await session.serialize((gen) =>
-      session.sendCore(gen, text, sandboxDefinitionId, newSessionMeta, cwd, content),
+    const createdSessionId = await session.send(
+      text,
+      sandboxDefinitionId,
+      newSessionMeta,
+      cwd,
+      content,
     );
     return createdSessionId;
   }

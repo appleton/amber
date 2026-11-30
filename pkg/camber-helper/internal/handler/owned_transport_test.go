@@ -117,31 +117,6 @@ func TestOwnedSidecarTransport(t *testing.T) {
 		require.Positive(t, n)
 		require.NoError(t, p.conn.Call(ctx, "shutdown", nil, nil))
 	})
-	t.Run("main oracle", func(t *testing.T) {
-		baseline := os.Getenv("CAMBER_BASELINE_HELPER_BIN")
-		if baseline == "" {
-			t.Skip("set CAMBER_BASELINE_HELPER_BIN to compare the immutable main oracle")
-		}
-		launch := func(bin string) (transportObject, json.RawMessage) {
-			t.Helper()
-			t.Setenv("CAMBER_HELPER_BIN", bin)
-			profile := t.TempDir()
-			require.NoError(t, os.Chmod(profile, 0700))
-			t.Setenv("CAMBER_ACP_NAV_DB_PATH", filepath.Join(profile, "nav.db"))
-			p, result, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop"})
-			require.NoError(t, err)
-			var nav json.RawMessage
-			require.NoError(t, p.conn.Call(ctx, methods.ACPNavListMethod, transportObject{}, &nav))
-			require.NoError(t, p.conn.Call(ctx, "shutdown", nil, nil))
-			return result, nav
-		}
-		candidate := os.Getenv("CAMBER_HELPER_BIN")
-		want, nav := launch(baseline)
-		got, actual := launch(candidate)
-		delete(got["capabilities"].(map[string]any), "experimental")
-		require.Equal(t, want, got)
-		require.Equal(t, nav, actual)
-	})
 	t.Run("default desktop store", func(t *testing.T) {
 		t.Setenv("CAMBER_ACP_NAV_DB_PATH", "")
 		p, init, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop"})

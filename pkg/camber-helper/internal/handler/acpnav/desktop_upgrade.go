@@ -175,7 +175,7 @@ func vacuumPrivateImage(ctx context.Context, legacy, stage, next string) error {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	db, err := sql.Open("sqlite3", (&url.URL{Scheme: "file", Path: input, RawQuery: "mode=rw"}).String())
+	db, err := sql.Open("sqlite3", (&url.URL{Scheme: "file", Path: input, RawQuery: "mode=rw&_busy_timeout=5000"}).String())
 	if err != nil {
 		return err
 	}
@@ -255,26 +255,34 @@ func recordUpgrade(ctx context.Context, legacy, next string) error {
 	if err := os.Chmod(next, 0600); err != nil {
 		return err
 	}
-	snapshot, err := sql.Open("sqlite3", (&url.URL{Scheme: "file", Path: next, RawQuery: "mode=rw&_journal_mode=DELETE&_synchronous=FULL"}).String())
+	snapshot, err := sql.Open("sqlite3", (&url.URL{Scheme: "file", Path: next, RawQuery: "mode=rw&_busy_timeout=5000&_txlock=immediate&_journal_mode=DELETE&_synchronous=FULL"}).String())
 	if err != nil {
 		return err
 	}
 	defer snapshot.Close()
+	tx, err := snapshot.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	// Read the application migration version from the published snapshot, even
 	// if it was committed only in the source WAL.
 	var hasMigrations bool
-	if err := snapshot.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name=?)", migrationsTable).Scan(&hasMigrations); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name=?)", migrationsTable).Scan(&hasMigrations); err != nil {
 		return err
 	}
 	var version int64
 	if hasMigrations {
-		if err := snapshot.QueryRowContext(ctx, "SELECT coalesce(max(version),0) FROM "+migrationsTable).Scan(&version); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(version),0) FROM "+migrationsTable).Scan(&version); err != nil {
 			return err
 		}
 	}
-	_, err = snapshot.ExecContext(ctx, `CREATE TABLE owned_upgrade_source(source_path TEXT NOT NULL,copied_at TEXT NOT NULL,legacy_schema_version INTEGER NOT NULL);
+	_, err = tx.ExecContext(ctx, `CREATE TABLE owned_upgrade_source(source_path TEXT NOT NULL,copied_at TEXT NOT NULL,legacy_schema_version INTEGER NOT NULL);
 INSERT INTO owned_upgrade_source VALUES(?,?,?)`, legacy, time.Now().UTC().Format(time.RFC3339Nano), version)
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func sourceStat(path string) (os.FileInfo, error) {

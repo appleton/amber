@@ -108,13 +108,11 @@ export class ChatOnlyRuntime {
         const load = this.#core.acpRepo.loadSessionRecord(
           initialChatState.sessionId,
           cwd,
-          [],
           {
             conversationId: initialChatState.conversationId,
             ...(initialChatState.readOnly ? { readOnly: true } : {}),
           },
           initialChatState.agentServer,
-          { fallbackCwds: initialChatState.fallbackCwds ?? [] },
         );
         this.#core.activeConversationId = initialChatState.conversationId;
         void load.then((session) => {

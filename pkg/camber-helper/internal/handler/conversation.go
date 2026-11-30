@@ -554,12 +554,12 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 	}
 	interactiveRemoval := r.Method == methods.ACPNavRemoveWorktreeMethod
 	exclusive := interactiveRemoval
+	var cliParams methods.ControlDispatchParams
 	if r.Method == methods.ControlDispatchMethod || r.Method == finishProjectRemoval {
-		var p methods.ControlDispatchParams
-		if json.Unmarshal(r.Params, &p) != nil {
+		if json.Unmarshal(r.Params, &cliParams) != nil {
 			return nil, primaryInvalid()
 		}
-		switch p.Command {
+		switch cliParams.Command {
 		case "agents.edit", "agents.remove", "projects.remove", "worktrees.remove":
 			exclusive = true
 		}
@@ -601,10 +601,7 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 		if s.Principal != "control" || s.Endpoint != methods.PrimaryClientOrigin {
 			return nil, conversationError(methods.ConversationReasonForbidden)
 		}
-		var p methods.ControlDispatchParams
-		if err := json.Unmarshal(r.Params, &p); err != nil {
-			return nil, primaryInvalid()
-		}
+		p := cliParams
 		var a control.Args
 		if len(p.Args) > 0 && json.Unmarshal(p.Args, &a) != nil {
 			return nil, primaryInvalid()
@@ -756,11 +753,7 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 		}
 		return marshalOwnedResult(sessions.SendBlocks(ctx, &p, target.ConversationID))
 	case methods.ConversationCancelTurnMethod:
-		p, err := decodeDesktop[methods.ConversationCancelTurn](r.Params)
-		if err != nil {
-			return nil, err
-		}
-		return marshalOwnedResult(sessions.CancelTurn(ctx, &p))
+		return runDesktopAction(ctx, r.Params, sessions.CancelTurn)
 	case methods.ConversationUpdateQueueMethod:
 		p, err := decodeDesktop[methods.ConversationUpdateQueue](r.Params)
 		if err != nil {
@@ -778,11 +771,7 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 	case methods.ConversationGoalActionMethod:
 		return runDesktopCommand(ctx, r.Params, sessions.GoalAction)
 	case methods.ConversationMarkReadMethod:
-		p, err := decodeDesktop[methods.ConversationMarkRead](r.Params)
-		if err != nil {
-			return nil, err
-		}
-		return marshalOwnedResult(sessions.MarkRead(ctx, &p))
+		return runDesktopAction(ctx, r.Params, sessions.MarkRead)
 	case methods.ConversationMCPChangeMethod:
 		return runDesktopCommand(ctx, r.Params, sessions.MCPChange)
 	case methods.ConversationMCPSettingsMethod:
@@ -812,11 +801,7 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 		}
 		return marshalOwnedResult(h.acpNavHandler.ReadOwnedPayload(ctx, owner, p))
 	case methods.ConversationRespondMethod:
-		p, err := decodeDesktop[methods.ConversationRespond](r.Params)
-		if err != nil {
-			return nil, err
-		}
-		return marshalOwnedResult(h.controlHandler.OwnedRespond(ctx, &p))
+		return runDesktopAction(ctx, r.Params, h.controlHandler.OwnedRespond)
 	default:
 		return nil, conversationError(methods.ConversationReasonUnsupported)
 	}
@@ -990,6 +975,14 @@ func runDesktopCommand[P, R any](ctx context.Context, raw json.RawMessage, run f
 		return nil, err
 	}
 	return marshalOwnedResult(run(ctx, p))
+}
+
+func runDesktopAction[P any](ctx context.Context, raw json.RawMessage, run func(context.Context, *P) (methods.ConversationAck, error)) (json.RawMessage, error) {
+	p, err := decodeDesktop[P](raw)
+	if err != nil {
+		return nil, err
+	}
+	return marshalOwnedResult(run(ctx, &p))
 }
 
 func marshalOwnedResult[T any](value T, err error) (json.RawMessage, error) {

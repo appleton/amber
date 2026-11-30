@@ -57,7 +57,6 @@ go_library(
         "//pkg/camber-helper/methods",
         "@com_github_coder_acp_go_sdk//:acp-go-sdk",
         "@com_github_google_uuid//:uuid",
-        "@com_github_mattn_go_sqlite3//:go-sqlite3",
         "@com_github_pkg_errors//:errors",
         "@com_github_tliron_glsp//:glsp",
     ],

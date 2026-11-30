@@ -188,23 +188,7 @@ func (s *Server) SetAgentServers(ctx context.Context, req *methods.ACPNavSetAgen
 	if err := s.agentServerStore.SetAgentServers(ctx, req.AgentServers, req.DefaultAgentServer, req.DefaultAgentServerPinned); err != nil {
 		return methods.ACPNavAgentServersState{}, err
 	}
-	agentServers, err := s.agentServerStore.ListAgentServers(ctx)
-	if err != nil {
-		return methods.ACPNavAgentServersState{}, err
-	}
-	defaultAgentServer, err := s.agentServerStore.GetDefaultAgentServer(ctx)
-	if err != nil {
-		return methods.ACPNavAgentServersState{}, err
-	}
-	defaultAgentServerPinned, err := s.agentServerStore.GetDefaultAgentServerPinned(ctx)
-	if err != nil {
-		return methods.ACPNavAgentServersState{}, err
-	}
-	return methods.ACPNavAgentServersState{
-		AgentServers:             agentServers,
-		DefaultAgentServer:       defaultAgentServer,
-		DefaultAgentServerPinned: defaultAgentServerPinned,
-	}, nil
+	return s.ListAgentServers(ctx, nil, nil)
 }
 
 func (s *Server) RecordInstalledRegistryAgentServer(ctx context.Context, name string, cfg methods.ACPAgentServerConfig) error {
@@ -255,11 +239,7 @@ func (s *Server) SetFileOpener(ctx context.Context, req *methods.ACPNavSetFileOp
 	if err := s.store.SetFileOpener(ctx, req.FileOpener); err != nil {
 		return methods.ACPNavFileOpenerState{}, err
 	}
-	fileOpener, err := s.store.GetFileOpener(ctx)
-	if err != nil {
-		return methods.ACPNavFileOpenerState{}, err
-	}
-	return methods.ACPNavFileOpenerState{FileOpener: fileOpener}, nil
+	return s.GetFileOpener(ctx, nil, nil)
 }
 
 func (s *Server) GetGithubColorMode(ctx context.Context, _ *methods.ACPNavGetGithubColorModeParams, _ *glsp.Context) (methods.ACPNavGithubColorModeState, error) {
@@ -280,11 +260,7 @@ func (s *Server) SetGithubColorMode(ctx context.Context, req *methods.ACPNavSetG
 	if err := s.store.SetGithubColorMode(ctx, req.ColorMode); err != nil {
 		return methods.ACPNavGithubColorModeState{}, err
 	}
-	mode, err := s.store.GetGithubColorMode(ctx)
-	if err != nil {
-		return methods.ACPNavGithubColorModeState{}, err
-	}
-	return methods.ACPNavGithubColorModeState{ColorMode: mode}, nil
+	return s.GetGithubColorMode(ctx, nil, nil)
 }
 
 func (s *Server) GetWorktreeBranchPrefix(ctx context.Context, _ *methods.ACPNavGetWorktreeBranchPrefixParams, _ *glsp.Context) (methods.ACPNavWorktreeBranchPrefixState, error) {
@@ -305,11 +281,7 @@ func (s *Server) SetWorktreeBranchPrefix(ctx context.Context, req *methods.ACPNa
 	if err := s.store.SetWorktreeBranchPrefix(ctx, req.Prefix); err != nil {
 		return methods.ACPNavWorktreeBranchPrefixState{}, err
 	}
-	prefix, err := s.store.GetWorktreeBranchPrefix(ctx)
-	if err != nil {
-		return methods.ACPNavWorktreeBranchPrefixState{}, err
-	}
-	return methods.ACPNavWorktreeBranchPrefixState{Prefix: prefix}, nil
+	return s.GetWorktreeBranchPrefix(ctx, nil, nil)
 }
 
 func (s *Server) GetKeybindings(ctx context.Context, _ *methods.ACPNavGetKeybindingsParams, _ *glsp.Context) (methods.ACPNavKeybindingsState, error) {
@@ -330,11 +302,7 @@ func (s *Server) SetKeybindings(ctx context.Context, req *methods.ACPNavSetKeybi
 	if err := s.store.SetKeybindings(ctx, req.Keybindings); err != nil {
 		return methods.ACPNavKeybindingsState{}, err
 	}
-	keybindings, err := s.store.GetKeybindings(ctx)
-	if err != nil {
-		return methods.ACPNavKeybindingsState{}, err
-	}
-	return methods.ACPNavKeybindingsState{Keybindings: keybindings}, nil
+	return s.GetKeybindings(ctx, nil, nil)
 }
 
 func (s *Server) UpsertProject(ctx context.Context, req *methods.ACPNavUpsertProjectParams, gCtx *glsp.Context) (methods.ACPNavProject, error) {
@@ -652,9 +620,6 @@ func (s *Server) CompletePrompt(ctx context.Context, gCtx *glsp.Context, agentSe
 		Unread:  Bool(true),
 	})
 }
-
-// ClearClientViewState satisfies the remote disconnect hook. The conversation driver tracks presence.
-func (s *Server) ClearClientViewState(string) {}
 
 func (s *Server) ClearAgentServerInFlightStatus(ctx context.Context, gCtx *glsp.Context, agentServer string) error {
 	if s.store == nil {

@@ -108,7 +108,7 @@ export class SessionProjection {
   private firstDraftTurn = false;
   private draftTurnStartedAt: string | undefined;
   private lastPrompt = { prompt: "", content: [] as ContentBlock[] };
-  private parsedTitles = new WeakSet<object>();
+  private titleParsed = false;
   // Codex reports its process default before the helper re-applies the saved
   // session model. Keep the raw notification in history and reconcile this
   // diagnostic against the provider's next configuration before the turn.
@@ -134,7 +134,23 @@ export class SessionProjection {
     });
   }
 
+  private importing = false;
+  private replaying = false;
+  finishReplay() {
+    if (!this.replaying) return;
+    this.replaying = false;
+    this.historyReloadPending = this.importing;
+    this.publish();
+  }
+  setImporting(importing: boolean) {
+    const wasImporting = this.importing;
+    this.importing = importing;
+    if (this.replaying) return;
+    this.historyReloadPending = importing;
+    if (wasImporting && !importing) this.publish();
+  }
   private publish() {
+    if (this.replaying || this.importing) return;
     this.dispose();
     const m = this.materializer;
     const offset = this.prefix.events.length;
@@ -170,12 +186,12 @@ export class SessionProjection {
   private inlineTitle(final = false) {
     if (!["devin", "cursor"].includes(this.binding?.agentServer ?? "")) return;
     const message = this.materializer.events.find((e) => e.eventKind === "agent_message");
-    if (!message || this.parsedTitles.has(message)) return;
+    if (!message || this.titleParsed) return;
     const block = message.content[0];
     if (block?.type !== "text") return;
     const parsed = parseInlineSessionTitle(block.text, { final });
     if (!parsed) return;
-    this.parsedTitles.add(message);
+    this.titleParsed = true;
     message.content[0] = { ...block, text: parsed.message };
     if (this.sessionInfo) this.sessionInfo = { ...this.sessionInfo, title: parsed.title };
   }
@@ -212,8 +228,10 @@ export class SessionProjection {
     clearTimeout(this.timer);
     this.timer = undefined;
   }
-  reduce(row: SessionRow, live = false, localMessages?: readonly UserMessage[]) {
+  reduce(row: SessionRow, live = false, localMessages?: readonly UserMessage[], replaying = false) {
     const m = this.materializer;
+    if (replaying && !this.replaying && this.events.length) m.detachPublishedEvents();
+    this.replaying = replaying;
     switch (row.kind) {
       case "sessionBound":
         this.resumeWarning = undefined;
@@ -222,6 +240,7 @@ export class SessionProjection {
         this.bind(row.data, row.conversationId);
         return;
       case "importCompleted":
+        this.setImporting(false);
         this.importedLeg = true;
         this.firstDraftTurn = false;
         return;
@@ -235,7 +254,7 @@ export class SessionProjection {
         this.restoredWithoutHistory =
           row.data.historyState === "unavailable" ||
           (row.data.historyState === "empty" && !!this.binding);
-        this.historyReloadPending = row.data.historyState === "loading";
+        this.setImporting(row.data.historyState === "loading");
         this.historyFailure = row.data.error
           ? new ACPError(row.data.error)
           : row.data.historyState === "corrupt" || row.data.loadState === "failed"
@@ -253,6 +272,7 @@ export class SessionProjection {
         this.legs.set(row.data.handoffId, row.data);
         this.rebuildPrefix();
         m.reset();
+        this.titleParsed = false;
         this.publish();
         return;
       case "historyRebased":

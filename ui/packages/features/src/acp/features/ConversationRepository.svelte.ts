@@ -357,11 +357,6 @@ export class ACPConversationRepositoryWriter {
     this.applyConversations(conversations);
   }
 
-  async archivedConversations(): Promise<ACPNavConversation[]> {
-    const state = await camberAcpNavList({});
-    return (state.conversations ?? []).filter((conversation) => conversation.archived);
-  }
-
   publicAPI(): ACPConversationRepository {
     return this as ACPConversationRepository;
   }

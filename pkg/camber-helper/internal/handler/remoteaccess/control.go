@@ -163,7 +163,7 @@ func (l *SessionLog) PollBetweenRedacted(agent, session, cursor, end string, red
 	if !out.HasMore {
 		last = upper
 	}
-	out.Cursor = l.CursorAt(agent, session, l.epoch, last)
+	out.Cursor = l.cursorAt(agent, session, last)
 	out.NextCursor = out.Cursor
 	return out, nil
 }
@@ -173,7 +173,7 @@ func (l *SessionLog) ControlCursor(agent, session string) string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	entry := l.peekLocked(agent, session)
-	return l.CursorAt(agent, session, l.epoch, entry.seq)
+	return l.cursorAt(agent, session, entry.seq)
 }
 
 // TurnCursor captures the boundary before the latest UI- or CLI-started turn.
@@ -181,7 +181,7 @@ func (l *SessionLog) TurnCursor(agent, session string) string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	entry := l.peekLocked(agent, session)
-	return l.CursorAt(agent, session, l.epoch, max(0, entry.turnStartSeq-1))
+	return l.cursorAt(agent, session, max(0, entry.turnStartSeq-1))
 }
 
 // CursorEpochCurrent distinguishes process restarts from ordinary bounded
@@ -200,9 +200,9 @@ func (l *SessionLog) CursorEpochCurrent(cursor string) bool {
 	return c.Epoch == l.epoch
 }
 
-// CursorAt encodes a boundary captured by the ACP proxy's serialized event queue.
-func (l *SessionLog) CursorAt(agent, session, epoch string, seq int64) string {
-	raw, _ := json.Marshal(controlCursor{Agent: agent, Session: session, Epoch: epoch, Seq: seq})
+// cursorAt encodes a boundary captured by the ACP proxy's serialized event queue.
+func (l *SessionLog) cursorAt(agent, session string, seq int64) string {
+	raw, _ := json.Marshal(controlCursor{Agent: agent, Session: session, Epoch: l.epoch, Seq: seq})
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 

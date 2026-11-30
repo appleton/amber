@@ -90,8 +90,7 @@ export interface ACPSessionCancelOptions {
   sendQueuedPrompt?: boolean;
 }
 
-export type ACPSessionSendCoreArgs = [
-  gen: number,
+export type ACPSessionSendArgs = [
   text: string,
   sandboxDefinitionId: string | undefined,
   newSessionMeta?: Record<string, unknown>,

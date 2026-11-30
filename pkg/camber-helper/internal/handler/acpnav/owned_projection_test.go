@@ -384,3 +384,44 @@ func TestOwnedProjectionImportMetadataKeepsRecency(t *testing.T) {
 	assert.Equal(t, originalTime, updated)
 	assert.JSONEq(t, `{"processes":["Read replayed file"],"explored":["doc.md"],"edited":[]}`, metadata)
 }
+
+func TestOwnedCreateWhileStreaming(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0700))
+	s := projectionFile(t, filepath.Join(dir, "nav.db"))
+	defer s.store.Close()
+	s.SetOwnedProjectionHooks(OwnedProjectionHooks{})
+	create := func(id string) error {
+		if err := s.store.UpsertConversation(ctx, methods.ACPNavConversation{
+			ID: id, WorkspacePath: "/project", AgentServer: "agent", SessionID: id,
+		}); err != nil {
+			return err
+		}
+		if err := s.EnrollOwned(ctx, id, nil); err != nil {
+			return err
+		}
+		return s.SetConversationConfig(ctx, id, "agent", id, json.RawMessage(`{}`), nil)
+	}
+	require.NoError(t, create("stream"))
+	done := make(chan error, 1)
+	go func() {
+		for range 160 {
+			err := s.OwnedWrite(ctx, "stream", func(tx *OwnedTx) error {
+				_, err := tx.Append("userMessage", methods.ConversationUserMessage{Text: "chunk"})
+				return err
+			})
+			if err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	for i := range 80 {
+		if !assert.NoError(t, create("chat-"+strconv.Itoa(i))) {
+			break
+		}
+	}
+	require.NoError(t, <-done)
+}

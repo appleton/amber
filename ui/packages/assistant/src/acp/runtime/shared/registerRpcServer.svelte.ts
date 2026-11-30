@@ -39,7 +39,7 @@ export function registerRpcServer({
       appState,
       repositories.acpContextRepo,
       repositories.assistantTerminals,
-      repositories.acpRepo.publicAPI(),
+      repositories.acpRepo,
       () => repositories.acpRepo.getSessionByConversationId(getActiveConversationId()),
       theme,
       repositories.acpProjectRepo,

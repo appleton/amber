@@ -328,18 +328,10 @@ export class AcpSidebarController {
         readOnly: true,
       };
     }
-    const load = this.repo.loadSessionRecord(
-      session.sessionId,
-      sessionCwd,
-      [],
-      seedInfo,
-      agentServer,
-      {
-        fallbackCwds,
-        ...(openOptions.readOnly === true ? { readOnlyInspection: true } : {}),
-        ...(isACPChatConversation(session) ? { isChat: true } : {}),
-      },
-    );
+    const load = this.repo.loadSessionRecord(session.sessionId, sessionCwd, seedInfo, agentServer, {
+      ...(openOptions.readOnly === true ? { readOnlyInspection: true } : {}),
+      ...(isACPChatConversation(session) ? { isChat: true } : {}),
+    });
     this.options.setActiveConversationId?.(session.id);
     if (this.shouldMarkRead()) {
       this.repo.clearUnread(session.sessionId, agentServer);
@@ -360,11 +352,7 @@ export class AcpSidebarController {
     }
   }
 
-  async loadSessionPreview(
-    session: ACPConversationSummary,
-    cwd: string,
-    fallbackCwds: string[] = [],
-  ): Promise<string> {
+  async loadSessionPreview(session: ACPConversationSummary, cwd: string): Promise<string> {
     if (!session.sessionId) return session.id;
 
     const agentServer = this.getSessionAgentServer(session);
@@ -378,11 +366,9 @@ export class AcpSidebarController {
     const loadedSession = await this.repo.loadSessionRecord(
       session.sessionId,
       cwd,
-      [],
       seedInfo,
       agentServer,
       {
-        fallbackCwds,
         readOnlyInspection: true,
         ...(isACPChatConversation(session) ? { isChat: true } : {}),
       },

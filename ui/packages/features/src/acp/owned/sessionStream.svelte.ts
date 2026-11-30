@@ -11,6 +11,8 @@ export class SessionStream {
   #store = "";
   #closed = false;
   #head = 0;
+  #caughtUp = false;
+  loadingHistory = $state(false);
   #corrupt = false;
   #activated = false;
   #disposers: (() => void)[] = [];
@@ -23,6 +25,7 @@ export class SessionStream {
     private port: SessionTransport,
     readonly conversationId: string,
     private reduce: (event: ConversationEventV2, live: boolean) => void,
+    private finishReplay: () => void,
     private reset: () => void,
   ) {}
 
@@ -52,9 +55,7 @@ export class SessionStream {
     }
     const store = this.port.storeId;
     if (this.#store && this.#store !== store) {
-      this.#badCursor = null;
-      this.reset();
-      this.cursor = 0;
+      this.restartHistory();
     }
     this.#store = store;
     this.error = null;
@@ -89,6 +90,10 @@ export class SessionStream {
       )
         throw new Error("Invalid subscription page");
       this.#head = page.headSeq;
+      // A short resume keeps the mounted transcript, including an empty draft.
+      this.loadingHistory =
+        this.cursor < this.#head &&
+        (this.loadingHistory || !this.#caughtUp || this.#head - this.cursor > 128);
       for (const event of page.events) {
         if (event.seq > this.#head) throw new Error("Event beyond page head");
         await this.apply(subscriptionId, event);
@@ -98,14 +103,13 @@ export class SessionStream {
       await this.port.methods.activateSubscription({ subscriptionId });
       if (this.#id !== subscriptionId) return;
       this.#activated = true;
+      if (this.cursor >= this.#head) this.#caughtUp = true;
       this.update();
       this.publishPresence();
     } catch (error) {
       if (subscriptionId !== this.#id) return;
       if (ownedErrorReason(error) === "CURSOR_AHEAD" && this.cursor > 0) {
-        this.reset();
-        this.cursor = 0;
-        this.#badCursor = null;
+        this.restartHistory();
         await this.connect();
         return;
       }
@@ -119,6 +123,14 @@ export class SessionStream {
   }
 
   #badCursor: number | null = null;
+  private restartHistory() {
+    this.#badCursor = null;
+    this.#caughtUp = false;
+    this.loadingHistory = true;
+    this.reset();
+    this.cursor = 0;
+  }
+
   private async recover(id: string, error: unknown) {
     if (id !== this.#id) return;
     if (this.#badCursor !== this.cursor) {
@@ -126,6 +138,8 @@ export class SessionStream {
       await this.connect();
       return;
     }
+    this.finishReplay();
+    this.loadingHistory = false;
     this.#corrupt = true;
     this.error = new Error(
       `${this.conversationId} seq ${this.cursor + 1}: ${error instanceof Error ? error.message : String(error)}`,
@@ -151,9 +165,7 @@ export class SessionStream {
     if (event.seq <= this.cursor) return;
     if (event.seq !== this.cursor + 1) throw new Error("Gap in history");
     if (!sessionRowKinds.has(event.kind)) {
-      this.cursor = event.seq;
-      this.#badCursor = null;
-      this.update();
+      this.advance(event.seq);
       return;
     }
     let data: unknown = event.data;
@@ -167,7 +179,16 @@ export class SessionStream {
       if (id !== this.#id) return;
     }
     this.reduce({ ...event, data } as ConversationEventV2, event.seq > this.#head);
-    this.cursor = event.seq;
+    this.advance(event.seq);
+  }
+
+  private advance(seq: number) {
+    this.cursor = seq;
+    if (seq === this.#head) {
+      this.#caughtUp = true;
+      this.finishReplay();
+      this.loadingHistory = false;
+    }
     this.#badCursor = null;
     this.update();
   }

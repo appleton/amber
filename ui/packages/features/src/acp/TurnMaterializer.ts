@@ -118,6 +118,23 @@ export class TurnMaterializer {
     }
   }
 
+  // A resume may extend a message or update an existing tool call while its
+  // previous version is still on screen. Those two reducers mutate in place.
+  detachPublishedEvents(): void {
+    this._events = this._events.map((event) => {
+      switch (event.eventKind) {
+        case "agent_message":
+        case "agent_thought":
+        case "user_message":
+          return { ...event, content: [...event.content] };
+        case "tool_call":
+          return { ...event };
+        default:
+          return event;
+      }
+    });
+  }
+
   reset(): void {
     this._events = [];
     this._plan = null;

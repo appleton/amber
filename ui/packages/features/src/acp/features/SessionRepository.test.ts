@@ -928,7 +928,7 @@ describe("first prompt and terminal events", () => {
       f.repo.emitter.addEventListener(ACP_SESSION_NEW_EVENT, created);
       f.repo.emitter.addEventListener(ACP_SESSION_TURN_COMPLETED_EVENT, completed);
       const draft = f.repo.createSession("/repo", "codex", "a");
-      const result = draft.serialize((gen) => draft.sendCore(gen, "first", undefined));
+      const result = draft.send("first", undefined);
       await vi.waitFor(() => expect(created).toHaveBeenCalledOnce());
       expect(created.mock.calls[0]?.[0].detail).toMatchObject({
         conversationId: "a",
@@ -958,7 +958,7 @@ describe("first prompt and terminal events", () => {
           data: { error: "API request failed with status 401" },
         }),
       );
-      expect(await s.serialize((gen) => s.sendCore(gen, "hello", undefined))).toBeNull();
+      expect(await s.send("hello", undefined)).toBeNull();
       expect(f.repo.agents.authRequiredForAgent("codex")).toBe(true);
       expect(s.promptError).toBeNull();
       expect(s.sessionId).toBe(bound ? "session-a" : null);
@@ -986,7 +986,7 @@ describe("first prompt and terminal events", () => {
           embeddedContext: embedded,
         });
         const s = f.repo.createSession("/repo", agent, "a");
-        const sending = s.serialize((gen) => s.sendCore(gen, text, undefined));
+        const sending = s.send(text, undefined);
         await vi.waitFor(() => expect(f.started).toHaveBeenCalledTimes(1));
         f.completeTurn();
         await sending;
@@ -1017,7 +1017,7 @@ describe("first prompt and terminal events", () => {
             "camber/acpNav/getProjectSettings",
             expect.anything(),
           );
-        const next = s.serialize((gen) => s.sendCore(gen, "again", undefined));
+        const next = s.send("again", undefined);
         await vi.waitFor(() => expect(f.started).toHaveBeenCalledTimes(2));
         f.completeTurn();
         await next;
@@ -1099,7 +1099,6 @@ it("publishes every signal for a running child once, before and after attaching"
   const load = f.repo.loadSessionRecord(
     "session-a",
     "/repo",
-    [],
     { conversationId: "a", title: "Child" },
     "codex",
   );
@@ -1138,7 +1137,6 @@ it.each([
   const s = await f.repo.loadSessionRecord(
     "session-a",
     "/repo",
-    [],
     { conversationId: "a", title: "Initial prompt" },
     "devin",
   );
@@ -1553,7 +1551,6 @@ it("opens a pre-upgrade conversation by its existing nav ID, with its restored c
   const s = await f.repo.loadSessionRecord(
     "old-provider-id",
     "/repo",
-    [],
     { title: "Existing conversation", updatedAt: times },
     "codex",
   );

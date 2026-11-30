@@ -119,7 +119,7 @@ export CAMBER_HELPER_BIN="$camber_test_dir/camber-helper"
 go build -tags=fts5 -o "$CAMBER_HELPER_BIN" ./cmd/camber-helper
 go test -tags=fts5,integration -count=1 ./pkg/camber-helper/internal/handler/... ./pkg/camber-cli \
   -run '^Test(Owned|DesktopUpgrade|InitializeAlwaysElectsConversationWriter|PairedRejectsIncompatibleConversationVersion|Standalone(V1Exchange|RejectsExplicitDesktopSource)|AttachEndToEnd)'
-CAMBER_PARITY_HELPER_TEST=owned go test -tags=fts5 -count=1 -v ./pkg/camber-helper/internal/handler/ownedwriter ./pkg/camber-cli/testdata/owned-agent
+CAMBER_FIXTURE_HELPER_TEST=1 go test -tags=fts5 -count=1 -v ./pkg/camber-helper/internal/handler/ownedwriter ./pkg/camber-cli/testdata/owned-agent
 ```
 
 The [CamberQA README](../../ui/packages/camberqa/README.md#headless-conversation-checks)

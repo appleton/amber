@@ -15,7 +15,6 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
-	"github.com/mattn/go-sqlite3"
 	"github.com/tliron/glsp"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2"
@@ -181,9 +180,8 @@ func (d *ownedDriver) checkWrite(err error) error {
 		return err
 	}
 	d.faultOnce.Do(func() {
-		var sqlite sqlite3.Error
 		var fault error = &jsonrpc2.WireError{Code: -32603, Message: "Owned storage failed; restart and recover before issuing commands"}
-		if errors.Is(err, acpnav.ErrOwnedStorageFull) || errors.As(err, &sqlite) && sqlite.Code == sqlite3.ErrFull {
+		if errors.Is(acpnav.OwnedStorageError(err), acpnav.ErrOwnedStorageFull) {
 			fault = ownedError("STORAGE_FULL", "Owned storage is full")
 		}
 		d.cancel(fault)

@@ -12,16 +12,3 @@ type ControlDispatchParams struct {
 	// per-prompt host context. Absent or unknown tokens prove nothing.
 	CallerToken string `json:"callerToken,omitempty" doc:"Caller token from the issuing conversation's Camber host context"`
 }
-
-// ControlObservedTurn describes a retained helper-owned turn independently of
-// which surface started it or which turn is currently running in the session.
-type ControlObservedTurn struct {
-	TurnID   string
-	Status   string
-	Epoch    string
-	StartSeq int64
-	EndSeq   int64
-	Finished bool
-	Result   *ACPPromptOutput
-	Error    string
-}

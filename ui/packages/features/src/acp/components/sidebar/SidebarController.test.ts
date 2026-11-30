@@ -40,7 +40,7 @@ describe("AcpSidebarController", () => {
       };
 
       render(SidebarControllerAgentHarness, {
-        props: { repo: repo.publicAPI(), summary },
+        props: { repo: repo, summary },
       });
       expect(screen.getByTestId("sidebar-agent")).toHaveTextContent(DEFAULT_AGENT_SERVER);
 

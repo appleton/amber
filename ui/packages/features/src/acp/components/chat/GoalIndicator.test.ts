@@ -174,7 +174,7 @@ describe("GoalIndicator", () => {
         controlMethod: CODEX_GOAL_CONTROL_METHOD,
         createdAt: 1,
       });
-      render(Harness, { props: { repo: repo.publicAPI() } });
+      render(Harness, { props: { repo: repo } });
 
       await fireEvent.click(
         screen.getByRole("button", { name: "Goal, Active: Finish the migration" }),

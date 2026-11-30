@@ -2430,8 +2430,7 @@ function makeSessionRepo(overrides: Record<string, any> = {}): any {
     retryAfterError: () => repo.retryAfterError(),
     setConfigOption: (configId: string, value: string) => repo.setConfigOption(configId, value),
     togglePlanMode: () => repo.togglePlanMode(),
-    serialize: (operation: (generation: number) => Promise<string | null>) => operation(0),
-    sendCore: vi.fn().mockResolvedValue(null),
+    send: vi.fn().mockResolvedValue(null),
   };
 
   repo.getSessionByConversationId = vi.fn((conversationId: string | null | undefined) =>

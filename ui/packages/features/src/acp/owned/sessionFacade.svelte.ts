@@ -110,7 +110,6 @@ export class OwnedChatSession implements PublicSession {
   private opened = false;
   private openTask: Promise<void> | null = null;
   private closed = false;
-  private generation = 0;
   private serial = Promise.resolve();
   private priority: { id: string } | null = null;
   private pending = new SvelteMap<string, ACPPendingConfigOption>();
@@ -125,6 +124,7 @@ export class OwnedChatSession implements PublicSession {
   private uncertain: (() => Promise<void>) | null = null;
   private attempts = new Map<string, { turn: string | null; ended: boolean; queued: boolean }>();
   private intent: ConversationOpen["intent"];
+  private retryingOpen = $state(false);
   private busyRetry?: ReturnType<typeof setTimeout>;
   private expectedAgent?: string;
   constructor(
@@ -142,6 +142,10 @@ export class OwnedChatSession implements PublicSession {
       services.port,
       input.conversationId,
       (row, live) => this.reduce(row, live),
+      () => {
+        this.model.finishReplay();
+        this.staging?.finishReplay();
+      },
       () => {
         this.model.dispose();
         this.staging?.dispose();
@@ -180,7 +184,7 @@ export class OwnedChatSession implements PublicSession {
       lastEcho &&
       (row.data.commandId === lastEcho.messageId ||
         ("messageId" in row.data && row.data.messageId === lastEcho.messageId));
-    model.reduce(row, live && !this.staging, confirmsEcho ? this.echoes : undefined);
+    model.reduce(row, live && !this.staging, confirmsEcho ? this.echoes : undefined, !live);
     if (confirmsEcho) this.echoes = [];
 
     if (row.kind === "sessionState") {
@@ -311,7 +315,7 @@ export class OwnedChatSession implements PublicSession {
     this.openTask = this.performOpen()
       .catch((e) => {
         if (ownedErrorReason(e) === "BUSY" && !this.closed) {
-          this.model.historyReloadPending = true;
+          this.retryingOpen = true;
           clearTimeout(this.busyRetry);
           this.busyRetry = setTimeout(() => {
             if (!this.closed) void this.reopen().catch(() => {});
@@ -357,6 +361,7 @@ export class OwnedChatSession implements PublicSession {
     if (this.model.binding) this.intent = this.intent === "inspect" ? "inspect" : "view";
     if (!this.model.binding && reply.binding) this.model.bind(reply.binding, this.conversationId);
     if (this.model.lastStateSeq <= beforeOpen) {
+      this.model.setImporting(reply.state.historyState === "loading");
       this.model.readOnly = reply.readOnly;
       this.model.supportsSteer = reply.state.capabilities.steer;
       this.suspended = reply.state.loadState === "idle";
@@ -375,7 +380,7 @@ export class OwnedChatSession implements PublicSession {
     }
     this.opened = generation === this.providerGeneration;
     clearTimeout(this.busyRetry);
-    this.model.historyReloadPending = false;
+    this.retryingOpen = false;
   }
   async reopen(intent = this.intent) {
     if (this.localDebug) return;
@@ -422,7 +427,8 @@ export class OwnedChatSession implements PublicSession {
     const err = this.stream.error ?? this.openError ?? this.model.historyFailure;
     if (err) return failure(err);
     // Saving a local draft while typing leaves the composer mounted.
-    if (this.setup || (this.opening && this.intent !== "draft")) return loading;
+    if (this.blockingHistory || this.setup || (this.opening && this.intent !== "draft"))
+      return loading;
     if (!this.sessionId) return this.promptError ? failure(this.promptError.error) : waiting;
     return success({
       sessionId: this.sessionId,
@@ -481,7 +487,11 @@ export class OwnedChatSession implements PublicSession {
   get compacting() {
     return this.model.compacting;
   }
+  private get blockingHistory() {
+    return this.stream.loadingHistory || this.model.historyReloadPending;
+  }
   get events(): PublicSession["events"] {
+    if (this.blockingHistory) return [];
     const staged = this.pendingHandoff;
     const events = staged
       ? [
@@ -548,14 +558,13 @@ export class OwnedChatSession implements PublicSession {
     return this.model.restoredWithoutHistory;
   }
   get historyReloadPending() {
-    return this.model.historyReloadPending;
+    return this.retryingOpen || this.model.historyReloadPending;
   }
   get queuedPrompts() {
     return this.model.queuedPrompts;
   }
-  serialize<T>(fn: (gen: number) => Promise<T>): Promise<T> {
-    const gen = this.generation;
-    const result = this.serial.then(() => fn(gen));
+  send(...args: Parameters<PublicSession["send"]>) {
+    const result = this.serial.then(() => this.sendCore(...args));
     this.serial = result.then(
       () => {},
       () => {},
@@ -587,22 +596,14 @@ export class OwnedChatSession implements PublicSession {
       throw new Error("Invalid command receipt");
     await this.stream.waitFor(() => this.stream.cursor >= ack.seq, signal);
   }
-  async sendCore(
-    gen: number,
+  private async sendCore(
     text: string,
     sandboxDefinitionId: string | undefined,
     newSessionMeta?: Record<string, unknown>,
     cwd = "",
     content = textPromptContent(text),
   ): Promise<string | null> {
-    if (
-      gen !== this.generation ||
-      this.closed ||
-      this.localDebug ||
-      this.model.readOnly ||
-      this.stream.error
-    )
-      return null;
+    if (this.closed || this.localDebug || this.model.readOnly || this.stream.error) return null;
     const draft = !this.sessionId;
     const displayContent = withoutHostContextBlocks(content);
     const failed = this.promptError;
@@ -1141,7 +1142,6 @@ export class OwnedChatSession implements PublicSession {
     this.attempts.clear();
     this.uncertain = null;
     this.closed = true;
-    this.generation++;
     this.stream.close();
   }
 }

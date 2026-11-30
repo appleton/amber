@@ -1,7 +1,6 @@
 import type {
   AvailableCommand,
   ContentBlock,
-  McpServer,
   PermissionOptionId,
   Plan,
   SessionConfigOption,
@@ -33,7 +32,7 @@ import type {
   ACPQueuedPrompt,
   ACPSessionCancelOptions,
   ACPSessionLoadState,
-  ACPSessionSendCoreArgs,
+  ACPSessionSendArgs,
 } from "./types";
 
 export type PublicAgentRepository = Pick<ACPAgentRepository, keyof ACPAgentRepository>;
@@ -112,8 +111,7 @@ export interface PublicSession {
   clearGoal(): Promise<void>;
   pendingConfigOption(configId: string): ACPPendingConfigOption | null;
   setGoal(goal: ACPGoalState | null): void;
-  serialize<T>(fn: (gen: number) => Promise<T>): Promise<T>;
-  sendCore(...args: ACPSessionSendCoreArgs): Promise<string | null>;
+  send(...args: ACPSessionSendArgs): Promise<string | null>;
   readonly persisted?: boolean;
   readonly isRemoteWorking?: boolean;
   readonly pendingHandoff: { targetAgentServer: string } | null;
@@ -162,16 +160,13 @@ export interface PublicSessionRepository {
   loadSessionRecord(
     sessionId: SessionId,
     cwd: string,
-    mcpServers: McpServer[],
     seedInfo: Partial<ACPResolvedSessionInfo> | undefined,
     agentServer: string,
     options?: {
-      fallbackCwds?: string[];
       isChat?: boolean;
       readOnlyInspection?: boolean;
     },
   ): Promise<PublicSession | null>;
   loadDebugDump(entries: unknown, agentServer: string): Promise<PublicSession>;
   promptingSessionsForAgent(agentServer: string): PublicSession[];
-  publicAPI(): PublicSessionRepository;
 }

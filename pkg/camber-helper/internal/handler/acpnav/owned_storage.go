@@ -88,14 +88,14 @@ func OpenOwnedPeer(ctx context.Context, path string) (*Store, error) {
 	params := navOpenParams()
 	params.Set("mode", "rw")
 	u := url.URL{Scheme: "file", Path: path, RawQuery: params.Encode()}
-	db, err := sql.Open("sqlite3", u.String())
+	s, err := openNavStore(u.String())
 	if err != nil {
 		return nil, err
 	}
-	if err := db.PingContext(ctx); err != nil {
-		return nil, errors.Join(err, db.Close())
+	if err := s.db.PingContext(ctx); err != nil {
+		return nil, errors.Join(err, s.Close())
 	}
-	return newNavStore(db), nil
+	return s, nil
 }
 
 // OwnedStoreID identifies the history behind a subscription cursor across restarts.

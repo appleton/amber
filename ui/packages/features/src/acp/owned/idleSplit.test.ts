@@ -24,7 +24,7 @@ it("keeps a suspended archive preview read-only across another split claim", asy
   const f = ownedSessionFixture();
   try {
     const inspect = () =>
-      f.repo.loadSessionRecord("session-a", "/repo", [], { conversationId: "a" }, "codex", {
+      f.repo.loadSessionRecord("session-a", "/repo", { conversationId: "a" }, "codex", {
         readOnlyInspection: true,
       });
     const preview = await inspect();

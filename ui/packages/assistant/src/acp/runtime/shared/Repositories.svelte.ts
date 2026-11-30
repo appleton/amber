@@ -147,7 +147,7 @@ export class Repositories {
       isClaudeAgent: claude,
       status: this.acpConversationStatusRepo.publicAPI(),
     });
-    this.acpRepo = setACPRepositoryContext(repo.publicAPI());
+    this.acpRepo = setACPRepositoryContext(repo);
     this.acpConnectionPool = createOwnedConnectionPoolHandle(debug);
     const refreshAgent = (agent: string, revision?: number) => {
       void agents

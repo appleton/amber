@@ -12,8 +12,8 @@ import (
 	"github.com/tliron/glsp"
 )
 
-func (sessions *OwnedSessions) poll(ctx context.Context, a Args, command string, g *glsp.Context) (any, error) {
-	s := sessions.s
+func (d *OwnedSessions) poll(ctx context.Context, a Args, command string, g *glsp.Context) (any, error) {
+	s := d.s
 	deadline := time.Now().Add(time.Duration(a.WaitMs) * time.Millisecond)
 	for {
 		var wake <-chan struct{}
@@ -24,7 +24,7 @@ func (sessions *OwnedSessions) poll(ctx context.Context, a Args, command string,
 		if err != nil {
 			return nil, err
 		}
-		v, page, running, owned, err := sessions.cliPollPage(ctx, v, a, command)
+		v, page, running, owned, err := d.cliPollPage(ctx, v, a, command)
 		if err != nil {
 			return nil, err
 		}

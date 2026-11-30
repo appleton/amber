@@ -13,6 +13,87 @@ function deferred<T>() {
 }
 
 describe("owned repository and pane", () => {
+  it("publishes a paged transcript once at the subscribe head, then publishes live rows", async () => {
+    const f = fixture();
+    for (let i = 0; i < 132; i++) f.message(String(i), "history");
+    const subscribe = f.methods.subscribeV2.getMockImplementation()!;
+    const page = deferred<ConversationSubscriptionV2>();
+    f.methods.subscribeV2.mockImplementationOnce(async (params) => {
+      const full = await subscribe(params);
+      page.resolve(full);
+      return { ...full, events: full.events.slice(0, 128) };
+    });
+    const opening = f.open();
+    const full = await page.promise;
+    const s = f.repo.getSessionByConversationId("a")!;
+    const initialEvents = s.model.events;
+    await s.stream.waitFor(() => s.stream.cursor === 128);
+    expect(s.loadState.status).toBe("loading");
+    expect(s.model.events).toBe(initialEvents);
+    for (const event of full.events.slice(128)) {
+      for (const listener of f.listeners) listener({ subscriptionId: full.subscriptionId, event });
+      await s.stream.waitFor(() => s.stream.cursor === event.seq);
+      if (event.seq < full.headSeq) expect(s.model.events).toBe(initialEvents);
+    }
+    await opening;
+    expect(s.events).toHaveLength(132);
+    for (const count of [133, 134]) {
+      f.message(String(count), "live");
+      await s.stream.waitFor(() => s.stream.cursor === count);
+      expect(s.events).toHaveLength(count);
+    }
+    f.repo.dispose();
+  });
+
+  it("keeps the rendered pane mounted through a short resume", async () => {
+    const f = fixture();
+    const chunk = (text: string) =>
+      f.append("acp", {
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "session-a",
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+        },
+      });
+    chunk("first");
+    const s = (await f.open())!;
+    const original = s.events;
+    await f.methods.unsubscribe(f.methods.subscribeV2.mock.calls[0]![0]);
+    chunk(" extended");
+    f.message("second", "second");
+    let intermediate: unknown;
+    const head = s.stream.waitFor(() => {
+      if (s.stream.cursor === 2)
+        intermediate = { status: s.loadState.status, text: JSON.stringify(s.events) };
+      return s.stream.cursor === 3;
+    });
+    const resume = s.stream.connect();
+    expect(s.loadState.status).toBe("success");
+    await head;
+    expect(intermediate).toEqual({ status: "success", text: JSON.stringify(original) });
+    expect(JSON.stringify(original)).not.toContain("extended");
+    expect(JSON.stringify(s.events)).toContain("extended");
+    await resume;
+    expect(s.events).toHaveLength(2);
+    f.repo.dispose();
+  });
+
+  it("waits for an ongoing history import after reaching the subscribe head", async () => {
+    const f = fixture();
+    const state = { legId: "leg", loadState: "ready", capabilities: {}, readOnly: false };
+    f.append("sessionState", { ...state, historyState: "loading" });
+    f.message("first", "imported");
+    const s = (await f.open())!;
+    expect(s.loadState.status).toBe("loading");
+    expect(s.events).toHaveLength(0);
+    const ready = f.append("sessionState", { ...state, historyState: "ready" });
+    await s.stream.waitFor(() => s.stream.cursor === ready);
+    expect(s.loadState.status).toBe("success");
+    expect(s.events).toHaveLength(1);
+    f.repo.dispose();
+  });
+
   it.each(["saved", "other"])(
     "reconciles the Codex resume warning against provider model %s",
     async (model) => {
@@ -379,7 +460,7 @@ describe("owned repository and pane", () => {
   it("promotes an inspected conversation once and keeps its writable pane when another preview opens", async () => {
     const f = fixture();
     const inspect = () =>
-      f.repo.loadSessionRecord("session-a", "/repo", [], { conversationId: "a" }, "codex", {
+      f.repo.loadSessionRecord("session-a", "/repo", { conversationId: "a" }, "codex", {
         readOnlyInspection: true,
       });
     const preview = await inspect();
