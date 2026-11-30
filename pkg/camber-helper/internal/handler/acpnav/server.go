@@ -2,6 +2,7 @@ package acpnav
 
 import (
 	"context"
+	"crypto/cipher"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/tliron/glsp"
 
@@ -19,13 +21,16 @@ import (
 )
 
 type Server struct {
-	ownedWakeMu      sync.Mutex
-	ownedWake        chan struct{}
-	store            *Store
-	agentServerStore AgentServerStore
-	stateFilter      func(methods.ACPNavState) methods.ACPNavState
-	mu               sync.Mutex
-	liveStatuses     map[string]methods.ACPNavConversationLiveStatus
+	projectionHooks   atomic.Pointer[OwnedProjectionHooks]
+	ownedProjections  atomic.Bool
+	ownedUploadCipher cipher.AEAD
+	ownedWakeMu       sync.Mutex
+	ownedWake         chan struct{}
+	store             *Store
+	agentServerStore  AgentServerStore
+	stateFilter       func(methods.ACPNavState) methods.ACPNavState
+	mu                sync.Mutex
+	liveStatuses      map[string]methods.ACPNavConversationLiveStatus
 	// activeSessions tracks which conversations each client connection is
 	// currently viewing, keyed by client origin (methods.ClientOriginFromContext)
 	// then by live-status key. A conversation counts as watched — so a
@@ -52,6 +57,9 @@ func (s *Server) SetStore(store *Store) {
 		_ = s.store.Close()
 	}
 	s.store = store
+	s.ownedProjections.Store(false)
+	s.projectionHooks.Store(nil)
+	s.ownedUploadCipher = nil
 	s.applyArchivedSessionCloser()
 	if s.agentServerStore == nil {
 		s.agentServerStore = store
@@ -576,6 +584,10 @@ func (s *Server) UpdateConversationTitle(ctx context.Context, gCtx *glsp.Context
 	if s.store == nil {
 		return sql.ErrConnDone
 	}
+	if s.ownedProjections.Load() {
+		// Agent title changes now commit with the original v2 frame.
+		return nil
+	}
 	changed, err := s.store.UpdateConversationTitle(ctx, agentServer, sessionID, title)
 	if err != nil || !changed {
 		return err
@@ -921,6 +933,11 @@ func (s *Server) listWithLiveStatus(ctx context.Context) (methods.ACPNavState, e
 		return methods.ACPNavState{}, err
 	}
 	state = s.overlayLiveStatus(state)
+	if s.ownedProjections.Load() {
+		if err := s.ownedNavStatuses(ctx, state); err != nil {
+			return methods.ACPNavState{}, err
+		}
+	}
 	if s.stateFilter != nil {
 		state = s.stateFilter(state)
 	}

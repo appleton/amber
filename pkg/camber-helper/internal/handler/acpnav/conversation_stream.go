@@ -1,6 +1,7 @@
 package acpnav
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -25,6 +26,9 @@ type OwnedTx struct {
 	ctx                context.Context
 	tx                 *sql.Tx
 	id                 string
+	hydrate            bool
+	hooks              *OwnedProjectionHooks
+	changedAgent       string
 	controlLinkChanged bool
 	appended           bool
 }
@@ -114,7 +118,7 @@ func (s *Server) ownedHeadPage(ctx context.Context, id string, after int64, limi
 		return 0, nil, err
 	}
 	defer tx.Rollback()
-	t := OwnedTx{ctx: ctx, tx: tx, id: id}
+	t := OwnedTx{ctx: ctx, tx: tx, id: id, hooks: s.projectionHooks.Load(), hydrate: s.ownedProjections.Load()}
 	if err := t.requireMember(includeArchived); err != nil {
 		return 0, nil, err
 	}
@@ -189,6 +193,11 @@ func (t *OwnedTx) HeadPage(after int64, limit int) (int64, []methods.Conversatio
 			return 0, nil, err
 		}
 		event.Data = raw
+		if t.hydrate {
+			if err := t.HydrateOwnedEvent(&event); err != nil {
+				return head, nil, err
+			}
+		}
 		events = append(events, event)
 	}
 	return head, events, rows.Err()
@@ -205,6 +214,23 @@ func (t *OwnedTx) Append(kind string, data any) (int64, error) {
 		RETURNING seq`, t.id, time.Now().UTC().Format(time.RFC3339Nano), kind, raw, t.id).Scan(&seq)
 	if err == nil {
 		t.appended = true
+		if t.hooks != nil {
+			if kind == "acp" && bytes.Contains(raw, []byte("available_commands_update")) {
+				var agent string
+				err = t.tx.QueryRowContext(t.ctx, "SELECT agent_server FROM conversations WHERE id=?", t.id).Scan(&agent)
+				if err != nil {
+					return seq, err
+				}
+				changed, err := t.hooks.SessionCommands(t, t.id, normalizeAgentServerName(agent), raw)
+				if err != nil {
+					return seq, err
+				}
+				if changed {
+					t.changedAgent = normalizeAgentServerName(agent)
+				}
+			}
+			err = t.ApplyOwnedAppend(kind, seq, raw, kind == "turnEnded" && t.hooks.CompletionViewed(t.id))
+		}
 	}
 	return seq, err
 }
@@ -275,12 +301,15 @@ func (s *Server) withOwnedTx(ctx context.Context, id string, fn func(*OwnedTx) e
 	if _, err := tx.ExecContext(ctx, `UPDATE owned_conversations SET conversation_id=conversation_id WHERE 0`); err != nil {
 		return err
 	}
-	t := OwnedTx{ctx: ctx, tx: tx, id: id}
+	t := OwnedTx{ctx: ctx, tx: tx, id: id, hooks: s.projectionHooks.Load(), hydrate: s.ownedProjections.Load()}
 	if err := fn(&t); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	if t.changedAgent != "" {
+		t.hooks.CommandsCommitted(t.changedAgent)
 	}
 	if t.appended {
 		s.ownedWakeMu.Lock()

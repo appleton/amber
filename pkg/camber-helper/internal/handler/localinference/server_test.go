@@ -399,6 +399,29 @@ func TestStateListsManifestModelOnceWhenAlsoDiscoverable(t *testing.T) {
 	assert.Equal(t, "Custom Repo 4-bit", findModel(t, state.Catalog, "custom/Repo-4bit").Name)
 }
 
+func TestOwnedCatalogWatchesExternalDefaultWithoutWindow(t *testing.T) {
+	s := &Server{configPath: filepath.Join(t.TempDir(), "local-inference.json")}
+	t.Setenv(modelsDirEnv, t.TempDir())
+	observed := make(chan struct{}, 1)
+	t.Setenv(modelEnv, "")
+	s.SetOwnedCatalogNotifier(func() {
+		select {
+		case observed <- struct{}{}:
+		default:
+		}
+	})
+	stop := s.watchModelsDirectory(5 * time.Millisecond)
+	defer func() { require.NoError(t, stop()) }()
+	for _, model := range []string{defaultModelID, "mlx-community/gemma-4-e4b-it-qat-OptiQ-4bit"} {
+		require.NoError(t, s.saveConfig(configFile{DefaultModelID: model}))
+		select {
+		case <-observed:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("writer did not observe local model %s", model)
+		}
+	}
+}
+
 func TestWatchModelsDirectoryNotifiesWhenModelAppearsAndDisappears(t *testing.T) {
 	dir := t.TempDir()
 	s := &Server{configPath: filepath.Join(t.TempDir(), "local-inference.json")}

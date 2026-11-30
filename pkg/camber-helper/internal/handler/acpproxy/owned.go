@@ -2,7 +2,9 @@ package acpproxy
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -30,6 +32,9 @@ func (h *Handler) captureOwnedFrame(agent string, frame []byte) error {
 	}
 	if h.observeOwnedNotification(agent, &msg, frame) {
 		return nil
+	}
+	if g, err := h.OwnedGeneration(agent); err == nil {
+		return g.capture(h, agent, msg.Params.SessionID, msg.Method, frame)
 	}
 	return h.ownedFrame(agent, msg.Params.SessionID, frame)
 }
@@ -77,8 +82,43 @@ func (w ownedPromptWriter) Write(frame []byte) (int, error) {
 		h.mu.Lock()
 		if t := h.promptsInFlight[promptSessionKey{agentServer: w.client.agentServer, sessionID: msg.Params.SessionID}]; t != nil {
 			close(t.promptWritten)
+			key := ownedWriteKey{t.key, t.turnID}
+			if notice, ok := h.ownedLoads.LoadAndDelete(key); ok {
+				close(notice.(chan struct{}))
+			}
 		}
 		h.mu.Unlock()
 	}
 	return n, nil
+}
+
+// WaitOwnedPromptWritten covers the interval between durable v2 admission
+// and Prompt registering the proxy turn. Once registered, the writer signals
+// only after the complete frame reached the same process's stdin.
+func (h *Handler) WaitOwnedPromptWritten(ctx context.Context, agent, session, expected string, returned <-chan struct{}) error {
+	key := promptSessionKey{agentServer: normalizeServerName(agent), sessionID: session}
+	notice := make(chan struct{})
+	gate := ownedWriteKey{key, expected}
+	h.mu.Lock()
+	turn := h.promptsInFlight[key]
+	if turn != nil && turn.turnID == expected {
+		notice = turn.promptWritten
+	} else {
+		h.ownedLoads.Store(gate, notice)
+	}
+	h.mu.Unlock()
+	defer h.ownedLoads.CompareAndDelete(gate, notice)
+	select {
+	case <-notice:
+		return nil
+	case <-returned:
+		return errors.New("target prompt has settled")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+type ownedWriteKey struct {
+	key  promptSessionKey
+	turn string
 }

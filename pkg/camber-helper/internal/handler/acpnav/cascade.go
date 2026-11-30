@@ -4,11 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
 // ArchivedSessionCloser is invoked, best-effort and off the request path, for
@@ -251,4 +254,57 @@ func (s *Store) closeArchivedSessions(ctx context.Context, sessions []archivedSe
 		}
 		wg.Wait()
 	}()
+}
+
+// markOwnedDescendantsRead follows the same links and sidebar grouping as
+// archive and legacy view claims. Child streams keep independent cursors.
+func (t *OwnedTx) markOwnedDescendantsRead() error {
+	group, ok, err := sidebarGroupTx(t.ctx, t.tx, t.id)
+	if err != nil || !ok {
+		return err
+	}
+	children, err := controlChildren(t.ctx, t.tx)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{t.id: true}
+	queue := []string{t.id}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		for _, child := range children[id] {
+			if seen[child] {
+				continue
+			}
+			seen[child] = true
+			queue = append(queue, child)
+			childGroup, exists, err := sidebarGroupTx(t.ctx, t.tx, child)
+			if err != nil {
+				return err
+			}
+			if !exists || childGroup != group {
+				continue
+			}
+			var unread int64
+			err = t.tx.QueryRowContext(t.ctx, `UPDATE owned_summary SET read_seq=settled_seq
+ WHERE conversation_id=? AND read_seq<settled_seq
+  AND EXISTS(SELECT 1 FROM conversations WHERE id=? AND archived=0)
+  AND NOT EXISTS(SELECT 1 FROM owned_approvals WHERE conversation_id=?)
+ RETURNING read_seq`, child, child, child).Scan(&unread)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			childTx := OwnedTx{ctx: t.ctx, tx: t.tx, id: child}
+			unread = 0
+			if _, err := childTx.Append(methods.ConversationKindSummaryChanged, methods.ConversationSummaryChanged{
+				ChangedFields: []string{"unreadThrough"}, UnreadThrough: &unread,
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

@@ -146,6 +146,20 @@ func (a *OwnedImport) Promote(ctx context.Context, count int64, cwd string, dirs
 				return err
 			}
 		}
+		if replay != nil && t.hooks != nil {
+			change, err := t.ProjectOwnedImportRange(replay.FirstSeq, replay.LastSeq)
+			if err != nil {
+				return err
+			}
+			if change != nil {
+				if _, err = t.Append(methods.ConversationKindSummaryChanged, change); err != nil {
+					return err
+				}
+			}
+			if err = t.ExternalizeOwnedRange(replay.FirstSeq, replay.LastSeq); err != nil {
+				return err
+			}
+		}
 		historyState := "empty"
 		if count > 0 {
 			historyState = "ready"

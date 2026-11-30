@@ -1,12 +1,14 @@
 package acpproxy
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
 
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/approvals"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
@@ -63,4 +65,31 @@ func standardElicitationResponse(out methods.ACPElicitationOutput) acpsdk.Unstab
 	default:
 		return acpsdk.NewUnstableCreateElicitationResponseCancel()
 	}
+}
+
+// SDK clients are built once per process start. Keep URL IDs on that
+// connection: a completion has neither a session ID nor a request sequence.
+type ownedInteractionClient struct {
+	*configurationClient
+	urls approvals.URLSource
+}
+
+func (c *ownedInteractionClient) HandleExtensionMethod(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	return c.handleExtensionMethod(ctx, method, params, &c.urls)
+}
+
+func (c *ownedInteractionClient) UnstableCreateElicitation(ctx context.Context, p acpsdk.UnstableCreateElicitationRequest) (acpsdk.UnstableCreateElicitationResponse, error) {
+	return c.createElicitation(ctx, p, &c.urls)
+}
+
+func (c *ownedInteractionClient) UnstableCompleteElicitation(_ context.Context, p acpsdk.UnstableCompleteElicitationNotification) error {
+	return c.approvalStore().CompleteURL(&c.urls, string(p.ElicitationId))
+}
+
+// processClient selects the v2 extension adapter for the elected writer.
+func processClient(c *configurationClient) acpsdk.Client {
+	if c.approvalStore().InteractionsEnabled() {
+		return &ownedInteractionClient{configurationClient: c}
+	}
+	return c
 }

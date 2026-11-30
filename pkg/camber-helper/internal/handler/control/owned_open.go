@@ -410,6 +410,11 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 				if _, err := tx.Append("sessionState", out.State); err != nil {
 					return err
 				}
+				if info.Title != "" && !inspect && !out.ReadOnly {
+					if err := tx.ApplyOwnedImportTitle(info.Title); err != nil {
+						return err
+					}
+				}
 				return saveOpenProjection(tx, v, out, true, info.Commands)
 			}); err != nil {
 				return err
@@ -433,7 +438,17 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 	}
 	beforeOptions, beforeModes := v.ConfigOptions, v.Modes
 	if !out.ReadOnly {
-		if err = d.restoreOwnedConfig(ctx, &v, caller); err != nil {
+		restoreConfig := d.restoreOwnedConfig
+		if methods.ClientOriginFromContext(ctx) == "control" {
+			restoreConfig = d.restoreCLIConfig
+		}
+		if err = restoreConfig(ctx, &v, caller); err != nil {
+			if methods.ClientOriginFromContext(ctx) == "control" {
+				v.ConfigOptions, v.Modes = oldOptions, oldModes
+				if saveErr := d.s.save(context.WithoutCancel(ctx), v); saveErr != nil {
+					return out, errors.Join(err, saveErr)
+				}
+			}
 			d.s.owned.captureMu.Lock()
 			delete(d.s.owned.routes, sessionKey{v.AgentServer, v.SessionID})
 			d.s.owned.captureMu.Unlock()
@@ -521,6 +536,7 @@ func (d *OwnedSessions) capabilities(ctx context.Context, agent string) (caps me
 }
 
 type replaySessionInfo struct {
+	Title    string
 	Commands []methods.ConversationAvailableCommand
 	ReadOnly *bool
 }
@@ -530,6 +546,7 @@ func (i *replaySessionInfo) observe(frame json.RawMessage) {
 		Method string
 		Params struct {
 			Update struct {
+				Title             string
 				SessionUpdate     string
 				AvailableCommands []methods.ConversationAvailableCommand
 				Meta              struct {
@@ -546,6 +563,9 @@ func (i *replaySessionInfo) observe(frame json.RawMessage) {
 	case "available_commands_update":
 		i.Commands = u.AvailableCommands
 	case "session_info_update":
+		if u.Title != "" {
+			i.Title = u.Title
+		}
 		if u.Meta.ReadOnly != nil {
 			i.ReadOnly = u.Meta.ReadOnly
 		}

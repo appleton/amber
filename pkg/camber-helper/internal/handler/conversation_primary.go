@@ -217,3 +217,23 @@ func (r *PrimaryConversationStreams) SubscriptionContext(origin, id string) cont
 	}
 	return nil
 }
+
+func (r *PrimaryConversationStreams) EndpointContext(origin string) context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e := r.endpoints[origin]; e != nil {
+		return e.ctx
+	}
+	return nil
+}
+func (r *PrimaryConversationStreams) notifyEndpoint(ctx context.Context, origin, method string, params any) error {
+	r.mu.Lock()
+	e := r.endpoints[origin]
+	r.mu.Unlock()
+	if e == nil || e.ctx != ctx {
+		return context.Canceled
+	}
+	write, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return e.call(write, primaryPrefix+"deliver", map[string]any{"endpoint": e.id, "method": method, "params": params}, &methods.ConversationEmpty{})
+}

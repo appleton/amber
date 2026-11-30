@@ -5,19 +5,25 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/google/uuid"
 	"io"
 	"maps"
 	"sync"
+	"sync/atomic"
 )
 
 // OwnedCaptureGeneration lives for one stdout reader. A route can be
 // confirmed only by the seed/restore that witnessed the session on it.
 type OwnedCaptureGeneration struct {
-	mu      sync.Mutex
-	owners  map[string]string
-	seeding bool
-	retired bool
-	cache   *sessionConfigurationCache
+	mu        sync.Mutex
+	owners    map[string]string
+	seeding   bool
+	retired   bool
+	debug     *OwnedDebug
+	agent, id string
+	seedOwner atomic.Pointer[string]
+	sanitizer *OwnedSanitizer
+	cache     *sessionConfigurationCache
 }
 
 // Bind publishes the route and its storage commit at one callback boundary.
@@ -41,7 +47,11 @@ func (g *OwnedCaptureGeneration) Bind(session, owner string, publish func() erro
 		g.owners = make(map[string]string)
 	}
 	g.owners[session] = owner
+	if g.debug != nil {
+		g.debug.Bind(g.agent, owner, g.id, session)
+	}
 	g.seeding = false
+	g.seedOwner.Store(nil)
 	return nil
 }
 
@@ -55,6 +65,9 @@ func (g *OwnedCaptureGeneration) Retire() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.retired = true
+	if g.debug != nil {
+		g.debug.DropProcess(g.agent, g.id)
+	}
 }
 
 func (g *OwnedCaptureGeneration) currentLocked() bool {
@@ -76,6 +89,12 @@ func (h *Handler) OwnedGeneration(agent string) (*OwnedCaptureGeneration, error)
 // also update the incumbent's title, cached config and legacy session log.
 func (h *Handler) ownedProcessReader(agent string, cache *sessionConfigurationCache, input *bufio.Reader) io.Reader {
 	g := &OwnedCaptureGeneration{cache: cache}
+	if h.ownedDebug != nil {
+		g.agent, g.id, g.debug = agent, uuid.NewString(), h.ownedDebug
+	}
+	if h.approvals != nil && h.approvals.InteractionsEnabled() {
+		g.sanitizer = h.NewOwnedSanitizer()
+	}
 	if previous, ok := h.ownedLoads.LoadAndDelete(ownedGenerationKey(agent)); ok {
 		previous.(*OwnedCaptureGeneration).Retire()
 	}
@@ -108,7 +127,7 @@ func (h *Handler) ownedProcessReader(agent string, cache *sessionConfigurationCa
 			return !g.seeding, nil
 		}
 		if g.seeding || confirmed {
-			return confirmed, h.ownedFrame(agent, session, frame)
+			return confirmed, g.capture(h, agent, session, envelope.Method, frame)
 		}
 		return false, nil
 	}}
@@ -145,7 +164,7 @@ func (r *ownedCaptureReader) Read(buf []byte) (int, error) {
 
 // BeginSeed snapshots the already confirmed routes so notifications for
 // other, unambiguous sessions can be released after the new ID is known.
-func (g *OwnedCaptureGeneration) BeginSeed() (map[string]string, error) {
+func (g *OwnedCaptureGeneration) BeginSeed(owner string) (map[string]string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.cache != nil {
@@ -156,6 +175,7 @@ func (g *OwnedCaptureGeneration) BeginSeed() (map[string]string, error) {
 		return nil, errors.New("owned agent unavailable for seed")
 	}
 	g.seeding = true
+	g.seedOwner.Store(&owner)
 	return maps.Clone(g.owners), nil
 }
 
@@ -163,6 +183,7 @@ func (g *OwnedCaptureGeneration) EndSeed() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.seeding = false
+	g.seedOwner.Store(nil)
 }
 
 // StopOwnedGeneration fences only the process whose reply was ambiguous.
@@ -181,4 +202,24 @@ func (h *Handler) StopOwnedGeneration(agent string, g *OwnedCaptureGeneration) e
 	}
 	proc.configuration.invalidate()
 	return killProcessTree(proc.cmd)
+}
+
+func (g *OwnedCaptureGeneration) capture(h *Handler, agent, session, method string, frame json.RawMessage) error {
+	if g.sanitizer != nil {
+		clean, err := g.sanitizer.Notification(agent, session, method, frame)
+		if err != nil {
+			return err
+		}
+		frame = clean
+	}
+	return h.ownedFrame(agent, session, frame)
+}
+
+func (g *OwnedCaptureGeneration) DebugIdentity(session, conversation string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.retired || g.owners[session] != conversation {
+		return ""
+	}
+	return g.id
 }

@@ -32,13 +32,13 @@ func TestOwnedImportTwoAdopters(t *testing.T) {
 	results := make(chan result, 2)
 	start := make(chan struct{})
 	for i, s := range []*Server{first, second} {
-		go func() {
+		go func(i int, s *Server) {
 			<-start
 			b := importBinding()
 			b.LegID = fmt.Sprint("leg-", i)
 			a, err := s.BeginOwnedImport(ctx, "chat", b, 0, false)
 			results <- result{a, err}
-		}()
+		}(i, s)
 	}
 	close(start)
 	var a *OwnedImport

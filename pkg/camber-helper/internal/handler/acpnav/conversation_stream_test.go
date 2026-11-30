@@ -109,9 +109,10 @@ func TestOwnedConcurrentAppends(t *testing.T) {
 	start := make(chan struct{})
 	results := make(chan error, writers)
 	for i := range writers {
+		server := servers[i%2]
 		go func() {
 			<-start
-			results <- servers[i%2].OwnedWrite(ctx, "demo", func(tx *OwnedTx) error {
+			results <- server.OwnedWrite(ctx, "demo", func(tx *OwnedTx) error {
 				_, err := tx.Append(methods.ConversationKindTurnStarted, methods.ConversationTurnStarted{TurnID: "turn"})
 				return err
 			})

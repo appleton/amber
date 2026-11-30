@@ -27,6 +27,7 @@ type ownedReplayTransport struct {
 }
 
 type ownedReplayAttempt struct {
+	sanitizer         *OwnedSanitizer
 	tails             map[string]string
 	config            sessionConfigurationCache // provisional until publication
 	session, method   string
@@ -44,6 +45,9 @@ func (h *Handler) ownedReplayIO(agent string, cache *sessionConfigurationCache, 
 	t := &ownedReplayTransport{generation: generation}
 	forward := reader.accept
 	reader.accept = func(frame []byte) (bool, error) {
+		if generation.debug != nil {
+			generation.debug.Record(agent, generation.id, "incoming", "", frame)
+		}
 		if t.active.Load() == 0 && !t.hasProbes.Load() {
 			return forward(frame)
 		}
@@ -88,6 +92,13 @@ type ownedReplayWriter struct {
 }
 
 func (w ownedReplayWriter) Write(frame []byte) (int, error) {
+	if g := w.transport.generation; g != nil && g.debug != nil {
+		var conversation string
+		if seed := g.seedOwner.Load(); seed != nil {
+			conversation = *seed
+		}
+		g.debug.Record(g.agent, g.id, "outgoing", conversation, frame)
+	}
 	if w.transport.active.Load() == 0 && !bytes.Contains(frame, []byte(`"session/new"`)) {
 		return w.Writer.Write(frame)
 	}
@@ -172,7 +183,14 @@ func (a *ownedReplayAttempt) consume(h *Handler, agent string, msg *ownedEnvelop
 	h.observeOwnedNotification(agent, msg, frame)
 	if a.stage != nil && a.err == nil {
 		var clean json.RawMessage
-		clean, a.err = a.replayFrame(h, msg, frame)
+		if h.approvals != nil && h.approvals.InteractionsEnabled() {
+			if a.sanitizer == nil {
+				a.sanitizer = h.NewOwnedSanitizer()
+			}
+			clean, a.err = a.sanitizer.Notification(agent, a.session, msg.Method, frame)
+		} else {
+			clean, a.err = a.replayFrame(h, msg, frame)
+		}
 		if a.err == nil {
 			a.err = a.stage(clean)
 		}

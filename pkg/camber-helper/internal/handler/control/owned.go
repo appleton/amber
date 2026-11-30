@@ -1,6 +1,7 @@
 package control
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -60,7 +61,7 @@ func (s *Service) setupOwned(ctx context.Context, g *glsp.Context) {
 			if err := context.Cause(ctx); err != nil {
 				return err
 			}
-			err := s.captureOwned(agent, session, frame)
+			err := s.captureOwnedTurnFrame(agent, session, frame)
 			return s.owned.checkWrite(err)
 		})
 	}
@@ -83,17 +84,27 @@ func (s *Service) setupOwned(ctx context.Context, g *glsp.Context) {
 }
 
 type ownedDriver struct {
-	cancel    context.CancelCauseFunc
-	onFault   func(error)
-	faultOnce sync.Once
-	turns     sync.WaitGroup
-	approvals *approvals.Store
-	ctx       context.Context
-	g         *glsp.Context
-	live      sync.Map // conversationID -> *ownedTurn, guarded by lockConversation(id)
-	captureMu sync.Mutex
-	routes    map[sessionKey]string
-	staging   map[string]map[string][]json.RawMessage // agent -> session -> frames during seed
+	onIdle      func(string)
+	rebindEmpty ownedEmptySessionRebinder
+	cancel      context.CancelCauseFunc
+	onFault     func(error)
+	faultOnce   sync.Once
+	turns       sync.WaitGroup
+	approvals   *approvals.Store
+	ctx         context.Context
+	g           *glsp.Context
+	live        sync.Map // conversationID -> *ownedTurn, guarded by lockConversation(id)
+	steerStages sync.Map // sessionKey -> *ownedSteerStage
+	captureMu   sync.Mutex
+	routes      map[sessionKey]string
+	staging     map[string]map[string][]json.RawMessage // agent -> session -> frames during seed
+}
+
+// HasLiveTurns includes prompts waiting on cards and detached successors.
+func (d *OwnedSessions) HasLiveTurns() bool {
+	busy := false
+	d.s.owned.live.Range(func(_, _ any) bool { busy = true; return false })
+	return busy
 }
 
 // WaitOwnedTurns drains settlement after admissions stop and the helper cancels its lifetime.
@@ -101,13 +112,26 @@ func (s *Service) WaitOwnedTurns() { s.owned.turns.Wait() }
 
 type sessionKey struct{ agent, session string }
 type ownedTurn struct {
+	cancelSeq       int64
+	failure         *methods.ConversationFailure
+	proxyID         string
+	stopping        bool
 	permissionsOpen atomic.Bool
 	session         sessionKey
 	id              string
 	queue           []ownedPrompt
+	current         ownedPrompt
+	returned        chan struct{}
+	detached        bool
+	resolving       chan struct{}
+	settlement      *View
 }
 
 type ownedPrompt struct {
+	origin     string
+	generation *acpproxy.OwnedCaptureGeneration
+	sessions   *OwnedSessions
+	restored   bool
 	methods.ConversationSend
 	requestID   string
 	instance    string
@@ -115,6 +139,10 @@ type ownedPrompt struct {
 	hidden      []acpsdk.ContentBlock
 	prepared    bool
 	checkCaller func() bool
+	rich        *methods.ConversationSendBlocks
+	retryOf     *string
+	messageID   string
+	fallback    bool
 }
 
 func ownedError(reason, message string) *jsonrpc2.WireError {
@@ -151,7 +179,7 @@ func (d *ownedDriver) checkWrite(err error) error {
 	d.faultOnce.Do(func() {
 		var sqlite sqlite3.Error
 		var fault error = &jsonrpc2.WireError{Code: -32603, Message: "Owned storage failed; restart and recover before issuing commands"}
-		if errors.As(err, &sqlite) && sqlite.Code == sqlite3.ErrFull {
+		if errors.Is(err, acpnav.ErrOwnedStorageFull) || errors.As(err, &sqlite) && sqlite.Code == sqlite3.ErrFull {
 			fault = ownedError("STORAGE_FULL", "Owned storage is full")
 		}
 		d.cancel(fault)
@@ -161,6 +189,7 @@ func (d *ownedDriver) checkWrite(err error) error {
 }
 
 type ownedReceipt struct {
+	release   func() // idempotent conversation reservation from beginOwned
 	driver    *ownedDriver
 	command   methods.ConversationCommand
 	digest    string
@@ -181,6 +210,17 @@ func (s *Service) beginOwned(ctx context.Context, c methods.ConversationCommand,
 		return r, nil, err
 	}
 	raw, err := json.Marshal(params)
+	switch params.(type) {
+	case *methods.ConversationSendBlocks, *methods.ConversationUpdateQueue:
+		if err == nil {
+			var object any
+			dec := json.NewDecoder(bytes.NewReader(raw))
+			dec.UseNumber()
+			if err = dec.Decode(&object); err == nil {
+				raw, err = json.Marshal(object)
+			}
+		}
+	}
 	if err != nil {
 		return r, nil, invalidOwned(err.Error())
 	}
@@ -190,7 +230,7 @@ func (s *Service) beginOwned(ctx context.Context, c methods.ConversationCommand,
 		digestMethod = "send"
 	}
 	r.digest = fmt.Sprintf("%x", sha256.Sum256(append([]byte(digestMethod+"\x00"), raw...)))
-	unlock, err := s.lockConversation(ctx, c.ConversationID)
+	unlock, err := s.lockOwnedCommand(ctx, c.ConversationID, method)
 	if err != nil {
 		return r, nil, err
 	}
@@ -221,7 +261,7 @@ func (s *Service) beginOwned(ctx context.Context, c methods.ConversationCommand,
 		}
 		return nil
 	}
-	if method == "sendBlocks" || method == "chat.send" {
+	if method == "manage" || method == "sendBlocks" || method == "chat.send" {
 		err = s.nav.WriteOwnedBinding(ctx, c.ConversationID, func(tx *acpnav.OwnedTx, _ *sql.Tx) error { return lookup(tx) })
 	} else {
 		err = s.nav.OwnedWrite(ctx, c.ConversationID, lookup)
@@ -240,7 +280,32 @@ func (s *Service) beginOwned(ctx context.Context, c methods.ConversationCommand,
 		}
 		return r, nil, nil
 	}
+	r.release = unlock
 	return r, unlock, nil
+}
+
+// The provider can ask for approval before replying to a steer. Other commands
+// wait for its frozen turn and queue decision; approval answers can proceed.
+func (s *Service) lockOwnedCommand(ctx context.Context, id, method string) (func(), error) {
+	for {
+		unlock, err := s.lockConversation(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		active, _ := s.owned.live.Load(id)
+		if method == "respond" || active == nil || active.(*ownedTurn).resolving == nil {
+			return unlock, nil
+		}
+		done := active.(*ownedTurn).resolving
+		unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-s.owned.ctx.Done():
+			return nil, context.Cause(s.owned.ctx)
+		}
+	}
 }
 
 func (r *ownedReceipt) save(tx *acpnav.OwnedTx, seq int64) error {
@@ -276,10 +341,13 @@ func (r *ownedReceipt) result(err error) (methods.ConversationAck, error) {
 }
 
 func (s *Service) OwnedSend(ctx context.Context, p *methods.ConversationSend) (methods.ConversationAck, error) {
-	return s.sendOwned(ctx, p, nil, "", "")
+	return s.sendOwned(ctx, p)
 }
 func (d *OwnedSessions) Send(ctx context.Context, p *methods.ConversationSend, caller string) (methods.ConversationAck, error) {
-	return d.s.sendOwned(ctx, p, d, caller, "")
+	if p == nil {
+		return methods.ConversationAck{}, invalidOwned("Missing prompt")
+	}
+	return d.sendText(ctx, p, caller)
 }
 
 type ownedSourceCheckKey struct{}
@@ -315,58 +383,7 @@ func (d *OwnedSessions) DispatchSend(ctx context.Context, p *methods.ControlDisp
 	return raw, nil
 }
 
-func (d *OwnedSessions) sendControl(ctx context.Context, a Args, token string) (any, error) {
-	if d.s.callers != nil && (string(d.s.callers.RedactCallerTokens([]byte(a.Text))) != a.Text || string(d.s.callers.RedactCallerTokens([]byte(a.RequestID))) != a.RequestID) {
-		return nil, invalidOwned("private caller token in command")
-	}
-	if strings.TrimSpace(a.Text) == "" {
-		return nil, invalidOwned("text is required")
-	}
-	if a.RequestID == "" {
-		a.RequestID = uuid.NewString()
-	}
-	caller := ""
-	if token != "" && d.s.callers != nil {
-		caller, _ = d.s.callers.ResolveCallerToken(token)
-		ctx = context.WithValue(ctx, ownedCallerProofKey{}, func() bool { id, ok := d.s.callers.ResolveCallerToken(token); return ok && id == caller })
-	}
-	v, err := d.s.view(ctx, a.ConversationID, d.s.owned.g)
-	if err != nil {
-		return nil, err
-	}
-	if err := archivedError(v); err != nil {
-		return nil, err
-	}
-	if err := d.s.checkPromptEscalation(ctx, v, caller, "sending to", d.s.owned.g); err != nil {
-		return nil, err
-	}
-	var saved Record
-	turn := a.ConversationID + "/" + a.RequestID
-	if err := d.s.nav.ReadControlState(ctx, "turn/"+turn, &saved); err != nil {
-		return nil, err
-	}
-	if saved.TurnID != "" {
-		if saved.TurnRequestHash != fmt.Sprintf("%x", sha256.Sum256([]byte(a.Text))) {
-			return nil, errors.New("requestId was already used with different text")
-		}
-	} else {
-		// A receipt UUID is private to this operation. The public turn retains
-		// the original CLI request ID, including arbitrary non-UUID strings.
-		command := uuid.NewSHA1(uuid.NameSpaceURL, []byte("camber/control/chat.send/"+a.RequestID)).String()
-		p := methods.ConversationSend{ConversationCommand: methods.ConversationCommand{ConversationID: a.ConversationID, CommandID: command}, Dispatch: "start", Text: a.Text}
-		if _, err := d.s.sendOwned(ctx, &p, d, caller, a.RequestID); err != nil {
-			return nil, err
-		}
-		if err := d.s.nav.ReadControlState(ctx, "turn/"+turn, &saved); err != nil {
-			return nil, err
-		}
-	}
-	if saved.TurnID == "" {
-		return nil, ownedError("DELIVERY_UNKNOWN", "Inspect the conversation before retrying")
-	}
-	return map[string]any{"conversationId": a.ConversationID, "turnId": saved.TurnID, "cursor": saved.Cursor}, nil
-}
-func (s *Service) sendOwned(ctx context.Context, p *methods.ConversationSend, d *OwnedSessions, caller, requestID string) (methods.ConversationAck, error) {
+func (s *Service) sendOwned(ctx context.Context, p *methods.ConversationSend) (methods.ConversationAck, error) {
 	if p == nil || strings.TrimSpace(p.Text) == "" {
 		return methods.ConversationAck{}, invalidOwned("Text is required")
 	}
@@ -382,39 +399,12 @@ func (s *Service) sendOwned(ctx context.Context, p *methods.ConversationSend, d 
 	default:
 		return methods.ConversationAck{}, invalidOwned("Unknown dispatch")
 	}
-	method := "send"
-	if d != nil {
-		method = "sendBlocks"
-		if p.Dispatch == "steer" {
-			return methods.ConversationAck{}, ownedError("UNSUPPORTED", "Steering is unavailable for owned sessions")
-		}
-	}
-	if requestID != "" {
-		method = "chat.send"
-	} else {
-		requestID = p.CommandID
-	}
-	r, unlock, err := s.beginOwned(ctx, p.ConversationCommand, method, p)
+	r, unlock, err := s.beginOwned(ctx, p.ConversationCommand, "send", p)
 	if unlock == nil {
 		return r.ack, err
 	}
 	defer unlock()
-	prompt := ownedPrompt{requestID: requestID, ConversationSend: *p, instance: acpproxy.ControlInstance(ctx), caller: caller, prepared: d != nil}
-	prompt.checkCaller, _ = ctx.Value(ownedCallerProofKey{}).(func() bool)
-	if d != nil {
-		err = d.PrepareSendLocked(ctx, p.ConversationID, caller, func(v View, hidden *methods.ConversationContentBlock) error {
-			if hidden != nil {
-				var block acpsdk.ContentBlock
-				if err := json.Unmarshal(hidden.RawMessage, &block); err != nil {
-					return err
-				}
-				prompt.hidden = []acpsdk.ContentBlock{block}
-			}
-			r.ack, err = s.admitOwnedLocked(ctx, p, &r, v, prompt)
-			return err
-		})
-		return r.ack, err
-	}
+	prompt := ownedPrompt{requestID: p.CommandID, ConversationSend: *p, instance: acpproxy.ControlInstance(ctx)}
 	v, err := s.view(ctx, p.ConversationID, s.owned.g)
 	if err != nil {
 		return r.ack, ownedStorageError(err)
@@ -437,9 +427,9 @@ func (s *Service) admitOwnedLocked(ctx context.Context, p *methods.ConversationS
 		var err error
 		if r.rejection == nil {
 			if busy {
-				seq, err = appendQueue(tx, *p, "added")
+				seq, err = prompt.appendQueue(tx, "added", nil)
 			} else {
-				seq, err = appendStart(tx, prompt)
+				seq, err = s.appendTurnStart(tx, v, prompt)
 			}
 		}
 		if err != nil {
@@ -472,6 +462,11 @@ func appendStart(tx *acpnav.OwnedTx, p ownedPrompt) (int64, error) {
 }
 
 func (s *Service) startOwnedLocked(v View, p ownedPrompt, t *ownedTurn) {
+	t.current = p
+	if p.rich != nil {
+		s.launchOwnedBlocksLocked(v, p, t)
+		return
+	}
 	ctx, g := s.owned.ctx, s.owned.g
 	if p.instance != "" {
 		ctx = acpproxy.WithControlInstance(ctx, p.instance)
@@ -524,6 +519,10 @@ func (s *Service) finishOwnedLocked(v View, t *ownedTurn) {
 	if s.owned.ctx.Err() != nil {
 		return
 	} // restart recovery closes this turn
+	if t.resolving != nil {
+		t.settlement = &v
+		return
+	}
 	if err := s.closePermissionsLocked(t); err != nil {
 		s.owned.checkWrite(err)
 		return
@@ -534,7 +533,7 @@ func (s *Service) finishOwnedLocked(v View, t *ownedTurn) {
 		end.Detail = &detail
 	}
 	err := s.nav.OwnedWrite(s.owned.ctx, v.ID, func(tx *acpnav.OwnedTx) error {
-		if _, err := tx.Append("turnEnded", end); err != nil {
+		if _, err := t.appendEnd(tx, v, end); err != nil {
 			return err
 		}
 		if err := tx.SetControlRecord("turn/"+t.id, v.Record); err != nil {
@@ -544,10 +543,10 @@ func (s *Service) finishOwnedLocked(v View, t *ownedTurn) {
 			return err
 		}
 		if len(t.queue) > 0 {
-			if _, err := appendQueue(tx, t.queue[0].ConversationSend, "started"); err != nil {
+			if _, err := t.queue[0].appendQueue(tx, "started", nil); err != nil {
 				return err
 			}
-			_, err := appendStart(tx, t.queue[0])
+			_, err := s.appendTurnStart(tx, v, t.queue[0])
 			return err
 		}
 		return nil
@@ -559,6 +558,9 @@ func (s *Service) finishOwnedLocked(v View, t *ownedTurn) {
 	}
 	if len(t.queue) == 0 {
 		s.owned.live.Delete(v.ID)
+		if s.owned.onIdle != nil {
+			s.owned.onIdle(v.ID)
+		}
 		return
 	}
 	next := t.queue[0]

@@ -92,6 +92,7 @@ go_test(
         "control_tools_test.go",
         "conversation_test.go",
         "conversation_primary_test.go",
+        "owned_actions_test.go",
         "owned_adoption_test.go",
         "owned_transport_test.go",
         "file_utils_test.go",
@@ -105,11 +106,13 @@ go_test(
         "workspace_test.go",
     ],
     data = [
+        "//cmd/camber",
         "//cmd/camber-helper",
         "//pkg/camber-cli:owned-agent",
         "//pkg/camber-cli:testdata/legacy-nav/seed.sql",
     ],
     env = {
+        "CAMBER_CLI_BIN": "$(rlocationpath //cmd/camber)",
         "CAMBER_HELPER_BIN": "$(rlocationpath //cmd/camber-helper)",
         "CAMBER_OWNED_AGENT_BIN": "$(rlocationpath //pkg/camber-cli:owned-agent)",
     },

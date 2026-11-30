@@ -69,6 +69,8 @@ func isSteeringTurnBoundaryError(err error) bool {
 // Handler proxies ACP methods to one `pool acp` (or third-party) subprocess
 // per configured agent server.
 type Handler struct {
+	ownedDebug      *OwnedDebug
+	ownedExit       func(context.Context, string)
 	ownedLoads      sync.Map // load scopes visible to the synchronous stdio reader without h.mu
 	ownedFrame      func(agent, session string, frame json.RawMessage) error
 	mu              sync.Mutex
@@ -230,7 +232,7 @@ func (h *Handler) StopChangedAgentServers(before, after map[string]AgentServerCo
 	toStop := map[string]struct{}{}
 	for serverName, beforeConfig := range before {
 		afterConfig, ok := after[serverName]
-		if !ok || !sameAgentServerRuntimeConfig(beforeConfig, afterConfig) {
+		if !ok || !SameAgentServerRuntimeConfig(beforeConfig, afterConfig) {
 			toStop[serverName] = struct{}{}
 		}
 	}
@@ -253,7 +255,8 @@ func (h *Handler) StopChangedAgentServers(before, after map[string]AgentServerCo
 	return nil
 }
 
-func sameAgentServerRuntimeConfig(a, b AgentServerConfig) bool {
+// SameAgentServerRuntimeConfig compares definitions that determine process identity.
+func SameAgentServerRuntimeConfig(a, b AgentServerConfig) bool {
 	a = normalizeAgentServerRuntimeConfig(a)
 	b = normalizeAgentServerRuntimeConfig(b)
 	// AgentServerConfig is intentionally plain structured data. A unit test
@@ -369,6 +372,9 @@ func (h *Handler) ensureStarted(ctx context.Context, gCtx *glsp.Context, serverN
 			if statusErr := h.liveStatusSink.ClearAgentServerInFlightStatus(context.Background(), gCtx, serverName); statusErr != nil {
 				slog.Debug("acpproxy: failed to clear status after server exit", "server", serverName, "error", statusErr)
 			}
+		}
+		if h.ownedExit != nil {
+			h.ownedExit(context.Background(), serverName)
 		}
 		notifyAgentServerDidExit(gCtx, serverName, err)
 	})
@@ -523,6 +529,16 @@ func (h *Handler) Authenticate(ctx context.Context, params *methods.ACPAuthentic
 		return nil, err
 	}
 
+	if progress, ok := ctx.Value(ownedAuthProgressKey{}).(func(json.RawMessage)); ok {
+		cache := proc.configurationForConn(conn)
+		if cache == nil {
+			return nil, errors.New("authentication process changed")
+		}
+		cache.mu.Lock()
+		cache.authProgress = progress
+		cache.mu.Unlock()
+		defer func() { cache.mu.Lock(); cache.authProgress = nil; cache.mu.Unlock() }()
+	}
 	resp, err := conn.Authenticate(ctx, params.AuthenticateRequest)
 	if err != nil {
 		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)

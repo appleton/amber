@@ -89,3 +89,33 @@ func TestOwnedCancelWaitsForPromptWrite(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, frames.String(), `"method":"session/cancel"`)
 }
+
+func TestOwnedPromptWrittenBeforeRegistration(t *testing.T) {
+	h := NewHandler(dummyConfig(), nil, nil)
+	h.SetOwnedCapture(func(string, string, json.RawMessage) error { return nil })
+	_, client := h.processFor(DefaultAgentServerName, newGlspContext(nil, nil))
+	returned := make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- h.WaitOwnedPromptWritten(ctx, DefaultAgentServerName, "s", "expected", returned) }()
+	gate := ownedWriteKey{promptSessionKey{agentServer: DefaultAgentServerName, sessionID: "s"}, "expected"}
+	require.Eventually(t, func() bool { _, ok := h.ownedLoads.Load(gate); return ok }, time.Second, time.Millisecond)
+	turn, ok := h.beginPromptInFlight(DefaultAgentServerName, "s", "expected")
+	require.True(t, ok)
+	defer h.completeTurn(DefaultAgentServerName, "s", turn, nil, nil)
+	w := ownedPromptWriter{io.Discard, client}
+	_, err := w.Write([]byte(`{"method":"session/prompt","params":{"sessionId":"other"}}`))
+	require.NoError(t, err)
+	select {
+	case <-done:
+		require.FailNow(t, "wrong session released the waiter")
+	default:
+	}
+	_, err = w.Write([]byte(`{"method":"session/prompt","params":{"sessionId":"s"}}`))
+	require.NoError(t, err)
+	require.NoError(t, <-done)
+	require.NoError(t, h.WaitOwnedPromptWritten(ctx, DefaultAgentServerName, "s", "expected", returned))
+	close(returned)
+	require.ErrorContains(t, h.WaitOwnedPromptWritten(ctx, DefaultAgentServerName, "s", "stale", returned), "settled")
+}

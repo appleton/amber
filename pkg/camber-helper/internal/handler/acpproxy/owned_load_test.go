@@ -278,7 +278,7 @@ func TestOwnedLoadConcurrentInitialization(t *testing.T) {
 	start := make(chan struct{})
 	results := make(chan error, 2)
 	for _, id := range []string{"first", "second"} {
-		go func(p OwnedLoadParams) {
+		go func(p OwnedLoadParams, id string) {
 			p.ConversationID = id
 			p.SessionId = acpsdk.SessionId(id)
 			p.Cwd = "/config"
@@ -289,7 +289,7 @@ func TestOwnedLoadConcurrentInitialization(t *testing.T) {
 				err = errors.New("missing explicit empty config update")
 			}
 			results <- err
-		}(p)
+		}(p, id)
 	}
 	close(start)
 	for range 2 {

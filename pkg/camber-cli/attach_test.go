@@ -19,8 +19,7 @@ import (
 
 func TestAttachListAndSend(t *testing.T) {
 	upgrader := websocket.Upgrader{}
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/ws-ticket" {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"ticket":"test"}`))
@@ -37,8 +36,7 @@ func TestAttachListAndSend(t *testing.T) {
 		}
 		var method string
 		_ = json.Unmarshal(req["method"], &method)
-		var id json.RawMessage
-		id = req["id"]
+		id := req["id"]
 		var result any
 		switch method {
 		case "camber/conversation/list":

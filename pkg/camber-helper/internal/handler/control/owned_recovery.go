@@ -41,6 +41,12 @@ func RecoverOwnedWriter(ctx context.Context, path, storeID string) error {
 	if err = installRecoveryIndex(ctx, tx); err != nil {
 		return err
 	}
+	if err = RecoverOwnedDraftSetups(ctx, tx); err != nil {
+		return err
+	}
+	if err = RecoverOwnedSteerFrames(ctx, tx); err != nil {
+		return err
+	}
 	if err = recoverApprovals(ctx, tx); err != nil {
 		return err
 	}
@@ -87,7 +93,11 @@ func installRecoveryIndex(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 	}
-	for _, p := range recoveryProjections {
+	projections, setupErr := turnRecoveryProjections(ctx, tx, installed)
+	if setupErr != nil {
+		return setupErr
+	}
+	for _, p := range projections {
 		name := "owned_recovery_" + p.name
 		definition := "CREATE TRIGGER " + name + " AFTER INSERT ON conversation_events WHEN " + p.when + " BEGIN " + p.body + " END"
 		if installed {
@@ -130,7 +140,7 @@ func recoverApprovals(ctx context.Context, tx *sql.Tx) error {
 		if err != nil {
 			return err
 		}
-		if err = appendRecovery(ctx, tx, id, "approvalResolved", methods.ConversationApprovalResolved{RequestSeq: seq, Reason: "abandoned"}); err != nil {
+		if err = appendRecovery(ctx, tx, id, "approvalResolved", methods.ConversationApprovalResolvedV2{ConversationApprovalResolved: methods.ConversationApprovalResolved{RequestSeq: seq, Reason: "abandoned"}, Generation: fmt.Sprint(seq)}); err != nil {
 			return err
 		}
 	}
@@ -172,12 +182,7 @@ func recoverQueue(ctx context.Context, tx *sql.Tx) error {
 		if err != nil {
 			return err
 		}
-		var item methods.ConversationQueueChanged
-		if err = json.Unmarshal(raw, &item); err != nil {
-			return err
-		}
-		item.Action = "dropped"
-		if err = appendRecovery(ctx, tx, id, "queueChanged", item); err != nil {
+		if err = recoverTurnQueueItem(ctx, tx, id, raw); err != nil {
 			return err
 		}
 	}

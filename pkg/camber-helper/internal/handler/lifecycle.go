@@ -15,6 +15,7 @@ func (h *CamberHandler) shutdown(context *glsp.Context) error {
 
 	if mode := h.desktopOwned.Load(); mode != nil {
 		mode.cancel()
+		<-mode.overviewDone
 		if err := mode.writer.Close(); err != nil {
 			slog.Error("owned writer shutdown", "err", err)
 		}

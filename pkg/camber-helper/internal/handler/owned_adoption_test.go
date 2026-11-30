@@ -26,23 +26,58 @@ type framedPipes struct {
 }
 
 type transportProbe struct {
-	conn   *rpc.Conn
-	rows   chan methods.ConversationDeliveryV2
-	legacy chan string
+	conn         *rpc.Conn
+	rows         chan methods.ConversationDeliveryV2
+	legacy       chan string
+	opened       chan string
+	authProgress chan string
+	agentChanges chan methods.ConversationAgentDidChange
 }
 
 func probeTransport(ctx context.Context, stream rpc.ObjectStream) *transportProbe {
-	p := &transportProbe{rows: make(chan methods.ConversationDeliveryV2, 512), legacy: make(chan string, 512)}
+	p := &transportProbe{rows: make(chan methods.ConversationDeliveryV2, 512), legacy: make(chan string, 512), opened: make(chan string, 1), authProgress: make(chan string, 16), agentChanges: make(chan methods.ConversationAgentDidChange, 128)}
 	p.conn = rpc.NewConn(ctx, stream, rpc.HandlerWithError(func(_ context.Context, _ *rpc.Conn, r *rpc.Request) (any, error) {
 		switch r.Method {
+		case methods.ConversationAgentDidChangeMethod:
+			var change methods.ConversationAgentDidChange
+			if err := json.Unmarshal(*r.Params, &change); err != nil {
+				return nil, err
+			}
+			p.agentChanges <- change
+		case methods.DesktopAppOpenConversationMethod:
+			var target methods.DesktopAppOpenConversationParams
+			if err := json.Unmarshal(*r.Params, &target); err != nil {
+				return nil, err
+			}
+			p.opened <- target.ConversationID
 		case "camber/primary/deliver":
 			var envelope struct {
-				Params methods.ConversationDeliveryV2
+				Method string
+				Params json.RawMessage
 			}
 			if err := json.Unmarshal(*r.Params, &envelope); err != nil {
 				return nil, err
 			}
-			p.rows <- envelope.Params
+			if envelope.Method == methods.ConversationDidAppendMethod {
+				var row methods.ConversationDeliveryV2
+				if err := json.Unmarshal(envelope.Params, &row); err != nil {
+					return nil, err
+				}
+				p.rows <- row
+			} else if envelope.Method == methods.JSONRPCNotifyMethod {
+				var update struct {
+					Message struct {
+						Method string
+						Params struct{ Message string }
+					}
+				}
+				if err := json.Unmarshal(envelope.Params, &update); err != nil {
+					return nil, err
+				}
+				if update.Message.Method == "authenticate/update" {
+					p.authProgress <- update.Message.Params.Message
+				}
+			}
 		case methods.ConversationDidAppendMethod:
 			var d methods.ConversationDeliveryV2
 			if err := json.Unmarshal(*r.Params, &d); err != nil {
@@ -88,22 +123,8 @@ func TestOwnedAdoption(t *testing.T) {
 	for name, file := range map[string]string{"CAMBER_ASSISTANT_CONFIG_PATH": "assistant.json", "CAMBER_ACP_NAV_DB_PATH": "nav.db", "CAMBER_REMOTE_ACCESS_STATE": "remote.json", "CAMBER_LOCAL_INFERENCE_MODELS_DIR": "models", "CAMBER_SHELL_ENV_CACHE_PATH": "shell.json"} {
 		t.Setenv(name, filepath.Join(root, file))
 	}
-	binary := func(env, name, pkg string) string {
-		if v := os.Getenv(env); v != "" {
-			if !filepath.IsAbs(v) && os.Getenv("TEST_SRCDIR") != "" {
-				v = filepath.Join(os.Getenv("TEST_SRCDIR"), v)
-			}
-			abs, err := filepath.Abs(v)
-			require.NoError(t, err)
-			return abs
-		}
-		dest := filepath.Join(root, name)
-		out, err := exec.CommandContext(ctx, "go", "build", "-tags=fts5", "-o", dest, pkg).CombinedOutput()
-		require.NoError(t, err, "%s", out)
-		return dest
-	}
-	t.Setenv("CAMBER_HELPER_BIN", binary("CAMBER_HELPER_BIN", "helper", "../../../../cmd/camber-helper"))
-	agent := binary("CAMBER_OWNED_AGENT_BIN", "agent", "../../../camber-cli/testdata/owned-agent")
+	t.Setenv("CAMBER_HELPER_BIN", fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/camber-helper"))
+	agent := fixtureBinary(t, ctx, root, "CAMBER_OWNED_AGENT_BIN", "agent", "../../../camber-cli/testdata/owned-agent")
 	path := os.Getenv("CAMBER_ACP_NAV_DB_PATH")
 	store, err := acpnav.Open(ctx, path)
 	require.NoError(t, err)
@@ -343,4 +364,20 @@ func TestOwnedAdoption(t *testing.T) {
 	require.Equal(t, original.HeadSeq, after.HeadSeq)
 	require.Equal(t, original.Events, after.Events)
 	stop(helper)
+}
+
+func fixtureBinary(t *testing.T, ctx context.Context, root, env, name, pkg string) string {
+	t.Helper()
+	if v := os.Getenv(env); v != "" {
+		if !filepath.IsAbs(v) && os.Getenv("TEST_SRCDIR") != "" {
+			v = filepath.Join(os.Getenv("TEST_SRCDIR"), v)
+		}
+		abs, err := filepath.Abs(v)
+		require.NoError(t, err)
+		return abs
+	}
+	dest := filepath.Join(root, name)
+	out, err := exec.CommandContext(ctx, "go", "build", "-tags=fts5", "-o", dest, pkg).CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	return dest
 }

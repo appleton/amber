@@ -971,6 +971,14 @@ func newHandlerBaseState() *CamberHandler {
 	// the store for other instances' writes, so every surface re-injects its
 	// live agent sessions with the current connector set.
 	h.mcpServersHandler.SetChangeNotifier(func() {
+		if m := h.desktopOwned.Load(); m != nil {
+			if changed := m.connectorChanges.Load(); changed != nil {
+				select {
+				case *changed <- struct{}{}:
+				default:
+				}
+			}
+		}
 		h.remoteHub.NotifyAll(methods.MCPServersDidChangeParams{}.MethodName(), methods.MCPServersDidChangeParams{})
 	})
 	h.cleanupFns = append(h.cleanupFns, h.mcpServersHandler.WatchStoreForExternalChanges())

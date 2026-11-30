@@ -202,10 +202,14 @@ func (d *OwnedSessions) PrepareSendLocked(ctx context.Context, id, caller string
 	if err = d.s.nav.ReadControlState(ctx, "ownedHandoff/"+id, &pending); err != nil {
 		return err
 	}
-	if pending == nil && v.SessionID != "" {
+	replacement := emptyReplacement(ctx, id)
+	if replacement != nil && (pending != nil || out.Binding == nil || out.Binding.ConversationBindingIdentity != replacement.binding) {
+		return acpnav.ErrOwnedImportStale
+	}
+	if pending == nil && v.SessionID != "" && replacement == nil {
 		return admit(v, nil)
 	}
-	if _, busy := d.s.owned.live.Load(id); busy || ownedBusy(v) {
+	if _, busy := d.s.owned.live.Load(id); (busy || ownedBusy(v)) && replacement == nil {
 		return ownedError("BUSY", "Conversation is active")
 	}
 	if pending != nil {
@@ -278,6 +282,7 @@ func (d *OwnedSessions) PrepareSendLocked(ctx context.Context, id, caller string
 				meta["sandbox_definition_id"] = *draft.Setup.SandboxDefinitionID
 			}
 		}
+
 		resp, err := d.s.agent.NewSession(ctx, &methods.ACPNewSessionParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: target.AgentServer}, NewSessionRequest: acpsdk.NewSessionRequest{Cwd: target.Cwd, McpServers: []acpsdk.McpServer{}, Meta: meta}}, d.s.owned.g)
 		if err != nil {
 			var rejected *jsonrpc2.WireError
@@ -291,33 +296,7 @@ func (d *OwnedSessions) PrepareSendLocked(ctx context.Context, id, caller string
 			return errors.New("agent returned empty session ID")
 		}
 		target.ConfigOptions, target.Modes = captureConfig(resp)
-		if selections.Config == nil {
-			selections.Config = make(map[string]any)
-		}
-		for _, o := range parseOptions(target.ConfigOptions) {
-			value, has := defaults[o.ID]
-			if _, explicit := selections.Config[o.ID]; explicit || !has {
-				continue
-			}
-			switch o.Type {
-			case "select":
-				if allowed(o.Options, value) && !(value == "plan" && (optionInCategory(o, "mode") || o.ID == "collaboration_mode")) {
-					selections.Config[o.ID] = value
-				}
-			case "boolean":
-				if value == "true" || value == "false" {
-					selections.Config[o.ID] = value == "true"
-				}
-			}
-		}
-		desired := *target
-		overlaySelections(&desired, selections)
-		desired.Metadata = nil
-		if err := setOwnedSeedConfig(&desired); err != nil {
-			return err
-		}
-		target.Metadata = desired.Metadata
-		return nil
+		return d.prepareDraftConfig(ctx, target, resp, defaults, selections)
 	}, func(target View, frames []json.RawMessage) error {
 		binding.SessionID = target.SessionID
 		out := boundResult(binding, target.Cwd, target.WorkingDirectories, revision+1)
@@ -335,6 +314,9 @@ func (d *OwnedSessions) PrepareSendLocked(ctx context.Context, id, caller string
 			out.State.ReadOnly = out.ReadOnly
 		}
 		finish := func(tx *acpnav.OwnedTx, db *sql.Tx) error {
+			if err := replacement.checkPublish(ctx, db, source); err != nil {
+				return err
+			}
 			if err := writeOwnedSuccessor(ctx, tx, db, source, out, pending); err != nil {
 				return err
 			}
@@ -360,7 +342,7 @@ func (d *OwnedSessions) PrepareSendLocked(ctx context.Context, id, caller string
 		if err != nil {
 			return err
 		}
-		if pending != nil {
+		if pending != nil || replacement != nil {
 			delete(d.s.owned.routes, sessionKey{source.AgentServer, source.SessionID})
 		}
 		d.s.owned.staging[target.AgentServer] = nil

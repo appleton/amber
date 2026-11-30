@@ -149,6 +149,9 @@ func (p *process) adoptSessionLocked(id acpsdk.SessionId, probe bool) {
 // resetLocked clears all runtime fields that are tied to one subprocess
 // instance and records the lifecycle state that should follow.
 func (p *process) resetLocked(state processState) {
+	if p.ownedReplay != nil && p.ownedReplay.generation.debug != nil {
+		p.ownedReplay.generation.Retire()
+	}
 	p.configuration.invalidate()
 	p.configuration = nil
 	p.ownedReplay = nil
@@ -429,24 +432,16 @@ func (p *process) spawnAndInitializeLocked(ctx context.Context, cfg startConfig,
 		})
 	}()
 
-	// Tee stdout to a sniffer that forwards auth progress notifications to the
-	// webview. The Go SDK only routes underscore-prefixed methods through
-	// extension handlers, so we intercept this non-standard method before it
-	// reaches the SDK.
-	sniffPipeR, sniffPipeW := io.Pipe()
-	teedStdout := io.TeeReader(stdout, sniffPipeW)
-	go scanForAuthUpdates(cfg.serverName, sniffPipeR, client.notify)
-
 	configuration := &sessionConfigurationCache{}
-	input := bufio.NewReader(teedStdout)
+	input := bufio.NewReader(client.stdoutForACP(stdout))
 	var reader io.Reader = &compactionNotificationReader{input: input}
 	var writer io.Writer = compactionInitializeWriter{stdin}
 	if cfg.standalone {
 		writer = ownedPromptWriter{writer, client}
-		p.ownedReplay, reader, writer = client.handler.ownedReplayIO(client.agentServer, configuration, input, writer)
+		p.ownedReplay, reader, writer = client.agentReplayIO(configuration, input, writer)
 	}
 	conn := acpsdk.NewClientSideConnection(
-		&configurationClient{acpClient: client, configuration: configuration},
+		processClient(&configurationClient{acpClient: client, configuration: configuration}),
 		writer,
 		reader,
 	)

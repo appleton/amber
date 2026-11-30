@@ -2,6 +2,7 @@ package remoteaccess
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
@@ -284,5 +285,17 @@ func (h *Hub) NotifyClient(originID string, method string, params any) {
 	}
 	if !h.enqueueTo(originID, notifyMsg{method: method, params: params}) {
 		slog.Debug("remoteaccess: notify to departed client dropped", "client", originID, "method", method)
+	}
+}
+
+// NotifyOwnedAuthProgress sends only this request's ephemeral ACP login
+// update to its authenticated paired connection. Ordinary legacy ACP relay
+// stays suppressed on owned connections.
+func (h *Hub) NotifyOwnedAuthProgress(origin, agent string, params json.RawMessage) {
+	h.mu.Lock()
+	client := h.remotes[origin]
+	h.mu.Unlock()
+	if client != nil {
+		client.enqueue(notifyMsg{method: methods.JSONRPCNotifyMethod, params: map[string]any{"agentServer": agent, "message": map[string]any{"jsonrpc": "2.0", "method": "authenticate/update", "params": params}}})
 	}
 }

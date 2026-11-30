@@ -8,6 +8,7 @@ import type { ACPReadQuotaOutput } from "./aCPReadQuotaOutput";
 import type { ConversationAgentAuthMethod } from "./conversationAgentAuthMethod";
 import type { ConversationAgentStateResultModes } from "./conversationAgentStateResultModes";
 import type { ConversationAgentStateResultReadiness } from "./conversationAgentStateResultReadiness";
+import type { ConversationAvailableCommand } from "./conversationAvailableCommand";
 import type { ConversationCapabilities } from "./conversationCapabilities";
 import type { ConversationConfigOption } from "./conversationConfigOption";
 import type { ConversationFailure } from "./conversationFailure";
@@ -19,6 +20,7 @@ export interface ConversationAgentStateResult {
   /** @minLength 1 */
   agentServer: string;
   authMethods: ConversationAgentAuthMethod[];
+  availableCommands: ConversationAvailableCommand[];
   capabilities: ConversationCapabilities;
   error?: ConversationFailure;
   info?: Implementation;

@@ -34,16 +34,17 @@ type ConversationAgentHistory struct {
 type ConversationAgentRefreshConfig = ConversationAgentState
 
 type ConversationAgentStateResult struct {
-	AgentServer  string                        `json:"agentServer" minLength:"1"`
-	Revision     int64                         `json:"revision" minimum:"0" maximum:"9007199254740991"`
-	Readiness    string                        `json:"readiness" enum:"idle,connecting,ready,authenticationRequired,failed"`
-	Capabilities ConversationCapabilities      `json:"capabilities"`
-	Info         *acpsdk.Implementation        `json:"info,omitempty"`
-	AuthMethods  []ConversationAgentAuthMethod `json:"authMethods"`
-	Options      []ConversationConfigOption    `json:"options"`
-	Modes        *acpsdk.SessionModeState      `json:"modes"`
-	Quota        *ACPReadQuotaOutput           `json:"quota,omitempty"`
-	Error        *ConversationFailure          `json:"error,omitempty"`
+	AvailableCommands []ConversationAvailableCommand `json:"availableCommands"`
+	AgentServer       string                         `json:"agentServer" minLength:"1"`
+	Revision          int64                          `json:"revision" minimum:"0" maximum:"9007199254740991"`
+	Readiness         string                         `json:"readiness" enum:"idle,connecting,ready,authenticationRequired,failed"`
+	Capabilities      ConversationCapabilities       `json:"capabilities"`
+	Info              *acpsdk.Implementation         `json:"info,omitempty"`
+	AuthMethods       []ConversationAgentAuthMethod  `json:"authMethods"`
+	Options           []ConversationConfigOption     `json:"options"`
+	Modes             *acpsdk.SessionModeState       `json:"modes"`
+	Quota             *ACPReadQuotaOutput            `json:"quota,omitempty"`
+	Error             *ConversationFailure           `json:"error,omitempty"`
 }
 
 type ConversationAgentHistoryResult struct {

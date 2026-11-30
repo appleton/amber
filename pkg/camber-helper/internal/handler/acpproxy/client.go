@@ -74,6 +74,10 @@ var _ interface {
 // HandleExtensionMethod receives ACP extension notifications from the
 // pool acp subprocess and converts them to appropriate LSP notifications.
 func (c *acpClient) HandleExtensionMethod(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	return c.handleExtensionMethod(ctx, method, params, nil)
+}
+
+func (c *acpClient) handleExtensionMethod(ctx context.Context, method string, params json.RawMessage, source *approvals.URLSource) (any, error) {
 	switch method {
 	case compactionTransportMethod:
 		return nil, c.enqueueStandardCompaction(params)
@@ -96,7 +100,7 @@ func (c *acpClient) HandleExtensionMethod(ctx context.Context, method string, pa
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, fmt.Errorf("acpproxy: unmarshal elicitation params: %w", err)
 		}
-		resp, err := c.requestElicitation(ctx, req.ElicitationRequest)
+		resp, err := c.requestElicitationFrom(ctx, req.ElicitationRequest, source)
 		if err != nil {
 			return nil, err
 		}
@@ -464,7 +468,7 @@ func (q *asyncNotificationQueue) run() {
 
 func (c *acpClient) RequestPermission(ctx context.Context, params acpsdk.RequestPermissionRequest) (acpsdk.RequestPermissionResponse, error) {
 	sessionID := string(params.SessionId)
-	if sessionID != "" && c.liveStatus != nil {
+	if sessionID != "" && c.liveStatus != nil && !c.approvalStore().InteractionsEnabled() {
 		if err := c.liveStatus.SetConversationLiveStatus(ctx, c.gCtx, c.agentServer, sessionID, acpnav.ConversationLiveStatusPatch{
 			WaitingForUser: acpnav.Bool(true),
 			Unread:         acpnav.Bool(false),
@@ -497,11 +501,15 @@ func (c *acpClient) RequestPermission(ctx context.Context, params acpsdk.Request
 // the pool extension elicitation so every surface renders and answers it the
 // same way.
 func (c *acpClient) UnstableCreateElicitation(ctx context.Context, params acpsdk.UnstableCreateElicitationRequest) (acpsdk.UnstableCreateElicitationResponse, error) {
+	return c.createElicitation(ctx, params, nil)
+}
+
+func (c *acpClient) createElicitation(ctx context.Context, params acpsdk.UnstableCreateElicitationRequest, source *approvals.URLSource) (acpsdk.UnstableCreateElicitationResponse, error) {
 	request, err := elicitationRequestFromStandard(params)
 	if err != nil {
 		return acpsdk.UnstableCreateElicitationResponse{}, err
 	}
-	resp, err := c.requestElicitation(ctx, request)
+	resp, err := c.requestElicitationFrom(ctx, request, source)
 	if err != nil {
 		return acpsdk.UnstableCreateElicitationResponse{}, err
 	}
@@ -526,14 +534,21 @@ func (c *acpClient) UnstableCompleteElicitation(_ context.Context, params acpsdk
 // permissions: register and block on the approval store instead of racing an
 // RPC across surfaces. Shared by the pool extension method and the standard
 // (unstable) elicitation/create request.
-func (c *acpClient) requestElicitation(ctx context.Context, request methods.ElicitationRequest) (methods.ACPElicitationOutput, error) {
+func (c *acpClient) requestElicitationFrom(ctx context.Context, request methods.ElicitationRequest, source *approvals.URLSource) (methods.ACPElicitationOutput, error) {
+	store := c.approvalStore()
+	if store.InteractionsEnabled() && request.SessionID == "" {
+		request.SessionID = c.handler.uniquePromptSession(c.agentServer)
+		if request.SessionID == "" {
+			return methods.ACPElicitationOutput{}, fmt.Errorf("ambiguous elicitation owner")
+		}
+	}
 	if request.SessionID == "" {
 		// Attribute untagged elicitations to the connection's active
 		// session so surfaces can route the prompt to the right chat.
 		request.SessionID = c.currentSessionID()
 	}
 	sessionID := request.SessionID
-	if sessionID != "" && c.liveStatus != nil {
+	if sessionID != "" && c.liveStatus != nil && !store.InteractionsEnabled() {
 		if err := c.liveStatus.SetConversationLiveStatus(ctx, c.gCtx, c.agentServer, sessionID, acpnav.ConversationLiveStatusPatch{
 			WaitingForUser: acpnav.Bool(true),
 			Unread:         acpnav.Bool(false),
@@ -548,14 +563,14 @@ func (c *acpClient) requestElicitation(ctx context.Context, request methods.Elic
 			}
 		}()
 	}
-	store := c.approvalStore()
+
 	if store == nil {
 		return methods.ACPElicitationOutput{}, fmt.Errorf("acpproxy: approval store not configured for elicitation")
 	}
-	resp, err := store.RequestElicitation(ctx, methods.ACPElicitationParams{
+	resp, err := store.RequestElicitationFrom(ctx, methods.ACPElicitationParams{
 		ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: c.agentServer},
 		ElicitationRequest:   request,
-	})
+	}, source)
 	if err != nil {
 		return methods.ACPElicitationOutput{}, fmt.Errorf("acpproxy: elicitation request failed: %w", err)
 	}

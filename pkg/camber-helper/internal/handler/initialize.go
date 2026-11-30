@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime/trace"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -363,6 +364,20 @@ func (h *CamberHandler) SetACPNavAgentServers(ctx context.Context, req *methods.
 	if err := h.acpProxyHandler.StopChangedAgentServers(before, after); err != nil {
 		slog.Warn("failed to stop changed ACP agent subprocesses after agent server update", "err", err)
 	}
+	if mode := h.desktopOwned.Load(); mode != nil {
+		if settings := mode.settings.Load(); settings != nil {
+			for name, old := range before {
+				if updated, ok := after[name]; !ok || !acpproxy.SameAgentServerRuntimeConfig(old, updated) {
+					settings.AgentInvalidated(ctx, name)
+				}
+			}
+			for name := range after {
+				if _, ok := before[name]; !ok {
+					settings.AgentInvalidated(ctx, name)
+				}
+			}
+		}
+	}
 	h.notifyAgentServersChanged()
 	return state, nil
 }
@@ -486,13 +501,21 @@ func toProxyAgentServerBinaries(binaries map[string]methods.ACPAgentServerBinary
 }
 
 type desktopConversations struct {
-	claims     sync.Map // subscription context -> *desktopClaim
-	capability methods.ConversationCapability
-	primary    *PrimaryConversationStreams
-	paired     *remoteaccess.OwnedStreamRegistry
-	instance   string
-	writer     *ownedwriter.Writer
-	cancel     context.CancelFunc
+	authProgress     sync.Map // one private mailbox per active authenticate call
+	overviewDone     chan struct{}
+	projectRemovals  sync.Map // authorized, in-flight desktop callbacks by exact path
+	admissions       sync.RWMutex
+	settings         atomic.Pointer[control.OwnedSettings]
+	connectorChanges atomic.Pointer[chan struct{}]
+	endpoints        sync.Map
+	debug            *acpproxy.OwnedDebug
+	claims           sync.Map // subscription context -> *desktopClaim
+	capability       methods.ConversationCapability
+	primary          *PrimaryConversationStreams
+	paired           *remoteaccess.OwnedStreamRegistry
+	instance         string
+	writer           *ownedwriter.Writer
+	cancel           context.CancelFunc
 }
 
 func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context) error {
@@ -526,24 +549,34 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context) error
 	if instance == "" {
 		instance = uuid.NewString()
 	}
-	mode := &desktopConversations{primary: NewPrimaryConversationStreams(lifetime), paired: remoteaccess.NewOwnedStreamRegistry(), instance: instance, cancel: cancel}
+	mode := &desktopConversations{overviewDone: make(chan struct{}), primary: NewPrimaryConversationStreams(lifetime), paired: remoteaccess.NewOwnedStreamRegistry(), instance: instance, cancel: cancel}
 	ready := make(chan struct{})
 	writer, err := ownedwriter.Open(path, func(canonical string) (ownedwriter.Dispatch, func(), error) {
-		store, err := acpnav.OpenOwned(lifetime, canonical)
+		// The initial leader opens the store under the election lock. A
+		// promoted peer already holds its read handle on the same database.
+		err := h.ensureNavStore(lifetime, func(ctx context.Context, _ string) (*acpnav.Store, error) {
+			store, err := acpnav.OpenOwned(ctx, canonical)
+			if err != nil {
+				return nil, err
+			}
+			id, err := store.OwnedStoreID(ctx)
+			if err != nil {
+				_ = store.Close()
+				return nil, err
+			}
+			mode.capability = methods.NewConversationCapability(id)
+			return store, nil
+		})
 		if err != nil {
 			return nil, nil, err
 		}
-		id, err := store.OwnedStoreID(lifetime)
-		if err == nil {
-			err = control.RecoverOwnedWriter(lifetime, canonical, id)
+		if err = h.acpNavHandler.EnableOwnedProjections(lifetime); err != nil {
+			return nil, nil, err
 		}
-		if err == nil {
-			nav := acpnav.NewServer()
-			nav.SetStore(store)
-			err = nav.DiscardOwnedImports(lifetime)
+		if err = control.RecoverOwnedWriter(lifetime, canonical, mode.capability.StoreID); err != nil {
+			return nil, nil, err
 		}
-		err = errors.Join(err, store.Close())
-		if err != nil {
+		if err = h.acpNavHandler.DiscardOwnedImports(lifetime); err != nil {
 			return nil, nil, err
 		}
 		stopAgent := func() {
@@ -558,42 +591,105 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context) error
 		if err := h.controlHandler.SetupOwnedHost(lifetime, host, func(error) { stopAgent() }); err != nil {
 			return nil, nil, err
 		}
+		if err := h.controlHandler.EnableOwnedInteractions(canonical); err != nil {
+			return nil, nil, err
+		}
+		h.acpProxyHandler.EnableOwnedCallerTokens()
 		sessions := control.NewOwnedSessions(h.controlHandler, initRequest)
+		settings, err := control.NewOwnedSettings(sessions, canonical)
+		if err != nil {
+			return nil, nil, err
+		}
+		mode.settings.Store(settings)
+		mode.debug = h.acpProxyHandler.EnableOwnedDebug(nil, settings.AgentInvalidated)
+		changed := make(chan struct{}, 1)
+		var pending sync.Map
+		h.acpNavHandler.SetOwnedProjectionHooks(acpnav.OwnedProjectionHooks{CompletionViewed: sessions.OwnedCompletionViewed, SessionCommands: control.ProjectOwnedSessionCommands, CommandsCommitted: func(agent string) {
+			pending.Store(agent, true)
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		}})
 		idle, cancelIdle := context.WithCancel(lifetime)
+		maintenanceDone := make(chan struct{})
+		go func() {
+			defer close(maintenanceDone)
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-idle.Done():
+					return
+				case <-changed:
+					pending.Range(func(key, _ any) bool {
+						pending.Delete(key)
+						settings.SessionCommandsChanged(idle, key.(string))
+						return true
+					})
+				case <-ticker.C:
+					if err := h.acpNavHandler.ReleaseOwnedUploads(idle, ""); err != nil && idle.Err() == nil {
+						slog.Warn("owned upload expiry failed", "error", err)
+					}
+				}
+			}
+		}()
+		connectors, models, settled := make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)
+		wake := func(ch chan struct{}) {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
+		mode.connectorChanges.Store(&connectors)
+		sessions.OnTurnIdle(func(string) { wake(settled) })
+		h.localInferenceHandler.SetOwnedCatalogNotifier(func() { wake(models) })
+		refreshDone := make(chan struct{})
+		go func() { defer close(refreshDone); settings.WatchSettingsChanges(idle, connectors, models, settled) }()
 		idleDone := make(chan struct{})
 		go func() {
 			defer close(idleDone)
 			sessions.RunIdle(idle, func(err error) { slog.Warn("owned idle sweep", "error", err) })
 		}()
 		return func(ctx context.Context, r ownedwriter.Request) (json.RawMessage, error) {
-			select {
-			case <-ready:
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-lifetime.Done():
-				return nil, lifetime.Err()
-			}
-			return h.dispatchDesktopCommand(ctx, sessions, r)
-		}, func() { cancelIdle(); stopAgent(); <-idleDone; h.controlHandler.WaitOwnedTurns() }, nil
+				select {
+				case <-ready:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-lifetime.Done():
+					return nil, lifetime.Err()
+				}
+				result, err := h.dispatchDesktopCommand(ctx, settings, host, r)
+				return result, errorToWire(err)
+			}, func() {
+				cancelIdle()
+				stopAgent()
+				<-idleDone
+				<-refreshDone
+				<-maintenanceDone
+				h.controlHandler.WaitOwnedTurns()
+			}, nil
 	})
 	if err != nil {
 		cancel()
 		return err
 	}
 	mode.writer = writer
-	err = h.ensureNavStore(host.Context, func(ctx context.Context, _ string) (*acpnav.Store, error) {
-		store, err := acpnav.OpenOwnedPeer(ctx, writer.Path())
-		if err != nil {
-			return nil, err
-		}
-		id, err := store.OwnedStoreID(ctx)
-		if err != nil {
-			_ = store.Close()
-			return nil, err
-		}
-		mode.capability = methods.NewConversationCapability(id)
-		return store, nil
-	})
+	if !h.acpNavHandler.HasStore() {
+		err = h.ensureNavStore(host.Context, func(ctx context.Context, _ string) (*acpnav.Store, error) {
+			store, err := acpnav.OpenOwnedPeer(ctx, writer.Path())
+			if err != nil {
+				return nil, err
+			}
+			id, err := store.OwnedStoreID(ctx)
+			if err != nil {
+				_ = store.Close()
+				return nil, err
+			}
+			mode.capability = methods.NewConversationCapability(id)
+			return store, nil
+		})
+	}
 	if err == nil && h.remoteAccess != nil {
 		err = h.remoteAccess.ConfigureOwnedStreams(mode.paired, mode.capability)
 	}
@@ -602,8 +698,28 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context) error
 		_ = writer.Close()
 		return err
 	}
+	h.acpNavHandler.EnableOwnedProjectionReads()
 	h.remoteHub.UseOwnedDelivery()
 	h.desktopOwned.Store(mode)
 	close(ready)
+	go func() {
+		defer close(mode.overviewDone)
+		var lastAgentRevision int64
+		control.RunOwnedOverview(lifetime, h.acpNavHandler, func(change methods.ConversationOverviewDidChange) {
+			changes, err := h.acpNavHandler.OwnedAgentChanges(lifetime, lastAgentRevision, change.Revision)
+			if err == nil {
+				for _, agent := range changes {
+					if len(h.acpNavStateForHost(methods.ACPNavState{Conversations: []methods.ACPNavConversation{{AgentServer: agent.AgentServer}}}).Conversations) > 0 {
+						h.remoteHub.NotifyAll(methods.ConversationAgentDidChangeMethod, agent)
+					}
+				}
+				lastAgentRevision = change.Revision
+			} else if lifetime.Err() == nil {
+				slog.Warn("read owned agent revisions", "error", err)
+			}
+			h.remoteHub.NotifyAll(methods.ConversationOverviewDidChangeMethod, change)
+			h.acpNavHandler.NotifyDidChange(lifetime, host)
+		}, func(err error) { slog.Warn("owned overview failed", "error", err) })
+	}()
 	return nil
 }

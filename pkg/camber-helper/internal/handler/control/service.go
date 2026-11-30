@@ -181,8 +181,29 @@ func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchP
 	if s.callers != nil && params.CallerToken != "" {
 		caller, _ = s.callers.ResolveCallerToken(params.CallerToken)
 	}
+	if sessions != nil {
+		if err := checkOwnedSource(ctx); err != nil {
+			return nil, err
+		}
+		if caller != "" {
+			token := params.CallerToken
+			ctx = context.WithValue(ctx, ownedCallerProofKey{}, func() bool {
+				id, ok := s.callers.ResolveCallerToken(token)
+				return ok && id == caller
+			})
+		}
+		if err := s.checkCLIArguments(params); err != nil {
+			return nil, err
+		}
+	}
 	if action, ok := registeredActions[params.Command]; ok {
-		out, err := action.Run(ctx, s, params.Args, caller, g)
+		var out any
+		var err error
+		if sessions != nil && (params.Command == "chat.archive" || params.Command == "chat.restore" || params.Command == "chat.rename" || params.Command == "chat.delete") {
+			out, err = sessions.cliManage(ctx, params.Command, params.Args, caller, action)
+		} else {
+			out, err = action.Run(ctx, s, params.Args, caller, g)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -202,6 +223,9 @@ func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchP
 		if err := decoder.Decode(new(any)); err != io.EOF {
 			return nil, pkgerrors.Errorf("arguments must contain one JSON object")
 		}
+	}
+	if sessions != nil && s.callers != nil && cliCreateAction(params.Command) {
+		a.Text = string(s.callers.RedactCallerTokens([]byte(a.Text)))
 	}
 	if a.WaitMs < 0 || a.WaitMs > 30000 {
 		return nil, pkgerrors.Errorf("waitMs must be between 0 and 30000")
@@ -249,7 +273,11 @@ func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchP
 		sort.Slice(descriptors, func(i, j int) bool { return descriptors[i]["id"].(string) < descriptors[j]["id"].(string) })
 		out = map[string]any{"agents": descriptors, "defaultAgentServer": state.DefaultAgentServer}
 	case "agents.inspect", "agents.config.options":
-		out, err = s.probe(ctx, a, g)
+		if sessions != nil {
+			out, err = sessions.cliProbe(ctx, a)
+		} else {
+			out, err = s.probe(ctx, a, g)
+		}
 	case "projects.list", "worktrees.list", "worktrees.inspect":
 		out, err = s.projects(ctx, params.Command, a, g)
 	case "worktrees.create":
@@ -259,27 +287,43 @@ func (s *Service) dispatch(ctx context.Context, params *methods.ControlDispatchP
 	case "chat.list", "chat.children":
 		out, err = s.list(ctx, a, params.Command == "chat.children", g)
 	case "chat.inspect":
-		out, err = s.displayView(ctx, a.ConversationID, g)
+		if sessions != nil {
+			out, err = sessions.cliDisplayView(ctx, a.ConversationID)
+		} else {
+			out, err = s.displayView(ctx, a.ConversationID, g)
+		}
 	case "chat.subagent":
-		out, err = s.create(ctx, a, caller, createSubagent, g)
+		out, err = s.createWithSessions(ctx, a, caller, createSubagent, g, sessions)
 	case "chat.new":
-		out, err = s.create(ctx, a, caller, createIndependent, g)
+		out, err = s.createWithSessions(ctx, a, caller, createIndependent, g, sessions)
 	case "chat.spawn":
-		out, err = s.create(ctx, a, caller, createLegacySpawn, g)
+		out, err = s.createWithSessions(ctx, a, caller, createLegacySpawn, g, sessions)
 	case "chat.send":
 		if sessions != nil {
-			out, err = sessions.sendControl(ctx, a, params.CallerToken)
+			out, err = sessions.cliSend(ctx, a, caller)
 		} else {
 			out, err = s.send(ctx, a, caller, g)
 		}
 	case "chat.steer":
-		out, err = s.steer(ctx, a, caller, g)
+		if sessions != nil {
+			out, err = sessions.cliTurnControl(ctx, a, caller, true)
+		} else {
+			out, err = s.steer(ctx, a, caller, g)
+		}
 	case "chat.stop":
-		out, err = s.stop(ctx, a, g)
+		if sessions != nil {
+			out, err = sessions.cliTurnControl(ctx, a, caller, false)
+		} else {
+			out, err = s.stop(ctx, a, g)
+		}
 	case "chat.poll", "chat.output", "chat.snapshot":
-		out, err = s.poll(ctx, a, params.Command, g)
+		out, err = s.pollWithSessions(ctx, a, params.Command, g, sessions)
 	case "chat.config.list", "chat.config.set":
-		out, err = s.configure(ctx, a, params.Command == "chat.config.set", caller, g)
+		if sessions != nil {
+			out, err = sessions.cliConfigure(ctx, a, caller, params.Command == "chat.config.set")
+		} else {
+			out, err = s.configure(ctx, a, params.Command == "chat.config.set", caller, g)
+		}
 	default:
 		err = pkgerrors.Errorf("unknown control action %q; run actions.list", params.Command)
 	}
@@ -429,6 +473,10 @@ const (
 // decides the workspace, the parent or origin link, and the authority for
 // permission-bypass modes.
 func (s *Service) create(ctx context.Context, a Args, caller string, mode createMode, g *glsp.Context) (any, error) {
+	return s.createWithSessions(ctx, a, caller, mode, g, nil)
+}
+
+func (s *Service) createWithSessions(ctx context.Context, a Args, caller string, mode createMode, g *glsp.Context, sessions *OwnedSessions) (any, error) {
 	if strings.TrimSpace(a.Text) == "" {
 		return nil, pkgerrors.Errorf("text is required")
 	}
@@ -452,13 +500,31 @@ func (s *Service) create(ctx context.Context, a Args, caller string, mode create
 	if a.RequestID != "" {
 		id = requestConversationID(a, mode, origin)
 	}
-	release, lockErr := s.lockConversation(ctx, id)
+	var release func()
+	var lockErr error
+	if sessions != nil && a.ParentID != "" && a.ParentID != id {
+		ids := []string{id, a.ParentID}
+		sort.Strings(ids)
+		release, lockErr = s.lockCLITargets(ctx, ids)
+	} else {
+		release, lockErr = s.lockConversation(ctx, id)
+	}
 	if lockErr != nil {
 		return nil, lockErr
 	}
 	defer release()
 	if a.RequestID != "" {
 		if out, done, err := s.replayCreate(ctx, id, a, mode, requestHash, g); done {
+			if sessions != nil && err == nil {
+				v, e := s.view(ctx, id, g)
+				if e != nil {
+					return nil, e
+				}
+				if e = s.checkPromptEscalation(ctx, v, caller, "replaying", g); e != nil {
+					return nil, e
+				}
+				return sessions.cliCreateResult(ctx, out)
+			}
 			return out, err
 		}
 	}
@@ -614,13 +680,24 @@ func (s *Service) create(ctx context.Context, a Args, caller string, mode create
 	if _, err := s.nav.UpsertConversation(ctx, &methods.ACPNavUpsertConversationParams{Conversation: v.ACPNavConversation}, g); err != nil {
 		return nil, s.abandonSpawn(ctx, &v, err, false, g)
 	}
-	err := s.openSession(ctx, &v, g)
+	var err error
+	if sessions == nil {
+		err = s.openSession(ctx, &v, g)
+	} else {
+		// Worktree setup is complete. The conversation lock still excludes
+		// other opens and sends while the driver binds the initial session.
+		v.Status = "idle"
+		if err = s.save(ctx, v); err == nil {
+			err = sessions.PrepareSendLocked(ctx, id, caller, func(bound View, _ *methods.ConversationContentBlock) error { v = bound; return nil })
+		}
+	}
 	if err != nil {
 		return nil, s.abandonSpawn(ctx, &v, err, false, g)
 	}
 	if _, err = s.nav.UpsertConversation(ctx, &methods.ACPNavUpsertConversationParams{Conversation: v.ACPNavConversation}, g); err != nil {
 		return nil, s.abandonSpawn(ctx, &v, err, false, g)
 	}
+	initialOptions, initialModes := v.ConfigOptions, v.Modes
 	// Only a parent passes settings on; an independent conversation has none.
 	inherit := a.ParentID != "" && parent.AgentServer == v.AgentServer
 	if inherit {
@@ -652,7 +729,7 @@ func (s *Service) create(ctx context.Context, a Args, caller string, mode create
 		what, who = "giving a new conversation ", "the conversation creating it"
 	}
 	guard := func(value string) error {
-		if authorityProven {
+		if authorityProven && (sessions == nil || stillOwnsCaller(ctx)) {
 			return nil
 		}
 		return escalationError(what+bypassModeText(value), who)
@@ -737,11 +814,25 @@ func (s *Service) create(ctx context.Context, a Args, caller string, mode create
 			return nil, s.abandonSpawn(ctx, &v, pkgerrors.Errorf("parent conversation %s was archived while the child was being prepared; the child was archived and its task was not sent", a.ParentID), true, g)
 		}
 	}
-	if err = s.launch(ctx, &v, a, g); err != nil {
+	if sessions != nil {
+		if !bytes.Equal(initialOptions, v.ConfigOptions) || !bytes.Equal(initialModes, v.Modes) {
+			err = sessions.publishCLIConfig(ctx, v)
+		}
+		if err == nil {
+			err = sessions.launchCreateLocked(ctx, &v, a, mode, caller)
+		}
+	} else {
+		err = s.launch(ctx, &v, a, g)
+	}
+	if err != nil {
 		// launch fails only before the prompt starts, so the session is idle.
 		return nil, s.abandonSpawn(ctx, &v, err, false, g)
 	}
-	return map[string]any{"conversation": v, "turnId": v.TurnID, "cursor": v.Cursor, "configOptions": v.ConfigOptions}, nil
+	out := map[string]any{"conversation": v, "turnId": v.TurnID, "cursor": v.Cursor, "configOptions": v.ConfigOptions}
+	if sessions != nil {
+		return sessions.cliCreateResult(ctx, out)
+	}
+	return out, nil
 }
 
 // replayCreate answers a retried requestId from the conversation it already

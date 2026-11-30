@@ -75,7 +75,7 @@ func (r *OwnedStreamRegistry) Stop(origin, subscriptionID string) {
 	r.mu.Unlock()
 
 	stream.writeMu.Lock()
-	stream.writeMu.Unlock()
+	defer stream.writeMu.Unlock()
 
 	r.mu.Lock()
 	c.removeSubscriptionLocked(stream)
@@ -250,6 +250,15 @@ func (r *OwnedStreamRegistry) SubscriptionContext(origin, id string) context.Con
 	c := r.connections[origin]
 	if c != nil && c.subscriptions[id] != nil {
 		return c.subscriptions[id].ctx
+	}
+	return nil
+}
+
+func (r *OwnedStreamRegistry) EndpointContext(origin string) context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e := r.connections[origin]; e != nil {
+		return e.ctx
 	}
 	return nil
 }

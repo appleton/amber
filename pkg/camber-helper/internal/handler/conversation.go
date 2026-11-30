@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -158,6 +160,8 @@ func (h *CamberHandler) conversationUnsubscribe(ctx context.Context, p *methods.
 func conversationReadError(err error) error {
 	var reason string
 	switch {
+	case errors.Is(acpnav.OwnedStorageError(err), acpnav.ErrOwnedStorageFull):
+		reason = methods.ConversationReasonStorageFull
 	case errors.Is(err, acpnav.ErrOwnedNotFound):
 		reason = methods.ConversationReasonNotFound
 	case errors.Is(err, acpnav.ErrOwnedImportBusy):
@@ -177,6 +181,7 @@ func conversationReadError(err error) error {
 }
 
 type desktopStreams interface {
+	EndpointContext(string) context.Context
 	SubscriptionContext(string, string) context.Context
 	StageV2(string, string, string, remoteaccess.OwnedStreamWorker) error
 	Activate(string, string) error
@@ -198,21 +203,50 @@ func decodeDesktop[T any](raw json.RawMessage) (T, error) {
 }
 
 func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *desktopConversations, req *glsp.Context, origin string) (bool, any, error) {
-	// Only the native primary control dispatcher can submit a CLI send.
-	if req.Method == methods.ControlDispatchMethod && origin == methods.PrimaryClientOrigin {
+	// Only the native primary control dispatcher can assert CLI origin.
+	if req.Method == methods.ControlDispatchMethod {
+		if origin != methods.PrimaryClientOrigin {
+			return true, nil, conversationError(methods.ConversationReasonForbidden)
+		}
 		var p methods.ControlDispatchParams
-		if json.Unmarshal(req.Params, &p) == nil && p.Command == "chat.send" {
-			var a control.Args
-			if err := json.Unmarshal(p.Args, &a); err != nil {
-				return true, nil, primaryInvalid()
-			}
-			source, err := h.commandSource(ctx, methods.ConversationSendBlocksMethod, nil, a.ConversationID, origin, "control", m.instance)
-			if err != nil {
-				return true, nil, err
-			}
-			result, err := m.writer.Call(ctx, ownedwriter.Request{Method: methods.ControlDispatchMethod, Source: source, Params: req.Params})
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return true, nil, primaryInvalid()
+		}
+		var a control.Args
+		if len(p.Args) > 0 && json.Unmarshal(p.Args, &a) != nil {
+			return true, nil, primaryInvalid()
+		}
+		source, err := h.commandSource(ctx, methods.ControlDispatchMethod, req.Params, a.ConversationID, origin, "control", m.instance)
+		if err != nil {
+			return true, nil, err
+		}
+		forward := ownedwriter.Request{Method: methods.ControlDispatchMethod, Source: source, Params: req.Params}
+		result, err := m.writer.Call(ctx, forward)
+		if err == nil && expectedHostMethod(p.Command) != "" {
+			result, err = m.completeCLIHostCall(ctx, req, forward, p.Command, result)
+		}
+		return true, result, err
+	}
+	if req.Method == methods.ACPNavRemoveProjectMethod && origin == methods.PrimaryClientOrigin {
+		p, err := decodeDesktop[methods.ACPNavRemoveProjectParams](req.Params)
+		if err != nil {
+			return true, nil, err
+		}
+		if pending, ok := m.projectRemovals.LoadAndDelete(p.Path); ok {
+			result, err := m.writer.Call(ctx, *pending.(*ownedwriter.Request))
 			return true, result, err
 		}
+	}
+	if req.Method == methods.ACPReadQuotaMethod || ownedAgentSettingMethod(req.Method) {
+		if origin != methods.PrimaryClientOrigin && !strings.HasPrefix(origin, "remote:") {
+			return true, nil, conversationError(methods.ConversationReasonForbidden)
+		}
+		src, err := h.commandSource(ctx, req.Method, req.Params, "", origin, "settings", m.instance)
+		if err != nil {
+			return true, nil, err
+		}
+		raw, err := m.writer.Call(ctx, ownedwriter.Request{Source: src, Method: req.Method, Params: req.Params})
+		return true, raw, err
 	}
 	if !strings.HasPrefix(req.Method, "camber/conversation/") {
 		if legacyConversationWriter(req) {
@@ -233,6 +267,62 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 		return true, nil, conversationError(methods.ConversationReasonForbidden)
 	}
 	switch req.Method {
+	case methods.ConversationOverviewMethod:
+		p, err := decodeDesktop[methods.ConversationOverview](req.Params)
+		if err != nil {
+			return true, nil, err
+		}
+		state, err := h.acpNavHandler.List(ctx, &methods.ACPNavListParams{}, req)
+		if err != nil {
+			return true, nil, err
+		}
+		allowed := map[string]bool{}
+		for _, c := range h.acpNavStateForHost(state).Conversations {
+			allowed[c.ID] = true
+		}
+		overview, err := h.acpNavHandler.OwnedOverview(ctx, p.Cursor, func(id string) bool { return allowed[id] })
+		if err != nil {
+			return true, nil, conversationReadError(err)
+		}
+		for i := range overview.Pending {
+			card := &overview.Pending[i]
+			if card.Approval.Elicitation == nil || card.Approval.Elicitation.Mode != methods.ElicitationModeURL {
+				continue
+			}
+			source, err := h.commandSource(ctx, ownedElicitationURLMethod, nil, card.ConversationID, origin, principal, m.instance)
+			if err != nil {
+				return true, nil, err
+			}
+			params, _ := json.Marshal(ownedElicitationURL{card.ConversationID, card.RequestSeq})
+			raw, err := m.writer.Call(ctx, ownedwriter.Request{Source: source, Method: ownedElicitationURLMethod, Params: params})
+			if err != nil {
+				return true, nil, err
+			}
+			if err = json.Unmarshal(raw, &card.Approval.Elicitation.URL); err != nil {
+				return true, nil, err
+			}
+		}
+		for _, agent := range slices.Sorted(maps.Keys(h.activeACPAgentServers(ctx))) {
+			params, _ := json.Marshal(methods.ConversationAgentState{AgentServer: agent})
+			source, err := h.commandSource(ctx, methods.ConversationAgentStateMethod, params, "", origin, principal, m.instance)
+			if err != nil {
+				return true, nil, err
+			}
+			raw, err := m.writer.Call(ctx, ownedwriter.Request{Source: source, Method: methods.ConversationAgentStateMethod, Params: params})
+			if err != nil {
+				return true, nil, err
+			}
+			var a methods.ConversationAgentStateResult
+			if err = json.Unmarshal(raw, &a); err != nil {
+				return true, nil, err
+			}
+			overview.AgentStates = append(overview.AgentStates, a)
+		}
+		revision, err := h.acpNavHandler.OwnedOverviewRevision(ctx)
+		if err == nil && revision != overview.Revision {
+			err = conversationError(methods.ConversationReasonStaleRevision)
+		}
+		return true, overview, err
 	case methods.ConversationSubscribeV2Method:
 		p, err := decodeDesktop[methods.ConversationSubscribeV2](req.Params)
 		if err != nil {
@@ -275,7 +365,7 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 			streams.Stop(origin, p.SubscriptionID)
 		}
 		return true, methods.ConversationEmpty{}, err
-	case methods.ConversationOpenMethod, methods.ConversationStageHandoffMethod, methods.ConversationSendBlocksMethod, methods.ConversationRespondMethod, methods.ConversationCancelTurnMethod:
+	case methods.ConversationManageMethod, methods.ConversationRenameMethod, methods.ConversationDebugSetCaptureMethod, methods.ConversationDebugReadMethod, methods.ConversationDebugClearMethod, methods.ConversationAgentStateMethod, methods.ConversationAgentRefreshConfigMethod, methods.ConversationAgentHistoryMethod, methods.ConversationAgentAuthenticateMethod, methods.ConversationAgentLogoutMethod, methods.ConversationAgentRestartMethod, methods.ConversationUpdateQueueMethod, methods.ConversationRetryMethod, methods.ConversationConfigureMethod, methods.ConversationGoalActionMethod, methods.ConversationMarkReadMethod, methods.ConversationMCPChangeMethod, methods.ConversationMCPSettingsMethod, methods.ConversationBeginUploadMethod, methods.ConversationWriteUploadMethod, methods.ConversationFinishUploadMethod, methods.ConversationReadPayloadMethod, methods.ConversationOpenMethod, methods.ConversationStageHandoffMethod, methods.ConversationSendBlocksMethod, methods.ConversationRespondMethod, methods.ConversationCancelTurnMethod:
 		id, err := desktopCommandTarget(req.Method, req.Params)
 		if err != nil {
 			return true, nil, err
@@ -284,7 +374,21 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 		if err != nil {
 			return true, nil, err
 		}
+		lifetime := streams.EndpointContext(origin)
+		if lifetime == nil || lifetime.Err() != nil {
+			return true, nil, conversationError(methods.ConversationReasonNotFound)
+		}
+		e := h.ownedEndpoint(m, lifetime, source)
+		source.Endpoint = e.identity
+		if req.Method == methods.ConversationAgentAuthenticateMethod {
+			source.Endpoint += "/auth/" + uuid.NewString()
+			result, err := h.authenticateFromEndpoint(ctx, lifetime, m, origin, ownedwriter.Request{Source: source, Method: req.Method, Params: req.Params})
+			return true, result, err
+		}
 		result, err := m.writer.Call(ctx, ownedwriter.Request{Source: source, Method: req.Method, Params: req.Params})
+		if err == nil && req.Method == methods.ConversationDebugSetCaptureMethod {
+			e.watch.Do(func() { go h.watchDebug(m, lifetime, origin, source) })
+		}
 		return true, result, err
 	default:
 		return true, nil, conversationError(methods.ConversationReasonUnsupported)
@@ -293,6 +397,47 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 
 func desktopCommandTarget(method string, raw json.RawMessage) (string, error) {
 	switch method {
+	case methods.ConversationDebugSetCaptureMethod, methods.ConversationDebugReadMethod, methods.ConversationDebugClearMethod, methods.ConversationAgentStateMethod, methods.ConversationAgentRefreshConfigMethod, methods.ConversationAgentHistoryMethod, methods.ConversationAgentAuthenticateMethod, methods.ConversationAgentLogoutMethod, methods.ConversationAgentRestartMethod:
+		return "", nil
+	case methods.ConversationUpdateQueueMethod:
+		p, err := decodeDesktop[methods.ConversationUpdateQueue](raw)
+		return p.ConversationID, err
+	case methods.ConversationRetryMethod:
+		p, err := decodeDesktop[methods.ConversationRetry](raw)
+		return p.ConversationID, err
+	case methods.ConversationConfigureMethod:
+		p, err := decodeDesktop[methods.ConversationConfigure](raw)
+		return p.ConversationID, err
+	case methods.ConversationGoalActionMethod:
+		p, err := decodeDesktop[methods.ConversationGoalAction](raw)
+		return p.ConversationID, err
+	case methods.ConversationMarkReadMethod:
+		p, err := decodeDesktop[methods.ConversationMarkRead](raw)
+		return p.ConversationID, err
+	case methods.ConversationMCPChangeMethod:
+		p, err := decodeDesktop[methods.ConversationMCPChange](raw)
+		return p.ConversationID, err
+	case methods.ConversationMCPSettingsMethod:
+		p, err := decodeDesktop[methods.ConversationMCPSettings](raw)
+		return p.ConversationID, err
+	case methods.ConversationBeginUploadMethod:
+		p, err := decodeDesktop[methods.ConversationBeginUpload](raw)
+		return p.ConversationID, err
+	case methods.ConversationWriteUploadMethod:
+		p, err := decodeDesktop[methods.ConversationWriteUpload](raw)
+		return p.ConversationID, err
+	case methods.ConversationFinishUploadMethod:
+		p, err := decodeDesktop[methods.ConversationFinishUpload](raw)
+		return p.ConversationID, err
+	case methods.ConversationReadPayloadMethod:
+		p, err := decodeDesktop[methods.ConversationReadPayload](raw)
+		return p.ConversationID, err
+	case methods.ConversationManageMethod:
+		p, err := decodeDesktop[methods.ConversationManage](raw)
+		return p.ConversationID, err
+	case methods.ConversationRenameMethod:
+		p, err := decodeDesktop[methods.ConversationRename](raw)
+		return p.ConversationID, err
 	case methods.ConversationOpenMethod:
 		p, err := decodeDesktop[methods.ConversationOpen](raw)
 		return p.ConversationID, err
@@ -315,18 +460,9 @@ func desktopCommandTarget(method string, raw json.RawMessage) (string, error) {
 
 func legacyConversationWriter(req *glsp.Context) bool {
 	switch req.Method {
-	case methods.ControlDispatchMethod:
-		var p methods.ControlDispatchParams
-		if json.Unmarshal(req.Params, &p) != nil {
-			return true
-		}
-		switch p.Command {
-		case "actions.list", "actions.describe", "skill.show", "context", "status", "agents.list", "projects.list", "worktrees.list", "worktrees.inspect", "chat.list", "chat.inspect", "chat.children", "chat.poll", "chat.output", "chat.snapshot", "skills.list":
-			return false
-		}
-		return true
 	case "workspace/didChangeConfiguration",
 		methods.ACPNavSetConversationViewStateMethod,
+		methods.ACPNavUpsertConfigCacheMethod,
 		methods.AppSetAgentDefaultConfigOptionMethod,
 		methods.AppSetDefaultAgentServerMethod,
 		methods.AppInstallAgentServerMethod,
@@ -350,8 +486,7 @@ func legacyConversationWriter(req *glsp.Context) bool {
 		methods.JSONRPCRequestMethod,
 		methods.JSONRPCNotifyMethod:
 		return true
-	case methods.ACPReadQuotaMethod, methods.ACPListSessionsMethod, methods.ACPMCPSettingsMethod:
-		return false
+
 	}
 	return strings.HasPrefix(req.Method, "camber/acp/")
 }
@@ -359,6 +494,26 @@ func legacyConversationWriter(req *glsp.Context) bool {
 // Check host visibility before reading receipts. The elected writer repeats
 // this check against the authoritative binding before calling the driver.
 func (h *CamberHandler) commandSource(ctx context.Context, method string, params json.RawMessage, id, endpoint, principal, instance string) (ownedwriter.Source, error) {
+	if method == methods.ControlDispatchMethod {
+		var request methods.ControlDispatchParams
+		if json.Unmarshal(params, &request) != nil {
+			return ownedwriter.Source{}, primaryInvalid()
+		}
+		if !targetedOwnedCLI(request.Command) {
+			return h.globalSource(ctx, endpoint, principal, instance, ""), nil
+		}
+	}
+	if strings.HasPrefix(method, "camber/conversation/agent/") || strings.HasPrefix(method, "camber/conversation/debug/") || method == methods.ACPReadQuotaMethod || ownedAgentSettingMethod(method) {
+		var p methods.ACPAgentServerParams
+		if json.Unmarshal(params, &p) != nil {
+			return ownedwriter.Source{}, primaryInvalid()
+		}
+		agent := acpproxy.NormalizeAgentServerName(p.AgentServer)
+		if len(h.acpNavStateForHost(methods.ACPNavState{Conversations: []methods.ACPNavConversation{{AgentServer: agent}}}).Conversations) == 0 {
+			return ownedwriter.Source{}, conversationError(methods.ConversationReasonForbidden)
+		}
+		return h.globalSource(ctx, endpoint, principal, instance, agent), nil
+	}
 	c, err := h.acpNavHandler.ControlConversation(ctx, id)
 	if err != nil && method == methods.ConversationOpenMethod {
 		p, err := decodeDesktop[methods.ConversationOpen](params)
@@ -370,6 +525,15 @@ func (h *CamberHandler) commandSource(ctx context.Context, method string, params
 		} else {
 			return ownedwriter.Source{}, conversationError(methods.ConversationReasonNotFound)
 		}
+	} else if err != nil && method == methods.ConversationManageMethod {
+		var tomb *control.OwnedDeleteReceipt
+		if err := h.acpNavHandler.ReadControlState(ctx, "ownedDelete/"+id, &tomb); err != nil {
+			return ownedwriter.Source{}, err
+		}
+		if tomb == nil {
+			return ownedwriter.Source{}, conversationError(methods.ConversationReasonNotFound)
+		}
+		c = methods.ACPNavConversation{ID: id, WorkspacePath: tomb.Workspace, AgentServer: tomb.AgentServer}
 	} else if err != nil {
 		return ownedwriter.Source{}, conversationError(methods.ConversationReasonNotFound)
 	}
@@ -390,7 +554,7 @@ func (h *CamberHandler) commandSource(ctx context.Context, method string, params
 		if p.AgentServer != nil {
 			agents = append(agents, *p.AgentServer)
 		}
-	case methods.ConversationSendBlocksMethod:
+	case methods.ControlDispatchMethod, methods.ConversationSendBlocksMethod, methods.ConversationRetryMethod, methods.ConversationUpdateQueueMethod, methods.ConversationGoalActionMethod:
 		var staged *methods.ConversationHandoffChanged
 		if err := h.acpNavHandler.ReadControlState(ctx, "ownedHandoff/"+id, &staged); err != nil {
 			return ownedwriter.Source{}, err
@@ -414,28 +578,94 @@ func (h *CamberHandler) commandSource(ctx context.Context, method string, params
 	return ownedwriter.Source{Instance: instance, Principal: principal, Endpoint: endpoint, Workspace: c.WorkspacePath, AgentConfig: fmt.Sprintf("%s:%x", c.AgentServer, sha256.Sum256(raw))}, nil
 }
 
-func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *control.OwnedSessions, r ownedwriter.Request) (json.RawMessage, error) {
+func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *control.OwnedSettings, host *glsp.Context, r ownedwriter.Request) (json.RawMessage, error) {
 	s := r.Source
-	if r.Method == methods.ControlDispatchMethod {
+	mode := h.desktopOwned.Load()
+	if ownedAgentSettingMethod(r.Method) {
+		if s.Principal != "settings" || (s.Endpoint != methods.PrimaryClientOrigin && !strings.HasPrefix(s.Endpoint, "remote:")) {
+			return nil, conversationError(methods.ConversationReasonForbidden)
+		}
+		return h.applyOwnedAgentSetting(ctx, mode, sessions, host, r)
+	}
+	var exclusive bool
+	if r.Method == methods.ControlDispatchMethod || r.Method == finishProjectRemoval {
+		var p methods.ControlDispatchParams
+		if json.Unmarshal(r.Params, &p) != nil {
+			return nil, primaryInvalid()
+		}
+		switch p.Command {
+		case "agents.edit", "agents.remove", "projects.remove", "worktrees.remove":
+			exclusive = true
+		}
+	}
+	if exclusive {
+		if !mode.admissions.TryLock() {
+			return nil, conversationError(methods.ConversationReasonBusy)
+		}
+		defer mode.admissions.Unlock()
+		if sessions.HasLiveTurns() {
+			return nil, conversationError(methods.ConversationReasonBusy)
+		}
+	} else {
+		mode.admissions.RLock()
+		defer mode.admissions.RUnlock()
+	}
+	if r.Method == methods.ACPReadQuotaMethod && s.Principal == "settings" {
+		ctx, err := h.authorizeOwnedSource(ctx, r, r.Method, r.Params, "")
+		if err != nil {
+			return nil, err
+		}
+		p, err := decodeDesktop[methods.ACPAgentServerParams](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(sessions.ReadQuota(ctx, p.AgentServer))
+	}
+	if r.Method == methods.ControlDispatchMethod || r.Method == finishProjectRemoval {
 		if s.Principal != "control" || s.Endpoint != methods.PrimaryClientOrigin {
 			return nil, conversationError(methods.ConversationReasonForbidden)
 		}
 		var p methods.ControlDispatchParams
-		if err := json.Unmarshal(r.Params, &p); err != nil || p.Command != "chat.send" {
+		if err := json.Unmarshal(r.Params, &p); err != nil {
 			return nil, primaryInvalid()
 		}
 		var a control.Args
-		if err := json.Unmarshal(p.Args, &a); err != nil {
+		if len(p.Args) > 0 && json.Unmarshal(p.Args, &a) != nil {
 			return nil, primaryInvalid()
 		}
-		ctx, err := h.authorizeOwnedSource(ctx, r, methods.ConversationSendBlocksMethod, nil, a.ConversationID)
+		if !targetedOwnedCLI(p.Command) && !sharedProfileCLI(p.Command) && mode.instance != s.Instance {
+			return nil, conversationError(methods.ConversationReasonForbidden)
+		}
+		if r.Method == finishProjectRemoval && p.Command != "projects.remove" {
+			return nil, conversationError(methods.ConversationReasonForbidden)
+		}
+		ctx, err := h.authorizeOwnedSource(ctx, r, methods.ControlDispatchMethod, r.Params, a.ConversationID)
 		if err != nil {
 			return nil, err
 		}
-		return sessions.DispatchSend(acpproxy.WithControlInstance(ctx, s.Instance), &p)
+		ctx = acpproxy.WithControlInstance(ctx, s.Instance)
+		if expectedHostMethod(p.Command) != "" {
+			return h.prepareCLIHostCall(ctx, sessions, &p, host, r.Method == finishProjectRemoval)
+		}
+		return sessions.DispatchCLI(ctx, &p)
 	}
-	if !(s.Principal == "desktop" && strings.HasPrefix(s.Endpoint, "window/") || s.Principal == "paired" && strings.HasPrefix(s.Endpoint, "remote:")) {
+	desktop := s.Principal == "desktop" && strings.HasPrefix(s.Endpoint, "window/")
+	paired := s.Principal == "paired" && strings.HasPrefix(s.Endpoint, "remote:")
+	if !desktop && !paired {
 		return nil, conversationError(methods.ConversationReasonForbidden)
+	}
+	owner := s.Instance + "\x00" + s.Endpoint
+	switch r.Method {
+	case "internal/dropEndpoint":
+		mode.debug.DropEndpoint(owner)
+		return json.RawMessage("{}"), h.acpNavHandler.ReleaseOwnedUploads(ctx, owner)
+	case "internal/authProgress":
+		if box, ok := mode.authProgress.Load(owner); ok {
+			return json.Marshal(box.(*ownedAuthMailbox).drain())
+		}
+		return json.RawMessage("[]"), nil
+	case "internal/debugRevisions":
+		return json.Marshal(mode.debug.Revisions(owner))
 	}
 	var target methods.ConversationCommand
 	if err := json.Unmarshal(r.Params, &target); err != nil {
@@ -445,8 +675,104 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 	if err != nil {
 		return nil, err
 	}
+
+	if r.Method == ownedElicitationURLMethod {
+		var p ownedElicitationURL
+		if err := json.Unmarshal(r.Params, &p); err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(h.controlHandler.LiveElicitationURL(ctx, p.ConversationID, p.RequestSeq))
+	}
+	ctx = control.WithOwnedUploadOwner(ctx, owner)
 	ctx = acpproxy.WithControlInstance(ctx, s.Instance)
 	switch r.Method {
+	case methods.ConversationAgentStateMethod:
+		p, err := decodeDesktop[methods.ConversationAgentState](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(sessions.AgentState(ctx, p))
+	case methods.ConversationAgentRefreshConfigMethod:
+		p, err := decodeDesktop[methods.ConversationAgentRefreshConfig](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(sessions.RefreshConfig(ctx, p))
+	case methods.ConversationAgentHistoryMethod:
+		p, err := decodeDesktop[methods.ConversationAgentHistory](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(sessions.AgentHistory(ctx, p))
+	case methods.ConversationAgentAuthenticateMethod:
+		p, err := decodeDesktop[methods.ConversationAgentAuthenticate](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		box := &ownedAuthMailbox{}
+		mode.authProgress.Store(owner, box)
+		defer mode.authProgress.Delete(owner)
+		result, err := sessions.Authenticate(acpproxy.WithOwnedAuthProgress(ctx, box.publish), p)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(ownedAuthReply{Result: result, Progress: box.drain()})
+	case methods.ConversationAgentLogoutMethod:
+		p, err := decodeDesktop[methods.ConversationAgentLogout](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(sessions.Logout(ctx, p))
+	case methods.ConversationAgentRestartMethod:
+		p, err := decodeDesktop[methods.ConversationAgentRestart](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(sessions.Restart(ctx, p))
+	case methods.ConversationDebugSetCaptureMethod:
+		p, err := decodeDesktop[methods.ConversationDebugSetCapture](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		row, err := h.debugConversation(ctx, mode.debug, owner, p.ConversationDebugTarget)
+		if err != nil {
+			return nil, err
+		}
+		generation := ""
+		if g, err := h.acpProxyHandler.OwnedGeneration(acpproxy.NormalizeAgentServerName(row.AgentServer)); err == nil {
+			generation = g.DebugIdentity(row.SessionID, row.ID)
+		}
+		return marshalOwnedResult(mode.debug.SetCapture(owner, p, generation, row.SessionID))
+	case methods.ConversationDebugReadMethod:
+		p, err := decodeDesktop[methods.ConversationDebugRead](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = h.debugConversation(ctx, mode.debug, owner, p.ConversationDebugTarget); err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(mode.debug.Read(owner, p))
+	case methods.ConversationDebugClearMethod:
+		p, err := decodeDesktop[methods.ConversationDebugClear](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = h.debugConversation(ctx, mode.debug, owner, p); err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(mode.debug.Clear(owner, p))
+	case methods.ConversationManageMethod:
+		p, err := decodeDesktop[methods.ConversationManage](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalAck(sessions.Manage(ctx, p))
+	case methods.ConversationRenameMethod:
+		p, err := decodeDesktop[methods.ConversationRename](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalAck(sessions.Rename(ctx, p))
 	case ownedPresenceMethod:
 		var p writerPresence
 		if err := json.Unmarshal(r.Params, &p); err != nil {
@@ -479,24 +805,79 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 		if err != nil {
 			return nil, err
 		}
-		// Until rich dispatch lands, accept only the exact plain-text shape.
-		if len(p.Content) != 1 || p.Cwd != nil || p.ItemID != nil || p.UploadHandle != nil || p.NewSessionMeta != nil || p.SandboxDefinitionID != nil {
-			return nil, conversationError(methods.ConversationReasonUnsupported)
-		}
-		var block map[string]any
-		if json.Unmarshal(p.Content[0].RawMessage, &block) != nil || len(block) != 2 || block["type"] != "text" || block["text"] != p.Text {
-			return nil, conversationError(methods.ConversationReasonUnsupported)
-		}
-		return marshalAck(sessions.Send(ctx, &methods.ConversationSend{ConversationCommand: p.ConversationCommand, Dispatch: p.Dispatch, Text: p.Text, TurnID: p.TurnID}, target.ConversationID))
+		return marshalAck(sessions.SendBlocks(ctx, &p, target.ConversationID))
 	case methods.ConversationCancelTurnMethod:
 		p, err := decodeDesktop[methods.ConversationCancelTurn](r.Params)
 		if err != nil {
 			return nil, err
 		}
-		if p.QueuePolicy != "drain" {
-			return nil, conversationError(methods.ConversationReasonUnsupported)
+		return marshalAck(sessions.CancelTurn(ctx, &p))
+	case methods.ConversationUpdateQueueMethod:
+		p, err := decodeDesktop[methods.ConversationUpdateQueue](r.Params)
+		if err != nil {
+			return nil, err
 		}
-		return marshalAck(h.controlHandler.OwnedCancel(ctx, &methods.ConversationCancel{ConversationCommand: p.ConversationCommand, TurnID: p.TurnID}))
+		return marshalOwnedResult(sessions.UpdateQueue(ctx, &p, target.ConversationID))
+	case methods.ConversationRetryMethod:
+		p, err := decodeDesktop[methods.ConversationRetry](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(sessions.Retry(ctx, &p, target.ConversationID))
+	case methods.ConversationConfigureMethod:
+		p, err := decodeDesktop[methods.ConversationConfigure](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(sessions.Configure(ctx, p))
+	case methods.ConversationGoalActionMethod:
+		p, err := decodeDesktop[methods.ConversationGoalAction](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(sessions.GoalAction(ctx, p))
+	case methods.ConversationMarkReadMethod:
+		p, err := decodeDesktop[methods.ConversationMarkRead](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(sessions.MarkRead(ctx, &p))
+	case methods.ConversationMCPChangeMethod:
+		p, err := decodeDesktop[methods.ConversationMCPChange](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(sessions.MCPChange(ctx, p))
+	case methods.ConversationMCPSettingsMethod:
+		p, err := decodeDesktop[methods.ConversationMCPSettings](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(sessions.MCPSettings(ctx, p))
+	case methods.ConversationBeginUploadMethod:
+		p, err := decodeDesktop[methods.ConversationBeginUpload](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return json.RawMessage("{}"), h.acpNavHandler.BeginOwnedUpload(ctx, owner, p)
+	case methods.ConversationWriteUploadMethod:
+		p, err := decodeDesktop[methods.ConversationWriteUpload](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return json.RawMessage("{}"), h.acpNavHandler.WriteOwnedUpload(ctx, owner, p)
+	case methods.ConversationFinishUploadMethod:
+		p, err := decodeDesktop[methods.ConversationFinishUpload](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(h.acpNavHandler.FinishOwnedUpload(ctx, owner, p))
+	case methods.ConversationReadPayloadMethod:
+		p, err := decodeDesktop[methods.ConversationReadPayload](r.Params)
+		if err != nil {
+			return nil, err
+		}
+		return marshalOwnedResult(h.acpNavHandler.ReadOwnedPayload(ctx, owner, p))
 	case methods.ConversationRespondMethod:
 		p, err := decodeDesktop[methods.ConversationRespond](r.Params)
 		if err != nil {
@@ -535,7 +916,7 @@ func marshalAck(ack methods.ConversationAck, err error) (json.RawMessage, error)
 
 func (h *CamberHandler) subscribeDesktop(ctx context.Context, p methods.ConversationSubscribeV2, streams desktopStreams, origin, request string) (methods.ConversationSubscriptionV2, error) {
 	page := methods.ConversationSubscriptionV2{SubscriptionID: p.SubscriptionID, StoreID: p.StoreID, Events: []methods.ConversationEventV2{}}
-	head, rows, err := h.acpNavHandler.OwnedInspectPage(ctx, p.ConversationID, p.AfterSeq, methods.ConversationPageSize)
+	head, rows, err := h.acpNavHandler.OwnedV2Page(ctx, p.ConversationID, p.AfterSeq, methods.ConversationPageSize)
 	if err != nil {
 		return page, conversationReadError(err)
 	}
@@ -575,7 +956,7 @@ func (h *CamberHandler) subscribeDesktop(ctx context.Context, p methods.Conversa
 		defer ticker.Stop()
 		for {
 			wake := h.acpNavHandler.OwnedAppendWake()
-			head, rows, err := h.acpNavHandler.OwnedInspectPage(ctx, p.ConversationID, cursor, methods.ConversationPageSize)
+			head, rows, err := h.acpNavHandler.OwnedV2Page(ctx, p.ConversationID, cursor, methods.ConversationPageSize)
 			if err != nil {
 				return err
 			}
@@ -657,6 +1038,12 @@ func (h *CamberHandler) subscribeDesktop(ctx context.Context, p methods.Conversa
 
 const ownedPresenceMethod = "internal/subscriptionPresence"
 
+const ownedElicitationURLMethod = "internal/elicitationURL"
+
+type ownedElicitationURL struct {
+	ConversationID string `json:"conversationId"`
+	RequestSeq     int64  `json:"requestSeq"`
+}
 type writerPresence struct {
 	ConversationID string
 	Claim          string
@@ -668,4 +1055,102 @@ type desktopClaim struct {
 	ctx     context.Context
 	visible bool
 	publish func(context.Context, bool) error
+}
+
+func marshalOwnedResult[T any](value T, err error) (json.RawMessage, error) {
+	if err != nil {
+		return nil, conversationReadError(err)
+	}
+	return json.Marshal(value)
+}
+
+func targetedOwnedCLI(command string) bool {
+	switch command {
+	case "chat.open", "chat.send", "chat.steer", "chat.stop", "chat.poll", "chat.snapshot", "chat.output", "chat.inspect", "chat.config.list", "chat.config.set", "chat.rename", "chat.archive", "chat.restore", "chat.delete":
+		return true
+	}
+	return false
+}
+
+func (h *CamberHandler) globalSource(ctx context.Context, endpoint, principal, instance, agent string) ownedwriter.Source {
+	configs := h.activeACPAgentServers(ctx)
+	folders := h.workspaceFolderPaths()
+	slices.Sort(folders)
+	var identity any = struct {
+		Configs map[string]acpproxy.AgentServerConfig
+		Folders []string
+	}{configs, folders}
+	if agent != "" {
+		identity = configs[agent]
+	}
+	raw, _ := json.Marshal(identity)
+	return ownedwriter.Source{Instance: instance, Principal: principal, Endpoint: endpoint, Workspace: h.config.AssistantHost, AgentConfig: fmt.Sprintf("%s:%x", agent, sha256.Sum256(raw))}
+}
+
+type desktopOwnedEndpoint struct {
+	identity string
+	watch    sync.Once
+}
+
+func (h *CamberHandler) ownedEndpoint(m *desktopConversations, ctx context.Context, s ownedwriter.Source) *desktopOwnedEndpoint {
+	if v, ok := m.endpoints.Load(ctx); ok {
+		return v.(*desktopOwnedEndpoint)
+	}
+	e := &desktopOwnedEndpoint{identity: s.Endpoint + "/" + uuid.NewString()}
+	v, loaded := m.endpoints.LoadOrStore(ctx, e)
+	if !loaded {
+		s.Endpoint = e.identity
+		context.AfterFunc(ctx, func() {
+			m.endpoints.Delete(ctx)
+			release, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, _ = m.writer.Call(release, ownedwriter.Request{Source: s, Method: "internal/dropEndpoint", Params: json.RawMessage("{}")})
+		})
+	}
+	return v.(*desktopOwnedEndpoint)
+}
+func (h *CamberHandler) debugConversation(ctx context.Context, debug *acpproxy.OwnedDebug, owner string, p methods.ConversationDebugTarget) (methods.ACPNavConversation, error) {
+	id := debug.Conversation(owner, p)
+	if p.ConversationID != nil {
+		id = *p.ConversationID
+	}
+	c, err := h.acpNavHandler.ControlConversation(ctx, id)
+	if err != nil || acpproxy.NormalizeAgentServerName(c.AgentServer) != acpproxy.NormalizeAgentServerName(p.AgentServer) {
+		return c, conversationError(methods.ConversationReasonNotFound)
+	}
+	return c, nil
+}
+
+// The elected capture registry is private to its process. Peers coalesce
+// revision-only invalidations independently on each opted-in endpoint.
+func (h *CamberHandler) watchDebug(m *desktopConversations, ctx context.Context, origin string, s ownedwriter.Source) {
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	seen := map[string]int64{}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			raw, err := m.writer.Call(ctx, ownedwriter.Request{Source: s, Method: "internal/debugRevisions", Params: json.RawMessage("{}")})
+			var revisions map[string]int64
+			if err != nil || json.Unmarshal(raw, &revisions) != nil {
+				continue
+			}
+			for id, rev := range revisions {
+				if rev <= seen[id] {
+					continue
+				}
+				change := methods.ConversationDebugDidChange{CaptureID: id, Revision: rev}
+				if s.Principal == "desktop" {
+					if err := m.primary.notifyEndpoint(ctx, origin, methods.ConversationDebugDidChangeMethod, change); err != nil {
+						return
+					}
+				} else {
+					h.remoteHub.NotifyClient(origin, methods.ConversationDebugDidChangeMethod, change)
+				}
+			}
+			seen = revisions
+		}
+	}
 }

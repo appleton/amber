@@ -166,16 +166,10 @@ func (s *Service) renameConversation(ctx context.Context, v View, a conversation
 }
 
 func (s *Service) deleteConversation(ctx context.Context, v View, a conversationActionArgs, caller string, g *glsp.Context) (any, error) {
-	if !a.Confirm {
-		return nil, pkgerrors.Errorf("chat.delete permanently deletes conversation %s and its agent session; pass confirm=true (CLI --yes) to proceed, or use chat.archive to keep it restorable", v.ID)
-	}
-	if err := s.checkPromptEscalation(ctx, v, caller, "deleting", g); err != nil {
+	if err := s.checkDelete(ctx, v, a, caller, g); err != nil {
 		return nil, err
 	}
 	app := s.app()
-	if caps := app.Capabilities(v.AgentServer); v.SessionID != "" && caps.Known && !caps.Delete {
-		return nil, pkgerrors.Errorf("agent %s does not support deleting sessions, so the desktop does not offer to delete conversation %s either; use chat.archive instead", v.AgentServer, v.ID)
-	}
 	// The desktop cancels the running turn of the conversation it shows
 	// before deleting it; a control caller has no such view, so always do.
 	if _, err := app.DeleteConversation(ctx, &methods.AppDeleteConversationParams{
@@ -187,6 +181,20 @@ func (s *Service) deleteConversation(ctx context.Context, v View, a conversation
 		return nil, err
 	}
 	return ManagedConversation{ConversationID: v.ID, Deleted: true}, nil
+}
+
+func (s *Service) checkDelete(ctx context.Context, v View, a conversationActionArgs, caller string, g *glsp.Context) error {
+	if !a.Confirm {
+		return pkgerrors.Errorf("chat.delete permanently deletes conversation %s and its agent session; pass confirm=true (CLI --yes) to proceed, or use chat.archive to keep it restorable", v.ID)
+	}
+	if err := s.checkPromptEscalation(ctx, v, caller, "deleting", g); err != nil {
+		return err
+	}
+	app := s.app()
+	if caps := app.Capabilities(v.AgentServer); v.SessionID != "" && caps.Known && !caps.Delete {
+		return pkgerrors.Errorf("agent %s does not support deleting sessions, so the desktop does not offer to delete conversation %s either; use chat.archive instead", v.AgentServer, v.ID)
+	}
+	return nil
 }
 
 func (s *Service) openConversation(ctx context.Context, v View, _ conversationActionArgs, caller string, g *glsp.Context) (any, error) {

@@ -48,18 +48,19 @@ type turn struct {
 }
 
 type fixture struct {
-	counter  *os.File
-	history  string
-	gates    string
-	earlyNew bool
-	output   *json.Encoder
-	outputMu sync.Mutex
-	mu       sync.Mutex
-	next     int
-	sessions map[string]*session
-	active   map[string]*turn
-	replies  map[string]chan request
-	workers  sync.WaitGroup
+	counter      *os.File
+	history      string
+	gates        string
+	earlyNew     bool
+	authProgress bool
+	output       *json.Encoder
+	outputMu     sync.Mutex
+	mu           sync.Mutex
+	next         int
+	sessions     map[string]*session
+	active       map[string]*turn
+	replies      map[string]chan request
+	workers      sync.WaitGroup
 }
 
 func main() {
@@ -82,6 +83,10 @@ func run(counterPath, history, gates string, earlyNew bool) error {
 		history: history, gates: gates, earlyNew: earlyNew,
 		output: json.NewEncoder(os.Stdout), sessions: make(map[string]*session),
 		active: make(map[string]*turn), replies: make(map[string]chan request),
+	}
+	if gates != "" {
+		_, err := os.Stat(filepath.Join(gates, "auth-progress.enabled"))
+		f.authProgress = err == nil
 	}
 	if history != "" {
 		if err := f.loadHistory(); err != nil {
@@ -131,6 +136,10 @@ func (f *fixture) handle(ctx context.Context, req request) {
 	id := req.Params.SessionID
 	switch req.Method {
 	case "initialize":
+		auth := []any{}
+		if f.authProgress {
+			auth = append(auth, object{"type": "agent", "id": "fixture-login", "name": "Fixture login"})
+		}
 		f.reply(req, object{
 			"protocolVersion": 1,
 			"agentInfo":       object{"name": "owned-parity", "title": "Owned Parity Fixture", "version": "1"},
@@ -138,7 +147,18 @@ func (f *fixture) handle(ctx context.Context, req request) {
 				"loadSession":         f.history != "",
 				"sessionCapabilities": object{"list": object{}},
 			},
-			"authMethods": []any{},
+			"authMethods": auth,
+		})
+	case "authenticate":
+		if !f.authProgress {
+			f.fail(req, -32601, "unsupported fixture method: "+req.Method)
+			return
+		}
+		f.workers.Go(func() {
+			f.write(object{"method": "authenticate/update", "params": object{"message": "scoped fixture login"}})
+			if err := f.barrier(ctx, "authenticate"); err == nil {
+				f.reply(req, object{})
+			}
 		})
 	case "session/new", "session/load":
 		f.workers.Go(func() { f.open(ctx, req) })

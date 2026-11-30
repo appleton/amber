@@ -91,9 +91,11 @@ type sessionConfiguration struct {
 // This mutex is independent of process.mu: agents can emit updates while a
 // session/new or session/load call holds the process lock awaiting its response.
 type sessionConfigurationCache struct {
-	mu       sync.Mutex
-	invalid  bool
-	sessions map[string]sessionConfiguration
+	authProgress  func(json.RawMessage)
+	probeCommands ownedProbeCommands
+	mu            sync.Mutex
+	invalid       bool
+	sessions      map[string]sessionConfiguration
 }
 
 func (p *process) configurationForConn(conn *acpsdk.ClientSideConnection) *sessionConfigurationCache {
@@ -145,6 +147,7 @@ func (c *sessionConfigurationCache) invalidate() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.invalid = true
+	c.probeCommands.retire()
 	c.sessions = nil
 }
 
@@ -229,3 +232,11 @@ func (c *sessionConfigurationCache) observe(sessionID string, update acpsdk.Sess
 		c.setModeLocked(sessionID, update.CurrentModeUpdate.CurrentModeId)
 	}
 }
+
+// WithOwnedAuthProgress scopes ephemeral login instructions to the single
+// authorized operation that started authenticate on this process generation.
+func WithOwnedAuthProgress(ctx context.Context, publish func(json.RawMessage)) context.Context {
+	return context.WithValue(ctx, ownedAuthProgressKey{}, publish)
+}
+
+type ownedAuthProgressKey struct{}

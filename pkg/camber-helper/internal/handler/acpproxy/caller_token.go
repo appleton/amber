@@ -32,12 +32,13 @@ type callerTokens struct {
 	windows map[leakWindowKey][]byte
 	// revoked keeps recently revoked tokens so control output still redacts
 	// them; bounded to maxRevokedCallerTokens.
-	revoked []string
+	revoked      []string
+	ownedIngress bool
 }
 
 const (
-	// leakWindowBytes keeps at least twice the token length (rand.Text is
-	// 26 base32 characters) of trailing streamed text per session.
+	// leakWindowBytes keeps more than one full token of trailing streamed
+	// text per session, including the v2 marker and 26 base32 characters.
 	leakWindowBytes = 64
 	// maxLeakWindows bounds the per-session window map; exceeding it drops
 	// every window, which at worst misses one split across that reset.
@@ -86,6 +87,9 @@ func (h *Handler) RedactCallerTokens(data []byte) []byte {
 	}
 	for _, token := range t.revoked {
 		redact(token)
+	}
+	if t.ownedIngress {
+		data = ownedTokenPattern.ReplaceAll(data, []byte(ownedRedaction))
 	}
 	return data
 }
@@ -195,6 +199,9 @@ func (h *Handler) callerTokenForSession(conversationID string, session promptSes
 	}
 	// rand.Text carries at least 128 bits of randomness.
 	token := rand.Text()
+	if t.ownedIngress {
+		token = ownedCallerTokenPrefix + token
+	}
 	t.byConversation[conversationID] = token
 	t.byToken[token] = conversationID
 	return token

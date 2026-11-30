@@ -246,13 +246,13 @@ func (w *Writer) serve(rw http.ResponseWriter, r *http.Request) {
 	var req Request
 	raw, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxForwardBytes))
 	if err != nil || json.Unmarshal(raw, &req) != nil {
-		http.Error(rw, "invalid writer request", 400)
+		http.Error(rw, "invalid writer request", http.StatusBadRequest)
 		return
 	}
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	if w.dispatch == nil {
-		http.Error(rw, "writer closed", 503)
+		http.Error(rw, "writer closed", http.StatusServiceUnavailable)
 		return
 	}
 	if invalid := req.validate(); invalid != nil {

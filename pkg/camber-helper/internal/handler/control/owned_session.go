@@ -67,6 +67,9 @@ func (s *Service) createOwnedSessionLocked(ctx context.Context, v View, create f
 	// this reservation. Inspect current nav identities while holding the
 	// admission lock, including a conversation created since the list above.
 	d.live.Range(func(id, _ any) bool {
+		if id == v.ID && emptyReplacement(ctx, v.ID) != nil {
+			return true
+		}
 		var c methods.ACPNavConversation
 		c, err = s.nav.ControlConversation(ctx, id.(string))
 		if err == nil && acpproxy.NormalizeAgentServerName(c.AgentServer) == agent {
@@ -92,7 +95,7 @@ func (s *Service) createOwnedSessionLocked(ctx context.Context, v View, create f
 	if err != nil {
 		return err
 	}
-	owners, err := gen.BeginSeed()
+	owners, err := gen.BeginSeed(v.ID)
 	if err != nil {
 		return err
 	}
