@@ -335,7 +335,7 @@ func TestOwnedActions(t *testing.T) {
 		require.NotNil(t, wire.Data)
 		require.JSONEq(t, `{"reason":"UNSUPPORTED"}`, string(*wire.Data))
 	}
-	require.NoError(t, call(peer, methods.ConversationRenameMethod, methods.ConversationRename{ConversationCommand: methods.ConversationCommand{ConversationID: id, CommandID: uuid.NewString()}, ExpectedBinding: opened.Binding.ConversationBindingIdentity, Title: "Chosen name"}, nil))
+	require.NoError(t, call(peer, methods.ConversationRenameMethod, methods.ConversationRename{ConversationCommand: methods.ConversationCommand{ConversationID: id, CommandID: uuid.NewString()}, ExpectedBinding: &opened.Binding.ConversationBindingIdentity, Title: "Chosen name"}, nil))
 	const empty = "empty-delete"
 	require.NoError(t, call(helper, methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": empty, "agentServer": "fixture"}, nil))
 	remove := methods.ConversationManage{ConversationCommand: methods.ConversationCommand{ConversationID: empty, CommandID: uuid.NewString()}, Action: "delete"}
@@ -423,4 +423,100 @@ func actionsCLI(t *testing.T, ctx context.Context, root string, peer *transportP
 		require.NoError(t, err, "%s", out)
 		return out
 	}
+}
+
+func TestOwnedShellActions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	root := t.TempDir()
+	require.NoError(t, os.Chmod(root, 0700))
+	for key, file := range map[string]string{"CAMBER_ASSISTANT_CONFIG_PATH": "assistant.json", "CAMBER_ACP_NAV_DB_PATH": "nav.db", "CAMBER_REMOTE_ACCESS_STATE": "remote.json", "CAMBER_LOCAL_INFERENCE_MODELS_DIR": "models", "CAMBER_SHELL_ENV_CACHE_PATH": "shell.json"} {
+		t.Setenv(key, filepath.Join(root, file))
+	}
+	t.Setenv("CAMBER_HELPER_BIN", fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/camber-helper"))
+	agent := fixtureBinary(t, ctx, root, "CAMBER_OWNED_AGENT_BIN", "agent", "../../../camber-cli/testdata/owned-agent")
+	counter := filepath.Join(root, "calls")
+	cfg, err := json.Marshal(transportObject{"agent_servers": transportObject{"fixture": transportObject{"type": "custom", "command": agent, "args": []string{"--counter", counter, "--history-dir", root, "--gate-dir", root}}}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(os.Getenv("CAMBER_ASSISTANT_CONFIG_PATH"), cfg, 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "auth-progress.enabled"), nil, 0600))
+
+	require.NoError(t, os.WriteFile(filepath.Join(root, "config.enabled"), nil, 0600))
+	source, _ := json.Marshal(transportObject{"cwd": root, "updates": []any{}})
+	require.NoError(t, os.WriteFile(filepath.Join(root, "session-8.json"), source, 0600))
+	locked, _ := json.Marshal(transportObject{"cwd": root, "readOnly": true})
+	require.NoError(t, os.WriteFile(filepath.Join(root, "session-9.json"), locked, 0600))
+	helper, _, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop", "serverOwnedConversations": true, "conversationProtocolVersion": 2})
+	require.NoError(t, err)
+	require.NoError(t, helper.conn.Call(ctx, "camber/primary/attach", transportObject{"endpoint": "shell"}, nil))
+	call := func(method string, params, out any) error {
+		return helper.conn.Call(ctx, "camber/primary/request", transportObject{"endpoint": "shell", "method": method, "params": params}, out)
+	}
+	db, err := sql.Open("sqlite3", os.Getenv("CAMBER_ACP_NAV_DB_PATH"))
+	require.NoError(t, err)
+	defer db.Close()
+	var settings methods.ConversationMCPSettingsResult
+	require.NoError(t, call(methods.ConversationMCPSettingsMethod, transportObject{"agentServer": "fixture"}, &settings))
+	require.Equal(t, []string{"fixture"}, settings.LocalMCPServerNames)
+	mutation := transportObject{"agentServer": "fixture", "commandId": uuid.NewString(), "operation": transportObject{"type": "setServerDisabled", "serverName": "fixture", "disabled": true}}
+	for range 2 {
+		require.NoError(t, call(methods.ConversationMCPChangeMethod, mutation, nil))
+	}
+	records, err := os.ReadFile(counter)
+	require.NoError(t, err)
+	require.Equal(t, 1, bytes.Count(records, []byte(`"_poolside/mcp/set_server_disabled"`)))
+	var visible int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM conversations").Scan(&visible))
+	require.Zero(t, visible)
+	var view methods.ConversationOpenResult
+	historical := transportObject{"intent": "inspect", "conversationId": "prior", "agentServer": "fixture", "discoveredSessionId": "session-8", "cwd": root, "workspace": "IDE"}
+	require.NoError(t, call(methods.ConversationOpenMethod, historical, &view))
+	require.True(t, view.ReadOnly)
+	require.NotNil(t, view.Binding)
+	require.Equal(t, "session-8", view.Binding.SessionID)
+	require.NoError(t, call(methods.ConversationManageMethod, transportObject{"conversationId": "prior", "commandId": uuid.NewString(), "expectedBinding": view.Binding.ConversationBindingIdentity, "action": "restore", "restoreWorkspace": root}, nil))
+	var workspace string
+	require.NoError(t, db.QueryRow("SELECT workspace_path FROM conversations WHERE id='prior' AND archived=0").Scan(&workspace))
+	canonical, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	require.Equal(t, canonical, workspace)
+	immutable := transportObject{"intent": "inspect", "conversationId": "locked", "agentServer": "fixture", "discoveredSessionId": "session-9", "cwd": root, "workspace": root}
+	require.NoError(t, call(methods.ConversationOpenMethod, immutable, &view))
+	require.NotNil(t, view.Binding)
+	require.ErrorContains(t, call(methods.ConversationManageMethod, transportObject{"conversationId": "locked", "commandId": uuid.NewString(), "expectedBinding": view.Binding.ConversationBindingIdentity, "action": "restore"}, nil), "read-only")
+	historical["conversationId"] = "duplicate"
+	require.Error(t, call(methods.ConversationOpenMethod, historical, nil))
+	var count int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM conversations WHERE id='duplicate'").Scan(&count))
+	require.Zero(t, count)
+	for _, tc := range []struct {
+		id, key, value string
+		allowed        bool
+	}{{"model", "model", "large", true}, {"permission", "mode", "unavailable-permission-mode", false}} {
+		require.NoError(t, call(methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": tc.id, "agentServer": "fixture", "cwd": root}, nil))
+		var title string
+		require.NoError(t, db.QueryRow("SELECT title FROM conversations WHERE id=?", tc.id).Scan(&title))
+		require.Equal(t, "New conversation", title)
+		id := uuid.NewString()
+		p := transportObject{"commandId": id, "conversationId": tc.id, "dispatch": "start", "text": "hello", "content": []any{transportObject{"type": "text", "text": "hello"}}, "draftConfig": transportObject{"selections": transportObject{tc.key: tc.value}}}
+		err := call(methods.ConversationSendBlocksMethod, p, nil)
+		if !tc.allowed {
+			require.Error(t, err)
+			continue
+		}
+		require.NoError(t, err)
+		require.NoError(t, call(methods.ConversationSendBlocksMethod, p, nil))
+		p["draftConfig"] = transportObject{"selections": transportObject{"model": "small"}}
+		require.Error(t, call(methods.ConversationSendBlocksMethod, p, nil))
+		var model string
+		require.NoError(t, db.QueryRow("SELECT json_extract(metadata_json,'$.sessionConfig.selections.model') FROM conversations WHERE id=?", tc.id).Scan(&model))
+		require.Equal(t, "large", model)
+	}
+	require.Eventually(t, func() bool { raw, _ := os.ReadFile(counter); return bytes.Count(raw, []byte(`"session/prompt"`)) == 1 }, time.Second, time.Millisecond)
+	project := filepath.Join(root, "command-project")
+	require.NoError(t, os.Mkdir(project, 0700))
+	require.NoError(t, helper.conn.Call(ctx, methods.ACPNavUpsertProjectMethod, transportObject{"path": project, "name": "Command fixture"}, nil))
+	require.NoError(t, helper.conn.Call(ctx, methods.ACPNavSetProjectSettingsMethod, transportObject{"path": project, "userPrompt": "Fixture project instructions"}, nil))
+	require.NoError(t, call(methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": "slash", "agentServer": "fixture", "cwd": project, "workspace": project}, nil))
+	require.NoError(t, call(methods.ConversationSendBlocksMethod, transportObject{"conversationId": "slash", "commandId": uuid.NewString(), "dispatch": "start", "text": "/help", "content": []any{transportObject{"type": "text", "text": "/help"}}, "newSessionMeta": transportObject{"useHostContext": true, "claudeCode": transportObject{}}}, nil))
 }

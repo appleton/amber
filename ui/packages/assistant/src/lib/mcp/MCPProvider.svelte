@@ -25,6 +25,8 @@
           ? {
               agentServer: session.agentServer,
               sessionId: session.sessionId,
+              conversationId:
+                session.sessionId || session.persisted ? session.conversationId : undefined,
             }
           : null;
       },

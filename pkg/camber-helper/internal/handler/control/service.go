@@ -689,7 +689,7 @@ func (s *Service) createWithSessions(ctx context.Context, a Args, caller string,
 		// other opens and sends while the driver binds the initial session.
 		v.Status = "idle"
 		if err = s.save(ctx, v); err == nil {
-			err = sessions.prepareSendLocked(ctx, id, caller, &initial, func(bound View, _ *methods.ConversationContentBlock) error { v = bound; return nil })
+			err = sessions.prepareSendLocked(ctx, id, caller, &initial, nil, func(bound View, _ *methods.ConversationContentBlock) error { v = bound; return nil })
 		}
 	}
 	if err != nil {

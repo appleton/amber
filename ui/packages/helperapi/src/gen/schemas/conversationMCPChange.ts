@@ -9,9 +9,10 @@ import type { ConversationMCPOperation } from "./conversationMCPOperation";
 export interface ConversationMCPChange {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
-  /** Client-generated idempotency key scoped to this conversation. */
+  /** @minLength 1 */
+  agentServer?: string;
   commandId: string;
   /** @minLength 1 */
-  conversationId: string;
+  conversationId?: string;
   operation: ConversationMCPOperation;
 }

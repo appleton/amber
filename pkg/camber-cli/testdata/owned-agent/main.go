@@ -30,6 +30,9 @@ type request struct {
 	Params struct {
 		SessionID string            `json:"sessionId"`
 		Cwd       string            `json:"cwd"`
+		Meta      map[string]any    `json:"_meta"`
+		ConfigID  string            `json:"configId"`
+		Value     string            `json:"value"`
 		Prompt    []json.RawMessage `json:"prompt"`
 	} `json:"params"`
 	Result json.RawMessage `json:"result"`
@@ -37,6 +40,7 @@ type request struct {
 }
 
 type session struct {
+	ReadOnly bool     `json:"readOnly,omitempty"`
 	Cwd      string   `json:"cwd"`
 	Updates  []object `json:"updates"`
 	filename string   // original fixture file for a pre-seeded legacy ID
@@ -145,6 +149,8 @@ func (f *fixture) handle(ctx context.Context, req request) {
 			"agentInfo":       object{"name": "owned-parity", "title": "Owned Parity Fixture", "version": "1"},
 			"agentCapabilities": object{
 				"loadSession":         f.history != "",
+				"promptCapabilities":  object{"embeddedContext": f.configFixture()},
+				"_meta":               object{"camber/mcp_settings": f.configFixture()},
 				"sessionCapabilities": object{"list": object{}},
 			},
 			"authMethods": auth,
@@ -160,6 +166,25 @@ func (f *fixture) handle(ctx context.Context, req request) {
 				f.reply(req, object{})
 			}
 		})
+	case "_poolside/mcp/settings", "_poolside/mcp/set_server_disabled":
+		f.mu.Lock()
+		known := f.sessions[id] != nil
+		f.mu.Unlock()
+		if !f.configFixture() || !known {
+			f.fail(req, -32602, "MCP settings need an open fixture session")
+			return
+		}
+		if req.Method == "_poolside/mcp/settings" {
+			f.reply(req, object{"mcpServers": []object{}, "allowCustomMCPServers": true, "hasLocalMCPServers": true, "localMCPServerNames": []string{"fixture"}})
+		} else {
+			f.reply(req, object{})
+		}
+	case "session/set_config_option":
+		if f.configFixture() {
+			f.reply(req, object{"configOptions": fixtureOptions(req.Params.ConfigID, req.Params.Value)})
+			return
+		}
+		f.fail(req, -32601, "unsupported fixture method")
 	case "session/new", "session/load":
 		f.workers.Go(func() { f.open(ctx, req) })
 	case "session/list":
@@ -169,7 +194,11 @@ func (f *fixture) handle(ctx context.Context, req request) {
 		for n := 1; n <= f.next; n++ {
 			sid := fmt.Sprintf("session-%d", n)
 			if s := f.sessions[sid]; s != nil && (req.Params.Cwd == "" || s.Cwd == req.Params.Cwd) {
-				sessions = append(sessions, object{"sessionId": sid, "cwd": s.Cwd})
+				row := object{"sessionId": sid, "cwd": s.Cwd}
+				if s.ReadOnly {
+					row["_meta"] = object{"camber/read_only": true}
+				}
+				sessions = append(sessions, row)
 			}
 		}
 		f.reply(req, object{"sessions": sessions})
@@ -227,6 +256,15 @@ func (f *fixture) handle(ctx context.Context, req request) {
 
 func (f *fixture) open(ctx context.Context, req request) {
 	if req.Method == "session/new" {
+		if f.configFixture() && filepath.Base(req.Params.Cwd) == "command-project" {
+			code, _ := req.Params.Meta["claudeCode"].(map[string]any)
+			options, _ := code["options"].(map[string]any)
+			instructions, _ := options["appendSystemPrompt"].(string)
+			if !strings.Contains(instructions, "Camber Assistant version: ") || !strings.Contains(instructions, "<project-instructions>\nFixture project instructions\n</project-instructions>") || req.Params.Meta["useHostContext"] != nil {
+				f.fail(req, -32602, "missing helper-derived command context")
+				return
+			}
+		}
 		f.mu.Lock()
 		f.next++
 		id := fmt.Sprintf("session-%d", f.next)
@@ -241,7 +279,11 @@ func (f *fixture) open(ctx context.Context, req request) {
 			f.update(id, chunk("agent_message_chunk", "Fixture before new reply.", "early-new"))
 		}
 		if f.barrier(ctx, "new-reply") == nil {
-			f.reply(req, object{"sessionId": id})
+			out := object{"sessionId": id}
+			if f.configFixture() {
+				out["configOptions"] = fixtureOptions("", "")
+			}
+			f.reply(req, out)
 		}
 		return
 	}
@@ -513,4 +555,25 @@ func (f *fixture) saveLocked(id string) error {
 		name = id + ".json"
 	}
 	return os.Rename(file.Name(), filepath.Join(f.history, name))
+}
+
+func (f *fixture) configFixture() bool {
+	if f.gates == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(f.gates, "config.enabled"))
+	return err == nil
+}
+
+func fixtureOptions(id, value string) []object {
+	model, mode := "small", "ask"
+	if id == "model" {
+		model = value
+	} else if id == "mode" {
+		mode = value
+	}
+	return []object{
+		{"id": "model", "type": "select", "category": "model", "name": "Model", "currentValue": model, "options": []object{{"value": "small", "name": "Small"}, {"value": "large", "name": "Large"}}},
+		{"id": "mode", "type": "select", "category": "mode", "name": "Mode", "currentValue": mode, "options": []object{{"value": "ask", "name": "Ask"}, {"value": "bypassPermissions", "name": "Bypass permissions"}}},
+	}
 }

@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACP_AUTH_REQUIRED_ERROR_CODE } from "../authMethods";
 import { ACPError } from "../errors";
 import { appState, type AppState } from "../hostAdapter";
+import { ownedAgentServices } from "../owned/agentServices";
 import { ACPAgentRepository } from "./AgentRepository.svelte";
 import { applyDefaultConfigOptions } from "./session/configOptions";
 
-vi.mock("@camber/helperapi", () => ({
+vi.mock("@camber/helperapi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@camber/helperapi")>()),
   initializeStatefulModule: vi.fn(),
   camberAcpNavGetConfigCache: vi.fn(),
   camberAcpNavListAgentServers: vi.fn(),
@@ -752,19 +754,22 @@ describe("ACPAgentRepository", () => {
     expect(repo.defaultAgentServer).toBe("poolside");
   });
 
-  it("mirrors the pin flag through configureAgentServers only when given explicitly", () => {
-    const repo = new ACPAgentRepository();
+  it.each(["legacy", "owned"])(
+    "%s mirrors the pin flag through configureAgentServers only when given explicitly",
+    (driver) => {
+      const repo = new ACPAgentRepository(driver === "owned" ? ownedAgentServices : undefined);
 
-    repo.configureAgentServers(["poolside"], "poolside", true);
-    expect(repo.defaultAgentServerPinned).toBe(true);
+      repo.configureAgentServers(["poolside"], "poolside", true);
+      expect(repo.defaultAgentServerPinned).toBe(true);
 
-    // Callers that don't know the pin state must not clear it.
-    repo.configureAgentServers(["poolside", "claude-acp"], "poolside");
-    expect(repo.defaultAgentServerPinned).toBe(true);
+      // Callers that don't know the pin state must not clear it.
+      repo.configureAgentServers(["poolside", "claude-acp"], "poolside");
+      expect(repo.defaultAgentServerPinned).toBe(true);
 
-    repo.configureAgentServers(["poolside", "claude-acp"], "poolside", false);
-    expect(repo.defaultAgentServerPinned).toBe(false);
-  });
+      repo.configureAgentServers(["poolside", "claude-acp"], "poolside", false);
+      expect(repo.defaultAgentServerPinned).toBe(false);
+    },
+  );
 
   it("logs out only when the agent advertises logout support", async () => {
     const logout = vi.fn().mockResolvedValue({});

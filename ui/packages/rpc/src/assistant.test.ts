@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { appliedSourceNotificationCount, coalesceACPTextChunkNotificationBatch } from "./assistant";
+import {
+  appliedSourceNotificationCount,
+  coalesceACPTextChunkNotificationBatch,
+  webviewCommandForHelperNotification,
+} from "./assistant";
 
 function textChunk(
   text: string,
@@ -61,5 +65,15 @@ describe("coalesceACPTextChunkNotificationBatch", () => {
     expect(appliedSourceNotificationCount(result.sourceCounts, 1)).toBe(3);
     expect(appliedSourceNotificationCount(result.sourceCounts, 2)).toBe(4);
     expect(appliedSourceNotificationCount(result.sourceCounts, 3)).toBe(6);
+  });
+});
+
+describe("conversation invalidation routing", () => {
+  it.each([
+    ["camber/conversation/overviewDidChange", "conversationOverviewDidChange"],
+    ["camber/conversation/agent/didChange", "conversationAgentDidChange"],
+    ["camber/conversation/debug/didChange", "conversationDebugDidChange"],
+  ])("routes %s to its webview listener", (method, command) => {
+    expect(webviewCommandForHelperNotification(method)).toBe(command);
   });
 });

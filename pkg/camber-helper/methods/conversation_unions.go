@@ -166,6 +166,10 @@ func (ConversationOpenResult) TransformSchema(r huma.Registry, s *huma.Schema) *
 	return nullableConversationProperty(r, s, "binding")
 }
 
+func (ConversationRename) TransformSchema(r huma.Registry, s *huma.Schema) *huma.Schema {
+	return nullableConversationProperty(r, s, "expectedBinding")
+}
+
 func (ConversationManage) TransformSchema(r huma.Registry, s *huma.Schema) *huma.Schema {
 	return nullableConversationProperty(r, s, "expectedBinding")
 }

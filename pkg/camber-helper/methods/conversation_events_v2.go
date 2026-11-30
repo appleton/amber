@@ -103,6 +103,7 @@ type ConversationUserMessageV2 struct {
 }
 
 type ConversationTurnEndedV2 struct {
+	QueuePending bool `json:"queuePending,omitempty"`
 	ConversationTurnEnded
 	StopReason *string              `json:"stopReason,omitempty" enum:"end_turn,max_tokens,max_turn_requests,refusal,cancelled"`
 	Error      *ConversationFailure `json:"error,omitempty"`

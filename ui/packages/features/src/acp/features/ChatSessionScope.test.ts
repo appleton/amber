@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SessionEvent } from "../TurnMaterializer";
 import { ACPChatSessionScopeWriter } from "./ChatSessionScope.svelte";
+import { sessionRepositoryFixture } from "./testSupport/ownedSession";
 
 describe("ACPChatSessionScopeWriter", () => {
   it("keeps the active conversation id stable when a draft is promoted", async () => {
@@ -429,3 +430,23 @@ function mockSession(conversationId: string, send: () => void) {
     },
   };
 }
+
+describe.each(["legacy", "owned"] as const)("%s pane scope", (driver) => {
+  it("keeps draft identity and focus with the corresponding pane when switching conversations", () => {
+    const repo = sessionRepositoryFixture(driver);
+    const a = repo.createSession("/a", "codex", "a");
+    const b = repo.createSession("/b", "codex", "b");
+    let selected = "a";
+    const scope = new ACPChatSessionScopeWriter(repo, () => selected);
+    a.requestPromptFocus();
+    expect(scope.conversationId).toBe("a");
+    selected = "b";
+    expect(scope.pendingConversationId).toBe("b");
+    expect(scope.activeWorkspaceCwd).toBe("/b");
+    expect(b.consumePromptFocusRequest()).toBe(false);
+    selected = "a";
+    expect(scope.pendingSessionCwd).toBe("/a");
+    expect(a.consumePromptFocusRequest()).toBe(true);
+    repo.dispose();
+  });
+});

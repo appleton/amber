@@ -1,8 +1,13 @@
-import type { AgentSettingsOutput, MCPServerInputs } from "@camber/helperapi/schemas";
+import type {
+  AgentSettingsOutput,
+  ConversationMCPOperation,
+  MCPServerInputs,
+} from "@camber/helperapi/schemas";
 import { extractErrorMessage, isMethodNotFoundError } from "../errors";
 import { rpc as acpHostRpc } from "../hostRpc";
+import type { OwnedAgentServices } from "../owned/agentServices";
 import { getACPActiveAgentServer } from "./activeAgent.svelte";
-import type { ACPSessionRepository } from "./SessionRepository.svelte";
+import type { PublicSessionRepository } from "./session/public";
 
 type NoSetters<T> = { readonly [K in keyof T]: T[K] };
 
@@ -35,15 +40,17 @@ type ACPMCPSettingsOutput = AgentSettingsOutput & {
 interface ACPMCPParams {
   agentServer: string;
   sessionId: string;
+  conversationId?: string;
 }
 
 export interface ACPMCPActiveSession {
   agentServer: string;
   sessionId: string | null;
+  conversationId?: string | null;
 }
 
 export class ACPMCPSettingsRepositoryWriter {
-  readonly #acp: ACPSessionRepository;
+  readonly #acp: Pick<PublicSessionRepository, "agents" | "getSessionById">;
   #activeSessionResolver: () => ACPMCPActiveSession | null = () => null;
 
   isLoading = $state(false);
@@ -60,9 +67,10 @@ export class ACPMCPSettingsRepositoryWriter {
   // Consecutive fetchSettings failures per agent. Used to recover from a stale
   // config-probe session exactly once (then stop, to avoid a retry loop).
   #fetchFailures = new Map<string, number>();
+  #ownedFetch = 0;
 
   constructor(
-    acp: ACPSessionRepository,
+    acp: Pick<PublicSessionRepository, "agents" | "getSessionById">,
     options: { getActiveSession?: () => ACPMCPActiveSession | null } = {},
   ) {
     this.#acp = acp;
@@ -117,6 +125,8 @@ export class ACPMCPSettingsRepositoryWriter {
   activeSettingsKey(): string | null {
     const params = this.#activeACPParams();
     if (!params || !this.#supportsMCPSettingsCapability()) return null;
+    if (this.#acp.agents.ownedServices)
+      return `owned:${params.agentServer}:${params.conversationId}:${params.sessionId}`;
     return `acp:${params.agentServer}:${params.sessionId}`;
   }
 
@@ -153,6 +163,7 @@ export class ACPMCPSettingsRepositoryWriter {
   }
 
   reset(): void {
+    this.#ownedFetch++;
     this.isLoading = false;
     this.error = null;
     this.servers = [];
@@ -180,6 +191,10 @@ export class ACPMCPSettingsRepositoryWriter {
       return;
     }
 
+    const fetchId = ++this.#ownedFetch;
+    const current = () =>
+      !this.#acp.agents.ownedServices ||
+      (fetchId === this.#ownedFetch && this.#sameConversation(params));
     this.isLoading = true;
     this.error = null;
     this.variableValues = {};
@@ -187,17 +202,21 @@ export class ACPMCPSettingsRepositoryWriter {
     this.disabledState = {};
 
     try {
-      const result = (await rawACPHostRpc.jsonrpc(ACP_MCP_SETTINGS_METHOD, {
-        agentServer: params.agentServer,
-        sessionId: params.sessionId,
-      })) as ACPMCPSettingsOutput | null;
+      const result = this.#acp.agents.ownedServices
+        ? await readOwnedMCPSettings(this.#acp.agents.ownedServices, params)
+        : ((await rawACPHostRpc.jsonrpc(ACP_MCP_SETTINGS_METHOD, {
+            agentServer: params.agentServer,
+            sessionId: params.sessionId,
+          })) as ACPMCPSettingsOutput | null);
 
+      if (!current()) return;
       this.servers = result?.mcpServers ?? [];
       this.allowCustomMCPServers = result?.allowCustomMCPServers ?? true;
       this.hasLocalMCPServers = result?.hasLocalMCPServers ?? false;
       this.localMCPServerNames = result?.localMCPServerNames ?? [];
       this.#fetchFailures.delete(params.agentServer);
     } catch (e) {
+      if (!current()) return;
       if (isMethodNotFoundError(e)) {
         this.reset();
         return;
@@ -214,11 +233,11 @@ export class ACPMCPSettingsRepositoryWriter {
       // ensure builds a fresh one; cap at a single auto-retry to avoid a loop.
       const failures = (this.#fetchFailures.get(params.agentServer) ?? 0) + 1;
       this.#fetchFailures.set(params.agentServer, failures);
-      if (failures <= 1) {
+      if (!this.#acp.agents.ownedServices && failures <= 1) {
         this.#acp.agents.forgetConfigProbe(params.agentServer);
       }
     } finally {
-      this.isLoading = false;
+      if (!this.#acp.agents.ownedServices || fetchId === this.#ownedFetch) this.isLoading = false;
     }
   }
 
@@ -226,15 +245,15 @@ export class ACPMCPSettingsRepositoryWriter {
     const acpParams = this.#activeACPParams();
     if (!acpParams || !this.#supportsMCPSettingsCapability()) return;
 
-    await rawACPHostRpc.jsonrpc(ACP_MCP_SET_INPUT_VARIABLE_METHOD, {
-      agentServer: acpParams.agentServer,
-      sessionId: acpParams.sessionId,
+    await this.#change(acpParams, {
+      type: "setInputVariable",
       serverID: server.serverID,
       serverURL: server.serverURL,
       variableName: varName,
       value,
     });
 
+    if (!this.#sameConversation(acpParams)) return;
     // Key local state by name: local servers all share the nil serverID, so
     // keying by ID would conflate them.
     const key = server.serverName;
@@ -270,9 +289,8 @@ export class ACPMCPSettingsRepositoryWriter {
       // active conversation this changes its live MCP runtime immediately;
       // without this call the toggle only affected future conversations.
       if (acpParams) {
-        await rawACPHostRpc.jsonrpc(ACP_MCP_SET_SERVER_DISABLED_METHOD, {
-          agentServer: acpParams.agentServer,
-          sessionId: acpParams.sessionId,
+        await this.#change(acpParams, {
+          type: "setServerDisabled",
           serverName,
           disabled,
         });
@@ -301,26 +319,24 @@ export class ACPMCPSettingsRepositoryWriter {
   async authenticate(server: MCPServerInputs): Promise<void> {
     const acpParams = this.#activeACPParams();
     if (!acpParams || !this.#supportsMCPSettingsCapability()) return;
-    await rawACPHostRpc.jsonrpc(ACP_MCP_AUTHENTICATE_METHOD, {
-      agentServer: acpParams.agentServer,
-      sessionId: acpParams.sessionId,
+    await this.#change(acpParams, {
+      type: "authenticate",
       serverID: server.serverID,
       serverURL: server.serverURL,
       serverName: server.serverName,
     });
-    this.setOAuthState(server.serverName, true);
+    if (this.#sameConversation(acpParams)) this.setOAuthState(server.serverName, true);
   }
 
   async deleteSecrets(server: MCPServerInputs): Promise<void> {
     const acpParams = this.#activeACPParams();
     if (!acpParams || !this.#supportsMCPSettingsCapability()) return;
-    await rawACPHostRpc.jsonrpc(ACP_MCP_DELETE_SECRETS_METHOD, {
-      agentServer: acpParams.agentServer,
-      sessionId: acpParams.sessionId,
+    await this.#change(acpParams, {
+      type: "deleteSecrets",
       serverID: server.serverID,
       serverURL: server.serverURL,
     });
-    this.setOAuthState(server.serverName, false);
+    if (this.#sameConversation(acpParams)) this.setOAuthState(server.serverName, false);
   }
 
   isServerDisabled(server: MCPServerInputs): boolean {
@@ -341,9 +357,48 @@ export class ACPMCPSettingsRepositoryWriter {
     return needsOAuth || needsVariables ? "needs_setup" : "ready";
   }
 
+  #sameConversation(params: ACPMCPParams): boolean {
+    return (
+      !this.#acp.agents.ownedServices ||
+      (params.conversationId === this.#activeACPParams()?.conversationId &&
+        params.agentServer === this.#activeACPParams()?.agentServer)
+    );
+  }
+
+  async #change(params: ACPMCPParams, operation: ConversationMCPOperation): Promise<void> {
+    if (this.#acp.agents.ownedServices) {
+      const commandId = crypto.randomUUID();
+      const ack = await this.#acp.agents.ownedServices!.mcpChange({
+        ...settingsTarget(params),
+        commandId,
+        operation,
+      });
+      if (ack.commandId !== commandId) throw new Error("Mismatched MCP command acknowledgement");
+      return;
+    }
+    const methods = {
+      setServerDisabled: ACP_MCP_SET_SERVER_DISABLED_METHOD,
+      deleteSecrets: ACP_MCP_DELETE_SECRETS_METHOD,
+      authenticate: ACP_MCP_AUTHENTICATE_METHOD,
+      setInputVariable: ACP_MCP_SET_INPUT_VARIABLE_METHOD,
+    };
+    const { type, ...fields } = operation;
+    await rawACPHostRpc.jsonrpc(methods[type], { ...params, ...fields });
+  }
+
   #activeACPParams(): ACPMCPParams | null {
     const activeSession = this.#activeSession();
     const agentServer = activeSession?.agentServer ?? this.#activeAgentServer();
+    if (this.#acp.agents.ownedServices) {
+      const conversationId =
+        activeSession?.conversationId ??
+        (activeSession?.sessionId
+          ? this.#acp.getSessionById(activeSession.sessionId, agentServer)?.conversationId
+          : null);
+      return conversationId
+        ? { agentServer, conversationId, sessionId: activeSession?.sessionId ?? "" }
+        : { agentServer, sessionId: "" };
+    }
     const sessionId =
       activeSession?.sessionId ??
       this.#acp.agents.configProbeSessionIdsByAgentServer[agentServer] ??
@@ -373,7 +428,7 @@ export class ACPMCPSettingsRepositoryWriter {
     );
   }
 
-  #activeSession(): { agentServer: string; sessionId: string | null } | null {
+  #activeSession(): ACPMCPActiveSession | null {
     return this.#activeSessionResolver();
   }
 }
@@ -385,8 +440,12 @@ export class ACPMCPSettingsRepositoryWriter {
 export async function fetchAllowCustomMCPServers(
   agentServer: string,
   sessionId: string,
+  owned?: { services: Pick<OwnedAgentServices, "mcpSettings">; conversationId: string },
 ): Promise<boolean | null> {
   try {
+    if (owned)
+      return (await owned.services.mcpSettings({ conversationId: owned.conversationId }))
+        .allowCustomMCPServers;
     const result = (await rawACPHostRpc.jsonrpc(ACP_MCP_SETTINGS_METHOD, {
       agentServer,
       sessionId,
@@ -396,4 +455,27 @@ export async function fetchAllowCustomMCPServers(
     // Method missing (older helper) or non-pool agent — treat as unknown.
     return null;
   }
+}
+
+function settingsTarget(params: ACPMCPParams) {
+  return params.conversationId
+    ? { conversationId: params.conversationId }
+    : { agentServer: params.agentServer };
+}
+
+async function readOwnedMCPSettings(
+  services: OwnedAgentServices,
+  params: ACPMCPParams,
+): Promise<ACPMCPSettingsOutput> {
+  const settings = await services.mcpSettings(settingsTarget(params));
+  return {
+    ...settings,
+    mcpServers: (settings.mcpServers ?? []).map((server) => ({
+      ...server,
+      variables: (server.variables ?? []).map((variable) => ({
+        ...variable,
+        value: variable.value ?? null,
+      })),
+    })),
+  };
 }

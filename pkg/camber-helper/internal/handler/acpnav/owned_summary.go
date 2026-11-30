@@ -128,7 +128,7 @@ func (t *OwnedTx) ProjectOwnedEvent(kind string, seq int64, raw json.RawMessage,
 	case "userMessage":
 		var message methods.ConversationUserMessage
 		if err = json.Unmarshal(raw, &message); err == nil {
-			if c.title == "" || c.title == "New conversation" || c.title == "Untitled Conversation" {
+			if c.workspace == chatWorkspacePath || c.title == "" || c.title == "New conversation" || c.title == "Untitled Conversation" {
 				err = t.projectOwnedTitle(c, ownedPromptTitle(message.Text), &result)
 			}
 		}
@@ -188,12 +188,12 @@ func (t *OwnedTx) ProjectOwnedImportTitle(title string) (*methods.ConversationSu
 
 func (t *OwnedTx) projectionConversation() (ownedProjectionConversation, error) {
 	var c ownedProjectionConversation
-	err := t.tx.QueryRowContext(t.ctx, `SELECT c.title,c.nickname,c.cwd,coalesce(c.session_id,''),c.agent_server,c.archived,
+	err := t.tx.QueryRowContext(t.ctx, `SELECT c.title,c.nickname,c.cwd,c.workspace_path,coalesce(c.session_id,''),c.agent_server,c.archived,
  c.metadata_json,coalesce(s.read_only,0),coalesce(l.leg_id,'')
  FROM conversations c LEFT JOIN owned_summary s ON s.conversation_id=c.id
  LEFT JOIN owned_legs l ON l.conversation_id=c.id AND l.session_id=c.session_id
  AND l.agent_server=CASE WHEN trim(c.agent_server) IN ('','default') THEN ? ELSE trim(c.agent_server) END
- WHERE c.id=?`, defaultAgentServerName, t.id).Scan(&c.title, &c.nickname, &c.cwd, &c.session, &c.agent, &c.archived, &c.metadata, &c.readOnly, &c.leg)
+ WHERE c.id=?`, defaultAgentServerName, t.id).Scan(&c.title, &c.nickname, &c.cwd, &c.workspace, &c.session, &c.agent, &c.archived, &c.metadata, &c.readOnly, &c.leg)
 	if err != nil {
 		return c, err
 	}
@@ -238,8 +238,8 @@ func (t *OwnedTx) ProjectOwnedImportRange(first, last int64) (*methods.Conversat
 }
 
 type ownedProjectionConversation struct {
-	title, nickname, cwd, session, agent, metadata, leg string
-	archived, readOnly                                  bool
+	title, nickname, cwd, workspace, session, agent, metadata, leg string
+	archived, readOnly                                             bool
 }
 
 type ownedProjectionFrame struct {

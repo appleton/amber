@@ -42,6 +42,7 @@ interface ACPHistorySyncOptions {
   capture?: Pick<ACPDebugCaptureAPI, "bindConversationSession">;
   getCanRefresh?: () => boolean;
   getRefreshCwd?: () => string;
+  helperOwnsNav?: boolean;
 }
 
 interface ACPSessionEventDetail {
@@ -69,6 +70,7 @@ export function wireACPHistorySync({
   capture,
   getCanRefresh = () => true,
   getRefreshCwd = () => "/",
+  helperOwnsNav = false,
 }: ACPHistorySyncOptions): () => void {
   const upsertNewSession = (
     sessionId: string,
@@ -116,6 +118,7 @@ export function wireACPHistorySync({
       title,
     } = (event as CustomEvent<ACPSessionEventDetail>).detail;
     capture?.bindConversationSession(agentServer, conversationId, sessionId);
+    if (helperOwnsNav) return;
     history.showSession(conversationId);
     upsertNewSession(
       sessionId,
@@ -129,12 +132,14 @@ export function wireACPHistorySync({
   };
 
   const handleSessionTurn = (event: Event) => {
+    if (helperOwnsNav) return;
     const { conversationId } = (event as CustomEvent<{ conversationId: string }>).detail;
     if (!conversationId) return;
     history.touchSession?.(conversationId);
   };
 
   const handleSessionTitle = (event: Event) => {
+    if (helperOwnsNav) return;
     const { conversationId, title } = (
       event as CustomEvent<ACPSessionEventDetail & { title: string }>
     ).detail;
@@ -142,6 +147,7 @@ export function wireACPHistorySync({
   };
 
   const handlePendingConversationAgent = (event: Event) => {
+    if (helperOwnsNav) return;
     if (!history.upsertConversation) return;
     const { conversationId, agentServer, cwd, workspacePath, workingDirectories } = (
       event as CustomEvent<ACPPendingConversationAgentDetail>

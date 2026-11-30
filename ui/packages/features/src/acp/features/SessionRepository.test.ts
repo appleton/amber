@@ -23,6 +23,7 @@ import { appState } from "../hostAdapter";
 import { ACP_PERMISSION_OVERRIDE_RULES_META_KEY } from "../permissionMeta";
 import { RPCTransport } from "../RPCTransport";
 import { buildSessionInfo } from "../sessionInfo";
+import { ACPChatSessionScopeWriter } from "./ChatSessionScope.svelte";
 import { ACPConversationStatusRepositoryWriter } from "./ConversationStatusRepository.svelte";
 import {
   ACP_PENDING_CONVERSATION_AGENT_EVENT,
@@ -33,6 +34,12 @@ import { HANDOFF_CONTEXT_RESOURCE_URI_PREFIX } from "./session/handoffContext";
 import { HOST_CONTEXT_RESOURCE_URI, hostContextBlock } from "./session/hostContext";
 import { ACPSessionRepositoryWriter as BaseACPSessionRepositoryWriter } from "./SessionRepository.svelte";
 import SessionRepositoryRouteHarness from "./SessionRepositoryRoute.test.svelte";
+import {
+  connectRepo,
+  mockConnection,
+  pendingTurnFixture,
+  sessionRepositoryFixture,
+} from "./testSupport/ownedSession";
 
 let helperJsonrpcCall: ReturnType<typeof vi.fn>;
 const createdRepos: BaseACPSessionRepositoryWriter[] = [];
@@ -62,42 +69,6 @@ afterEach(() => {
     repo.dispose();
   }
 });
-
-function mockConnection(overrides: Partial<ClientSideConnection> = {}): ClientSideConnection {
-  return {
-    initialize: vi.fn().mockResolvedValue({}),
-    newSession: vi.fn().mockResolvedValue({ sessionId: "s-new" }),
-    loadSession: vi.fn().mockResolvedValue({}),
-    resumeSession: vi.fn().mockResolvedValue({}),
-    prompt: vi.fn().mockResolvedValue({}),
-    request: vi.fn().mockResolvedValue({}),
-    cancel: vi.fn().mockResolvedValue({}),
-    setSessionMode: vi.fn().mockResolvedValue({}),
-    setSessionConfigOption: vi.fn().mockResolvedValue({}),
-    ...overrides,
-  } as unknown as ClientSideConnection;
-}
-
-async function connectRepo(
-  repo: ACPSessionRepositoryWriter,
-  conn: ClientSideConnection = mockConnection(),
-  initializeResponse: InitializeResponse = {
-    protocolVersion: 1,
-    authMethods: [],
-    agentCapabilities: {
-      loadSession: true,
-      sessionCapabilities: { list: {} },
-    },
-  } as InitializeResponse,
-  agentServer = DEFAULT_AGENT_SERVER,
-): Promise<ClientSideConnection> {
-  repo.agents.setConnectionPool({
-    connect: vi.fn().mockResolvedValue({ conn, initializeResponse, transport: {} }),
-  } as unknown as ACPConnectionPool);
-  const result = await repo.agents.activate(agentServer);
-  expect(result).toBe(conn);
-  return conn;
-}
 
 function sessionNotification(text: string, sessionId = "s-loaded"): SessionNotification {
   return {
@@ -2213,24 +2184,6 @@ describe("ACPSessionRepositoryWriter", () => {
     ]);
   });
 
-  it("creates independent local sessions", async () => {
-    const repo = new ACPSessionRepositoryWriter();
-
-    const first = repo.createSession("/repo/a", DEFAULT_AGENT_SERVER, "conv-a");
-    const second = repo.createSession("/repo/b", DEFAULT_AGENT_SERVER, "conv-b");
-
-    expect(first.conversationId).not.toBe(second.conversationId);
-    expect(repo.getSessionByConversationId(first.conversationId)).toBe(first);
-    expect(repo.getSessionByConversationId(second.conversationId)).toBe(second);
-    expect(first).toMatchObject({
-      sessionId: null,
-      cwd: "/repo/a",
-      conversationId: "conv-a",
-    });
-    expect(first.pendingConversationId).toBe("conv-a");
-    expect(first.pendingCwd).toBe("/repo/a");
-  });
-
   it("does not carry plan mode into a new draft for the same agent", async () => {
     const repo = new ACPSessionRepositoryWriter();
     vi.spyOn(repo.agents, "loadOrInitCachedConfig").mockResolvedValue(undefined);
@@ -2832,17 +2785,6 @@ describe("ACPSessionRepositoryWriter", () => {
     // Local-only sessions mirror the config cache instead of getting a live
     // agent notification (see applyCachedConfigToLocalSessionsForAgent).
     expect(setConfigOption).not.toHaveBeenCalled();
-  });
-
-  it("does not publish draft conversations before first prompt", () => {
-    const repo = new ACPSessionRepositoryWriter();
-    const listener = vi.fn();
-    repo.emitter.addEventListener(ACP_PENDING_CONVERSATION_AGENT_EVENT, listener);
-
-    const session = repo.createSession("/repo", DEFAULT_AGENT_SERVER);
-    repo.createSession("/repo", "claude-acp", session.conversationId);
-
-    expect(listener).not.toHaveBeenCalled();
   });
 
   it("publishes persisted pending conversation agent changes", () => {
@@ -6248,34 +6190,6 @@ describe("ACPSessionRepositoryWriter", () => {
     });
   });
 
-  it("loads ACP debug dumps as a returned read-only session", async () => {
-    const repo = new ACPSessionRepositoryWriter();
-    let loadedDetail: ACPDebugDumpLoadedEventDetail | null = null;
-    repo.emitter.addEventListener(ACP_DEBUG_DUMP_LOADED_EVENT, (event) => {
-      loadedDetail = (event as CustomEvent<ACPDebugDumpLoadedEventDetail>).detail;
-    });
-
-    const session = await repo.loadDebugDump(
-      [
-        {
-          _direction: "incoming",
-          method: "session/update",
-          params: sessionNotification("from dump", "dump-session"),
-        },
-      ],
-      DEFAULT_AGENT_SERVER,
-    );
-
-    expect(session.sessionId).toBe("dump-session");
-    expect(session.sessionInfo?.readOnly).toBe(true);
-    expect(session.events).toHaveLength(1);
-    expect(loadedDetail).toEqual({
-      agentServer: DEFAULT_AGENT_SERVER,
-      conversationId: session.conversationId,
-      sessionId: "dump-session",
-    });
-  });
-
   it("re-applies persisted session config on load", async () => {
     const repo = new ACPSessionRepositoryWriter();
     helperJsonrpcCall.mockImplementation(async (method: unknown) => {
@@ -6975,5 +6889,121 @@ describe("ACPSessionRepositoryWriter", () => {
       };
       expect(params.conversation.metadata.sessionConfig).toBeUndefined();
     });
+  });
+});
+
+describe.each(["legacy", "owned"] as const)("%s session repository", (driver) => {
+  it("preserves the user message, streamed answer and selection across a background turn", async () => {
+    const { repo, started, emitAgentUpdate, completeTurn } = await pendingTurnFixture(driver);
+    const session = repo.createSession("/repo", "codex", "a");
+    const other = repo.createSession("/other", "codex", "b");
+    const scope = new ACPChatSessionScopeWriter(repo, () => "a");
+    const result = scope.send("hello", undefined);
+    await vi.waitFor(() => expect(started).toHaveBeenCalledTimes(1));
+    other.requestPromptFocus();
+    const update = sessionNotification("reply", session.sessionId!);
+    emitAgentUpdate(update);
+    completeTurn();
+    await result;
+    expect(session.turns).toHaveLength(1);
+    expect(JSON.stringify(session.events)).toContain("hello");
+    expect(JSON.stringify(session.events)).toContain("reply");
+    expect(session.isSending).toBe(false);
+    expect(other.events).toHaveLength(0);
+    expect(other.consumePromptFocusRequest()).toBe(true);
+    repo.dispose();
+  });
+  it("creates independent local sessions", async () => {
+    const repo = sessionRepositoryFixture(driver);
+
+    const first = repo.createSession("/repo/a", DEFAULT_AGENT_SERVER, "conv-a");
+    const second = repo.createSession("/repo/b", DEFAULT_AGENT_SERVER, "conv-b");
+
+    expect(first.conversationId).not.toBe(second.conversationId);
+    expect(repo.getSessionByConversationId(first.conversationId)).toBe(first);
+    expect(repo.getSessionByConversationId(second.conversationId)).toBe(second);
+    expect(first).toMatchObject({
+      sessionId: null,
+      cwd: "/repo/a",
+      conversationId: "conv-a",
+    });
+    expect(first.pendingConversationId).toBe("conv-a");
+    expect(first.pendingCwd).toBe("/repo/a");
+    repo.dispose();
+  });
+  it("does not publish draft conversations before first prompt", () => {
+    const repo = sessionRepositoryFixture(driver);
+    const listener = vi.fn();
+    repo.emitter.addEventListener(ACP_PENDING_CONVERSATION_AGENT_EVENT, listener);
+
+    const session = repo.createSession("/repo", DEFAULT_AGENT_SERVER);
+    repo.createSession("/repo", "claude-acp", session.conversationId);
+
+    expect(listener).not.toHaveBeenCalled();
+    repo.dispose();
+  });
+  it("loads ACP debug dumps as a returned read-only session", async () => {
+    const repo = sessionRepositoryFixture(driver);
+    let loadedDetail: ACPDebugDumpLoadedEventDetail | null = null;
+    repo.emitter.addEventListener(ACP_DEBUG_DUMP_LOADED_EVENT, (event) => {
+      loadedDetail = (event as CustomEvent<ACPDebugDumpLoadedEventDetail>).detail;
+    });
+
+    const session = await repo.loadDebugDump(
+      [
+        {
+          _direction: "incoming",
+          method: "session/update",
+          params: sessionNotification("from dump", "dump-session"),
+        },
+      ],
+      DEFAULT_AGENT_SERVER,
+    );
+
+    expect(session.sessionId).toBe("dump-session");
+    expect(session.sessionInfo?.readOnly).toBe(true);
+    expect(session.events).toHaveLength(1);
+    expect(loadedDetail).toEqual({
+      agentServer: DEFAULT_AGENT_SERVER,
+      conversationId: session.conversationId,
+      sessionId: "dump-session",
+    });
+    repo.dispose();
+  });
+  it("removes a queued message without displaying it and settles a composer interrupt", async () => {
+    const { repo, started } = await pendingTurnFixture(driver);
+    const session = repo.createSession("/repo", "codex", "a");
+    const scope = new ACPChatSessionScopeWriter(repo, () => "a");
+    const sent = scope.send("first", undefined);
+    await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+    scope.enqueuePrompt({ text: "later", content: [textBlock("later")], cwd: "/repo" });
+    await vi.waitFor(() => expect(scope.queuedPrompt?.text).toBe("later"));
+    expect(JSON.stringify(session.events)).not.toContain("later");
+    scope.clearQueuedPrompt(scope.queuedPrompt!.id);
+    await vi.waitFor(() => expect(scope.queuedPrompt).toBeNull());
+    await scope.cancel();
+    await sent;
+    expect(scope.isSending).toBe(false);
+    expect(session.turns).toHaveLength(0);
+    expect(session.events.map((event) => event.eventKind)).toEqual(["user_message"]);
+    expect(JSON.stringify(session.events)).not.toContain("later");
+    repo.dispose();
+  });
+
+  it("keeps independently focused drafts, reuses their IDs and releases both pane claims", () => {
+    const repo = sessionRepositoryFixture(driver);
+    const a = repo.createSession("/repo", "codex", "a");
+    const b = repo.createSession("/repo", "codex", "b");
+    const releaseA = repo.claimVisibleConversation("a");
+    const releaseB = repo.claimVisibleConversation("b");
+    b.requestPromptFocus();
+    expect(a.promptFocusRequested).toBe(false);
+    expect(b.consumePromptFocusRequest()).toBe(true);
+    releaseA();
+    expect(repo.getSessionByConversationId("b")).toBe(b);
+    expect(repo.getSessionByConversationId("a")).toBe(a);
+    expect(b.consumePromptFocusRequest()).toBe(false);
+    releaseB();
+    repo.dispose();
   });
 });

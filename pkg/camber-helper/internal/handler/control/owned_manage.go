@@ -24,13 +24,16 @@ type OwnedDeleteReceipt struct {
 }
 
 func (d *OwnedSessions) Manage(ctx context.Context, p methods.ConversationManage) (methods.ConversationAck, error) {
-	return d.manage(ctx, p.ConversationCommand, p.Action, "", p.ExpectedBinding, p)
+	if p.RestoreWorkspace != nil && p.Action != "restore" {
+		return methods.ConversationAck{}, invalidOwned("Workspace applies only to restore")
+	}
+	return d.manage(ctx, p.ConversationCommand, p.Action, "", p.ExpectedBinding, p.ExpectedSessionID, p)
 }
 func (d *OwnedSessions) Rename(ctx context.Context, p methods.ConversationRename) (methods.ConversationAck, error) {
-	return d.manage(ctx, p.ConversationCommand, "rename", p.Title, &p.ExpectedBinding, p)
+	return d.manage(ctx, p.ConversationCommand, "rename", p.Title, p.ExpectedBinding, p.ExpectedSessionID, p)
 }
 
-func (d *OwnedSessions) manage(ctx context.Context, c methods.ConversationCommand, action, title string, binding *methods.ConversationBindingIdentity, params any) (methods.ConversationAck, error) {
+func (d *OwnedSessions) manage(ctx context.Context, c methods.ConversationCommand, action, title string, binding *methods.ConversationBindingIdentity, expectedSession string, params any) (methods.ConversationAck, error) {
 	s := d.s
 	id := c.ConversationID
 	key := "ownedDelete/" + id
@@ -71,6 +74,15 @@ func (d *OwnedSessions) manage(ctx context.Context, c methods.ConversationComman
 		if err != nil {
 			return err
 		}
+		if binding == nil {
+			nav, err := s.nav.ControlConversation(parent, id)
+			if err != nil {
+				return err
+			}
+			if nav.SessionID != expectedSession {
+				return ownedError("STALE_REVISION", "Navigation session changed")
+			}
+		}
 		if !reflect.DeepEqual(binding, current) {
 			return ownedError("STALE_REVISION", "Conversation binding changed")
 		}
@@ -79,11 +91,24 @@ func (d *OwnedSessions) manage(ctx context.Context, c methods.ConversationComman
 	if err = checkOwnedSource(ctx); err != nil {
 		return r.ack, err
 	}
+	if action == "restore" || action == "delete" {
+		var state methods.ConversationOpenResult
+		if err := s.nav.ReadControlState(ctx, "ownedOpen/"+id, &state); err != nil {
+			return r.ack, err
+		}
+		if state.ReadOnly {
+			return r.ack, ownedError("READ_ONLY", "Provider session is read-only")
+		}
+	}
 	args, err := json.Marshal(conversationActionArgs{ConversationID: id, Name: title, Confirm: action == "delete"})
 	if err != nil {
 		return r.ack, err
 	}
-	err = s.nav.WriteOwnedBinding(ctx, id, func(tx *acpnav.OwnedTx, _ *sql.Tx) error {
+	err = s.nav.WriteOwnedBinding(ctx, id, func(tx *acpnav.OwnedTx, db *sql.Tx) error {
+		// Metadata actions can be the first owned operation on a legacy row.
+		if _, err := db.ExecContext(ctx, `INSERT INTO owned_conversations(conversation_id) SELECT id FROM conversations WHERE id=? ON CONFLICT DO NOTHING`, id); err != nil {
+			return err
+		}
 		return tx.PutReceipt(c.CommandID, r.digest, "pending", nil)
 	})
 	if err != nil {
@@ -111,6 +136,9 @@ func (d *OwnedSessions) manage(ctx context.Context, c methods.ConversationComman
 			}
 		}
 		attempted = true
+		if p, ok := params.(methods.ConversationManage); ok && p.RestoreWorkspace != nil {
+			ctx = context.WithValue(ctx, ownedRestoreWorkspaceKey{}, *p.RestoreWorkspace)
+		}
 		result, callErr := run(ctx, s, raw, caller, g)
 		finish := context.WithoutCancel(ctx)
 		if action == "delete" {
@@ -123,6 +151,9 @@ func (d *OwnedSessions) manage(ctx context.Context, c methods.ConversationComman
 			}
 			r.ack = tomb.Ack
 			return result, nil
+		}
+		if archive, ok := result.(ManagedConversation); ok && action == "archive" && callErr == nil {
+			r.ack.ArchivedIDs = append(append([]string{}, archive.Archived...), archive.Descendants...)
 		}
 		outcome := "succeeded"
 		if callErr != nil {
@@ -162,3 +193,5 @@ func (d *OwnedSessions) settleManagement(ctx context.Context, r *ownedReceipt, a
 	_, err = r.result(err)
 	return err
 }
+
+type ownedRestoreWorkspaceKey struct{}

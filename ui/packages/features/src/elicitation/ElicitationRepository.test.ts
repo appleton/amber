@@ -26,6 +26,55 @@ const conversationStatus = () =>
   }) as unknown as ACPConversationStatusRepository;
 
 describe("ElicitationRepository", () => {
+  it.each(["legacy", "owned"])(
+    "%s preserves form drafts and routes the answer to the matching chat",
+    async (driver) => {
+      const repo = new ElicitationRepository(conversationStatus());
+      const form = {
+        ...request("question"),
+        sessionId: "s",
+        agentServer: "agent-a",
+        requestedSchema: {
+          type: "object" as const,
+          properties: { name: { type: "string" as const } },
+        },
+      };
+      const answer = vi.fn();
+      if (driver === "legacy") void repo.register(form).then(answer);
+      else
+        repo.reconcileOwnedApprovals(
+          [
+            {
+              conversationId: "nav",
+              requestSeq: 3,
+              generation: "3",
+              approval: {
+                id: "question",
+                kind: "elicitation",
+                sessionId: "s",
+                agentServer: "agent-a",
+                elicitation: form,
+              },
+            },
+          ],
+          {
+            respond: async (_card, response) => {
+              answer({ action: response.action, content: response.content });
+            },
+            approvalHidden: () => false,
+          },
+        );
+      const id = repo.firstPendingForChat("s", "agent-a")!.elicitationId;
+      expect(repo.firstPendingForChat("other", "agent-a")).toBeUndefined();
+      repo.rememberAnswer(id, "name", "Alice");
+      expect(repo.draftFor(id)).toEqual({ name: "Alice" });
+      repo.accept(id, { name: "Alice" });
+      await vi.waitFor(() =>
+        expect(answer).toHaveBeenCalledWith({ action: "accept", content: { name: "Alice" } }),
+      );
+    },
+  );
+
   it("accept resolves the registered promise with content", async () => {
     const repo = new ElicitationRepository(conversationStatus());
     const promise = repo.register(request("tc-1"));

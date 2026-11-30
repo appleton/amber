@@ -8,6 +8,11 @@
 export interface ConversationMCPSettings {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  /**
+   * Private settings probe when no conversation is selected.
+   * @minLength 1
+   */
+  agentServer?: string;
   /** @minLength 1 */
-  conversationId: string;
+  conversationId?: string;
 }

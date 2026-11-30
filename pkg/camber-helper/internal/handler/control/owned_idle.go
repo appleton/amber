@@ -14,15 +14,15 @@ import (
 // SetVisible uses the endpoint-qualified subscription identity supplied by
 // the subscription registry. Unsubscribe, expiry and disconnect release it.
 func (d *OwnedSessions) SetVisible(ctx context.Context, id, claim string, visible bool) error {
-	return d.setVisibility(ctx, id, claim, visible, time.Time{})
+	return d.setVisibility(ctx, id, claim, visible, visible, time.Time{})
 }
 
 // RenewVisibility bounds a forwarded claim if its ingress helper disappears.
-func (d *OwnedSessions) RenewVisibility(ctx context.Context, id, claim string, visible bool) error {
-	return d.setVisibility(ctx, id, claim, visible, d.now().Add(3*time.Minute))
+func (d *OwnedSessions) RenewVisibility(ctx context.Context, id, claim string, visible, focused bool) error {
+	return d.setVisibility(ctx, id, claim, visible, focused, d.now().Add(3*time.Minute))
 }
 
-func (d *OwnedSessions) setVisibility(ctx context.Context, id, claim string, visible bool, until time.Time) error {
+func (d *OwnedSessions) setVisibility(ctx context.Context, id, claim string, visible, focused bool, until time.Time) error {
 	if id == "" || claim == "" {
 		return invalidOwned("missing presence identity")
 	}
@@ -39,9 +39,9 @@ func (d *OwnedSessions) setVisibility(ctx context.Context, id, claim string, vis
 	}
 	if visible {
 		if d.visible[id] == nil {
-			d.visible[id] = map[string]time.Time{}
+			d.visible[id] = map[string]viewLease{}
 		}
-		d.visible[id][claim] = until
+		d.visible[id][claim] = viewLease{until, focused}
 	} else {
 		delete(d.visible[id], claim)
 		if len(d.visible[id]) == 0 {
@@ -75,8 +75,8 @@ func (d *OwnedSessions) CloseIdle(ctx context.Context, now time.Time) error {
 	d.mu.Lock()
 	// A peer can disappear while displaying even a cold archive or draft.
 	for id, claims := range d.visible {
-		for key, until := range claims {
-			if !until.IsZero() && !until.After(now) {
+		for key, lease := range claims {
+			if !lease.until.IsZero() && !lease.until.After(now) {
 				delete(claims, key)
 			}
 		}

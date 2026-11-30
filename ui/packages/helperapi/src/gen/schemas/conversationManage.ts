@@ -16,4 +16,8 @@ export interface ConversationManage {
   /** @minLength 1 */
   conversationId: string;
   expectedBinding: ConversationManageExpectedBinding;
+  /** @minLength 1 */
+  expectedSessionId?: string;
+  /** @minLength 1 */
+  restoreWorkspace?: string;
 }

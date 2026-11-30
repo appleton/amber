@@ -8,4 +8,5 @@ import type { ConversationClaudeSetup } from "./conversationClaudeSetup";
 
 export interface ConversationNewSessionMeta {
   claudeCode?: ConversationClaudeSetup;
+  useHostContext?: boolean;
 }

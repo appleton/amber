@@ -13,6 +13,7 @@ export interface ConversationOverviewSummary {
   conversationId: string;
   draft: boolean;
   liveStatus: ConversationOverviewSummaryLiveStatus;
+  notifyCompletion?: boolean;
   readOnly: boolean;
   title: string;
   /**

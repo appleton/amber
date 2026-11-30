@@ -12,11 +12,11 @@ import { createContext } from "svelte";
 import { get } from "svelte/store";
 import { agentServerNames, normalizeAgentServerName } from "../agentServers";
 import type { AppStore } from "../hostAdapter";
-import type { ACPSessionRepositoryWriter } from "./SessionRepository.svelte";
+import type { PublicSessionRepository } from "./session/public";
 
 export interface ACPAgentServersRepositoryOptions {
   appState: AppStore;
-  sessionRepo: ACPSessionRepositoryWriter;
+  sessionRepo: Pick<PublicSessionRepository, "agents" | "reconcileAgentServerConfiguration">;
 }
 
 export class ACPAgentServersRepository {
@@ -162,6 +162,9 @@ export class ACPAgentServersRepository {
         return (state.agentServers ?? {}) as ACPAgentServers;
       },
       (state) => {
+        // A ready owned composer can create a draft immediately. Publish success after
+        // the configured default and pin have reached the session repository.
+        if (this.options.sessionRepo.agents.ownedServices && isSuccess(state)) return;
         if (!preserveSuccess || isSuccess(state)) this.state = state;
       },
     );
@@ -178,6 +181,7 @@ export class ACPAgentServersRepository {
       };
       this.options.appState.set(next);
       this.configureSessionRepo(agentServers);
+      if (this.options.sessionRepo.agents.ownedServices) this.state = result;
     } else if (
       result.status === "failure" &&
       !result.error.message.startsWith("assistant config: parsing ")

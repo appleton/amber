@@ -1,0 +1,1024 @@
+import type { ContentBlock } from "@agentclientprotocol/sdk";
+import type {
+  ConversationAck,
+  ConversationEventV2,
+  ConversationNewSessionMeta,
+  ConversationOpen,
+  ConversationUpdateQueueAction,
+  ConversationUpdateQueueDispatchPolicy,
+} from "@camber/helperapi/schemas";
+import { failure, loading, success, waiting } from "@camber/lib/async-state";
+import { SvelteMap } from "svelte/reactivity";
+import { normalizeACPError } from "../errors";
+import {
+  applyDefaultConfigOptions,
+  collaborationModeSurface,
+  exitModeForConfigOption,
+  exitModeForModes,
+  findCollaborationModeConfigOption,
+  findModeConfigOption,
+  planValueForConfigOption,
+  shouldPersistConfigSelection,
+  syncModeFromConfigOptions,
+  updateBooleanConfigOptionValue,
+  updateConfigOptionValue,
+  updateSessionModeValue,
+} from "../features/session/configOptions";
+import { textPromptContent } from "../features/session/content";
+import { isAuthRequiredError } from "../features/session/errors";
+import { handoffContextContent } from "../features/session/handoffContext";
+import { withoutHostContextBlocks } from "../features/session/hostContext";
+import type { PublicAgentRepository, PublicSession } from "../features/session/public";
+import type { ACPSteerOutcome } from "../features/session/steering";
+import type {
+  ACPGoalAction,
+  ACPPendingConfigOption,
+  ACPPendingPermissionRequest,
+  ACPQueuedPrompt,
+  ACPSessionCancelOptions,
+} from "../features/session/types";
+import {
+  ACP_SESSION_NEW_EVENT,
+  ACP_SESSION_TITLE_EVENT,
+  ACP_SESSION_TURN_COMPLETED_EVENT,
+  ACP_SESSION_TURN_EVENT,
+} from "../features/session/types";
+import type { UserMessage } from "../types";
+import { ACP_CHAT_WORKSPACE_PATH } from "../workspaceScope";
+import type { OwnedDebug } from "./debug";
+import { sessionRow } from "./sessionEvents";
+import { SessionProjection } from "./sessionProjection.svelte";
+import { SessionStream } from "./sessionStream.svelte";
+import { prepareContent, type SessionTransport } from "./sessionTransport";
+import { isRpcReply, ownedErrorReason } from "./wire";
+
+export interface SessionServices {
+  debug?: Pick<OwnedDebug, "prepareConversation" | "capture">;
+  port: SessionTransport;
+  agents: PublicAgentRepository;
+  emitter: EventTarget;
+  permissions(sessionId: string, agent: string): ACPPendingPermissionRequest[];
+  draftScope?(
+    cwd: string,
+    isChat: boolean,
+  ): Pick<ConversationOpen, "workspace" | "workingDirectories">;
+  firstPrompt?(
+    session: PublicSession,
+    content: ContentBlock[],
+    newSessionMeta?: Record<string, unknown>,
+  ): Promise<{ content: ContentBlock[]; newSessionMeta?: ConversationNewSessionMeta }>;
+}
+
+export class OwnedChatSession implements PublicSession {
+  readonly stream: SessionStream;
+  model = $state.raw(new SessionProjection());
+  private staging: SessionProjection | null = null;
+  private visible = false;
+  setVisible(visible: boolean) {
+    this.visible = visible;
+    this.model.setVisible(visible);
+    this.staging?.setVisible(visible);
+  }
+  readonly conversationId: string;
+  private draftAgent = $state("");
+  private draftCwd = $state("");
+  isChat = $state(false);
+  isSending = $state(false);
+  promptFocusRequested = $state(false);
+  pendingGoalAction = $state<ACPGoalAction | null>(null);
+  goalActionError = $state<Error | null>(null);
+  private setup = $state(false);
+  private steering = $state(0);
+  private localTurn = $state<string | null>(null);
+  private localQueue = new Set<string>();
+  private opening = $state(false);
+  private openError = $state<Error | null>(null);
+  private opened = false;
+  private openTask: Promise<void> | null = null;
+  private closed = false;
+  private generation = 0;
+  private serial = Promise.resolve();
+  private priority: { id: string } | null = null;
+  private pending = new SvelteMap<string, ACPPendingConfigOption>();
+  private selected = new SvelteMap<string, string | boolean>();
+  private selectedMode = $state<string | null>(null);
+  private configRequest = 0;
+  private failedDraft: string | null = null;
+  private echo = $state.raw<UserMessage | null>(null);
+  private uncertain: (() => Promise<void>) | null = null;
+  private attempts = new Map<string, { turn: string | null; ended: boolean; queued: boolean }>();
+  private intent: ConversationOpen["intent"];
+  private busyRetry?: ReturnType<typeof setTimeout>;
+  private expectedAgent?: string;
+  constructor(
+    readonly services: SessionServices,
+    input: ConversationOpen & { expectedDraftAgentServer?: string },
+    isChat = false,
+  ) {
+    this.conversationId = input.conversationId;
+    this.intent = input.intent;
+    this.draftAgent = input.agentServer ?? "";
+    this.draftCwd = input.cwd ?? "/";
+    this.isChat = isChat;
+    this.expectedAgent = input.expectedDraftAgentServer;
+    this.stream = new SessionStream(
+      services.port,
+      input.conversationId,
+      (row, live) => this.reduce(row, live),
+      () => {
+        this.model.dispose();
+        this.staging?.dispose();
+        this.echo = null;
+        this.uncertain = null;
+        this.localTurn = null;
+        this.localQueue.clear();
+        this.failedDraft = null;
+        this.attempts.clear();
+        this.commands.clear();
+        this.repeats.clear();
+        this.model = new SessionProjection();
+        this.model.setVisible(this.visible);
+        this.staging = null;
+      },
+    );
+  }
+
+  private reduce(event: ConversationEventV2, live: boolean) {
+    const row = sessionRow(event);
+    if (
+      row.kind === "sessionBound" &&
+      row.data.legId === this.model.binding?.legId &&
+      this.stream.cursor > 0
+    ) {
+      this.staging = new SessionProjection();
+      this.staging.setVisible(this.visible);
+    }
+    const model = this.staging ?? this.model;
+    const oldTitle = model.sessionInfo?.title;
+    const previousTarget = model.pendingHandoff?.targetAgentServer;
+    model.reduce(row, live && !this.staging);
+    if (row.kind === "sessionBound" || previousTarget !== model.pendingHandoff?.targetAgentServer) {
+      this.selected.clear();
+      this.selectedMode = null;
+    }
+    if (this.staging && (row.kind === "historyRebased" || row.kind === "importCompleted")) {
+      this.model.dispose();
+      this.model = this.staging;
+      this.staging = null;
+    }
+    if (
+      row.kind === "userMessage" &&
+      (row.data.commandId === this.echo?.messageId ||
+        ("messageId" in row.data && row.data.messageId === this.echo?.messageId))
+    )
+      this.echo = null;
+    if (row.kind === "userMessage" || row.kind === "queueChanged") {
+      const attempt = this.attempts.get(row.data.commandId);
+      if (row.kind === "queueChanged" && row.data.action === "added" && attempt)
+        this.localQueue.add(row.data.commandId);
+      if (row.kind === "queueChanged" && row.data.action === "dropped")
+        this.localQueue.delete(row.data.commandId);
+      if (row.kind === "userMessage") {
+        if (attempt) attempt.turn = row.data.turnId;
+        const localQueued = this.localQueue.delete(row.data.commandId);
+        if ((attempt || localQueued) && row.data.dispatch !== "steer")
+          this.localTurn = row.data.turnId;
+      }
+      if (attempt && row.kind === "queueChanged" && row.data.action === "added")
+        attempt.queued = true;
+    }
+    if (row.kind === "turnEnded" && this.localTurn === row.data.turnId) this.localTurn = null;
+    if (row.kind === "turnEnded")
+      for (const attempt of this.attempts.values())
+        if (attempt.turn === row.data.turnId) attempt.ended = true;
+    if (row.kind === "sessionBound" && this.intent === "draft") this.intent = "view";
+    if (row.kind === "sessionBound")
+      this.services.debug?.capture.bindConversationSession(
+        row.data.agentServer,
+        this.conversationId,
+        row.data.sessionId,
+      );
+    if (!live || this.staging) return;
+    const detail = {
+      sessionId: this.sessionId,
+      conversationId: this.conversationId,
+      agentServer: this.agentServer,
+      cwd: this.cwd,
+      workspacePath: this.isChat
+        ? ACP_CHAT_WORKSPACE_PATH
+        : this.services.draftScope?.(this.cwd, this.isChat).workspace,
+    };
+    const emit = (name: string, extra = {}) =>
+      this.services.emitter.dispatchEvent(
+        new CustomEvent(name, { detail: { ...detail, ...extra } }),
+      );
+    if (row.kind === "sessionBound")
+      emit(ACP_SESSION_NEW_EVENT, { workingDirectories: row.data.workingDirectories });
+    if (row.kind === "turnStarted") emit(ACP_SESSION_TURN_EVENT);
+    if (row.kind === "turnEnded" && row.data.status === "completed" && !this.queuedPrompts.length)
+      emit(ACP_SESSION_TURN_COMPLETED_EVENT);
+    if (oldTitle !== this.sessionInfo?.title && this.sessionInfo?.title)
+      emit(ACP_SESSION_TITLE_EVENT, { title: this.sessionInfo.title });
+  }
+
+  localDebug = false;
+  commands = new SvelteMap<string, "sending" | "acked" | "uncertain" | "failed">();
+  private repeats = new Map<string, { store: string; call: () => Promise<ConversationAck> }>();
+  async retryCommand(id: string) {
+    const entry = this.repeats.get(id);
+    if (
+      !entry ||
+      this.commands.get(id) !== "uncertain" ||
+      entry.store !== this.services.port.storeId
+    )
+      return;
+    await this.writable();
+    await this.receipt(id, entry.call);
+  }
+  private debugPermissions: ACPPendingPermissionRequest[] = [];
+  installDebug(dump: ReturnType<typeof import("./debugReplay").materializeLocalDebugDump>) {
+    this.localDebug = true;
+    this.opened = true;
+    this.model.readOnly = true;
+    this.model.sessionInfo = dump.sessionInfo;
+    this.model.events = dump.events;
+    this.model.turns = dump.turns;
+    this.model.plan = dump.plan;
+    this.debugPermissions = dump.pendingPermissionRequests;
+  }
+  predecessor?: Promise<void>;
+  needsIntent(intent: ConversationOpen["intent"]) {
+    return (
+      intent !== this.intent &&
+      !this.localDebug &&
+      !(this.intent === "view" && intent === "inspect")
+    );
+  }
+  async open(): Promise<void> {
+    if (this.closed) throw new Error("Session closed");
+    if (this.openTask) return this.openTask;
+    if (this.opened) return;
+    this.opening = true;
+    this.openError = null;
+    this.openTask = this.performOpen()
+      .catch((e) => {
+        if (ownedErrorReason(e) === "BUSY" && !this.closed) {
+          this.model.historyReloadPending = true;
+          clearTimeout(this.busyRetry);
+          this.busyRetry = setTimeout(() => {
+            if (!this.closed) void this.reopen().catch(() => {});
+          }, 1000);
+        } else this.openError = normalizeACPError(e);
+        throw e;
+      })
+      .finally(() => {
+        this.openTask = null;
+        this.opening = false;
+      });
+    return this.openTask;
+  }
+  private async performOpen() {
+    await this.predecessor;
+    if (this.closed) throw new Error("Session closed");
+    const beforeOpen = this.stream.cursor;
+    const draft = this.intent === "draft";
+    if (!draft)
+      await this.services.debug?.prepareConversation(this.agentServer, this.conversationId);
+    const reply = await this.services.port.methods.open({
+      conversationId: this.conversationId,
+      intent: this.intent,
+      ...(draft
+        ? {
+            agentServer: this.draftAgent,
+            cwd: this.draftCwd,
+            expectedDraftAgentServer: this.expectedAgent,
+            ...this.services.draftScope?.(this.cwd, this.isChat),
+          }
+        : {}),
+    });
+    if (this.closed) throw new Error("Session closed");
+    if (draft)
+      await this.services.debug?.prepareConversation(this.agentServer, this.conversationId);
+    await this.stream.connect();
+    await this.stream.waitFor(() => this.stream.ready);
+    if (this.model.binding) this.intent = this.intent === "inspect" ? "inspect" : "view";
+    if (!this.model.binding && reply.binding) this.model.bind(reply.binding, this.conversationId);
+    if (this.model.lastStateSeq <= beforeOpen) this.model.readOnly = reply.readOnly;
+    if (this.sessionInfo)
+      this.model.sessionInfo = { ...this.sessionInfo, readOnly: this.model.readOnly };
+    this.opened = true;
+    clearTimeout(this.busyRetry);
+    this.model.historyReloadPending = false;
+  }
+  async reopen(intent = this.intent) {
+    if (this.localDebug) return;
+    if (this.openTask) await this.openTask.catch(() => {});
+    this.intent = intent;
+    this.opened = false;
+    await this.open();
+  }
+  get persisted() {
+    return this.opened || this.intent !== "draft";
+  }
+  get persistenceStarted() {
+    return this.persisted || !!this.openTask;
+  }
+  persistPendingConversation() {
+    void this.open().catch(() => {});
+  }
+  get sessionId() {
+    return this.pendingHandoff
+      ? null
+      : (this.model.binding?.sessionId ?? this.model.sessionInfo?.sessionId ?? null);
+  }
+  get agentServer() {
+    return (
+      this.pendingHandoff?.targetAgentServer ?? this.model.binding?.agentServer ?? this.draftAgent
+    );
+  }
+  get cwd() {
+    return this.model.binding?.cwd ?? this.draftCwd;
+  }
+  get pendingConversationId() {
+    return this.sessionId ? null : this.conversationId;
+  }
+  get pendingCwd() {
+    return this.sessionId ? null : this.cwd;
+  }
+  get sessionInfo() {
+    if (this.pendingHandoff) return null;
+    if (this.intent === "inspect" && this.model.sessionInfo && !this.model.sessionInfo.readOnly)
+      return { ...this.model.sessionInfo, readOnly: true };
+    return this.model.sessionInfo;
+  }
+  get loadState(): PublicSession["loadState"] {
+    const err = this.stream.error ?? this.openError ?? this.model.historyFailure;
+    if (err) return failure(err);
+    if (this.opening || this.setup) return loading;
+    if (!this.sessionId) return waiting;
+    return success({
+      sessionId: this.sessionId,
+      sessionInfo: this.sessionInfo,
+      agentServer: this.agentServer,
+      events: this.events,
+      plan: this.plan,
+      configOptions: this.configOptions,
+      availableCommands: this.availableCommands,
+      modes: this.modes,
+    });
+  }
+  get setupStatus() {
+    return this.setup ? "Starting ACP agent..." : null;
+  }
+  get isPromptActive() {
+    return this.isPrompting || this.steering > 0;
+  }
+  get isRemoteWorking() {
+    return this.model.activeTurnId !== null && !this.isPrompting;
+  }
+  get isPrompting() {
+    return this.model.activeTurnId !== null && this.localTurn === this.model.activeTurnId;
+  }
+  get handoffTargetAgentServer() {
+    return this.handoffBusy;
+  }
+  private handoffBusy = $state<string | null>(null);
+  get pendingPermissionRequests() {
+    if (this.localDebug) return this.debugPermissions;
+    return this.sessionId ? this.services.permissions(this.sessionId, this.agentServer) : [];
+  }
+  get queuedPrompt() {
+    return this.queuedPrompts[0] ?? null;
+  }
+  requestPromptFocus() {
+    this.promptFocusRequested = true;
+  }
+  consumePromptFocusRequest() {
+    const value = this.promptFocusRequested;
+    this.promptFocusRequested = false;
+    return value;
+  }
+  clearPromptSuggestion() {
+    this.model.promptSuggestion = null;
+  }
+  setGoal(goal: PublicSession["goal"]) {
+    this.model.goal = goal;
+  }
+  get usage() {
+    return this.model.usage;
+  }
+  get metadata() {
+    return this.model.metadata;
+  }
+  get compacting() {
+    return this.model.compacting;
+  }
+  get events(): PublicSession["events"] {
+    const staged = this.pendingHandoff;
+    const events = staged
+      ? [
+          ...this.model.events,
+          {
+            eventKind: "handoff" as const,
+            sourceAgentServer: staged.sourceAgentServer,
+            sourceSessionId: staged.sourceSessionId,
+            targetAgentServer: staged.targetAgentServer,
+            createdAt: staged.createdAt,
+          },
+        ]
+      : this.model.events;
+    return this.echo ? [...events, this.echo] : events;
+  }
+  get turns() {
+    return this.model.turns;
+  }
+  get plan() {
+    return this.model.plan;
+  }
+  get pendingHandoff() {
+    return this.model.pendingHandoff;
+  }
+  get configOptions() {
+    return this.pendingHandoff
+      ? this.draftConfigOptions(
+          this.services.agents.cachedConfigFor(this.agentServer)?.configOptions ?? [],
+        )
+      : this.model.configOptions;
+  }
+  get modes() {
+    if (!this.pendingHandoff) return this.model.modes;
+    const modes = syncModeFromConfigOptions(
+      this.services.agents.cachedConfigFor(this.agentServer)?.modes ?? null,
+      this.configOptions,
+    );
+    return this.selectedMode ? updateSessionModeValue(modes, this.selectedMode) : modes;
+  }
+  get availableCommands() {
+    return this.pendingHandoff
+      ? this.services.agents.cachedAvailableCommands(this.agentServer)
+      : this.model.availableCommands;
+  }
+  get activeTurnStartIndex() {
+    return this.model.activeTurnStartIndex;
+  }
+  get goal() {
+    return this.model.goal;
+  }
+  get promptSuggestion() {
+    return this.model.promptSuggestion;
+  }
+  get promptError() {
+    return this.model.promptError;
+  }
+  get restoredWithoutHistory() {
+    return this.model.restoredWithoutHistory;
+  }
+  get historyReloadPending() {
+    return this.model.historyReloadPending;
+  }
+  get queuedPrompts() {
+    return this.model.queuedPrompts;
+  }
+  serialize<T>(fn: (gen: number) => Promise<T>): Promise<T> {
+    const gen = this.generation;
+    const result = this.serial.then(() => fn(gen));
+    this.serial = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
+  private command() {
+    return { conversationId: this.conversationId, commandId: crypto.randomUUID() };
+  }
+  private async writable() {
+    if (this.stream.error) throw this.stream.error;
+    if (this.localDebug) throw new Error("Read-only local transcript");
+    await this.open();
+    await this.stream.waitFor(() => this.stream.ready);
+    if (this.model.readOnly || this.intent === "inspect")
+      throw new Error("Conversation is read-only");
+    if (this.model.historyFailure) throw this.model.historyFailure;
+  }
+  private async receipt(id: string, call: () => Promise<ConversationAck>, signal?: AbortSignal) {
+    if (this.closed) throw new Error("Session closed");
+    if (this.stream.error || !this.stream.ready)
+      throw this.stream.error ?? new Error("Conversation is reconnecting");
+    this.commands.set(id, "sending");
+    this.repeats.set(id, { store: this.services.port.storeId, call });
+    try {
+      const ack = await call();
+      if (signal?.aborted || this.closed) return;
+      if (ack.commandId !== id || !Number.isSafeInteger(ack.seq) || ack.seq < 1)
+        throw new Error("Invalid command receipt");
+      this.commands.set(id, "acked");
+      await this.stream.waitFor(() => this.stream.cursor >= ack.seq, signal);
+      this.commands.delete(id);
+      this.repeats.delete(id);
+    } catch (error) {
+      if (!this.closed && !signal?.aborted) {
+        const uncertain = ownedErrorReason(error) === "DELIVERY_UNKNOWN" || !isRpcReply(error);
+        this.commands.set(id, uncertain ? "uncertain" : "failed");
+        if (!uncertain) this.repeats.delete(id);
+      }
+      throw error;
+    }
+  }
+  async sendCore(
+    gen: number,
+    text: string,
+    sandboxDefinitionId: string | undefined,
+    newSessionMeta?: Record<string, unknown>,
+    cwd = "",
+    content = textPromptContent(text),
+  ): Promise<string | null> {
+    if (
+      gen !== this.generation ||
+      this.closed ||
+      this.localDebug ||
+      this.model.readOnly ||
+      this.stream.error
+    )
+      return null;
+    const draft = !this.sessionId;
+    const displayContent = withoutHostContextBlocks(content);
+    const failed = this.promptError;
+    if (draft && this.failedDraft && failed && !this.model.interrupted && !this.uncertain) {
+      text = failed.prompt ? failed.prompt + "\n\n" + text : text;
+      content = [...(failed.content ?? []), ...content];
+    }
+    const cmd = this.command();
+    this.echo = { eventKind: "user_message", messageId: cmd.commandId, content: displayContent };
+    this.isSending = true;
+    this.setup = draft;
+    this.model.promptError = null;
+    this.model.promptSuggestion = null;
+    try {
+      await this.writable();
+      const first =
+        draft && this.services.firstPrompt
+          ? await this.services.firstPrompt(this, content, newSessionMeta)
+          : { content, newSessionMeta };
+      const payload = await prepareContent(this.services.port, this.conversationId, first.content);
+      const args = {
+        ...cmd,
+        ...payload,
+        text,
+        dispatch: "start" as const,
+        cwd: cwd || this.cwd,
+        sandboxDefinitionId,
+        newSessionMeta: first.newSessionMeta,
+        ...(draft && (this.selected.size || this.selectedMode)
+          ? {
+              draftConfig: {
+                selections: Object.fromEntries(this.selected),
+                ...(this.selectedMode ? { modeId: this.selectedMode } : {}),
+              },
+            }
+          : {}),
+      };
+      this.setup = false;
+      await this.promptAttempt(
+        cmd.commandId,
+        () => this.services.port.methods.sendBlocks(args),
+        true,
+      );
+      this.failedDraft = null;
+      return draft ? this.sessionId : null;
+    } catch (error) {
+      if (isAuthRequiredError(normalizeACPError(error)))
+        this.services.agents.markAuthRequired(this.agentServer);
+      if (!this.uncertain && draft) this.failedDraft = cmd.commandId;
+      this.model.promptError = { error: normalizeACPError(error), prompt: text, content };
+      return null;
+    } finally {
+      this.isSending = false;
+      this.setup = false;
+    }
+  }
+
+  private async promptAttempt(id: string, call: () => Promise<ConversationAck>, settle: boolean) {
+    const attempt = { turn: null as string | null, ended: false, queued: false };
+    this.attempts.set(id, attempt);
+    const store = this.services.port.storeId;
+    const finish = async () => {
+      if (store !== this.services.port.storeId) throw new Error("Conversation store changed");
+      const stop = new AbortController();
+      try {
+        const ack = this.receipt(id, call, stop.signal);
+        // A correlated terminal row also proves admission. A delayed RPC
+        // reply must not keep the composer busy after the turn has settled.
+        if (settle)
+          await Promise.race([ack, this.stream.waitFor(() => attempt.ended, stop.signal)]);
+        else await ack;
+      } catch (error) {
+        if (isRpcReply(error) && ownedErrorReason(error) !== "DELIVERY_UNKNOWN") throw error;
+        if (!attempt.turn && !attempt.queued) {
+          if (!isRpcReply(error) || ownedErrorReason(error) === "DELIVERY_UNKNOWN")
+            this.uncertain = finish;
+          throw error;
+        }
+      } finally {
+        stop.abort();
+      }
+      if (settle) await this.stream.waitFor(() => attempt.ended);
+      this.attempts.delete(id);
+      this.commands.delete(id);
+      this.repeats.delete(id);
+      if (this.uncertain === finish) this.uncertain = null;
+    };
+    try {
+      await finish();
+    } catch (error) {
+      if (this.uncertain !== finish) this.attempts.delete(id);
+      throw error;
+    }
+    return attempt;
+  }
+
+  private async sendBusy(
+    dispatch: "queue" | "steer",
+    p: ACPQueuedPrompt,
+  ): Promise<ACPSteerOutcome | null> {
+    const turn = this.model.activeTurnId;
+    if (!turn) return null;
+    try {
+      await this.writable();
+      const cmd = this.command();
+      const payload = await prepareContent(this.services.port, this.conversationId, p.content);
+      const params = {
+        ...cmd,
+        ...payload,
+        dispatch,
+        text: p.text,
+        cwd: p.cwd || this.cwd,
+        sandboxDefinitionId: p.sandboxDefinitionId,
+        newSessionMeta: p.newSessionMeta,
+        ...(dispatch === "steer" ? { turnId: turn } : {}),
+        ...(p.id ? { itemId: p.id } : {}),
+      };
+      const attempt = await this.promptAttempt(
+        cmd.commandId,
+        () => this.services.port.methods.sendBlocks(params),
+        false,
+      );
+      return attempt.queued
+        ? "promptRequired"
+        : attempt.turn !== turn
+          ? "startedNewTurn"
+          : "injected";
+    } catch (error) {
+      this.model.promptError = {
+        error: normalizeACPError(error),
+        prompt: p.text,
+        content: p.content,
+      };
+      return null;
+    }
+  }
+  enqueuePrompt(p: ACPQueuedPrompt) {
+    if (!this.model.activeTurnId || this.model.readOnly) throw new Error("Cannot enqueue prompt");
+    this.clearPromptSuggestion();
+    void this.sendBusy("queue", p);
+  }
+  async steerPrompt(text: string, content = textPromptContent(text)) {
+    this.steering++;
+    try {
+      return await this.sendBusy("steer", { text, content, cwd: this.cwd });
+    } finally {
+      this.steering--;
+    }
+  }
+  private async updateQueue(
+    id: string | undefined,
+    action: ConversationUpdateQueueAction,
+    dispatchPolicy?: ConversationUpdateQueueDispatchPolicy,
+  ) {
+    const item = this.queuedPrompts.find((p) => p.id === (id ?? this.queuedPrompt?.id));
+    if (!item?.id) return null;
+    const cmd = this.command();
+    const params = {
+      ...cmd,
+      itemId: item.id,
+      expectedQueueRevision: this.model.queueRevision,
+      action,
+      dispatchPolicy,
+      ...(action === "move" ? { beforeItemId: this.queuedPrompt?.id } : {}),
+    };
+    if (action === "move" && params.beforeItemId === item.id) return null;
+    try {
+      await this.writable();
+      await this.receipt(cmd.commandId, () => this.services.port.methods.updateQueue(params));
+      return item;
+    } catch (error) {
+      this.model.promptError = {
+        error: normalizeACPError(error),
+        prompt: item.text,
+        content: item.content,
+      };
+      return null;
+    }
+  }
+  clearQueuedPrompt(id?: string) {
+    void this.updateQueue(id, "remove");
+  }
+  prioritizeQueuedPrompt(id?: string) {
+    if (!id) return;
+    // ChatPane pairs prioritization and interrupt synchronously. Submit the
+    // pair as one checked mutation before promotion can select another item.
+    const priority = { id };
+    this.priority = priority;
+    queueMicrotask(() => {
+      if (this.priority !== priority) return;
+      this.priority = null;
+      void this.updateQueue(id, "move");
+    });
+  }
+  sendQueuedPrompt(id?: string) {
+    if (this.isPromptActive || this.isSending || this.model.readOnly)
+      throw new Error("Cannot send queued prompt while the session is busy");
+    void this.updateQueue(id, "dispatch", "idle");
+  }
+  async steerQueuedPrompt(id?: string): Promise<ACPSteerOutcome | null> {
+    const turn = this.model.activeTurnId;
+    const item = await this.updateQueue(id, "dispatch", "steer");
+    if (!item) return null;
+    if (this.queuedPrompts.some((p) => p.id === item.id)) return "promptRequired";
+    return turn === this.model.activeTurnId ? "injected" : "startedNewTurn";
+  }
+  async cancel(options?: ACPSessionCancelOptions) {
+    if (options?.sendQueuedPrompt && this.priority) {
+      const { id } = this.priority;
+      this.priority = null;
+      await this.updateQueue(id, "dispatch", "interrupt");
+      return;
+    }
+    const turnId = this.model.activeTurnId;
+    if (!turnId) return;
+    await this.writable();
+    const cmd = this.command();
+    await this.receipt(cmd.commandId, () =>
+      this.services.port.methods.cancelTurn({
+        ...cmd,
+        turnId,
+        queuePolicy: options?.sendQueuedPrompt ? "drain" : "drop",
+      }),
+    );
+  }
+
+  private async retry(intent: "restore" | "resend") {
+    await this.writable();
+    if (this.uncertain) {
+      await this.uncertain();
+      this.model.promptError = null;
+      return;
+    }
+    const failedTurnId = this.model.failedTurnId;
+    const draftAttemptId = this.failedDraft;
+    if (!failedTurnId && !draftAttemptId) {
+      await this.reopen();
+      return;
+    }
+    const cmd = this.command();
+    const params = {
+      ...cmd,
+      intent,
+      ...(failedTurnId ? { failedTurnId } : { draftAttemptId: draftAttemptId! }),
+    };
+    await this.promptAttempt(
+      cmd.commandId,
+      () => this.services.port.methods.retry(params),
+      intent === "resend" || !!draftAttemptId,
+    );
+    this.failedDraft = null;
+  }
+  retryLastPrompt() {
+    return this.retry("resend");
+  }
+  retryAfterError() {
+    return this.retry("restore");
+  }
+
+  private draftConfigOptions(options: PublicSession["configOptions"]) {
+    let opts = applyDefaultConfigOptions(
+      options,
+      this.services.agents.defaultConfigOptionsFor(this.agentServer),
+    );
+    for (const [id, v] of this.selected)
+      opts =
+        typeof v === "boolean"
+          ? updateBooleanConfigOptionValue(opts, id, v)
+          : updateConfigOptionValue(opts, id, v);
+    return opts;
+  }
+  applyCache() {
+    if (this.model.binding) return;
+    const cache = this.services.agents.cachedConfigFor(this.agentServer);
+    if (!cache) return;
+    const opts = this.draftConfigOptions(cache.configOptions);
+    this.model.configOptions = opts;
+    this.model.modes = syncModeFromConfigOptions(cache.modes ?? null, opts);
+    this.model.availableCommands = cache.availableCommands ?? [];
+    if (this.selectedMode) this.model.modes = updateSessionModeValue(this.modes, this.selectedMode);
+    const target = this.planTarget;
+    if (
+      this.isPlanModeActive &&
+      target?.exit &&
+      !this.selected.has(target.id ?? "") &&
+      !this.selectedMode
+    ) {
+      if (target.id)
+        this.model.configOptions = updateConfigOptionValue(
+          this.configOptions,
+          target.id,
+          target.exit,
+        );
+      else this.model.modes = updateSessionModeValue(this.modes, target.exit);
+    }
+  }
+  private get planTarget() {
+    for (const opt of [
+      findCollaborationModeConfigOption(this.configOptions),
+      findModeConfigOption(this.configOptions),
+    ]) {
+      const plan = opt && planValueForConfigOption(opt);
+      if (opt && plan)
+        return { id: opt.id, plan, exit: exitModeForConfigOption(opt), current: opt.currentValue };
+    }
+    return this.modes?.availableModes.some((m) => m.id === "plan")
+      ? { id: null, plan: "plan", exit: exitModeForModes(this.modes), current: this.currentModeId }
+      : null;
+  }
+  get currentModeId() {
+    return (
+      findModeConfigOption(this.configOptions)?.currentValue ?? this.modes?.currentModeId ?? null
+    );
+  }
+  get availableModes() {
+    return this.modes?.availableModes ?? [];
+  }
+  get isPlanModeActive() {
+    const p = this.planTarget;
+    return !!p && p.current === p.plan;
+  }
+  get canTogglePlanMode() {
+    return this.planTarget !== null;
+  }
+  get planModeViaCollaboration() {
+    const p = this.planTarget;
+    return !!p?.id && p.id === findCollaborationModeConfigOption(this.configOptions)?.id;
+  }
+  get collaborationModeSurface() {
+    return collaborationModeSurface(this.configOptions);
+  }
+  pendingConfigOption(id: string) {
+    return this.pending.get(id) ?? null;
+  }
+  private async configure(
+    optionId: string | null,
+    value: string | boolean,
+    recordSelection = true,
+  ) {
+    const leg = this.model.binding?.legId;
+    if (this.localDebug || this.model.readOnly) return;
+    if (!leg || this.pendingHandoff) {
+      if (recordSelection && optionId) {
+        const option = this.configOptions.find((o) => o.id === optionId);
+        this.services.agents.recordUserConfigSelection(this.agentServer, optionId, value, {
+          persist: !!option && shouldPersistConfigSelection(option),
+        });
+      } else if (recordSelection && !optionId)
+        this.services.agents.recordUserModeSelection(this.agentServer, String(value));
+      if (optionId) {
+        this.selected.set(optionId, value);
+        this.model.configOptions =
+          typeof value === "boolean"
+            ? updateBooleanConfigOptionValue(this.configOptions, optionId, value)
+            : updateConfigOptionValue(this.configOptions, optionId, value);
+      } else {
+        this.selectedMode = String(value);
+        this.model.modes = updateSessionModeValue(this.modes, String(value));
+      }
+      return;
+    }
+    const key = optionId ?? "mode";
+    const pending = {
+      configId: key,
+      value: String(value),
+      requestId: ++this.configRequest,
+      error: null,
+    };
+    this.pending.set(key, pending);
+    const cmd = this.command();
+    try {
+      await this.writable();
+      await this.receipt(cmd.commandId, () =>
+        this.services.port.methods.configure({
+          ...cmd,
+          expectedLeg: leg,
+          ...(optionId ? { optionId, value } : { modeId: String(value) }),
+        }),
+      );
+      if (this.pending.get(key)?.requestId === pending.requestId) this.pending.delete(key);
+    } catch (error) {
+      if (this.pending.get(key)?.requestId === pending.requestId)
+        this.pending.set(key, { ...pending, error: normalizeACPError(error) });
+    }
+  }
+  setConfigOption(id: string, value: string, options?: { recordSelection?: boolean }) {
+    return this.configure(id, value, options?.recordSelection);
+  }
+  setBooleanConfigOption(id: string, value: boolean, options?: { recordSelection?: boolean }) {
+    return this.configure(id, value, options?.recordSelection);
+  }
+  setMode(mode: string) {
+    return this.configure(null, mode);
+  }
+  async togglePlanMode() {
+    const p = this.planTarget;
+    if (!p) return;
+    const next = this.isPlanModeActive ? p.exit : p.plan;
+    if (next) await this.configure(p.id, next);
+  }
+  private async goalAction(action: ACPGoalAction) {
+    const leg = this.model.binding?.legId;
+    if (!leg || this.pendingGoalAction) return;
+    this.pendingGoalAction = action;
+    this.goalActionError = null;
+    try {
+      await this.writable();
+      const cmd = this.command();
+      await this.receipt(cmd.commandId, () =>
+        this.services.port.methods.goalAction({ ...cmd, expectedLeg: leg, action }),
+      );
+    } catch (e) {
+      this.goalActionError = normalizeACPError(e);
+    } finally {
+      this.pendingGoalAction = null;
+    }
+  }
+  pauseGoal() {
+    return this.goalAction("pause");
+  }
+  resumeGoal() {
+    return this.goalAction("resume");
+  }
+  clearGoal() {
+    return this.goalAction("clear");
+  }
+  async handoff(target: string) {
+    await this.writable();
+    const b = this.model.binding;
+    if (!b) throw new Error("Only a bound session can hand off");
+    this.handoffBusy = target;
+    try {
+      const cmd = this.command();
+      const context = handoffContextContent(
+        {
+          ...b,
+          title: this.sessionInfo?.title,
+          events: this.events,
+          plan: this.plan,
+          metadata: this.metadata,
+        },
+        target,
+        !!this.services.agents.promptCapabilitiesFor(target)?.embeddedContext,
+      );
+      const snapshot = JSON.parse(
+        JSON.stringify({
+          schemaVersion: 1,
+          events: this.model.materializer.events,
+          turns: this.model.materializer.turns.filter((t) => t.endIndex >= t.startIndex),
+          plan: this.model.materializer.plan,
+          context,
+        }),
+      );
+      const sourceHeadSeq = this.stream.cursor;
+      await this.receipt(cmd.commandId, () =>
+        this.services.port.methods.stageHandoff({
+          ...cmd,
+          targetAgentServer: target,
+          expectedLeg: b.legId,
+          sourceHeadSeq,
+          snapshot: snapshot as Parameters<
+            typeof this.services.port.methods.stageHandoff
+          >[0]["snapshot"],
+        }),
+      );
+    } finally {
+      this.handoffBusy = null;
+    }
+  }
+  close() {
+    clearTimeout(this.busyRetry);
+    this.model.dispose();
+    this.staging?.dispose();
+    this.commands.clear();
+    this.repeats.clear();
+    this.attempts.clear();
+    this.uncertain = null;
+    this.closed = true;
+    this.generation++;
+    this.stream.close();
+  }
+}

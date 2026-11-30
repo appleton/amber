@@ -80,7 +80,12 @@ export class WebviewRPCServer implements Assistant {
     readonly acpWorktreeRepo?: Pick<ACPWorktreeRepository, "closeProject">,
     readonly conversationStream?: Pick<
       Assistant,
-      "conversationDidAppend" | "conversationResyncRequired"
+      | "conversationDidAppend"
+      | "conversationResyncRequired"
+      | "conversationDisconnected"
+      | "conversationDebugDidChange"
+      | "conversationOverviewDidChange"
+      | "conversationAgentDidChange"
     >,
   ) {
     const handler = this.route.bind(this);
@@ -126,6 +131,19 @@ export class WebviewRPCServer implements Assistant {
 
   conversationResyncRequired(params: Parameters<Assistant["conversationResyncRequired"]>[0]): void {
     this.conversationStream?.conversationResyncRequired(params);
+  }
+
+  conversationDisconnected() {
+    this.conversationStream?.conversationDisconnected();
+  }
+  conversationDebugDidChange(params: Parameters<Assistant["conversationDebugDidChange"]>[0]) {
+    this.conversationStream?.conversationDebugDidChange(params);
+  }
+  conversationOverviewDidChange(params: Parameters<Assistant["conversationOverviewDidChange"]>[0]) {
+    this.conversationStream?.conversationOverviewDidChange(params);
+  }
+  conversationAgentDidChange(params: Parameters<Assistant["conversationAgentDidChange"]>[0]) {
+    this.conversationStream?.conversationAgentDidChange(params);
   }
 
   acpNavDidChange(params: ACPNavDidChangeParams): void {

@@ -57,9 +57,10 @@ import {
   type ACPConversationLiveStatus,
   type ACPPendingPermissionRequest,
   type ACPSessionEnvironment,
-} from "./Session.svelte";
+} from "./session";
 import { handoffContextContent } from "./session/handoffContext";
 import { materializeConversationHistory } from "./session/handoffHistory";
+import type { PublicSessionRepository } from "./session/public";
 
 type NoSetters<T> = { readonly [K in keyof T]: T[K] };
 
@@ -68,7 +69,7 @@ type NoSetters<T> = { readonly [K in keyof T]: T[K] };
 // mutation share one sweep, short enough to feel immediate.
 const MCP_SERVERS_REFRESH_COALESCE_MS = 300;
 
-export type ACPSessionRepository = NoSetters<ACPSessionRepositoryWriter>;
+export type ACPSessionRepository = PublicSessionRepository;
 
 export class ACPSessionRepositoryWriter {
   private static readonly INACTIVE_SESSION_CACHE_LIMIT = 3;
@@ -1665,8 +1666,8 @@ export class ACPSessionRepositoryWriter {
     session.setGoal(update.goal);
   }
 
-  publicAPI(): ACPSessionRepository {
-    return this as ACPSessionRepository;
+  publicAPI(): NoSetters<ACPSessionRepositoryWriter> {
+    return this;
   }
 
   cancelPermissionRequests(sessionId: SessionId, agentServer?: string): void {
@@ -1705,7 +1706,7 @@ function findDumpSessionId(entries: ACPDumpEntry[]): SessionId | null {
 
 const [getACPContext, setACPRepositoryContext] = createContext<ACPSessionRepository>();
 
-export { getACPContext };
+export { getACPContext, setACPRepositoryContext };
 
 export function setACPContext(
   conversationStatus?: ACPConversationStatusRepository,

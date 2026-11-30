@@ -317,7 +317,7 @@ func (r *ownedReceipt) save(tx *acpnav.OwnedTx, seq int64) error {
 		return err
 	}
 	state := "ok"
-	r.ack = methods.ConversationAck{CommandID: r.command.CommandID, Seq: seq}
+	r.ack.CommandID, r.ack.Seq = r.command.CommandID, seq
 	var result any = r.ack
 	if r.rejection != nil {
 		state = "error"

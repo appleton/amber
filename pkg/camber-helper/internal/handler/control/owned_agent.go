@@ -369,6 +369,10 @@ func (d *OwnedSettings) AgentHistory(ctx context.Context, p methods.Conversation
 	}
 	out.NextCursor = page.NextCursor
 	out.Complete = out.NextCursor == nil || *out.NextCursor == ""
+	// An empty provider page makes no progress. Filtered private-probe pages still advance.
+	if len(page.Sessions) == 0 {
+		out.NextCursor = nil
+	}
 	if len(out.Sessions) > 2000 {
 		out.Sessions = out.Sessions[:2000]
 		out.Complete = false
@@ -634,4 +638,77 @@ func (d *OwnedSettings) SessionCommandsChanged(ctx context.Context, name string)
 	}
 	a.mu.Unlock()
 	d.notifyAgent(ctx, name, rev)
+}
+
+// InspectDiscovered verifies provider membership before reserving a navigation identity.
+// Previews remain archived. Restore and delete use the ordinary checked management commands.
+func (d *OwnedSettings) InspectDiscovered(ctx context.Context, p methods.ConversationOpen) (methods.ConversationOpenResult, error) {
+	var out methods.ConversationOpenResult
+	if p.Intent != "inspect" || p.AgentServer == nil || p.DiscoveredSessionID == nil || p.Workspace == nil || p.Setup != nil || p.ExpectedDraftAgentServer != nil || len(p.WorkingDirectories) != 0 {
+		return out, invalidOwned("History inspection requires an agent, provider session and workspace")
+	}
+	agent := acpproxy.NormalizeAgentServerName(*p.AgentServer)
+	release, err := d.s.lockConversation(ctx, p.ConversationID)
+	if err != nil {
+		return out, err
+	}
+	defer release()
+	if err := checkOwnedSource(ctx); err != nil {
+		return out, err
+	}
+	if row, err := d.s.nav.ControlConversation(ctx, p.ConversationID); err == nil {
+		if acpproxy.NormalizeAgentServerName(row.AgentServer) != agent || row.SessionID != *p.DiscoveredSessionID {
+			return out, ownedError("STALE_REVISION", "History identity changed")
+		}
+		return d.openLocked(ctx, p, "")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	request := methods.ConversationAgentHistory{ConversationAgentState: methods.ConversationAgentState{AgentServer: agent, Cwd: p.Cwd}}
+	var revision int64
+	for page := 0; page < 100; page++ {
+		result, err := d.AgentHistory(ctx, request)
+		if err != nil {
+			return out, err
+		}
+		if result.Error != nil {
+			return out, ownedError("AGENT_REJECTED", "Provider history unavailable")
+		}
+		if page != 0 && result.Revision != revision {
+			return out, ownedError("STALE_REVISION", "Provider history changed")
+		}
+		revision = result.Revision
+		for _, item := range result.Sessions {
+			if string(item.SessionId) != *p.DiscoveredSessionID || p.Cwd != nil && *p.Cwd != "/" && item.Cwd != *p.Cwd {
+				continue
+			}
+			if err := checkOwnedSource(ctx); err != nil {
+				return out, err
+			}
+			row := methods.ACPNavConversation{ID: p.ConversationID, WorkspacePath: *p.Workspace, AgentServer: agent, SessionID: string(item.SessionId), Cwd: item.Cwd}
+			readOnly, explicit := item.Meta["camber/read_only"].(bool)
+			if readOnly || !explicit && item.Meta["camber/source"] == "conversation" {
+				row.Metadata = json.RawMessage(`{"providerHistoryReadOnly":true}`)
+			}
+			if item.Title != nil {
+				row.Title = *item.Title
+			}
+			if item.UpdatedAt != nil {
+				row.UpdatedAt = *item.UpdatedAt
+			}
+			if err := d.s.nav.StageDiscoveredHistory(ctx, row); err != nil {
+				return out, err
+			}
+			out, err = d.openLocked(ctx, p, "")
+			if err != nil {
+				err = errors.Join(err, d.s.nav.DiscardDiscoveredHistory(context.WithoutCancel(ctx), row.ID))
+			}
+			return out, err
+		}
+		if result.NextCursor == nil {
+			break
+		}
+		request.Cursor = result.NextCursor
+	}
+	return out, ownedError("NOT_FOUND", "Session not found in provider history")
 }

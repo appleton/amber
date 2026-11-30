@@ -54,3 +54,19 @@ it.each(["while reading", "during cooldown"])(
     expect(get(quota).availableResets).toBe(1);
   },
 );
+
+it("reads quota once per owned host through its ready handle", async () => {
+  vi.useFakeTimers();
+  vi.mocked(camberAcpQuotaRead).mockClear().mockResolvedValue({ buckets: [], availableResets: 1 });
+  const host = { connect: vi.fn(), ensureReady: vi.fn(async () => {}) };
+  const shared = getAccountQuota("codex-acp", host);
+  expect(getAccountQuota("codex-acp", host)).toBe(shared);
+  const other = getAccountQuota("codex-acp", { ...host });
+  expect(other).not.toBe(shared);
+  shared.refresh();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(host.ensureReady).toHaveBeenCalledExactlyOnceWith("codex-acp");
+  expect(host.connect).not.toHaveBeenCalled();
+  expect(camberAcpQuotaRead).toHaveBeenCalledExactlyOnceWith({ agentServer: "codex-acp" });
+  expect(get(shared).availableResets).toBe(1);
+});

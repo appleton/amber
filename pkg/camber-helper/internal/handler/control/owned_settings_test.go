@@ -148,7 +148,7 @@ func TestOwnedSettingsSecrets(t *testing.T) {
 	p := boundConfig(t, d)
 	ctx := t.Context()
 	secret, id, url, variable := "unique-sensitive-fixture-936", "server", "https://example.invalid", "KEY"
-	op := methods.ConversationMCPChange{ConversationCommand: p.ConversationCommand, Operation: methods.ConversationMCPOperation{Type: "setInputVariable", ServerID: &id, ServerURL: &url, VariableName: &variable, Value: &secret}}
+	op := methods.ConversationMCPChange{ConversationID: p.ConversationID, CommandID: p.CommandID, Operation: methods.ConversationMCPOperation{Type: "setInputVariable", ServerID: &id, ServerURL: &url, VariableName: &variable, Value: &secret}}
 	_, err := d.MCPChange(ctx, op)
 	require.ErrorContains(t, err, "Agent rejected MCP operation")
 	again, err := NewOwnedSettings(d.OwnedSessions, testSettingsPath(t, db))
@@ -501,4 +501,32 @@ func draftTestValues(options []acpsdk.SessionConfigOption, defaults map[string]s
 		}
 	}
 	return out
+}
+
+func TestOwnedSettingsWithoutConversation(t *testing.T) {
+	d, a, db := settingsFixture(t)
+	ctx := t.Context()
+	var initial, after int
+	require.NoError(t, db.QueryRow("SELECT count(*) FROM conversations").Scan(&initial))
+	_, err := d.MCPSettings(ctx, methods.ConversationMCPSettings{AgentServer: "fixture-agent"})
+	require.NoError(t, err)
+	assert.Equal(t, "session", a.session)
+	server, url, variable, secret := "mail", "https://example.test", "account", "private-input-value"
+	p := methods.ConversationMCPChange{AgentServer: "fixture-agent", CommandID: uuid.NewString(), Operation: methods.ConversationMCPOperation{Type: "setInputVariable", ServerID: &server, ServerURL: &url, VariableName: &variable, Value: &secret}}
+	for range 2 {
+		_, err = d.MCPChange(ctx, p)
+		require.ErrorContains(t, err, "Agent rejected MCP operation")
+	}
+	assert.Equal(t, 1, a.mutations)
+	secret = "replacement"
+	_, err = d.MCPChange(ctx, p)
+	require.ErrorContains(t, err, "MCP command ID reused")
+	p.ConversationID = "legacy-sessionless"
+	_, err = d.MCPChange(ctx, p)
+	require.Error(t, err)
+	require.NoError(t, db.QueryRow("SELECT count(*) FROM conversations").Scan(&after))
+	assert.Equal(t, initial, after)
+	var leaked int
+	require.NoError(t, db.QueryRow("SELECT count(*) FROM metadata WHERE instr(value,'private-input-value')>0").Scan(&leaked))
+	assert.Zero(t, leaked)
 }

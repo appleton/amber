@@ -28,8 +28,13 @@ type OwnedSessions struct {
 	initialize acpsdk.InitializeRequest
 	mu         sync.Mutex
 	warm       map[string]ownedWarm
-	visible    map[string]map[string]time.Time
+	visible    map[string]map[string]viewLease
 	now        func() time.Time
+}
+
+type viewLease struct {
+	until   time.Time
+	focused bool
 }
 
 type ownedWarm struct {
@@ -38,7 +43,7 @@ type ownedWarm struct {
 }
 
 func NewOwnedSessions(s *Service, initialize acpsdk.InitializeRequest) *OwnedSessions {
-	return &OwnedSessions{s: s, initialize: initialize, warm: make(map[string]ownedWarm), visible: make(map[string]map[string]time.Time), now: time.Now}
+	return &OwnedSessions{s: s, initialize: initialize, warm: make(map[string]ownedWarm), visible: make(map[string]map[string]viewLease), now: time.Now}
 }
 
 // caller is the already resolved CLI conversation ID. Endpoint authorization
@@ -246,8 +251,8 @@ func (d *OwnedSessions) openDraftLocked(ctx context.Context, p methods.Conversat
 	}
 	err = d.s.nav.WriteOwnedBinding(ctx, p.ConversationID, func(tx *acpnav.OwnedTx, db *sql.Tx) error {
 		now := d.now().UTC().Format(time.RFC3339Nano)
-		res, err := db.ExecContext(ctx, `INSERT INTO conversations(id,workspace_path,agent_server,cwd,created_at,touched_at,working_directories_json)
-  SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM owned_deletions WHERE conversation_id=?) ON CONFLICT(id) DO NOTHING`, p.ConversationID, workspace, *p.AgentServer, cwd, now, now, string(raw), p.ConversationID)
+		res, err := db.ExecContext(ctx, `INSERT INTO conversations(id,workspace_path,agent_server,cwd,created_at,touched_at,working_directories_json,title)
+  SELECT ?,?,?,?,?,?,?,'New conversation' WHERE NOT EXISTS(SELECT 1 FROM owned_deletions WHERE conversation_id=?) ON CONFLICT(id) DO NOTHING`, p.ConversationID, workspace, *p.AgentServer, cwd, now, now, string(raw), p.ConversationID)
 		if err = oneOwnedRow(res, err); err != nil {
 			return err
 		}
@@ -374,6 +379,11 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 		} else if !reported && restore {
 			ro = previous.ReadOnly
 		}
+		var history struct {
+			ReadOnly bool `json:"providerHistoryReadOnly"`
+		}
+		_ = json.Unmarshal(v.Metadata, &history)
+		ro = ro || history.ReadOnly
 		out.ReadOnly = ro
 		out.State.ReadOnly = ro
 		v.ConfigOptions, v.Modes = captureConfig(res.LoadSessionResponse)

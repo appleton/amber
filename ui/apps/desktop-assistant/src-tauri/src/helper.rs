@@ -29,6 +29,10 @@ use tauri_plugin_shell::{
     ShellExt,
 };
 
+pub(crate) fn server_owned_conversations_enabled() -> bool {
+    conversation_mode::enabled()
+}
+
 const HELPER_SIDECAR: &str = "camber-helper";
 const MLX_SIDECAR: &str = "camber-mlx-sidecar";
 const MLX_SIDECAR_ENV: &str = "CAMBER_MLX_SIDECAR";
@@ -1162,7 +1166,10 @@ impl HelperProcess {
             id,
             PendingRequest {
                 reply: tx,
-                window_request: method.starts_with("camber/primary/"),
+                // The owned shell needs the negotiated capability before it can
+                // acknowledge startup notifications queued prior to initialize.
+                window_request: method.starts_with("camber/primary/")
+                    || (conversation_mode::enabled() && method == Initialize::METHOD),
             },
         );
 

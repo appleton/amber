@@ -337,3 +337,17 @@ export {
   acpWorkspaceFolders,
   acpWorkspacePath,
 } from "./workspaceScope";
+
+export type { ACPConnectionPoolHandle } from "./connectionPoolContext";
+export { ACPAgentRepository } from "./features/AgentRepository.svelte";
+export { OwnedPermissionCoordinator } from "./features/PermissionCoordinator";
+export { setACPRepositoryContext } from "./features/SessionRepository.svelte";
+export { ownedAgentServices, type OwnedAgentServices } from "./owned/agentServices";
+export {
+  OwnedDebug,
+  ownedDebugRequests,
+  type OwnedDebugChange,
+  type OwnedDebugTransport,
+} from "./owned/debug";
+export { createOwnedConnectionPoolHandle } from "./owned/debugReady";
+export { OWNED_OVERVIEW_DID_CHANGE, OwnedOverview } from "./owned/overview";

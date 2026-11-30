@@ -23,6 +23,7 @@ import {
 import type {
   AppRemoveAgentServerOutput,
   AppSetAgentDefaultConfigOptionParams,
+  ConversationAgentOperationResult,
   LocalInferenceState,
 } from "@camber/helperapi/schemas";
 import type { ACPAgentServerConfig, ACPAgentServers } from "@camber/rpc";
@@ -47,6 +48,7 @@ import {
   mergeLocalInferenceModelConfigOptions,
   preserveLocalInferenceModelConfigOptionForAgent,
 } from "../localInferenceModelOptions";
+import type { OwnedAgentServices, OwnedAgentSnapshot } from "../owned/agentServices";
 import {
   findModeConfigOption,
   isAuthRequiredError,
@@ -139,6 +141,129 @@ interface ACPConnectionOptions {
  * calls into this class for the agent-side work.
  */
 export class ACPAgentRepository {
+  constructor(readonly ownedServices?: OwnedAgentServices) {}
+
+  #agentRevisions = new Map<string, { requested: number; applied: number }>();
+  #ownedReady = $state.raw<Record<string, boolean>>({});
+
+  #revisionFor(agent: string) {
+    let revision = this.#agentRevisions.get(agent);
+    if (!revision) {
+      revision = { requested: 0, applied: -1 };
+      this.#agentRevisions.set(agent, revision);
+    }
+    return revision;
+  }
+
+  // A helper restart can reset process-local revisions. Discard replies issued
+  // before reconnect, even when their revision exceeds the new writer's.
+  resetOwnedAgentState(): void {
+    this.discardRuntimeStateFor(
+      new Set([...this.agentServerNames, ...this.#agentRevisions.keys()]),
+    );
+  }
+
+  async readOwnedAgentState(agentServer: string, minRevision = 0): Promise<void> {
+    if (!this.ownedServices) return;
+    agentServer = normalizeAgentServerName(agentServer);
+    const revision = this.#revisionFor(agentServer);
+    const service = this.ownedServices;
+    const refresh = this.configCacheRefreshes.get(agentServer);
+    // A quiet probe also publishes didChange. Let its response apply its own
+    // error policy before deciding whether the notification needs a read.
+    revision.requested = Math.max(minRevision, revision.requested);
+    if (minRevision && refresh) await refresh;
+    if (revision !== this.#agentRevisions.get(agentServer)) return;
+    if (minRevision && minRevision <= revision.applied) return;
+    let state = await service.state({ agentServer });
+    if (revision !== this.#agentRevisions.get(agentServer)) return;
+    if (state.revision < minRevision) {
+      state = await service.state({ agentServer });
+      if (revision !== this.#agentRevisions.get(agentServer)) return;
+      if (state.revision < minRevision)
+        throw new Error("Agent state revision is behind its notification");
+    }
+    this.#applyOwnedState(agentServer, state);
+  }
+
+  applyOwnedOverviewState(state: OwnedAgentSnapshot) {
+    if (!this.ownedServices || this.configCacheRefreshes.has(state.agentServer)) return;
+    const revision = this.#revisionFor(state.agentServer);
+    if (revision.applied >= state.revision) return;
+    this.#applyOwnedState(state.agentServer, state, true);
+  }
+
+  #applyOwnedState(agent: string, state: OwnedAgentSnapshot, quiet = false): void {
+    if (state.agentServer !== agent) throw new Error("Agent state belongs to a different agent");
+    const revision = this.#revisionFor(agent);
+    if (state.revision < Math.max(revision.requested, revision.applied)) return;
+    revision.applied = state.revision;
+    const ready = state.readiness === "ready";
+    // An initialized provider awaiting login is still connected.
+    this.#ownedReady = {
+      ...this.#ownedReady,
+      [agent]: ready || state.readiness === "authenticationRequired",
+    };
+    const response: InitializeResponse = {
+      protocolVersion: 1,
+      agentInfo: state.info,
+      authMethods: state.authMethods,
+      agentCapabilities: {
+        ...state.capabilities,
+        _meta: { ...state.capabilities._meta, "camber/mcp_settings": state.capabilities.mcp },
+      } as AgentCapabilities,
+      _meta: { steering: { supported: state.capabilities.steer } },
+    };
+    if (state.readiness === "idle") {
+      const { [agent]: _previous, ...remaining } = this.initializeResponses;
+      this.initializeResponses = remaining;
+    } else {
+      this.initializeResponses = { ...this.initializeResponses, [agent]: response };
+    }
+    const configOptions = preserveCachedSelections(
+      (state.options ?? []) as SessionConfigOption[],
+      this.userConfigSelectionsFor(agent),
+    );
+    this.configCacheByAgentServer = {
+      ...this.configCacheByAgentServer,
+      [agent]: {
+        agentServer: agent,
+        configOptions,
+        modes: preserveCachedModeSelection(state.modes, this.userModeSelectionFor(agent)),
+        availableCommands: state.availableCommands ?? [],
+        promptCapabilities: state.capabilities.promptCapabilities ?? null,
+        agentInfo: state.info ?? null,
+        // The wire has no cache timestamp. Cold persisted options may be stale.
+        cachedAt: ready ? new Date().toISOString() : "",
+      },
+    };
+    if (
+      state.readiness === "idle" &&
+      !state.info &&
+      !state.options?.length &&
+      !state.modes &&
+      !this.cachedAvailableCommands(agent).length &&
+      !state.capabilities.promptCapabilities
+    ) {
+      const { [agent]: _empty, ...cached } = this.configCacheByAgentServer;
+      this.configCacheByAgentServer = cached;
+    }
+    if (ready) {
+      this.markAgentConfigFresh(agent);
+      this.clearAuthRequired(agent);
+      this.clearNonSessionError(agent);
+    } else if (state.readiness === "idle") {
+      this.agentConfigFreshAt.delete(agent);
+    } else if (state.readiness === "authenticationRequired" || state.readiness === "failed") {
+      this.#markAgentConfigFailed(agent);
+      if (!quiet && state.readiness === "authenticationRequired") {
+        this.markAuthRequired(agent);
+        this.clearNonSessionError(agent);
+      } else if (!quiet && state.error)
+        this.setNonSessionError(agent, normalizeACPError(state.error));
+    }
+  }
+
   connectionPool: ACPConnectionProvider | null = null;
 
   // Live connections keyed by agent server. Callers must ask for the agent
@@ -246,10 +371,12 @@ export class ACPAgentRepository {
   }
 
   isConnectedTo(agentServer: string): boolean {
+    if (this.ownedServices) return !!this.#ownedReady[normalizeAgentServerName(agentServer)];
     return this.connectionFor(agentServer) !== null;
   }
 
   hasConnections(): boolean {
+    if (this.ownedServices) return Object.values(this.#ownedReady).some(Boolean);
     return Object.keys(this.connectionsByAgentServer).length > 0;
   }
 
@@ -303,6 +430,10 @@ export class ACPAgentRepository {
     options: ACPConnectionOptions = {},
   ): Promise<ClientSideConnection | null> {
     agentServer = normalizeAgentServerName(agentServer);
+    if (this.ownedServices) {
+      await this.ensureConfigProbe(agentServer, "/", { quiet: !options.surfaceErrors });
+      return null;
+    }
     if (!this.connectionPool) {
       if (options.surfaceErrors) {
         this.setNonSessionError(agentServer, new ACPTransportNotConfiguredError());
@@ -343,7 +474,7 @@ export class ACPAgentRepository {
   }
 
   async connectConfiguredServers(): Promise<ClientSideConnection | null> {
-    if (!this.connectionPool) {
+    if (!this.ownedServices && !this.connectionPool) {
       this.setNonSessionError(this.defaultAgentServer, new ACPTransportNotConfiguredError());
       return null;
     }
@@ -383,12 +514,15 @@ export class ACPAgentRepository {
   async authenticate(methodId: string, agentServer = this.defaultAgentServer): Promise<void> {
     agentServer = normalizeAgentServerName(agentServer);
     if (this.authInProgressFor[agentServer]) return;
-    const conn = await this.connectServer(agentServer, { surfaceErrors: true });
-    if (!conn) return;
+    const conn = this.ownedServices
+      ? null
+      : await this.connectServer(agentServer, { surfaceErrors: true });
+    if (!this.ownedServices && !conn) return;
 
     this.authInProgressFor = { ...this.authInProgressFor, [agentServer]: true };
     try {
-      await conn.authenticate({ methodId });
+      if (this.ownedServices) await this.#agentOperation("authenticate", agentServer, methodId);
+      else await conn!.authenticate({ methodId });
       this.clearAuthRequired(agentServer);
       this.clearNonSessionError(agentServer);
     } catch (e) {
@@ -406,12 +540,15 @@ export class ACPAgentRepository {
   ): Promise<ACPAuthenticationProbeResult> {
     agentServer = normalizeAgentServerName(agentServer);
     if (this.authInProgressFor[agentServer]) return "pending";
-    const conn = await this.connectServer(agentServer, { surfaceErrors: true });
-    if (!conn) return "failed";
+    const conn = this.ownedServices
+      ? null
+      : await this.connectServer(agentServer, { surfaceErrors: true });
+    if (!this.ownedServices && !conn) return "failed";
 
     this.authInProgressFor = { ...this.authInProgressFor, [agentServer]: true };
     try {
-      await conn.authenticate({ methodId });
+      if (this.ownedServices) await this.#agentOperation("authenticate", agentServer, methodId);
+      else await conn!.authenticate({ methodId });
       this.clearAuthRequired(agentServer);
       this.clearNonSessionError(agentServer);
       return "authenticated";
@@ -434,12 +571,15 @@ export class ACPAgentRepository {
   async logout(agentServer = this.defaultAgentServer): Promise<void> {
     agentServer = normalizeAgentServerName(agentServer);
     if (this.authInProgressFor[agentServer]) return;
-    const conn = await this.connectServer(agentServer, { surfaceErrors: true });
-    if (!conn || !this.supportsLogout(agentServer)) return;
+    const conn = this.ownedServices
+      ? null
+      : await this.connectServer(agentServer, { surfaceErrors: true });
+    if ((!this.ownedServices && !conn) || !this.supportsLogout(agentServer)) return;
 
     this.authInProgressFor = { ...this.authInProgressFor, [agentServer]: true };
     try {
-      await conn.logout({});
+      if (this.ownedServices) await this.#agentOperation("logout", agentServer);
+      else await conn!.logout({});
       const { [agentServer]: _authUri, ...authUriFor } = this.authUriFor;
       this.authUriFor = authUriFor;
       this.markAuthRequired(agentServer);
@@ -614,6 +754,11 @@ export class ACPAgentRepository {
 
     for (const rawAgentServer of agentServers) {
       const agentServer = normalizeAgentServerName(rawAgentServer);
+      if (this.ownedServices) {
+        this.#agentRevisions.delete(agentServer);
+        const { [agentServer]: _ready, ...remaining } = this.#ownedReady;
+        this.#ownedReady = remaining;
+      }
       delete initializeResponses[agentServer];
       delete authRequiredFor[agentServer];
       delete authInProgressFor[agentServer];
@@ -646,8 +791,28 @@ export class ACPAgentRepository {
     this.configProbeSessionIdsByAgentServer = nextConfigProbeSessionIdsByAgentServer;
   }
 
+  async #agentOperation(
+    action: "authenticate" | "logout" | "restart",
+    agentServer: string,
+    methodId?: string,
+  ) {
+    const service = this.ownedServices!;
+    const requestId = crypto.randomUUID();
+    const params = { agentServer, requestId };
+    const result =
+      action === "authenticate"
+        ? await service.authenticate({ ...params, methodId: methodId! })
+        : await service[action](params);
+    checkAgentOperation(requestId, result);
+  }
+
   async restart(agentServer: string): Promise<void> {
     agentServer = normalizeAgentServerName(agentServer);
+    if (this.ownedServices) {
+      await this.#agentOperation("restart", agentServer);
+      await this.readOwnedAgentState(agentServer);
+      return;
+    }
     this.clearRuntimeFor(agentServer);
     await this.connectionPool?.restart?.(agentServer);
   }
@@ -885,6 +1050,8 @@ export class ACPAgentRepository {
     const removedAgentServers = new Set(
       previousNames.filter((agentServer) => !ordered.includes(agentServer)),
     );
+    if (this.ownedServices && removedAgentServers.size)
+      this.discardRuntimeStateFor(removedAgentServers);
     this.agentServerNames = ordered;
     this.defaultAgentServer = preferredAgentServer(ordered, normalizedDefault);
     return { changed: true, removedAgentServers };
@@ -988,6 +1155,7 @@ export class ACPAgentRepository {
     // would retry a broken or offline agent — respawning its subprocess each
     // time, invisibly when quiet.
     if (this.#isAgentConfigFailureRecent(agentServer)) return;
+    if (this.ownedServices && this.isAgentConfigFresh(agentServer)) return;
     if (this.configProbeSessionIdsByAgentServer[agentServer]) {
       if (this.isAgentConfigFresh(agentServer)) return;
       // Rotating the probe strands the predecessor's agent-side session when
@@ -1194,9 +1362,13 @@ export class ACPAgentRepository {
     if (!this.configCacheByAgentServer[agentServer]) {
       this.setConfigCacheLoading(agentServer, true);
     }
+    const revision = this.ownedServices ? this.#revisionFor(agentServer) : undefined;
     const refresh = (existing ?? Promise.resolve())
       .catch(() => {})
-      .then(() => this.refreshCachedConfigCore(agentServer, cwd || "/", quiet))
+      .then(() => {
+        if (revision && revision !== this.#agentRevisions.get(agentServer)) return;
+        return this.refreshCachedConfigCore(agentServer, cwd || "/", quiet);
+      })
       .finally(() => {
         // A fresh refresh may have been chained behind this one; only the
         // latest entry cleans up.
@@ -1215,6 +1387,11 @@ export class ACPAgentRepository {
     const cached = this.configCacheByAgentServer[agentServer];
     if (cached) return cached;
     try {
+      if (this.ownedServices) {
+        await this.readOwnedAgentState(agentServer);
+        const entry = this.cachedConfigFor(agentServer);
+        return entry ?? null;
+      }
       const state = normalizeConfigCacheState(await camberAcpNavGetConfigCache({ agentServer }));
       const entry = state.entry ?? null;
       if (!entry) return null;
@@ -1240,6 +1417,19 @@ export class ACPAgentRepository {
     cwd: string,
     quiet = false,
   ): Promise<void> {
+    if (this.ownedServices) {
+      const revision = this.#revisionFor(agentServer);
+      try {
+        const state = await this.ownedServices.refreshConfig({ agentServer, cwd });
+        if (revision === this.#agentRevisions.get(agentServer))
+          this.#applyOwnedState(agentServer, state, quiet);
+      } catch (error) {
+        if (revision !== this.#agentRevisions.get(agentServer)) return;
+        this.#markAgentConfigFailed(agentServer);
+        if (!quiet) this.setNonSessionError(agentServer, normalizeACPError(error));
+      }
+      return;
+    }
     const conn = await this.connectServer(agentServer, { surfaceErrors: !quiet });
     if (!conn) {
       this.#markAgentConfigFailed(agentServer);
@@ -1434,6 +1624,7 @@ export class ACPAgentRepository {
       ...this.configCacheByAgentServer,
       [agentServer]: fallback,
     };
+    if (this.ownedServices) return fallback;
     try {
       const state = normalizeConfigCacheState(
         await camberAcpNavUpsertConfigCache({
@@ -1615,4 +1806,12 @@ function snapshotConfigCacheValue(value: ACPConfigCacheSnapshot): ACPConfigCache
     agentInfo:
       value.agentInfo === null ? null : ($state.snapshot(value.agentInfo) as Implementation),
   };
+}
+
+function checkAgentOperation(requestId: string, result: ConversationAgentOperationResult) {
+  if (result.requestId !== requestId) throw new Error("Agent returned a mismatched request ID");
+  if (result.outcome === "succeeded") return;
+  throw result.error
+    ? normalizeACPError(result.error)
+    : new Error(`Agent operation outcome: ${result.outcome}`);
 }

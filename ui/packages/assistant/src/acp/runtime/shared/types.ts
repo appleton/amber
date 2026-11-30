@@ -1,5 +1,5 @@
 import type {
-  ACPConnectionPool as ACPConnectionPoolType,
+  ACPConnectionPoolHandle as ACPConnectionPoolType,
   ACPConversationRepository,
   ACPProjectRepository,
   ACPSessionRepository,
@@ -21,6 +21,7 @@ export interface RuntimeProps {
   rpcHostRequestHandler: HostMessageSender;
   webviewRpcListener?: WebviewRPCListener;
   initialState?: CamberInitialState;
+  conversationCapability?: { protocolVersion: 2; mode: "owned"; storeId: string };
   notifier?: Notifier;
   onACPConnectionPoolReady?: (pool: ACPConnectionPoolType) => void;
   onACPAttentionCountChange?: (count: number) => void;

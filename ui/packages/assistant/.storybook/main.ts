@@ -1,5 +1,3 @@
 import { defineConfig } from "@camber/storybook-config";
 
-const config = defineConfig();
-
-export default { ...config };
+export default defineConfig({ stories: ["../src/acp/DesktopPanel.stories.svelte"] });

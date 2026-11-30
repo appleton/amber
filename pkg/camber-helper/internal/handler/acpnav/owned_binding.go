@@ -3,6 +3,7 @@ package acpnav
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
@@ -120,5 +121,31 @@ func (s *Server) CheckUnimportedBinding(ctx context.Context, id, agent, session 
 			return ErrOwnedImportStale
 		}
 		return a.checkSource(tx)
+	})
+}
+
+// StageDiscoveredHistory creates a hidden identity for the existing import protocol.
+// The same transaction checks live, archived and historical leg ownership.
+func (s *Server) StageDiscoveredHistory(ctx context.Context, c methods.ACPNavConversation) error {
+	return s.withOwnedTx(ctx, c.ID, func(t *OwnedTx) error {
+		raw, err := json.Marshal([]string{c.Cwd})
+		if err != nil {
+			return err
+		}
+		_, err = t.tx.ExecContext(ctx, `INSERT INTO conversations(id,workspace_path,agent_server,session_id,cwd,title,working_directories_json,metadata_json,active,archived,created_at,touched_at,updated_at)
+           VALUES(?,?,?,?,?,?,?,?,0,1,?,?,?)`, c.ID, c.WorkspacePath, c.AgentServer, c.SessionID, c.Cwd, c.Title, string(raw), string(c.Metadata), c.UpdatedAt, c.UpdatedAt, c.UpdatedAt)
+		if err != nil {
+			return err
+		}
+		a := OwnedImport{revision: 1, id: c.ID, binding: methods.ConversationBindingIdentity{AgentServer: c.AgentServer, SessionID: c.SessionID}, inspect: true}
+		return a.checkSource(t)
+	})
+}
+
+// Discard only the unpublished source row if the provider load failed.
+func (s *Server) DiscardDiscoveredHistory(ctx context.Context, id string) error {
+	return s.withOwnedTx(ctx, id, func(t *OwnedTx) error {
+		_, err := t.tx.ExecContext(ctx, `DELETE FROM conversations WHERE id=? AND archived=1 AND active=0 AND NOT EXISTS(SELECT 1 FROM owned_legs WHERE conversation_id=?)`, id, id)
+		return err
 	})
 }

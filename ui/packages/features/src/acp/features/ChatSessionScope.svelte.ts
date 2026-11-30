@@ -9,10 +9,12 @@ import type { ACPConversationRepository } from "./ConversationRepository.svelte"
 import {
   textPromptContent,
   type ACPQueuedPrompt,
-  type ACPSession,
   type ACPSessionCancelOptions,
 } from "./Session.svelte";
-import type { ACPSessionRepository } from "./SessionRepository.svelte";
+import type {
+  PublicSessionRepository as ACPSessionRepository,
+  PublicSession,
+} from "./session/public";
 import type { ACPCollaborationModeSurface } from "./session/types";
 
 type NoSetters<T> = { readonly [K in keyof T]: T[K] };
@@ -68,7 +70,7 @@ export class ACPChatSessionScopeWriter {
     });
   });
 
-  private get session(): ACPSession | null {
+  private get session(): PublicSession | null {
     const activeConversationId = this.getActiveConversationId?.() ?? null;
     return this.repo.getSessionByConversationId(activeConversationId);
   }
@@ -169,7 +171,9 @@ export class ACPChatSessionScopeWriter {
   // status is the only signal that a remote-origin turn is in flight.
   get isRemoteWorking() {
     if (this.isPrompting || this.isSending) return false;
-    return Boolean(this.activeConversationSummary?.liveStatus?.working);
+    return Boolean(
+      this.session?.isRemoteWorking || this.activeConversationSummary?.liveStatus?.working,
+    );
   }
   private get localActiveTurnStartIndex(): number | null {
     const session = this.session;

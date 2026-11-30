@@ -11,6 +11,7 @@ import type { ConversationTurnEndedV2StopReason } from "./conversationTurnEndedV
 export interface ConversationTurnEndedV2 {
   detail?: string;
   error?: ConversationFailure;
+  queuePending?: boolean;
   /** @minLength 1 */
   retryOf?: string;
   status: ConversationTurnEndedV2Status;

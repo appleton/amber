@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -179,10 +180,10 @@ func (d *OwnedSessions) WithSendSession(ctx context.Context, id, caller string, 
 // conversation lock after idempotency lookup. A rejected prompt after a
 // successful session/new retains the committed target, as on desktop.
 func (d *OwnedSessions) PrepareSendLocked(ctx context.Context, id, caller string, admit func(View, *methods.ConversationContentBlock) error) error {
-	return d.prepareSendLocked(ctx, id, caller, nil, admit)
+	return d.prepareSendLocked(ctx, id, caller, nil, nil, admit)
 }
 
-func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string, initial *spawnDefault, admit func(View, *methods.ConversationContentBlock) error) error {
+func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string, initial *spawnDefault, explicit *methods.ConversationDraftConfig, admit func(View, *methods.ConversationContentBlock) error) error {
 	if admit == nil {
 		return errors.New("missing send admission")
 	}
@@ -209,6 +210,9 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 	replacement := emptyReplacement(ctx, id)
 	if replacement != nil && (pending != nil || out.Binding == nil || out.Binding.ConversationBindingIdentity != replacement.binding) {
 		return acpnav.ErrOwnedImportStale
+	}
+	if explicit != nil && pending == nil && v.SessionID != "" {
+		return invalidOwned("Draft config requires a new session")
 	}
 	if pending == nil && v.SessionID != "" && replacement == nil {
 		return admit(v, nil)
@@ -250,6 +254,21 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 			return err
 		}
 	}
+	if explicit != nil {
+		if selections.Config == nil {
+			selections.Config = make(map[string]any)
+		}
+		for id, raw := range explicit.Selections {
+			var value any
+			if err := json.Unmarshal(raw, &value); err != nil {
+				return err
+			}
+			selections.Config[id] = value
+		}
+		if explicit.ModeID != "" {
+			selections.Mode = explicit.ModeID
+		}
+	}
 	var defaults map[string]string
 	if list := d.s.currentTools().AgentServers.List; list != nil {
 		servers, err := list(ctx, &methods.ACPNavListAgentServersParams{}, d.s.owned.g)
@@ -282,6 +301,28 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 				}
 				if err = json.Unmarshal(raw, &meta); err != nil {
 					return err
+				}
+				delete(meta, "useHostContext")
+				if draft.Setup.NewSessionMeta.UseHostContext && caps.PromptCapabilities.EmbeddedContext {
+					if code, ok := meta["claudeCode"].(map[string]any); ok {
+						options, ok := code["options"].(map[string]any)
+						if !ok {
+							options = map[string]any{}
+							code["options"] = options
+						}
+						var userPrompt string
+						if target.WorkspacePath != "" && target.WorkspacePath != "IDE" && target.WorkspacePath != "CHAT" {
+							project, err := d.s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: target.WorkspacePath}, nil)
+							if err == nil {
+								userPrompt = project.Settings.UserPrompt
+							}
+						}
+						var version string
+						if d.initialize.ClientInfo != nil {
+							version = d.initialize.ClientInfo.Version
+						}
+						options["appendSystemPrompt"] = ownedHostContext(version, userPrompt)
+					}
 				}
 			}
 			if draft.Setup.SandboxDefinitionID != nil {
@@ -316,7 +357,24 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 			}
 			return setOwnedSeedConfig(target)
 		}
-		return d.prepareDraftConfig(ctx, target, resp, defaults, selections)
+		if err := d.prepareDraftConfig(ctx, target, resp, defaults, selections); err != nil {
+			return err
+		}
+		if explicit != nil {
+			actual, _, err := savedConfiguration(target.Metadata)
+			if err != nil {
+				return err
+			}
+			for id := range explicit.Selections {
+				if actual.Config[id] != selections.Config[id] {
+					return invalidOwned("Unsupported draft option")
+				}
+			}
+			if explicit.ModeID != "" && actual.Mode != explicit.ModeID {
+				return invalidOwned("Unsupported draft mode")
+			}
+		}
+		return nil
 	}, func(target View, frames []json.RawMessage) error {
 		binding.SessionID = target.SessionID
 		out := boundResult(binding, target.Cwd, target.WorkingDirectories, revision+1)
@@ -505,3 +563,15 @@ func oneOwnedRow(r sql.Result, err error) error {
 type ownedNewRejection struct{ error }
 
 func (e *ownedNewRejection) Unwrap() error { return e.error }
+
+// Keep the command metadata identical to the resource used for ordinary first prompts.
+func ownedHostContext(version, project string) string {
+	text := "<camber-system-instructions>\n# Camber Host Context\n\nYou are running within Camber Assistant via the Agent Client Protocol (ACP). Camber Assistant is a GUI application for working with agents.\n\n"
+	if version = strings.TrimSpace(version); version != "" {
+		text += "Camber Assistant version: " + version + "\n"
+	}
+	if project = strings.TrimSpace(project); project != "" {
+		text += "\n<project-instructions>\n" + project + "\n</project-instructions>\n"
+	}
+	return text + "</camber-system-instructions>"
+}

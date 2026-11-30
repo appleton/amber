@@ -483,10 +483,16 @@ func (s *Server) routes(staticDir, devServerURL string) http.Handler {
 	mux.HandleFunc("GET /ca.crt", s.handleCACert)
 	static := staticHandler(staticDir)
 	if devServerURL != "" {
-		mux.Handle("/", devServerHandler(devServerURL, static))
-	} else {
-		mux.Handle("/", static)
+		static = devServerHandler(devServerURL, static)
 	}
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if (r.Method == http.MethodGet && (r.Header.Get("Sec-Fetch-Dest") == "document" || strings.Contains(r.Header.Get("Accept"), "text/html"))) && s.owned == nil && s.pairedOwnedTransport() == nil {
+			if _, ok := s.sessionDevice(r); ok {
+				w.Header().Add("Server-Timing", `camberConversation;desc="legacy"`)
+			}
+		}
+		static.ServeHTTP(w, r)
+	})
 	return mux
 }
 

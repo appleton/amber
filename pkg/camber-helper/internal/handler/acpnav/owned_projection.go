@@ -173,7 +173,9 @@ SELECT c.id, c.agent_server, c.title, c.nickname, coalesce(c.session_id,''), c.c
  CASE WHEN s.status IN ('running','cancelling') THEN s.status
       WHEN t.turn_id IS NOT NULL OR EXISTS(SELECT 1 FROM owned_queue WHERE conversation_id=c.id) THEN 'running'
       ELSE coalesce(s.status,'idle') END,
- coalesce(s.read_only,0),CASE WHEN s.settled_seq>s.read_seq THEN s.settled_seq ELSE 0 END
+ coalesce(s.read_only,0),CASE WHEN s.settled_seq>s.read_seq THEN s.settled_seq ELSE 0 END,
+ EXISTS (SELECT 1 FROM conversation_events end WHERE end.conversation_id=c.id AND end.seq=s.settled_seq
+ AND json_extract(end.data_json,'$.status')='completed' AND coalesce(json_extract(end.data_json,'$.queuePending'),0)=0)
 FROM conversations c
 LEFT JOIN owned_legs l ON l.conversation_id=c.id AND l.session_id=c.session_id
  AND l.agent_server=CASE WHEN trim(c.agent_server) IN ('','default') THEN ? ELSE trim(c.agent_server) END
@@ -190,7 +192,7 @@ WHERE c.id>? ORDER BY c.id`, defaultAgentServerName, after)
 		var archived, readOnly bool
 		var b methods.ConversationBinding
 		if err := rows.Scan(&summary.ConversationID, &summary.AgentServer, &summary.Title, &nickname,
-			&b.SessionID, &b.Cwd, &dirs, &archived, &b.LegID, &summary.LiveStatus, &readOnly, &summary.UnreadThrough); err != nil {
+			&b.SessionID, &b.Cwd, &dirs, &archived, &b.LegID, &summary.LiveStatus, &readOnly, &summary.UnreadThrough, &summary.NotifyCompletion); err != nil {
 			return out, err
 		}
 		if allowed != nil && !allowed(summary.ConversationID) {

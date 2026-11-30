@@ -91,19 +91,7 @@ const startupFrame = mount(DesktopStartupFrame, {
 armWatchdog();
 window.addEventListener("error", onUncaughtStartupError);
 
-// Spike: VITE_CAMBER_SERVER_OWNED=1 swaps the whole app for a pure view over
-// a standalone helper's conversation stream. Flag off loads ./main unchanged.
-const loadApp: () => Promise<{
-  start: (options: {
-    onShellInteractive?: () => void;
-    onInitialScreenSettled?: () => void;
-  }) => Promise<unknown>;
-}> =
-  import.meta.env.VITE_CAMBER_SERVER_OWNED === "1"
-    ? () => import("./owned/start")
-    : () => import("./main");
-
-void loadApp()
+void import("./main")
   .then(
     ({ start }) =>
       new Promise<void>((resolve, reject) => {

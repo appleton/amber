@@ -113,6 +113,7 @@ type ConversationDebugReadResult struct {
 
 // ConversationDebugEntry matches the existing ACP dump entry format.
 type ConversationDebugEntry struct {
+	Ordinal   int64                `json:"ordinal,omitempty" minimum:"1" maximum:"9007199254740991"`
 	Direction string               `json:"_direction" enum:"incoming,outgoing"`
 	Type      string               `json:"_type" enum:"request,response,notification"`
 	ID        json.RawMessage      `json:"id,omitempty"`

@@ -26,6 +26,7 @@ var (
 )
 
 type OwnedDebug struct {
+	ordinals  map[string]int64
 	mu        sync.Mutex
 	sanitizer *OwnedSanitizer
 	captures  map[string]*ownedDebugCapture
@@ -82,10 +83,10 @@ type ownedDebugChange struct {
 // The publisher sends revision-only invalidations to the given endpoint.
 func NewOwnedDebug(h *Handler, notify func(string, methods.ConversationDebugDidChange)) *OwnedDebug {
 	return &OwnedDebug{
-		sanitizer: h.NewOwnedSanitizer(),
-		captures:  make(map[string]*ownedDebugCapture),
-		agents:    make(map[string]*ownedDebugAgent),
-		notify:    notify,
+		sanitizer: h.NewOwnedSanitizer(), ordinals: map[string]int64{},
+		captures: make(map[string]*ownedDebugCapture),
+		agents:   make(map[string]*ownedDebugAgent),
+		notify:   notify,
 	}
 }
 
@@ -197,6 +198,7 @@ func (d *OwnedDebug) Clear(endpoint string, p methods.ConversationDebugClear) (m
 func (d *OwnedDebug) DropEndpoint(endpoint string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	delete(d.ordinals, endpoint)
 	for id, capture := range d.captures {
 		if capture.endpoint == endpoint {
 			d.clearEntries(capture)
@@ -308,7 +310,13 @@ func (d *OwnedDebug) recordLocked(agent, generation, direction, conversation str
 		return nil
 	}
 	changed := map[*ownedDebugCapture]ownedDebugChange{}
+	endpoints := make(map[string]int64)
 	for _, c := range captures {
+		if _, seen := endpoints[c.endpoint]; !seen {
+			d.ordinals[c.endpoint]++
+			endpoints[c.endpoint] = d.ordinals[c.endpoint]
+		}
+		entry.Ordinal = endpoints[c.endpoint]
 		changed[c] = c.changed()
 		item := &ownedDebugEntry{capture: c, seq: c.state.Revision, bytes: len(encoded) + 256, entry: entry}
 		item.captureNode = c.entries.PushBack(item)

@@ -44,6 +44,8 @@ func TestOwnedProjectionControlOverviewAndMarkRead(t *testing.T) {
 	}
 	initial := readRevision()
 	const visibleClaim = "desktop:visible"
+	require.NoError(t, d.RenewVisibility(ctx, id, visibleClaim, true, false))
+	assert.False(t, d.OwnedCompletionViewed(id))
 	require.NoError(t, d.SetVisible(ctx, id, visibleClaim, true))
 	assert.True(t, d.OwnedCompletionViewed(id))
 	require.NoError(t, d.SetVisible(ctx, id, visibleClaim, false))
@@ -79,6 +81,34 @@ func TestOwnedProjectionControlOverviewAndMarkRead(t *testing.T) {
 	assert.Zero(t, final.Summaries[0].UnreadThrough)
 	cancel()
 	<-listenerDone
+}
+
+func TestOwnedCompletionEligibility(t *testing.T) {
+	d, _, _ := openFixture(t)
+	ctx := t.Context()
+	const id = "legacy-native"
+	require.NoError(t, d.s.nav.EnableOwnedProjections(ctx))
+	_, err := d.Open(ctx, methods.ConversationOpen{ConversationID: id, Intent: "view"}, "")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		status         string
+		queued, notify bool
+	}{{"completed", false, true}, {"completed", true, false}, {"cancelled", false, false}} {
+		turn := uuid.NewString()
+		require.NoError(t, d.s.nav.OwnedWrite(ctx, id, func(tx *acpnav.OwnedTx) error {
+			if _, err := tx.Append("turnStarted", methods.ConversationTurnStarted{TurnID: turn}); err != nil {
+				return err
+			}
+			_, err := tx.Append("turnEnded", methods.ConversationTurnEndedV2{ConversationTurnEnded: methods.ConversationTurnEnded{TurnID: turn, Status: tc.status}, QueuePending: tc.queued})
+			return err
+		}))
+		snapshot, err := d.s.nav.OwnedOverview(ctx, nil, func(candidate string) bool { return candidate == id })
+		require.NoError(t, err)
+		require.Len(t, snapshot.Summaries, 1)
+		actual := snapshot.Summaries[0].NotifyCompletion
+		require.NotNil(t, actual)
+		assert.Equal(t, tc.notify, *actual, "%s queued=%t", tc.status, tc.queued)
+	}
 }
 
 func TestOwnedProjectionCLIRedaction(t *testing.T) {

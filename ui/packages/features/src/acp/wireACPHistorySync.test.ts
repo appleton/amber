@@ -51,32 +51,36 @@ describe("wireACPHistorySync", () => {
     stop();
   });
 
-  it("binds pending capture to the session as soon as the session is created", () => {
-    const emitter = new EventTarget();
-    const history = mockHistory();
-    const capture = { bindConversationSession: vi.fn() };
+  it.each([false, true])(
+    "binds pending capture to a new session with helperOwnsNav=%s",
+    (helperOwnsNav) => {
+      const emitter = new EventTarget();
+      const history = mockHistory();
+      const capture = { bindConversationSession: vi.fn() };
 
-    const stop = wireACPHistorySync({
-      emitter,
-      history,
-      capture,
-      getCanRefresh: () => false,
-    });
+      const stop = wireACPHistorySync({
+        emitter,
+        helperOwnsNav,
+        history,
+        capture,
+        getCanRefresh: () => false,
+      });
 
-    emitter.dispatchEvent(
-      new CustomEvent(ACP_SESSION_NEW_EVENT, {
-        detail: {
-          sessionId: "s-123",
-          agentServer: "claude-acp",
-          conversationId: "conv-1",
-        },
-      }),
-    );
+      emitter.dispatchEvent(
+        new CustomEvent(ACP_SESSION_NEW_EVENT, {
+          detail: {
+            sessionId: "s-123",
+            agentServer: "claude-acp",
+            conversationId: "conv-1",
+          },
+        }),
+      );
 
-    expect(capture.bindConversationSession).toHaveBeenCalledWith("claude-acp", "conv-1", "s-123");
+      expect(capture.bindConversationSession).toHaveBeenCalledWith("claude-acp", "conv-1", "s-123");
 
-    stop();
-  });
+      stop();
+    },
+  );
 
   it("upserts new sessions under their session cwd", () => {
     const emitter = new EventTarget();

@@ -1,0 +1,439 @@
+import type { ConversationAck, ConversationSubscriptionV2 } from "@camber/helperapi/schemas";
+import { describe, expect, it, vi } from "vitest";
+import { ownedSessionFixture as fixture } from "../features/testSupport/ownedSession";
+import { sessionMethods, type SessionTransport } from "./sessionTransport";
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: Error) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { resolve, reject, promise };
+}
+
+describe("owned repository and pane", () => {
+  it("settles a first send on its own terminal row and preserves one bubble across a delayed Ack", async () => {
+    const f = fixture();
+    f.repo.createSession("/repo", "codex", "a");
+    expect(f.methods.open).not.toHaveBeenCalled();
+    const gate = deferred<ConversationAck>();
+    f.methods.sendBlocks.mockReturnValue(gate.promise);
+    const done = vi.fn();
+    const sent = f.scope.send("hello", undefined).then((id) => {
+      done(id);
+      return id;
+    });
+    await vi.waitFor(() => expect(f.methods.sendBlocks).toHaveBeenCalledTimes(1));
+    const [{ commandId }] = f.methods.sendBlocks.mock.calls[0]!;
+    f.append("sessionBound", f.binding);
+    f.append("turnStarted", { turnId: "turn" });
+    const ack = f.message(commandId, "hello");
+    f.append("acp", {
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "session-a",
+        update: {
+          sessionUpdate: "user_message_chunk",
+          messageId: commandId,
+          content: { type: "text", text: "hello" },
+        },
+      },
+    });
+    await vi.waitFor(() => expect(f.scope.events).toHaveLength(1));
+    expect(done).not.toHaveBeenCalled();
+    f.append("turnEnded", { turnId: "turn", status: "completed" });
+    expect(await sent).toBe("session-a");
+    gate.resolve({ seq: ack, commandId });
+    expect(f.scope.events).toHaveLength(1);
+    expect(f.scope.turns).toHaveLength(1);
+    expect(f.scope.isSending).toBe(false);
+    f.repo.dispose();
+  });
+
+  it("admits queue and steer against the current turn and drains on composer interrupt", async () => {
+    const f = fixture();
+    await f.open();
+    f.append("turnStarted", { turnId: "turn" });
+    f.message("first", "first");
+    await vi.waitFor(() => expect(f.scope.isRemoteWorking).toBe(true));
+    f.methods.sendBlocks.mockImplementation(async (p) => {
+      const seq =
+        p.dispatch === "queue"
+          ? f.append("queueChanged", {
+              action: "added",
+              commandId: p.commandId,
+              itemId: "item",
+              text: p.text,
+              content: p.content,
+              revision: 3,
+            })
+          : f.message(p.commandId, p.text, "turn", "steer");
+      return { commandId: p.commandId, seq };
+    });
+    f.scope.enqueuePrompt({
+      text: "later",
+      content: [{ type: "text", text: "later" }],
+      cwd: "/repo",
+    });
+    await vi.waitFor(() => expect(f.scope.queuedPrompt?.id).toBe("item"));
+    expect(f.scope.events).toHaveLength(1);
+    await f.scope.steerPrompt("now");
+    expect(f.methods.sendBlocks.mock.calls[1]?.[0]).toMatchObject({
+      dispatch: "steer",
+      turnId: "turn",
+    });
+    expect(f.scope.events).toHaveLength(2);
+    f.methods.cancelTurn.mockImplementation(async (p) => ({
+      commandId: p.commandId,
+      seq: f.append("cancelRequested", { turnId: "turn" }),
+    }));
+    await f.scope.cancel({ sendQueuedPrompt: true });
+    expect(f.methods.cancelTurn.mock.calls[0]?.[0]).toMatchObject({
+      turnId: "turn",
+      queuePolicy: "drain",
+    });
+    f.append("turnEnded", { turnId: "turn", status: "cancelled" });
+    await vi.waitFor(() => expect(f.scope.isRemoteWorking).toBe(false));
+    f.repo.dispose();
+  });
+
+  it("replays an interrupted turn and explicitly retries the original message without a second echo", async () => {
+    const f = fixture();
+    f.append("turnStarted", { turnId: "turn" });
+    f.message("original", "hello");
+    f.append("turnEnded", { turnId: "turn", status: "interrupted" });
+    await f.open();
+    expect(f.scope.promptError?.error.message).toMatch(/interrupted/i);
+    expect(f.methods.sendBlocks).not.toHaveBeenCalled();
+    f.methods.retry.mockImplementation(async (p) => {
+      f.append("turnStarted", { turnId: "replacement" });
+      const seq = f.message(p.commandId, "hello", "replacement", "start", "original");
+      f.append("turnEnded", { turnId: "replacement", status: "completed" });
+      return { seq, commandId: p.commandId };
+    });
+    await f.scope.retryLastPrompt();
+    expect(f.methods.retry.mock.calls[0]?.[0]).toMatchObject({
+      intent: "resend",
+      failedTurnId: "turn",
+    });
+    expect(f.scope.events).toHaveLength(1);
+    expect(f.scope.promptError).toBeNull();
+    f.repo.dispose();
+  });
+
+  it("preserves a provider error across replay and sends only the next message on a bound session", async () => {
+    const f = fixture();
+    f.append("turnStarted", { turnId: "turn" });
+    f.message("original", "first");
+    f.append("futureEvent", null);
+    f.append("turnEnded", {
+      turnId: "turn",
+      status: "failed",
+      error: { code: -32000, message: "Model unavailable", data: { model: "selected" } },
+    });
+    await f.open();
+    expect(f.scope.promptError?.error).toMatchObject({
+      code: -32000,
+      message: "Model unavailable",
+      data: { model: "selected" },
+    });
+    f.methods.sendBlocks.mockImplementation(async (p) => {
+      f.append("turnStarted", { turnId: "next" });
+      const seq = f.message(p.commandId, p.text, "next");
+      f.append("turnEnded", { turnId: "next", status: "completed" });
+      return { commandId: p.commandId, seq };
+    });
+    await f.scope.send("second", undefined);
+    expect(f.methods.sendBlocks.mock.calls[0]?.[0]).toMatchObject({
+      text: "second",
+      content: [{ type: "text", text: "second" }],
+    });
+    f.repo.dispose();
+  });
+
+  it("keeps split routes and presence independent when a first page arrives after switching panes", async () => {
+    const f = fixture();
+    const gate = deferred<ConversationSubscriptionV2>();
+    f.methods.subscribeV2.mockImplementationOnce(() => gate.promise);
+    const releaseA = f.repo.claimVisibleConversation("a");
+    const loadingA = f.open();
+    await vi.waitFor(() => expect(f.methods.subscribeV2).toHaveBeenCalledTimes(1));
+    const { subscriptionId } = f.methods.subscribeV2.mock.calls[0]![0];
+    releaseA();
+    f.select("b");
+    const releaseB = f.repo.claimVisibleConversation("b");
+    await f.open("b");
+    gate.resolve({
+      subscriptionId,
+      headSeq: 1,
+      storeId: "store",
+      revision: 1,
+      events: [
+        {
+          conversationId: "a",
+          seq: 1,
+          at: "2026-01-01T00:00:00Z",
+          kind: "turnStarted",
+          data: { turnId: "only-a" },
+        },
+      ],
+    });
+    await loadingA;
+    expect(f.scope.isPrompting).toBe(false);
+    expect(f.methods.setPresence).toHaveBeenCalledWith({
+      subscriptionId,
+      visible: false,
+      focused: false,
+    });
+    f.select("a");
+    expect(f.scope.isRemoteWorking).toBe(true);
+    releaseB();
+    f.repo.dispose();
+    expect(f.listeners.size).toBe(0);
+    expect(f.reconnect.size).toBe(0);
+  });
+
+  it("promotes an inspected conversation once and keeps its writable pane when another preview opens", async () => {
+    const f = fixture();
+    const inspect = () =>
+      f.repo.loadSessionRecord("session-a", "/repo", [], { conversationId: "a" }, "codex", {
+        readOnlyInspection: true,
+      });
+    const preview = await inspect();
+    expect(preview?.sessionInfo?.readOnly).toBe(true);
+    expect(await f.open()).toBe(preview);
+    expect(preview?.sessionInfo?.readOnly).toBe(false);
+    expect(await inspect()).toBe(preview);
+    expect(preview?.sessionInfo?.readOnly).toBe(false);
+    expect(f.methods.open.mock.calls.map(([p]) => p.intent)).toEqual(["inspect", "view"]);
+    f.repo.dispose();
+  });
+
+  it("retains the good prefix, retries one malformed page, and fences a stale view", async () => {
+    const f = fixture();
+    f.message("one", "first");
+    f.append("configState", { legId: "leg", options: "broken" });
+    expect(await f.open()).toBeNull();
+    expect(f.scope.events).toHaveLength(1);
+    expect(f.scope.error?.message).toContain("a seq 2");
+    expect(f.methods.subscribeV2).toHaveBeenCalledTimes(2);
+    await f.scope.send("next", undefined);
+    expect(f.methods.sendBlocks).not.toHaveBeenCalled();
+    f.repo.dispose();
+  });
+});
+
+describe("owned session recovery and presentation", () => {
+  it("retries a lost reply with the identical payload and command ID", async () => {
+    const f = fixture();
+    await f.open();
+    f.methods.sendBlocks.mockRejectedValueOnce(new Error("connection lost"));
+    await f.scope.send("once", undefined);
+    const original = f.methods.sendBlocks.mock.calls[0]![0];
+    expect(f.scope.promptError?.error.message).toContain("connection lost");
+    f.methods.sendBlocks.mockImplementationOnce(async (p) => {
+      f.append("turnStarted", { turnId: "turn" });
+      const seq = f.message(p.commandId, p.text);
+      f.append("turnEnded", { turnId: "turn", status: "completed" });
+      return { seq, commandId: p.commandId };
+    });
+    await f.scope.retryLastPrompt();
+    expect(f.methods.sendBlocks.mock.calls[1]![0]).toEqual(original);
+    expect(f.methods.retry).not.toHaveBeenCalled();
+    expect(f.scope.events).toHaveLength(1);
+    expect(f.scope.promptError).toBeNull();
+    f.repo.dispose();
+  });
+
+  it("restarts a warm subscription from its cursor and mutes catch-up completion events", async () => {
+    const f = fixture();
+    f.append("turnStarted", { turnId: "turn" });
+    f.message("first", "first");
+    await f.open();
+    const completed = vi.fn();
+    f.repo.emitter.addEventListener("session:turn-completed", completed);
+    const callbacks = [...f.listeners];
+    f.listeners.clear();
+    f.append("turnEnded", { turnId: "turn", status: "completed" });
+    callbacks.forEach((fn) => f.listeners.add(fn));
+    f.reconnect.forEach((fn) => fn());
+    await vi.waitFor(() => expect(f.scope.isRemoteWorking).toBe(false));
+    expect(f.methods.subscribeV2.mock.calls.at(-1)?.[0].afterSeq).toBe(2);
+    expect(f.scope.events).toHaveLength(1);
+    expect(completed).not.toHaveBeenCalled();
+    f.repo.dispose();
+  });
+
+  it("carries explicit draft selections into first-send admission without creating a session on selection", async () => {
+    const f = fixture();
+    const s = f.repo.createSession("/repo", "codex", "a");
+    await s.setMode("plan");
+    expect(f.methods.open).not.toHaveBeenCalled();
+    f.methods.sendBlocks.mockImplementationOnce(async (p) => {
+      f.append("turnStarted", { turnId: "turn" });
+      const seq = f.message(p.commandId, p.text);
+      f.append("turnEnded", { turnId: "turn", status: "completed" });
+      return { seq, commandId: p.commandId };
+    });
+    await f.scope.send("plan this", undefined);
+    expect(f.methods.sendBlocks.mock.calls[0]![0].draftConfig).toEqual({
+      modeId: "plan",
+      selections: {},
+    });
+    f.repo.dispose();
+  });
+
+  it("keeps loaded debug records local even when their session ID matches a live record", async () => {
+    const f = fixture();
+    const live = await f.open();
+    const local = await f.repo.loadDebugDump(
+      [
+        {
+          _type: "notification",
+          _direction: "incoming",
+          method: "session/update",
+          params: {
+            sessionId: "session-a",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "imported" },
+            },
+          },
+        },
+      ],
+      "codex",
+    );
+    f.select(local.conversationId);
+    expect(f.scope.events).toHaveLength(1);
+    expect(f.scope.isReadOnly).toBe(true);
+    expect(f.repo.getSessionById("session-a", "codex")).toBe(live);
+    expect(local.sessionInfo?.conversationId).toBe(local.conversationId);
+    await f.scope.send("bad", undefined);
+    expect(f.methods.sendBlocks).not.toHaveBeenCalled();
+    expect(f.methods.open).toHaveBeenCalledTimes(1);
+    f.repo.dispose();
+  });
+});
+
+it("applies external payloads only after verifying every chunk and the digest", async () => {
+  const { webcrypto, createHash } = await import("node:crypto");
+  const { prepareContent, hydratePayload } = await import("./sessionTransport");
+  vi.stubGlobal("crypto", webcrypto);
+  try {
+    const image = { type: "image" as const, mimeType: "image/png", data: "a".repeat(290_000) };
+    const bytes = Buffer.from(JSON.stringify([image]));
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const beginUpload = vi.fn<typeof sessionMethods.beginUpload>().mockResolvedValue({});
+    const writeUpload = vi.fn<typeof sessionMethods.writeUpload>().mockResolvedValue({});
+    const readPayload = vi.fn<typeof sessionMethods.readPayload>(async (p) => ({
+      bytes: bytes.subarray(p.offset, p.offset + p.length).toString("base64"),
+      total: bytes.length,
+      digest,
+    }));
+    const port: SessionTransport = {
+      storeId: "store",
+      onAppend: () => () => {},
+      onReconnect: () => () => {},
+      methods: {
+        ...sessionMethods,
+        beginUpload,
+        writeUpload,
+        finishUpload: vi.fn(async () => ({ handle: "uploaded" })),
+        readPayload,
+      },
+    };
+    expect(await prepareContent(port, "a", [image])).toEqual({
+      content: [],
+      uploadHandle: "uploaded",
+    });
+    expect(beginUpload.mock.calls[0]?.[0]).toMatchObject({
+      conversationId: "a",
+      size: bytes.length,
+      digest,
+    });
+    expect(
+      Buffer.concat(writeUpload.mock.calls.map(([p]) => Buffer.from(p.bytes, "base64"))),
+    ).toEqual(bytes);
+    expect(await hydratePayload(port, "a", 7, { size: bytes.length, digest })).toEqual([image]);
+    expect(readPayload.mock.calls.map(([p]) => p.offset)).toEqual([0, 262144]);
+    bytes[0] = 0;
+    await expect(hydratePayload(port, "a", 7, { size: bytes.length, digest })).rejects.toThrow(
+      "digest mismatch",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("atomically replaces a rebound leg's replay without appending a duplicate prefix", async () => {
+  const f = fixture();
+  f.append("sessionBound", f.binding);
+  f.message("m", "previous");
+  await f.open();
+  f.append("sessionBound", f.binding);
+  f.append("acp", {
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: {
+      sessionId: f.binding.sessionId,
+      update: {
+        sessionUpdate: "user_message_chunk",
+        messageId: "m2",
+        content: { type: "text", text: "replacement" },
+      },
+    },
+  });
+  const s = f.repo.getSessionByConversationId("a")!;
+  await vi.waitFor(() => expect(s.stream.cursor).toBe(4));
+  expect(f.scope.events[0]).toMatchObject({ content: [{ text: "previous" }] });
+  f.append("historyRebased", {
+    activeLegId: "leg",
+    previousRevision: 1,
+    revision: 2,
+    legacyLegs: [],
+    stagedReplayRange: { firstSeq: 4, lastSeq: 4 },
+  });
+  await vi.waitFor(() =>
+    expect(f.scope.events[0]).toMatchObject({ content: [{ text: "replacement" }] }),
+  );
+  expect(f.scope.events).toHaveLength(1);
+  f.repo.dispose();
+});
+
+it("combines the pane's prioritize and interrupt pair into one checked dispatch", async () => {
+  const f = fixture();
+  await f.open();
+  f.append("turnStarted", { turnId: "turn" });
+  for (const [revision, id] of [
+    [2, "first"],
+    [3, "second"],
+  ] as const) {
+    f.append("queueChanged", { commandId: id, itemId: id, text: id, action: "added", revision });
+  }
+  await vi.waitFor(() => expect(f.scope.queuedPrompts).toHaveLength(2));
+  const update = vi.spyOn(f.methods, "updateQueue").mockImplementation(async (p) => ({
+    commandId: p.commandId,
+    seq: f.append("queueChanged", {
+      action: "moved",
+      commandId: "second",
+      itemId: "second",
+      text: "second",
+      beforeItemId: "first",
+      revision: 4,
+    }),
+  }));
+  f.scope.prioritizeQueuedPrompt("second");
+  await f.scope.cancel({ sendQueuedPrompt: true });
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(update.mock.calls[0]![0]).toMatchObject({
+    action: "dispatch",
+    itemId: "second",
+    dispatchPolicy: "interrupt",
+    expectedQueueRevision: 3,
+  });
+  expect(f.methods.cancelTurn).not.toHaveBeenCalled();
+  expect(f.scope.queuedPrompt?.id).toBe("second");
+  f.repo.dispose();
+});

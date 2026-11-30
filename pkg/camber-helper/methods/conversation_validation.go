@@ -182,6 +182,12 @@ func matchesConversationVariant(r huma.Registry, variants []*huma.Schema, v any)
 func validateConversationSemantics(dst any) error {
 	switch p := dst.(type) {
 	case *ConversationOpen:
+		if p.DiscoveredSessionID != nil {
+			if p.Intent != "inspect" || p.AgentServer == nil || p.Workspace == nil || p.Setup != nil || p.WorkingDirectories != nil || p.ExpectedDraftAgentServer != nil {
+				return errors.New("invalid discovered history inspection")
+			}
+			break
+		}
 		if p.Intent == "draft" && p.AgentServer == nil {
 			return errors.New("draft intent requires agentServer")
 		}
@@ -189,6 +195,9 @@ func validateConversationSemantics(dst any) error {
 			return errors.New("creation fields require draft intent")
 		}
 	case *ConversationSendBlocks:
+		if p.DraftConfig != nil && p.Dispatch != "start" {
+			return errors.New("draft options require first send")
+		}
 		if (p.Dispatch == ConversationDispatchSteer) != (p.TurnID != nil) {
 			return errors.New("turnId must be supplied exactly for steer")
 		}

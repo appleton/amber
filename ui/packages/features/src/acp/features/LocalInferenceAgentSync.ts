@@ -1,10 +1,12 @@
 import type { LocalInferenceState } from "@camber/helperapi/schemas";
 import { LOCAL_AGENT_SERVER } from "../agentServers";
+import type { OwnedAgentServices } from "../owned/agentServices";
 import type { LocalInferenceRepository } from "./LocalInferenceRepository.svelte";
 
 // Structural slices of ACPAgentRepository / AcpSessionRepository so tests can
 // provide lightweight fakes.
 export interface LocalInferenceAgentSyncAgents {
+  readonly ownedServices?: OwnedAgentServices;
   restart(agentServer: string): Promise<void>;
   refreshCachedConfig(
     agentServer: string,
@@ -75,7 +77,8 @@ export class LocalInferenceAgentSync {
       state,
     );
     this.#sessions.applyCachedConfigToLocalSessionsForAgent(LOCAL_AGENT_SERVER);
-    this.#sessions.applyLocalInferenceModelConfigToSessionsForAgent(LOCAL_AGENT_SERVER, state);
+    if (!this.#sessions.agents.ownedServices)
+      this.#sessions.applyLocalInferenceModelConfigToSessionsForAgent(LOCAL_AGENT_SERVER, state);
     void update.catch((error) => {
       console.error("Failed to update local ACP model options from local inference state", error);
     });
@@ -100,7 +103,7 @@ export class LocalInferenceAgentSync {
           );
         }
         this.#sessions.applyCachedConfigToLocalSessionsForAgent(LOCAL_AGENT_SERVER);
-        if (options.state) {
+        if (options.state && !this.#sessions.agents.ownedServices) {
           this.#sessions.applyLocalInferenceModelConfigToSessionsForAgent(
             LOCAL_AGENT_SERVER,
             options.state,

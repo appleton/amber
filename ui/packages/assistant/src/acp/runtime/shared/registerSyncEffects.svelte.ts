@@ -40,15 +40,21 @@ export function registerSyncEffects({ repositories }: RegisterSyncEffectsOptions
     });
     repositories.acpAgentServers.configureSessionRepo();
     repositories.acpLocalHistoryRepo.setListSource(
-      new AggregatedSessionListSource(
-        () => repositories.acpRepo.agents.agentServerNames,
-        (agentServer) => repositories.acpRepo.agents.connectServer(agentServer),
-        (agentServer) => repositories.acpRepo.agents.getInitializeResponse(agentServer),
-      ),
+      repositories.acpRepo.agents.ownedServices
+        ? new AggregatedSessionListSource(
+            () => repositories.acpRepo.agents.agentServerNames,
+            repositories.acpRepo.agents.ownedServices,
+          )
+        : new AggregatedSessionListSource(
+            () => repositories.acpRepo.agents.agentServerNames,
+            (agentServer) => repositories.acpRepo.agents.connectServer(agentServer),
+            (agentServer) => repositories.acpRepo.agents.getInitializeResponse(agentServer),
+          ),
     );
     stopACPHistorySync = wireACPHistorySync({
       emitter: repositories.acpRepo.emitter,
       capture: repositories.acpConnectionPool.debug.capture,
+      helperOwnsNav: !!repositories.ownedEndpoint,
       history: {
         hideSession: (conversationId) =>
           repositories.acpConversationRepo.hideSession(conversationId),
@@ -70,6 +76,7 @@ export function registerSyncEffects({ repositories }: RegisterSyncEffectsOptions
     });
     const pollInterval = window.setInterval(() => {
       if (document.hidden) return;
+      void repositories.overview?.refresh().catch(console.error);
       void refreshACPNavState(repositories.acpProjectRepo, repositories.acpConversationRepo);
     }, 5000);
     stopACPNavPoll = () => window.clearInterval(pollInterval);

@@ -81,7 +81,7 @@ func (d *OwnedSessions) sendBlocks(ctx context.Context, p *methods.ConversationS
 	var digest any = p
 
 	// Retain receipts made by Phase 2/3 for exactly the original text shape.
-	if len(p.Content) == 1 && p.Cwd == nil && p.NewSessionMeta == nil && p.SandboxDefinitionID == nil && p.UploadHandle == nil && p.ItemID == nil {
+	if len(p.Content) == 1 && p.Cwd == nil && p.NewSessionMeta == nil && p.SandboxDefinitionID == nil && p.UploadHandle == nil && p.ItemID == nil && p.DraftConfig == nil {
 		var block map[string]any
 		if json.Unmarshal(p.Content[0].RawMessage, &block) == nil && len(block) == 2 && block["type"] == "text" && block["text"] == p.Text {
 			digest = &basic
@@ -219,7 +219,7 @@ func (d *OwnedSessions) prepareActionLocked(ctx context.Context, r *ownedReceipt
 	stop := context.AfterFunc(s.owned.ctx, cancel)
 	defer func() { stop(); cancel() }()
 	called := false
-	err = d.PrepareSendLocked(ctx, v.ID, p.caller, func(view View, hidden *methods.ConversationContentBlock) error {
+	err = d.prepareSendLocked(ctx, v.ID, p.caller, nil, p.rich.DraftConfig, func(view View, hidden *methods.ConversationContentBlock) error {
 		if hidden != nil {
 			b, err := hidden.ACPContentBlock()
 			if err != nil {
@@ -320,7 +320,7 @@ func (t *ownedTurn) appendEnd(tx *acpnav.OwnedTx, v View, end methods.Conversati
 	if t.current.rich == nil {
 		return tx.Append("turnEnded", end)
 	}
-	event := methods.ConversationTurnEndedV2{ConversationTurnEnded: end, RetryOf: t.current.retryOf}
+	event := methods.ConversationTurnEndedV2{ConversationTurnEnded: end, QueuePending: len(t.queue) > 0, RetryOf: t.current.retryOf}
 	if v.Result != nil {
 		reason := string(v.Result.StopReason)
 		event.StopReason = &reason

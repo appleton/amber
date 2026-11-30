@@ -169,7 +169,11 @@ func (h *CamberHandler) criticalPathDependencies(gCtx *glsp.Context, params *pro
 		if h.tcpTransport || h.legacyRemoteStarted || enabled != true || opts["conversationProtocolVersion"] != float64(methods.ConversationProtocolVersion) {
 			return conversationError(methods.ConversationReasonUnsupportedVersion)
 		}
-		return h.initializeDesktopConversations(gCtx)
+		var version string
+		if params.ClientInfo != nil && params.ClientInfo.Version != nil {
+			version = *params.ClientInfo.Version
+		}
+		return h.initializeDesktopConversations(gCtx, version)
 	}
 	if err := h.ensureACPNavStore(gCtx.Context); err != nil {
 		return err
@@ -518,7 +522,7 @@ type desktopConversations struct {
 	cancel           context.CancelFunc
 }
 
-func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context) error {
+func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, version string) error {
 	path, err := acpNavDB()
 	if err != nil {
 		return err
@@ -595,6 +599,9 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context) error
 			return nil, nil, err
 		}
 		h.acpProxyHandler.EnableOwnedCallerTokens()
+		if version != "" {
+			initRequest.ClientInfo.Version = version
+		}
 		sessions := control.NewOwnedSessions(h.controlHandler, initRequest)
 		settings, err := control.NewOwnedSettings(sessions, canonical)
 		if err != nil {

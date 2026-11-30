@@ -38,7 +38,7 @@ export function registerRpcServer({
       props.rpcWebViewResponseHandler,
       appState,
       repositories.elicitation,
-      repositories.acpConnectionPool,
+      repositories.transport,
       repositories.acpContextRepo,
       repositories.assistantTerminals,
       repositories.acpRepo.publicAPI(),
@@ -48,6 +48,7 @@ export function registerRpcServer({
       repositories.acpConversationRepo,
       repositories.localInference,
       repositories.acpWorktreeRepo,
+      repositories.ownedEndpoint,
     );
 
     rpc.ready();

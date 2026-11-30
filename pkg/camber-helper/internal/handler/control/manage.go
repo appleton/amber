@@ -146,6 +146,9 @@ func (s *Service) restoreConversation(ctx context.Context, v View, _ conversatio
 	if !v.Archived {
 		return nil, pkgerrors.Errorf("conversation %s is not archived", v.ID)
 	}
+	if path, ok := ctx.Value(ownedRestoreWorkspaceKey{}).(string); ok {
+		v.WorkspacePath = path
+	}
 	if _, err := s.nav.RestoreConversation(ctx, &methods.ACPNavRestoreConversationParams{Conversation: restorableConversation(v.ACPNavConversation)}, g); err != nil {
 		return nil, err
 	}

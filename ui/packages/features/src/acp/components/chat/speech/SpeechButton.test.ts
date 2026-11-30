@@ -8,7 +8,8 @@ const helperApi = vi.hoisted(() => ({
   transcribe: vi.fn(),
 }));
 
-vi.mock("@camber/helperapi", () => ({
+vi.mock("@camber/helperapi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@camber/helperapi")>()),
   camberVoiceInputGetState: helperApi.getState,
   camberVoiceInputDownloadModel: helperApi.downloadModel,
   camberVoiceInputTranscribe: helperApi.transcribe,

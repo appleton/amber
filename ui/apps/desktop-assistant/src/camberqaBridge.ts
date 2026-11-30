@@ -71,9 +71,11 @@ const refs = new Map<string, Element>();
 const TRANSPARENT_PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
 const webIssues: WebIssue[] = [];
 let webIssueCaptureStarted = false;
-let getACPDebugAPI: (() => ACPDebugAPI | undefined) | undefined;
+type ACPDebugCommands = Pick<ACPDebugAPI, "dumpJSON" | "load" | "restartServer">;
 
-export function startCamberQABridge(getDebugAPI?: () => ACPDebugAPI | undefined) {
+let getACPDebugAPI: (() => ACPDebugCommands | undefined) | undefined;
+
+export function startCamberQABridge(getDebugAPI?: () => ACPDebugCommands | undefined) {
   getACPDebugAPI = getDebugAPI;
   const params = new URLSearchParams(window.location.search);
   const bridgeUrl =
@@ -316,10 +318,7 @@ function formatConsoleArg(arg: unknown): string {
   }
 }
 
-function acpDebugBridge(): {
-  dumpJSON: () => string;
-  load: (entries: string) => Promise<void>;
-} {
+function acpDebugBridge(): Pick<ACPDebugCommands, "dumpJSON" | "load"> {
   const bridge = getACPDebugAPI?.();
   if (!bridge) {
     throw new Error("ACP debug bridge is not available");

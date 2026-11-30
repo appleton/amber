@@ -1,8 +1,14 @@
 import type { SessionId } from "@agentclientprotocol/sdk";
 import { camberAcpApprovalsRespond, type ACPApproval } from "@camber/helperapi";
-import type { ACPElicitationOutput, ACPElicitationParams } from "@camber/helperapi/schemas";
+import type {
+  ACPElicitationOutput,
+  ACPElicitationParams,
+  ConversationPendingApproval,
+} from "@camber/helperapi/schemas";
 import { find } from "lodash";
 import type { ACPConversationStatusRepository } from "../acp";
+import { normalizeAgentServerName } from "../acp/agentServers";
+import { ownedApprovalId, type OwnedOverview } from "../acp/owned/overview";
 import type { FieldValue } from "./types";
 
 interface PendingElicitation {
@@ -15,6 +21,10 @@ interface PendingElicitation {
    * with the next didChange push.
    */
   approval?: { agentServer: string; sessionId: string; kind: "elicitation"; id: string };
+  owned?: {
+    card: ConversationPendingApproval;
+    overview: Pick<OwnedOverview, "respond" | "approvalHidden">;
+  };
 }
 export class ElicitationRepository {
   private conversationStatus: ACPConversationStatusRepository;
@@ -58,7 +68,8 @@ export class ElicitationRepository {
     sessionId: SessionId | null,
     agentServer: string | null,
   ): ACPElicitationParams | undefined {
-    for (const { request } of this.pendingByElicitationId.values()) {
+    for (const { request, owned } of this.pendingByElicitationId.values()) {
+      if (owned?.overview.approvalHidden(request.elicitationId)) continue;
       if (visibleInChat(request, sessionId, agentServer)) return request;
     }
     return undefined;
@@ -105,14 +116,18 @@ export class ElicitationRepository {
   }
 
   isElicitationPending(elicitationId: string): boolean {
-    return this.pendingByElicitationId.has(elicitationId);
+    const entry = this.pendingByElicitationId.get(elicitationId);
+    return entry !== undefined && !entry.owned?.overview.approvalHidden(elicitationId);
   }
 
   hasPendingForSession(sessionId: SessionId, agentServer: string): boolean {
     return (
       find(
         Array.from(this.pendingByElicitationId.values()),
-        ({ request }) => request.sessionId === sessionId && request.agentServer === agentServer,
+        ({ request, owned }) =>
+          request.sessionId === sessionId &&
+          request.agentServer === agentServer &&
+          !owned?.overview.approvalHidden(request.elicitationId),
       ) != null
     );
   }
@@ -176,9 +191,52 @@ export class ElicitationRepository {
     }
   }
 
+  reconcileOwnedApprovals(
+    pending: readonly ConversationPendingApproval[],
+    overview: Pick<OwnedOverview, "respond" | "approvalHidden">,
+  ): void {
+    const next = new Map<string, PendingElicitation>();
+    for (const [id, entry] of this.pendingByElicitationId) {
+      if (!entry.owned) next.set(id, entry);
+    }
+    for (const card of pending) {
+      const { approval } = card;
+      if (approval.kind !== "elicitation" || approval.elicitation?.mode !== "form") continue;
+      const id = ownedApprovalId(card);
+      const existing = this.pendingByElicitationId.get(id);
+      next.set(
+        id,
+        existing ?? {
+          owned: { card, overview },
+          request: {
+            ...approval.elicitation,
+            elicitationId: id,
+            sessionId: approval.sessionId,
+            agentServer: normalizeAgentServerName(approval.agentServer),
+          },
+        },
+      );
+    }
+    for (const [id, entry] of this.pendingByElicitationId) {
+      if (entry.owned && !next.has(id)) this.draftsByElicitationId.delete(id);
+    }
+    if (!sameEntries(this.pendingByElicitationId, next)) {
+      this.pendingByElicitationId = next;
+    }
+  }
+
   private resolve(elicitationId: string, response: ACPElicitationOutput) {
     const entry = this.pendingByElicitationId.get(elicitationId);
     if (!entry) return;
+    if (entry.owned) {
+      void entry.owned.overview
+        .respond(entry.owned.card, {
+          action: response.action,
+          ...(response.content ? { content: response.content } : {}),
+        })
+        .catch(() => console.debug("acp: owned elicitation response failed"));
+      return;
+    }
     if (entry.approval) {
       // Answer through the helper; the entry is removed optimistically and
       // authoritative removal arrives with the next didChange push. A losing

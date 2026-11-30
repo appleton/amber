@@ -73,6 +73,8 @@ type ConversationErrorData struct {
 }
 
 type ConversationOpen struct {
+	// On inspection, resolve this provider-listed session to a hidden archive row.
+	DiscoveredSessionID *string `json:"discoveredSessionId,omitempty" minLength:"1"`
 	// ExpectedDraftAgentServer requests an explicit compare-and-set agent switch on a persisted draft.
 	ExpectedDraftAgentServer *string `json:"expectedDraftAgentServer,omitempty" minLength:"1"`
 
@@ -93,7 +95,9 @@ type ConversationDraftSetup struct {
 // ConversationNewSessionMeta contains the session presentation options the
 // client may request. The helper supplies host context and binding metadata.
 type ConversationNewSessionMeta struct {
-	ClaudeCode *ConversationClaudeSetup `json:"claudeCode,omitempty"`
+	// Request helper-derived host instructions for standalone Claude commands.
+	UseHostContext bool                     `json:"useHostContext,omitempty"`
+	ClaudeCode     *ConversationClaudeSetup `json:"claudeCode,omitempty"`
 }
 
 type ConversationClaudeSetup struct {
@@ -152,6 +156,7 @@ type ConversationOverviewResult struct {
 }
 
 type ConversationOverviewSummary struct {
+	NotifyCompletion *bool `json:"notifyCompletion,omitempty"`
 	ConversationSummary
 	Binding       *ConversationBinding `json:"binding,omitempty"`
 	LiveStatus    string               `json:"liveStatus" enum:"idle,running,cancelling,interrupted"`
@@ -170,7 +175,12 @@ type ConversationOverviewDidChange struct {
 	Revision int64 `json:"revision" minimum:"0" maximum:"9007199254740991"`
 }
 
+type ConversationDraftConfig struct {
+	Selections map[string]ConversationConfigValue `json:"selections" nullable:"false"`
+	ModeID     string                             `json:"modeId,omitempty" minLength:"1"`
+}
 type ConversationSendBlocks struct {
+	DraftConfig *ConversationDraftConfig `json:"draftConfig,omitempty"`
 	ConversationCommand
 	ConversationDraftSetup
 	Dispatch     string                     `json:"dispatch" enum:"start,queue,steer"`
@@ -255,12 +265,15 @@ type ConversationBinding struct {
 }
 
 type ConversationRename struct {
+	ExpectedSessionID string `json:"expectedSessionId,omitempty" minLength:"1"`
 	ConversationCommand
-	Title           string                      `json:"title" minLength:"1"`
-	ExpectedBinding ConversationBindingIdentity `json:"expectedBinding"`
+	Title           string                       `json:"title" minLength:"1"`
+	ExpectedBinding *ConversationBindingIdentity `json:"expectedBinding"`
 }
 
 type ConversationManage struct {
+	ExpectedSessionID string  `json:"expectedSessionId,omitempty" minLength:"1"`
+	RestoreWorkspace  *string `json:"restoreWorkspace,omitempty" minLength:"1"`
 	ConversationCommand
 	Action          string                       `json:"action" enum:"archive,restore,delete"`
 	ExpectedBinding *ConversationBindingIdentity `json:"expectedBinding"`
@@ -272,14 +285,17 @@ type ConversationMarkRead struct {
 }
 
 type ConversationMCPSettings struct {
-	ConversationID string `json:"conversationId" minLength:"1"`
+	ConversationID string `json:"conversationId,omitempty" minLength:"1"`
+	AgentServer    string `json:"agentServer,omitempty" minLength:"1" doc:"Private settings probe when no conversation is selected."`
 }
 
 type ConversationMCPSettingsResult = acp.MCPSettingsResponse
 
 type ConversationMCPChange struct {
-	ConversationCommand
-	Operation ConversationMCPOperation `json:"operation"`
+	ConversationID string                   `json:"conversationId,omitempty" minLength:"1"`
+	AgentServer    string                   `json:"agentServer,omitempty" minLength:"1"`
+	CommandID      string                   `json:"commandId" format:"uuid"`
+	Operation      ConversationMCPOperation `json:"operation"`
 }
 
 type ConversationReadPayload struct {

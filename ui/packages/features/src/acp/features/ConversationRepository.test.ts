@@ -444,9 +444,15 @@ describe("ACPConversationRepositoryWriter", () => {
       }),
     );
   });
+});
 
+describe.each(["legacy", "owned"] as const)("%s conversation draft projection", (driver) => {
+  const create = () =>
+    new ACPConversationRepositoryWriter(
+      driver === "owned" ? { snapshot: undefined, refresh: vi.fn() } : undefined,
+    );
   it("previews a draft title from typed text and falls back to 'New conversation' when empty", () => {
-    const repo = new ACPConversationRepositoryWriter();
+    const repo = create();
     repo.replaceConversations([
       { ...navConversation("draft-1", DEFAULT_AGENT_SERVER), title: "New conversation" },
     ]);
@@ -471,7 +477,7 @@ describe("ACPConversationRepositoryWriter", () => {
   });
 
   it("does not preview a draft title over a user nickname", () => {
-    const repo = new ACPConversationRepositoryWriter();
+    const repo = create();
     repo.replaceConversations([
       {
         ...navConversation("draft-1", DEFAULT_AGENT_SERVER),
@@ -488,7 +494,7 @@ describe("ACPConversationRepositoryWriter", () => {
   });
 
   it("tracks draft text for session-backed conversations without changing the title", () => {
-    const repo = new ACPConversationRepositoryWriter();
+    const repo = create();
     repo.replaceConversations([
       {
         ...navConversation("conversation-1", DEFAULT_AGENT_SERVER, "session-1"),
@@ -507,7 +513,7 @@ describe("ACPConversationRepositoryWriter", () => {
   });
 
   it("does not emit conversation state when draft prompt presence is unchanged", () => {
-    const repo = new ACPConversationRepositoryWriter();
+    const repo = create();
     repo.replaceConversations([
       {
         ...navConversation("conversation-1", DEFAULT_AGENT_SERVER, "session-1"),
@@ -525,7 +531,7 @@ describe("ACPConversationRepositoryWriter", () => {
   });
 
   it("does not emit conversation state when a draft title preview is unchanged", () => {
-    const repo = new ACPConversationRepositoryWriter();
+    const repo = create();
     repo.replaceConversations([
       { ...navConversation("draft-1", DEFAULT_AGENT_SERVER), title: "New conversation" },
     ]);
@@ -540,7 +546,7 @@ describe("ACPConversationRepositoryWriter", () => {
   });
 
   it("applies a draft title preview recorded before the conversation appears", () => {
-    const repo = new ACPConversationRepositoryWriter();
+    const repo = create();
     const emitted = vi.fn();
     repo.emitter.addEventListener(ACP_DESKTOP_CONVERSATIONS_EVENT, emitted);
 
@@ -557,7 +563,7 @@ describe("ACPConversationRepositoryWriter", () => {
   });
 
   it("applies draft prompt presence recorded before the conversation appears", () => {
-    const repo = new ACPConversationRepositoryWriter();
+    const repo = create();
     const emitted = vi.fn();
     repo.emitter.addEventListener(ACP_DESKTOP_CONVERSATIONS_EVENT, emitted);
 

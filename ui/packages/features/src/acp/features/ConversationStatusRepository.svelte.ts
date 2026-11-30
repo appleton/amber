@@ -1,10 +1,16 @@
 import type { SessionId } from "@agentclientprotocol/sdk";
+import type {
+  ConversationOverviewResult,
+  ConversationPendingApproval,
+} from "@camber/helperapi/schemas";
 import { keyBy, mapValues } from "lodash";
 import { createContext } from "svelte";
 import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "../agentServers";
+import { ownedApprovalId, type OwnedOverview } from "../owned/overview";
 import type {
   NotificationRepository,
   NotificationShowParams,
+  OwnedAttention,
 } from "./NotificationRepository.svelte";
 import type { ACPConversationLiveStatus } from "./session";
 
@@ -34,6 +40,12 @@ const emptyConversationStatus: ACPConversationLiveStatus = {
   unread: false,
 };
 
+type OwnedStatus = {
+  conversationId: string;
+  unreadThrough: number;
+  status: ACPConversationLiveStatus;
+};
+
 export class ACPConversationStatusRepositoryWriter {
   private statuses = $state.raw<Record<string, ACPConversationLiveStatus>>({});
   private conversationBySession = new Map<string, string>();
@@ -47,8 +59,65 @@ export class ACPConversationStatusRepositoryWriter {
     Pick<ACPConversationLiveStatus, "working" | "waitingForUser">
   >();
   private remoteStatusRevision = $state(0);
+  private ownedStatuses = $state.raw(new Map<string, OwnedStatus>());
+  private ownedWorkingAgents = $state.raw(new Set<string>());
+  private readInFlight = new Map<string, number>();
 
-  constructor(private notifications?: NotificationRepository) {}
+  constructor(
+    private notifications?: NotificationRepository,
+    private owned?: Pick<OwnedOverview, "markRead" | "refresh">,
+  ) {}
+
+  syncOwnedOverview(snapshot: ConversationOverviewResult, live: boolean): void {
+    const pending = new Map<string, ConversationPendingApproval>();
+    for (const card of snapshot.pending) {
+      if (!pending.has(card.conversationId)) pending.set(card.conversationId, card);
+    }
+    const statuses = new Map<string, OwnedStatus>();
+    const workingAgents = new Set<string>();
+    const attention: OwnedAttention[] = [];
+    for (const summary of snapshot.summaries) {
+      const card = pending.get(summary.conversationId);
+      const agentServer = normalizeAgentServerName(summary.agentServer);
+      const working = summary.liveStatus === "running" || summary.liveStatus === "cancelling";
+      if (working) workingAgents.add(agentServer);
+      const sessionId = summary.binding?.sessionId || card?.approval.sessionId;
+      if (!sessionId) continue;
+      const status: ACPConversationLiveStatus = {
+        working,
+        waitingForUser: card !== undefined,
+        unread: summary.unreadThrough > 0,
+      };
+      statuses.set(sessionKey(sessionId, agentServer), {
+        conversationId: summary.conversationId,
+        unreadThrough: summary.unreadThrough,
+        status,
+      });
+      if (card) {
+        attention.push({
+          type: card.approval.kind === "permission" ? "approval" : "elicitation",
+          generation: ownedApprovalId(card),
+          sessionId,
+          agentServer,
+          toolCall: card.approval.permission?.toolCall as NotificationShowParams["toolCall"],
+        });
+      } else if (
+        status.unread &&
+        summary.liveStatus === "idle" &&
+        summary.notifyCompletion !== false
+      ) {
+        attention.push({
+          type: "turn_completed",
+          generation: JSON.stringify([summary.conversationId, summary.unreadThrough]),
+          sessionId,
+          agentServer,
+        });
+      }
+    }
+    this.ownedStatuses = statuses;
+    this.ownedWorkingAgents = workingAgents;
+    this.notifications?.syncOwnedAttention(attention, live);
+  }
 
   /**
    * Local status merged with the helper-pushed remote overlay. NOTE: the
@@ -62,6 +131,12 @@ export class ACPConversationStatusRepositoryWriter {
     sessionId: SessionId,
     agentServer = DEFAULT_AGENT_SERVER,
   ): ACPConversationLiveStatus {
+    if (this.owned) {
+      return (
+        this.ownedStatuses.get(sessionKey(sessionId, agentServer))?.status ??
+        emptyConversationStatus
+      );
+    }
     const conversationId = this.getConversationId(sessionId, agentServer);
     const local = conversationId
       ? (this.statuses[conversationId] ?? emptyConversationStatus)
@@ -87,6 +162,7 @@ export class ACPConversationStatusRepositoryWriter {
       liveStatus?: ACPConversationLiveStatus;
     }[],
   ): void {
+    if (this.owned) return;
     this.remoteStatuses.clear();
     for (const session of sessions) {
       if (!session.sessionId || !session.liveStatus) continue;
@@ -101,6 +177,7 @@ export class ACPConversationStatusRepositoryWriter {
   }
 
   get hasWorkingConversation(): boolean {
+    if (this.owned) return this.ownedWorkingAgents.size > 0;
     void this.remoteStatusRevision;
     return (
       Object.values(this.statuses).some((status) => status.working) ||
@@ -109,6 +186,7 @@ export class ACPConversationStatusRepositoryWriter {
   }
 
   hasWorkingConversationForAgent(agentServer: string): boolean {
+    if (this.owned) return this.ownedWorkingAgents.has(normalizeAgentServerName(agentServer));
     void this.remoteStatusRevision;
     const prefix = `${normalizeAgentServerName(agentServer)}\0`;
     for (const [key, status] of this.remoteStatuses) {
@@ -121,6 +199,7 @@ export class ACPConversationStatusRepositoryWriter {
   }
 
   syncLiveSessions(sessions: LiveSessionStatus[]): void {
+    if (this.owned) return;
     const liveSessionKeys = new Set<string>();
 
     for (const session of sessions) {
@@ -151,12 +230,18 @@ export class ACPConversationStatusRepositoryWriter {
   }
 
   markUnread(sessionId: SessionId, agentServer: string): void {
+    if (this.owned) return;
     this.patchSessionStatus(sessionId, agentServer, { working: false, unread: true });
     this.notifications?.dismiss(sessionId, agentServer);
     void this.notifications?.show({ type: "turn_completed", sessionId, agentServer });
   }
 
   clearUnread(sessionId: SessionId, agentServer: string): void {
+    if (this.owned) {
+      const status = this.ownedStatuses.get(sessionKey(sessionId, agentServer));
+      if (status?.status.unread) this.acknowledgeRead(status);
+      return;
+    }
     this.patchSessionStatus(sessionId, agentServer, { unread: false });
     this.notifications?.dismiss(sessionId, agentServer);
   }
@@ -184,6 +269,7 @@ export class ACPConversationStatusRepositoryWriter {
   }
 
   markWaitingForUser(params: NotificationShowParams): void {
+    if (this.owned) return;
     this.patchSessionStatus(params.sessionId, params.agentServer, {
       waitingForUser: true,
       unread: true,
@@ -192,12 +278,27 @@ export class ACPConversationStatusRepositoryWriter {
   }
 
   clearWaitingForUser(sessionId: SessionId, agentServer: string): void {
+    if (this.owned) return;
     this.patchSessionStatus(sessionId, agentServer, { waitingForUser: false });
     this.notifications?.dismiss(sessionId, agentServer);
   }
 
   publicAPI(): ACPConversationStatusRepository {
     return this as ACPConversationStatusRepository;
+  }
+
+  private acknowledgeRead({ conversationId, unreadThrough }: OwnedStatus): void {
+    if (!this.owned || (this.readInFlight.get(conversationId) ?? 0) >= unreadThrough) return;
+    this.readInFlight.set(conversationId, unreadThrough);
+    void this.owned
+      .markRead(conversationId, unreadThrough)
+      .then(() => this.owned?.refresh())
+      .catch((error) => console.debug("acp: mark read failed", error))
+      .finally(() => {
+        if (this.readInFlight.get(conversationId) === unreadThrough) {
+          this.readInFlight.delete(conversationId);
+        }
+      });
   }
 
   private patchSessionStatus(
@@ -228,8 +329,9 @@ export { getACPConversationStatusContext };
 
 export function setACPConversationStatusContext(
   notifications?: NotificationRepository,
+  owned?: Pick<OwnedOverview, "markRead" | "refresh">,
 ): ACPConversationStatusRepositoryWriter {
-  const repo = new ACPConversationStatusRepositoryWriter(notifications);
+  const repo = new ACPConversationStatusRepositoryWriter(notifications, owned);
   setACPConversationStatusRepositoryContext(repo.publicAPI());
   return repo;
 }

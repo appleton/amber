@@ -65,6 +65,10 @@ export type { WsRpcStatus as ConnectionStatus, StaleSession };
 const UNRENDERED_ON_MOBILE = new Set(["camber/localInference/didChange"]);
 
 export interface RemoteHostCallbacks {
+  // The authenticated document or a previously verified offline legacy boot
+  // can mount immediately. A fresh ticket must match before the outbox flushes.
+  legacyBootstrap?: boolean;
+  onConversationStoreChanged?: () => void;
   onStatusChange?: (status: WsRpcStatus) => void;
   // On each socket open, the runtime can select the negotiated driver and
   // re-subscribe using its materialized state. Undefined denotes legacy mode.
@@ -99,12 +103,21 @@ export class RemoteHost {
   #pendingWebviewCalls = new Map<string, PendingWebviewCall>();
   #callbacks: RemoteHostCallbacks;
   #everOpened = false;
+  #connected = false;
   #probing = false;
   #deviceId: string | null = null;
   #gate: SessionStreamGate;
   #openWaiters: (() => void)[] = [];
   #recovering: Promise<SessionRecovery> | null = null;
   #authExpiredFired = false;
+  #modeSelected = false;
+  #runtimeRequestedCapability = false;
+  #socketGeneration = 0;
+  #bootstrapError?: Error;
+  #resolveBootstrap!: () => void;
+  #bootstrap = new Promise<void>((resolve) => {
+    this.#resolveBootstrap = resolve;
+  });
   #conversationCapability?: OwnedConversationCapability;
   // Live helper-side terminals this client is subscribed to. lastSeq is the
   // absolute output byte offset already forwarded to the webview, used to
@@ -113,6 +126,10 @@ export class RemoteHost {
 
   constructor(callbacks: RemoteHostCallbacks = {}) {
     this.#callbacks = callbacks;
+    if (callbacks.legacyBootstrap) {
+      this.#modeSelected = true;
+      this.#resolveBootstrap();
+    }
     this.#gate = new SessionStreamGate({
       onStale: (session) => this.#callbacks.onStaleSessions?.([session]),
       ownDeviceId: () => this.#deviceId,
@@ -131,6 +148,13 @@ export class RemoteHost {
     void this.#loadDeviceId();
   }
 
+  async getConversationCapability(): Promise<OwnedConversationCapability | undefined> {
+    this.#runtimeRequestedCapability = true;
+    await this.#bootstrap;
+    if (this.#bootstrapError) throw this.#bootstrapError;
+    return this.#conversationCapability;
+  }
+
   async #loadDeviceId(): Promise<void> {
     if (this.#deviceId !== null) return;
     try {
@@ -146,7 +170,18 @@ export class RemoteHost {
 
   #handleStatusChange(status: WsRpcStatus) {
     this.#callbacks.onStatusChange?.(status);
+    this.#socketGeneration++;
+    if (
+      this.#connected &&
+      status === "closed" &&
+      this.#conversationCapability &&
+      this.#runtimeRequestedCapability
+    ) {
+      void this.#callWebview("conversationDisconnected", [], () => !this.#connected);
+    }
+    this.#connected = status === "open";
     if (status !== "open") return;
+    this.#resolveBootstrap();
     this.#callbacks.onConversationCapability?.(this.#conversationCapability);
     const waiters = this.#openWaiters;
     this.#openWaiters = [];
@@ -155,7 +190,17 @@ export class RemoteHost {
       this.#everOpened = true;
       return;
     }
-    void this.#resyncAfterReconnect();
+    const generation = this.#socketGeneration;
+    if (this.#conversationCapability && this.#runtimeRequestedCapability) {
+      // This socket has its own authenticated ticket and no subscriptions.
+      // A view that is still mounting can receive this after ready.
+      void this.#callWebview(
+        "conversationResyncRequired",
+        [{}],
+        () => this.#socketGeneration === generation,
+      );
+    }
+    void this.#resyncAfterReconnect(generation);
   }
 
   // iOS kills background sockets (often without a close event), so treat every
@@ -207,7 +252,7 @@ export class RemoteHost {
     return recovery;
   }
 
-  async #resyncAfterReconnect() {
+  async #resyncAfterReconnect(generation: number) {
     // Re-check auth first: the session cookie may have expired (helper
     // restart, 12h TTL) while we were offline. An expired cookie recovers in
     // place with the device token — never with a page reload, which would
@@ -224,9 +269,12 @@ export class RemoteHost {
       // Network flaked again; the next reconnect will retry the whole path.
       return;
     }
-    const staleSessions = await this.#resumeSessions();
+    const isCurrent = () => this.#socketGeneration === generation;
+    if (!isCurrent()) return;
+    const staleSessions = this.#conversationCapability ? [] : await this.#resumeSessions();
+    if (!isCurrent()) return;
     await this.#reattachTerminals();
-    this.#callbacks.onReconnected?.(staleSessions);
+    if (isCurrent()) this.#callbacks.onReconnected?.(staleSessions);
   }
 
   // Re-subscribe to the helper-side terminals after a reconnect (the helper
@@ -311,10 +359,27 @@ export class RemoteHost {
       conversationCapability?: unknown;
     };
     try {
-      this.#conversationCapability = readOwnedConversationCapability(conversationCapability);
+      const capability = readOwnedConversationCapability(conversationCapability);
+      if (this.#modeSelected && capability?.storeId !== this.#conversationCapability?.storeId) {
+        // A running shell and its pending commands belong to exactly one store.
+        const error = new Error("Conversation store changed; reload required");
+        this.#bootstrapError = error;
+        this.#resolveBootstrap();
+        this.#rpc.close(error);
+        this.#callbacks.onConversationStoreChanged?.();
+        throw error;
+      }
+      this.#modeSelected = true;
+      this.#conversationCapability = capability;
+      // Legacy startup can queue its normal requests during the WS upgrade.
+      if (!capability) this.#resolveBootstrap();
     } catch (error) {
-      if (error instanceof RemoteRpcError)
+      if (error instanceof RemoteRpcError) {
+        this.#rpc.close(error);
+        this.#bootstrapError = error;
+        this.#resolveBootstrap();
         this.#callbacks.onConversationCompatibilityError?.(error);
+      }
       throw error;
     }
     const wsProto = location.protocol === "https:" ? "wss" : "ws";
@@ -392,10 +457,12 @@ export class RemoteHost {
           return await this.#rpc.callOnOpenSocket(rpcMethod, args[1]);
         }
         if (rpcMethod === "camber/acp/session/prompt") {
+          if (this.#conversationCapability)
+            throw new Error("Legacy prompt unavailable in owned mode");
           return await this.#promptWithRetry(args[1]);
         }
         const result = await this.#rpc.call(rpcMethod, args[1]);
-        if (rpcMethod === "camber/acp/session/load") {
+        if (!this.#conversationCapability && rpcMethod === "camber/acp/session/load") {
           this.#applyLoadCursor(args[1], result);
         }
         return result;
@@ -628,7 +695,18 @@ export class RemoteHost {
     // without touching this file, unless its surface is deliberately not
     // rendered on mobile (see UNRENDERED_ON_MOBILE).
     switch (method) {
+      case OWNED_DELIVERY_METHOD:
+        if (this.#conversationCapability) {
+          void this.#callWebview("conversationDidAppend", [params], isCurrent);
+        }
+        return;
       case "camber/jsonrpc/notify": {
+        if (this.#conversationCapability) {
+          // Live host notifications include endpoint-specific login progress.
+          // Conversation output itself arrives through didAppend.
+          void this.#callWebview("jsonrpcNotify", [params], isCurrent);
+          return;
+        }
         const admitted = this.#gate.admit(params);
         if (admitted === null) {
           // Not a stamped session event (load replay, config probes, other
@@ -668,11 +746,11 @@ export class RemoteHost {
       console.debug("remoteHost: unhandled helper notification", method);
       return;
     }
-    if (method === OWNED_DELIVERY_METHOD && !this.#conversationCapability) return;
+
     void this.#callWebview(
       command,
       [params],
-      method === OWNED_DELIVERY_METHOD ? isCurrent : undefined,
+      method.startsWith("camber/conversation/") ? isCurrent : undefined,
     );
   }
 

@@ -17,6 +17,8 @@ export interface ConversationOpen {
   /** @minLength 1 */
   cwd?: string;
   /** @minLength 1 */
+  discoveredSessionId?: string;
+  /** @minLength 1 */
   expectedDraftAgentServer?: string;
   intent: ConversationOpenIntent;
   setup?: ConversationDraftSetup;

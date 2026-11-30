@@ -351,7 +351,7 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 		if c.ctx.Err() != nil {
 			return true, nil, conversationError(methods.ConversationReasonNotFound)
 		}
-		c.visible = p.Visible
+		c.visible, c.focused = p.Visible, p.Focused
 		return true, methods.ConversationEmpty{}, c.publish(ctx, p.Visible)
 	case methods.ConversationActivateSubscriptionMethod:
 		p, err := decodeDesktop[methods.ConversationActivateSubscription](req.Params)
@@ -503,7 +503,7 @@ func (h *CamberHandler) commandSource(ctx context.Context, method string, params
 			return h.globalSource(ctx, endpoint, principal, instance, ""), nil
 		}
 	}
-	if strings.HasPrefix(method, "camber/conversation/agent/") || strings.HasPrefix(method, "camber/conversation/debug/") || method == methods.ACPReadQuotaMethod || ownedAgentSettingMethod(method) {
+	if (id == "" && (method == methods.ConversationMCPChangeMethod || method == methods.ConversationMCPSettingsMethod)) || strings.HasPrefix(method, "camber/conversation/agent/") || strings.HasPrefix(method, "camber/conversation/debug/") || method == methods.ACPReadQuotaMethod || ownedAgentSettingMethod(method) {
 		var p methods.ACPAgentServerParams
 		if json.Unmarshal(params, &p) != nil {
 			return ownedwriter.Source{}, primaryInvalid()
@@ -517,7 +517,7 @@ func (h *CamberHandler) commandSource(ctx context.Context, method string, params
 	c, err := h.acpNavHandler.ControlConversation(ctx, id)
 	if err != nil && method == methods.ConversationOpenMethod {
 		p, err := decodeDesktop[methods.ConversationOpen](params)
-		if err == nil && p.Intent == "draft" && p.AgentServer != nil {
+		if err == nil && (p.Intent == "draft" || p.Intent == "inspect" && p.DiscoveredSessionID != nil) && p.AgentServer != nil {
 			c = methods.ACPNavConversation{ID: id, AgentServer: *p.AgentServer, WorkspacePath: "CHAT"}
 			if p.Workspace != nil && *p.Workspace != "" {
 				c.WorkspacePath = *p.Workspace
@@ -778,7 +778,7 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 		if err := json.Unmarshal(r.Params, &p); err != nil {
 			return nil, err
 		}
-		err = sessions.RenewVisibility(ctx, p.ConversationID, p.Claim, p.Visible)
+		err = sessions.RenewVisibility(ctx, p.ConversationID, p.Claim, p.Visible, p.Focused)
 		if err != nil {
 			return nil, err
 		}
@@ -788,7 +788,12 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 		if err != nil {
 			return nil, err
 		}
-		out, err := sessions.Open(ctx, p, target.ConversationID)
+		var out methods.ConversationOpenResult
+		if p.DiscoveredSessionID != nil {
+			out, err = sessions.InspectDiscovered(ctx, p)
+		} else {
+			out, err = sessions.Open(ctx, p, target.ConversationID)
+		}
 		if err != nil {
 			return nil, conversationReadError(err)
 		}
@@ -1001,7 +1006,7 @@ func (h *CamberHandler) subscribeDesktop(ctx context.Context, p methods.Conversa
 		if err != nil {
 			return err
 		}
-		raw, err := json.Marshal(writerPresence{p.ConversationID, token, visible})
+		raw, err := json.Marshal(writerPresence{p.ConversationID, token, visible, c.focused})
 		if err != nil {
 			return err
 		}
@@ -1048,12 +1053,14 @@ type writerPresence struct {
 	ConversationID string
 	Claim          string
 	Visible        bool
+	Focused        bool
 }
 
 type desktopClaim struct {
 	mu      sync.Mutex
 	ctx     context.Context
 	visible bool
+	focused bool
 	publish func(context.Context, bool) error
 }
 

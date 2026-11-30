@@ -148,3 +148,173 @@ it("reattaches a fresh subscription after helper restart without retrying an old
   expect(invoke.mock.calls.some(([, args]) => args?.id === 17)).toBe(false);
   window.dispatchEvent(new Event("pagehide"));
 });
+
+it("delivers to concurrent desktop and phone views and fences the old desktop channel on cold reload", async () => {
+  const { RemoteHost } = await import("@camber/remote-client");
+  const cap = {
+    protocolVersion: 2,
+    mode: "owned",
+    storeId: "15e1913d-435d-4171-993b-53936f80fd70",
+  };
+  let endpoint = 0;
+  const channels: ((payload: unknown) => void)[] = [];
+  invoke.mockImplementation(async (command, args) => {
+    if (command === ready) {
+      if (args) channels.push(args.channel.onmessage);
+      else endpoint++;
+      return { endpoint: String(endpoint), capability: cap };
+    }
+    if (args?.method === subscribe) return { events: [], headSeq: 0 };
+    return {};
+  });
+  let phoneSocket!: Socket;
+  class Socket {
+    static OPEN = 1;
+    readyState = 1;
+    onopen?: () => void;
+    onmessage?: (event: { data: string }) => void;
+    constructor() {
+      phoneSocket = this;
+    }
+  }
+  vi.stubGlobal("WebSocket", Socket);
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ ticket: "paired", conversationCapability: cap }),
+  );
+  try {
+    const phone = new RemoteHost();
+    const phoneCommands: unknown[] = [];
+    phone.webviewRpcListener.addEventListener("message", ({ data }) => {
+      phoneCommands.push(data.payload);
+      phone.webviewResponseHandler(data.command, { requestId: data.requestId });
+    });
+    await vi.waitFor(() => expect(phoneSocket?.onopen).toBeDefined());
+    phoneSocket.onopen!();
+    await phone.handleHostRequest("ready", []);
+    async function loadDesktop() {
+      vi.resetModules();
+      const { DesktopHost, markHelperNotificationBridgeReady, createWebviewResponseSender } =
+        await import("./host");
+      const respond = createWebviewResponseSender();
+      const deliveries: unknown[] = [];
+      const host = new DesktopHost(state, ({ command, requestId, payload }) => {
+        deliveries.push(payload);
+        respond(command, { requestId });
+      });
+      host.ready();
+      expect(await markHelperNotificationBridgeReady()).toEqual(cap);
+      return { host, deliveries };
+    }
+    const desktop = await loadDesktop();
+    const method = "camber/conversation/didAppend";
+    const event = {
+      conversationId: "chat",
+      seq: 1,
+      kind: "turnStarted",
+      at: "2026-01-02T09:00:00Z",
+      data: { turnId: "turn" },
+    };
+    const primary = { subscriptionId: "primary", event };
+    const paired = { subscriptionId: "paired", event };
+    const batch = { id: 9, notifications: [{ method, params: primary }] };
+    channels[0]!(batch);
+    phoneSocket.onmessage!({ data: JSON.stringify({ method, params: paired }) });
+    await vi.waitFor(() => expect(desktop.deliveries).toEqual([[primary]]));
+    expect(phoneCommands).toEqual([[paired]]);
+    window.dispatchEvent(new Event("pagehide"));
+    const cold = await loadDesktop();
+    channels[0]!(batch);
+    await cold.host.jsonrpc(subscribe, {
+      conversationId: "chat",
+      subscriptionId: "new",
+      storeId: cap.storeId,
+      afterSeq: 0,
+    });
+    expect(invoke).toHaveBeenCalledWith("helper_jsonrpc", {
+      method: subscribe,
+      endpoint: "2",
+      params: { conversationId: "chat", subscriptionId: "new", storeId: cap.storeId, afterSeq: 0 },
+    });
+    expect(cold.deliveries).toEqual([]);
+    expect(desktop.deliveries).toEqual([[primary]]);
+    expect(phoneCommands).toEqual([[paired]]);
+  } finally {
+    window.dispatchEvent(new Event("pagehide"));
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reconnects an idle native endpoint and wakes overview even without a session subscription", async () => {
+  const { DesktopHost, markHelperNotificationBridgeReady, createWebviewResponseSender } =
+    await import("./host");
+  const response = createWebviewResponseSender();
+  const commands: string[] = [];
+  const host = new DesktopHost(state, ({ command, requestId }) => {
+    commands.push(command);
+    response(command, { requestId });
+  });
+  let generation = 0;
+  let deliver!: (payload: unknown) => void;
+  const capability = {
+    protocolVersion: 2,
+    mode: "owned",
+    storeId: "15e1913d-435d-4171-993b-53936f80fd70",
+  };
+  invoke.mockImplementation(async (command, args) => {
+    if (command === ready) {
+      if (args?.channel) deliver = args.channel.onmessage;
+      else generation++;
+      return { endpoint: String(generation), capability };
+    }
+    return {};
+  });
+  host.ready();
+  vi.useFakeTimers();
+  try {
+    await markHelperNotificationBridgeReady();
+    deliver({ closed: true });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(commands).toEqual(["conversationDisconnected", "conversationResyncRequired"]);
+    expect(generation).toBe(2);
+    expect(
+      invoke.mock.calls.filter(([, args]) => args?.method?.startsWith("camber/conversation/")),
+    ).toEqual([]);
+    deliver({ closed: true });
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(generation).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("selects the owned shell before attach while fencing requests until the endpoint is ready", async () => {
+  const { DesktopHost, markHelperNotificationBridgeReady } = await import("./host");
+  const host = new DesktopHost(state, vi.fn());
+  const mode = {
+    capability: { mode: "owned", protocolVersion: 2, storeId: "store" },
+    endpoint: "7",
+  };
+  let complete!: (mode: unknown) => void;
+  invoke.mockImplementation(async (command, args) => {
+    if (command === ready && !args) return mode;
+    if (command === ready)
+      return new Promise((resolve) => {
+        complete = resolve;
+      });
+    return {};
+  });
+  const selected = vi.fn();
+  const attached = markHelperNotificationBridgeReady(selected);
+  await vi.waitFor(() => expect(selected).toHaveBeenCalledWith(mode.capability));
+  const read = host.jsonrpc("camber/conversation/overview", {});
+  expect(invoke.mock.calls.filter(([command]) => command === "helper_jsonrpc")).toHaveLength(0);
+  complete(mode);
+  await attached;
+  await read;
+  expect(invoke).toHaveBeenCalledWith("helper_jsonrpc", {
+    method: "camber/conversation/overview",
+    params: {},
+    endpoint: "7",
+  });
+});

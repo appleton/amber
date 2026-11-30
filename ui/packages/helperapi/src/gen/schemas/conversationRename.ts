@@ -4,7 +4,7 @@
  * camber helper
  * OpenAPI spec version: 0.1.0
  */
-import type { ConversationBindingIdentity } from "./conversationBindingIdentity";
+import type { ConversationRenameExpectedBinding } from "./conversationRenameExpectedBinding";
 
 export interface ConversationRename {
   /** A URL to the JSON Schema for this object. */
@@ -13,7 +13,9 @@ export interface ConversationRename {
   commandId: string;
   /** @minLength 1 */
   conversationId: string;
-  expectedBinding: ConversationBindingIdentity;
+  expectedBinding: ConversationRenameExpectedBinding;
+  /** @minLength 1 */
+  expectedSessionId?: string;
   /** @minLength 1 */
   title: string;
 }

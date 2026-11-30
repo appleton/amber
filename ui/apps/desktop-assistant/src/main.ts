@@ -630,6 +630,18 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     return result;
   };
 
+  type Capability = NonNullable<Awaited<ReturnType<typeof markHelperNotificationBridgeReady>>>;
+  let negotiated: ((mode: Capability | undefined) => void) | undefined;
+  let failed: ((error: unknown) => void) | undefined;
+  const selected = desktopSettings.awaitOwnedHelper
+    ? new Promise<Capability>((resolve, reject) => {
+        negotiated = (mode) =>
+          mode
+            ? resolve(mode)
+            : reject(new Error("Owned helper did not negotiate a conversation endpoint"));
+        failed = reject;
+      })
+    : undefined;
   void listen<HelperJsonRpcNotificationBatchEvent>(
     HELPER_JSONRPC_NOTIFICATION_BATCH_EVENT,
     (event) => {
@@ -645,8 +657,9 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
         });
     },
   )
-    .then(() => markHelperNotificationBridgeReady())
+    .then(() => markHelperNotificationBridgeReady(negotiated))
     .catch((error) => {
+      failed?.(error);
       console.error("Unable to initialize helper notification bridge", error);
     });
 
@@ -721,13 +734,16 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     },
   };
 
-  await init();
+  let conversationCapability: Capability | undefined;
+  if (selected) [, conversationCapability] = await Promise.all([init(), selected]);
+  else await init();
   logStartupDiagnostic("start.mounting");
   let conversationsActive = false;
   let waitingToApply = false;
   mount(DesktopPanel, {
     target,
     props: {
+      ...(conversationCapability && { conversationCapability }),
       rpcHostRequestHandler,
       rpcWebViewResponseHandler,
       initialState,

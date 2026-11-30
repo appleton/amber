@@ -8,6 +8,7 @@
 export interface ConversationAck {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  archivedIds?: string[];
   commandId: string;
   seq: number;
 }

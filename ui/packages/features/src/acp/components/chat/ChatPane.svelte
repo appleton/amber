@@ -699,7 +699,7 @@
     const agentServer = chatSession.sessionAgentServer;
     if (!sessionId || !agentServer) return;
     if (!markReadWhenVisible) return;
-    if (!editorFocusedForViewState) return;
+    if (!editorFocusedForViewState || acp.agents.ownedServices) return;
     untrack(() => {
       const summary = conversations.getSession(sessionId, agentServer);
       if (summary) acp.clearDescendantUnread(summary.id, conversations.sessions);
@@ -717,7 +717,7 @@
     const agentServer = chatSession.sessionAgentServer;
     if (!sessionId || !agentServer) return;
     if (!markReadWhenVisible) return;
-    if (!editorFocusedForViewState) return;
+    if (!editorFocusedForViewState || acp.agents.ownedServices) return;
     reportConversationViewState({ sessionId, agentServer, active: true });
     return () => reportConversationViewState({ sessionId, agentServer, active: false });
   });

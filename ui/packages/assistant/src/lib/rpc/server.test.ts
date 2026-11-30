@@ -8,7 +8,7 @@ import {
 
 describe("client", () => {
   let server: WebviewRPCServer;
-  let conversationStream: { conversationDidAppend: Mock; conversationResyncRequired: Mock };
+  let conversationStream: Record<keyof NonNullable<WebviewRPCServer["conversationStream"]>, Mock>;
   let addEventListener: Mock;
   let removeEventListener: Mock;
   let send: MockInstance<WebViewRPCResponseSender>;
@@ -23,7 +23,14 @@ describe("client", () => {
   };
 
   beforeEach(async () => {
-    conversationStream = { conversationDidAppend: vi.fn(), conversationResyncRequired: vi.fn() };
+    conversationStream = {
+      conversationDisconnected: vi.fn(),
+      conversationOverviewDidChange: vi.fn(),
+      conversationDebugDidChange: vi.fn(),
+      conversationAgentDidChange: vi.fn(),
+      conversationDidAppend: vi.fn(),
+      conversationResyncRequired: vi.fn(),
+    };
     addEventListener = vi.fn();
     removeEventListener = vi.fn();
     acpTransport = { receive: vi.fn() };

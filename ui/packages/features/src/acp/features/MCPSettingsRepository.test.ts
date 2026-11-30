@@ -58,6 +58,29 @@ describe("ACPMCPSettingsRepositoryWriter", () => {
     vi.restoreAllMocks();
   });
 
+  it.each(["legacy", "owned"])(
+    "%s displays the active session's server settings and custom-server policy",
+    async (driver) => {
+      const snapshot = {
+        mcpServers: [createMockServer()],
+        allowCustomMCPServers: true,
+        hasLocalMCPServers: false,
+        localMCPServerNames: [],
+      };
+      const agents =
+        driver === "owned"
+          ? { ownedServices: { mcpSettings: vi.fn().mockResolvedValue(snapshot) } }
+          : {};
+      rawACPHostRpc.jsonrpc.mockResolvedValue(snapshot);
+      const repo = new ACPMCPSettingsRepositoryWriter(createACPContext({ agents }), {
+        getActiveSession: () => ({ agentServer: "pool", sessionId: "s", conversationId: "nav" }),
+      });
+      await repo.fetchSettings();
+      expect(repo.servers).toEqual(snapshot.mcpServers);
+      expect(repo.activeSessionAllowsCustomMCPServers()).toBe(true);
+    },
+  );
+
   it("uses the active ACP session when one is available", async () => {
     const repo = new ACPMCPSettingsRepositoryWriter(createACPContext(), {
       getActiveSession: () => ({ agentServer: "pool", sessionId: "session-1" }),

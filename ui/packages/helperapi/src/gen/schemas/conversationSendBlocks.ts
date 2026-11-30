@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { ConversationContentBlock } from "./conversationContentBlock";
+import type { ConversationDraftConfig } from "./conversationDraftConfig";
 import type { ConversationNewSessionMeta } from "./conversationNewSessionMeta";
 import type { ConversationSendBlocksDispatch } from "./conversationSendBlocksDispatch";
 
@@ -19,6 +20,7 @@ export interface ConversationSendBlocks {
   /** @minLength 1 */
   cwd?: string;
   dispatch: ConversationSendBlocksDispatch;
+  draftConfig?: ConversationDraftConfig;
   itemId?: string;
   newSessionMeta?: ConversationNewSessionMeta;
   /** @minLength 1 */

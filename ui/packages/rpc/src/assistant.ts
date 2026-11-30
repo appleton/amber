@@ -21,6 +21,10 @@ import type {
  * assistant instance
  */
 export interface Assistant {
+  conversationDisconnected(): void;
+  conversationOverviewDidChange(params: { revision: number }): void;
+  conversationAgentDidChange(params: { agentServer: string; revision: number }): void;
+  conversationDebugDidChange(params: { captureId: string; revision: number }): void;
   conversationDidAppend(params: { subscriptionId: string; event: ConversationEventV2 }): void;
   conversationResyncRequired(params: { subscriptionId?: string }): void;
   elicitation(params: ACPElicitationParams): Promise<ACPElicitationOutput>;
@@ -114,6 +118,9 @@ export function isError(m: AssistantResponse | AssistantError): m is AssistantEr
 // as explicit cases BEFORE consulting the table. VS Code routes helper
 // notifications in its extension process instead (see acpChatPanels.ts).
 export const HELPER_NOTIFICATION_WEBVIEW_COMMANDS = {
+  "camber/conversation/overviewDidChange": "conversationOverviewDidChange",
+  "camber/conversation/agent/didChange": "conversationAgentDidChange",
+  "camber/conversation/debug/didChange": "conversationDebugDidChange",
   "camber/conversation/didAppend": "conversationDidAppend",
   "camber/primary/resync": "conversationResyncRequired",
   "camber/jsonrpc/notify": "jsonrpcNotify",

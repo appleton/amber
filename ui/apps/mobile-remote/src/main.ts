@@ -70,7 +70,22 @@ function mountPairScreen() {
   });
 }
 
-async function mountApp() {
+const LEGACY_BOOTSTRAP_KEY = "camber.remote.legacyBootstrap";
+
+// Same-origin navigation metadata is available even if the next API request
+// fails. Older helpers omit it and negotiate on the authenticated ticket.
+function documentSelectsLegacy(): boolean {
+  const navigation = performance.getEntriesByType?.("navigation")[0] as
+    | PerformanceNavigationTiming
+    | undefined;
+  return (
+    navigation?.serverTiming?.some(
+      (entry) => entry.name === "camberConversation" && entry.description === "legacy",
+    ) ?? false
+  );
+}
+
+async function mountApp(offline: boolean) {
   let themePreference = loadMobileSettings().theme;
   const resolvedTheme = applyMobileTheme(themePreference);
 
@@ -135,7 +150,22 @@ async function mountApp() {
     .catch(() => {});
 
   const connectionPill = createConnectionPill();
+  let mounted = false;
   const host = new RemoteHost({
+    legacyBootstrap:
+      documentSelectsLegacy() || (offline && localStorage.getItem(LEGACY_BOOTSTRAP_KEY) === "1"),
+    onConversationCapability: (capability) => {
+      if (capability) localStorage.removeItem(LEGACY_BOOTSTRAP_KEY);
+      else localStorage.setItem(LEGACY_BOOTSTRAP_KEY, "1");
+    },
+    onConversationStoreChanged: () => {
+      localStorage.removeItem(LEGACY_BOOTSTRAP_KEY);
+      window.location.reload();
+    },
+    onConversationCompatibilityError: (error) => {
+      if (mounted) window.location.reload();
+      else target!.textContent = error.message;
+    },
     onStatusChange: (status) => {
       connectionPill(status);
       hostStatus.connected = status === "open";
@@ -178,9 +208,17 @@ async function mountApp() {
   });
 
   await init();
+  let conversationCapability;
+  try {
+    conversationCapability = await host.getConversationCapability();
+  } catch {
+    // The compatibility handler has already shown the helper's update message.
+    return;
+  }
   mount(MobilePanel, {
     target: target!,
     props: {
+      ...(conversationCapability && { conversationCapability }),
       rpcHostRequestHandler: host.handleHostRequest,
       rpcWebViewResponseHandler: host.webviewResponseHandler,
       webviewRpcListener: host.webviewRpcListener,
@@ -199,6 +237,7 @@ async function mountApp() {
       },
     },
   });
+  mounted = true;
 }
 
 void (async () => {
@@ -226,5 +265,5 @@ void (async () => {
   // "offline" mounts the app too: the cookie may be perfectly valid and the
   // socket layer owns reconnection (with its status pill). Showing the
   // pairing screen during a network blip would be wrong on both counts.
-  await mountApp();
+  await mountApp(state === "offline");
 })();

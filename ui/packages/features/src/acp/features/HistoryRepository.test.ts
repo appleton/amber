@@ -105,9 +105,50 @@ function agentListWith(
   return { sessions, failures: [], listedServers: completeServers, completeServers };
 }
 
-describe("AggregatedSessionListSource", () => {
+describe.each(["legacy", "owned"] as const)("%s AggregatedSessionListSource", (driver) => {
+  type Args = ConstructorParameters<typeof AggregatedSessionListSource>;
+  function sourceFor(
+    names: Args[0],
+    connect: Extract<Args[1], Function>,
+    capabilities: NonNullable<Args[2]>,
+    options?: Args[3],
+  ) {
+    if (driver === "legacy")
+      return new AggregatedSessionListSource(names, connect, capabilities, options);
+    return new AggregatedSessionListSource(
+      names,
+      {
+        history: async ({ agentServer, ...params }) => {
+          if (!capabilities(agentServer)?.agentCapabilities?.sessionCapabilities?.list)
+            return { sessions: [], complete: false, revision: 1 };
+          const connection = await connect(agentServer);
+          if (!connection) return { sessions: [], complete: false, revision: 1 };
+          const page = await connection.listSessions(params);
+          const sessions = page.sessions.map(({ sessionId, cwd, title, updatedAt, _meta }) => ({
+            sessionId,
+            cwd,
+            title: title ?? undefined,
+            updatedAt: updatedAt ?? undefined,
+            _meta: _meta ?? undefined,
+          }));
+          return {
+            sessions,
+            nextCursor: sessions.length ? (page.nextCursor ?? undefined) : undefined,
+            complete: !page.nextCursor,
+            revision: 1,
+          };
+        },
+      },
+      undefined,
+      options,
+    );
+  }
   it("loads and normalizes ACP sessions", async () => {
-    const source = defaultListSource();
+    const source = sourceFor(
+      () => [DEFAULT_AGENT_SERVER],
+      async () => mockConnection(),
+      () => listableCapabilities,
+    );
     const { sessions, failures, completeServers } = await source.list("/workspace");
 
     expect(failures).toEqual([]);
@@ -140,7 +181,7 @@ describe("AggregatedSessionListSource", () => {
   it("skips servers that do not advertise session/list", async () => {
     const listable = mockConnection();
     const unlistable = mockConnection();
-    const source = new AggregatedSessionListSource(
+    const source = sourceFor(
       () => [DEFAULT_AGENT_SERVER, "echo"],
       async (agentServer) => (agentServer === DEFAULT_AGENT_SERVER ? listable : unlistable),
       (agentServer) =>
@@ -164,7 +205,7 @@ describe("AggregatedSessionListSource", () => {
     const broken = mockConnection({
       listSessions: vi.fn().mockRejectedValue(new Error("not authenticated")),
     } as Partial<ClientSideConnection>);
-    const source = new AggregatedSessionListSource(
+    const source = sourceFor(
       () => [DEFAULT_AGENT_SERVER, "flaky"],
       async (agentServer) => (agentServer === DEFAULT_AGENT_SERVER ? healthy : broken),
       () => listableCapabilities,
@@ -184,7 +225,7 @@ describe("AggregatedSessionListSource", () => {
     const hung = {
       listSessions: vi.fn().mockReturnValue(new Promise(() => {})),
     } as unknown as ClientSideConnection;
-    const source = new AggregatedSessionListSource(
+    const source = sourceFor(
       () => [DEFAULT_AGENT_SERVER],
       async () => hung,
       () => listableCapabilities,
@@ -203,7 +244,7 @@ describe("AggregatedSessionListSource", () => {
     const listSessions = vi
       .fn()
       .mockImplementation(() => new Promise((resolve) => (resolveHung = resolve)));
-    const source = new AggregatedSessionListSource(
+    const source = sourceFor(
       () => [DEFAULT_AGENT_SERVER],
       async () => ({ listSessions }) as unknown as ClientSideConnection,
       () => listableCapabilities,
@@ -234,7 +275,7 @@ describe("AggregatedSessionListSource", () => {
       .mockResolvedValueOnce({
         sessions: [{ sessionId: "s-2", cwd: "/workspace" }],
       });
-    const source = new AggregatedSessionListSource(
+    const source = sourceFor(
       () => [DEFAULT_AGENT_SERVER],
       async () => ({ listSessions }) as unknown as ClientSideConnection,
       () => listableCapabilities,
@@ -253,7 +294,7 @@ describe("AggregatedSessionListSource", () => {
       sessions: [{ sessionId: "s-1", cwd: "/workspace" }],
       nextCursor: "more",
     });
-    const source = new AggregatedSessionListSource(
+    const source = sourceFor(
       () => [DEFAULT_AGENT_SERVER],
       async () => ({ listSessions }) as unknown as ClientSideConnection,
       () => listableCapabilities,
@@ -272,7 +313,7 @@ describe("AggregatedSessionListSource", () => {
       sessions: [],
       nextCursor: "always-more",
     });
-    const source = new AggregatedSessionListSource(
+    const source = sourceFor(
       () => [DEFAULT_AGENT_SERVER],
       async () => ({ listSessions }) as unknown as ClientSideConnection,
       () => listableCapabilities,
@@ -291,7 +332,7 @@ describe("AggregatedSessionListSource", () => {
       sessions: [{ sessionId: `s-${page}`, cwd: "/workspace" }],
       nextCursor: `page-${(page += 1)}`,
     }));
-    const source = new AggregatedSessionListSource(
+    const source = sourceFor(
       () => [DEFAULT_AGENT_SERVER],
       async () => ({ listSessions }) as unknown as ClientSideConnection,
       () => listableCapabilities,
@@ -312,7 +353,7 @@ describe("AggregatedSessionListSource", () => {
         { sessionId: "s-3", cwd: "/workspace" },
       ],
     });
-    const source = new AggregatedSessionListSource(
+    const source = sourceFor(
       () => [DEFAULT_AGENT_SERVER],
       async () => ({ listSessions }) as unknown as ClientSideConnection,
       () => listableCapabilities,

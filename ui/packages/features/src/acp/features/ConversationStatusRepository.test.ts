@@ -34,6 +34,55 @@ function syncSession(
 }
 
 describe("ACPConversationStatusRepositoryWriter", () => {
+  it.each(["legacy", "owned"])(
+    "%s projects a remote working session and clears it on settlement",
+    (driver) => {
+      const repo = new ACPConversationStatusRepositoryWriter(
+        undefined,
+        driver === "owned" ? { markRead: vi.fn(), refresh: vi.fn() } : undefined,
+      );
+      for (const working of [true, false]) {
+        if (driver === "legacy")
+          repo.syncRemoteStatuses([
+            {
+              agentServer: "agent-a",
+              sessionId: "s",
+              liveStatus: { working, waitingForUser: false, unread: false },
+            },
+          ]);
+        else
+          repo.syncOwnedOverview(
+            {
+              revision: working ? 1 : 2,
+              agentStates: [],
+              pending: [],
+              summaries: [
+                {
+                  conversationId: "a",
+                  agentServer: "agent-a",
+                  title: "Chat",
+                  binding: {
+                    legId: "leg",
+                    sessionId: "s",
+                    agentServer: "agent-a",
+                    cwd: "/",
+                    workingDirectories: ["/"],
+                  },
+                  draft: false,
+                  readOnly: false,
+                  unreadThrough: 0,
+                  liveStatus: working ? "running" : "idle",
+                },
+              ],
+            },
+            true,
+          );
+        expect(repo.hasWorkingConversationForAgent("agent-a")).toBe(working);
+        expect(repo.hasWorkingConversationForAgent("agent-b")).toBe(false);
+      }
+    },
+  );
+
   it("scopes working conversations to their agent across local and remote surfaces", () => {
     const repo = new ACPConversationStatusRepositoryWriter();
     syncSession(repo, {

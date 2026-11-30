@@ -163,6 +163,9 @@ impl DesktopSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopSettingsResponse {
+    // Boot-only hint from the same immutable process flag as helper initialize.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    await_owned_helper: Option<bool>,
     theme_preference: DesktopThemePreference,
     chat_font_size: u16,
     code_font_family: String,
@@ -343,6 +346,8 @@ pub async fn get_desktop_settings(
     // generic glyph until then. Every other caller (preferences panel, open
     // target controls mounting later) needs the icons.
     if boot == Some(true) {
+        response.await_owned_helper =
+            crate::helper::server_owned_conversations_enabled().then_some(true);
         strip_opener_icons(&mut response);
     }
     crate::startup_timing::mark("native.settingsCmdEnd");
@@ -1764,6 +1769,7 @@ fn settings_response_with_openers(
     };
 
     DesktopSettingsResponse {
+        await_owned_helper: None,
         theme_preference: settings.theme_preference,
         chat_font_size: settings.chat_font_size,
         code_font_families: code_font_families_for_setting(&settings.code_font_family),

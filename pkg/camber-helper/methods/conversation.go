@@ -118,8 +118,9 @@ type ConversationRespond struct {
 }
 
 type ConversationAck struct {
-	CommandID string `json:"commandId"`
-	Seq       int64  `json:"seq"`
+	ArchivedIDs []string `json:"archivedIds,omitempty"`
+	CommandID   string   `json:"commandId"`
+	Seq         int64    `json:"seq"`
 }
 
 // ConversationEvent stores the original notification object for kind "acp".

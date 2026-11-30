@@ -159,7 +159,9 @@ export class WsRpc {
     };
   }
 
-  close() {
+  close(reason = new Error("Connection closed")) {
+    this.#failPending(reason);
+    this.#outbox = [];
     this.#closed = true;
     if (this.#reconnectTimer != null) {
       clearTimeout(this.#reconnectTimer);
@@ -222,6 +224,7 @@ export class WsRpc {
   // frame to be flushed on the next open. It never throws, so callers awaiting
   // a response simply wait for the connection instead of erroring in a loop.
   #send(msg: object) {
+    if (this.#closed) return;
     const frame = JSON.stringify(msg);
     if (this.#ws?.readyState === WebSocket.OPEN) {
       this.#ws.send(frame);
@@ -231,6 +234,7 @@ export class WsRpc {
   }
 
   call(method: string, params: unknown): Promise<unknown> {
+    if (this.#closed) return Promise.reject(new Error("Connection closed"));
     const id = this.#nextId++;
     const promise = new Promise<unknown>((resolve, reject) => {
       this.#pending.set(id, { resolve, reject });

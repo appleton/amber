@@ -146,6 +146,7 @@ func (d *OwnedSettings) currentTarget(t *settingTarget) bool {
 			return false
 		}
 	}
+	t.open.State.Capabilities = a.state.Capabilities
 	t.view.SessionID = a.probeSession
 	return true
 }

@@ -529,3 +529,36 @@ func TestSetAutoStart(t *testing.T) {
 	assert.False(t, status.AutoStart)
 	assert.Empty(t, status.AutoStartBind)
 }
+
+func TestLegacyDocumentTiming(t *testing.T) {
+	h := newHarness(t)
+	req, err := http.NewRequest(http.MethodGet, h.http.URL+"/", nil)
+	require.NoError(t, err)
+	req.Header.Set("Sec-Fetch-Dest", "document")
+	get := func() string {
+		resp, err := h.client.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		return strings.Join(resp.Header.Values("Server-Timing"), ",")
+	}
+	assert.Empty(t, get())
+	h.pairAndLogin()
+	assert.Contains(t, get(), `camberConversation;desc="legacy"`)
+	req.Header.Set("Sec-Fetch-Dest", "script")
+	assert.Empty(t, get())
+	req.Header.Set("Sec-Fetch-Dest", "document")
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Server-Timing", "upstream")
+	}))
+	defer upstream.Close()
+	proxy := httptest.NewServer(h.server.routes("", upstream.URL))
+	defer proxy.Close()
+	req.URL, err = url.Parse(proxy.URL + "/")
+	require.NoError(t, err)
+	assert.Contains(t, get(), "upstream")
+	assert.Contains(t, get(), `camberConversation;desc="legacy"`)
+	h.server.mu.Lock()
+	h.server.pairedOwned = &pairedOwnedTransport{}
+	h.server.mu.Unlock()
+	assert.NotContains(t, get(), "camberConversation")
+}

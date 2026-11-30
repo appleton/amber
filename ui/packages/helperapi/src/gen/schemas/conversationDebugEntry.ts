@@ -14,6 +14,11 @@ export interface ConversationDebugEntry {
   error?: ConversationFailure;
   id?: unknown;
   method?: string;
+  /**
+   * @minimum 1
+   * @maximum 9007199254740991
+   */
+  ordinal?: number;
   params?: unknown;
   result?: unknown;
 }

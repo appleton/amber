@@ -54,8 +54,8 @@ func (d *OwnedSessions) OwnedCompletionViewed(id string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	now := d.now()
-	for _, until := range d.visible[id] {
-		if until.IsZero() || until.After(now) {
+	for _, lease := range d.visible[id] {
+		if lease.focused && (lease.until.IsZero() || lease.until.After(now)) {
 			return true
 		}
 	}

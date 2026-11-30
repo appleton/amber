@@ -68,6 +68,7 @@ export class CoreRuntime implements Runtime {
         : (props.repositories ??
           new Repositories({
             notifier: props.notifier,
+            conversationCapability: props.conversationCapability,
             onACPConnectionPoolReady: props.onACPConnectionPoolReady,
           }));
 
