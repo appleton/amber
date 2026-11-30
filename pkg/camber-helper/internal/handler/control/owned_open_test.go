@@ -176,6 +176,10 @@ func TestOwnedOpenDraftAndInspect(t *testing.T) {
 	draft := methods.ConversationOpen{ConversationID: "local-draft", Intent: "draft", AgentServer: &agent, Cwd: &cwd}
 	_, err = d.Open(ctx, draft, "")
 	require.NoError(t, err)
+	var updated, created string
+	require.NoError(t, db.QueryRow("SELECT updated_at,created_at FROM conversations WHERE id=?", draft.ConversationID).Scan(&updated, &created))
+	assert.NotEmpty(t, created)
+	assert.Equal(t, created, updated, "new drafts sort by creation time in the sidebar")
 	changed := draft
 	changed.Cwd = &agent
 	_, err = d.Open(ctx, changed, "")

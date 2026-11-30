@@ -101,6 +101,43 @@ func actionEvents(t *testing.T, d *OwnedSessions, after int64) []methods.Convers
 	return rows
 }
 
+func TestOwnedTurnProjectInstructionsByOrigin(t *testing.T) {
+	for _, origin := range []string{methods.PrimaryClientOrigin, "remote:phone/test", "control"} {
+		t.Run(origin, func(t *testing.T) {
+			ctx := methods.WithClientOrigin(t.Context(), origin)
+			d, a := actionFixture(t)
+			const project = "/fixture/project"
+			_, err := d.s.nav.UpsertProject(ctx, &methods.ACPNavUpsertProjectParams{Path: project}, nil)
+			require.NoError(t, err)
+			_, err = d.s.nav.SetProjectSettings(ctx, &methods.ACPNavSetProjectSettingsParams{Path: project, UserPrompt: "Project instructions"}, nil)
+			require.NoError(t, err)
+			start := actionSend("start", "first")
+			if origin != "control" {
+				start.Content = append(start.Content, methods.ConversationContentBlock{RawMessage: json.RawMessage(`{"type":"resource","resource":{"uri":"camber://host-context.md","mimeType":"text/markdown","text":"Project instructions"}}`)})
+			}
+			_, err = d.SendBlocks(ctx, start, "")
+			require.NoError(t, err)
+			first := receiveAction(t, a.prompts)
+			require.Len(t, first.Prompt, 2)
+			_, err = d.SendBlocks(ctx, actionSend("queue", "next"), "")
+			require.NoError(t, err)
+			a.finishPrompt <- nil
+			next := receiveAction(t, a.prompts)
+			if origin == "control" {
+				require.NotNil(t, first.Prompt[1].Text)
+				assert.Contains(t, first.Prompt[1].Text.Text, "Project instructions")
+				require.Len(t, next.Prompt, 2)
+				assert.Equal(t, first.Prompt[1], next.Prompt[1])
+			} else {
+				require.NotNil(t, first.Prompt[1].Resource)
+				assert.Len(t, next.Prompt, 1)
+			}
+			a.finishPrompt <- nil
+			d.s.WaitOwnedTurns()
+		})
+	}
+}
+
 func TestOwnedTurnConcurrentQueue(t *testing.T) {
 	ctx := t.Context()
 	d, a := actionFixture(t)

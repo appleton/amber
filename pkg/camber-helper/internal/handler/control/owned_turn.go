@@ -374,17 +374,21 @@ func (s *Service) launchOwnedBlocksLocked(v View, p ownedPrompt, t *ownedTurn) {
 		s.finishOwnedLocked(v, t)
 		return
 	}
-	path := v.WorkspacePath
-	if state, e := s.nav.List(ctx, &methods.ACPNavListParams{}, s.owned.g); e == nil {
-		for _, project := range state.Projects {
-			if project.Path == path && project.ParentPath != nil {
-				path = *project.ParentPath
-				break
+	// Interactive clients already construct first-send host context. Only the
+	// control CLI supplies project instructions separately on every prompt.
+	if p.origin == "control" {
+		path := v.WorkspacePath
+		if state, e := s.nav.List(ctx, &methods.ACPNavListParams{}, s.owned.g); e == nil {
+			for _, project := range state.Projects {
+				if project.Path == path && project.ParentPath != nil {
+					path = *project.ParentPath
+					break
+				}
 			}
 		}
-	}
-	if settings, e := s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: path}, s.owned.g); e == nil && strings.TrimSpace(settings.Settings.UserPrompt) != "" {
-		blocks = append(blocks, acpsdk.TextBlock("<camber-system-instructions>\n<project-instructions>\n"+settings.Settings.UserPrompt+"\n</project-instructions>\n</camber-system-instructions>"))
+		if settings, e := s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: path}, s.owned.g); e == nil && strings.TrimSpace(settings.Settings.UserPrompt) != "" {
+			blocks = append(blocks, acpsdk.TextBlock("<camber-system-instructions>\n<project-instructions>\n"+settings.Settings.UserPrompt+"\n</project-instructions>\n</camber-system-instructions>"))
+		}
 	}
 	turn := t.id
 	t.proxyID = turn

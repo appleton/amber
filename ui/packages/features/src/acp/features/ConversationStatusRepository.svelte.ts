@@ -1,10 +1,12 @@
 import type { SessionId } from "@agentclientprotocol/sdk";
 import type {
+  ConversationBinding,
   ConversationOverviewResult,
   ConversationPendingApproval,
 } from "@camber/helperapi/schemas";
 import { keyBy, mapValues } from "lodash";
 import { createContext } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
 import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "../agentServers";
 import { ownedApprovalId, type OwnedOverview } from "../owned/overview";
 import type {
@@ -60,6 +62,9 @@ export class ACPConversationStatusRepositoryWriter {
   >();
   private remoteStatusRevision = $state(0);
   private ownedStatuses = $state.raw(new Map<string, OwnedStatus>());
+  // Reading on a phone can acknowledge the shared summary before the desktop
+  // that sent the turn has displayed its completion.
+  private localCompletions = new SvelteMap<string, { legId: string; seq: number }>();
   private ownedWorkingAgents = $state.raw(new Set<string>());
   private readInFlight = new Map<string, number>();
 
@@ -83,12 +88,17 @@ export class ACPConversationStatusRepositoryWriter {
       if (working) workingAgents.add(agentServer);
       const sessionId = summary.binding?.sessionId || card?.approval.sessionId;
       if (!sessionId) continue;
+      const key = sessionKey(sessionId, agentServer);
+      const local = this.localCompletions.get(key);
+      if (local && (summary.readOnly || local.legId !== summary.binding?.legId))
+        this.localCompletions.delete(key);
+      const completion = Math.max(summary.unreadThrough, this.localCompletions.get(key)?.seq ?? 0);
       const status: ACPConversationLiveStatus = {
         working,
         waitingForUser: card !== undefined,
         unread: summary.unreadThrough > 0,
       };
-      statuses.set(sessionKey(sessionId, agentServer), {
+      statuses.set(key, {
         conversationId: summary.conversationId,
         unreadThrough: summary.unreadThrough,
         status,
@@ -102,17 +112,20 @@ export class ACPConversationStatusRepositoryWriter {
           toolCall: card.approval.permission?.toolCall as NotificationShowParams["toolCall"],
         });
       } else if (
-        status.unread &&
+        completion > 0 &&
         summary.liveStatus === "idle" &&
         summary.notifyCompletion !== false
       ) {
         attention.push({
           type: "turn_completed",
-          generation: JSON.stringify([summary.conversationId, summary.unreadThrough]),
+          generation: JSON.stringify([summary.conversationId, completion]),
           sessionId,
           agentServer,
         });
       }
+    }
+    for (const key of this.localCompletions.keys()) {
+      if (!statuses.has(key)) this.localCompletions.delete(key);
     }
     this.ownedStatuses = statuses;
     this.ownedWorkingAgents = workingAgents;
@@ -132,10 +145,11 @@ export class ACPConversationStatusRepositoryWriter {
     agentServer = DEFAULT_AGENT_SERVER,
   ): ACPConversationLiveStatus {
     if (this.owned) {
-      return (
-        this.ownedStatuses.get(sessionKey(sessionId, agentServer))?.status ??
-        emptyConversationStatus
-      );
+      const key = sessionKey(sessionId, agentServer);
+      const shared = this.ownedStatuses.get(key)?.status ?? emptyConversationStatus;
+      return this.localCompletions.has(key) && !shared.unread
+        ? { ...shared, unread: true }
+        : shared;
     }
     const conversationId = this.getConversationId(sessionId, agentServer);
     const local = conversationId
@@ -236,10 +250,19 @@ export class ACPConversationStatusRepositoryWriter {
     void this.notifications?.show({ type: "turn_completed", sessionId, agentServer });
   }
 
+  markOwnedLocalCompletion(binding: ConversationBinding, seq: number): void {
+    const key = sessionKey(binding.sessionId, normalizeAgentServerName(binding.agentServer));
+    this.localCompletions.set(key, { legId: binding.legId, seq });
+    this.refreshOwnedStatus();
+  }
+
   clearUnread(sessionId: SessionId, agentServer: string): void {
     if (this.owned) {
-      const status = this.ownedStatuses.get(sessionKey(sessionId, agentServer));
+      const key = sessionKey(sessionId, agentServer);
+      const hadLocal = this.localCompletions.delete(key);
+      const status = this.ownedStatuses.get(key);
       if (status?.status.unread) this.acknowledgeRead(status);
+      else if (hadLocal) this.refreshOwnedStatus();
       return;
     }
     this.patchSessionStatus(sessionId, agentServer, { unread: false });
@@ -285,6 +308,12 @@ export class ACPConversationStatusRepositoryWriter {
 
   publicAPI(): ACPConversationStatusRepository {
     return this as ACPConversationStatusRepository;
+  }
+
+  private refreshOwnedStatus(): void {
+    void this.owned
+      ?.refresh()
+      .catch((error) => console.debug("acp: owned status refresh failed", error));
   }
 
   private acknowledgeRead({ conversationId, unreadThrough }: OwnedStatus): void {

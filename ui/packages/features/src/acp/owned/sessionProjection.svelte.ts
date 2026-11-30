@@ -311,6 +311,10 @@ export class SessionProjection {
         return;
       }
       case "operationSettled": {
+        if (row.data.operation === "retry" && row.data.outcome === "succeeded") {
+          this.failedTurnId = null;
+          this.promptError = null;
+        }
         if (
           row.data.operation === "steer" &&
           row.data.outcome !== "succeeded" &&

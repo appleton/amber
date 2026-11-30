@@ -251,8 +251,8 @@ func (d *OwnedSessions) openDraftLocked(ctx context.Context, p methods.Conversat
 	}
 	err = d.s.nav.WriteOwnedBinding(ctx, p.ConversationID, func(tx *acpnav.OwnedTx, db *sql.Tx) error {
 		now := d.now().UTC().Format(time.RFC3339Nano)
-		res, err := db.ExecContext(ctx, `INSERT INTO conversations(id,workspace_path,agent_server,cwd,created_at,touched_at,working_directories_json,title)
-  SELECT ?,?,?,?,?,?,?,'New conversation' WHERE NOT EXISTS(SELECT 1 FROM owned_deletions WHERE conversation_id=?) ON CONFLICT(id) DO NOTHING`, p.ConversationID, workspace, *p.AgentServer, cwd, now, now, string(raw), p.ConversationID)
+		res, err := db.ExecContext(ctx, `INSERT INTO conversations(id,workspace_path,agent_server,cwd,created_at,touched_at,updated_at,working_directories_json,title)
+  SELECT ?,?,?,?,?,?,?,?,'New conversation' WHERE NOT EXISTS(SELECT 1 FROM owned_deletions WHERE conversation_id=?) ON CONFLICT(id) DO NOTHING`, p.ConversationID, workspace, *p.AgentServer, cwd, now, now, now, string(raw), p.ConversationID)
 		if err = oneOwnedRow(res, err); err != nil {
 			return err
 		}

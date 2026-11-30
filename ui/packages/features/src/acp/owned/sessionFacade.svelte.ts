@@ -1,6 +1,7 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import type {
   ConversationAck,
+  ConversationBinding,
   ConversationEventV2,
   ConversationNewSessionMeta,
   ConversationOpen,
@@ -9,7 +10,7 @@ import type {
 } from "@camber/helperapi/schemas";
 import { failure, loading, success, waiting } from "@camber/lib/async-state";
 import { SvelteMap } from "svelte/reactivity";
-import { normalizeACPError } from "../errors";
+import { ACPError, normalizeACPError } from "../errors";
 import {
   applyDefaultConfigOptions,
   collaborationModeSurface,
@@ -52,11 +53,19 @@ import { SessionStream } from "./sessionStream.svelte";
 import { prepareContent, type SessionTransport } from "./sessionTransport";
 import { isRpcReply, ownedErrorReason } from "./wire";
 
+// A live process exit offers Reconnect even when the failed turn also has a retryable error.
+export class OwnedAgentExitError extends ACPError {
+  constructor(agentServer: string, error?: string) {
+    super({ code: -32603, message: "ACP agent server exited", data: { agentServer, error } });
+  }
+}
+
 export interface SessionServices {
   debug?: Pick<OwnedDebug, "prepareConversation" | "capture">;
   port: SessionTransport;
   agents: PublicAgentRepository;
   emitter: EventTarget;
+  localCompletion(binding: ConversationBinding, seq: number): void;
   permissions(sessionId: string, agent: string): ACPPendingPermissionRequest[];
   draftScope?(
     cwd: string,
@@ -74,10 +83,16 @@ export class OwnedChatSession implements PublicSession {
   model = $state.raw(new SessionProjection());
   private staging: SessionProjection | null = null;
   private visible = false;
+  private suspended = false;
   setVisible(visible: boolean) {
     this.visible = visible;
     this.model.setVisible(visible);
     this.staging?.setVisible(visible);
+    this.reattachIfVisible();
+  }
+  private reattachIfVisible() {
+    if (this.visible && this.suspended && this.intent === "view" && !this.model.readOnly)
+      void this.open().catch(() => {});
   }
   readonly conversationId: string;
   private draftAgent = $state("");
@@ -131,6 +146,7 @@ export class OwnedChatSession implements PublicSession {
         this.echo = null;
         this.uncertain = null;
         this.localTurn = null;
+        this.suspended = false;
         this.localQueue.clear();
         this.failedDraft = null;
         this.attempts.clear();
@@ -157,6 +173,12 @@ export class OwnedChatSession implements PublicSession {
     const oldTitle = model.sessionInfo?.title;
     const previousTarget = model.pendingHandoff?.targetAgentServer;
     model.reduce(row, live && !this.staging);
+    if (row.kind === "sessionState") {
+      this.suspended = row.data.loadState === "idle";
+      if (live && !this.staging) this.reattachIfVisible();
+    }
+    if (live && row.kind === "turnStarted") this.clearAgentExit();
+
     if (row.kind === "sessionBound" || previousTarget !== model.pendingHandoff?.targetAgentServer) {
       this.selected.clear();
       this.selectedMode = null;
@@ -187,7 +209,17 @@ export class OwnedChatSession implements PublicSession {
       if (attempt && row.kind === "queueChanged" && row.data.action === "added")
         attempt.queued = true;
     }
-    if (row.kind === "turnEnded" && this.localTurn === row.data.turnId) this.localTurn = null;
+    if (row.kind === "turnEnded" && this.localTurn === row.data.turnId) {
+      this.localTurn = null;
+      if (
+        live &&
+        !this.staging &&
+        row.data.status === "completed" &&
+        !this.queuedPrompts.length &&
+        model.binding
+      )
+        this.services.localCompletion(model.binding, row.seq);
+    }
     if (row.kind === "turnEnded")
       for (const attempt of this.attempts.values())
         if (attempt.turn === row.data.turnId) attempt.ended = true;
@@ -257,7 +289,7 @@ export class OwnedChatSession implements PublicSession {
   async open(): Promise<void> {
     if (this.closed) throw new Error("Session closed");
     if (this.openTask) return this.openTask;
-    if (this.opened) return;
+    if (this.opened && (!this.suspended || this.intent === "inspect")) return;
     this.opening = true;
     this.openError = null;
     this.openTask = this.performOpen()
@@ -284,18 +316,20 @@ export class OwnedChatSession implements PublicSession {
     const draft = this.intent === "draft";
     if (!draft)
       await this.services.debug?.prepareConversation(this.agentServer, this.conversationId);
-    const reply = await this.services.port.methods.open({
+    const params: ConversationOpen = {
       conversationId: this.conversationId,
       intent: this.intent,
-      ...(draft
-        ? {
-            agentServer: this.draftAgent,
-            cwd: this.draftCwd,
-            expectedDraftAgentServer: this.expectedAgent,
-            ...this.services.draftScope?.(this.cwd, this.isChat),
-          }
-        : {}),
-    });
+    };
+    if (draft) {
+      params.agentServer = this.draftAgent;
+      if (this.expectedAgent) params.expectedDraftAgentServer = this.expectedAgent;
+      else {
+        params.cwd = this.draftCwd;
+        Object.assign(params, this.services.draftScope?.(this.cwd, this.isChat));
+      }
+    }
+    const reply = await this.services.port.methods.open(params);
+    this.expectedAgent = undefined;
     if (this.closed) throw new Error("Session closed");
     if (draft)
       await this.services.debug?.prepareConversation(this.agentServer, this.conversationId);
@@ -303,7 +337,10 @@ export class OwnedChatSession implements PublicSession {
     await this.stream.waitFor(() => this.stream.ready);
     if (this.model.binding) this.intent = this.intent === "inspect" ? "inspect" : "view";
     if (!this.model.binding && reply.binding) this.model.bind(reply.binding, this.conversationId);
-    if (this.model.lastStateSeq <= beforeOpen) this.model.readOnly = reply.readOnly;
+    if (this.model.lastStateSeq <= beforeOpen) {
+      this.model.readOnly = reply.readOnly;
+      this.suspended = reply.state.loadState === "idle";
+    }
     if (this.sessionInfo)
       this.model.sessionInfo = { ...this.sessionInfo, readOnly: this.model.readOnly };
     this.opened = true;
@@ -467,7 +504,13 @@ export class OwnedChatSession implements PublicSession {
   get promptSuggestion() {
     return this.model.promptSuggestion;
   }
+  private clearAgentExit() {
+    if (this.services.agents.nonSessionErrorFor(this.agentServer) instanceof OwnedAgentExitError)
+      this.services.agents.clearNonSessionError(this.agentServer);
+  }
   get promptError() {
+    if (this.services.agents.nonSessionErrorFor(this.agentServer) instanceof OwnedAgentExitError)
+      return null;
     return this.model.promptError;
   }
   get restoredWithoutHistory() {
@@ -795,8 +838,10 @@ export class OwnedChatSession implements PublicSession {
   retryLastPrompt() {
     return this.retry("resend");
   }
-  retryAfterError() {
-    return this.retry("restore");
+  async retryAfterError() {
+    const exit = this.services.agents.nonSessionErrorFor(this.agentServer);
+    await this.retry("restore");
+    if (exit === this.services.agents.nonSessionErrorFor(this.agentServer)) this.clearAgentExit();
   }
 
   private draftConfigOptions(options: PublicSession["configOptions"]) {
@@ -972,6 +1017,12 @@ export class OwnedChatSession implements PublicSession {
     if (!b) throw new Error("Only a bound session can hand off");
     this.handoffBusy = target;
     try {
+      if (target !== b.agentServer) {
+        const staged = this.pendingHandoff;
+        await this.services.agents.ensureCachedConfig(target, this.cwd);
+        if (this.closed || this.model.binding?.legId !== b.legId || this.pendingHandoff !== staged)
+          throw new Error("The active conversation changed while preparing the handoff");
+      }
       const cmd = this.command();
       const context = handoffContextContent(
         {

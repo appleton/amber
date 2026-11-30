@@ -13,6 +13,24 @@ function deferred<T>() {
 }
 
 describe("owned repository and pane", () => {
+  it("switches the agent of a persisted draft without sending creation fields or replaying the switch", async () => {
+    const f = fixture();
+    await f.repo.createSession("/repo", "codex", "a").open();
+    const local = f.repo.createSession("/repo", "local", "a");
+    await local.open();
+    expect(f.methods.open).toHaveBeenLastCalledWith({
+      conversationId: "a",
+      intent: "draft",
+      expectedDraftAgentServer: "codex",
+      agentServer: "local",
+    });
+    await local.reopen();
+    const request = f.methods.open.mock.lastCall?.[0];
+    expect(request).toMatchObject({ intent: "draft", agentServer: "local", cwd: "/repo" });
+    expect(request).not.toHaveProperty("expectedDraftAgentServer");
+    f.repo.dispose();
+  });
+
   it("settles a first send on its own terminal row and preserves one bubble across a delayed Ack", async () => {
     const f = fixture();
     f.repo.createSession("/repo", "codex", "a");
@@ -122,6 +140,36 @@ describe("owned repository and pane", () => {
     expect(f.scope.promptError).toBeNull();
     f.repo.dispose();
   });
+
+  it.each([true, false])(
+    "reconnects without resending when process exit precedes settlement: %s",
+    async (exitFirst) => {
+      const f = fixture();
+      await f.open();
+      f.append("turnStarted", { turnId: "crashed" });
+      f.message("one", "first", "crashed");
+      await vi.waitFor(() => expect(f.scope.isRemoteWorking).toBe(true));
+      const exit = () => f.repo.handleAgentServerDidExit("codex", "exit status 17");
+      if (exitFirst) exit();
+      f.append("turnEnded", { turnId: "crashed", status: "failed" });
+      await vi.waitFor(() => expect(f.scope.isRemoteWorking).toBe(false));
+      if (!exitFirst) exit();
+      expect(f.scope.error?.message).toBe("ACP agent server exited");
+      expect(f.scope.promptError).toBeNull();
+      f.methods.retry.mockImplementation(async ({ commandId }) => ({
+        commandId,
+        seq: f.append("operationSettled", { commandId, operation: "retry", outcome: "succeeded" }),
+      }));
+      await f.scope.retryAfterError();
+      expect(f.methods.retry).toHaveBeenCalledWith(
+        expect.objectContaining({ failedTurnId: "crashed", intent: "restore" }),
+      );
+      expect(f.scope.error).toBeNull();
+      expect(f.scope.promptError).toBeNull();
+      expect(f.methods.sendBlocks).not.toHaveBeenCalled();
+      f.repo.dispose();
+    },
+  );
 
   it("preserves a provider error across replay and sends only the next message on a bound session", async () => {
     const f = fixture();

@@ -18,7 +18,11 @@ import { mergeSeedSessionInfo } from "../sessionInfo";
 import { materializeLocalDebugDump } from "./debugReplay";
 import { inspectProviderHistory } from "./history";
 import type { OwnedOverview } from "./overview";
-import { OwnedChatSession, type SessionServices } from "./sessionFacade.svelte";
+import {
+  OwnedAgentExitError,
+  OwnedChatSession,
+  type SessionServices,
+} from "./sessionFacade.svelte";
 import { draftScope, firstPrompt } from "./sessionHost";
 import type { SessionTransport } from "./sessionTransport";
 
@@ -49,6 +53,7 @@ export class OwnedSessionRepository implements PublicSessionRepository {
       port: opts.port,
       agents: opts.agents,
       emitter: this.emitter,
+      localCompletion: (binding, seq) => opts.status.markOwnedLocalCompletion(binding, seq),
       permissions: (id, agent) => opts.permissions.unboundPermissionRequestsFor(id, agent),
       draftScope,
       firstPrompt: (session, blocks, meta) =>
@@ -319,7 +324,13 @@ export class OwnedSessionRepository implements PublicSessionRepository {
   reconcileApprovals() {
     void this.refreshApprovals().catch(() => {});
   }
-  handleAgentServerDidExit(agent: string) {
+  handleAgentServerDidExit(agent: string, error?: string) {
+    agent = normalizeAgentServerName(agent);
+    if (
+      this.agents.isConnectedTo(agent) ||
+      [...this.sessions.values()].some((s) => !s.localDebug && s.agentServer === agent)
+    )
+      this.agents.setNonSessionError(agent, new OwnedAgentExitError(agent, error));
     void this.agents.readOwnedAgentState(agent).catch(() => {});
   }
   refreshApprovals() {
