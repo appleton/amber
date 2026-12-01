@@ -415,6 +415,51 @@ describe("owned repository and pane", () => {
     f.repo.dispose();
   });
 
+  it("keeps the selected pane claimed while the document is hidden", async () => {
+    const f = fixture();
+    const release = f.repo.claimVisibleConversation("a");
+    await f.open();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    try {
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(f.methods.setPresence).toHaveBeenLastCalledWith({
+        subscriptionId: f.methods.subscribeV2.mock.calls[0]![0].subscriptionId,
+        visible: true,
+        focused: false,
+      });
+    } finally {
+      hidden.mockRestore();
+      release();
+      f.repo.dispose();
+    }
+  });
+
+  it("renders an autonomous Claude message after the prompt has ended", async () => {
+    const f = fixture();
+    f.binding.agentServer = "claude-acp";
+    f.append("sessionBound", f.binding);
+    f.append("turnStarted", { turnId: "turn" });
+    f.append("turnEnded", { turnId: "turn", status: "completed" });
+    const s = (await f.open())!;
+    f.append("acp", {
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: f.binding.sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Background command finished" },
+          _meta: { "_claude/origin": { kind: "task-notification" } },
+        },
+      },
+    });
+    await vi.waitFor(() =>
+      expect(JSON.stringify(s.events)).toContain("Background command finished"),
+    );
+    expect(s.isPromptActive).toBe(false);
+    f.repo.dispose();
+  });
+
   it("keeps split routes and presence independent when a first page arrives after switching panes", async () => {
     const f = fixture();
     const gate = deferred<ConversationSubscriptionV2>();

@@ -25,13 +25,14 @@ import (
 
 // OwnedSessions is scoped to the elected v2 writer. Construct once, after SetupOwnedHost.
 type OwnedSessions struct {
-	agentGates sync.Map // normalized agent -> capacity-one preparation gate
-	s          *Service
-	initialize acpsdk.InitializeRequest
-	mu         sync.Mutex
-	warm       map[string]ownedWarm
-	visible    map[string]map[string]viewLease
-	now        func() time.Time
+	agentGates       sync.Map // normalized agent -> capacity-one preparation gate
+	s                *Service
+	initialize       acpsdk.InitializeRequest
+	mu               sync.Mutex
+	warm             map[string]ownedWarm
+	visibilityDriven bool
+	visible          map[string]map[string]viewLease
+	now              func() time.Time
 }
 
 type viewLease struct {
@@ -42,6 +43,7 @@ type viewLease struct {
 type ownedWarm struct {
 	binding methods.ConversationBindingIdentity
 	since   time.Time
+	claude  bool
 }
 
 func NewOwnedSessions(s *Service, initialize acpsdk.InitializeRequest) *OwnedSessions {
@@ -130,6 +132,10 @@ func (d *OwnedSessions) openConversationLocked(ctx context.Context, p methods.Co
 			if inspect {
 				out.ReadOnly = true
 				out.State.ReadOnly = true
+			} else {
+				d.mu.Lock()
+				d.touchWarmLocked(v.ID)
+				d.mu.Unlock()
 			}
 			return out, nil
 		}
@@ -196,10 +202,18 @@ func (d *OwnedSessions) reserveAgent(ctx context.Context, agent string) (func(),
 	}
 }
 
-func (d *OwnedSessions) remember(id string, b methods.ConversationBindingIdentity) {
+// Opening a warm conversation is activity even before its subscription is visible.
+func (d *OwnedSessions) touchWarmLocked(id string) {
+	if w, ok := d.warm[id]; ok {
+		w.since = d.now()
+		d.warm[id] = w
+	}
+}
+
+func (d *OwnedSessions) remember(id string, b methods.ConversationBindingIdentity, claude bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.warm[id] = ownedWarm{binding: b, since: d.now()}
+	d.warm[id] = ownedWarm{binding: b, since: d.now(), claude: claude}
 }
 
 func (d *OwnedSessions) openDraftLocked(ctx context.Context, p methods.ConversationOpen, caller string) (methods.ConversationOpenResult, error) {
@@ -316,7 +330,7 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 		return out, err
 	}
 	defer release()
-	caps, sessionMeta, err := d.capabilities(ctx, b.AgentServer)
+	caps, agentInfo, err := d.capabilities(ctx, b.AgentServer)
 	if err != nil {
 		return out, err
 	}
@@ -345,7 +359,7 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 	p := acpproxy.OwnedLoadParams{
 		ACPLoadSessionParams: methods.ACPLoadSessionParams{
 			ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: b.AgentServer},
-			LoadSessionRequest:   acpsdk.LoadSessionRequest{SessionId: acpsdk.SessionId(b.SessionID), Cwd: v.Cwd, McpServers: []acpsdk.McpServer{}, Meta: sessionMeta},
+			LoadSessionRequest:   acpsdk.LoadSessionRequest{SessionId: acpsdk.SessionId(b.SessionID), Cwd: v.Cwd, McpServers: []acpsdk.McpServer{}, Meta: ownedSessionMeta(b.AgentServer, agentInfo)},
 		},
 		ConversationID: v.ID, FallbackCwds: cwds, Restore: restore, LoadTitle: restore && needsCodexLoadTitle(v), InitializeRequest: &d.initialize,
 	}
@@ -516,7 +530,7 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 			return out, err
 		}
 	}
-	d.remember(v.ID, b)
+	d.remember(v.ID, b, isClaudeAdapter(b.AgentServer, agentInfo))
 	return out, nil
 }
 
@@ -549,26 +563,30 @@ func saveOpenProjection(tx *acpnav.OwnedTx, v View, out methods.ConversationOpen
 	return tx.SetControlRecord("ownedOpen/"+v.ID, out)
 }
 
+func isClaudeAdapter(agent string, info *acpsdk.Implementation) bool {
+	return agent == "claude-acp" || (info != nil && info.Name == "@agentclientprotocol/claude-agent-acp")
+}
+
 func ownedSessionMeta(agent string, info *acpsdk.Implementation) map[string]any {
-	if agent != "claude-acp" && (info == nil || info.Name != "@agentclientprotocol/claude-agent-acp") {
+	if !isClaudeAdapter(agent, info) {
 		return nil
 	}
 	return map[string]any{"claudeCode": map[string]any{"options": map[string]bool{"promptSuggestions": true}, "emitRawSDKMessages": []map[string]string{{"type": "prompt_suggestion"}, {"type": "active_goal"}}}}
 }
 
-func (d *OwnedSessions) capabilities(ctx context.Context, agent string) (caps methods.ConversationCapabilities, sessionMeta map[string]any, err error) {
+func (d *OwnedSessions) capabilities(ctx context.Context, agent string) (caps methods.ConversationCapabilities, agentInfo *acpsdk.Implementation, err error) {
 	initializer, ok := d.s.agent.(interface {
 		Initialize(context.Context, *methods.ACPInitializeParams, *glsp.Context) (*methods.ACPInitializeOutput, error)
 	})
 	if !ok {
-		return caps, ownedSessionMeta(agent, nil), nil
+		return caps, nil, nil
 	}
 	resp, err := initializer.Initialize(ctx, &methods.ACPInitializeParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: agent}, InitializeRequest: d.initialize}, d.s.owned.g)
 	if err != nil {
 		return caps, nil, err
 	}
 	applyCapabilities(&caps, resp)
-	return caps, ownedSessionMeta(agent, resp.AgentInfo), nil
+	return caps, resp.AgentInfo, nil
 }
 
 func applyCapabilities(caps *methods.ConversationCapabilities, resp *methods.ACPInitializeOutput) {

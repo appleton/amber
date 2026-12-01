@@ -105,6 +105,16 @@ func (s *Server) OwnedAppendWake() <-chan struct{} {
 	return s.ownedWake
 }
 
+// LastOwnedEventTime reads only the timestamp, even for a large ACP payload.
+func (s *Server) LastOwnedEventTime(ctx context.Context, id string) (time.Time, error) {
+	var stamp string
+	err := s.store.snapshots.QueryRowContext(ctx, `SELECT at FROM conversation_events WHERE conversation_id=? ORDER BY seq DESC LIMIT 1`, id).Scan(&stamp)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339Nano, stamp)
+}
+
 // OwnedHeadPage reads membership, head and rows in a single WAL snapshot.
 func (s *Server) OwnedHeadPage(ctx context.Context, id string, after int64, limit int) (int64, []methods.ConversationEvent, error) {
 	return s.ownedHeadPage(ctx, id, after, limit, false, false)

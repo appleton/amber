@@ -336,6 +336,50 @@ func TestOwnedOpenIdleTwoViewersAndRestore(t *testing.T) {
 	assert.Contains(t, a.calls, "set:model")
 }
 
+func TestIdleSweepAfterAutonomousOutput(t *testing.T) {
+	for _, agent := range []string{"fixture-agent", "claude-acp"} {
+		t.Run(agent, func(t *testing.T) {
+			d, a, db := openFixture(t)
+			ctx := t.Context()
+			const id = "legacy-native"
+			_, err := db.Exec("UPDATE conversations SET agent_server=? WHERE id=?", agent, id)
+			require.NoError(t, err)
+			now := time.Now().Add(-time.Hour)
+			d.now = func() time.Time { return now }
+			_, err = d.Open(ctx, methods.ConversationOpen{ConversationID: id, Intent: "view"}, "")
+			require.NoError(t, err)
+
+			// A host that has never claimed a pane cannot identify inactive sessions.
+			require.NoError(t, d.CloseIdle(ctx, now.Add(2*time.Hour)))
+			require.NotContains(t, a.calls, "close")
+			require.NoError(t, d.SetVisible(ctx, id, "pane", true))
+			require.NoError(t, d.SetVisible(ctx, id, "pane", false))
+
+			// Age the imported history too, so only a new provider frame can
+			// protect the unclaimed non-Claude binding from the next sweep.
+			_, err = db.Exec("UPDATE conversation_events SET at=? WHERE conversation_id=?", now.UTC().Format(time.RFC3339Nano), id)
+			require.NoError(t, err)
+			now = time.Now()
+			frame := json.RawMessage(strings.Replace(finalFrame, `"sessionId":"session"`, `"sessionId":"native-17"`, 1))
+			require.NoError(t, d.s.captureOwnedTurnFrame(agent, "native-17", frame))
+			_, rows, err := d.s.nav.OwnedHeadPage(ctx, id, 0, 128)
+			require.NoError(t, err)
+			require.NotEmpty(t, rows)
+			assert.JSONEq(t, string(frame), string(rows[len(rows)-1].Data))
+			require.NoError(t, d.CloseIdle(ctx, now.Add(9*time.Minute)))
+			require.NotContains(t, a.calls, "close")
+
+			// Claude may still have a silent background shell hours after its last frame.
+			require.NoError(t, d.CloseIdle(ctx, now.Add(2*time.Hour)))
+			if agent == "claude-acp" {
+				assert.NotContains(t, a.calls, "close")
+			} else {
+				assert.Contains(t, a.calls, "close")
+			}
+		})
+	}
+}
+
 func TestOwnedHandoffReturnAndRejectedTarget(t *testing.T) {
 	d, a, _ := openFixture(t)
 	ctx := t.Context()

@@ -195,13 +195,15 @@ export class OwnedSessionRepository implements PublicSessionRepository {
     this.presence(s.conversationId);
   }
   private presence(id: string) {
-    const visible =
-      (this.claims.get(id) ?? 0) > 0 && (typeof document === "undefined" || !document.hidden);
+    const claimed = (this.claims.get(id) ?? 0) > 0;
+    const visible = claimed && (typeof document === "undefined" || !document.hidden);
     const session = this.sessions.get(id);
     if (!session || session.localDebug) return;
     session.setVisible(visible, !this.claimsRegistered || visible);
+    // The selected pane keeps its session when the app is hidden. Focus only
+    // controls whether a completion counts as read.
     session.stream.setPresence(
-      visible,
+      claimed,
       visible && (typeof document === "undefined" || document.hasFocus()),
     );
   }

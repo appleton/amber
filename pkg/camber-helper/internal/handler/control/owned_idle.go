@@ -11,6 +11,8 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 )
 
+const ownedIdleTimeout = 10 * time.Minute
+
 // SetVisible uses the endpoint-qualified subscription identity supplied by
 // the subscription registry. Unsubscribe, expiry and disconnect release it.
 func (d *OwnedSessions) SetVisible(ctx context.Context, id, claim string, visible bool) error {
@@ -38,6 +40,7 @@ func (d *OwnedSessions) setVisibility(ctx context.Context, id, claim string, vis
 		return nil
 	}
 	if visible {
+		d.visibilityDriven = true
 		if d.visible[id] == nil {
 			d.visible[id] = map[string]viewLease{}
 		}
@@ -48,10 +51,7 @@ func (d *OwnedSessions) setVisibility(ctx context.Context, id, claim string, vis
 			delete(d.visible, id)
 		}
 	}
-	if w, ok := d.warm[id]; ok {
-		w.since = d.now()
-		d.warm[id] = w
-	}
+	d.touchWarmLocked(id)
 	return nil
 }
 
@@ -73,6 +73,10 @@ func (d *OwnedSessions) RunIdle(ctx context.Context, onError func(error)) {
 
 func (d *OwnedSessions) CloseIdle(ctx context.Context, now time.Time) error {
 	d.mu.Lock()
+	if !d.visibilityDriven {
+		d.mu.Unlock()
+		return nil
+	}
 	// A peer can disappear while displaying even a cold archive or draft.
 	for id, claims := range d.visible {
 		for key, lease := range claims {
@@ -130,7 +134,7 @@ func (d *OwnedSessions) closeIdle(ctx context.Context, id string, now time.Time)
 		d.mu.Unlock()
 		return nil
 	}
-	if now.Sub(w.since) < 10*time.Minute {
+	if now.Sub(w.since) < ownedIdleTimeout {
 		return nil
 	}
 	releaseAgent, err := d.reserveAgent(ctx, w.binding.AgentServer)
@@ -144,6 +148,11 @@ func (d *OwnedSessions) closeIdle(ctx context.Context, id string, now time.Time)
 		d.mu.Unlock()
 		return nil
 	}
+	// Claude can run silent background shells between prompts. ACP has no
+	// idle acknowledgement from the adapter that covers those tasks.
+	if w.claude {
+		return nil
+	}
 	var out methods.ConversationOpenResult
 	if err = d.s.nav.ReadControlState(ctx, "ownedOpen/"+id, &out); err != nil {
 		return err
@@ -151,6 +160,11 @@ func (d *OwnedSessions) closeIdle(ctx context.Context, id string, now time.Time)
 	caps := out.State.Capabilities.SessionCapabilities
 	if caps.Close == nil || caps.Resume == nil {
 		return nil
+	}
+	// A confirmed agent can publish updates even after its prompt settles.
+	lastEvent, err := d.s.nav.LastOwnedEventTime(ctx, id)
+	if err != nil || now.Sub(lastEvent) < ownedIdleTimeout {
+		return err
 	}
 	_, err = d.s.agent.CloseSession(ctx, &methods.ACPCloseSessionParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: w.binding.AgentServer}, CloseSessionRequest: acpsdk.CloseSessionRequest{SessionId: acpsdk.SessionId(w.binding.SessionID)}}, d.s.owned.g)
 	if err != nil {

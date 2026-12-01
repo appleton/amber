@@ -246,13 +246,13 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 		return err
 	}
 	var readOnly bool
-	caps, sessionMeta, err := d.capabilities(ctx, v.AgentServer)
+	caps, agentInfo, err := d.capabilities(ctx, v.AgentServer)
 	if err != nil {
 		releaseAgent()
 		return err
 	}
 	err = d.s.createOwnedSessionLocked(ctx, v, func(target *View) error {
-		meta := sessionMeta
+		meta := ownedSessionMeta(v.AgentServer, agentInfo)
 		if meta == nil {
 			meta = map[string]any{}
 		}
@@ -406,7 +406,7 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 		return ownedError("READ_ONLY", "Read-only conversation")
 	}
 	if initial != nil {
-		d.remember(id, binding)
+		d.remember(id, binding, isClaudeAdapter(binding.AgentServer, agentInfo))
 		return admit(v, nil)
 	}
 	beforeOptions, beforeModes := v.ConfigOptions, v.Modes
@@ -429,7 +429,7 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 			return err
 		}
 	}
-	d.remember(id, binding)
+	d.remember(id, binding, isClaudeAdapter(binding.AgentServer, agentInfo))
 	if err = d.s.checkPromptEscalation(ctx, v, caller, "sending to"); err != nil {
 		return err
 	}
