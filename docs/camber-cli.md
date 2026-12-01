@@ -95,7 +95,7 @@ An agent creates work in one of two ways, and should choose deliberately:
   optionally with `--new-worktree NAME`; with `--new-worktree`, `--project`
   defaults to `CAMBER_PROJECT_PATH`. It has no parent: it renders as a normal
   conversation in its workspace, is never archived with another conversation,
-  and notifies normally. When `--caller-token` proves which conversation is
+  and notifies normally. When the caller token proves which conversation is
   asking, that conversation is recorded as its `originId`.
 
 Both accept a batch configuration, plus shortcuts for model, reasoning effort,
@@ -103,14 +103,13 @@ and mode. The desktop validates and applies configuration before submitting the
 initial prompt:
 
 ```sh
-camber chat subagent PARENT \
+CAMBER_CALLER_TOKEN="$callerToken" camber chat subagent PARENT \
   --model MODEL \
   --text @subtask.txt \
   --request-id review-001 \
-  --caller-token CALLER_TOKEN \
   --json
 
-camber chat new \
+CAMBER_CALLER_TOKEN="$callerToken" camber chat new \
   --project /absolute/project \
   --new-worktree api-task \
   --agent AGENT \
@@ -119,7 +118,6 @@ camber chat new \
   --input '{"OPTION_ID":"VALUE"}' \
   --text @task.txt \
   --request-id api-task-001 \
-  --caller-token CALLER_TOKEN \
   --timeout 10m \
   --json
 ```
@@ -181,15 +179,15 @@ Permission and workspace guardrails apply to every control call:
   rejected.
 - `chat subagent` (and legacy `chat spawn`) gives a child a bypass mode, whether
   requested with `--mode` or `--input` or inherited from a same-agent parent,
-  only when the request's `--caller-token` proves it comes from that parent and
+  only when the request's caller token proves it comes from that parent and
   the parent's session is loaded and running in a bypass mode right now. A
   parent that only has a saved bypass selection (an idle conversation) does not
   qualify.
 - `chat new` inherits nothing, and gives the new conversation a bypass mode only
-  when it is requested explicitly and `--caller-token` proves the request comes
+  when it is requested explicitly and the caller token proves the request comes
   from a conversation that is loaded and running in a bypass mode right now.
   That conversation becomes the new conversation's origin.
-- `chat config set` selects a bypass value only when `--caller-token` proves the
+- `chat config set` selects a bypass value only when the caller token proves the
   request comes from the target, or from its parent or origin, and that
   conversation is loaded and running in a bypass mode right now.
 - Each value is judged again against the schema the agent returns after every
@@ -204,7 +202,7 @@ Permission and workspace guardrails apply to every control call:
   default options, or a different child agent) is not a caller choice and is
   allowed.
 - `chat send` and `chat steer` to a conversation that runs in a bypass mode, or
-  would resume in one from its saved selections, require `--caller-token`
+  would resume in one from its saved selections, require a caller token
   proving the request comes from that conversation itself, or from its parent
   (or, for a `chat new` conversation, its origin) while that conversation is
   loaded and running in a bypass mode. Otherwise they fail
@@ -260,21 +258,16 @@ Permission and workspace guardrails apply to every control call:
 ### Caller identity
 
 Each prompt's Camber host context carries a `callerToken` beside the
-`instanceId` and `conversationId`. It is a random per-conversation secret that
-lives in the desktop helper's memory until the helper restarts. The desktop
-puts it only in that conversation's host context. It is not exported through
-the agent process environment, which several conversations share, and it is not
-shown in conversation lists or other CLI output (control responses, error messages included, replace
-known tokens with `[redacted]`). Pass it with `--caller-token TOKEN`, or set
-`CAMBER_CALLER_TOKEN` in your own command's environment (read when the command
-runs; `--help` never prints it, and an explicit `--caller-token` wins). Do not write it to
-files, task text, or other conversations. If the token appears in a
+`instanceId` and `conversationId`. The helper keeps the proof in memory and revokes it when the prompt
+finishes, including after an error. Set `CAMBER_CALLER_TOKEN` to the current
+turn's token in the environment of the individual CLI command. This keeps it
+out of the CLI argument list. The explicit `--caller-token` flag remains
+available and takes precedence. Keep the token out of shared process
+environments, files, task text and other conversations. If the token appears in a
 conversation's messages or reasoning, even split across several messages, or
 another conversation's token appears anywhere in its output, the desktop revokes
 it immediately. Token-gated actions then fail until that conversation's next
-prompt, which carries a new token. Either way, the token belongs only on the
-command that uses it: as `--caller-token`, or as `CAMBER_CALLER_TOKEN` in that
-command's own environment.
+prompt, which carries a new token.
 
 The token is checked where it unlocks extra permission: bypass modes on
 `chat subagent`, `chat new` and `chat config set`; sending to, steering,
@@ -399,7 +392,7 @@ These commands run the same code as the desktop:
 
 Archive, restore, rename, delete and open follow the `chat send` rule for
 conversations in a permission-bypass mode. `projects add` and `projects
-remove` change which folders agents may work in, so they need `--caller-token`
+remove` change which folders agents may work in, so they need a caller token
 from a conversation running in a permission-bypass mode right now.
 
 ## Agents, connectors, skills and models
@@ -424,7 +417,7 @@ desktop updates straight away.
   models; `models download ID --cancel` cancels a download.
 
 Commands that define something the desktop will later run or connect to need
-`--caller-token` from a conversation that is running in a permission-bypass
+a caller token from a conversation that is running in a permission-bypass
 mode right now; otherwise they fail with `PERMISSION_ESCALATION`. That covers
 `agents install`, `add`, `edit` and `remove`, `mcp add`, `edit`, `remove` and
 `sign-in`, and `agents config default` with a bypass value. Restart, enable,

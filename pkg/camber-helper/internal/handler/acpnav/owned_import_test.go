@@ -20,6 +20,38 @@ import (
 
 const importFrame = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","unknown":12345678901234567890}}`
 
+func TestPeerStreamPoll(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "nav.db")
+	writer, reader := openImportServer(t, path), openImportServer(t, path)
+	for _, id := range []string{"chat", "other"} {
+		seedOwnedRow(t, writer, id)
+		require.NoError(t, writer.EnrollOwned(ctx, id, nil))
+	}
+	wake, stop := reader.WatchOwnedAppends("chat")
+	defer stop()
+	other, stopOther := reader.WatchOwnedAppends("other")
+	defer stopOther()
+	previous := reader.pollOwnedStreamHeads(ctx, nil)
+	require.Len(t, wake, 1)
+	<-wake
+	require.Len(t, other, 1)
+	<-other
+	require.NoError(t, writer.OwnedWrite(ctx, "chat", func(tx *OwnedTx) error {
+		_, err := tx.Append("acp", json.RawMessage(importFrame))
+		return err
+	}))
+	previous = reader.pollOwnedStreamHeads(ctx, previous)
+	require.Len(t, wake, 1)
+	<-wake
+	require.Empty(t, other)
+	_, err := writer.store.db.ExecContext(ctx, "DELETE FROM conversations WHERE id='chat'")
+	require.NoError(t, err)
+	reader.pollOwnedStreamHeads(ctx, previous)
+	require.Len(t, wake, 1, "peer deletion must wake even without an appended event")
+	require.Empty(t, other)
+}
+
 func TestOwnedImportTwoAdopters(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "nav.db")

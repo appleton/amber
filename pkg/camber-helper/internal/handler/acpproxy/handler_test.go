@@ -1530,6 +1530,12 @@ func TestCloseSession(t *testing.T) {
 			},
 		}
 
+		// A replacement with a reused session ID must never receive the source close.
+		old := &OwnedCaptureGeneration{cache: &sessionConfigurationCache{}, owners: map[string]string{"already-closed": "owner"}}
+		stale := WithOwnedSessionGuard(t.Context(), old, "owner", "already-closed", nil)
+		_, err := h.CloseSession(stale, closeParams("already-closed"), gCtx)
+		require.ErrorContains(t, err, "generation changed")
+
 		out, err := h.CloseSession(context.Background(), closeParams("already-closed"), gCtx)
 		require.NoError(t, err)
 		assert.NotNil(t, out)

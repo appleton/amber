@@ -39,6 +39,16 @@ type openTestAgent struct {
 	promptErr, newErr, errorAfterStage error
 	loadConfig                         json.RawMessage
 	restoreTitle                       string
+	closeErr                           error
+	closed                             []string
+}
+
+func (a *openTestAgent) CloseSession(ctx context.Context, p *methods.ACPCloseSessionParams, g *glsp.Context) (*methods.ACPCloseSessionOutput, error) {
+	a.closed = append(a.closed, string(p.SessionId))
+	if a.closeErr != nil {
+		return nil, a.closeErr
+	}
+	return a.fakeAgent.CloseSession(ctx, p, g)
 }
 
 func (a *openTestAgent) Initialize(context.Context, *methods.ACPInitializeParams, *glsp.Context) (*methods.ACPInitializeOutput, error) {
@@ -206,6 +216,16 @@ func TestOwnedOpenDraftAndInspect(t *testing.T) {
 	_, err = d.Open(ctx, p, "")
 	require.ErrorIs(t, err, acpnav.ErrOwnedNotFound)
 }
+func TestOwnedDraftRejectsDeletedID(t *testing.T) {
+	d, _, _ := openFixture(t)
+	ctx := t.Context()
+	require.NoError(t, d.s.nav.EnableOwnedProjections(ctx))
+	require.NoError(t, d.s.nav.WriteControlState(ctx, "ownedDelete/deleted", OwnedDeleteReceipt{Outcome: "succeeded"}))
+	agent, cwd := "fixture-agent", "/fixture"
+	_, err := d.Open(ctx, methods.ConversationOpen{Intent: "draft", ConversationID: "deleted", AgentServer: &agent, Cwd: &cwd}, "")
+	require.ErrorIs(t, err, acpnav.ErrOwnedBindingConflict)
+}
+
 func TestOwnedAdoptEmptyDraftTitleAndRecency(t *testing.T) {
 	d, _, db := openFixture(t)
 	ctx := t.Context()
@@ -415,6 +435,8 @@ func TestOwnedHandoffReturnAndRejectedTarget(t *testing.T) {
 	a.newErr = nil
 	denied := errors.New("target refused prompt")
 	a.promptErr = denied
+	require.Empty(t, a.closed)
+	a.closeErr = errors.New("busy")
 	err = d.withSendSession(ctx, id, "", func(v View, b *methods.ConversationContentBlock) error {
 		assert.Equal(t, "target", v.AgentServer)
 		assert.NotNil(t, b)
@@ -429,6 +451,11 @@ func TestOwnedHandoffReturnAndRejectedTarget(t *testing.T) {
 	v, err := d.s.view(ctx, id)
 	require.NoError(t, err)
 	assert.Equal(t, "target", v.AgentServer)
+	require.Equal(t, []string{"native-17"}, a.closed)
+	a.closeErr = nil
+	require.NoError(t, d.CloseIdle(ctx, d.now()))
+	require.NoError(t, d.CloseIdle(ctx, d.now()))
+	assert.Equal(t, []string{"native-17", "native-17"}, a.closed, "retry only the failed source close")
 	assert.Equal(t, "Native history", v.Title)
 	// The successor committed, but probeSend never admitted a durable turn.
 	reopened := NewOwnedSessions(d.s, d.initialize)

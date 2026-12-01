@@ -15,11 +15,13 @@ import (
 func (d *OwnedSessions) poll(ctx context.Context, a Args, command string, g *glsp.Context) (any, error) {
 	s := d.s
 	deadline := time.Now().Add(time.Duration(a.WaitMs) * time.Millisecond)
+	var wake <-chan struct{}
+	if a.WaitMs > 0 {
+		var stop func()
+		wake, stop = s.nav.WatchOwnedAppends(a.ConversationID)
+		defer stop()
+	}
 	for {
-		var wake <-chan struct{}
-		if a.WaitMs > 0 {
-			wake = s.nav.OwnedAppendWake()
-		}
 		v, err := s.view(ctx, a.ConversationID)
 		if err != nil {
 			return nil, err

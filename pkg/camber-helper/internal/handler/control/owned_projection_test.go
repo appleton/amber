@@ -59,7 +59,7 @@ func TestOwnedProjectionControlOverviewAndMarkRead(t *testing.T) {
 		return err
 	}))
 	assert.Greater(t, readRevision(), initial)
-	snapshot, err := d.s.nav.OwnedOverview(ctx, nil, func(candidate string) bool { return candidate == id })
+	snapshot, err := d.s.nav.OwnedOverview(ctx, nil, func(candidate, _ string) bool { return candidate == id })
 	require.NoError(t, err)
 	require.Len(t, snapshot.Summaries, 1)
 	seq := snapshot.Summaries[0].UnreadThrough
@@ -76,7 +76,7 @@ func TestOwnedProjectionControlOverviewAndMarkRead(t *testing.T) {
 	_, err = d.MarkRead(WithOwnedSourceCheck(ctx, func() error { return rejection }), &p)
 	require.ErrorIs(t, err, rejection, "an existing receipt still needs authorization")
 	assert.Greater(t, readRevision(), snapshot.Revision)
-	final, err := d.s.nav.OwnedOverview(ctx, nil, func(candidate string) bool { return candidate == id })
+	final, err := d.s.nav.OwnedOverview(ctx, nil, func(candidate, _ string) bool { return candidate == id })
 	require.NoError(t, err)
 	assert.Zero(t, final.Summaries[0].UnreadThrough)
 	cancel()
@@ -102,7 +102,7 @@ func TestOwnedCompletionEligibility(t *testing.T) {
 			_, err := tx.Append("turnEnded", methods.ConversationTurnEndedV2{ConversationTurnEnded: methods.ConversationTurnEnded{TurnID: turn, Status: tc.status}, QueuePending: tc.queued})
 			return err
 		}))
-		snapshot, err := d.s.nav.OwnedOverview(ctx, nil, func(candidate string) bool { return candidate == id })
+		snapshot, err := d.s.nav.OwnedOverview(ctx, nil, func(candidate, _ string) bool { return candidate == id })
 		require.NoError(t, err)
 		require.Len(t, snapshot.Summaries, 1)
 		actual := snapshot.Summaries[0].NotifyCompletion

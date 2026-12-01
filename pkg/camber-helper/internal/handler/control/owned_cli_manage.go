@@ -105,17 +105,20 @@ func (d *OwnedSessions) cliManage(ctx context.Context, command string, raw json.
 		if err != nil {
 			return nil, err
 		}
+		wake, stop := s.nav.WatchOwnedAppends(activeID)
 		for {
-			wake := s.nav.OwnedAppendWake()
 			bounds, err := d.cliBounds(ctx, activeID, turn)
 			if err != nil {
+				stop()
 				return nil, err
 			}
 			if bounds.end != 0 {
+				stop()
 				break
 			}
 			select {
 			case <-ctx.Done():
+				stop()
 				return nil, ctx.Err()
 			case <-wake:
 			}

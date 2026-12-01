@@ -740,6 +740,10 @@ func (h *Handler) CloseSession(ctx context.Context, params *methods.ACPCloseSess
 		return &methods.ACPCloseSessionOutput{}, nil
 	}
 
+	if err := checkOwnedSessionGuard(ctx, proc, conn, string(params.SessionId)); err != nil {
+		return nil, err
+	}
+
 	if !proc.supportsSessionClose() {
 		return &methods.ACPCloseSessionOutput{}, nil
 	}
@@ -1409,6 +1413,10 @@ func (h *Handler) Cancel(ctx context.Context, params *methods.ACPCancelParams, g
 	}
 	if sessionID == "" {
 		return nil, fmt.Errorf("acpproxy: no active session; call session/new first")
+	}
+	// A guarded close may cancel first. Pin that write to the same generation.
+	if err := checkOwnedSessionGuard(ctx, proc, conn, string(sessionID)); err != nil {
+		return nil, err
 	}
 	releaseControl, err := h.acquireTurnControl(params.AgentServer, string(sessionID), expectedTurnID(params.Meta))
 	if err != nil {

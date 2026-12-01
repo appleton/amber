@@ -107,7 +107,10 @@ func TestOwnedProjectionReadAfterCommit(t *testing.T) {
 	initial, err := s.OwnedOverview(ctx, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, initial.Summaries, 1)
-	wake := s.OwnedAppendWake()
+	wake, stop := s.WatchOwnedAppends("chat")
+	defer stop()
+	unrelated, stopOther := s.WatchOwnedAppends("other")
+	defer stopOther()
 	require.NoError(t, s.OwnedWrite(ctx, "chat", func(tx *OwnedTx) error {
 		projectTestEvent(t, tx, "turnStarted", methods.ConversationTurnStarted{TurnID: "turn"}, false)
 		projectTestEvent(t, tx, "userMessage", methods.ConversationUserMessage{Text: "First   prompt"}, false)
@@ -125,6 +128,11 @@ func TestOwnedProjectionReadAfterCommit(t *testing.T) {
 	case <-wake:
 	default:
 		t.Fatal("committed update did not wake readers")
+	}
+	select {
+	case <-unrelated:
+		t.Fatal("unrelated conversation woke on commit")
+	default:
 	}
 	running, err := s.OwnedOverview(ctx, nil, nil)
 	require.NoError(t, err)
@@ -239,7 +247,7 @@ func TestOwnedProjectionReadDescendantsAndWaiting(t *testing.T) {
 			assert.True(t, status.Unread)
 		}
 	}
-	overview, err := s.OwnedOverview(ctx, nil, func(id string) bool { return id == "pending" })
+	overview, err := s.OwnedOverview(ctx, nil, func(id, _ string) bool { return id == "pending" })
 	require.NoError(t, err)
 	require.Len(t, overview.Summaries, 1)
 	require.Len(t, overview.Pending, 1)
@@ -253,11 +261,14 @@ func TestOwnedProjectionInspectAndRevision(t *testing.T) {
 	for range methods.ConversationPageSize + 1 {
 		seedOwnedRow(t, s, uuid.NewString())
 	}
-	page, err := s.OwnedOverview(ctx, nil, nil)
+	// A hidden row sorts onto the continuation page.
+	require.NoError(t, s.store.UpsertConversation(ctx, methods.ACPNavConversation{ID: "zz-hidden", AgentServer: "local", WorkspacePath: "/repo"}))
+	visible := func(_, agent string) bool { return agent == "fixture" }
+	page, err := s.OwnedOverview(ctx, nil, visible)
 	require.NoError(t, err)
 	require.Len(t, page.Summaries, methods.ConversationPageSize)
 	require.NotNil(t, page.NextCursor)
-	second, err := s.OwnedOverview(ctx, page.NextCursor, nil)
+	second, err := s.OwnedOverview(ctx, page.NextCursor, visible)
 	require.NoError(t, err)
 	require.Len(t, second.Summaries, 1)
 	assert.Equal(t, page.Revision, second.Revision)
@@ -280,7 +291,7 @@ func TestOwnedProjectionInspectAndRevision(t *testing.T) {
 		assert.Nil(t, change)
 		return nil
 	}))
-	only, err := s.OwnedOverview(ctx, nil, func(candidate string) bool { return candidate == id })
+	only, err := s.OwnedOverview(ctx, nil, func(candidate, _ string) bool { return candidate == id })
 	require.NoError(t, err)
 	require.Len(t, only.Summaries, 1)
 	assert.Equal(t, oldTitle, only.Summaries[0].Title)

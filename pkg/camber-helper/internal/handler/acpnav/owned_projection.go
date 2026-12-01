@@ -148,7 +148,7 @@ func (s *Server) OwnedOverviewRevision(ctx context.Context) (int64, error) {
 
 // OwnedOverview pages a single snapshot, including inactive and sessionless
 // nav rows. allowed comes from the host's navigation authorization.
-func (s *Server) OwnedOverview(ctx context.Context, cursor *string, allowed func(string) bool) (methods.ConversationOverviewResult, error) {
+func (s *Server) OwnedOverview(ctx context.Context, cursor *string, allowed func(id, agent string) bool) (methods.ConversationOverviewResult, error) {
 	out := methods.ConversationOverviewResult{
 		Summaries:   []methods.ConversationOverviewSummary{},
 		Pending:     []methods.ConversationPendingApproval{},
@@ -198,7 +198,7 @@ WHERE c.id>? ORDER BY c.id`, defaultAgentServerName, after)
 			&b.SessionID, &b.Cwd, &dirs, &archived, &b.LegID, &summary.LiveStatus, &readOnly, &summary.UnreadThrough, &summary.NotifyCompletion); err != nil {
 			return out, err
 		}
-		if allowed != nil && !allowed(summary.ConversationID) {
+		if allowed != nil && !allowed(summary.ConversationID, summary.AgentServer) {
 			continue
 		}
 		if len(out.Summaries) == methods.ConversationPageSize {

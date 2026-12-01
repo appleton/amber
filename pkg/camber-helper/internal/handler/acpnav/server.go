@@ -26,6 +26,7 @@ type Server struct {
 	ownedUploadCipher     cipher.AEAD
 	ownedWakeMu           sync.Mutex
 	ownedWake             chan struct{}
+	ownedWatchers         map[string]map[chan struct{}]struct{}
 	store                 *Store
 	agentServerStore      AgentServerStore
 	stateFilter           func(methods.ACPNavState) methods.ACPNavState

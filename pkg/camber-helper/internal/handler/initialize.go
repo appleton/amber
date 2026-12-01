@@ -663,8 +663,14 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, versi
 	h.acpNavHandler.EnableOwnedProjectionReads()
 	h.desktopOwned.Store(mode)
 	close(ready)
+	streamPollDone := make(chan struct{})
+	go func() {
+		defer close(streamPollDone)
+		h.acpNavHandler.RunOwnedStreamPoll(lifetime)
+	}()
 	go func() {
 		defer close(mode.overviewDone)
+		defer func() { <-streamPollDone }()
 		var lastAgentRevision int64
 		control.RunOwnedOverview(lifetime, h.acpNavHandler, func(change methods.ConversationOverviewDidChange) {
 			changes, err := h.acpNavHandler.OwnedAgentChanges(lifetime, lastAgentRevision, change.Revision)

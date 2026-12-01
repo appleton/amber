@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
@@ -90,6 +92,100 @@ func (s *Server) OwnedList(ctx context.Context) ([]methods.ConversationSummary, 
 		result = append(result, item)
 	}
 	return result, rows.Err()
+}
+
+// WatchOwnedAppends coalesces local commits for one conversation. Register
+// before reading the head so a concurrent append cannot be missed.
+func (s *Server) WatchOwnedAppends(id string) (<-chan struct{}, func()) {
+	s.ownedWakeMu.Lock()
+	defer s.ownedWakeMu.Unlock()
+	if s.ownedWatchers == nil {
+		s.ownedWatchers = make(map[string]map[chan struct{}]struct{})
+	}
+	if s.ownedWatchers[id] == nil {
+		s.ownedWatchers[id] = make(map[chan struct{}]struct{})
+	}
+	ch := make(chan struct{}, 1)
+	s.ownedWatchers[id][ch] = struct{}{}
+	return ch, func() {
+		s.ownedWakeMu.Lock()
+		defer s.ownedWakeMu.Unlock()
+		delete(s.ownedWatchers[id], ch)
+		if len(s.ownedWatchers[id]) == 0 {
+			delete(s.ownedWatchers, id)
+		}
+	}
+}
+
+// RunOwnedStreamPoll observes peer commits and membership loss with one
+// indexed head lookup per watched ID in a shared snapshot. Local appends
+// signal immediately, independently of this fallback and of writer election.
+func (s *Server) RunOwnedStreamPoll(ctx context.Context) {
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	var previous map[string]int64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			previous = s.pollOwnedStreamHeads(ctx, previous)
+		}
+	}
+}
+
+func (s *Server) pollOwnedStreamHeads(ctx context.Context, previous map[string]int64) map[string]int64 {
+	s.ownedWakeMu.Lock()
+	ids := slices.Collect(maps.Keys(s.ownedWatchers))
+	s.ownedWakeMu.Unlock()
+	if len(ids) == 0 {
+		return nil
+	}
+	heads, err := s.ownedStreamHeads(ctx, ids)
+	s.ownedWakeMu.Lock()
+	defer s.ownedWakeMu.Unlock()
+	for _, id := range ids {
+		old, seen := previous[id]
+		// On storage failure let each reader surface its normal page error.
+		if err != nil || !seen || old != heads[id] {
+			s.wakeConversationLocked(id)
+		}
+	}
+	return heads
+}
+
+func (s *Server) ownedStreamHeads(ctx context.Context, ids []string) (map[string]int64, error) {
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.store.snapshots.QueryContext(ctx, `SELECT w.value,
+ CASE WHEN m.conversation_id IS NULL THEN -1 ELSE
+ (SELECT coalesce(max(seq),0) FROM conversation_events WHERE conversation_id=w.value) END
+ FROM json_each(?) w LEFT JOIN owned_conversations m ON m.conversation_id=w.value`, string(raw))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	heads := make(map[string]int64, len(ids))
+	for rows.Next() {
+		var id string
+		var head int64
+		if err := rows.Scan(&id, &head); err != nil {
+			return nil, err
+		}
+		heads[id] = head
+	}
+	return heads, rows.Err()
+}
+
+func (s *Server) wakeConversationLocked(id string) {
+	for ch := range s.ownedWatchers[id] {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // OwnedAppendWake closes after the next local append commits. Subscribe to
@@ -350,6 +446,7 @@ func (s *Server) withOwnedTx(ctx context.Context, id string, fn func(*OwnedTx) e
 	}
 	if t.appended {
 		s.ownedWakeMu.Lock()
+		s.wakeConversationLocked(id)
 		if s.ownedWake != nil {
 			close(s.ownedWake)
 			s.ownedWake = nil
@@ -394,7 +491,7 @@ func (s *Server) CreateOwnedSeed(ctx context.Context, c methods.ACPNavConversati
 				((agent_server IN (?2,?3,?4) AND session_id=?5) OR
 				(target_agent_server IN (?2,?3,?4) AND target_session_id=?5)))
 			OR EXISTS(SELECT 1 FROM owned_legs WHERE agent_server=?2 AND session_id=?5)
-			OR EXISTS(SELECT 1 FROM owned_deletions WHERE conversation_id=?1)`,
+			OR EXISTS(SELECT 1 FROM metadata WHERE key='control/ownedDelete/'||?1)`,
 			c.ID, names[0], names[1], names[2], c.SessionID).Scan(&used)
 		if err != nil {
 			return err

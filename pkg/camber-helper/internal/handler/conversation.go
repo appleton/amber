@@ -126,8 +126,9 @@ func (h *CamberHandler) conversationSubscribe(ctx context.Context, p *methods.Co
 		cursor = events[len(events)-1].Seq
 	}
 	worker := func(streamCtx context.Context, notify func(string, any) error) error {
+		wake, stop := h.acpNavHandler.WatchOwnedAppends(p.ConversationID)
+		defer stop()
 		for {
-			wake := h.acpNavHandler.OwnedAppendWake()
 			head, page, err := h.acpNavHandler.OwnedHeadPage(streamCtx, p.ConversationID, cursor, methods.ConversationPageSize)
 			if err != nil {
 				return err
@@ -281,15 +282,9 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 		// in that case, retaining the revision fence on every returned page.
 		// A continuation is pinned to its original revision and cannot restart.
 		for attempt := 0; ; attempt++ {
-			state, err := h.acpNavHandler.List(ctx, &methods.ACPNavListParams{}, req)
-			if err != nil {
-				return true, nil, err
-			}
-			allowed := map[string]bool{}
-			for _, c := range state.Conversations {
-				allowed[c.ID] = true
-			}
-			overview, err := h.acpNavHandler.OwnedOverview(ctx, p.Cursor, func(id string) bool { return allowed[id] })
+			overview, err := h.acpNavHandler.OwnedOverview(ctx, p.Cursor, func(_, agent string) bool {
+				return h.agentVisibleToHost(agent)
+			})
 			if err != nil {
 				return true, nil, conversationReadError(err)
 			}
@@ -888,10 +883,9 @@ func (h *CamberHandler) subscribeDesktop(ctx context.Context, p methods.Conversa
 		cursor = row.Seq
 	}
 	worker := func(ctx context.Context, notify func(string, any) error) error {
-		ticker := time.NewTicker(250 * time.Millisecond)
-		defer ticker.Stop()
+		wake, stop := h.acpNavHandler.WatchOwnedAppends(p.ConversationID)
+		defer stop()
 		for {
-			wake := h.acpNavHandler.OwnedAppendWake()
 			head, rows, err := h.acpNavHandler.OwnedV2Page(ctx, p.ConversationID, cursor, methods.ConversationPageSize)
 			if err != nil {
 				return err
@@ -912,7 +906,6 @@ func (h *CamberHandler) subscribeDesktop(ctx context.Context, p methods.Conversa
 				case <-ctx.Done():
 					return ctx.Err()
 				case <-wake:
-				case <-ticker.C:
 				}
 			}
 		}

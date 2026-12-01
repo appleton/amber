@@ -71,11 +71,64 @@ func (d *OwnedSessions) RunIdle(ctx context.Context, onError func(error)) {
 	}
 }
 
+// A handoff source outlives its navigation binding only until close succeeds
+// or the provider generation exits.
+type handoffSource struct {
+	owner      string
+	binding    methods.ConversationBindingIdentity
+	generation *acpproxy.OwnedCaptureGeneration
+}
+
+func (d *OwnedSessions) handoffSource(id string, b methods.ConversationBindingIdentity, caps methods.ConversationCapabilities) *handoffSource {
+	d.mu.Lock()
+	w, ok := d.warm[id]
+	d.mu.Unlock()
+	if !ok || w.binding != b || w.claude || caps.SessionCapabilities.Close == nil || caps.SessionCapabilities.Resume == nil {
+		return nil
+	}
+	src := &handoffSource{owner: id, binding: b}
+	if tracker, ok := d.s.agent.(ownedGenerationSource); ok {
+		gen, err := tracker.OwnedGeneration(b.AgentServer)
+		if err != nil || !gen.Owns(b.SessionID, id) {
+			return nil
+		}
+		src.generation = gen
+	}
+	return src
+}
+
+func (d *OwnedSessions) closeHandoffSource(ctx context.Context, src handoffSource) error {
+	b := src.binding
+	if gen := src.generation; gen != nil {
+		if !gen.Owns(b.SessionID, src.owner) {
+			return nil
+		}
+		ctx = acpproxy.WithOwnedSessionGuard(ctx, gen, src.owner, b.SessionID, nil)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err := d.s.agent.CloseSession(ctx, &methods.ACPCloseSessionParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: b.AgentServer}, CloseSessionRequest: acpsdk.CloseSessionRequest{SessionId: acpsdk.SessionId(b.SessionID)}}, d.s.owned.g)
+	if err != nil {
+		d.mu.Lock()
+		d.pendingCloses = append(d.pendingCloses, src)
+		d.mu.Unlock()
+	}
+	return err
+}
+
 func (d *OwnedSessions) CloseIdle(ctx context.Context, now time.Time) error {
+	d.mu.Lock()
+	pending := d.pendingCloses
+	d.pendingCloses = nil
+	d.mu.Unlock()
+	var result error
+	for _, src := range pending {
+		result = errors.Join(result, d.closeHandoffSource(ctx, src))
+	}
 	d.mu.Lock()
 	if !d.visibilityDriven {
 		d.mu.Unlock()
-		return nil
+		return result
 	}
 	// A peer can disappear while displaying even a cold archive or draft.
 	for id, claims := range d.visible {
@@ -93,7 +146,6 @@ func (d *OwnedSessions) CloseIdle(ctx context.Context, now time.Time) error {
 		ids = append(ids, id)
 	}
 	d.mu.Unlock()
-	var result error
 	for _, id := range ids {
 		result = errors.Join(result, d.closeIdle(ctx, id, now))
 	}

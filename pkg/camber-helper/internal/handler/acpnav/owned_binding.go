@@ -66,8 +66,7 @@ func (a *OwnedImport) checkSource(t *OwnedTx) error {
 	err = t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM conversations WHERE id<>?1 AND session_id=?2 AND agent_server IN (?3,?4,?5))
 		OR EXISTS(SELECT 1 FROM conversation_legs WHERE conversation_id<>?1 AND committed=1 AND
 			((session_id=?2 AND agent_server IN (?3,?4,?5)) OR (target_session_id=?2 AND target_agent_server IN (?3,?4,?5))))
-		OR EXISTS(SELECT 1 FROM owned_legs WHERE session_id=?2 AND agent_server IN (?3,?4,?5) AND (conversation_id<>?1 OR leg_id<>?6))
-		OR EXISTS(SELECT 1 FROM owned_deletions WHERE conversation_id=?1)`, a.id, b.SessionID, b.AgentServer, alias, emptyAlias, b.LegID).Scan(&other)
+		OR EXISTS(SELECT 1 FROM owned_legs WHERE session_id=?2 AND agent_server IN (?3,?4,?5) AND (conversation_id<>?1 OR leg_id<>?6))`, a.id, b.SessionID, b.AgentServer, alias, emptyAlias, b.LegID).Scan(&other)
 	if err != nil {
 		return err
 	}

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -230,6 +231,10 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 	if initial != nil && (pending != nil || replacement != nil || v.SessionID != "") {
 		return acpnav.ErrOwnedImportStale
 	}
+	var cleanup *handoffSource
+	if pending != nil {
+		cleanup = d.handoffSource(id, pending.Source, out.State.Capabilities)
+	}
 	source := v
 	v.AgentServer = acpproxy.NormalizeAgentServerName(v.AgentServer)
 	if pending != nil {
@@ -407,6 +412,11 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 	releaseAgent()
 	if err != nil {
 		return err
+	}
+	if cleanup != nil {
+		if err := d.closeHandoffSource(ctx, *cleanup); err != nil {
+			slog.Warn("source session close deferred", "conversation", id, "error", err)
+		}
 	}
 	d.s.nav.NotifyDidChange(ctx, d.s.owned.g)
 	if readOnly {
