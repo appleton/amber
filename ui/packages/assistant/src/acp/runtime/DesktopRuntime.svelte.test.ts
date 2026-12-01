@@ -26,34 +26,39 @@ describe("DesktopRuntime", () => {
     });
   });
 
-  it("uses the daemon home for a new remote chat and persists it without a project", async () => {
-    appState.update((s) => ({
-      ...s,
-      defaultCwd: "/home/service",
-      environment: { ...s.environment, isRemote: true },
-    }));
-    const core = createCore();
-    const runtime = new DesktopRuntime(core);
-    const id = await runtime.handleNewConversation();
-    expect(core.acpRepo.createSession).toHaveBeenCalledWith("/home/service", "codex", null, {
-      isChat: true,
-    });
-    expect(
-      core.acpRepo.getSessionByConversationId(id!)!.persistPendingConversation,
-    ).toHaveBeenCalledOnce();
-  });
+  it.each(["handleNewChat", "handleNewConversation"] as const)(
+    "%s creates a remote chat in the bound helper's directory",
+    async (action) => {
+      appState.update((s) => ({
+        ...s,
+        defaultCwd: "/home/service",
+        environment: { ...s.environment, isRemote: true },
+      }));
+      const path = "/server/profile/state/poolside/chats/example";
+      const jsonrpcCall = vi.fn().mockResolvedValue({ path });
+      initializeHelperApi({ jsonrpcCall, jsonrpcNotify: vi.fn() });
+      const core = createCore();
+      const runtime = new DesktopRuntime(core);
+      const id = await runtime[action]();
+      expect(id).toMatch(/^conversation:/);
+      expect(jsonrpcCall).toHaveBeenCalledWith("camber/acpNav/createChat", { sessionId: id });
+      expect(core.acpRepo.createSession).toHaveBeenCalledWith(path, "codex", id, { isChat: true });
+      expect(runtime.terminalWorktreePath).toBe(path);
+      expect(
+        core.acpRepo.getSessionByConversationId(id!)!.persistPendingConversation,
+      ).toHaveBeenCalledOnce();
+    },
+  );
 
-  it("uses the server home for the remote Chats section's New chat action", async () => {
-    appState.update((s) => ({
-      ...s,
-      defaultCwd: "/home/service",
-      environment: { ...s.environment, isRemote: true },
-    }));
-    const core = createCore();
-    const id = await new DesktopRuntime(core).handleNewChat();
-    expect(core.acpRepo.createSession).toHaveBeenCalledWith("/home/service", "codex", id, {
-      isChat: true,
-    });
+  it("keeps remote chat operations in the chat directory even under a registered project", () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, isRemote: true } }));
+    const core = createCore({ projects: [project("/home/service")] });
+    const cwd = "/home/service/profile/state/poolside/chats/example";
+    core.acpRepo.createSession(cwd, "codex", "chat", { isChat: true });
+    core.activeConversationId = "chat";
+    const runtime = new DesktopRuntime(core);
+    expect(runtime.terminalWorktreePath).toBe(cwd);
+    expect(runtime.currentACPWorkspaceFolders[0]?.path).toBe(cwd);
   });
 
   it("opens a remote terminal in the bound cwd when provider metadata reports root", () => {
@@ -567,6 +572,7 @@ type Session = {
   sessionId: string | null;
   agentServer: string;
   cwd: string;
+  isChat?: boolean;
   pendingCwd?: string;
   pendingConversationId?: string | null;
   persistPendingConversation: ReturnType<typeof vi.fn>;
@@ -633,7 +639,7 @@ function createCore({
           cwd: string,
           agentServer: string,
           pendingConversationId: string | null,
-          _options?: { isChat?: boolean },
+          options?: { isChat?: boolean },
         ) => {
           const conversationId = pendingConversationId ?? `conversation-${nextConversation++}`;
           const session: Session = {
@@ -641,6 +647,7 @@ function createCore({
             sessionId: null,
             agentServer,
             cwd,
+            isChat: options?.isChat,
             pendingCwd: cwd,
             pendingConversationId,
             persistPendingConversation: vi.fn(),

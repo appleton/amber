@@ -5,6 +5,7 @@ package handler
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
@@ -551,7 +552,27 @@ else:
 	require.EqualValues(t, methods.ConversationErrorCode, rpcErr.Code)
 	require.NotNil(t, rpcErr.Data)
 	require.JSONEq(t, `{"reason":"UNSUPPORTED"}`, string(*rpcErr.Data))
-	call(methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": "remote", "cwd": root, "agentServer": "fixture"}, nil)
+	// Use the same two paired RPCs as a project-less desktop draft.
+	createChat := func(id string) string {
+		t.Helper()
+		var dir methods.ACPNavCreateChatOutput
+		call(methods.ACPNavCreateChatMethod, transportObject{"sessionId": id}, &dir)
+		require.Equal(t, filepath.Join(profile, "state", "poolside", "chats", fmt.Sprintf("%x", sha256.Sum256([]byte(id)))), dir.Path)
+		require.DirExists(t, dir.Path)
+		call(methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": id, "cwd": dir.Path, "agentServer": "fixture"}, nil)
+		return dir.Path
+	}
+	firstDir := createChat("remote")
+	secondDir := createChat("second-chat")
+	require.NotEqual(t, firstDir, secondDir)
+	chatFile := filepath.Join(secondDir, "notes.txt")
+	require.NoError(t, os.WriteFile(chatFile, []byte("chat files"), 0600))
+	home := os.Getenv("HOME")
+	sentinel := filepath.Join(home, "keep")
+	require.NoError(t, os.WriteFile(sentinel, []byte("home"), 0600))
+	for id, cwd := range map[string]string{"legacy-chat": home, "legacy-root": "/"} {
+		call(methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": id, "cwd": cwd, "agentServer": "fixture"}, nil)
+	}
 	subscribe := func(after int64) methods.ConversationSubscriptionV2 {
 		sub := uuid.NewString()
 		var page methods.ConversationSubscriptionV2
@@ -588,6 +609,12 @@ else:
 	for _, summary := range overview.Summaries {
 		if summary.ConversationID == "remote" {
 			title = summary.Title
+			require.NotNil(t, summary.Binding)
+			data, err := os.ReadFile(filepath.Join(root, summary.Binding.SessionID+".json"))
+			require.NoError(t, err)
+			var history struct{ Cwd string }
+			require.NoError(t, json.Unmarshal(data, &history))
+			require.Equal(t, firstDir, history.Cwd, "cwd recorded by the ACP fixture")
 		}
 	}
 	require.Equal(t, prompt, title)
@@ -596,6 +623,40 @@ else:
 	client.request("/api/session", credential, 200, nil)
 	p, reopened := client.dial()
 	require.Equal(t, store, reopened)
+	var nav methods.ACPNavState
+	call(methods.ACPNavListMethod, transportObject{}, &nav)
+	stored := map[string]string{}
+	for _, row := range nav.Conversations {
+		if row.WorkspacePath == "CHAT" {
+			stored[row.ID] = row.Cwd
+		}
+	}
+	for id, cwd := range map[string]string{"remote": firstDir, "second-chat": secondDir, "legacy-chat": home, "legacy-root": "/"} {
+		require.Equal(t, cwd, stored[id])
+	}
+	call(methods.ConversationRenameMethod, methods.ConversationRename{
+		ConversationCommand: methods.ConversationCommand{ConversationID: "second-chat", CommandID: uuid.NewString()},
+		Title:               "Notes",
+	}, nil)
+	manageDraft := func(id, action string) {
+		t.Helper()
+		call(methods.ConversationManageMethod, methods.ConversationManage{
+			ConversationCommand: methods.ConversationCommand{ConversationID: id, CommandID: uuid.NewString()},
+			Action:              action,
+		}, nil)
+	}
+	manageDraft("second-chat", "archive")
+	require.FileExists(t, chatFile)
+	manageDraft("second-chat", "delete")
+	call(methods.ConversationOpenMethod, transportObject{"intent": "view", "conversationId": "legacy-chat"}, nil)
+	manageDraft("legacy-chat", "delete")
+	call(methods.ConversationOpenMethod, transportObject{"intent": "view", "conversationId": "legacy-root"}, nil)
+	require.NoDirExists(t, secondDir)
+	require.DirExists(t, firstDir)
+	data, err := os.ReadFile(sentinel)
+	require.NoError(t, err)
+	require.Equal(t, "home", string(data))
+
 	for provider := range loginMethods {
 		var state methods.ConversationAgentStateResult
 		call(methods.ConversationAgentRefreshConfigMethod, transportObject{"agentServer": provider, "cwd": root}, &state)
@@ -618,6 +679,15 @@ else:
 		out, err := exec.CommandContext(ctx, cli, append([]string{"--json"}, args...)...).CombinedOutput()
 		return string(out), err
 	}
+	created, err := runCLI("chat", "new", "--chat", "--agent", "fixture", "--text", "fixture hello", "--request-id", uuid.NewString())
+	require.NoError(t, err, created)
+	var cliChat struct{ Conversation methods.ACPNavConversation }
+	require.NoError(t, json.Unmarshal([]byte(created), &cliChat))
+	require.Equal(t, "CHAT", cliChat.Conversation.WorkspacePath)
+	chatsRoot, err := filepath.EvalSymlinks(filepath.Dir(firstDir))
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(chatsRoot, fmt.Sprintf("%x", sha256.Sum256([]byte(cliChat.Conversation.ID)))), cliChat.Conversation.Cwd)
+	require.DirExists(t, cliChat.Conversation.Cwd)
 	listing, err := runCLI("chat", "list")
 	require.NoError(t, err, listing)
 	require.Contains(t, listing, "remote")

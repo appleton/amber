@@ -311,31 +311,34 @@ describe("DesktopPanel integration", () => {
     expect(hostMessageSender).toHaveBeenCalledWith("writeToClipboard", ["session-to-copy"]);
   });
 
-  it("lands directly in a standalone chat on desktop when there are no projects", async () => {
-    const repositories = new TestRepositories();
+  it.each([false, true])(
+    "seeds a managed launch chat without projects (remote=%s)",
+    async (isRemote) => {
+      const repositories = new TestRepositories();
 
-    await renderDesktopPanel({
-      repositories,
-      initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp" }),
-    });
+      await renderDesktopPanel({
+        repositories,
+        initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp", isRemote }),
+      });
 
-    // No projects: instead of a "get started" page, the user lands in a ready-to-type chat
-    // seeded in an isolated chat working directory.
-    await waitFor(() =>
-      expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
-        "/state/camber/chat",
-        "poolside",
-        expect.stringMatching(/^conversation:/),
-        { isChat: true },
-      ),
-    );
-    expect(await screen.findByRole("button", { name: "Submit" })).toBeInTheDocument();
-    expect(screen.queryByText("Get Started")).toBeNull();
-    // With only the built-in Camber agent configured, the set-up-agent nudge shows.
-    expect(screen.getByRole("button", { name: "Set up another agent" })).toBeInTheDocument();
-    // Draft chat is not persisted to the sidebar until the first message is sent.
-    expect(repositories.acpConversationRepo.createPendingConversation).not.toHaveBeenCalled();
-  });
+      // No projects: instead of a "get started" page, the user lands in a ready-to-type chat
+      // seeded in an isolated chat working directory.
+      await waitFor(() =>
+        expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
+          "/state/camber/chat",
+          "poolside",
+          expect.stringMatching(/^conversation:/),
+          { isChat: true },
+        ),
+      );
+      expect(await screen.findByRole("button", { name: "Submit" })).toBeInTheDocument();
+      expect(screen.queryByText("Get Started")).toBeNull();
+      // With only the built-in Camber agent configured, the set-up-agent nudge shows.
+      expect(screen.getByRole("button", { name: "Set up another agent" })).toBeInTheDocument();
+      // Draft chat is not persisted to the sidebar until the first message is sent.
+      expect(repositories.acpConversationRepo.createPendingConversation).not.toHaveBeenCalled();
+    },
+  );
 
   it("hides the set-up-agent action once more than one extra agent is configured", async () => {
     const repositories = new TestRepositories();
@@ -4025,6 +4028,7 @@ function state({
   workspaces = [],
   defaultCwd,
   homeDirectory,
+  isRemote = false,
   isEditorFocused = true,
   desktopInstance,
 }: {
@@ -4032,6 +4036,7 @@ function state({
   workspaces?: { path: string; name: string; index: number }[];
   defaultCwd: string;
   homeDirectory?: string;
+  isRemote?: boolean;
   isEditorFocused?: boolean;
   desktopInstance?: DesktopInstanceInfo;
 }) {
@@ -4046,6 +4051,7 @@ function state({
       ...base.environment,
       assistantEnv: "test" as const,
       assistantHost,
+      isRemote,
       desktopInstance,
       capabilities: {
         ...base.environment.capabilities,

@@ -70,7 +70,12 @@ short enough for `control/cli.sock` to fit the platform's Unix socket limit.
 
 The profile contains the conversation database, approval keys, device-token
 hashes, local TLS keys, machine settings and connector secrets. Back it up as
-a unit while stopped. Store tests and production in separate profiles.
+a unit while stopped, including the files in project-less chats. Each new
+project-less chat works in `<profile>/state/poolside/chats/<sha256>`, where
+the lowercase hexadecimal hash is derived from its conversation ID. Archive
+keeps the directory. Deleting the chat removes its managed directory. Older
+chats rooted at the service account’s home or `/` keep their original cwd.
+Store tests and production in separate profiles.
 For the server-local CLI, set `CAMBER_CONTROL_DIR` to `<profile>/control`.
 Provider processes inherit it. The local dispatcher verifies the caller's
 live conversation proof for permission-bypass operations.
@@ -182,7 +187,7 @@ The daemon sets `CAMBER_SECRET_STORE_DIR` to its profile’s `secrets` directory
 
 On Linux stop the service with `systemctl --user stop camber-helper.service`. On macOS run `launchctl bootout "gui/$(id -u)/com.camber.helper-daemon"`. Allow active turns to finish before stopping. Back up the stopped profile, including SQLite sidecars, key material, enrolments and agent configuration. Back up provider-managed session data separately. Build replacement binaries for that machine, install both to the paths in the service definition, then start the Linux service or repeat the launchd bootstrap command. Open an existing conversation from the desktop and verify that it resumes. Restore the matched profile backup and binaries together if rolling back across a database migration.
 
-To uninstall, revoke enrolled devices while the daemon is running. On Linux run `systemctl --user disable --now camber-helper.service`, remove its unit file from `~/.config/systemd/user`, then run `systemctl --user daemon-reload`. On macOS boot out the launch agent and remove its plist from `~/Library/LaunchAgents`. Remove the installed binaries if they are dedicated to this service. Retain the stopped profile for recovery, or delete that specific daemon profile to erase its conversations and keys. Forget the server on the viewing Macs.
+To uninstall, revoke enrolled devices while the daemon is running. On Linux run `systemctl --user disable --now camber-helper.service`, remove its unit file from `~/.config/systemd/user`, then run `systemctl --user daemon-reload`. On macOS boot out the launch agent and remove its plist from `~/Library/LaunchAgents`. Remove the installed binaries if they are dedicated to this service. Retain the stopped profile for recovery, or delete that specific daemon profile to erase its conversations, managed chat directories and keys. Forget the server on the viewing Macs.
 
 ## Verify on a real tailnet
 

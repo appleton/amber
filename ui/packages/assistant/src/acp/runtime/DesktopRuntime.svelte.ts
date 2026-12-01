@@ -124,10 +124,7 @@ export class DesktopRuntime {
       this.#pendingConversationCwd(),
   );
   #currentACPWorkspaceFolders = $derived.by(() =>
-    acpWorkspaceFolders(
-      this.#appStateSnapshot,
-      resolveDesktopWorkspaceRoot(this.#currentConversationCwd, this.#core.acpProjectRepo.projects),
-    ),
+    acpWorkspaceFolders(this.#appStateSnapshot, this.terminalWorktreePath),
   );
   // Desktop project gating: don't auto-create a session until projects have loaded once
   // (#shouldWaitForInitialProject). Once they have, a user with no projects lands directly in a
@@ -536,7 +533,9 @@ export class DesktopRuntime {
     );
   }
   get terminalWorktreePath() {
-    const cwd = this.#appStateSnapshot.environment.isRemote && this.#activeSession?.cwd;
+    const session = this.#activeSession;
+    const cwd = this.#appStateSnapshot.environment.isRemote && session?.cwd;
+    if (cwd && session?.isChat) return cwd;
     return resolveDesktopWorkspaceRoot(
       cwd || this.#currentConversationCwd,
       this.#core.acpProjectRepo.projects,
@@ -551,7 +550,8 @@ export class DesktopRuntime {
   };
 
   handleNewConversation = async (cwd = this.#newConversationDefaultCwd()) => {
-    return await this.#createNewConversation(cwd, { isChat: this.#isRemoteChat(cwd) });
+    if (this.#isRemoteChat(cwd)) return await this.handleNewChat();
+    return await this.#createNewConversation(cwd);
   };
 
   #isRemoteChat(cwd: string) {
@@ -573,7 +573,7 @@ export class DesktopRuntime {
     }
     const previousConversationId = this.#core.activeConversationId;
     const conversationId = newConversationID();
-    const cwd = await this.#chatWorkingDirectory(conversationId);
+    const cwd = await createACPChatWorkingDirectory(conversationId);
     if (
       this.#viewState.view !== "chat" ||
       this.#core.activeConversationId !== previousConversationId ||
@@ -590,18 +590,13 @@ export class DesktopRuntime {
     this.#onNavigationChange?.();
   }
 
-  async #chatWorkingDirectory(conversationId: string) {
-    if (this.#appStateSnapshot.environment.isRemote) return this.#appStateSnapshot.defaultCwd;
-    return createACPChatWorkingDirectory(conversationId);
-  }
-
   handleNewChat = async () => {
     if (this.#isNavigationLoading) {
       return null;
     }
     const isCurrent = this.#captureNewConversationRequest();
     const conversationId = newConversationID();
-    const cwd = await this.#chatWorkingDirectory(conversationId);
+    const cwd = await createACPChatWorkingDirectory(conversationId);
     if (!isCurrent()) return null;
     return await this.#createNewConversation(cwd, { conversationId, isChat: true });
   };
