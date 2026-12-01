@@ -1107,7 +1107,11 @@ func (h *Handler) runTurn(ctx context.Context, params *methods.ACPPromptParams, 
 		generation.debug.prompts.Store(key, &debugPrompt{req.Prompt, publication.previous})
 		defer generation.debug.prompts.Delete(key)
 	}
-	req.Prompt = withControlContext(req.Prompt, h.promptControlContext(ctx, serverName, string(sessionID)), embeddedContext)
+	origin := h.promptControlContext(ctx, serverName, string(sessionID))
+	if origin != nil {
+		defer h.expirePromptToken(origin.CallerToken)
+	}
+	req.Prompt = withControlContext(req.Prompt, origin, embeddedContext)
 
 	resp, promptErr := conn.Prompt(promptCtx, req)
 	if proc.claudeSettlesSteeredPromptEarly() {

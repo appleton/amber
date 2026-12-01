@@ -9,6 +9,7 @@ package remoteterminal
 import (
 	"errors"
 	"fmt"
+	"golang.org/x/sys/unix"
 	"os"
 	"os/exec"
 	"os/user"
@@ -16,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -65,6 +67,9 @@ type terminal struct {
 	mu          sync.Mutex
 	ptmx        *os.File
 	cmd         *exec.Cmd
+	done        chan struct{}
+	writeMu     sync.Mutex
+	waiting     bool // protected by mu; PID can be recycled after Wait starts
 	subscribers map[string]struct{}
 	// buf retains the trailing output; bufStart is the absolute byte offset
 	// of buf[0] and seq the offset just past the end. utf8Tail holds back an
@@ -110,7 +115,11 @@ func (m *Manager) create(origin string, params methods.RemoteTerminalCreateParam
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.terminals) >= maxTerminals {
+	limit := maxTerminals
+	if m.daemon && login == nil {
+		limit--
+	}
+	if len(m.terminals) >= limit {
 		// Exited terminals are only kept around for attach/exit-code display;
 		// evict them before refusing a new shell.
 		for id, t := range m.terminals {
@@ -122,8 +131,8 @@ func (m *Manager) create(origin string, params methods.RemoteTerminalCreateParam
 			}
 		}
 	}
-	if len(m.terminals) >= maxTerminals {
-		return methods.RemoteTerminalTab{}, fmt.Errorf("remoteterminal: too many terminals (max %d)", maxTerminals)
+	if len(m.terminals) >= limit {
+		return methods.RemoteTerminalTab{}, fmt.Errorf("remoteterminal: too many terminals (max %d)", limit)
 	}
 
 	shell := loginShell()
@@ -175,6 +184,15 @@ func (m *Manager) create(origin string, params methods.RemoteTerminalCreateParam
 		return methods.RemoteTerminalTab{}, fmt.Errorf("remoteterminal: start shell: %w", err)
 	}
 
+	// creack/pty returns a blocking master. Give Go a nonblocking descriptor
+	// so Close and write deadlines can interrupt a stalled terminal.
+	master, err := pollableMaster(ptmx)
+	_ = ptmx.Close()
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return methods.RemoteTerminalTab{}, err
+	}
 	worktreePath := params.WorktreePath
 	if worktreePath == "" {
 		worktreePath = params.Cwd
@@ -185,7 +203,8 @@ func (m *Manager) create(origin string, params methods.RemoteTerminalCreateParam
 		worktreePath: worktreePath,
 		title:        filepath.Base(params.Cwd),
 		createdAt:    time.Now().UTC().Format(time.RFC3339),
-		ptmx:         ptmx,
+		ptmx:         master,
+		done:         make(chan struct{}),
 		cmd:          cmd,
 		subscribers:  map[string]struct{}{origin: {}},
 	}
@@ -199,19 +218,45 @@ func (m *Manager) create(origin string, params methods.RemoteTerminalCreateParam
 	return t.tab(), nil
 }
 
+func pollableMaster(master *os.File) (*os.File, error) {
+	fd, err := unix.FcntlInt(master.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err = unix.SetNonblock(fd, true); err != nil {
+		unix.Close(fd)
+		return nil, err
+	}
+	file := os.NewFile(uintptr(fd), master.Name())
+	if err = file.SetWriteDeadline(time.Time{}); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+func (t *terminal) write(data string) error {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	if err := t.ptmx.SetWriteDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		return err
+	}
+	_, err := t.ptmx.WriteString(data)
+	return err
+}
+
 func (m *Manager) Write(origin, id string, data string) error {
 	t, err := m.get(origin, id)
 	if err != nil {
 		return err
 	}
 	t.mu.Lock()
-	ptmx, exited := t.ptmx, t.exited
+	exited := t.exited
 	t.mu.Unlock()
 	if exited {
 		return nil
 	}
-	_, err = ptmx.Write([]byte(data))
-	return err
+	return t.write(data)
 }
 
 func (m *Manager) Resize(origin, id string, cols, rows int) error {
@@ -257,7 +302,7 @@ func (m *Manager) Clear(origin, id string) error {
 		// fd — Go's runtime refcounts the fd through the os.File.
 		go func() {
 			waitForRawMode(ptmx, 2*time.Second)
-			_, _ = ptmx.Write([]byte("\x0c"))
+			_ = t.write("\x0c")
 		}()
 	}
 	return nil
@@ -394,6 +439,7 @@ func (m *Manager) get(origin, id string) (*terminal, error) {
 // readLoop pumps PTY output into the retained buffer and streams it to the
 // subscribed client, then reports the exit.
 func (m *Manager) readLoop(t *terminal) {
+	defer close(t.done)
 	chunk := make([]byte, 8192)
 	for {
 		n, err := t.ptmx.Read(chunk)
@@ -405,6 +451,9 @@ func (m *Manager) readLoop(t *terminal) {
 		}
 	}
 
+	t.mu.Lock()
+	t.waiting = true
+	t.mu.Unlock()
 	err := t.cmd.Wait()
 	exitCode := 0
 	var exitErr *exec.ExitError
@@ -468,12 +517,31 @@ func (t *terminal) tab() methods.RemoteTerminalTab {
 }
 
 func (t *terminal) kill() {
+	// Interactive shells forward HUP to their jobs. Give the shell time to
+	// do that before closing its controlling PTY and forcing termination.
+	if t.signalJobs(syscall.SIGHUP) == nil {
+		select {
+		case <-t.done:
+			return
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	_ = t.signalJobs(syscall.SIGKILL)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.cmd.Process != nil {
-		_ = t.cmd.Process.Kill()
-	}
 	_ = t.ptmx.Close()
+}
+
+// PTY children start a new session and process group. A non-interactive
+// shell can leave jobs in this group. Only address it by PID while the
+// child is unreaped, so a recycled PID can never target an unrelated job.
+func (t *terminal) signalJobs(sig syscall.Signal) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.waiting {
+		return t.cmd.Process.Signal(sig)
+	}
+	return syscall.Kill(-t.cmd.Process.Pid, sig)
 }
 
 func (m *Manager) terminalShell() (string, string) {

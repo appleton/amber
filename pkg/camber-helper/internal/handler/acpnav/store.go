@@ -60,11 +60,6 @@ type Store struct {
 	// archivedSessionCloser closes sessions of descendants archived by the
 	// cascade; see Server.SetArchivedSessionCloser.
 	archivedSessionCloser atomic.Pointer[ArchivedSessionCloser]
-	// linksMu guards parentLinks, a lazily loaded cache of control-state
-	// parent/root links keyed by conversation id (nil until first load). It is
-	// kept coherent by writeControlState, the only writer of control state.
-	linksMu     sync.Mutex
-	parentLinks map[string]controlLink
 }
 
 type controlLink struct {
@@ -2101,8 +2096,8 @@ func (s *Store) listConversations(ctx context.Context) ([]methods.ACPNavConversa
 
 func (s *Store) queryConversations(ctx context.Context, id string) ([]methods.ACPNavConversation, error) {
 	query := `
-SELECT id, workspace_path, agent_server, COALESCE(session_id, ''), cwd, title, nickname, updated_at, active, archived, working_directories_json, metadata_json
-FROM conversations
+SELECT id, workspace_path, agent_server, COALESCE(session_id, ''), cwd, title, nickname, updated_at, active, archived, working_directories_json, metadata_json, coalesce(m.value,'')
+FROM conversations LEFT JOIN metadata m ON m.key='control/conversation/' || conversations.id
 `
 	var args []any
 	if id != "" {
@@ -2124,7 +2119,7 @@ FROM conversations
 		var c methods.ACPNavConversation
 		var active, archived int
 		var workingDirectoriesJSON string
-		var metadataJSON string
+		var metadataJSON, controlJSON string
 		if err := rows.Scan(
 			&c.ID,
 			&c.WorkspacePath,
@@ -2137,7 +2132,7 @@ FROM conversations
 			&active,
 			&archived,
 			&workingDirectoriesJSON,
-			&metadataJSON,
+			&metadataJSON, &controlJSON,
 		); err != nil {
 			return nil, fmt.Errorf("scanning conversation: %w", err)
 		}
@@ -2148,6 +2143,10 @@ FROM conversations
 			c.Metadata = json.RawMessage(metadataJSON)
 		}
 		c.WorkingDirectories = normalizeWorkingDirectories(c.WorkingDirectories, c.Cwd)
+		var link controlLink
+		if controlJSON != "" && json.Unmarshal([]byte(controlJSON), &link) == nil {
+			c.ParentID, c.RootID = link.ParentID, link.RootID
+		}
 		c.Active = active != 0
 		c.Archived = archived != 0
 		conversations = append(conversations, c)
@@ -2155,96 +2154,17 @@ FROM conversations
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows.Close()
-	return conversations, s.attachControlParents(ctx, conversations)
+	return conversations, nil
 }
 
-// attachControlParents fills ParentID/RootID from the cached control-state
-// links. The control package owns the record shape; only the link fields are
-// decoded, and only once per record write (not per list).
-func (s *Store) attachControlParents(ctx context.Context, conversations []methods.ACPNavConversation) error {
-	if len(conversations) == 0 {
-		return nil
-	}
-	s.linksMu.Lock()
-	defer s.linksMu.Unlock()
-	if err := s.loadParentLinksLocked(ctx); err != nil {
-		return err
-	}
-	for i := range conversations {
-		l := s.parentLinks[conversations[i].ID]
-		conversations[i].ParentID, conversations[i].RootID = l.ParentID, l.RootID
-	}
-	return nil
-}
-
-func (s *Store) loadParentLinksLocked(ctx context.Context) error {
-	if s.parentLinks != nil {
-		return nil
-	}
-	// A key range (not LIKE, which cannot use the BINARY primary key index)
-	// keeps this off the never-pruned control/turn/ records.
-	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM metadata WHERE key >= ? AND key < ?`, "control/conversation/", "control/conversation0")
-	if err != nil {
-		return fmt.Errorf("listing control state: %w", err)
-	}
-	defer rows.Close()
-	links := map[string]controlLink{}
-	for rows.Next() {
-		var key, raw string
-		if err := rows.Scan(&key, &raw); err != nil {
-			return fmt.Errorf("scanning control state: %w", err)
-		}
-		if l, ok := decodeControlLink(raw); ok {
-			links[strings.TrimPrefix(key, "control/conversation/")] = l
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	s.parentLinks = links
-	return nil
-}
-
-func decodeControlLink(raw string) (controlLink, bool) {
-	var l controlLink
-	ok := json.Unmarshal([]byte(raw), &l) == nil && (l.ParentID != "" || l.RootID != "")
-	return l, ok
-}
-
-// writeControlState upserts a control-state record and keeps the parent-link
-// cache coherent. The lock spans the write so concurrent writers to one key
-// cannot leave the cache disagreeing with the row.
 func (s *Store) writeControlState(ctx context.Context, id, raw string) error {
-	s.linksMu.Lock()
-	defer s.linksMu.Unlock()
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "control/"+id, raw); err != nil {
-		return err
-	}
-	convID, ok := strings.CutPrefix(id, "conversation/")
-	if !ok || s.parentLinks == nil {
-		return nil
-	}
-	if l, ok := decodeControlLink(raw); ok {
-		s.parentLinks[convID] = l
-	} else {
-		delete(s.parentLinks, convID)
-	}
-	return nil
+	_, err := s.db.ExecContext(ctx, `INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "control/"+id, raw)
+	return err
 }
 
-// deleteControlState removes a control-state record and drops its entry from
-// the parent-link cache under the same lock writeControlState holds.
 func (s *Store) deleteControlState(ctx context.Context, id string) error {
-	s.linksMu.Lock()
-	defer s.linksMu.Unlock()
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM metadata WHERE key = ?`, "control/"+id); err != nil {
-		return err
-	}
-	if convID, ok := strings.CutPrefix(id, "conversation/"); ok && s.parentLinks != nil {
-		delete(s.parentLinks, convID)
-	}
-	return nil
+	_, err := s.db.ExecContext(ctx, `DELETE FROM metadata WHERE key=?`, "control/"+id)
+	return err
 }
 
 func normalizeAgentServers(agentServers methods.ACPAgentServers) (methods.ACPAgentServers, error) {

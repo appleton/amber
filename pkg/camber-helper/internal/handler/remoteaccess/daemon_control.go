@@ -84,7 +84,7 @@ func serveControlClient(ctx context.Context, c *net.UnixConn, identity map[strin
 	defer c.Close()
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
-	_ = c.SetDeadline(time.Now().Add(35 * time.Second))
+	_ = c.SetReadDeadline(time.Now().Add(35 * time.Second))
 	const maxFrame = 1 << 20
 	line, err := bufio.NewReader(io.LimitReader(c, maxFrame+1)).ReadBytes('\n')
 	if err != nil || len(line) > maxFrame {
@@ -107,7 +107,10 @@ func serveControlClient(ctx context.Context, c *net.UnixConn, identity map[strin
 	case req.Method == "camber/control/handshake" || req.Method == "camber/control/status":
 		result = identity
 	case req.Method == methods.ControlDispatchMethod:
-		requestCtx, done := context.WithTimeout(ctx, 30*time.Second)
+		_ = c.SetReadDeadline(time.Time{})
+		requestCtx, done := context.WithCancel(ctx)
+		// The CLI opens a new connection per action and closes it on timeout.
+		go func() { var extra [1]byte; _, _ = c.Read(extra[:]); done() }()
 		result, err = dispatch(requestCtx, req.Params)
 		done()
 	default:
@@ -123,6 +126,7 @@ func serveControlClient(ctx context.Context, c *net.UnixConn, identity map[strin
 	} else {
 		reply["result"] = result
 	}
+	_ = c.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	_ = json.NewEncoder(c).Encode(reply)
 }
 

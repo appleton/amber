@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -405,7 +406,8 @@ func (p *process) spawnAndInitializeLocked(ctx context.Context, cfg startConfig,
 	}()
 
 	configuration := &sessionConfigurationCache{}
-	input := bufio.NewReader(client.stdoutForACP(stdout))
+	pipe := &processOutput{File: stdout}
+	input := bufio.NewReader(client.stdoutForACP(pipe))
 	var reader io.Reader = &compactionNotificationReader{input: input}
 	var writer io.Writer = compactionInitializeWriter{stdin}
 	if cfg.standalone {
@@ -459,7 +461,7 @@ func (p *process) spawnAndInitializeLocked(ctx context.Context, cfg startConfig,
 	}
 	p.state = processState{kind: processStateRunning}
 
-	go p.watchExit(cfg.serverName, cmd, exited, stdout, conn.Done(), cfg.onExit)
+	go p.watchExit(cfg.serverName, cmd, exited, pipe, conn.Done(), cfg.onExit)
 	go p.watchDisconnect(cfg.serverName, cmd, conn, cfg.onExit)
 
 	slog.Info("acpproxy: connected", "server", cfg.serverName, "protocol", initResp.ProtocolVersion)
@@ -486,16 +488,32 @@ func (p *process) watchDisconnect(serverName string, cmd *exec.Cmd, conn *acpsdk
 	}
 }
 
-func (p *process) watchExit(serverName string, cmd *exec.Cmd, exited chan struct{}, stdout *os.File, drained <-chan struct{}, onExit func(serverName string, err error)) {
+// After child exit, bound each idle read from a pipe inherited by a
+// descendant. Time spent committing a frame is outside that read budget.
+type processOutput struct {
+	*os.File
+	exited atomic.Bool
+}
+
+func (r *processOutput) Read(buf []byte) (int, error) {
+	if r.exited.Load() {
+		if err := r.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+			return 0, err
+		}
+	}
+	return r.File.Read(buf)
+}
+
+func (p *process) watchExit(serverName string, cmd *exec.Cmd, exited chan struct{}, stdout *processOutput, drained <-chan struct{}, onExit func(serverName string, err error)) {
 	err := cmd.Wait()
 	// Announce the reap before the state check: stop has already cleared the
 	// state by the time it waits here, and it must still observe the exit.
 	close(exited)
-	// A descendant can inherit stdout and keep the pipe open after exit.
-	select {
-	case <-drained:
-	case <-time.After(time.Second):
+	stdout.exited.Store(true)
+	if err := stdout.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		stdout.Close()
 	}
+	<-drained
 	stdout.Close()
 	if !p.markExited(cmd) {
 		return
@@ -592,6 +610,17 @@ func (p *process) forgetClosedSession(conn *acpsdk.ClientSideConnection, session
 	p.configuration.closeSession(session)
 	if p.ownedReplay != nil {
 		p.ownedReplay.probeIDs.Delete(session)
+		g := p.ownedReplay.generation
+		if g != nil && session != "" {
+			if g.sanitizer != nil {
+				g.sanitizer.clearSession(p.serverName, session)
+			}
+			if g.debug != nil {
+				for _, direction := range []string{"incoming", "outgoing"} {
+					g.debug.sanitizer.clearSession(g.agent+"\x00"+g.id+"\x00"+direction, session)
+				}
+			}
+		}
 	}
 }
 

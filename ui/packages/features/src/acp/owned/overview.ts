@@ -150,6 +150,12 @@ export class OwnedOverview {
         if (!Number.isSafeInteger(revision) || revision < 0) {
           throw new Error("Invalid conversation overview revision");
         }
+        if (
+          this.#live &&
+          revision === this.#snapshot?.revision &&
+          revision >= this.#requestedRevision
+        )
+          return;
         const snapshot: ConversationOverviewResult = {
           revision,
           summaries: [...first.summaries],

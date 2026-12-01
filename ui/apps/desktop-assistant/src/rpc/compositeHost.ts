@@ -116,8 +116,16 @@ function parent(path: string): string {
 
 export class CompositeHost {
   readonly terminals: RemoteTerminals;
-  private treeRoots = new Set<string>();
-  private watches = new Map<string, Promise<unknown>>();
+  private generation = 0;
+  private watches = new Map<
+    string,
+    {
+      consumers: number;
+      registered: boolean;
+      pending: Promise<void>;
+      timer?: ReturnType<typeof setTimeout>;
+    }
+  >();
   constructor(
     private readonly local: DesktopHost,
     private readonly remote: RemoteWindowPort,
@@ -125,21 +133,88 @@ export class CompositeHost {
     this.terminals = new RemoteTerminals(remote.request, remote.emit, true);
   }
 
-  async watch(root: string) {
-    let pending = this.watches.get(root);
-    if (!pending) {
-      pending = this.remote
-        .request(prefix + "watch", { root })
-        .catch((error) => this.local.reportError(error));
-      this.watches.set(root, pending);
+  retain(root: string): () => void {
+    let watch = this.watches.get(root);
+    if (!watch) {
+      watch = { consumers: 0, registered: false, pending: Promise.resolve() };
+      this.watches.set(root, watch);
     }
-    await pending;
+    watch.consumers++;
+    if (watch.consumers === 1) this.syncWatch(root);
+    return () => {
+      if (--watch.consumers === 0) this.syncWatch(root);
+    };
+  }
+
+  private syncWatch(root: string) {
+    const watch = this.watches.get(root)!;
+    clearTimeout(watch.timer);
+    const generation = this.generation;
+    watch.pending = watch.pending
+      .then(async () => {
+        if (this.generation !== generation || this.watches.get(root) !== watch) return;
+        if (watch.consumers === 0) {
+          // Unwatch is idempotent, including after a lost watch response.
+          await this.remote.request(prefix + "unwatch", { root });
+          if (this.generation !== generation) return;
+          watch.registered = false;
+          if (!watch.consumers) this.watches.delete(root);
+          return;
+        }
+        if (watch.registered) return;
+        const result = (await this.remote.request(prefix + "watch", { root })) as {
+          partial: boolean;
+        };
+        if (this.generation !== generation) return;
+        watch.registered = true;
+        if (result.partial) {
+          // Partial can mean either an incomplete scan or a full socket. Poll the
+          // visible view until registration becomes complete.
+          this.retryWatch(root, watch);
+        }
+      })
+      .catch((error) => {
+        if (this.generation !== generation) return;
+        this.local.reportError(error);
+        this.retryWatch(root, watch);
+      });
+  }
+
+  private retryWatch(
+    root: string,
+    watch: { consumers: number; registered: boolean; timer?: ReturnType<typeof setTimeout> },
+  ) {
+    if (this.watches.get(root) !== watch) return;
+    clearTimeout(watch.timer);
+    watch.timer = setTimeout(() => {
+      if (this.watches.get(root) !== watch) return;
+      if (watch.consumers) {
+        watch.registered = false;
+        this.refreshRoots([root]);
+      }
+      this.syncWatch(root);
+    }, 5000);
   }
 
   async reattach() {
-    const roots = [...this.watches.keys()];
-    this.watches.clear();
-    await Promise.all([this.terminals.reattach(), ...roots.map((root) => this.watch(root))]);
+    this.generation++;
+    const roots: string[] = [];
+    for (const [root, watch] of this.watches) {
+      clearTimeout(watch.timer);
+      if (!watch.consumers) {
+        this.watches.delete(root);
+        continue;
+      }
+      roots.push(root);
+      watch.pending = Promise.resolve();
+      watch.registered = false;
+      this.syncWatch(root);
+    }
+    this.refreshRoots(roots);
+    await this.terminals.reattach();
+  }
+
+  private refreshRoots(roots: string[]) {
     window.dispatchEvent(
       new CustomEvent("camber:desktop-file-tree-changed", {
         detail: { resync: true, changes: roots.map((path) => ({ path, type: 2 })) },
@@ -162,7 +237,7 @@ export class CompositeHost {
     const containsFile = (dir: string) => dir && path.startsWith(dir === "/" ? "/" : dir + "/");
     const root =
       (typeof viewerRoot === "string" && containsFile(viewerRoot) && viewerRoot) ||
-      [...this.treeRoots, this.remote.homeDirectory]
+      [...this.watches.keys(), this.remote.homeDirectory]
         .filter(containsFile)
         .sort((a, b) => b.length - a.length)[0] ||
       parent(path);
@@ -246,21 +321,6 @@ export class CompositeHost {
       case "jsonrpc": {
         const name = args[0] as string;
         const params = (args[1] ?? {}) as Record<string, unknown>;
-        if (
-          ["camber/git/status", "camber/git/diffOpen", "camber/github/prDetail"].includes(name) &&
-          typeof params.path === "string" &&
-          params.path !== "/"
-        ) {
-          // A failed watch must leave the repo usable. The explicit list/open
-          // operations still report their own errors to the view.
-          void this.watch(params.path).catch((error) => this.local.reportError(error));
-        }
-        if (name === "camber/searchFiles" && Array.isArray(params.workspaces)) {
-          for (const folder of params.workspaces) {
-            if (typeof folder?.path === "string")
-              void this.watch(folder.path).catch((error) => this.local.reportError(error));
-          }
-        }
         return this.remote.request(name, params);
       }
       case "mcpOAuthCallback":
@@ -278,8 +338,6 @@ export class CompositeHost {
       case "selectProjectFolder":
         return this.pickFolder();
       case "listDirectoryTree":
-        this.treeRoots.add(path);
-        await this.watch(path).catch((error) => this.local.reportError(error));
         return this.tree(path, ".", Boolean(args[1]));
       case "listDirectorySubtree":
         return this.tree(path, args[1] as string, Boolean(args[2]));

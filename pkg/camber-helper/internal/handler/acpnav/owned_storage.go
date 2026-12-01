@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -16,6 +17,8 @@ import (
 
 //go:embed migrations_owned/*.sql
 var ownedMigrations embed.FS
+
+const latestOwnedVersion = 3
 
 // OpenOwned opens a private database by literal filesystem path and installs
 // the owned schema after the normal navigation migrations.
@@ -92,10 +95,23 @@ func OpenOwnedPeer(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.db.PingContext(ctx); err != nil {
+	if err := checkOwnedVersion(ctx, s.db); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	return s, nil
+}
+
+func checkOwnedVersion(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) error {
+	var version int
+	if err := db.QueryRowContext(ctx, "SELECT version FROM owned_schema WHERE singleton=1").Scan(&version); err != nil {
+		return err
+	}
+	if version != latestOwnedVersion {
+		return fmt.Errorf("unsupported owned schema version %d", version)
+	}
+	return nil
 }
 
 // OwnedStoreID identifies the history behind a subscription cursor across restarts.
@@ -131,11 +147,10 @@ func (s *Store) migrateOwned(ctx context.Context) error {
 	} else if err != nil {
 		return err
 	}
-	const latest = 2
-	if version < 0 || version > latest {
+	if version < 0 || version > latestOwnedVersion {
 		return fmt.Errorf("unsupported owned schema version %d", version)
 	}
-	for n := version + 1; n <= latest; n++ {
+	for n := version + 1; n <= latestOwnedVersion; n++ {
 		script, err := ownedMigrations.ReadFile(fmt.Sprintf("migrations_owned/%03d.up.sql", n))
 		if err != nil {
 			return err
@@ -148,11 +163,49 @@ func (s *Store) migrateOwned(ctx context.Context) error {
 		if _, err := tx.ExecContext(ctx, string(script)); err != nil {
 			return fmt.Errorf("owned migration %d: %w", n, err)
 		}
+		if n == 3 {
+			if err := indexLegacyToolItems(ctx, tx); err != nil {
+				return err
+			}
+			if err := indexLegacyPayloads(ctx, tx, ""); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, "UPDATE owned_schema SET version=? WHERE singleton=1", n); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+// Standalone ledgers may never have installed the desktop projection.
+func indexLegacyToolItems(ctx context.Context, tx *sql.Tx) error {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='owned_summary_tools')").Scan(&exists); err != nil || !exists {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT conversation_id,leg_id,tool_id,first_seq,detail FROM owned_summary_tools")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		t := OwnedTx{ctx: ctx, tx: tx}
+		var leg, id string
+		var seq int64
+		var raw []byte
+		if err := rows.Scan(&t.id, &leg, &id, &seq, &raw); err != nil {
+			return err
+		}
+		var tool ownedToolSummary
+		if err := json.Unmarshal(raw, &tool); err != nil {
+			return err
+		}
+		if err := t.replaceToolItems(leg, id, seq, tool); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 // Compare SQLite's own catalog for the frozen spike DDL, including key order,

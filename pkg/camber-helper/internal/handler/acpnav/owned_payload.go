@@ -104,7 +104,7 @@ func (t *OwnedTx) ExternalizeOwnedRange(first, last int64) error {
 		var seq int64
 		var raw []byte
 		err := t.tx.QueryRowContext(t.ctx, `SELECT seq,data_json FROM conversation_events
- WHERE conversation_id=? AND seq>? AND seq<=? AND length(data_json)>? ORDER BY seq LIMIT 1`,
+ WHERE conversation_id=? AND seq>? AND seq<=? AND octet_length(data_json)>? ORDER BY seq LIMIT 1`,
 			t.id, after, last, ownedInlineBytes).Scan(&seq, &raw)
 		if errors.Is(err, sql.ErrNoRows) {
 			break
@@ -187,7 +187,7 @@ func (t *OwnedTx) readEventPayload(p methods.ConversationReadPayload) (methods.C
 	err := t.tx.QueryRowContext(t.ctx, `SELECT b.digest,b.size FROM owned_event_blobs e JOIN owned_blobs b ON b.digest=e.digest
  WHERE e.conversation_id=? AND e.seq=?`, t.id, *p.EventSeq).Scan(&digest, &out.Total)
 	if errors.Is(err, sql.ErrNoRows) {
-		digest, out.Total, err = t.hashInlineEvent(*p.EventSeq)
+		digest, out.Total, err = t.inlineDigest(*p.EventSeq)
 		if err != nil {
 			return out, err
 		}
@@ -225,9 +225,48 @@ func (t *OwnedTx) blobRange(digest []byte, total, offset int64, length int) ([]b
 	return out, nil
 }
 
+// Index existing immutable inline events once during the schema upgrade.
+func indexLegacyPayloads(ctx context.Context, tx *sql.Tx, filter string, args ...any) error {
+	rows, err := tx.QueryContext(ctx, "SELECT conversation_id,seq FROM conversation_events WHERE octet_length(data_json)>? "+filter, append([]any{ownedInlineBytes}, args...)...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		t := OwnedTx{ctx: ctx, tx: tx}
+		var seq int64
+		if err := rows.Scan(&t.id, &seq); err != nil {
+			return err
+		}
+		digest, size, err := t.hashInlineEvent(seq)
+		if err != nil {
+			return err
+		}
+		if err := t.putInlineDigest(seq, digest, size); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func (t *OwnedTx) putInlineDigest(seq int64, digest []byte, size int64) error {
+	_, err := t.tx.ExecContext(t.ctx, "INSERT INTO owned_inline_payloads VALUES(?,?,?,?)", t.id, seq, digest, size)
+	return err
+}
+
+func (t *OwnedTx) inlineDigest(seq int64) ([]byte, int64, error) {
+	var digest []byte
+	var size int64
+	err := t.tx.QueryRowContext(t.ctx, "SELECT digest,size FROM owned_inline_payloads WHERE conversation_id=? AND seq=?", t.id, seq).Scan(&digest, &size)
+	if errors.Is(err, sql.ErrNoRows) {
+		return t.hashInlineEvent(seq)
+	}
+	return digest, size, err
+}
+
 func (t *OwnedTx) hashInlineEvent(seq int64) ([]byte, int64, error) {
 	var total int64
-	err := t.tx.QueryRowContext(t.ctx, `SELECT length(data_json) FROM conversation_events WHERE conversation_id=? AND seq=?`, t.id, seq).Scan(&total)
+	err := t.tx.QueryRowContext(t.ctx, `SELECT octet_length(data_json) FROM conversation_events WHERE conversation_id=? AND seq=?`, t.id, seq).Scan(&total)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, 0, ErrOwnedNotFound
 	}

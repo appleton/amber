@@ -13,7 +13,7 @@ use std::{
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
-use tauri::{async_runtime, AppHandle, Emitter, Manager, State};
+use tauri::{async_runtime, AppHandle, Manager, State};
 
 use crate::terminal_shell_integration::zsh_terminal_env;
 
@@ -255,7 +255,7 @@ pub async fn create_assistant_terminal(
     }
 
     spawn_reader(app.clone(), id.clone(), reader, child, output_buffer);
-    let _ = app.emit(TERMINAL_DID_OPEN_EVENT, tab.clone());
+    let _ = crate::main_events::send(&app, TERMINAL_DID_OPEN_EVENT, tab.clone());
     Ok(tab)
 }
 
@@ -482,7 +482,8 @@ fn spawn_reader(
                         apply_terminal_metadata_update(&app, &terminal_id, update);
                     }
                     append_terminal_buffer(&output_buffer, &data);
-                    let _ = app.emit(
+                    let _ = crate::main_events::send(
+                        &app,
                         TERMINAL_DID_WRITE_EVENT,
                         TerminalWritePayload {
                             terminal_id: terminal_id.clone(),
@@ -506,7 +507,8 @@ fn spawn_reader(
                 record.tab.exit_code = exit_code;
             }
         }
-        let _ = app.emit(
+        let _ = crate::main_events::send(
+            &app,
             TERMINAL_DID_EXIT_EVENT,
             TerminalExitPayload {
                 terminal_id,
@@ -697,7 +699,7 @@ fn apply_terminal_metadata_update(
     }
 
     if payload.title.is_some() || payload.cwd.is_some() {
-        let _ = app.emit(TERMINAL_DID_UPDATE_EVENT, payload);
+        let _ = crate::main_events::send(&app, TERMINAL_DID_UPDATE_EVENT, payload);
     }
 }
 
@@ -724,7 +726,8 @@ fn append_terminal_buffer(buffer: &Arc<Mutex<String>>, data: &str) {
 }
 
 fn emit_close(app: &AppHandle, terminal_id: &str) {
-    let _ = app.emit(
+    let _ = crate::main_events::send(
+        &app,
         TERMINAL_DID_CLOSE_EVENT,
         TerminalClosePayload {
             terminal_id: terminal_id.to_string(),

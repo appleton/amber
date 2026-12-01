@@ -7,6 +7,7 @@ import type {
 } from "@camber/helperapi/schemas";
 import { get } from "svelte/store";
 import { appState } from "../hostAdapter";
+import { isRecord, ownedErrorReason } from "./wire";
 
 export const sessionMethods = {
   open: helper.camberConversationOpen,
@@ -43,6 +44,8 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   return Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+export class PayloadReadError extends Error {}
+
 export async function hydratePayload(
   port: SessionTransport,
   conversationId: string,
@@ -59,7 +62,19 @@ export async function hydratePayload(
   const bytes = new Uint8Array(ref.size);
   for (let offset = 0; offset < bytes.length; ) {
     const length = Math.min(CHUNK_SIZE, bytes.length - offset);
-    const page = await port.methods.readPayload({ conversationId, eventSeq, offset, length });
+    const page = await port.methods
+      .readPayload({ conversationId, eventSeq, offset, length })
+      .catch((error) => {
+        if (
+          ownedErrorReason(error) === "NOT_FOUND" ||
+          (isRecord(error) &&
+            (error.code === -32602 || error.message === "owned payload is missing or corrupt"))
+        )
+          throw error;
+        throw new PayloadReadError(error instanceof Error ? error.message : String(error), {
+          cause: error,
+        });
+      });
     const chunk = atob(page.bytes);
     if (chunk.length !== length || page.total !== ref.size || page.digest !== ref.digest)
       throw new Error("Inconsistent payload page");

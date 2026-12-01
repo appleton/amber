@@ -7,6 +7,7 @@ mod dock;
 mod file_tree_context_menu;
 mod file_watcher;
 mod helper;
+mod main_events;
 mod native_dialog;
 mod native_menu;
 mod native_quota_popover;
@@ -65,7 +66,11 @@ pub fn run() {
                     app.emit_to(tauri::EventTarget::webview_window(label), event, ())
                 };
                 if event.id() == remote::MENU_ID {
-                    let _ = emit_command("camber:open-remote-server");
+                    if let Some(main) = app.get_webview_window("main") {
+                        let _ = main.unminimize();
+                        let _ = main.set_focus();
+                        let _ = app.emit_to("main", "camber:open-remote-server", ());
+                    }
                 } else if event.id() == settings::OPEN_SETTINGS_MENU_ID {
                     if let Err(err) = emit_command(settings::OPEN_SETTINGS_PANEL_EVENT) {
                         eprintln!("failed to open settings panel: {err}");
@@ -143,7 +148,7 @@ pub fn run() {
                         eprintln!("failed to emit navigate forward command: {err}");
                     }
                 } else if event.id() == settings::CHECK_FOR_UPDATES_MENU_ID {
-                    if let Err(err) = emit_command(settings::CHECK_FOR_UPDATES_EVENT) {
+                    if let Err(err) = app.emit_to("main", settings::CHECK_FOR_UPDATES_EVENT, ()) {
                         eprintln!("failed to emit check for updates command: {err}");
                     }
                 } else if event.id() == settings::CHANGELOG_MENU_ID {
@@ -161,6 +166,7 @@ pub fn run() {
         .plugin(tauri_plugin_screenshots::init())
         .plugin(tauri_plugin_shell::init())
         .manage(file_watcher::FileWatcherState::default())
+        .manage(main_events::MainEvents::default())
         .manage(remote::State::default())
         .manage(helper::HelperState::default())
         .manage(control::ControlState::default())
@@ -169,7 +175,7 @@ pub fn run() {
         .manage(window_corners::WindowCornerState::default())
         .invoke_handler(|invoke| {
             if remote::is_remote(invoke.message.webview_ref().label())
-                && remote::local_only(invoke.message.command())
+                && !remote::allowed_command(invoke.message.command())
             {
                 invoke
                     .resolver
@@ -177,6 +183,7 @@ pub fn run() {
                 return true;
             }
             let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+                main_events::bind_main_events,
                 remote::export::save_remote_text_export,
                 remote::imports::read_clipboard_file_contents,
                 remote::imports::take_dropped_file_contents,
@@ -327,7 +334,9 @@ pub fn run() {
                     let _ = window.unminimize();
                     let _ = window.set_focus();
                 }
-                if let Err(err) = app_handle.emit(settings::DEEP_LINK_EVENT, &forwarded_urls) {
+                if let Err(err) =
+                    main_events::send(app_handle, settings::DEEP_LINK_EVENT, &forwarded_urls)
+                {
                     eprintln!("failed to emit deep-link event: {err}");
                 }
             }

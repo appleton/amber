@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
@@ -80,16 +80,18 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 func (s *authStore) enroll(code, name string) (string, string, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.now()
-	if now.Before(s.lockedTil) {
+
+	s.prunePendingLocked()
+	if len(s.pending) != 1 {
+		return "", "", 401
+	}
+	pending := &s.pending[0]
+	if pending.enrollFailures >= maxPairAttempts {
 		return "", "", 429
 	}
-	s.prunePendingLocked()
-	if len(s.pending) != 1 || subtle.ConstantTimeCompare([]byte(s.pending[0].code), []byte(code)) != 1 {
-		s.failures++
-		if s.failures >= maxPairAttempts {
-			s.failures = 0
-			s.lockedTil = now.Add(pairLockoutAfter)
+	if subtle.ConstantTimeCompare([]byte(pending.code), []byte(code)) != 1 {
+		pending.enrollFailures++
+		if pending.enrollFailures >= maxPairAttempts {
 			return "", "", 429
 		}
 		return "", "", 401
@@ -99,7 +101,6 @@ func (s *authStore) enroll(code, name string) (string, string, int) {
 		return "", "", 500
 	}
 	s.pending = nil
-	s.failures = 0
 	return token, device.ID, 200
 }
 
@@ -134,23 +135,30 @@ func daemonTailnetIP() (string, error) {
 	return addr.String(), nil
 }
 
-// Recheck on the first TLS handshake each hour. The existing certificate
-// helper fetches only when the cached certificate is near expiry.
-func renewDaemonCert(dir, name string, current tls.Certificate, now func() time.Time) func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-	var mu sync.Mutex
-	next := now().Add(time.Hour)
-	return func(_ *tls.ClientHelloInfo) (*tls.Certificate, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if !now().Before(next) {
-			fresh, dns, err := tailscaleCert(dir)
-			if err == nil && dns == name {
-				current = fresh
-				next = now().Add(time.Hour)
-			} else {
-				next = now().Add(time.Minute)
+// Serve the last valid certificate while the single renewal worker checks for a replacement.
+func renewDaemonCert(ctx context.Context, dir, name string, initial tls.Certificate, interval time.Duration, now func() time.Time) func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	var cert atomic.Pointer[tls.Certificate]
+	cert.Store(&initial)
+	go func() {
+		timer := time.NewTimer(interval)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+				fresh, dns, err := tailscaleCert(ctx, dir)
+				if err == nil && dns == name {
+					cert.Store(&fresh)
+					timer.Reset(interval)
+				} else {
+					timer.Reset(time.Minute)
+				}
 			}
 		}
+	}()
+	return func(_ *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		current := cert.Load()
 		leaf := current.Leaf
 		if leaf == nil {
 			var err error
@@ -159,10 +167,10 @@ func renewDaemonCert(dir, name string, current tls.Certificate, now func() time.
 				return nil, err
 			}
 		}
-		if now().Before(leaf.NotBefore) || !now().Before(leaf.NotAfter) {
+		t := now()
+		if t.Before(leaf.NotBefore) || !t.Before(leaf.NotAfter) {
 			return nil, fmt.Errorf("expired Tailscale certificate")
 		}
-		cert := current
-		return &cert, nil
+		return current, nil
 	}
 }

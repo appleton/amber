@@ -23,7 +23,7 @@ use lsp_types::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{async_runtime, App, AppHandle, Emitter, Manager};
+use tauri::{async_runtime, App, AppHandle, Manager};
 use tauri_plugin_shell::{
     process::{Command, CommandChild, CommandEvent},
     ShellExt,
@@ -1315,7 +1315,8 @@ impl HelperProcess {
                 )
                 .await
             } else {
-                match self.app_handle.emit(
+                match crate::main_events::send(
+                    &self.app_handle,
                     HELPER_JSONRPC_REQUEST_EVENT,
                     HelperJsonRpcRequestEvent {
                         id,
@@ -1467,7 +1468,8 @@ async fn forward_helper_notifications(
                 .await
                 .insert(batch_id, ack_tx);
 
-            if let Err(err) = helper.app_handle.emit(
+            if let Err(err) = crate::main_events::send(
+                &helper.app_handle,
                 HELPER_JSONRPC_NOTIFICATION_BATCH_EVENT,
                 HelperJsonRpcNotificationBatchEvent {
                     id: batch_id,

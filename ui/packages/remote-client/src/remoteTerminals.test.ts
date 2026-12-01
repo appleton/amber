@@ -24,3 +24,22 @@ it("delivers a warm attach snapshot before live output and deduplicates its boun
   await attaching;
   expect(emit.mock.calls.map((call) => call[1][0].data)).toEqual(["é", "b", "c"]);
 });
+
+it("retries a failed attach when listing a surviving terminal", async () => {
+  const tabs = [{ id: "t" }];
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({ tabs })
+    .mockRejectedValueOnce(new Error("busy"))
+    .mockResolvedValueOnce({ tabs })
+    .mockResolvedValueOnce({ sessions: [{ terminalId: "t", alive: true }] });
+  const terminals = new RemoteTerminals(request, vi.fn());
+  await terminals.handle("listAssistantTerminals", []);
+  await terminals.handle("listAssistantTerminals", []);
+  expect(request.mock.calls.map(([method]) => method.split("/").pop())).toEqual([
+    "list",
+    "attach",
+    "list",
+    "attach",
+  ]);
+});

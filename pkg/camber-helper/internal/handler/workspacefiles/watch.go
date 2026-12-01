@@ -20,24 +20,26 @@ import (
 // Session belongs to the authenticated connection, including its watches.
 // notify must deliver to that socket only and return when ctx is cancelled.
 type Session struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	origin   string
-	notify   func(context.Context, string, any)
-	mu       sync.Mutex
-	watches  map[string]*directoryWatch
-	pending  map[string]*directoryWatch // subtrees listed before watch starts
-	wg       sync.WaitGroup
-	interval time.Duration
+	journal       editJournal
+	trashDataHome string
+	ctx           context.Context
+	cancel        context.CancelFunc
+	origin        string
+	notify        func(context.Context, string, any)
+	mu            sync.Mutex
+	watches       map[string]*directoryWatch
+	pending       map[string]*directoryWatch // subtrees listed before watch starts
+	wg            sync.WaitGroup
+	interval      time.Duration
 }
 
-func NewSession(socket context.Context, origin string, notify func(context.Context, string, any)) (*Session, error) {
+func NewSession(socket context.Context, origin, dataHome, journalDir string, notify func(context.Context, string, any)) (*Session, error) {
 	device, conn, ok := strings.Cut(strings.TrimPrefix(origin, "remote:"), "/")
 	if !strings.HasPrefix(origin, "remote:") || device == "" || device == "standalone" || !ok || conn == "" || notify == nil {
 		return nil, errors.New("authenticated device socket required")
 	}
 	ctx, cancel := context.WithCancel(socket)
-	return &Session{ctx: ctx, cancel: cancel, origin: origin, notify: notify, watches: map[string]*directoryWatch{}, pending: map[string]*directoryWatch{}, interval: time.Second}, nil
+	return &Session{journal: editJournal(journalDir), trashDataHome: dataHome, ctx: ctx, cancel: cancel, origin: origin, notify: notify, watches: map[string]*directoryWatch{}, pending: map[string]*directoryWatch{}, interval: time.Second}, nil
 }
 func (s *Session) Close() {
 	s.cancel()

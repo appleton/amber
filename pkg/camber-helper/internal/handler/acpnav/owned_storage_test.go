@@ -104,7 +104,7 @@ func TestOwnedUpgrade(t *testing.T) {
 				}
 				id = storeID
 				assert.Equal(t, 1, storageCount(t, store, "SELECT count(*) FROM conversations WHERE id='old' AND title='old' AND workspace_path='/repo' AND agent_server='fixture'"))
-				assert.Equal(t, 2, storageCount(t, store, "SELECT version FROM owned_schema"))
+				assert.Equal(t, latestOwnedVersion, storageCount(t, store, "SELECT version FROM owned_schema"))
 				if profile == "spike" {
 					srv.SetStore(store)
 					head, page, err := srv.OwnedHeadPage(ctx, "old", 0, 128)
@@ -300,7 +300,7 @@ func TestOwnedStorageDownEmpty(t *testing.T) {
 	store, err := OpenOwned(t.Context(), filepath.Join(t.TempDir(), "private", "nav.db"))
 	require.NoError(t, err)
 	defer store.Close()
-	for _, name := range []string{"002.down.sql", "001.down.sql"} {
+	for _, name := range []string{"003.down.sql", "002.down.sql", "001.down.sql"} {
 		script, err := ownedMigrations.ReadFile("migrations_owned/" + name)
 		require.NoError(t, err)
 		_, err = store.db.Exec(string(script))

@@ -249,17 +249,20 @@ func (w *Writer) serve(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "invalid writer request", http.StatusBadRequest)
 		return
 	}
-	w.mu.RLock()
-	defer w.mu.RUnlock()
-	if w.dispatch == nil {
-		http.Error(rw, "writer closed", http.StatusServiceUnavailable)
-		return
-	}
 	if invalid := req.validate(); invalid != nil {
 		json.NewEncoder(rw).Encode(reply{Error: invalid})
 		return
 	}
-	result, err := w.dispatch(r.Context(), req)
+	w.mu.RLock()
+	if w.dispatch == nil {
+		w.mu.RUnlock()
+		http.Error(rw, "writer closed", http.StatusServiceUnavailable)
+		return
+	}
+	result, err := func() (json.RawMessage, error) {
+		defer w.mu.RUnlock()
+		return w.dispatch(r.Context(), req)
+	}()
 	out := reply{Result: result}
 	if err != nil && !errors.As(err, &out.Error) {
 		out.Error = &jsonrpc2.WireError{Code: -32603, Message: err.Error()}

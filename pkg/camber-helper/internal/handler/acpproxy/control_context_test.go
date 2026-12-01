@@ -78,7 +78,7 @@ func TestControlContextCarriesResolvableCallerToken(t *testing.T) {
 	assert.GreaterOrEqual(t, len(origin.CallerToken), 22, "at least 128 bits")
 	again := h.promptControlContext(context.Background(), "agent", "s-a")
 	require.NotNil(t, again)
-	assert.Equal(t, origin.CallerToken, again.CallerToken, "stable for the process lifetime")
+	assert.Equal(t, origin.CallerToken, again.CallerToken, "stable during this prompt")
 	other := h.promptControlContext(context.Background(), "agent", "s-b")
 	require.NotNil(t, other)
 	assert.NotEqual(t, origin.CallerToken, other.CallerToken)
@@ -87,7 +87,7 @@ func TestControlContextCarriesResolvableCallerToken(t *testing.T) {
 	require.Len(t, out, 2)
 	require.NotNil(t, out[1].Text)
 	assert.Contains(t, out[1].Text.Text, `"callerToken":"`+origin.CallerToken+`"`)
-	assert.Contains(t, out[1].Text.Text, "--caller-token")
+	assert.Contains(t, out[1].Text.Text, "CAMBER_CALLER_TOKEN")
 	for _, command := range []string{"chat subagent", "chat new", "chat config set", "chat send", "chat steer"} {
 		assert.Contains(t, out[1].Text.Text, command, "token instructions name %s", command)
 	}
@@ -107,4 +107,12 @@ func TestControlContextCarriesResolvableCallerToken(t *testing.T) {
 	redacted := string(h.RedactCallerTokens([]byte(`{"text":"` + origin.CallerToken + `"}`)))
 	assert.NotContains(t, redacted, origin.CallerToken)
 	assert.Contains(t, redacted, "[redacted]")
+	h.expirePromptToken(origin.CallerToken)
+	_, ok = h.ResolveCallerToken(origin.CallerToken)
+	assert.False(t, ok)
+	next := h.promptControlContext(context.Background(), "agent", "s-a")
+	require.NotNil(t, next)
+	assert.NotEqual(t, origin.CallerToken, next.CallerToken)
+	_, ok = h.ResolveCallerToken(other.CallerToken)
+	assert.True(t, ok)
 }

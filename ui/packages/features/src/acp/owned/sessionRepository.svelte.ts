@@ -101,7 +101,12 @@ export class OwnedSessionRepository implements PublicSessionRepository {
     );
     this.register(s);
     if (previousOpen) {
-      s.predecessor = previousOpen.finally(() => old?.close());
+      s.predecessor = previousOpen
+        .then(
+          () => true,
+          () => false,
+        )
+        .finally(() => old?.close());
       s.persistPendingConversation();
     } else {
       old?.close();
@@ -216,7 +221,7 @@ export class OwnedSessionRepository implements PublicSessionRepository {
     const inactive = [...this.sessions.values()]
       .filter((s) => {
         if (
-          !s.sessionId ||
+          (!s.sessionId && !s.evictableDraft) ||
           this.claims.has(s.conversationId) ||
           s.isSending ||
           s.isPromptActive ||
@@ -231,6 +236,7 @@ export class OwnedSessionRepository implements PublicSessionRepository {
           s.localDebug
         )
           return false;
+        if (!s.sessionId) return true;
         const status = this.getConversationStatus(s.sessionId, s.agentServer);
         return !status.working && !status.waitingForUser;
       })
@@ -264,7 +270,8 @@ export class OwnedSessionRepository implements PublicSessionRepository {
       const count = this.claims.get(id) ?? 0;
       if (count <= 1) {
         this.claims.delete(id);
-        this.recency.set(id, ++this.sequence);
+        if (this.sessions.has(id)) this.recency.set(id, ++this.sequence);
+        else this.recency.delete(id);
       } else this.claims.set(id, count - 1);
       this.presence(id);
       if (!this.claims.size) this.stopPresence();
@@ -403,6 +410,7 @@ export class OwnedSessionRepository implements PublicSessionRepository {
       if (change.removedAgentServers.has(s.agentServer)) {
         s.close();
         this.sessions.delete(id);
+        this.recency.delete(id);
       } else s.applyCache();
     }
   }
@@ -419,6 +427,7 @@ export class OwnedSessionRepository implements PublicSessionRepository {
         );
       s.close();
       this.sessions.delete(s.conversationId);
+      this.recency.delete(s.conversationId);
     }
   }
   dispose() {

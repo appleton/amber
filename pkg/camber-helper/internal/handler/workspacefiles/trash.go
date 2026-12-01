@@ -15,7 +15,7 @@ import (
 
 // Publish trash metadata before moving the file. A cross-volume rename
 // returns an error with the source intact.
-func trash(p m.WorkspaceTrashParams) (any, error) {
+func (s *Session) trash(p m.WorkspaceTrashParams) (any, error) {
 	root, err := fileRoot(m.WorkspaceFilePath(p))
 	if err != nil {
 		return nil, err
@@ -43,7 +43,7 @@ func trash(p m.WorkspaceTrashParams) (any, error) {
 	target := name
 	var info string
 	if runtime.GOOS == "linux" {
-		data := os.Getenv("XDG_DATA_HOME")
+		data := s.trashDataHome
 		if !filepath.IsAbs(data) {
 			data = filepath.Join(home, ".local", "share")
 		}

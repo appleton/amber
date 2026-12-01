@@ -30,7 +30,19 @@ impl Bridge {
     pub fn start(window: WebviewWindow, name: String, ws: Socket, capability: Value) -> Self {
         let (sender, rx) = mpsc::channel(128);
         let endpoint = Uuid::new_v4().to_string();
-        let actor = tauri::async_runtime::spawn(run(window, name, endpoint.clone(), ws, rx));
+        let closed_endpoint = endpoint.clone();
+        let actor = tauri::async_runtime::spawn(async move {
+            let channel = run(ws, rx).await;
+            let _ = window.set_title(&format!("Camber — {name} (disconnected)"));
+            let _ = window.emit_to(
+                window.label(),
+                "camber:remote-connection-closed",
+                closed_endpoint,
+            );
+            if let Some(channel) = channel {
+                let _ = channel.send(json!({"closed":true}));
+            }
+        });
         Self {
             endpoint,
             capability,
@@ -67,13 +79,7 @@ pub async fn call(
 
 // Dispatch inbound calls and replies even while awaiting application of a batch:
 // a webview notification can make a reentrant helper request.
-async fn run(
-    window: WebviewWindow,
-    name: String,
-    endpoint: String,
-    mut ws: Socket,
-    mut commands: mpsc::Receiver<Command>,
-) {
+async fn run(mut ws: Socket, mut commands: mpsc::Receiver<Command>) -> Option<Channel<Value>> {
     let mut target: Option<Channel<Value>> = None;
     let mut next_id = 0u64;
     let mut replies = HashMap::<u64, Reply>::new();
@@ -87,15 +93,17 @@ async fn run(
     loop {
         if let Some(channel) = target.as_ref() {
             if pending_ack.is_none() {
-                if let Some(value) = notifications.pop_front() {
+                if !notifications.is_empty() {
+                    let batch: Vec<_> =
+                        notifications.drain(..notifications.len().min(16)).collect();
                     sequence += 1;
                     if channel
-                        .send(json!({"id":sequence,"notifications":[value]}))
+                        .send(json!({"id":sequence,"notifications":batch}))
                         .is_err()
                     {
                         break;
                     }
-                    pending_ack = Some(sequence);
+                    pending_ack = Some((sequence, batch));
                     deadline = Instant::now() + Duration::from_secs(12);
                 }
             }
@@ -113,9 +121,9 @@ async fn run(
                     None
                 }
                 Some(Command::Ack(id, applied)) => {
-                    if pending_ack == Some(id) {
-                        if applied != 1 { break }
-                        pending_ack = None;
+                    if pending_ack.as_ref().is_some_and(|(pending, _)| *pending == id) {
+                        let (_, batch) = pending_ack.take().unwrap();
+                        if !ack_batch(batch, applied, &mut notifications) { break }
                     }
                     None
                 }
@@ -133,7 +141,7 @@ async fn run(
                     Some(Message::text(request.to_string()))
                 }
             },
-            frame = ws.next() => {
+            frame = ws.next(), if notifications.len() < 256 => {
                 last_frame = Instant::now();
                 match frame {
                     Some(Ok(Message::Text(frame))) => {
@@ -142,7 +150,6 @@ async fn run(
                             let error = json!({"jsonrpc":"2.0","id":msg["id"],"error":{"code":-32601,"message":"Method not found"}});
                             Some(Message::text(error.to_string()))
                         } else if msg["method"].is_string() {
-                            if notifications.len() >= 256 { break }
                             notifications.push_back(msg);
                             None
                         } else {
@@ -171,9 +178,104 @@ async fn run(
             }
         }
     }
-    let _ = window.set_title(&format!("Camber — {name} (disconnected)"));
-    let _ = window.emit_to(window.label(), "camber:remote-connection-closed", endpoint);
-    if let Some(channel) = target {
-        let _ = channel.send(json!({"closed":true}));
+    target
+}
+
+// Conversation rows are durable and must resume from their applied cursor if
+// the receiver failed. Other failed notifications must not block the suffix.
+fn ack_batch(batch: Vec<Value>, applied: usize, queue: &mut VecDeque<Value>) -> bool {
+    if applied > batch.len() {
+        return false;
+    }
+    if let Some(failed) = batch.get(applied) {
+        if matches!(
+            failed["method"].as_str(),
+            Some("camber/conversation/didAppend" | "camber/primary/resync")
+        ) {
+            return false;
+        }
+        for entry in batch.into_iter().skip(applied + 1).rev() {
+            queue.push_front(entry);
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn backlog_survives_a_late_channel_bind() {
+        use tokio::net::{TcpListener, TcpStream};
+        use tokio_tungstenite::{tungstenite::protocol::Role, MaybeTlsStream, WebSocketStream};
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (peer, _) = listener.accept().await.unwrap();
+        let ws =
+            WebSocketStream::from_raw_socket(MaybeTlsStream::Plain(client), Role::Client, None)
+                .await;
+        let mut daemon = WebSocketStream::from_raw_socket(peer, Role::Server, None).await;
+        let (tx, rx) = mpsc::channel(1);
+        let actor = tokio::spawn(run(ws, rx));
+        for seq in 0..600 {
+            daemon
+                .send(Message::text(
+                    json!({"method": "fixture/event", "seq": seq}).to_string(),
+                ))
+                .await
+                .unwrap();
+        }
+        let (delivered, mut received) = mpsc::unbounded_channel();
+        let channel = Channel::new(move |body| {
+            delivered
+                .send(body.deserialize::<Value>().unwrap())
+                .unwrap();
+            Ok(())
+        });
+        let (bound, ready) = oneshot::channel();
+        tx.send(Command::Bind(channel, bound)).await.unwrap();
+        ready.await.unwrap();
+        let mut seen = 0;
+        while seen < 600 {
+            let batch = timeout(Duration::from_secs(2), received.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let entries = batch["notifications"].as_array().unwrap();
+            for entry in entries {
+                assert_eq!(entry["seq"], seen);
+                seen += 1;
+            }
+            tx.send(Command::Ack(batch["id"].as_u64().unwrap(), entries.len()))
+                .await
+                .unwrap();
+        }
+        drop(tx);
+        actor.await.unwrap();
+    }
+
+    #[test]
+    fn partial_ack_keeps_untouched_suffix_in_order_and_fences_durable_failures() {
+        let mut queue = VecDeque::from([json!(5)]);
+        assert!(ack_batch(
+            vec![
+                json!(1),
+                json!({"method":"camber/example"}),
+                json!(3),
+                json!(4)
+            ],
+            1,
+            &mut queue
+        ));
+        assert_eq!(queue, VecDeque::from([json!(3), json!(4), json!(5)]));
+        assert!(!ack_batch(
+            vec![json!({"method":"camber/conversation/didAppend"})],
+            0,
+            &mut queue
+        ));
+        assert!(!ack_batch(Vec::new(), 1, &mut queue));
     }
 }

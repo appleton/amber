@@ -38,6 +38,9 @@ func TestFileServesContents(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	assert.Equal(t, "package main\n", string(body))
+	assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
+	assert.Equal(t, "attachment", resp.Header.Get("Content-Disposition"))
+	assert.Contains(t, resp.Header.Get("Content-Security-Policy"), "sandbox")
 	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
 }
 

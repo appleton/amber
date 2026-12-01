@@ -33,11 +33,23 @@ export const DESKTOP_GIT_CHANGED_EVENT = "camber:desktop-git-changed";
 
 const REFRESH_DEBOUNCE_MS = 750;
 
+export function retainWorkspaceWatch(root?: string | null) {
+  if (!root || typeof window === "undefined") return;
+  const controller = new AbortController();
+  window.dispatchEvent(
+    new CustomEvent("camber:retain-workspace-watch", {
+      detail: { root, signal: controller.signal },
+    }),
+  );
+  return () => controller.abort();
+}
+
 export class DesktopGitChangesState {
   private current = $state<GitStatusOutput | undefined>(undefined);
   private worktreePath: string | undefined;
   private debounceTimer: ReturnType<typeof setTimeout> | undefined;
   private refreshToken = 0;
+  private releaseWatch?: () => void;
 
   get status(): GitStatusOutput | undefined {
     return this.current;
@@ -94,6 +106,8 @@ export class DesktopGitChangesState {
   setWorktreePath(path: string | undefined): void {
     const next = path || undefined;
     if (next === this.worktreePath) return;
+    this.releaseWatch?.();
+    this.releaseWatch = retainWorkspaceWatch(next);
     this.worktreePath = next;
     this.current = undefined;
     this.cancelScheduledRefresh();
@@ -144,6 +158,8 @@ export class DesktopGitChangesState {
   }
 
   dispose(): void {
+    this.releaseWatch?.();
+    this.releaseWatch = undefined;
     this.cancelScheduledRefresh();
     this.refreshToken++;
   }

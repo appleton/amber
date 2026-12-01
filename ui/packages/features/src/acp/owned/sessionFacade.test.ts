@@ -763,3 +763,133 @@ it("combines the pane's prioritize and interrupt pair into one checked dispatch"
   expect(f.scope.queuedPrompt?.id).toBe("second");
   f.repo.dispose();
 });
+
+it("reconnects from a stream error when the user retries", async () => {
+  const f = fixture();
+  await f.open();
+  const session = f.repo.getSessionByConversationId("a")!;
+  session.stream.error = new Error("failed read");
+  await session.retryAfterError();
+  expect(f.methods.open).toHaveBeenCalledTimes(2);
+  expect(session.stream.ready).toBe(true);
+  f.repo.dispose();
+});
+
+it.each([false, true])(
+  "recovers a replacement draft after a lost first open (persisted %s)",
+  async (persisted) => {
+    const f = fixture();
+    const gate = deferred<void>();
+    f.methods.open.mockImplementationOnce(async () => {
+      await gate.promise;
+      throw new Error("lost");
+    });
+    f.repo.createSession("/repo", "codex", "a").persistPendingConversation();
+    await vi.waitFor(() => expect(f.methods.open).toHaveBeenCalledOnce());
+    const replacement = f.repo.createSession("/repo", "local", "a");
+    if (persisted)
+      f.methods.open.mockRejectedValueOnce({ code: -32040, data: { reason: "ID_CONFLICT" } });
+    gate.resolve();
+    await replacement.open();
+    expect(f.methods.open.mock.calls[1]?.[0]).toMatchObject({ agentServer: "local", cwd: "/repo" });
+    if (persisted)
+      expect(f.methods.open.mock.lastCall?.[0]).toMatchObject({
+        expectedDraftAgentServer: "codex",
+      });
+    expect(replacement.stream.ready).toBe(true);
+    f.repo.dispose();
+  },
+);
+
+it("retries a temporarily unavailable payload at the same cursor", async () => {
+  const { createHash, webcrypto } = await import("node:crypto");
+  vi.stubGlobal("crypto", webcrypto);
+  const f = fixture();
+  try {
+    const bytes = Buffer.from(
+      JSON.stringify({
+        turnId: "turn",
+        messageId: "m",
+        commandId: "cmd",
+        dispatch: "start",
+        text: "ok",
+        content: [{ type: "text", text: "ok" }],
+      }),
+    );
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    f.methods.readPayload = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockRejectedValueOnce(new Error("lost"))
+      .mockResolvedValue({ bytes: bytes.toString("base64"), total: bytes.length, digest });
+    f.append("userMessage", { payloadRef: { size: bytes.length, digest } });
+    const opening = f.open();
+    await vi.waitFor(() => expect(f.methods.readPayload).toHaveBeenCalledTimes(2));
+    f.reconnect.forEach((fn) => fn());
+    expect((await opening)?.stream.cursor).toBe(1);
+  } finally {
+    f.repo.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("replays an uncertain uploaded send before renewing its upload and command ID", async () => {
+  const { webcrypto } = await import("node:crypto");
+  vi.stubGlobal("crypto", webcrypto);
+  const f = fixture();
+  try {
+    await f.open();
+    f.methods.beginUpload = vi.fn().mockResolvedValue({});
+    f.methods.writeUpload = vi.fn().mockResolvedValue({});
+    f.methods.finishUpload = vi
+      .fn()
+      .mockResolvedValueOnce({ handle: "old" })
+      .mockResolvedValueOnce({ handle: "new" });
+    f.methods.sendBlocks
+      .mockRejectedValueOnce(new Error("lost"))
+      .mockRejectedValueOnce({ code: -32040, data: { reason: "NOT_FOUND" } })
+      .mockImplementationOnce(async (p) => {
+        f.append("turnStarted", { turnId: "turn" });
+        const seq = f.message(p.commandId, "confirmed");
+        f.append("turnEnded", { turnId: "turn", status: "completed" });
+        return { seq, commandId: p.commandId };
+      });
+    await f.scope.send("x".repeat(290000), undefined);
+    await f.scope.retryLastPrompt();
+    const sends = f.methods.sendBlocks.mock.calls.map(([args]) => args);
+    expect(sends.map((p) => p.uploadHandle)).toEqual(["old", "old", "new"]);
+    expect(sends[1]).toEqual(sends[0]);
+    expect(sends[2]?.commandId).not.toBe(sends[0]?.commandId);
+    expect(f.scope.events).toHaveLength(1);
+  } finally {
+    f.repo.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("clears a previous history failure after a healthy reopen at the same head", async () => {
+  const f = fixture();
+  const session = (await f.open())!;
+  session.model.historyFailure = new Error("history unavailable");
+  await session.retryAfterError();
+  expect(f.methods.subscribeV2).toHaveBeenCalledTimes(2);
+  expect(session.model.historyFailure).toBeNull();
+  f.repo.dispose();
+});
+
+it("trims idle persisted drafts but preserves an unsaved mode selection", async () => {
+  const f = fixture();
+  const selected = f.repo.createSession("/repo", "codex", "selected");
+  await selected.open();
+  await selected.setMode("plan");
+  for (let i = 0; i < 5; i++) {
+    const id = "draft-" + i;
+    const release = f.repo.claimVisibleConversation(id);
+    await f.repo.createSession("/repo", "codex", id).open();
+    release();
+  }
+  expect(f.repo.getSessionByConversationId("selected")).toBe(selected);
+  expect(f.repo.getSessionByConversationId("draft-0")).toBeFalsy();
+  expect(f.methods.unsubscribe).toHaveBeenCalled();
+  f.repo.dispose();
+});

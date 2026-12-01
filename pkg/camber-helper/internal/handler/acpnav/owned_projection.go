@@ -21,7 +21,7 @@ func (s *Server) EnableOwnedProjections(ctx context.Context) error {
 		return sql.ErrConnDone
 	}
 	if s.ownedUploadCipher != nil {
-		return nil
+		return checkOwnedVersion(ctx, s.store.db)
 	}
 	var key [32]byte
 	if _, err := rand.Read(key[:]); err != nil {
@@ -40,6 +40,9 @@ func (s *Server) EnableOwnedProjections(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := checkOwnedVersion(ctx, tx); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, ownedProjectionSchema+ownedUploadSchema+ownedToolSummarySchema); err != nil {
 		return err
 	}

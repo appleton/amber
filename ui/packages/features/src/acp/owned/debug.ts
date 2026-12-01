@@ -57,6 +57,8 @@ interface Capture {
   persisted: boolean;
   clearing: number;
   captureId?: string;
+  // Last helper-issued page boundary and the retained entries through it.
+  checkpoint?: { cursor: string; ordinal: number };
   revision: number;
   wantedRevision: number;
   entries: OrderedEntry[];
@@ -180,6 +182,7 @@ export class OwnedDebug implements ACPDebugAPI {
     this.importedAgents.delete(agent);
     this.imports.clear(agent);
     for (const capture of this.forAgent(agent)) {
+      capture.checkpoint = undefined;
       capture.entries = [];
       capture.bytes = 0;
       capture.clearing++;
@@ -291,6 +294,7 @@ export class OwnedDebug implements ACPDebugAPI {
         });
         if (!current()) return;
         capture.applied = state.enabled;
+        if (capture.captureId !== state.captureId) capture.checkpoint = undefined;
         capture.captureId = state.captureId;
         // Catch frames committed before the setCapture response became visible.
         this.scheduleRefresh(capture, state.revision);
@@ -352,12 +356,14 @@ export class OwnedDebug implements ACPDebugAPI {
       if (!current()) return;
       // Eviction can invalidate a cursor while a page is in flight.
       if (!(error instanceof DebugCursorError)) throw error;
+      capture.checkpoint = undefined;
       await this.readPages(capture, current);
     }
   }
 
   private async readPages(capture: Capture, current: () => boolean): Promise<void> {
     if (!capture.captureId) return;
+    let checkpoint: Capture["checkpoint"];
     let cursor: string | undefined;
     let revision = -1;
     let bytes = 0;
@@ -368,21 +374,46 @@ export class OwnedDebug implements ACPDebugAPI {
     );
     const batch = ++this.nextBatch;
     const entries: OrderedEntry[] = [];
+    let firstRevision: number | undefined;
     do {
       const page = await this.options.transport
         .read({ ...this.target(capture), cursor })
         .catch((error: unknown) => {
-          if (cursor !== undefined) throw new DebugCursorError(error);
+          if (
+            cursor !== undefined &&
+            typeof error === "object" &&
+            error !== null &&
+            "message" in error &&
+            String(error.message).includes("debug capture cursor expired or invalid")
+          )
+            throw new DebugCursorError(error);
           throw error;
         });
       if (!current()) return;
       if (page.state.captureId !== capture.captureId) {
         throw new Error("ACP debug page belongs to a different capture");
       }
-      if (cursor && page.state.revision !== revision) {
-        throw new DebugCursorError(new Error("ACP debug capture changed during paging"));
-      }
+      firstRevision ??= page.state.revision;
       revision = page.state.revision;
+      if (!cursor && page.nextCursor && capture.checkpoint) {
+        const first = page.entries.at(0)?.ordinal;
+        const last = page.entries.at(-1)?.ordinal;
+        if (first !== undefined && last !== undefined && last <= capture.checkpoint.ordinal) {
+          checkpoint = capture.checkpoint;
+          for (const entry of capture.entries) {
+            if (
+              entry.ordinal !== undefined &&
+              entry.ordinal >= first &&
+              entry.ordinal <= checkpoint.ordinal
+            ) {
+              entries.push(entry);
+              bytes += estimatedEntryBytes(entry);
+            }
+          }
+          cursor = checkpoint.cursor;
+          continue;
+        }
+      }
       for (const entry of page.entries) {
         const dumpEntry = {
           ...entry,
@@ -402,8 +433,19 @@ export class OwnedDebug implements ACPDebugAPI {
       if (page.nextCursor && page.nextCursor === cursor)
         throw new Error("ACP debug cursor stalled");
       cursor = page.nextCursor;
+      const ordinal = page.entries.at(-1)?.ordinal;
+      if (cursor && ordinal !== undefined) {
+        checkpoint = { cursor, ordinal };
+        // Publish progress even when writers continually extend the tail.
+        if (revision > firstRevision) {
+          capture.wantedRevision = Math.max(capture.wantedRevision, revision);
+          revision = firstRevision;
+          break;
+        }
+      }
     } while (cursor);
     if (capture.clearing) return;
+    capture.checkpoint = checkpoint;
     capture.revision = revision;
     capture.entries = entries;
     capture.bytes = bytes;
@@ -433,6 +475,7 @@ export class OwnedDebug implements ACPDebugAPI {
     for (const capture of this.captures.values()) {
       clearTimeout(capture.refreshTimer);
       capture.refreshTimer = undefined;
+      capture.checkpoint = undefined;
       capture.captureId = undefined;
       capture.applied = false;
       capture.clearing = 0;

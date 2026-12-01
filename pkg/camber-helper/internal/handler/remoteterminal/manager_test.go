@@ -323,3 +323,55 @@ func TestDaemonLoginShellProfiles(t *testing.T) {
 		})
 	}
 }
+
+func TestStalledLoginWriteEndsOnDetach(t *testing.T) {
+	m := NewManager(newNotifyRecorder().notify)
+	defer m.Close()
+	const origin = "remote:device/owner"
+	out, err := m.CreateLogin(origin, methods.RemoteTerminalCreateParams{Cwd: t.TempDir()}, exec.Command("/bin/sh", "-c", "stty raw -echo; exec sleep 30"))
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() { done <- m.Write(origin, out.ID, strings.Repeat("x", 1<<20)) }()
+	time.Sleep(50 * time.Millisecond)
+	m.Detach(origin)
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("PTY write remained blocked after detach")
+	}
+	assert.Empty(t, m.List(origin))
+}
+func TestLoginCapacityReserved(t *testing.T) {
+	m := NewManager(newNotifyRecorder().notify)
+	m.ConfigureDaemon(nil, "/bin/sh")
+	defer m.Close()
+	const origin = "remote:device/socket"
+	p := methods.RemoteTerminalCreateParams{Cwd: t.TempDir(), Command: "exec sleep 30"}
+	for range maxTerminals - 1 {
+		_, err := m.Create(origin, p)
+		require.NoError(t, err)
+	}
+	_, err := m.Create(origin, p)
+	require.Error(t, err)
+	_, err = m.CreateLogin(origin, p, exec.Command("/bin/sleep", "30"))
+	require.NoError(t, err)
+}
+
+func TestDeleteHangsUpInteractiveShellJobs(t *testing.T) {
+	shell, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("requires zsh")
+	}
+	dir := t.TempDir()
+	m := NewManager(newNotifyRecorder().notify)
+	defer m.Close()
+	cmd := exec.Command(shell, "-fi")
+	cmd.Dir = dir
+	const origin = "remote:device/socket"
+	tab, err := m.CreateLogin(origin, methods.RemoteTerminalCreateParams{Cwd: dir}, cmd)
+	require.NoError(t, err)
+	require.NoError(t, m.Write(origin, tab.ID, "(trap 'touch received; exit' HUP; touch ready; sleep 2) &\n"))
+	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(dir, "ready")); return err == nil }, 3*time.Second, 10*time.Millisecond)
+	require.NoError(t, m.Delete(origin, tab.ID))
+	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(dir, "received")); return err == nil }, 3*time.Second, 10*time.Millisecond)
+}

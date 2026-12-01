@@ -127,6 +127,7 @@ func (h *CamberHandler) conversationSubscribe(ctx context.Context, p *methods.Co
 	}
 	worker := func(streamCtx context.Context, notify func(string, any) error) error {
 		for {
+			wake := h.acpNavHandler.OwnedAppendWake()
 			head, page, err := h.acpNavHandler.OwnedHeadPage(streamCtx, p.ConversationID, cursor, methods.ConversationPageSize)
 			if err != nil {
 				return err
@@ -141,7 +142,7 @@ func (h *CamberHandler) conversationSubscribe(ctx context.Context, p *methods.Co
 				select {
 				case <-streamCtx.Done():
 					return streamCtx.Err()
-				case <-time.After(50 * time.Millisecond):
+				case <-wake:
 				}
 			}
 		}
@@ -226,18 +227,22 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 		return true, result, err
 	}
 	if req.Method == methods.ACPNavRemoveProjectMethod {
-		if origin != methods.PrimaryClientOrigin {
+		if origin != methods.PrimaryClientOrigin && !strings.HasPrefix(origin, "remote:") {
 			return true, nil, conversationError(methods.ConversationReasonForbidden)
 		}
 		p, err := decodeDesktop[methods.ACPNavRemoveProjectParams](req.Params)
 		if err != nil {
 			return true, nil, err
 		}
-		if pending, ok := m.projectRemovals.LoadAndDelete(p.Path); ok {
-			result, err := m.writer.Call(ctx, *pending.(*ownedwriter.Request))
-			return true, result, err
+		if origin == methods.PrimaryClientOrigin {
+			if pending, ok := m.projectRemovals.LoadAndDelete(p.Path); ok {
+				result, err := m.writer.Call(ctx, *pending.(*ownedwriter.Request))
+				return true, result, err
+			}
 		}
-		return true, nil, conversationError(methods.ConversationReasonForbidden)
+		src := h.globalSource(ctx, origin, "navigation", m.instance, "")
+		result, err := m.writer.Call(ctx, ownedwriter.Request{Source: src, Method: req.Method, Params: req.Params})
+		return true, result, err
 	}
 	if req.Method == methods.ACPReadQuotaMethod || ownedAgentSettingMethod(req.Method) {
 		if origin != methods.PrimaryClientOrigin && !strings.HasPrefix(origin, "remote:") {
@@ -562,7 +567,7 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 		}
 		return h.applyOwnedAgentSetting(ctx, mode, sessions, host, r)
 	}
-	interactiveRemoval := r.Method == methods.ACPNavRemoveWorktreeMethod
+	interactiveRemoval := r.Method == methods.ACPNavRemoveWorktreeMethod || r.Method == methods.ACPNavRemoveProjectMethod
 	exclusive := interactiveRemoval
 	var cliParams methods.ControlDispatchParams
 	if r.Method == methods.ControlDispatchMethod || r.Method == finishProjectRemoval {
@@ -589,6 +594,16 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 	if interactiveRemoval {
 		if s.Principal != "navigation" || (s.Endpoint != methods.PrimaryClientOrigin && !strings.HasPrefix(s.Endpoint, "remote:")) || h.globalSource(ctx, s.Endpoint, s.Principal, s.Instance, "") != s {
 			return nil, conversationError(methods.ConversationReasonForbidden)
+		}
+		if r.Method == methods.ACPNavRemoveProjectMethod {
+			if sessions.HasLiveTurns() {
+				return nil, conversationError(methods.ConversationReasonBusy)
+			}
+			p, err := decodeDesktop[methods.ACPNavRemoveProjectParams](r.Params)
+			if err != nil {
+				return nil, err
+			}
+			return marshalOwnedResult(h.acpNavHandler.RemoveProject(ctx, &p, host))
 		}
 		p, err := decodeDesktop[methods.ACPNavRemoveWorktreeParams](r.Params)
 		if err != nil {

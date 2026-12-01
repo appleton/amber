@@ -101,7 +101,7 @@ func TestOwnedPayloadPageBudgetAndLegacyInline(t *testing.T) {
 	s := projectionServer(t)
 	ctx := t.Context()
 	seedOwnedRow(t, s, "legacy")
-	old := json.RawMessage(`{"text":"` + string(bytes.Repeat([]byte("a"), ownedPageBytes)) + `"}`)
+	old := json.RawMessage(`{"text":"` + string(bytes.Repeat([]byte("é"), ownedPageBytes/2)) + `"}`)
 	require.NoError(t, s.EnrollOwned(ctx, "legacy", func(tx *OwnedTx) error {
 		for range 6 {
 			if _, err := tx.Append("acp", string(bytes.Repeat([]byte("z"), ownedInlineBytes-300))); err != nil {
@@ -124,11 +124,27 @@ func TestOwnedPayloadPageBudgetAndLegacyInline(t *testing.T) {
 	ref, ok := parsePayloadReference(last.Data)
 	require.True(t, ok)
 	assert.EqualValues(t, len(old), ref.Size)
+	// Simulate the exact v2 layout, then reopen the schema through the migration.
+	down, err := ownedMigrations.ReadFile("migrations_owned/003.down.sql")
+	require.NoError(t, err)
+	_, err = s.store.db.Exec(string(down))
+	require.NoError(t, err)
+	// SQLite permits both TEXT and BLOB storage in the v2 payload column.
+	_, err = s.store.db.Exec("UPDATE conversation_events SET data_json=CAST(data_json AS TEXT) WHERE conversation_id=? AND seq=?", "legacy", last.Seq)
+	require.NoError(t, err)
+	require.NoError(t, s.EnableOwnedSchema(ctx))
+	require.Equal(t, 1, storageCount(t, s.store, "SELECT count(*) FROM owned_inline_payloads WHERE size=?", len(old)))
+	sum := sha256.Sum256(old)
+	for offset := 0; offset < len(old); offset += ownedInlineBytes {
+		part, err := s.ReadOwnedPayload(ctx, "", methods.ConversationReadPayload{ConversationID: "legacy", EventSeq: &last.Seq, Offset: int64(offset), Length: ownedInlineBytes})
+		require.NoError(t, err)
+		assert.Equal(t, hex.EncodeToString(sum[:]), part.Digest)
+		assert.True(t, bytes.Equal(old[offset:min(offset+ownedInlineBytes, len(old))], part.Bytes))
+	}
 	rangeStart := int64(ownedInlineBytes - 3)
 	part, err := s.ReadOwnedPayload(ctx, "", methods.ConversationReadPayload{ConversationID: "legacy", EventSeq: &last.Seq, Offset: rangeStart, Length: 12})
 	require.NoError(t, err)
 	assert.Equal(t, []byte(old[rangeStart:rangeStart+12]), part.Bytes)
-	sum := sha256.Sum256(old)
 	assert.Equal(t, hex.EncodeToString(sum[:]), part.Digest)
 	_, rows, err := s.OwnedHeadPage(ctx, "legacy", 6, 128)
 	require.NoError(t, err)

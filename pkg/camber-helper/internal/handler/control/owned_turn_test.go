@@ -289,6 +289,8 @@ func TestOwnedTurnRetry(t *testing.T) {
 	agents.state.AgentServers["fixture-agent"] = agents.state.AgentServers["custom-a"]
 	d.s.SetTools(Tools{AgentServers: agents.tools(d.s)})
 	start := actionSend("start", "try")
+	a.options = testOptions
+	start.DraftConfig = &methods.ConversationDraftConfig{Selections: map[string]methods.ConversationConfigValue{"model": methods.ConversationConfigValue(`"large"`)}}
 	_, err := d.SendBlocks(ctx, start, "")
 	require.NoError(t, err)
 	receiveAction(t, a.prompts)
@@ -525,4 +527,52 @@ func TestOwnedTurnRecencyByOrigin(t *testing.T) {
 			d.s.WaitOwnedTurns()
 		})
 	}
+}
+
+func TestOwnedSendTitleResetConflict(t *testing.T) {
+	d, a := actionFixture(t)
+	start := actionSend("start", "title")
+	_, err := d.SendBlocks(t.Context(), start, "")
+	require.NoError(t, err)
+	receiveAction(t, a.prompts)
+	start.DraftTitleReset = &methods.ConversationDraftTitleReset{SessionID: "session", ExpectedTitle: "old"}
+	_, err = d.SendBlocks(t.Context(), start, "")
+	require.ErrorContains(t, err, "different parameters")
+	a.finishPrompt <- nil
+}
+
+func TestOwnedRetryRetainsHandoffContext(t *testing.T) {
+	ctx := t.Context()
+	d, a := actionFixture(t)
+	agents := newFakeAgentStore()
+	agents.state.AgentServers["fixture-agent"] = agents.state.AgentServers["custom-a"]
+	d.s.SetTools(Tools{AgentServers: agents.tools(d.s)})
+	id := "legacy-native"
+	opened, err := d.Open(ctx, methods.ConversationOpen{ConversationID: id, Intent: "view"}, "")
+	require.NoError(t, err)
+	head, _, err := d.s.nav.OwnedHeadPage(ctx, id, 0, 1)
+	require.NoError(t, err)
+	target := "custom-a"
+	stage := methods.ConversationStageHandoff{ConversationCommand: methods.ConversationCommand{ConversationID: id, CommandID: uuid.NewString()}, ExpectedLeg: opened.Binding.LegID, SourceHeadSeq: head, TargetAgentServer: target, Snapshot: &methods.ConversationHandoffSnapshot{ConversationMaterializedHistory: methods.ConversationMaterializedHistory{SchemaVersion: 1, Events: []json.RawMessage{}, Turns: []json.RawMessage{}}, Context: &methods.ConversationContentBlock{RawMessage: json.RawMessage(`{"type":"text","text":"frozen history"}`)}}}
+	_, err = d.StageHandoff(ctx, stage)
+	require.NoError(t, err)
+	start := actionSend("start", "public")
+	start.ConversationID = id
+	_, err = d.SendBlocks(ctx, start, "")
+	require.NoError(t, err)
+	first := receiveAction(t, a.prompts)
+	require.Len(t, first.Prompt, 2)
+	require.Equal(t, "frozen history", first.Prompt[1].Text.Text)
+	var pending *firstPromptContext
+	require.NoError(t, d.s.nav.ReadControlState(ctx, "ownedFirstPrompt/"+id, &pending))
+	require.Nil(t, pending)
+	a.finishPrompt <- errors.New("refused")
+	d.s.WaitOwnedTurns()
+	failed := id + "/" + start.CommandID
+	_, err = d.Retry(ctx, &methods.ConversationRetry{ConversationCommand: methods.ConversationCommand{ConversationID: id, CommandID: uuid.NewString()}, FailedTurnID: &failed, Intent: "resend"}, "")
+	require.NoError(t, err)
+	next := receiveAction(t, a.prompts)
+	assert.Equal(t, first.Prompt, next.Prompt)
+	a.finishPrompt <- nil
+	d.s.WaitOwnedTurns()
 }

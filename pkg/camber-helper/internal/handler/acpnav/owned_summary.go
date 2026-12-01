@@ -381,8 +381,8 @@ type ownedEditedFile struct {
 func (t *OwnedTx) projectOwnedTool(c ownedProjectionConversation, seq int64, update ownedProjectionUpdate, result *methods.ConversationSummaryChanged) error {
 	var tool ownedToolSummary
 	var detail []byte
-	err := t.tx.QueryRowContext(t.ctx, `SELECT detail FROM owned_summary_tools WHERE conversation_id=? AND leg_id=? AND tool_id=?`,
-		t.id, c.leg, update.ToolCallID).Scan(&detail)
+	err := t.tx.QueryRowContext(t.ctx, `SELECT detail,first_seq FROM owned_summary_tools WHERE conversation_id=? AND leg_id=? AND tool_id=?`,
+		t.id, c.leg, update.ToolCallID).Scan(&detail, &seq)
 	if err == nil {
 		if err := json.Unmarshal(detail, &tool); err != nil {
 			return err
@@ -401,6 +401,9 @@ func (t *OwnedTx) projectOwnedTool(c ownedProjectionConversation, seq int64, upd
 	}
 	if _, err := t.tx.ExecContext(t.ctx, `INSERT INTO owned_summary_tools VALUES(?,?,?,?,?)
  ON CONFLICT(conversation_id,leg_id,tool_id) DO UPDATE SET detail=excluded.detail`, t.id, c.leg, update.ToolCallID, seq, detail); err != nil {
+		return err
+	}
+	if err := t.replaceToolItems(c.leg, update.ToolCallID, seq, tool); err != nil {
 		return err
 	}
 	if result == nil {
@@ -534,50 +537,76 @@ func (tool ownedToolSummary) processLabel() string {
 
 var ownedFileExtension = regexp.MustCompile(`\.[^./\s]+$`)
 
+func (tool ownedToolSummary) fileItem() (category, file string) {
+	file = strings.ReplaceAll(firstOwnedString(tool.LocationPath, tool.DiffPath, tool.InputPath), "\\", "/")
+	if file == "" {
+		return "", ""
+	}
+	switch tool.Kind {
+	case "read", "search", "fetch":
+		if ownedFileExtension.MatchString(path.Base(file)) {
+			return "explored", file
+		}
+	case "edit", "delete", "move":
+		return "edited", file
+	}
+	return "", ""
+}
+
+func (t *OwnedTx) replaceToolItems(leg, id string, seq int64, tool ownedToolSummary) error {
+	if _, err := t.tx.ExecContext(t.ctx, "DELETE FROM owned_tool_items WHERE conversation_id=? AND leg_id=? AND tool_id=?", t.id, leg, id); err != nil {
+		return err
+	}
+	insert := func(category, key string) error {
+		_, err := t.tx.ExecContext(t.ctx, `INSERT INTO owned_tool_items(conversation_id,leg_id,tool_id,category,display_key,first_seq) VALUES (?,?,?,?,?,?)`, t.id, leg, id, category, strings.ToLower(key), seq)
+		return err
+	}
+	if label := tool.processLabel(); label != "" {
+		if err := insert("process", label); err != nil {
+			return err
+		}
+	}
+	if category, file := tool.fileItem(); category != "" {
+		return insert(category, file)
+	}
+	return nil
+}
+
 func (t *OwnedTx) writeOwnedToolMetadata(c ownedProjectionConversation, result *methods.ConversationSummaryChanged) error {
-	rows, err := t.tx.QueryContext(t.ctx, `SELECT detail FROM owned_summary_tools WHERE conversation_id=? ORDER BY first_seq DESC`, t.id)
+	rows, err := t.tx.QueryContext(t.ctx, `WITH visible AS (
+ SELECT * FROM (SELECT * FROM owned_tool_items WHERE conversation_id=?1 AND category='process' AND latest=1 ORDER BY first_seq DESC LIMIT 3)
+ UNION ALL SELECT * FROM (SELECT * FROM owned_tool_items WHERE conversation_id=?1 AND category='explored' AND latest=1 ORDER BY first_seq DESC LIMIT 4)
+ UNION ALL SELECT * FROM (SELECT * FROM owned_tool_items WHERE conversation_id=?1 AND category='edited' AND latest=1 ORDER BY first_seq DESC LIMIT 4)
+ )
+ SELECT v.category,t.detail FROM visible v JOIN owned_summary_tools t USING(conversation_id,leg_id,tool_id)
+ ORDER BY v.first_seq DESC`, t.id)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	processes, explored := []string{}, []string{}
 	edited := []ownedEditedFile{}
-	seenProcesses, seenExplored, seenEdited := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for rows.Next() {
-		if len(processes) >= 3 && len(explored) >= 4 && len(edited) >= 4 {
-			break
-		}
+		var category string
 		var raw []byte
 		var tool ownedToolSummary
-		if err := rows.Scan(&raw); err != nil {
+		if err := rows.Scan(&category, &raw); err != nil {
 			return err
 		}
 		if err := json.Unmarshal(raw, &tool); err != nil {
 			return err
 		}
-		label := tool.processLabel()
-		if key := strings.ToLower(label); label != "" && len(processes) < 3 && !seenProcesses[key] {
-			processes = append(processes, label)
-			seenProcesses[key] = true
-		}
-		file := firstOwnedString(tool.LocationPath, tool.DiffPath, tool.InputPath)
-		if file == "" {
+		if category == "process" {
+			processes = append(processes, tool.processLabel())
 			continue
 		}
-		file = strings.ReplaceAll(file, "\\", "/")
-		name, key := path.Base(file), strings.ToLower(file)
-		switch tool.Kind {
-		case "read", "search", "fetch":
-			if len(explored) < 4 && !seenExplored[key] && ownedFileExtension.MatchString(name) {
-				explored = append(explored, limitOwnedPath(name))
-				seenExplored[key] = true
-			}
-		case "edit", "delete", "move":
-			if len(edited) < 4 && !seenEdited[key] {
-				relative := strings.TrimPrefix(file, strings.TrimSuffix(c.cwd, "/")+"/")
-				edited = append(edited, ownedEditedFile{FileName: name, FilePath: limitOwnedPath(relative)})
-				seenEdited[key] = true
-			}
+		_, file := tool.fileItem()
+		name := path.Base(file)
+		if category == "explored" {
+			explored = append(explored, limitOwnedPath(name))
+		} else {
+			relative := strings.TrimPrefix(file, strings.TrimSuffix(c.cwd, "/")+"/")
+			edited = append(edited, ownedEditedFile{FileName: name, FilePath: limitOwnedPath(relative)})
 		}
 	}
 	if err := rows.Err(); err != nil {

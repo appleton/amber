@@ -559,3 +559,16 @@ describe("owned navigation", () => {
     expect(closed).toHaveBeenCalledTimes(1);
   });
 });
+
+it("skips remaining pages and subscribers for an unchanged poll", async () => {
+  const helper = fakeHelper(page(4));
+  const apply = vi.fn();
+  const overview = new OwnedOverview(helper.rpc);
+  const stop = overview.start(helper.subscribe, apply);
+  await overview.refresh();
+  helper.rpc.read.mockResolvedValueOnce({ ...page(4), nextCursor: "more" });
+  await overview.refresh();
+  expect(helper.rpc.read).toHaveBeenCalledTimes(2);
+  expect(apply).toHaveBeenCalledTimes(1);
+  stop();
+});

@@ -302,12 +302,11 @@ describe("OwnedDebug", () => {
     debug.dispose();
   });
 
-  it("publishes one revision when the capture changes between pages", async () => {
+  it("keeps valid pages when frames arrive between reads", async () => {
     const { debug, transport, reportError } = fixture();
     const replacement = answer("New head");
     transport.read
       .mockResolvedValueOnce({ state: captureState(2), entries: [prompt], nextCursor: "next" })
-      .mockResolvedValueOnce({ state: captureState(3), entries: [replacement] })
       .mockResolvedValueOnce({ state: captureState(3), entries: [replacement] });
     debug.capture.setConversationCollecting(agentServer, conversationId, sessionId, true);
     await debug.prepareConversation(agentServer, conversationId);
@@ -315,11 +314,32 @@ describe("OwnedDebug", () => {
     debug.subscribeEntries(changed);
     await vi.advanceTimersByTimeAsync(50);
     expect(changed).toHaveBeenCalledTimes(1);
-    expect(debug.dump()).toEqual([replacement]);
+    expect(transport.read).toHaveBeenCalledTimes(2);
+    expect(debug.dump()).toEqual([prompt, replacement]);
     expect(reportError).not.toHaveBeenCalled();
     debug.dispose();
   });
 
+  it("resumes a multipage capture at the last page boundary and drops evicted entries", async () => {
+    const { debug, transport, change } = fixture();
+    const frame = (ordinal: number) => ({ ...prompt, ordinal, id: ordinal });
+    transport.read
+      .mockResolvedValueOnce({ state: captureState(4), entries: [frame(1)], nextCursor: "one" })
+      .mockResolvedValueOnce({ state: captureState(4), entries: [frame(2)], nextCursor: "two" })
+      .mockResolvedValueOnce({ state: captureState(4), entries: [frame(3)] });
+    debug.capture.setConversationCollecting(agentServer, conversationId, sessionId, true);
+    await debug.prepareConversation(agentServer, conversationId);
+    await vi.advanceTimersByTimeAsync(50);
+    transport.read.mockClear();
+    transport.read
+      .mockResolvedValueOnce({ state: captureState(5), entries: [frame(2)], nextCursor: "two" })
+      .mockResolvedValueOnce({ state: captureState(5), entries: [frame(3), frame(4)] });
+    change(5);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(transport.read.mock.calls.map(([p]) => p.cursor)).toEqual([undefined, "two"]);
+    expect(debug.dump().map((entry) => entry.id)).toEqual([2, 3, 4]);
+    debug.dispose();
+  });
   it("clears synchronously and ignores a read already in flight", async () => {
     const { debug, transport } = fixture();
     const page = deferred<ConversationDebugReadResult>();

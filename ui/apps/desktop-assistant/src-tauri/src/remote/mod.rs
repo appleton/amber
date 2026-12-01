@@ -418,34 +418,62 @@ pub async fn request(
 }
 
 // Enforce machine ownership at native dispatch, including direct invoke callers.
-pub fn local_only(cmd: &str) -> bool {
+pub fn allowed_command(cmd: &str) -> bool {
     matches!(
         cmd,
-        "helper_jsonrpc_respond"
-            | "restart_helper"
-            | "restart_helper_debug"
-            | "file_icon_png"
-            | "check_file_exists"
-            | "write_text_file"
-            | "open_file"
-            | "open_assistant_config_with_opener"
-            | "open_path_with_opener"
-            | "read_text_file"
-            | "list_directory_tree"
-            | "list_directory_subtree"
-            | "get_image_file_data"
-            | "reveal_path_in_finder"
-            | "write_file_url_to_pasteboard"
-            | "write_image_to_pasteboard"
-            | "trash_path"
-            | "paste_files_into_directory"
-            | "list_assistant_terminals"
-            | "create_assistant_terminal"
-            | "write_assistant_terminal"
-            | "clear_assistant_terminal"
-            | "resize_assistant_terminal"
-            | "delete_assistant_terminal"
-            | "close_assistant_terminals_for_worktree"
-            | "close_assistant_terminals_for_project"
+        "helper_jsonrpc"
+            | "helper_jsonrpc_notify"
+            | "helper_jsonrpc_notification_batch_ack"
+            | "helper_jsonrpc_notification_bridge_ready"
+            | "save_remote_text_export"
+            | "read_clipboard_file_contents"
+            | "take_dropped_file_contents"
+            | "remote_home_directory"
+            | "cancel_clickable_notification"
+            | "send_clickable_notification"
+            | "show_confirm_dialog"
+            | "show_error_dialog"
+            | "show_native_menu"
+            | "close_native_quota_popover"
+            | "show_native_quota_popover"
+            | "update_native_quota_popover"
+            | "open_changelog"
+            | "open_third_party_licenses"
+            | "get_desktop_settings"
+            | "refresh_desktop_openers_cache"
+            | "set_desktop_theme_preference"
+            | "set_desktop_chat_preferences"
+            | "set_desktop_code_preferences"
+            | "set_desktop_terminal_preferences"
+            | "set_desktop_tool_activity"
+            | "set_desktop_steer_with_enter"
+            | "set_desktop_window_vibrancy"
+            | "set_desktop_app_icon_tint"
+            | "set_desktop_file_opener"
+            | "set_navigation_menu_enabled"
+            | "get_system_accent_colors"
+            | "get_desktop_window_corners"
+            | "desktop_bundle_replaced"
+            | "open_external_url"
+            | "file_url_pasteboard_has_files"
+            | "write_text_to_pasteboard"
+            | "write_image_data_to_pasteboard"
     )
+}
+
+#[cfg(test)]
+mod command_tests {
+    #[test]
+    fn remote_commands_require_explicit_access() {
+        for cmd in [
+            "future_command",
+            "helper_logs",
+            "remove_remote_server",
+            "install_staged_desktop_update",
+            "bind_main_events",
+        ] {
+            assert!(!super::allowed_command(cmd));
+        }
+        assert!(super::allowed_command("helper_jsonrpc"));
+    }
 }

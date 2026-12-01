@@ -15,7 +15,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
-	"os/exec"
+
 	"path/filepath"
 	"slices"
 	"strings"
@@ -98,7 +98,7 @@ func (s *Session) Call(ctx context.Context, method string, raw json.RawMessage) 
 			return m.WorkspaceMutationOutput{}, r.Mkdir(path, 0700)
 		})
 	case (m.WorkspaceWriteParams{}).MethodName():
-		return decode(raw, writeText)
+		return decode(raw, s.writeText)
 	case (m.WorkspaceUploadParams{}).MethodName():
 		if len(raw) > base64.StdEncoding.EncodedLen(MaxFileBytes)+65536 {
 			return nil, errors.New("upload too large")
@@ -117,7 +117,7 @@ func (s *Session) Call(ctx context.Context, method string, raw json.RawMessage) 
 			return m.WorkspaceMutationOutput{}, move(r, p.Path, p.Destination)
 		})
 	case (m.WorkspaceTrashParams{}).MethodName():
-		return decode(raw, trash)
+		return decode(raw, s.trash)
 	case (m.WorkspaceWatchParams{}).MethodName():
 		return decode(raw, func(p m.WorkspaceWatchParams) (any, error) { return s.watch(ctx, p.Root) })
 	case (m.WorkspaceUnwatchParams{}).MethodName():
@@ -265,7 +265,7 @@ func read(p m.WorkspaceReadParams) (any, error) {
 // Keep the inode for edits so a replacement cannot change ownership, inherited
 // ACLs or extended access controls. Reject hard-linked files because another
 // name for the inode may be outside the selected root.
-func writeText(p m.WorkspaceWriteParams) (any, error) {
+func (s *Session) writeText(p m.WorkspaceWriteParams) (any, error) {
 	if p.Content == nil {
 		return nil, ErrInvalidParams
 	}
@@ -277,18 +277,32 @@ func writeText(p m.WorkspaceWriteParams) (any, error) {
 		return nil, err
 	}
 	defer r.Close()
-	path, err := resolve(r, p.Path)
+	journalDir, err := s.journal.lock(true)
 	if err != nil {
 		return nil, err
 	}
-	st, err := r.Lstat(path)
+	defer journalDir.Close()
+	if err = s.journal.recover(journalDir); err != nil {
+		return nil, err
+	}
+	dir, err := resolve(r, filepath.Dir(p.Path))
+	if err != nil {
+		return nil, err
+	}
+	parent, err := r.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	path := filepath.Base(p.Path)
+	st, err := parent.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
 	if !st.Mode().IsRegular() {
 		return nil, errors.New("write requires an existing regular file")
 	}
-	f, err := r.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := parent.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -313,19 +327,19 @@ func writeText(p m.WorkspaceWriteParams) (any, error) {
 	if !utf8.Valid(original) {
 		return nil, errors.New("file is not UTF-8 text")
 	}
-	replace := func(data []byte) error {
-		if _, err := f.WriteAt(data, 0); err != nil {
-			return err
-		}
-		if err := f.Truncate(int64(len(data))); err != nil {
-			return err
-		}
-		return f.Sync()
+	stat := current.Sys().(*syscall.Stat_t)
+	sec, ns := birthTime(f, stat)
+	e := pendingEdit{Root: p.Root, Path: filepath.Join(dir, path), Device: uint64(stat.Dev), Inode: stat.Ino, BirthSec: sec, BirthNsec: ns, Original: original, Updated: []byte(*p.Content)}
+	if err := s.journal.stage(journalDir, e); err != nil {
+		return nil, err
 	}
-	if err := replace([]byte(*p.Content)); err != nil {
-		return nil, errors.Join(err, replace(original))
+	if err := replaceText(f, e.Updated); err != nil {
+		if rollback := replaceText(f, original); rollback != nil {
+			return nil, errors.Join(err, rollback)
+		}
+		return nil, errors.Join(err, s.journal.retire(journalDir))
 	}
-	return m.WorkspaceMutationOutput{}, nil
+	return m.WorkspaceMutationOutput{}, s.journal.retire(journalDir)
 }
 
 func upload(p m.WorkspaceUploadParams) (any, error) {
@@ -440,7 +454,7 @@ func list(ctx context.Context, p m.WorkspaceListParams) (m.WorkspaceListOutput, 
 		names.WriteByte(0)
 		out.Entries = append(out.Entries, entry)
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", p.Root, "check-ignore", "--stdin", "-z")
+	cmd := workspaceGit(ctx, "-C", p.Root, "check-ignore", "--stdin", "-z")
 	cmd.Stdin = &names
 	ignoredBytes, _ := cmd.Output()
 	ignored := map[string]bool{}
@@ -508,11 +522,11 @@ func inspectEntry(r *os.Root, name string, entry fs.DirEntry) (bool, error) {
 // when the selected tree is a subdirectory of a worktree.
 func treeStatus(ctx context.Context, root, subtree string) []m.WorkspaceGitStatus {
 	result := []m.WorkspaceGitStatus{}
-	prefix, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--show-prefix").Output()
+	prefix, err := workspaceGit(ctx, "-C", root, "rev-parse", "--show-prefix").Output()
 	if err != nil {
 		return result
 	}
-	out, err := exec.CommandContext(ctx, "git", "--no-optional-locks", "--literal-pathspecs", "-C", root, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--", subtree).Output()
+	out, err := workspaceGit(ctx, "--no-optional-locks", "--literal-pathspecs", "-C", root, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--", subtree).Output()
 	if err != nil {
 		return result
 	}

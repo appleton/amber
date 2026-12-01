@@ -18,6 +18,23 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
+// Bound separately from the staged handoff until the successor admits its first turn.
+type firstPromptContext struct {
+	AgentServer, SessionID string
+	Block                  methods.ConversationContentBlock
+}
+
+func (s *Service) firstPromptContext(ctx context.Context, v View) (*methods.ConversationContentBlock, error) {
+	var saved *firstPromptContext
+	if err := s.nav.ReadControlState(ctx, "ownedFirstPrompt/"+v.ID, &saved); err != nil {
+		return nil, err
+	}
+	if saved != nil && saved.SessionID == v.SessionID && saved.AgentServer == v.AgentServer {
+		return &saved.Block, nil
+	}
+	return nil, nil
+}
+
 type ownedHandoff struct {
 	StageSeq int64
 	methods.ConversationHandoffChanged
@@ -447,6 +464,15 @@ func writeOwnedSuccessor(ctx context.Context, tx *acpnav.OwnedTx, db *sql.Tx, v 
 		return err
 	}
 	if p != nil {
+		if b := p.Snapshot.Context; b != nil {
+			if _, err := db.ExecContext(ctx, `CREATE TRIGGER IF NOT EXISTS owned_delete_first_prompt AFTER DELETE ON conversations
+ BEGIN DELETE FROM metadata WHERE key='control/ownedFirstPrompt/'||OLD.id; END`); err != nil {
+				return err
+			}
+			if err := tx.SetControlRecord("ownedFirstPrompt/"+v.ID, firstPromptContext{AgentServer: out.Binding.AgentServer, SessionID: out.Binding.SessionID, Block: *b}); err != nil {
+				return err
+			}
+		}
 		leg := methods.ConversationLegacyLeg{ConversationMaterializedHistory: p.Snapshot.ConversationMaterializedHistory, HandoffID: p.HandoffID, Source: p.Source, Target: out.Binding.ConversationBindingIdentity, Ordinal: ordinal, CreatedAt: &p.CreatedAt}
 		if _, err := tx.Append("legacyLeg", leg); err != nil {
 			return err

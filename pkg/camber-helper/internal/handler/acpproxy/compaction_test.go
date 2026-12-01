@@ -13,6 +13,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOwnedToolCallPreservesOwnerCredential(t *testing.T) {
+	h := NewHandler(nil, nil, nil)
+	h.approvals = approvals.NewStore()
+	h.approvals.EnableInteractions([]byte("test"), func(approvals.OwnedRequest) error { return nil })
+	token := h.callerTokenForSession("chat", promptSessionKey{"agent", "s"})
+	wire := `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"id","title":"CLI","rawInput":"` + token + `"}}}` + "\n"
+	tr, reader, _ := h.ownedReplayIO("agent", &sessionConfigurationCache{}, bufio.NewReader(strings.NewReader(wire)), io.Discard)
+	var captured string
+	h.SetOwnedCapture(func(_, _ string, raw json.RawMessage) error { captured = string(raw); return nil })
+	require.NoError(t, tr.generation.Bind("s", "chat", func() error { return nil }))
+	_, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	require.Contains(t, captured, "tool_call")
+	assert.NotContains(t, captured, token)
+	_, ok := h.ResolveCallerToken(token)
+	assert.True(t, ok)
+}
+
 func TestOwnedInteractionRawNotifications(t *testing.T) {
 	const (
 		compact  = `{"jsonrpc":"2.0","method":"_poolside/compaction_update","params":{"phase":"start","_meta":{"future":17}}}`

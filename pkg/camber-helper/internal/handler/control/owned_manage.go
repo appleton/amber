@@ -143,7 +143,22 @@ func (d *OwnedSessions) manage(ctx context.Context, c methods.ConversationComman
 		finish := context.WithoutCancel(ctx)
 		if action == "delete" {
 			if callErr != nil {
-				return nil, ownedError("DELIVERY_UNKNOWN", "Delete could not be confirmed")
+				r.rejection = ownedError("DELIVERY_UNKNOWN", "Delete could not be confirmed")
+				err := s.nav.WriteOwnedBinding(finish, id, func(tx *acpnav.OwnedTx, db *sql.Tx) error {
+					res, err := db.ExecContext(finish, `DELETE FROM metadata WHERE key=? AND EXISTS(SELECT 1 FROM conversations WHERE id=?)`, "control/"+key, id)
+					if err != nil {
+						return err
+					}
+					n, err := res.RowsAffected()
+					if err != nil || n == 0 {
+						return err
+					}
+					return r.save(tx, 0)
+				})
+				if err != nil {
+					return nil, err
+				}
+				return nil, r.rejection
 			}
 			tomb.Outcome = "succeeded"
 			if err := s.nav.WriteControlState(finish, key, tomb); err != nil {

@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,6 +104,39 @@ func TestCloseDrainsForwardedCallBeforeTakeover(t *testing.T) {
 	v, err := follower.Call(t.Context(), Request{Method: "check", Source: source})
 	require.NoError(t, err)
 	require.Equal(t, "true", string(v))
+}
+
+func TestCloseWithStalledReply(t *testing.T) {
+	entered := make(chan struct{})
+	path := filepath.Join(t.TempDir(), "nav.db")
+	owner, err := Open(path, func(string) (Dispatch, func(), error) {
+		return func(context.Context, Request) (json.RawMessage, error) {
+			close(entered)
+			return json.RawMessage(`"` + strings.Repeat("x", 4<<20) + `"`), nil
+		}, func() {}, nil
+	})
+	require.NoError(t, err)
+	defer owner.Close()
+	conn, err := net.Dial("unix", owner.socket)
+	require.NoError(t, err)
+	defer conn.Close()
+	req, err := json.Marshal(Request{Method: "test", Source: Source{Instance: "test", Endpoint: "primary", Principal: "desktop"}})
+	require.NoError(t, err)
+	_, err = fmt.Fprintf(conn, "POST /call HTTP/1.1\r\nHost: writer\r\nContent-Length: %d\r\n\r\n%s", len(req), req)
+	require.NoError(t, err)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("dispatch timed out")
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- owner.Close() }()
+	select {
+	case err := <-closed:
+		require.NoError(t, err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("shutdown blocked on reply")
+	}
 }
 
 func TestFollowerWaitsForRecovery(t *testing.T) {

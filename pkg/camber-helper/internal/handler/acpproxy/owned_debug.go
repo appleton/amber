@@ -17,7 +17,7 @@ import (
 
 const (
 	ownedDebugAgentBytes   = 32 << 20
-	ownedDebugPageBytes    = 1 << 20
+	ownedDebugPageBytes    = 2 << 20 // fits an image prompt just above the 1 MiB inline-event limit
 	ownedDebugCorrelations = 4096
 )
 
@@ -211,13 +211,13 @@ func (d *OwnedDebug) Read(endpoint string, p methods.ConversationDebugRead) (met
 			return out, ErrOwnedDebugCursor
 		}
 	}
-	size := 0
+	size := 512 // state, cursor and outer JSON framing
 	for node := capture.entries.Front(); node != nil; node = node.Next() {
 		entry := node.Value.(*ownedDebugEntry)
 		if entry.seq <= after {
 			continue
 		}
-		if len(out.Entries) > 0 && (len(out.Entries) >= limit || size+entry.bytes > ownedDebugPageBytes) {
+		if len(out.Entries) >= limit || size+entry.bytes > ownedDebugPageBytes {
 			break
 		}
 		out.Entries = append(out.Entries, cloneOwnedDebugEntry(entry.entry))
@@ -382,7 +382,13 @@ func (d *OwnedDebug) recordLocked(agent, generation, direction, conversation str
 		entry.Params = safe.Result
 	}
 	encoded, err := json.Marshal(entry)
-	if err != nil || len(encoded)+256 > ownedDebugAgentBytes {
+	if err == nil && len(encoded)+256 > ownedDebugPageBytes-512 {
+		// IDs and method names are also provider-controlled and can exceed
+		// the entire forwarding budget by themselves.
+		entry = methods.ConversationDebugEntry{Direction: direction, Type: kind, Method: "truncated", Params: json.RawMessage(`{"truncated":true}`)}
+		encoded, err = json.Marshal(entry)
+	}
+	if err != nil {
 		return nil
 	}
 	changed := map[*ownedDebugCapture]ownedDebugChange{}

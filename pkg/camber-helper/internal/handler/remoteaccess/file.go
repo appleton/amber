@@ -44,6 +44,9 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 	}
 	// The file can change on disk at any time; never let the browser cache it.
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	w.Header().Set("Content-Disposition", "attachment")
 	// ServeContent resolves Content-Type from the extension, sniffing the
 	// first bytes when the extension is unknown.
 	http.ServeContent(w, r, info.Name(), info.ModTime(), file)

@@ -13,7 +13,8 @@ root = Path(sys.argv[1])
 def openssl(*args):
     subprocess.run(["openssl", *args], cwd=root, check=True, capture_output=True)
 
-openssl("req", "-new", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "1",
+(root / "ca.cnf").write_text("[req]\ndistinguished_name=dn\nx509_extensions=ca\n[dn]\n[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n")
+openssl("req", "-config", "ca.cnf", "-new", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "1",
         "-subj", "/CN=Camber R3 fixture CA", "-keyout", "ca.key", "-out", "ca.pem")
 openssl("req", "-new", "-nodes", "-newkey", "rsa:2048", "-subj", "/CN=localhost",
         "-keyout", "tls.key", "-out", "tls.csr")
@@ -36,6 +37,8 @@ class Peer(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/api/enroll" and body == {"code":"fixture","deviceName":"Desktop"}:
             self.json({"deviceId":"test","deviceToken":"fake-device"})
+        elif self.path == "/api/enroll" and body.get("code") == "oversize":
+            self.json({"deviceToken": "x" * 100000})
         elif self.path == "/api/enroll" and body.get("code") == "redirect":
             self.send_response(307)
             self.send_header("Location", "/api/redirect-destination")

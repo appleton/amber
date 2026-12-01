@@ -13,7 +13,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
 	"github.com/tliron/glsp"
 
@@ -140,7 +139,7 @@ type ownedPrompt struct {
 	requestID   string
 	instance    string
 	caller      string
-	hidden      []acpsdk.ContentBlock
+	hidden      *methods.ConversationContentBlock
 	checkCaller func() bool
 	rich        *methods.ConversationSendBlocks
 	retryOf     *string
@@ -405,6 +404,13 @@ func (s *Service) admitOwnedLocked(ctx context.Context, r *ownedReceipt, v View,
 		r.rejection = ownedError("FORBIDDEN", "Permission mode disallows this prompt")
 	case busy && prompt.Dispatch == "start":
 		r.rejection = ownedError("BUSY", "Conversation already has a running turn")
+	}
+	if !busy && r.rejection == nil && prompt.hidden == nil {
+		var err error
+		prompt.hidden, err = s.firstPromptContext(ctx, v)
+		if err != nil {
+			return r.ack, err
+		}
 	}
 	err := s.nav.OwnedWrite(ctx, v.ID, func(tx *acpnav.OwnedTx) error {
 		var seq int64

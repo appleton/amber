@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default permissions for the Camber desktop assistant shell.",
-  "windows": ["main", "remote-*"],
+  "windows": ["main"],
   "permissions": [
     "core:default",
     "core:app:allow-set-app-theme",

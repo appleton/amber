@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,7 +34,6 @@ type ownedAgentState struct {
 	revision        atomic.Int64
 	mu              sync.Mutex
 	state           *OwnedAgentSnapshot
-	probeIDs        map[string]bool
 	cacheInvalid    bool
 	picks           map[string]any
 }
@@ -310,7 +310,10 @@ func (d *OwnedSettings) probeConfig(ctx context.Context, name string, requestedC
 	if callErr != nil {
 		return callErr
 	}
-	if err := d.markProbe(ctx, name, string(reply.SessionId), a); err != nil {
+	if err := d.s.nav.WriteOwnedBinding(ctx, "", func(_ *acpnav.OwnedTx, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO owned_agent_probes(agent,session) VALUES(?,?)", name, string(reply.SessionId))
+		return err
+	}); err != nil {
 		return err
 	}
 	a.mu.Lock()
@@ -436,18 +439,14 @@ func (d *OwnedSettings) AgentHistory(ctx context.Context, p methods.Conversation
 		out.Error = agentFailure(err)
 		return out, nil
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.revision.Load() != out.Revision {
-		return out, ownedError("STALE_REVISION", "Agent changed during history discovery")
-	}
-	if err := d.loadProbeIDsLocked(ctx, name, a); err != nil {
+	private, err := d.pageProbeIDs(ctx, name, page.Sessions)
+	if err != nil {
 		return out, err
 	}
 	var bound map[string]bool
 	for _, session := range page.Sessions {
 		id := string(session.SessionId)
-		if a.probeIDs[id] {
+		if private[id] {
 			// Providers may reuse an ID after restart. An actual user binding takes
 			// precedence over a historical probe marker.
 			if bound == nil {
@@ -468,15 +467,14 @@ func (d *OwnedSettings) AgentHistory(ctx context.Context, p methods.Conversation
 		}
 		out.Sessions = append(out.Sessions, session)
 	}
+	if a.revision.Load() != out.Revision {
+		return out, ownedError("STALE_REVISION", "Agent changed during history discovery")
+	}
 	out.NextCursor = page.NextCursor
 	out.Complete = out.NextCursor == nil || *out.NextCursor == ""
 	// An empty provider page makes no progress. Filtered private-probe pages still advance.
 	if len(page.Sessions) == 0 {
 		out.NextCursor = nil
-	}
-	if len(out.Sessions) > 2000 {
-		out.Sessions = out.Sessions[:2000]
-		out.Complete = false
 	}
 	return out, nil
 }
@@ -671,28 +669,45 @@ func (d *OwnedSettings) watchProbeCommands(ctx context.Context, name, session st
 	}
 }
 
-func (d *OwnedSettings) loadProbeIDsLocked(ctx context.Context, name string, a *ownedAgentState) error {
-	if a.probeIDs != nil {
-		return nil
-	}
-	var ids map[string]bool
-	if err := d.s.nav.ReadControlState(ctx, "ownedAgentProbes/"+name, &ids); err != nil {
+// Initialize the index and migrate legacy aggregate markers atomically.
+func (d *OwnedSettings) migrateProbeIDs(ctx context.Context) error {
+	return d.s.nav.WriteOwnedBinding(ctx, "", func(_ *acpnav.OwnedTx, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS owned_agent_probes (
+ agent TEXT NOT NULL, session TEXT NOT NULL, PRIMARY KEY(agent,session)) WITHOUT ROWID;
+ INSERT OR IGNORE INTO owned_agent_probes SELECT substr(m.key,length('control/ownedAgentProbes/')+1),p.key
+ FROM metadata m,json_each(m.value) p WHERE m.key GLOB 'control/ownedAgentProbes/*' AND p.value=1;
+ DELETE FROM metadata WHERE key GLOB 'control/ownedAgentProbes/*';`)
 		return err
-	}
-	if ids == nil {
-		ids = map[string]bool{}
-	}
-	a.probeIDs = ids
-	return nil
+	})
 }
-func (d *OwnedSettings) markProbe(ctx context.Context, name, id string, a *ownedAgentState) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if err := d.loadProbeIDsLocked(ctx, name, a); err != nil {
-		return err
+
+func (d *OwnedSettings) pageProbeIDs(ctx context.Context, name string, page []acpsdk.SessionInfo) (map[string]bool, error) {
+	ids := make([]string, len(page))
+	for i, session := range page {
+		ids[i] = string(session.SessionId)
 	}
-	a.probeIDs[id] = true
-	return d.s.nav.WriteControlState(ctx, "ownedAgentProbes/"+name, a.probeIDs)
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	found := map[string]bool{}
+	err = d.s.nav.WriteOwnedBinding(ctx, "", func(_ *acpnav.OwnedTx, tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT value FROM json_each(?) WHERE EXISTS (
+ SELECT 1 FROM owned_agent_probes WHERE agent=? AND session=json_each.value)`, string(raw), name)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			found[id] = true
+		}
+		return rows.Err()
+	})
+	return found, err
 }
 
 var ownedAuthMessage = regexp.MustCompile(`(?i)\b(401|unauthori[sz]ed|auth[_ -]?required|failed to authenticate|could not authenticate|invalid authentication credentials)\b|authentication[_ -]?failed`)

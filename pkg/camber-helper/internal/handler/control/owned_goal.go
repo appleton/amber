@@ -65,6 +65,13 @@ func (d *OwnedSettings) GoalAction(ctx context.Context, p methods.ConversationGo
 				return d.s.rejectAction(ctx, r, "BUSY", "Detached turn is active")
 			}
 			if req.Dispatch == "steer" {
+				if src, ok := d.s.agent.(ownedGenerationSource); ok {
+					prompt.generation, err = src.OwnedGeneration(t.view.AgentServer)
+					if err != nil {
+						return r.ack, err
+					}
+				}
+				t.releaseAgent()
 				return d.s.steerOwnedLocked(ctx, r, turn, prompt, false)
 			}
 		}

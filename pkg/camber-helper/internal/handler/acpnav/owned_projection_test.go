@@ -17,6 +17,59 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
+func TestOwnedToolIndexUpgradeAndReplacement(t *testing.T) {
+	s := projectionServer(t)
+	ctx := t.Context()
+	seedOwnedRow(t, s, "chat")
+	require.NoError(t, s.EnrollOwned(ctx, "chat", nil))
+	// A v2 projection can contain many calls with the same display key.
+	down, err := ownedMigrations.ReadFile("migrations_owned/003.down.sql")
+	require.NoError(t, err)
+	_, err = s.store.db.Exec(string(down))
+	require.NoError(t, err)
+	for i := 1; i <= 10; i++ {
+		_, err := s.store.db.Exec(`INSERT INTO owned_summary_tools VALUES('chat','leg',?,?,?)`, strconv.Itoa(i), i, []byte(`{"Kind":"read","InputPath":"same.go"}`))
+		require.NoError(t, err)
+	}
+	require.NoError(t, s.EnableOwnedSchema(ctx))
+	require.NoError(t, s.OwnedWrite(ctx, "chat", func(tx *OwnedTx) error {
+		c, err := tx.projectionConversation()
+		require.NoError(t, err)
+		c.leg = "leg"
+		var change methods.ConversationSummaryChanged
+		err = tx.projectOwnedTool(c, 11, ownedProjectionUpdate{ToolCallID: "10", RawInput: json.RawMessage(`{"path":"other.go"}`)}, &change)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"other.go", "same.go"}, change.Metadata["explored"])
+		return nil
+	}))
+	require.Equal(t, 9, storageCount(t, s.store, `SELECT first_seq FROM owned_tool_items WHERE category='explored' AND display_key='same.go' AND latest=1`))
+}
+
+func BenchmarkOwnedReadOnlyToolProjection(b *testing.B) {
+	ctx := b.Context()
+	store, err := OpenOwned(ctx, filepath.Join(b.TempDir(), "state", "nav.db"))
+	require.NoError(b, err)
+	defer store.Close()
+	s := NewServer()
+	s.SetStore(store)
+	require.NoError(b, s.EnableOwnedProjections(ctx))
+	require.NoError(b, store.UpsertConversation(ctx, methods.ACPNavConversation{ID: "chat", AgentServer: "agent", SessionID: "session", WorkspacePath: "/repo"}))
+	require.NoError(b, s.EnrollOwned(ctx, "chat", nil))
+	kind := "read"
+	i := 0
+	for b.Loop() {
+		i++
+		id := strconv.Itoa(i)
+		require.NoError(b, s.OwnedWrite(ctx, "chat", func(t *OwnedTx) error {
+			c, err := t.projectionConversation()
+			if err != nil {
+				return err
+			}
+			return t.projectOwnedTool(c, int64(i), ownedProjectionUpdate{Kind: &kind, ToolCallID: id, RawInput: json.RawMessage(`{"path":"` + id + `.go"}`)}, &methods.ConversationSummaryChanged{})
+		}))
+	}
+}
+
 func TestOwnedDraftTitleResetMatchesBindingAndPriorTitle(t *testing.T) {
 	s := projectionServer(t)
 	s.SetOwnedProjectionHooks(OwnedProjectionHooks{})

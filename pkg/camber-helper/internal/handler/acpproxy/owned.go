@@ -46,8 +46,9 @@ func (h *Handler) observeOwnedNotification(agent string, msg *ownedEnvelope, fra
 	if update.Content.Text != "" {
 		stream = "owned/" + update.SessionUpdate + "/" + update.CompactionID
 	}
-	h.observeOutputForCallerTokens(agent, msg.Params.SessionID, stream, update.Content.Text, frame, false)
 	_, replay := h.ownedLoads.Load(promptSessionKey{agentServer: agent, sessionID: msg.Params.SessionID})
+	ownerUse := msg.Method == "session/update" && (update.SessionUpdate == "tool_call" || update.SessionUpdate == "tool_call_update" || replay && update.SessionUpdate == "user_message_chunk")
+	h.observeOutputForCallerTokens(agent, msg.Params.SessionID, stream, update.Content.Text, frame, ownerUse)
 	return replay
 }
 

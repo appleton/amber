@@ -1,6 +1,6 @@
 import type { ConversationEventV2, ConversationPayloadReference } from "@camber/helperapi/schemas";
 import { sessionRowKinds } from "./sessionEvents";
-import { hydratePayload, type SessionTransport } from "./sessionTransport";
+import { hydratePayload, PayloadReadError, type SessionTransport } from "./sessionTransport";
 import { isRecord, ownedErrorReason } from "./wire";
 
 export class SessionStream {
@@ -53,6 +53,7 @@ export class SessionStream {
           }),
         );
     }
+    clearTimeout(this.#retryTimer);
     const store = this.port.storeId;
     if (this.#store && this.#store !== store) {
       this.restartHistory();
@@ -122,6 +123,8 @@ export class SessionStream {
     }
   }
 
+  #retryTimer?: ReturnType<typeof setTimeout>;
+  #retryDelay = 250;
   #badCursor: number | null = null;
   private restartHistory() {
     this.#badCursor = null;
@@ -133,6 +136,13 @@ export class SessionStream {
 
   private async recover(id: string, error: unknown) {
     if (id !== this.#id) return;
+    if (error instanceof PayloadReadError) {
+      this.ready = false;
+      this.release();
+      this.#retryTimer = setTimeout(() => void this.connect().catch(() => {}), this.#retryDelay);
+      this.#retryDelay = Math.min(this.#retryDelay * 2, 5000);
+      return;
+    }
     if (this.#badCursor !== this.cursor) {
       this.#badCursor = this.cursor;
       await this.connect();
@@ -183,6 +193,7 @@ export class SessionStream {
   }
 
   private advance(seq: number) {
+    this.#retryDelay = 250;
     this.cursor = seq;
     if (seq === this.#head) {
       this.#caughtUp = true;
@@ -235,6 +246,7 @@ export class SessionStream {
     this.#id = null;
   }
   close() {
+    clearTimeout(this.#retryTimer);
     this.#closed = true;
     this.release();
     this.update();

@@ -14,8 +14,12 @@ import (
 // these as logical .git paths so the desktop scopes its invalidation.
 type gitMetadata struct{ dir, common string }
 
+func workspaceGit(ctx context.Context, args ...string) *exec.Cmd {
+	return exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}, args...)...)
+}
+
 func gitMetadataFor(ctx context.Context, root string) gitMetadata {
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").Output()
+	out, err := workspaceGit(ctx, "-C", root, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").Output()
 	if err != nil {
 		return gitMetadata{}
 	}

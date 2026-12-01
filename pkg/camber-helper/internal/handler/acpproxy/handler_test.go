@@ -41,6 +41,8 @@ func newGlspContext(
 }
 
 func TestPromptPublishesTurnEndedAfterFailedCompaction(t *testing.T) {
+	t.Setenv("CAMBER_INSTANCE_ID", "fixture")
+	issued := make(chan string, 1)
 	agentInR, agentInW := io.Pipe()
 	agentOutR, agentOutW := io.Pipe()
 	t.Cleanup(func() {
@@ -56,10 +58,17 @@ func TestPromptPublishesTurnEndedAfterFailedCompaction(t *testing.T) {
 			return
 		}
 		var req struct {
-			ID any `json:"id"`
+			ID     any `json:"id"`
+			Params struct{ Prompt []struct{ Text string } }
 		}
 		if json.Unmarshal(scanner.Bytes(), &req) != nil {
 			return
+		}
+		for _, block := range req.Params.Prompt {
+			if token := ownedTokenPattern.FindString(block.Text); token != "" {
+				issued <- token
+				break
+			}
 		}
 		messages := []map[string]any{
 			{
@@ -92,7 +101,8 @@ func TestPromptPublishesTurnEndedAfterFailedCompaction(t *testing.T) {
 		return HandlerConfig{AgentServers: map[string]AgentServerConfig{
 			DefaultAgentServerName: {Command: "unused-in-test"},
 		}}
-	}, nil, nil)
+	}, nil, &listingLiveStatusSink{conversations: []methods.ACPNavConversation{{ID: "chat", AgentServer: DefaultAgentServerName, SessionID: "sess-1"}}})
+	h.EnableOwnedCallerTokens()
 	gCtx := newGlspContext(nil, nil)
 	proc, client := h.processFor(DefaultAgentServerName, gCtx)
 	proc.state = processState{kind: processStateRunning}
@@ -120,6 +130,13 @@ func TestPromptPublishesTurnEndedAfterFailedCompaction(t *testing.T) {
 	}, gCtx)
 	require.Error(t, err)
 	assert.Nil(t, resp)
+	select {
+	case token := <-issued:
+		_, valid := h.ResolveCallerToken(token)
+		assert.False(t, valid, "a failed prompt must retire the credential sent to its provider")
+	default:
+		t.Fatal("provider received no caller credential")
+	}
 	require.NoError(t, client.waitForSessionUpdates(context.Background()))
 
 	require.Len(t, frames, 1)

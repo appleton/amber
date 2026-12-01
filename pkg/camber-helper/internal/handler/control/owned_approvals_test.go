@@ -154,3 +154,15 @@ func waitForInteraction(t *testing.T, f *replacementFixture) int64 {
 	require.Eventually(t, func() bool { pending = f.store.PendingOwned("demo"); return len(pending) == 1 }, time.Second, time.Millisecond)
 	return pending[0].RequestSeq
 }
+
+func TestSecretDefinitionDefaults(t *testing.T) {
+	raw := json.RawMessage(`{"properties":{"token":{"$ref":"#/$defs/token","default":"private-use"}},"$defs":{"token":{"format":"password","default":"private-definition"}}}`)
+	clean, err := safeSchema(raw)
+	require.NoError(t, err)
+	assert.NotContains(t, string(clean), "private-")
+	// A constraint in an unsupported subschema can mask a field declared elsewhere.
+	raw = json.RawMessage(`{"properties":{"token":{"type":"string","default":"private-use"}},"patternProperties":{"^token$":{"format":"password"}}}`)
+	clean, err = safeSchema(raw)
+	require.NoError(t, err)
+	assert.NotContains(t, string(clean), "private-")
+}

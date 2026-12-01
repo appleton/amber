@@ -298,3 +298,16 @@ func TestDaemonCodeReplacementExpiryAndConcurrentRedemption(t *testing.T) {
 	assert.ElementsMatch(t, []int{200, 401}, []int{<-outcomes, <-outcomes})
 	assert.Len(t, store.listDevices(), 1)
 }
+
+func TestNewDaemonCodeAfterExhaustedAttempts(t *testing.T) {
+	s := newTestStore(t)
+	old, _ := s.createPairingCode()
+	for range maxPairAttempts {
+		s.enroll("wrong", "peer")
+	}
+	_, _, locked := s.enroll(old, "Mac")
+	require.Equal(t, 429, locked)
+	code, _ := s.createPairingCode()
+	_, _, status := s.enroll(code, "Mac")
+	require.Equal(t, 200, status)
+}

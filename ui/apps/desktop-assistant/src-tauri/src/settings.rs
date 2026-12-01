@@ -667,16 +667,15 @@ fn open_file_path_with_opener(
     column: Option<u32>,
 ) -> Result<(), String> {
     if opener_id == in_app_file_opener_id() {
-        app_handle
-            .emit(
-                OPEN_FILE_TAB_EVENT,
-                DesktopOpenFileTabPayload {
-                    path: path.to_string_lossy().to_string(),
-                    line,
-                    column,
-                },
-            )
-            .map_err(|err| err.to_string())?;
+        crate::main_events::send(
+            app_handle,
+            OPEN_FILE_TAB_EVENT,
+            DesktopOpenFileTabPayload {
+                path: path.to_string_lossy().to_string(),
+                line,
+                column,
+            },
+        )?;
         return Ok(());
     }
 

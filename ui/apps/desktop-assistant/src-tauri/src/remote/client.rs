@@ -34,10 +34,29 @@ impl ClientOrigin {
             .timeout(Duration::from_secs(15));
         let mut tls = TlsConnector::builder();
         if let Some(ca) = ca {
-            http = http.tls_certs_merge([reqwest::Certificate::from_pem(ca.as_bytes())
+            let pem_bytes = ca.trim().as_bytes();
+            if !pem_bytes.starts_with(b"-----BEGIN CERTIFICATE-----") {
+                return Err("Expected a single CA certificate".into());
+            }
+            let (rest, pem) = x509_parser::pem::parse_x509_pem(pem_bytes)
+                .map_err(|_| "Invalid CA certificate")?;
+            let (trailing, certificate) = x509_parser::parse_x509_certificate(&pem.contents)
+                .map_err(|_| "Invalid CA certificate")?;
+            if !rest.is_empty()
+                || !trailing.is_empty()
+                || pem.label != "CERTIFICATE"
+                || !certificate
+                    .basic_constraints()
+                    .map_err(|_| "Invalid CA certificate")?
+                    .is_some_and(|constraints| constraints.value.ca)
+            {
+                return Err("Expected a single CA certificate".into());
+            }
+            tls.disable_built_in_roots(true);
+            http = http.tls_certs_only([reqwest::Certificate::from_der(&pem.contents)
                 .map_err(|_| "Invalid CA certificate")?]);
             tls.add_root_certificate(
-                native_tls::Certificate::from_pem(ca.as_bytes())
+                native_tls::Certificate::from_der(&pem.contents)
                     .map_err(|_| "Invalid CA certificate")?,
             );
         }
@@ -145,11 +164,23 @@ async fn send(request: RequestBuilder) -> Result<Response, String> {
     Ok(response)
 }
 async fn body(request: RequestBuilder) -> Result<Value, String> {
-    send(request)
-        .await?
-        .json()
+    const LIMIT: usize = 64 * 1024;
+    let mut response = send(request).await?;
+    if response.content_length().is_some_and(|n| n > LIMIT as u64) {
+        return Err("Server response too large".into());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|_| "Invalid server response".into())
+        .map_err(|_| "Invalid server response")?
+    {
+        if chunk.len() > LIMIT - body.len() {
+            return Err("Server response too large".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&body).map_err(|_| "Invalid server response".into())
 }
 
 #[cfg(test)]
@@ -204,7 +235,14 @@ mod tests {
             .unwrap();
         let url = format!("https://127.0.0.1:{port}");
         let ca = fs::read_to_string(dir.path().join("ca.pem")).unwrap();
+        assert!(ClientOrigin::new(&url, Some(&ca.repeat(2))).is_err());
+        let leaf = fs::read_to_string(dir.path().join("tls.pem")).unwrap();
+        assert!(ClientOrigin::new(&url, Some(&leaf)).is_err());
         let client = ClientOrigin::new(&url, Some(&ca)).unwrap();
+        assert_eq!(
+            client.enroll("oversize", "Desktop").await.unwrap_err(),
+            "Server response too large"
+        );
         assert!(ClientOrigin::new(&url, None)
             .unwrap()
             .enroll("fixture", "Desktop")

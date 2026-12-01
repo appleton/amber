@@ -175,7 +175,7 @@ client exchange and reconnect sequence see [the transport contract](CONTRACT.md)
 
 On a viewing Mac running macOS 14 or later, choose **File → Open Remote Server…**. Enter the full HTTPS origin including the port, a label and a fresh operator code. For the loopback test, expand **Private certificate authority** and select the profile’s public CA PEM. Click **Connect**. The new window uses that server for projects, terminals, agents and conversations. Use **Open** in the same dialog to open a second window with the saved profile. **Forget** closes that profile’s windows and removes its device credential from the Mac’s Keychain. Use the server’s revoke command to invalidate a credential on a lost Mac.
 
-The Files tab starts at the conversation's server working directory. It follows relative symlinks whose entire resolution stays inside the selected tree. Absolute links and links that traverse above that root cannot be opened through it. Open the target as a separate server project if needed.
+The Files tab starts at the conversation's server working directory. It follows relative and absolute symlinks whose targets resolve inside the selected tree. Writes require a regular file at the final path component. Open the target as a separate server project if needed.
 
 Interactive terminals start the server account's login shell in the selected working directory, with its normal user configuration and login PATH. The account database selects the shell, with SHELL as a fallback. While the remote connection is down the composer keeps its draft and disables Send. Reconnect and submit the draft when ready.
 

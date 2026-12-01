@@ -56,6 +56,13 @@ func RecoverOwnedWriter(ctx context.Context, path, storeID string) error {
 	if err = recoverQueue(ctx, tx); err != nil {
 		return err
 	}
+	// A surviving nav row proves DeleteConversation did not reach provider
+	// deletion. The ordinary receipt below still fences the original command.
+	if _, err = tx.ExecContext(ctx, `DELETE FROM metadata WHERE key GLOB 'control/ownedDelete/*'
+ AND json_extract(value,'$.Outcome')='pending' AND EXISTS (
+ SELECT 1 FROM conversations WHERE id=substr(metadata.key,length('control/ownedDelete/')+1))`); err != nil {
+		return err
+	}
 	const unknown = `{"code":-32040,"message":"Command delivery is unknown after helper restart","data":{"reason":"DELIVERY_UNKNOWN"}}`
 	if _, err = tx.ExecContext(ctx, `UPDATE conversation_receipts SET state='error',result_json=? WHERE state='pending'`, []byte(unknown)); err != nil {
 		return err

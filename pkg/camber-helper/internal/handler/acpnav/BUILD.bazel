@@ -63,6 +63,8 @@ go_library(
         "migrations_owned/001.up.sql",
         "migrations_owned/002.down.sql",
         "migrations_owned/002.up.sql",
+        "migrations_owned/003.down.sql",
+        "migrations_owned/003.up.sql",
     ],
     importpath = "github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav",
     visibility = ["//visibility:public"],

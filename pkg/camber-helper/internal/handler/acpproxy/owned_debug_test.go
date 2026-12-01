@@ -27,7 +27,13 @@ func TestOwnedDebugCaptureScopesAndCorrelation(t *testing.T) {
 	second, err := d.SetCapture("two", methods.ConversationDebugSetCapture{ConversationDebugTarget: target, Enabled: false}, "", "")
 	require.NoError(t, err)
 	require.NotEqual(t, s.CaptureID, second.CaptureID)
-	d.Record("agent", "1", "outgoing", chat, json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/root"}}`))
+	params := acpsdk.NewSessionRequest{Cwd: "/root", McpServers: []acpsdk.McpServer{
+		{Http: &acpsdk.McpServerHttpInline{Name: "http", Type: "http", Headers: []acpsdk.HttpHeader{{Name: "Authorization", Value: "Bearer http-private"}}}},
+		{Stdio: &acpsdk.McpServerStdio{Name: "stdio", Command: "test", Env: []acpsdk.EnvVariable{{Name: "CUSTOM", Value: "env-private"}}}},
+	}}
+	setup, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": params})
+	require.NoError(t, err)
+	d.Record("agent", "1", "outgoing", chat, setup)
 	d.Record("agent", "obsolete", "incoming", "", json.RawMessage(`{"jsonrpc":"2.0","id":1,"result":{"sessionId":"stale"}}`))
 	d.Record("agent", "1", "incoming", "", json.RawMessage(`{"jsonrpc":"2.0","id":1,"result":{"sessionId":"s","token":"ordinary"}}`))
 	d.Record("agent", "1", "incoming", "", ownedDebugTestChunk("s", "before binding"))
@@ -67,7 +73,7 @@ func TestOwnedDebugCaptureScopesAndCorrelation(t *testing.T) {
 	assert.Equal(t, "session/prompt", entries[5].Method)
 	raw, err := json.Marshal(entries)
 	require.NoError(t, err)
-	for _, private := range []string{token, "hidden-answer", "hidden-default", "old process", "another session", "before binding"} {
+	for _, private := range []string{token, "http-private", "env-private", "hidden-answer", "hidden-default", "old process", "another session", "before binding"} {
 		assert.NotContains(t, string(raw), private)
 	}
 	assert.Contains(t, string(raw), "shown")
@@ -121,13 +127,27 @@ func TestOwnedDebugAgentBudgets(t *testing.T) {
 	a := d.agents["agent"]
 	assert.Len(t, a.requests, ownedDebugCorrelations)
 	assert.Nil(t, a.requests[ownedDebugRPCKey{generation: "gen", direction: "outgoing", id: "0"}])
-	frame := ownedDebugTestChunk("s", strings.Repeat(" ", 2<<20))
+	frame := ownedDebugTestChunk("s", strings.Repeat(" ", ownedDebugPageBytes))
 	d.Record("agent", "gen", "incoming", "", frame)
 	d.Record("agent", "gen", "incoming", "", frame)
 	page, err := d.Read("one", methods.ConversationDebugRead{ConversationDebugTarget: target})
 	require.NoError(t, err)
-	require.Len(t, page.Entries, 1)
+	require.Len(t, page.Entries, 2)
+	encoded, err := json.Marshal(page)
+	require.NoError(t, err)
+	require.LessOrEqual(t, len(encoded), ownedDebugPageBytes)
+	require.Contains(t, string(page.Entries[0].Params), "truncated")
+	one := 1
+	p := methods.ConversationDebugRead{ConversationDebugTarget: target, Limit: &one}
+	page, err = d.Read("one", p)
+	require.NoError(t, err)
 	require.NotNil(t, page.NextCursor)
+	p.Cursor = page.NextCursor
+	next, err := d.Read("one", p)
+	require.NoError(t, err)
+	require.Len(t, next.Entries, 1)
+	assert.Greater(t, next.Entries[0].Ordinal, page.Entries[0].Ordinal)
+	assert.Nil(t, next.NextCursor)
 	over := &ownedDebugEntry{capture: d.lookup("one", target), bytes: ownedDebugAgentBytes, seq: 9}
 	a.bytes += over.bytes
 	over.agentNode = a.entries.PushBack(over)
@@ -136,6 +156,20 @@ func TestOwnedDebugAgentBudgets(t *testing.T) {
 	require.LessOrEqual(t, a.bytes, ownedDebugAgentBytes)
 	d.DropProcess("agent", "gen")
 	assert.Empty(t, a.requests)
+}
+
+func TestOwnedOrdinaryStreamsDoNotExhaustRedaction(t *testing.T) {
+	h := NewHandler(nil, nil, nil)
+	s := h.NewOwnedSanitizer()
+	for i := range maxLeakWindows + 1 {
+		raw := ownedDebugTestChunk(fmt.Sprint(i), "ordinary response.")
+		clean, err := s.Notification("agent", "", "", raw)
+		require.NoError(t, err)
+		require.Equal(t, raw, clean)
+	}
+	h.EnableOwnedCallerTokens()
+	token := h.CallerToken("chat")
+	assert.NotContains(t, ownedIngressReassemble(t, h, s, []string{token[:5], token[5:]}, false), token)
 }
 
 func ownedDebugTestChunk(session, text string) json.RawMessage {

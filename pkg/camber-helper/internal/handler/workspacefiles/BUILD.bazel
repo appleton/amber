@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "files.go",
         "gitwatch.go",
+        "journal.go",
         "rename_darwin.go",
         "rename_linux.go",
         "trash.go",

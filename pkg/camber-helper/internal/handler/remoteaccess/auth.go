@@ -46,8 +46,9 @@ type persistedState struct {
 }
 
 type pairingCode struct {
-	code      string
-	expiresAt time.Time
+	enrollFailures int
+	code           string
+	expiresAt      time.Time
 }
 
 type pendingPairing struct {

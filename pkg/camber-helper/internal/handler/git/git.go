@@ -42,9 +42,7 @@ func gitOutputAllowExit1(ctx context.Context, dir string, args ...string) (strin
 }
 
 func runGit(ctx context.Context, dir string, args ...string) (stdout string, exitCode int, err error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	cmd.Env = gitEnv()
+	cmd := gitCommand(ctx, dir, args...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -63,6 +61,13 @@ func runGit(ctx context.Context, dir string, args ...string) (stdout string, exi
 		return string(out), code, pkgerrors.Errorf("git %s: %s", strings.Join(args, " "), message)
 	}
 	return string(out), 0, nil
+}
+
+func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false"}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = gitEnv()
+	return cmd
 }
 
 // gitEnv is the environment for every git command this package spawns.

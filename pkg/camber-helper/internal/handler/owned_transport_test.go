@@ -112,6 +112,15 @@ func TestOwnedSidecarTransport(t *testing.T) {
 		origin := enableTestPairing(t, ctx, p)
 		phone := dialTransport(t, ctx, pairTransport(t, ctx, p, origin), origin, "2", init["capabilities"].(map[string]any)["experimental"].(map[string]any)["conversation"].(map[string]any)["storeId"].(string), 101)
 		require.NoError(t, phone.conn.Call(ctx, methods.ACPNavListMethod, transportObject{}, nil))
+		for _, client := range []*transportProbe{p, phone} {
+			path := t.TempDir()
+			require.NoError(t, p.conn.Call(ctx, methods.ACPNavUpsertProjectMethod, methods.ACPNavUpsertProjectParams{Path: path, Name: "temporary"}, nil))
+			var result methods.ACPNavState
+			require.NoError(t, client.conn.Call(ctx, methods.ACPNavRemoveProjectMethod, methods.ACPNavRemoveProjectParams{Path: path}, &result))
+			for _, project := range result.Projects {
+				require.NotEqual(t, path, project.Path)
+			}
+		}
 		require.NoError(t, p.conn.Call(ctx, "camber/primary/attach", transportObject{"endpoint": "old"}, nil))
 		require.FileExists(t, acpnav.DesktopStorePath(filepath.Join(root, "nav.db"))+".owned.lock")
 		db, err := sql.Open("sqlite3", acpnav.DesktopStorePath(filepath.Join(root, "nav.db")))

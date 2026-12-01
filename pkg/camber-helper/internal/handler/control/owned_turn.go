@@ -71,7 +71,7 @@ func (d *OwnedSessions) SendBlocks(ctx context.Context, request *methods.Convers
 	var digest any = p
 
 	// Plain text sends must replay existing text-command receipts.
-	if p.Cwd == nil && p.NewSessionMeta == nil && p.SandboxDefinitionID == nil && p.UploadHandle == nil && p.ItemID == nil && p.DraftConfig == nil && plainTextPrompt(p) {
+	if p.Cwd == nil && p.NewSessionMeta == nil && p.SandboxDefinitionID == nil && p.UploadHandle == nil && p.ItemID == nil && p.DraftConfig == nil && p.DraftTitleReset == nil && plainTextPrompt(p) {
 		digest = &basic
 	}
 	r, err := s.beginOwned(ctx, p.ConversationCommand, "sendBlocks", digest)
@@ -207,12 +207,8 @@ func (d *OwnedSessions) prepareActionLocked(ctx context.Context, r *ownedReceipt
 	defer func() { stop(); cancel() }()
 	called := false
 	err = d.prepareSendLocked(ctx, v.ID, p.caller, nil, p.rich.DraftConfig, func(view View, hidden *methods.ConversationContentBlock) error {
-		if hidden != nil {
-			b, err := hidden.ACPContentBlock()
-			if err != nil {
-				return err
-			}
-			p.hidden = []acpsdk.ContentBlock{b}
+		if hidden != nil || view.SessionID != v.SessionID || view.AgentServer != v.AgentServer {
+			p.hidden = hidden
 		}
 		if gen, ok := s.agent.(ownedGenerationSource); ok {
 			var genErr error
@@ -244,7 +240,11 @@ func (d *OwnedSessions) prepareActionLocked(ctx context.Context, r *ownedReceipt
 		r.rejection = ownedError("AGENT_REJECTED", reason.Error())
 	}
 	return r.result(s.nav.OwnedWrite(ctx, v.ID, func(tx *acpnav.OwnedTx) error {
-		if err := tx.SetControlRecord("ownedRetry/"+v.ID, retryAttempt{Prompt: *p.rich, Target: r.command.CommandID, Draft: true, MessageID: p.messageID}); err != nil {
+		attempt := retryAttempt{Prompt: *p.rich, Target: r.command.CommandID, Draft: true, MessageID: p.messageID}
+		if p.hidden != nil {
+			attempt.Context = &firstPromptContext{AgentServer: v.AgentServer, SessionID: v.SessionID, Block: *p.hidden}
+		}
+		if err := tx.SetControlRecord("ownedRetry/"+v.ID, attempt); err != nil {
 			return err
 		}
 		return r.save(tx, 0)
@@ -260,8 +260,15 @@ func (s *Service) appendTurnStart(tx *acpnav.OwnedTx, v View, p ownedPrompt) (in
 	if err := writeTurnRecords(tx, v); err != nil {
 		return 0, err
 	}
+	var frozen *firstPromptContext
+	if p.hidden != nil {
+		frozen = &firstPromptContext{AgentServer: v.AgentServer, SessionID: v.SessionID, Block: *p.hidden}
+		if err := tx.SetControlRecord("ownedFirstPrompt/"+v.ID, nil); err != nil {
+			return 0, err
+		}
+	}
 	if p.rich != nil {
-		if err := tx.SetControlRecord("ownedRetry/"+v.ID, retryAttempt{Prompt: *p.rich, Target: turn, MessageID: p.messageID}); err != nil {
+		if err := tx.SetControlRecord("ownedRetry/"+v.ID, retryAttempt{Prompt: *p.rich, Target: turn, MessageID: p.messageID, Context: frozen}); err != nil {
 			return 0, err
 		}
 	}
@@ -302,18 +309,25 @@ func writeTurnRecords(tx *acpnav.OwnedTx, v View) error {
 }
 
 func (p ownedPrompt) blocks() ([]acpsdk.ContentBlock, error) {
-	if p.rich == nil {
-		return append(content(p.Text), p.hidden...), nil
+	out := content(p.Text)
+	if p.rich != nil {
+		out = make([]acpsdk.ContentBlock, 0, len(p.rich.Content)+1)
+		for _, raw := range p.rich.Content {
+			b, err := raw.ACPContentBlock()
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, b)
+		}
 	}
-	out := make([]acpsdk.ContentBlock, 0, len(p.rich.Content)+len(p.hidden))
-	for _, raw := range p.rich.Content {
-		b, err := raw.ACPContentBlock()
+	if p.hidden != nil {
+		b, err := p.hidden.ACPContentBlock()
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, b)
 	}
-	return append(out, p.hidden...), nil
+	return out, nil
 }
 
 func (t *ownedTurn) appendEnd(tx *acpnav.OwnedTx, v View, end methods.ConversationTurnEnded) (int64, error) {

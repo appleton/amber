@@ -24,7 +24,7 @@ export class RemoteTerminals {
   // Live helper-side terminals this client is subscribed to. lastSeq is the
   // absolute output byte offset already forwarded to the webview, used to
   // dedupe live events against an attach backfill after a reconnect.
-  #terminals = new Map<string, { lastSeq: number }>();
+  #terminals = new Map<string, { lastSeq: number; attached: boolean }>();
   #attachWrites = new Map<string, RemoteTerminalWrite[]>();
 
   constructor(
@@ -49,6 +49,8 @@ export class RemoteTerminals {
     const buffers = new Map<string, RemoteTerminalWrite[]>();
     for (const { terminalId } of sessions) {
       const buffer: RemoteTerminalWrite[] = [];
+      const tracked = this.#terminals.get(terminalId);
+      if (tracked) tracked.attached = false;
       buffers.set(terminalId, buffer);
       this.#attachWrites.set(terminalId, buffer);
     }
@@ -67,6 +69,7 @@ export class RemoteTerminals {
           this.emit("assistantTerminalDidClose", [{ terminalId: id }]);
           continue;
         }
+        tracked.attached = true;
         if (typeof session.seq === "number" && session.seq > tracked.lastSeq) {
           if (session.data)
             this.emit("assistantTerminalDidWrite", [
@@ -114,7 +117,8 @@ export class RemoteTerminals {
             rows,
           },
         )) as { tab: RemoteTerminalTab };
-        if (!this.#terminals.has(result.tab.id)) this.#terminals.set(result.tab.id, { lastSeq: 0 });
+        if (!this.#terminals.has(result.tab.id))
+          this.#terminals.set(result.tab.id, { lastSeq: 0, attached: true });
         return result.tab;
       }
       case "listAssistantTerminals": {
@@ -126,12 +130,19 @@ export class RemoteTerminals {
         );
         // Terminals we don't know yet survived a page reload: subscribe this
         // connection to them and replay their scrollback from the start.
-        const unknown = tabs.filter((tab) => !this.#terminals.has(tab.id));
-        for (const tab of unknown) this.#terminals.set(tab.id, { lastSeq: 0 });
+        const unknown = tabs.filter(
+          (tab) => !this.#terminals.get(tab.id)?.attached && !this.#attachWrites.has(tab.id),
+        );
+        for (const tab of unknown)
+          if (!this.#terminals.has(tab.id))
+            this.#terminals.set(tab.id, { lastSeq: 0, attached: false });
         if (unknown.length > 0) {
-          void this.reattach(unknown.map((tab) => ({ terminalId: tab.id, sinceSeq: 0 }))).catch(
-            console.warn,
-          );
+          void this.reattach(
+            unknown.map((tab) => ({
+              terminalId: tab.id,
+              sinceSeq: this.#terminals.get(tab.id)!.lastSeq,
+            })),
+          ).catch(console.warn);
         }
         return tabs;
       }
@@ -167,11 +178,11 @@ export class RemoteTerminals {
   #forwardTerminalWrite(write: RemoteTerminalWrite): void {
     const tracked = this.#terminals.get(write.terminalId);
     // Drop chunks an attach backfill already covered.
-    if (tracked && write.seq <= tracked.lastSeq) return;
+    if (tracked && (!tracked.attached || write.seq <= tracked.lastSeq)) return;
     if (tracked) {
       tracked.lastSeq = write.seq;
     } else {
-      this.#terminals.set(write.terminalId, { lastSeq: write.seq });
+      this.#terminals.set(write.terminalId, { lastSeq: write.seq, attached: true });
     }
     void this.emit("assistantTerminalDidWrite", [
       { terminalId: write.terminalId, data: write.data },

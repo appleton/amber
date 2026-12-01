@@ -2,9 +2,13 @@ package remoteaccess
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"net"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -108,4 +112,27 @@ func TestControlPollRedactsBeforeTruncating(t *testing.T) {
 	assert.Contains(t, string(raw), "[redacted]")
 	assert.Contains(t, string(raw), `"_camber":{`)
 	assert.LessOrEqual(t, len(raw), controlEventCap)
+}
+
+func TestDaemonControlLongPoll(t *testing.T) {
+	dir := t.TempDir()
+	stop, err := StartDaemonControl(t.Context(), dir, "instance", "test", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(30 * time.Second):
+			return "unchanged", nil
+		}
+	})
+	require.NoError(t, err)
+	defer stop()
+	c, err := net.Dial("unix", filepath.Join(dir, "cli.sock"))
+	require.NoError(t, err)
+	defer c.Close()
+	require.NoError(t, c.SetDeadline(time.Now().Add(40*time.Second)))
+	_, err = c.Write([]byte(`{"jsonrpc":"2.0","id":1,"instanceId":"instance","method":"camber/control/dispatch"}` + "\n"))
+	require.NoError(t, err)
+	var out struct{ Result string }
+	require.NoError(t, json.NewDecoder(c).Decode(&out))
+	assert.Equal(t, "unchanged", out.Result)
 }

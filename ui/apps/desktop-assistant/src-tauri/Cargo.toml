@@ -66,6 +66,7 @@ tauri-plugin-window-state = "2"
 # (see settings.rs file_opener_from_db) so reads/writes never block the UI, and
 # for awaiting native menu results from the main thread (see native_menu.rs).
 tokio = { version = "1", features = ["sync", "time", "macros", "net"] }
+x509-parser = "0.18"
 
 [target.'cfg(unix)'.dependencies]
 # Polls the assistant-terminal PTY termios so the clear-screen Ctrl+L is only

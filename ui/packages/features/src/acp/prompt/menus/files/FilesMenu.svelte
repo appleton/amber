@@ -16,8 +16,15 @@
     type FileLike,
   } from "./pathRewrites.js";
   import { attachFilePathToContext } from "./fileContextAttachment";
-  import { DESKTOP_FILE_TREE_CHANGED_EVENT } from "../../../features/DesktopGitChangesState.svelte";
-  import { classifyFileSearchQuery, searchProjectFiles } from "./fileSearch.js";
+  import {
+    retainWorkspaceWatch,
+    DESKTOP_FILE_TREE_CHANGED_EVENT,
+  } from "../../../features/DesktopGitChangesState.svelte";
+  import {
+    acpDesktopWorkspaceRoot,
+    classifyFileSearchQuery,
+    searchProjectFiles,
+  } from "./fileSearch.js";
   import { decideFilePickerAction, type KeyboardSnapshot } from "./filesMenuKeyboard.js";
   import {
     getACPChatSessionScope,
@@ -147,6 +154,12 @@
   // `document` to intercept keys. The decision logic itself is already
   // pure (`decideFilePickerAction`), so the plugin would just dispatch
   // its result.
+  $effect(() =>
+    retainWorkspaceWatch(
+      acpDesktopWorkspaceRoot($appState, acpChatSession?.activeWorkspaceCwd, acpProjects?.projects),
+    ),
+  );
+
   onMount(() => {
     const handler = (e: KeyboardEvent) => {
       const snapshot: KeyboardSnapshot = {

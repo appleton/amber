@@ -38,6 +38,7 @@
     type DesktopChangesSelectFileEventDetail,
   } from "./desktopChangesFileSelection";
   import {
+    retainWorkspaceWatch,
     DESKTOP_FILE_TREE_CHANGED_EVENT,
     DESKTOP_GIT_CHANGED_EVENT,
   } from "../../features/DesktopGitChangesState.svelte";
@@ -75,6 +76,7 @@
   }
 
   let { worktreePath, onChangedCountChange, focusRequest = 0 }: Props = $props();
+  $effect(() => retainWorkspaceWatch(worktreePath));
 
   // Desktop-only RPC surface used by the context menu (same helpers the file
   // tree's native menu uses).

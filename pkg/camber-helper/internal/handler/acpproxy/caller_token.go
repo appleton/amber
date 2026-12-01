@@ -13,8 +13,8 @@ import (
 // callerTokens maps per-conversation caller tokens to conversation ids. A
 // token proves which conversation issued a control request: it is delivered
 // only inside that conversation's per-prompt host context, never through the
-// shared agent process environment, nav state, or logs. Tokens live in memory
-// for the helper process lifetime, so a restart invalidates them.
+// shared agent process environment, nav state, or logs. Prompt completion
+// revokes the proof, including when the provider returns an error.
 //
 // A token that shows up in agent output is revoked (see
 // observeCallerTokenLeak): exact redaction of control output cannot catch a
@@ -129,7 +129,7 @@ func (h *Handler) observeCallerTokenLeak(serverName, sessionID string, update ac
 	h.observeOutputForCallerTokens(serverName, sessionID, streamKind, streamText, raw, toolCall)
 }
 
-func (h *Handler) observeOutputForCallerTokens(serverName, sessionID, streamKind, streamText string, raw []byte, toolCall bool) {
+func (h *Handler) observeOutputForCallerTokens(serverName, sessionID, streamKind, streamText string, raw []byte, allowOwner bool) {
 	t := &h.callers
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -141,7 +141,10 @@ func (h *Handler) observeOutputForCallerTokens(serverName, sessionID, streamKind
 	if streamKind != "" {
 		key := leakWindowKey{session: session, kind: streamKind}
 		joined := append(append([]byte(nil), t.windows[key]...), streamText...)
-		for token := range t.byToken {
+		for token, id := range t.byToken {
+			if allowOwner && t.ownerSession[id] == session {
+				continue
+			}
 			if bytes.Contains(joined, []byte(token)) {
 				leaked = append(leaked, token)
 			}
@@ -158,7 +161,7 @@ func (h *Handler) observeOutputForCallerTokens(serverName, sessionID, streamKind
 		if !bytes.Contains(raw, []byte(token)) {
 			continue
 		}
-		if toolCall && t.ownerSession[conversationID] == session {
+		if allowOwner && t.ownerSession[conversationID] == session {
 			continue
 		}
 		leaked = append(leaked, token)
@@ -185,6 +188,11 @@ func (h *Handler) callerTokenForSession(conversationID string, session promptSes
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if session.sessionID != "" {
+		if prior := t.ownerSession[conversationID]; prior.sessionID != "" && prior != session {
+			if old := t.byConversation[conversationID]; old != "" {
+				t.revokeLocked(old, conversationID)
+			}
+		}
 		if t.ownerSession == nil {
 			t.ownerSession = map[string]promptSessionKey{}
 		}
@@ -207,12 +215,23 @@ func (h *Handler) callerTokenForSession(conversationID string, session promptSes
 	return token
 }
 
+// expirePromptToken only revokes the proof issued to the finishing turn.
+func (h *Handler) expirePromptToken(token string) {
+	t := &h.callers
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if id, ok := t.byToken[token]; ok {
+		t.revokeLocked(token, id)
+	}
+}
+
 // revokeLocked forgets a token so ResolveCallerToken rejects it; the
 // conversation's next prompt mints a fresh one.
 func (t *callerTokens) revokeLocked(token, conversationID string) {
 	delete(t.byToken, token)
 	if t.byConversation[conversationID] == token {
 		delete(t.byConversation, conversationID)
+		delete(t.ownerSession, conversationID)
 	}
 	t.revoked = append(t.revoked, token)
 	if len(t.revoked) > maxRevokedCallerTokens {

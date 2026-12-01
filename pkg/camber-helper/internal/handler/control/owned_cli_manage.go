@@ -148,11 +148,8 @@ func (d *OwnedSessions) archiveTargets(ctx context.Context, root View) ([]string
 	}
 	children := make(map[string][]methods.ACPNavConversation)
 	for _, c := range state.Conversations {
-		parent, err := d.s.parentOf(ctx, c)
-		if err != nil {
-			return nil, err
-		}
-		children[parent] = append(children[parent], c)
+		// List already joins the effective control parent for every row.
+		children[c.ParentID] = append(children[c.ParentID], c)
 	}
 	seen := map[string]bool{root.ID: true}
 	queue := []string{root.ID}

@@ -3,11 +3,11 @@ package acpnav
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
@@ -23,15 +23,14 @@ var (
 // OwnedTx is valid only during its callback. Return an error to roll back all
 // events, receipts and control records. Use only tx methods inside a callback.
 type OwnedTx struct {
-	ctx                context.Context
-	tx                 *sql.Tx
-	id                 string
-	hydrate            bool
-	hooks              *OwnedProjectionHooks
-	changedAgent       string
-	controlLinkChanged bool
-	appended           bool
-	keepRecency        bool
+	ctx          context.Context
+	tx           *sql.Tx
+	id           string
+	hydrate      bool
+	hooks        *OwnedProjectionHooks
+	changedAgent string
+	appended     bool
+	keepRecency  bool
 }
 
 // KeepRecency leaves the conversation's sidebar position unchanged for the
@@ -203,7 +202,7 @@ func (t *OwnedTx) readPage(after int64, limit int, bounded bool) (int64, []metho
 	if after > head {
 		return head, nil, ErrOwnedCursorAhead
 	}
-	rows, err := t.tx.QueryContext(t.ctx, `SELECT seq,at,kind,CASE WHEN NOT ? OR length(data_json)<=? THEN data_json END
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT seq,at,kind,CASE WHEN NOT ? OR octet_length(data_json)<=? THEN data_json END
  FROM conversation_events WHERE conversation_id=? AND seq>? ORDER BY seq LIMIT ?`, bounded, ownedInlineBytes, t.id, after, limit)
 	if err != nil {
 		return 0, nil, err
@@ -219,7 +218,7 @@ func (t *OwnedTx) readPage(after int64, limit int, bounded bool) (int64, []metho
 		}
 		event.Data = raw
 		if bounded && raw == nil {
-			digest, total, err := t.hashInlineEvent(event.Seq)
+			digest, total, err := t.inlineDigest(event.Seq)
 			if err != nil {
 				return 0, nil, err
 			}
@@ -277,6 +276,9 @@ func (t *OwnedTx) Append(kind string, data any) (int64, error) {
 				}
 			}
 			err = t.ApplyOwnedAppend(kind, seq, raw, kind == "turnEnded" && t.hooks.CompletionViewed(t.id))
+		} else if len(raw) > ownedInlineBytes {
+			digest := sha256.Sum256(raw)
+			err = t.putInlineDigest(seq, digest[:], int64(len(raw)))
 		}
 	}
 	return seq, err
@@ -324,9 +326,6 @@ func (t *OwnedTx) SetControlRecord(key string, record any) error {
 		return err
 	}
 	_, err = t.tx.ExecContext(t.ctx, `INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "control/"+key, string(raw))
-	if err == nil && strings.HasPrefix(key, "conversation/") {
-		t.controlLinkChanged = true
-	}
 	return err
 }
 
@@ -334,9 +333,6 @@ func (s *Server) withOwnedTx(ctx context.Context, id string, fn func(*OwnedTx) e
 	if s.store == nil {
 		return sql.ErrConnDone
 	}
-	// Same lock order as writeControlState: parent-links cache, then DB.
-	s.store.linksMu.Lock()
-	defer s.store.linksMu.Unlock()
 	tx, err := s.store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -359,9 +355,6 @@ func (s *Server) withOwnedTx(ctx context.Context, id string, fn func(*OwnedTx) e
 			s.ownedWake = nil
 		}
 		s.ownedWakeMu.Unlock()
-	}
-	if t.controlLinkChanged {
-		s.store.parentLinks = nil
 	}
 	return nil
 }

@@ -238,7 +238,7 @@ func redactElicitation(card *methods.ACPApproval) error {
 	display := *card.Elicitation
 	display.URL = ""
 	if len(display.RequestedSchema) > 0 {
-		clean, _, err := safeSchema(display.RequestedSchema, false, false)
+		clean, err := safeSchema(display.RequestedSchema)
 		if err != nil {
 			return err
 		}
@@ -250,7 +250,18 @@ func redactElicitation(card *methods.ACPApproval) error {
 
 // Walk the ordered JSON representation. Sorting properties would reorder form
 // controls on reload. A secret child can also occur in its parent's default.
-func safeSchema(raw json.RawMessage, properties, inheritedMask bool) (json.RawMessage, bool, error) {
+func safeSchema(raw json.RawMessage) (json.RawMessage, error) {
+	var unresolved bool
+	display, _, err := schemaDisplay(raw, false, false, &unresolved)
+	if err == nil && unresolved {
+		// Unsupported constraints can mark a sibling field secret through a
+		// reference or pattern. Omit value annotations throughout this form.
+		display, _, err = schemaDisplay(raw, false, true, &unresolved)
+	}
+	return display, err
+}
+
+func schemaDisplay(raw json.RawMessage, properties, inheritedMask bool, unresolved *bool) (json.RawMessage, bool, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
 		return nil, false, errors.New("empty schema")
@@ -262,7 +273,7 @@ func safeSchema(raw json.RawMessage, properties, inheritedMask bool) (json.RawMe
 		}
 		secret := false
 		for i, item := range items {
-			child, found, err := safeSchema(item, false, inheritedMask)
+			child, found, err := schemaDisplay(item, false, inheritedMask, unresolved)
 			if err != nil {
 				return nil, false, err
 			}
@@ -279,17 +290,19 @@ func safeSchema(raw json.RawMessage, properties, inheritedMask bool) (json.RawMe
 		return raw, false, nil
 	}
 	var flags struct {
-		Meta      struct{ Codex struct{ IsSecret bool } } `json:"_meta"`
-		Format    string
-		WriteOnly bool
-		Secret    bool
+		Meta       struct{ Codex struct{ IsSecret bool } } `json:"_meta"`
+		Format     string
+		Ref        json.RawMessage `json:"$ref"`
+		DynamicRef json.RawMessage `json:"$dynamicRef"`
+		WriteOnly  bool
+		Secret     bool
 	}
 	if !properties {
 		if err := json.Unmarshal(raw, &flags); err != nil {
 			return nil, false, err
 		}
 	}
-	masked := inheritedMask || flags.Meta.Codex.IsSecret || flags.Format == "password" || flags.WriteOnly || flags.Secret
+	masked := len(flags.Ref) > 0 || len(flags.DynamicRef) > 0 || inheritedMask || flags.Meta.Codex.IsSecret || flags.Format == "password" || flags.WriteOnly || flags.Secret
 	secret := masked
 	type member struct {
 		name  string
@@ -310,12 +323,24 @@ func safeSchema(raw json.RawMessage, properties, inheritedMask bool) (json.RawMe
 			return nil, false, err
 		}
 		if properties || m.name == "properties" || m.name == "items" || m.name == "anyOf" || m.name == "oneOf" || m.name == "allOf" {
-			child, found, err := safeSchema(m.value, !properties && m.name == "properties", masked)
+			child, found, err := schemaDisplay(m.value, !properties && m.name == "properties", masked, unresolved)
 			if err != nil {
 				return nil, false, err
 			}
 			m.value = child
+			if !properties && found && (m.name == "anyOf" || m.name == "oneOf" || m.name == "allOf") {
+				*unresolved = true
+			}
 			secret = secret || found
+		}
+		if !properties {
+			switch m.name {
+			case "$schema", "properties", "items", "anyOf", "oneOf", "allOf", "type", "title", "description", "default", "enum", "enumNames", "const", "required", "format", "writeOnly", "secret", "_meta", "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "pattern", "examples", "example":
+			default:
+				*unresolved = true
+				secret = true
+				continue
+			}
 		}
 		members = append(members, m)
 	}
@@ -330,7 +355,7 @@ func safeSchema(raw json.RawMessage, properties, inheritedMask bool) (json.RawMe
 		}
 		if masked && !properties {
 			switch m.name {
-			case "value", "const", "enum", "oneOf", "anyOf":
+			case "value", "const", "enum", "enumNames", "oneOf", "anyOf":
 				continue
 			}
 		}

@@ -15,6 +15,7 @@ import (
 
 type retryAttempt struct {
 	Prompt            methods.ConversationSendBlocks
+	Context           *firstPromptContext `json:",omitempty"`
 	Target, MessageID string
 	Draft, Steer      bool
 }
@@ -87,11 +88,23 @@ func (d *OwnedSessions) Retry(ctx context.Context, p *methods.ConversationRetry,
 		}))
 	}
 	rich := attempt.Prompt
+	if rich.DraftConfig != nil && v.SessionID != "" {
+		var pending *ownedHandoff
+		if err := s.nav.ReadControlState(ctx, "ownedHandoff/"+v.ID, &pending); err != nil {
+			return r.ack, err
+		}
+		if pending == nil {
+			rich.DraftConfig = nil
+		}
+	}
 	rich.ConversationCommand = p.ConversationCommand
 	rich.Dispatch = "start"
 	rich.TurnID = nil
 	rich.ItemID = nil
 	prompt := ownedPrompt{rich: &rich, ConversationSend: methods.ConversationSend{ConversationCommand: p.ConversationCommand, Dispatch: "start", Text: rich.Text}, messageID: attempt.MessageID, requestID: p.CommandID, caller: caller, instance: acpproxy.ControlInstance(ctx)}
+	if c := attempt.Context; c != nil && c.AgentServer == v.AgentServer && c.SessionID == v.SessionID {
+		prompt.hidden = &c.Block
+	}
 	if !attempt.Draft {
 		prompt.retryOf = &attempt.Target
 	}

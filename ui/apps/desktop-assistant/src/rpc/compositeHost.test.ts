@@ -70,15 +70,16 @@ const local = new Proxy(
 ) as DesktopHost;
 const capability = vi.fn();
 const notify = vi.fn();
-const host = new CompositeHost(local, {
-  request,
-  capability,
-  notify,
-  emit: vi.fn(),
-  homeDirectory: "/home/daemon",
-  clipboardFiles: async () => [new File(["abc"], "client.txt")],
-});
+let host: CompositeHost;
 beforeEach(() => {
+  host = new CompositeHost(local, {
+    request,
+    capability,
+    notify,
+    emit: vi.fn(),
+    homeDirectory: "/home/daemon",
+    clipboardFiles: async () => [new File(["abc"], "client.txt")],
+  });
   vi.clearAllMocks();
 });
 describe("remote window routing", () => {
@@ -155,17 +156,54 @@ describe("remote window routing", () => {
   it.each(["/home/daemon", "/projects/remote"])(
     "reads nested files relative to the tree root %s even if watching fails",
     async (root) => {
+      vi.useFakeTimers();
       request.mockRejectedValueOnce(new Error("watch unavailable"));
+      const release = host.retain(root);
+      const releaseSecond = host.retain(root);
+      await vi.advanceTimersByTimeAsync(5000);
       await host.handleHostRequest("listDirectoryTree", [root]);
       await host.handleHostRequest("listDirectoryTree", [root]);
-      expect(request.mock.calls.filter(([method]) => method.endsWith("/watch"))).toHaveLength(1);
+      expect(request.mock.calls.filter(([method]) => method.endsWith("/watch"))).toHaveLength(2);
       await host.handleHostRequest("getFileContents", [root + "/.config/nvim/init.lua"]);
       expect(request).toHaveBeenCalledWith("camber/workspaceFiles/read", {
         root,
         path: ".config/nvim/init.lua",
       });
+      release();
+      await Promise.resolve();
+      expect(request).not.toHaveBeenCalledWith("camber/workspaceFiles/unwatch", { root });
+      releaseSecond();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(request).toHaveBeenCalledWith("camber/workspaceFiles/unwatch", { root });
+      vi.useRealTimers();
     },
   );
+  it("refreshes a partial root and restores only the remaining consumers", async () => {
+    vi.useFakeTimers();
+    const refresh = vi.fn();
+    window.addEventListener("camber:desktop-file-tree-changed", refresh);
+    try {
+      request.mockResolvedValueOnce({ partial: true });
+      const release = host.retain("/old-root");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(refresh).toHaveBeenCalledOnce();
+      release();
+      const active = host.retain("/active-root");
+      await vi.advanceTimersByTimeAsync(0);
+      request.mockClear();
+      await host.reattach();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(request.mock.calls.filter(([name]) => name.endsWith("/watch"))).toEqual([
+        ["camber/workspaceFiles/watch", { root: "/active-root" }],
+      ]);
+      active();
+      await vi.advanceTimersByTimeAsync(0);
+    } finally {
+      window.removeEventListener("camber:desktop-file-tree-changed", refresh);
+      vi.useRealTimers();
+    }
+  });
+
   it("opens a private login PTY by server agent name", async () => {
     await host.handleHostRequest("createAssistantTerminal", [
       "/repo",

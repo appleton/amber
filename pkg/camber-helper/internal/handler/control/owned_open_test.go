@@ -430,7 +430,17 @@ func TestOwnedHandoffReturnAndRejectedTarget(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "target", v.AgentServer)
 	assert.Equal(t, "Native history", v.Title)
-	require.NoError(t, d.withSendSession(ctx, id, "", func(v View, b *methods.ConversationContentBlock) error { assert.Nil(t, b); return nil }))
+	// The successor committed, but probeSend never admitted a durable turn.
+	reopened := NewOwnedSessions(d.s, d.initialize)
+	send := actionSend("start", "after restart")
+	send.ConversationID = id
+	_, err = reopened.SendBlocks(ctx, send, "")
+	require.NoError(t, err)
+	d.s.WaitOwnedTurns()
+	var attempt retryAttempt
+	require.NoError(t, d.s.nav.ReadControlState(ctx, "ownedRetry/"+id, &attempt))
+	require.NotNil(t, attempt.Context)
+	assert.Contains(t, string(attempt.Context.Block.RawMessage), "camber-handoff")
 }
 
 func TestOwnedHandoffStorageFailure(t *testing.T) {

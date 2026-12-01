@@ -16,7 +16,7 @@ import (
 // setupRemoteAccess constructs the remote access server and registers its
 // control methods. These methods are callable only by the primary client
 // (desktop settings UI); the remote deny list blocks them for paired devices.
-func setupRemoteAccess(h *CamberHandler) {
+func setupRemoteAccess(h *CamberHandler, dataHome string) {
 	statePath := os.Getenv("CAMBER_REMOTE_ACCESS_STATE")
 	if statePath == "" {
 		cacheDir, err := filesystem.CamberCacheDir()
@@ -29,6 +29,7 @@ func setupRemoteAccess(h *CamberHandler) {
 	if statePath != "" {
 		srv, err := remoteaccess.NewServer(remoteaccess.Options{
 			StatePath:            statePath,
+			TrashDataHome:        dataHome,
 			Daemon:               h.daemon,
 			Dispatch:             h.HandleRemote,
 			IsConcurrentMethod:   h.IsConcurrentMethod,

@@ -24,9 +24,10 @@ const ownedBase32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 // or debug storage. Give each independently consumed frame stream its own
 // instance (or pass distinct stream identifiers).
 type OwnedSanitizer struct {
-	handler *Handler
-	mu      sync.Mutex
-	tails   map[ownedSecretStream]ownedSecretTail
+	handler   *Handler
+	mu        sync.Mutex
+	tails     map[ownedSecretStream]ownedSecretTail
+	saturated map[string]bool
 }
 
 type ownedSecretTail struct {
@@ -47,7 +48,7 @@ func (h *Handler) EnableOwnedCallerTokens() {
 }
 
 func (h *Handler) NewOwnedSanitizer() *OwnedSanitizer {
-	return &OwnedSanitizer{handler: h, tails: make(map[ownedSecretStream]ownedSecretTail)}
+	return &OwnedSanitizer{handler: h, tails: make(map[ownedSecretStream]ownedSecretTail), saturated: make(map[string]bool)}
 }
 
 // Notification preserves the raw frame when it contains nothing sensitive.
@@ -72,6 +73,13 @@ func (s *OwnedSanitizer) Notification(source, session, method string, raw json.R
 	}
 	update, _ := params["update"].(map[string]any)
 	kind, _ := update["sessionUpdate"].(string)
+	if kind == "compaction_update" && (update["status"] == "completed" || update["status"] == "failed") {
+		if id, ok := update["compactionId"].(string); ok && id != "" {
+			s.mu.Lock()
+			delete(s.tails, ownedSecretStream{source, session, "compaction_summary_chunk\x00" + id})
+			s.mu.Unlock()
+		}
+	}
 	if kind != "" && session != "" {
 		if content, ok := update["content"].(map[string]any); ok {
 			if text, ok := content["text"].(string); ok {
@@ -118,10 +126,17 @@ func (s *OwnedSanitizer) Notification(source, session, method string, raw json.R
 
 // ClearSource drops tails when a process generation or private staging ends.
 func (s *OwnedSanitizer) ClearSource(source string) {
+	s.clearSession(source, "")
+}
+
+func (s *OwnedSanitizer) clearSession(source, session string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if session == "" {
+		delete(s.saturated, source)
+	}
 	for key := range s.tails {
-		if key.source == source {
+		if key.source == source && (session == "" || key.session == session) {
 			delete(s.tails, key)
 		}
 	}
@@ -130,17 +145,15 @@ func (s *OwnedSanitizer) ClearSource(source string) {
 func (s *OwnedSanitizer) streamText(key ownedSecretStream, text string, tokens []string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	state := s.tails[key]
+	state, tracked := s.tails[key]
+	if !tracked && s.saturated[key.source] {
+		return ownedRedaction
+	}
 	previous := state.raw
 	// Retain original bytes for matching. A third or later chunk can
 	// complete a token even when the previous output was already scrubbed.
 	joined := previous + text
 	tail := joined[max(0, len(joined)-leakWindowBytes):]
-	if len(s.tails) >= maxLeakWindows && previous == "" {
-		// Do not persist an untracked continuation when saturated. Keep
-		// existing boundaries available to their active streams.
-		return ownedRedaction
-	}
 	skip := 0
 	for _, token := range tokens {
 		for n := min(len(previous), len(token)-1); n > 0; n-- {
@@ -183,8 +196,44 @@ func (s *OwnedSanitizer) streamText(key ownedSecretStream, text string, tokens [
 		}
 	}
 	clean, contextEnd := stripOwnedStreamContext(previous, text, state.contextEnd)
-	s.tails[key] = ownedSecretTail{raw: strings.Clone(tail), contextEnd: contextEnd}
+	tail = ownedSensitiveSuffix(tail, contextEnd, tokens)
+	if tail == "" && contextEnd == "" {
+		delete(s.tails, key)
+	} else if !tracked && len(s.tails) >= maxLeakWindows {
+		// The next fragment may be private even if capacity becomes available.
+		// Resume untracked streams only at a verified generation boundary.
+		s.saturated[key.source] = true
+		return ownedRedaction
+	} else {
+		s.tails[key] = ownedSecretTail{raw: strings.Clone(tail), contextEnd: contextEnd}
+	}
 	return clean
+}
+
+// Only a suffix that could continue into the next frame needs state.
+func ownedSensitiveSuffix(tail, closing string, tokens []string) string {
+	if closing != "" {
+		return tail[max(0, len(tail)-len(closing)+1):]
+	}
+	for i := range len(tail) {
+		suffix := tail[i:]
+		if strings.HasPrefix(ownedCallerTokenPrefix, suffix) {
+			return suffix
+		}
+		if body, ok := strings.CutPrefix(suffix, ownedCallerTokenPrefix); ok && len(body) < ownedCallerTokenBytes && strings.Trim(body, ownedBase32) == "" {
+			return suffix
+		}
+		if suffix[0] == '<' && !strings.Contains(suffix, ">") &&
+			(strings.HasPrefix("<context", suffix) || strings.HasPrefix(suffix, "<context") || strings.HasPrefix("<camber-system-instructions>", suffix) || strings.HasPrefix("<camber-handoff>", suffix)) {
+			return suffix
+		}
+		for _, token := range tokens {
+			if len(suffix) < len(token) && strings.HasPrefix(token, suffix) {
+				return suffix
+			}
+		}
+	}
+	return ""
 }
 
 func stripOwnedStreamContext(previous, text, closing string) (string, string) {
@@ -320,6 +369,19 @@ func sanitizeOwnedValue(value any, tokens []string) (any, bool) {
 			}
 			canonical := strings.ToLower(ownedCredentialKeyReplacer.Replace(key))
 			switch canonical {
+			case "headers", "env":
+				// Resolved HTTP headers and stdio environment entries are ACP
+				// name/value pairs. The name need not identify a secret.
+				entries, _ := item.([]any)
+				for _, entry := range entries {
+					pair, _ := entry.(map[string]any)
+					if _, named := pair["name"].(string); named {
+						if _, exists := pair["value"]; exists {
+							pair["value"] = ownedRedaction
+							changed = true
+						}
+					}
+				}
 			case "callertoken", "authorization", "accesstoken", "refreshtoken", "idtoken", "clientsecret", "apikey", "password", "credentials":
 				if schema, ok := item.(map[string]any); ok && schema["type"] != nil {
 					safe, _ := sanitizeOwnedValue(schema, tokens)

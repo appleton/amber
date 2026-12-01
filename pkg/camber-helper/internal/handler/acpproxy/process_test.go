@@ -162,6 +162,32 @@ func TestStandardCompactionOverACP(t *testing.T) {
 	assert.JSONEq(t, `{"sessionId":"s1","update":{"sessionUpdate":"compaction_update","compactionId":"c2","status":"_new_status"}}`, string(updates[4]))
 }
 
+func TestExitDrainsAfterSlowCapture(t *testing.T) {
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	defer r.Close()
+	defer w.Close()
+	cmd := exec.Command("/usr/bin/printf", "event\nfinal reply\n")
+	cmd.Stdout = w
+	require.NoError(t, cmd.Start())
+	require.NoError(t, w.Close())
+	pipe := &processOutput{File: r}
+	first := make([]byte, len("event\n"))
+	_, err = io.ReadFull(pipe, first)
+	require.NoError(t, err)
+	require.Equal(t, "event\n", string(first))
+	exited, drained, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	p := &process{}
+	go func() { defer close(done); p.watchExit("fixture", cmd, exited, pipe, drained, nil) }()
+	<-exited
+	time.Sleep(1200 * time.Millisecond) // An earlier frame is still in its synchronous capture callback.
+	data, err := io.ReadAll(pipe)
+	close(drained)
+	<-done
+	require.NoError(t, err)
+	assert.Equal(t, "final reply\n", string(data))
+}
+
 func TestMarkExited(t *testing.T) {
 	t.Run("clears active process state", func(t *testing.T) {
 		cmd := &exec.Cmd{}

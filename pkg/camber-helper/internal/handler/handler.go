@@ -638,7 +638,11 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 
 	setupConversation(handler)
 	if handler.serveOptions == nil {
-		setupRemoteAccess(handler)
+		dataHome := os.Getenv("XDG_DATA_HOME")
+		if handler.daemon {
+			dataHome = options.TerminalXDG["XDG_DATA_HOME"]
+		}
+		setupRemoteAccess(handler, dataHome)
 	}
 	setupRemoteTerminal(handler)
 	setupVoiceInput(handler)

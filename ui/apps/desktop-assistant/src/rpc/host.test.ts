@@ -423,3 +423,30 @@ it("routes viewer imports through the window helper and keeps exports on the Mac
     ["save_remote_text_export", { options: { contents: "export" } }],
   ]);
 });
+
+it("renegotiates when the very first channel bind fails after mounting", async () => {
+  const { DesktopHost, markHelperNotificationBridgeReady } = await import("./host");
+  const host = new DesktopHost(state, vi.fn());
+  const cap = { storeId: "store", protocolVersion: 2, mode: "owned" };
+  invoke
+    .mockResolvedValueOnce({ endpoint: "old", capability: cap })
+    .mockRejectedValueOnce(new Error("lost"))
+    .mockResolvedValue({ endpoint: "new", capability: cap });
+  const mount = vi.fn();
+  await expect(markHelperNotificationBridgeReady(mount)).rejects.toBeDefined();
+  expect(mount).toHaveBeenCalledWith(cap);
+  expect(await host.getConversationCapability()).toEqual(cap);
+  expect(invoke.mock.calls.at(-1)?.[1].endpoint).toBe("new");
+  window.dispatchEvent(new Event("pagehide"));
+});
+
+it("ignores OAuth URL notifications from a bound server", async () => {
+  const { DesktopHost } = await import("./host");
+  const host = new DesktopHost({ ...state, environment: { isRemote: true } }, vi.fn());
+  const open = vi.spyOn(host, "openExternalURL");
+  host.ready();
+  await host.handleHelperNotifications([
+    { method: "camber/mcpOAuthURL", params: { url: "https://example.invalid" } },
+  ]);
+  expect(open).not.toHaveBeenCalled();
+});

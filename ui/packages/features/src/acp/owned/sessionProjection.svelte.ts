@@ -9,6 +9,7 @@ import type {
   ACPCompactionNotification,
   ConversationBinding,
   ConversationLegacyLeg,
+  ConversationSessionState,
 } from "@camber/helperapi/schemas";
 import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "../agentServers";
 import { parseClaudePromptSuggestion, type ACPPromptSuggestion } from "../claudePromptSuggestions";
@@ -142,6 +143,14 @@ export class SessionProjection {
     this.historyReloadPending = this.importing;
     this.publish();
   }
+  setHistoryFailure(state: Pick<ConversationSessionState, "error" | "historyState" | "loadState">) {
+    this.historyFailure = state.error
+      ? new ACPError(state.error)
+      : state.historyState === "corrupt" || state.loadState === "failed"
+        ? new Error("Conversation history could not be loaded")
+        : null;
+  }
+
   setImporting(importing: boolean) {
     const wasImporting = this.importing;
     this.importing = importing;
@@ -255,11 +264,7 @@ export class SessionProjection {
           row.data.historyState === "unavailable" ||
           (row.data.historyState === "empty" && !!this.binding);
         this.setImporting(row.data.historyState === "loading");
-        this.historyFailure = row.data.error
-          ? new ACPError(row.data.error)
-          : row.data.historyState === "corrupt" || row.data.loadState === "failed"
-            ? new Error("Conversation history could not be loaded")
-            : null;
+        this.setHistoryFailure(row.data);
         return;
       }
       case "configState":

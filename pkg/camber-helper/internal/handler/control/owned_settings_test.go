@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
@@ -25,12 +26,13 @@ type settingsAgent struct {
 	probeEntered, probeRelease   chan struct{}
 	authErr                      error
 	mutations                    int
+	history                      *methods.ACPListSessionsOutput
 	session                      string
 }
 
 func (a *settingsAgent) Initialize(context.Context, *methods.ACPInitializeParams, *glsp.Context) (*methods.ACPInitializeOutput, error) {
 	var out methods.ACPInitializeOutput
-	err := json.Unmarshal([]byte(`{"agentInfo":{"name":"fixture","version":"1"},"authMethods":[{"id":"login","name":"Login"}],"agentCapabilities":{"_meta":{"camber/mcp_settings":true},"auth":{"logout":{}},"sessionCapabilities":{"list":{},"resume":{},"close":{}}}}`), &out)
+	err := json.Unmarshal([]byte(`{"_meta":{"steering":{"supported":true}},"agentInfo":{"name":"fixture","version":"1"},"authMethods":[{"id":"login","name":"Login"}],"agentCapabilities":{"_meta":{"camber/mcp_settings":true},"auth":{"logout":{}},"sessionCapabilities":{"list":{},"resume":{},"close":{}}}}`), &out)
 	return &out, err
 }
 func (a *settingsAgent) NewSession(ctx context.Context, p *methods.ACPNewSessionParams, g *glsp.Context) (*methods.ACPNewSessionOutput, error) {
@@ -51,6 +53,9 @@ func (a *settingsAgent) SetConfigOption(ctx context.Context, p *methods.ACPSetCo
 	return a.fakeAgent.SetConfigOption(ctx, p, g)
 }
 func (a *settingsAgent) ListSessions(context.Context, *methods.ACPListSessionsParams, *glsp.Context) (*methods.ACPListSessionsOutput, error) {
+	if a.history != nil {
+		return a.history, nil
+	}
 	return &methods.ACPListSessionsOutput{Sessions: []acpsdk.SessionInfo{{SessionId: "session", Cwd: "/probe"}, {SessionId: "real", Cwd: "/cwd"}}}, nil
 }
 func (a *settingsAgent) MCPSetInputVariable(_ context.Context, p *methods.ACPMCPSetInputVariableParams, _ *glsp.Context) (*methods.ACPMCPSetInputVariableOutput, error) {
@@ -209,9 +214,15 @@ func TestOwnedSettingsCacheHistory(t *testing.T) {
 	require.Len(t, cold.AvailableCommands, 1)
 	var before, after int
 	require.NoError(t, db.QueryRow("SELECT count(*) FROM conversations").Scan(&before))
+	require.NoError(t, d.s.nav.WriteControlState(ctx, "ownedAgentProbes/"+p.AgentServer, map[string]bool{"legacy-probe": true}))
+	d, err = NewOwnedSettings(d.OwnedSessions, testSettingsPath(t, db))
+	require.NoError(t, err)
 	fresh, err := d.RefreshConfig(ctx, p)
 	require.NoError(t, err)
 	assert.Equal(t, "ready", fresh.Readiness)
+	var markers int
+	require.NoError(t, db.QueryRow("SELECT count(*) FROM owned_agent_probes WHERE agent=? AND session IN ('legacy-probe','session')", p.AgentServer).Scan(&markers))
+	require.Equal(t, 2, markers)
 	assert.Equal(t, cold.AvailableCommands, fresh.AvailableCommands)
 	require.Len(t, fresh.Options, 3)
 	reopened, err := NewOwnedSettings(d.OwnedSessions, testSettingsPath(t, db))
@@ -346,6 +357,21 @@ func TestOwnedSettingsGoal(t *testing.T) {
 	duplicate, err := d.GoalAction(ctx, req)
 	require.NoError(t, err)
 	assert.Equal(t, ack, duplicate)
+	agent.entered, agent.reply = make(chan struct{}), make(chan struct{})
+	req.CommandID = uuid.NewString()
+	done := make(chan error, 1)
+	go func() { _, err := d.GoalAction(ctx, req); done <- err }()
+	select {
+	case <-agent.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("goal steer was not dispatched")
+	}
+	read, cancel := context.WithTimeout(ctx, 2*time.Second)
+	_, readErr := d.MCPSettings(read, methods.ConversationMCPSettings{ConversationID: p.ConversationID})
+	cancel()
+	close(agent.reply)
+	assert.NoError(t, readErr)
+	require.NoError(t, receiveAction(t, done))
 	close(a.finish)
 	d.s.owned.turns.Wait()
 	assert.Equal(t, []string{"prompt"}, a.calls)
@@ -353,7 +379,18 @@ func TestOwnedSettingsGoal(t *testing.T) {
 
 type settingsGoalAgent struct {
 	*settingsAgent
-	count int
+	count          int
+	entered, reply chan struct{}
+}
+
+func (a *settingsGoalAgent) Steer(ctx context.Context, _ *methods.ACPSteerParams, _ *glsp.Context) (*methods.ACPSteerOutput, error) {
+	close(a.entered)
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-a.reply:
+		return &methods.ACPSteerOutput{Outcome: methods.ACPSteerOutcomeInjected}, nil
+	}
 }
 
 func (a *settingsGoalAgent) CodexGoalControl(context.Context, *methods.ACPCodexGoalControlParams, *glsp.Context) (*methods.ACPCodexGoalControlOutput, error) {
@@ -614,4 +651,15 @@ func TestConfigureMissingSessionWithHistoryKeepsBinding(t *testing.T) {
 	require.ErrorContains(t, err, "Resource not found")
 	assert.Equal(t, 1, agent.restores)
 	assert.NotContains(t, a.calls, "new")
+}
+
+func TestOwnedHistoryLargeFinalPage(t *testing.T) {
+	d, a, _ := settingsFixture(t)
+	a.history = &methods.ACPListSessionsOutput{Sessions: make([]acpsdk.SessionInfo, 2001)}
+	a.history.Sessions[2000].SessionId = "last"
+	page, err := d.AgentHistory(t.Context(), methods.ConversationAgentHistory{ConversationAgentState: methods.ConversationAgentState{AgentServer: "fixture-agent"}})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 2001)
+	assert.True(t, page.Complete)
+	assert.EqualValues(t, "last", page.Sessions[2000].SessionId)
 }

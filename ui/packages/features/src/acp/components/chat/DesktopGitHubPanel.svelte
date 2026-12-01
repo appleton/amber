@@ -11,6 +11,7 @@
   } from "../../github/githubStatus";
   import { appState } from "../../hostAdapter";
   import {
+    retainWorkspaceWatch,
     DESKTOP_FILE_TREE_CHANGED_EVENT,
     type DesktopFileTreeChangedEventDetail,
   } from "../../features/DesktopGitChangesState.svelte";
@@ -26,6 +27,7 @@
   // focusToken is accepted (the splits pane passes it to every tab) but
   // intentionally unused: see the load effect below.
   let { worktreePath, onTitleChange }: Props = $props();
+  $effect(() => retainWorkspaceWatch(worktreePath));
 
   const github = getACPGithubRepo();
 

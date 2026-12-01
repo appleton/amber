@@ -47,6 +47,9 @@ func NewOwnedSettings(sessions *OwnedSessions, canonicalDB string) (*OwnedSettin
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte("camber/settings/v2"))
 	d := &OwnedSettings{OwnedSessions: sessions, key: mac.Sum(nil)}
+	if err := d.migrateProbeIDs(sessions.s.owned.ctx); err != nil {
+		return nil, err
+	}
 	changes, err := sessions.s.nav.OwnedAgentChanges(sessions.s.owned.ctx, -1, math.MaxInt64)
 	if err != nil {
 		return nil, err
@@ -68,8 +71,9 @@ func (d *OwnedSettings) sensitiveDigest(p any) (string, error) {
 }
 
 type settingTarget struct {
-	view View
-	open methods.ConversationOpenResult
+	releaseAgent func()
+	view         View
+	open         methods.ConversationOpenResult
 }
 
 func (d *OwnedSettings) targetLocked(ctx context.Context, id, leg, caller string) (settingTarget, error) {
@@ -199,7 +203,8 @@ func (d *OwnedSettings) withSettingTarget(ctx context.Context, c methods.Convers
 	if err != nil {
 		return r.ack, err
 	}
-	defer unlock()
+	t.releaseAgent = sync.OnceFunc(unlock)
+	defer t.releaseAgent()
 	if err = checkOwnedSource(ctx); err != nil {
 		return r.ack, err
 	}

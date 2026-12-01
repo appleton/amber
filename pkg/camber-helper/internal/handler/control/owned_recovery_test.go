@@ -281,11 +281,20 @@ func TestOwnedRecoveryIndex(t *testing.T) {
 	head, _, err := nav.OwnedHeadPage(ctx, "demo", 0, 128)
 	require.NoError(t, err)
 	require.EqualValues(t, 4, head)
+	for _, target := range []string{"demo", "gone"} {
+		require.NoError(t, nav.WriteControlState(ctx, "ownedDelete/"+target, OwnedDeleteReceipt{Outcome: "pending", CommandID: "action"}))
+	}
 	_, err = db.Exec("DROP TRIGGER fail_end")
 	require.NoError(t, err)
 	for range 2 {
 		require.NoError(t, RecoverOwnedWriter(ctx, path, id))
 	}
+	var survived, gone *OwnedDeleteReceipt
+	require.NoError(t, nav.ReadControlState(ctx, "ownedDelete/demo", &survived))
+	require.Nil(t, survived)
+	require.NoError(t, nav.ReadControlState(ctx, "ownedDelete/gone", &gone))
+	require.NotNil(t, gone)
+	require.Equal(t, "pending", gone.Outcome)
 	_, events, err := nav.OwnedHeadPage(ctx, "demo", 4, 128)
 	require.NoError(t, err)
 	require.Len(t, events, 4)

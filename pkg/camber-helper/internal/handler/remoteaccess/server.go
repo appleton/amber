@@ -61,6 +61,7 @@ const (
 
 // Options configures the remote access server at construction time.
 type Options struct {
+	TrashDataHome        string
 	Daemon               bool
 	InvalidateFileSearch func()
 	DetachTerminals      func(string)
@@ -113,6 +114,9 @@ type Server struct {
 }
 
 func NewServer(opts Options) (*Server, error) {
+	if err := workspacefiles.RecoverEdits(filepath.Join(filepath.Dir(opts.StatePath), "workspace-edits")); err != nil {
+		slog.Warn("workspace edit recovery deferred until the next write", "error", err)
+	}
 	auth, err := newAuthStore(opts.StatePath)
 	if err != nil {
 		return nil, err
@@ -212,6 +216,7 @@ func (s *Server) enable(params methods.RemoteAccessEnableParams, expectedIP stri
 	tlsWarning := ""
 	var caPEM []byte
 	certDir := filepath.Dir(s.opts.StatePath)
+	stopCert := func() {}
 	if useTLS {
 		var cert tls.Certificate
 
@@ -221,7 +226,7 @@ func (s *Server) enable(params methods.RemoteAccessEnableParams, expectedIP stri
 		// installing the CA on the phone, the page loads after a
 		// click-through but wss handshakes are silently refused.
 		if bind == BindTailscale {
-			if tsCert, name, tsErr := tailscaleCert(certDir); tsErr == nil {
+			if tsCert, name, tsErr := tailscaleCert(context.Background(), certDir); tsErr == nil {
 				cert = tsCert
 				tsDNSName = name
 			} else {
@@ -253,7 +258,9 @@ func (s *Server) enable(params methods.RemoteAccessEnableParams, expectedIP stri
 		httpServer.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 		if s.opts.Daemon && tsDNSName != "" {
 			httpServer.TLSConfig.Certificates = nil
-			httpServer.TLSConfig.GetCertificate = renewDaemonCert(certDir, tsDNSName, cert, time.Now)
+			var certCtx context.Context
+			certCtx, stopCert = context.WithCancel(context.Background())
+			httpServer.TLSConfig.GetCertificate = renewDaemonCert(certCtx, certDir, tsDNSName, cert, time.Hour, time.Now)
 		}
 	}
 
@@ -284,6 +291,7 @@ func (s *Server) enable(params methods.RemoteAccessEnableParams, expectedIP stri
 		} else {
 			serveErr = httpServer.Serve(listener)
 		}
+		stopCert()
 		done <- serveErr
 		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			slog.Error("remoteaccess: server stopped", "error", serveErr)
@@ -765,6 +773,9 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string, streams *Own
 	connID := deviceID + "/" + uuid.NewString()
 	originID := "remote:" + connID
 
+	// JSON can expand each byte of a text edit to a six-byte Unicode escape.
+	socket.SetReadLimit(6*workspacefiles.MaxFileBytes + (64 << 10))
+
 	// Set read handlers before jsonrpc2 starts its reader goroutine.
 	_ = socket.SetReadDeadline(time.Now().Add(wsReadDeadline))
 	socket.SetPongHandler(func(string) error {
@@ -793,7 +804,7 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string, streams *Own
 		adapter.standalone = true
 	}
 	if !adapter.standalone {
-		session, err := workspacefiles.NewSession(ctx, originID, func(_ context.Context, method string, params any) {
+		session, err := workspacefiles.NewSession(ctx, originID, s.opts.TrashDataHome, filepath.Join(filepath.Dir(s.opts.StatePath), "workspace-edits"), func(_ context.Context, method string, params any) {
 			if s.opts.InvalidateFileSearch != nil {
 				s.opts.InvalidateFileSearch()
 			}
@@ -912,7 +923,8 @@ func (h *connHandler) Handle(ctx context.Context, conn *jsonrpc2.Conn, req *json
 
 func (h *connHandler) handleOne(ctx context.Context, conn *jsonrpc2.Conn, req *jsonrpc2.Request) {
 	<-h.registered
-	if strings.HasPrefix(req.Method, "camber/remoteTerminal/") {
+	switch req.Method {
+	case methods.RemoteTerminalCreateMethod, methods.RemoteTerminalAttachMethod, "camber/remoteTerminal/createLogin":
 		h.terminalCalls.RLock()
 		defer h.terminalCalls.RUnlock()
 	}

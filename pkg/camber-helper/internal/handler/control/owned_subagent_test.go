@@ -212,6 +212,7 @@ func TestOwnedCLIIdleSteerFromLiveOrigin(t *testing.T) {
 			require.Equal(t, outcome != "promptRequired", running)
 			if running {
 				require.True(t, current.(*ownedTurn).detached)
+				require.True(t, current.(*ownedTurn).permissionsOpen.Load())
 				_, err = cliTestDispatch(ctx, sessions, "chat.send", Args{ConversationID: targetID, Text: "next"}, token)
 				require.ErrorContains(t, err, "running turn")
 			}

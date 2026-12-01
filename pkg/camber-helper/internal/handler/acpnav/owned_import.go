@@ -162,6 +162,11 @@ func (a *OwnedImport) Promote(ctx context.Context, count int64, cwd string, dirs
 				return err
 			}
 		}
+		if replay != nil && t.hooks == nil {
+			if err := indexLegacyPayloads(t.ctx, t.tx, "AND conversation_id=? AND seq BETWEEN ? AND ?", t.id, replay.FirstSeq, replay.LastSeq); err != nil {
+				return err
+			}
+		}
 		historyState := "empty"
 		if count > 0 {
 			historyState = "ready"

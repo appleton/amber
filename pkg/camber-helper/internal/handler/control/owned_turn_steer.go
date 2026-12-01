@@ -107,6 +107,11 @@ func (s *Service) steerOwnedLocked(ctx context.Context, r *ownedReceipt, t *owne
 	if !stillOwnsCaller(ctx) || s.checkPromptEscalation(ctx, v, p.caller, "steering") != nil {
 		return s.rejectAction(ctx, r, "FORBIDDEN", "Permission mode disallows this steer")
 	}
+	if p.generation != nil {
+		ctx = acpproxy.WithOwnedSessionGuard(ctx, p.generation, v.ID, v.SessionID, func(atWrite context.Context) error {
+			return p.checkEscalation(atWrite, s, v)
+		})
+	}
 	target := t.proxyTarget()
 	st := &ownedSteerStage{id: v.ID}
 	err = s.nav.WriteOwnedBinding(ctx, v.ID, func(tx *acpnav.OwnedTx, sqlTx *sql.Tx) error {
@@ -430,6 +435,7 @@ func (d *OwnedSessions) cliIdleSteer(ctx context.Context, observed View, args Ar
 	s.owned.steerStages.Store(key, stage)
 	turn := v.ID + "/" + command.CommandID
 	t := &ownedTurn{id: turn, current: prompt, session: key, resolving: make(chan struct{})}
+	t.permissionsOpen.Store(true)
 	s.owned.live.Store(v.ID, t)
 	s.owned.turns.Add(1)
 	defer s.owned.turns.Done()
@@ -501,6 +507,9 @@ func (d *OwnedSessions) cliIdleSteer(ctx context.Context, observed View, args Ar
 	if detached {
 		t.detached = true
 	} else {
+		if err := s.closePermissionsLocked(t); err != nil {
+			return nil, s.owned.checkWrite(err)
+		}
 		s.owned.live.Delete(v.ID)
 	}
 	if rejection != nil {

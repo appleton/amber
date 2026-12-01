@@ -6,8 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -31,7 +33,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	const origin = "remote:test/socket"
 	f := &fixture{t: t, ctx: m.WithClientOrigin(t.Context(), origin), root: t.TempDir(), changed: make(chan m.WorkspaceChangedParams, 16)}
-	s, err := NewSession(f.ctx, origin, func(ctx context.Context, method string, p any) {
+	s, err := NewSession(f.ctx, origin, os.Getenv("XDG_DATA_HOME"), filepath.Join(t.TempDir(), "edits"), func(ctx context.Context, method string, p any) {
 		assert.Equal(t, m.WorkspaceFilesDidChangeMethod, method)
 		select {
 		case f.changed <- p.(m.WorkspaceChangedParams):
@@ -81,7 +83,12 @@ func TestFilesCRUD(t *testing.T) {
 	require.Error(t, err)
 	f.ok("move", m.WorkspaceMoveParams{WorkspaceFilePath: f.path("dir/text"), Destination: "renamed"})
 	assert.False(t, f.ok("exists", f.path("dir/text")).(m.WorkspaceExistsOutput).Exists)
+	originalDataHome := os.Getenv("XDG_DATA_HOME")
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	result := f.ok("trash", f.path("renamed")).(m.WorkspaceTrashOutput)
+	if runtime.GOOS == "linux" {
+		assert.Equal(t, filepath.Join(originalDataHome, "Trash", "files"), filepath.Dir(result.RecoveryPath))
+	}
 	b, err := os.ReadFile(result.RecoveryPath)
 	require.NoError(t, err)
 	assert.Equal(t, "server text", string(b))
@@ -141,7 +148,7 @@ func TestWorkspaceBounds(t *testing.T) {
 	assert.Equal(t, "untouched", string(b))
 	_, err = f.Call(context.Background(), m.WorkspaceFilesPrefix+"exists", nil)
 	require.Error(t, err)
-	_, err = NewSession(f.ctx, "primary", nil)
+	_, err = NewSession(f.ctx, "primary", "", "", nil)
 	require.Error(t, err)
 }
 
@@ -345,4 +352,67 @@ func TestWorkspaceWatchUsesPreviouslyListedAbsoluteAlias(t *testing.T) {
 	data, err := os.ReadFile(got.RecoveryPath)
 	require.NoError(t, err)
 	assert.Equal(t, content, string(data))
+}
+
+func TestWriteThroughParentLinkRefusesFinalLink(t *testing.T) {
+	f := newFixture(t)
+	f.ok("create", m.WorkspaceCreateParams{WorkspaceFilePath: f.path("dir"), Directory: true})
+	f.ok("create", f.path("dir/target"))
+	require.NoError(t, os.Symlink("dir", filepath.Join(f.root, "alias")))
+	require.NoError(t, os.Symlink("target", filepath.Join(f.root, "dir/link")))
+	p := map[string]string{"root": f.root, "path": "alias/target", "content": "keep"}
+	f.ok("write", p)
+	p["path"], p["content"] = "alias/link", "changed"
+	_, err := f.rpc("write", p)
+	assert.Error(t, err)
+	assert.Equal(t, "keep", f.ok("read", f.path("dir/target")).(m.WorkspaceReadOutput).Content)
+}
+
+func TestWorkspaceGitDisablesFSMonitor(t *testing.T) {
+	f := newFixture(t)
+	require.NoError(t, exec.Command("git", "init", f.root).Run())
+	require.NoError(t, exec.Command("git", "-C", f.root, "config", "core.fsmonitor", "true").Run())
+	out, err := workspaceGit(t.Context(), "-C", f.root, "config", "--get", "core.fsmonitor").Output()
+	require.NoError(t, err)
+	assert.Equal(t, "false", strings.TrimSpace(string(out)))
+}
+
+func TestRecoverInterruptedEdit(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		f := newFixture(t)
+		path := filepath.Join(f.root, "file")
+		original := []byte("a long original")
+		updated := []byte("new")
+		require.NoError(t, os.WriteFile(path, original, 0600))
+		target, err := os.OpenFile(path, os.O_RDWR, 0)
+		require.NoError(t, err)
+		info, err := target.Stat()
+		require.NoError(t, err)
+		st := info.Sys().(*syscall.Stat_t)
+		sec, ns := birthTime(target, st)
+		e := pendingEdit{Root: f.root, Path: "file", Device: uint64(st.Dev), Inode: st.Ino, BirthSec: sec, BirthNsec: ns, Original: original, Updated: updated}
+		dir, err := f.journal.lock(true)
+		require.NoError(t, err)
+		require.NoError(t, f.journal.stage(dir, e))
+		_, err = target.WriteAt(updated, 0)
+		require.NoError(t, err)
+		require.NoError(t, target.Close())
+		require.NoError(t, dir.Close())
+		if replaced {
+			require.NoError(t, os.Rename(path, path+".old"))
+			require.NoError(t, os.WriteFile(path, []byte("replacement"), 0600))
+		}
+		require.NoError(t, RecoverEdits(string(f.journal)))
+		got, err := os.ReadFile(path)
+		require.NoError(t, err)
+		if replaced {
+			assert.Equal(t, "replacement", string(got))
+		} else if sec != 0 {
+			assert.Equal(t, "new", string(got))
+		} else {
+			backups, err := filepath.Glob(filepath.Join(string(f.journal), "unresolved-*"))
+			require.NoError(t, err)
+			require.Len(t, backups, 1)
+		}
+	}
 }
