@@ -16,6 +16,7 @@
     type FileLike,
   } from "./pathRewrites.js";
   import { attachFilePathToContext } from "./fileContextAttachment";
+  import { DESKTOP_FILE_TREE_CHANGED_EVENT } from "../../../features/DesktopGitChangesState.svelte";
   import { classifyFileSearchQuery, searchProjectFiles } from "./fileSearch.js";
   import { decideFilePickerAction, type KeyboardSnapshot } from "./filesMenuKeyboard.js";
   import {
@@ -184,7 +185,15 @@
       }
     };
     document.addEventListener("keydown", handler, { capture: true });
-    return () => document.removeEventListener("keydown", handler, { capture: true });
+    const refreshFiles = () => {
+      if (search) void searchFiles(search);
+    };
+    if ($appState.environment.isRemote)
+      window.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, refreshFiles);
+    return () => {
+      document.removeEventListener("keydown", handler, { capture: true });
+      window.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, refreshFiles);
+    };
   });
 
   async function handleInsert(value: string) {

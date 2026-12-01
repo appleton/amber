@@ -11,10 +11,11 @@ import (
 )
 
 type Server struct {
-	mu        sync.Mutex
-	index     *searchIndex
-	indexKey  string
-	openFiles map[string]struct{}
+	mu         sync.Mutex
+	index      *searchIndex
+	indexKey   string
+	generation uint64
+	openFiles  map[string]struct{}
 
 	defaultWorkspaces func(context.Context) []WorkspaceFolder
 }
@@ -64,6 +65,7 @@ func (s *Server) DidOpen(uri protocol.DocumentURI) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.openFiles[uri.Path()] = struct{}{}
+	s.generation++
 	s.index = nil
 }
 
@@ -74,12 +76,14 @@ func (s *Server) DidClose(uri protocol.DocumentURI) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.openFiles, uri.Path())
+	s.generation++
 	s.index = nil
 }
 
 func (s *Server) Invalidate() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.generation++
 	s.index = nil
 	s.indexKey = ""
 }
@@ -96,16 +100,18 @@ func (s *Server) resolveWorkspaces(ctx context.Context, input []methods.SearchFi
 
 func (s *Server) getIndex(ctx context.Context, workspaces []WorkspaceFolder, includeOpenFilesOutsideWorkspaces bool) (*searchIndex, error) {
 	key := workspaceKey(workspaces, includeOpenFilesOutsideWorkspaces)
-	var openFiles []string
-	if includeOpenFilesOutsideWorkspaces {
-		openFiles = s.openFilePaths()
-	}
-
 	s.mu.Lock()
 	if s.index != nil && s.indexKey == key {
 		idx := s.index
 		s.mu.Unlock()
 		return idx, nil
+	}
+	generation := s.generation
+	var openFiles []string
+	if includeOpenFilesOutsideWorkspaces {
+		for path := range s.openFiles {
+			openFiles = append(openFiles, path)
+		}
 	}
 	s.mu.Unlock()
 
@@ -115,22 +121,13 @@ func (s *Server) getIndex(ctx context.Context, workspaces []WorkspaceFolder, inc
 	}
 
 	s.mu.Lock()
-	s.index = idx
-	s.indexKey = key
+	if s.generation == generation {
+		s.index = idx
+		s.indexKey = key
+	}
 	s.mu.Unlock()
 
 	return idx, nil
-}
-
-func (s *Server) openFilePaths() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	files := make([]string, 0, len(s.openFiles))
-	for path := range s.openFiles {
-		files = append(files, path)
-	}
-	return files
 }
 
 func workspaceKey(workspaces []WorkspaceFolder, includeOpenFilesOutsideWorkspaces bool) string {

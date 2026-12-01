@@ -3,25 +3,34 @@ package handler
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"syscall"
 
+	"github.com/google/uuid"
 	pkgerrors "github.com/pkg/errors"
 	"github.com/tliron/glsp"
 	protocol "github.com/tliron/glsp/protocol_3_16"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/filesystem"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/control"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteaccess"
+	"github.com/appleton/camber/pkg/camber-helper/methods"
+	"github.com/appleton/camber/pkg/common/version"
 )
 
 const DefaultServePort = 17874
 
 // Serve initializes the dedicated helper and exposes its owned conversations.
 func Serve(parent context.Context, opts ServeOptions) error {
+	if opts.Daemon {
+		return serveDaemon(parent, opts)
+	}
 	token := opts.Token
 	if token == "" {
 		token = os.Getenv("CAMBER_SERVE_TOKEN")
@@ -162,7 +171,7 @@ func lockServeStateDir(path string) (string, func(), error) {
 	if err != nil {
 		return "", nil, pkgerrors.WithStack(err)
 	}
-	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 || int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
 		return "", nil, pkgerrors.New("--state-dir must be a private directory (mode 0700)")
 	}
 
@@ -243,4 +252,106 @@ func prepareServeNavDB(dir string) (string, error) {
 		return "", pkgerrors.Wrap(err, "open standalone navigation database")
 	}
 	return navPath, file.Close()
+}
+
+func serveDaemon(ctx context.Context, opts ServeOptions) error {
+	dir, unlock, err := lockServeStateDir(opts.StateDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if opts.AgentConfig == "" {
+		opts.AgentConfig = filepath.Join(dir, "assistant.json")
+	}
+	config, err := filepath.Abs(opts.AgentConfig)
+	if err != nil {
+		return err
+	}
+	for _, key := range []string{"CAMBER_SERVE_TOKEN", "CAMBER_CALLER_TOKEN"} {
+		if err := os.Unsetenv(key); err != nil {
+			return err
+		}
+	}
+	// All provider processes inherit these paths from their owning daemon.
+	for name, path := range map[string]string{
+		"CAMBER_SECRET_STORE_DIR":           filepath.Join(dir, "secrets"),
+		"CAMBER_ACP_NPM_CACHE_DIR":          filepath.Join(dir, "npm-cache"),
+		"CAMBER_INSTANCE_ID":                uuid.NewString(),
+		"CAMBER_SKIP_LOGIN_SHELL":           "1",
+		navPathOverride:                     filepath.Join(dir, "nav.db"),
+		"CAMBER_ASSISTANT_CONFIG_PATH":      config,
+		"CAMBER_CONTROL_DIR":                filepath.Join(dir, "control"),
+		"CAMBER_REMOTE_ACCESS_STATE":        filepath.Join(dir, "remote-access.json"),
+		"CAMBER_ACP_AGENTS_DIR":             filepath.Join(dir, "agents"),
+		"CAMBER_SHELL_ENV_CACHE_PATH":       filepath.Join(dir, "shell.json"),
+		"CAMBER_LOCAL_INFERENCE_MODELS_DIR": filepath.Join(dir, "models"),
+		"CAMBER_VOICE_INPUT_MODELS_DIR":     filepath.Join(dir, "speech-models"),
+	} {
+		if err := os.Setenv(name, path); err != nil {
+			return err
+		}
+	}
+	h := NewWithOptions(&opts)
+	tools := h.controlTools()
+	tools.MCPServers = daemonMCPServers{tools.MCPServers}
+	h.controlHandler.SetTools(tools)
+	defer h.shutdown(nil)
+	if h.remoteAccess == nil {
+		return fmt.Errorf("cannot open daemon remote access profile")
+	}
+	h.pprofStarted.Do(func() {})
+	host := &glsp.Context{Context: ctx, Call: daemonHostCall, Notify: h.remoteHub.WrapNotify(remoteaccess.PrimaryOrigin, func(context.Context, string, any) error { return nil })}
+	if _, err := h.initialize(host, &protocol.InitializeParams{InitializationOptions: map[string]any{"assistantEnvironment": "production", "assistantHost": "desktop"}}); err != nil {
+		return err
+	}
+	mode := h.desktopOwned.Load()
+	stopControl, err := remoteaccess.StartDaemonControl(ctx, filepath.Join(dir, "control"), mode.instance, version.Human(), func(ctx context.Context, params json.RawMessage) (any, error) {
+		req := *host
+		req.Method = methods.ControlDispatchMethod
+		req.Params = params
+		ctx = methods.WithClientOrigin(ctx, methods.PrimaryClientOrigin)
+		_, result, err := h.handleDesktopConversation(ctx, mode, &req, methods.PrimaryClientOrigin)
+		return result, err
+	})
+	if err != nil {
+		return err
+	}
+	defer stopControl()
+	bind := remoteaccess.BindLoopback
+	if opts.Tailscale {
+		bind = remoteaccess.BindTailscale
+	}
+	return h.remoteAccess.ServeDaemon(ctx, filepath.Join(dir, "operator.sock"), bind, opts.ListenIP, opts.Port)
+}
+
+// Keep the normal local CLI caller checks. Once admitted, a command that
+// needs a browser on the helper machine gets an immediate typed result.
+type daemonMCPServers struct{ control.MCPServerTools }
+
+func (daemonMCPServers) Authenticate(context.Context, *methods.MCPServersAuthenticateParams, *glsp.Context) (*methods.MCPServersAuthenticateOutput, error) {
+	return nil, conversationError(methods.ConversationReasonUnsupported)
+}
+
+func daemonHostCall(_ context.Context, method string, _ any, result any) error {
+	switch method {
+	case "camber/searchSymbolDefinitions":
+		if result != nil {
+			return json.Unmarshal([]byte(`{"defs":[]}`), result)
+		}
+		return nil
+	case "camber/getDiagnostics":
+		if result != nil {
+			return json.Unmarshal([]byte(`{"diagnostics":[]}`), result)
+		}
+		return nil
+	case "workspace/configuration":
+		if result != nil {
+			return json.Unmarshal([]byte("[]"), result)
+		}
+		return nil
+	case "window/workDoneProgress/create", "client/registerCapability":
+		return nil
+	default:
+		return conversationError(methods.ConversationReasonUnsupported)
+	}
 }

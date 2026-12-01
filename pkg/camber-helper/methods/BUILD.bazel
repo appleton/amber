@@ -41,6 +41,7 @@ go_library(
         "search_symbol_definitions.go",
         "secrets.go",
         "voice_input.go",
+        "workspace_files.go",
     ],
     importpath = "github.com/appleton/camber/pkg/camber-helper/methods",
     visibility = ["//visibility:public"],

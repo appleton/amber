@@ -6,6 +6,7 @@
  */
 import type { ConversationContentBlock } from "./conversationContentBlock";
 import type { ConversationDraftConfig } from "./conversationDraftConfig";
+import type { ConversationDraftTitleReset } from "./conversationDraftTitleReset";
 import type { ConversationNewSessionMeta } from "./conversationNewSessionMeta";
 import type { ConversationSendBlocksDispatch } from "./conversationSendBlocksDispatch";
 
@@ -21,6 +22,7 @@ export interface ConversationSendBlocks {
   cwd?: string;
   dispatch: ConversationSendBlocksDispatch;
   draftConfig?: ConversationDraftConfig;
+  draftTitleReset?: ConversationDraftTitleReset;
   itemId?: string;
   newSessionMeta?: ConversationNewSessionMeta;
   /** @minLength 1 */

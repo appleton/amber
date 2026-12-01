@@ -5,6 +5,8 @@ package handler
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -15,11 +17,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	rpc "github.com/sourcegraph/jsonrpc2"
 	wsrpc "github.com/sourcegraph/jsonrpc2/websocket"
@@ -265,4 +269,404 @@ func TestOwnedSidecarTransport(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, bytes.Count(calls, []byte(`"session/prompt"`)))
 	require.NoError(t, follower.conn.Call(ctx, "shutdown", nil, nil))
+}
+
+// Exercise the installed entry points, credential exchange and recovery without
+// a primary client. Use a short path for AF_UNIX even on macOS.
+func TestDaemonPairedConversation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	t.Cleanup(cancel)
+	root, err := os.MkdirTemp("/tmp", "camber-daemon-test-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	helper := fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/camber-helper")
+	cli := fixtureBinary(t, ctx, root, "CAMBER_CLI_BIN", "camber", "../../../../cmd/camber")
+	agent := fixtureBinary(t, ctx, root, "CAMBER_OWNED_AGENT_BIN", "agent", "../../../camber-cli/testdata/owned-agent")
+	for key, sub := range map[string]string{"HOME": "home", "XDG_CACHE_HOME": "cache", "XDG_CONFIG_HOME": "config", "XDG_STATE_HOME": "state", "XDG_DATA_HOME": "data", "CAMBER_ACP_NAV_DB_PATH": "unused.db", "CAMBER_CONTROL_DIR": "control", "CAMBER_ASSISTANT_CONFIG_PATH": "unused.json", "CAMBER_REMOTE_ACCESS_STATE": "unused-remote.json"} {
+		t.Setenv(key, filepath.Join(root, sub))
+	}
+	require.NoError(t, os.MkdirAll(os.Getenv("HOME"), 0700))
+	t.Setenv("CAMBER_WORKTREE_ID", "")
+	t.Setenv("CAMBER_CALLER_TOKEN", "")
+	t.Setenv("CAMBER_INSTANCE_ID", "")
+	cfg, err := json.Marshal(transportObject{"agent_servers": transportObject{"fixture": transportObject{"type": "custom", "command": agent, "args": []string{"--counter", filepath.Join(root, "calls"), "--gate-dir", root, "--history-dir", root}}}})
+	require.NoError(t, err)
+	config := filepath.Join(root, "agents.json")
+	require.NoError(t, os.WriteFile(config, cfg, 0600))
+	port, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := port.Addr().String()
+	require.NoError(t, port.Close())
+	profile := filepath.Join(root, "profile")
+	command := func(args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, helper, append([]string{"daemon", "--state-dir", profile}, args...)...)
+	}
+	operator := func(args ...string) string {
+		cmd := command(args...)
+		out, err := cmd.Output()
+		require.NoError(t, err)
+		return strings.TrimSpace(string(out))
+	}
+	start := func() func() {
+		cmd := command("--listen", addr, "--tailscale=false", "--agent-config", config)
+		log, err := os.CreateTemp(root, "log-")
+		require.NoError(t, err)
+		cmd.Stderr = log
+		require.NoError(t, cmd.Start())
+		require.NoError(t, log.Close())
+		var stopped bool
+		stop := func() {
+			if !stopped {
+				stopped = true
+				_ = cmd.Process.Signal(syscall.SIGTERM)
+				err := cmd.Wait()
+				if err != nil {
+					b, _ := os.ReadFile(log.Name())
+					require.NoError(t, err, "%s", b)
+				}
+			}
+		}
+		t.Cleanup(stop)
+		require.Eventually(t, func() bool { return command("devices").Run() == nil }, 10*time.Second, 50*time.Millisecond)
+		return stop
+	}
+	t.Setenv("CAMBER_TEST_SERVER_MARKER", uuid.NewString())
+	stop := start()
+	client := newDaemonTestClient(t, ctx, addr, filepath.Join(profile, "remote-access-ca.pem"))
+	code := operator("code")
+	enroll := transportObject{"code": code, "deviceName": "test Mac"}
+	var device struct{ DeviceID, DeviceToken string }
+	client.request("/api/enroll", enroll, 200, &device)
+	require.NotEmpty(t, device.DeviceToken)
+	require.Contains(t, operator("devices"), device.DeviceID)
+	client.request("/api/enroll", enroll, 401, nil)
+	credential := transportObject{"deviceToken": device.DeviceToken}
+	client.request("/api/session", credential, 200, nil)
+	p, store := client.dial()
+	call := func(method string, params, out any) {
+		t.Helper()
+		require.NoError(t, p.conn.Call(ctx, method, params, out))
+	}
+	p = exerciseDaemonWorkspace(t, ctx, root, p, client.dial)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "auth-progress.enabled"), nil, 0600))
+	gate := filepath.Join(root, "authenticate.hold")
+	require.NoError(t, os.WriteFile(gate, nil, 0600))
+	observer, _ := client.dial()
+	var auth methods.ConversationAgentOperationResult
+	done := make(chan error, 1)
+	go func() {
+		done <- p.conn.Call(ctx, methods.ConversationAgentAuthenticateMethod, transportObject{"agentServer": "fixture", "methodId": "fixture-login", "requestId": uuid.NewString()}, &auth)
+	}()
+	select {
+	case method := <-p.legacy:
+		require.Equal(t, methods.JSONRPCNotifyMethod, method)
+	case err := <-done:
+		require.FailNow(t, "login ended before progress", "%v", err)
+	case <-ctx.Done():
+		require.NoError(t, ctx.Err())
+	}
+	require.NoError(t, os.Remove(gate))
+	require.NoError(t, <-done)
+	require.Equal(t, "succeeded", auth.Outcome)
+	select {
+	case method := <-observer.legacy:
+		require.FailNow(t, "login notification leaked", method)
+	default:
+	}
+	var rpcErr *rpc.Error
+	require.ErrorAs(t, p.conn.Call(ctx, methods.ControlDispatchMethod, transportObject{"command": "chat.list"}, nil), &rpcErr)
+	require.EqualValues(t, -32601, rpcErr.Code)
+	require.ErrorAs(t, p.conn.Call(ctx, "camber/mcpServers/authenticate", transportObject{"name": "test"}, nil), &rpcErr)
+	require.EqualValues(t, methods.ConversationErrorCode, rpcErr.Code)
+	require.NotNil(t, rpcErr.Data)
+	require.JSONEq(t, `{"reason":"UNSUPPORTED"}`, string(*rpcErr.Data))
+	call(methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": "remote", "cwd": root, "agentServer": "fixture"}, nil)
+	subscribe := func(after int64) methods.ConversationSubscriptionV2 {
+		sub := uuid.NewString()
+		var page methods.ConversationSubscriptionV2
+		call(methods.ConversationSubscribeV2Method, transportObject{"storeId": store, "conversationId": "remote", "subscriptionId": sub, "afterSeq": after}, &page)
+		call(methods.ConversationActivateSubscriptionMethod, transportObject{"subscriptionId": sub}, nil)
+		return page
+	}
+	subscribe(0)
+	const prompt = "fixture approval"
+	call(methods.ConversationSendBlocksMethod, transportObject{"conversationId": "remote", "commandId": uuid.NewString(), "dispatch": "start", "text": prompt, "content": []transportObject{{"type": "text", "text": prompt}}}, nil)
+	var cursor, head int64
+	for head == 0 {
+		select {
+		case row := <-p.rows:
+			switch row.Event.Kind {
+			case "approvalRequested":
+				cursor = row.Event.Seq
+				var approval methods.ConversationApprovalRequested
+				require.NoError(t, json.Unmarshal(row.Event.Data, &approval))
+				card := approval.Approval
+				call(methods.ConversationRespondMethod, methods.ConversationRespond{ConversationCommand: methods.ConversationCommand{ConversationID: "remote", CommandID: uuid.NewString()}, RequestSeq: cursor, Answer: methods.ACPApprovalsRespondParams{Kind: card.Kind, AgentServer: card.AgentServer, SessionID: card.SessionID, ID: card.ID, OptionID: "allow"}}, nil)
+			case "turnEnded":
+				head = row.Event.Seq
+				require.Contains(t, string(row.Event.Data), "completed")
+			}
+		case <-ctx.Done():
+			require.NoError(t, ctx.Err())
+		}
+	}
+	require.Positive(t, cursor)
+	stop()
+	start()
+	client.request("/api/session", credential, 200, nil)
+	p, reopened := client.dial()
+	require.Equal(t, store, reopened)
+	page := subscribe(cursor)
+	require.GreaterOrEqual(t, page.HeadSeq, head)
+	for _, ev := range page.Events {
+		cursor++
+		require.Equal(t, cursor, ev.Seq)
+		if cursor == head {
+			require.Equal(t, "turnEnded", ev.Kind)
+			require.Contains(t, string(ev.Data), "completed")
+		}
+	}
+	require.Equal(t, page.HeadSeq, cursor)
+	// Discover this daemon through camber's normal local control protocol.
+	t.Setenv("CAMBER_CONTROL_DIR", filepath.Join(profile, "control"))
+	runCLI := func(args ...string) (string, error) {
+		out, err := exec.CommandContext(ctx, cli, append([]string{"--json"}, args...)...).CombinedOutput()
+		return string(out), err
+	}
+	listing, err := runCLI("chat", "list")
+	require.NoError(t, err, listing)
+	require.Contains(t, listing, "remote")
+	openErr, e := runCLI("chat", "open", "remote")
+	require.Error(t, e)
+	require.Contains(t, openErr, "UNSUPPORTED")
+	refusal, e := runCLI("projects", "remove", root)
+	require.Error(t, e)
+	require.Contains(t, refusal, "PERMISSION_ESCALATION")
+	child, e := runCLI("chat", "subagent", "remote", "--agent", "fixture", "--text", "fixture hello", "--request-id", uuid.NewString())
+	require.NoError(t, e, child)
+	children, e := runCLI("chat", "children", "remote")
+	require.NoError(t, e, children)
+	require.Contains(t, children, "fixture")
+	stale, _ := client.ticket()
+	operator("revoke", device.DeviceID)
+	select {
+	case <-p.conn.DisconnectNotify():
+	case <-ctx.Done():
+		require.NoError(t, ctx.Err())
+	}
+	client.request("/api/ws-ticket", nil, 401, nil)
+	client.request("/api/session", credential, 401, nil)
+	d := websocket.Dialer{TLSClientConfig: client.tls}
+	_, resp, err := d.DialContext(ctx, "wss://"+addr+"/api/ws?conversationProtocol=2&ticket="+stale, nil)
+	require.Error(t, err)
+	require.NotNil(t, resp)
+	defer resp.Body.Close()
+	require.Equal(t, 401, resp.StatusCode)
+	code = operator("code")
+	for i := 0; i < 9; i++ {
+		client.request("/api/enroll", transportObject{"code": "wrong", "deviceName": "mac"}, 401, nil)
+	}
+	client.request("/api/enroll", transportObject{"code": "wrong", "deviceName": "mac"}, 429, nil)
+	client.request("/api/enroll", transportObject{"code": code, "deviceName": "mac"}, 429, nil)
+}
+
+// TestPublishedDaemon uses a separately managed fixture daemon, allowing a native
+// client and server to run on different operating systems.
+func TestPublishedDaemon(t *testing.T) {
+	addr := os.Getenv("CAMBER_TEST_DAEMON_ADDR")
+	if addr == "" {
+		t.Skip("requires an external fixture daemon")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	client := newDaemonTestClient(t, ctx, addr, os.Getenv("CAMBER_TEST_DAEMON_CA"))
+	code, err := os.ReadFile(os.Getenv("CAMBER_TEST_DAEMON_CODE_FILE"))
+	require.NoError(t, err)
+	var device struct{ DeviceToken string }
+	client.request("/api/enroll", transportObject{"code": strings.TrimSpace(string(code)), "deviceName": "external process test"}, 200, &device)
+	require.NotEmpty(t, device.DeviceToken)
+	client.request("/api/session", transportObject{"deviceToken": device.DeviceToken}, 200, nil)
+	p, store := client.dial()
+	call := func(method string, params, out any) {
+		t.Helper()
+		require.NoError(t, p.conn.Call(ctx, method, params, out))
+	}
+	root := os.Getenv("CAMBER_TEST_DAEMON_PROJECT")
+	var read methods.WorkspaceReadOutput
+	call("camber/workspaceFiles/read", transportObject{"root": root, "path": "hello.txt"}, &read)
+	require.Contains(t, read.Content, "server content")
+	id, sub := uuid.NewString(), uuid.NewString()
+	call(methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": id, "cwd": root, "workspace": root, "agentServer": "fixture"}, nil)
+	call(methods.ConversationSubscribeV2Method, transportObject{"storeId": store, "conversationId": id, "subscriptionId": sub, "afterSeq": 0}, nil)
+	call(methods.ConversationActivateSubscriptionMethod, transportObject{"subscriptionId": sub}, nil)
+	const prompt = "fixture hello"
+	call(methods.ConversationSendBlocksMethod, transportObject{"conversationId": id, "commandId": uuid.NewString(), "dispatch": "start", "text": prompt, "content": []transportObject{{"type": "text", "text": prompt}}}, nil)
+	for {
+		select {
+		case row := <-p.rows:
+			if row.Event.Kind == "turnEnded" {
+				require.Contains(t, string(row.Event.Data), "completed")
+				return
+			}
+		case <-ctx.Done():
+			require.NoError(t, ctx.Err())
+		}
+	}
+}
+
+type daemonTestClient struct {
+	t    *testing.T
+	ctx  context.Context
+	addr string
+	http *http.Client
+	tls  *tls.Config
+}
+
+func newDaemonTestClient(t *testing.T, ctx context.Context, addr, caPath string) *daemonTestClient {
+	t.Helper()
+	ca, err := os.ReadFile(caPath)
+	require.NoError(t, err)
+	roots := x509.NewCertPool()
+	require.True(t, roots.AppendCertsFromPEM(ca))
+	tlsConfig := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	client := &http.Client{
+		Timeout:       5 * time.Second,
+		Jar:           jar,
+		Transport:     &http.Transport{TLSClientConfig: tlsConfig},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	t.Cleanup(client.CloseIdleConnections)
+	return &daemonTestClient{t: t, ctx: ctx, addr: addr, http: client, tls: tlsConfig}
+}
+
+func (c *daemonTestClient) request(path string, body any, status int, out any) {
+	c.t.Helper()
+	var resp *http.Response
+	var err error
+	if body == nil {
+		resp, err = c.http.Get("https://" + c.addr + path)
+	} else {
+		raw, e := json.Marshal(body)
+		require.NoError(c.t, e)
+		resp, err = c.http.Post("https://"+c.addr+path, "application/json", bytes.NewReader(raw))
+	}
+	require.NoError(c.t, err)
+	defer resp.Body.Close()
+	require.Equal(c.t, status, resp.StatusCode)
+	if out != nil {
+		require.NoError(c.t, json.NewDecoder(resp.Body).Decode(out))
+	}
+}
+
+func (c *daemonTestClient) ticket() (string, methods.ConversationCapability) {
+	c.t.Helper()
+	var reply struct {
+		Ticket                 string
+		ConversationCapability methods.ConversationCapability
+	}
+	c.request("/api/ws-ticket", nil, 200, &reply)
+	return reply.Ticket, reply.ConversationCapability
+}
+
+func (c *daemonTestClient) dial() (*transportProbe, string) {
+	c.t.Helper()
+	tok, cap := c.ticket()
+	require.Equal(c.t, methods.NewConversationCapability(cap.StoreID), cap)
+	require.NotEmpty(c.t, cap.StoreID)
+	d := websocket.Dialer{TLSClientConfig: c.tls}
+	ws, _, err := d.DialContext(c.ctx, "wss://"+c.addr+"/api/ws?conversationProtocol=2&ticket="+tok, nil)
+	require.NoError(c.t, err)
+	p := probeTransport(c.ctx, wsrpc.NewObjectStream(ws))
+	c.t.Cleanup(func() { _ = p.conn.Close() })
+	return p, cap.StoreID
+}
+
+func exerciseDaemonWorkspace(t *testing.T, ctx context.Context, parent string, p *transportProbe, dial func() (*transportProbe, string)) *transportProbe {
+	t.Helper()
+	root := filepath.Join(parent, "project")
+	require.NoError(t, os.Mkdir(root, 0700))
+	require.NoError(t, exec.CommandContext(ctx, "git", "init", "--quiet", root).Run())
+	path := func(name string) transportObject { return transportObject{"root": root, "path": name} }
+	call := func(method string, in, out any) {
+		t.Helper()
+		require.NoError(t, p.conn.Call(ctx, method, in, out))
+	}
+	files := methods.WorkspaceFilesPrefix
+	call(files+"watch", transportObject{"root": root}, nil)
+	call(files+"create", path("empty"), nil)
+	call(files+"write", transportObject{"root": root, "path": "empty", "content": "changed on the server"}, nil)
+	var edited methods.WorkspaceReadOutput
+	call(files+"read", path("empty"), &edited)
+	require.Equal(t, "changed on the server", edited.Content)
+	require.Error(t, p.conn.Call(ctx, files+"write", path("empty"), nil))
+	call(files+"upload", transportObject{"root": root, "path": "hello.txt", "data": []byte("server content\n")}, nil)
+	var read methods.WorkspaceReadOutput
+	call(files+"read", path("hello.txt"), &read)
+	require.Equal(t, "server content\n", read.Content)
+	var tree methods.WorkspaceListOutput
+	call(files+"list", path("."), &tree)
+	require.Contains(t, tree.Entries, methods.WorkspaceEntry{Kind: "file", Path: filepath.Join(root, "hello.txt"), RelativePath: "hello.txt"})
+	select {
+	case change := <-p.workspaceChanges:
+		require.NotEmpty(t, change.Changes)
+	case <-ctx.Done():
+		require.NoError(t, ctx.Err())
+	}
+	call(files+"unwatch", transportObject{"root": root}, nil)
+	var status methods.GitStatusOutput
+	call(methods.GitStatusMethod, methods.GitStatusParams{Path: root}, &status)
+	require.True(t, status.IsRepo)
+	var diff methods.GitDiffFileOutput
+	call(methods.GitDiffFileMethod, methods.GitDiffFileParams{Path: root, File: "hello.txt", Untracked: true}, &diff)
+	require.Contains(t, diff.Patch, "+server content")
+	search := func() []methods.SearchFile {
+		var matches methods.SearchFilesOutput
+		params := methods.SearchFilesParams{Query: "renamed", Workspaces: []methods.SearchFilesWorkspaceFolder{{Name: "project", Path: root}}}
+		call(params.MethodName(), params, &matches)
+		return matches.Files
+	}
+	require.Empty(t, search())
+	call(files+"move", transportObject{"root": root, "path": "hello.txt", "destination": "renamed"}, nil)
+	matches := search()
+	require.Len(t, matches, 1)
+	require.Equal(t, "renamed", matches[0].Name.Value)
+	var trash methods.WorkspaceTrashOutput
+	call(files+"trash", path("renamed"), &trash)
+	require.FileExists(t, trash.RecoveryPath)
+	require.NoFileExists(t, filepath.Join(root, "renamed"))
+	require.NoError(t, os.Symlink(parent, filepath.Join(root, "outside")))
+	for _, name := range []string{"../agents.json", "outside/agents.json"} {
+		require.Error(t, p.conn.Call(ctx, files+"read", path(name), nil))
+		require.Error(t, p.conn.Call(ctx, files+"write", transportObject{"root": root, "path": name, "content": "blocked"}, nil))
+	}
+	var rpcErr *rpc.Error
+	require.ErrorAs(t, p.conn.Call(ctx, files+"newMethod", path("."), nil), &rpcErr)
+	require.EqualValues(t, -32601, rpcErr.Code)
+	require.ErrorAs(t, p.conn.Call(ctx, files+"read", transportObject{"root": 123}, nil), &rpcErr)
+	require.EqualValues(t, -32602, rpcErr.Code)
+	var created methods.RemoteTerminalCreateOutput
+	call(methods.RemoteTerminalCreateMethod, methods.RemoteTerminalCreateParams{Cwd: root}, &created)
+	id := created.Tab.ID
+	call(methods.RemoteTerminalWriteMethod, methods.RemoteTerminalWriteParams{TerminalID: id, Data: "echo \"$CAMBER_TEST_SERVER_MARKER\"\n"}, nil)
+	var output strings.Builder
+	for !strings.Contains(output.String(), os.Getenv("CAMBER_TEST_SERVER_MARKER")) {
+		select {
+		case write := <-p.terminalWrites:
+			require.Equal(t, id, write.TerminalID)
+			output.WriteString(write.Data)
+		case <-ctx.Done():
+			require.NoError(t, ctx.Err())
+		}
+	}
+	require.NoError(t, p.conn.Close())
+	p, _ = dial()
+	var attached methods.RemoteTerminalAttachOutput
+	call(methods.RemoteTerminalAttachMethod, methods.RemoteTerminalAttachParams{Sessions: []methods.RemoteTerminalAttachSession{{TerminalID: id}}}, &attached)
+	require.Len(t, attached.Sessions, 1)
+	require.True(t, attached.Sessions[0].Alive)
+	require.Contains(t, attached.Sessions[0].Data, os.Getenv("CAMBER_TEST_SERVER_MARKER"))
+	call(methods.RemoteTerminalDeleteMethod, methods.RemoteTerminalDeleteParams{TerminalID: id}, nil)
+	return p
 }

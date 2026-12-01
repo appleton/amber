@@ -94,9 +94,19 @@
       event.preventDefault();
     };
 
+    const handleClientFiles = (event: Event) => {
+      if (!enabled || event.defaultPrevented || !(event instanceof CustomEvent) || !get(editor))
+        return;
+      const files: unknown = event.detail;
+      if (!Array.isArray(files) || !files.every((file) => file instanceof File)) return;
+      event.preventDefault();
+      void attachFiles(files);
+    };
+    window.addEventListener("camber:desktop-client-files", handleClientFiles);
     window.addEventListener("paste", handlePaste, { capture: true });
     window.addEventListener(DESKTOP_IMAGE_ATTACHMENT_EVENT, handleImageAttachment);
     return () => {
+      window.removeEventListener("camber:desktop-client-files", handleClientFiles);
       window.removeEventListener("paste", handlePaste, { capture: true });
       window.removeEventListener(DESKTOP_IMAGE_ATTACHMENT_EVENT, handleImageAttachment);
     };
@@ -107,7 +117,10 @@
     if (files.length === 0) return;
 
     event.preventDefault();
+    await attachFiles(files);
+  }
 
+  async function attachFiles(files: File[]) {
     const seen = new Set(pastedAttachments.map((attachment) => attachment.fingerprint));
 
     for (const file of files) {

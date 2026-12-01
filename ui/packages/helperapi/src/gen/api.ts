@@ -129,10 +129,27 @@ import type {
   MCPServersUpsertOutput,
   MCPServersUpsertParams,
   MCPSettingsResponse,
+  RemoteTerminalCreateOutput,
+  RemoteTerminalCreateParams,
   SearchFilesOutput,
   SearchFilesParams,
   UpsertSecretOutput,
   UpsertSecretParams,
+  WorkspaceCreateParams,
+  WorkspaceExistsOutput,
+  WorkspaceExistsParams,
+  WorkspaceListOutput,
+  WorkspaceListParams,
+  WorkspaceMoveParams,
+  WorkspaceMutationOutput,
+  WorkspaceReadOutput,
+  WorkspaceReadParams,
+  WorkspaceTrashOutput,
+  WorkspaceTrashParams,
+  WorkspaceUnwatchParams,
+  WorkspaceUploadParams,
+  WorkspaceWatchParams,
+  WorkspaceWriteParams,
 } from "./schemas";
 
 // https://stackoverflow.com/questions/49579094/typescript-conditional-types-filter-out-readonly-properties-pick-only-requir/49579497#49579497
@@ -938,6 +955,17 @@ export const camberMcpServersUpsert = async (
   );
 };
 /**
+ * Spawn a helper-side PTY for a remote client in the given worktree
+ */
+export const camberRemoteTerminalCreate = async (
+  remoteTerminalCreateParams: NonReadonly<RemoteTerminalCreateParams>,
+): Promise<RemoteTerminalCreateOutput> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/remoteTerminal/create"),
+    remoteTerminalCreateParams,
+  );
+};
+/**
  * searches workspace and filesystem paths for the file picker
  */
 export const camberSearchFiles = async (
@@ -952,4 +980,84 @@ export const camberUpsertSecret = async (
   upsertSecretParams: NonReadonly<UpsertSecretParams>,
 ): Promise<UpsertSecretOutput> => {
   return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/upsertSecret"), upsertSecretParams);
+};
+export const camberWorkspaceFilesCreate = async (
+  workspaceCreateParams: NonReadonly<WorkspaceCreateParams>,
+): Promise<WorkspaceMutationOutput> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/workspaceFiles/create"),
+    workspaceCreateParams,
+  );
+};
+export const camberWorkspaceFilesExists = async (
+  workspaceExistsParams: NonReadonly<WorkspaceExistsParams>,
+): Promise<WorkspaceExistsOutput> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/workspaceFiles/exists"),
+    workspaceExistsParams,
+  );
+};
+export const camberWorkspaceFilesList = async (
+  workspaceListParams: NonReadonly<WorkspaceListParams>,
+): Promise<WorkspaceListOutput> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/workspaceFiles/list"),
+    workspaceListParams,
+  );
+};
+export const camberWorkspaceFilesMove = async (
+  workspaceMoveParams: NonReadonly<WorkspaceMoveParams>,
+): Promise<WorkspaceMutationOutput> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/workspaceFiles/move"),
+    workspaceMoveParams,
+  );
+};
+export const camberWorkspaceFilesRead = async (
+  workspaceReadParams: NonReadonly<WorkspaceReadParams>,
+): Promise<WorkspaceReadOutput> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/workspaceFiles/read"),
+    workspaceReadParams,
+  );
+};
+export const camberWorkspaceFilesTrash = async (
+  workspaceTrashParams: NonReadonly<WorkspaceTrashParams>,
+): Promise<WorkspaceTrashOutput> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/workspaceFiles/trash"),
+    workspaceTrashParams,
+  );
+};
+export const camberWorkspaceFilesUnwatch = async (
+  workspaceUnwatchParams: NonReadonly<WorkspaceUnwatchParams>,
+): Promise<WorkspaceMutationOutput> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/workspaceFiles/unwatch"),
+    workspaceUnwatchParams,
+  );
+};
+export const camberWorkspaceFilesUpload = async (
+  workspaceUploadParams: NonReadonly<WorkspaceUploadParams>,
+): Promise<WorkspaceMutationOutput> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/workspaceFiles/upload"),
+    workspaceUploadParams,
+  );
+};
+export const camberWorkspaceFilesWatch = async (
+  workspaceWatchParams: NonReadonly<WorkspaceWatchParams>,
+): Promise<WorkspaceMutationOutput> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/workspaceFiles/watch"),
+    workspaceWatchParams,
+  );
+};
+export const camberWorkspaceFilesWrite = async (
+  workspaceWriteParams: NonReadonly<WorkspaceWriteParams>,
+): Promise<WorkspaceMutationOutput> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/workspaceFiles/write"),
+    workspaceWriteParams,
+  );
 };

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,7 @@ const (
 	// so this allows well over 20 minutes of speech.
 	maxAudioBytes = 48 << 20
 
+	linuxUnavailableReason     = "voice input is unavailable on Linux"
 	whisperServerMissingReason = "whisper-server (whisper.cpp) was not found; install it with `brew install whisper-cpp` or set CAMBER_WHISPER_SERVER to the binary"
 )
 
@@ -224,7 +226,10 @@ func (s *Server) state() (methods.VoiceInputState, error) {
 		Models:          s.models(modelsDir, selected),
 		Runtime:         methods.VoiceInputRuntimeStopped,
 	}
-	if _, ok := whisperServerPath(); ok {
+	if runtime.GOOS == "linux" {
+		state.UnavailableReason = linuxUnavailableReason
+		state.Runtime = methods.VoiceInputRuntimeUnavailable
+	} else if _, ok := whisperServerPath(); ok {
 		state.Supported = true
 	} else {
 		state.UnavailableReason = whisperServerMissingReason

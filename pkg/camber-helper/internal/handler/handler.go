@@ -42,6 +42,7 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteterminal"
 	secretshandler "github.com/appleton/camber/pkg/camber-helper/internal/handler/secrets"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/voiceinput"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/workspacefiles"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 	"github.com/appleton/camber/pkg/workspace/ignore"
 )
@@ -91,6 +92,7 @@ type CamberHandler struct {
 	remoteHub    *remoteaccess.Hub
 	remoteAccess *remoteaccess.Server
 	serveOptions *ServeOptions
+	daemon       bool
 	tcpTransport bool
 
 	desktopOwned atomic.Pointer[desktopConversations]
@@ -139,7 +141,11 @@ func New() *CamberHandler {
 // Passing nil selects ordinary desktop remote-access setup.
 func NewWithOptions(options *ServeOptions) *CamberHandler {
 	handler := newHandlerBaseState()
-	handler.serveOptions = options
+	if options != nil && options.Daemon {
+		handler.daemon = true
+	} else {
+		handler.serveOptions = options
+	}
 
 	// Note: potentially we could switch over to golsp's LSP handler, and drop glsp. glsp was
 	// used before we vendored the golsp code
@@ -629,7 +635,7 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 		"notifies every surface that the agent server store changed")
 
 	setupConversation(handler)
-	if options == nil {
+	if handler.serveOptions == nil {
 		setupRemoteAccess(handler)
 	}
 	setupRemoteTerminal(handler)
@@ -813,6 +819,13 @@ func (h *CamberHandler) Handle(req *glsp.Context) (r any, validMethod bool, vali
 // remoteaccess server enforces its method allowlist before calling this;
 // originID keeps fan-out from echoing traffic back to the originator.
 func (h *CamberHandler) HandleRemote(originID string, req *glsp.Context) (any, bool, bool, error) {
+	if h.daemon {
+		req.Call = daemonHostCall
+		switch req.Method {
+		case "camber/mcpOAuthInitiate", "camber/mcpServers/authenticate":
+			return nil, true, true, conversationError(methods.ConversationReasonUnsupported)
+		}
+	}
 	if h.remoteHub != nil {
 		req.Notify = h.remoteHub.WrapNotify(originID, req.Notify)
 	}
@@ -833,7 +846,7 @@ func (h *CamberHandler) handleCore(req *glsp.Context, originID string) (r any, v
 	// Conversation subscriptions and commands use the authenticated transport origin.
 	ctx = methods.WithClientOrigin(ctx, originID)
 
-	// starts off nil
+	workspace := workspacefiles.FromContext(req.Context)
 	req.Context = ctx
 	start := time.Now()
 
@@ -880,6 +893,16 @@ func (h *CamberHandler) handleCore(req *glsp.Context, originID string) (r any, v
 		}
 	}
 
+	if workspace != nil && strings.HasPrefix(req.Method, methods.WorkspaceFilesPrefix) {
+		result, err := workspace.Call(ctx, req.Method, req.Params)
+		if err == nil {
+			switch strings.TrimPrefix(req.Method, methods.WorkspaceFilesPrefix) {
+			case "create", "move", "trash", "upload", "watch", "write":
+				h.fileSearchHandler.Invalidate()
+			}
+		}
+		return result, !errors.Is(err, workspacefiles.ErrUnknownMethod), !errors.Is(err, workspacefiles.ErrInvalidParams), err
+	}
 	if mode := h.desktopOwned.Load(); mode != nil {
 		if handled, result, err := h.handleDesktopConversation(ctx, mode, req, originID); handled {
 			return result, true, !isInvalidParams(err), err

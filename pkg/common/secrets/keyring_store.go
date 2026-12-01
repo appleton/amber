@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/zalando/go-keyring"
 )
@@ -14,7 +15,19 @@ import (
 // Keychain operations may involve platform daemons, prompts, and storage constraints.
 type KeyringStore[K ~string, T any] struct {
 	service string
+	files   *encryptedFiles
 	codec   keyringValueCodec[T]
+}
+
+// The headless daemon explicitly supplies a private directory. Avoid switching
+// stores on transient keychain failures, which would hide existing credentials.
+const fileStoreDirEnv = "CAMBER_SECRET_STORE_DIR"
+
+func configuredFiles() *encryptedFiles {
+	if dir := os.Getenv(fileStoreDirEnv); dir != "" {
+		return &encryptedFiles{dir: dir}
+	}
+	return nil
 }
 
 // NewKeyringStore creates a store that JSON-marshals/unmarshals values on write/read.
@@ -24,6 +37,7 @@ type KeyringStore[K ~string, T any] struct {
 func NewKeyringStore[K ~string, T any](service string) *KeyringStore[K, T] {
 	return &KeyringStore[K, T]{
 		service: service,
+		files:   configuredFiles(),
 		codec:   newJSONKeyringValueCodec[T](),
 	}
 }
@@ -34,6 +48,7 @@ func NewKeyringStore[K ~string, T any](service string) *KeyringStore[K, T] {
 func NewRawStringKeyringStore[K ~string](service string) *KeyringStore[K, string] {
 	return &KeyringStore[K, string]{
 		service: service,
+		files:   configuredFiles(),
 		codec:   newRawStringKeyringValueCodec(),
 	}
 }
@@ -43,9 +58,14 @@ func (k *KeyringStore[K, T]) Load(ctx context.Context, key K) (*T, error) {
 		return nil, err
 	}
 
-	data, err := runWithContext(ctx, func() (string, error) {
-		return keyring.Get(k.service, string(key))
-	})
+	var data string
+	var err error
+	if k.files != nil {
+		data, err = k.files.get(ctx, k.service, string(key))
+	} else {
+		data, err = runWithContext(ctx, func() (string, error) { return keyring.Get(k.service, string(key)) })
+	}
+
 	if err != nil {
 		if errors.Is(err, keyring.ErrNotFound) {
 			return nil, nil
@@ -71,9 +91,11 @@ func (k *KeyringStore[K, T]) Save(ctx context.Context, key K, value *T) error {
 		return err
 	}
 
-	_, err = runWithContext(ctx, func() (struct{}, error) {
-		return struct{}{}, keyring.Set(k.service, string(key), string(data))
-	})
+	if k.files != nil {
+		err = k.files.set(ctx, k.service, string(key), data)
+	} else {
+		_, err = runWithContext(ctx, func() (struct{}, error) { return struct{}{}, keyring.Set(k.service, string(key), data) })
+	}
 	if err != nil {
 		return fmt.Errorf("failed to save secrets to keyring: %w", err)
 	}
@@ -121,9 +143,12 @@ func (k *KeyringStore[K, T]) Delete(ctx context.Context, key K) error {
 		return err
 	}
 
-	_, err := runWithContext(ctx, func() (struct{}, error) {
-		return struct{}{}, keyring.Delete(k.service, string(key))
-	})
+	var err error
+	if k.files != nil {
+		err = k.files.remove(ctx, k.service, string(key))
+	} else {
+		_, err = runWithContext(ctx, func() (struct{}, error) { return struct{}{}, keyring.Delete(k.service, string(key)) })
+	}
 	if err != nil {
 		if errors.Is(err, keyring.ErrNotFound) {
 			return nil

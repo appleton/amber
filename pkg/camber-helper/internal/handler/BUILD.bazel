@@ -66,6 +66,7 @@ go_library(
         "//pkg/camber-helper/internal/lsptypes",
         "//pkg/camber-helper/internal/mcp",
         "//pkg/camber-helper/logging",
+        "//pkg/camber-helper/internal/handler/workspacefiles",
         "//pkg/camber-helper/methods",
         "//pkg/workspace/ignore",
         "@com_github_coder_acp_go_sdk//:acp-go-sdk",

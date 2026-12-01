@@ -56,10 +56,10 @@ type terminal struct {
 	createdAt    string
 	worktreePath string
 
-	mu         sync.Mutex
-	ptmx       *os.File
-	cmd        *exec.Cmd
-	subscriber string
+	mu          sync.Mutex
+	ptmx        *os.File
+	cmd         *exec.Cmd
+	subscribers map[string]struct{}
 	// buf retains the trailing output; bufStart is the absolute byte offset
 	// of buf[0] and seq the offset just past the end. utf8Tail holds back an
 	// incomplete multi-byte sequence split across PTY reads so every emitted
@@ -87,6 +87,7 @@ func (m *Manager) Create(origin string, params methods.RemoteTerminalCreateParam
 	}
 
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	if len(m.terminals) >= maxTerminals {
 		// Exited terminals are only kept around for attach/exit-code display;
 		// evict them before refusing a new shell.
@@ -100,10 +101,8 @@ func (m *Manager) Create(origin string, params methods.RemoteTerminalCreateParam
 		}
 	}
 	if len(m.terminals) >= maxTerminals {
-		m.mu.Unlock()
 		return methods.RemoteTerminalTab{}, fmt.Errorf("remoteterminal: too many terminals (max %d)", maxTerminals)
 	}
-	m.mu.Unlock()
 
 	shell := loginShell()
 	var cmd *exec.Cmd
@@ -131,20 +130,22 @@ func (m *Manager) Create(origin string, params methods.RemoteTerminalCreateParam
 		return methods.RemoteTerminalTab{}, fmt.Errorf("remoteterminal: start shell: %w", err)
 	}
 
+	worktreePath := params.WorktreePath
+	if worktreePath == "" {
+		worktreePath = params.Cwd
+	}
 	t := &terminal{
 		id:           uuid.NewString(),
 		cwd:          params.Cwd,
-		worktreePath: params.Cwd,
+		worktreePath: worktreePath,
 		title:        filepath.Base(params.Cwd),
 		createdAt:    time.Now().UTC().Format(time.RFC3339),
 		ptmx:         ptmx,
 		cmd:          cmd,
-		subscriber:   origin,
+		subscribers:  map[string]struct{}{origin: {}},
 	}
 
-	m.mu.Lock()
 	m.terminals[t.id] = t
-	m.mu.Unlock()
 
 	go m.readLoop(t)
 	return t.tab(), nil
@@ -270,7 +271,7 @@ func (m *Manager) Attach(origin string, sessions []methods.RemoteTerminalAttachS
 			continue
 		}
 		t.mu.Lock()
-		t.subscriber = origin
+		t.subscribers[origin] = struct{}{}
 		result := methods.RemoteTerminalAttachResult{
 			TerminalID: s.TerminalID,
 			Alive:      true,
@@ -290,6 +291,17 @@ func (m *Manager) Attach(origin string, sessions []methods.RemoteTerminalAttachS
 		results = append(results, result)
 	}
 	return results
+}
+
+// Detach drops socket subscriptions without affecting PTY lifetime or replay.
+func (m *Manager) Detach(origin string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, t := range m.terminals {
+		t.mu.Lock()
+		delete(t.subscribers, origin)
+		t.mu.Unlock()
+	}
 }
 
 // Close kills every terminal; used on helper shutdown.
@@ -343,14 +355,14 @@ func (m *Manager) readLoop(t *terminal) {
 	t.mu.Lock()
 	t.exited = true
 	t.exitCode = &exitCode
-	subscriber := t.subscriber
 	_ = t.ptmx.Close()
-	t.mu.Unlock()
-
-	m.notify(subscriber, methods.RemoteTerminalDidExitMethod, methods.RemoteTerminalDidExitParams{
-		TerminalID: t.id,
-		ExitCode:   &exitCode,
-	})
+	defer t.mu.Unlock()
+	for subscriber := range t.subscribers {
+		m.notify(subscriber, methods.RemoteTerminalDidExitMethod, methods.RemoteTerminalDidExitParams{
+			TerminalID: t.id,
+			ExitCode:   &exitCode,
+		})
+	}
 }
 
 func (m *Manager) appendAndEmit(t *terminal, raw []byte) {
@@ -367,7 +379,6 @@ func (m *Manager) appendAndEmit(t *terminal, raw []byte) {
 		t.buf = t.buf[trim:]
 		t.bufStart += int64(trim)
 	}
-	subscriber := t.subscriber
 	params := methods.RemoteTerminalDidWriteParams{
 		TerminalID: t.id,
 		Data:       string(data),
@@ -375,11 +386,15 @@ func (m *Manager) appendAndEmit(t *terminal, raw []byte) {
 	}
 	// Emit under the lock so per-terminal Seq ordering matches delivery order
 	// (the hub enqueue is non-blocking).
-	m.notify(subscriber, methods.RemoteTerminalDidWriteMethod, params)
+	for subscriber := range t.subscribers {
+		m.notify(subscriber, methods.RemoteTerminalDidWriteMethod, params)
+	}
 	t.mu.Unlock()
 }
 
 func (t *terminal) tab() methods.RemoteTerminalTab {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	return methods.RemoteTerminalTab{
 		ID:           t.id,
 		Title:        t.title,

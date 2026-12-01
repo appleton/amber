@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -17,6 +18,9 @@ const modelsDirPollInterval = 2 * time.Second
 // directory on macOS and re-registration as they come and go. Returns a stop
 // function for the handler's cleanup list.
 func (s *Server) WatchModelsDirectory() func() error {
+	if runtime.GOOS == "linux" {
+		return func() error { return nil }
+	}
 	return s.watchModelsDirectory(modelsDirPollInterval)
 }
 

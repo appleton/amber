@@ -37,6 +37,8 @@ import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
 
 import { logStartupDiagnostic } from "../startupDiagnostics";
+import { clipboardFiles } from "./clientFileImports";
+import { CompositeHost, RemoteActionUnavailable } from "./compositeHost";
 
 const WEBVIEW_RESPONSE_EVENT = "camber:desktop:webview-response";
 // Notification handlers are synchronous in the webview. If no response comes
@@ -239,6 +241,7 @@ export interface DesktopFileTreeContextMenuActionPayload {
 }
 
 export interface DesktopFileTreeContextMenuRequest {
+  canMove?: boolean;
   requestId: string;
   item: {
     kind: DesktopFileTreeEntry["kind"];
@@ -349,7 +352,11 @@ type WebviewResponsePayload = {
 
 export type WebviewResponseSender = (command: string, payload: WebviewResponsePayload) => void;
 
+// One native binding per document, including helpers imported directly by the file viewer.
+let remoteWorkspace: CompositeHost | undefined;
+
 export class DesktopHost {
+  private readonly composite?: CompositeHost;
   private fileIconDefinitionResolver?: (iconName: string) => Promise<string | undefined>;
   private readonly webviewReady: Promise<void>;
   private resolveReady!: () => void;
@@ -363,7 +370,22 @@ export class DesktopHost {
       requestId: string;
     }) => void,
   ) {
+    if (initialState.environment.isRemote === true) {
+      this.composite = new CompositeHost(this, {
+        homeDirectory: String(initialState.homeDirectory || "/"),
+        request: helperJsonRpc,
+        notify: helperJsonRpcNotify,
+        capability: () => this.getConversationCapability(),
+        emit: (command, args) =>
+          void this.callWebview(command, args).catch((error) => this.reportError(error)),
+        clipboardFiles,
+      });
+    }
+    remoteWorkspace = this.composite;
     signalConnection = (command, isCurrent) => {
+      if (command === "conversationResyncRequired" && isCurrent()) {
+        void this.composite?.reattach().catch((error) => this.reportError(error));
+      }
       const payload = command === "conversationDisconnected" ? [] : [{}];
       void this.callWebview(
         command,
@@ -380,6 +402,7 @@ export class DesktopHost {
   }
 
   async handleHostRequest(method: string, args: unknown[]): Promise<unknown> {
+    if (this.composite) return this.composite.handleHostRequest(method, args);
     const handler = (this as unknown as Record<string, unknown>)[method];
     if (typeof handler !== "function") return undefined;
     return await handler.apply(this, args);
@@ -583,6 +606,8 @@ export class DesktopHost {
   }
 
   async saveTextFile(options: SaveTextFileOptions): Promise<string | undefined> {
+    if (this.composite)
+      return (await invoke<string | null>("save_remote_text_export", { options })) ?? undefined;
     if (!(await this.nativeFilePanelIsSafe())) return undefined;
     const path = await save({
       title: options.title,
@@ -609,7 +634,7 @@ export class DesktopHost {
 
   ready(): void {
     this.resolveReady();
-    this.queueHelperConfigUpdate();
+    if (!this.composite) this.queueHelperConfigUpdate();
   }
 
   reportError(error: unknown): void {
@@ -704,8 +729,10 @@ export class DesktopHost {
     await openAssistantConfigWithOpener(openerId);
   }
 
-  async showDesktopFileTreeContextMenu(request: DesktopFileTreeContextMenuRequest): Promise<void> {
-    await showDesktopFileTreeContextMenu(request);
+  async showDesktopFileTreeContextMenu(
+    request: DesktopFileTreeContextMenuRequest,
+  ): Promise<"move" | void> {
+    return await showDesktopFileTreeContextMenu(request);
   }
 
   async showDesktopContextMenu(request: DesktopContextMenuRequest): Promise<string | null> {
@@ -906,6 +933,7 @@ export class DesktopHost {
   }
 
   async updateHelperConfig(): Promise<void> {
+    if (this.composite) throw new RemoteActionUnavailable("updateHelperConfig");
     // ACP-chat-only: the legacy auth/apiUrl/completion-model fields were removed
     // from the helper's RuntimeSettings, so we no longer send them.
     await helperJsonRpcNotify("workspace/didChangeConfiguration", {
@@ -958,6 +986,14 @@ export class DesktopHost {
     // Desktop-specific handling first; everything that forwards into the
     // webview as-is routes through the shared table so a new helper
     // notification needs one entry there instead of a case per host.
+    if (this.composite) {
+      if (isCurrent && !isCurrent()) return;
+      if (this.composite.terminals.notification(method, params)) return;
+      if (method === "camber/workspaceFiles/didChange") {
+        window.dispatchEvent(new CustomEvent(DESKTOP_FILE_TREE_CHANGED_EVENT, { detail: params }));
+        return;
+      }
+    }
     switch (method) {
       case "camber/conversation/didAppend":
       case "camber/primary/resync":
@@ -1122,6 +1158,15 @@ function scheduleBridgeReconnect(): void {
   }, 1000);
 }
 
+export function retireBridge(endpoint: string): void {
+  if (primaryBridge?.endpoint !== endpoint || documentRetired) return;
+  bridgeRetired = true;
+  bridgeStartupError = { message: "Conversation helper disconnected" };
+  primaryBridge = null;
+  signalConnection("conversationDisconnected", () => bridgeRetired && !documentRetired);
+  scheduleBridgeReconnect();
+}
+
 function closeConversationDocument(): void {
   documentRetired = true;
   window.clearTimeout(reconnectTimer);
@@ -1159,29 +1204,36 @@ export async function markHelperNotificationBridgeReady(
     window.addEventListener("pagehide", closeConversationDocument, { once: true });
     // Tauri binds this channel to the actual invoking webview. Its callback
     // and the native endpoint both belong to this document generation.
+    let pending: HelperJsonRpcNotificationBatchEvent | undefined;
+    function applyBatch(batch: HelperJsonRpcNotificationBatchEvent) {
+      const current = bridge;
+      if (!current || primaryBridge !== current) return;
+      void applyPrivateBatch(batch, () => primaryBridge === current)
+        .then(
+          (result) => result.applied,
+          () => 0,
+        )
+        .then((applied) =>
+          invoke("helper_jsonrpc_notification_batch_ack", {
+            id: batch.id,
+            endpoint: current.endpoint,
+            applied,
+          }),
+        )
+        .catch((error) => console.warn("Unable to acknowledge conversation delivery", error));
+    }
     const channel = new Channel<HelperJsonRpcNotificationBatchEvent | { closed: true }>(
       (payload) => {
         if ("closed" in payload) {
           closed = true;
-          if (!bridge || primaryBridge !== bridge) return;
-          bridgeRetired = true;
-          bridgeStartupError = { message: "Conversation helper disconnected" };
-          primaryBridge = null;
-          signalConnection("conversationDisconnected", () => bridgeRetired && !documentRetired);
-          scheduleBridgeReconnect();
-          return;
+          if (bridge) retireBridge(bridge.endpoint);
+        } else if (!bridge) {
+          // Native sends at most one unacknowledged batch. Its channel callback
+          // can run before the bind command's response arrives in the webview.
+          pending = payload;
+        } else {
+          applyBatch(payload);
         }
-        if (!bridge || primaryBridge !== bridge) return;
-        const { endpoint } = bridge;
-        void applyPrivateBatch(payload, () => primaryBridge === bridge)
-          .then(
-            (result) => result.applied,
-            () => 0,
-          )
-          .then((applied) =>
-            invoke("helper_jsonrpc_notification_batch_ack", { id: payload.id, endpoint, applied }),
-          )
-          .catch((error) => console.warn("Unable to acknowledge conversation delivery", error));
       },
     );
     bridge = await invoke<PrimaryConversationBridge>("helper_jsonrpc_notification_bridge_ready", {
@@ -1201,6 +1253,7 @@ export async function markHelperNotificationBridgeReady(
     bridgeStartupError = undefined;
     primaryBridge = bridge;
     negotiatedStoreId = bridge.capability.storeId;
+    if (pending) applyBatch(pending);
     if (reattached) signalConnection("conversationResyncRequired", () => primaryBridge === bridge);
     return bridge.capability;
   } catch (error) {
@@ -1349,10 +1402,17 @@ export async function openPathWithOpener(
   line?: number,
   column?: number,
 ): Promise<void> {
+  if (remoteWorkspace) {
+    await remoteWorkspace.handleHostRequest("openPathWithOpener", [path, openerId, line, column]);
+    return;
+  }
   await invoke("open_path_with_opener", { path, openerId, line, column });
 }
 
 export async function openAssistantConfigWithOpener(openerId: string): Promise<void> {
+  if (remoteWorkspace) {
+    throw new RemoteActionUnavailable("openAssistantConfigWithOpener");
+  }
   await invoke("open_assistant_config_with_opener", { openerId });
 }
 
@@ -1436,6 +1496,7 @@ async function showDesktopSystemContextMenu(
  * icon cannot be encoded.
  */
 export async function fileIconDataUri(path: string): Promise<string | undefined> {
+  if (remoteWorkspace) throw new RemoteActionUnavailable("fileIconDataUri");
   const base64 = await invoke<string | null>("file_icon_png", { path });
   return base64 ? `data:image/png;base64,${base64}` : undefined;
 }
@@ -1464,13 +1525,27 @@ function tauriMenuItemsForDesktopSystemContextMenu(
 
 export async function showDesktopFileTreeContextMenu(
   request: DesktopFileTreeContextMenuRequest,
-): Promise<void> {
+): Promise<"move" | void> {
   const pasteboardHasFiles = desktopFileTreeContextMenuNeedsPasteboard(request)
     ? await fileUrlPasteboardHasFiles()
     : false;
   const fileTreeSpec = buildDesktopFileTreeContextMenuSpec(request, pasteboardHasFiles);
-  const genericItems = fileTreeSpecToGenericSpec(fileTreeSpec);
+  const genericItems = fileTreeSpecToGenericSpec(
+    remoteWorkspace
+      ? fileTreeSpec.filter(
+          (item) =>
+            item.kind !== "submenu" &&
+            !(
+              item.kind === "action" &&
+              ["cut", "copy", "openWith", "revealInFinder"].includes(item.action)
+            ),
+        )
+      : fileTreeSpec,
+  );
 
+  if (remoteWorkspace && request.canMove) {
+    genericItems.push({ kind: "action", id: "move", label: "Rename or Move…" });
+  }
   const selected = await showDesktopContextMenu({
     position: request.position,
     // This path builds its request directly (it does not go through the
@@ -1479,6 +1554,7 @@ export async function showDesktopFileTreeContextMenu(
     items: genericItems,
   });
   if (selected === null) return;
+  if (selected === "move" && remoteWorkspace && request.canMove) return "move";
 
   const decoded = decodeFileTreeActionId(selected);
   window.dispatchEvent(
@@ -1494,6 +1570,10 @@ export async function fileUrlPasteboardHasFiles(): Promise<boolean> {
 }
 
 export async function revealPathInFinder(path: string): Promise<void> {
+  if (remoteWorkspace) {
+    await remoteWorkspace.handleHostRequest("revealPathInFinder", [path]);
+    return;
+  }
   await invoke("reveal_path_in_finder", { path });
 }
 
@@ -1501,10 +1581,17 @@ export async function writeFileUrlToPasteboard(
   path: string,
   operation: DesktopFilePasteboardOperation,
 ): Promise<void> {
+  if (remoteWorkspace) {
+    throw new RemoteActionUnavailable("writeFileUrlToPasteboard");
+  }
   await invoke("write_file_url_to_pasteboard", { path, operation });
 }
 
 export async function writeImageToPasteboard(path: string): Promise<void> {
+  if (remoteWorkspace) {
+    await remoteWorkspace.handleHostRequest("writeImageToPasteboard", [path]);
+    return;
+  }
   await invoke("write_image_to_pasteboard", { path });
 }
 
@@ -1524,12 +1611,20 @@ export async function writeToClipboard(text: string): Promise<void> {
 }
 
 export async function trashPath(path: string): Promise<void> {
+  if (remoteWorkspace) {
+    await remoteWorkspace.handleHostRequest("trashPath", [path]);
+    return;
+  }
   await invoke("trash_path", { path });
 }
 
 export async function pasteFilesIntoDirectory(
   destination: string,
 ): Promise<DesktopFilePasteResult> {
+  if (remoteWorkspace)
+    return (await remoteWorkspace.handleHostRequest("pasteFilesIntoDirectory", [
+      destination,
+    ])) as DesktopFilePasteResult;
   return await invoke("paste_files_into_directory", { destination });
 }
 
@@ -1537,6 +1632,11 @@ export async function listDirectoryTree(
   path: string,
   includeGitIgnored = false,
 ): Promise<DesktopFileTree> {
+  if (remoteWorkspace)
+    return (await remoteWorkspace.handleHostRequest("listDirectoryTree", [
+      path,
+      includeGitIgnored,
+    ])) as DesktopFileTree;
   return await invoke("list_directory_tree", { path, includeGitIgnored });
 }
 
@@ -1545,14 +1645,29 @@ export async function listDirectorySubtree(
   relativePath: string,
   includeGitIgnored = false,
 ): Promise<DesktopFileTree> {
+  if (remoteWorkspace)
+    return (await remoteWorkspace.handleHostRequest("listDirectorySubtree", [
+      rootPath,
+      relativePath,
+      includeGitIgnored,
+    ])) as DesktopFileTree;
   return await invoke("list_directory_subtree", { rootPath, relativePath, includeGitIgnored });
 }
 
 export async function readTextFile(path: string): Promise<DesktopTextFile> {
+  if (remoteWorkspace) {
+    const file = (await remoteWorkspace.handleHostRequest("getFileContents", [path])) as {
+      path: string;
+      content: string;
+    };
+    return { path: file.path, contents: file.content };
+  }
   return await invoke("read_text_file", { path });
 }
 
 export async function getImageFileData(path: string): Promise<ImageFileData | undefined> {
+  if (remoteWorkspace)
+    return (await remoteWorkspace.handleHostRequest("getImageFileData", [path])) as ImageFileData;
   return await invokeGetImageFileData(path);
 }
 

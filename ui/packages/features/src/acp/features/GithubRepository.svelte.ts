@@ -16,11 +16,17 @@ import {
   type GitHubWorktreeStatus,
 } from "@camber/helperapi";
 import { createContext } from "svelte";
+import { get } from "svelte/store";
 import {
   githubStatusCategory,
   type GitHubColorMode,
   type GitHubStatusCategory,
 } from "../github/githubStatus";
+import { appState } from "../hostAdapter";
+import {
+  DESKTOP_FILE_TREE_CHANGED_EVENT,
+  type DesktopFileTreeChangedEventDetail,
+} from "./DesktopGitChangesState.svelte";
 
 // How often we re-poll GitHub for the visible worktrees. The helper caches per
 // repo for 30s, so this interval mostly costs a cheap helper round-trip.
@@ -54,6 +60,21 @@ export class ACPGithubRepositoryWriter {
   private timer: ReturnType<typeof setInterval> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private focusHandler: (() => void) | null = null;
+  private readonly workspaceChanged = (event: Event) => {
+    const paths = this.getPaths();
+    const { changes } = (event as CustomEvent<DesktopFileTreeChangedEventDetail>).detail;
+    if (
+      changes?.some((change) =>
+        paths.some(
+          (root) =>
+            change.path === root ||
+            change.path === root + "/.git" ||
+            change.path?.startsWith(root + "/.git/"),
+        ),
+      )
+    )
+      void this.refresh();
+  };
   private inFlight = false;
   private retryEnabled = true;
   private retryAttempts = 0;
@@ -176,6 +197,8 @@ export class ACPGithubRepositoryWriter {
     if (typeof window !== "undefined" && this.focusHandler === null) {
       this.focusHandler = () => void this.refresh();
       window.addEventListener("focus", this.focusHandler);
+      if (get(appState).environment.isRemote)
+        window.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, this.workspaceChanged);
     }
   }
 
@@ -188,6 +211,7 @@ export class ACPGithubRepositoryWriter {
     }
     if (this.focusHandler !== null && typeof window !== "undefined") {
       window.removeEventListener("focus", this.focusHandler);
+      window.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, this.workspaceChanged);
       this.focusHandler = null;
     }
   }

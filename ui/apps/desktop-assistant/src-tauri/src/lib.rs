@@ -11,6 +11,7 @@ mod native_dialog;
 mod native_menu;
 mod native_quota_popover;
 mod navigation;
+mod remote;
 mod settings;
 mod shell_env;
 mod startup_timing;
@@ -25,7 +26,7 @@ mod window_chrome;
 mod window_corners;
 mod window_state;
 
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -55,8 +56,18 @@ pub fn run() {
             .plugin(window_state::plugin())
             .menu(settings::build_menu)
             .on_menu_event(|app, event| {
-                if event.id() == settings::OPEN_SETTINGS_MENU_ID {
-                    if let Err(err) = app.emit(settings::OPEN_SETTINGS_PANEL_EVENT, ()) {
+                let emit_command = |event| {
+                    let target = app
+                        .webview_windows()
+                        .into_values()
+                        .find(|w| w.is_focused().unwrap_or(false) && remote::is_remote(w.label()));
+                    let label = target.as_ref().map(|w| w.label()).unwrap_or("main");
+                    app.emit_to(tauri::EventTarget::webview_window(label), event, ())
+                };
+                if event.id() == remote::MENU_ID {
+                    let _ = emit_command("camber:open-remote-server");
+                } else if event.id() == settings::OPEN_SETTINGS_MENU_ID {
+                    if let Err(err) = emit_command(settings::OPEN_SETTINGS_PANEL_EVENT) {
                         eprintln!("failed to open settings panel: {err}");
                     }
                 } else if event.id() == settings::OPEN_HELPER_LOGS_MENU_ID {
@@ -68,19 +79,19 @@ pub fn run() {
                 {
                     settings::set_desktop_theme_preference_from_menu(app.clone(), theme_preference);
                 } else if event.id() == settings::NEW_CONVERSATION_MENU_ID {
-                    if let Err(err) = app.emit(settings::NEW_CONVERSATION_EVENT, ()) {
+                    if let Err(err) = emit_command(settings::NEW_CONVERSATION_EVENT) {
                         eprintln!("failed to emit new conversation command: {err}");
                     }
                 } else if event.id() == settings::NEW_PROJECT_MENU_ID {
-                    if let Err(err) = app.emit(settings::NEW_PROJECT_EVENT, ()) {
+                    if let Err(err) = emit_command(settings::NEW_PROJECT_EVENT) {
                         eprintln!("failed to emit new project command: {err}");
                     }
                 } else if event.id() == settings::OPEN_IN_IDE_MENU_ID {
-                    if let Err(err) = app.emit(settings::OPEN_IN_IDE_EVENT, ()) {
+                    if let Err(err) = emit_command(settings::OPEN_IN_IDE_EVENT) {
                         eprintln!("failed to emit open in IDE command: {err}");
                     }
                 } else if event.id() == settings::NEW_TAB_MENU_ID {
-                    if let Err(err) = app.emit(settings::NEW_TAB_EVENT, ()) {
+                    if let Err(err) = emit_command(settings::NEW_TAB_EVENT) {
                         eprintln!("failed to emit new tab command: {err}");
                     }
                 } else if event.id() == settings::CLOSE_TAB_MENU_ID {
@@ -88,51 +99,51 @@ pub fn run() {
                         eprintln!("failed to handle close shortcut: {err}");
                     }
                 } else if event.id() == settings::REOPEN_CLOSED_TAB_MENU_ID {
-                    if let Err(err) = app.emit(settings::REOPEN_CLOSED_TAB_EVENT, ()) {
+                    if let Err(err) = emit_command(settings::REOPEN_CLOSED_TAB_EVENT) {
                         eprintln!("failed to emit reopen closed tab command: {err}");
                     }
                 } else if event.id() == settings::SPLIT_RIGHT_MENU_ID {
-                    if let Err(err) = app.emit(settings::SPLIT_RIGHT_EVENT, ()) {
+                    if let Err(err) = emit_command(settings::SPLIT_RIGHT_EVENT) {
                         eprintln!("failed to emit split right command: {err}");
                     }
                 } else if event.id() == settings::SPLIT_DOWN_MENU_ID {
-                    if let Err(err) = app.emit(settings::SPLIT_DOWN_EVENT, ()) {
+                    if let Err(err) = emit_command(settings::SPLIT_DOWN_EVENT) {
                         eprintln!("failed to emit split down command: {err}");
                     }
                 } else if event.id() == settings::TOGGLE_LEFT_SIDEBAR_MENU_ID {
-                    if let Err(err) = app.emit(settings::TOGGLE_LEFT_SIDEBAR_EVENT, ()) {
+                    if let Err(err) = emit_command(settings::TOGGLE_LEFT_SIDEBAR_EVENT) {
                         eprintln!("failed to emit toggle left sidebar command: {err}");
                     }
                 } else if event.id() == settings::TOGGLE_RIGHT_SIDEBAR_MENU_ID {
-                    if let Err(err) = app.emit(settings::TOGGLE_RIGHT_SIDEBAR_EVENT, ()) {
+                    if let Err(err) = emit_command(settings::TOGGLE_RIGHT_SIDEBAR_EVENT) {
                         eprintln!("failed to emit toggle right sidebar command: {err}");
                     }
                 } else if event.id() == settings::TOGGLE_BOTTOM_PANEL_MENU_ID {
-                    if let Err(err) = app.emit(settings::TOGGLE_BOTTOM_PANEL_EVENT, ()) {
+                    if let Err(err) = emit_command(settings::TOGGLE_BOTTOM_PANEL_EVENT) {
                         eprintln!("failed to emit toggle bottom panel command: {err}");
                     }
                 } else if event.id() == settings::SELECT_PREVIOUS_TAB_MENU_ID {
-                    if let Err(err) = app.emit(settings::SELECT_PREVIOUS_TAB_EVENT, ()) {
+                    if let Err(err) = emit_command(settings::SELECT_PREVIOUS_TAB_EVENT) {
                         eprintln!("failed to emit select previous tab command: {err}");
                     }
                 } else if event.id() == settings::SELECT_NEXT_TAB_MENU_ID {
-                    if let Err(err) = app.emit(settings::SELECT_NEXT_TAB_EVENT, ()) {
+                    if let Err(err) = emit_command(settings::SELECT_NEXT_TAB_EVENT) {
                         eprintln!("failed to emit select next tab command: {err}");
                     }
                 } else if event.id() == settings::SAVE_LAYOUT_AS_DEFAULT_MENU_ID {
-                    if let Err(err) = app.emit(settings::SAVE_LAYOUT_AS_DEFAULT_EVENT, ()) {
+                    if let Err(err) = emit_command(settings::SAVE_LAYOUT_AS_DEFAULT_EVENT) {
                         eprintln!("failed to emit save layout as default command: {err}");
                     }
                 } else if event.id() == settings::NAVIGATE_BACK_MENU_ID {
-                    if let Err(err) = app.emit(settings::NAVIGATE_BACK_EVENT, ()) {
+                    if let Err(err) = emit_command(settings::NAVIGATE_BACK_EVENT) {
                         eprintln!("failed to emit navigate back command: {err}");
                     }
                 } else if event.id() == settings::NAVIGATE_FORWARD_MENU_ID {
-                    if let Err(err) = app.emit(settings::NAVIGATE_FORWARD_EVENT, ()) {
+                    if let Err(err) = emit_command(settings::NAVIGATE_FORWARD_EVENT) {
                         eprintln!("failed to emit navigate forward command: {err}");
                     }
                 } else if event.id() == settings::CHECK_FOR_UPDATES_MENU_ID {
-                    if let Err(err) = app.emit(settings::CHECK_FOR_UPDATES_EVENT, ()) {
+                    if let Err(err) = emit_command(settings::CHECK_FOR_UPDATES_EVENT) {
                         eprintln!("failed to emit check for updates command: {err}");
                     }
                 } else if event.id() == settings::CHANGELOG_MENU_ID {
@@ -150,81 +161,101 @@ pub fn run() {
         .plugin(tauri_plugin_screenshots::init())
         .plugin(tauri_plugin_shell::init())
         .manage(file_watcher::FileWatcherState::default())
+        .manage(remote::State::default())
         .manage(helper::HelperState::default())
         .manage(control::ControlState::default())
         .manage(terminal::TerminalState::default())
         .manage(updater::DesktopUpdaterState::default())
         .manage(window_corners::WindowCornerState::default())
-        .invoke_handler(tauri::generate_handler![
-            desktop_notification::cancel_clickable_notification,
-            desktop_notification::send_clickable_notification,
-            helper::helper_jsonrpc,
-            helper::helper_jsonrpc_notify,
-            helper::helper_jsonrpc_notification_batch_ack,
-            helper::helper_jsonrpc_notification_bridge_ready,
-            helper::helper_jsonrpc_respond,
-            helper::helper_logs,
-            helper::record_startup_diagnostic,
-            helper::restart_helper,
-            helper::restart_helper_debug,
-            helper::show_helper_logs,
-            native_dialog::show_confirm_dialog,
-            native_dialog::show_error_dialog,
-            native_menu::file_icon_png,
-            native_menu::show_native_menu,
-            native_quota_popover::close_native_quota_popover,
-            native_quota_popover::show_native_quota_popover,
-            native_quota_popover::update_native_quota_popover,
-            navigation::open_changelog,
-            navigation::open_third_party_licenses,
-            settings::get_desktop_settings,
-            settings::refresh_desktop_openers_cache,
-            settings::take_pending_update_announcement,
-            settings::set_desktop_theme_preference,
-            settings::set_desktop_chat_preferences,
-            settings::set_desktop_code_preferences,
-            settings::set_desktop_terminal_preferences,
-            settings::set_desktop_tool_activity,
-            settings::set_desktop_steer_with_enter,
-            settings::set_desktop_window_vibrancy,
-            settings::set_desktop_app_icon_tint,
-            settings::set_desktop_update_channel,
-            settings::set_desktop_auto_install_updates,
-            system_accent::get_system_accent_colors,
-            window_corners::get_desktop_window_corners,
-            bundle_guard::desktop_bundle_replaced,
-            updater::check_and_stage_desktop_update,
-            updater::install_staged_desktop_update,
-            updater::switch_desktop_to_stable,
-            settings::set_desktop_file_opener,
-            settings::set_navigation_menu_enabled,
-            settings::open_external_url,
-            settings::check_file_exists,
-            settings::write_text_file,
-            settings::open_file,
-            settings::open_assistant_config_with_opener,
-            settings::open_path_with_opener,
-            settings::read_text_file,
-            settings::list_directory_tree,
-            settings::list_directory_subtree,
-            settings::get_image_file_data,
-            file_tree_context_menu::file_url_pasteboard_has_files,
-            file_tree_context_menu::reveal_path_in_finder,
-            file_tree_context_menu::write_file_url_to_pasteboard,
-            file_tree_context_menu::write_text_to_pasteboard,
-            file_tree_context_menu::write_image_data_to_pasteboard,
-            file_tree_context_menu::write_image_to_pasteboard,
-            file_tree_context_menu::trash_path,
-            file_tree_context_menu::paste_files_into_directory,
-            terminal::list_assistant_terminals,
-            terminal::create_assistant_terminal,
-            terminal::write_assistant_terminal,
-            terminal::clear_assistant_terminal,
-            terminal::resize_assistant_terminal,
-            terminal::delete_assistant_terminal,
-            terminal::close_assistant_terminals_for_worktree,
-            terminal::close_assistant_terminals_for_project,
-        ])
+        .invoke_handler(|invoke| {
+            if remote::is_remote(invoke.message.webview_ref().label())
+                && remote::local_only(invoke.message.command())
+            {
+                invoke
+                    .resolver
+                    .reject("This operation requires a local window");
+                return true;
+            }
+            let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+                remote::export::save_remote_text_export,
+                remote::imports::read_clipboard_file_contents,
+                remote::imports::take_dropped_file_contents,
+                remote::list_remote_servers,
+                remote::enroll_remote_server,
+                remote::open_remote_server,
+                remote::remove_remote_server,
+                remote::remote_home_directory,
+                desktop_notification::cancel_clickable_notification,
+                desktop_notification::send_clickable_notification,
+                helper::helper_jsonrpc,
+                helper::helper_jsonrpc_notify,
+                helper::helper_jsonrpc_notification_batch_ack,
+                helper::helper_jsonrpc_notification_bridge_ready,
+                helper::helper_jsonrpc_respond,
+                helper::helper_logs,
+                helper::record_startup_diagnostic,
+                helper::restart_helper,
+                helper::restart_helper_debug,
+                helper::show_helper_logs,
+                native_dialog::show_confirm_dialog,
+                native_dialog::show_error_dialog,
+                native_menu::file_icon_png,
+                native_menu::show_native_menu,
+                native_quota_popover::close_native_quota_popover,
+                native_quota_popover::show_native_quota_popover,
+                native_quota_popover::update_native_quota_popover,
+                navigation::open_changelog,
+                navigation::open_third_party_licenses,
+                settings::get_desktop_settings,
+                settings::refresh_desktop_openers_cache,
+                settings::take_pending_update_announcement,
+                settings::set_desktop_theme_preference,
+                settings::set_desktop_chat_preferences,
+                settings::set_desktop_code_preferences,
+                settings::set_desktop_terminal_preferences,
+                settings::set_desktop_tool_activity,
+                settings::set_desktop_steer_with_enter,
+                settings::set_desktop_window_vibrancy,
+                settings::set_desktop_app_icon_tint,
+                settings::set_desktop_update_channel,
+                settings::set_desktop_auto_install_updates,
+                system_accent::get_system_accent_colors,
+                window_corners::get_desktop_window_corners,
+                bundle_guard::desktop_bundle_replaced,
+                updater::check_and_stage_desktop_update,
+                updater::install_staged_desktop_update,
+                updater::switch_desktop_to_stable,
+                settings::set_desktop_file_opener,
+                settings::set_navigation_menu_enabled,
+                settings::open_external_url,
+                settings::check_file_exists,
+                settings::write_text_file,
+                settings::open_file,
+                settings::open_assistant_config_with_opener,
+                settings::open_path_with_opener,
+                settings::read_text_file,
+                settings::list_directory_tree,
+                settings::list_directory_subtree,
+                settings::get_image_file_data,
+                file_tree_context_menu::file_url_pasteboard_has_files,
+                file_tree_context_menu::reveal_path_in_finder,
+                file_tree_context_menu::write_file_url_to_pasteboard,
+                file_tree_context_menu::write_text_to_pasteboard,
+                file_tree_context_menu::write_image_data_to_pasteboard,
+                file_tree_context_menu::write_image_to_pasteboard,
+                file_tree_context_menu::trash_path,
+                file_tree_context_menu::paste_files_into_directory,
+                terminal::list_assistant_terminals,
+                terminal::create_assistant_terminal,
+                terminal::write_assistant_terminal,
+                terminal::clear_assistant_terminal,
+                terminal::resize_assistant_terminal,
+                terminal::delete_assistant_terminal,
+                terminal::close_assistant_terminals_for_worktree,
+                terminal::close_assistant_terminals_for_project,
+            ];
+            dispatch(invoke)
+        })
         .setup(|app| {
             startup_timing::mark("native.setupBegin");
 

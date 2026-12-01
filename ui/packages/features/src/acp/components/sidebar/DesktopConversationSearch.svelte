@@ -72,7 +72,7 @@
   }
 
   interface NewTabSearchAction {
-    kind: DesktopNewTabKind;
+    kind: DesktopNewTabKind | "remoteServer";
     label: string;
     detail: string;
     icon: IconName;
@@ -159,6 +159,12 @@
       icon: "diff",
       aliases: ["git", "changes", "commit", "stage", "stash", "source control"],
     },
+    {
+      kind: "remoteServer",
+      label: "Open Remote Server…",
+      detail: "Connect a window to another Camber helper",
+      icon: "remote-access",
+    },
     // The legacy Review panel is soft-removed; the git-backed staging workflow
     // below replaces it. Restore this entry if the review panel comes back.
     // {
@@ -207,7 +213,8 @@
   let showFileSearchHint = $derived(isNewTabSearch && fileQuery === "");
   let resolvedNewTabActions = $derived.by(() =>
     NEW_TAB_ACTIONS.map((action) => {
-      const availability = newTabAvailability[action.kind];
+      const availability =
+        action.kind === "remoteServer" ? undefined : newTabAvailability[action.kind];
       return {
         ...action,
         disabled: availability?.disabled === true,
@@ -506,10 +513,14 @@
     return [path, displayPath, relativePath].filter(Boolean).join(" ");
   }
 
-  function openNewTab(kind: DesktopNewTabKind) {
+  function openNewTab(kind: NewTabSearchAction["kind"]) {
     const action = resolvedNewTabActions.find((candidate) => candidate.kind === kind);
     if (action?.disabled) return;
     closeSearch();
+    if (kind === "remoteServer") {
+      window.dispatchEvent(new Event("camber:open-remote-server"));
+      return;
+    }
     window.dispatchEvent(
       new CustomEvent(DESKTOP_NEW_TAB_EVENT, {
         detail: { kind },

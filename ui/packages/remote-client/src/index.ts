@@ -12,4 +12,5 @@ export {
   type RemoteHostCallbacks,
   type WebviewRPCListener,
 } from "./remoteHost";
+export { RemoteTerminals } from "./remoteTerminals";
 export { CONNECTION_LOST_MESSAGE, WsRpc, type WsRpcStatus } from "./wsRpc";

@@ -875,6 +875,13 @@ fn insert_file_menu<R: Runtime>(app_handle: &AppHandle<R>, menu: &Menu<R>) -> ta
         true,
         Some("CmdOrCtrl+Shift+O"),
     )?;
+    let remote = MenuItem::with_id(
+        app_handle,
+        crate::remote::MENU_ID,
+        "Open Remote Server…",
+        true,
+        None::<&str>,
+    )?;
     let open_in_ide = MenuItem::with_id(
         app_handle,
         OPEN_IN_IDE_MENU_ID,
@@ -890,6 +897,7 @@ fn insert_file_menu<R: Runtime>(app_handle: &AppHandle<R>, menu: &Menu<R>) -> ta
         file_menu.insert(&new_project, 1)?;
         file_menu.insert(&PredefinedMenuItem::separator(app_handle)?, 2)?;
         file_menu.insert(&open_in_ide, 3)?;
+        file_menu.insert(&remote, 4)?;
         return Ok(());
     }
 
@@ -902,6 +910,7 @@ fn insert_file_menu<R: Runtime>(app_handle: &AppHandle<R>, menu: &Menu<R>) -> ta
             &new_project,
             &PredefinedMenuItem::separator(app_handle)?,
             &open_in_ide,
+            &remote,
         ],
     )?;
 
@@ -2633,7 +2642,7 @@ fn should_open_with_default_app(path: &std::path::Path) -> bool {
     )
 }
 
-fn image_mime_type(path: &str) -> Option<&'static str> {
+pub(crate) fn image_mime_type(path: &str) -> Option<&'static str> {
     let file_path = validate_file_path(path).ok()?;
     match file_path
         .extension()

@@ -124,7 +124,25 @@ fn route_close_shortcut<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<
         .get_webview_window(MAIN_WINDOW_LABEL)
         .and_then(|window| window.ns_window().ok());
     if main_ns_window == Some(key_window.cast()) {
-        return app_handle.emit(crate::settings::CLOSE_TAB_EVENT, ());
+        return app_handle.emit_to(
+            tauri::EventTarget::webview_window(MAIN_WINDOW_LABEL),
+            crate::settings::CLOSE_TAB_EVENT,
+            (),
+        );
+    }
+
+    for window in app_handle
+        .webview_windows()
+        .into_values()
+        .filter(|w| crate::remote::is_remote(w.label()))
+    {
+        if window.ns_window().ok() == Some(key_window.cast()) {
+            return app_handle.emit_to(
+                tauri::EventTarget::webview_window(window.label()),
+                crate::settings::CLOSE_TAB_EVENT,
+                (),
+            );
+        }
     }
 
     // A secondary webview window (whose delegate routes this through the
@@ -142,9 +160,11 @@ fn route_close_shortcut<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<
         .into_values()
         .find(|window| window.is_focused().unwrap_or(false));
     match focused {
-        Some(window) if window.label() == MAIN_WINDOW_LABEL => {
-            app_handle.emit(crate::settings::CLOSE_TAB_EVENT, ())
-        }
+        Some(window) if window.label() == MAIN_WINDOW_LABEL => app_handle.emit_to(
+            tauri::EventTarget::webview_window(MAIN_WINDOW_LABEL),
+            crate::settings::CLOSE_TAB_EVENT,
+            (),
+        ),
         Some(window) => window.close(),
         None => Ok(()),
     }
@@ -223,7 +243,7 @@ fn focus_existing_window<R: Runtime>(
 /// app is frontmost. Requires the `macos-private-api` Cargo feature +
 /// `macOSPrivateApi: true` in tauri.conf.json.
 #[cfg(target_os = "macos")]
-fn vibrancy_effects_config() -> tauri::utils::config::WindowEffectsConfig {
+pub(crate) fn vibrancy_effects_config() -> tauri::utils::config::WindowEffectsConfig {
     use tauri::window::{Effect, EffectState, EffectsBuilder};
 
     EffectsBuilder::new()
@@ -238,18 +258,21 @@ fn vibrancy_effects_config() -> tauri::utils::config::WindowEffectsConfig {
 pub fn apply_window_vibrancy(app_handle: &tauri::AppHandle, enabled: bool) {
     use tauri::Manager;
 
-    let Some(window) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) else {
-        return;
-    };
-    if let Err(err) = window.set_effects(enabled.then(vibrancy_effects_config)) {
-        eprintln!("failed to update window vibrancy: {err}");
+    for window in app_handle
+        .webview_windows()
+        .into_values()
+        .filter(|w| w.label() == MAIN_WINDOW_LABEL || crate::remote::is_remote(w.label()))
+    {
+        if let Err(err) = window.set_effects(enabled.then(vibrancy_effects_config)) {
+            eprintln!("failed to update window vibrancy: {err}");
+        }
     }
 }
 
 #[cfg(not(target_os = "macos"))]
 pub fn apply_window_vibrancy(_app_handle: &tauri::AppHandle, _enabled: bool) {}
 
-fn is_allowed_navigation(url: &Url, dev_url: Option<&Url>) -> bool {
+pub(crate) fn is_allowed_navigation(url: &Url, dev_url: Option<&Url>) -> bool {
     // Tauri exempts its own isolation-frame URL before calling this handler.
     // about:blank/srcdoc are needed for opaque sandboxed visualization frames.
     is_app_url(url, dev_url)

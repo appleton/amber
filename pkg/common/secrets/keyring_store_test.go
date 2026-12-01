@@ -2,6 +2,9 @@ package secrets
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -17,7 +20,7 @@ type testSecrets struct {
 type testKey string
 
 func TestKeyringStore_SaveAndLoad(t *testing.T) {
-	keyring.MockInit()
+	useMockKeyring(t)
 	store := NewKeyringStore[testKey, testSecrets]("test-service")
 	ctx := context.Background()
 	secret := testSecrets{Token: "mytoken", Metadata: map[string]string{"name": "test"}}
@@ -32,7 +35,7 @@ func TestKeyringStore_SaveAndLoad(t *testing.T) {
 }
 
 func TestKeyringStore_LoadNotFound(t *testing.T) {
-	keyring.MockInit()
+	useMockKeyring(t)
 	store := NewKeyringStore[testKey, testSecrets]("test-service")
 	ctx := context.Background()
 
@@ -43,7 +46,7 @@ func TestKeyringStore_LoadNotFound(t *testing.T) {
 }
 
 func TestKeyringStore_Delete(t *testing.T) {
-	keyring.MockInit()
+	useMockKeyring(t)
 	store := NewKeyringStore[testKey, testSecrets]("test-service")
 	ctx := context.Background()
 	secret := testSecrets{Token: "mytoken", Metadata: map[string]string{"name": "test"}}
@@ -56,7 +59,7 @@ func TestKeyringStore_Delete(t *testing.T) {
 }
 
 func TestKeyringStore_DeleteNotFound(t *testing.T) {
-	keyring.MockInit()
+	useMockKeyring(t)
 	store := NewKeyringStore[testKey, testSecrets]("test-service")
 	ctx := context.Background()
 	secret := testSecrets{Token: "mytoken", Metadata: map[string]string{"name": "test"}}
@@ -67,7 +70,7 @@ func TestKeyringStore_DeleteNotFound(t *testing.T) {
 }
 
 func TestKeyringStore_Overwrite(t *testing.T) {
-	keyring.MockInit()
+	useMockKeyring(t)
 	store := NewKeyringStore[testKey, string]("string-service")
 	ctx := context.Background()
 	first, second := "first", "second"
@@ -81,7 +84,7 @@ func TestKeyringStore_Overwrite(t *testing.T) {
 }
 
 func TestKeyringStore_DifferentServices(t *testing.T) {
-	keyring.MockInit()
+	useMockKeyring(t)
 	stringStore := NewKeyringStore[testKey, string]("string-service")
 	testStore := NewKeyringStore[testKey, testSecrets]("test-service")
 
@@ -105,7 +108,7 @@ func TestKeyringStore_DifferentServices(t *testing.T) {
 }
 
 func TestKeyringStore_RawStringStore_SaveAndLoad(t *testing.T) {
-	keyring.MockInit()
+	useMockKeyring(t)
 	store := NewRawStringKeyringStore[testKey]("raw-string-service")
 	ctx := context.Background()
 	secret := "plain-text-value"
@@ -123,7 +126,7 @@ func TestKeyringStore_RawStringStore_SaveAndLoad(t *testing.T) {
 }
 
 func TestKeyringStore_RawStringStore_LoadJSONPayloadAsString(t *testing.T) {
-	keyring.MockInit()
+	useMockKeyring(t)
 	store := NewRawStringKeyringStore[testKey]("raw-string-service")
 	ctx := context.Background()
 
@@ -136,7 +139,7 @@ func TestKeyringStore_RawStringStore_LoadJSONPayloadAsString(t *testing.T) {
 }
 
 func TestKeyringStore_LoadMalformedSecret(t *testing.T) {
-	keyring.MockInit()
+	useMockKeyring(t)
 	store := NewKeyringStore[testKey, testSecrets]("test-service")
 	ctx := context.Background()
 
@@ -148,7 +151,7 @@ func TestKeyringStore_LoadMalformedSecret(t *testing.T) {
 }
 
 func TestKeyringStore_LoadCanceledContext(t *testing.T) {
-	keyring.MockInit()
+	useMockKeyring(t)
 	store := NewKeyringStore[testKey, testSecrets]("test-service")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -160,7 +163,7 @@ func TestKeyringStore_LoadCanceledContext(t *testing.T) {
 }
 
 func TestKeyringStore_SaveCanceledContext(t *testing.T) {
-	keyring.MockInit()
+	useMockKeyring(t)
 	store := NewKeyringStore[testKey, testSecrets]("test-service")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -176,7 +179,7 @@ func TestKeyringStore_SaveCanceledContext(t *testing.T) {
 }
 
 func TestKeyringStore_DeleteCanceledContext(t *testing.T) {
-	keyring.MockInit()
+	useMockKeyring(t)
 	store := NewKeyringStore[testKey, testSecrets]("test-service")
 	secret := testSecrets{Token: "mytoken", Metadata: map[string]string{"name": "test"}}
 
@@ -193,4 +196,57 @@ func TestKeyringStore_DeleteCanceledContext(t *testing.T) {
 	require.NoError(t, loadErr)
 	require.NotNil(t, val)
 	assert.Equal(t, secret, *val)
+}
+
+func TestHeadlessStore(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("requires private Unix file storage")
+	}
+	dir := filepath.Join(t.TempDir(), "credentials")
+	t.Setenv(fileStoreDirEnv, dir)
+	value := "headless secret credential"
+	store := NewRawStringKeyringStore[string]("token")
+	require.NoError(t, store.Save(t.Context(), "account", &value))
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, files, 2)
+	for _, entry := range files {
+		info, err := entry.Info()
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		require.NoError(t, err)
+		assert.NotContains(t, string(data), value)
+	}
+	reopened := NewRawStringKeyringStore[string]("token")
+	got, err := reopened.Load(t.Context(), "account")
+	require.NoError(t, err)
+	require.Equal(t, &value, got)
+	got, err = NewRawStringKeyringStore[string]("another service").Load(t.Context(), "account")
+	require.NoError(t, err)
+	assert.Nil(t, got)
+
+	path := filepath.Join(dir, "credentials.enc")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	data[len(data)-1] ^= 1
+	require.NoError(t, os.WriteFile(path, data, 0600))
+	_, err = reopened.Load(t.Context(), "account")
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), value)
+	require.Error(t, reopened.Delete(t.Context(), "account"))
+	data[len(data)-1] ^= 1
+	require.NoError(t, os.WriteFile(path, data, 0600))
+	require.NoError(t, reopened.Delete(t.Context(), "account"))
+	got, err = reopened.Load(t.Context(), "account")
+	require.NoError(t, err)
+	assert.Nil(t, got)
+	require.NoError(t, os.Chmod(dir, 0755))
+	require.Error(t, reopened.Save(t.Context(), "account", &value))
+}
+
+func useMockKeyring(t *testing.T) {
+	t.Helper()
+	t.Setenv(fileStoreDirEnv, "")
+	keyring.MockInit()
 }

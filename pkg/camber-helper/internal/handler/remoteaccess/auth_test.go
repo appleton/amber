@@ -278,3 +278,23 @@ func TestAutoStartPersistsAcrossRestarts(t *testing.T) {
 	assert.False(t, enabled)
 	assert.Empty(t, bind)
 }
+
+func TestDaemonCodeReplacementExpiryAndConcurrentRedemption(t *testing.T) {
+	store := newTestStore(t)
+	now := time.Now()
+	store.now = func() time.Time { return now }
+	old, _ := store.createPairingCode()
+	code, expires := store.createPairingCode()
+	_, _, status := store.enroll(old, "Mac")
+	require.Equal(t, 401, status)
+	now = expires
+	_, _, status = store.enroll(code, "Mac")
+	require.Equal(t, 401, status)
+	code, _ = store.createPairingCode()
+	outcomes := make(chan int, 2)
+	for range 2 {
+		go func() { _, _, s := store.enroll(code, "Mac"); outcomes <- s }()
+	}
+	assert.ElementsMatch(t, []int{200, 401}, []int{<-outcomes, <-outcomes})
+	assert.Len(t, store.listDevices(), 1)
+}

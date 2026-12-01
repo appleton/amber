@@ -6,6 +6,11 @@ go_library(
         "auth.go",
         "cert.go",
         "control.go",
+        "daemon.go",
+        "daemon_control.go",
+        "peer_darwin.go",
+        "peer_linux.go",
+        "peer_other.go",
         "denylist.go",
         "file.go",
         "hub.go",
@@ -21,12 +26,14 @@ go_library(
     visibility = ["//pkg/camber-helper:__subpackages__"],
     deps = [
         "//pkg/camber-helper/internal/handler/remoteaccess/webui",
+        "//pkg/camber-helper/internal/handler/workspacefiles",
         "//pkg/camber-helper/methods",
         "@com_github_google_uuid//:uuid",
         "@com_github_gorilla_websocket//:websocket",
         "@com_github_pkg_errors//:errors",
         "@com_github_sourcegraph_jsonrpc2//:jsonrpc2",
         "@com_github_tliron_glsp//:glsp",
+        "@org_golang_x_sys//unix",
     ],
 )
 

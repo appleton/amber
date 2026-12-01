@@ -70,6 +70,10 @@ func camberqaSlotColor(slot int) string {
 // CAMBER_WORKTREE_ID env is the launch marker; production helpers never
 // have it).
 func detectCamberQAInstance() *camberqaInstance {
+	return detectCamberQAInstanceIn(camberqaSlotDir)
+}
+
+func detectCamberQAInstanceIn(slotDir string) *camberqaInstance {
 	id := os.Getenv("CAMBER_WORKTREE_ID")
 	if id == "" {
 		return nil
@@ -77,7 +81,7 @@ func detectCamberQAInstance() *camberqaInstance {
 	slot, _ := strconv.Atoi(os.Getenv("CAMBER_WORKTREE_SLOT"))
 	info := &camberqaInstance{
 		Slot:  slot,
-		Slots: listLiveSlots(camberqaSlotDir),
+		Slots: listLiveSlots(slotDir),
 	}
 	if slot >= 1 {
 		info.WorktreeName = id

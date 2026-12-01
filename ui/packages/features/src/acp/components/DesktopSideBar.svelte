@@ -613,6 +613,7 @@
   // (e.g. remote access unavailable) just keeps the indicator hidden.
   let connectedRemoteDevices = $state(0);
   $effect(() => {
+    if ($appState.environment.isRemote) return;
     let cancelled = false;
     const poll = async () => {
       try {

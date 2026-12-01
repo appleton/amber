@@ -367,17 +367,27 @@ func (p *process) spawnAndInitializeLocked(ctx context.Context, cfg startConfig,
 		return fmt.Errorf("acpproxy: stdin pipe: %w", err)
 	}
 
-	stdout, err := cmd.StdoutPipe()
+	// Wait closes pipes allocated by Cmd.StdoutPipe. The ACP reader owns
+	// this pipe so it can drain final frames written just before process exit.
+	stdout, childOut, err := os.Pipe()
 	if err != nil {
+		stdin.Close()
 		return fmt.Errorf("acpproxy: stdout pipe: %w", err)
 	}
 
+	cmd.Stdout = childOut
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
+		stdout.Close()
+		childOut.Close()
+		stdin.Close()
 		return fmt.Errorf("acpproxy: stderr pipe: %w", err)
 	}
 
-	if err := cmd.Start(); err != nil {
+	err = cmd.Start()
+	childOut.Close()
+	if err != nil {
+		stdout.Close()
 		return fmt.Errorf("acpproxy: start: %w", err)
 	}
 	slog.Info("acpproxy: subprocess started", "server", cfg.serverName, "pid", cmd.Process.Pid)
@@ -414,6 +424,7 @@ func (p *process) spawnAndInitializeLocked(ctx context.Context, cfg startConfig,
 			configuration.invalidate()
 		}
 		stdin.Close()
+		stdout.Close()
 		_ = killProcessTree(cmd)
 		_ = cmd.Wait()
 		select {
@@ -441,7 +452,7 @@ func (p *process) spawnAndInitializeLocked(ctx context.Context, cfg startConfig,
 	}
 	p.state = processState{kind: processStateRunning}
 
-	go p.watchExit(cfg.serverName, cmd, exited, cfg.onExit)
+	go p.watchExit(cfg.serverName, cmd, exited, stdout, conn.Done(), cfg.onExit)
 	go p.watchDisconnect(cfg.serverName, cmd, conn, cfg.onExit)
 
 	slog.Info("acpproxy: connected", "server", cfg.serverName, "protocol", initResp.ProtocolVersion)
@@ -468,11 +479,17 @@ func (p *process) watchDisconnect(serverName string, cmd *exec.Cmd, conn *acpsdk
 	}
 }
 
-func (p *process) watchExit(serverName string, cmd *exec.Cmd, exited chan struct{}, onExit func(serverName string, err error)) {
+func (p *process) watchExit(serverName string, cmd *exec.Cmd, exited chan struct{}, stdout *os.File, drained <-chan struct{}, onExit func(serverName string, err error)) {
 	err := cmd.Wait()
 	// Announce the reap before the state check: stop has already cleared the
 	// state by the time it waits here, and it must still observe the exit.
 	close(exited)
+	// A descendant can inherit stdout and keep the pipe open after exit.
+	select {
+	case <-drained:
+	case <-time.After(time.Second):
+	}
+	stdout.Close()
 	if !p.markExited(cmd) {
 		return
 	}
@@ -590,6 +607,10 @@ func (p *process) stop() error {
 		var closeErr error
 		if p.stdin != nil {
 			closeErr = p.stdin.Close()
+			// Cmd.Wait may have closed stdin while final output is draining.
+			if errors.Is(closeErr, os.ErrClosed) {
+				closeErr = nil
+			}
 		}
 		serverName, cmd, exited, onStop := p.serverName, p.cmd, p.exited, p.onStop
 		p.resetLocked(processState{})
@@ -980,6 +1001,12 @@ func shouldUseCamberNPMCache(cfg startConfig) bool {
 }
 
 func camberNPMCacheDir() (string, error) {
+	if dir := os.Getenv("CAMBER_ACP_NPM_CACHE_DIR"); dir != "" {
+		if !filepath.IsAbs(dir) {
+			return "", fmt.Errorf("CAMBER_ACP_NPM_CACHE_DIR must be absolute")
+		}
+		return dir, nil
+	}
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
 		cacheDir = os.TempDir()

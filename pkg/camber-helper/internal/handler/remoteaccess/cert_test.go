@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -285,4 +286,54 @@ func TestStatusIncludesTailscaleProbe(t *testing.T) {
 	// the environment before enabling.
 	status := srv.Status()
 	require.NotNil(t, status.Tailscale)
+}
+
+func TestDaemonTailscaleCLI(t *testing.T) {
+	dir := t.TempDir()
+	const host = "fixture.tailnet.ts.net"
+	_, key, _, err := loadOrCreateCert(dir, []string{host})
+	require.NoError(t, err)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE_TS_DIR", dir)
+	t.Setenv("FAKE_TS_IP", "100.64.0.1")
+	t.Setenv("FAKE_TS_NAME", host)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tailscale"), []byte(`#!/bin/sh
+case "$*" in
+ "ip -4") echo "$FAKE_TS_IP";;
+ "status --json") printf '{"Self":{"DNSName":"%s."}}' "$FAKE_TS_NAME";;
+ "cert --cert-file - --key-file - $FAKE_TS_NAME") cat "$FAKE_TS_DIR/remote-access-cert.pem" "$FAKE_TS_DIR/remote-access-key.pem";;
+ *) exit 1;;
+esac
+`), 0700))
+	ip, err := daemonTailnetIP()
+	require.NoError(t, err)
+	assert.Equal(t, "100.64.0.1", ip)
+	t.Setenv("FAKE_TS_IP", "127.0.0.1")
+	_, err = daemonTailnetIP()
+	require.Error(t, err)
+	first, name, err := tailscaleCert(dir)
+	require.NoError(t, err)
+	assert.Equal(t, host, name)
+	require.NoError(t, os.Remove(filepath.Join(dir, "remote-access-key.pem")))
+	cached, _, err := tailscaleCert(dir)
+	require.NoError(t, err)
+	assert.Equal(t, first.Certificate, cached.Certificate)
+	// At the hourly handshake, renew a missing cache entry using the CLI.
+	now := time.Now()
+	get := renewDaemonCert(dir, host, first, func() time.Time { return now })
+	require.NoError(t, os.Remove(filepath.Join(dir, "tailscale-cert.pem")))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "remote-access-key.pem"), key, 0600))
+	now = now.Add(61 * time.Minute)
+	renewed, err := get(nil)
+	require.NoError(t, err)
+	assert.Equal(t, first.Certificate, renewed.Certificate)
+	assert.FileExists(t, filepath.Join(dir, "tailscale-cert.pem"))
+	t.Setenv("FAKE_TS_NAME", "renamed.tailnet.ts.net")
+	_, _, err = tailscaleCert(dir)
+	require.ErrorContains(t, err, "invalid certificate")
+	leaf, err := x509.ParseCertificate(first.Certificate[0])
+	require.NoError(t, err)
+	now = leaf.NotAfter.Add(time.Minute)
+	_, err = get(nil)
+	require.ErrorContains(t, err, "expired Tailscale certificate")
 }

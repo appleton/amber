@@ -37,6 +37,7 @@ import (
 	"github.com/tliron/glsp"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteaccess/webui"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/workspacefiles"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
@@ -60,6 +61,9 @@ const (
 
 // Options configures the remote access server at construction time.
 type Options struct {
+	Daemon               bool
+	InvalidateFileSearch func()
+	DetachTerminals      func(string)
 	// StatePath is the JSON file paired-device state persists to.
 	StatePath string
 	// Dispatch routes permitted requests into the main handler.
@@ -78,6 +82,7 @@ type Server struct {
 	owned *ownedTransport
 
 	mu          sync.Mutex
+	serveDone   chan error
 	pairedOwned *pairedOwnedTransport
 	auth        *authStore
 	httpServer  *http.Server
@@ -125,6 +130,10 @@ func NewServer(opts Options) (*Server, error) {
 
 // Enable starts (or restarts) the listener according to params.
 func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.RemoteAccessStatus, error) {
+	return s.enable(params, "")
+}
+
+func (s *Server) enable(params methods.RemoteAccessEnableParams, expectedIP string) (methods.RemoteAccessStatus, error) {
 	if err := s.Disable(); err != nil {
 		return methods.RemoteAccessStatus{}, err
 	}
@@ -138,11 +147,20 @@ func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.Remote
 		port = defaultPort()
 	}
 
-	addr, err := bindAddress(bind)
+	var addr string
+	var err error
+	if s.opts.Daemon && bind == BindTailscale {
+		addr, err = daemonTailnetIP()
+	} else {
+		addr, err = bindAddress(bind)
+	}
 	if err != nil {
 		return methods.RemoteAccessStatus{}, err
 	}
 
+	if expectedIP != "" && addr != expectedIP {
+		return methods.RemoteAccessStatus{}, fmt.Errorf("listen IP must match %s address %s", bind, addr)
+	}
 	listener, err := net.Listen("tcp", fmt.Sprintf("%s:%d", addr, port))
 	if err != nil {
 		return methods.RemoteAccessStatus{}, fmt.Errorf("remoteaccess: listen: %w", err)
@@ -158,7 +176,7 @@ func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.Remote
 			listener.Close()
 			return methods.RemoteAccessStatus{}, fmt.Errorf("remoteaccess: staticDir %q is not a readable directory", staticDir)
 		}
-	} else if envDir := os.Getenv("CAMBER_REMOTE_STATIC"); envDir != "" {
+	} else if envDir := os.Getenv("CAMBER_REMOTE_STATIC"); envDir != "" && !s.opts.Daemon {
 		if info, err := os.Stat(envDir); err == nil && info.IsDir() {
 			staticDir = envDir
 		} else {
@@ -169,7 +187,7 @@ func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.Remote
 	// A dev server (param, or env in dev runs) gets all non-/api traffic
 	// proxied to it so UI changes apply without re-embedding or restarting.
 	devServerURL := params.DevServerURL
-	if devServerURL == "" {
+	if devServerURL == "" && !s.opts.Daemon {
 		devServerURL = os.Getenv("CAMBER_REMOTE_DEV_SERVER")
 	}
 	if devServerURL != "" {
@@ -189,7 +207,7 @@ func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.Remote
 	// workers) that browsers only grant over https. Loopback is already a
 	// secure origin, so it stays plain HTTP. TLS uses a persisted self-signed
 	// cert.
-	useTLS := bind != BindLoopback
+	useTLS := s.opts.Daemon || bind != BindLoopback
 	tsDNSName := ""
 	tlsWarning := ""
 	var caPEM []byte
@@ -207,6 +225,10 @@ func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.Remote
 				cert = tsCert
 				tsDNSName = name
 			} else {
+				if s.opts.Daemon {
+					listener.Close()
+					return methods.RemoteAccessStatus{}, fmt.Errorf("obtain Tailscale certificate: %w", tsErr)
+				}
 				tlsWarning = fmt.Sprintf(
 					"Couldn't get a trusted Tailscale certificate (%v). Serving with this desktop's own certificate instead — the phone must install and trust the desktop's CA certificate, or the connection will fail.",
 					tsErr)
@@ -229,9 +251,15 @@ func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.Remote
 		}
 
 		httpServer.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		if s.opts.Daemon && tsDNSName != "" {
+			httpServer.TLSConfig.Certificates = nil
+			httpServer.TLSConfig.GetCertificate = renewDaemonCert(certDir, tsDNSName, cert, time.Now)
+		}
 	}
 
 	s.mu.Lock()
+	done := make(chan error, 1)
+	s.serveDone = done
 	s.listener = listener
 	s.httpServer = httpServer
 	s.bind = bind
@@ -256,6 +284,7 @@ func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.Remote
 		} else {
 			serveErr = httpServer.Serve(listener)
 		}
+		done <- serveErr
 		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			slog.Error("remoteaccess: server stopped", "error", serveErr)
 		}
@@ -351,7 +380,9 @@ func (s *Server) Status() methods.RemoteAccessStatus {
 		status.URLs = serviceURLs(bind, port, secure, tsDNSName)
 		status.TLS = tlsInfo(secure, tsDNSName, tlsWarning, hasCA, status.URLs)
 	}
-	status.Tailscale = s.tailscaleInfo()
+	if !s.opts.Daemon || bind == BindTailscale {
+		status.Tailscale = s.tailscaleInfo()
+	}
 	total := 0
 	for _, d := range s.auth.listDevices() {
 		n := connectedByDevice[d.ID]
@@ -468,8 +499,12 @@ func (s *Server) RevokeDevice(deviceID string) error {
 
 func (s *Server) routes(staticDir, devServerURL string) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/pair", s.handlePair)
-	mux.HandleFunc("POST /api/pair/complete", s.handlePairComplete)
+	if s.opts.Daemon {
+		mux.HandleFunc("POST /api/enroll", s.handleEnroll)
+	} else {
+		mux.HandleFunc("POST /api/pair", s.handlePair)
+		mux.HandleFunc("POST /api/pair/complete", s.handlePairComplete)
+	}
 	mux.HandleFunc("POST /api/session", s.handleSession)
 	mux.HandleFunc("GET /api/me", s.handleMe)
 	mux.HandleFunc("GET /api/ws-ticket", s.handleWSTicket)
@@ -663,8 +698,10 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	// CamberQA worktree development only: advertise this helper's worktree
 	// identity and the other live slots so the mobile app can offer jumping
 	// to another worktree's mobile surface.
-	if camberqa := detectCamberQAInstance(); camberqa != nil {
-		body["camberqa"] = camberqa
+	if !s.opts.Daemon {
+		if camberqa := detectCamberQAInstance(); camberqa != nil {
+			body["camberqa"] = camberqa
+		}
 	}
 	writeJSON(w, http.StatusOK, body)
 }
@@ -734,7 +771,9 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string, streams *Own
 		return socket.SetReadDeadline(time.Now().Add(wsReadDeadline))
 	})
 
+	registered := make(chan struct{})
 	adapter := &connHandler{
+		registered:   registered,
 		connID:       originID,
 		dispatch:     s.opts.Dispatch,
 		isConcurrent: s.opts.IsConcurrentMethod,
@@ -743,7 +782,7 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string, streams *Own
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.mu.Lock()
-	if !s.enabled {
+	if !s.enabled || (s.owned == nil && !s.auth.hasDevice(deviceID)) {
 		s.mu.Unlock()
 		_ = socket.Close()
 		return
@@ -752,6 +791,21 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string, streams *Own
 		s.owned.connections.Add(1)
 		defer s.owned.connections.Done()
 		adapter.standalone = true
+	}
+	if !adapter.standalone {
+		session, err := workspacefiles.NewSession(ctx, originID, func(_ context.Context, method string, params any) {
+			if s.opts.InvalidateFileSearch != nil {
+				s.opts.InvalidateFileSearch()
+			}
+			s.opts.Hub.NotifyClient(originID, method, params)
+		})
+		if err != nil {
+			s.mu.Unlock()
+			_ = socket.Close()
+			return
+		}
+		ctx = session.WithContext(ctx)
+		defer session.Close()
 	}
 	adapter.ownedStreams = streams
 	streams.attach(originID, ctx)
@@ -780,11 +834,18 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string, streams *Own
 		unregister = s.opts.Hub.RegisterRemote(originID, connNotify(conn), func() { _ = conn.Close() })
 	}
 
+	close(registered)
 	slog.Info("remoteaccess: client connected", "device", deviceID, "conn", connID)
 	<-conn.DisconnectNotify()
 	cancel()
 	close(stopPing)
 	unregister()
+	if !adapter.standalone && s.opts.DetachTerminals != nil {
+		// Let admitted create/attach calls finish before removing this subscriber.
+		adapter.terminalCalls.Lock()
+		s.opts.DetachTerminals(originID)
+		adapter.terminalCalls.Unlock()
+	}
 	streams.detach(originID)
 
 	s.mu.Lock()
@@ -819,8 +880,10 @@ type connHandler struct {
 	ownedStreams *OwnedStreamRegistry
 	standalone   bool
 
-	mx   sync.Mutex
-	head chan struct{}
+	registered    <-chan struct{}
+	terminalCalls sync.RWMutex
+	mx            sync.Mutex
+	head          chan struct{}
 }
 
 func (h *connHandler) Handle(ctx context.Context, conn *jsonrpc2.Conn, req *jsonrpc2.Request) {
@@ -848,6 +911,14 @@ func (h *connHandler) Handle(ctx context.Context, conn *jsonrpc2.Conn, req *json
 }
 
 func (h *connHandler) handleOne(ctx context.Context, conn *jsonrpc2.Conn, req *jsonrpc2.Request) {
+	<-h.registered
+	if strings.HasPrefix(req.Method, "camber/remoteTerminal/") {
+		h.terminalCalls.RLock()
+		defer h.terminalCalls.RUnlock()
+	}
+	if ctx.Err() != nil {
+		return
+	}
 	result, rpcErr := h.process(ctx, conn, req)
 	if req.Notif {
 		return

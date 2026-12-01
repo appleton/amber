@@ -9,6 +9,11 @@
     type GitHubCheckRun,
     type GitHubPRDetail,
   } from "../../github/githubStatus";
+  import { appState } from "../../hostAdapter";
+  import {
+    DESKTOP_FILE_TREE_CHANGED_EVENT,
+    type DesktopFileTreeChangedEventDetail,
+  } from "../../features/DesktopGitChangesState.svelte";
   import { rpc } from "../../hostRpc";
   import GithubMarkdown from "./GithubMarkdown.svelte";
 
@@ -80,6 +85,31 @@
     untrack(() => {
       void load(path);
     });
+  });
+
+  $effect(() => {
+    const path = worktreePath;
+    if (!$appState.environment.isRemote || !path) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const refreshBranch = (event: Event) => {
+      const { changes } = (event as CustomEvent<DesktopFileTreeChangedEventDetail>).detail;
+      if (
+        !changes?.some(
+          (change) =>
+            change.path === path ||
+            change.path === path + "/.git" ||
+            change.path?.startsWith(path + "/.git/"),
+        )
+      )
+        return;
+      clearTimeout(timer);
+      timer = setTimeout(() => void load(path), 750);
+    };
+    window.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, refreshBranch);
+    return () => {
+      window.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, refreshBranch);
+      clearTimeout(timer);
+    };
   });
 
   function openPR(url: string): void {

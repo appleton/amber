@@ -39,6 +39,9 @@ func (p *managedWhisperServer) running() bool {
 // ensureSidecar returns a running whisper-server for modelPath, reusing the
 // current one when it already serves that model.
 func (s *Server) ensureSidecar(ctx context.Context, modelPath string) (*managedWhisperServer, error) {
+	if runtime.GOOS == "linux" {
+		return nil, errors.New(linuxUnavailableReason)
+	}
 	binary, ok := whisperServerPath()
 	if !ok {
 		return nil, errors.New(whisperServerMissingReason)

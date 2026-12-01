@@ -27,6 +27,7 @@ export interface DesktopInstanceInfo {
 }
 
 export interface Environment {
+  isRemote?: boolean;
   assistantEnv: "development" | "test" | "production";
   assistantHost: string;
   assistantProduct?: string;

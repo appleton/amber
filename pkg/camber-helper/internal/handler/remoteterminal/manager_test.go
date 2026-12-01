@@ -190,3 +190,33 @@ func TestLocaleEnvDefaultsToUTF8OnlyWhenUnset(t *testing.T) {
 	assert.Nil(t, localeEnv([]string{"LANG=de_DE.UTF-8"}))
 	assert.Nil(t, localeEnv([]string{"LC_ALL=C"}))
 }
+
+func TestSubscribersAndDistinctWorktree(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	writes := make(chan string, 16)
+	manager := NewManager(func(origin, method string, params any) {
+		if method == methods.RemoteTerminalDidWriteMethod {
+			writes <- origin
+		}
+	})
+	defer manager.Close()
+	root := t.TempDir()
+	tab, err := manager.Create("desktop", methods.RemoteTerminalCreateParams{Cwd: t.TempDir(), WorktreePath: root, Command: "sleep 5"})
+	require.NoError(t, err)
+	assert.Equal(t, root, tab.WorktreePath)
+	attached := manager.Attach("phone", []methods.RemoteTerminalAttachSession{{TerminalID: tab.ID}})
+	require.Len(t, attached, 1)
+	require.True(t, attached[0].Alive)
+	term, err := manager.get(tab.ID)
+	require.NoError(t, err)
+	manager.appendAndEmit(term, []byte("one"))
+	assert.ElementsMatch(t, []string{"desktop", "phone"}, []string{<-writes, <-writes})
+	manager.Detach("phone")
+	manager.appendAndEmit(term, []byte("two"))
+	assert.Equal(t, "desktop", <-writes)
+	result := manager.Attach("phone-again", []methods.RemoteTerminalAttachSession{{TerminalID: tab.ID, SinceSeq: 3}})
+	require.Len(t, result, 1)
+	assert.Equal(t, "two", result[0].Data)
+	manager.CloseForPath(root)
+	assert.Empty(t, manager.List())
+}

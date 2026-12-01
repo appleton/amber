@@ -28,10 +28,13 @@ func setupRemoteAccess(h *CamberHandler) {
 	}
 	if statePath != "" {
 		srv, err := remoteaccess.NewServer(remoteaccess.Options{
-			StatePath:          statePath,
-			Dispatch:           h.HandleRemote,
-			IsConcurrentMethod: h.IsConcurrentMethod,
-			Hub:                h.remoteHub,
+			StatePath:            statePath,
+			Daemon:               h.daemon,
+			Dispatch:             h.HandleRemote,
+			IsConcurrentMethod:   h.IsConcurrentMethod,
+			Hub:                  h.remoteHub,
+			InvalidateFileSearch: h.fileSearchHandler.Invalidate,
+			DetachTerminals:      h.remoteTerminals.Detach,
 		})
 		if err != nil {
 			slog.Error("remoteaccess: initialization failed, remote access unavailable", "error", err)

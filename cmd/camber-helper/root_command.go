@@ -49,6 +49,6 @@ func rootCommand() *cobra.Command {
 
 	// LSP clients may pass their own flags.
 	rootCmd.FParseErrWhitelist.UnknownFlags = true
-	rootCmd.AddCommand(apiDocsCommand(), serveCommand(), tailCommand())
+	rootCmd.AddCommand(apiDocsCommand(), serveCommand(), daemonCommand(), tailCommand())
 	return rootCmd
 }

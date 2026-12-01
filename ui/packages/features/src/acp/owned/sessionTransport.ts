@@ -5,6 +5,8 @@ import type {
   ConversationEventV2,
   ConversationPayloadReference,
 } from "@camber/helperapi/schemas";
+import { get } from "svelte/store";
+import { appState } from "../hostAdapter";
 
 export const sessionMethods = {
   open: helper.camberConversationOpen,
@@ -74,7 +76,13 @@ export async function prepareContent(
   content: ContentBlock[],
 ) {
   const bytes = new TextEncoder().encode(JSON.stringify(content));
-  if (bytes.length <= CHUNK_SIZE) return { content: content as ConversationContentBlock[] };
+  const remoteAttachment =
+    get(appState).environment.isRemote &&
+    content.some(
+      (block) => block.type === "image" || block.type === "resource" || block.type === "audio",
+    );
+  if (!remoteAttachment && bytes.length <= CHUNK_SIZE)
+    return { content: content as ConversationContentBlock[] };
   const digest = await sha256(bytes);
   const uploadId = crypto.randomUUID();
   await port.methods.beginUpload({ conversationId, uploadId, digest, size: bytes.length });

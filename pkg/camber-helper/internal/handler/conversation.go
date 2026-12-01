@@ -36,18 +36,23 @@ type OwnedStreams interface {
 // ServeOptions selects the standalone listener instead of desktop remote
 // access. Streams belongs to this listener; each socket has a distinct origin.
 type ServeOptions struct {
-	StateDir  string
-	Port      int
-	WebOrigin string
-	Token     string
-	SeedID    string
-	Agent     string
-	Workspace string
-	Streams   OwnedStreams
+	Daemon      bool
+	Tailscale   bool
+	ListenIP    string
+	AgentConfig string
+	StateDir    string
+	Port        int
+	WebOrigin   string
+	Token       string
+	SeedID      string
+	Agent       string
+	Workspace   string
+	Streams     OwnedStreams
 }
 
 func setupConversation(h *CamberHandler) {
 	h.registerSchema(methods.RegisterConversationV2Schemas)
+	h.registerSchema(methods.RegisterWorkspaceSchemas)
 	registerExtensionMethod(h, JSONRPCOperation{
 		Method:      methods.ConversationListMethod,
 		Description: "Lists server-owned conversations.",

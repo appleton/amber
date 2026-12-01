@@ -31,6 +31,10 @@ pub fn file_url_pasteboard_has_files(app_handle: AppHandle) -> Result<bool, Stri
     pasteboard_has_file_urls(&app_handle)
 }
 
+pub(crate) fn clipboard_paths(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
+    Ok(read_file_url_pasteboard_impl(app)?.paths)
+}
+
 #[tauri::command]
 pub fn reveal_path_in_finder(app_handle: AppHandle, path: String) -> Result<(), String> {
     let path = existing_open_path(path)?;

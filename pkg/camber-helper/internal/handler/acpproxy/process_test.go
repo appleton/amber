@@ -1038,6 +1038,16 @@ func TestResolveExecutablePath(t *testing.T) {
 }
 
 func TestCamberNPMCacheDir(t *testing.T) {
+	t.Run("private daemon cache", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("CAMBER_ACP_NPM_CACHE_DIR", dir)
+		got, err := camberNPMCacheDir()
+		require.NoError(t, err)
+		assert.Equal(t, dir, got)
+		t.Setenv("CAMBER_ACP_NPM_CACHE_DIR", "relative")
+		_, err = camberNPMCacheDir()
+		require.Error(t, err)
+	})
 	t.Run("falls back to temp dir when user cache is unavailable", func(t *testing.T) {
 		t.Setenv("HOME", "")
 		t.Setenv("XDG_CACHE_HOME", "")

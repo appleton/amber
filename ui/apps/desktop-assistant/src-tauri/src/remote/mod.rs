@@ -1,0 +1,451 @@
+mod bridge;
+mod client;
+pub mod export;
+pub mod imports;
+mod profiles;
+
+use crate::helper::HelperJsonRpcError as Error;
+use bridge::{Bridge, Command};
+use client::ClientOrigin;
+use profiles::Profile;
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tokio::sync::{oneshot, Mutex as AsyncMutex};
+use uuid::Uuid;
+
+pub const MENU_ID: &str = "camber-open-remote-server";
+pub fn is_remote(label: &str) -> bool {
+    label.starts_with("remote-")
+}
+
+#[derive(Default)]
+pub struct State {
+    windows: Mutex<HashMap<String, Arc<AsyncMutex<Window>>>>,
+    lifecycle: AsyncMutex<()>,
+}
+struct Window {
+    profile: Profile,
+    client: ClientOrigin,
+    cookie: Option<String>,
+    bridge: Option<Bridge>,
+    failures: u32,
+    revoked: bool,
+    store_change_pending: bool,
+    drops: imports::DropSelection,
+}
+
+fn bound(window: &WebviewWindow) -> Result<Arc<AsyncMutex<Window>>, String> {
+    window
+        .state::<State>()
+        .windows
+        .lock()
+        .unwrap()
+        .get(window.label())
+        .cloned()
+        .ok_or_else(|| "Remote window has expired".into())
+}
+
+#[tauri::command]
+pub fn list_remote_servers(app: AppHandle) -> Result<Vec<Profile>, String> {
+    profiles::list(&app)
+}
+fn device_name() -> String {
+    #[cfg(unix)]
+    {
+        let mut bytes = [0u8; 256];
+        // gethostname writes at most the supplied length and may omit the NUL.
+        if unsafe { libc::gethostname(bytes.as_mut_ptr().cast(), bytes.len()) } == 0 {
+            let end = bytes
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap_or(bytes.len());
+            if let Ok(host) = std::str::from_utf8(&bytes[..end]) {
+                if !host.is_empty() && host.len() <= 230 {
+                    return format!("Camber Desktop ({host})");
+                }
+            }
+        }
+    }
+    "Camber Desktop".into()
+}
+
+#[tauri::command]
+pub async fn enroll_remote_server(
+    app: AppHandle,
+    name: String,
+    url: String,
+    code: String,
+    ca_pem: Option<String>,
+) -> Result<Profile, String> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+        return Err("Enter a server name of up to 128 bytes".into());
+    }
+    let client = ClientOrigin::new(&url, ca_pem.as_deref())?;
+    let token = client.enroll(code.trim(), &device_name()).await?;
+    let profile = Profile {
+        id: Uuid::new_v4(),
+        name: name.into(),
+        url,
+        ca_pem,
+        store_id: None,
+        last_connected: None,
+    };
+    profiles::save(&profile, &token)?;
+    if let Err(e) = profiles::update(&app, |profiles| {
+        profiles.push(profile.clone());
+        Ok(())
+    }) {
+        profiles::remove(&profile)?;
+        return Err(e);
+    }
+    Ok(profile)
+}
+#[tauri::command]
+pub async fn remove_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> {
+    let registry = app.state::<State>();
+    let _lock = registry.lifecycle.lock().await;
+    profiles::update(&app, |profiles| {
+        let index = profiles
+            .iter()
+            .position(|p| p.id == id)
+            .ok_or("Unknown server")?;
+        profiles::remove(&profiles[index])?;
+        profiles.remove(index);
+        Ok(())
+    })?;
+    let prefix = format!("remote-{id}-");
+    registry
+        .windows
+        .lock()
+        .unwrap()
+        .retain(|label, _| !label.starts_with(&prefix));
+    let mut result = Ok(());
+    for window in app
+        .webview_windows()
+        .into_values()
+        .filter(|w| w.label().starts_with(&prefix))
+    {
+        if let Err(e) = window.destroy() {
+            result = Err(e.to_string());
+        }
+    }
+    result
+}
+#[tauri::command]
+pub async fn open_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if !objc2::available!(macos = 14.0) {
+        return Err("Remote windows require macOS 14 for separate website data stores".into());
+    }
+    let registry = app.state::<State>();
+    let _lock = registry.lifecycle.lock().await;
+    // Stable ordinal per profile lets the window-state plugin restore geometry
+    // without conflating two simultaneously open windows for the same server.
+    let label = (1..)
+        .map(|n| format!("remote-{id}-{n}"))
+        .find(|label| !registry.windows.lock().unwrap().contains_key(label))
+        .expect("unbounded window ordinal");
+    let profile = profiles::list(&app)?
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or("Unknown remote server")?;
+    let client = ClientOrigin::new(&profile.url, profile.ca_pem.as_deref())?;
+    let title = format!("Camber — {} (connecting)", profile.name);
+    let mut config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .ok_or("Missing window configuration")?
+        .clone();
+    config.label = label.clone();
+    config.title = title;
+    config.hidden_title = false;
+    config.title_bar_style = tauri::TitleBarStyle::Visible;
+
+    let dev_url = app.config().build.dev_url.clone();
+    #[cfg(target_os = "macos")]
+    {
+        config.transparent = true;
+        if crate::settings::read_settings(&app)
+            .map(|s| s.window_vibrancy())
+            .unwrap_or(true)
+        {
+            config.window_effects = Some(crate::navigation::vibrancy_effects_config());
+        }
+    }
+    let builder = WebviewWindowBuilder::from_config(&app, &config)
+        .map_err(|e| e.to_string())?
+        .data_store_identifier(*id.as_bytes())
+        .on_navigation(move |url| crate::navigation::is_allowed_navigation(url, dev_url.as_ref()))
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
+    let drops = imports::DropSelection::default();
+    let state = Arc::new(AsyncMutex::new(Window {
+        drops: drops.clone(),
+        profile,
+        client,
+        cookie: None,
+        bridge: None,
+        failures: 0,
+        revoked: false,
+        store_change_pending: false,
+    }));
+    registry
+        .windows
+        .lock()
+        .unwrap()
+        .insert(label.clone(), state);
+    let win = builder.build().map_err(|e| {
+        app.state::<State>().windows.lock().unwrap().remove(&label);
+        e.to_string()
+    })?;
+    imports::watch(&win, drops);
+    crate::window_state::save_on_bounds_changes(&win);
+    let event_app = app.clone();
+    win.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            event_app
+                .state::<State>()
+                .windows
+                .lock()
+                .unwrap()
+                .remove(&label);
+        }
+    });
+    Ok(())
+}
+
+impl Window {
+    async fn cookie(&mut self) -> Result<String, String> {
+        if let Some(cookie) = &self.cookie {
+            return Ok(cookie.clone());
+        }
+        if self.revoked {
+            return Err("Device credential rejected. Enrol this Mac again.".into());
+        }
+        let token = profiles::get(&self.profile)?;
+        let cookie = match self.client.session(&token).await {
+            Err(e) if e == "Server returned HTTP 401" => {
+                self.revoked = true;
+                return Err("Device credential rejected. Enrol this Mac again.".into());
+            }
+            result => result?,
+        };
+        self.cookie = Some(cookie.clone());
+        Ok(cookie)
+    }
+    async fn connect(&mut self) -> Result<(client::Socket, Value), String> {
+        let cookie = self.cookie().await?;
+        match self.client.connect(&cookie).await {
+            Err(e) if e == "Server returned HTTP 401" => {
+                self.cookie = None;
+                let cookie = self.cookie().await?;
+                self.client.connect(&cookie).await
+            }
+            result => result,
+        }
+    }
+}
+#[tauri::command]
+pub async fn remote_home_directory(window: WebviewWindow) -> Result<String, String> {
+    let state = bound(&window)?;
+    let mut state = state.lock().await;
+    let home = async {
+        let cookie = state.cookie().await?;
+        let me = match state.client.me(&cookie).await {
+            Err(e) if e == "Server returned HTTP 401" => {
+                state.cookie = None;
+                let cookie = state.cookie().await?;
+                state.client.me(&cookie).await?
+            }
+            result => result?,
+        };
+        me["homeDirectory"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "Server home directory unavailable".to_owned())
+    }
+    .await;
+    if home.is_err() {
+        let status = if state.revoked {
+            "enrol again"
+        } else {
+            "disconnected"
+        };
+        let _ = window.set_title(&format!("Camber — {} ({status})", state.profile.name));
+    }
+    home
+}
+
+pub async fn attach(
+    window: WebviewWindow,
+    endpoint: Option<String>,
+    channel: Option<tauri::ipc::JavaScriptChannelId>,
+) -> Result<Value, Error> {
+    let state = bound(&window).map_err(Error::transport)?;
+    let mut state = state.lock().await;
+    if let Some(channel) = channel {
+        let bridge = state
+            .bridge
+            .as_ref()
+            .filter(|b| Some(&b.endpoint) == endpoint.as_ref())
+            .ok_or_else(expired)?;
+        let (ready, rx) = oneshot::channel();
+        bridge
+            .sender
+            .send(Command::Bind(
+                channel.channel_on(window.as_ref().clone()),
+                ready,
+            ))
+            .await
+            .map_err(|_| expired())?;
+        rx.await.map_err(|_| expired())?;
+        let descriptor = bridge.descriptor();
+        state.profile.store_id = descriptor["capability"]["storeId"]
+            .as_str()
+            .map(str::to_owned);
+        state.store_change_pending = false;
+        return Ok(descriptor);
+    }
+    state.bridge = None;
+    if state.failures > 0 {
+        tokio::time::sleep(Duration::from_millis(500u64 << state.failures.min(5))).await;
+    }
+    let name = state.profile.name.clone();
+    let (ws, cap) = state.connect().await.map_err(|e| {
+        state.failures = state.failures.saturating_add(1);
+        let status = if state.revoked {
+            "enrol again"
+        } else {
+            "disconnected"
+        };
+        let _ = window.set_title(&format!("Camber — {name} ({status})"));
+        Error::transport(e)
+    })?;
+    profiles::update(window.app_handle(), |profiles| {
+        let profile = profiles
+            .iter_mut()
+            .find(|p| p.id == state.profile.id)
+            .ok_or("Remote server removed")?;
+        profile.store_id = cap["storeId"].as_str().map(str::to_owned);
+        profile.last_connected = Some(chrono::Utc::now().to_rfc3339());
+        Ok(())
+    })
+    .map_err(Error::transport)?;
+    // The JS handshake reloads on store replacement. Fence even generic
+    // requests from the old document until the new one binds its channel.
+    state.store_change_pending = state
+        .profile
+        .store_id
+        .as_deref()
+        .is_some_and(|id| cap["storeId"] != id);
+    state.failures = 0;
+    let _ = window.set_title(&format!("Camber — {name} (connected)"));
+    let bridge = Bridge::start(window, name, ws, cap);
+    let result = bridge.descriptor();
+    state.bridge = Some(bridge);
+    Ok(result)
+}
+fn expired() -> Error {
+    Error::transport("Remote conversation window has expired")
+}
+pub async fn ack(
+    window: &WebviewWindow,
+    endpoint: Option<String>,
+    id: u64,
+    applied: Option<usize>,
+) -> Result<(), Error> {
+    let state = bound(window).map_err(Error::transport)?;
+    let state = state.lock().await;
+    let bridge = state
+        .bridge
+        .as_ref()
+        .filter(|b| Some(&b.endpoint) == endpoint.as_ref())
+        .ok_or_else(expired)?;
+    bridge
+        .sender
+        .send(Command::Ack(id, applied.unwrap_or(0)))
+        .await
+        .map_err(|_| expired())
+}
+pub async fn request(
+    window: &WebviewWindow,
+    endpoint: Option<String>,
+    method: String,
+    params: Value,
+    notify: bool,
+) -> Result<Value, Error> {
+    let state = bound(window).map_err(Error::transport)?;
+    if !notify
+        && matches!(
+            method.as_str(),
+            "camber/acpNav/getKeybindings" | "camber/acpNav/setKeybindings"
+        )
+    {
+        // The desktop shortcut editor persists viewer preferences in the local
+        // sidecar's settings repository. These methods accept no filesystem paths.
+        return crate::helper::send_helper_request(window.app_handle(), &method, params).await;
+    }
+    let sender = {
+        let mut state = state.lock().await;
+        if state.store_change_pending {
+            return Err(Error::transport("Remote conversation store changed"));
+        }
+        let bridge = state.bridge.as_ref().ok_or_else(expired)?;
+        if method.starts_with("camber/primary/") || method.starts_with("camber/conversation/") {
+            if notify || Some(&bridge.endpoint) != endpoint.as_ref() {
+                return Err(expired());
+            }
+            if method == "camber/primary/detach" {
+                state.bridge = None;
+                return Ok(json!(null));
+            }
+            if method.starts_with("camber/primary/") {
+                return Err(Error::method_not_found());
+            }
+        }
+        bridge.sender.clone()
+    };
+    drop(state);
+    bridge::call(sender, method, params, notify).await
+}
+
+// Enforce machine ownership at native dispatch, including direct invoke callers.
+pub fn local_only(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "helper_jsonrpc_respond"
+            | "restart_helper"
+            | "restart_helper_debug"
+            | "file_icon_png"
+            | "check_file_exists"
+            | "write_text_file"
+            | "open_file"
+            | "open_assistant_config_with_opener"
+            | "open_path_with_opener"
+            | "read_text_file"
+            | "list_directory_tree"
+            | "list_directory_subtree"
+            | "get_image_file_data"
+            | "reveal_path_in_finder"
+            | "write_file_url_to_pasteboard"
+            | "write_image_to_pasteboard"
+            | "trash_path"
+            | "paste_files_into_directory"
+            | "list_assistant_terminals"
+            | "create_assistant_terminal"
+            | "write_assistant_terminal"
+            | "clear_assistant_terminal"
+            | "resize_assistant_terminal"
+            | "delete_assistant_terminal"
+            | "close_assistant_terminals_for_worktree"
+            | "close_assistant_terminals_for_project"
+    )
+}

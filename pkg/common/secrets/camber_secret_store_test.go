@@ -2,7 +2,10 @@ package secrets
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -289,11 +292,45 @@ func TestCamberSecretStore_GetLegacyObjectValue(t *testing.T) {
 func newTestCamberSecretStore(t *testing.T) *keyringCamberSecretStore {
 	t.Helper()
 
-	keyring.MockInit()
+	useMockKeyring(t)
 	indexPath := filepath.Join(t.TempDir(), "helper", "secrets-index.json")
 
 	return newCamberSecretStore(
 		NewRawStringKeyringStore[camberSecretStoreKey]("test.poolside.secrets"),
 		newCamberSecretsIndexStoreAtPath(indexPath),
 	)
+}
+
+func TestHeadlessNamedSecretsConcurrent(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("requires private Unix file storage")
+	}
+	dir := filepath.Join(t.TempDir(), "credentials")
+	t.Setenv(fileStoreDirEnv, dir)
+	results := make(chan error, 8)
+	for i := range cap(results) {
+		go func() {
+			results <- NewCamberSecretStore().Upsert(t.Context(), UpsertSecretParams{Name: fmt.Sprintf("private-name-%d", i), Value: "private-value", Description: "private-description"})
+		}()
+	}
+	for range cap(results) {
+		require.NoError(t, <-results)
+	}
+	reopened := NewCamberSecretStore()
+	list, err := reopened.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, list, cap(results))
+	for _, item := range list {
+		secret, err := reopened.Get(t.Context(), item.Name)
+		require.NoError(t, err)
+		require.NotNil(t, secret)
+		assert.Equal(t, NewSecretValue("private-value"), secret.Value)
+	}
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	for _, entry := range entries {
+		stored, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		require.NoError(t, err)
+		assert.NotContains(t, string(stored), "private-")
+	}
 }

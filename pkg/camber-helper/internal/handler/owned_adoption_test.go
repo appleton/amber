@@ -27,18 +27,32 @@ type framedPipes struct {
 }
 
 type transportProbe struct {
-	conn         *rpc.Conn
-	rows         chan methods.ConversationDeliveryV2
-	legacy       chan string
-	opened       chan string
-	authProgress chan string
-	agentChanges chan methods.ConversationAgentDidChange
+	workspaceChanges chan methods.WorkspaceChangedParams
+	terminalWrites   chan methods.RemoteTerminalDidWriteParams
+	conn             *rpc.Conn
+	rows             chan methods.ConversationDeliveryV2
+	legacy           chan string
+	opened           chan string
+	authProgress     chan string
+	agentChanges     chan methods.ConversationAgentDidChange
 }
 
 func probeTransport(ctx context.Context, stream rpc.ObjectStream) *transportProbe {
-	p := &transportProbe{rows: make(chan methods.ConversationDeliveryV2, 512), legacy: make(chan string, 512), opened: make(chan string, 1), authProgress: make(chan string, 16), agentChanges: make(chan methods.ConversationAgentDidChange, 128)}
+	p := &transportProbe{workspaceChanges: make(chan methods.WorkspaceChangedParams, 32), terminalWrites: make(chan methods.RemoteTerminalDidWriteParams, 128), rows: make(chan methods.ConversationDeliveryV2, 512), legacy: make(chan string, 512), opened: make(chan string, 1), authProgress: make(chan string, 16), agentChanges: make(chan methods.ConversationAgentDidChange, 128)}
 	p.conn = rpc.NewConn(ctx, stream, rpc.HandlerWithError(func(_ context.Context, _ *rpc.Conn, r *rpc.Request) (any, error) {
 		switch r.Method {
+		case methods.WorkspaceFilesDidChangeMethod:
+			var change methods.WorkspaceChangedParams
+			if err := json.Unmarshal(*r.Params, &change); err != nil {
+				return nil, err
+			}
+			p.workspaceChanges <- change
+		case methods.RemoteTerminalDidWriteMethod:
+			var write methods.RemoteTerminalDidWriteParams
+			if err := json.Unmarshal(*r.Params, &write); err != nil {
+				return nil, err
+			}
+			p.terminalWrites <- write
 		case methods.ConversationAgentDidChangeMethod:
 			var change methods.ConversationAgentDidChange
 			if err := json.Unmarshal(*r.Params, &change); err != nil {

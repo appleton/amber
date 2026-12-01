@@ -38,14 +38,15 @@ func TestListLiveSlotsMissingDir(t *testing.T) {
 }
 
 func TestDetectCamberQAInstance(t *testing.T) {
+	slotDir := t.TempDir()
 	t.Setenv("CAMBER_WORKTREE_ID", "")
-	assert.Nil(t, detectCamberQAInstance(), "production helpers (no worktree env) advertise nothing")
+	assert.Nil(t, detectCamberQAInstanceIn(slotDir), "production helpers (no worktree env) advertise nothing")
 
 	t.Setenv("CAMBER_WORKTREE_ID", "orderly-orbit")
 	t.Setenv("CAMBER_WORKTREE_SLOT", "2")
 	t.Setenv("CAMBERQA_DESKTOP_COLOR", "")
 	t.Setenv("VITE_CAMBERQA_COLOR", "")
-	info := detectCamberQAInstance()
+	info := detectCamberQAInstanceIn(slotDir)
 	require.NotNil(t, info)
 	assert.Equal(t, 2, info.Slot)
 	assert.Equal(t, "orderly-orbit", info.WorktreeName)
@@ -54,7 +55,7 @@ func TestDetectCamberQAInstance(t *testing.T) {
 	// Main workspace (slot 0) has no worktree name or colour of its own.
 	t.Setenv("CAMBER_WORKTREE_ID", "main")
 	t.Setenv("CAMBER_WORKTREE_SLOT", "0")
-	info = detectCamberQAInstance()
+	info = detectCamberQAInstanceIn(slotDir)
 	require.NotNil(t, info)
 	assert.Equal(t, 0, info.Slot)
 	assert.Empty(t, info.WorktreeName)

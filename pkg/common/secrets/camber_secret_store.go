@@ -65,6 +65,9 @@ type keyringCamberSecretStore struct {
 }
 
 func NewCamberSecretStore() CamberSecretStore {
+	if files := configuredFiles(); files != nil {
+		return files
+	}
 	return newCamberSecretStore(
 		NewRawStringKeyringStore[camberSecretStoreKey](camberSecretsServiceName),
 		newCamberSecretsIndexStore(),
@@ -82,19 +85,10 @@ func newCamberSecretStore(
 }
 
 func (k *keyringCamberSecretStore) Upsert(ctx context.Context, params UpsertSecretParams) error {
+	if err := validateUpsertSecret(params); err != nil {
+		return err
+	}
 	name := strings.TrimSpace(params.Name)
-	if !camberSecretNameRegex.MatchString(name) {
-		return fmt.Errorf("secret name must match %s", camberSecretNameRegex.String())
-	}
-
-	if len(params.Value) < camberSecretMinValueSize || len(params.Value) > camberSecretMaxValueSize {
-		return fmt.Errorf(
-			"secret value must be between %d and %d bytes",
-			camberSecretMinValueSize,
-			camberSecretMaxValueSize,
-		)
-	}
-
 	previousName := strings.TrimSpace(params.PreviousName)
 
 	index, err := k.indexStore.load()
@@ -230,6 +224,23 @@ func (k *keyringCamberSecretStore) List(ctx context.Context) ([]Secret, error) {
 	})
 
 	return secrets, nil
+}
+
+func validateUpsertSecret(params UpsertSecretParams) error {
+	name := strings.TrimSpace(params.Name)
+	if !camberSecretNameRegex.MatchString(name) {
+		return fmt.Errorf("secret name must match %s", camberSecretNameRegex.String())
+	}
+
+	if len(params.Value) < camberSecretMinValueSize || len(params.Value) > camberSecretMaxValueSize {
+		return fmt.Errorf(
+			"secret value must be between %d and %d bytes",
+			camberSecretMinValueSize,
+			camberSecretMaxValueSize,
+		)
+	}
+
+	return nil
 }
 
 func resolveCamberSecretID(index *camberSecretsIndex, previousName string, name string) (string, string) {

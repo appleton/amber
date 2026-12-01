@@ -52,6 +52,11 @@ func TestOwnedTicketAuth(t *testing.T) {
 	require.NotNil(t, message.Error)
 	assert.Equal(t, int64(jsonrpc2.CodeMethodNotFound), message.Error.Code)
 
+	sendOwnedRequest(t, socket, "workspace", (methods.WorkspaceReadParams{}).MethodName())
+	denied := readOwnedMessage(t, socket)
+	require.NotNil(t, denied.Error)
+	assert.EqualValues(t, jsonrpc2.CodeMethodNotFound, denied.Error.Code)
+
 	sendOwnedRequest(t, socket, "list", methods.ConversationListMethod)
 	message = readOwnedMessage(t, socket)
 	require.NotNil(t, message.Error)

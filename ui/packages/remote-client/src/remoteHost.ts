@@ -1,3 +1,4 @@
+import { RemoteTerminals } from "./remoteTerminals";
 // RemoteHost implements the webview host RPC surface over the helper's remote
 // access WebSocket. It plays the role DesktopHost/the VS Code extension play
 // on those surfaces: outbound host requests funnel into `handleHostRequest`,
@@ -32,28 +33,6 @@ type WebviewResponsePayload = {
 type PendingWebviewCall = {
   resolve: (value: unknown) => void;
   reject: (reason?: unknown) => void;
-};
-
-// The helper-side remote terminal tab, shaped like the shared UI's
-// AssistantTerminalTab so it can be handed straight to the terminal repo.
-type RemoteTerminalTab = {
-  id: string;
-  title: string;
-  cwd: string;
-  worktreePath: string;
-  createdAt: string;
-  exitCode?: number;
-};
-
-type RemoteTerminalWrite = { terminalId: string; data: string; seq: number };
-
-type RemoteTerminalAttachResult = {
-  terminalId: string;
-  alive: boolean;
-  data?: string;
-  seq?: number;
-  truncated?: boolean;
-  exitCode?: number;
 };
 
 export type { WsRpcStatus as ConnectionStatus };
@@ -100,11 +79,10 @@ export class RemoteHost {
     this.#resolveBootstrap = resolve;
   });
   #conversationCapability?: OwnedConversationCapability;
-  // Live helper-side terminals this client is subscribed to. lastSeq is the
-  // absolute output byte offset already forwarded to the webview, used to
-  // dedupe live events against an attach backfill after a reconnect.
-  #terminals = new Map<string, { lastSeq: number }>();
-  #coldAttachWrites = new Map<string, RemoteTerminalWrite[]>();
+  #terminals = new RemoteTerminals(
+    (method, params) => this.#rpc.call(method, params),
+    (command, args) => void this.#callWebview(command, args),
+  );
 
   constructor(callbacks: RemoteHostCallbacks = {}) {
     this.#callbacks = callbacks;
@@ -222,64 +200,8 @@ export class RemoteHost {
     }
     const isCurrent = () => this.#socketGeneration === generation;
     if (!isCurrent()) return;
-    await this.#reattachTerminals();
+    await this.#terminals.reattach().catch(console.warn);
     if (isCurrent()) this.#callbacks.onReconnected?.();
-  }
-
-  // Re-subscribe to the helper-side terminals after a reconnect (the helper
-  // streams output to one client connection, and ours changed) and backfill
-  // whatever was missed. Terminals the helper lost (restart) are closed in
-  // the webview.
-  async #reattachTerminals(sessions?: { terminalId: string; sinceSeq: number }[]): Promise<void> {
-    const coldAttach = sessions !== undefined;
-    sessions ??= [...this.#terminals.entries()].map(([terminalId, t]) => ({
-      terminalId,
-      sinceSeq: t.lastSeq,
-    }));
-    if (sessions.length === 0) return;
-    // The helper subscribes before its attach response reaches the client.
-    // Preserve the boundary between historical scrollback and new output.
-    if (coldAttach) {
-      for (const { terminalId } of sessions) this.#coldAttachWrites.set(terminalId, []);
-    }
-    try {
-      const result = (await this.#rpc.call("camber/remoteTerminal/attach", { sessions })) as {
-        sessions?: RemoteTerminalAttachResult[];
-      };
-      for (const session of result.sessions ?? []) {
-        if (!session.alive) {
-          this.#terminals.delete(session.terminalId);
-          void this.#callWebview("assistantTerminalDidClose", [{ terminalId: session.terminalId }]);
-          continue;
-        }
-        const tracked = this.#terminals.get(session.terminalId);
-        if (session.data) {
-          void this.#callWebview("assistantTerminalDidWrite", [
-            { terminalId: session.terminalId, data: session.data, historical: coldAttach },
-          ]);
-        }
-        if (tracked && typeof session.seq === "number" && session.seq > tracked.lastSeq) {
-          tracked.lastSeq = session.seq;
-        }
-        if (session.exitCode !== undefined) {
-          void this.#callWebview("assistantTerminalDidExit", [
-            { terminalId: session.terminalId, exitCode: session.exitCode },
-          ]);
-        }
-      }
-    } catch (error) {
-      console.warn("camber: terminal reattach failed", error);
-    } finally {
-      if (coldAttach) {
-        for (const { terminalId } of sessions) {
-          const pending = this.#coldAttachWrites.get(terminalId) ?? [];
-          this.#coldAttachWrites.delete(terminalId);
-          if (this.#terminals.has(terminalId)) {
-            for (const write of pending) this.#forwardTerminalWrite(write);
-          }
-        }
-      }
-    }
   }
 
   // Fetch a fresh single-use WS ticket over HTTP (where the session cookie is
@@ -428,70 +350,15 @@ export class RemoteHost {
         console.info("camber:", args[0]);
         return undefined;
 
-      // Worktree terminals are helper-side PTYs (camber/remoteTerminal/*),
-      // so the shared terminal repository — and worktree setup/teardown
-      // scripts run through it — work against the desktop machine.
-      case "createAssistantTerminal": {
-        const [worktreePath, command, env, , , cols, rows] = args as [
-          string,
-          string | undefined,
-          Record<string, string> | undefined,
-          unknown,
-          unknown,
-          number | undefined,
-          number | undefined,
-        ];
-        const result = (await this.#rpc.call("camber/remoteTerminal/create", {
-          cwd: worktreePath,
-          command,
-          env,
-          // Spawn at the measured pane size so the first prompt paints at the
-          // right width; the helper falls back to 80x24 when omitted.
-          cols,
-          rows,
-        })) as { tab: RemoteTerminalTab };
-        this.#terminals.set(result.tab.id, { lastSeq: 0 });
-        return result.tab;
-      }
-      case "listAssistantTerminals": {
-        const result = (await this.#rpc.call("camber/remoteTerminal/list", {})) as {
-          tabs?: RemoteTerminalTab[];
-        };
-        const tabs = result.tabs ?? [];
-        // Terminals we don't know yet survived a page reload: subscribe this
-        // connection to them and replay their scrollback from the start.
-        const unknown = tabs.filter((tab) => !this.#terminals.has(tab.id));
-        for (const tab of unknown) this.#terminals.set(tab.id, { lastSeq: 0 });
-        if (unknown.length > 0) {
-          void this.#reattachTerminals(unknown.map((tab) => ({ terminalId: tab.id, sinceSeq: 0 })));
-        }
-        return tabs;
-      }
+      case "createAssistantTerminal":
+      case "listAssistantTerminals":
       case "writeAssistantTerminal":
-        await this.#rpc.call("camber/remoteTerminal/write", {
-          terminalId: args[0],
-          data: args[1],
-        });
-        return undefined;
       case "resizeAssistantTerminal":
-        await this.#rpc.call("camber/remoteTerminal/resize", {
-          terminalId: args[0],
-          cols: args[1],
-          rows: args[2],
-        });
-        return undefined;
       case "clearAssistantTerminal":
-        await this.#rpc.call("camber/remoteTerminal/clear", { terminalId: args[0] });
-        return undefined;
       case "deleteAssistantTerminal":
-        this.#terminals.delete(String(args[0]));
-        await this.#rpc.call("camber/remoteTerminal/delete", { terminalId: args[0] });
-        return undefined;
       case "closeAssistantTerminalsForWorktree":
       case "closeAssistantTerminalsForProject":
-        await this.#rpc.call("camber/remoteTerminal/closeForPath", { path: args[0] });
-        return undefined;
-
+        return this.#terminals.handle(method, args);
       // File reads go over the helper's authenticated /api/file endpoint (the
       // desktop and VS Code hosts answer these from their local filesystem).
       case "checkFileExists":
@@ -576,20 +443,6 @@ export class RemoteHost {
     });
   }
 
-  #forwardTerminalWrite(write: RemoteTerminalWrite): void {
-    const tracked = this.#terminals.get(write.terminalId);
-    // Drop chunks an attach backfill already covered.
-    if (tracked && write.seq <= tracked.lastSeq) return;
-    if (tracked) {
-      tracked.lastSeq = write.seq;
-    } else {
-      this.#terminals.set(write.terminalId, { lastSeq: write.seq });
-    }
-    void this.#callWebview("assistantTerminalDidWrite", [
-      { terminalId: write.terminalId, data: write.data },
-    ]);
-  }
-
   #dispatchHelperNotification(method: string, params: unknown, isCurrent: () => boolean): void {
     // Terminal output and conversation streams are scoped to the current socket.
     if (!isCurrent()) return;
@@ -599,19 +452,8 @@ export class RemoteHost {
           void this.#callWebview("conversationDidAppend", [params], isCurrent);
         }
         return;
-      case "camber/remoteTerminal/didWrite": {
-        const write = params as RemoteTerminalWrite;
-        const pending = this.#coldAttachWrites.get(write.terminalId);
-        if (pending) pending.push(write);
-        else this.#forwardTerminalWrite(write);
-        return;
-      }
-      case "camber/remoteTerminal/didExit": {
-        const exit = params as { terminalId: string; exitCode?: number };
-        void this.#callWebview("assistantTerminalDidExit", [exit]);
-        return;
-      }
     }
+    if (this.#terminals.notification(method, params)) return;
     if (UNRENDERED_ON_MOBILE.has(method)) return;
     const command = webviewCommandForHelperNotification(method, params);
     if (!command) {

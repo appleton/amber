@@ -66,7 +66,7 @@ pub struct HelperJsonRpcError {
 }
 
 impl HelperJsonRpcError {
-    fn transport(message: impl Into<String>) -> Self {
+    pub(crate) fn transport(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             code: None,
@@ -74,7 +74,7 @@ impl HelperJsonRpcError {
         }
     }
 
-    fn method_not_found() -> Self {
+    pub(crate) fn method_not_found() -> Self {
         Self {
             message: "Method not found".to_string(),
             code: Some(-32601),
@@ -82,7 +82,7 @@ impl HelperJsonRpcError {
         }
     }
 
-    fn from_jsonrpc(error: &Value) -> Self {
+    pub(crate) fn from_jsonrpc(error: &Value) -> Self {
         Self {
             message: error
                 .get("message")
@@ -316,6 +316,9 @@ pub async fn helper_jsonrpc(
     method: String,
     params: Value,
 ) -> Result<Value, HelperJsonRpcError> {
+    if crate::remote::is_remote(window.label()) {
+        return crate::remote::request(&window, endpoint, method, params, false).await;
+    }
     let state = app_handle.state::<HelperState>().inner().clone();
     let helper = state.helper_when_ready().await?;
 
@@ -366,9 +369,15 @@ pub async fn helper_jsonrpc(
 #[tauri::command]
 pub async fn helper_jsonrpc_notify(
     app_handle: AppHandle,
+    window: WebviewWindow,
     method: String,
     params: Value,
 ) -> Result<(), HelperJsonRpcError> {
+    if crate::remote::is_remote(window.label()) {
+        return crate::remote::request(&window, None, method, params, true)
+            .await
+            .map(|_| ());
+    }
     let state = app_handle.state::<HelperState>().inner().clone();
     let helper = state.helper_when_ready().await?;
 
@@ -386,6 +395,9 @@ pub async fn helper_jsonrpc_notification_batch_ack(
     id: u64,
     applied: Option<usize>,
 ) -> Result<(), HelperJsonRpcError> {
+    if crate::remote::is_remote(window.label()) {
+        return crate::remote::ack(&window, endpoint, id, applied).await;
+    }
     let state = app_handle.state::<HelperState>().inner().clone();
     if let Some(endpoint) = endpoint {
         let helper = state.helper_started().await?;
@@ -407,6 +419,9 @@ pub async fn helper_jsonrpc_notification_bridge_ready(
     channel: Option<tauri::ipc::JavaScriptChannelId>,
     window: WebviewWindow,
 ) -> Result<Value, HelperJsonRpcError> {
+    if crate::remote::is_remote(window.label()) {
+        return crate::remote::attach(window, endpoint, channel).await;
+    }
     let state = app_handle.state::<HelperState>().inner().clone();
     state.mark_notification_bridge_ready().await;
     let helper = state.helper_when_ready().await?;

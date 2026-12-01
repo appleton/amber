@@ -60,7 +60,7 @@ func (h *CamberHandler) initialize(gCtx *glsp.Context, params *protocol.Initiali
 			h.startPprofNonBlocking()
 		})
 	}
-	if h.serveOptions == nil {
+	if h.serveOptions == nil && !h.daemon {
 		goroutine.WithRecover(removeLegacyEngagementState)
 	}
 
@@ -144,7 +144,7 @@ func (h *CamberHandler) initialize(gCtx *glsp.Context, params *protocol.Initiali
 		ret.Capabilities.Experimental = map[string]any{"conversation": owned.capability}
 	}
 	h.SetInitialized(true)
-	if h.remoteAccess != nil {
+	if h.remoteAccess != nil && !h.daemon {
 		autoStartRemoteAccess(h.remoteAccess)
 	}
 
@@ -293,7 +293,7 @@ func (h *CamberHandler) ensureNavStore(ctx context.Context, path string, open fu
 			slog.Warn("assistant config is malformed; continuing with fallback agent configuration", "err", err)
 		}
 	}
-	if assistantConfigUsable && assistantConfigStore != nil {
+	if !h.daemon && assistantConfigUsable && assistantConfigStore != nil {
 		repairACPRegistryAgentServerInstalls(ctx, assistantConfigStore)
 	}
 	return nil
@@ -502,9 +502,11 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, versi
 	if err != nil {
 		return err
 	}
-	path, err = acpnav.PrepareDesktopStore(host.Context, path)
-	if err != nil {
-		return err
+	if !h.daemon {
+		path, err = acpnav.PrepareDesktopStore(host.Context, path)
+		if err != nil {
+			return err
+		}
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
 	instance := os.Getenv("CAMBER_INSTANCE_ID")

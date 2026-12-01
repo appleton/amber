@@ -321,10 +321,20 @@ func (s *authStore) confirmPairing(pairingID, confirmationCode string) error {
 	}
 	s.failures = 0
 
+	deviceToken, device, err := s.addDeviceLocked(p.deviceName)
+	if err != nil {
+		return err
+	}
+	p.confirmed = &confirmedPairing{deviceToken: deviceToken, device: device}
+	return nil
+}
+
+func (s *authStore) addDeviceLocked(name string) (string, pairedDevice, error) {
+	now := s.now()
 	deviceToken := randomToken(32)
 	device := pairedDevice{
 		ID:         uuid.NewString(),
-		Name:       p.deviceName,
+		Name:       name,
 		TokenHash:  hashToken(deviceToken),
 		CreatedAt:  now,
 		LastSeenAt: now,
@@ -332,10 +342,9 @@ func (s *authStore) confirmPairing(pairingID, confirmationCode string) error {
 	s.devices = append(s.devices, device)
 	if err := s.persistLocked(); err != nil {
 		s.devices = s.devices[:len(s.devices)-1]
-		return fmt.Errorf("persisting paired device: %w", err)
+		return "", pairedDevice{}, fmt.Errorf("persisting paired device: %w", err)
 	}
-	p.confirmed = &confirmedPairing{deviceToken: deviceToken, device: device}
-	return nil
+	return deviceToken, device, nil
 }
 
 // completePairing lets the phone retrieve its device token once the desktop has
@@ -505,6 +514,11 @@ func (s *authStore) revokeDevice(deviceID string) error {
 		// again after the next helper restart.
 		s.devices = previous
 		return err
+	}
+	for token, t := range s.wsTickets {
+		if t.deviceID == deviceID {
+			delete(s.wsTickets, token)
+		}
 	}
 	for token, sess := range s.sessions {
 		if sess.deviceID == deviceID {

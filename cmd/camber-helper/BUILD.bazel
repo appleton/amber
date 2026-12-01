@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_binary", "go_cross_binary", "go_library")
 go_library(
     name = "camber-helper_lib",
     srcs = [
+        "daemon.go",
         "main.go",
         "openapi.go",
         "root_command.go",
@@ -19,6 +20,7 @@ go_library(
         "@com_github_danielgtaylor_huma_v2//:huma",
         "@com_github_dustin_go_humanize//:go-humanize",
         "@com_github_spf13_cobra//:cobra",
+        "@com_github_adrg_xdg//:xdg",
     ],
 )
 

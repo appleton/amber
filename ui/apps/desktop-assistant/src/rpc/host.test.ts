@@ -310,10 +310,12 @@ it("selects the owned shell before attach while fencing requests until the endpo
   let complete!: (mode: unknown) => void;
   invoke.mockImplementation(async (command, args) => {
     if (command === ready && !args) return mode;
-    if (command === ready)
+    if (command === ready) {
+      args?.channel.onmessage({ id: 8, notifications: [] });
       return new Promise((resolve) => {
         complete = resolve;
       });
+    }
     return {};
   });
   const selected = vi.fn();
@@ -324,6 +326,11 @@ it("selects the owned shell before attach while fencing requests until the endpo
   complete(mode);
   await attached;
   await read;
+  expect(invoke).toHaveBeenCalledWith("helper_jsonrpc_notification_batch_ack", {
+    endpoint: "7",
+    id: 8,
+    applied: 0,
+  });
   expect(invoke).toHaveBeenCalledWith("helper_jsonrpc", {
     method: "camber/conversation/overview",
     params: {},
@@ -374,4 +381,35 @@ it("shows each message once across duplicate delivery, a gap and late delivery t
   } finally {
     f.repo.dispose();
   }
+});
+
+it("routes viewer imports through the window helper and keeps exports on the Mac", async () => {
+  const { DesktopHost, readTextFile, openPathWithOpener } = await import("./host");
+  const host = new DesktopHost({ ...state, environment: { isRemote: true } }, vi.fn());
+  invoke.mockImplementation(async (command, args) => {
+    if (command === "save_remote_text_export") return "/client/export.txt";
+    if (command === "helper_jsonrpc" && args.method === "camber/workspaceFiles/read")
+      return { path: "/identical/file.txt", content: "server copy" };
+    throw new Error("Unexpected native access");
+  });
+  await host.handleHostRequest("ready", []);
+  expect(invoke).not.toHaveBeenCalled();
+  expect(await readTextFile("/identical/file.txt")).toEqual({
+    path: "/identical/file.txt",
+    contents: "server copy",
+  });
+  const event = vi.fn();
+  window.addEventListener("camber:desktop-open-file-tab", event, { once: true });
+  await openPathWithOpener("/identical/file.txt", "default");
+  expect(event).toHaveBeenCalledOnce();
+  expect(await host.handleHostRequest("saveTextFile", [{ contents: "export" }])).toBe(
+    "/client/export.txt",
+  );
+  expect(invoke.mock.calls).toEqual([
+    [
+      "helper_jsonrpc",
+      { method: "camber/workspaceFiles/read", params: { root: "/identical", path: "file.txt" } },
+    ],
+    ["save_remote_text_export", { options: { contents: "export" } }],
+  ]);
 });
