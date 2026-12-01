@@ -12,9 +12,11 @@ import type {
 } from "@camber/helperapi/schemas";
 import { failure, fromPromise, success, waiting, type AsyncState } from "@camber/lib/async-state";
 import { createContext } from "svelte";
+import { get } from "svelte/store";
 import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "../agentServers";
 import { collectSubAgentDescendants } from "../conversationDescendants";
 import { normalizeACPError, type ACPRequestError } from "../errors";
+import { appState } from "../hostAdapter";
 import {
   ACP_DESKTOP_CONVERSATIONS_EVENT,
   ACP_SESSION_CLOSE_EVENT,
@@ -163,6 +165,16 @@ export class ACPConversationRepositoryWriter {
     const session = this.sessions.find((candidate) => candidate.id === conversationId);
     const draftPromptPresent = text.trim().length > 0;
     this.draftPromptPresence.set(conversationId, draftPromptPresent);
+    if (
+      !draftPromptPresent &&
+      session?.sessionId &&
+      session.workspacePath === "CHAT" &&
+      get(appState).environment.isRemote
+    ) {
+      // An editor clear can arrive after the first turn binds. Keep its server-derived label.
+      this.setDraftPromptPresence(conversationId, false);
+      return;
+    }
     if (session?.nickname) {
       if (session.draftPromptPresent === draftPromptPresent) return;
       this.setSessions(

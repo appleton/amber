@@ -544,3 +544,22 @@ func TestOwnedSettingsWithoutConversation(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT count(*) FROM metadata WHERE instr(value,'private-input-value')>0").Scan(&leaked))
 	assert.Zero(t, leaked)
 }
+
+func TestDaemonLoginShowsWhereToEnterProviderCode(t *testing.T) {
+	settings := &OwnedSettings{}
+	settings.ConfigureDaemonLogin("Claude keychain troubleshooting")
+	for _, tc := range []struct {
+		name, instructions, credentialHint string
+	}{
+		{"@agentclientprotocol/claude-agent-acp", "paste it back into that terminal", "Claude keychain troubleshooting"},
+		{"@agentclientprotocol/codex-acp", "on the provider page", "cli_auth_credentials_store"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := OwnedAgentSnapshot{Info: &acpsdk.Implementation{Name: tc.name}, AuthMethods: []methods.ConversationAgentAuthMethod{{}}}
+			settings.setAuthRequired(&state)
+			require.NotNil(t, state.Error)
+			assert.Contains(t, state.Error.Message, tc.instructions)
+			assert.Contains(t, state.Error.Message, tc.credentialHint)
+		})
+	}
+}

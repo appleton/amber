@@ -4,6 +4,8 @@
     DisplayProvider,
     EnvironmentProvider,
     LogProvider,
+    LanguagesProvider,
+    setThemeContext,
   } from "@camber/components/providers";
   import { vi } from "vitest";
   import { _setContextRepoContextForTests } from "../../../context";
@@ -31,11 +33,13 @@
   import type { DesktopSplitsCache } from "./desktopSplitsCache";
 
   interface Props {
+    title?: string;
+    showFiles?: boolean;
     events: SessionEvent[];
     splitsCache: DesktopSplitsCache;
   }
 
-  let { events, splitsCache }: Props = $props();
+  let { events, splitsCache, title, showFiles = false }: Props = $props();
   const session = {
     sessionId: "session-test",
     conversationId: "conversation-test",
@@ -45,9 +49,12 @@
     pendingConversationId: null,
     isChat: false,
     sessionInfo: {
+      get title() {
+        return title;
+      },
       sessionId: "session-test",
       conversationId: "conversation-test",
-      cwd: "/workspace",
+      cwd: "/",
       readOnly: false,
     },
     loadState: { status: "success", value: undefined },
@@ -94,25 +101,29 @@
   _setACPAgentRegistryContextForTests({
     getAgent: (id: string) => (id === "claude-acp" ? claudeAgent : undefined),
   } as unknown as AcpAgentRegistryRepository);
+  setThemeContext();
   setAssistantTerminalContext();
   setACPGithubContext();
   _setContextRepoContextForTests();
 </script>
 
-<EnvironmentProvider name="test">
-  <LogProvider onError={vi.fn()} onInfo={vi.fn()}>
-    <ClipboardProvider onWrite={vi.fn()}>
-      <DisplayProvider>
-        <DesktopSplitsPane
-          layoutKey="conversation-test"
-          {splitsCache}
-          terminalWorktreePath="/workspace"
-          activeConversationId="conversation-test"
-          onNewConversation={vi.fn()}
-          onAddProject={vi.fn()}
-          onShowAgentSettings={vi.fn()}
-        />
-      </DisplayProvider>
-    </ClipboardProvider>
-  </LogProvider>
-</EnvironmentProvider>
+<LanguagesProvider>
+  <EnvironmentProvider name="test">
+    <LogProvider onError={vi.fn()} onInfo={vi.fn()}>
+      <ClipboardProvider onWrite={vi.fn()}>
+        <DisplayProvider>
+          <DesktopSplitsPane
+            layoutKey="conversation-test"
+            {splitsCache}
+            rightSidebarVisible={showFiles}
+            terminalWorktreePath="/workspace"
+            activeConversationId="conversation-test"
+            onNewConversation={vi.fn()}
+            onAddProject={vi.fn()}
+            onShowAgentSettings={vi.fn()}
+          />
+        </DisplayProvider>
+      </ClipboardProvider>
+    </LogProvider>
+  </EnvironmentProvider>
+</LanguagesProvider>

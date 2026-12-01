@@ -36,6 +36,7 @@ type OwnedStreams interface {
 // ServeOptions selects the standalone listener instead of desktop remote
 // access. Streams belongs to this listener; each socket has a distinct origin.
 type ServeOptions struct {
+	TerminalXDG map[string]string
 	Daemon      bool
 	Tailscale   bool
 	ListenIP    string
@@ -388,6 +389,9 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 		if req.Method == methods.ConversationAgentAuthenticateMethod {
 			source.Endpoint += "/auth/" + uuid.NewString()
 			result, err := h.authenticateFromEndpoint(ctx, lifetime, m, origin, ownedwriter.Request{Source: source, Method: req.Method, Params: req.Params})
+			if h.daemon && errors.Is(err, context.DeadlineExceeded) {
+				return true, nil, errors.New("agent sign-in timed out. Complete the provider login on the server as the daemon user, then check login again")
+			}
 			return true, result, err
 		}
 		result, err := m.writer.Call(ctx, ownedwriter.Request{Source: source, Method: req.Method, Params: req.Params})

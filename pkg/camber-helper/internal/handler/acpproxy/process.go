@@ -392,12 +392,15 @@ func (p *process) spawnAndInitializeLocked(ctx context.Context, cfg startConfig,
 	}
 	slog.Info("acpproxy: subprocess started", "server", cfg.serverName, "pid", cmd.Process.Pid)
 
-	stderrTail := newLineTail(20)
+	// Preserve multi-line startup diagnostics while bounding output from a noisy agent.
+	stderrLog := &initializeStderr{limit: 256 << 10}
 	stderrDone := make(chan struct{})
 	go func() {
 		defer close(stderrDone)
-		scanStderr(cfg.serverName, stderr, stderrTail, func(err error) {
-			p.failActivePromptsFor(cmd, err)
+		scanStderr(cfg.serverName, stderr, stderrLog, func(err error) {
+			if stderrLog.finished() {
+				p.failActivePromptsFor(cmd, err)
+			}
 		})
 	}()
 
@@ -426,14 +429,18 @@ func (p *process) spawnAndInitializeLocked(ctx context.Context, cfg startConfig,
 		stdin.Close()
 		stdout.Close()
 		_ = killProcessTree(cmd)
-		_ = cmd.Wait()
+		// Wait closes StderrPipe. Give its reader a chance to consume the final output first.
 		select {
 		case <-stderrDone:
 		case <-time.After(100 * time.Millisecond):
 		}
-		return initializeError(err, stderrTail.String())
+		if waitErr := cmd.Wait(); waitErr != nil && cmd.ProcessState.ExitCode() > 0 {
+			err = fmt.Errorf("%w (%s)", err, waitErr)
+		}
+		return initializeError(err, stderrLog.finish())
 	}
 
+	stderrLog.finish()
 	exited := make(chan struct{})
 	p.serverName = cfg.serverName
 	p.cmd = cmd
@@ -1161,35 +1168,45 @@ func mapHasAnyKey[V any](m map[string]V, keys ...string) bool {
 	return false
 }
 
-type lineTail struct {
-	mu    sync.Mutex
-	lines []string
-	limit int
+type initializeStderr struct {
+	mu      sync.Mutex
+	text    bytes.Buffer
+	limit   int
+	omitted bool
 }
 
-func newLineTail(limit int) *lineTail {
-	return &lineTail{limit: limit}
-}
-
-func (t *lineTail) Add(line string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	if t.limit <= 0 {
+func (s *initializeStderr) add(line string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.limit == 0 {
 		return
 	}
-	t.lines = append(t.lines, line)
-	if len(t.lines) > t.limit {
-		copy(t.lines, t.lines[len(t.lines)-t.limit:])
-		t.lines = t.lines[:t.limit]
+	remaining := s.limit - s.text.Len()
+	if len(line) >= remaining {
+		s.text.WriteString(line[:remaining])
+		s.omitted = true
+		return
 	}
+	s.text.WriteString(line)
+	s.text.WriteByte('\n')
 }
 
-func (t *lineTail) String() string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+func (s *initializeStderr) finished() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.limit == 0
+}
 
-	return strings.TrimSpace(strings.Join(t.lines, "\n"))
+func (s *initializeStderr) finish() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	text := strings.TrimSpace(s.text.String())
+	if s.omitted {
+		text += "\n[additional agent stderr omitted]"
+	}
+	s.limit = 0
+	s.text = bytes.Buffer{}
+	return text
 }
 
 type initializeHandshakeError struct {
@@ -1213,13 +1230,13 @@ func (*mcpConnectorCredentialsError) Error() string {
 	return "MCP connector credentials were rejected; reconnect the connector in Settings, then retry"
 }
 
-func scanStderr(serverName string, r io.Reader, tail *lineTail, reportRuntimeError func(error)) {
+func scanStderr(serverName string, r io.Reader, startup *initializeStderr, reportRuntimeError func(error)) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
-		if tail != nil {
-			tail.Add(line)
+		if startup != nil {
+			startup.add(line)
 		}
 		slog.Info("acpproxy: subprocess stderr", "server", serverName, "line", line)
 		if reportRuntimeError != nil {

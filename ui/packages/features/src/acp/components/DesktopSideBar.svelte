@@ -242,7 +242,20 @@
   let hasSidebarTopOverflow = $state(false);
   let hasSidebarBottomOverflow = $state(false);
   let navProjects = $state<ACPNavProject[]>([]);
-  let navSessions = $state<ACPConversationSummary[]>([]);
+  let storedSessions = $state<ACPConversationSummary[]>([]);
+  // Older daemon drafts stored the home directory as their workspace. They have
+  // no project row to render under, even though the conversation has a real cwd.
+  let navSessions = $derived(
+    $appState.environment.isRemote
+      ? storedSessions.map((session) =>
+          (session.workspacePath === "/" ||
+            session.workspacePath === ($appState.homeDirectory || $appState.defaultCwd)) &&
+          !navProjects.some((project) => project.path === session.cwd)
+            ? { ...session, workspacePath: "CHAT" }
+            : session,
+        )
+      : storedSessions,
+  );
   let rootProjects = $state<ACPNavProject[]>([]);
   let sidebarSectionOrder = $state<DesktopSidebarSection[]>(loadDesktopSidebarSectionOrder());
   const sidebarSectionReorderMotion = new ReorderMotion(
@@ -667,7 +680,7 @@
   }
 
   function applyConversationState(state: ACPConversationsState) {
-    navSessions = dedupeConversationSummaries(state.sessions);
+    storedSessions = dedupeConversationSummaries(state.sessions);
   }
 
   onMount(() => {
@@ -773,6 +786,7 @@
       if (exitingConversationIds.has(session.id)) return false;
       if (conversationTree.isNested(session.id)) return false;
       if (session.cwd !== workspacePath) return false;
+      if ($appState.environment.isRemote && isACPChatConversation(session)) return false;
       return sessionMatchesSearch(session);
     });
   }

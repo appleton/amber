@@ -16,6 +16,7 @@ describe("DesktopRuntime", () => {
       environment: {
         ...initial.environment,
         assistantHost: "desktop",
+        isRemote: false,
       },
     });
     initializeACPHostRpc(vi.fn().mockResolvedValue(undefined));
@@ -23,6 +24,45 @@ describe("DesktopRuntime", () => {
       jsonrpcCall: vi.fn().mockResolvedValue({ path: "/state/camber/chat" }),
       jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
     });
+  });
+
+  it("uses the daemon home for a new remote chat and persists it without a project", async () => {
+    appState.update((s) => ({
+      ...s,
+      defaultCwd: "/home/service",
+      environment: { ...s.environment, isRemote: true },
+    }));
+    const core = createCore();
+    const runtime = new DesktopRuntime(core);
+    const id = await runtime.handleNewConversation();
+    expect(core.acpRepo.createSession).toHaveBeenCalledWith("/home/service", "codex", null, {
+      isChat: true,
+    });
+    expect(
+      core.acpRepo.getSessionByConversationId(id!)!.persistPendingConversation,
+    ).toHaveBeenCalledOnce();
+  });
+
+  it("uses the server home for the remote Chats section's New chat action", async () => {
+    appState.update((s) => ({
+      ...s,
+      defaultCwd: "/home/service",
+      environment: { ...s.environment, isRemote: true },
+    }));
+    const core = createCore();
+    const id = await new DesktopRuntime(core).handleNewChat();
+    expect(core.acpRepo.createSession).toHaveBeenCalledWith("/home/service", "codex", id, {
+      isChat: true,
+    });
+  });
+
+  it("opens a remote terminal in the bound cwd when provider metadata reports root", () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, isRemote: true } }));
+    const core = createCore();
+    const session = core.acpRepo.createSession("/home/service", "codex", "chat");
+    Object.assign(session, { sessionInfo: { cwd: "/" } });
+    core.activeConversationId = session.conversationId;
+    expect(new DesktopRuntime(core).terminalWorktreePath).toBe("/home/service");
   });
 
   it("opens a draft conversation and surfaces it in the sidebar immediately", async () => {

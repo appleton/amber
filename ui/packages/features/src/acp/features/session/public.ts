@@ -118,6 +118,7 @@ export interface PublicSession {
 }
 
 export interface PublicSessionRepository {
+  readonly disconnected?: boolean;
   readonly agents: PublicAgentRepository;
   emitter: EventTarget;
   claimVisibleConversation(conversationId: string): () => void;

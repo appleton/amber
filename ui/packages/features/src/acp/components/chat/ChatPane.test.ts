@@ -74,6 +74,7 @@ describe("AcpChatPane", () => {
       environment: {
         ...previousAppState.environment,
         assistantHost: "vscode",
+        isRemote: false,
         capabilities: {
           ...previousAppState.environment.capabilities,
           terminalPanel: false,
@@ -1437,6 +1438,17 @@ EOF
     );
   });
 
+  it("renders the full initialize stderr in the transcript after a command rejection", async () => {
+    const message = "acpproxy: initialize: " + "agent stderr ".repeat(60) + "CODEX_HOME is missing";
+    const sessionRepo = makeSessionRepo({
+      promptError: {
+        error: new ACPError({ code: -32040, message, data: { reason: "AGENT_REJECTED" } }),
+      },
+    });
+    render(Harness, { props: { sessionRepo, conversationRepo: makeConversationRepo() } });
+    expect(await screen.findByTestId("error-message")).toHaveTextContent(message);
+  });
+
   it("renders prompt errors below the transcript and retries the failed prompt", async () => {
     const sessionRepo = makeSessionRepo({
       isPrompting: false,
@@ -1808,6 +1820,62 @@ EOF
 
     expect(hostMessageSender).toHaveBeenCalledWith("openExternalURL", [authUri]);
     expect(sessionRepo.agents.authenticate).not.toHaveBeenCalled();
+  });
+
+  it.each(["camber-claude-account", "camber-codex-device"])(
+    "opens %s in an initiating-window login PTY and verifies completion",
+    async (id) => {
+      appState.update((s) => ({ ...s, environment: { ...s.environment, isRemote: true } }));
+      hostMessageSender.mockImplementation(async (method: string) =>
+        method === "createAssistantTerminal"
+          ? { id: "login-tab", worktreePath: "/workspace", createdAt: "now" }
+          : undefined,
+      );
+      const sessionRepo = makeSessionRepo({
+        agents: {
+          authRequiredForAgent: vi.fn(() => true),
+          authMethodsForAgent: vi.fn(() => [{ type: "terminal", id, name: "Provider sign-in" }]),
+        },
+      });
+      render(Harness, { props: { sessionRepo, conversationRepo: makeConversationRepo() } });
+      await fireEvent.click(screen.getByRole("button", { name: "Provider sign-in" }));
+      await waitFor(() =>
+        expect(hostMessageSender).toHaveBeenCalledWith("createAssistantTerminal", [
+          "/workspace",
+          "poolside",
+          undefined,
+          "agentLogin",
+          undefined,
+          undefined,
+          undefined,
+        ]),
+      );
+      await fireEvent.click(await screen.findByRole("button", { name: "I'm logged in" }));
+      expect(sessionRepo.agents.refreshCachedConfig).toHaveBeenCalledWith(
+        "poolside",
+        expect.any(String),
+        { fresh: true },
+      );
+      expect(sessionRepo.agents.authenticate).not.toHaveBeenCalled();
+    },
+  );
+  it("keeps the editor usable and disables remote submission while disconnected", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, isRemote: true } }));
+    render(Harness, {
+      props: {
+        sessionRepo: makeSessionRepo({ disconnected: true }),
+        conversationRepo: makeConversationRepo(),
+      },
+    });
+    expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveAttribute(
+      "contenteditable",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    expect(screen.getByTestId("prompt-interaction-container")).toHaveAttribute(
+      "title",
+      expect.stringMatching(/disconnected/i),
+    );
   });
 
   it("runs terminal auth through the configured agent command when available", async () => {

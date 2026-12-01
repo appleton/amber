@@ -344,7 +344,7 @@ func list(ctx context.Context, p m.WorkspaceListParams) (any, error) {
 		}
 		rel := filepath.Join(dir, e.Name())
 		entry := m.WorkspaceEntry{Path: filepath.Join(p.Root, rel), RelativePath: rel, Kind: "file"}
-		if e.IsDir() {
+		if directoryEntry(r, rel, e) {
 			entry.RelativePath += "/"
 			entry.Kind = "directory"
 		}
@@ -377,6 +377,15 @@ func list(ctx context.Context, p m.WorkspaceListParams) (any, error) {
 		}
 	}
 	return out, ctx.Err()
+}
+
+// Use the same confined directory classification in snapshots and watcher updates.
+func directoryEntry(root *os.Root, path string, entry fs.DirEntry) bool {
+	if entry.Type()&os.ModeSymlink == 0 {
+		return entry.IsDir()
+	}
+	target, err := root.Stat(path)
+	return err == nil && target.IsDir()
 }
 
 // Git's -z porcelain format always uses repository-relative paths, including

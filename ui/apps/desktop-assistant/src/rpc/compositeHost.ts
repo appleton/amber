@@ -116,6 +116,7 @@ function parent(path: string): string {
 
 export class CompositeHost {
   readonly terminals: RemoteTerminals;
+  private treeRoots = new Set<string>();
   private watches = new Map<string, Promise<unknown>>();
   constructor(
     private readonly local: DesktopHost,
@@ -148,7 +149,7 @@ export class CompositeHost {
     window.dispatchEvent(new Event("camber:desktop-git-changed"));
   }
 
-  private file(path: string) {
+  private file(path: string, viewerRoot?: unknown) {
     if (path.startsWith("file://")) {
       const url = new URL(path);
       if (url.hostname && url.hostname !== "localhost")
@@ -158,10 +159,14 @@ export class CompositeHost {
     if (!path.startsWith("/") || path.split("/").some((part) => part === ".." || part === ".")) {
       throw new Error("Expected an absolute server path");
     }
+    // A restored viewer can mount before the tree or alongside a nested project's tree.
+    const containsFile = (dir: string) => dir && path.startsWith(dir === "/" ? "/" : dir + "/");
     const root =
-      [...this.watches.keys()]
-        .filter((dir) => path.startsWith(dir + "/"))
-        .sort((a, b) => b.length - a.length)[0] ?? parent(path);
+      (typeof viewerRoot === "string" && containsFile(viewerRoot) && viewerRoot) ||
+      [...this.treeRoots, this.remote.homeDirectory]
+        .filter(containsFile)
+        .sort((a, b) => b.length - a.length)[0] ||
+      parent(path);
     return { root, path: path.slice(root === "/" ? 1 : root.length + 1) };
   }
   async tree(root: string, path: string, includeGitIgnored: boolean) {
@@ -266,6 +271,7 @@ export class CompositeHost {
       case "selectProjectFolder":
         return this.pickFolder();
       case "listDirectoryTree":
+        this.treeRoots.add(path);
         await this.watch(path).catch((error) => this.local.reportError(error));
         return this.tree(path, ".", Boolean(args[1]));
       case "listDirectorySubtree":
@@ -275,9 +281,9 @@ export class CompositeHost {
           (await this.remote.request(prefix + "exists", this.file(path))) as { exists: boolean }
         ).exists;
       case "getFileContents":
-        return this.remote.request(prefix + "read", this.file(path));
+        return this.remote.request(prefix + "read", this.file(path, args[1]));
       case "getImageFileData":
-        return this.remote.request(prefix + "read", { ...this.file(path), image: true });
+        return this.remote.request(prefix + "read", { ...this.file(path, args[1]), image: true });
       case "writeImageToPasteboard": {
         const { data } = (await this.remote.request(prefix + "read", {
           ...this.file(path),

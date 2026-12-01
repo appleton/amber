@@ -13,6 +13,8 @@ type ServeOptions = handler.ServeOptions
 
 const DefaultServePort = handler.DefaultServePort
 
+func InitDaemonProfile(path string) error { return handler.InitDaemonProfile(path) }
+
 func Serve(ctx context.Context, options ServeOptions) error {
 	return handler.Serve(ctx, options)
 }

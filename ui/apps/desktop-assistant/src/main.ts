@@ -410,6 +410,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     fileIconTheme: VSCODE_FILE_ICON_THEME,
     workspaces: [],
     homeDirectory,
+    ...(isRemote ? { defaultCwd: homeDirectory } : {}),
     keybindings: {},
     isHelperSupported: true,
     isEditorFocused: isWindowFocused,

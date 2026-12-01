@@ -872,6 +872,8 @@
     };
   }
 
+  let remoteDisconnected = $derived(Boolean($appState.environment.isRemote && acp.disconnected));
+
   function onSubmit() {
     if (isNewConversation) centerNewConversationComposer = false;
     scrollManager?.scrollToBottom();
@@ -1146,7 +1148,13 @@
     method: ACPAuthMethodTerminal,
     agentServer: string,
   ): Promise<boolean> {
-    const command = terminalAuthCommand(method, agentServer);
+    const remoteLogin =
+      $appState.environment.isRemote &&
+      (method.id === "camber-claude-account" || method.id === "camber-codex-device");
+    // Login PTYs resolve the configured provider and its environment on the daemon.
+    const command = remoteLogin
+      ? { command: agentServer, env: undefined }
+      : terminalAuthCommand(method, agentServer);
     if (!command) {
       rpc.showInfoMessage(
         `Unable to run ${method.name}: the agent did not provide a CLI command and no configured agent command was found.`,
@@ -1159,22 +1167,36 @@
       terminalScopePath || currentConversationCwd || resolveSessionCwd($appState);
     // Auth commands open in the bottom panel rather than a main split tab, so
     // the login shell sits alongside the chat instead of replacing it.
+    const launch = remoteLogin
+      ? { command: command.command, commandMode: "agentLogin" as const }
+      : {};
     const tab =
       terminalSurface === "external" && openExternalTerminal
-        ? await openExternalTerminal(worktreePath, { env: command.env, placement: "bottomPanel" })
-        : await assistantTerminals.createTab(worktreePath, undefined, command.env);
+        ? await openExternalTerminal(worktreePath, {
+            ...launch,
+            env: command.env,
+            placement: "bottomPanel",
+          })
+        : await assistantTerminals.createTab(
+            worktreePath,
+            launch.command,
+            command.env,
+            launch.commandMode,
+          );
     if (usesLegacyTerminalPanel) {
       terminalCollapsed = false;
     }
     if (!tab) return false;
 
-    await delay(100);
-    await assistantTerminals.write(tab.id, `${command.command.trim()}\n`);
+    if (!remoteLogin) {
+      await delay(100);
+      await assistantTerminals.write(tab.id, `${command.command.trim()}\n`);
+    }
     pendingTerminalAuthMethodByAgent = {
       ...pendingTerminalAuthMethodByAgent,
       [agentServer]: method.id,
     };
-    startTerminalAuthPolling(method.id, agentServer);
+    if (!remoteLogin) startTerminalAuthPolling(method.id, agentServer);
     return true;
   }
 
@@ -1636,6 +1658,7 @@
             {#if !readOnlyPreview}
               {#if acp.agents.authRequiredForAgent(chatSession.activeAgentServer)}
                 <AcpAuthRequiredPanel
+                  hint={acp.agents.authHintFor?.[chatSession.activeAgentServer]}
                   agentServer={chatSession.activeAgentServer}
                   agent={registry.getAgent(chatSession.activeAgentServer) ?? null}
                   methods={acp.agents.authMethodsForAgent(chatSession.activeAgentServer)}
@@ -1765,6 +1788,9 @@
                        enabled while silently swallowing every click (PE-2466).
                        The composer's own disabled state does the blocking. -->
                 <div
+                  title={remoteDisconnected
+                    ? "Remote helper disconnected. Reconnect to send."
+                    : undefined}
                   data-testid="prompt-interaction-container"
                   class={[
                     // Own stacking context so the floating menus deep inside
@@ -1794,7 +1820,8 @@
                       : undefined}
                     onConfigureAgents={onShowAgentSettings}
                     disabled={noAuthenticatedAgentAvailable || chatSession.isReadOnly}
-                    submitDisabled={isSessionSetupPending ||
+                    submitDisabled={remoteDisconnected ||
+                      isSessionSetupPending ||
                       hasPendingElicitation ||
                       noAuthenticatedAgentAvailable ||
                       chatSession.isReadOnly}

@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>Label</key><string>com.camber.helper-daemon</string>
-  <key>LimitLoadToSessionType</key><string>Background</string>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
   <key>ProgramArguments</key>
   <array>
     <string>/usr/local/bin/camber-helper</string>

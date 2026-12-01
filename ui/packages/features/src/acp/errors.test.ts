@@ -9,6 +9,21 @@ import {
 } from "./errors";
 
 describe("formatACPError", () => {
+  it("preserves long initialize stderr before and after a v2 rejection", () => {
+    const message =
+      "acpproxy: initialize: subprocess stderr:\n" +
+      "detail ".repeat(100) +
+      "CODEX_HOME points to a missing directory";
+    for (const error of [
+      new Error(message),
+      new ACPError({ code: -32040, message, data: { reason: "AGENT_REJECTED" } }),
+    ]) {
+      expect(formatACPError(error, { prefix: "Could not send prompt" })).toBe(
+        `Could not send prompt: ${message}`,
+      );
+    }
+  });
+
   it.each([
     { data: { details: "Install the required CLI" }, expected: "Install the required CLI" },
     { data: { error: "Authentication failed" }, expected: "Authentication failed" },

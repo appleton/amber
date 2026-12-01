@@ -41,7 +41,9 @@ func daemonCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			opts.TerminalXDG = map[string]string{}
 			for key, sub := range map[string]string{"XDG_STATE_HOME": "state", "XDG_CONFIG_HOME": "config", "XDG_CACHE_HOME": "cache", "XDG_DATA_HOME": "data"} {
+				opts.TerminalXDG[key] = os.Getenv(key)
 				if err := os.Setenv(key, filepath.Join(dir, sub)); err != nil {
 					return err
 				}
@@ -59,6 +61,9 @@ func daemonCommand() *cobra.Command {
 	cmd.Flags().StringVar(&addr, "listen", ":8737", "[IP]:port on the selected interface")
 	cmd.Flags().BoolVar(&opts.Tailscale, "tailscale", true, "use Tailscale IP and certificate (false selects loopback TLS)")
 	cmd.Flags().StringVar(&opts.AgentConfig, "agent-config", "", "agent configuration JSON (default STATE/assistant.json)")
+	cmd.AddCommand(&cobra.Command{Use: "init", Short: "Create a private profile and starter assistant.json", Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error { return server.InitDaemonProfile(opts.StateDir) },
+	})
 	for _, action := range []struct {
 		use, description string
 		args             cobra.PositionalArgs

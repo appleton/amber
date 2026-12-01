@@ -104,6 +104,32 @@ func TestDeleteConversationDeletesOnlyChatWorkingDirectory(t *testing.T) {
 	require.FileExists(t, projectFile)
 }
 
+func TestDeleteChatInServerHome(t *testing.T) {
+	setTestStateHome(t)
+	ctx := context.Background()
+	server := newTestServer(t, ctx)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	keep := filepath.Join(home, "keep.txt")
+	require.NoError(t, os.WriteFile(keep, []byte("home contents"), 0600))
+	const id = "remote-chat"
+	require.NoError(t, server.store.UpsertConversation(ctx, methods.ACPNavConversation{
+		ID: id, WorkspacePath: chatWorkspacePath, Cwd: home, AgentServer: "fixture",
+	}))
+	// Even a managed path redirected to the home must never authorize its removal.
+	managed := chatStoragePath(id)
+	require.NoError(t, os.MkdirAll(filepath.Dir(managed), 0700))
+	require.NoError(t, os.Symlink(home, managed))
+	_, err := server.DeleteConversation(ctx, &methods.ACPNavDeleteConversationParams{ConversationID: id}, nil)
+	require.NoError(t, err)
+	state, err := server.List(ctx, &methods.ACPNavListParams{}, nil)
+	require.NoError(t, err)
+	require.Empty(t, state.Conversations)
+	data, err := os.ReadFile(keep)
+	require.NoError(t, err)
+	require.Equal(t, "home contents", string(data))
+}
+
 func TestServerLiveStatusOverlay(t *testing.T) {
 	ctx := context.Background()
 	server := newTestServer(t, ctx)

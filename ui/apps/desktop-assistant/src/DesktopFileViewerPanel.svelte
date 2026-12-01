@@ -101,7 +101,8 @@
 
   $effect(() => {
     const nextPath = path;
-    untrack(() => void loadFile(nextPath));
+    const root = cwd;
+    untrack(() => void loadFile(nextPath, root));
   });
 
   $effect(() => {
@@ -130,7 +131,7 @@
     return () => window.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
   });
 
-  async function loadFile(nextPath: string) {
+  async function loadFile(nextPath: string, root?: string) {
     const version = ++loadVersion;
     loadState = "loading";
     errorMessage = "";
@@ -141,7 +142,7 @@
 
     try {
       if (isPreviewableImagePath(nextPath)) {
-        const image = await getImageFileData(nextPath);
+        const image = await getImageFileData(nextPath, root);
         if (version !== loadVersion) return;
         if (!image) throw new Error("Image files of this type cannot be opened in Camber.");
 
@@ -153,7 +154,7 @@
         return;
       }
 
-      const file = await readTextFile(nextPath);
+      const file = await readTextFile(nextPath, root);
       if (version !== loadVersion) return;
 
       onFileContextChange?.({ path: nextPath, content: file.contents });

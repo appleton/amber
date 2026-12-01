@@ -289,7 +289,51 @@ func TestDaemonPairedConversation(t *testing.T) {
 	t.Setenv("CAMBER_WORKTREE_ID", "")
 	t.Setenv("CAMBER_CALLER_TOKEN", "")
 	t.Setenv("CAMBER_INSTANCE_ID", "")
-	cfg, err := json.Marshal(transportObject{"agent_servers": transportObject{"fixture": transportObject{"type": "custom", "command": agent, "args": []string{"--counter", filepath.Join(root, "calls"), "--gate-dir", root, "--history-dir", root}}}})
+	diagnostic := strings.Repeat("initialize detail\n", 40) + "CODEX_HOME points to a nonexistent directory"
+	broken := filepath.Join(root, "exiting-agent")
+	require.NoError(t, os.WriteFile(broken, []byte("#!/bin/sh\necho '"+diagnostic+"' >&2\nexit 1\n"), 0700))
+	agents := transportObject{
+		"fixture": transportObject{"type": "custom", "command": agent, "args": []string{"--counter", filepath.Join(root, "calls"), "--gate-dir", root, "--history-dir", root}},
+		"broken":  transportObject{"type": "custom", "command": broken},
+		"absent":  transportObject{"type": "custom", "command": "missing-r6-executable", "env": map[string]string{"CODEX_HOME": filepath.Join(root, "private-location"), "NODE_PATH": root + string(os.PathListSeparator) + os.Getenv("HOME")}},
+	}
+	agents["verification-timeout"] = transportObject{"type": "custom", "command": filepath.Join(root, "login-agent"), "env": map[string]string{"FIXTURE_PROVIDER": "verification-timeout", "FIXTURE_HOME": root}}
+	loginMethods := map[string]string{"claude-agent-acp": "camber-claude-account", "codex-acp": "camber-codex-device"}
+	loginFixture := filepath.Join(root, "login-agent")
+	require.NoError(t, os.WriteFile(loginFixture, []byte(`#!/usr/bin/env python3
+import json, os, pathlib, sys, uuid
+provider = os.environ["FIXTURE_PROVIDER"]
+marker = pathlib.Path(os.environ["FIXTURE_HOME"]) / (provider + ".credential")
+args = sys.argv[1:]
+if args == ["--cli", "auth", "status"]:
+    print("invalid status" if marker.with_suffix(".invalid").exists() else json.dumps({"loggedIn": marker.exists()}))
+elif args in (["--cli","auth","login","--claudeai"], ["cli","login","--device-auth"]):
+    assert os.environ["BROWSER"] == "/usr/bin/false"
+    print("https://example.test/verify CODE-R6", flush=True)
+    if input().strip() == "mock-reply":
+        marker.write_text("fixture credential")
+else:
+    for line in sys.stdin:
+        req = json.loads(line)
+        if "id" not in req:
+            continue
+        reply = {"id": req["id"], "jsonrpc":"2.0"}
+        if req["method"] == "initialize":
+            reply["result"] = {"protocolVersion":1, "agentInfo":{"name":"@agentclientprotocol/"+provider,"version":"1"}, "agentCapabilities":{}, "authMethods":[{"id":"login","name":"Login"}]}
+        elif provider == "verification-timeout":
+            reply["error"] = {"code":-32603,"message":"context deadline exceeded"}
+        elif provider == "codex-acp" and not marker.exists():
+            reply["error"] = {"code":-32000,"message":"Authentication required"}
+        elif req["method"] == "session/prompt":
+            reply["result"] = {"stopReason":"end_turn"}
+        else:
+            reply["result"] = {"sessionId":str(uuid.uuid4()),"configOptions":[]}
+        print(json.dumps(reply),flush=True)
+`), 0700))
+	for provider := range loginMethods {
+		agents[provider] = transportObject{"type": "custom", "command": loginFixture, "env": map[string]string{"FIXTURE_PROVIDER": provider, "FIXTURE_HOME": root}}
+	}
+	cfg, err := json.Marshal(transportObject{"agent_servers": agents})
 	require.NoError(t, err)
 	config := filepath.Join(root, "agents.json")
 	require.NoError(t, os.WriteFile(config, cfg, 0600))
@@ -307,10 +351,13 @@ func TestDaemonPairedConversation(t *testing.T) {
 		require.NoError(t, err)
 		return strings.TrimSpace(string(out))
 	}
+	operator("init")
+	var logPath string
 	start := func() func() {
 		cmd := command("--listen", addr, "--tailscale=false", "--agent-config", config)
 		log, err := os.CreateTemp(root, "log-")
 		require.NoError(t, err)
+		logPath = log.Name()
 		cmd.Stderr = log
 		require.NoError(t, cmd.Start())
 		require.NoError(t, log.Close())
@@ -332,6 +379,16 @@ func TestDaemonPairedConversation(t *testing.T) {
 	}
 	t.Setenv("CAMBER_TEST_SERVER_MARKER", uuid.NewString())
 	stop := start()
+	readLog := func() string { b, e := os.ReadFile(logPath); require.NoError(t, e); return string(b) }
+	require.Contains(t, readLog(), "missing-r6-executable")
+	require.Contains(t, readLog(), "env.CODEX_HOME")
+	require.NotContains(t, readLog(), "private-location")
+	require.NotContains(t, readLog(), "env.NODE_PATH")
+	agents["changed"] = transportObject{"type": "custom", "command": broken, "args": []string{filepath.Join(root, "missing")}}
+	cfg, err = json.Marshal(transportObject{"agent_servers": agents})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(config, cfg, 0600))
+	require.Eventually(t, func() bool { return strings.Contains(readLog(), "args[0]") }, 5*time.Second, 50*time.Millisecond)
 	client := newDaemonTestClient(t, ctx, addr, filepath.Join(profile, "remote-access-ca.pem"))
 	code := operator("code")
 	enroll := transportObject{"code": code, "deviceName": "test Mac"}
@@ -347,6 +404,93 @@ func TestDaemonPairedConversation(t *testing.T) {
 		t.Helper()
 		require.NoError(t, p.conn.Call(ctx, method, params, out))
 	}
+	var timedOut methods.ConversationAgentStateResult
+	call(methods.ConversationAgentRefreshConfigMethod, transportObject{"agentServer": "verification-timeout", "cwd": root}, &timedOut)
+	require.NotNil(t, timedOut.Error)
+	require.Contains(t, timedOut.Error.Message, "agent executable on the server")
+	other, _ := client.dial()
+	for provider, method := range loginMethods {
+		var state methods.ConversationAgentStateResult
+		probe := transportObject{"agentServer": provider, "cwd": root}
+		call(methods.ConversationAgentRefreshConfigMethod, probe, &state)
+		require.Equal(t, "authenticationRequired", state.Readiness)
+		require.NotNil(t, state.Error)
+		require.Contains(t, state.Error.Message, "login terminal")
+		require.Len(t, state.AuthMethods, 1)
+		require.NotNil(t, state.AuthMethods[0].Terminal)
+		require.Equal(t, method, state.AuthMethods[0].Terminal.Id)
+		var created methods.RemoteTerminalCreateOutput
+		call("camber/remoteTerminal/createLogin", probe, &created)
+		id := created.Tab.ID
+		var output strings.Builder
+		for !strings.Contains(output.String(), "https://example.test/verify CODE-R6") {
+			select {
+			case write := <-p.terminalWrites:
+				if write.TerminalID == id {
+					output.WriteString(write.Data)
+				}
+			case <-ctx.Done():
+				require.NoError(t, ctx.Err())
+			}
+		}
+		var tabs methods.RemoteTerminalListOutput
+		require.NoError(t, other.conn.Call(ctx, methods.RemoteTerminalListMethod, transportObject{}, &tabs))
+		require.Empty(t, tabs.Tabs)
+		var attached methods.RemoteTerminalAttachOutput
+		require.NoError(t, other.conn.Call(ctx, methods.RemoteTerminalAttachMethod, methods.RemoteTerminalAttachParams{Sessions: []methods.RemoteTerminalAttachSession{{TerminalID: id}}}, &attached))
+		require.Len(t, attached.Sessions, 1)
+		require.False(t, attached.Sessions[0].Alive)
+		require.Empty(t, attached.Sessions[0].Data)
+		paste := methods.RemoteTerminalWriteParams{TerminalID: id, Data: "mock-reply\n"}
+		require.Error(t, other.conn.Call(ctx, methods.RemoteTerminalWriteMethod, paste, nil))
+		call(methods.RemoteTerminalWriteMethod, paste, nil)
+		select {
+		case event := <-other.terminalWrites:
+			require.FailNow(t, "login PTY output reached another connection", event.TerminalID)
+		default:
+		}
+		require.Eventually(t, func() bool {
+			b, _ := os.ReadFile(filepath.Join(root, provider+".credential"))
+			return string(b) == "fixture credential"
+		}, 5*time.Second, 20*time.Millisecond)
+		if provider == "claude-agent-acp" {
+			path := filepath.Join(root, provider+".invalid")
+			require.NoError(t, os.WriteFile(path, nil, 0600))
+			call(methods.ConversationAgentRefreshConfigMethod, probe, &state)
+			require.Equal(t, "failed", state.Readiness)
+			require.NotNil(t, state.Error)
+			require.Contains(t, state.Error.Message, "could not verify")
+			require.NoError(t, os.Remove(path))
+		}
+		call(methods.ConversationAgentRefreshConfigMethod, probe, &state)
+		require.Equal(t, "ready", state.Readiness)
+		chat := "signed-in-" + provider
+		call(methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": chat, "cwd": root, "agentServer": provider}, nil)
+		sub := uuid.NewString()
+		call(methods.ConversationSubscribeV2Method, transportObject{"storeId": store, "conversationId": chat, "subscriptionId": sub, "afterSeq": 0}, nil)
+		call(methods.ConversationActivateSubscriptionMethod, transportObject{"subscriptionId": sub}, nil)
+		call(methods.ConversationSendBlocksMethod, transportObject{"conversationId": chat, "commandId": uuid.NewString(), "dispatch": "start", "text": "hello", "content": []transportObject{{"type": "text", "text": "hello"}}}, nil)
+		for {
+			select {
+			case row := <-p.rows:
+				if row.Event.Kind != "turnEnded" {
+					continue
+				}
+				require.Contains(t, string(row.Event.Data), "completed")
+			case <-ctx.Done():
+				require.NoError(t, ctx.Err())
+			}
+			break
+		}
+		call(methods.RemoteTerminalDeleteMethod, methods.RemoteTerminalDeleteParams{TerminalID: id}, nil)
+	}
+	require.NoError(t, other.conn.Close())
+	call(methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": "broken-draft", "cwd": root, "agentServer": "broken"}, nil)
+	var rejection *rpc.Error
+	err = p.conn.Call(ctx, methods.ConversationSendBlocksMethod, transportObject{"conversationId": "broken-draft", "commandId": uuid.NewString(), "dispatch": "start", "text": "hello", "content": []transportObject{{"type": "text", "text": "hello"}}}, nil)
+	require.ErrorAs(t, err, &rejection)
+	require.Contains(t, rejection.Message, diagnostic)
+	require.Contains(t, rejection.Message, "exit status 1")
 	p = exerciseDaemonWorkspace(t, ctx, root, p, client.dial)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "auth-progress.enabled"), nil, 0600))
 	gate := filepath.Join(root, "authenticate.hold")
@@ -364,6 +508,11 @@ func TestDaemonPairedConversation(t *testing.T) {
 		require.FailNow(t, "login ended before progress", "%v", err)
 	case <-ctx.Done():
 		require.NoError(t, ctx.Err())
+	}
+	select {
+	case err := <-done:
+		require.FailNow(t, "ACP login ended before the user finished", "%v", err)
+	case <-time.After(6 * time.Second):
 	}
 	require.NoError(t, os.Remove(gate))
 	require.NoError(t, <-done)
@@ -411,11 +560,25 @@ func TestDaemonPairedConversation(t *testing.T) {
 		}
 	}
 	require.Positive(t, cursor)
+	var overview methods.ConversationOverviewResult
+	call(methods.ConversationOverviewMethod, transportObject{}, &overview)
+	var title string
+	for _, summary := range overview.Summaries {
+		if summary.ConversationID == "remote" {
+			title = summary.Title
+		}
+	}
+	require.Equal(t, prompt, title)
 	stop()
 	start()
 	client.request("/api/session", credential, 200, nil)
 	p, reopened := client.dial()
 	require.Equal(t, store, reopened)
+	for provider := range loginMethods {
+		var state methods.ConversationAgentStateResult
+		call(methods.ConversationAgentRefreshConfigMethod, transportObject{"agentServer": provider, "cwd": root}, &state)
+		require.Equal(t, "ready", state.Readiness)
+	}
 	page := subscribe(cursor)
 	require.GreaterOrEqual(t, page.HeadSeq, head)
 	for _, ev := range page.Events {
@@ -654,8 +817,9 @@ func exerciseDaemonWorkspace(t *testing.T, ctx context.Context, parent string, p
 	for !strings.Contains(output.String(), os.Getenv("CAMBER_TEST_SERVER_MARKER")) {
 		select {
 		case write := <-p.terminalWrites:
-			require.Equal(t, id, write.TerminalID)
-			output.WriteString(write.Data)
+			if write.TerminalID == id {
+				output.WriteString(write.Data)
+			}
 		case <-ctx.Done():
 			require.NoError(t, ctx.Err())
 		}

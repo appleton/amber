@@ -20,20 +20,31 @@ CGO_ENABLED=1 go build -tags=fts5 -o "$HOME/.local/bin/camber-helper" ./cmd/camb
 CGO_ENABLED=1 go build -tags=fts5 -o "$HOME/.local/bin/camber" ./cmd/camber
 ```
 
+On a second Mac of matching architecture you can also copy both signed binaries from an installed app bundle. For example, from the viewing Mac:
+
+```sh
+ssh server 'mkdir -p "$HOME/.local/bin"'
+scp "/Applications/Camber.app/Contents/MacOS/camber-helper" "/Applications/Camber.app/Contents/MacOS/camber" server:.local/bin/
+```
+
+Modern scp uses SFTP. Quote the whole remote argument in your local shell if it contains spaces, for example `'server:Library/Application Support/Camber Helper Daemon/assistant.json'`. SFTP takes the path literally, including any backslashes.
+
 Put both binaries, Git, and the agent runtimes on the service's PATH. Provision
 Tailscale on both machines, enable MagicDNS and HTTPS certificates for the
 tailnet, and give the server account permission to run `tailscale cert`.
 The tailnet policy must allow the client to reach TCP port 8737 on the server.
 
 ```sh
-camber-helper daemon
+camber-helper daemon init
 ```
+
+Edit the generated assistant.json as described below. Start the Linux user service or the recommended macOS LaunchAgent. For a foreground run use `camber-helper daemon`.
 
 By default the daemon binds the address from `tailscale ip -4`, obtains the
 MagicDNS certificate through the Tailscale CLI and checks it periodically on TLS
 handshakes. Startup fails if it cannot bind or obtain that certificate. Use
 `--listen :9876` to change the port or `--listen 100.x.y.z:9876` to require a
-specific address. Use the MagicDNS hostname in the client's HTTPS origin.
+specific address. Use the complete MagicDNS name ending in `.ts.net` in the client's HTTPS origin. A `.local` name or raw Tailscale IP fails TLS hostname verification.
 
 ## Enrol a window
 
@@ -64,8 +75,7 @@ For the server-local CLI, set `CAMBER_CONTROL_DIR` to `<profile>/control`.
 Provider processes inherit it. The local dispatcher verifies the caller's
 live conversation proof for permission-bypass operations.
 
-Use `--agent-config /absolute/path/assistant.json` or create
-`assistant.json` in the profile. A minimal custom agent entry looks like
+Start with the fresh server configuration created by `camber-helper daemon init`. Copying a desktop assistant.json can leave invalid executable paths, arguments and environment settings such as CODEX_HOME. Set each path for the service account on this machine. Use `--agent-config /absolute/path/assistant.json` for an alternative file. A minimal custom agent entry looks like
 
 ```json
 {
@@ -89,12 +99,13 @@ answered or settled. Native dialogs, clipboard and notifications belong to
 the viewing machine. CLI focus and authorized desktop project-removal
 callbacks return an unsupported error in this profile.
 
-On a new headless host, install the provider's CLI or ACP adapter as the
-service account. Run the provider's documented login command in an SSH shell
-as that same account if it needs an initial terminal login. For a device-code
-flow, open the provider's verification URL on the viewing machine and enter
-the code there. Keep provider credentials on the server. After configuring the
-executable and restarting the daemon, check discovery and runtime availability.
+In a remote window, choose **Sign in to Claude** or **Sign in with device code** for Codex. The bottom terminal runs the provider CLI with the configured server agent’s environment. Claude and modern Codex adapters bundle this CLI. For the legacy Zed Codex adapter, install the standalone `codex` executable on the server agent’s PATH. Click its verification URL to open the browser on the viewing Mac. Enter a device code on the provider page if requested. If the provider returns a code to paste, paste it into the login terminal and press Return. Select **I'm logged in** to verify the credential with the server agent. Only the initiating connection gets this terminal. If the connection closes during login, start the sign-in again.
+
+For Claude, use an adapter bundling Claude Code 2.1.126 or newer for pasted OAuth codes over SSH. If the terminal never offers to accept a code, update the adapter or use the token route below. [Claude Code remote-login fix](https://github.com/anthropics/claude-code/issues/49393)
+
+Codex uses the server account's configured credential store and CODEX_HOME. For a service without a usable keyring, select file storage with `cli_auth_credentials_store = "file"` in that server user's Codex config.toml and protect the directory. For Claude on macOS see the login keychain and token instructions below.
+
+To check agent discovery on the server:
 
 ```sh
 export CAMBER_CONTROL_DIR="$profile/control"  # profile is the daemon's absolute state directory
@@ -124,16 +135,13 @@ logouts, arrange user lingering with the machine's administrator.
 
 ## macOS launch agent
 
-The supplied plist uses `/usr/local/bin/camber-helper`. Set its first
-ProgramArguments entry to the absolute path of the installed helper and make
-the CLI and providers available in its PATH. The following installs the plist
-for the current user's background launchd domain using the binaries built above.
-The user domain must be active. For a host that must serve before any user
-logs in, an administrator can install a LaunchDaemon in
-`/Library/LaunchDaemons` under the `system` domain. For that configuration,
-set `UserName` to a dedicated unprivileged account, remove
-`LimitLoadToSessionType`, and specify that account's absolute home, PATH and
-private state directory. Set root ownership on the system plist.
+Use the supplied LaunchAgent in the logged-in service user's Aqua session on macOS. Claude Code can keep its login in that user's login keychain. A daemon launched from SSH or with a locked keychain can see Claude as signed out. Recent Claude Code versions can fall back to a mode-0600 credentials file when the keychain rejects a write. The fallback depends on the installed version. [Claude credential storage](https://code.claude.com/docs/en/authentication#credential-management)
+
+Install and bootstrap the plist below while the service user is logged in. For a foreground launch, run `security unlock-keychain` in the launching shell first. Alternatively, run `claude setup-token` and set `CLAUDE_CODE_OAUTH_TOKEN` in the Claude agent's `env` in the private server assistant.json. Keep this file private and use mode 0600.
+
+If the login terminal completes but Claude still reports signed out, the daemon may lack access to the login keychain where Claude saved the credential. Use the LaunchAgent or unlock that keychain, or supply the token above and choose **I'm logged in** again.
+
+The plist uses an absolute helper path and explicitly sets the service PATH:
 
 ```sh
 mkdir -p ~/Library/LaunchAgents
@@ -141,8 +149,8 @@ plist="$HOME/Library/LaunchAgents/com.camber.helper-daemon.plist"
 install -m 0644 packaging/remote-helper/com.camber.helper-daemon.plist "$plist"
 /usr/bin/plutil -replace ProgramArguments.0 -string "$HOME/.local/bin/camber-helper" "$plist"
 /usr/bin/plutil -replace EnvironmentVariables.PATH -string "$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$plist"
-launchctl bootstrap "user/$(id -u)" "$plist"
-launchctl print "user/$(id -u)/com.camber.helper-daemon"
+launchctl bootstrap "gui/$(id -u)" "$plist"
+launchctl print "gui/$(id -u)/com.camber.helper-daemon"
 ```
 
 ## Loopback TLS
@@ -162,13 +170,17 @@ client exchange and reconnect sequence see [the transport contract](CONTRACT.md)
 
 On a viewing Mac running macOS 14 or later, choose **File → Open Remote Server…**. Enter the full HTTPS origin including the port, a label and a fresh operator code. For the loopback test, expand **Private certificate authority** and select the profile’s public CA PEM. Click **Connect**. The new window uses that server for projects, terminals, agents and conversations. Use **Open** in the same dialog to open a second window with the saved profile. **Forget** closes that profile’s windows and removes its device credential from the Mac’s Keychain. Use the server’s revoke command to invalidate a credential on a lost Mac.
 
+The Files tab starts at the conversation's server working directory. It follows relative symlinks whose entire resolution stays inside the selected tree. Absolute links and links that traverse above that root cannot be opened through it. Open the target as a separate server project if needed.
+
+Interactive terminals start the server account's login shell in the selected working directory, with its normal user configuration and login PATH. The account database selects the shell, with SHELL as a fallback. While the remote connection is down the composer keeps its draft and disables Send. Reconnect and submit the draft when ready.
+
 ## Secret storage
 
 The daemon sets `CAMBER_SECRET_STORE_DIR` to its profile’s `secrets` directory before loading handlers. Connector credentials and named secrets use an AES-256-GCM encrypted file, `credentials.enc`, and an adjacent random key, `store.key`. The directory is mode 0700 and the files are mode 0600. Back up both together and protect the backup as a credential. Access to both permits decryption. Revocable device credentials use a separate server-side hash store. Desktop sidecars keep their existing OS keyring. Provider CLIs can also maintain their own authentication files under the service account’s home.
 
 ## Upgrade and uninstall
 
-On Linux stop the service with `systemctl --user stop camber-helper.service`. On macOS run `launchctl bootout "user/$(id -u)/com.camber.helper-daemon"`. Allow active turns to finish before stopping. Back up the stopped profile, including SQLite sidecars, key material, enrolments and agent configuration. Back up provider-managed session data separately. Build replacement binaries for that machine, install both to the paths in the service definition, then start the Linux service or repeat the launchd bootstrap command. Open an existing conversation from the desktop and verify that it resumes. Restore the matched profile backup and binaries together if rolling back across a database migration.
+On Linux stop the service with `systemctl --user stop camber-helper.service`. On macOS run `launchctl bootout "gui/$(id -u)/com.camber.helper-daemon"`. Allow active turns to finish before stopping. Back up the stopped profile, including SQLite sidecars, key material, enrolments and agent configuration. Back up provider-managed session data separately. Build replacement binaries for that machine, install both to the paths in the service definition, then start the Linux service or repeat the launchd bootstrap command. Open an existing conversation from the desktop and verify that it resumes. Restore the matched profile backup and binaries together if rolling back across a database migration.
 
 To uninstall, revoke enrolled devices while the daemon is running. On Linux run `systemctl --user disable --now camber-helper.service`, remove its unit file from `~/.config/systemd/user`, then run `systemctl --user daemon-reload`. On macOS boot out the launch agent and remove its plist from `~/Library/LaunchAgents`. Remove the installed binaries if they are dedicated to this service. Retain the stopped profile for recovery, or delete that specific daemon profile to erase its conversations and keys. Forget the server on the viewing Macs.
 

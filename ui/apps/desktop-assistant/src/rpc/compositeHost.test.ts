@@ -128,6 +128,31 @@ describe("remote window routing", () => {
     expect(open).toHaveBeenCalledOnce();
     expect(localCall).not.toHaveBeenCalled();
   });
+  it.each(["/home/daemon", "/projects/remote"])(
+    "reads nested files relative to the tree root %s even if watching fails",
+    async (root) => {
+      request.mockRejectedValueOnce(new Error("watch unavailable"));
+      await host.handleHostRequest("listDirectoryTree", [root]);
+      await host.handleHostRequest("getFileContents", [root + "/.config/nvim/init.lua"]);
+      expect(request).toHaveBeenCalledWith("camber/workspaceFiles/read", {
+        root,
+        path: ".config/nvim/init.lua",
+      });
+    },
+  );
+  it("opens a private login PTY by server agent name", async () => {
+    await host.handleHostRequest("createAssistantTerminal", [
+      "/repo",
+      "configured-agent",
+      undefined,
+      "agentLogin",
+    ]);
+    expect(request).toHaveBeenCalledWith(
+      "camber/remoteTerminal/createLogin",
+      expect.objectContaining({ cwd: "/repo", agentServer: "configured-agent" }),
+    );
+  });
+
   it("routes helper notifications to the remote transport", async () => {
     await host.handleHostRequest("jsonrpcNotify", ["camber/example", {}]);
     expect(notify).toHaveBeenCalledWith("camber/example", {});

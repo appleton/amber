@@ -183,3 +183,45 @@ func TestWatchSocketLifetime(t *testing.T) {
 	case <-time.After(3 * f.interval):
 	}
 }
+
+func TestWatchNewRelativeDirectoryLink(t *testing.T) {
+	f := newFixture(t)
+	require.NoError(t, os.Mkdir(filepath.Join(f.root, "target"), 0700))
+	f.ok("watch", m.WorkspaceWatchParams{Root: f.root})
+	path := filepath.Join(f.root, "link")
+	require.NoError(t, os.Symlink("target", path))
+	select {
+	case event := <-f.changed:
+		assert.Contains(t, event.Changes, m.WorkspaceChange{Path: path, Type: 1, Kind: "directory"})
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "missing directory link notification")
+	}
+}
+
+func TestNestedTreeLinksStayWithinConversationRoot(t *testing.T) {
+	for _, scope := range []string{"project", "home"} {
+		t.Run(scope, func(t *testing.T) {
+			f := newFixture(t)
+			require.NoError(t, os.MkdirAll(filepath.Join(f.root, ".config"), 0700))
+			require.NoError(t, os.MkdirAll(filepath.Join(f.root, "dotfiles", "nvim"), 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(f.root, "dotfiles/nvim/init.lua"), []byte("test"), 0600))
+			require.NoError(t, os.Symlink("../dotfiles/nvim", filepath.Join(f.root, ".config/nvim")))
+			tree := f.ok("list", f.path(".config")).(m.WorkspaceListOutput)
+			require.Len(t, tree.Entries, 1)
+			assert.Equal(t, "directory", tree.Entries[0].Kind)
+			subtree := f.ok("list", f.path(tree.Entries[0].RelativePath)).(m.WorkspaceListOutput)
+			require.Len(t, subtree.Entries, 1)
+			assert.Equal(t, ".config/nvim/init.lua", subtree.Entries[0].RelativePath)
+			for _, name := range []string{subtree.Entries[0].RelativePath, "dotfiles/nvim/init.lua"} {
+				assert.Equal(t, "test", f.ok("read", f.path(name)).(m.WorkspaceReadOutput).Content)
+			}
+			// Absolute links are refused even when they currently point inside the root.
+			require.NoError(t, os.Symlink(filepath.Join(f.root, "dotfiles/nvim"), filepath.Join(f.root, ".config/absolute")))
+			_, err := f.rpc("read", f.path(".config/absolute/init.lua"))
+			require.ErrorContains(t, err, "escapes")
+			require.NoError(t, os.Symlink("../../", filepath.Join(f.root, ".config/escape")))
+			_, err = f.rpc("read", f.path(".config/escape/outside"))
+			require.ErrorContains(t, err, "escapes")
+		})
+	}
+}

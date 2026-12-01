@@ -2020,15 +2020,18 @@ DELETE FROM conversations
 		if conversation.workspacePath != chatWorkspacePath {
 			continue
 		}
-		expectedCwd := cleanPath(chatStoragePath(conversation.id))
+		expectedCwd := filepath.Join(cleanPath(userconfig.StateDirectory()), chatStorageDirectoryName, chatStorageName(conversation.id))
 		if cleanPath(conversation.cwd) != expectedCwd {
-			return fmt.Errorf(
-				"refusing to delete unexpected chat working directory %q (expected %q)",
-				conversation.cwd,
-				expectedCwd,
-			)
+			// Project-less chats may run in the server home or another user directory.
+			continue
 		}
-		if err := os.RemoveAll(expectedCwd); err != nil {
+		state, err := os.OpenRoot(userconfig.StateDirectory())
+		if err != nil {
+			return fmt.Errorf("opening chat storage: %w", err)
+		}
+		err = state.RemoveAll(filepath.Join(chatStorageDirectoryName, chatStorageName(conversation.id)))
+		state.Close()
+		if err != nil {
 			return fmt.Errorf("deleting chat working directory %q: %w", expectedCwd, err)
 		}
 	}

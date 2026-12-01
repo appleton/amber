@@ -35,6 +35,7 @@ export interface OwnedRepositoryOptions {
   isClaudeAgent?: (agent: string) => boolean;
 }
 export class OwnedSessionRepository implements PublicSessionRepository {
+  disconnected = $state(false);
   readonly agents: PublicAgentRepository;
   readonly emitter = new EventTarget();
   private claimsRegistered = false;

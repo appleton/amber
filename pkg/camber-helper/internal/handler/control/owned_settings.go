@@ -28,10 +28,12 @@ import (
 // Construct once, after acquiring the writer lease.
 type OwnedSettings struct {
 	*OwnedSessions
-	key    []byte
-	probes singleflight.Group
-	quota  singleflight.Group
-	agents sync.Map // normalized server -> *ownedAgentState
+	daemon       bool
+	keychainHint string
+	key          []byte
+	probes       singleflight.Group
+	quota        singleflight.Group
+	agents       sync.Map // normalized server -> *ownedAgentState
 }
 
 func NewOwnedSettings(sessions *OwnedSessions, canonicalDB string) (*OwnedSettings, error) {

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"reflect"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -33,6 +34,45 @@ type ownedAgentState struct {
 	probeIDs        map[string]bool
 	cacheInvalid    bool
 	picks           map[string]any
+}
+
+// ConfigureDaemonLogin selects server-side login guidance before the writer starts serving.
+func (d *OwnedSettings) ConfigureDaemonLogin(keychainHint string) {
+	d.daemon = true
+	d.keychainHint = keychainHint
+}
+
+// Device and account login run in a private server PTY. The provider owns
+// credential storage. The viewing app only renders terminal input/output.
+func (d *OwnedSettings) setAuthRequired(state *OwnedAgentSnapshot) {
+	state.Readiness = "authenticationRequired"
+	if !d.daemon {
+		return
+	}
+	hint := d.keychainHint
+	if state.Info != nil && len(state.AuthMethods) > 0 {
+		var method *acpsdk.AuthMethodTerminalInline
+		var instructions string
+		switch state.Info.Name {
+		case "@agentclientprotocol/claude-agent-acp", "claude-acp", "claude-code-acp":
+			instructions = "Open the link from the login terminal on this Mac. If Claude gives you a code, paste it back into that terminal and press Return."
+			method = &acpsdk.AuthMethodTerminalInline{Id: "camber-claude-account", Name: "Sign in to Claude", Type: "terminal", Args: []string{"auth", "login"}, Meta: map[string]any{"command": "claude"}}
+		case "@agentclientprotocol/codex-acp", "@zed-industries/codex-acp", "codex-acp":
+			instructions = "Open the link from the login terminal on this Mac and enter the displayed device code on the provider page."
+			hint = ""
+			if d.keychainHint != "" {
+				hint = "If Codex cannot save the login, set cli_auth_credentials_store to \"file\" in the server user's CODEX_HOME/config.toml."
+			}
+			method = &acpsdk.AuthMethodTerminalInline{Id: "camber-codex-device", Name: "Sign in with device code", Type: "terminal", Args: []string{"login", "--device-auth"}, Meta: map[string]any{"command": "codex"}}
+		}
+		if method != nil {
+			state.AuthMethods = []methods.ConversationAgentAuthMethod{{Terminal: method}}
+			hint = strings.TrimSpace(instructions + " After the terminal reports success, choose I'm logged in. " + hint)
+		}
+	}
+	if hint != "" {
+		state.Error = &methods.ConversationFailure{Code: -32000, Message: hint, Data: json.RawMessage(`{"serverLogin":true}`)}
+	}
 }
 
 func (d *OwnedSettings) agentState(name string) *ownedAgentState {
@@ -154,15 +194,22 @@ func (d *OwnedSettings) refreshConfig(origin context.Context, name string, p met
 			state.Options = []methods.ConversationConfigOption{}
 			state.Modes = nil
 		}
-		callErr = d.probeConfig(ctx, name, p.Cwd, a, init, &state)
+		probeCtx := ctx
+		if d.daemon && (state.Readiness == "authenticationRequired" || state.Readiness == "failed") {
+			probeCtx = acpproxy.WithClaudeLoginVerification(ctx)
+		}
+		callErr = d.probeConfig(probeCtx, name, p.Cwd, a, init, &state)
 	}
 	state.Readiness = "ready"
 	state.Error = nil
 	if callErr != nil {
 		state.Readiness = "failed"
-		state.Error = agentFailure(callErr)
+		state.Error = agentFailure(d.s.redactError(callErr))
+		if d.daemon && strings.Contains(state.Error.Message, context.DeadlineExceeded.Error()) {
+			state.Error.Message += ". The server agent did not finish checking its configuration. Check the login terminal and the agent executable on the server, then retry."
+		}
 		if ownedAuthRequired(callErr) {
-			state.Readiness = "authenticationRequired"
+			d.setAuthRequired(&state)
 		}
 	}
 	a.mu.Lock()
@@ -435,7 +482,7 @@ func (d *OwnedSettings) agentOperation(ctx context.Context, p methods.Conversati
 		state, readErr := d.AgentState(ctx, methods.ConversationAgentState{AgentServer: name})
 		if readErr == nil {
 			if record.Result.Outcome == "succeeded" && action == "logout" || ownedAuthRequired(err) {
-				state.Readiness = "authenticationRequired"
+				d.setAuthRequired(&state)
 			} else if record.Result.Outcome == "succeeded" {
 				state.Readiness = "ready"
 			}
@@ -448,6 +495,7 @@ func (d *OwnedSettings) agentOperation(ctx context.Context, p methods.Conversati
 	}
 	return record.Result, d.s.nav.WriteControlState(context.WithoutCancel(ctx), key, record)
 }
+
 func (d *OwnedSettings) runAgentOperation(ctx context.Context, name, action string, p methods.ConversationAgentAuthenticate) error {
 	if action == "restart" {
 		var busy bool

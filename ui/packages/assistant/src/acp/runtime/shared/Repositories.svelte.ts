@@ -160,6 +160,7 @@ export class Repositories {
     );
     onDestroy(
       endpoint.disconnect.subscribe(() => {
+        repo.disconnected = true;
         overview.disconnect();
         agents.resetOwnedAgentState();
         this.notificationRepo.syncOwnedAttention([], false);
@@ -168,6 +169,7 @@ export class Repositories {
     onDestroy(
       endpoint.reconnect.subscribe((id) => {
         if (id) return;
+        repo.disconnected = false;
         overview.reconnect();
         agents.resetOwnedAgentState();
         agents.agentServerNames.forEach((agent) => refreshAgent(agent));

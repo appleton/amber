@@ -88,7 +88,7 @@ const DESKTOP_SYSTEM_CONTEXT_MENU_CLOSE_DELAY_MS = 30_000;
 
 let activeDesktopSystemContextMenu: { menu: Menu; dismiss: () => Promise<void> } | undefined;
 
-type AssistantTerminalCommandMode = "interactive" | "nonInteractive";
+type AssistantTerminalCommandMode = "interactive" | "nonInteractive" | "agentLogin";
 export const TERMINAL_DID_OPEN_EVENT = "camber:assistant-terminal-did-open";
 export const TERMINAL_DID_UPDATE_EVENT = "camber:assistant-terminal-did-update";
 export const TERMINAL_DID_WRITE_EVENT = "camber:assistant-terminal-did-write";
@@ -372,7 +372,7 @@ export class DesktopHost {
   ) {
     if (initialState.environment.isRemote === true) {
       this.composite = new CompositeHost(this, {
-        homeDirectory: String(initialState.homeDirectory || "/"),
+        homeDirectory: String(initialState.homeDirectory || ""),
         request: helperJsonRpc,
         notify: helperJsonRpcNotify,
         capability: () => this.getConversationCapability(),
@@ -1654,9 +1654,9 @@ export async function listDirectorySubtree(
   return await invoke("list_directory_subtree", { rootPath, relativePath, includeGitIgnored });
 }
 
-export async function readTextFile(path: string): Promise<DesktopTextFile> {
+export async function readTextFile(path: string, root?: string): Promise<DesktopTextFile> {
   if (remoteWorkspace) {
-    const file = (await remoteWorkspace.handleHostRequest("getFileContents", [path])) as {
+    const file = (await remoteWorkspace.handleHostRequest("getFileContents", [path, root])) as {
       path: string;
       content: string;
     };
@@ -1665,9 +1665,15 @@ export async function readTextFile(path: string): Promise<DesktopTextFile> {
   return await invoke("read_text_file", { path });
 }
 
-export async function getImageFileData(path: string): Promise<ImageFileData | undefined> {
+export async function getImageFileData(
+  path: string,
+  root?: string,
+): Promise<ImageFileData | undefined> {
   if (remoteWorkspace)
-    return (await remoteWorkspace.handleHostRequest("getImageFileData", [path])) as ImageFileData;
+    return (await remoteWorkspace.handleHostRequest("getImageFileData", [
+      path,
+      root,
+    ])) as ImageFileData;
   return await invokeGetImageFileData(path);
 }
 

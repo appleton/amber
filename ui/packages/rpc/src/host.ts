@@ -270,7 +270,7 @@ export interface VSCodeMcpServer {
   headers?: Record<string, string>;
 }
 
-export type AssistantTerminalCommandMode = "interactive" | "nonInteractive";
+export type AssistantTerminalCommandMode = "interactive" | "nonInteractive" | "agentLogin";
 
 export interface AssistantTerminalTab {
   id: string;

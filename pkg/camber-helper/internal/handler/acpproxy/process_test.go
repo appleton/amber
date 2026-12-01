@@ -675,15 +675,6 @@ func TestScanForAuthUpdates(t *testing.T) {
 	})
 }
 
-func TestLineTail(t *testing.T) {
-	tail := newLineTail(2)
-	tail.Add("first")
-	tail.Add("second")
-	tail.Add("third")
-
-	assert.Equal(t, "second\nthird", tail.String())
-}
-
 func TestInitializeError(t *testing.T) {
 	t.Run("preserves original error when stderr is empty", func(t *testing.T) {
 		err := initializeError(assert.AnError, "")
@@ -701,12 +692,16 @@ func TestInitializeError(t *testing.T) {
 	})
 }
 
-func TestScanStderrCapturesTail(t *testing.T) {
-	tail := newLineTail(3)
-
-	scanStderr("poolside", strings.NewReader("one\ntwo\nthree\nfour\n"), tail, nil)
-
-	assert.Equal(t, "two\nthree\nfour", tail.String())
+func TestScanStderrCapturesInitializeDiagnostic(t *testing.T) {
+	for _, tc := range []struct {
+		limit int
+		want  string
+	}{{64, "one\ntwo\nthree\nfour"}, {7, "one\ntwo\n[additional agent stderr omitted]"}} {
+		capture := &initializeStderr{limit: tc.limit}
+		scanStderr("fixture", strings.NewReader("one\ntwo\nthree\nfour\n"), capture, nil)
+		assert.Equal(t, tc.want, capture.finish())
+		assert.True(t, capture.finished())
+	}
 }
 
 func TestScanStderrReportsMCPConnectorCredentialsError(t *testing.T) {

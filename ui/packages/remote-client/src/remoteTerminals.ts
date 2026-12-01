@@ -91,7 +91,7 @@ export class RemoteTerminals {
       // so the shared terminal repository — and worktree setup/teardown
       // scripts run through it — work against the desktop machine.
       case "createAssistantTerminal": {
-        const [worktreePath, command, env, , cwd, cols, rows] = args as [
+        const [worktreePath, command, env, commandMode, cwd, cols, rows] = args as [
           string,
           string | undefined,
           Record<string, string> | undefined,
@@ -100,16 +100,20 @@ export class RemoteTerminals {
           number | undefined,
           number | undefined,
         ];
-        const result = (await this.request("camber/remoteTerminal/create", {
-          cwd: cwd ?? worktreePath,
-          ...(cwd && cwd !== worktreePath ? { worktreePath } : {}),
-          command,
-          env,
-          // Spawn at the measured pane size so the first prompt paints at the
-          // right width; the helper falls back to 80x24 when omitted.
-          cols,
-          rows,
-        })) as { tab: RemoteTerminalTab };
+        const result = (await this.request(
+          commandMode === "agentLogin"
+            ? "camber/remoteTerminal/createLogin"
+            : "camber/remoteTerminal/create",
+          {
+            cwd: cwd ?? worktreePath,
+            ...(cwd && cwd !== worktreePath ? { worktreePath } : {}),
+            ...(commandMode === "agentLogin" ? { agentServer: command } : { command, env }),
+            // Spawn at the measured pane size so the first prompt paints at the
+            // right width; the helper falls back to 80x24 when omitted.
+            cols,
+            rows,
+          },
+        )) as { tab: RemoteTerminalTab };
         if (!this.#terminals.has(result.tab.id)) this.#terminals.set(result.tab.id, { lastSeq: 0 });
         return result.tab;
       }

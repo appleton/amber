@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -43,13 +44,16 @@ var ErrNotFound = errors.New("remoteterminal: no such terminal")
 // Manager tracks the live remote terminals. All methods are safe for
 // concurrent use.
 type Manager struct {
-	notify NotifyFunc
+	notify      NotifyFunc
+	daemonShell func() string
+	originalXDG map[string]string
 
 	mu        sync.Mutex
 	terminals map[string]*terminal
 }
 
 type terminal struct {
+	owner        string // private login PTYs live only for this authenticated connection
 	id           string
 	cwd          string
 	title        string
@@ -76,9 +80,24 @@ func NewManager(notify NotifyFunc) *Manager {
 	return &Manager{notify: notify, terminals: map[string]*terminal{}}
 }
 
-// Create spawns a PTY in params.Cwd subscribed to origin. With a Command it
-// runs `shell -lc command`; otherwise it starts an interactive login shell.
+// ConfigureDaemon restores the service account environment for interactive terminals.
+func (m *Manager) ConfigureDaemon(originalXDG map[string]string) {
+	m.daemonShell = accountLoginShell
+	m.originalXDG = originalXDG
+}
+
 func (m *Manager) Create(origin string, params methods.RemoteTerminalCreateParams) (methods.RemoteTerminalTab, error) {
+	return m.create(origin, params, nil)
+}
+
+func (m *Manager) CreateLogin(origin string, params methods.RemoteTerminalCreateParams, cmd *exec.Cmd) (methods.RemoteTerminalTab, error) {
+	if !strings.HasPrefix(origin, "remote:") || cmd == nil {
+		return methods.RemoteTerminalTab{}, errors.New("login requires a paired connection and a provider command")
+	}
+	return m.create(origin, params, cmd)
+}
+
+func (m *Manager) create(origin string, params methods.RemoteTerminalCreateParams, login *exec.Cmd) (methods.RemoteTerminalTab, error) {
 	if params.Cwd == "" {
 		return methods.RemoteTerminalTab{}, errors.New("remoteterminal: cwd is required")
 	}
@@ -105,17 +124,61 @@ func (m *Manager) Create(origin string, params methods.RemoteTerminalCreateParam
 	}
 
 	shell := loginShell()
+	if m.daemonShell != nil {
+		if candidate := m.daemonShell(); candidate != "" {
+			shell = candidate
+		}
+	}
 	var cmd *exec.Cmd
-	if params.Command != "" {
-		cmd = exec.Command(shell, "-lc", params.Command)
+	if login != nil {
+		cmd = login
+	} else if params.Command != "" {
+		program := shell
+		if m.daemonShell != nil {
+			switch filepath.Base(shell) {
+			case "sh", "bash", "zsh", "ksh", "dash":
+			default:
+				program = "/bin/sh"
+			}
+		}
+		cmd = exec.Command(program, "-lc", params.Command)
+	} else if m.daemonShell != nil {
+		cmd = exec.Command(shell, "-il")
 	} else {
 		cmd = exec.Command(shell, "-l")
 	}
-	cmd.Dir = params.Cwd
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+	if login == nil {
+		cmd.Dir = params.Cwd
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(cmd.Env, "TERM=xterm-256color")
 	cmd.Env = append(cmd.Env, localeEnv(cmd.Env)...)
-	for k, v := range params.Env {
-		cmd.Env = append(cmd.Env, k+"="+v)
+	if m.daemonShell != nil && login == nil {
+		env := cmd.Env[:0]
+		for _, entry := range cmd.Env {
+			name, _, _ := strings.Cut(entry, "=")
+			if _, overridden := m.originalXDG[name]; !overridden {
+				env = append(env, entry)
+			}
+		}
+		cmd.Env = env
+		for k, v := range m.originalXDG {
+			if v != "" {
+				cmd.Env = append(cmd.Env, k+"="+v)
+			}
+		}
+		cmd.Env = append(cmd.Env, "SHELL="+shell)
+		if account, err := user.Current(); err == nil {
+			cmd.Env = append(cmd.Env, "USER="+account.Username, "LOGNAME="+account.Username)
+			if os.Getenv("HOME") == "" {
+				cmd.Env = append(cmd.Env, "HOME="+account.HomeDir)
+			}
+		}
+	}
+	if login == nil {
+		for k, v := range params.Env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
 	}
 
 	cols, rows := params.Cols, params.Rows
@@ -145,14 +208,17 @@ func (m *Manager) Create(origin string, params methods.RemoteTerminalCreateParam
 		subscribers:  map[string]struct{}{origin: {}},
 	}
 
+	if login != nil {
+		t.owner = origin
+	}
 	m.terminals[t.id] = t
 
 	go m.readLoop(t)
 	return t.tab(), nil
 }
 
-func (m *Manager) Write(id string, data string) error {
-	t, err := m.get(id)
+func (m *Manager) Write(origin, id string, data string) error {
+	t, err := m.get(origin, id)
 	if err != nil {
 		return err
 	}
@@ -166,8 +232,8 @@ func (m *Manager) Write(id string, data string) error {
 	return err
 }
 
-func (m *Manager) Resize(id string, cols, rows int) error {
-	t, err := m.get(id)
+func (m *Manager) Resize(origin, id string, cols, rows int) error {
+	t, err := m.get(origin, id)
 	if err != nil {
 		return err
 	}
@@ -184,8 +250,8 @@ func (m *Manager) Resize(id string, cols, rows int) error {
 
 // Clear drops the retained buffer (the client already reset its own copy) and
 // asks the shell to repaint the prompt.
-func (m *Manager) Clear(id string) error {
-	t, err := m.get(id)
+func (m *Manager) Clear(origin, id string) error {
+	t, err := m.get(origin, id)
 	if err != nil {
 		return err
 	}
@@ -215,9 +281,13 @@ func (m *Manager) Clear(id string) error {
 	return nil
 }
 
-func (m *Manager) Delete(id string) error {
+func (m *Manager) Delete(origin, id string) error {
 	m.mu.Lock()
 	t := m.terminals[id]
+	if t != nil && t.owner != "" && t.owner != origin {
+		m.mu.Unlock()
+		return ErrNotFound
+	}
 	delete(m.terminals, id)
 	m.mu.Unlock()
 	if t == nil {
@@ -229,7 +299,7 @@ func (m *Manager) Delete(id string) error {
 
 // CloseForPath kills every terminal at or beneath path (a worktree, or a
 // project and all its worktrees).
-func (m *Manager) CloseForPath(path string) {
+func (m *Manager) CloseForPath(origin, path string) {
 	// An empty or root path would produce prefix "/" and match every
 	// terminal; no legitimate caller closes "everything by path".
 	if strings.TrimSuffix(path, "/") == "" {
@@ -239,6 +309,9 @@ func (m *Manager) CloseForPath(path string) {
 	m.mu.Lock()
 	var doomed []*terminal
 	for id, t := range m.terminals {
+		if t.owner != "" && t.owner != origin {
+			continue
+		}
 		if t.worktreePath == path || strings.HasPrefix(t.worktreePath+"/", prefix) {
 			doomed = append(doomed, t)
 			delete(m.terminals, id)
@@ -250,12 +323,14 @@ func (m *Manager) CloseForPath(path string) {
 	}
 }
 
-func (m *Manager) List() []methods.RemoteTerminalTab {
+func (m *Manager) List(origin string) []methods.RemoteTerminalTab {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	tabs := make([]methods.RemoteTerminalTab, 0, len(m.terminals))
 	for _, t := range m.terminals {
-		tabs = append(tabs, t.tab())
+		if t.owner == "" || t.owner == origin {
+			tabs = append(tabs, t.tab())
+		}
 	}
 	return tabs
 }
@@ -265,7 +340,7 @@ func (m *Manager) List() []methods.RemoteTerminalTab {
 func (m *Manager) Attach(origin string, sessions []methods.RemoteTerminalAttachSession) []methods.RemoteTerminalAttachResult {
 	results := make([]methods.RemoteTerminalAttachResult, 0, len(sessions))
 	for _, s := range sessions {
-		t, err := m.get(s.TerminalID)
+		t, err := m.get(origin, s.TerminalID)
 		if err != nil {
 			results = append(results, methods.RemoteTerminalAttachResult{TerminalID: s.TerminalID})
 			continue
@@ -293,11 +368,16 @@ func (m *Manager) Attach(origin string, sessions []methods.RemoteTerminalAttachS
 	return results
 }
 
-// Detach drops socket subscriptions without affecting PTY lifetime or replay.
+// Detach ends private login PTYs and removes subscriptions to durable shells.
 func (m *Manager) Detach(origin string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, t := range m.terminals {
+	for id, t := range m.terminals {
+		if t.owner == origin && origin != "" {
+			delete(m.terminals, id)
+			t.kill()
+			continue
+		}
 		t.mu.Lock()
 		delete(t.subscribers, origin)
 		t.mu.Unlock()
@@ -319,11 +399,11 @@ func (m *Manager) Close() error {
 	return nil
 }
 
-func (m *Manager) get(id string) (*terminal, error) {
+func (m *Manager) get(origin, id string) (*terminal, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t := m.terminals[id]
-	if t == nil {
+	if t == nil || t.owner != "" && t.owner != origin {
 		return nil, ErrNotFound
 	}
 	return t, nil

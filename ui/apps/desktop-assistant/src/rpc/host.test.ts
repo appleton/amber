@@ -398,6 +398,7 @@ it("routes viewer imports through the window helper and keeps exports on the Mac
     path: "/identical/file.txt",
     contents: "server copy",
   });
+  await readTextFile("/project/.config/nvim/init.lua", "/project");
   const event = vi.fn();
   window.addEventListener("camber:desktop-open-file-tab", event, { once: true });
   await openPathWithOpener("/identical/file.txt", "default");
@@ -409,6 +410,13 @@ it("routes viewer imports through the window helper and keeps exports on the Mac
     [
       "helper_jsonrpc",
       { method: "camber/workspaceFiles/read", params: { root: "/identical", path: "file.txt" } },
+    ],
+    [
+      "helper_jsonrpc",
+      {
+        method: "camber/workspaceFiles/read",
+        params: { root: "/project", path: ".config/nvim/init.lua" },
+      },
     ],
     ["save_remote_text_export", { options: { contents: "export" } }],
   ]);

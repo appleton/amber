@@ -4,11 +4,14 @@ go_library(
     name = "remoteterminal",
     srcs = [
         "manager.go",
+        "shell_unix.go",
+        "shell_other.go",
         "termios_darwin.go",
         "termios_linux.go",
         "termios_other.go",
         "termios_unix.go",
     ],
+    cgo = True,
     importpath = "github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteterminal",
     visibility = ["//pkg/camber-helper:__subpackages__"],
     deps = [

@@ -277,11 +277,12 @@
   const acp = getACPContext();
   const registry = getACPAgentRegistryRepo();
   const projects = getACPProjectRepo();
+  const conversations = getACPConversationRepo();
   const desktopChatSession = setACPChatSessionScope(
     acp,
     () => activeConversationId,
     (id) => onActiveConversationIdChange?.(id),
-    getACPConversationRepo(),
+    conversations,
     () => toolActivityFrom($appState),
   );
   setSubagentTranscriptNavigation({ open: openDesktopSubagentTranscript });
@@ -562,7 +563,11 @@
   onDestroy(() => gitViewAvailability.dispose());
   let activeSession = $derived(acp.getSessionByConversationId(activeConversationId));
   let filesRootPath = $derived(
-    activeSession?.sessionInfo?.cwd ?? activeSession?.pendingCwd ?? activeSession?.cwd ?? "",
+    ($appState.environment.isRemote && activeSession?.cwd) ||
+      activeSession?.sessionInfo?.cwd ||
+      activeSession?.pendingCwd ||
+      activeSession?.cwd ||
+      "",
   );
   // The GitHub panel only needs the worktree path, not a loaded ACP session, so
   // fall back to terminalWorktreePath (the workspace root, resolved from the
@@ -586,7 +591,14 @@
         ? "Camber Local"
         : (agent?.name ?? agentServer),
   );
-  let chatTabTitle = $derived(`Chatting with ${agentName}`);
+  let chatTabTitle = $derived.by(() => {
+    if ($appState.environment.isRemote && activeSession?.sessionId) {
+      const row = conversations.sessions.find((s) => s.id === activeConversationId);
+      const title = row?.nickname || activeSession.sessionInfo?.title || row?.title;
+      if (title && title !== "New conversation") return title;
+    }
+    return `Chatting with ${agentName}`;
+  });
   let chatTabIconUrl = $derived(agentPickerIconUrl(registry, agentServer));
   let chatTabIconProps = $derived(agentPickerIconProps(registry, agentServer));
   let chatTabStatus = $derived.by(() => {
@@ -1751,7 +1763,11 @@
         controller.updateTab(tab.id, trajectoryTabOptions());
         return;
       case "files": {
-        const rootPath = descriptor.rootPath || filesRootPath;
+        // Older remote layouts could save "/" before the daemon home was known.
+        const rootPath =
+          $appState.environment.isRemote && descriptor.rootPath === "/" && filesRootPath
+            ? filesRootPath
+            : descriptor.rootPath || filesRootPath;
         setFilesDescriptorForTab(targetEntry, tab.id, { rootPath });
         controller.updateTab(tab.id, filesTabOptions(rootPath));
         // A layout saved while the tree showed its changes view restores in

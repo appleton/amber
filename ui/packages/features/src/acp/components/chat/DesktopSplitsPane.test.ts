@@ -1,6 +1,8 @@
 import { camberGitStatus } from "@camber/helperapi";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { get } from "svelte/store";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { appState } from "../../hostAdapter";
 import { initializeStatefulModule } from "../../hostRpc";
 import type { SessionEvent } from "../../types";
 import { DesktopSplitsCache } from "./desktopSplitsCache";
@@ -56,6 +58,41 @@ describe("DesktopSplitsPane subagent tabs", () => {
       additions: 0,
       deletions: 0,
     });
+  });
+
+  it("opens remote Files at the bound working directory when session info reports root", async () => {
+    const previous = get(appState);
+    try {
+      appState.set({ ...previous, environment: { ...previous.environment, isRemote: true } });
+      const sender = vi.fn(async () => ({ entries: [], deferredDirectories: [], gitStatus: [] }));
+      initializeStatefulModule(sender);
+      const view = render(Harness, {
+        props: { events: [], splitsCache: new DesktopSplitsCache() },
+      });
+      await view.rerender({ showFiles: true });
+      await waitFor(() =>
+        expect(sender).toHaveBeenCalledWith(
+          "listDirectoryTree",
+          expect.arrayContaining(["/workspace"]),
+        ),
+      );
+    } finally {
+      appState.set(previous);
+    }
+  });
+
+  it("updates a remote chat tab when its first derived title arrives", async () => {
+    const previous = get(appState);
+    try {
+      appState.set({ ...previous, environment: { ...previous.environment, isRemote: true } });
+      const splitsCache = new DesktopSplitsCache();
+      const view = render(Harness, { props: { events: [], splitsCache } });
+      expect(await screen.findByRole("tab", { name: "Chatting with Claude" })).toBeInTheDocument();
+      await view.rerender({ title: "Review the build" });
+      expect(await screen.findByRole("tab", { name: "Review the build" })).toBeInTheDocument();
+    } finally {
+      appState.set(previous);
+    }
   });
 
   it("restores the chat tab's visible state when reselected after a subagent tab", async () => {

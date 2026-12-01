@@ -352,6 +352,7 @@ func (h *CamberHandler) SetACPNavAgentServers(ctx context.Context, req *methods.
 	}
 	state = h.agentServersForHost(state)
 	after := toProxyAgentServers(state.AgentServers)
+
 	if err := h.acpProxyHandler.StopChangedAgentServers(before, after); err != nil {
 		slog.Warn("failed to stop changed ACP agent subprocesses after agent server update", "err", err)
 	}
@@ -569,6 +570,9 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, versi
 		settings, err := control.NewOwnedSettings(sessions, canonical)
 		if err != nil {
 			return nil, nil, err
+		}
+		if h.daemon {
+			settings.ConfigureDaemonLogin(h.daemonKeychainHint)
 		}
 		mode.settings.Store(settings)
 		mode.debug = h.acpProxyHandler.EnableOwnedDebug(nil, settings.AgentInvalidated)

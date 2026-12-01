@@ -536,8 +536,9 @@ export class DesktopRuntime {
     );
   }
   get terminalWorktreePath() {
+    const cwd = this.#appStateSnapshot.environment.isRemote && this.#activeSession?.cwd;
     return resolveDesktopWorkspaceRoot(
-      this.#currentConversationCwd,
+      cwd || this.#currentConversationCwd,
       this.#core.acpProjectRepo.projects,
     );
   }
@@ -550,8 +551,17 @@ export class DesktopRuntime {
   };
 
   handleNewConversation = async (cwd = this.#newConversationDefaultCwd()) => {
-    return await this.#createNewConversation(cwd);
+    return await this.#createNewConversation(cwd, { isChat: this.#isRemoteChat(cwd) });
   };
+
+  #isRemoteChat(cwd: string) {
+    const projects = this.#core.acpProjectRepo.projects;
+    const root = resolveDesktopWorkspaceRoot(cwd, projects);
+    return (
+      this.#appStateSnapshot.environment.isRemote &&
+      !projects.some((project) => project.path === root)
+    );
+  }
 
   // Seeds an ephemeral chat for the no-projects launch. Unlike handleNewChat it does not persist
   // the pending conversation, so an untouched draft never clutters the sidebar (matching the
@@ -563,7 +573,7 @@ export class DesktopRuntime {
     }
     const previousConversationId = this.#core.activeConversationId;
     const conversationId = newConversationID();
-    const cwd = await createACPChatWorkingDirectory(conversationId);
+    const cwd = await this.#chatWorkingDirectory(conversationId);
     if (
       this.#viewState.view !== "chat" ||
       this.#core.activeConversationId !== previousConversationId ||
@@ -580,13 +590,18 @@ export class DesktopRuntime {
     this.#onNavigationChange?.();
   }
 
+  async #chatWorkingDirectory(conversationId: string) {
+    if (this.#appStateSnapshot.environment.isRemote) return this.#appStateSnapshot.defaultCwd;
+    return createACPChatWorkingDirectory(conversationId);
+  }
+
   handleNewChat = async () => {
     if (this.#isNavigationLoading) {
       return null;
     }
     const isCurrent = this.#captureNewConversationRequest();
     const conversationId = newConversationID();
-    const cwd = await createACPChatWorkingDirectory(conversationId);
+    const cwd = await this.#chatWorkingDirectory(conversationId);
     if (!isCurrent()) return null;
     return await this.#createNewConversation(cwd, { conversationId, isChat: true });
   };
@@ -612,6 +627,8 @@ export class DesktopRuntime {
     if (
       activeSession?.sessionId === null &&
       (activeSession.events?.length ?? 0) === 0 &&
+      (!this.#appStateSnapshot.environment.isRemote ||
+        Boolean(activeSession.isChat) === Boolean(options.isChat)) &&
       cwd === (activeSession.cwd ?? "")
     ) {
       activeSession.requestPromptFocus();
@@ -670,6 +687,7 @@ export class DesktopRuntime {
         cwd,
         agentServer,
         null,
+        ...(this.#isRemoteChat(cwd) ? [{ isChat: true }] : []),
       ).conversationId;
       this.#core.activeConversationId = replacementConversationId;
       this.#onNavigationChange?.();

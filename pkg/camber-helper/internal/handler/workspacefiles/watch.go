@@ -74,6 +74,9 @@ func scan(ctx context.Context, r *os.Root, git gitMetadata) (snapshot, error) {
 			return err
 		}
 		v := stamp{mode: info.Mode()}
+		if directoryEntry(r, path, e) {
+			v.mode |= fs.ModeDir
+		}
 		if !e.IsDir() {
 			v.size = info.Size()
 			v.mtime = info.ModTime().UnixNano()
@@ -134,7 +137,10 @@ func (s *Session) watch(req context.Context, path string) error {
 			for name, now := range current {
 				prev, ok := initial[name]
 				kind := 2
-				if !ok {
+				if ok && prev.mode.IsDir() != now.mode.IsDir() {
+					changes = append(changes, m.WorkspaceChange{Path: filepath.Join(path, name), Type: 3})
+					kind = 1
+				} else if !ok {
 					kind = 1
 				} else if now == prev {
 					continue

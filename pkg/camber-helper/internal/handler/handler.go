@@ -89,11 +89,12 @@ type CamberHandler struct {
 	ignoredCheckerCache *expirable.LRU[string, ignore.CheckIgnoredFunc]
 
 	// fan-out of helper->client traffic to remote access clients
-	remoteHub    *remoteaccess.Hub
-	remoteAccess *remoteaccess.Server
-	serveOptions *ServeOptions
-	daemon       bool
-	tcpTransport bool
+	remoteHub          *remoteaccess.Hub
+	remoteAccess       *remoteaccess.Server
+	serveOptions       *ServeOptions
+	daemonKeychainHint string
+	daemon             bool
+	tcpTransport       bool
 
 	desktopOwned atomic.Pointer[desktopConversations]
 	// helper-side PTYs for remote (mobile) clients
@@ -143,6 +144,7 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 	handler := newHandlerBaseState()
 	if options != nil && options.Daemon {
 		handler.daemon = true
+		handler.remoteTerminals.ConfigureDaemon(options.TerminalXDG)
 	} else {
 		handler.serveOptions = options
 	}
@@ -924,6 +926,16 @@ const (
 )
 
 func (h *CamberHandler) newRequestContext(method string) (context.Context, context.CancelFunc) {
+	if h.daemon {
+		switch method {
+		case methods.ConversationAgentRefreshConfigMethod:
+			// The owned probe already bounds agent initialization and verification.
+			return context.WithCancel(context.Background())
+		case methods.ConversationAgentAuthenticateMethod:
+			// Interactive ACP authentication may spend minutes awaiting the user's browser.
+			return context.WithTimeout(context.Background(), 5*time.Minute)
+		}
+	}
 	if h.desktopOwned.Load() != nil && (method == methods.ConversationOpenMethod || method == methods.ConversationStageHandoffMethod || method == methods.ConversationSendBlocksMethod || method == methods.ConversationRespondMethod || method == methods.ConversationCancelTurnMethod) {
 		return context.WithCancel(context.Background())
 	}

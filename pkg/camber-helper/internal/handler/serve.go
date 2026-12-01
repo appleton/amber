@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/google/uuid"
@@ -171,12 +173,53 @@ func lockServeStateDir(path string) (string, func(), error) {
 	if err != nil {
 		return "", nil, pkgerrors.WithStack(err)
 	}
-	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 || int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
-		return "", nil, pkgerrors.New("--state-dir must be a private directory (mode 0700)")
+	if !info.IsDir() || int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
+		return "", nil, fmt.Errorf("--state-dir %q must be a directory owned by the service account", dir)
+	}
+	if info.Mode().Perm() != 0700 {
+		quoted := "'" + strings.ReplaceAll(dir, "'", "'\\''") + "'"
+		return "", nil, fmt.Errorf("--state-dir %q must be a private directory (mode 0700), current mode %04o; run: chmod 0700 %s", dir, info.Mode().Perm(), quoted)
 	}
 
 	release, err := lockServeFile(filepath.Join(dir, ".camber-serve.lock"))
 	return dir, release, err
+}
+
+// InitDaemonProfile initializes a profile without replacing an operator's configuration.
+func InitDaemonProfile(path string) error {
+	dir, release, err := lockServeStateDir(path)
+	if err != nil {
+		return err
+	}
+	defer release()
+	config := filepath.Join(dir, "assistant.json")
+	if info, err := os.Lstat(config); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%q must be a regular file", config)
+		}
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// Publish a complete file exclusively, even if another tool creates one during init.
+	tmp, err := os.CreateTemp(dir, ".assistant-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.WriteString(`{
+  "$comment": "Configure ACP agents installed on this server. Each custom entry needs type custom and a command on the service PATH.",
+  "agent_servers": {}
+}
+`)
+	closeErr := tmp.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Link(tmp.Name(), config)
 }
 
 func lockServeFile(lockPath string) (func(), error) {
@@ -292,6 +335,10 @@ func serveDaemon(ctx context.Context, opts ServeOptions) error {
 		}
 	}
 	h := NewWithOptions(&opts)
+	h.daemonKeychainHint = daemonKeychainWarning(ctx)
+	if h.daemonKeychainHint != "" {
+		slog.Warn(h.daemonKeychainHint)
+	}
 	tools := h.controlTools()
 	tools.MCPServers = daemonMCPServers{tools.MCPServers}
 	h.controlHandler.SetTools(tools)
@@ -304,6 +351,8 @@ func serveDaemon(ctx context.Context, opts ServeOptions) error {
 	if _, err := h.initialize(host, &protocol.InitializeParams{InitializationOptions: map[string]any{"assistantEnvironment": "production", "assistantHost": "desktop"}}); err != nil {
 		return err
 	}
+	stopWatching := h.watchDaemonAgentPaths(ctx, config)
+	defer stopWatching()
 	mode := h.desktopOwned.Load()
 	stopControl, err := remoteaccess.StartDaemonControl(ctx, filepath.Join(dir, "control"), mode.instance, version.Human(), func(ctx context.Context, params json.RawMessage) (any, error) {
 		req := *host

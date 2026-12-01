@@ -33,7 +33,11 @@ it("mounts owned contexts, routes cold overview revisions and retires their list
   await waitFor(() => expect(repo.overview?.snapshot?.revision).toBe(2));
   expect(debugReady).toHaveBeenCalledExactlyOnceWith(repo.acpConnectionPool.debug);
   repo.ownedEndpoint.conversationDisconnected();
+  expect(repo.acpRepo.disconnected).toBe(true);
+  repo.ownedEndpoint.conversationResyncRequired({ subscriptionId: "one" });
+  expect(repo.acpRepo.disconnected).toBe(true);
   repo.ownedEndpoint.conversationResyncRequired({});
+  expect(repo.acpRepo.disconnected).toBe(false);
   await waitFor(() =>
     expect(
       sender.mock.calls.filter(([, args]) => args[0] === "camber/conversation/overview"),

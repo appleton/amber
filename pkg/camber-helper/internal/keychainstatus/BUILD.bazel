@@ -1,0 +1,13 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "keychainstatus",
+    srcs = ["keychain_darwin.go", "keychain_other.go"],
+    cgo = True,
+    clinkopts = select({
+        "@platforms//os:macos": ["-framework", "Security", "-framework", "CoreFoundation"],
+        "//conditions:default": [],
+    }),
+    importpath = "github.com/appleton/camber/pkg/camber-helper/internal/keychainstatus",
+    visibility = ["//pkg/camber-helper/internal/handler:__pkg__"],
+)
