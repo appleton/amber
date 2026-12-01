@@ -1859,6 +1859,26 @@ EOF
       expect(sessionRepo.agents.authenticate).not.toHaveBeenCalled();
     },
   );
+  it("routes the raw ChatGPT method into device login and keeps launch failures in the panel", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, isRemote: true } }));
+    hostMessageSender.mockImplementation(async (method: string) => {
+      if (method === "createAssistantTerminal") throw new Error("login executable unavailable");
+    });
+    const sessionRepo = makeSessionRepo({
+      sessionAgentServer: "codex-acp",
+      agents: {
+        defaultAgentServer: "codex-acp",
+        authRequiredForAgent: vi.fn(() => true),
+        authMethodsForAgent: vi.fn(() => [{ type: "agent", id: "chat-gpt", name: "ChatGPT" }]),
+      },
+    });
+    render(Harness, { props: { sessionRepo, conversationRepo: makeConversationRepo() } });
+    await fireEvent.click(screen.getByRole("button", { name: "ChatGPT" }));
+    expect(await screen.findByText("login executable unavailable")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "I'm logged in" })).toBeNull();
+    expect(sessionRepo.agents.authenticate).not.toHaveBeenCalled();
+  });
+
   it("keeps the editor usable and disables remote submission while disconnected", async () => {
     appState.update((s) => ({ ...s, environment: { ...s.environment, isRemote: true } }));
     render(Harness, {

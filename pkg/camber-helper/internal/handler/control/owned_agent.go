@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"reflect"
@@ -25,6 +26,7 @@ import (
 type OwnedAgentSnapshot = methods.ConversationAgentStateResult
 
 type ownedAgentState struct {
+	authGeneration  *acpproxy.OwnedCaptureGeneration
 	probeSession    string
 	probeGeneration *acpproxy.OwnedCaptureGeneration
 	generation      atomic.Int64
@@ -58,7 +60,7 @@ func (d *OwnedSettings) setAuthRequired(state *OwnedAgentSnapshot) {
 			instructions = "Open the link from the login terminal on this Mac. If Claude gives you a code, paste it back into that terminal and press Return."
 			method = &acpsdk.AuthMethodTerminalInline{Id: "camber-claude-account", Name: "Sign in to Claude", Type: "terminal", Args: []string{"auth", "login"}, Meta: map[string]any{"command": "claude"}}
 		case "@agentclientprotocol/codex-acp", "@zed-industries/codex-acp", "codex-acp":
-			instructions = "Open the link from the login terminal on this Mac and enter the displayed device code on the provider page."
+			instructions = "ChatGPT browser login uses a callback on the server. Open the verification link from the login terminal on this Mac and enter the displayed device code on the provider page."
 			hint = ""
 			if d.keychainHint != "" {
 				hint = "If Codex cannot save the login, set cli_auth_credentials_store to \"file\" in the server user's CODEX_HOME/config.toml."
@@ -86,6 +88,7 @@ func (d *OwnedSettings) AgentInvalidated(ctx context.Context, name string) {
 	a := d.agentState(name)
 	a.mu.Lock()
 	a.generation.Add(1)
+	a.authGeneration = nil
 	a.cacheInvalid = true
 	a.state = nil
 	a.picks = nil
@@ -154,6 +157,9 @@ func (d *OwnedSettings) RefreshConfig(ctx context.Context, p methods.Conversatio
 	})
 	select {
 	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return OwnedAgentSnapshot{}, fmt.Errorf("timed out waiting for %s to report its configuration. Check the agent command with camber-helper daemon doctor and retry: %w", name, ctx.Err())
+		}
 		return OwnedAgentSnapshot{}, ctx.Err()
 	case r := <-ch:
 		if r.Err != nil {
@@ -206,7 +212,7 @@ func (d *OwnedSettings) refreshConfig(origin context.Context, name string, p met
 		state.Readiness = "failed"
 		state.Error = agentFailure(d.s.redactError(callErr))
 		if d.daemon && strings.Contains(state.Error.Message, context.DeadlineExceeded.Error()) {
-			state.Error.Message += ". The server agent did not finish checking its configuration. Check the login terminal and the agent executable on the server, then retry."
+			state.Error.Message = name + ": " + state.Error.Message + ". The server agent did not finish checking its configuration. Check the login terminal and the agent executable on the server, then retry."
 		}
 		if ownedAuthRequired(callErr) {
 			d.setAuthRequired(&state)
@@ -216,6 +222,18 @@ func (d *OwnedSettings) refreshConfig(origin context.Context, name string, p met
 	if a.generation.Load() != epoch {
 		a.mu.Unlock()
 		return nil, ownedError("STALE_REVISION", "Agent changed during configuration probe")
+	}
+	if src, ok := d.s.agent.(ownedGenerationSource); ok && init != nil {
+		if gen, err := src.OwnedGeneration(name); err == nil {
+			status, changed := gen.AuthState()
+			if status == "unauthenticated" && callErr == nil {
+				d.setAuthRequired(&state)
+			}
+			if a.authGeneration != gen && changed != nil {
+				a.authGeneration = gen
+				go d.watchAuthStatus(d.s.owned.ctx, name, a, gen, changed)
+			}
+		}
 	}
 	if callErr == nil {
 		err = d.persistAgentCache(ctx, state)
@@ -230,6 +248,39 @@ func (d *OwnedSettings) refreshConfig(origin context.Context, name string, p met
 	a.mu.Unlock()
 	d.notifyAgent(ctx, name, state.Revision)
 	return state, nil
+}
+
+// A provider can sign in or out between prompts. Repeated notifications with
+// the same state produce no revisions. Recheck configuration after sign-in.
+func (d *OwnedSettings) watchAuthStatus(ctx context.Context, name string, a *ownedAgentState, gen *acpproxy.OwnedCaptureGeneration, changed <-chan struct{}) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-changed:
+		}
+		status, next := gen.AuthState()
+		a.mu.Lock()
+		if next == nil || a.authGeneration != gen || a.state == nil {
+			a.mu.Unlock()
+			return
+		}
+		changed = next
+		state := *a.state
+		required := state.Readiness == "authenticationRequired"
+		if status == "unauthenticated" && !required {
+			d.setAuthRequired(&state)
+			state.Revision = a.revision.Add(1)
+			a.state = &state
+			a.mu.Unlock()
+			d.notifyAgent(ctx, name, state.Revision)
+		} else {
+			a.mu.Unlock()
+			if status != "unauthenticated" && required {
+				_, _ = d.refreshConfig(ctx, name, methods.ConversationAgentRefreshConfig{AgentServer: name})
+			}
+		}
+	}
 }
 
 func applyAgentInitialize(state *OwnedAgentSnapshot, init *methods.ACPInitializeOutput) {
@@ -283,6 +334,22 @@ func (d *OwnedSettings) probeConfig(ctx context.Context, name string, requestedC
 		_, err = d.s.agent.CloseSession(ctx, &methods.ACPCloseSessionParams{ACPAgentServerParams: req.ACPAgentServerParams, CloseSessionRequest: acpsdk.CloseSessionRequest{SessionId: acpsdk.SessionId(previous)}}, d.s.owned.g)
 		if err != nil {
 			return err
+		}
+	}
+	if _, reportsStatus := init.AgentCapabilities.Meta["authStatus"]; d.daemon && reportsStatus && generation != nil && init.AgentInfo != nil && init.AgentInfo.Name == "@agentclientprotocol/codex-acp" {
+		// Modern Codex allows session/new while logged out. Its account read
+		// completes asynchronously after initialize.
+		if status, changed := generation.AuthState(); status == "" {
+			statusCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			select {
+			case <-changed:
+			case <-statusCtx.Done():
+				return errors.New("could not verify the server login with Codex; check login again")
+			}
+			if status, _ := generation.AuthState(); status == "" {
+				return errors.New("the Codex agent exited before reporting its login status")
+			}
 		}
 	}
 	options, err := d.optionsWithLocalModels(ctx, name, reply.ConfigOptions)

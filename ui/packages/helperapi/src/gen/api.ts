@@ -148,6 +148,7 @@ import type {
   WorkspaceTrashParams,
   WorkspaceUnwatchParams,
   WorkspaceUploadParams,
+  WorkspaceWatchOutput,
   WorkspaceWatchParams,
   WorkspaceWriteParams,
 } from "./schemas";
@@ -1047,7 +1048,7 @@ export const camberWorkspaceFilesUpload = async (
 };
 export const camberWorkspaceFilesWatch = async (
   workspaceWatchParams: NonReadonly<WorkspaceWatchParams>,
-): Promise<WorkspaceMutationOutput> => {
+): Promise<WorkspaceWatchOutput> => {
   return await runtime.jsonrpcCall(
     toJsonrpcMethod("/camber/workspaceFiles/watch"),
     workspaceWatchParams,

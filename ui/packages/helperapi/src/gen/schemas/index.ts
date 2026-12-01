@@ -492,5 +492,6 @@ export * from "./workspaceTrashOutput";
 export * from "./workspaceTrashParams";
 export * from "./workspaceUnwatchParams";
 export * from "./workspaceUploadParams";
+export * from "./workspaceWatchOutput";
 export * from "./workspaceWatchParams";
 export * from "./workspaceWriteParams";

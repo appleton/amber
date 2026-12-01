@@ -164,7 +164,7 @@ func cliConfigResult(v View) map[string]any {
 	return map[string]any{"conversationId": v.ID, "configOptions": json.RawMessage(v.ConfigOptions), "modes": json.RawMessage(v.Modes)}
 }
 
-// restoreCLIConfig applies the same strict saved selections as native control
+// restoreCLIConfig applies the same compatible saved selections as native control
 // on a cold continuation. Call after owned replay has drained and before
 // publishing the restored configuration. A partially applied batch forces a
 // fresh load on the next attempt.
@@ -181,14 +181,7 @@ func (d *OwnedSessions) restoreCLIConfig(ctx context.Context, v *View, caller st
 	if err != nil {
 		return err
 	}
-	if saved.Mode != "" && configSetsCategory(v.ConfigOptions, saved.Config, "mode") {
-		saved.Mode = ""
-	}
-	if err = s.checkRestoreEscalation(ctx, *v, saved, caller); err != nil {
-		return err
-	}
-	guard := s.restoreGuard(ctx, *v, caller)
-	return s.applyConfigWithPersistence(ctx, v, saved, guard, s.owned.g, false)
+	return s.applyRememberedConfig(ctx, v, saved, caller, s.owned.g)
 }
 
 func (d *OwnedSessions) cliConfigAuthority(ctx context.Context, v View, a Args, caller string) (bool, error) {

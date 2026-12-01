@@ -589,8 +589,12 @@ func fixtureOptions(id, value string) []object {
 	} else if id == "mode" {
 		mode = value
 	}
-	return []object{
+	options := []object{
 		{"id": "model", "type": "select", "category": "model", "name": "Model", "currentValue": model, "options": []object{{"value": "small", "name": "Small"}, {"value": "large", "name": "Large"}}},
 		{"id": "mode", "type": "select", "category": "mode", "name": "Mode", "currentValue": mode, "options": []object{{"value": "ask", "name": "Ask"}, {"value": "bypassPermissions", "name": "Bypass permissions"}}},
 	}
+	if model == "small" {
+		options = append(options, object{"id": "smallOnly", "name": "Small model option", "type": "boolean", "currentValue": false})
+	}
+	return options
 }

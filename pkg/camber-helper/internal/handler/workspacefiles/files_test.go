@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -215,13 +216,133 @@ func TestNestedTreeLinksStayWithinConversationRoot(t *testing.T) {
 			for _, name := range []string{subtree.Entries[0].RelativePath, "dotfiles/nvim/init.lua"} {
 				assert.Equal(t, "test", f.ok("read", f.path(name)).(m.WorkspaceReadOutput).Content)
 			}
-			// Absolute links are refused even when they currently point inside the root.
+			// Absolute and relative aliases share the same confinement boundary.
 			require.NoError(t, os.Symlink(filepath.Join(f.root, "dotfiles/nvim"), filepath.Join(f.root, ".config/absolute")))
-			_, err := f.rpc("read", f.path(".config/absolute/init.lua"))
-			require.ErrorContains(t, err, "escapes")
+			assert.Equal(t, "test", f.ok("read", f.path(".config/absolute/init.lua")).(m.WorkspaceReadOutput).Content)
 			require.NoError(t, os.Symlink("../../", filepath.Join(f.root, ".config/escape")))
-			_, err = f.rpc("read", f.path(".config/escape/outside"))
-			require.ErrorContains(t, err, "escapes")
+			_, err := f.rpc("read", f.path(".config/escape/outside"))
+			require.ErrorContains(t, err, ".config/escape\" points outside the workspace root")
 		})
 	}
+}
+
+func TestWorkspaceLinkChainsAndConcurrentSwap(t *testing.T) {
+	f := newFixture(t)
+	outside := filepath.Join(t.TempDir(), "secret")
+	require.NoError(t, os.WriteFile(outside, []byte("outside"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(f.root, "safe"), []byte("inside"), 0600))
+	alias := filepath.Join(f.root, "alias")
+	link := filepath.Join(f.root, "link")
+	require.NoError(t, os.Symlink("link", alias))
+	require.NoError(t, os.Symlink(filepath.Join(f.root, "safe"), link))
+	assert.Equal(t, "inside", f.ok("read", f.path("alias")).(m.WorkspaceReadOutput).Content)
+	swap := func(target string) error {
+		next := link + ".next"
+		if err := os.Symlink(target, next); err != nil {
+			return err
+		}
+		return os.Rename(next, link)
+	}
+	require.NoError(t, swap("alias"))
+	_, err := f.rpc("read", f.path("alias"))
+	require.ErrorContains(t, err, "resolve symlink")
+	done := make(chan error, 1)
+	go func() {
+		for i := 0; i < 300; i++ {
+			target := outside
+			if i%2 == 0 {
+				target = filepath.Join(f.root, "safe")
+			}
+			if err := swap(target); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	for i := 0; i < 300; i++ {
+		result, err := f.rpc("read", f.path("alias"))
+		if err == nil {
+			assert.Equal(t, "inside", result.(m.WorkspaceReadOutput).Content)
+		}
+	}
+	require.NoError(t, <-done)
+}
+func TestWorkspaceWatchListedDirectories(t *testing.T) {
+	f := newFixture(t)
+	require.NoError(t, os.Mkdir(filepath.Join(f.root, "expanded"), 0700))
+	blocked := filepath.Join(f.root, "private")
+	require.NoError(t, os.Mkdir(blocked, 0))
+	t.Cleanup(func() { _ = os.Chmod(blocked, 0700) })
+	w := f.ok("watch", m.WorkspaceWatchParams{Root: f.root}).(m.WorkspaceWatchOutput)
+	assert.False(t, w.Partial)
+	tree := f.ok("list", f.path(".")).(m.WorkspaceListOutput)
+	require.Len(t, tree.Entries, 2)
+	if os.Geteuid() != 0 {
+		assert.True(t, tree.Entries[1].Inaccessible)
+	}
+	f.ok("create", f.path("expanded/hidden"))
+	select {
+	case event := <-f.changed:
+		require.FailNowf(t, "unexpected nested notification", "%v", event)
+	case <-time.After(3 * f.interval):
+	}
+	f.ok("list", f.path("expanded"))
+	f.ok("create", f.path("expanded/new"))
+	require.Eventually(t, func() bool {
+		select {
+		case e := <-f.changed:
+			for _, v := range e.Changes {
+				if v.Path == filepath.Join(f.root, "expanded/new") {
+					return true
+				}
+			}
+		default:
+		}
+		return false
+	}, time.Second, time.Millisecond)
+	for i := 0; i < maxWatchDirs; i++ {
+		f.listed(f.root, strconv.Itoa(i))
+	}
+	assert.True(t, f.ok("watch", m.WorkspaceWatchParams{Root: f.root}).(m.WorkspaceWatchOutput).Partial)
+}
+
+func TestInitialWatchReturnsBoundedPartialSnapshot(t *testing.T) {
+	f := newFixture(t)
+	for i := 0; i <= maxWatchEntries; i++ {
+		require.NoError(t, os.WriteFile(filepath.Join(f.root, strconv.Itoa(i)), nil, 0600))
+	}
+	f.interval = time.Hour
+	result := f.ok("watch", m.WorkspaceWatchParams{Root: f.root}).(m.WorkspaceWatchOutput)
+	assert.True(t, result.Partial)
+}
+
+func TestWorkspaceWatchUsesPreviouslyListedAbsoluteAlias(t *testing.T) {
+	f := newFixture(t)
+	realDir := filepath.Join(f.root, "dotfiles")
+	require.NoError(t, os.Mkdir(realDir, 0700))
+	require.NoError(t, os.Symlink(realDir, filepath.Join(f.root, "alias")))
+	f.ok("list", f.path("alias"))
+	f.ok("watch", m.WorkspaceWatchParams{Root: f.root})
+	f.ok("create", f.path("alias/new"))
+	require.Eventually(t, func() bool {
+		select {
+		case event := <-f.changed:
+			for _, entry := range event.Changes {
+				if entry.Path == filepath.Join(f.root, "alias/new") {
+					return true
+				}
+			}
+		default:
+		}
+		return false
+	}, time.Second, time.Millisecond)
+	assert.True(t, f.ok("exists", f.path("alias/new")).(m.WorkspaceExistsOutput).Exists)
+	content := "edited"
+	f.ok("write", m.WorkspaceWriteParams{WorkspaceFilePath: f.path("alias/new"), Content: &content})
+	f.ok("move", m.WorkspaceMoveParams{WorkspaceFilePath: f.path("alias/new"), Destination: "alias/moved"})
+	got := f.ok("trash", f.path("alias/moved")).(m.WorkspaceTrashOutput)
+	data, err := os.ReadFile(got.RecoveryPath)
+	require.NoError(t, err)
+	assert.Equal(t, content, string(data))
 }

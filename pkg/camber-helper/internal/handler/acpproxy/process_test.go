@@ -1151,7 +1151,7 @@ func TestStartLockedSelfHeal(t *testing.T) {
 
 		binDir := t.TempDir()
 		markerFile = filepath.Join(binDir, "runs")
-		script := "#!/bin/sh\necho run >> " + markerFile + "\necho boom >&2\nexit 1\n"
+		script := "#!/bin/sh\necho run >> " + markerFile + "\necho MODULE_NOT_FOUND >&2\nexit 1\n"
 		require.NoError(t, os.WriteFile(filepath.Join(binDir, "npx"), []byte(script), 0o755))
 
 		cfg = startConfig{
@@ -1180,6 +1180,16 @@ func TestStartLockedSelfHeal(t *testing.T) {
 		assert.ErrorAs(t, err, &handshakeErr)
 		assert.NoDirExists(t, installDir)
 		assert.Equal(t, 2, countRuns(t, markerFile))
+	})
+
+	t.Run("agent configuration error preserves install", func(t *testing.T) {
+		cfg, install, marker := setup(t)
+		script := "#!/bin/sh\necho run >> " + marker + "\necho 'CODEX_HOME directory does not exist' >&2\nexit 1\n"
+		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(marker), "npx"), []byte(script), 0755))
+		proc := &process{}
+		require.Error(t, proc.startLocked(context.Background(), cfg, &acpClient{}, defaultInitializeRequest()))
+		assert.DirExists(t, install)
+		assert.Equal(t, 1, countRuns(t, marker))
 	})
 
 	t.Run("does not retry when there is no cache entry to clear", func(t *testing.T) {

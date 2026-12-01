@@ -17,6 +17,7 @@
     relativePath: string;
     kind: "directory" | "file";
     gitIgnored: boolean;
+    inaccessible?: boolean;
   }
 
   interface DesktopFileTreeChangedPayload {
@@ -820,7 +821,7 @@
 
       const path = row.dataset.itemPath ?? "";
       const entry = entriesByRelativePath.get(path);
-      if (!entry) return;
+      if (!entry || entry.inaccessible) return;
 
       if (row.dataset.itemType === "file") {
         const mouseEvent = event instanceof MouseEvent ? event : undefined;
@@ -1907,6 +1908,16 @@
       <button type="button" onclick={() => editEntry("file")}>New file…</button>
       <button type="button" onclick={() => editEntry("directory")}>New folder…</button>
     </div>
+    {#if fileTree?.entries.some((entry) => entry.inaccessible)}
+      <details class="px-3 text-xs">
+        <summary>Inaccessible entries</summary>
+        <ul>
+          {#each fileTree.entries.filter((entry) => entry.inaccessible) as entry (entry.relativePath)}
+            <li>{entry.relativePath}</li>
+          {/each}
+        </ul>
+      </details>
+    {/if}
     <dialog
       bind:this={editDialog}
       class="bg-psx-panel text-psx-foreground-primary m-auto rounded-lg p-4 shadow-lg backdrop:bg-black/40"

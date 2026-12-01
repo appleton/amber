@@ -133,6 +133,8 @@ describe("remote window routing", () => {
     async (root) => {
       request.mockRejectedValueOnce(new Error("watch unavailable"));
       await host.handleHostRequest("listDirectoryTree", [root]);
+      await host.handleHostRequest("listDirectoryTree", [root]);
+      expect(request.mock.calls.filter(([method]) => method.endsWith("/watch"))).toHaveLength(1);
       await host.handleHostRequest("getFileContents", [root + "/.config/nvim/init.lua"]);
       expect(request).toHaveBeenCalledWith("camber/workspaceFiles/read", {
         root,

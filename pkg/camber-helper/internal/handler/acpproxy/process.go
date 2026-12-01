@@ -330,7 +330,7 @@ func (p *process) startLocked(ctx context.Context, cfg startConfig, client *acpC
 	if err == nil || !errors.As(err, &handshakeErr) {
 		return err
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || !handshakeErr.brokenInstall {
 		return err
 	}
 	if clearErr := clearNpxCacheEntry(cfg); clearErr != nil {
@@ -1210,7 +1210,8 @@ func (s *initializeStderr) finish() string {
 }
 
 type initializeHandshakeError struct {
-	err error
+	brokenInstall bool
+	err           error
 }
 
 func (e *initializeHandshakeError) Error() string { return e.err.Error() }
@@ -1221,7 +1222,16 @@ func initializeError(err error, stderrTail string) error {
 	if strings.TrimSpace(stderrTail) == "" {
 		return &initializeHandshakeError{err: fmt.Errorf("acpproxy: initialize: %w", err)}
 	}
-	return &initializeHandshakeError{err: fmt.Errorf("acpproxy: initialize: %w; subprocess stderr:\n%s", err, stderrTail)}
+	// npm integrity errors and Node loader diagnostics identify installation
+	// failures. An EOF or an agent's own configuration error does not.
+	broken := false
+	for _, marker := range []string{"MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND", "ERR_INVALID_PACKAGE_CONFIG", "EINTEGRITY", "TAR_BAD_ARCHIVE", "npm error syscall spawn"} {
+		if strings.Contains(stderrTail, marker) {
+			broken = true
+			break
+		}
+	}
+	return &initializeHandshakeError{brokenInstall: broken, err: fmt.Errorf("acpproxy: initialize: %w; subprocess stderr:\n%s", err, stderrTail)}
 }
 
 type mcpConnectorCredentialsError struct{}

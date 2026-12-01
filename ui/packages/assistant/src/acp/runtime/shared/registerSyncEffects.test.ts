@@ -1,5 +1,7 @@
+import { appState } from "@camber/features/acp";
 import { render, waitFor } from "@testing-library/svelte";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { get } from "svelte/store";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import RegisterSyncEffectsHarness from "./registerSyncEffects.test.svelte";
 
@@ -24,6 +26,9 @@ describe("registerSyncEffects", () => {
   });
 
   it("refreshes approvals at boot without polling them", async () => {
+    const original = get(appState);
+    onTestFinished(() => appState.set(original));
+    appState.set({ ...original, environment: { ...original.environment, isRemote: true } });
     const repositories = makeRepositories();
     const view = render(RegisterSyncEffectsHarness, {
       props: { repositories: repositories as never },
@@ -39,7 +44,10 @@ describe("registerSyncEffects", () => {
 
     await vi.advanceTimersByTimeAsync(15_000);
 
-    expect(refreshACPNavState).toHaveBeenCalledTimes(4);
+    expect(repositories.overview.refresh).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(repositories.overview.refresh).toHaveBeenCalledTimes(1);
+    expect(refreshACPNavState).toHaveBeenCalledTimes(2);
     expect(repositories.acpRepo.refreshApprovals).toHaveBeenCalledTimes(1);
 
     view.unmount();

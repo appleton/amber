@@ -490,29 +490,22 @@ func TestOwnedShellActions(t *testing.T) {
 	var count int
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM conversations WHERE id='duplicate'").Scan(&count))
 	require.Zero(t, count)
-	for _, tc := range []struct {
-		id, key, value string
-		allowed        bool
-	}{{"model", "model", "large", true}, {"permission", "mode", "unavailable-permission-mode", false}} {
-		require.NoError(t, call(methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": tc.id, "agentServer": "fixture", "cwd": root}, nil))
-		var title string
-		require.NoError(t, db.QueryRow("SELECT title FROM conversations WHERE id=?", tc.id).Scan(&title))
-		require.Equal(t, "New conversation", title)
-		id := uuid.NewString()
-		p := transportObject{"commandId": id, "conversationId": tc.id, "dispatch": "start", "text": "hello", "content": []any{transportObject{"type": "text", "text": "hello"}}, "draftConfig": transportObject{"selections": transportObject{tc.key: tc.value}}}
-		err := call(methods.ConversationSendBlocksMethod, p, nil)
-		if !tc.allowed {
-			require.Error(t, err)
-			continue
-		}
-		require.NoError(t, err)
-		require.NoError(t, call(methods.ConversationSendBlocksMethod, p, nil))
-		p["draftConfig"] = transportObject{"selections": transportObject{"model": "small"}}
-		require.Error(t, call(methods.ConversationSendBlocksMethod, p, nil))
-		var model string
-		require.NoError(t, db.QueryRow("SELECT json_extract(metadata_json,'$.sessionConfig.selections.model') FROM conversations WHERE id=?", tc.id).Scan(&model))
-		require.Equal(t, "large", model)
-	}
+	require.NoError(t, call(methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": "model", "agentServer": "fixture", "cwd": root}, nil))
+	var title string
+	require.NoError(t, db.QueryRow("SELECT title FROM conversations WHERE id=?", "model").Scan(&title))
+	require.Equal(t, "New conversation", title)
+	id := uuid.NewString()
+	p := transportObject{"commandId": id, "conversationId": "model", "dispatch": "start", "text": "hello", "content": []any{transportObject{"type": "text", "text": "hello"}}, "draftConfig": transportObject{"selections": transportObject{"model": "large", "fast": true, "smallOnly": true, "mode": "no-longer-offered"}}}
+	require.NoError(t, call(methods.ConversationSendBlocksMethod, p, nil))
+	require.NoError(t, call(methods.ConversationSendBlocksMethod, p, nil))
+	p["draftConfig"] = transportObject{"selections": transportObject{"model": "small"}}
+	require.Error(t, call(methods.ConversationSendBlocksMethod, p, nil))
+	var model string
+	var fast, smallOnly sql.NullString
+	require.NoError(t, db.QueryRow("SELECT json_extract(metadata_json,'$.sessionConfig.selections.model'),json_extract(metadata_json,'$.sessionConfig.selections.fast'),json_extract(metadata_json,'$.sessionConfig.selections.smallOnly') FROM conversations WHERE id=?", "model").Scan(&model, &fast, &smallOnly))
+	require.Equal(t, "large", model)
+	require.False(t, fast.Valid)
+	require.False(t, smallOnly.Valid)
 	require.Eventually(t, func() bool { raw, _ := os.ReadFile(counter); return bytes.Count(raw, []byte(`"session/prompt"`)) == 1 }, time.Second, time.Millisecond)
 	project := filepath.Join(root, "command-project")
 	require.NoError(t, os.Mkdir(project, 0700))

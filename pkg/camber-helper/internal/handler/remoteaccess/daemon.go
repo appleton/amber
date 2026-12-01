@@ -17,7 +17,7 @@ import (
 )
 
 // ServeDaemon exposes operator actions only on the profile's private Unix socket.
-func (s *Server) ServeDaemon(ctx context.Context, socket, bind, ip string, port int) error {
+func (s *Server) ServeDaemon(ctx context.Context, socket, bind, ip string, port int, doctor func(context.Context) map[string]any) error {
 	admin, err := privateUnixListener(socket)
 	if err != nil {
 		return err
@@ -31,6 +31,7 @@ func (s *Server) ServeDaemon(ctx context.Context, socket, bind, ip string, port 
 	serveDone := s.serveDone
 	s.mu.Unlock()
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /doctor", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, doctor(r.Context())) })
 	mux.HandleFunc("POST /code", func(w http.ResponseWriter, r *http.Request) {
 		code, _ := s.auth.createPairingCode()
 		fmt.Fprintln(w, code)

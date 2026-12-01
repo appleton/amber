@@ -3,11 +3,15 @@ package workspacefiles
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	m "github.com/appleton/camber/pkg/camber-helper/methods"
@@ -21,7 +25,8 @@ type Session struct {
 	origin   string
 	notify   func(context.Context, string, any)
 	mu       sync.Mutex
-	watches  map[string]context.CancelFunc
+	watches  map[string]*directoryWatch
+	pending  map[string]*directoryWatch // subtrees listed before watch starts
 	wg       sync.WaitGroup
 	interval time.Duration
 }
@@ -32,12 +37,13 @@ func NewSession(socket context.Context, origin string, notify func(context.Conte
 		return nil, errors.New("authenticated device socket required")
 	}
 	ctx, cancel := context.WithCancel(socket)
-	return &Session{ctx: ctx, cancel: cancel, origin: origin, notify: notify, watches: map[string]context.CancelFunc{}, interval: time.Second}, nil
+	return &Session{ctx: ctx, cancel: cancel, origin: origin, notify: notify, watches: map[string]*directoryWatch{}, pending: map[string]*directoryWatch{}, interval: time.Second}, nil
 }
 func (s *Session) Close() {
 	s.cancel()
 	s.mu.Lock()
 	clear(s.watches)
+	clear(s.pending)
 	s.mu.Unlock()
 	s.wg.Wait()
 }
@@ -51,72 +57,172 @@ type snapshot map[string]stamp
 
 var errWatchLimit = errors.New("workspace watch entry limit exceeded")
 
-func scan(ctx context.Context, r *os.Root, git gitMetadata) (snapshot, error) {
+const maxWatchDirs = 128
+const maxWatchEntries = 8192
+
+type directoryWatch struct {
+	cancel  context.CancelFunc
+	mu      sync.Mutex
+	dirs    []string
+	partial bool
+	skipped sync.Once
+}
+
+func (s *Session) listed(root, dir string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	w := s.watches[root]
+	if w == nil {
+		if dir == "." {
+			return false
+		}
+		w = s.pending[root]
+		if w == nil {
+			if len(s.pending) >= 32 {
+				return true
+			}
+			w = &directoryWatch{dirs: []string{"."}}
+			s.pending[root] = w
+		}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if slices.Contains(w.dirs, dir) {
+		return w.partial
+	}
+	if len(w.dirs) >= maxWatchDirs {
+		w.partial = true
+		return true
+	}
+	w.dirs = append(w.dirs, dir)
+	return w.partial
+}
+
+func (w *directoryWatch) status() m.WorkspaceWatchOutput {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return m.WorkspaceWatchOutput{Partial: w.partial}
+}
+
+func (w *directoryWatch) scan(ctx context.Context, r *os.Root, git gitMetadata) (snapshot, error) {
+	w.mu.Lock()
+	dirs := slices.Clone(w.dirs)
+	w.mu.Unlock()
 	result := snapshot{}
-	err := fs.WalkDir(r.FS(), ".", func(path string, e fs.DirEntry, err error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	for _, dir := range dirs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		if err != nil {
+		err := scanDirectory(ctx, r, dir, result)
+		if err == nil {
+			continue
+		}
+		if errors.Is(err, errWatchLimit) {
+			w.mu.Lock()
+			w.partial = true
+			w.mu.Unlock()
+			break
+		}
+		w.skipped.Do(func() { slog.Debug("workspace watch skipped inaccessible entries", "directory", dir, "error", err) })
+	}
+	if err := git.add(ctx, result); err != nil && !errors.Is(err, errWatchLimit) {
+		return nil, err
+	} else if err != nil {
+		w.mu.Lock()
+		w.partial = true
+		w.mu.Unlock()
+	}
+	return result, ctx.Err()
+}
+
+func scanDirectory(ctx context.Context, r *os.Root, dir string, result snapshot) error {
+	name, err := resolve(r, dir)
+	if err != nil {
+		return err
+	}
+	f, err := r.OpenFile(name, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	remaining := maxWatchEntries - len(result)
+	entries, err := f.ReadDir(remaining + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	var skipped error
+	if len(entries) > remaining {
+		entries = entries[:remaining]
+		skipped = errWatchLimit
+	}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if e.IsDir() && (e.Name() == ".git" || e.Name() == "node_modules") {
-			return fs.SkipDir
+		if entry.Name() == ".git" {
+			continue
 		}
-		if len(result) >= maxEntries {
-			return errWatchLimit
+		path := filepath.Join(name, entry.Name())
+		if entry.Type()&fs.ModeSymlink != 0 {
+			path, err = resolve(r, path)
+			if err != nil {
+				if skipped == nil {
+					skipped = err
+				}
+				continue
+			}
 		}
-		if path == "." {
-			return nil
-		}
-		info, err := e.Info()
+		info, err := r.Lstat(path)
 		if err != nil {
-			return err
+			if skipped == nil {
+				skipped = err
+			}
+			continue
 		}
 		v := stamp{mode: info.Mode()}
-		if directoryEntry(r, path, e) {
-			v.mode |= fs.ModeDir
-		}
-		if !e.IsDir() {
+		if !info.IsDir() {
 			v.size = info.Size()
 			v.mtime = info.ModTime().UnixNano()
 		}
-		result[path] = v
-		return nil
-	})
-	if err == nil {
-		err = git.add(ctx, result)
+		result[filepath.Join(dir, entry.Name())] = v
 	}
-	return result, err
+	return skipped
 }
-func (s *Session) watch(req context.Context, path string) error {
+
+func (s *Session) watch(req context.Context, path string) (m.WorkspaceWatchOutput, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.ctx.Err(); err != nil {
-		return err
+		return m.WorkspaceWatchOutput{}, err
 	}
-	if _, ok := s.watches[path]; ok {
-		return nil
+	if w := s.watches[path]; w != nil {
+		return w.status(), nil
 	}
 	if len(s.watches) >= 32 {
-		return errors.New("too many workspace watches")
+		return m.WorkspaceWatchOutput{Partial: true}, nil
 	}
 	r, err := openRoot(path)
 	if err != nil {
-		return err
+		return m.WorkspaceWatchOutput{}, err
 	}
 	scanCtx, stopScan := context.WithCancel(req)
 	defer stopScan()
 	stop := context.AfterFunc(s.ctx, stopScan)
 	defer stop()
 	git := gitMetadataFor(scanCtx, path)
-	initial, err := scan(scanCtx, r, git)
+	w := s.pending[path]
+	if w == nil {
+		w = &directoryWatch{dirs: []string{"."}}
+	}
+	initial, err := w.scan(scanCtx, r, git)
 	if err != nil {
 		r.Close()
-		return err
+		return m.WorkspaceWatchOutput{}, err
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	s.watches[path] = cancel
+	w.cancel = cancel
+	s.watches[path] = w
+	delete(s.pending, path)
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -129,7 +235,7 @@ func (s *Session) watch(req context.Context, path string) error {
 				return
 			case <-timer.C:
 			}
-			current, err := scan(ctx, r, git)
+			current, err := w.scan(ctx, r, git)
 			if err != nil {
 				continue
 			}
@@ -158,7 +264,7 @@ func (s *Session) watch(req context.Context, path string) error {
 			}
 		}
 	}()
-	return nil
+	return w.status(), nil
 }
 func entryKind(mode fs.FileMode) string {
 	if mode.IsDir() {
@@ -169,8 +275,9 @@ func entryKind(mode fs.FileMode) string {
 func (s *Session) unwatch(path string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if cancel := s.watches[path]; cancel != nil {
-		cancel()
+	delete(s.pending, path)
+	if w := s.watches[path]; w != nil {
+		w.cancel()
 		delete(s.watches, path)
 	}
 }

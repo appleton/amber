@@ -29,6 +29,9 @@ func (g gitMetadata) add(ctx context.Context, result snapshot) error {
 	if g.dir == "" {
 		return nil
 	}
+	if len(result)+4 > maxWatchEntries {
+		return errWatchLimit
+	}
 	add := func(name, path string) {
 		info, err := os.Stat(path)
 		if err != nil {
@@ -48,7 +51,7 @@ func (g gitMetadata) add(ctx context.Context, result snapshot) error {
 		if err != nil || d.IsDir() || !d.Type().IsRegular() || strings.HasSuffix(path, ".lock") {
 			return nil
 		}
-		if len(result) >= maxEntries {
+		if len(result) >= maxWatchEntries {
 			return errWatchLimit
 		}
 		rel, err := filepath.Rel(refs, path)

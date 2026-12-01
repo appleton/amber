@@ -14,4 +14,5 @@ export interface WorkspaceListOutput {
   entries: WorkspaceEntry[];
   gitStatus: WorkspaceGitStatus[];
   rootPath: string;
+  watchPartial?: boolean;
 }

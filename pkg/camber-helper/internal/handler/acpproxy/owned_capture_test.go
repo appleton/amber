@@ -53,6 +53,35 @@ func TestOwnedCaptureGeneration(t *testing.T) {
 	assert.Equal(t, []string{delta, delta}, captured)
 }
 
+func TestOwnedAuthStatusNotifications(t *testing.T) {
+	h := NewHandler(dummyConfig(), nil, nil)
+	reader := h.ownedProcessReader("agent", &sessionConfigurationCache{}, nil)
+	g, err := h.OwnedGeneration("agent")
+	require.NoError(t, err)
+	frame := func(method, params, status string) <-chan struct{} {
+		t.Helper()
+		forward, err := reader.accept([]byte(`{"jsonrpc":"2.0","method":"` + method + `","params":` + params + `}`))
+		require.NoError(t, err)
+		assert.False(t, forward)
+		assert.True(t, ownedCredentialMethod(method))
+		got, changed := g.AuthState()
+		assert.Equal(t, status, got)
+		return changed
+	}
+	frame("_auth/status_update", `{"authStatus":{"kind":"none"}}`, "unauthenticated")
+	// Codex can use a provider without a login. Only the standard payload
+	// distinguishes that from the legacy anonymous identity.
+	changed := frame("auth/status_update", `{"state":"not_required"}`, "not_required")
+	same := frame("_auth/status_update", `{"authStatus":{"kind":"none"}}`, "not_required")
+	assert.Equal(t, changed, same)
+	frame("auth/status_update", `{"state":"authenticated","accounts":[{"email":"private@example.test"}]}`, "authenticated")
+	select {
+	case <-changed:
+	default:
+		require.FailNow(t, "status change did not wake consumers")
+	}
+}
+
 func TestOwnedCaptureLateReaderAfterReplacement(t *testing.T) {
 	const frame = `{"jsonrpc":"2.0","method":"_future","params":{"sessionId":"session"}}` + "\n"
 	h := NewHandler(dummyConfig(), nil, nil)

@@ -60,6 +60,7 @@ func daemonCommand() *cobra.Command {
 	cmd.PersistentFlags().StringVar(&opts.StateDir, "state-dir", daemonStateDir(), "private daemon profile")
 	cmd.Flags().StringVar(&addr, "listen", ":8737", "[IP]:port on the selected interface")
 	cmd.Flags().BoolVar(&opts.Tailscale, "tailscale", true, "use Tailscale IP and certificate (false selects loopback TLS)")
+	cmd.Flags().StringVar(&opts.TerminalShell, "terminal-shell", "", "absolute path to the interactive terminal shell (default: account login shell)")
 	cmd.Flags().StringVar(&opts.AgentConfig, "agent-config", "", "agent configuration JSON (default STATE/assistant.json)")
 	cmd.AddCommand(&cobra.Command{Use: "init", Short: "Create a private profile and starter assistant.json", Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error { return server.InitDaemonProfile(opts.StateDir) },
@@ -69,6 +70,7 @@ func daemonCommand() *cobra.Command {
 		args             cobra.PositionalArgs
 	}{
 		{"code", "Print a single-use enrollment code", cobra.NoArgs},
+		{"doctor", "Report the running daemon terminal and agent environment", cobra.NoArgs},
 		{"devices", "List enrolled devices", cobra.NoArgs},
 		{"revoke DEVICE_ID", "Revoke a device and disconnect its sockets", cobra.ExactArgs(1)},
 	} {
@@ -83,7 +85,7 @@ func daemonCommand() *cobra.Command {
 func runOperator(cmd *cobra.Command, args []string, dir string) error {
 	method, path := http.MethodPost, "/"+cmd.Name()
 	switch cmd.Name() {
-	case "devices":
+	case "devices", "doctor":
 		method = http.MethodGet
 	case "revoke":
 		path += "/" + url.PathEscape(args[0])

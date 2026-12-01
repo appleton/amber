@@ -144,7 +144,7 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 	handler := newHandlerBaseState()
 	if options != nil && options.Daemon {
 		handler.daemon = true
-		handler.remoteTerminals.ConfigureDaemon(options.TerminalXDG)
+		handler.remoteTerminals.ConfigureDaemon(options.TerminalXDG, options.TerminalShell)
 	} else {
 		handler.serveOptions = options
 	}
@@ -824,6 +824,10 @@ func (h *CamberHandler) HandleRemote(originID string, req *glsp.Context) (any, b
 	if h.daemon {
 		req.Call = daemonHostCall
 		switch req.Method {
+		case methods.ConversationAgentAuthenticateMethod:
+			e := &jsonrpc2.WireError{Code: methods.ConversationErrorCode, Message: "This sign-in method can open a browser on the server. Use the server login terminal. For Codex, choose device code."}
+			e.SetError(methods.ConversationErrorData{Reason: methods.ConversationReasonUnsupported})
+			return nil, true, true, e
 		case "camber/mcpOAuthInitiate", "camber/mcpServers/authenticate":
 			return nil, true, true, conversationError(methods.ConversationReasonUnsupported)
 		}
@@ -926,15 +930,9 @@ const (
 )
 
 func (h *CamberHandler) newRequestContext(method string) (context.Context, context.CancelFunc) {
-	if h.daemon {
-		switch method {
-		case methods.ConversationAgentRefreshConfigMethod:
-			// The owned probe already bounds agent initialization and verification.
-			return context.WithCancel(context.Background())
-		case methods.ConversationAgentAuthenticateMethod:
-			// Interactive ACP authentication may spend minutes awaiting the user's browser.
-			return context.WithTimeout(context.Background(), 5*time.Minute)
-		}
+	if method == methods.ConversationAgentRefreshConfigMethod {
+		// The owned probe bounds initialization and verification and returns agent diagnostics.
+		return context.WithCancel(context.Background())
 	}
 	if h.desktopOwned.Load() != nil && (method == methods.ConversationOpenMethod || method == methods.ConversationStageHandoffMethod || method == methods.ConversationSendBlocksMethod || method == methods.ConversationRespondMethod || method == methods.ConversationCancelTurnMethod) {
 		return context.WithCancel(context.Background())

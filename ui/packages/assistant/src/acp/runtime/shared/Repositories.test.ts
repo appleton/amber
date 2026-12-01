@@ -4,9 +4,10 @@ import type { Repositories } from "./Repositories.svelte";
 import Harness from "./Repositories.test.svelte";
 it("mounts owned contexts, routes cold overview revisions and retires their listeners", async () => {
   let repo!: Repositories;
+  let revision = 2;
   const sender = vi.fn(async (_method: string, args: unknown[]) => {
     if (args[0] === "camber/conversation/overview")
-      return { revision: 2, pending: [], summaries: [], agentStates: [] };
+      return { revision, pending: [], summaries: [], agentStates: [] };
     if (args[0] === "camber/conversation/agent/state")
       return {
         agentServer: "poolside",
@@ -43,6 +44,9 @@ it("mounts owned contexts, routes cold overview revisions and retires their list
       sender.mock.calls.filter(([, args]) => args[0] === "camber/conversation/overview"),
     ).toHaveLength(2),
   );
+  revision = 3;
+  repo.ownedEndpoint.conversationOverviewDidChange({ revision });
+  await waitFor(() => expect(repo.overview.snapshot?.revision).toBe(3));
   await view.unmount();
   repo.ownedEndpoint.conversationOverviewDidChange({ revision: 3 });
   repo.ownedEndpoint.conversationResyncRequired({});
@@ -50,6 +54,7 @@ it("mounts owned contexts, routes cold overview revisions and retires their list
   expect(sender.mock.calls.map(([, args]) => args[0])).toEqual([
     "camber/conversation/overview",
     "camber/conversation/agent/state",
+    "camber/conversation/overview",
     "camber/conversation/overview",
   ]);
 });

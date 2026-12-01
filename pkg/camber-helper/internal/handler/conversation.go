@@ -36,19 +36,20 @@ type OwnedStreams interface {
 // ServeOptions selects the standalone listener instead of desktop remote
 // access. Streams belongs to this listener; each socket has a distinct origin.
 type ServeOptions struct {
-	TerminalXDG map[string]string
-	Daemon      bool
-	Tailscale   bool
-	ListenIP    string
-	AgentConfig string
-	StateDir    string
-	Port        int
-	WebOrigin   string
-	Token       string
-	SeedID      string
-	Agent       string
-	Workspace   string
-	Streams     OwnedStreams
+	TerminalShell string
+	TerminalXDG   map[string]string
+	Daemon        bool
+	Tailscale     bool
+	ListenIP      string
+	AgentConfig   string
+	StateDir      string
+	Port          int
+	WebOrigin     string
+	Token         string
+	SeedID        string
+	Agent         string
+	Workspace     string
+	Streams       OwnedStreams
 }
 
 func setupConversation(h *CamberHandler) {
@@ -349,13 +350,13 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 		}
 		claim, ok := m.claims.Load(streams.SubscriptionContext(origin, p.SubscriptionID))
 		if !ok {
-			return true, nil, conversationError(methods.ConversationReasonNotFound)
+			return true, methods.ConversationEmpty{}, nil
 		}
 		c := claim.(*desktopClaim)
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if c.ctx.Err() != nil {
-			return true, nil, conversationError(methods.ConversationReasonNotFound)
+			return true, methods.ConversationEmpty{}, nil
 		}
 		c.visible, c.focused = p.Visible, p.Focused
 		return true, methods.ConversationEmpty{}, c.publish(ctx, p.Visible)

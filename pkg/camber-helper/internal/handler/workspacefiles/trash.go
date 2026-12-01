@@ -21,7 +21,14 @@ func trash(p m.WorkspaceTrashParams) (any, error) {
 		return nil, err
 	}
 	defer root.Close()
-	parent, err := root.OpenFile(filepath.Dir(p.Path), os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	if _, err = resolve(root, p.Path); err != nil {
+		return nil, err
+	}
+	dir, err := resolve(root, filepath.Dir(p.Path))
+	if err != nil {
+		return nil, err
+	}
+	parent, err := root.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return nil, err
 	}

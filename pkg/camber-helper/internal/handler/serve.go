@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -298,6 +299,14 @@ func prepareServeNavDB(dir string) (string, error) {
 }
 
 func serveDaemon(ctx context.Context, opts ServeOptions) error {
+	if opts.TerminalShell != "" {
+		if !filepath.IsAbs(opts.TerminalShell) {
+			return fmt.Errorf("--terminal-shell requires an absolute path")
+		}
+		if _, err := exec.LookPath(opts.TerminalShell); err != nil {
+			return fmt.Errorf("--terminal-shell: %w", err)
+		}
+	}
 	dir, unlock, err := lockServeStateDir(opts.StateDir)
 	if err != nil {
 		return err
@@ -370,7 +379,7 @@ func serveDaemon(ctx context.Context, opts ServeOptions) error {
 	if opts.Tailscale {
 		bind = remoteaccess.BindTailscale
 	}
-	return h.remoteAccess.ServeDaemon(ctx, filepath.Join(dir, "operator.sock"), bind, opts.ListenIP, opts.Port)
+	return h.remoteAccess.ServeDaemon(ctx, filepath.Join(dir, "operator.sock"), bind, opts.ListenIP, opts.Port, h.daemonDoctor)
 }
 
 // Keep the normal local CLI caller checks. Once admitted, a command that

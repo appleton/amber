@@ -429,7 +429,7 @@ func (d *OwnedSessions) loadLocked(ctx context.Context, v View, b methods.Conver
 		out.State.ReadOnly = ro
 		reportedConfig = res.ConfigOptions != nil || res.Modes != nil
 		v.ConfigOptions, v.Modes = captureConfig(res.LoadSessionResponse)
-		if !inspect && !ro && (!proven || !stillOwnsCaller(ctx)) && restoreNeedsAuthority(v, saved) {
+		if !inspect && !ro && (!proven || !stillOwnsCaller(ctx)) && restoreNeedsAuthority(v, advertisedSelections(v, saved)) {
 			return &restoreRefusedError{promptEscalationError(v, "restoring")}
 		}
 		v.Cwd = res.Cwd

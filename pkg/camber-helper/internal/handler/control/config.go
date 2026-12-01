@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sort"
 	"strconv"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
+
+var errOptionNotApplied = errors.New("agent did not apply configuration option")
 
 type option struct {
 	ID       string            `json:"id"`
@@ -302,7 +305,7 @@ func (s *Service) applyConfigWithPersistence(ctx context.Context, v *View, a Arg
 	}
 	for id, value := range values {
 		if current[id] != value {
-			return pkgerrors.Errorf("agent did not apply configuration option %s", id)
+			return fmt.Errorf("%w %s", errOptionNotApplied, id)
 		}
 	}
 	return nil
@@ -487,16 +490,13 @@ func (s *Service) restoreSessionReserved(ctx context.Context, v *View, caller st
 		// The option is authoritative; never replay both representations.
 		saved.Mode = ""
 	}
-	if err = s.checkRestoreEscalation(ctx, *v, saved, caller); err != nil {
+	if err = s.checkRestoreEscalation(ctx, *v, advertisedSelections(*v, saved), caller); err != nil {
 		return &restoreRefusedError{err: err}
 	}
 	if len(saved.Config) == 0 && saved.Mode == "" {
 		return nil
 	}
-	guard := s.restoreGuard(ctx, *v, caller)
-	// A continuation must not silently substitute a different model or effort
-	// when the persisted selection is no longer supported by this agent.
-	if err = s.applyConfigWithPersistence(ctx, v, saved, guard, g, false); err != nil {
+	if err = s.applyRememberedConfig(ctx, v, saved, caller, g); err != nil {
 		if isPermissionEscalation(err) {
 			return &restoreRefusedError{err: err}
 		}
@@ -860,7 +860,7 @@ func (s *Service) checkPromptEscalation(ctx context.Context, v View, caller, act
 // selections (value or display name) or the loaded state they leave in place,
 // and then applies checkPromptEscalation's caller rule.
 func (s *Service) checkRestoreEscalation(ctx context.Context, loaded View, saved Args, caller string) error {
-	// An unsupported saved value is reported by applyConfig, not here.
+	// Check the effective loaded state as well as the requested mode.
 	if !restoreNeedsAuthority(loaded, saved) || s.provenPromptCaller(ctx, caller, loaded) {
 		return nil
 	}
@@ -972,11 +972,62 @@ func (d *OwnedSessions) restoreOwnedConfig(ctx context.Context, v *View, caller 
 	if err != nil {
 		return err
 	}
+	return d.s.applyRememberedConfig(ctx, v, saved, caller, d.s.owned.g)
+}
+
+// Each setter can replace the entire schema. Choose the next advertised
+// selection from its reply, applying the model before dependent options.
+func (s *Service) applyRememberedConfig(ctx context.Context, v *View, saved Args, caller string, g *glsp.Context) error {
+	guard := s.restoreGuard(ctx, *v, caller)
+	for {
+		offered := advertisedSelections(*v, saved)
+		if err := s.checkRestoreEscalation(ctx, *v, offered, caller); err != nil {
+			return err
+		}
+		next := ""
+		for _, opt := range parseOptions(v.ConfigOptions) {
+			value, ok := offered.Config[opt.ID]
+			if !ok || value == opt.Current {
+				continue
+			}
+			if optionInCategory(opt, "model") {
+				next = opt.ID
+				break
+			}
+			if next == "" || opt.ID < next {
+				next = opt.ID
+			}
+		}
+		if next == "" {
+			if offered.Mode == "" {
+				return nil
+			}
+			return s.applyConfigWithPersistence(ctx, v, Args{Mode: offered.Mode}, guard, g, false)
+		}
+		beforeOptions := v.ConfigOptions
+		selection := Args{Config: map[string]any{next: offered.Config[next]}}
+		if err := s.applyConfigWithPersistence(ctx, v, selection, guard, g, false); err != nil {
+			// A setter can retire its own option/value as well as later ones.
+			if !errors.Is(err, errOptionNotApplied) || len(advertisedSelections(*v, selection).Config) != 0 {
+				return err
+			}
+		}
+		if configSetsCategory(beforeOptions, selection.Config, "mode") {
+			saved.Mode = ""
+		}
+		delete(saved.Config, next)
+	}
+}
+
+func advertisedSelections(v View, saved Args) Args {
 	options := parseOptions(v.ConfigOptions)
 	offered := make(map[string]any)
+	// An older session can have only a legacy modeId. Newer agents expose
+	// the same choice as a config option, sometimes under a different id.
+	var modeOptions []option
 	for _, o := range options {
 		if optionInCategory(o, "mode") {
-			saved.Mode = ""
+			modeOptions = append(modeOptions, o)
 		}
 		switch value := saved.Config[o.ID].(type) {
 		case bool:
@@ -988,6 +1039,14 @@ func (d *OwnedSessions) restoreOwnedConfig(ctx context.Context, v *View, caller 
 				offered[o.ID] = value
 			}
 		}
+	}
+	if len(modeOptions) > 0 {
+		if o := modeOptions[0]; len(modeOptions) == 1 && saved.Mode != "" && o.Type == "select" && allowed(o.Options, saved.Mode) {
+			if _, hasConfig := saved.Config[o.ID]; !hasConfig {
+				offered[o.ID] = saved.Mode
+			}
+		}
+		saved.Mode = ""
 	}
 	saved.Config = offered
 	if saved.Mode != "" {
@@ -1004,12 +1063,5 @@ func (d *OwnedSessions) restoreOwnedConfig(ctx context.Context, v *View, caller 
 			saved.Mode = ""
 		}
 	}
-	if err := d.s.checkRestoreEscalation(ctx, *v, saved, caller); err != nil {
-		return err
-	}
-	if len(saved.Config) == 0 && saved.Mode == "" {
-		return nil
-	}
-	guard := d.s.restoreGuard(ctx, *v, caller)
-	return d.s.applyConfigWithPersistence(ctx, v, saved, guard, d.s.owned.g, false)
+	return saved
 }

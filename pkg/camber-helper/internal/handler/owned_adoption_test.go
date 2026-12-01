@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ type framedPipes struct {
 }
 
 type transportProbe struct {
+	overviewRevision atomic.Int64
 	workspaceChanges chan methods.WorkspaceChangedParams
 	terminalWrites   chan methods.RemoteTerminalDidWriteParams
 	conn             *rpc.Conn
@@ -41,6 +43,12 @@ func probeTransport(ctx context.Context, stream rpc.ObjectStream) *transportProb
 	p := &transportProbe{workspaceChanges: make(chan methods.WorkspaceChangedParams, 32), terminalWrites: make(chan methods.RemoteTerminalDidWriteParams, 128), rows: make(chan methods.ConversationDeliveryV2, 512), legacy: make(chan string, 512), opened: make(chan string, 1), authProgress: make(chan string, 16), agentChanges: make(chan methods.ConversationAgentDidChange, 128)}
 	p.conn = rpc.NewConn(ctx, stream, rpc.HandlerWithError(func(_ context.Context, _ *rpc.Conn, r *rpc.Request) (any, error) {
 		switch r.Method {
+		case methods.ConversationOverviewDidChangeMethod:
+			var change methods.ConversationOverviewDidChange
+			if err := json.Unmarshal(*r.Params, &change); err != nil {
+				return nil, err
+			}
+			p.overviewRevision.Store(change.Revision)
 		case methods.WorkspaceFilesDidChangeMethod:
 			var change methods.WorkspaceChangedParams
 			if err := json.Unmarshal(*r.Params, &change); err != nil {
@@ -341,7 +349,7 @@ func TestOwnedAdoption(t *testing.T) {
 	presence := transportObject{"subscriptionId": sub, "visible": true, "focused": true}
 	require.NoError(t, call(methods.ConversationSetPresenceMethod, presence, nil))
 	require.NoError(t, call(methods.ConversationUnsubscribeMethod, methods.ConversationUnsubscribe{SubscriptionID: sub}, nil))
-	code(call(methods.ConversationSetPresenceMethod, presence, nil), -32040)
+	require.NoError(t, call(methods.ConversationSetPresenceMethod, presence, nil))
 	// Stage on an idle source and commit only when the target's first send succeeds.
 	origin, err := open("new-draft", "view")
 	require.NoError(t, err)

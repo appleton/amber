@@ -41,6 +41,7 @@ function createRepo(appStore: AppStore) {
     agents: {
       defaultAgentServer: "poolside",
       defaultAgentServerPinned: false,
+      syncDefaultConfigOptions: vi.fn(),
       configureAgentServers: vi.fn(() => ({
         changed: true,
         removedAgentServers: new Set<string>(),

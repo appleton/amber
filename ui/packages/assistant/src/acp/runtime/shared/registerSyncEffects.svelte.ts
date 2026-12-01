@@ -1,9 +1,11 @@
 import {
   AggregatedSessionListSource,
+  appState,
   refreshACPNavState,
   wireACPSessionSync,
 } from "@camber/features/acp";
 import { onDestroy, onMount } from "svelte";
+import { get } from "svelte/store";
 
 import type { Repositories } from "./Repositories.svelte";
 import { watchAgentUpdates } from "./watchAgentUpdates";
@@ -46,11 +48,14 @@ export function registerSyncEffects({ repositories }: RegisterSyncEffectsOptions
       capture: repositories.acpConnectionPool.debug.capture,
       sessions: repositories.acpRepo,
     });
-    const pollInterval = window.setInterval(() => {
-      if (document.hidden) return;
-      void repositories.overview.refresh().catch(console.error);
-      void refreshACPNavState(repositories.acpProjectRepo, repositories.acpConversationRepo);
-    }, 5000);
+    const pollInterval = window.setInterval(
+      () => {
+        if (document.hidden) return;
+        void repositories.overview.refresh().catch(console.error);
+        void refreshACPNavState(repositories.acpProjectRepo, repositories.acpConversationRepo);
+      },
+      get(appState).environment.isRemote ? 60_000 : 5_000,
+    );
     stopACPNavPoll = () => window.clearInterval(pollInterval);
 
     // One combined acpNav/list feeds both repos; separate refresh() calls

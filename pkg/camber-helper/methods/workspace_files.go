@@ -16,6 +16,7 @@ type WorkspaceListParams struct {
 	IncludeGitIgnored bool `json:"includeGitIgnored,omitempty"`
 }
 type WorkspaceEntry struct {
+	Inaccessible bool   `json:"inaccessible,omitempty"`
 	Path         string `json:"path"`
 	RelativePath string `json:"relativePath"`
 	Kind         string `json:"kind"`
@@ -26,6 +27,7 @@ type WorkspaceGitStatus struct {
 	Status string `json:"status"`
 }
 type WorkspaceListOutput struct {
+	WatchPartial        bool                 `json:"watchPartial,omitempty"`
 	RootPath            string               `json:"rootPath"`
 	Entries             []WorkspaceEntry     `json:"entries"`
 	DeferredDirectories []string             `json:"deferredDirectories"`
@@ -76,6 +78,9 @@ type WorkspaceChange struct {
 }
 type WorkspaceChangedParams struct {
 	Changes []WorkspaceChange `json:"changes"`
+}
+type WorkspaceWatchOutput struct {
+	Partial bool `json:"partial"`
 }
 type WorkspaceMutationOutput struct{}
 
@@ -131,7 +136,7 @@ func RegisterWorkspaceSchemas(api huma.API) {
 	registerConversationSchema[WorkspaceMoveParams, WorkspaceMutationOutput](api, (WorkspaceMoveParams{}).MethodName())
 	registerConversationSchema[WorkspaceTrashParams, WorkspaceTrashOutput](api, (WorkspaceTrashParams{}).MethodName())
 	registerConversationSchema[WorkspaceUploadParams, WorkspaceMutationOutput](api, (WorkspaceUploadParams{}).MethodName())
-	registerConversationSchema[WorkspaceWatchParams, WorkspaceMutationOutput](api, (WorkspaceWatchParams{}).MethodName())
+	registerConversationSchema[WorkspaceWatchParams, WorkspaceWatchOutput](api, (WorkspaceWatchParams{}).MethodName())
 	registerConversationSchema[WorkspaceUnwatchParams, WorkspaceMutationOutput](api, (WorkspaceUnwatchParams{}).MethodName())
 	publishConversationNotification[WorkspaceChangedParams](api, WorkspaceFilesDidChangeMethod)
 }

@@ -7,6 +7,7 @@
 
 export interface WorkspaceEntry {
   gitIgnored: boolean;
+  inaccessible?: boolean;
   kind: string;
   path: string;
   relativePath: string;

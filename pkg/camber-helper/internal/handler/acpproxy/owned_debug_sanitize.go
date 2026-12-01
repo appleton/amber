@@ -271,7 +271,7 @@ func ownedSensitiveReply(method string) bool {
 
 func ownedCredentialMethod(method string) bool {
 	switch method {
-	case "elicitation/create", "_poolside/elicitation", "authenticate/update", "authenticate", "_poolside/mcp/authenticate", "_poolside/mcp/set_input_variable",
+	case "elicitation/create", "_poolside/elicitation", "_auth/status_update", "auth/status_update", "authenticate/update", "authenticate", "_poolside/mcp/authenticate", "_poolside/mcp/set_input_variable",
 		"_poolside/mcp/settings", "_poolside/mcp/delete_secrets":
 		return true
 	}

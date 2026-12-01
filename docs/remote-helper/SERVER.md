@@ -192,3 +192,20 @@ To uninstall, revoke enrolled devices while the daemon is running. On Linux run 
 4. Run `camber-helper daemon code` on the server. Enrol the Mac, open a server project, send a prompt, answer its permission request, and verify a terminal’s `hostname`. Open a local window and check its projects separately. Restart the service and reopen the transcript. The profile should reconnect without another code.
 5. On the server run `camber-helper daemon devices`, then `camber-helper daemon revoke DEVICE_ID` for the test enrolment. Confirm the window disconnects and the saved profile cannot reconnect. Forget the profile on the viewing Mac.
 6. Inspect the served leaf with `openssl s_client -connect "$fqdn:8737" -servername "$fqdn" </dev/null 2>/dev/null | openssl x509 -noout -subject -dates -serial`. Repeat near expiry after a fresh handshake. The daemon checks at most hourly while the certificate is healthy and requests a new certificate inside its final 24 hours. Compare serial and expiry and reconnect with normal hostname verification enabled.
+
+## Diagnose a server
+
+`camber-helper daemon doctor` prints what the daemon will use for the service
+account: the resolved login shell and how it was found, the shell and arguments a
+new terminal runs, HOME, the XDG directories and PATH source as a terminal sees
+them, whether the login keychain is readable, and each configured agent's
+resolved command. Pass `--state-dir` when the profile is not the default. Run it
+on the server and attach the output when reporting a setup problem.
+
+## Terminal shell
+
+Terminals in a remote-bound window run the account's login shell from the
+system account database as an interactive login shell. If the shell you use is
+started by your terminal application instead of being the account shell, start
+the daemon with `--terminal-shell /absolute/path/to/shell` (for example
+`/opt/homebrew/bin/fish`), restart it, and open a new terminal.

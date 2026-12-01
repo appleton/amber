@@ -18,6 +18,9 @@ import (
 // confirmed only by the seed/restore that witnessed the session on it.
 type OwnedCaptureGeneration struct {
 	mu            sync.Mutex
+	authState     string
+	authChanged   chan struct{}
+	standardAuth  bool
 	owners        map[string]string
 	seeding       bool
 	seedTransport bool // stdio correlates session/new before releasing frames
@@ -64,10 +67,60 @@ func (g *OwnedCaptureGeneration) Owns(session, owner string) bool {
 	return !g.retired && owner != "" && g.owners[session] == owner
 }
 
+// AuthState returns only the connection's readiness and a signal for the next
+// change. Account details, API key metadata and vendor fields stay private.
+func (g *OwnedCaptureGeneration) AuthState() (string, <-chan struct{}) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.authState, g.authChanged
+}
+
+func (g *OwnedCaptureGeneration) recordAuthLocked(method string, frame []byte) {
+	var e struct {
+		Params struct {
+			State      string
+			AuthStatus struct{ Kind string }
+		}
+	}
+	if json.Unmarshal(frame, &e) != nil {
+		return
+	}
+	state := e.Params.State
+	if method == "_auth/status_update" {
+		if g.standardAuth {
+			return
+		}
+		switch e.Params.AuthStatus.Kind {
+		case "none":
+			state = "unauthenticated"
+		case "account", "api_key", "gateway", "external":
+			state = "authenticated"
+		default:
+			return
+		}
+	} else {
+		switch state {
+		case "authenticated", "unauthenticated", "not_required":
+			g.standardAuth = true
+		default:
+			return
+		}
+	}
+	if state != g.authState {
+		g.authState = state
+		close(g.authChanged)
+		g.authChanged = make(chan struct{})
+	}
+}
+
 func (g *OwnedCaptureGeneration) Retire() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.retired = true
+	if g.authChanged != nil {
+		close(g.authChanged)
+		g.authChanged = nil
+	}
 	if g.debug != nil {
 		g.debug.DropProcess(g.agent, g.id)
 	}
@@ -91,7 +144,7 @@ func (h *Handler) OwnedGeneration(agent string) (*OwnedCaptureGeneration, error)
 // notifications go only to seed staging. Passing them to the SDK here would
 // also update the incumbent's title, cached config and legacy session log.
 func (h *Handler) ownedProcessReader(agent string, cache *sessionConfigurationCache, input *bufio.Reader) *ownedCaptureReader {
-	g := &OwnedCaptureGeneration{cache: cache}
+	g := &OwnedCaptureGeneration{cache: cache, authChanged: make(chan struct{})}
 	if h.ownedDebug != nil {
 		g.agent, g.id, g.debug = agent, uuid.NewString(), h.ownedDebug
 	}
@@ -113,7 +166,14 @@ func (h *Handler) ownedProcessReader(agent string, cache *sessionConfigurationCa
 			return false, errors.New("owned agent generation has exited")
 		}
 		var envelope ownedEnvelope
-		if json.Unmarshal(frame, &envelope) != nil || envelope.JSONRPC != "2.0" || envelope.Method == "" || envelope.Params.SessionID == "" {
+		if json.Unmarshal(frame, &envelope) != nil || envelope.JSONRPC != "2.0" || envelope.Method == "" {
+			return true, nil
+		}
+		if envelope.ID == nil && (envelope.Method == "auth/status_update" || envelope.Method == "_auth/status_update") {
+			g.recordAuthLocked(envelope.Method, frame)
+			return false, nil
+		}
+		if envelope.Params.SessionID == "" {
 			return true, nil
 		}
 		session := envelope.Params.SessionID

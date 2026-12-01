@@ -28,6 +28,21 @@ func daemonKeychainWarning(ctx context.Context) string {
 	}, keychainstatus.LoginReadable)
 }
 
+func (h *CamberHandler) daemonDoctor(ctx context.Context) map[string]any {
+	report := h.remoteTerminals.TerminalDiagnostics()
+	if runtime.GOOS == "darwin" {
+		report["loginKeychainReadable"] = keychainstatus.LoginReadable()
+	} else {
+		report["loginKeychainReadable"] = nil
+	}
+	agents := map[string]string{}
+	for name, cfg := range h.activeACPAgentServers(ctx) {
+		agents[name] = acpproxy.DiagnosticCommand(name, cfg)
+	}
+	report["agentCommands"] = agents
+	return report
+}
+
 func sessionWarning(platform string, aqua, readable func() bool) string {
 	if platform == "darwin" && (!aqua() || !readable()) {
 		return keychainLoginHint

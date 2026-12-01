@@ -242,14 +242,11 @@ func TestOwnedCLIPartialConfigRestore(t *testing.T) {
 	base.options = filtered
 	v.ConfigOptions = filtered
 	v.Modes = recoveryModes()
-	err = d.restoreCLIConfig(ctx, &v, "")
-	require.ErrorContains(t, err, "unsupported value")
+	require.NoError(t, d.restoreCLIConfig(ctx, &v, ""))
 	assert.Contains(t, base.calls, "set:model")
-	assert.NotContains(t, base.calls, "prompt")
-	assert.False(t, agent.live)
-	stored, err := s.view(ctx, "parent")
-	require.NoError(t, err)
-	assert.JSONEq(t, string(v.Metadata), string(stored.Metadata))
+	assert.NotContains(t, base.calls, "set:reasoning_effort")
+	assert.Equal(t, "medium", recoveryValues(v.ConfigOptions)["reasoning_effort"])
+	assert.True(t, agent.live)
 }
 
 func TestOwnedCLIConfigReceipt(t *testing.T) {

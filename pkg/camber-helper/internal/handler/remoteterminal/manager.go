@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -44,9 +45,10 @@ var ErrNotFound = errors.New("remoteterminal: no such terminal")
 // Manager tracks the live remote terminals. All methods are safe for
 // concurrent use.
 type Manager struct {
-	notify      NotifyFunc
-	daemonShell func() string
-	originalXDG map[string]string
+	notify          NotifyFunc
+	configuredShell string
+	daemon          bool
+	originalXDG     map[string]string
 
 	mu        sync.Mutex
 	terminals map[string]*terminal
@@ -81,8 +83,9 @@ func NewManager(notify NotifyFunc) *Manager {
 }
 
 // ConfigureDaemon restores the service account environment for interactive terminals.
-func (m *Manager) ConfigureDaemon(originalXDG map[string]string) {
-	m.daemonShell = accountLoginShell
+func (m *Manager) ConfigureDaemon(originalXDG map[string]string, shell string) {
+	m.daemon = true
+	m.configuredShell = shell
 	m.originalXDG = originalXDG
 }
 
@@ -124,17 +127,15 @@ func (m *Manager) create(origin string, params methods.RemoteTerminalCreateParam
 	}
 
 	shell := loginShell()
-	if m.daemonShell != nil {
-		if candidate := m.daemonShell(); candidate != "" {
-			shell = candidate
-		}
+	if m.daemon {
+		shell, _ = m.terminalShell()
 	}
 	var cmd *exec.Cmd
 	if login != nil {
 		cmd = login
 	} else if params.Command != "" {
 		program := shell
-		if m.daemonShell != nil {
+		if m.daemon {
 			switch filepath.Base(shell) {
 			case "sh", "bash", "zsh", "ksh", "dash":
 			default:
@@ -142,7 +143,7 @@ func (m *Manager) create(origin string, params methods.RemoteTerminalCreateParam
 			}
 		}
 		cmd = exec.Command(program, "-lc", params.Command)
-	} else if m.daemonShell != nil {
+	} else if m.daemon {
 		cmd = exec.Command(shell, "-il")
 	} else {
 		cmd = exec.Command(shell, "-l")
@@ -153,27 +154,8 @@ func (m *Manager) create(origin string, params methods.RemoteTerminalCreateParam
 	}
 	cmd.Env = append(cmd.Env, "TERM=xterm-256color")
 	cmd.Env = append(cmd.Env, localeEnv(cmd.Env)...)
-	if m.daemonShell != nil && login == nil {
-		env := cmd.Env[:0]
-		for _, entry := range cmd.Env {
-			name, _, _ := strings.Cut(entry, "=")
-			if _, overridden := m.originalXDG[name]; !overridden {
-				env = append(env, entry)
-			}
-		}
-		cmd.Env = env
-		for k, v := range m.originalXDG {
-			if v != "" {
-				cmd.Env = append(cmd.Env, k+"="+v)
-			}
-		}
-		cmd.Env = append(cmd.Env, "SHELL="+shell)
-		if account, err := user.Current(); err == nil {
-			cmd.Env = append(cmd.Env, "USER="+account.Username, "LOGNAME="+account.Username)
-			if os.Getenv("HOME") == "" {
-				cmd.Env = append(cmd.Env, "HOME="+account.HomeDir)
-			}
-		}
+	if m.daemon && login == nil {
+		cmd.Env = m.terminalEnv(cmd.Env, shell)
 	}
 	if login == nil {
 		for k, v := range params.Env {
@@ -492,6 +474,71 @@ func (t *terminal) kill() {
 		_ = t.cmd.Process.Kill()
 	}
 	_ = t.ptmx.Close()
+}
+
+func (m *Manager) terminalShell() (string, string) {
+	if m.configuredShell != "" {
+		return m.configuredShell, "--terminal-shell"
+	}
+	return daemonLoginShell()
+}
+
+func daemonLoginShell() (string, string) {
+	if shell := accountLoginShell(); shell != "" {
+		return shell, "account database"
+	}
+	if shell := os.Getenv("SHELL"); filepath.IsAbs(shell) {
+		if _, err := exec.LookPath(shell); err == nil {
+			return shell, "SHELL"
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		return "/bin/zsh", "platform default"
+	}
+	return "/bin/sh", "platform default"
+}
+
+func (m *Manager) terminalEnv(entries []string, shell string) []string {
+	env := entries[:0]
+	for _, entry := range entries {
+		name, _, _ := strings.Cut(entry, "=")
+		if _, overridden := m.originalXDG[name]; !overridden {
+			env = append(env, entry)
+		}
+	}
+	entries = env
+	for k, v := range m.originalXDG {
+		if v != "" {
+			entries = append(entries, k+"="+v)
+		}
+	}
+	entries = append(entries, "SHELL="+shell)
+	if account, err := user.Current(); err == nil {
+		entries = append(entries, "USER="+account.Username, "LOGNAME="+account.Username)
+		if !filepath.IsAbs(os.Getenv("HOME")) || os.Getenv("HOME") == "/" {
+			entries = append(entries, "HOME="+account.HomeDir)
+		}
+	}
+	return entries
+}
+
+// TerminalDiagnostics reports the pre-startup environment of a new interactive tab.
+func (m *Manager) TerminalDiagnostics() map[string]any {
+	login, loginSource := daemonLoginShell()
+	shell, source := m.terminalShell()
+	env := map[string]string{}
+	for _, entry := range m.terminalEnv(os.Environ(), shell) {
+		key, value, _ := strings.Cut(entry, "=")
+		env[key] = value
+	}
+	visible := map[string]any{"TERM": "xterm-256color"}
+	for _, key := range []string{"HOME", "USER", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_DIRS", "XDG_DATA_DIRS", "XDG_RUNTIME_DIR"} {
+		visible[key] = nil
+		if v, ok := env[key]; ok {
+			visible[key] = v
+		}
+	}
+	return map[string]any{"loginShell": login, "loginShellSource": loginSource, "argv": []string{shell, "-il"}, "shellSource": source, "environment": visible, "pathSource": "daemon launch environment, before interactive login scripts"}
 }
 
 func loginShell() string {

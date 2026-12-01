@@ -53,7 +53,13 @@ func (s *Session) Call(ctx context.Context, method string, raw json.RawMessage) 
 	}
 	switch method {
 	case (m.WorkspaceListParams{}).MethodName():
-		return decode(raw, func(p m.WorkspaceListParams) (any, error) { return list(ctx, p) })
+		return decode(raw, func(p m.WorkspaceListParams) (any, error) {
+			out, err := list(ctx, p)
+			if err == nil {
+				out.WatchPartial = s.listed(p.Root, filepath.Clean(p.Path))
+			}
+			return out, err
+		})
 	case (m.WorkspaceReadParams{}).MethodName():
 		return decode(raw, read)
 	case (m.WorkspaceExistsParams{}).MethodName():
@@ -66,7 +72,10 @@ func (s *Session) Call(ctx context.Context, method string, raw json.RawMessage) 
 			if err := validPath(p.Path); err != nil {
 				return nil, err
 			}
-			_, err = r.Stat(p.Path)
+			path, err := resolve(r, p.Path)
+			if err == nil {
+				_, err = r.Stat(path)
+			}
 			if errors.Is(err, fs.ErrNotExist) {
 				return m.WorkspaceExistsOutput{}, nil
 			}
@@ -82,7 +91,11 @@ func (s *Session) Call(ctx context.Context, method string, raw json.RawMessage) 
 				return nil, err
 			}
 			defer r.Close()
-			return m.WorkspaceMutationOutput{}, r.Mkdir(p.Path, 0700)
+			path, err := resolvedParent(r, p.Path)
+			if err != nil {
+				return nil, err
+			}
+			return m.WorkspaceMutationOutput{}, r.Mkdir(path, 0700)
 		})
 	case (m.WorkspaceWriteParams{}).MethodName():
 		return decode(raw, writeText)
@@ -106,7 +119,7 @@ func (s *Session) Call(ctx context.Context, method string, raw json.RawMessage) 
 	case (m.WorkspaceTrashParams{}).MethodName():
 		return decode(raw, trash)
 	case (m.WorkspaceWatchParams{}).MethodName():
-		return decode(raw, func(p m.WorkspaceWatchParams) (any, error) { return m.WorkspaceMutationOutput{}, s.watch(ctx, p.Root) })
+		return decode(raw, func(p m.WorkspaceWatchParams) (any, error) { return s.watch(ctx, p.Root) })
 	case (m.WorkspaceUnwatchParams{}).MethodName():
 		return decode(raw, func(p m.WorkspaceUnwatchParams) (any, error) {
 			s.unwatch(p.Root)
@@ -136,6 +149,52 @@ func openRoot(path string) (*os.Root, error) {
 	}
 	return os.OpenRoot(path)
 }
+
+// resolve follows link components using the pinned root. The returned name is
+// always opened through that same os.Root, so a concurrent rename cannot
+// redirect the final lookup outside it. Process ".." after expanding links.
+func resolve(root *os.Root, path string) (string, error) {
+	dir := "."
+	for _, part := range strings.Split(path, "/") {
+		if part == "." {
+			continue
+		}
+		name := filepath.Join(dir, part)
+		info, err := root.Lstat(name)
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			dir = name
+			continue
+		}
+
+		// Canonicalize names only. Every operation on the target still uses
+		// the pinned root, even if the link or an ancestor is replaced.
+		base, err := filepath.EvalSymlinks(root.Name())
+		if err != nil {
+			return "", err
+		}
+		target, err := filepath.EvalSymlinks(filepath.Join(base, name))
+		if err != nil {
+			return "", fmt.Errorf("resolve symlink %q: %w", name, err)
+		}
+		dir, err = filepath.Rel(base, target)
+		if err != nil || !filepath.IsLocal(dir) {
+			return "", fmt.Errorf("symlink %q points outside the workspace root", name)
+		}
+	}
+	return dir, nil
+}
+
+func resolvedParent(root *os.Root, path string) (string, error) {
+	dir, err := resolve(root, filepath.Dir(path))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, filepath.Base(path)), nil
+}
+
 func validPath(path string) error {
 	if !fs.ValidPath(path) || path == "." {
 		return errors.New("invalid relative workspace path")
@@ -155,7 +214,11 @@ func read(p m.WorkspaceReadParams) (any, error) {
 		return nil, err
 	}
 	defer r.Close()
-	f, err := r.OpenFile(p.Path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	path, err := resolve(r, p.Path)
+	if err != nil {
+		return nil, err
+	}
+	f, err := r.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -214,14 +277,18 @@ func writeText(p m.WorkspaceWriteParams) (any, error) {
 		return nil, err
 	}
 	defer r.Close()
-	st, err := r.Lstat(p.Path)
+	path, err := resolve(r, p.Path)
+	if err != nil {
+		return nil, err
+	}
+	st, err := r.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
 	if !st.Mode().IsRegular() {
 		return nil, errors.New("write requires an existing regular file")
 	}
-	f, err := r.OpenFile(p.Path, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := r.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +338,11 @@ func upload(p m.WorkspaceUploadParams) (any, error) {
 	}
 	defer r.Close()
 	// Pin the containing directory during publication and cleanup.
-	parent, err := r.OpenRoot(filepath.Dir(p.Path))
+	dir, err := resolve(r, filepath.Dir(p.Path))
+	if err != nil {
+		return nil, err
+	}
+	parent, err := r.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -291,6 +362,17 @@ func upload(p m.WorkspaceUploadParams) (any, error) {
 }
 
 func move(r *os.Root, src, dst string) error {
+	if _, err := resolve(r, src); err != nil {
+		return err
+	}
+	src, err := resolvedParent(r, src)
+	if err != nil {
+		return err
+	}
+	dst, err = resolvedParent(r, dst)
+	if err != nil {
+		return err
+	}
 	a, err := r.OpenFile(filepath.Dir(src), os.O_RDONLY|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return err
@@ -304,49 +386,55 @@ func move(r *os.Root, src, dst string) error {
 	return renameExclusive(a, filepath.Base(src), b, filepath.Base(dst))
 }
 
-func list(ctx context.Context, p m.WorkspaceListParams) (any, error) {
+func list(ctx context.Context, p m.WorkspaceListParams) (m.WorkspaceListOutput, error) {
 	r, err := openRoot(p.Root)
 	if err != nil {
-		return nil, err
+		return m.WorkspaceListOutput{}, err
 	}
 	defer r.Close()
 	dir := strings.TrimSuffix(p.Path, "/")
 	if p.Path == "/" {
-		return nil, errors.New("expected relative directory")
+		return m.WorkspaceListOutput{}, errors.New("expected relative directory")
 	}
 	if dir == "" {
 		dir = "."
 	} else if dir != "." {
 		if err := validPath(dir); err != nil {
-			return nil, err
+			return m.WorkspaceListOutput{}, err
 		}
 	}
-	f, err := r.OpenFile(dir, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_DIRECTORY, 0)
+	resolved, err := resolve(r, dir)
 	if err != nil {
-		return nil, err
+		return m.WorkspaceListOutput{}, err
+	}
+	f, err := r.OpenFile(resolved, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return m.WorkspaceListOutput{}, err
 	}
 	defer f.Close()
 	entries, err := f.ReadDir(maxEntries + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+		return m.WorkspaceListOutput{}, err
 	}
 	if len(entries) > maxEntries {
-		return nil, fmt.Errorf("directory exceeds %d entries", maxEntries)
+		return m.WorkspaceListOutput{}, fmt.Errorf("directory exceeds %d entries", maxEntries)
 	}
 	out := m.WorkspaceListOutput{RootPath: p.Root, Entries: []m.WorkspaceEntry{}, DeferredDirectories: []string{}, GitStatus: treeStatus(ctx, p.Root, dir)}
 	var names bytes.Buffer
 	for _, e := range entries {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return m.WorkspaceListOutput{}, err
 		}
 		if e.Name() == ".git" {
 			continue
 		}
 		rel := filepath.Join(dir, e.Name())
 		entry := m.WorkspaceEntry{Path: filepath.Join(p.Root, rel), RelativePath: rel, Kind: "file"}
-		if directoryEntry(r, rel, e) {
-			entry.RelativePath += "/"
+		directory, err := inspectEntry(r, filepath.Join(resolved, e.Name()), e)
+		entry.Inaccessible = err != nil
+		if directory {
 			entry.Kind = "directory"
+			entry.RelativePath += "/"
 		}
 		names.WriteString(entry.RelativePath)
 		names.WriteByte(0)
@@ -372,20 +460,48 @@ func list(ctx context.Context, p m.WorkspaceListParams) (any, error) {
 		if e.GitIgnored {
 			out.GitStatus = append(out.GitStatus, m.WorkspaceGitStatus{Path: e.RelativePath, Status: "ignored"})
 		}
-		if e.Kind == "directory" {
+		if e.Kind == "directory" && !e.Inaccessible {
 			out.DeferredDirectories = append(out.DeferredDirectories, e.RelativePath)
 		}
 	}
 	return out, ctx.Err()
 }
 
-// Use the same confined directory classification in snapshots and watcher updates.
-func directoryEntry(root *os.Root, path string, entry fs.DirEntry) bool {
-	if entry.Type()&os.ModeSymlink == 0 {
-		return entry.IsDir()
+// macOS can permit stat of a directory but deny reading its entries.
+func inspectEntry(r *os.Root, name string, entry fs.DirEntry) (bool, error) {
+	directory := entry.IsDir()
+	if entry.Type()&fs.ModeSymlink != 0 {
+		target, err := resolve(r, name)
+		if err != nil {
+			return false, err
+		}
+		info, err := r.Lstat(target)
+		if err != nil {
+			return false, err
+		}
+		name = target
+		directory = info.IsDir()
+		if !directory && !info.Mode().IsRegular() {
+			return false, nil
+		}
+	} else if !directory && !entry.Type().IsRegular() {
+		return false, nil
 	}
-	target, err := root.Stat(path)
-	return err == nil && target.IsDir()
+	flags := os.O_RDONLY | syscall.O_NONBLOCK | syscall.O_NOFOLLOW
+	if directory {
+		flags |= syscall.O_DIRECTORY
+	}
+	f, err := r.OpenFile(name, flags, 0)
+	if err != nil {
+		return directory, err
+	}
+	defer f.Close()
+	if directory {
+		if _, err := f.ReadDir(1); !errors.Is(err, io.EOF) {
+			return true, err
+		}
+	}
+	return directory, nil
 }
 
 // Git's -z porcelain format always uses repository-relative paths, including

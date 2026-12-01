@@ -171,6 +171,7 @@ export class ACPAgentServersRepository {
 
     if (isSuccess(result)) {
       const agentServers = result.value;
+      this.options.sessionRepo.agents.syncDefaultConfigOptions(agentServers);
       const current = get(this.options.appState);
       const next = {
         ...current,

@@ -396,6 +396,7 @@ export class OwnedChatSession implements PublicSession {
     return this.persisted || !!this.openTask;
   }
   persistPendingConversation() {
+    if (this.persistenceStarted) return;
     void this.open().catch(() => {});
   }
   get sessionId() {

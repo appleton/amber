@@ -59,6 +59,8 @@ func TestOwnedLoadFixture(t *testing.T) {
 				fmt.Printf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":"config_option_update","configOptions":[]}}}`+"\n", req.Params.SessionID)
 			}
 			switch {
+			case req.Params.Cwd == "/missing-session":
+				fmt.Printf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32002,"message":"Resource not found","data":{"sessionId":%q}}}`+"\n", req.ID, req.Params.SessionID)
 			case req.Params.Cwd == "/exit":
 				os.Exit(0)
 			case req.Params.Cwd == "/gone" || (req.Params.Cwd == "/fallback" && req.Method == acpsdk.AgentMethodSessionResume):
@@ -239,6 +241,18 @@ func TestOwnedLoadProbeFence(t *testing.T) {
 			require.ErrorContains(t, err, "probe cannot become")
 		})
 	}
+}
+
+func TestMissingSessionRestoreSkipsCwdFallback(t *testing.T) {
+	h, p, _, logPath := newOwnedLoadFixture(t)
+	p.Cwd = "/missing-session"
+	p.FallbackCwds = []string{"/good"}
+	p.Restore = true
+	_, err := h.OwnedLoadSession(t.Context(), p, newGlspContext(nil, nil))
+	require.ErrorContains(t, err, "Resource not found")
+	log, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"initialize", "session/resume", "/missing-session"}, strings.Fields(string(log)))
 }
 
 func TestOwnedLoadStagingFailureNeverPublishes(t *testing.T) {

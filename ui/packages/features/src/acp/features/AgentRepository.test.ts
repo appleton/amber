@@ -28,6 +28,33 @@ vi.mock("@camber/helperapi", async (importOriginal) => ({
 describe("ACPAgentRepository", () => {
   let previousAppState: AppState;
 
+  it("isolates remembered options and pins for the same agent in two bound stores", () => {
+    const local = new ACPAgentRepository(ownedAgentServices, "laptop");
+    const remote = new ACPAgentRepository(ownedAgentServices, "server");
+    const localAgents = {
+      claude: {
+        type: "custom" as const,
+        command: "claude-acp",
+        default_config_options: { fast: "true" },
+        pinned_config_options: ["fast"],
+      },
+    };
+    appState.update((state) => ({
+      ...state,
+      userSettings: { ...state.userSettings, acpAgentServers: localAgents },
+    }));
+    local.syncDefaultConfigOptions(localAgents);
+    remote.configureAgentServers(["claude"]);
+    expect(remote.defaultConfigOptionsFor("claude")).toEqual({});
+    expect(remote.pinnedConfigOptionsFor("claude")).toEqual([]);
+    remote.syncDefaultConfigOptions({
+      claude: { type: "custom", command: "claude-acp", default_config_options: { model: "small" } },
+    });
+    expect(remote.defaultConfigOptionsFor("claude")).toEqual({ model: "small" });
+    expect(local.defaultConfigOptionsFor("claude")).toEqual({ fast: "true" });
+    expect(local.pinnedConfigOptionsFor("claude")).toEqual(["fast"]);
+  });
+
   beforeEach(async () => {
     previousAppState = get(appState);
     vi.clearAllMocks();

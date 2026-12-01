@@ -97,7 +97,10 @@ export type ACPAuthenticationProbeResult = "authenticated" | "pending" | "failed
  * calls into this class for the agent-side work.
  */
 export class ACPAgentRepository {
-  constructor(readonly ownedServices: OwnedAgentServices = ownedAgentServices) {}
+  constructor(
+    readonly ownedServices: OwnedAgentServices = ownedAgentServices,
+    readonly storeId?: string,
+  ) {}
 
   #agentRevisions = new Map<string, { requested: number; applied: number }>();
   #ownedReady = $state.raw<Record<string, boolean>>({});
@@ -211,7 +214,10 @@ export class ACPAgentRepository {
       this.agentConfigFreshAt.delete(agent);
     } else if (state.readiness === "authenticationRequired" || state.readiness === "failed") {
       this.#markAgentConfigFailed(agent);
-      if (!quiet && state.readiness === "authenticationRequired") {
+      if (
+        (!quiet || get(appState).environment.isRemote) &&
+        state.readiness === "authenticationRequired"
+      ) {
         this.markAuthRequired(agent);
         const data = state.error?.data;
         this.authHintFor[agent] =
@@ -440,7 +446,8 @@ export class ACPAgentRepository {
     agentServer = normalizeAgentServerName(agentServer);
     return (
       Boolean(this.configCacheLoadingFor[agentServer]) &&
-      !this.configCacheByAgentServer[agentServer]
+      (!this.configCacheByAgentServer[agentServer] ||
+        (get(appState).environment.isRemote === true && !this.isConnectedTo(agentServer)))
     );
   }
 
@@ -500,7 +507,7 @@ export class ACPAgentRepository {
   defaultConfigOptionsFor(agentServer = this.defaultAgentServer): Record<string, string> {
     const normalizedAgentServer = normalizeAgentServerName(agentServer);
     const reactiveDefaults = this.defaultConfigOptionsByAgentServer[normalizedAgentServer];
-    if (reactiveDefaults) return reactiveDefaults;
+    if (this.storeId || reactiveDefaults) return reactiveDefaults ?? {};
 
     const resolved = resolveAgentServers(get(appState).userSettings.acpAgentServers);
     return resolved[normalizedAgentServer]?.default_config_options ?? {};
@@ -509,7 +516,7 @@ export class ACPAgentRepository {
   pinnedConfigOptionsFor(agentServer = this.defaultAgentServer): string[] {
     const normalizedAgentServer = normalizeAgentServerName(agentServer);
     const reactivePinned = this.pinnedConfigOptionsByAgentServer[normalizedAgentServer];
-    if (reactivePinned) return reactivePinned;
+    if (this.storeId || reactivePinned) return reactivePinned ?? [];
 
     const resolved = resolveAgentServers(get(appState).userSettings.acpAgentServers);
     return resolved[normalizedAgentServer]?.pinned_config_options ?? [];
@@ -802,7 +809,7 @@ export class ACPAgentRepository {
     defaultAgentServer?: string,
     defaultAgentServerPinned?: boolean,
   ): ACPAgentServerConfigurationChange {
-    this.syncDefaultConfigOptions(get(appState).userSettings.acpAgentServers);
+    if (!this.storeId) this.syncDefaultConfigOptions(get(appState).userSettings.acpAgentServers);
     // Only an explicit value syncs the pin mirror: most callers reconfigure
     // names/default without knowing the pin state, and must not clear it.
     if (defaultAgentServerPinned !== undefined) {
@@ -829,7 +836,7 @@ export class ACPAgentRepository {
     return { changed: true, removedAgentServers };
   }
 
-  private syncDefaultConfigOptions(agentServers?: ACPAgentServers): void {
+  syncDefaultConfigOptions(agentServers?: ACPAgentServers): void {
     const resolved = Object.entries(resolveAgentServers(agentServers));
     this.defaultConfigOptionsByAgentServer = Object.fromEntries(
       resolved.map(([agentServer, config]) => [
@@ -1094,7 +1101,10 @@ export class ACPAgentRepository {
       existing && !options.fresh && (quiet || !this.configRefreshQuiet.get(existing));
     if (canReuse) return existing;
 
-    if (!this.configCacheByAgentServer[agentServer]) {
+    if (
+      !this.configCacheByAgentServer[agentServer] ||
+      (get(appState).environment.isRemote && !this.isConnectedTo(agentServer))
+    ) {
       this.setConfigCacheLoading(agentServer, true);
     }
     const revision = this.#revisionFor(agentServer);

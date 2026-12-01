@@ -114,7 +114,7 @@ export class Repositories {
     this.elicitation = setElicitationContext();
     const claude = (agent: string) => isClaudeAgent(this.acpRegistry, agent);
     const endpoint = (this.ownedEndpoint = new OwnedEndpoint());
-    const agents = new ACPAgentRepository(ownedAgentServices);
+    const agents = new ACPAgentRepository(ownedAgentServices, conversationCapability.storeId);
     const permissions = new OwnedPermissionCoordinator(overview);
     const debug = new OwnedDebug({
       transport: {

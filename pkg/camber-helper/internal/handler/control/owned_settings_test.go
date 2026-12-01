@@ -9,6 +9,7 @@ import (
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpproxy"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
@@ -562,4 +563,55 @@ func TestDaemonLoginShowsWhereToEnterProviderCode(t *testing.T) {
 			assert.Contains(t, state.Error.Message, tc.credentialHint)
 		})
 	}
+}
+
+type missingSettingsSession struct {
+	*settingsAgent
+	restores int
+}
+
+func (a *missingSettingsSession) OwnedLoadSession(ctx context.Context, p acpproxy.OwnedLoadParams, g *glsp.Context) (*acpproxy.OwnedLoadResult, error) {
+	if !p.Restore {
+		return a.openTestAgent.OwnedLoadSession(ctx, p, g)
+	}
+	a.restores++
+	e := &jsonrpc2.WireError{Code: -32002, Message: "Resource not found"}
+	e.SetError(map[string]any{"sessionId": p.SessionId})
+	return nil, e
+}
+func (a *missingSettingsSession) NewSession(ctx context.Context, p *methods.ACPNewSessionParams, g *glsp.Context) (*methods.ACPNewSessionOutput, error) {
+	return a.fakeAgent.NewSession(ctx, p, g)
+}
+func TestConfigureMissingEmptySession(t *testing.T) {
+	d, a, db := settingsFixture(t)
+	agent := &missingSettingsSession{settingsAgent: a}
+	d.s.agent = agent
+	a.replay = []json.RawMessage{}
+	p := boundConfig(t, d)
+	_, err := db.Exec(`UPDATE conversations SET metadata_json=json_set(metadata_json,'$.sessionConfig.selections.reasoning_effort','high') WHERE id=?`, p.ConversationID)
+	require.NoError(t, err)
+	delete(d.warm, p.ConversationID)
+	var title string
+	require.NoError(t, db.QueryRow("SELECT title FROM conversations WHERE id=?", p.ConversationID).Scan(&title))
+	_, err = d.Configure(t.Context(), p)
+	require.NoError(t, err)
+	assert.Equal(t, 1, agent.restores)
+	var session, after, model, effort string
+	require.NoError(t, db.QueryRow(`SELECT session_id,title,json_extract(metadata_json,'$.sessionConfig.selections.model'),json_extract(metadata_json,'$.sessionConfig.selections.reasoning_effort') FROM conversations WHERE id=?`, p.ConversationID).Scan(&session, &after, &model, &effort))
+	assert.Equal(t, "session", session)
+	assert.Equal(t, title, after)
+	assert.Equal(t, "large", model)
+	assert.Equal(t, "high", effort)
+}
+
+func TestConfigureMissingSessionWithHistoryKeepsBinding(t *testing.T) {
+	d, a, _ := settingsFixture(t)
+	agent := &missingSettingsSession{settingsAgent: a}
+	d.s.agent = agent
+	p := boundConfig(t, d)
+	delete(d.warm, p.ConversationID)
+	_, err := d.Configure(t.Context(), p)
+	require.ErrorContains(t, err, "Resource not found")
+	assert.Equal(t, 1, agent.restores)
+	assert.NotContains(t, a.calls, "new")
 }

@@ -157,7 +157,14 @@ func (d *OwnedSessions) switchDraftAgentLocked(ctx context.Context, id, expected
 func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string, initial *spawnDefault, explicit *methods.ConversationDraftConfig, admit func(View, *methods.ConversationContentBlock) error) error {
 	var draft methods.ConversationOpen
 	var pending *ownedHandoff
-	out, err := d.openLocked(ctx, methods.ConversationOpen{ConversationID: id, Intent: "view"}, caller)
+	var out methods.ConversationOpenResult
+	var err error
+	if emptyReplacement(ctx, id) != nil {
+		// The caller already witnessed the restore failure under the conversation lock.
+		err = d.s.nav.ReadControlState(ctx, "ownedOpen/"+id, &out)
+	} else {
+		out, err = d.openLocked(ctx, methods.ConversationOpen{ConversationID: id, Intent: "view"}, caller)
+	}
 	if err != nil {
 		return err
 	}
@@ -321,24 +328,7 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 			}
 			return setOwnedSeedConfig(target)
 		}
-		if err := d.prepareDraftConfig(ctx, target, resp, defaults, selections); err != nil {
-			return err
-		}
-		if explicit != nil {
-			actual, _, err := savedConfiguration(target.Metadata)
-			if err != nil {
-				return err
-			}
-			for id := range explicit.Selections {
-				if actual.Config[id] != selections.Config[id] {
-					return invalidOwned("Unsupported draft option")
-				}
-			}
-			if explicit.ModeID != "" && actual.Mode != explicit.ModeID {
-				return invalidOwned("Unsupported draft mode")
-			}
-		}
-		return nil
+		return d.prepareDraftConfig(ctx, target, resp, defaults, selections)
 	}, func(target View, frames []json.RawMessage) error {
 		binding.SessionID = target.SessionID
 		out := boundResult(binding, target.Cwd, target.WorkingDirectories, revision+1)
@@ -376,7 +366,7 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 				}
 			}
 			if len(target.Metadata) > 0 {
-				if _, err := db.ExecContext(ctx, `UPDATE conversations SET metadata_json=json_patch(coalesce(nullif(metadata_json,''),'{}'),?) WHERE id=?`, string(target.Metadata), id); err != nil {
+				if _, err := db.ExecContext(ctx, `UPDATE conversations SET metadata_json=json_patch(json_remove(coalesce(nullif(metadata_json,''),'{}'),'$.sessionConfig'),?) WHERE id=?`, string(target.Metadata), id); err != nil {
 					return err
 				}
 			}
@@ -417,6 +407,9 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 		return d.s.closeRefusedRestore(ctx, v, &restoreRefusedError{err}, d.s.owned.g)
 	}
 	if !bytes.Equal(beforeOptions, v.ConfigOptions) || !bytes.Equal(beforeModes, v.Modes) {
+		if err = d.syncOwnedNavConfig(ctx, v); err != nil {
+			return err
+		}
 		var current methods.ConversationOpenResult
 		var commands []methods.ConversationAvailableCommand
 		if err = d.s.nav.ReadControlState(ctx, "ownedOpen/"+id, &current); err != nil {

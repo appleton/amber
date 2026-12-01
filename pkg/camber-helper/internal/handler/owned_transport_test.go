@@ -291,7 +291,7 @@ func TestDaemonPairedConversation(t *testing.T) {
 	t.Setenv("CAMBER_INSTANCE_ID", "")
 	diagnostic := strings.Repeat("initialize detail\n", 40) + "CODEX_HOME points to a nonexistent directory"
 	broken := filepath.Join(root, "exiting-agent")
-	require.NoError(t, os.WriteFile(broken, []byte("#!/bin/sh\necho '"+diagnostic+"' >&2\nexit 1\n"), 0700))
+	require.NoError(t, os.WriteFile(broken, []byte("#!/bin/sh\nsleep 5.1\necho '"+diagnostic+"' >&2\nexit 1\n"), 0700))
 	agents := transportObject{
 		"fixture": transportObject{"type": "custom", "command": agent, "args": []string{"--counter", filepath.Join(root, "calls"), "--gate-dir", root, "--history-dir", root}},
 		"broken":  transportObject{"type": "custom", "command": broken},
@@ -301,7 +301,7 @@ func TestDaemonPairedConversation(t *testing.T) {
 	loginMethods := map[string]string{"claude-agent-acp": "camber-claude-account", "codex-acp": "camber-codex-device"}
 	loginFixture := filepath.Join(root, "login-agent")
 	require.NoError(t, os.WriteFile(loginFixture, []byte(`#!/usr/bin/env python3
-import json, os, pathlib, sys, uuid
+import json, os, pathlib, sys, threading, time, uuid
 provider = os.environ["FIXTURE_PROVIDER"]
 marker = pathlib.Path(os.environ["FIXTURE_HOME"]) / (provider + ".credential")
 args = sys.argv[1:]
@@ -313,6 +313,18 @@ elif args in (["--cli","auth","login","--claudeai"], ["cli","login","--device-au
     if input().strip() == "mock-reply":
         marker.write_text("fixture credential")
 else:
+    def status_changes():
+        signal = marker.with_suffix(".notify")
+        last = None
+        while True:
+            if signal.exists():
+                state = signal.read_text()
+                if state and state != last:
+                    print(json.dumps({"jsonrpc":"2.0","method":"auth/status_update","params":{"state":state}}),flush=True)
+                    last = state
+            time.sleep(0.05)
+    if provider == "claude-agent-acp":
+        threading.Thread(target=status_changes,daemon=True).start()
     for line in sys.stdin:
         req = json.loads(line)
         if "id" not in req:
@@ -320,14 +332,17 @@ else:
         reply = {"id": req["id"], "jsonrpc":"2.0"}
         if req["method"] == "initialize":
             reply["result"] = {"protocolVersion":1, "agentInfo":{"name":"@agentclientprotocol/"+provider,"version":"1"}, "agentCapabilities":{}, "authMethods":[{"id":"login","name":"Login"}]}
+            if provider == "codex-acp":
+                reply["result"]["authMethods"] = [{"id":"api-key","name":"API Key","_meta":{"api-key":{"provider":"openai"}}},{"id":"chat-gpt","name":"ChatGPT"},{"id":"chat-gpt-device-code","name":"ChatGPT (device code)"}]
+                reply["result"]["agentCapabilities"]["_meta"] = {"authStatus":{}}
         elif provider == "verification-timeout":
             reply["error"] = {"code":-32603,"message":"context deadline exceeded"}
-        elif provider == "codex-acp" and not marker.exists():
-            reply["error"] = {"code":-32000,"message":"Authentication required"}
         elif req["method"] == "session/prompt":
             reply["result"] = {"stopReason":"end_turn"}
         else:
             reply["result"] = {"sessionId":str(uuid.uuid4()),"configOptions":[]}
+        if provider == "codex-acp" and req["method"] == "session/new":
+            print(json.dumps({"jsonrpc":"2.0","method":"_auth/status_update","params":{"authStatus":{"kind":"account" if marker.exists() else "none"}}}),flush=True)
         print(json.dumps(reply),flush=True)
 `), 0700))
 	for provider := range loginMethods {
@@ -354,7 +369,7 @@ else:
 	operator("init")
 	var logPath string
 	start := func() func() {
-		cmd := command("--listen", addr, "--tailscale=false", "--agent-config", config)
+		cmd := command("--listen", addr, "--tailscale=false", "--agent-config", config, "--terminal-shell", "/bin/bash")
 		log, err := os.CreateTemp(root, "log-")
 		require.NoError(t, err)
 		logPath = log.Name()
@@ -379,6 +394,21 @@ else:
 	}
 	t.Setenv("CAMBER_TEST_SERVER_MARKER", uuid.NewString())
 	stop := start()
+	diagnosticReport := operator("doctor")
+	require.NotContains(t, diagnosticReport, "private-location")
+	require.NotContains(t, diagnosticReport, "--history-dir")
+	var doctor struct {
+		Argv                       []string
+		ShellSource                string
+		Environment, AgentCommands map[string]*string
+	}
+	require.NoError(t, json.Unmarshal([]byte(diagnosticReport), &doctor))
+	require.Equal(t, []string{"/bin/bash", "-il"}, doctor.Argv)
+	require.Equal(t, "--terminal-shell", doctor.ShellSource)
+	require.NotNil(t, doctor.Environment["XDG_CONFIG_HOME"])
+	require.Equal(t, os.Getenv("XDG_CONFIG_HOME"), *doctor.Environment["XDG_CONFIG_HOME"])
+	require.NotNil(t, doctor.AgentCommands["fixture"])
+	require.Equal(t, agent, *doctor.AgentCommands["fixture"])
 	readLog := func() string { b, e := os.ReadFile(logPath); require.NoError(t, e); return string(b) }
 	require.Contains(t, readLog(), "missing-r6-executable")
 	require.Contains(t, readLog(), "env.CODEX_HOME")
@@ -482,45 +512,37 @@ else:
 			}
 			break
 		}
+		if provider == "claude-agent-acp" {
+			for _, update := range []struct{ status, want string }{{"unauthenticated", "authenticationRequired"}, {"authenticated", "ready"}} {
+				require.NoError(t, os.WriteFile(filepath.Join(root, provider+".notify"), []byte(update.status), 0600))
+				require.Eventually(t, func() bool {
+					var latest methods.ConversationAgentStateResult
+					return p.conn.Call(ctx, methods.ConversationAgentStateMethod, probe, &latest) == nil && latest.Readiness == update.want
+				}, 5*time.Second, 50*time.Millisecond)
+			}
+		}
 		call(methods.RemoteTerminalDeleteMethod, methods.RemoteTerminalDeleteParams{TerminalID: id}, nil)
 	}
 	require.NoError(t, other.conn.Close())
 	call(methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": "broken-draft", "cwd": root, "agentServer": "broken"}, nil)
+	var failed methods.ConversationAgentStateResult
+	call(methods.ConversationAgentRefreshConfigMethod, transportObject{"agentServer": "broken", "cwd": root}, &failed)
+	require.Equal(t, "failed", failed.Readiness)
+	require.NotNil(t, failed.Error)
+	require.Contains(t, failed.Error.Message, diagnostic)
+	require.Contains(t, failed.Error.Message, "exit status 1")
 	var rejection *rpc.Error
 	err = p.conn.Call(ctx, methods.ConversationSendBlocksMethod, transportObject{"conversationId": "broken-draft", "commandId": uuid.NewString(), "dispatch": "start", "text": "hello", "content": []transportObject{{"type": "text", "text": "hello"}}}, nil)
 	require.ErrorAs(t, err, &rejection)
 	require.Contains(t, rejection.Message, diagnostic)
 	require.Contains(t, rejection.Message, "exit status 1")
 	p = exerciseDaemonWorkspace(t, ctx, root, p, client.dial)
-	require.NoError(t, os.WriteFile(filepath.Join(root, "auth-progress.enabled"), nil, 0600))
-	gate := filepath.Join(root, "authenticate.hold")
-	require.NoError(t, os.WriteFile(gate, nil, 0600))
-	observer, _ := client.dial()
-	var auth methods.ConversationAgentOperationResult
-	done := make(chan error, 1)
-	go func() {
-		done <- p.conn.Call(ctx, methods.ConversationAgentAuthenticateMethod, transportObject{"agentServer": "fixture", "methodId": "fixture-login", "requestId": uuid.NewString()}, &auth)
-	}()
-	select {
-	case method := <-p.legacy:
-		require.Equal(t, methods.JSONRPCNotifyMethod, method)
-	case err := <-done:
-		require.FailNow(t, "login ended before progress", "%v", err)
-	case <-ctx.Done():
-		require.NoError(t, ctx.Err())
-	}
-	select {
-	case err := <-done:
-		require.FailNow(t, "ACP login ended before the user finished", "%v", err)
-	case <-time.After(6 * time.Second):
-	}
-	require.NoError(t, os.Remove(gate))
-	require.NoError(t, <-done)
-	require.Equal(t, "succeeded", auth.Outcome)
-	select {
-	case method := <-observer.legacy:
-		require.FailNow(t, "login notification leaked", method)
-	default:
+	for _, method := range []string{"chat-gpt", "api-key", "fixture-login"} {
+		var blocked *rpc.Error
+		err := p.conn.Call(ctx, methods.ConversationAgentAuthenticateMethod, transportObject{"agentServer": "codex-acp", "methodId": method, "requestId": uuid.NewString()}, nil)
+		require.ErrorAs(t, err, &blocked)
+		require.EqualValues(t, methods.ConversationErrorCode, blocked.Code)
+		require.Contains(t, blocked.Message, "device code")
 	}
 	var rpcErr *rpc.Error
 	require.ErrorAs(t, p.conn.Call(ctx, methods.ControlDispatchMethod, transportObject{"command": "chat.list"}, nil), &rpcErr)

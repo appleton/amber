@@ -246,8 +246,7 @@ cat "$XDG_CONFIG_HOME/user-init"
 	rec := newNotifyRecorder()
 	m := NewManager(rec.notify)
 	defer m.Close()
-	m.ConfigureDaemon(map[string]string{"XDG_CONFIG_HOME": config})
-	m.daemonShell = func() string { return shell }
+	m.ConfigureDaemon(map[string]string{"XDG_CONFIG_HOME": config}, shell)
 	tab, err := m.Create("remote:one", methods.RemoteTerminalCreateParams{Cwd: cwd})
 	require.NoError(t, err)
 	waitFor(t, func() bool { _, ok := rec.exitCode(tab.ID); return ok })
@@ -279,9 +278,48 @@ end
 	rec := newNotifyRecorder()
 	m := NewManager(rec.notify)
 	defer m.Close()
-	m.ConfigureDaemon(map[string]string{"XDG_CONFIG_HOME": config})
-	m.daemonShell = func() string { return fish }
+	m.ConfigureDaemon(map[string]string{"XDG_CONFIG_HOME": config}, fish)
 	tab, err := m.Create("remote:one", methods.RemoteTerminalCreateParams{Cwd: home})
 	require.NoError(t, err)
 	waitFor(t, func() bool { return strings.Contains(rec.output(tab.ID), "login fish path="+home+"/private-bin") })
+}
+
+func TestDaemonLoginShellProfiles(t *testing.T) {
+	for _, name := range []string{"bash", "zsh", "fish"} {
+		t.Run(name, func(t *testing.T) {
+			shell, err := exec.LookPath(name)
+			if err != nil {
+				t.Skipf("%s not installed", name)
+			}
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("ZDOTDIR", home)
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "daemon", "config"))
+			config := filepath.Join(home, ".config", "fish")
+			write := func(path, content string) {
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+				require.NoError(t, os.WriteFile(path, []byte(content), 0600))
+			}
+			switch name {
+			case "bash":
+				write(filepath.Join(home, ".bash_profile"), "[[ $- == *i* ]] && shopt -q login_shell && echo loaded-$TERM")
+			case "zsh":
+				write(filepath.Join(home, ".zshrc"), "[[ -o login && -o interactive ]] && echo loaded-$TERM")
+			case "fish":
+				write(filepath.Join(config, "conf.d", "test.fish"), "set -g confd_loaded yes")
+				write(filepath.Join(config, "functions", "test_marker.fish"), "function test_marker; echo loaded-$TERM; end")
+				seed := exec.Command(shell, "-c", "set -U camber_profile_test ok")
+				seed.Env = append(os.Environ(), "XDG_CONFIG_HOME="+filepath.Dir(config))
+				require.NoError(t, seed.Run())
+				write(filepath.Join(config, "config.fish"), "if status is-interactive; and status is-login; and test \"$confd_loaded\" = yes; and test \"$camber_profile_test\" = ok; test_marker; end")
+			}
+			rec := newNotifyRecorder()
+			m := NewManager(rec.notify)
+			defer m.Close()
+			m.ConfigureDaemon(map[string]string{"XDG_CONFIG_HOME": ""}, shell)
+			tab, err := m.Create("remote:test", methods.RemoteTerminalCreateParams{Cwd: home})
+			require.NoError(t, err)
+			waitFor(t, func() bool { return strings.Contains(rec.output(tab.ID), "loaded-xterm-256color") })
+		})
+	}
 }

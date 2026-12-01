@@ -92,6 +92,7 @@ go_test(
     srcs = [
         "config_test.go",
         "control_tools_test.go",
+        "daemon_overview_test.go",
         "daemon_profile_test.go",
         "conversation_test.go",
         "conversation_primary_test.go",

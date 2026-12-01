@@ -180,7 +180,11 @@ func (h *Handler) ownedLoadAttempt(ctx context.Context, client *acpClient, conn 
 		retry := replied && ctx.Err() == nil && errors.As(err, &rpcErr)
 		if retry {
 			data, _ := rpcErr.Data.(map[string]any)
-			retry = data["code"] != "SESSION_ACTIVE" && data["code"] != "CONVERSATION_BUSY"
+			if p.Restore && rpcErr.Code == -32002 && data["sessionId"] == session {
+				retry = false
+			} else {
+				retry = data["code"] != "SESSION_ACTIVE" && data["code"] != "CONVERSATION_BUSY"
+			}
 		}
 		return nil, retry, preserveACPError("owned "+method, err)
 	}

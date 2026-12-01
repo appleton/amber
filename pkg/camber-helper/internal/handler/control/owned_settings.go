@@ -184,6 +184,9 @@ func (d *OwnedSettings) withSettingTarget(ctx context.Context, c methods.Convers
 	}
 	defer r.release()
 	t, err := d.targetLocked(ctx, c.ConversationID, leg, caller)
+	if err != nil && method == "configure" {
+		t, err = d.recoverMissingConfigTargetLocked(ctx, c.ConversationID, leg, caller, err)
+	}
 	if err != nil {
 		var refusal *jsonrpc2.WireError
 		if errors.As(err, &refusal) {
@@ -205,6 +208,57 @@ func (d *OwnedSettings) withSettingTarget(ctx context.Context, c methods.Convers
 	}
 	return dispatch(&r, t)
 }
+
+// A missing session can be replaced only for the exact previously authorized
+// leg, before the conversation has prompt history. The replacement transaction
+// checks the same log head again before publishing the successor.
+func (d *OwnedSettings) recoverMissingConfigTargetLocked(ctx context.Context, id, leg, caller string, cause error) (settingTarget, error) {
+	var t settingTarget
+	var rpc *jsonrpc2.WireError
+	if !errors.As(cause, &rpc) || rpc.Code != -32002 || rpc.Data == nil {
+		return t, cause
+	}
+	var missing struct {
+		SessionID string `json:"sessionId"`
+	}
+	if json.Unmarshal(*rpc.Data, &missing) != nil || missing.SessionID == "" {
+		return t, cause
+	}
+	b, _, err := d.s.nav.OwnedImportBinding(ctx, id)
+	if err != nil {
+		return t, err
+	}
+	if b == nil || b.LegID != leg || b.SessionID != missing.SessionID {
+		return t, cause
+	}
+	var prior methods.ConversationOpenResult
+	if err = d.s.nav.ReadControlState(ctx, "ownedOpen/"+id, &prior); err != nil {
+		return t, err
+	}
+	if prior.ReadOnly || prior.State.HistoryState != "empty" {
+		return t, cause
+	}
+	var head int64
+	var prompted bool
+	err = d.s.nav.ReadOwnedBinding(ctx, id, func(_ *acpnav.OwnedTx, tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `SELECT coalesce(max(seq),0),coalesce(max(kind IN ('turnStarted','turnEnded','userMessage','legacyLeg','historyRebased')),0) FROM conversation_events WHERE conversation_id=?`, id).Scan(&head, &prompted)
+	})
+	if err != nil {
+		return t, err
+	}
+	if prompted {
+		return t, cause
+	}
+	v, err := d.s.view(ctx, id)
+	if err != nil {
+		return t, err
+	}
+	if _, err = d.rebindEmptySessionLocked(ctx, v, *b, head, caller); err != nil {
+		return t, err
+	}
+	return d.targetLocked(ctx, id, "", caller)
+}
+
 func (d *OwnedSettings) settleSetting(ctx context.Context, r *ownedReceipt, method string, apply func() (settingsProjection, error)) (methods.ConversationAck, error) {
 	c := r.command
 	err := d.s.nav.OwnedWrite(ctx, c.ConversationID, r.savePending)
@@ -290,7 +344,7 @@ func (d *OwnedSettings) configure(ctx context.Context, p methods.ConversationCon
 		if agentState.generation.Load() != epoch || !d.isWarm(v.ID, t.open.Binding.ConversationBindingIdentity) {
 			return nil, errors.New("agent restarted during configure")
 		}
-		config := methods.ConversationConfigState{LegID: p.ExpectedLeg, RequestID: &p.CommandID, AvailableCommands: []methods.ConversationAvailableCommand{}, Options: []methods.ConversationConfigOption{}}
+		config := methods.ConversationConfigState{LegID: t.open.Binding.LegID, RequestID: &p.CommandID, AvailableCommands: []methods.ConversationAvailableCommand{}, Options: []methods.ConversationConfigOption{}}
 		if len(v.ConfigOptions) > 0 {
 			if err := json.Unmarshal(v.ConfigOptions, &config.Options); err != nil {
 				return nil, err

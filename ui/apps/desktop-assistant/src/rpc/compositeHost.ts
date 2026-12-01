@@ -128,10 +128,9 @@ export class CompositeHost {
   async watch(root: string) {
     let pending = this.watches.get(root);
     if (!pending) {
-      pending = this.remote.request(prefix + "watch", { root }).catch((error) => {
-        if (this.watches.get(root) === pending) this.watches.delete(root);
-        throw error;
-      });
+      pending = this.remote
+        .request(prefix + "watch", { root })
+        .catch((error) => this.local.reportError(error));
       this.watches.set(root, pending);
     }
     await pending;
