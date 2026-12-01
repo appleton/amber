@@ -277,12 +277,11 @@
   const acp = getACPContext();
   const registry = getACPAgentRegistryRepo();
   const projects = getACPProjectRepo();
-  const conversations = getACPConversationRepo();
   const desktopChatSession = setACPChatSessionScope(
     acp,
     () => activeConversationId,
     (id) => onActiveConversationIdChange?.(id),
-    conversations,
+    getACPConversationRepo(),
     () => toolActivityFrom($appState),
   );
   setSubagentTranscriptNavigation({ open: openDesktopSubagentTranscript });
@@ -564,10 +563,7 @@
   let activeSession = $derived(acp.getSessionByConversationId(activeConversationId));
   let filesRootPath = $derived(
     ($appState.environment.isRemote && activeSession?.cwd) ||
-      activeSession?.sessionInfo?.cwd ||
-      activeSession?.pendingCwd ||
-      activeSession?.cwd ||
-      "",
+      (activeSession?.sessionInfo?.cwd ?? activeSession?.pendingCwd ?? activeSession?.cwd ?? ""),
   );
   // The GitHub panel only needs the worktree path, not a loaded ACP session, so
   // fall back to terminalWorktreePath (the workspace root, resolved from the
@@ -591,14 +587,7 @@
         ? "Camber Local"
         : (agent?.name ?? agentServer),
   );
-  let chatTabTitle = $derived.by(() => {
-    if ($appState.environment.isRemote && activeSession?.sessionId) {
-      const row = conversations.sessions.find((s) => s.id === activeConversationId);
-      const title = row?.nickname || activeSession.sessionInfo?.title || row?.title;
-      if (title && title !== "New conversation") return title;
-    }
-    return `Chatting with ${agentName}`;
-  });
+  let chatTabTitle = $derived(`Chatting with ${agentName}`);
   let chatTabIconUrl = $derived(agentPickerIconUrl(registry, agentServer));
   let chatTabIconProps = $derived(agentPickerIconProps(registry, agentServer));
   let chatTabStatus = $derived.by(() => {

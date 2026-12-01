@@ -60,7 +60,6 @@ function openRemoteServers() {
       throw error;
     });
 }
-window.addEventListener("camber:open-remote-server", openRemoteServers);
 if (isTauri()) {
   void getCurrentWebviewWindow().listen("camber:open-remote-server", openRemoteServers);
 }

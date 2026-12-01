@@ -1856,10 +1856,12 @@ EOF
         expect.any(String),
         { fresh: true },
       );
+      expect(screen.getByRole("button", { name: "I'm logged in" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Check login" })).toBeNull();
       expect(sessionRepo.agents.authenticate).not.toHaveBeenCalled();
     },
   );
-  it("routes the raw ChatGPT method into device login and keeps launch failures in the panel", async () => {
+  it("routes the raw ChatGPT method into device login and keeps the sign-in button on launch failure", async () => {
     appState.update((s) => ({ ...s, environment: { ...s.environment, isRemote: true } }));
     hostMessageSender.mockImplementation(async (method: string) => {
       if (method === "createAssistantTerminal") throw new Error("login executable unavailable");
@@ -1874,7 +1876,13 @@ EOF
     });
     render(Harness, { props: { sessionRepo, conversationRepo: makeConversationRepo() } });
     await fireEvent.click(screen.getByRole("button", { name: "ChatGPT" }));
-    expect(await screen.findByText("login executable unavailable")).toBeVisible();
+    await waitFor(() =>
+      expect(hostMessageSender).toHaveBeenCalledWith("showInfoMessage", [
+        "login executable unavailable",
+        expect.anything(),
+      ]),
+    );
+    expect(screen.getByRole("button", { name: "ChatGPT" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "I'm logged in" })).toBeNull();
     expect(sessionRepo.agents.authenticate).not.toHaveBeenCalled();
   });

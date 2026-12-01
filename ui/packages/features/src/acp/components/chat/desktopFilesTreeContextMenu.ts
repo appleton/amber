@@ -1,3 +1,4 @@
+import { IN_APP_FILE_OPENER_ID } from "../sidebar/desktopConversationSearchFileOpen";
 import type { DesktopContextMenuSpecItem } from "./desktopContextMenu";
 import type {
   DesktopFileTreeContextMenuAction,
@@ -63,9 +64,11 @@ export type DesktopFileTreeContextMenuSpecItem =
 export function buildDesktopFileTreeContextMenuSpec(
   request: DesktopFileTreeContextMenuRequest,
   pasteboardHasFiles: boolean,
+  remote = false,
 ): DesktopFileTreeContextMenuSpecItem[] {
   if (request.item.changesContext) {
-    return buildChangesListContextMenuSpec(request, request.item.changesContext);
+    const items = buildChangesListContextMenuSpec(request, request.item.changesContext);
+    return remote ? remoteFileMenu(items) : items;
   }
   const openers = request.item.kind === "file" ? request.fileOpeners : request.desktopOpeners;
 
@@ -150,7 +153,24 @@ export function buildDesktopFileTreeContextMenuSpec(
     },
   );
 
-  return items;
+  return remote ? remoteFileMenu(items) : items;
+}
+
+function remoteFileMenu(
+  items: DesktopFileTreeContextMenuSpecItem[],
+): DesktopFileTreeContextMenuSpecItem[] {
+  return items.map((item) => {
+    if (item.kind === "submenu") {
+      const openers = item.items.filter(
+        (opener) => opener.kind === "action" && opener.openerId === IN_APP_FILE_OPENER_ID,
+      );
+      return { ...item, items: openers, enabled: item.enabled && openers.length > 0 };
+    }
+    if (item.kind === "action" && ["cut", "copy", "revealInFinder"].includes(item.action)) {
+      return { ...item, enabled: false };
+    }
+    return item;
+  });
 }
 
 /**

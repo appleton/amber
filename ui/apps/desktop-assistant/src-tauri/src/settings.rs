@@ -839,15 +839,19 @@ fn prepend_navigation_menu_items<R: Runtime>(
 
 #[tauri::command]
 pub fn set_navigation_menu_enabled(
-    app_handle: AppHandle,
+    window: tauri::WebviewWindow,
     back_enabled: bool,
     forward_enabled: bool,
 ) -> Result<(), String> {
-    let Some(menu) = app_handle.menu() else {
+    let Some(menu) = window.app_handle().menu() else {
         return Ok(());
     };
 
     for (id, enabled) in [
+        (
+            OPEN_IN_IDE_MENU_ID,
+            !crate::remote::is_remote(window.label()),
+        ),
         (NAVIGATE_BACK_MENU_ID, back_enabled),
         (NAVIGATE_FORWARD_MENU_ID, forward_enabled),
     ] {

@@ -1,4 +1,6 @@
 import type { ImageFileData } from "@camber/rpc";
+import { get } from "svelte/store";
+import { appState } from "../../hostAdapter";
 import type { DesktopContextMenuSpecItem } from "./desktopContextMenu";
 import type { DesktopImageAttachmentEventDetail } from "./desktopFilePromptChip";
 import {
@@ -55,8 +57,9 @@ export function buildDesktopImageContextMenuItems(
     ];
   }
 
+  const remote = get(appState).environment.isRemote;
   const [openIn] = fileTreeSpecToGenericSpec([
-    buildOpenInContextMenuSpec(state.fileOpeners, state.currentOpenerId),
+    buildOpenInContextMenuSpec(remote ? [] : state.fileOpeners, state.currentOpenerId),
   ]);
 
   return [
@@ -65,6 +68,7 @@ export function buildDesktopImageContextMenuItems(
       kind: "action",
       id: "revealInFinder",
       label: "Reveal In Finder",
+      ...(remote && { enabled: false }),
       accelerator: "Cmd+Alt+R",
     },
     { kind: "action", id: "addImageToChat", label: "Add Image to Chat" },

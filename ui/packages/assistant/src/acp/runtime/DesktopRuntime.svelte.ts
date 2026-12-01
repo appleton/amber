@@ -754,6 +754,7 @@ export class DesktopRuntime {
   };
 
   handleOpenInIde = () => {
+    if (this.#appStateSnapshot.environment.isRemote) return;
     const path = this.#currentACPWorkspaceFolders[0]?.path ?? this.#currentConversationCwd;
     if (!path) return;
     const openerId = resolveDesktopOpenTargetOpenerId(

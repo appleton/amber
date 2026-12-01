@@ -138,14 +138,12 @@
   }
 </script>
 
-{#if !$appState.environment.isRemote}
-  <DesktopOpenTargetButton
-    {compact}
-    value={desktopFileOpenerId}
-    {targetKind}
-    openers={desktopOpeners}
-    {disabled}
-    {hasDesktopInstanceColor}
-    onOpen={openDesktopTarget}
-  />
-{/if}
+<DesktopOpenTargetButton
+  {compact}
+  value={desktopFileOpenerId}
+  {targetKind}
+  openers={desktopOpeners}
+  {disabled}
+  {hasDesktopInstanceColor}
+  onOpen={openDesktopTarget}
+/>

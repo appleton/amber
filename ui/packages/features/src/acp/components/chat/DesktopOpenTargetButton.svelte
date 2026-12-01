@@ -126,7 +126,7 @@
 
 <svelte:window onpointerdown={closeOnOutsidePointerDown} onkeydown={closeOnEscape} />
 
-<div bind:this={container} class="relative shrink-0">
+<div bind:this={container} class="relative shrink-0" hidden={$appState.environment.isRemote}>
   <div class={[buttonTone, "flex shrink-0 items-center rounded-[6px]"]}>
     <button
       type="button"

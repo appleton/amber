@@ -81,7 +81,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     }
   });
 
-  it("updates a remote chat tab when its first derived title arrives", async () => {
+  it("keeps the standard chat tab label when a remote conversation title changes", async () => {
     const previous = get(appState);
     try {
       appState.set({ ...previous, environment: { ...previous.environment, isRemote: true } });
@@ -89,7 +89,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
       const view = render(Harness, { props: { events: [], splitsCache } });
       expect(await screen.findByRole("tab", { name: "Chatting with Claude" })).toBeInTheDocument();
       await view.rerender({ title: "Review the build" });
-      expect(await screen.findByRole("tab", { name: "Review the build" })).toBeInTheDocument();
+      expect(await screen.findByRole("tab", { name: "Chatting with Claude" })).toBeInTheDocument();
     } finally {
       appState.set(previous);
     }

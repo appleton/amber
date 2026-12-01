@@ -17,7 +17,6 @@
     relativePath: string;
     kind: "directory" | "file";
     gitIgnored: boolean;
-    inaccessible?: boolean;
   }
 
   interface DesktopFileTreeChangedPayload {
@@ -148,7 +147,7 @@
   import { basename, dirname, normalize, relative } from "@camber/lib/path";
   import { InfoMessageType } from "@camber/rpc";
   import { appState } from "../../hostAdapter";
-  import { createHelperApiClient, rpc, type RPCClient } from "../../hostRpc";
+  import { rpc, type RPCClient } from "../../hostRpc";
   import {
     performDesktopFilesTreeAction,
     type DesktopFileTreeContextMenuActionPayload,
@@ -210,9 +209,7 @@
       line?: number,
       column?: number,
     ): Promise<void>;
-    showDesktopFileTreeContextMenu(
-      request: DesktopFileTreeContextMenuRequest & { canMove?: boolean },
-    ): Promise<"move" | void>;
+    showDesktopFileTreeContextMenu(request: DesktopFileTreeContextMenuRequest): Promise<void>;
     revealPathInFinder(path: string): Promise<void>;
     writeFileUrlToPasteboard(path: string, operation: "copy" | "cut"): Promise<void>;
     pasteFilesIntoDirectory(destination: string): Promise<unknown>;
@@ -229,47 +226,6 @@
   let { rootPath, cacheKey, openTerminal, active }: Props = $props();
 
   const desktopRpc = rpc as DesktopFilesRPC;
-  let editDialog = $state<HTMLDialogElement>();
-  let editPath = $state("");
-  let editError = $state("");
-  let editBusy = $state(false);
-  let operation = $state<{ kind: "file" | "directory" | "move"; root: string; source?: string }>();
-  function editEntry(kind: "file" | "directory" | "move", source?: string) {
-    operation = { kind, root: rootPath, source };
-    editPath = source || "";
-    editError = "";
-    editDialog?.showModal();
-    editDialog?.querySelector("input")?.select();
-  }
-  async function saveEntry(event: SubmitEvent) {
-    event.preventDefault();
-    if (!operation || editBusy) return;
-    const { kind, root, source } = operation;
-    editBusy = true;
-    editError = "";
-    try {
-      const helper = createHelperApiClient();
-      if (kind === "move")
-        await helper.jsonrpcCall("camber/workspaceFiles/move", {
-          root,
-          path: source,
-          destination: editPath,
-        });
-      else
-        await helper.jsonrpcCall("camber/workspaceFiles/create", {
-          root,
-          path: editPath,
-          directory: kind === "directory",
-        });
-      editDialog?.close();
-      if (rootPath === root) await reloadTree();
-    } catch (error) {
-      editError = getUnknownErrorMessage(error);
-    } finally {
-      editBusy = false;
-    }
-  }
-
   const languages = getLanguages();
   const theme = getThemeContext();
   const DESKTOP_SETTINGS_CHANGED_EVENT = "camber:desktop-settings-changed";
@@ -821,7 +777,7 @@
 
       const path = row.dataset.itemPath ?? "";
       const entry = entriesByRelativePath.get(path);
-      if (!entry || entry.inaccessible) return;
+      if (!entry) return;
 
       if (row.dataset.itemType === "file") {
         const mouseEvent = event instanceof MouseEvent ? event : undefined;
@@ -1609,15 +1565,13 @@
   }
 
   async function showContextMenu(entry: DesktopFileTreeEntry, event: MouseEvent) {
-    const root = rootPath;
     const requestId = crypto.randomUUID();
     pendingContextMenuEntries.set(requestId, entry);
     window.setTimeout(() => pendingContextMenuEntries.delete(requestId), 30_000);
 
     try {
-      const selected = await desktopRpc.showDesktopFileTreeContextMenu({
+      await desktopRpc.showDesktopFileTreeContextMenu({
         requestId,
-        canMove: $appState.environment.isRemote,
         item: {
           kind: entry.kind,
           hasGitChanges: entryHasGitChanges(entry),
@@ -1630,10 +1584,6 @@
         fileOpeners: desktopFileContextMenuOpeners,
         desktopOpeners: desktopContextMenuOpeners,
       });
-      if (selected === "move" && root === rootPath) {
-        pendingContextMenuEntries.delete(requestId);
-        editEntry("move", entry.relativePath.replace(/\/$/, ""));
-      }
     } catch (error) {
       pendingContextMenuEntries.delete(requestId);
       desktopRpc.showInfoMessage(
@@ -1901,50 +1851,6 @@
       optionWidth={78}
       data-tauri-drag-region="false"
     />
-  {/if}
-
-  {#if canLoad && $appState.environment.isRemote && viewMode === "tree"}
-    <div class="flex gap-3 px-3 py-1 text-xs">
-      <button type="button" onclick={() => editEntry("file")}>New file…</button>
-      <button type="button" onclick={() => editEntry("directory")}>New folder…</button>
-    </div>
-    {#if fileTree?.entries.some((entry) => entry.inaccessible)}
-      <details class="px-3 text-xs">
-        <summary>Inaccessible entries</summary>
-        <ul>
-          {#each fileTree.entries.filter((entry) => entry.inaccessible) as entry (entry.relativePath)}
-            <li>{entry.relativePath}</li>
-          {/each}
-        </ul>
-      </details>
-    {/if}
-    <dialog
-      bind:this={editDialog}
-      class="bg-psx-panel text-psx-foreground-primary m-auto rounded-lg p-4 shadow-lg backdrop:bg-black/40"
-    >
-      <form onsubmit={saveEntry} class="flex min-w-72 flex-col gap-3">
-        <h2>
-          {operation?.kind === "move"
-            ? "Rename or move"
-            : operation?.kind === "directory"
-              ? "New folder"
-              : "New file"}
-        </h2>
-        <label class="flex flex-col gap-1 text-xs"
-          >Path relative to {operation?.root}
-          <input class="rounded border p-2" bind:value={editPath} required spellcheck="false" />
-        </label>
-        {#if editError}<p role="alert">{editError}</p>{/if}
-        <div class="flex justify-end gap-3">
-          <button type="button" disabled={editBusy} onclick={() => editDialog?.close()}
-            >Cancel</button
-          >
-          <button type="submit" disabled={editBusy}
-            >{operation?.kind === "move" ? "Move" : "Create"}</button
-          >
-        </div>
-      </form>
-    </dialog>
   {/if}
 
   <!-- The two views cross-fade sequentially (out first, in second). Both

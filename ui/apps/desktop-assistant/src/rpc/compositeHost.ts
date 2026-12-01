@@ -74,7 +74,7 @@ export const desktopRoutes = {
   showNativeConfirmDialog: "presentation",
   showNativeErrorDialog: "presentation",
   fileUrlPasteboardHasFiles: "presentation",
-  revealPathInFinder: "workspace",
+  revealPathInFinder: "unavailable",
   writeFileUrlToPasteboard: "unavailable",
   trashPath: "workspace",
   pasteFilesIntoDirectory: "workspace",
@@ -169,11 +169,19 @@ export class CompositeHost {
     return { root, path: path.slice(root === "/" ? 1 : root.length + 1) };
   }
   async tree(root: string, path: string, includeGitIgnored: boolean) {
-    return (await this.remote.request(prefix + "list", {
+    const tree = (await this.remote.request(prefix + "list", {
       root,
       path,
       includeGitIgnored,
     })) as DesktopFileTree;
+    // The native tree defers every directory, including ones whose contents
+    // cannot be read. An expansion attempts its own list and handles the error.
+    return {
+      ...tree,
+      deferredDirectories: tree.entries
+        .filter((entry) => entry.kind === "directory")
+        .map((entry) => entry.relativePath),
+    };
   }
   private async pickFolder() {
     let root = this.remote.homeDirectory || "/";
@@ -318,9 +326,10 @@ export class CompositeHost {
       }
       case "openPathWithOpener":
       case "openFile":
-      case "openImageFile":
-      case "revealPathInFinder": {
+      case "openImageFile": {
         if (typeof path !== "string") throw new RemoteActionUnavailable(method);
+        if (method === "openPathWithOpener" && args[1] !== "poolside")
+          throw new RemoteActionUnavailable(method);
         const i = method === "openPathWithOpener" ? 2 : 1;
         window.dispatchEvent(
           new CustomEvent("camber:desktop-open-file-tab", {

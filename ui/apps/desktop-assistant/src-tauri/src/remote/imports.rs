@@ -60,11 +60,31 @@ pub async fn take_dropped_file_contents(
         .map_err(|_| "File import interrupted")?
 }
 const FILE_LIMIT: u64 = 20 * 1024 * 1024;
+const BATCH_LIMIT: u64 = 2 * FILE_LIMIT;
+const MAX_FILES: usize = 128;
+
+// Checking menu availability must not read file contents. The import itself
+// rechecks limits against the opened file in case the clipboard or file changed.
+pub(crate) fn can_import(paths: &[PathBuf]) -> bool {
+    let mut remaining = BATCH_LIMIT;
+    (1..=MAX_FILES).contains(&paths.len())
+        && paths.iter().all(|path| {
+            let Ok(metadata) = path.symlink_metadata() else {
+                return false;
+            };
+            if !metadata.is_file() || metadata.len() > FILE_LIMIT.min(remaining) {
+                return false;
+            }
+            remaining -= metadata.len();
+            path.file_name().and_then(|name| name.to_str()).is_some()
+        })
+}
+
 fn read(paths: Vec<PathBuf>) -> Result<Vec<ImportedFile>, String> {
-    if paths.is_empty() || paths.len() > 128 {
+    if paths.is_empty() || paths.len() > MAX_FILES {
         return Err("Select between 1 and 128 regular files".into());
     }
-    let mut remaining = 2 * FILE_LIMIT;
+    let mut remaining = BATCH_LIMIT;
     let mut files = Vec::new();
     for path in paths {
         let name = path
@@ -117,6 +137,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("image.png");
         std::fs::write(&path, b"fixture").unwrap();
+        assert!(can_import(std::slice::from_ref(&path)));
+        assert!(!can_import(&[dir.path().into()]));
         let file = read(vec![path.clone()]).unwrap().remove(0);
         assert_eq!(file.name, "image.png");
         assert_eq!(file.mime_type, "image/png");
@@ -126,12 +148,14 @@ mod tests {
         {
             let link = dir.path().join("link");
             std::os::unix::fs::symlink(&path, &link).unwrap();
+            assert!(!can_import(std::slice::from_ref(&link)));
             assert!(read(vec![link]).is_err());
         }
         std::fs::File::create(&path)
             .unwrap()
             .set_len(FILE_LIMIT + 1)
             .unwrap();
+        assert!(!can_import(std::slice::from_ref(&path)));
         assert!(read(vec![path]).is_err());
     }
 }

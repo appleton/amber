@@ -10,7 +10,6 @@
     agentServer: string;
     agent: ACPRegistryAgent | null;
     methods: ACPAuthMethod[];
-    hint?: string;
     inProgress: boolean;
     pendingTerminalAuthMethodId: string | null;
     /**
@@ -33,7 +32,6 @@
     agentServer,
     agent,
     methods,
-    hint,
     inProgress,
     pendingTerminalAuthMethodId,
     attemptedMethodId = null,
@@ -75,14 +73,7 @@
       </h2>
     </div>
 
-    {#if methods.length === 0 && hint && onConfirmLoggedIn}
-      <button
-        type="button"
-        class="shrink-0 self-center text-xs underline"
-        disabled={confirmInProgress}
-        onclick={onConfirmLoggedIn}>Check login</button
-      >
-    {:else if methods.length > 0 && attemptedMethodId !== null}
+    {#if methods.length > 0 && attemptedMethodId !== null}
       <!-- A login attempt is underway outside the panel; let the user confirm
            completion (re-verified with a probe) or fall back to the buttons. -->
       <div class="flex shrink-0 flex-wrap items-center justify-end gap-2 self-center">
@@ -158,9 +149,7 @@
   <!-- Method descriptions are not rendered here: each action button carries its
        method's description as a hover title, and the terminal flow shows the
        command itself, so a visible restatement is noise. -->
-  {#if hint}
-    <p class="text-psx-foreground-secondary mt-3 select-text text-xs">{hint}</p>
-  {:else if methods.length === 0}
+  {#if methods.length === 0}
     <p class="text-psx-foreground-secondary mt-3 text-xs">
       The agent did not advertise any authentication methods. Check its documentation for setup
       instructions.

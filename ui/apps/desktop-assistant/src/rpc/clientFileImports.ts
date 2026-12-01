@@ -2,6 +2,7 @@
 // paths from the most recent OS drop into this window. These are client-side
 // user gestures. Workspace RPC never receives a path from the Mac.
 import type { TauriDragDropCallbacks } from "@camber/assistant/tauri-drag-drop";
+import { INFO_MESSAGE_EVENT, InfoMessageType } from "@camber/rpc";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
@@ -41,9 +42,14 @@ export function remoteDragDropSubscriber(callbacks: TauriDragDropCallbacks) {
       );
       if (!consumed) throw new Error("Select a conversation before dropping files");
     } catch (error) {
-      await invoke("show_error_dialog", {
-        request: { title: "File attachment failed", message: String(error) },
-      });
+      window.dispatchEvent(
+        new CustomEvent(INFO_MESSAGE_EVENT, {
+          detail: {
+            message: `File attachment failed: ${String(error)}`,
+            type: InfoMessageType.error,
+          },
+        }),
+      );
     }
   });
 }

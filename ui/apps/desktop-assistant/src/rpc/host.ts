@@ -241,7 +241,6 @@ export interface DesktopFileTreeContextMenuActionPayload {
 }
 
 export interface DesktopFileTreeContextMenuRequest {
-  canMove?: boolean;
   requestId: string;
   item: {
     kind: DesktopFileTreeEntry["kind"];
@@ -729,9 +728,7 @@ export class DesktopHost {
     await openAssistantConfigWithOpener(openerId);
   }
 
-  async showDesktopFileTreeContextMenu(
-    request: DesktopFileTreeContextMenuRequest,
-  ): Promise<"move" | void> {
+  async showDesktopFileTreeContextMenu(request: DesktopFileTreeContextMenuRequest): Promise<void> {
     return await showDesktopFileTreeContextMenu(request);
   }
 
@@ -1525,27 +1522,17 @@ function tauriMenuItemsForDesktopSystemContextMenu(
 
 export async function showDesktopFileTreeContextMenu(
   request: DesktopFileTreeContextMenuRequest,
-): Promise<"move" | void> {
+): Promise<void> {
   const pasteboardHasFiles = desktopFileTreeContextMenuNeedsPasteboard(request)
     ? await fileUrlPasteboardHasFiles()
     : false;
-  const fileTreeSpec = buildDesktopFileTreeContextMenuSpec(request, pasteboardHasFiles);
-  const genericItems = fileTreeSpecToGenericSpec(
-    remoteWorkspace
-      ? fileTreeSpec.filter(
-          (item) =>
-            item.kind !== "submenu" &&
-            !(
-              item.kind === "action" &&
-              ["cut", "copy", "openWith", "revealInFinder"].includes(item.action)
-            ),
-        )
-      : fileTreeSpec,
+  const fileTreeSpec = buildDesktopFileTreeContextMenuSpec(
+    request,
+    pasteboardHasFiles,
+    Boolean(remoteWorkspace),
   );
+  const genericItems = fileTreeSpecToGenericSpec(fileTreeSpec);
 
-  if (remoteWorkspace && request.canMove) {
-    genericItems.push({ kind: "action", id: "move", label: "Rename or Move…" });
-  }
   const selected = await showDesktopContextMenu({
     position: request.position,
     // This path builds its request directly (it does not go through the
@@ -1554,7 +1541,6 @@ export async function showDesktopFileTreeContextMenu(
     items: genericItems,
   });
   if (selected === null) return;
-  if (selected === "move" && remoteWorkspace && request.canMove) return "move";
 
   const decoded = decodeFileTreeActionId(selected);
   window.dispatchEvent(

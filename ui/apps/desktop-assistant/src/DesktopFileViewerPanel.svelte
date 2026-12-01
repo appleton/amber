@@ -4,6 +4,7 @@
   import Icon from "@camber/components/icon";
   import { MarkdownBlock } from "@camber/components/markdown";
   import {
+    appState,
     buildDesktopImageContextMenuItems,
     DESKTOP_GIT_CHANGED_EVENT,
     DESKTOP_OPEN_DIFF_TAB_EVENT,
@@ -363,7 +364,13 @@
         <Icon name="diff" size={14} aria-hidden="true" />
       </button>
     </Tooltip>
-    <Tooltip text="Open in external editor" placement="bottom" gutter={6} openDelay={300}>
+    <Tooltip
+      class={$appState.environment.isRemote ? "hidden!" : undefined}
+      text="Open in external editor"
+      placement="bottom"
+      gutter={6}
+      openDelay={300}
+    >
       <button
         type="button"
         class="desktop-file-viewer-action"

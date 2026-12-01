@@ -401,7 +401,9 @@ it("routes viewer imports through the window helper and keeps exports on the Mac
   await readTextFile("/project/.config/nvim/init.lua", "/project");
   const event = vi.fn();
   window.addEventListener("camber:desktop-open-file-tab", event, { once: true });
-  await openPathWithOpener("/identical/file.txt", "default");
+  await expect(openPathWithOpener("/identical/file.txt", "default")).rejects.toThrow("unavailable");
+  expect(event).not.toHaveBeenCalled();
+  await openPathWithOpener("/identical/file.txt", "poolside");
   expect(event).toHaveBeenCalledOnce();
   expect(await host.handleHostRequest("saveTextFile", [{ contents: "export" }])).toBe(
     "/client/export.txt",

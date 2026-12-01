@@ -298,8 +298,6 @@
   // While set, the auth panel swaps the login buttons for "I'm logged in" /
   // "Try again": external flows finish outside the app, so the user confirms
   // completion manually and we re-verify with a fresh config probe.
-  let remoteAuthMessage = $state<Record<string, string>>({});
-  let loginTabByAgent = $state<Record<string, string>>({});
   let attemptedAuthMethodByAgent = $state<Record<string, string>>({});
   let authConfirmInProgressFor = $state<Record<string, true>>({});
   const terminalAuthPollControllers = new Map<string, AbortController>();
@@ -1028,17 +1026,6 @@
     );
   }
 
-  function loginHint(agent: string) {
-    const exit = assistantTerminals.tabs.find((tab) => tab.id === loginTabByAgent[agent])?.exitCode;
-    if (exit)
-      return `The server login command exited with status ${exit}. Check the terminal output and try again.`;
-    return (
-      ($appState.environment.isRemote && acp.agents.nonSessionErrorFor(agent)?.message) ||
-      remoteAuthMessage[agent] ||
-      acp.agents.authHintFor?.[agent]
-    );
-  }
-
   async function handleAuthenticate(methodId: string) {
     const agentServer = chatSession.activeAgentServer;
     const method = acp.agents
@@ -1049,17 +1036,9 @@
       const codex = identity === "@agentclientprotocol/codex-acp" || agentServer === "codex-acp";
       const device = codex && (methodId === "chat-gpt" || methodId === "chat-gpt-device-code");
       if (!(device || methodId === "camber-codex-device" || methodId === "camber-claude-account")) {
-        remoteAuthMessage[agentServer] = codex
-          ? "This method requires configuration on the server. Choose ChatGPT to sign in with a device code."
-          : "Complete this sign-in method on the server, then choose I'm logged in to check the result.";
-        if (!codex) {
-          attemptedAuthMethodByAgent = { ...attemptedAuthMethodByAgent, [agentServer]: methodId };
-        }
+        attemptedAuthMethodByAgent = { ...attemptedAuthMethodByAgent, [agentServer]: methodId };
         return;
       }
-      remoteAuthMessage[agentServer] = device
-        ? "ChatGPT browser login uses a callback on the server. Use the verification link and device code from the login terminal."
-        : "";
       try {
         const launched = await handleTerminalAuthenticate(
           {
@@ -1072,7 +1051,10 @@
         if (!launched) throw new Error("The server did not open a login terminal.");
         attemptedAuthMethodByAgent = { ...attemptedAuthMethodByAgent, [agentServer]: methodId };
       } catch (error) {
-        remoteAuthMessage[agentServer] = error instanceof Error ? error.message : String(error);
+        rpc.showInfoMessage(
+          error instanceof Error ? error.message : String(error),
+          InfoMessageType.error,
+        );
       }
       return;
     }
@@ -1124,8 +1106,6 @@
   // "Try again": abandon the attempted method and reshow the login buttons.
   function handleAuthTryAgain() {
     const agentServer = chatSession.activeAgentServer;
-    delete remoteAuthMessage[agentServer];
-    delete loginTabByAgent[agentServer];
     stopTerminalAuthPolling(agentServer);
     const pending = { ...pendingTerminalAuthMethodByAgent };
     delete pending[agentServer];
@@ -1236,7 +1216,6 @@
     }
     if (!tab) return false;
 
-    if (remoteLogin) loginTabByAgent[agentServer] = tab.id;
     if (!remoteLogin) {
       await delay(100);
       await assistantTerminals.write(tab.id, `${command.command.trim()}\n`);
@@ -1707,7 +1686,6 @@
             {#if !readOnlyPreview}
               {#if acp.agents.authRequiredForAgent(chatSession.activeAgentServer)}
                 <AcpAuthRequiredPanel
-                  hint={loginHint(chatSession.activeAgentServer)}
                   agentServer={chatSession.activeAgentServer}
                   agent={registry.getAgent(chatSession.activeAgentServer) ?? null}
                   methods={acp.agents.authMethodsForAgent(chatSession.activeAgentServer)}

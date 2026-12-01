@@ -14,7 +14,7 @@ const localMethods =
   );
 const unavailable =
   `handleHostRequest handleHelperRequest handleHelperNotifications setFileIconDefinitionResolver getCodeSymbols getPromptContext getContext
- getUrlContents openTerminal openAssistantConfigWithOpener fileIconDataUri writeFileUrlToPasteboard updateHelperConfig closeAcpChat`.split(
+ revealPathInFinder getUrlContents openTerminal openAssistantConfigWithOpener fileIconDataUri writeFileUrlToPasteboard updateHelperConfig closeAcpChat`.split(
     /\s+/,
   );
 const remoteCases: [string, unknown[], string][] = [
@@ -49,7 +49,7 @@ const remoteCases: [string, unknown[], string][] = [
     "camber/workspaceFiles/" + rpc,
   ]),
 ];
-const previews = ["openFile", "openPathWithOpener", "revealPathInFinder", "openImageFile"];
+const previews = ["openFile", "openPathWithOpener", "openImageFile"];
 const request = vi.fn(
   async (_name: string, _params: object): Promise<unknown> => ({
     tab: { id: "terminal" },
@@ -124,8 +124,32 @@ describe("remote window routing", () => {
   it.each(previews)("%s opens a preview", async (method) => {
     const open = vi.fn();
     window.addEventListener("camber:desktop-open-file-tab", open, { once: true });
-    await host.handleHostRequest(method, ["/server/file"]);
+    await host.handleHostRequest(
+      method,
+      method === "openPathWithOpener" ? ["/server/file", "poolside"] : ["/server/file"],
+    );
     expect(open).toHaveBeenCalledOnce();
+    expect(localCall).not.toHaveBeenCalled();
+  });
+  it("defers an unreadable server directory until expansion like the native tree", async () => {
+    request.mockResolvedValueOnce({
+      entries: [{ kind: "directory", relativePath: "private/", inaccessible: true }],
+      deferredDirectories: [],
+    });
+    await expect(
+      host.handleHostRequest("listDirectorySubtree", ["/repo", "."]),
+    ).resolves.toMatchObject({
+      deferredDirectories: ["private/"],
+    });
+    request.mockRejectedValueOnce(new Error("permission denied"));
+    await expect(
+      host.handleHostRequest("listDirectorySubtree", ["/repo", "private/"]),
+    ).rejects.toThrow("permission denied");
+  });
+  it("rejects native application openers for server paths", async () => {
+    await expect(
+      host.handleHostRequest("openPathWithOpener", ["/server/file", "default"]),
+    ).rejects.toBeInstanceOf(RemoteActionUnavailable);
     expect(localCall).not.toHaveBeenCalled();
   });
   it.each(["/home/daemon", "/projects/remote"])(

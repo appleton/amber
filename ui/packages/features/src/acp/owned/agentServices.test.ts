@@ -107,7 +107,6 @@ it("preserves auth progress, pending login, logout and uncertain results", async
   });
   await agents.refreshCachedConfig("poolside");
   expect(agents.authRequiredForAgent("poolside")).toBe(true);
-  expect(agents.authHintFor.poolside).toContain("LaunchAgent");
   service.authenticate
     .mockImplementationOnce(async ({ requestId }) => ({
       requestId,
@@ -462,7 +461,7 @@ it("discards a slow settings read after the active conversation changes", async 
   expect(repo.isLoading).toBe(false);
 });
 
-it("explains remote login and verification timeouts from the transport or provider", async () => {
+it("preserves remote login and verification errors from the transport or provider", async () => {
   const initial = get(appState);
   onTestFinished(() => appState.set(initial));
   appState.set({ ...initial, environment: { ...initial.environment, isRemote: true } });
@@ -470,7 +469,7 @@ it("explains remote login and verification timeouts from the transport or provid
   const agents = new ACPAgentRepository(service);
   service.authenticate.mockRejectedValue(new Error("context deadline exceeded"));
   await agents.authenticate("login", "poolside");
-  expect(agents.nonSessionErrorFor("poolside")?.message).toContain("retry in this window");
+  expect(agents.nonSessionErrorFor("poolside")?.message).toBe("context deadline exceeded");
   service.refreshConfig.mockResolvedValue({
     ...snapshot(2, "failed"),
     error: {
@@ -480,5 +479,8 @@ it("explains remote login and verification timeouts from the transport or provid
     },
   });
   await agents.refreshCachedConfig("poolside");
-  expect(agents.nonSessionErrorFor("poolside")?.message).toContain("retry in this window");
+  expect(agents.nonSessionErrorFor("poolside")).toMatchObject({
+    code: -32603,
+    data: { message: "context deadline exceeded" },
+  });
 });

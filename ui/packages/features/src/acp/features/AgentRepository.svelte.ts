@@ -31,7 +31,7 @@ import {
   resolveAgentServers,
 } from "../agentServers";
 import { parseAuthMethods, type ACPAuthMethod } from "../authMethods";
-import { formatACPError, normalizeACPError, type ACPSessionRepositoryError } from "../errors";
+import { normalizeACPError, type ACPSessionRepositoryError } from "../errors";
 import { appState } from "../hostAdapter";
 import type { HelperAPIClient } from "../hostRpc";
 import { mergeLocalInferenceModelConfigOptions } from "../localInferenceModelOptions";
@@ -219,14 +219,9 @@ export class ACPAgentRepository {
         state.readiness === "authenticationRequired"
       ) {
         this.markAuthRequired(agent);
-        const data = state.error?.data;
-        this.authHintFor[agent] =
-          data && typeof data === "object" && "serverLogin" in data && data.serverLogin === true
-            ? state.error?.message
-            : undefined;
         this.clearNonSessionError(agent);
       } else if (!quiet && state.error)
-        this.setNonSessionError(agent, agentLoginError(state.error));
+        this.setNonSessionError(agent, normalizeACPError(state.error));
     }
   }
 
@@ -246,7 +241,6 @@ export class ACPAgentRepository {
   pinnedConfigOptionsByAgentServer = $state.raw<Record<string, string[]>>({});
 
   // Auth state per agent.
-  authHintFor = $state<Record<string, string | undefined>>({});
   authRequiredFor = $state<Record<string, true>>({});
   authInProgressFor = $state<Record<string, true>>({});
   authUriFor = $state<Record<string, string>>({});
@@ -352,7 +346,6 @@ export class ACPAgentRepository {
 
   clearAuthRequired(agentServer: string): void {
     agentServer = normalizeAgentServerName(agentServer);
-    delete this.authHintFor[agentServer];
     if (!this.authRequiredFor[agentServer] && !this.authUriFor[agentServer]) return;
     if (this.authRequiredFor[agentServer]) {
       const next = { ...this.authRequiredFor };
@@ -376,7 +369,7 @@ export class ACPAgentRepository {
       this.clearAuthRequired(agentServer);
       this.clearNonSessionError(agentServer);
     } catch (e) {
-      this.setNonSessionError(agentServer, agentLoginError(e));
+      this.setNonSessionError(agentServer, normalizeACPError(e));
     } finally {
       const next = { ...this.authInProgressFor };
       delete next[agentServer];
@@ -398,7 +391,7 @@ export class ACPAgentRepository {
       this.clearNonSessionError(agentServer);
       return "authenticated";
     } catch (e) {
-      const error = agentLoginError(e);
+      const error = normalizeACPError(e);
       if (isAuthRequiredError(error)) {
         this.markAuthRequired(agentServer);
         this.clearNonSessionError(agentServer);
@@ -564,7 +557,6 @@ export class ACPAgentRepository {
       delete authRequiredFor[agentServer];
       delete authInProgressFor[agentServer];
       delete authUriFor[agentServer];
-      delete this.authHintFor[agentServer];
       delete configCacheByAgentServer[agentServer];
       this.userConfigSelections.delete(agentServer);
       this.userModeSelections.delete(agentServer);
@@ -1159,7 +1151,7 @@ export class ACPAgentRepository {
     } catch (error) {
       if (revision !== this.#agentRevisions.get(agentServer)) return;
       this.#markAgentConfigFailed(agentServer);
-      if (!quiet) this.setNonSessionError(agentServer, agentLoginError(error));
+      if (!quiet) this.setNonSessionError(agentServer, normalizeACPError(error));
     }
   }
 }
@@ -1199,17 +1191,4 @@ function checkAgentOperation(requestId: string, result: ConversationAgentOperati
   throw result.error
     ? normalizeACPError(result.error)
     : new Error(`Agent operation outcome: ${result.outcome}`);
-}
-
-function agentLoginError(cause: unknown) {
-  const error = normalizeACPError(cause);
-  if (
-    get(appState).environment?.isRemote &&
-    /context deadline exceeded$/i.test(formatACPError(error))
-  ) {
-    return new Error(
-      "The server agent timed out. Check the provider's login on the server, then retry in this window.",
-    );
-  }
-  return error;
 }
