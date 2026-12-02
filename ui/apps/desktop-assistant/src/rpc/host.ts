@@ -1205,13 +1205,13 @@ export async function markHelperNotificationBridgeReady(
     negotiatedStoreId = negotiated.capability.storeId;
     onNegotiated?.(negotiated.capability);
     let closed = false;
-    let bridge: PrimaryConversationBridge | undefined;
+    const binding: { bridge?: PrimaryConversationBridge } = {};
     window.addEventListener("pagehide", closeConversationDocument, { once: true });
     // Tauri binds this channel to the actual invoking webview. Its callback
     // and the native endpoint both belong to this document generation.
     let pending: HelperJsonRpcNotificationBatchEvent | undefined;
     function applyBatch(batch: HelperJsonRpcNotificationBatchEvent) {
-      const current = bridge;
+      const current = binding.bridge;
       if (!current || primaryBridge !== current) return;
       void applyPrivateBatch(batch, () => primaryBridge === current)
         .then(
@@ -1229,6 +1229,7 @@ export async function markHelperNotificationBridgeReady(
     }
     const channel = new Channel<HelperJsonRpcNotificationBatchEvent | { closed: true }>(
       (payload) => {
+        const bridge = binding.bridge;
         if ("closed" in payload) {
           closed = true;
           if (bridge) retireBridge(bridge.endpoint);
@@ -1241,10 +1242,11 @@ export async function markHelperNotificationBridgeReady(
         }
       },
     );
-    bridge = await invoke<PrimaryConversationBridge>("helper_jsonrpc_notification_bridge_ready", {
-      channel,
-      endpoint: negotiated.endpoint,
-    });
+    const bridge = await invoke<PrimaryConversationBridge>(
+      "helper_jsonrpc_notification_bridge_ready",
+      { channel, endpoint: negotiated.endpoint },
+    );
+    binding.bridge = bridge;
     if (documentRetired) {
       detachEndpoint(bridge);
       throw new Error("Conversation window has expired");

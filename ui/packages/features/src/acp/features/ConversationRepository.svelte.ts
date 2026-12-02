@@ -12,11 +12,9 @@ import type {
 } from "@camber/helperapi/schemas";
 import { failure, fromPromise, success, waiting, type AsyncState } from "@camber/lib/async-state";
 import { createContext } from "svelte";
-import { get } from "svelte/store";
 import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "../agentServers";
 import { collectSubAgentDescendants } from "../conversationDescendants";
 import { normalizeACPError, type ACPRequestError } from "../errors";
-import { appState } from "../hostAdapter";
 import {
   ACP_DESKTOP_CONVERSATIONS_EVENT,
   ACP_SESSION_CLOSE_EVENT,
@@ -33,6 +31,7 @@ import {
 } from "../navTypes";
 import { inspectProviderHistory } from "../owned/history";
 import type { OwnedOverview } from "../owned/overview";
+import { noopWindowBinding, type WindowBindingPort } from "../windowBinding";
 import { titleFromPrompt } from "./session/content";
 
 type NoSetters<T> = { readonly [K in keyof T]: T[K] };
@@ -59,7 +58,10 @@ export class ACPConversationRepositoryWriter {
     this.refreshState.status === "success" ? this.refreshState.value : [],
   );
 
-  constructor(private owned?: Pick<OwnedOverview, "snapshot" | "refresh">) {}
+  constructor(
+    private owned?: Pick<OwnedOverview, "snapshot" | "refresh">,
+    private readonly windowBinding: WindowBindingPort = noopWindowBinding,
+  ) {}
 
   async refresh({ showLoading = true }: ACPRefreshOptions = {}): Promise<void> {
     const result = await fromPromise(
@@ -169,7 +171,7 @@ export class ACPConversationRepositoryWriter {
       !draftPromptPresent &&
       session?.sessionId &&
       session.workspacePath === "CHAT" &&
-      get(appState).environment.isRemote
+      this.windowBinding.isRemote()
     ) {
       // An editor clear can arrive after the first turn binds. Keep its server-derived label.
       this.setDraftPromptPresence(conversationId, false);
@@ -497,8 +499,9 @@ export { getACPConversationContext };
 
 export function setACPConversationContext(
   owned?: Pick<OwnedOverview, "snapshot" | "refresh">,
+  windowBinding?: WindowBindingPort,
 ): ACPConversationRepositoryWriter {
-  const repo = new ACPConversationRepositoryWriter(owned);
+  const repo = new ACPConversationRepositoryWriter(owned, windowBinding);
   setACPConversationRepositoryContext(repo.publicAPI());
   return repo;
 }

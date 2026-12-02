@@ -4,8 +4,7 @@ import type {
   ACPElicitationParams,
   ConversationPendingApproval,
 } from "@camber/helperapi/schemas";
-import { normalizeAgentServerName } from "../acp/agentServers";
-import { ownedApprovalId, type OwnedOverview } from "../acp/owned/overview";
+import { normalizeAgentServerName, ownedApprovalId, type OwnedOverview } from "../acp";
 import type { FieldValue } from "./types";
 
 interface PendingElicitation {

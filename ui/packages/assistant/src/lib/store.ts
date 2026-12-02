@@ -22,6 +22,7 @@ export interface Capabilities {
 }
 
 export interface Environment {
+  isRemote?: boolean;
   assistantEnv: "development" | "test" | "production";
   assistantHost: string;
   assistantProduct?: string;

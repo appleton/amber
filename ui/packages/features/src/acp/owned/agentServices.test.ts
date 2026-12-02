@@ -462,11 +462,8 @@ it("discards a slow settings read after the active conversation changes", async 
 });
 
 it("preserves remote login and verification errors from the transport or provider", async () => {
-  const initial = get(appState);
-  onTestFinished(() => appState.set(initial));
-  appState.set({ ...initial, environment: { ...initial.environment, isRemote: true } });
   const service = port();
-  const agents = new ACPAgentRepository(service);
+  const agents = new ACPAgentRepository(service, undefined, { isRemote: () => true });
   service.authenticate.mockRejectedValue(new Error("context deadline exceeded"));
   await agents.authenticate("login", "poolside");
   expect(agents.nonSessionErrorFor("poolside")?.message).toBe("context deadline exceeded");

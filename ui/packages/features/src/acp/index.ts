@@ -316,6 +316,7 @@ export type {
   ACPNavProjectSettings,
 } from "./navTypes";
 export type { ACPResolvedSessionInfo } from "./sessionInfo";
+export type { WindowBindingPort } from "./windowBinding";
 export { wireACPGithubSync } from "./wireACPGithubSync";
 export { wireACPSessionSync } from "./wireACPSessionSync";
 export {
@@ -340,4 +341,4 @@ export {
   type OwnedDebugTransport,
 } from "./owned/debug";
 export { createOwnedConnectionPoolHandle } from "./owned/debugReady";
-export { OWNED_OVERVIEW_DID_CHANGE, OwnedOverview } from "./owned/overview";
+export { OWNED_OVERVIEW_DID_CHANGE, OwnedOverview, ownedApprovalId } from "./owned/overview";

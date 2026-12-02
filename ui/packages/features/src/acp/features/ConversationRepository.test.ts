@@ -1,9 +1,7 @@
 import { initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
 import type { AppRemoveAgentServerOutput } from "@camber/helperapi/schemas";
-import { get } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_SERVER } from "../agentServers";
-import { appState } from "../hostAdapter";
 import { ACP_DESKTOP_CONVERSATIONS_EVENT, ACP_SESSION_CLOSE_EVENT } from "../navTypes";
 import { ACPConversationRepositoryWriter } from "./ConversationRepository.svelte";
 
@@ -75,23 +73,17 @@ describe("ACPConversationRepositoryWriter", () => {
   });
 
   it("keeps a bound remote chat title when its editor clears after submission", () => {
-    const initial = get(appState);
-    try {
-      appState.set({ ...initial, environment: { ...initial.environment, isRemote: true } });
-      const repo = new ACPConversationRepositoryWriter();
-      const bound = {
-        ...navConversation("chat", "fixture", "session"),
-        workspacePath: "CHAT",
-        title: "First prompt",
-      };
-      repo.replaceConversations([bound]);
-      repo.setDraftTitle("chat", "");
-      repo.replaceConversations([bound]);
-      expect(repo.sessions[0]?.title).toBe("First prompt");
-      expect(repo.draftTitleReset("chat")).toBeUndefined();
-    } finally {
-      appState.set(initial);
-    }
+    const repo = new ACPConversationRepositoryWriter(undefined, { isRemote: () => true });
+    const bound = {
+      ...navConversation("chat", "fixture", "session"),
+      workspacePath: "CHAT",
+      title: "First prompt",
+    };
+    repo.replaceConversations([bound]);
+    repo.setDraftTitle("chat", "");
+    repo.replaceConversations([bound]);
+    expect(repo.sessions[0]?.title).toBe("First prompt");
+    expect(repo.draftTitleReset("chat")).toBeUndefined();
   });
 
   it("preserves a late cleared preview until the bound provider title changes", () => {

@@ -40,6 +40,7 @@ import {
   type OwnedAgentServices,
   type OwnedAgentSnapshot,
 } from "../owned/agentServices";
+import { noopWindowBinding, type WindowBindingPort } from "../windowBinding";
 import { isAuthRequiredError } from "./Session.svelte";
 import { mergeConfigSelections } from "./session/configOptions";
 import { supportsSessionSteering } from "./session/steering";
@@ -100,6 +101,7 @@ export class ACPAgentRepository {
   constructor(
     readonly ownedServices: OwnedAgentServices = ownedAgentServices,
     readonly storeId?: string,
+    private readonly windowBinding: WindowBindingPort = noopWindowBinding,
   ) {}
 
   #agentRevisions = new Map<string, { requested: number; applied: number }>();
@@ -215,7 +217,7 @@ export class ACPAgentRepository {
     } else if (state.readiness === "authenticationRequired" || state.readiness === "failed") {
       this.#markAgentConfigFailed(agent);
       if (
-        (!quiet || get(appState).environment.isRemote) &&
+        (!quiet || this.windowBinding.isRemote()) &&
         state.readiness === "authenticationRequired"
       ) {
         this.markAuthRequired(agent);
@@ -440,7 +442,7 @@ export class ACPAgentRepository {
     return (
       Boolean(this.configCacheLoadingFor[agentServer]) &&
       (!this.configCacheByAgentServer[agentServer] ||
-        (get(appState).environment.isRemote === true && !this.isConnectedTo(agentServer)))
+        (this.windowBinding.isRemote() && !this.isConnectedTo(agentServer)))
     );
   }
 
@@ -1095,7 +1097,7 @@ export class ACPAgentRepository {
 
     if (
       !this.configCacheByAgentServer[agentServer] ||
-      (get(appState).environment.isRemote && !this.isConnectedTo(agentServer))
+      (this.windowBinding.isRemote() && !this.isConnectedTo(agentServer))
     ) {
       this.setConfigCacheLoading(agentServer, true);
     }

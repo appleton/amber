@@ -16,13 +16,12 @@ import {
   type GitHubWorktreeStatus,
 } from "@camber/helperapi";
 import { createContext } from "svelte";
-import { get } from "svelte/store";
 import {
   githubStatusCategory,
   type GitHubColorMode,
   type GitHubStatusCategory,
 } from "../github/githubStatus";
-import { appState } from "../hostAdapter";
+import { noopWindowBinding, type WindowBindingPort } from "../windowBinding";
 import {
   DESKTOP_FILE_TREE_CHANGED_EVENT,
   type DesktopFileTreeChangedEventDetail,
@@ -45,6 +44,8 @@ export type ACPGithubRepository = ACPGithubRepositoryWriter;
 // status keyed by path and exposes detail/auth passthroughs for the panel and
 // settings UI. The sidebar drives polling via start().
 export class ACPGithubRepositoryWriter {
+  constructor(private readonly windowBinding: WindowBindingPort = noopWindowBinding) {}
+
   // Reassigned (not mutated in place) on each refresh so template reads react.
   private statuses = $state(new Map<string, GitHubWorktreeStatus>());
   // Whether any GitHub auth is configured. Starts true so we don't flash a
@@ -197,7 +198,7 @@ export class ACPGithubRepositoryWriter {
     if (typeof window !== "undefined" && this.focusHandler === null) {
       this.focusHandler = () => void this.refresh();
       window.addEventListener("focus", this.focusHandler);
-      if (get(appState).environment.isRemote)
+      if (this.windowBinding.isRemote())
         window.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, this.workspaceChanged);
     }
   }
@@ -270,8 +271,8 @@ const [getACPGithubContext, setACPGithubRepositoryContext] = createContext<ACPGi
 
 export { getACPGithubContext };
 
-export function setACPGithubContext(): ACPGithubRepositoryWriter {
-  const repo = new ACPGithubRepositoryWriter();
+export function setACPGithubContext(windowBinding?: WindowBindingPort): ACPGithubRepositoryWriter {
+  const repo = new ACPGithubRepositoryWriter(windowBinding);
   setACPGithubRepositoryContext(repo.publicAPI());
   return repo;
 }

@@ -35,6 +35,7 @@ import {
   type ACPConnectionPoolHandle,
   type ACPSessionRepository,
   type Notifier,
+  type WindowBindingPort,
 } from "@camber/features/acp";
 import { setContextRepoContext } from "@camber/features/context";
 import { setElicitationContext } from "@camber/features/elicitation";
@@ -65,7 +66,7 @@ export class Repositories {
   readonly setupScriptOutputs = setACPSetupScriptOutputContext();
   readonly helperApiClient = createHelperApiClient();
   readonly acpProjectRepo = setACPProjectContext();
-  readonly acpGithubRepo = setACPGithubContext();
+  readonly acpGithubRepo: ReturnType<typeof setACPGithubContext>;
   readonly acpConversationRepo: ReturnType<typeof setACPConversationContext>;
   readonly acpLocalHistoryRepo = setACPLocalHistoryContext();
   readonly acpContextRepo = setContextRepoContext();
@@ -86,6 +87,10 @@ export class Repositories {
   constructor({ conversationCapability, notifier, onACPDebugReady }: RepositoriesOptions) {
     if (!conversationCapability?.storeId) throw new Error("Missing helper conversation store ID");
     initializeHelperApi(this.helperApiClient);
+    const windowBinding: WindowBindingPort = {
+      isRemote: () => get(appState).environment.isRemote === true,
+    };
+    this.acpGithubRepo = setACPGithubContext(windowBinding);
     this.secrets = setSecretsContext({ rpc });
     this.acpWorktreeRepo = setACPWorktreeContext(
       createACPWorktreeRepository(
@@ -114,7 +119,11 @@ export class Repositories {
     this.elicitation = setElicitationContext();
     const claude = (agent: string) => isClaudeAgent(this.acpRegistry, agent);
     const endpoint = (this.ownedEndpoint = new OwnedEndpoint());
-    const agents = new ACPAgentRepository(ownedAgentServices, conversationCapability.storeId);
+    const agents = new ACPAgentRepository(
+      ownedAgentServices,
+      conversationCapability.storeId,
+      windowBinding,
+    );
     const permissions = new OwnedPermissionCoordinator(overview);
     const debug = new OwnedDebug({
       transport: {
@@ -192,7 +201,7 @@ export class Repositories {
       agents.resetOwnedAgentState();
       this.notificationRepo.syncOwnedAttention([], false);
     });
-    this.acpConversationRepo = setACPConversationContext(overview);
+    this.acpConversationRepo = setACPConversationContext(overview, windowBinding);
     // Renaming a worktree renames its git branch: refresh the cached branch
     // whichever surface (UI, deferred rename, CLI) performed the rename.
     onDestroy(
