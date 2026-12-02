@@ -18,6 +18,7 @@ export interface ConversationSubscribeV2 {
   boundedTail?: boolean;
   /** @minLength 1 */
   conversationId: string;
+  packedTail?: boolean;
   storeId: string;
   subscriptionId: string;
   /**

@@ -1,4 +1,5 @@
 import type { ConversationAck, ConversationSubscriptionV2 } from "@camber/helperapi/schemas";
+import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { ownedSessionFixture as fixture } from "../features/testSupport/ownedSession";
 import { sessionMethods, type SessionTransport } from "./sessionTransport";
@@ -89,6 +90,32 @@ describe("owned repository and pane", () => {
       f.repo.dispose();
     },
   );
+
+  it("applies a packed window at its absolute head before consuming live appends", async () => {
+    const f = fixture();
+    f.port.turnPaging = true;
+    f.port.boundedTail = true;
+    f.port.packedTail = true;
+    for (let i = 0; i < 150; i++) f.message(String(i), "part " + i);
+    const subscribe = f.methods.subscribeV2.getMockImplementation()!;
+    f.methods.subscribeV2.mockImplementationOnce(async (params) => {
+      expect(params.packedTail).toBe(true);
+      const page = await subscribe(params);
+      return {
+        ...page,
+        firstSeq: 1,
+        events: [],
+        packedEvents: gzipSync(JSON.stringify(page.events)).toString("base64"),
+      };
+    });
+    const s = (await f.open())!;
+    expect(s.events).toHaveLength(150);
+    f.message("live", "next");
+    await s.stream.waitFor(() => s.stream.cursor === 151);
+    expect(s.events).toHaveLength(151);
+    expect(s.events.at(-1)).toMatchObject({ content: [{ text: "next" }] });
+    f.repo.dispose();
+  });
 
   it("shows the oversized turn excerpt until full replay reaches the subscription head", async () => {
     const f = fixture();

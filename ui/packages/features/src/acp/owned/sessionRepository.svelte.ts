@@ -32,7 +32,8 @@ export interface OwnedRepositoryOptions {
   agents: PublicAgentRepository;
   status: ACPConversationStatusRepository;
   permissions: OwnedPermissionCoordinator;
-  overview: Pick<OwnedOverview, "refresh"> & Partial<Pick<OwnedOverview, "currentSnapshot">>;
+  overview: Pick<OwnedOverview, "refresh"> &
+    Partial<Pick<OwnedOverview, "currentSnapshot" | "revalidatingSnapshot">>;
   isClaudeAgent?: (agent: string) => boolean;
 }
 export class OwnedSessionRepository implements PublicSessionRepository {
@@ -69,12 +70,20 @@ export class OwnedSessionRepository implements PublicSessionRepository {
       for (const id of this.knownIds) if (!next.has(id)) forgetViewport(this.opts.port.storeId, id);
     this.knownIds = next;
   }
+  get revalidatingOverview() {
+    return !this.disconnected && this.opts.overview.revalidatingSnapshot;
+  }
   previewIdentity(id: string) {
     if (this.disconnected) return;
     const summary = this.opts.overview.currentSnapshot?.summaries.find(
       (row) => row.conversationId === id,
     );
-    if (!summary?.headSeq || !summary.headAt || !summary.binding || summary.liveStatus !== "idle")
+    if (
+      !summary?.headSeq ||
+      !summary.headAt ||
+      !summary.binding ||
+      (summary.liveStatus !== "idle" && summary.liveStatus !== "interrupted")
+    )
       return;
     return {
       store: this.opts.port.storeId,

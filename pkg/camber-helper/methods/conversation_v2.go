@@ -51,6 +51,7 @@ const (
 
 // ConversationCapability is advertised only by an enabled v2 instance.
 type ConversationCapability struct {
+	PackedTail      bool   `json:"packedTail,omitempty"`
 	BoundedTail     bool   `json:"boundedTail,omitempty"`
 	TurnPaging      bool   `json:"turnPaging,omitempty"`
 	BatchDelivery   bool   `json:"batchDelivery,omitempty"`
@@ -65,6 +66,7 @@ func NewConversationCapability(storeID string) ConversationCapability {
 		BatchDelivery:   true,
 		TurnPaging:      true,
 		BoundedTail:     true,
+		PackedTail:      true,
 		StoreID:         storeID,
 		Mode:            ConversationModeOwned,
 	}
@@ -146,6 +148,7 @@ type ConversationTurnPage struct {
 }
 
 type ConversationSubscribeV2 struct {
+	PackedTail    bool `json:"packedTail,omitempty"`
 	BoundedTail   bool `json:"boundedTail,omitempty"`
 	TailTurns     int  `json:"tailTurns,omitempty" minimum:"1" maximum:"100"`
 	BatchDelivery bool `json:"batchDelivery,omitempty"`
@@ -154,6 +157,8 @@ type ConversationSubscribeV2 struct {
 }
 
 type ConversationSubscriptionV2 struct {
+	// Gzip-compressed JSON event array, base64 on the wire. Mutually exclusive with Events.
+	PackedEvents   []byte                `json:"packedEvents,omitempty"`
 	TailPreview    []ConversationEventV2 `json:"tailPreview,omitempty"`
 	FirstSeq       int64                 `json:"firstSeq,omitempty"`
 	Boundary       []ConversationEventV2 `json:"boundary,omitempty" nullable:"false"`

@@ -66,6 +66,17 @@ export class OwnedOverview {
       : undefined;
   }
 
+  get revalidatingSnapshot() {
+    this.#track();
+    return !!(
+      this.#connected &&
+      this.#live &&
+      this.#refreshing &&
+      this.#snapshot &&
+      this.#snapshot.revision < this.#requestedRevision
+    );
+  }
+
   get snapshot(): ConversationOverviewResult | undefined {
     return this.#snapshot;
   }
@@ -114,7 +125,10 @@ export class OwnedOverview {
     this.#refreshing ??= Promise.resolve()
       .then(() => this.#readSnapshot(epoch))
       .finally(() => {
-        if (epoch === this.#epoch) this.#refreshing = undefined;
+        if (epoch === this.#epoch) {
+          this.#refreshing = undefined;
+          this.#notify();
+        }
       });
     return this.#refreshing;
   }

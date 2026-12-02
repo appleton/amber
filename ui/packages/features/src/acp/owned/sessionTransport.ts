@@ -32,6 +32,7 @@ export const sessionMethods = {
 export interface SessionTransport {
   readonly batchDelivery?: boolean;
   turnPaging?: boolean;
+  packedTail?: boolean;
   boundedTail?: boolean;
   readonly storeId: string;
   methods: typeof sessionMethods;

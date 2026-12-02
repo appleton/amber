@@ -43,6 +43,7 @@ export interface PublicSession {
   readonly hasOlder?: boolean;
   readonly appliedAt?: string;
   readonly appliedSeq?: number;
+  readonly initialWindowPublished?: boolean;
   readonly appliedLeg?: string;
   sessionId: SessionId | null;
   agentServer: string;
@@ -127,6 +128,7 @@ export interface PublicSession {
 }
 
 export interface PublicSessionRepository {
+  readonly revalidatingOverview?: boolean;
   previewIdentity?(id: string): import("../../owned/viewportPreview").ViewIdentity | undefined;
   readonly disconnected?: boolean;
   readonly agents: PublicAgentRepository;

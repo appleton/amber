@@ -155,6 +155,24 @@
     });
   });
 
+  // WebKit can size the parent from the table before accounting for the
+  // horizontal scrollbar, even after the scroller itself measures correctly.
+  // Make the scrollbar part of layout whenever the table actually overflows.
+  function measureCodeOverflow(scroller: HTMLElement) {
+    const table = scroller.querySelector("table");
+    if (!table || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      scroller.classList.toggle(
+        "code-scroll-overflowing",
+        scroller.scrollWidth > scroller.clientWidth,
+      );
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    observer.observe(table);
+    return () => observer.disconnect();
+  }
+
   let hostStateStore = $derived(host.state);
   let hostState = $derived($hostStateStore);
   let capabilities = $derived(hostState.environment.capabilities ?? {});
@@ -251,7 +269,7 @@
     </div>
     <span id={diagramDescriptionId} hidden>{text}</span>
   {:else}
-    <div class="codeScroll">
+    <div class="codeScroll" {@attach measureCodeOverflow}>
       <table role="presentation">
         <tbody>
           {#each codeLines as codeLine}
@@ -327,6 +345,10 @@
 
   .codeScroll {
     overflow-x: auto;
+  }
+
+  .codeScroll:global(.code-scroll-overflowing) {
+    overflow-x: scroll;
   }
 
   /* macOS overlay scrollbars only render mid-scroll, so overflowing lines

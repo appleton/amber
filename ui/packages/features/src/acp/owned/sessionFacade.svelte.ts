@@ -592,7 +592,12 @@ export class OwnedChatSession implements PublicSession {
   get appliedAt() {
     return this.stream.appliedAt;
   }
+  get initialWindowPublished() {
+    return this.stream.publishedHead;
+  }
   get appliedSeq() {
+    // Local debug transcripts have no subscription or applied cursor.
+    if (this.localDebug) return undefined;
     return this.stream.ready ? this.stream.cursor : 0;
   }
   private tailEvents = $state.raw<PublicSession["events"]>([]);

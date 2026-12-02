@@ -284,7 +284,7 @@ func TestConversationV2TransportFixtures(t *testing.T) {
 }
 
 func TestConversationV2NegotiationAndLegacyAck(t *testing.T) {
-	capability := roundTripConversationFixture[ConversationCapability](t, `{"boundedTail":true,"turnPaging":true,"batchDelivery":true,"protocolVersion":2,"storeId":`+fixtureID+`,"mode":"owned"}`)
+	capability := roundTripConversationFixture[ConversationCapability](t, `{"packedTail":true,"boundedTail":true,"turnPaging":true,"batchDelivery":true,"protocolVersion":2,"storeId":`+fixtureID+`,"mode":"owned"}`)
 	assert.Equal(t, NewConversationCapability(capability.StoreID), capability)
 	assert.True(t, capability.SupportsVersion(2))
 	assert.False(t, capability.SupportsVersion(1))

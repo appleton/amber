@@ -189,16 +189,28 @@
   let showGitChangesSummary = $derived.by(
     () => supportsReviewBar && chatSession.events.length > 0 && gitChanges.isRepo,
   );
+  // Keep the desktop review row in the layout while git status resolves,
+  // including for workspaces outside a repository.
+  let reserveReviewRow = $derived.by(
+    () => isDesktop && supportsReviewBar && !!terminalScopePath && chatSession.events.length > 0,
+  );
   let showConversationOverlays = $derived(
     !readOnlyPreview &&
       !hasPendingPermissionRequests &&
-      ((chatSession.plan && chatSession.plan.entries.length > 0) || showGitChangesSummary),
+      ((chatSession.plan && chatSession.plan.entries.length > 0) ||
+        reserveReviewRow ||
+        showGitChangesSummary),
   );
   let showConversationOverlayStack = $derived(
     !readOnlyPreview && (showConversationOverlays || chatSession.queuedPrompts.length > 0),
   );
   let desktopConversationOverlaysInset = $derived(
-    showConversationOverlayStack ? desktopConversationOverlaysHeight : 0,
+    showConversationOverlayStack
+      ? Math.max(
+          desktopConversationOverlaysHeight,
+          reserveReviewRow && !hasPendingPermissionRequests ? 32 : 0,
+        )
+      : 0,
   );
   // Keep the "Working…" indicator visible for the entire turn the agent is
   // running — including while a tool call is in flight (e.g. a long, blocking
@@ -286,6 +298,7 @@
 
   let scrollManager = $state<ScrollManager>();
   let scrollEl = $state<HTMLElement>();
+  let viewportHeight = $state(0);
   /** True when auto-scroll has let go of the bottom (user scrolled up). */
   let scrollDetached = $state(false);
   let hasTranscriptTopOverflow = $state(false);
@@ -748,6 +761,7 @@
         return;
       preview = view;
       pendingAnchor = view;
+      if (view.anchorOnly) return;
       buildLive = false;
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
@@ -795,6 +809,7 @@
         dirty &&
         host.isConnected &&
         !preview &&
+        presentedConversation === id &&
         seq === session.appliedSeq &&
         matchesViewport(identity, acp.previewIdentity?.(id)) &&
         host.querySelector("[data-chat-transcript-content]")?.getAttribute("data-view-id") === id
@@ -822,11 +837,94 @@
     };
   });
 
+  // The first slice can be shorter than the viewport. Its final position is
+  // unknowable until the prepend determines whether the transcript scrolls.
+  // Lay it out underneath the retained view (or before the first reveal).
+  let presentedConversation = $state<string | null>(null);
+  $effect.pre(() => {
+    void activeConversationId;
+    presentedConversation = null;
+  });
+  const openingSession = $derived(acp.getSessionByConversationId(activeConversationId));
+  const preparingTranscript = $derived(
+    isDesktop &&
+      activeConversationId &&
+      presentedConversation !== activeConversationId &&
+      openingSession?.appliedSeq !== undefined &&
+      openingSession.sessionId &&
+      chatSession.events.length > 0 &&
+      chatSession.sessionLoadState.status !== "failure",
+  );
+  $effect(() => {
+    const host = scrollEl;
+    if (
+      !preparingTranscript ||
+      !host ||
+      !buildLive ||
+      !markReadWhenVisible ||
+      !(openingSession?.initialWindowPublished ?? openingSession?.appliedSeq)
+    )
+      return;
+    const id = activeConversationId;
+    const filling = openingSession?.fillingInitialWindow;
+    const manager = scrollManager;
+    const following = pendingAnchor?.bottom !== false && !scrollDetached;
+    let cancelled = false;
+    let frame = 0;
+    let observer: MutationObserver | undefined;
+    function settle() {
+      if (cancelled || !host) return;
+      const content = host.querySelector<HTMLElement>("[data-chat-transcript-content]");
+      if (!id || content?.dataset.viewId !== id) return;
+      if (filling && host.scrollHeight <= host.clientHeight) return;
+      if (content.querySelector('.markdown[aria-busy="true"]')) {
+        if (!observer) {
+          observer = new MutationObserver(() => void tick().then(settle));
+          observer.observe(content, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            attributeFilter: ["aria-busy"],
+          });
+        }
+        return;
+      }
+      observer?.disconnect();
+      const images = Array.from(content.querySelectorAll("img")).filter(
+        (image) => !image.complete && /^(data:|blob:)/.test(image.currentSrc || image.src),
+      );
+      if (images.length) {
+        void Promise.allSettled(images.map((image) => image.decode())).then(() => {
+          if (!cancelled) frame = requestAnimationFrame(settle);
+        });
+        return;
+      }
+      if (following && manager?.attached) manager.scrollToBottom("instant");
+      presentedConversation = id;
+    }
+    void tick().then(settle);
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  });
+
   $effect(() => {
     const view = preview;
     const host = scrollEl;
     if (!view || !host) return;
     const current = acp.previewIdentity?.(view.conversation);
+    // Mark-read can invalidate the global overview mid-replay. Keep an already
+    // validated, inert frame while that read is pending. A changed head,
+    // disconnection or failed refresh still retires it.
+    if (
+      !current &&
+      !initialLoadError &&
+      acp.revalidatingOverview &&
+      (openingSession?.appliedSeq ?? 0) <= view.seq
+    )
+      return;
     if (!matchesViewport(view, current) || initialLoadError) {
       preview = undefined;
       pendingAnchor = undefined;
@@ -835,9 +933,10 @@
     if (!buildLive || isSessionLoading) return;
     const session = acp.getSessionByConversationId(view.conversation);
     if (!session || !chatSession.events.length) {
-      preview = undefined;
+      if (session?.appliedSeq === view.seq) preview = undefined;
       return;
     }
+    if (session.appliedSeq !== view.seq || presentedConversation !== view.conversation) return;
     let active = true;
     const manager = scrollManager;
     if (!manager) return;
@@ -914,7 +1013,7 @@
     if (
       !activeConversationId ||
       activeConversationId === lastScrolledConversationId ||
-      isSessionLoading ||
+      chatSession.conversationId !== activeConversationId ||
       chatSession.events.length === 0 ||
       !scrollManager
     ) {
@@ -1016,10 +1115,9 @@
       animationFrame = requestAnimationFrame(() => updateTranscriptOverflow(el));
     };
     const resizeObserver = new ResizeObserver(() => {
-      // VirtualList corrects estimated row heights after layout. Share one
-      // animation-frame reconciliation with DOM mutations so we never write
-      // scrollTop from inside ResizeObserver delivery and re-enter layout.
-      manager.scheduleContentSizeReconciliation();
+      // Resize delivery precedes paint. Updating only the scroll offset here
+      // keeps late markdown and image layout pinned in that same paint.
+      manager.reconcileContentSize();
       scheduleOverflowUpdate();
     });
     resizeObserver.observe(el);
@@ -1059,16 +1157,12 @@
 
   async function scrollSessionToBottom(conversationId: string, manager: ScrollManager) {
     await tick();
-    for (let attempt = 0; attempt < 5; attempt++) {
-      if (
-        activeConversationId !== conversationId ||
-        scrollManager !== manager ||
-        (pendingAnchor?.conversation === conversationId && !pendingAnchor.bottom)
-      )
-        return;
+    if (
+      activeConversationId === conversationId &&
+      scrollManager === manager &&
+      !(pendingAnchor?.conversation === conversationId && !pendingAnchor.bottom)
+    )
       manager.scrollToBottom("instant");
-      if (attempt < 4) await new Promise(requestAnimationFrame);
-    }
   }
 
   function defaultConversationCwd(): string {
@@ -1503,6 +1597,18 @@
   }
 </script>
 
+{#snippet reconnectNotice()}
+  {#if chatSession.error}
+    <AcpPromptError
+      error={chatSession.error}
+      prefix="Error"
+      buttonLabel="Reconnect"
+      isStreaming={chatSession.isPrompting}
+      onRetry={() => void chatSession.retryAfterError()}
+    />
+  {/if}
+{/snippet}
+
 <svelte:window
   onmousemove={(event) => moveDesktopTerminalResize(event)}
   onmouseup={() => stopDesktopTerminalResize()}
@@ -1559,6 +1665,13 @@
         class="relative flex h-full min-w-0 flex-col"
         data-new-conversation-view-centered={shouldCenterComposer}
       >
+        <!-- A reconnect notice can arrive independently of history. Keep it
+             accessible without moving the desktop transcript. -->
+        {#if isDesktop && !readOnlyPreview && !preview && chatSession.events.length && chatSession.error && !chatSession.promptError}
+          <div class="absolute inset-x-4 top-2 z-10 mx-auto w-fit max-w-full" role="status">
+            {@render reconnectNotice()}
+          </div>
+        {/if}
         {#if preview}
           {@const view = preview}
           <div
@@ -1566,7 +1679,7 @@
             inert
             aria-hidden="true"
             class="bg-psx-editor-background pointer-events-none absolute inset-x-0 top-0 z-10 overflow-hidden"
-            style:height={view.height + "px"}
+            style:height={(viewportHeight || view.height) + "px"}
             {@attach (el) => {
               paintViewport(el, view);
             }}
@@ -1580,6 +1693,7 @@
             isDesktop && "desktop-transcript-scroller",
           ]}
           data-chat-transcript-scroller
+          bind:clientHeight={viewportHeight}
           inert={!!preview}
           data-overflow-top={hasTranscriptTopOverflow}
           data-overflow-bottom={hasTranscriptBottomOverflow}
@@ -1611,6 +1725,7 @@
           {:else if chatSession.events.length > 0 || (!readOnlyPreview && chatSession.pendingPermissionRequests.length > 0)}
             <div
               data-chat-transcript-content
+              style:visibility={preparingTranscript ? "hidden" : undefined}
               data-view-id={chatSession.conversationId}
               class={[
                 "mx-auto flex w-full flex-col gap-2.5",
@@ -1664,6 +1779,7 @@
                       workspaceFolders={currentWorkspaceProjects}
                       scrollElement={scrollEl}
                       prependedEvents={chatSession.timelinePrependCount}
+                      followTail={isDesktop && !scrollDetached && preview?.bottom !== false}
                       preserveScrollAnchor={scrollDetached}
                     />
                   {/if}
@@ -1676,14 +1792,8 @@
                     isStreaming={chatSession.isPrompting}
                     onRetry={() => void chatSession.retryLastPrompt()}
                   />
-                {:else if chatSession.error}
-                  <AcpPromptError
-                    error={chatSession.error}
-                    prefix="Error"
-                    buttonLabel="Reconnect"
-                    isStreaming={chatSession.isPrompting}
-                    onRetry={() => void chatSession.retryAfterError()}
-                  />
+                {:else if chatSession.error && !isDesktop}
+                  {@render reconnectNotice()}
                 {/if}
                 {#if chatSession.setupStatus}
                   <div class="flex h-7 items-center">
@@ -1963,17 +2073,21 @@
                   <!-- Git-only repository summary. The branch opens Stage and
                          Commit; diff stats open Review Diff. The legacy
                          task/version status center has been removed. -->
-                  {#if showGitChangesSummary}
-                    <DesktopGitChangesSummary
-                      files={gitChanges.changedFileCount}
-                      additions={gitChanges.additions}
-                      deletions={gitChanges.deletions}
-                      branch={gitChanges.branchLabel}
-                      upstream={gitChanges.upstreamLabel}
-                      desktop={isDesktop}
-                      onReview={openReview}
-                      onOpenDiff={openDiff}
-                    />
+                  {#if showGitChangesSummary || reserveReviewRow}
+                    <div class={reserveReviewRow ? "h-8" : undefined} data-review-slot>
+                      {#if showGitChangesSummary}
+                        <DesktopGitChangesSummary
+                          files={gitChanges.changedFileCount}
+                          additions={gitChanges.additions}
+                          deletions={gitChanges.deletions}
+                          branch={gitChanges.branchLabel}
+                          upstream={gitChanges.upstreamLabel}
+                          desktop={isDesktop}
+                          onReview={openReview}
+                          onOpenDiff={openDiff}
+                        />
+                      {/if}
+                    </div>
                   {/if}
                 </div>
               {/if}

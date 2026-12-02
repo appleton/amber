@@ -18,6 +18,8 @@ export type ViewportPreview = ViewIdentity & {
   scrollTop: number;
   scrollHeight: number;
   bottom: boolean;
+  /** Only restore the anchor when the visible content cannot be serialized faithfully. */
+  anchorOnly?: boolean;
   rows: Row[];
 };
 
@@ -33,9 +35,12 @@ let database: Promise<IDBDatabase> | undefined;
 
 function openDatabase() {
   database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("camber-transcript-viewports-v1", 1);
-    request.onupgradeneeded = () =>
+    const request = indexedDB.open("camber-transcript-viewports-v1", 2);
+    request.onupgradeneeded = () => {
+      if (request.result.objectStoreNames.contains("views"))
+        request.result.deleteObjectStore("views");
       request.result.createObjectStore("views", { keyPath: "key" }).createIndex("used", "used");
+    };
     request.onsuccess = () => {
       request.result.onversionchange = () => {
         request.result.close();
@@ -193,22 +198,25 @@ export function captureViewport(
   if (!rect.width || !rect.height) return;
   const rows: Row[] = [];
   const nodes: HTMLElement[] = [];
+  let anchorOnly = false;
   for (const el of host.querySelectorAll<HTMLElement>(".virtual-list__row")) {
+    if (el.parentElement?.closest(".virtual-list__row")) continue;
     const b = el.getBoundingClientRect();
     if (!b.height || b.bottom <= rect.top || b.top >= rect.bottom) continue;
-    if ((el.textContent?.length ?? 0) > maxBytes) {
-      forgetViewport(identity.store, identity.conversation);
-      return;
-    }
-    const node = displayNode(el) as HTMLElement;
-    nodes.push(node);
+    if (
+      el.querySelector("img, video, canvas, iframe, diffs-container") ||
+      (el.textContent?.length ?? 0) > maxBytes
+    )
+      anchorOnly = true;
+    const node = anchorOnly ? undefined : (displayNode(el) as HTMLElement);
+    if (node) nodes.push(node);
     rows.push({
       key: el.dataset.vkey ?? "",
       top: b.top - rect.top,
       left: b.left - rect.left,
       width: b.width,
       height: b.height,
-      html: node.outerHTML,
+      html: node?.outerHTML ?? "",
     });
   }
   if (rows.length) {
@@ -220,9 +228,10 @@ export function captureViewport(
       scrollTop: host.scrollTop,
       scrollHeight: host.scrollHeight,
       bottom,
-      rows,
+      anchorOnly,
+      rows: anchorOnly ? rows.map((row) => ({ ...row, html: "" })) : rows,
     };
-    preparedRows.set(view, nodes);
+    if (!anchorOnly) preparedRows.set(view, nodes);
     saveViewport(view);
   }
 }
@@ -239,9 +248,12 @@ export function paintViewport(layer: HTMLElement, view: ViewportPreview) {
       if (!template.content.firstElementChild) continue;
       el = displayNode(template.content.firstElementChild) as HTMLElement;
     }
+    el.dataset.vkey = row.key;
     Object.assign(el.style, {
       position: "absolute",
-      top: row.top + "px",
+      ...(view.bottom && view.scrollHeight > view.height
+        ? { bottom: view.height - row.top - row.height + "px" }
+        : { top: row.top + "px" }),
       left: row.left + "px",
       width: row.width + "px",
       height: row.height + "px",
@@ -354,7 +366,13 @@ export async function presentSidebarViewport(
           new Promise<undefined>((resolve) => setTimeout(resolve, 32)),
         ])
       : candidate;
-  if (!view || !stillValid() || !host.isConnected || Math.abs(host.clientWidth - view.width) > 1)
+  if (
+    !view ||
+    view.anchorOnly ||
+    !stillValid() ||
+    !host.isConnected ||
+    Math.abs(host.clientWidth - view.width) > 1
+  )
     return;
   const layer = document.createElement("div");
   layer.dataset.viewportPreview = "";

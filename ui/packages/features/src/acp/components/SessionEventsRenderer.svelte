@@ -55,6 +55,7 @@
     scrollElement?: HTMLElement;
     /** Keep the visible row fixed while a detached transcript corrects estimates. */
     preserveScrollAnchor?: boolean;
+    followTail?: boolean;
     prependedEvents?: number;
   }
 
@@ -68,6 +69,7 @@
     expansion,
     scrollElement,
     preserveScrollAnchor = false,
+    followTail = false,
     prependedEvents = 0,
   }: Props = $props();
 
@@ -227,6 +229,7 @@
   pinThresholdPx={AT_BOTTOM_THRESHOLD_PX}
   gap={10}
   {preserveScrollAnchor}
+  {followTail}
 >
   {#snippet row(entry, _index)}
     {@const item = entry.item}

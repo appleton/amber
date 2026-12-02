@@ -88,7 +88,13 @@ describe("MarkdownBlock", () => {
 
   it("renders quoted file paths in prose as file chips, swallowing the quotes", async () => {
     const openFile = vi.fn();
-    const checkFileExists = vi.fn(async (path: string) => path === "/repo/src/main.ts");
+    let finish!: (exists: boolean) => void;
+    const checkFileExists = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        }),
+    );
     const host: MarkdownHostAdapter = {
       state: readable({
         userSettings: {},
@@ -106,7 +112,11 @@ describe("MarkdownBlock", () => {
       },
     });
 
+    await waitFor(() => expect(checkFileExists).toHaveBeenCalled());
+    expect(container.querySelector('.markdown[aria-busy="true"]')).toBeInTheDocument();
+    finish(true);
     const chip = await screen.findByRole("button", { name: "Open file main.ts" });
+    expect(container.querySelector('.markdown[aria-busy="true"]')).toBeNull();
     expect(container.textContent).not.toContain('"');
     expect(container.textContent).toContain("The entry point is ");
     expect(container.textContent).toContain(", open it.");

@@ -18,9 +18,8 @@
   navigation and item-array updates converge without displacing the row the
   reader is following.
 
-  Layout: the list is a flex column with `gap` between rows; while windowed it
-  switches to block flow and folds the gap into each row's border-box (so a
-  measured row's height already includes the inter-row spacing).
+  Both layouts include inter-row spacing in the row border-box so a
+  prepend that enables windowing preserves visible row geometry.
 -->
 <script lang="ts" generics="TItem">
   import { tick, untrack, type Snippet } from "svelte";
@@ -55,6 +54,8 @@
     pinToBottom?: boolean;
     /** Keep the first visible row fixed while estimated heights are measured. */
     preserveScrollAnchor?: boolean;
+    /** The owning scroller is following the tail, including before its first layout. */
+    followTail?: boolean;
     /**
      * Optional stable group identity used when the exact visible row disappears
      * during an item update. The list preserves the viewport's offset within
@@ -87,6 +88,7 @@
     gap = 0,
     pinToBottom = true,
     preserveScrollAnchor = false,
+    followTail = false,
     anchorGroup,
     relativeToScrollElement = false,
     pinThresholdPx = 200,
@@ -757,6 +759,7 @@
       viewportHeight: geometry.viewportHeight,
       overscanPx,
       pinEnd,
+      followTail: followTail && !scrollTarget,
     });
     // A hidden or not-yet-laid-out container cannot accept the model jump.
     // Do not stretch one contiguous rendered window to a distant target while
@@ -817,7 +820,12 @@
     <div style="height:{win.topPad}px" aria-hidden="true"></div>
     {#each items.slice(win.start, win.end + 1) as item, localIndex (key(item, win.start + localIndex))}
       {@const index = win.start + localIndex}
-      <div class="virtual-list__row" data-vkey={key(item, index)} {@attach measureRow}>
+      <div
+        class="virtual-list__row"
+        class:spaced={index < items.length - 1}
+        data-vkey={key(item, index)}
+        {@attach measureRow}
+      >
         {@render row(item, index)}
       </div>
     {/each}
@@ -826,7 +834,11 @@
 {:else}
   <div bind:this={virtualRoot} class="virtual-list" style="--vlist-gap:{gap}px">
     {#each items as item, index (key(item, index))}
-      <div class="virtual-list__row" data-vkey={key(item, index)}>
+      <div
+        class="virtual-list__row"
+        class:spaced={index < items.length - 1}
+        data-vkey={key(item, index)}
+      >
         {@render row(item, index)}
       </div>
     {/each}
@@ -837,7 +849,6 @@
   .virtual-list {
     display: flex;
     flex-direction: column;
-    gap: var(--vlist-gap, 0);
   }
 
   /* Windowed: spacers replace off-screen rows, so flex `gap` can't be used (it
@@ -852,7 +863,7 @@
   .virtual-list--manual-anchor {
     overflow-anchor: none;
   }
-  .virtual-list--windowed .virtual-list__row {
+  .virtual-list__row.spaced {
     padding-bottom: var(--vlist-gap, 0);
   }
 

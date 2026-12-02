@@ -106,6 +106,26 @@ describe("computeVirtualWindow", () => {
     expect(unpinned.end).toBe(7); // items 0..7 overlap [0, 800); bounded window
   });
 
+  it("mounts the visible suffix on first publish and prepend while following the tail", () => {
+    for (const count of [100, 240]) {
+      const win = computeVirtualWindow({
+        count,
+        heightFor: uniform(count, 150),
+        viewportHeight: 500,
+        scrollTop: 0,
+        overscanPx: 100,
+        pinEnd: false,
+        followTail: true,
+      });
+      expect(win).toEqual({
+        start: count - 4,
+        end: count - 1,
+        topPad: (count - 4) * 150,
+        bottomPad: 0,
+      });
+    }
+  });
+
   it("never returns an empty range when count > 0", () => {
     const win = computeVirtualWindow({
       count: 10,

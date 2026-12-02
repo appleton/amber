@@ -145,6 +145,7 @@ export class Repositories {
       port: {
         storeId: conversationCapability.storeId,
         turnPaging: conversationCapability.turnPaging,
+        packedTail: conversationCapability.packedTail,
         boundedTail:
           get(appState).environment.assistantHost === "desktop" &&
           conversationCapability.boundedTail,

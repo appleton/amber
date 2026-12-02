@@ -149,6 +149,23 @@ describe("owned overview", () => {
     stop();
   });
 
+  it("revalidates a painted view only while a newer overview is in flight", async () => {
+    const helper = fakeHelper(page(1));
+    const overview = new OwnedOverview(helper.rpc);
+    const stop = overview.start(helper.subscribe, vi.fn());
+    await overview.refresh();
+    const next = deferred<ConversationOverviewResult>();
+    helper.rpc.read.mockReturnValueOnce(next.promise);
+    helper.publish(page(2));
+    expect(overview.currentSnapshot).toBeUndefined();
+    expect(overview.revalidatingSnapshot).toBe(true);
+    next.resolve(page(2));
+    await overview.refresh();
+    expect(overview.currentSnapshot?.revision).toBe(2);
+    expect(overview.revalidatingSnapshot).toBe(false);
+    stop();
+  });
+
   it("coalesces two focused panes' reads by conversation and completion sequence", async () => {
     const draft = {
       ...summary("draft"),

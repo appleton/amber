@@ -7,6 +7,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACPError } from "../../errors";
 import { appState } from "../../hostAdapter";
 import { initializeStatefulModule } from "../../hostRpc";
+import { forgetViewport, saveViewport } from "../../owned/viewportPreview";
 import Harness from "./ChatPane.test.svelte";
 import { ScrollManager } from "./ScrollManager";
 
@@ -56,9 +57,9 @@ describe("AcpChatPane", () => {
     );
     HTMLElement.prototype.scrollTo = vi.fn();
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-      window.setTimeout(() => callback(performance.now()), 0);
-      return 0;
+      return window.setTimeout(() => callback(performance.now()), 0);
     });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
   });
 
   beforeEach(() => {
@@ -1580,6 +1581,85 @@ EOF
     scrollToBottom.mockRestore();
   });
 
+  it.each([true, false])(
+    "reserves the review inset and completes the pinned handoff while git status is pending (repository %s)",
+    async (isRepo) => {
+      const state = get(appState);
+      appState.set({ ...state, environment: { ...state.environment, assistantHost: "desktop" } });
+      const repo = makeSessionRepo({ isPrompting: false });
+      const id = repo.conversationId;
+      const identity = {
+        store: "preview-handoff",
+        conversation: id,
+        seq: 8,
+        at: "head",
+        binding: "leg",
+      };
+      repo.previewIdentity = vi.fn(() => identity);
+      const cursor = writable(0);
+      const applied = fromStore(cursor);
+      Object.defineProperty(repo.getSessionByConversationId(id), "appliedSeq", {
+        get: () => applied.current,
+      });
+      saveViewport({
+        ...identity,
+        width: 0,
+        height: 500,
+        bottom: true,
+        historyStart: 1,
+        scrollTop: 300,
+        scrollHeight: 800,
+        rows: [
+          {
+            key: "event-0",
+            top: 400,
+            left: 0,
+            width: 200,
+            height: 100,
+            html: '<div class="virtual-list__row">Retained</div>',
+          },
+        ],
+      });
+      let resolveStatus!: (status: GitStatusOutput) => void;
+      gitStatusMock.mockReturnValue(
+        new Promise((resolve) => {
+          resolveStatus = resolve;
+        }),
+      );
+      try {
+        const { container } = render(Harness, {
+          props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+        });
+        const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
+        Object.defineProperties(host, {
+          scrollHeight: { configurable: true, value: 800 },
+          clientHeight: { configurable: true, value: 500 },
+        });
+        host.scrollTo = (options?: ScrollToOptions | number) => {
+          if (typeof options === "object") host.scrollTop = options.top ?? 0;
+        };
+        await waitFor(() => expect(host.querySelector(".virtual-list__row")).not.toBeNull());
+        const slot = container.querySelector("[data-review-slot]");
+        expect(slot).toBeInTheDocument();
+        expect(container.querySelector("[data-viewport-preview]")).toHaveTextContent("Retained");
+        cursor.set(identity.seq);
+        expect(repo.previewIdentity).toHaveBeenCalledWith(id);
+        expect(gitStatusMock).toHaveBeenCalled();
+        await waitFor(() => expect(container.querySelector("[data-viewport-preview]")).toBeNull());
+        expect(host.scrollHeight - host.scrollTop).toBe(500);
+        resolveStatus(gitStatus({ isRepo }));
+        await tick();
+        if (isRepo) await screen.findByTestId("desktop-git-changes-summary");
+        else expect(screen.queryByTestId("desktop-git-changes-summary")).toBeNull();
+        expect(container.querySelector("[data-review-slot]")).toBe(slot);
+        expect(host.scrollHeight - host.scrollTop).toBe(500);
+      } finally {
+        forgetViewport(identity.store, id);
+        appState.set(state);
+      }
+    },
+  );
+
   it("tracks transcript overflow for top and bottom edge fades", async () => {
     const rendered = render(Harness, {
       props: {
@@ -1618,28 +1698,24 @@ EOF
     });
   });
 
-  it("defers transcript size reconciliation outside ResizeObserver delivery", () => {
-    const schedule = vi.spyOn(ScrollManager.prototype, "scheduleContentSizeReconciliation");
-    const reconcile = vi.spyOn(ScrollManager.prototype, "reconcileContentSize");
-
+  it("keeps the bottom edge stationary in the resize delivery that precedes paint", () => {
     const rendered = render(Harness, {
-      props: {
-        sessionRepo: makeSessionRepo(),
-        conversationRepo: makeConversationRepo(),
-      },
+      props: { sessionRepo: makeSessionRepo(), conversationRepo: makeConversationRepo() },
     });
-    expect(
-      rendered.container.querySelector<HTMLElement>("[data-chat-transcript-scroller]"),
-    ).not.toBeNull();
-
-    for (const callback of resizeObserverCallbacks) {
-      callback([], {} as ResizeObserver);
+    const host = rendered.container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
+    let height = 800;
+    Object.defineProperties(host, {
+      scrollHeight: { configurable: true, get: () => height },
+      clientHeight: { configurable: true, value: 500 },
+    });
+    host.scrollTo = (options: ScrollToOptions | number = {}, y: number = 0) => {
+      host.scrollTop = typeof options === "number" ? y : (options.top ?? 0);
+    };
+    // Initial publish, prepend, then a code block growing after its first layout.
+    for (height of [800, 3400, 3660]) {
+      for (const callback of resizeObserverCallbacks) callback([], {} as ResizeObserver);
+      expect(height - host.scrollTop).toBe(500);
     }
-
-    expect(schedule).toHaveBeenCalled();
-    expect(reconcile).not.toHaveBeenCalled();
-    schedule.mockRestore();
-    reconcile.mockRestore();
   });
 
   it("polls terminal auth while keeping the normal action label", async () => {

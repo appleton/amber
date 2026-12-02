@@ -881,16 +881,20 @@ func (h *CamberHandler) subscribeDesktop(ctx context.Context, p methods.Conversa
 		if p.AfterSeq != 0 {
 			return page, conversationReadError(acpnav.ErrOwnedCursorAhead)
 		}
-		slice, err := h.acpNavHandler.ReadInitialTurns(ctx, methods.ConversationReadTurns{ConversationID: p.ConversationID, StoreID: p.StoreID, Turns: p.TailTurns}, p.BoundedTail)
+		slice, err := h.acpNavHandler.ReadInitialTurns(ctx, methods.ConversationReadTurns{ConversationID: p.ConversationID, StoreID: p.StoreID, Turns: p.TailTurns}, p.BoundedTail, p.PackedTail)
 		if err != nil {
 			return page, conversationReadError(err)
 		}
 		head = slice.ThroughSeq
+		page.PackedEvents = slice.PackedEvents
 		page.TailPreview = slice.Preview
 		page.FirstSeq = slice.FirstSeq
 		page.PreviousCursor = slice.PreviousCursor
 		page.Boundary = slice.Boundary
 		p.AfterSeq = slice.FirstSeq - 1
+		if len(slice.PackedEvents) > 0 {
+			p.AfterSeq = head
+		}
 		for _, e := range slice.Events {
 			rows = append(rows, e.ConversationEvent)
 		}

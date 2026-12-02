@@ -1,6 +1,8 @@
 package acpnav
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/base64"
@@ -41,16 +43,17 @@ func (c turnCursor) encode() string {
 }
 
 func (s *Server) ReadOwnedTurns(ctx context.Context, p methods.ConversationReadTurns) (methods.ConversationTurnPage, error) {
-	page, err := s.ReadInitialTurns(ctx, p, false)
+	page, err := s.ReadInitialTurns(ctx, p, false, false)
 	return page.ConversationTurnPage, err
 }
 
 type InitialTurnPage struct {
 	methods.ConversationTurnPage
-	Preview []methods.ConversationEventV2
+	PackedEvents []byte
+	Preview      []methods.ConversationEventV2
 }
 
-func (s *Server) ReadInitialTurns(ctx context.Context, p methods.ConversationReadTurns, bounded bool) (InitialTurnPage, error) {
+func (s *Server) ReadInitialTurns(ctx context.Context, p methods.ConversationReadTurns, bounded, pack bool) (InitialTurnPage, error) {
 	out := InitialTurnPage{ConversationTurnPage: methods.ConversationTurnPage{Events: []methods.ConversationEventV2{}}}
 	if p.Turns < 1 || p.Turns > 100 {
 		return out, ErrOwnedCursorAhead
@@ -76,8 +79,9 @@ func (s *Server) ReadInitialTurns(ctx context.Context, p methods.ConversationRea
 		}
 	}
 	out.ThroughSeq = c.End
+	var excerptFrom int64
 	if c.Next == 0 {
-		first, boundary, err := t.turnBoundary(c.End, p.Turns, bounded, &out)
+		first, boundary, err := t.turnBoundary(c.End, p.Turns, bounded, bounded && pack, &excerptFrom)
 		if err != nil {
 			return out, err
 		}
@@ -94,6 +98,34 @@ func (s *Server) ReadInitialTurns(ctx context.Context, p methods.ConversationRea
 	if c.End == 0 {
 		return out, nil
 	}
+	if bounded && pack && p.Cursor == "" {
+		// If only a few setup records precede the first turn, packing them
+		// directly also avoids a separate uncompressed seed and a background read.
+		candidate := c.Next
+		seed := out.Boundary
+		if candidate <= methods.ConversationPageSize {
+			candidate = 1
+			seed = nil
+		}
+		out.PackedEvents, err = t.packTurnWindow(candidate, c.End, seed)
+		if err != nil {
+			return out, err
+		}
+		if len(out.PackedEvents) > 0 {
+			if candidate == 1 {
+				out.FirstSeq = 1
+				out.Boundary = nil
+				out.PreviousCursor = ""
+			}
+			return out, nil
+		}
+	}
+	if excerptFrom != 0 {
+		out.Preview, err = t.turnExcerpt(excerptFrom, c.End)
+		if err != nil {
+			return out, err
+		}
+	}
 	_, events, err := t.readPage(c.Next-1, int(min(c.End-c.Next+1, methods.ConversationPageSize)), true)
 	if err != nil {
 		return out, err
@@ -108,10 +140,57 @@ func (s *Server) ReadInitialTurns(ctx context.Context, p methods.ConversationRea
 	return out, nil
 }
 
+// A large tool call or a dependency can make a complete turn exceed the
+// foreground budget. Try its lossless wire representation before streaming
+// the usual slices. Bound both the helper's work and the client's inflate.
+func (t *OwnedTx) packTurnWindow(first, end int64, boundary []methods.ConversationEventV2) ([]byte, error) {
+	const maxDecoded = 4 << 20
+	count := end - first + 1
+	if count > 8192 {
+		return nil, nil
+	}
+	var estimate int64
+	err := t.tx.QueryRowContext(t.ctx, `SELECT coalesce(sum(coalesce(b.size,octet_length(e.data_json))+128+length(e.conversation_id)),0)
+ FROM conversation_events e LEFT JOIN owned_event_blobs r ON r.conversation_id=e.conversation_id AND r.seq=e.seq
+ LEFT JOIN owned_blobs b ON b.digest=r.digest WHERE e.conversation_id=? AND e.seq BETWEEN ? AND ?`, t.id, first, end).Scan(&estimate)
+	if err != nil || estimate > maxDecoded || estimate < 64<<10 {
+		return nil, err
+	}
+	_, events, err := t.readPage(first-1, int(count), false)
+	if err != nil {
+		return nil, err
+	}
+	for i := range events {
+		if err := t.HydrateOwnedEvent(&events[i]); err != nil {
+			return nil, err
+		}
+	}
+	raw, err := json.Marshal(events)
+	if err != nil || len(raw) > maxDecoded {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	w := gzip.NewWriter(&buf)
+	if _, err = w.Write(raw); err != nil {
+		return nil, err
+	}
+	if err = w.Close(); err != nil {
+		return nil, err
+	}
+	seed, err := json.Marshal(boundary)
+	if err != nil {
+		return nil, err
+	}
+	if base64.StdEncoding.EncodedLen(buf.Len())+len(seed)+1024 > methods.ConversationFirstTailBytes {
+		return nil, nil
+	}
+	return buf.Bytes(), nil
+}
+
 // Reuse original sequence numbers so approval resolutions and payload reads
 // are identical to forward replay. When a prefix cannot be represented in a
 // small snapshot, serve it through the normal byte-bounded slices.
-func (t *OwnedTx) turnBoundary(end int64, turns int, bounded bool, page *InitialTurnPage) (int64, []methods.ConversationEventV2, error) {
+func (t *OwnedTx) turnBoundary(end int64, turns int, bounded, deferPastTools bool, excerptFrom *int64) (int64, []methods.ConversationEventV2, error) {
 	rows, err := t.tx.QueryContext(t.ctx, `SELECT seq FROM conversation_events INDEXED BY owned_cli_turn_bounds
  WHERE conversation_id=? AND kind IN ('turnStarted','turnEnded') AND kind='turnStarted' AND seq<=?
  ORDER BY seq DESC LIMIT ?`, t.id, end, turns+1)
@@ -131,6 +210,18 @@ func (t *OwnedTx) turnBoundary(end int64, turns int, bounded bool, page *Initial
 	if err := rows.Err(); err != nil {
 		return 0, nil, err
 	}
+	nativeStarts := len(starts)
+	if nativeStarts <= turns {
+		before := end + 1
+		if nativeStarts > 0 {
+			before = starts[nativeStarts-1]
+		}
+		imported, err := t.importedPromptStarts(before, turns+1-nativeStarts)
+		if err != nil {
+			return 0, nil, err
+		}
+		starts = append(starts, imported...)
+	}
 	first := int64(1)
 	if len(starts) > turns {
 		first = starts[turns-1]
@@ -143,7 +234,7 @@ func (t *OwnedTx) turnBoundary(end int64, turns int, bounded bool, page *Initial
 	if err != nil {
 		return 0, nil, err
 	}
-	if bounded && len(starts) > 1 && first == starts[0] {
+	if bounded && nativeStarts > 0 && len(starts) > 1 && first == starts[0] {
 		var ended bool
 		err = t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM conversation_events WHERE conversation_id=? AND seq BETWEEN ? AND ? AND kind='turnEnded')`, t.id, first, end).Scan(&ended)
 		if err != nil {
@@ -156,7 +247,7 @@ func (t *OwnedTx) turnBoundary(end int64, turns int, bounded bool, page *Initial
 	// Replay the complete minimum window for authoritative state, but send a
 	// small display-only excerpt immediately when even that window is too large.
 	if bounded && crossing >= first {
-		page.Preview, err = t.turnExcerpt(first, end)
+		*excerptFrom = first
 	}
 	if err != nil || first == 1 {
 		return first, nil, err
@@ -171,9 +262,42 @@ func (t *OwnedTx) turnBoundary(end int64, turns int, bounded bool, page *Initial
 	// Resolve transitive dependencies. Widening for one tool can expose
 	// another tool update whose creation is still outside the window.
 	for first > 1 {
+		// The packed-tail reader keeps updates for tools on older pages.
+		// Prepend applies those patches to the original tool. Continue to
+		// include compactions and subagent roots needed to group child rows.
+		var settled int64
+		if deferPastTools {
+			err = t.tx.QueryRowContext(t.ctx, `SELECT coalesce(max(seq),0) FROM conversation_events INDEXED BY owned_cli_turn_bounds
+ WHERE conversation_id=? AND kind IN ('turnStarted','turnEnded') AND kind='turnEnded' AND seq<?`, t.id, first).Scan(&settled)
+			if err != nil {
+				return 0, nil, err
+			}
+		}
+		// Prefer an immediately preceding related turn if it adds little
+		// history. A large turn can consist mostly of tool patches and
+		// yield too few visible rows to fill a desktop viewport on its own.
+		if deferPastTools && len(starts) > 1 && first == starts[0] && first-starts[1] <= 512 {
+			var priorBytes int64
+			err = t.tx.QueryRowContext(t.ctx, `SELECT coalesce(sum(coalesce(b.size,octet_length(e.data_json))+128),0)
+ FROM conversation_events e LEFT JOIN owned_event_blobs r ON r.conversation_id=e.conversation_id AND r.seq=e.seq
+ LEFT JOIN owned_blobs b ON b.digest=r.digest WHERE e.conversation_id=? AND e.seq>=? AND e.seq<?`, t.id, starts[1], first).Scan(&priorBytes)
+			if err != nil {
+				return 0, nil, err
+			}
+			if priorBytes <= methods.ConversationFirstTailBytes/3 {
+				settled = min(settled, starts[1]-1)
+			}
+		}
 		var crossing sql.NullInt64
-		err = t.tx.QueryRowContext(t.ctx, `SELECT min(begin) FROM (SELECT min(seq) begin FROM conversation_events INDEXED BY owned_turn_objects_v1
- WHERE conversation_id=? AND seq<=? AND `+objectPredicate+` GROUP BY `+objectID+` HAVING min(seq)<? AND max(seq)>=?)`, t.id, end, first, first).Scan(&crossing)
+		err = t.tx.QueryRowContext(t.ctx, `WITH crossed AS MATERIALIZED (
+ SELECT `+objectID+` id,min(seq) begin FROM conversation_events INDEXED BY owned_turn_objects_v1
+ WHERE conversation_id=?1 AND seq<=?2 AND `+objectPredicate+` GROUP BY `+objectID+` HAVING min(seq)<?3 AND max(seq)>=?3)
+ SELECT min(begin) FROM crossed WHERE begin>?4 OR (
+ SELECT max(json_type(data_json,'$.params.update.compactionId') IS NOT NULL)
+ OR max(json_extract(data_json,'$.params.update._meta.claudeCode.subagent') IS 1)
+ OR sum(json_extract(data_json,'$.params.update.sessionUpdate')='tool_call')!=1
+ FROM conversation_events INDEXED BY owned_turn_objects_v1 WHERE conversation_id=?1 AND seq<=?2
+ AND `+objectPredicate+` AND `+objectID+`=crossed.id)`, t.id, end, first, settled).Scan(&crossing)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -183,6 +307,15 @@ func (t *OwnedTx) turnBoundary(end int64, turns int, bounded bool, page *Initial
 		err = t.tx.QueryRowContext(t.ctx, `SELECT coalesce(max(seq),1) FROM conversation_events INDEXED BY owned_cli_turn_bounds WHERE conversation_id=? AND kind IN ('turnStarted','turnEnded') AND kind='turnStarted' AND seq<=?`, t.id, crossing.Int64).Scan(&first)
 		if err != nil {
 			return 0, nil, err
+		}
+		if first == 1 {
+			starts, err := t.importedPromptStarts(crossing.Int64+1, 1)
+			if err != nil {
+				return 0, nil, err
+			}
+			if len(starts) > 0 {
+				first = starts[0]
+			}
 		}
 	}
 	// A repeated bind for the same leg stages a replacement projection. Replay
@@ -203,6 +336,35 @@ func (t *OwnedTx) turnBoundary(end int64, turns int, bounded bool, page *Initial
 		return 1, nil, err
 	}
 	return t.turnBoundaryState(first, rebind)
+}
+
+// A legacy session/load replay has no turnStarted records. Its identified
+// user messages delimit pageable groups unless a named message continues
+// across the cut. Tool and compaction dependencies are checked separately.
+func (t *OwnedTx) importedPromptStarts(before int64, limit int) ([]int64, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `WITH messages AS (
+ SELECT seq,json_extract(data_json,'$.params.update.sessionUpdate') kind,
+ coalesce(json_extract(data_json,'$.params.update.messageId'),json_extract(data_json,'$.params.update._meta."camber/step_id"')) id
+ FROM conversation_events WHERE conversation_id=?1 AND kind='acp' AND seq<(SELECT min(seq) FROM conversation_events WHERE conversation_id=?1 AND kind='importCompleted')
+ AND json_extract(data_json,'$.method')='session/update'
+ ), spans AS (SELECT kind,id,min(seq) start,max(seq) end FROM messages WHERE typeof(id)='text'
+ AND kind IN ('user_message_chunk','agent_message_chunk','agent_thought_chunk') GROUP BY kind,id),
+ cuts AS (SELECT kind,start,max(end) OVER (ORDER BY start ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) priorEnd FROM spans)
+ SELECT start FROM cuts WHERE kind='user_message_chunk' AND start<?2 AND coalesce(priorEnd,0)<start
+ ORDER BY start DESC LIMIT ?3`, t.id, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var starts []int64
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			return nil, err
+		}
+		starts = append(starts, seq)
+	}
+	return starts, rows.Err()
 }
 
 // Count logical JSON bytes including external payloads. SQLite needs only
@@ -345,7 +507,7 @@ func (t *OwnedTx) turnBoundaryState(first, rebind int64) (int64, []methods.Conve
 		size += len(e.Data) + 128
 		// An external ACP frame's subtype is unavailable in the row. Preserve
 		// original ordering instead of guessing whether it contained transcript.
-		if _, ok := parsePayloadReference(e.Data); ok || size > 64<<10 || len(boundary) >= 128 {
+		if _, ok := parsePayloadReference(e.Data); ok || size > 192<<10 || len(boundary) >= 128 {
 			return 1, nil, nil
 		}
 		boundary = append(boundary, methods.ConversationEventV2{ConversationEvent: e})

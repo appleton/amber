@@ -1,13 +1,16 @@
 package acpnav
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"strings"
+	"testing"
+
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"strings"
-	"testing"
 )
 
 func TestOwnedTurnPages(t *testing.T) {
@@ -86,7 +89,7 @@ func TestOwnedTurnPages(t *testing.T) {
 }
 
 func TestOwnedTurnDependencies(t *testing.T) {
-	for _, kind := range []string{"tool", "compaction", "handoff"} {
+	for _, kind := range []string{"tool", "nearby tool", "compaction", "handoff"} {
 		t.Run(kind, func(t *testing.T) {
 			s := projectionServer(t)
 			ctx := t.Context()
@@ -98,8 +101,13 @@ func TestOwnedTurnDependencies(t *testing.T) {
 				add("turnEnded", `{"turnId":"1"}`)
 				add("turnStarted", `{"turnId":"2"}`)
 				switch kind {
-				case "tool":
+				case "tool", "nearby tool":
 					add("acp", `{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"a"}}}`)
+					if kind == "tool" {
+						for range 520 {
+							add("acp", `{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"a"}}}`)
+						}
+					}
 				case "compaction":
 					add("acp", `{"method":"session/update","params":{"update":{"sessionUpdate":"compaction_update","compactionId":"a"}}}`)
 				case "handoff":
@@ -107,7 +115,7 @@ func TestOwnedTurnDependencies(t *testing.T) {
 				}
 				add("turnEnded", `{"turnId":"2"}`)
 				add("turnStarted", `{"turnId":"3"}`)
-				if kind == "tool" {
+				if kind == "tool" || kind == "nearby tool" {
 					add("acp", `{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"a"}}}`)
 				}
 				return nil
@@ -130,6 +138,20 @@ func TestOwnedTurnDependencies(t *testing.T) {
 				assert.Contains(t, string(page.Boundary[0].Data), "compaction_update")
 			} else {
 				assert.EqualValues(t, 3, page.FirstSeq)
+				// Once the newest turn ends, its late update to a tool in
+				// a settled turn can be kept with the paged projection.
+				require.NoError(t, s.OwnedWrite(ctx, "chat", func(tx *OwnedTx) error {
+					_, err := tx.Append("turnEnded", json.RawMessage(`{"turnId":"3"}`))
+					return err
+				}))
+				packed, err := s.ReadInitialTurns(ctx, p, true, true)
+				require.NoError(t, err)
+				if kind == "nearby tool" {
+					assert.EqualValues(t, 3, packed.FirstSeq, "keep inexpensive related context")
+				} else {
+					assert.EqualValues(t, 526, packed.FirstSeq, "defer costly cross-turn patches")
+				}
+				assert.NotEmpty(t, packed.PreviousCursor)
 			}
 		})
 	}
@@ -158,7 +180,7 @@ func TestBoundedInitialTurns(t *testing.T) {
 		add("turnEnded", turn)
 	}
 	p := methods.ConversationReadTurns{ConversationID: "chat", StoreID: "s", Turns: 20}
-	page, err := s.ReadInitialTurns(ctx, p, true)
+	page, err := s.ReadInitialTurns(ctx, p, true, false)
 	require.NoError(t, err)
 	assert.Equal(t, starts[3], page.FirstSeq)
 	require.Len(t, page.Boundary, 1)
@@ -166,7 +188,7 @@ func TestBoundedInitialTurns(t *testing.T) {
 	turn := map[string]string{"turnId": "large"}
 	add("turnStarted", turn)
 	last := add("userMessage", map[string]string{"text": strings.Repeat("b", 500000) + "ending"})
-	page, err = s.ReadInitialTurns(ctx, p, true)
+	page, err = s.ReadInitialTurns(ctx, p, true, false)
 	require.NoError(t, err)
 	assert.Equal(t, starts[4], page.FirstSeq, "running turn includes preceding complete turn")
 	require.NotEmpty(t, page.Preview)
@@ -174,4 +196,85 @@ func TestBoundedInitialTurns(t *testing.T) {
 	assert.Equal(t, last, tail.Seq)
 	assert.Contains(t, string(tail.Data), "ending")
 	assert.Less(t, len(tail.Data), 8192)
+}
+
+func TestImportedPromptWindow(t *testing.T) {
+	s := projectionServer(t)
+	ctx := t.Context()
+	seedOwnedRow(t, s, "chat")
+	require.NoError(t, s.EnrollOwned(ctx, "chat", nil))
+	var last int64
+	require.NoError(t, s.OwnedWrite(ctx, "chat", func(tx *OwnedTx) error {
+		add := func(kind string, data any) int64 {
+			seq, err := tx.Append(kind, data)
+			require.NoError(t, err)
+			return seq
+		}
+		add("sessionBound", map[string]string{"legId": "one"})
+		add("configState", map[string]any{"options": []any{}, "availableCommands": []any{map[string]string{"name": "command", "description": strings.Repeat("c", 70<<10)}}})
+		for turn := range 8 {
+			for chunk := range 150 {
+				kind := "agent_message_chunk"
+				if chunk == 0 {
+					kind = "user_message_chunk"
+				}
+				event := map[string]any{"method": "session/update", "params": map[string]any{"update": map[string]any{"sessionUpdate": kind, "messageId": fmt.Sprint(turn), "content": map[string]string{"type": "text", "text": strings.Repeat("x", 1600)}}}}
+				seq := add("acp", event)
+				if chunk == 0 {
+					last = seq
+				}
+			}
+		}
+		add("importCompleted", map[string]any{"legId": "one", "replayCount": 1200})
+		return nil
+	}))
+	p := methods.ConversationReadTurns{ConversationID: "chat", StoreID: "s", Turns: 20}
+	page, err := s.ReadInitialTurns(ctx, p, true, true)
+	require.NoError(t, err)
+	require.Equal(t, last, page.FirstSeq)
+	require.Len(t, page.Boundary, 2)
+	again, err := s.ReadInitialTurns(ctx, p, true, true)
+	require.NoError(t, err)
+	assert.Equal(t, page, again)
+	require.NotEmpty(t, page.PackedEvents)
+	assert.Less(t, len(page.PackedEvents), methods.ConversationFirstTailBytes)
+	r, err := gzip.NewReader(bytes.NewReader(page.PackedEvents))
+	require.NoError(t, err)
+	defer r.Close()
+	var events []methods.ConversationEvent
+	require.NoError(t, json.NewDecoder(r).Decode(&events))
+	require.Len(t, events, 151)
+	assert.Equal(t, last, events[0].Seq)
+	assert.Equal(t, page.ThroughSeq, events[150].Seq)
+	p.Cursor = page.PreviousCursor
+	older, err := s.ReadOwnedTurns(ctx, p)
+	require.NoError(t, err)
+	assert.Equal(t, last-1, older.ThroughSeq)
+	assert.EqualValues(t, 1, older.FirstSeq)
+}
+
+func TestImportedPromptBoundaryKeepsSpanningMessage(t *testing.T) {
+	s := projectionServer(t)
+	seedOwnedRow(t, s, "chat")
+	require.NoError(t, s.EnrollOwned(t.Context(), "chat", nil))
+	require.NoError(t, s.OwnedWrite(t.Context(), "chat", func(tx *OwnedTx) error {
+		chunk := func(kind, id string) int64 {
+			seq, err := tx.Append("acp", map[string]any{"method": "session/update", "params": map[string]any{"update": map[string]any{
+				"sessionUpdate": kind, "_meta": map[string]string{"camber/step_id": id}, "content": map[string]string{"type": "text", "text": "chunk"},
+			}}})
+			require.NoError(t, err)
+			return seq
+		}
+		first := chunk("user_message_chunk", "first")
+		chunk("agent_message_chunk", "continued")
+		chunk("user_message_chunk", "interleaved")
+		chunk("agent_message_chunk", "continued")
+		last := chunk("user_message_chunk", "last")
+		end, err := tx.Append("importCompleted", map[string]any{"replayCount": 5})
+		require.NoError(t, err)
+		starts, err := tx.importedPromptStarts(end, 20)
+		require.NoError(t, err)
+		assert.Equal(t, []int64{last, first}, starts)
+		return nil
+	}))
 }

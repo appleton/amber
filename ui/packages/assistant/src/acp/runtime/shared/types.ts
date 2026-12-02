@@ -24,6 +24,7 @@ export interface RuntimeProps {
   conversationCapability?: {
     batchDelivery?: boolean;
     turnPaging?: boolean;
+    packedTail?: boolean;
     boundedTail?: boolean;
     protocolVersion: 2;
     mode: "owned";

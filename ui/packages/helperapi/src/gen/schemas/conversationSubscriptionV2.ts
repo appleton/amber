@@ -18,6 +18,7 @@ export interface ConversationSubscriptionV2 {
    * @maximum 9007199254740991
    */
   headSeq: number;
+  packedEvents?: string;
   previousCursor?: string;
   /**
    * @minimum 0

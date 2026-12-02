@@ -14,6 +14,11 @@ export class SessionStream {
   #head = 0;
   #caughtUp = false;
   loadingHistory = $state(false);
+  // The reducer publishes the head before the activation round trip. The
+  // retained-view identity still uses the connected, acknowledged cursor.
+  get publishedHead() {
+    return this.cursor > 0 && this.cursor >= this.#head && !this.loadingHistory && !this.error;
+  }
   private previous = "";
   private firstSeq = 1;
   get historyStart() {
@@ -110,7 +115,11 @@ export class SessionStream {
         ...(!this.cursor &&
           this.port.turnPaging && {
             tailTurns: 20,
-            ...(this.port.boundedTail && { boundedTail: true }),
+            ...(this.port.boundedTail && {
+              boundedTail: true,
+              ...(this.port.packedTail &&
+                typeof DecompressionStream !== "undefined" && { packedTail: true }),
+            }),
           }),
         ...(this.port.batchDelivery && { batchDelivery: true }),
       });
@@ -119,6 +128,24 @@ export class SessionStream {
         return;
       }
       reading = true;
+      let events = page.events;
+      if (page.packedEvents) {
+        if (
+          !this.port.packedTail ||
+          page.events.length ||
+          !page.firstSeq ||
+          page.packedEvents.length > 400 * 1024
+        )
+          throw new Error("Invalid packed tail");
+        events = await unpackEvents(page.packedEvents);
+        if (this.#id !== subscriptionId) return;
+        if (
+          !events.length ||
+          events[0]?.seq !== page.firstSeq ||
+          events.length !== page.headSeq - page.firstSeq + 1
+        )
+          throw new Error("Incomplete packed tail");
+      }
       if (
         page.subscriptionId !== subscriptionId ||
         page.storeId !== store ||
@@ -126,7 +153,7 @@ export class SessionStream {
         page.headSeq < this.cursor ||
         !Array.isArray(page.events) ||
         page.events.length > 128 ||
-        (page.headSeq > this.cursor && !page.events.length)
+        (page.headSeq > this.cursor && !events.length)
       )
         throw new Error("Invalid subscription page");
       if (page.firstSeq !== undefined) {
@@ -150,9 +177,8 @@ export class SessionStream {
       this.loadingHistory =
         this.cursor < this.#head &&
         (this.loadingHistory || !this.#caughtUp || this.#head - this.cursor > 128);
-      if (page.events.some((event) => event.seq > this.#head))
-        throw new Error("Event beyond page head");
-      await this.apply(subscriptionId, page.events);
+      if (events.some((event) => event.seq > this.#head)) throw new Error("Event beyond page head");
+      await this.apply(subscriptionId, events);
       if (this.#id !== subscriptionId) return;
       reading = false;
       await this.port.methods.activateSubscription({ subscriptionId });
@@ -379,12 +405,17 @@ export class SessionStream {
     this.ready = !!this.#id && this.#activated && this.cursor >= this.#head;
     if (!wasReady && this.ready && this.fillTurns && this.previous) {
       const id = this.#id;
-      setTimeout(() => {
+      const fill = () => {
         if (this.#id === id && this.fillTurns && this.ready)
           void this.loadOlder(true).catch(() => {
             /* Manual paging can retry. */
           });
-      }, 0);
+      };
+      // Give the newly published window a paint opportunity before the
+      // background RPC competes with its first render.
+      if (typeof requestAnimationFrame === "function" && document.visibilityState === "visible")
+        requestAnimationFrame(() => requestAnimationFrame(fill));
+      else setTimeout(fill, 0);
     }
     for (const notify of this.#waiters) notify();
   }
@@ -433,4 +464,29 @@ export class SessionStream {
     for (const dispose of this.#disposers) dispose();
     this.#disposers = [];
   }
+}
+
+// Bound the decoded size while inflating, even for a malformed peer reply.
+async function unpackEvents(encoded: string): Promise<ConversationEventV2[]> {
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  const reader = new Response(bytes).body!.pipeThrough(new DecompressionStream("gzip")).getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let size = 0;
+  let json = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > 4 * 1024 * 1024) {
+      await reader.cancel();
+      throw new Error("Oversized packed tail");
+    }
+    json += decoder.decode(value, { stream: true });
+  }
+  const events: unknown = JSON.parse(json + decoder.decode());
+  if (!Array.isArray(events) || events.length > 8192) throw new Error("Invalid packed events");
+  // apply() validates each event envelope and its sequence before reducing.
+  return events as ConversationEventV2[];
 }

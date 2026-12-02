@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  captureViewport,
   forgetViewport,
   paintViewport,
   presentSidebarViewport,
@@ -59,6 +60,37 @@ describe("retained viewport", () => {
     saveViewport(big);
     expect(await readViewport(big)).toBeUndefined();
   });
+  it("captures a nested list inside its transcript row exactly once on handoff", async () => {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<div class="virtual-list__row" data-vkey="tail"><div class="virtual-list__row">tool</div></div>';
+    host.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
+    for (const row of host.querySelectorAll(".virtual-list__row"))
+      row.getBoundingClientRect = () => new DOMRect(0, 20, 200, 80);
+    const identity = view("nested");
+    captureViewport(host, identity, true, 1);
+    const saved = await readViewport(identity);
+    expect(saved?.rows.map((row) => row.key)).toEqual(["tail"]);
+    const layer = document.createElement("div");
+    paintViewport(layer, saved!);
+    expect(layer.children).toHaveLength(1);
+    expect(layer.textContent).toBe("tool");
+  });
+  it("retains the anchor without creating a partial replica of an image row", async () => {
+    const host = document.createElement("div");
+    const row = document.createElement("div");
+    row.className = "virtual-list__row";
+    row.dataset.vkey = "photo";
+    row.append(document.createElement("img"));
+    host.append(row);
+    host.getBoundingClientRect = row.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
+    const identity = view("photo");
+    captureViewport(host, identity, false, 1);
+    const snapshot = await readViewport(identity);
+    expect(snapshot?.anchorOnly).toBe(true);
+    expect(snapshot?.rows[0]).toMatchObject({ key: "photo", height: 100, html: "" });
+  });
+
   it("restores display nodes without handlers or fetching embedded resources", () => {
     const layer = document.createElement("div");
     layer.inert = true;
