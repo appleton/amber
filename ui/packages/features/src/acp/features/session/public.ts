@@ -56,6 +56,7 @@ export interface PublicSession {
   events: SessionEvent[];
   turns: TurnMetadata[];
   plan: Plan | null;
+  readonly activeTurnId: string | null;
   activeTurnStartIndex: number | null;
   usage: ACPTokenUsage;
   metadata: ACPSessionMetadataSnapshot;
@@ -71,6 +72,7 @@ export interface PublicSession {
   isSending: boolean;
   restoredWithoutHistory: boolean;
   historyReloadPending: boolean;
+  eventRowId?(index: number): number;
   readonly prependedEvents?: number;
   readonly loadingOlder?: boolean;
   loadOlder?(): Promise<void>;

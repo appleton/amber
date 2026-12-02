@@ -77,6 +77,40 @@ pub async fn call(
         .map_err(|_| Error::transport("Remote connection lost; request outcome unknown"))?
 }
 
+// The helper owns the idle deadline for each paired didAppend request. Keep
+// only reply routing data while the webview reads and applies the batch.
+struct ConversationAck {
+    request_id: Value,
+    applied_seq: Value,
+    subscription_id: Value,
+}
+
+impl ConversationAck {
+    fn for_request(request: &Value) -> Self {
+        let last = request["params"]["events"]
+            .as_array()
+            .and_then(|events| events.last());
+        Self {
+            request_id: request["id"].clone(),
+            applied_seq: last.map(|row| row["seq"].clone()).unwrap_or(Value::Null),
+            subscription_id: request["params"]["subscriptionId"].clone(),
+        }
+    }
+
+    fn reply(self, applied: usize) -> Message {
+        let reply = if applied == 1 {
+            json!({"jsonrpc":"2.0","id":self.request_id,"result":{"appliedSeq":self.applied_seq}})
+        } else {
+            json!({"jsonrpc":"2.0","id":self.request_id,"error":{"code":-32603,"message":"Conversation batch was not applied"}})
+        };
+        Message::text(reply.to_string())
+    }
+}
+
+fn scoped_resync(message: &Value) -> bool {
+    message["method"] == "camber/primary/resync" && message["params"]["subscriptionId"].is_string()
+}
+
 // Dispatch inbound calls and replies even while awaiting application of a batch:
 // a webview notification can make a reentrant helper request.
 async fn run(mut ws: Socket, mut commands: mpsc::Receiver<Command>) -> Option<Channel<Value>> {
@@ -84,6 +118,7 @@ async fn run(mut ws: Socket, mut commands: mpsc::Receiver<Command>) -> Option<Ch
     let mut next_id = 0u64;
     let mut replies = HashMap::<u64, Reply>::new();
     let mut notifications = VecDeque::<Value>::new();
+    let mut conversations = HashMap::<u64, ConversationAck>::new();
     let mut pending_ack = None;
     let mut deadline = Instant::now();
     // The daemon pings every 30s. A sleeping laptop can keep a half-open TCP
@@ -91,32 +126,46 @@ async fn run(mut ws: Socket, mut commands: mpsc::Receiver<Command>) -> Option<Ch
     let mut last_frame = Instant::now();
     let mut sequence = 0u64;
     loop {
-        if let Some(channel) = target.as_ref() {
-            if pending_ack.is_none() {
-                if !notifications.is_empty() {
-                    // Deliver an acknowledged request by itself so its response maps
-                    // to exactly one applied webview batch.
-                    let count = notifications
-                        .iter()
-                        .take(16)
-                        .take_while(|m| m["id"].is_null())
-                        .count()
-                        .max(1);
-                    let batch: Vec<_> = notifications.drain(..count).collect();
-                    sequence += 1;
-                    if channel
-                        .send(json!({"id":sequence,"notifications":batch}))
-                        .is_err()
-                    {
-                        break;
+        let can_deliver = target.is_some()
+            && notifications
+                .front()
+                .is_some_and(|first| pending_ack.is_none() || !first["id"].is_null());
+        let outgoing = tokio::select! {
+            _ = std::future::ready(()), if can_deliver => {
+                let channel = target.as_ref().unwrap();
+                sequence += 1;
+                if !notifications[0]["id"].is_null() {
+                    let msg = notifications.pop_front().unwrap();
+                    let ack = ConversationAck::for_request(&msg);
+                    // Match the helper's per-socket admission bound.
+                    if conversations.len() >= 64 {
+                        Some(ack.reply(0))
+                    } else {
+                        if channel.send(json!({"id":sequence,"notifications":[msg]})).is_err() { break }
+                        conversations.insert(sequence, ack);
+                        None
                     }
+                } else {
+                    // Keep a subscription reset separate from ordinary notifications.
+                    let count = if scoped_resync(&notifications[0]) {
+                        conversations.retain(|_, ack| ack.subscription_id != notifications[0]["params"]["subscriptionId"]);
+                        1
+                    } else {
+                        notifications.iter().take(16)
+                            .take_while(|m| m["id"].is_null() && !scoped_resync(m)).count()
+                    };
+                    let batch: Vec<_> = notifications.drain(..count).collect();
+                    if channel.send(json!({"id":sequence,"notifications":batch})).is_err() { break }
                     pending_ack = Some((sequence, batch));
                     deadline = Instant::now() + Duration::from_secs(12);
+                    None
                 }
             }
-        }
-        let outgoing = tokio::select! {
-            _ = sleep_until(deadline), if pending_ack.is_some() => break,
+            _ = sleep_until(deadline), if pending_ack.is_some() => {
+                let (_, batch) = pending_ack.take().unwrap();
+                if !scoped_resync(&batch[0]) { break }
+                None
+            }
             _ = sleep_until(last_frame + Duration::from_secs(90)) => break,
             cmd = commands.recv() => match cmd {
                 None => break,
@@ -128,20 +177,12 @@ async fn run(mut ws: Socket, mut commands: mpsc::Receiver<Command>) -> Option<Ch
                     None
                 }
                 Some(Command::Ack(id, applied)) => {
-                    if pending_ack.as_ref().is_some_and(|(pending, _)| *pending == id) {
+                    if let Some(ack) = conversations.remove(&id) {
+                        Some(ack.reply(applied))
+                    } else if pending_ack.as_ref().is_some_and(|(pending, _)| *pending == id) {
                         let (_, batch) = pending_ack.take().unwrap();
-                        if let Some(request) = batch.first().filter(|m| !m["id"].is_null()) {
-                            let reply = if applied == 1 {
-                                let seq = request["params"]["events"].as_array().and_then(|events| events.last()).map(|last| &last["seq"]);
-                                json!({"jsonrpc":"2.0","id":request["id"],"result":{"appliedSeq":seq}})
-                            } else {
-                                json!({"jsonrpc":"2.0","id":request["id"],"error":{"code":-32603,"message":"Conversation batch was not applied"}})
-                            };
-                            Some(Message::text(reply.to_string()))
-                        } else {
-                            if !ack_batch(batch, applied, &mut notifications) { break }
-                            None
-                        }
+                        if !ack_batch(batch, applied, &mut notifications) { break }
+                        None
                     } else { None }
                 }
                 Some(Command::Request(method, params, reply)) => {
@@ -205,10 +246,12 @@ fn ack_batch(batch: Vec<Value>, applied: usize, queue: &mut VecDeque<Value>) -> 
         return false;
     }
     if let Some(failed) = batch.get(applied) {
-        if matches!(
-            failed["method"].as_str(),
-            Some("camber/conversation/didAppend" | "camber/primary/resync")
-        ) {
+        if !scoped_resync(failed)
+            && matches!(
+                failed["method"].as_str(),
+                Some("camber/conversation/didAppend" | "camber/primary/resync")
+            )
+        {
             return false;
         }
         for entry in batch.into_iter().skip(applied + 1).rev() {
@@ -276,6 +319,53 @@ mod tests {
         assert!(timeout(Duration::from_millis(10), daemon.next())
             .await
             .is_err());
+        // One subscription is still hydrating when another receives a batch.
+        daemon.send(Message::text(json!({"jsonrpc":"2.0","id":"other","method":"camber/conversation/didAppend","params":{"subscriptionId":"other","events":[{"seq":1}]}}).to_string())).await.unwrap();
+        let other = timeout(Duration::from_secs(1), received.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        tx.send(Command::Ack(other["id"].as_u64().unwrap(), 0))
+            .await
+            .unwrap();
+        let rejected = daemon.next().await.unwrap().unwrap().into_text().unwrap();
+        let rejected: Value = serde_json::from_str(&rejected).unwrap();
+        assert_eq!(rejected["id"], "other");
+        assert!(rejected["error"].is_object());
+        // The helper retires a stalled subscription and reuses the subscription
+        // ID. A late webview acknowledgement must not answer its replacement.
+        let replacement = |id| {
+            Message::text(
+                json!({
+                    "jsonrpc":"2.0", "id":id, "method":"camber/conversation/didAppend",
+                    "params":{"subscriptionId":"other","events":[{"seq":2}]}
+                })
+                .to_string(),
+            )
+        };
+        daemon.send(replacement("retired")).await.unwrap();
+        let retired = received.recv().await.unwrap();
+        daemon
+            .send(Message::text(
+                json!({"method":"camber/primary/resync","params":{"subscriptionId":"other"}})
+                    .to_string(),
+            ))
+            .await
+            .unwrap();
+        let reset = received.recv().await.unwrap();
+        daemon.send(replacement("replacement")).await.unwrap();
+        let next = received.recv().await.unwrap();
+        for (delivery, applied) in [(retired, 1), (reset, 0), (next, 1)] {
+            tx.send(Command::Ack(delivery["id"].as_u64().unwrap(), applied))
+                .await
+                .unwrap();
+        }
+        let reply = daemon.next().await.unwrap().unwrap().into_text().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&reply).unwrap(),
+            json!({"jsonrpc":"2.0","id":"replacement","result":{"appliedSeq":2}})
+        );
+        tokio::time::sleep(Duration::from_millis(12_050)).await;
         tx.send(Command::Ack(batch["id"].as_u64().unwrap(), 1))
             .await
             .unwrap();

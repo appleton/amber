@@ -204,7 +204,7 @@ export class OwnedChatSession implements PublicSession {
           },
           prepend: () => {
             if (target !== this.model) throw new Error("Conversation history replaced");
-            target.prepend(older);
+            return target.prependFromSources(older);
           },
         };
       },
@@ -637,6 +637,12 @@ export class OwnedChatSession implements PublicSession {
   }
   get loadingOlder() {
     return this.stream.loadingOlder;
+  }
+  get activeTurnId() {
+    return this.model.activeTurnId;
+  }
+  eventRowId(index: number) {
+    return this.model.eventRowId(index);
   }
   get prependedEvents() {
     return this.model.prependedEvents;

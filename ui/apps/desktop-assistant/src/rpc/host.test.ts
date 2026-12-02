@@ -452,3 +452,89 @@ it("ignores OAuth URL notifications from a bound server", async () => {
   ]);
   expect(open).not.toHaveBeenCalled();
 });
+
+it("keeps a progressing remote batch live and expires a stalled subscription independently", async () => {
+  const { DesktopHost, createWebviewResponseSender, markHelperNotificationBridgeReady } =
+    await import("./host");
+  const { createHash, webcrypto } = await import("node:crypto");
+  const { hydratePayload, sessionMethods } = await import(
+    "../../../../packages/features/src/acp/owned/sessionTransport"
+  );
+  const content = { text: "x".repeat(530_000) };
+  const bytes = Buffer.from(JSON.stringify(content));
+  const ref = { size: bytes.length, digest: createHash("sha256").update(bytes).digest("hex") };
+  const batch = (id: number, conversationId: string) => ({
+    id,
+    notifications: [
+      {
+        method: "camber/conversation/didAppend",
+        params: {
+          subscriptionId: conversationId,
+          events: [{ seq: 1, conversationId, kind: "acp", data: { payloadRef: ref } }],
+        },
+      },
+    ],
+  });
+  const readPayload = vi.fn<typeof sessionMethods.readPayload>(
+    async (params) =>
+      (await host.handleHostRequest("jsonrpc", [
+        "camber/conversation/readPayload",
+        params,
+      ])) as Awaited<ReturnType<typeof sessionMethods.readPayload>>,
+  );
+  const port = {
+    storeId: "store",
+    methods: { ...sessionMethods, readPayload },
+    onAppend: () => () => {},
+    onReconnect: () => () => {},
+  };
+  const respond = createWebviewResponseSender();
+  let hydrated: Promise<void> | undefined;
+  const host = new DesktopHost(
+    { ...state, environment: { isRemote: true } },
+    ({ command, requestId, payload }) => {
+      const { subscriptionId } = payload[0] as { subscriptionId: string };
+      if (subscriptionId === "slow") {
+        hydrated = hydratePayload(port, "slow", 1, ref).then((value) => {
+          expect(value).toEqual(content);
+          respond(command, { requestId, response: { appliedSeq: 1 } });
+        });
+      }
+    },
+  );
+  invoke.mockImplementation(async (command, args) => {
+    if (command === ready) {
+      // Both subscriptions arrive before native bind returns.
+      args?.channel.onmessage(batch(1, "slow"));
+      args?.channel.onmessage(batch(2, "stalled"));
+      return { endpoint: "remote", capability: { storeId: "store" } };
+    }
+    if (args?.method === "camber/conversation/readPayload") {
+      await new Promise((resolve) => setTimeout(resolve, 8_000));
+      const { offset, length } = args.params;
+      return {
+        bytes: bytes.subarray(offset, offset + length).toString("base64"),
+        total: bytes.length,
+        digest: ref.digest,
+      };
+    }
+  });
+  vi.stubGlobal("crypto", webcrypto);
+  vi.useFakeTimers();
+  try {
+    host.ready();
+    await markHelperNotificationBridgeReady();
+    await vi.advanceTimersByTimeAsync(16_000);
+    const ack = "helper_jsonrpc_notification_batch_ack";
+    expect(invoke).toHaveBeenCalledWith(ack, { endpoint: "remote", id: 2, applied: 0 });
+    expect(invoke.mock.calls.filter(([command]) => command === ack)).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(8_000);
+    await hydrated;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readPayload.mock.calls.map(([p]) => p.offset)).toEqual([0, 262144, 524288]);
+    expect(invoke).toHaveBeenCalledWith(ack, { endpoint: "remote", id: 1, applied: 1 });
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});

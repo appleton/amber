@@ -56,6 +56,19 @@ export class TurnMaterializer {
   private _turns: TurnMetadata[] = [];
   private _plan: Plan | null = null;
   private messageIndex = new Map<string, number>();
+  // Partial windows may receive named continuations before their original row
+  // arrives. Reduction loses intermediate metadata and discarded thought blocks.
+  private messageChunks?: {
+    index: number;
+    key: string;
+    content: ContentBlock | number;
+    meta: Message["_meta"];
+    steer: boolean;
+  }[] = [];
+  // Full-history consumers never prepend and need no replay journal.
+  constructor(history: "page" | "complete" = "page") {
+    if (history === "complete") this.messageChunks = undefined;
+  }
   private explicitMessageRelationships = new Map<string, string>();
   private toolCallIndex = new Map<string, number>();
   // A live update can refer to a call in a page the reader has not opened.
@@ -86,12 +99,13 @@ export class TurnMaterializer {
     return this.activeCompactions.size > 0;
   }
 
-  apply(update: TranscriptUpdate): void {
+  apply(update: TranscriptUpdate, sourceSeq?: number): void {
     const eventKind = chunkKindMap[update.sessionUpdate];
     if (eventKind) {
       this.applyMessageChunk(
         eventKind,
         update as SessionUpdate & { content: ContentBlock; messageId?: string | null },
+        sourceSeq,
       );
       return;
     }
@@ -142,6 +156,7 @@ export class TurnMaterializer {
     this._events = [];
     this._plan = null;
     this.messageIndex.clear();
+    this.messageChunks = undefined;
     this.explicitMessageRelationships.clear();
     this.toolCallIndex.clear();
     this.missingTools = undefined;
@@ -157,24 +172,45 @@ export class TurnMaterializer {
     this.reset();
     this._plan = plan;
     this.missingTools = new Map();
+    this.messageChunks = [];
   }
 
   prepend(older: TurnMaterializer) {
+    const result = this.prependFromSources(older).next();
+    if (!result.done) throw new Error("A stored message chunk requires a source reader");
+    return result.value;
+  }
+
+  *prependFromSources(older: TurnMaterializer): Generator<number, number[], ContentBlock> {
+    const prefixKey = (key: string, index: number) => {
+      const { eventKind, messageId } = this._events[index] as Message;
+      if (key === messageKey(eventKind, null, messageId)) {
+        const parent = older.explicitMessageRelationships.get(`${eventKind}|${messageId}`);
+        if (parent) return messageKey(eventKind, parent, messageId);
+      }
+      return key;
+    };
+    // Only the private older page changes while a source is being read. Live
+    // chunks added during that read are visited by the same ordered iterator.
+    for (const chunk of this.messageChunks ?? []) {
+      const index = older.messageIndex.get(prefixKey(chunk.key, chunk.index));
+      if (index === undefined) continue;
+      const content = typeof chunk.content === "number" ? yield chunk.content : chunk.content;
+      const message = older.events[index] as Message;
+      mergeMessageFields(message, chunk.meta, chunk.steer);
+      appendMessageBlock(message, content);
+    }
+
     for (const [id, fields] of this.missingTools ?? []) older.updateTool(id, fields);
     this.missingTools = older.missingTools;
-    const continuations = new Map<number, Message>();
+    const continuations = new Map<number, number>();
     for (const [suffixKey, index] of this.messageIndex) {
       const message = this._events[index] as Message;
       if (message.messageId === null) continue;
-      let key = suffixKey;
-      const { eventKind, messageId } = message;
-      if (key === messageKey(eventKind, null, messageId)) {
-        const parent = older.explicitMessageRelationships.get(`${eventKind}|${messageId}`);
-        if (parent) key = messageKey(eventKind, parent, messageId);
-      }
+      const key = prefixKey(suffixKey, index);
       const existingIndex = older.messageIndex.get(key);
       if (existingIndex === undefined) continue;
-      continuations.set(index, older.events[existingIndex] as Message);
+      continuations.set(index, existingIndex);
       this.messageIndex.delete(suffixKey);
       if (this.lastMessageKey === suffixKey) this.lastMessageKey = key;
     }
@@ -183,25 +219,23 @@ export class TurnMaterializer {
     // Turn boundaries fall between rows. A continuation updates the prefix
     // without advancing the boundary, even for a turn consisting only of updates.
     const boundaries = [events.length];
+    const destinations: number[] = [];
     for (const [index, event] of this._events.entries()) {
       const original = continuations.get(index);
-      if (original) {
-        const message = event as Message;
-        mergeMessageFields(
-          original,
-          message._meta,
-          message.eventKind === "user_message" && message.steer,
-        );
-        for (const block of message.content) appendMessageBlock(original, block);
-        if (
-          original.eventKind === "agent_thought" &&
-          message.eventKind === "agent_thought" &&
-          message.truncated
-        )
-          original.truncated = true;
-      } else events.push(event);
+      destinations.push(original ?? events.length);
+      if (original === undefined) events.push(event);
       boundaries.push(events.length);
     }
+    if (older.messageChunks) {
+      for (const chunk of this.messageChunks ?? []) {
+        older.messageChunks.push({
+          ...chunk,
+          key: prefixKey(chunk.key, chunk.index),
+          index: destinations[chunk.index]!,
+        });
+      }
+    }
+    this.messageChunks = older.messageChunks;
     this._events = events;
     this._turns = [
       ...older.turns,
@@ -224,6 +258,7 @@ export class TurnMaterializer {
       for (const [key, index] of current) current.set(key, boundaries[index]!);
       for (const [key, index] of prefix) if (!current.has(key)) current.set(key, index);
     }
+    return destinations;
   }
 
   resetContinuation(): void {
@@ -288,6 +323,7 @@ export class TurnMaterializer {
       messageId?: string | null;
       _meta?: Record<string, unknown> | null;
     },
+    sourceSeq?: number,
   ): void {
     const isSteer =
       eventKind === "user_message" && chunk._meta?.[ACP_USER_MESSAGE_STEER_META_KEY] === true;
@@ -340,6 +376,14 @@ export class TurnMaterializer {
       if (message.eventKind === "agent_thought") capAgentThoughtContent(message);
       this._events.push(message);
     }
+    if (messageId !== null)
+      this.messageChunks?.push({
+        index: idx,
+        key,
+        content: sourceSeq ?? content,
+        meta: chunk._meta,
+        steer: isSteer,
+      });
     this.lastMessageKey = key;
   }
 

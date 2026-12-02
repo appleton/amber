@@ -4,7 +4,6 @@ import { createContext } from "svelte";
 import { DEFAULT_AGENT_SERVER } from "../agentServers";
 import { SessionEventsState, type ToolActivityMode } from "../components/SessionEventsState.svelte";
 import type { ACPConversationSummary } from "../navTypes";
-import { OwnedChatSession } from "../owned/sessionFacade.svelte";
 import { buildSubagentTranscriptIndex } from "../subagents";
 import type { ACPConversationRepository } from "./ConversationRepository.svelte";
 import {
@@ -40,6 +39,12 @@ export class ACPChatSessionScopeWriter {
   ) {
     const scope = this;
     this.timelineState = new SessionEventsState({
+      rowId: (index) => {
+        const source = this.useSubagentTranscriptTabs
+          ? (this.subagents.visibleOriginalIndices[index] ?? index)
+          : index;
+        return this.session?.eventRowId?.(source) ?? source;
+      },
       get events() {
         return scope.timelineEvents;
       },
@@ -77,9 +82,7 @@ export class ACPChatSessionScopeWriter {
   }
 
   get timelinePrependCount() {
-    const count = this.session?.prependedEvents ?? 0;
-    if (!count || !this.useSubagentTranscriptTabs) return count;
-    return this.subagents.visibleOriginalIndices.filter((i) => i < count).length;
+    return this.session?.prependedEvents ?? 0;
   }
   get loadingOlder() {
     return !!this.session?.loadingOlder;
@@ -448,13 +451,9 @@ export class ACPChatSessionScopeWriter {
     const session = this.session;
     if (!session) return;
     if (pendingReplies) {
-      const activeTurn = () =>
-        session instanceof OwnedChatSession
-          ? session.model.activeTurnId
-          : session.activeTurnStartIndex;
-      const turn = activeTurn();
+      const turn = session.activeTurnId;
       await pendingReplies;
-      if (activeTurn() !== turn) return;
+      if (session.activeTurnId !== turn) return;
       return session.cancel({ ...options, declinedForm: true });
     }
     return session.cancel(options);

@@ -9,7 +9,9 @@ import {
   isDirectoryListing,
   isFileWrite,
 } from "./components/shared/toolPaths";
+import { handoffContextText } from "./features/session/handoffContext";
 import { hostContextBlock } from "./features/session/hostContext";
+import { EMPTY_ACP_SESSION_METADATA } from "./features/session/SessionMetadata";
 import {
   USER_MESSAGE_END_BOUNDARY,
   USER_MESSAGE_START_BOUNDARY,
@@ -99,6 +101,7 @@ it("serializes cross-page message continuations and turn boundaries like full re
   const prefix = new TurnMaterializer();
   earlier(prefix);
   const paged = new TurnMaterializer();
+  paged.discardBoundaryEvents();
   later(paged);
   paged.prepend(prefix);
   expect(paged.events).toEqual(full.events);
@@ -120,9 +123,10 @@ it("resolves inherited parent identity in chronological order over successive pr
     textChunk("agent_message_chunk", "C", "M", parent),
   ];
   const full = new TurnMaterializer();
-  const pages = chunks.map((chunk) => {
+  const pages = chunks.map((chunk, index) => {
     full.apply(chunk);
     const page = new TurnMaterializer();
+    if (index > 0) page.discardBoundaryEvents();
     page.apply(chunk);
     return page;
   });
@@ -131,6 +135,46 @@ it("resolves inherited parent identity in chronological order over successive pr
   paged.prepend(pages[0]!);
   expect(paged.events).toEqual(full.events);
 });
+
+it.each(["before prepend", "after prepend"])(
+  "replays the bounded thought and handoff when the continuation arrives %s",
+  (arrival) => {
+    const prefix = new TurnMaterializer();
+    const tail = new TurnMaterializer();
+    tail.discardBoundaryEvents();
+    const full = new TurnMaterializer();
+    for (const m of [prefix, full]) {
+      m.apply(textChunk("agent_thought_chunk", "prefix", "thought"));
+      m.apply(textChunk("agent_message_chunk", "before", "message"));
+    }
+    for (const m of [tail, full]) m.apply(textChunk("user_message_chunk", "question", "q"));
+    if (arrival === "after prepend") tail.prepend(prefix);
+    for (const m of [tail, full]) {
+      m.apply(textChunk("agent_thought_chunk", "s".repeat(65536), "thought"));
+      m.apply(imageChunk("agent_thought_chunk", "i".repeat(100000), "thought"));
+      m.apply(textChunk("agent_message_chunk", "+after", "message"));
+    }
+    if (arrival === "before prepend") tail.prepend(prefix);
+    const handoff = (m: TurnMaterializer) =>
+      handoffContextText(
+        {
+          agentServer: "a",
+          sessionId: "s",
+          cwd: "/",
+          events: m.events,
+          plan: m.plan,
+          metadata: EMPTY_ACP_SESSION_METADATA,
+        },
+        "b",
+      );
+    for (const live of [false, true]) {
+      if (live)
+        for (const m of [tail, full]) m.apply(textChunk("agent_message_chunk", "+live", "message"));
+      expect(handoff(tail)).toEqual(handoff(full));
+      expect(tail.events).toEqual(full.events);
+    }
+  },
+);
 
 function textChunk(
   sessionUpdate: "user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk",

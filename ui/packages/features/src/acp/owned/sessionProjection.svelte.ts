@@ -108,7 +108,7 @@ export class SessionProjection {
       this.summaryMetadata ??
       extractACPSessionMetadata(this.events, { projectPath: this.sessionInfo?.cwd }),
   );
-  materializer = new TurnMaterializer();
+  materializer = new TurnMaterializer("complete");
   private prefix = materializeConversationHistory({});
   private legs = new Map<string, ConversationLegacyLeg>();
   private seen = new Set<string>();
@@ -157,15 +157,38 @@ export class SessionProjection {
     this.materializer.discardBoundaryEvents();
   }
   prependedEvents = $state(0);
+  private rowIds: number[] = [];
+  private nextRowId = 0;
+  private firstRowId = 0;
+  eventRowId(index: number) {
+    return this.rowIds[index] ?? this.nextRowId + index - this.rowIds.length;
+  }
   prepend(older: SessionProjection) {
-    this.prependedEvents +=
-      older.materializer.events.length + older.prefix.events.length - this.prefix.events.length;
+    const result = this.prependFromSources(older).next();
+    if (!result.done) throw new Error("A stored message chunk requires a source reader");
+  }
+  *prependFromSources(older: SessionProjection): Generator<number, void, ContentBlock> {
+    const destinations = yield* this.materializer.prependFromSources(older.materializer);
+    const oldOffset = this.prefix.events.length;
+    const nextRowId =
+      this.nextRowId + Math.max(0, oldOffset + destinations.length - this.rowIds.length);
+    const offset = older.prefix.events.length;
+    const length = offset + this.materializer.events.length;
+    const ids = new Array<number>(length);
+    for (const [index, destination] of destinations.entries()) {
+      ids[offset + destination] ??= this.eventRowId(oldOffset + index);
+    }
+    // Allocate prefix IDs backwards. The first suffix row may have moved
+    // into the prefix, and rows on either side can shift by different amounts.
+    for (let i = length - 1; i >= 0; i--) ids[i] ??= --this.firstRowId;
+    this.rowIds = ids;
+    this.nextRowId = nextRowId;
+    this.prependedEvents += older.materializer.events.length + offset - oldOffset;
     this.partialHistory = older.partialHistory;
     if (!this.partialHistory) this.summaryMetadata = null;
     this.legs = older.legs;
     this.prefix = older.prefix;
     for (const id of older.seen) this.seen.add(id);
-    this.materializer.prepend(older.materializer);
     this.publish();
   }
 
@@ -541,7 +564,11 @@ export class SessionProjection {
             return;
           }
         }
-        if (update.sessionUpdate !== "current_mode_update" || m.events.length) m.apply(update);
+        if (update.sessionUpdate !== "current_mode_update" || m.events.length) {
+          // The ledger owns unbounded reasoning streams. Keep their sequence
+          // positions so a partial window need not retain discarded payloads.
+          m.apply(update, update.sessionUpdate === "agent_thought_chunk" ? row.seq : undefined);
+        }
         switch (update.sessionUpdate) {
           case "usage_update":
             this.usageState.apply(update);

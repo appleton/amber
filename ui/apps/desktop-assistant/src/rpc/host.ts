@@ -12,6 +12,7 @@ import {
   type NativeErrorRequest,
 } from "@camber/features/acp";
 import type {
+  ConversationReadPayload,
   DeleteSecretParams,
   GetSecretParams,
   ListSecretsParams,
@@ -45,6 +46,10 @@ const WEBVIEW_RESPONSE_EVENT = "camber:desktop:webview-response";
 // back promptly, the webview was reloaded or the bridge message was lost; fail
 // before the native 30-second ACK timeout so it can retry the batch safely.
 const HELPER_NOTIFICATION_WEBVIEW_TIMEOUT_MS = 10_000;
+// Paired subscriptions have a 15s idle allowance between successful payload reads.
+const REMOTE_BATCH_IDLE_MS = 15_000;
+const payloadReads = new Set<(read: ConversationReadPayload) => void>();
+
 // The helper waits 15s for camber/desktopApp/* answers; fail first with a reason.
 const DESKTOP_APP_REQUEST_TIMEOUT_MS = 10_000;
 export const DESKTOP_SETTINGS_CHANGED_EVENT = "camber:desktop-settings-changed";
@@ -1007,20 +1012,22 @@ export class DesktopHost {
       case "camber/conversation/didAppend":
       case "camber/primary/resync":
         if (isCurrent) {
+          const isBatch =
+            method === "camber/conversation/didAppend" &&
+            params !== null &&
+            typeof params === "object" &&
+            "events" in params;
+          const remoteBatch = this.composite && isBatch;
           const ack = await this.callWebview(
             method === "camber/primary/resync"
               ? "conversationResyncRequired"
               : "conversationDidAppend",
             [params],
-            HELPER_NOTIFICATION_WEBVIEW_TIMEOUT_MS,
+            remoteBatch ? REMOTE_BATCH_IDLE_MS : HELPER_NOTIFICATION_WEBVIEW_TIMEOUT_MS,
             isCurrent,
+            remoteBatch ? (renew) => watchBatchReads(params.events, isCurrent, renew) : undefined,
           );
-          if (
-            method === "camber/conversation/didAppend" &&
-            params &&
-            typeof params === "object" &&
-            "events" in params
-          ) {
+          if (isBatch) {
             const events = params.events;
             if (
               !Array.isArray(events) ||
@@ -1058,6 +1065,7 @@ export class DesktopHost {
     payload: unknown[],
     timeoutMs?: number,
     isCurrent?: () => boolean,
+    watchProgress?: (renew: () => void) => (() => void) | undefined,
   ): Promise<unknown> {
     if (timeoutMs === undefined) {
       await this.webviewReady;
@@ -1078,7 +1086,9 @@ export class DesktopHost {
     return await new Promise((resolve, reject) => {
       const requestId = crypto.randomUUID();
       let timeoutId: number | undefined;
+      let stopWatching: (() => void) | undefined;
       const cleanup = () => {
+        stopWatching?.();
         window.removeEventListener(WEBVIEW_RESPONSE_EVENT, listener);
         if (timeoutId !== undefined) window.clearTimeout(timeoutId);
       };
@@ -1104,10 +1114,15 @@ export class DesktopHost {
 
       window.addEventListener(WEBVIEW_RESPONSE_EVENT, listener);
       if (timeoutMs !== undefined) {
-        timeoutId = window.setTimeout(() => {
-          cleanup();
-          reject(new Error(`Timed out waiting for webview command ${command}`));
-        }, timeoutMs);
+        const renew = () => {
+          window.clearTimeout(timeoutId);
+          timeoutId = window.setTimeout(() => {
+            cleanup();
+            reject(new Error(`Timed out waiting for webview command ${command}`));
+          }, timeoutMs);
+        };
+        renew();
+        stopWatching = watchProgress?.(renew);
       }
       try {
         this.postWebviewMessage({ command, payload, requestId });
@@ -1129,6 +1144,29 @@ export function createWebviewResponseSender(): WebviewResponseSender {
   };
 }
 
+function watchBatchReads(events: unknown, isCurrent: () => boolean, renew: () => void) {
+  if (!Array.isArray(events)) return;
+  const payloads = new Map<number, { conversationId: string; size: number; through: number }>();
+  for (const event of events) {
+    const size = event?.data?.payloadRef?.size;
+    if (Number.isSafeInteger(size) && size > 0)
+      payloads.set(event.seq, { conversationId: event.conversationId, size, through: 0 });
+  }
+  if (!payloads.size) return;
+  const progress = (read: ConversationReadPayload) => {
+    if (read.eventSeq === undefined || !isCurrent()) return;
+    const payload = payloads.get(read.eventSeq);
+    if (!payload || payload.conversationId !== read.conversationId) return;
+    const end = Math.min(payload.size, read.offset + read.length);
+    if (end > payload.through && end > read.offset) {
+      payload.through = end;
+      renew();
+    }
+  };
+  payloadReads.add(progress);
+  return () => payloadReads.delete(progress);
+}
+
 async function helperJsonRpc(method: string, params: object): Promise<unknown> {
   try {
     if (method.startsWith("camber/conversation/")) {
@@ -1140,7 +1178,12 @@ async function helperJsonRpc(method: string, params: object): Promise<unknown> {
       );
       if (bridgeStartupError) throw bridgeStartupError;
       if (!primaryBridge) throw new Error("Conversation endpoint is unavailable");
-      return await invoke("helper_jsonrpc", { method, params, endpoint: primaryBridge.endpoint });
+      const bridge = primaryBridge;
+      const result = await invoke("helper_jsonrpc", { method, params, endpoint: bridge.endpoint });
+      if (method === "camber/conversation/readPayload" && primaryBridge === bridge) {
+        for (const progress of payloadReads) progress(params as ConversationReadPayload);
+      }
+      return result;
     }
     return await invoke("helper_jsonrpc", { method, params });
   } catch (error) {
@@ -1234,7 +1277,7 @@ export async function markHelperNotificationBridgeReady(
     window.addEventListener("pagehide", closeConversationDocument, { once: true });
     // Tauri binds this channel to the actual invoking webview. Its callback
     // and the native endpoint both belong to this document generation.
-    let pending: HelperJsonRpcNotificationBatchEvent | undefined;
+    const pending: HelperJsonRpcNotificationBatchEvent[] = [];
     function applyBatch(batch: HelperJsonRpcNotificationBatchEvent) {
       const current = binding.bridge;
       if (!current || primaryBridge !== current) return;
@@ -1259,9 +1302,8 @@ export async function markHelperNotificationBridgeReady(
           closed = true;
           if (bridge) retireBridge(bridge.endpoint);
         } else if (!bridge) {
-          // Native sends at most one unacknowledged batch. Its channel callback
-          // can run before the bind command's response arrives in the webview.
-          pending = payload;
+          // Independent subscriptions can arrive before the bind response.
+          pending.push(payload);
         } else {
           applyBatch(payload);
         }
@@ -1286,7 +1328,7 @@ export async function markHelperNotificationBridgeReady(
     bridgeStartupError = undefined;
     primaryBridge = bridge;
     negotiatedStoreId = bridge.capability.storeId;
-    if (pending) applyBatch(pending);
+    for (const batch of pending.splice(0)) applyBatch(batch);
     if (reattached) signalConnection("conversationResyncRequired", () => primaryBridge === bridge);
     return bridge.capability;
   } catch (error) {

@@ -1,5 +1,6 @@
 import { render } from "@testing-library/svelte";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { ownedSessionFixture } from "../features/testSupport/ownedSession";
 import SessionEventsRendererHarness from "./SessionEventsRenderer.test.svelte";
 import type { GroupedItem } from "./SessionEventsState.svelte";
 import { ESTIMATED_ROW_HEIGHT, VIRTUALIZE_THRESHOLD } from "./chat/threadVirtualization";
@@ -70,7 +71,29 @@ describe("SessionEventsRenderer virtualization", () => {
   });
 
   it("anchors a detached reader at the same pixel within a row when an earlier page is prepended", async () => {
-    const items = makeItems(100);
+    const f = ownedSessionFixture();
+    f.append("sessionBound", f.binding);
+    const chunk = (id: string) => ({
+      sessionUpdate: "user_message_chunk" as const,
+      messageId: id,
+      content: { type: "text" as const, text: id },
+    });
+    const append = (id: string) =>
+      f.append("acp", { method: "session/update", params: { update: chunk(id) } });
+    for (let i = 0; i < 40; i++) append(i === 0 ? "m-10" : "old-" + i);
+    for (let i = 0; i < 100; i++) append("m-" + i);
+    const subscribe = f.methods.subscribeV2.getMockImplementation()!;
+    f.methods.subscribeV2.mockImplementationOnce(async (params) => {
+      const full = await subscribe(params);
+      f.methods.readTurns = vi.fn(async () => ({
+        firstSeq: 1,
+        throughSeq: 41,
+        events: full.events.slice(0, 41),
+      }));
+      return { ...full, firstSeq: 42, previousCursor: "older", events: full.events.slice(41) };
+    });
+    const session = (await f.open())!;
+    const items = f.scope.timelineItems;
     const scrollElement = document.createElement("div");
     const rowStride = ESTIMATED_ROW_HEIGHT; // The border-box estimate includes the gap.
     Object.defineProperties(scrollElement, {
@@ -81,17 +104,42 @@ describe("SessionEventsRenderer virtualization", () => {
     const rect = (top: number, height: number) =>
       ({ top, bottom: top + height, height }) as DOMRect;
     scrollElement.getBoundingClientRect = () => rect(0, 100);
-    const { container, rerender } = render(SessionEventsRendererHarness, {
+    document.body.append(scrollElement);
+    const height = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.dataset.vkey ? rowStride : 0;
+      });
+    const geometry = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (!this.dataset.vkey) return rect(0, 0);
+        const root = this.parentElement!;
+        const spacer = Number.parseFloat((root.firstElementChild as HTMLElement).style.height) || 0;
+        const index = Array.from(root.children).indexOf(this) - 1;
+        return rect(spacer + index * rowStride - scrollElement.scrollTop, rowStride);
+      });
+    const { container, rerender, unmount } = render(SessionEventsRendererHarness, {
+      target: scrollElement,
       props: { events: [], items, scrollElement, preserveScrollAnchor: true },
     });
     const root = container.querySelector<HTMLElement>(".virtual-list")!;
     root.getBoundingClientRect = () => rect(-scrollElement.scrollTop, 140 * rowStride);
-    for (const row of root.querySelectorAll<HTMLElement>("[data-vkey]")) {
-      const index = Number(row.dataset["vkey"]!.slice("event-".length));
-      row.getBoundingClientRect = () => rect(index * rowStride - scrollElement.scrollTop, 200);
-    }
-    await rerender({ items: makeItems(140), prependedEvents: 40 });
-    await vi.waitFor(() => expect(scrollElement.scrollTop).toBe(60 * rowStride + 37));
+    await session.loadOlder();
+    const keys = f.scope.timelineItems.map((item) => item.id);
+    expect(keys[0]).toBe(items[10]?.id);
+    expect(keys[49]).toBe(items[9]?.id);
+    expect(keys[59]).toBe(items[20]?.id);
+    expect(new Set(keys).size).toBe(keys.length);
+    await rerender({ items: f.scope.timelineItems, prependedEvents: f.scope.timelinePrependCount });
+    await vi.waitFor(() => expect(scrollElement.scrollTop).toBe(59 * rowStride + 37));
+    // First measurements of the newly mounted rows arrive after the keyed jump.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(scrollElement.scrollTop).toBe(59 * rowStride + 37);
+    unmount();
+    geometry.mockRestore();
+    height.mockRestore();
+    f.repo.dispose();
   });
 
   it("uses explicit scroll anchoring for a detached windowed transcript", () => {

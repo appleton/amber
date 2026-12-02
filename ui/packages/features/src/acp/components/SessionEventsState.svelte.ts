@@ -133,6 +133,7 @@ export type GroupedItem =
     };
 
 export interface SessionEventsProps {
+  rowId?(index: number): number;
   readonly events: SessionEvent[];
   readonly turns?: readonly TurnMetadata[];
   readonly activeTurnStartIndex?: number | null;
@@ -190,6 +191,10 @@ export class SessionEventsState {
    */
   readonly expansion = new ToolCallExpansionState();
 
+  private rowId(index: number) {
+    return this.props.rowId?.(index) ?? index;
+  }
+
   readonly grouped = $derived.by(() => {
     const result: GroupedItem[] = [];
     const events = this.props.events;
@@ -215,7 +220,7 @@ export class SessionEventsState {
       if (lastThoughtIndex !== -1 && lastRealEventIndex !== -1) break;
     }
 
-    function flushGroup() {
+    const flushGroup = () => {
       if (!currentGroup) return;
       const { events: groupEvents, turn, live } = currentGroup;
       const tools = groupEvents.filter((item) => item.event.eventKind === "tool_call");
@@ -225,7 +230,7 @@ export class SessionEventsState {
           // interrupted compact group that absorbed a leading message keeps
           // the id it had while streaming and the row is not re-keyed
           // (remounting would collapse an expanded group).
-          id: `group-${tools[0].index}`,
+          id: `group-${this.rowId(tools[0].index)}`,
           kind: "event_group",
           events: groupEvents,
           turn,
@@ -234,7 +239,7 @@ export class SessionEventsState {
       } else {
         for (const item of groupEvents) {
           result.push({
-            id: `event-${item.index}`,
+            id: `event-${this.rowId(item.index)}`,
             kind: "event",
             event: item.event,
             index: item.index,
@@ -245,7 +250,7 @@ export class SessionEventsState {
         }
       }
       currentGroup = null;
-    }
+    };
 
     const addToGroup = (item: SessionEventGroupItem, mode: GroupMode) => {
       if (currentGroup && (currentGroup.turn !== mode.turn || currentGroup.live !== mode.live)) {
@@ -317,13 +322,13 @@ export class SessionEventsState {
         !this.findTurnForIndex(i)
       ) {
         flushGroup();
-        result.push({ id: `event-${i}`, kind: "event", event, index: i });
+        result.push({ id: `event-${this.rowId(i)}`, kind: "event", event, index: i });
         continue;
       }
 
       if (this.postTurnMessages.has(i)) {
         flushGroup();
-        result.push({ id: `event-${i}`, kind: "event", event, index: i });
+        result.push({ id: `event-${this.rowId(i)}`, kind: "event", event, index: i });
         continue;
       }
 
@@ -350,7 +355,13 @@ export class SessionEventsState {
           addToGroup({ event, index: i }, mode);
         } else {
           flushGroup();
-          result.push({ id: `event-${i}`, kind: "event", event, index: i, liveThought: live });
+          result.push({
+            id: `event-${this.rowId(i)}`,
+            kind: "event",
+            event,
+            index: i,
+            liveThought: live,
+          });
         }
         continue;
       }
@@ -393,11 +404,11 @@ export class SessionEventsState {
           continue;
         } else {
           flushGroup();
-          result.push({ id: `event-${i}`, kind: "event", event, index: i });
+          result.push({ id: `event-${this.rowId(i)}`, kind: "event", event, index: i });
         }
       } else {
         flushGroup();
-        result.push({ id: `event-${i}`, kind: "event", event, index: i });
+        result.push({ id: `event-${this.rowId(i)}`, kind: "event", event, index: i });
       }
     }
 
@@ -730,7 +741,7 @@ export class SessionEventsState {
     items.sort((a, b) => a.index - b.index);
     const fold = {
       item: {
-        id: `group-${idIndex}`,
+        id: `group-${this.rowId(idIndex)}`,
         kind: "event_group" as const,
         events: items,
         live: true,
@@ -865,7 +876,7 @@ export class SessionEventsState {
     }
     items.sort((a, b) => a.index - b.index);
     return {
-      id: `group-${idIndex}`,
+      id: `group-${this.rowId(idIndex)}`,
       kind: "event_group",
       events: items,
       turn,

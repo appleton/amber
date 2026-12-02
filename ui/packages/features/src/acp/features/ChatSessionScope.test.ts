@@ -43,6 +43,7 @@ describe("ACPChatSessionScopeWriter", () => {
       f.append("sessionBound", f.binding);
       f.append("turnStarted", { turnId: "original" });
       const session = (await f.open())!;
+      expect(session.activeTurnId).toBe("original");
       const cancel = f.methods.cancelTurn.mockImplementation(async (p) => ({
         commandId: p.commandId,
         seq: f.append("cancelRequested", { turnId: p.turnId }),

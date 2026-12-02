@@ -1,5 +1,6 @@
+import type { ContentBlock } from "@agentclientprotocol/sdk";
 import type { ConversationEventV2, ConversationPayloadReference } from "@camber/helperapi/schemas";
-import { sessionRowKinds } from "./sessionEvents";
+import { sessionRow, sessionRowKinds } from "./sessionEvents";
 import { hydratePayload, PayloadReadError, type SessionTransport } from "./sessionTransport";
 import { isRecord, ownedErrorReason } from "./wire";
 
@@ -51,7 +52,7 @@ export class SessionStream {
     private beginOlder: () => {
       seed(rows: ConversationEventV2[]): void;
       reduce(row: ConversationEventV2): void;
-      prepend(): void;
+      prepend(): Generator<number, void, ContentBlock>;
     },
   ) {}
 
@@ -289,9 +290,58 @@ export class SessionStream {
     } while (cursor);
     if (id !== this.#id || this.firstSeq !== end + 1)
       throw new Error("Conversation history changed");
-    model.prepend();
+    const merge = model.prepend();
+    let step = merge.next();
+    let sourcePage: ConversationEventV2[] = [];
+    while (!step.done) {
+      const seq = step.value;
+      let source = sourcePage.find((row) => row.seq === seq);
+      if (!source) {
+        sourcePage = await this.readSourcePage(seq);
+        source = sourcePage[0];
+      }
+      if (!source || source.conversationId !== this.conversationId || source.seq !== seq)
+        throw new Error("Missing continuation source");
+      const row = sessionRow(await this.hydrate(source));
+      const update = row.kind === "acp" && isRecord(row.data.params) && row.data.params.update;
+      if (
+        !isRecord(update) ||
+        update.sessionUpdate !== "agent_thought_chunk" ||
+        !isRecord(update.content)
+      )
+        throw new Error("Invalid continuation source");
+      if (id !== this.#id || this.firstSeq !== end + 1)
+        throw new Error("Conversation history changed");
+      step = merge.next(update.content as ContentBlock);
+    }
     this.firstSeq = first;
     this.previous = previous;
+  }
+
+  // Read an absolute ledger position using the initial page of a subscription.
+  // Leave it inactive and release it before reducing or fetching another page.
+  private async readSourcePage(seq: number) {
+    const subscriptionId = crypto.randomUUID();
+    try {
+      const page = await this.port.methods.subscribeV2({
+        subscriptionId,
+        storeId: this.#store,
+        conversationId: this.conversationId,
+        afterSeq: seq - 1,
+        ...(this.port.batchDelivery && { batchDelivery: true }),
+      });
+      if (
+        page.storeId !== this.#store ||
+        page.subscriptionId !== subscriptionId ||
+        !Array.isArray(page.events) ||
+        page.events.length > 128 ||
+        page.events[0]?.seq !== seq
+      )
+        throw new Error("Invalid continuation source page");
+      return page.events;
+    } finally {
+      await this.port.methods.unsubscribe({ subscriptionId });
+    }
   }
 
   private hydrate(event: ConversationEventV2) {

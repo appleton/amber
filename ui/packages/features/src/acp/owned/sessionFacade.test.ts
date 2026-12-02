@@ -1,6 +1,8 @@
+import type { ContentBlock } from "@agentclientprotocol/sdk";
 import type { ConversationAck, ConversationSubscriptionV2 } from "@camber/helperapi/schemas";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
+import { handoffContextText } from "../features/session/handoffContext";
 import { ownedSessionFixture as fixture } from "../features/testSupport/ownedSession";
 import { sessionMethods, type SessionTransport } from "./sessionTransport";
 function deferred<T>() {
@@ -87,6 +89,109 @@ describe("owned repository and pane", () => {
       expect(s.stream.cursor).toBe(11);
       expect(s.stream.hasOlder).toBe(false);
       expect(s.loadingOlder).toBe(false);
+      f.repo.dispose();
+    },
+  );
+
+  it.each([false, true])(
+    "replays a named continuation from the ledger (crossing introduced live: %s)",
+    async (live) => {
+      const f = fixture();
+      const append = (content: ContentBlock, thought: boolean) =>
+        f.append("acp", {
+          method: "session/update",
+          params: {
+            update: {
+              sessionUpdate: thought ? "agent_thought_chunk" : "agent_message_chunk",
+              messageId: thought ? "thought" : "reply",
+              content,
+            },
+          },
+        });
+      const text = (text: string) => ({ type: "text" as const, text });
+      const suffix = () => {
+        append(text("s".repeat(65536)), true);
+        append({ type: "image", data: "i".repeat(100000), mimeType: "image/png" }, true);
+        return append(text(" + continued"), false);
+      };
+      f.append("sessionBound", f.binding);
+      append(text("old thought"), true);
+      append(text("old response"), false);
+      f.message("q", "follow-up");
+      if (!live) suffix();
+
+      const subscribe = f.methods.subscribeV2.getMockImplementation()!;
+      const pageGate = deferred<void>();
+      f.methods.subscribeV2.mockImplementationOnce(async (params) => {
+        const full = await subscribe(params);
+        f.methods.readTurns = vi.fn(async () => {
+          await pageGate.promise;
+          return { firstSeq: 1, throughSeq: 3, events: full.events.slice(0, 3) };
+        });
+        return {
+          ...full,
+          firstSeq: 4,
+          previousCursor: "older",
+          boundary: [full.events[0]!],
+          events: full.events.slice(3),
+        };
+      });
+      const paged = (await f.open())!;
+      const loading = paged.loadOlder();
+      if (live) {
+        const seq = suffix();
+        await paged.stream.waitFor(() => paged.stream.cursor >= seq);
+      }
+      const readGate = deferred<void>();
+      const reading = deferred<void>();
+      f.methods.subscribeV2.mockImplementationOnce(async (params) => {
+        const page = await subscribe(params);
+        expect(params.afterSeq).toBe(4);
+        reading.resolve();
+        await readGate.promise;
+        return page;
+      });
+      pageGate.resolve();
+      await reading.promise;
+      const seq = append(text(" thinking"), true);
+      await paged.stream.waitFor(() => paged.stream.cursor >= seq);
+      readGate.resolve();
+      await loading;
+      expect(f.methods.activateSubscription).toHaveBeenCalledTimes(1);
+      expect(f.methods.unsubscribe).toHaveBeenCalledTimes(2);
+
+      const compareFull = async () => {
+        const complete = fixture();
+        const page = await subscribe({
+          subscriptionId: "snapshot",
+          conversationId: "a",
+          storeId: "store",
+          afterSeq: 0,
+        });
+        complete.methods.subscribeV2.mockImplementationOnce(async (params) => ({
+          ...page,
+          subscriptionId: params.subscriptionId,
+        }));
+        const full = (await complete.open())!;
+        const handoff = (session: typeof full) =>
+          handoffContextText(
+            {
+              ...f.binding,
+              events: session.events,
+              metadata: session.metadata,
+              plan: session.plan,
+            },
+            "target",
+          );
+        expect(handoff(paged)).toBe(handoff(full));
+        expect(paged.events).toEqual(full.events);
+        expect(paged.turns).toEqual(full.turns);
+        complete.repo.dispose();
+      };
+      await compareFull();
+      const last = append(text(" + live"), false);
+      await paged.stream.waitFor(() => paged.stream.cursor >= last);
+      await compareFull();
       f.repo.dispose();
     },
   );

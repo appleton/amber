@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { untrack } from "svelte";
+  import { UserScrollIntentTracker } from "@camber/components";
   import type { SessionEvent } from "../types";
   import { Boundary } from "@camber/components/boundary";
   import { VirtualList } from "@camber/components/virtual-list";
@@ -73,6 +75,46 @@
     prependedEvents = 0,
   }: Props = $props();
 
+  let list: { scrollToKey(key: string, options: { offsetPx: number }): Promise<boolean> };
+  let intent: UserScrollIntentTracker | undefined;
+  $effect(() => {
+    if (!scrollElement) return;
+    intent = new UserScrollIntentTracker(scrollElement);
+    return () => {
+      intent?.disconnect();
+      intent = undefined;
+    };
+  });
+
+  let lastPrepend: number | undefined;
+  $effect.pre(() => {
+    const previous = lastPrepend;
+    lastPrepend = prependedEvents;
+    if (
+      previous === undefined ||
+      prependedEvents <= previous ||
+      !preserveScrollAnchor ||
+      !scrollElement
+    )
+      return;
+    const host = scrollElement;
+    untrack(() => {
+      if (intent?.active()) return;
+      // Keep the old visible row targeted while newly mounted prefix rows
+      // report their first measurements. Subsequent user input releases it.
+      const viewport = host.getBoundingClientRect();
+      const rows = host.querySelector(".virtual-list")?.children ?? [];
+      for (const row of rows) {
+        if (!(row instanceof HTMLElement) || !row.dataset.vkey) continue;
+        const rect = row.getBoundingClientRect();
+        if (rect.bottom <= viewport.top) continue;
+        if (rect.top < viewport.bottom)
+          void list?.scrollToKey(row.dataset.vkey, { offsetPx: rect.top - viewport.top });
+        break;
+      }
+    });
+  });
+
   export function isSwitchModeToolCall(event: SessionEvent) {
     if (event.eventKind !== "tool_call") return;
     return event.kind === "switch_mode" && event.status === "completed";
@@ -125,16 +167,6 @@
     item: GroupedItem;
     copyText?: string;
   };
-
-  // Timeline IDs use the first event index of a row. Keep those indices
-  // relative to the initial window so the virtual list can restore its anchor.
-  function rowKey(item: GroupedItem) {
-    if (!prependedEvents) return item.id;
-    return item.id.replace(
-      /^(event|group)-(\d+)$/,
-      (_, kind, index) => `${kind}-${Number(index) - prependedEvents}`,
-    );
-  }
 
   function agentMessageText(item: GroupedItem): string {
     // Groups can absorb interim agent messages (end-of-turn summaries, and
@@ -220,8 +252,9 @@
 <!-- Long threads are windowed (only near-viewport rows in the DOM); short ones
      and every non-chat-pane consumer render every row. gap 10px == gap-2.5. -->
 <VirtualList
+  bind:this={list}
   items={renderItemsWithFooters}
-  key={(entry) => rowKey(entry.item)}
+  key={(entry) => entry.item.id}
   {scrollElement}
   threshold={VIRTUALIZE_THRESHOLD}
   overscanPx={OVERSCAN_PX}
