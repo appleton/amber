@@ -1581,6 +1581,27 @@ EOF
     scrollToBottom.mockRestore();
   });
 
+  it("paints a known worktree footer before the selected conversation publishes its history", async () => {
+    const state = get(appState);
+    appState.set({ ...state, environment: { ...state.environment, assistantHost: "desktop" } });
+    const repo = makeSessionRepo({ events: [], isPrompting: false });
+    try {
+      gitStatusMock.mockResolvedValue(gitStatus({ branch: "topic" }));
+      render(Harness, {
+        props: {
+          sessionRepo: repo,
+          conversationRepo: makeConversationRepo({
+            sessions: [{ id: repo.conversationId, cwd: "/workspace", sessionId: "bound" }],
+          }),
+        },
+      });
+
+      expect(await screen.findByTestId("desktop-git-changes-summary")).toHaveTextContent("topic");
+    } finally {
+      appState.set(state);
+    }
+  });
+
   it.each([true, false])(
     "reserves the review inset and completes the pinned handoff while git status is pending (repository %s)",
     async (isRepo) => {
@@ -1642,15 +1663,24 @@ EOF
         const slot = container.querySelector("[data-review-slot]");
         expect(slot).toBeInTheDocument();
         expect(container.querySelector("[data-viewport-preview]")).toHaveTextContent("Retained");
+        expect(host.previousElementSibling).toBe(
+          container.querySelector("[data-viewport-preview]"),
+        );
         cursor.set(identity.seq);
         expect(repo.previewIdentity).toHaveBeenCalledWith(id);
         expect(gitStatusMock).toHaveBeenCalled();
         await waitFor(() => expect(container.querySelector("[data-viewport-preview]")).toBeNull());
         expect(host.scrollHeight - host.scrollTop).toBe(500);
+        expect(host).toBeVisible();
         resolveStatus(gitStatus({ isRepo }));
         await tick();
-        if (isRepo) await screen.findByTestId("desktop-git-changes-summary");
-        else expect(screen.queryByTestId("desktop-git-changes-summary")).toBeNull();
+        if (isRepo) {
+          const bar = await screen.findByTestId("desktop-git-changes-summary");
+          expect(vi.mocked(Element.prototype.animate).mock.contexts).not.toContain(bar);
+          expect(vi.mocked(Element.prototype.animate).mock.contexts).not.toContain(
+            bar.parentElement,
+          );
+        } else expect(screen.queryByTestId("desktop-git-changes-summary")).toBeNull();
         expect(container.querySelector("[data-review-slot]")).toBe(slot);
         expect(host.scrollHeight - host.scrollTop).toBe(500);
       } finally {

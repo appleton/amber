@@ -565,7 +565,7 @@
   let desktopFileContextByPath = $state<Record<string, AttachedFile>>({});
   let desktopLayoutPersistTimer: ReturnType<typeof setTimeout> | undefined;
   let unreadSubagentTabIds = $state<ReadonlySet<TabID>>(new Set());
-  const gitViewAvailability = new DesktopGitChangesState();
+  const gitViewAvailability = new DesktopGitChangesState(acp);
   onDestroy(() => gitViewAvailability.dispose());
   let activeSession = $derived(acp.getSessionByConversationId(activeConversationId));
   let filesRootPath = $derived(

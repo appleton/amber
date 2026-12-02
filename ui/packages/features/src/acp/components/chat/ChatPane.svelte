@@ -26,6 +26,8 @@
     type ViewportPreview,
   } from "../../owned/viewportPreview";
   import { ScrollManager } from "./ScrollManager";
+  import { cubicInOut } from "svelte/easing";
+  import { slide } from "svelte/transition";
   import { Boundary } from "@camber/components/boundary";
   import { Spinner } from "@camber/components/spinner";
   import ChatEmptyState from "./ChatEmptyState.svelte";
@@ -181,18 +183,31 @@
   // branch opens "Stage and Commit...". No polling:
   // refreshes are driven by the host file watcher, in-app git mutations,
   // turn completion, and window focus (see DesktopGitChangesState).
-  const gitChanges = new DesktopGitChangesState();
+  const gitChanges = new DesktopGitChangesState(acp);
   onMount(() => () => gitChanges.dispose());
   // $derived.by so the supportsReviewBar reference (declared later) resolves
   // lazily.
   let desktopConversationOverlaysHeight = $state(0);
+  const selectedSummary = $derived.by(() =>
+    isDesktop && activeConversationId
+      ? conversations.sessions.find((row) => row.id === activeConversationId)
+      : undefined,
+  );
+  // A bound sidebar entry can be selected before its first slice arrives.
+  // Paint its worktree footer during that interval as well as during replay.
+  const hasReviewTranscript = $derived.by(
+    () =>
+      chatSession.events.length > 0 ||
+      !!preview ||
+      (!!selectedSummary?.sessionId && !openingSession?.initialWindowPublished),
+  );
   let showGitChangesSummary = $derived.by(
-    () => supportsReviewBar && chatSession.events.length > 0 && gitChanges.isRepo,
+    () => supportsReviewBar && hasReviewTranscript && gitChanges.isRepo,
   );
   // Keep the desktop review row in the layout while git status resolves,
   // including for workspaces outside a repository.
   let reserveReviewRow = $derived.by(
-    () => isDesktop && supportsReviewBar && !!terminalScopePath && chatSession.events.length > 0,
+    () => isDesktop && supportsReviewBar && !!terminalScopePath && hasReviewTranscript,
   );
   let showConversationOverlays = $derived(
     !readOnlyPreview &&
@@ -438,7 +453,9 @@
         (project.name === worktreeName || pathBasename(project.path) === worktreeName),
     );
   });
-  let currentConversationCwd = $derived(chatSession.activeWorkspaceCwd ?? pendingConversationCwd());
+  let currentConversationCwd = $derived(
+    chatSession.activeWorkspaceCwd ?? selectedSummary?.cwd ?? pendingConversationCwd(),
+  );
   let setupScriptOutput = $derived(setupScriptOutputs.outputFor(currentConversationCwd));
   let inlineSetupScriptOutput = $derived(
     setupScriptOutput?.surface === "terminal" ? null : setupScriptOutput,
@@ -1027,7 +1044,7 @@
 
   // Point the git working-tree tracker at the active conversation's worktree
   // on hosts that show the review bar (desktop + VS Code).
-  $effect(() => {
+  $effect.pre(() => {
     gitChanges.setWorktreePath(supportsReviewBar ? terminalScopePath : undefined);
   });
 
@@ -2076,18 +2093,26 @@
                          task/version status center has been removed. -->
                   {#if showGitChangesSummary || reserveReviewRow}
                     <div class={reserveReviewRow ? "h-8" : undefined} data-review-slot>
-                      {#if showGitChangesSummary}
-                        <DesktopGitChangesSummary
-                          files={gitChanges.changedFileCount}
-                          additions={gitChanges.additions}
-                          deletions={gitChanges.deletions}
-                          branch={gitChanges.branchLabel}
-                          upstream={gitChanges.upstreamLabel}
-                          desktop={isDesktop}
-                          onReview={openReview}
-                          onOpenDiff={openDiff}
-                        />
-                      {/if}
+                      <!-- Only a repository change within a resolved conversation
+                           enters the local slide block on its own. -->
+                      {#key activeConversationId}
+                        {#if gitChanges.status}
+                          {#if showGitChangesSummary}
+                            <div transition:slide={{ duration: 180, easing: cubicInOut }}>
+                              <DesktopGitChangesSummary
+                                files={gitChanges.changedFileCount}
+                                additions={gitChanges.additions}
+                                deletions={gitChanges.deletions}
+                                branch={gitChanges.branchLabel}
+                                upstream={gitChanges.upstreamLabel}
+                                desktop={isDesktop}
+                                onReview={openReview}
+                                onOpenDiff={openDiff}
+                              />
+                            </div>
+                          {/if}
+                        {/if}
+                      {/key}
                     </div>
                   {/if}
                 </div>

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   captureViewport,
@@ -91,6 +93,16 @@ describe("retained viewport", () => {
     expect(snapshot?.rows[0]).toMatchObject({ key: "photo", height: 100, html: "" });
   });
 
+  it("replaces every previous row when a retained layer is repainted", () => {
+    const layer = document.createElement("div");
+    paintViewport(layer, view("first"));
+    const next = view("next");
+    next.rows[0]!.html = "<div>Next transcript</div>";
+    paintViewport(layer, next);
+    expect(layer.children).toHaveLength(1);
+    expect(layer.textContent).toBe("Next transcript");
+  });
+
   it("restores display nodes without handlers or fetching embedded resources", () => {
     const layer = document.createElement("div");
     layer.inert = true;
@@ -111,6 +123,10 @@ it("presents a validated sidebar selection before navigation and removes it on s
   host.append(outgoing);
   const composer = document.createElement("input");
   pane.append(host, composer);
+  const style = document.createElement("style");
+  // The unit runner stubs stylesheet imports. Install the production rules in jsdom.
+  style.textContent = readFileSync(join(__dirname, "viewportPreview.css"), "utf8");
+  document.head.append(style);
   document.body.append(pane);
   composer.focus();
   const hitTest = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
@@ -128,6 +144,7 @@ it("presents a validated sidebar selection before navigation and removes it on s
     let current = true;
     const presentation = presentSidebarViewport("previous", saved, () => current);
     const layer = pane.querySelector<HTMLElement>("[data-viewport-preview]");
+    expect(host).not.toBeVisible();
     expect(layer?.inert).toBe(true);
     expect(layer?.textContent).toBe("hellocopy");
     expect(host.inert).toBe(true);
@@ -136,11 +153,13 @@ it("presents a validated sidebar selection before navigation and removes it on s
     await presentation;
     expect(host.inert).toBe(false);
     expect(layer?.isConnected).toBe(false);
+    expect(host).toBeVisible();
     expect(document.activeElement).toBe(composer);
   } finally {
     if (hitTest) Object.defineProperty(document, "elementFromPoint", hitTest);
     else Reflect.deleteProperty(document, "elementFromPoint");
     pane.remove();
+    style.remove();
   }
 });
 

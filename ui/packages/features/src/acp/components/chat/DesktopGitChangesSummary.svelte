@@ -1,7 +1,5 @@
 <script lang="ts">
   import Icon from "@camber/components/icon";
-  import { slide } from "svelte/transition";
-  import { cubicInOut } from "svelte/easing";
   import DiffLineCount from "./DiffLineCount.svelte";
   import GitBranchTrackingLabel from "./GitBranchTrackingLabel.svelte";
 
@@ -49,7 +47,6 @@
     "@container flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[12px] outline-[length:var(--psx-hairline,1px)] -outline-offset-1 outline-black/10 dark:outline-white/15",
     desktop ? "desktop-tinted-glass backdrop-blur-sm" : "bg-psx-menu-hover-background",
   ]}
-  transition:slide={{ duration: 180, easing: cubicInOut }}
 >
   <button
     type="button"

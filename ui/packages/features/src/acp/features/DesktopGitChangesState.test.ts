@@ -61,6 +61,30 @@ describe("DesktopGitChangesState", () => {
     expect(state.changedFileCount).toBe(3);
   });
 
+  it("presents the last known branch on a pane switch while its fresh status is pending", async () => {
+    const host = {};
+    const outgoing = new DesktopGitChangesState(host);
+    mockGitStatus.mockResolvedValue(gitStatus({ branch: "topic" }));
+    outgoing.setWorktreePath("/repo");
+    await flushMicrotasks();
+    outgoing.dispose();
+
+    const incoming = new DesktopGitChangesState(host);
+    mockGitStatus.mockResolvedValue(gitStatus({ branch: "updated" }));
+    incoming.setWorktreePath("/repo");
+    expect(incoming.branchLabel).toBe("topic");
+    await flushMicrotasks();
+    expect(incoming.branchLabel).toBe("updated");
+    incoming.setWorktreePath("/another");
+    expect(incoming.branchLabel).toBe("");
+    incoming.dispose();
+
+    const otherHost = new DesktopGitChangesState({});
+    otherHost.setWorktreePath("/repo");
+    expect(otherHost.branchLabel).toBe("");
+    otherHost.dispose();
+  });
+
   it("reports zero changed files for non-repos and unknown status", async () => {
     expect(state.isRepo).toBe(false);
     expect(state.changedFileCount).toBe(0);

@@ -1,6 +1,7 @@
 import { tick } from "svelte";
 import type { ScrollManager } from "../components/chat/ScrollManager";
 import type { PublicSession } from "../features/session/public";
+import "./viewportPreview.css";
 
 export type ViewIdentity = {
   store: string;
@@ -237,6 +238,7 @@ export function captureViewport(
 }
 
 export function paintViewport(layer: HTMLElement, view: ViewportPreview) {
+  const rows = document.createDocumentFragment();
   const nodes = preparedRows.get(view);
   for (const [index, row] of view.rows.entries()) {
     let el: HTMLElement;
@@ -259,8 +261,9 @@ export function paintViewport(layer: HTMLElement, view: ViewportPreview) {
       height: row.height + "px",
       margin: "0",
     });
-    layer.append(el);
+    rows.append(el);
   }
+  layer.replaceChildren(rows);
 }
 
 export function pruneViewports(store: string, ids: ReadonlySet<string>) {
@@ -371,6 +374,8 @@ export async function presentSidebarViewport(
     view.anchorOnly ||
     !stillValid() ||
     !host.isConnected ||
+    host.inert ||
+    !host.querySelector(`[data-view-id="${CSS.escape(previous)}"]`) ||
     Math.abs(host.clientWidth - view.width) > 1
   )
     return;
@@ -382,7 +387,7 @@ export async function presentSidebarViewport(
     "bg-psx-editor-background pointer-events-none absolute inset-x-0 top-0 z-10 overflow-hidden";
   layer.style.height = host.clientHeight + "px";
   paintViewport(layer, view);
-  host.after(layer);
+  host.before(layer);
   host.inert = true;
   try {
     // Keep the normal selection work off the presentation opportunity. Hidden

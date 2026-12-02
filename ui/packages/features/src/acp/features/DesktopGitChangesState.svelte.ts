@@ -44,7 +44,19 @@ export function retainWorkspaceWatch(root?: string | null) {
   return () => controller.abort();
 }
 
+// Pane instances share the last completed read within the same ACP host.
+const recentByHost = new WeakMap<object, Map<string, GitStatusOutput>>();
+
 export class DesktopGitChangesState {
+  private readonly recent?: Map<string, GitStatusOutput>;
+
+  constructor(host?: object) {
+    if (host) {
+      this.recent = recentByHost.get(host) ?? new Map();
+      recentByHost.set(host, this.recent);
+    }
+  }
+
   private current = $state<GitStatusOutput | undefined>(undefined);
   private worktreePath: string | undefined;
   private debounceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -109,7 +121,7 @@ export class DesktopGitChangesState {
     this.releaseWatch?.();
     this.releaseWatch = retainWorkspaceWatch(next);
     this.worktreePath = next;
-    this.current = undefined;
+    this.current = next ? this.recent?.get(next) : undefined;
     this.cancelScheduledRefresh();
     // Invalidate any in-flight request for the previous worktree.
     this.refreshToken++;
@@ -148,11 +160,17 @@ export class DesktopGitChangesState {
       .then((git) => {
         if (token !== this.refreshToken || path !== this.worktreePath) return;
         this.current = git;
+        if (this.recent) {
+          this.recent.delete(path);
+          this.recent.set(path, git);
+          if (this.recent.size > 20) this.recent.delete(this.recent.keys().next().value!);
+        }
       })
       .catch(() => {
         if (token !== this.refreshToken || path !== this.worktreePath) return;
         // Treat failures as "unknown" so the affordance hides rather than
         // showing stale counts (e.g. helper restarting, path deleted).
+        this.recent?.delete(path);
         this.current = undefined;
       });
   }
