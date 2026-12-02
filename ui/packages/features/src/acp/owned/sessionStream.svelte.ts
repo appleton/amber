@@ -25,7 +25,7 @@ export class SessionStream {
     private port: SessionTransport,
     readonly conversationId: string,
     private reduce: (event: ConversationEventV2, live: boolean) => void,
-    private finishReplay: () => void,
+    private finishReplay: (atHead: boolean) => void,
     private reset: () => void,
   ) {}
 
@@ -148,7 +148,7 @@ export class SessionStream {
       await this.connect();
       return;
     }
-    this.finishReplay();
+    this.finishReplay(false);
     this.loadingHistory = false;
     this.#corrupt = true;
     this.error = new Error(
@@ -197,7 +197,7 @@ export class SessionStream {
     this.cursor = seq;
     if (seq === this.#head) {
       this.#caughtUp = true;
-      this.finishReplay();
+      this.finishReplay(true);
       this.loadingHistory = false;
     }
     this.#badCursor = null;

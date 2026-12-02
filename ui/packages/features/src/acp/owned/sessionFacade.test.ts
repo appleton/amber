@@ -45,6 +45,88 @@ describe("owned repository and pane", () => {
     f.repo.dispose();
   });
 
+  it.each([false, true])(
+    "publishes composer activity only at the replay head (running: %s)",
+    async (running) => {
+      const { createHash, webcrypto } = await import("node:crypto");
+      vi.stubGlobal("crypto", webcrypto);
+      const f = fixture();
+      try {
+        f.append("sessionBound", f.binding);
+        const bytes = Buffer.from(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: {
+              sessionId: f.binding.sessionId,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "reply" },
+              },
+            },
+          }),
+        );
+        const digest = createHash("sha256").update(bytes).digest("hex");
+        f.methods.readPayload = vi
+          .fn()
+          .mockResolvedValue({ bytes: bytes.toString("base64"), total: bytes.length, digest });
+        for (let i = 0; i < 50; i++) {
+          const id = String(i);
+          f.append("turnStarted", { turnId: id });
+          f.message(id, "question", id);
+          for (let chunk = 0; chunk < 3; chunk++)
+            f.append("acp", { payloadRef: { size: bytes.length, digest } });
+          f.append("turnEnded", { turnId: id, status: "completed" });
+        }
+        if (running) f.append("turnStarted", { turnId: "unfinished" });
+
+        const subscribe = f.methods.subscribeV2.getMockImplementation()!;
+        const page = deferred<ConversationSubscriptionV2>();
+        f.methods.subscribeV2.mockImplementationOnce(async (params) => {
+          const full = await subscribe(params);
+          page.resolve(full);
+          return { ...full, events: full.events.slice(0, 128) };
+        });
+        const opening = f.open();
+        const full = await page.promise;
+        const session = f.repo.getSessionByConversationId("a")!;
+        const transitions: { state: string; seq: number }[] = [];
+        const sample = () => {
+          // Prompt renders Stop for an active turn even while setup disables Send.
+          const state =
+            f.scope.isPrompting || f.scope.isRemoteWorking
+              ? "working"
+              : f.scope.isSessionSetupPending
+                ? "loading"
+                : "ready";
+          if (state !== transitions.at(-1)?.state)
+            transitions.push({ state, seq: session.stream.cursor });
+        };
+        const caughtUp = session.stream.waitFor(() => {
+          sample();
+          return session.stream.cursor === full.headSeq;
+        });
+        for (let start = 128; start < full.headSeq; start += 128) {
+          await session.stream.waitFor(() => session.stream.cursor === start);
+          for (const event of full.events.slice(start, start + 128))
+            for (const listener of f.listeners)
+              listener({ subscriptionId: full.subscriptionId, event });
+        }
+        await caughtUp;
+        await opening;
+        sample();
+        expect(f.methods.readPayload).toHaveBeenCalledTimes(150);
+        expect(transitions).toEqual([
+          { state: "loading", seq: 0 },
+          { state: running ? "working" : "ready", seq: full.headSeq },
+        ]);
+      } finally {
+        f.repo.dispose();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("keeps the rendered pane mounted through a short resume", async () => {
     const f = fixture();
     const chunk = (text: string) =>

@@ -102,7 +102,8 @@ export class OwnedChatSession implements PublicSession {
   goalActionError = $state<Error | null>(null);
   private setup = $state(false);
   private steering = $state(0);
-  private localTurn = $state<string | null>(null);
+  private localTurn: string | null = null;
+  private turnOwner = $state<"local" | "remote" | null>(null);
   private localQueue = new Set<string>();
   private opening = $state(false);
   private openError = $state<Error | null>(null);
@@ -142,9 +143,10 @@ export class OwnedChatSession implements PublicSession {
       services.port,
       input.conversationId,
       (row, live) => this.reduce(row, live),
-      () => {
+      (atHead) => {
         this.model.finishReplay();
         this.staging?.finishReplay();
+        if (atHead) this.publishTurnOwner();
       },
       () => {
         this.model.dispose();
@@ -154,6 +156,7 @@ export class OwnedChatSession implements PublicSession {
         this.retryUnsent = null;
         this.uncertain = null;
         this.localTurn = null;
+        this.turnOwner = null;
         this.suspended = false;
         this.localQueue.clear();
         this.failedDraft = null;
@@ -259,6 +262,7 @@ export class OwnedChatSession implements PublicSession {
         row.data.sessionId,
       );
     if (!live || this.staging) return;
+    this.publishTurnOwner();
     if (row.kind === "turnEnded" && !("queuePending" in row.data && row.data.queuePending))
       void this.services.debug?.refreshAfterTurn(this.agentServer, this.conversationId);
     const detail = {
@@ -477,11 +481,16 @@ export class OwnedChatSession implements PublicSession {
   get isPromptActive() {
     return this.isPrompting || this.steering > 0;
   }
+  // Keep replay-local turn and command bookkeeping off the composer until the head.
+  private publishTurnOwner() {
+    const turn = this.model.activeTurnId;
+    this.turnOwner = turn === null ? null : turn === this.localTurn ? "local" : "remote";
+  }
   get isRemoteWorking() {
-    return this.model.activeTurnId !== null && !this.isPrompting;
+    return this.turnOwner === "remote";
   }
   get isPrompting() {
-    return this.model.activeTurnId !== null && this.localTurn === this.model.activeTurnId;
+    return this.turnOwner === "local";
   }
   get handoffTargetAgentServer() {
     return this.handoffBusy;
