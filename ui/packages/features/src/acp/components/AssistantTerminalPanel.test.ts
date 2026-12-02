@@ -66,13 +66,9 @@ describe("AssistantTerminalPanel", () => {
     );
   }
 
-  // The panel is only mounted while the user has it open, so — unlike the
-  // desktop splits, where terminals appear as background tabs — its terminal
-  // is entitled to focus on arrival and on every tab the user picks. The
-  // view no longer focuses itself on render, so the panel must ask.
-  it("focuses its terminal on arrival", async () => {
+  it("focuses its terminal when opened explicitly", async () => {
     const repo = makeRepo("t1");
-    render(Harness, { props: { repo, worktreePath: "/workspace" } });
+    render(Harness, { props: { repo, worktreePath: "/workspace", focusOnOpen: true } });
     await waitForTerminalRender("t1");
 
     await waitFor(() => expect(focusTerminal).toHaveBeenCalledTimes(1));
@@ -82,12 +78,13 @@ describe("AssistantTerminalPanel", () => {
     const repo = makeRepo("t1", "t2");
     render(Harness, { props: { repo, worktreePath: "/workspace" } });
     await waitForTerminalRender("t1");
-    await waitFor(() => expect(focusTerminal).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(focusTerminal).not.toHaveBeenCalled();
 
     const tabs = screen.getAllByRole("tab");
     await fireEvent.click(tabs[1]!.querySelector(".terminal-tab-select")!);
 
     await waitForTerminalRender("t2");
-    await waitFor(() => expect(focusTerminal).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(focusTerminal).toHaveBeenCalledTimes(1));
   });
 });

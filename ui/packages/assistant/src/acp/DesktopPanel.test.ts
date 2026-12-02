@@ -1537,6 +1537,107 @@ Workspace: \`/tmp/project-a\`
     await waitFor(() => expect(terminalInput).toHaveFocus());
   });
 
+  it.each(["composer", "terminal"] as const)(
+    "restores the %s on sidebar return and window refocus with a visible terminal",
+    async (target) => {
+      hostMessageSender.mockImplementation(async (method: string) => {
+        if (method === "createAssistantTerminal") {
+          return {
+            id: "return-terminal",
+            title: "zsh",
+            cwd: "/tmp/project-a",
+            worktreePath: "/tmp/project-a",
+            createdAt: new Date().toISOString(),
+          };
+        }
+      });
+      const repositories = new TestRepositories({
+        projects: [project("/tmp/project-a")],
+        conversations: [
+          conversationSummary("first", "/tmp/project-a", "First conversation"),
+          conversationSummary("second", "/tmp/project-a", "Second conversation"),
+        ],
+      });
+      await renderDesktopPanel({
+        repositories,
+        initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp/project-a" }),
+      });
+      const composer = () => screen.getByRole("textbox", { name: "Prompt" });
+      const terminal = () => document.querySelector<HTMLTextAreaElement>(".xterm-helper-textarea");
+      const input = () => (target === "composer" ? composer() : terminal());
+
+      await fireEvent.click(await screen.findByText("First conversation"));
+      await waitFor(() =>
+        expect(screen.getByTestId("prompt-session-key")).toHaveTextContent("first"),
+      );
+      await fireEvent.click(screen.getByRole("button", { name: "Show panel" }));
+      await waitFor(() => expect(terminal()).toHaveFocus());
+
+      const originalInput = input()!;
+      originalInput.focus();
+      await fireEvent.input(originalInput, { data: "a", inputType: "insertText" });
+      await fireEvent.click(screen.getByText("Second conversation"));
+      await waitFor(() =>
+        expect(screen.getByTestId("prompt-session-key")).toHaveTextContent("second"),
+      );
+      expect(terminal()).toBeNull();
+
+      await fireEvent.click(screen.getByText("First conversation"));
+      await waitFor(() => {
+        expect(terminal()).toBeInTheDocument();
+        expect(input()).toHaveFocus();
+      });
+
+      appState.update((current) => ({ ...current, isEditorFocused: false }));
+      input()!.blur();
+      await tick();
+      expect(document.body).toHaveFocus();
+      appState.update((current) => ({ ...current, isEditorFocused: true }));
+
+      await waitFor(() => expect(input()).toHaveFocus());
+    },
+  );
+
+  it("keeps the composer focused when a terminal finishes opening after the user switches back", async () => {
+    let finish!: (terminal: object) => void;
+    const terminalReady = new Promise((resolve) => (finish = resolve));
+    hostMessageSender.mockImplementation(async (method: string) => {
+      if (method === "createAssistantTerminal") return await terminalReady;
+    });
+    const repositories = new TestRepositories({ projects: [project("/tmp/project-a")] });
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp/project-a" }),
+    });
+
+    await screen.findByRole("textbox", { name: "Prompt" });
+    window.dispatchEvent(
+      new CustomEvent("camber:desktop-new-tab", { detail: { kind: "terminal" } }),
+    );
+    await screen.findByRole("tab", { name: "Terminal" });
+    await fireEvent.click(screen.getByRole("tab", { name: /^Chatting with/ }));
+    const composer = screen.getByRole("textbox", { name: "Prompt" });
+    await waitFor(() => expect(composer).toHaveFocus());
+
+    finish({
+      id: "late-terminal",
+      title: "zsh",
+      cwd: "/tmp/project-a",
+      worktreePath: "/tmp/project-a",
+      createdAt: new Date().toISOString(),
+    });
+    await screen.findByRole("tab", { name: "/tmp/project-a" });
+    expect(composer).toHaveFocus();
+
+    await fireEvent.click(screen.getByRole("tab", { name: "/tmp/project-a" }));
+    const terminal = () => document.querySelector(".xterm-helper-textarea");
+    await waitFor(() => expect(terminal()).toHaveFocus());
+    await fireEvent.click(screen.getByRole("tab", { name: /^Chatting with/ }));
+    await waitFor(() => expect(composer).toHaveFocus());
+    await fireEvent.click(screen.getByRole("tab", { name: "/tmp/project-a" }));
+    await waitFor(() => expect(terminal()).toHaveFocus());
+  });
+
   it("shows a worktree setup terminal without taking focus from the prompt", async () => {
     hostMessageSender.mockImplementation((method: string) => {
       if (method === "createAssistantTerminal") {

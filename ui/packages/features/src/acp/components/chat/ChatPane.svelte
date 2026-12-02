@@ -1926,6 +1926,7 @@
 {#if usesLegacyTerminalPanel && !terminalCollapsed}
   {#key terminalScopePath}
     <AssistantTerminalPanel
+      focusOnOpen
       worktreePath={terminalScopePath}
       width={desktopTerminalWidth}
       resizing={desktopTerminalResizing}

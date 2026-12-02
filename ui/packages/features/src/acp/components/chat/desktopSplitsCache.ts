@@ -64,7 +64,6 @@ export interface TerminalCreateOptions {
   env?: Record<string, string>;
   commandMode?: AssistantTerminalCommandMode;
   placement?: AssistantTerminalPlacement;
-  selectWhenReady?: boolean;
   /**
    * Whether opening the terminal takes keyboard focus. False for terminals the
    * app opens on its own behalf (worktree setup): they claim a tab and become
@@ -122,6 +121,7 @@ export interface DesktopSplitsEntry {
   rightSidebarController: SplitsController;
   bottomPanelController: SplitsController;
   descriptors: Record<TabID, DesktopTabDescriptor>;
+  lastFocusedTab?: TabID;
   subagentRevisionByTab?: Record<TabID, string>;
   unreadSubagentTabIds?: Set<TabID>;
   terminalPromises: Map<TabID, Promise<AssistantTerminalTab | undefined>>;

@@ -386,9 +386,11 @@ export class DesktopRuntime {
       }
     });
 
-    // Focus on selection, without waiting for history. A late history result
+    // DesktopSplitsPane owns focus for desktop layouts. For the standalone
+    // chat, focus on selection without waiting for history. A late result
     // must never steal focus from the search box, another pane or settings.
     $effect(() => {
+      if (this.#isDesktop) return;
       const conversationId = this.#core.activeConversationId;
       if (!conversationId || this.#lastFocusedConversationId === conversationId) return;
       this.#lastFocusedConversationId = conversationId;

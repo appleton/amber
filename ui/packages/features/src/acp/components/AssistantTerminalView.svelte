@@ -110,8 +110,14 @@
   $effect(() => {
     if (!focusToken || !term || renderedTabId !== tab?.id) return;
     if (focusToken === appliedFocusToken) return;
-    appliedFocusToken = focusToken;
-    focusTerminal();
+    const token = focusToken;
+    const terminal = term;
+    const frame = requestAnimationFrame(() => {
+      if (focusToken !== token || term !== terminal || !canFocusTerminal()) return;
+      appliedFocusToken = token;
+      terminal.focus();
+    });
+    return () => cancelAnimationFrame(frame);
   });
 
   $effect(() => {
@@ -254,7 +260,9 @@
       // awaits are microtasks, so "in flight" includes the gap before this
       // frame, and a prompt focused in that gap must also be respected.
       requestAnimationFrame(() => {
-        if (focusIsUnclaimed()) term?.focus();
+        if (generation === renderGeneration && canFocusTerminal() && focusIsUnclaimed()) {
+          nextTerm.focus();
+        }
       });
     }
   }
@@ -360,8 +368,8 @@
     await assistantTerminals.resize(targetTerminalId, cols, rows);
   }
 
-  function focusTerminal() {
-    requestAnimationFrame(() => term?.focus());
+  function canFocusTerminal(): boolean {
+    return Boolean(container?.isConnected && !container.closest('[inert], [aria-hidden="true"]'));
   }
 
   function containerHoldsFocus(): boolean {
@@ -380,7 +388,10 @@
   // gesture. Falls back to the deferred focus while the terminal is mounting.
   function focusTerminalFromGesture() {
     if (term) term.focus();
-    else focusTerminal();
+    else
+      requestAnimationFrame(() => {
+        if (canFocusTerminal() && focusIsUnclaimed()) term?.focus();
+      });
   }
 
   function disposeTerminal() {

@@ -330,7 +330,10 @@
       const options = pendingTerminalCreateOptions ?? {
         worktreePath: terminalWorktreePath,
       };
-      void createTerminalForTab(targetEntry, controller, tab, paneId, options);
+      void createTerminalForTab(targetEntry, controller, tab, options);
+      if (!pendingTerminalCreateOptions) {
+        controller.selectTab(tab.id);
+      }
     },
     didCloseTab(controller, tabId) {
       const targetEntry = splitsCache.entryForController(controller);
@@ -537,11 +540,15 @@
   // opening them does not take focus.
   const surfacesRevealedWithoutFocus = new Set<DesktopAuxiliarySurface>();
   let desktopTabFocusRequest = $state<DesktopTabFocusRequest>();
+  const windowFocused = $derived($appState.isEditorFocused);
   let activeSurface = $state<DesktopSplitSurface>("main");
-  const desktopSurfaceFocusHistory = new DesktopSurfaceFocusHistory({
-    rightSidebar: rightSidebarVisible,
-    bottomPanel: bottomPanelVisible,
-  });
+  let desktopSurfaceFocusHistory = untrack(
+    () =>
+      new DesktopSurfaceFocusHistory({
+        rightSidebar: rightSidebarVisible,
+        bottomPanel: bottomPanelVisible,
+      }),
+  );
   let pendingTerminalCreateOptions: TerminalCreateOptions | undefined;
   let pendingFilesCreateOptions: FilesCreateOptions | undefined;
   let pendingFileCreateOptions: FileCreateOptions | undefined;
@@ -662,9 +669,39 @@
   });
 
   $effect(() => {
-    const nextEntry = entryForLayout(layoutKey);
-    entry = nextEntry;
-    descriptors = nextEntry.descriptors;
+    const key = layoutKey;
+    untrack(() => {
+      const nextEntry = entryForLayout(key);
+      if (entry === nextEntry) return;
+      entry = nextEntry;
+      descriptors = nextEntry.descriptors;
+      desktopTabFocusRequest = undefined;
+      surfacesRevealedWithoutFocus.clear();
+      // Panel visibility belongs to the incoming layout. Only toggles within
+      // that layout should run the panel's open and close focus behavior.
+      desktopSurfaceFocusHistory = new DesktopSurfaceFocusHistory({
+        rightSidebar: rightSidebarVisible,
+        bottomPanel: bottomPanelVisible,
+      });
+      const focused = document.activeElement;
+      if (
+        !focused?.matches("input, textarea, [contenteditable=true]") ||
+        desktopSplitsFrameElement?.contains(focused)
+      ) {
+        restoreConversationFocusAfterTick(nextEntry, focused);
+      }
+    });
+  });
+
+  $effect(() => {
+    const focused = windowFocused;
+    untrack(() => {
+      if (focused) {
+        if (entry) restoreConversationFocusAfterTick(entry, null);
+      } else {
+        desktopTabFocusRequest = undefined;
+      }
+    });
   });
 
   $effect(() => {
@@ -732,7 +769,7 @@
     const currentEntry = entry;
     const sessionId = activeSession?.sessionId;
     if (!currentEntry || !sessionId || !currentEntry.pendingDefaultLayoutHydration) return;
-    hydratePendingDefaultLayout(currentEntry);
+    untrack(() => applyingDesktopTabFocus(false, () => hydratePendingDefaultLayout(currentEntry)));
   });
 
   $effect(() => {
@@ -872,24 +909,29 @@
   $effect(() => {
     const frame = desktopSplitsFrameElement;
     if (!frame) return;
-    frame.addEventListener("focusin", handleDesktopSplitsFocusIn);
-    return () => frame.removeEventListener("focusin", handleDesktopSplitsFocusIn);
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof Node && frame.contains(event.target)) {
+        handleDesktopSplitsFocusIn(event);
+      } else {
+        desktopTabFocusRequest = undefined;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
   });
 
   $effect(() => {
-    const currentEntry = entry;
-    if (currentEntry && rightSidebarVisible) {
-      initializeEmptyDesktopAuxiliarySurface("rightSidebar");
-    }
-    handleDesktopSurfaceVisibilityChange("rightSidebar", rightSidebarVisible);
+    entry;
+    filesRootPath;
+    terminalWorktreePath;
+    const visible = rightSidebarVisible;
+    untrack(() => handleDesktopSurfaceVisibilityChange("rightSidebar", visible));
   });
 
   $effect(() => {
-    const currentEntry = entry;
-    if (currentEntry && bottomPanelVisible) {
-      initializeEmptyDesktopAuxiliarySurface("bottomPanel");
-    }
-    handleDesktopSurfaceVisibilityChange("bottomPanel", bottomPanelVisible);
+    entry;
+    const visible = bottomPanelVisible;
+    untrack(() => handleDesktopSurfaceVisibilityChange("bottomPanel", visible));
   });
 
   $effect(() => {
@@ -1259,7 +1301,10 @@
     setBottomPanelVisible(!bottomPanelVisible);
   }
 
-  function initializeEmptyDesktopAuxiliarySurface(surface: DesktopAuxiliarySurface) {
+  function initializeEmptyDesktopAuxiliarySurface(
+    surface: DesktopAuxiliarySurface,
+    takeFocus: boolean,
+  ) {
     const currentEntry = entry;
     if (!currentEntry) return;
 
@@ -1270,13 +1315,17 @@
       Boolean(readStoredDefaultDesktopLayout()),
     );
     if (defaultTab === "terminal") {
-      createTerminalTab(controller, { worktreePath: terminalWorktreePath });
+      applyingDesktopTabFocus(takeFocus, () =>
+        createTerminalTab(controller, { worktreePath: terminalWorktreePath }),
+      );
       return;
     }
     if (defaultTab === "files") {
       const rootPath = filesRootPath || terminalWorktreePath;
       if (rootPath) {
-        createFilesTab(currentEntry, controller, { rootPath });
+        applyingDesktopTabFocus(takeFocus, () =>
+          createFilesTab(currentEntry, controller, { rootPath }),
+        );
       }
     }
   }
@@ -1294,13 +1343,16 @@
       visible,
       document.activeElement,
     );
-    if (change.kind === "opened") {
-      if (!surfacesRevealedWithoutFocus.delete(surface)) {
-        focusDesktopSurface(surface);
-      }
+    const takeFocus = change.kind === "opened" && !surfacesRevealedWithoutFocus.delete(surface);
+    if (visible) initializeEmptyDesktopAuxiliarySurface(surface, takeFocus);
+    if (takeFocus) {
+      focusDesktopSurface(surface);
     } else if (change.kind === "closed") {
       surfacesRevealedWithoutFocus.delete(surface);
-      void tick().then(() => restoreDesktopSurfaceFocus(change.restoreFocusTo));
+      const currentEntry = entry;
+      void tick().then(() => {
+        if (entry === currentEntry) restoreDesktopSurfaceFocus(change.restoreFocusTo);
+      });
     }
   }
 
@@ -1344,13 +1396,60 @@
     }
   }
 
+  function restoreConversationFocusAfterTick(
+    targetEntry: DesktopSplitsEntry,
+    previousElement: Element | null,
+  ) {
+    void tick().then(() => {
+      if (
+        entry !== targetEntry ||
+        !desktopSplitsFrameElement?.isConnected ||
+        desktopTabFocusRequest ||
+        !windowFocused
+      )
+        return;
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== previousElement) return;
+
+      const chatTab = Object.keys(targetEntry.descriptors).find(
+        (id) => targetEntry.descriptors[id]?.kind === "chat",
+      );
+      for (const tabId of [targetEntry.lastFocusedTab, chatTab]) {
+        if (!tabId) continue;
+        const descriptor = targetEntry.descriptors[tabId];
+        if (
+          descriptor?.kind === "terminal" &&
+          (descriptor.status === "failed" ||
+            (descriptor.terminalId &&
+              !assistantTerminals.tabs.some((terminal) => terminal.id === descriptor.terminalId)))
+        )
+          continue;
+        const controller = controllerForTab(targetEntry, tabId);
+        if (!controller) continue;
+        const surface = surfaceForController(targetEntry, controller);
+        if (!surface || (surface !== "main" && !isDesktopAuxiliarySurfaceVisible(surface)))
+          continue;
+        const layout = controller.layoutSnapshot();
+        const pane = layout.panes.find((pane) => pane.tabIds.includes(tabId));
+        if (!pane) continue;
+        applyDesktopNavigationRequest(targetEntry, {
+          layoutKey,
+          surface,
+          paneId: pane.paneId,
+          tabId,
+        });
+        return;
+      }
+    });
+  }
+
   function handleDesktopSplitsFocusIn(event: FocusEvent) {
     if (!(event.target instanceof Element)) return;
 
     const contentElement = event.target.closest<HTMLElement>(
       "[data-desktop-tab-content-surface][data-desktop-tab-content-pane-id]",
     );
-    if (!contentElement || contentElement.closest("[inert]")) return;
+    if (!contentElement || contentElement.closest("[inert], .desktop-tab-content-pool")) return;
 
     const surface = contentElement.dataset.desktopTabContentSurface;
     const paneId = contentElement.dataset.desktopTabContentPaneId;
@@ -1366,15 +1465,22 @@
     const controller = controllerForSurface(currentEntry, surface);
     if (!controller.allPaneIds.includes(paneId)) return;
 
+    const tabId = contentElement.dataset.desktopTabContentTabId;
+    const kind = tabId ? currentEntry.descriptors[tabId]?.kind : undefined;
+    const reachedContent = event.target !== contentElement;
+    if (reachedContent) {
+      currentEntry.lastFocusedTab =
+        kind === "chat" || (kind === "terminal" && event.target.matches(".xterm-helper-textarea"))
+          ? tabId
+          : undefined;
+    }
+
     // DOM focus is authoritative. Programmatic focus (notably focusPrompt)
     // does not pass through SplitsView's pointer handler, so keep the logical
     // surface/pane in sync and cancel any older deferred focus request —
-    // unless focus just landed inside the tab that request targets. That is
-    // the request being fulfilled, not superseded: focusRequestedDesktopTab
-    // falls back to the tab's wrapper while the real target (an xterm still
-    // mounting) does not exist yet, and clearing then would zero the
-    // focusToken the mounting view needs to finish the hand-off.
-    if (!focusLandedInRequestedDesktopTab(contentElement)) {
+    // unless focus just landed on the wrapper of the requested tab. A view
+    // that's still mounting uses the token to finish that hand-off.
+    if (reachedContent || !focusLandedInRequestedDesktopTab(contentElement)) {
       desktopTabFocusRequest = undefined;
     }
     activeSurface = surface;
@@ -1655,7 +1761,6 @@
     const restorations: Array<{
       controller: SplitsController;
       tab: Tab;
-      paneId: PaneID;
       descriptor: PersistedDesktopTabDescriptor;
     }> = [];
 
@@ -1667,27 +1772,22 @@
 
       const controller = controllerForTab(targetEntry, tabId);
       const tab = controller?.tab(tabId);
-      const paneId = controller
-        ?.layoutSnapshot()
-        .panes.find((pane) => pane.tabIds.includes(tabId))?.paneId;
-      if (!controller || !tab || !paneId) {
+      if (!controller || !tab) {
         return false;
       }
 
       restorations.push({
         controller,
         tab,
-        paneId,
         descriptor: persistedDescriptor,
       });
     }
 
-    for (const { controller, tab, paneId, descriptor } of restorations) {
+    for (const { controller, tab, descriptor } of restorations) {
       restorePersistedDesktopDescriptor(
         targetEntry,
         controller,
         tab,
-        paneId,
         descriptor,
         terminalWorktreeAnchor,
       );
@@ -1700,7 +1800,6 @@
     targetEntry: DesktopSplitsEntry,
     controller: SplitsController,
     tab: Tab,
-    paneId: PaneID,
     descriptor: PersistedDesktopTabDescriptor,
     terminalWorktreeAnchor?: string,
   ) {
@@ -1728,10 +1827,9 @@
         // worktree the terminal actually spawns in.
         const worktreePath =
           terminalWorktreeAnchor || descriptor.worktreePath || terminalWorktreePath;
-        void createTerminalForTab(targetEntry, controller, tab, paneId, {
+        void createTerminalForTab(targetEntry, controller, tab, {
           worktreePath,
           cwd: restorableTerminalCwd(descriptor.cwd, worktreePath),
-          selectWhenReady: false,
         });
         return;
       }
@@ -1836,6 +1934,12 @@
     targetEntry: DesktopSplitsEntry,
     layout: PersistedDesktopLayout,
   ) {
+    if (layout.rightSidebarVisible && !rightSidebarVisible) {
+      surfacesRevealedWithoutFocus.add("rightSidebar");
+    }
+    if (layout.bottomPanelVisible && !bottomPanelVisible) {
+      surfacesRevealedWithoutFocus.add("bottomPanel");
+    }
     setRightSidebarVisible(layout.rightSidebarVisible);
     setBottomPanelVisible(layout.bottomPanelVisible);
     if (
@@ -3290,7 +3394,7 @@
     if (request.surface === "bottomPanel" && !bottomPanelVisible) return;
 
     const contentElement = desktopTabContentElement(request);
-    if (!contentElement) return;
+    if (!contentElement || contentElement.closest("[inert], .desktop-tab-content-pool")) return;
 
     const focusTarget =
       contentElement.querySelector<HTMLElement>('[data-testid="prompt-input"]') ??
@@ -3587,10 +3691,7 @@
         continue;
       }
       const tab = controller.tab(tabId);
-      const paneId = controller
-        .layoutSnapshot()
-        .panes.find((pane) => pane.tabIds.includes(tabId))?.paneId;
-      if (!tab || !paneId) continue;
+      if (!tab) continue;
 
       // Retire the tab's current shell. A ready terminal is deleted directly;
       // a still-pending one is orphaned by the descriptor's requestId changing
@@ -3598,7 +3699,7 @@
       if (descriptor.status === "ready" && descriptor.terminalId) {
         void deleteTerminal(descriptor.terminalId);
       }
-      void createTerminalForTab(targetEntry, controller, tab, paneId, createOptions);
+      void createTerminalForTab(targetEntry, controller, tab, createOptions);
       return tabId;
     }
     return undefined;
@@ -3636,7 +3737,6 @@
     targetEntry: DesktopSplitsEntry,
     controller: SplitsController,
     tab: Tab,
-    _paneId: PaneID,
     options: TerminalCreateOptions,
   ): Promise<AssistantTerminalTab | undefined> {
     const requestId = crypto.randomUUID();
@@ -3697,14 +3797,8 @@
           title: terminalDisplayTitle(terminal),
           icon: null,
         });
-        if (options.selectWhenReady !== false) {
-          // The tab comes forward when its shell finally arrives, but a
-          // background terminal must not take focus that late — the user has
-          // long since started typing somewhere else.
-          applyingDesktopTabFocus(options.focus !== false, () =>
-            controllerForTab(targetEntry, tab.id)?.selectTab(tab.id),
-          );
-        }
+        // Any focus request belongs to the action that opened the tab.
+        // The user may have moved to a different tab while the shell started.
         return terminal;
       } catch (error) {
         setTerminalFailed(targetEntry, tab.id, requestId, getUnknownErrorMessage(error));
