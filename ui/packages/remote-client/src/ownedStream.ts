@@ -5,6 +5,7 @@ export const OWNED_DELIVERY_METHOD = "camber/conversation/didAppend";
 export interface OwnedConversationCapability {
   protocolVersion: 2;
   batchDelivery?: boolean;
+  turnPaging?: boolean;
   mode: "owned";
   storeId: string;
 }
@@ -25,6 +26,7 @@ export function readOwnedConversationCapability(value: unknown): OwnedConversati
       protocolVersion: 2,
       mode: "owned",
       storeId: value.storeId,
+      ...("turnPaging" in value && value.turnPaging === true && { turnPaging: true }),
       ...("batchDelivery" in value && value.batchDelivery === true && { batchDelivery: true }),
     };
   }

@@ -80,6 +80,7 @@ import type {
   ConversationOverviewResult,
   ConversationReadPayload,
   ConversationReadPayloadResult,
+  ConversationReadTurns,
   ConversationRename,
   ConversationRespond,
   ConversationRetry,
@@ -91,6 +92,7 @@ import type {
   ConversationSubscribeV2,
   ConversationSubscription,
   ConversationSubscriptionV2,
+  ConversationTurnPage,
   ConversationUnsubscribe,
   ConversationUpdateQueue,
   ConversationWriteUpload,
@@ -713,6 +715,14 @@ export const camberConversationSubscribe = async (
   return await runtime.jsonrpcCall(
     toJsonrpcMethod("/camber/conversation/subscribe"),
     conversationSubscribe,
+  );
+};
+export const camberConversationReadTurns = async (
+  conversationReadTurns: NonReadonly<ConversationReadTurns>,
+): Promise<ConversationTurnPage> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/readTurns"),
+    conversationReadTurns,
   );
 };
 export const camberConversationSubscribeV2 = async (

@@ -23,6 +23,7 @@ export interface RuntimeProps {
   initialState?: CamberInitialState;
   conversationCapability?: {
     batchDelivery?: boolean;
+    turnPaging?: boolean;
     protocolVersion: 2;
     mode: "owned";
     storeId: string;

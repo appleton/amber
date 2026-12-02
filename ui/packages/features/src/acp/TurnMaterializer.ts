@@ -58,6 +58,9 @@ export class TurnMaterializer {
   private messageIndex = new Map<string, number>();
   private explicitMessageRelationships = new Map<string, string>();
   private toolCallIndex = new Map<string, number>();
+  // A live update can refer to a call in a page the reader has not opened.
+  // Keep its merged fields until prepend brings the original call into view.
+  private missingTools?: Map<string, Partial<ToolCall>>;
   private compactionIndex = new Map<string, number>();
   private activeCompactions = new Set<string>();
   private lastMessageKey: string | null = null;
@@ -141,11 +144,47 @@ export class TurnMaterializer {
     this.messageIndex.clear();
     this.explicitMessageRelationships.clear();
     this.toolCallIndex.clear();
+    this.missingTools = undefined;
     this.compactionIndex.clear();
     this.activeCompactions.clear();
     this.lastMessageKey = null;
     this._turns = [];
     this.currentTurn = null;
+  }
+
+  discardBoundaryEvents() {
+    const plan = this._plan;
+    this.reset();
+    this._plan = plan;
+    this.missingTools = new Map();
+  }
+
+  prepend(older: TurnMaterializer) {
+    for (const [id, fields] of this.missingTools ?? []) older.updateTool(id, fields);
+    this.missingTools = older.missingTools;
+    const offset = older.events.length;
+    this._events = [...older.events, ...this._events];
+    this._turns = [
+      ...older.turns,
+      ...this._turns.map((turn) => ({
+        ...turn,
+        startIndex: turn.startIndex + offset,
+        endIndex: turn.endIndex + offset,
+      })),
+    ];
+    if (this.currentTurn) this.currentTurn.startIndex += offset;
+    for (const [id, parent] of older.explicitMessageRelationships) {
+      if (!this.explicitMessageRelationships.has(id))
+        this.explicitMessageRelationships.set(id, parent);
+    }
+    for (const [current, prefix] of [
+      [this.toolCallIndex, older.toolCallIndex],
+      [this.messageIndex, older.messageIndex],
+      [this.compactionIndex, older.compactionIndex],
+    ] as const) {
+      for (const [key, index] of current) current.set(key, index + offset);
+      for (const [key, index] of prefix) if (!current.has(key)) current.set(key, index);
+    }
   }
 
   resetContinuation(): void {
@@ -160,6 +199,7 @@ export class TurnMaterializer {
   }
 
   completeOpenToolCalls(endedAt?: Date | string): void {
+    this.settleMissingTools("completed");
     for (const event of this._events) {
       if (
         event.eventKind === "tool_call" &&
@@ -175,6 +215,7 @@ export class TurnMaterializer {
   }
 
   cancelOpenToolCalls(endedAt?: Date | string): void {
+    this.settleMissingTools("cancelled");
     for (const event of this._events) {
       if (
         event.eventKind === "tool_call" &&
@@ -302,10 +343,25 @@ export class TurnMaterializer {
   }
 
   private applyToolCallUpdate(update: SessionUpdate & { sessionUpdate: "tool_call_update" }): void {
-    const idx = this.toolCallIndex.get(update.toolCallId);
-    if (idx === undefined) return;
-    const existing = this._events[idx] as ToolCall;
-    const { sessionUpdate: _, toolCallId: __, ...fields } = update;
+    const { sessionUpdate: _, toolCallId, ...fields } = update;
+    this.updateTool(toolCallId, fields);
+  }
+
+  private settleMissingTools(status: "completed" | "cancelled") {
+    for (const patch of this.missingTools?.values() ?? []) {
+      if (patch.status && patch.status !== "completed" && patch.status !== "failed")
+        patch.status = status;
+    }
+  }
+
+  private updateTool(id: string, fields: Record<string, unknown>) {
+    const idx = this.toolCallIndex.get(id);
+    let existing: Partial<ToolCall>;
+    if (idx === undefined) {
+      if (!this.missingTools) return;
+      existing = this.missingTools.get(id) ?? {};
+      this.missingTools.set(id, existing);
+    } else existing = this._events[idx] as ToolCall;
     for (const [k, v] of Object.entries(fields)) {
       if (v == null) continue;
       // Status updates can carry partial metadata, so preserve keys set on the

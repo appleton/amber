@@ -43,7 +43,7 @@ func (s *Server) EnableOwnedProjections(ctx context.Context) error {
 	if err := checkOwnedVersion(ctx, tx); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, ownedProjectionSchema+ownedUploadSchema+ownedToolSummarySchema); err != nil {
+	if _, err := tx.ExecContext(ctx, ownedProjectionSchema+turnPagingSchema+ownedUploadSchema+ownedToolSummarySchema); err != nil {
 		return err
 	}
 	// Upload buffers are encrypted with an ephemeral writer key. Discard

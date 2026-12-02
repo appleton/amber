@@ -21,6 +21,7 @@ go_library(
         "owned_payload_unix.go",
         "owned_projection.go",
         "owned_summary.go",
+        "owned_turns.go",
     ],
     embedsrcs = [
         "migrations/20260511120000_initial.down.sql",
@@ -99,6 +100,7 @@ go_test(
         "worktree_isolation_test.go",
         "owned_payload_test.go",
         "owned_projection_test.go",
+        "owned_turns_test.go",
     ],
     data = [
         "//docs:acp-agent-configuration.md",

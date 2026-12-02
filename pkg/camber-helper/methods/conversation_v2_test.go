@@ -284,7 +284,7 @@ func TestConversationV2TransportFixtures(t *testing.T) {
 }
 
 func TestConversationV2NegotiationAndLegacyAck(t *testing.T) {
-	capability := roundTripConversationFixture[ConversationCapability](t, `{"batchDelivery":true,"protocolVersion":2,"storeId":`+fixtureID+`,"mode":"owned"}`)
+	capability := roundTripConversationFixture[ConversationCapability](t, `{"turnPaging":true,"batchDelivery":true,"protocolVersion":2,"storeId":`+fixtureID+`,"mode":"owned"}`)
 	assert.Equal(t, NewConversationCapability(capability.StoreID), capability)
 	assert.True(t, capability.SupportsVersion(2))
 	assert.False(t, capability.SupportsVersion(1))
@@ -299,8 +299,8 @@ func TestConversationV2OpenAPIDictionary(t *testing.T) {
 	api := conversationSchemaAPI{spec: huma.DefaultConfig("fixture", "1").OpenAPI}
 	RegisterConversationV2Schemas(api)
 	spec := api.OpenAPI()
-	assert.Len(t, spec.Paths, 33)
-	for _, method := range []string{ConversationSubscribeV2Method, ConversationSendBlocksMethod, ConversationAgentStateMethod, ConversationDebugReadMethod} {
+	assert.Len(t, spec.Paths, 34)
+	for _, method := range []string{ConversationReadTurnsMethod, ConversationSubscribeV2Method, ConversationSendBlocksMethod, ConversationAgentStateMethod, ConversationDebugReadMethod} {
 		require.Contains(t, spec.Paths, "/"+method)
 		require.NotNil(t, spec.Paths["/"+method].Post.RequestBody)
 		require.Contains(t, spec.Paths["/"+method].Post.Responses, "200")

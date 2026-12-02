@@ -965,6 +965,29 @@ describe("TurnMaterializer", () => {
       }
     });
 
+    it("applies a late live update when prepend reveals its original tool", () => {
+      const head = new TurnMaterializer();
+      head.discardBoundaryEvents();
+      head.apply({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "old",
+        title: "updated",
+        status: "in_progress",
+      });
+      head.completeOpenToolCalls();
+      const earlier = new TurnMaterializer();
+      earlier.apply({
+        sessionUpdate: "tool_call",
+        toolCallId: "old",
+        title: "original",
+        kind: "read",
+      });
+      head.prepend(earlier);
+      expect(head.events).toMatchObject([
+        { eventKind: "tool_call", title: "updated", kind: "read", status: "completed" },
+      ]);
+    });
+
     it("keeps tool names across partial metadata updates", () => {
       const event = firstTool([
         acpTool({

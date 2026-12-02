@@ -204,6 +204,14 @@ func TestOwnedSidecarTransport(t *testing.T) {
 	require.ErrorAs(t, refusal, &wire)
 	require.EqualValues(t, -32040, wire.Code)
 	require.JSONEq(t, `{"reason":"NOT_FOUND"}`, string(*wire.Data))
+	pageParams := methods.ConversationReadTurns{StoreID: storeID, ConversationID: "local-only", Turns: 1}
+	refusal = follower.conn.Call(ctx, "camber/primary/request", transportObject{"endpoint": "window-a", "method": methods.ConversationReadTurnsMethod, "params": pageParams}, nil)
+	require.ErrorAs(t, refusal, &wire)
+	require.JSONEq(t, `{"reason":"NOT_FOUND"}`, string(*wire.Data))
+	pageParams.ConversationID = "demo"
+	var tail methods.ConversationTurnPage
+	require.NoError(t, first.conn.Call(ctx, methods.ConversationReadTurnsMethod, pageParams, &tail))
+	require.NotEmpty(t, tail.Events)
 	invalid := call(methods.ConversationSendBlocksMethod, transportObject{"conversationId": "missing", "spoofed": true}, nil)
 	require.ErrorAs(t, invalid, &wire)
 	require.EqualValues(t, -32602, wire.Code)

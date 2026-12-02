@@ -25,6 +25,7 @@
     toolActivity?: ToolActivityMode;
     scrollElement?: HTMLElement;
     preserveScrollAnchor?: boolean;
+    prependedEvents?: number;
   }
 
   let {
@@ -35,6 +36,7 @@
     toolActivity,
     scrollElement,
     preserveScrollAnchor = false,
+    prependedEvents = 0,
   }: Props = $props();
 
   setACPAgentRegistryContext();
@@ -69,6 +71,7 @@
           {...toolActivity ? { toolActivity } : {}}
           {scrollElement}
           {preserveScrollAnchor}
+          {prependedEvents}
         />
       </DisplayProvider>
     </ClipboardProvider>

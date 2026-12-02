@@ -132,6 +132,7 @@ export function ownedSessionFixture(debug?: OwnedRepositoryOptions["debug"]) {
   const open = (id = "a") =>
     repo.loadSessionRecord("session-" + id, "/repo", { conversationId: id }, "codex");
   return {
+    port,
     binding,
     overview,
     permissions,

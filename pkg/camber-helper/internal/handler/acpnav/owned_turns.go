@@ -1,0 +1,288 @@
+package acpnav
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+
+	"github.com/appleton/camber/pkg/camber-helper/methods"
+)
+
+// Only state-bearing records enter this index. In particular, finding the
+// boundary must not deserialize all the message chunks preceding the window.
+const boundaryPredicate = `kind IN ('sessionBound','sessionState','configState','importCompleted','legacyLeg','historyRebased','handoffChanged','queueChanged','approvalRequested','approvalResolved')
+ OR (kind='summaryChanged' AND (json_type(data_json,'$.title') IS NOT NULL OR json_type(data_json,'$.metadata') IS NOT NULL))
+ OR (kind='acp' AND (json_extract(data_json,'$.method')!='session/update' OR
+ json_type(data_json,'$.payloadRef') IS NOT NULL OR json_extract(data_json,'$.params.update.sessionUpdate') IN
+ ('plan','config_option_update','current_mode_update','available_commands_update','session_info_update','usage_update','compaction_update','compaction_summary_chunk')))`
+
+// Group updates by the ACP object they mutate. An update in the suffix
+// can require the creation of that object in an earlier turn.
+const objectID = `coalesce(json_extract(data_json,'$.params.update.toolCallId'),json_extract(data_json,'$.params.update.compactionId'))`
+const objectPredicate = `kind='acp' AND ` + objectID + ` IS NOT NULL`
+
+// Version the names when changing predicates used by INDEXED BY.
+const turnPagingSchema = `
+CREATE INDEX IF NOT EXISTS owned_turn_objects_v1 ON conversation_events(conversation_id,` + objectID + `,seq) WHERE ` + objectPredicate + `;
+CREATE INDEX IF NOT EXISTS owned_turn_boundary_state_v1 ON conversation_events(conversation_id,seq) WHERE ` + boundaryPredicate + `;`
+
+type turnCursor struct {
+	Store, Conversation string
+	End, Next           int64
+}
+
+func (c turnCursor) encode() string {
+	raw, _ := json.Marshal(c)
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func (s *Server) ReadOwnedTurns(ctx context.Context, p methods.ConversationReadTurns) (methods.ConversationTurnPage, error) {
+	out := methods.ConversationTurnPage{Events: []methods.ConversationEventV2{}}
+	if p.Turns < 1 || p.Turns > 100 {
+		return out, ErrOwnedCursorAhead
+	}
+	tx, err := s.store.snapshots.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	t := OwnedTx{ctx: ctx, tx: tx, id: p.ConversationID}
+	if err := t.requireMember(true); err != nil {
+		return out, err
+	}
+	head, err := t.ownedHead()
+	if err != nil {
+		return out, err
+	}
+	c := turnCursor{Store: p.StoreID, Conversation: p.ConversationID, End: head}
+	if p.Cursor != "" {
+		raw, err := base64.RawURLEncoding.DecodeString(p.Cursor)
+		if err != nil || json.Unmarshal(raw, &c) != nil || c.encode() != p.Cursor || c.Store != p.StoreID || c.Conversation != p.ConversationID || c.End < 1 || c.End > head || c.Next < 0 || c.Next > c.End {
+			return out, ErrOwnedCursorAhead
+		}
+	}
+	out.ThroughSeq = c.End
+	if c.Next == 0 {
+		first, boundary, err := t.turnBoundary(c.End, p.Turns)
+		if err != nil {
+			return out, err
+		}
+		c.Next = first
+		out.Boundary = boundary
+		if first > 1 {
+			prev := c
+			prev.Next = 0
+			prev.End = first - 1
+			out.PreviousCursor = prev.encode()
+		}
+	}
+	out.FirstSeq = c.Next
+	if c.End == 0 {
+		return out, nil
+	}
+	_, events, err := t.readPage(c.Next-1, int(min(c.End-c.Next+1, methods.ConversationPageSize)), true)
+	if err != nil {
+		return out, err
+	}
+	for _, row := range boundedReferences(events) {
+		out.Events = append(out.Events, methods.ConversationEventV2{ConversationEvent: row})
+		c.Next = row.Seq + 1
+	}
+	if c.Next <= c.End {
+		out.NextCursor = c.encode()
+	}
+	return out, nil
+}
+
+// Reuse original sequence numbers so approval resolutions and payload reads
+// are identical to forward replay. When a prefix cannot be represented in a
+// small snapshot, serve it through the normal byte-bounded slices.
+func (t *OwnedTx) turnBoundary(end int64, turns int) (int64, []methods.ConversationEventV2, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT seq FROM conversation_events INDEXED BY owned_cli_turn_bounds
+ WHERE conversation_id=? AND kind IN ('turnStarted','turnEnded') AND kind='turnStarted' AND seq<=?
+ ORDER BY seq DESC LIMIT ?`, t.id, end, turns+1)
+	if err != nil {
+		return 0, nil, err
+	}
+	starts := make([]int64, 0, turns+1)
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			rows.Close()
+			return 0, nil, err
+		}
+		starts = append(starts, seq)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, nil, err
+	}
+	first := int64(1)
+	if len(starts) > turns {
+		first = starts[turns-1]
+	}
+	first, err = t.fitTurnBytes(starts, first, end, 12<<20)
+	if err != nil || first == 1 {
+		return first, nil, err
+	}
+	// A new UI may open while an older elected helper still owns schema setup.
+	// Its reader can safely replay until the writer installs these indexes.
+	var indexed bool
+	err = t.tx.QueryRowContext(t.ctx, `SELECT count(*)=2 FROM sqlite_master WHERE type='index' AND name IN ('owned_turn_objects_v1','owned_turn_boundary_state_v1')`).Scan(&indexed)
+	if err != nil || !indexed {
+		return 1, nil, err
+	}
+	// Resolve transitive dependencies. Widening for one tool can expose
+	// another tool update whose creation is still outside the window.
+	for first > 1 {
+		var crossing sql.NullInt64
+		err = t.tx.QueryRowContext(t.ctx, `SELECT min(begin) FROM (SELECT min(seq) begin FROM conversation_events INDEXED BY owned_turn_objects_v1
+ WHERE conversation_id=? AND seq<=? AND `+objectPredicate+` GROUP BY `+objectID+` HAVING min(seq)<? AND max(seq)>=?)`, t.id, end, first, first).Scan(&crossing)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !crossing.Valid {
+			break
+		}
+		err = t.tx.QueryRowContext(t.ctx, `SELECT coalesce(max(seq),1) FROM conversation_events INDEXED BY owned_cli_turn_bounds WHERE conversation_id=? AND kind IN ('turnStarted','turnEnded') AND kind='turnStarted' AND seq<=?`, t.id, crossing.Int64).Scan(&first)
+		if err != nil {
+			return 0, nil, err
+		}
+	}
+	// A repeated bind for the same leg stages a replacement projection. Replay
+	// that replacement atomically when the window reaches it.
+	var rebind int64
+	var needsReplay bool
+	err = t.tx.QueryRowContext(t.ctx, `SELECT coalesce(max(seq),0) FROM (
+ SELECT seq,json_extract(data_json,'$.legId') leg,lag(json_extract(data_json,'$.legId')) OVER (ORDER BY seq) prior
+ FROM conversation_events INDEXED BY owned_cli_leg_bounds WHERE kind='sessionBound' AND conversation_id=? AND seq<=?) WHERE leg=prior`, t.id, end).Scan(&rebind)
+	if err != nil {
+		return 0, nil, err
+	}
+	err = t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM conversation_events INDEXED BY owned_turn_boundary_state_v1
+ WHERE conversation_id=?1 AND seq BETWEEN ?2 AND ?3 AND (`+boundaryPredicate+`) AND kind IN ('legacyLeg','historyRebased','sessionBound'))
+ OR (?4>0 AND NOT EXISTS(SELECT 1 FROM conversation_events INDEXED BY owned_turn_boundary_state_v1 WHERE conversation_id=?1 AND seq>?4 AND seq<?2
+ AND (`+boundaryPredicate+`) AND kind IN ('importCompleted','historyRebased')))`, t.id, first, end, rebind).Scan(&needsReplay)
+	if err != nil || needsReplay {
+		return 1, nil, err
+	}
+	return t.turnBoundaryState(first, rebind)
+}
+
+// Count logical JSON bytes including external payloads. SQLite needs only
+// the row and blob lengths. Keep the newest turn even when it alone exceeds
+// the budget; its transport slices are still bounded.
+func (t *OwnedTx) fitTurnBytes(starts []int64, first, end, budget int64) (int64, error) {
+	if len(starts) == 0 {
+		return first, nil
+	}
+	var crossing int64
+	err := t.tx.QueryRowContext(t.ctx, `SELECT seq FROM (
+ SELECT e.seq,sum(coalesce(b.size,octet_length(e.data_json))) OVER (ORDER BY e.seq DESC ROWS UNBOUNDED PRECEDING) AS total
+ FROM conversation_events e LEFT JOIN owned_event_blobs r ON r.conversation_id=e.conversation_id AND r.seq=e.seq
+ LEFT JOIN owned_blobs b ON b.digest=r.digest
+ WHERE e.conversation_id=? AND e.seq BETWEEN ? AND ?) WHERE total>? LIMIT 1`, t.id, first, end, budget).Scan(&crossing)
+	if err == sql.ErrNoRows {
+		return first, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	keep := starts[0]
+	for _, seq := range starts {
+		if seq <= crossing {
+			break
+		}
+		keep = seq
+	}
+	return keep, nil
+}
+
+func (t *OwnedTx) turnBoundaryState(first, rebind int64) (int64, []methods.ConversationEventV2, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `WITH state AS (
+ SELECT seq,kind,at,data_json,json_extract(data_json,'$.params.update.compactionId') compact, CASE
+ WHEN kind IN ('queueChanged','approvalRequested','approvalResolved','legacyLeg','historyRebased','sessionBound') THEN cast(seq AS text)
+ WHEN kind='acp' THEN CASE json_extract(data_json,'$.params.update.sessionUpdate')
+ WHEN 'session_info_update' THEN cast(seq AS text) WHEN 'compaction_update' THEN cast(seq AS text) WHEN 'compaction_summary_chunk' THEN cast(seq AS text) ELSE coalesce(json_extract(data_json,'$.params.update.sessionUpdate'),cast(seq AS text)) END
+ ELSE kind END slot
+ FROM conversation_events INDEXED BY owned_turn_boundary_state_v1 WHERE conversation_id=? AND seq<? AND seq>=? AND (`+boundaryPredicate+`)),
+ retained AS (SELECT *,row_number() OVER (PARTITION BY slot ORDER BY seq DESC) n FROM state WHERE kind!='approvalResolved' AND
+ (kind!='approvalRequested' OR seq NOT IN (SELECT json_extract(data_json,'$.requestSeq') FROM state WHERE kind='approvalResolved' AND json_extract(data_json,'$.requestSeq') IS NOT NULL)))
+ SELECT seq,kind,at,data_json FROM retained WHERE (n=1 OR seq IN (
+ SELECT max(seq) FROM state WHERE kind='summaryChanged' AND json_type(data_json,'$.title') IS NOT NULL UNION
+ SELECT max(seq) FROM state WHERE kind='summaryChanged' AND json_type(data_json,'$.metadata') IS NOT NULL))
+ AND (compact IS NULL OR compact=(SELECT compact FROM state WHERE compact IS NOT NULL ORDER BY seq DESC LIMIT 1))
+ ORDER BY seq`, t.id, first, rebind)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	var boundary []methods.ConversationEventV2
+	size := 0
+	for rows.Next() {
+		e := methods.ConversationEvent{ConversationID: t.id}
+		var data []byte
+		if err := rows.Scan(&e.Seq, &e.Kind, &e.At, &data); err != nil {
+			return 0, nil, err
+		}
+		e.Data = data
+		// The first screen needs the handoff boundaries. The frozen event
+		// and turn arrays are loaded once scrolling reaches this leg.
+		if e.Kind == "legacyLeg" || e.Kind == "historyRebased" {
+			if err := t.HydrateOwnedEvent(&e); err != nil {
+				return 0, nil, err
+			}
+			e.Data, err = legHeaders(e.Kind, e.Data)
+			if err != nil {
+				return 0, nil, err
+			}
+		}
+		size += len(e.Data) + 128
+		// An external ACP frame's subtype is unavailable in the row. Preserve
+		// original ordering instead of guessing whether it contained transcript.
+		if _, ok := parsePayloadReference(e.Data); ok || size > 64<<10 || len(boundary) >= 128 {
+			return 1, nil, nil
+		}
+		boundary = append(boundary, methods.ConversationEventV2{ConversationEvent: e})
+	}
+	if err := rows.Err(); err != nil {
+		return 0, nil, fmt.Errorf("read turn boundary: %w", err)
+	}
+	return first, boundary, nil
+}
+
+// Decode only the small display header of a frozen leg.
+type legHeader struct {
+	HandoffID     string                              `json:"handoffId"`
+	Ordinal       int                                 `json:"ordinal"`
+	Source        methods.ConversationBindingIdentity `json:"source"`
+	Target        methods.ConversationBindingIdentity `json:"target"`
+	CreatedAt     *string                             `json:"createdAt"`
+	SchemaVersion int                                 `json:"schemaVersion"`
+	Events        [0]struct{}                         `json:"events"`
+	Turns         [0]struct{}                         `json:"turns"`
+	Plan          json.RawMessage                     `json:"plan"`
+}
+
+func legHeaders(kind string, data []byte) ([]byte, error) {
+	if kind == "legacyLeg" {
+		var leg legHeader
+		if err := json.Unmarshal(data, &leg); err != nil {
+			return nil, err
+		}
+		return json.Marshal(leg)
+	}
+	var rebase struct {
+		Revision          int64                         `json:"revision"`
+		PreviousRevision  int64                         `json:"previousRevision"`
+		LegacyLegs        []legHeader                   `json:"legacyLegs"`
+		StagedReplayRange *methods.ConversationSeqRange `json:"stagedReplayRange"`
+		ActiveLegID       string                        `json:"activeLegId"`
+	}
+	if err := json.Unmarshal(data, &rebase); err != nil {
+		return nil, err
+	}
+	return json.Marshal(rebase)
+}

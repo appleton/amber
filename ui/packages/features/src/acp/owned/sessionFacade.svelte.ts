@@ -165,6 +165,38 @@ export class OwnedChatSession implements PublicSession {
         this.model.setVisible(this.transcriptVisible);
         this.staging = null;
       },
+      (events) => {
+        const rows = events.map(sessionRow);
+        const model = new SessionProjection();
+        model.seedBoundary(rows);
+        model.setVisible(this.transcriptVisible);
+        this.model.dispose();
+        this.model = model;
+        const state = rows.findLast((row) => row.kind === "sessionState");
+        if (state?.kind === "sessionState") this.suspended = state.data.loadState === "idle";
+      },
+      () => {
+        let older = new SessionProjection();
+        let staged: SessionProjection | undefined;
+        const target = this.model;
+        return {
+          seed: (rows) => older.seedBoundary(rows.map(sessionRow)),
+          reduce: (event) => {
+            const row = sessionRow(event);
+            if (row.kind === "sessionBound" && row.data.legId === older.binding?.legId)
+              staged = new SessionProjection();
+            (staged ?? older).reduce(row, false, undefined, true);
+            if (staged && (row.kind === "importCompleted" || row.kind === "historyRebased")) {
+              older = staged;
+              staged = undefined;
+            }
+          },
+          prepend: () => {
+            if (target !== this.model) throw new Error("Conversation history replaced");
+            target.prepend(older);
+          },
+        };
+      },
     );
   }
 
@@ -216,6 +248,11 @@ export class OwnedChatSession implements PublicSession {
       this.selected.clear();
       this.selectedMode = null;
     }
+    if (
+      row.kind === "legacyLeg" ||
+      (this.staging && (row.kind === "importCompleted" || row.kind === "historyRebased"))
+    )
+      this.stream.forgetOlder();
     if (this.staging && (row.kind === "historyRebased" || row.kind === "importCompleted")) {
       this.model.dispose();
       this.model = this.staging;
@@ -545,6 +582,15 @@ export class OwnedChatSession implements PublicSession {
         ]
       : this.model.events;
     return this.echoes.length ? [...events, ...this.echoes] : events;
+  }
+  get loadingOlder() {
+    return this.stream.loadingOlder;
+  }
+  get prependedEvents() {
+    return this.model.prependedEvents;
+  }
+  loadOlder() {
+    return this.stream.loadOlder();
   }
   get turns() {
     return this.model.turns;
@@ -1195,6 +1241,8 @@ export class OwnedChatSession implements PublicSession {
         if (this.closed || this.model.binding?.legId !== b.legId || this.pendingHandoff !== staged)
           throw new Error("The active conversation changed while preparing the handoff");
       }
+      while (this.stream.hasOlder) await this.loadOlder();
+      if (this.model.binding?.legId !== b.legId) throw new Error("Conversation binding changed");
       const cmd = this.command();
       const context = handoffContextContent(
         {

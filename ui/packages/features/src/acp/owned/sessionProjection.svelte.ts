@@ -22,7 +22,11 @@ import {
 import { textPromptContent } from "../features/session/content";
 import { CamberSessionExtensions } from "../features/session/extensions/CamberSessionExtensions.svelte";
 import { materializeConversationHistory } from "../features/session/handoffHistory";
-import { extractACPSessionMetadata } from "../features/session/SessionMetadata";
+import {
+  extractACPSessionMetadata,
+  normalizeACPSessionMetadata,
+  type ACPSessionMetadataSnapshot,
+} from "../features/session/SessionMetadata";
 import { parseInlineSessionTitle } from "../features/session/SessionTitles";
 import { ACPSessionUsage } from "../features/session/SessionUsage.svelte";
 import { ACP_USER_MESSAGE_STEER_META_KEY } from "../features/session/steering";
@@ -97,8 +101,12 @@ export class SessionProjection {
   get usage() {
     return this.usageState.value;
   }
-  metadata = $derived.by(() =>
-    extractACPSessionMetadata(this.events, { projectPath: this.sessionInfo?.cwd }),
+  private partialHistory = false;
+  private summaryMetadata = $state.raw<ACPSessionMetadataSnapshot | null>(null);
+  metadata = $derived.by(
+    () =>
+      this.summaryMetadata ??
+      extractACPSessionMetadata(this.events, { projectPath: this.sessionInfo?.cwd }),
   );
   materializer = new TurnMaterializer();
   private prefix = materializeConversationHistory({});
@@ -133,6 +141,32 @@ export class SessionProjection {
       conversationId,
       readOnly: this.readOnly,
     });
+  }
+
+  seedBoundary(rows: SessionRow[]) {
+    this.partialHistory = true;
+    for (const row of rows) this.reduce(row, false, undefined, true);
+    this.firstDraftTurn = false;
+    this.restoredWithoutHistory = false;
+    this.titleParsed = true;
+    this.materializer.cancelOpenCompactions();
+    this.extension.endTurn();
+    this.prefix.events.push(
+      ...this.materializer.events.filter((event) => event.eventKind === "compaction"),
+    );
+    this.materializer.discardBoundaryEvents();
+  }
+  prependedEvents = $state(0);
+  prepend(older: SessionProjection) {
+    this.prependedEvents +=
+      older.materializer.events.length + older.prefix.events.length - this.prefix.events.length;
+    this.partialHistory = older.partialHistory;
+    if (!this.partialHistory) this.summaryMetadata = null;
+    this.legs = older.legs;
+    this.prefix = older.prefix;
+    for (const id of older.seen) this.seen.add(id);
+    this.materializer.prepend(older.materializer);
+    this.publish();
   }
 
   private importing = false;
@@ -296,6 +330,8 @@ export class SessionProjection {
           : null;
         return;
       case "summaryChanged":
+        if (this.partialHistory && row.data.metadata)
+          this.summaryMetadata = normalizeACPSessionMetadata(row.data.metadata) ?? null;
         if (this.sessionInfo && row.data.title !== undefined)
           this.sessionInfo = { ...this.sessionInfo, title: row.data.title };
         return;

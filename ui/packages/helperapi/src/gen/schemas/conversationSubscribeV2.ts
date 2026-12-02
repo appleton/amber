@@ -19,4 +19,9 @@ export interface ConversationSubscribeV2 {
   conversationId: string;
   storeId: string;
   subscriptionId: string;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  tailTurns?: number;
 }

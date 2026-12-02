@@ -13,6 +13,13 @@ export class SessionStream {
   #head = 0;
   #caughtUp = false;
   loadingHistory = $state(false);
+  private previous = "";
+  private firstSeq = 1;
+  private olderRead?: Promise<void>;
+  loadingOlder = $state(false);
+  get hasOlder() {
+    return !!this.previous;
+  }
   #corrupt = false;
   #activated = false;
   #disposers: (() => void)[] = [];
@@ -27,6 +34,12 @@ export class SessionStream {
     private reduce: (event: ConversationEventV2, live: boolean) => void,
     private finishReplay: (atHead: boolean) => void,
     private reset: () => void,
+    private seed: (rows: ConversationEventV2[]) => void,
+    private beginOlder: () => {
+      seed(rows: ConversationEventV2[]): void;
+      reduce(row: ConversationEventV2): void;
+      prepend(): void;
+    },
   ) {}
 
   async connect(): Promise<void> {
@@ -86,6 +99,7 @@ export class SessionStream {
         storeId: store,
         subscriptionId,
         afterSeq: this.cursor,
+        ...(!this.cursor && this.port.turnPaging && { tailTurns: 20 }),
         ...(this.port.batchDelivery && { batchDelivery: true }),
       });
       if (this.#id !== subscriptionId) {
@@ -103,6 +117,20 @@ export class SessionStream {
         (page.headSeq > this.cursor && !page.events.length)
       )
         throw new Error("Invalid subscription page");
+      if (page.firstSeq !== undefined) {
+        if (
+          this.cursor ||
+          !Number.isSafeInteger(page.firstSeq) ||
+          page.firstSeq < 1 ||
+          page.firstSeq > page.headSeq + 1 ||
+          !!page.previousCursor !== page.firstSeq > 1
+        )
+          throw new Error("Invalid turn boundary");
+        if (page.firstSeq > 1) this.seed(page.boundary ?? []);
+        this.cursor = page.firstSeq - 1;
+        this.firstSeq = page.firstSeq;
+        this.previous = page.previousCursor ?? "";
+      }
       this.#head = page.headSeq;
       // A short resume keeps the mounted transcript, including an empty draft.
       this.loadingHistory =
@@ -135,6 +163,103 @@ export class SessionStream {
     }
   }
 
+  private readTurns(cursor?: string) {
+    return this.port.methods.readTurns({
+      conversationId: this.conversationId,
+      storeId: this.port.storeId,
+      turns: 20,
+      cursor,
+    });
+  }
+
+  private checkSlice(
+    page: Awaited<ReturnType<SessionStream["readTurns"]>>,
+    first: number,
+    end: number,
+  ) {
+    const hasMore = first + page.events.length <= end;
+    if (
+      !Number.isSafeInteger(first) ||
+      first < 1 ||
+      !Number.isSafeInteger(end) ||
+      end < first - 1 ||
+      page.firstSeq !== first ||
+      page.throughSeq !== end ||
+      page.events.length > 128 ||
+      (first <= end && !page.events.length) ||
+      page.events.some(
+        (row, i) =>
+          row.seq !== first + i || row.conversationId !== this.conversationId || row.seq > end,
+      ) ||
+      Boolean(page.nextCursor) !== hasMore
+    )
+      throw new Error("Invalid conversation turn page");
+  }
+
+  forgetOlder() {
+    this.previous = "";
+    this.firstSeq = 1;
+  }
+
+  loadOlder(): Promise<void> {
+    if (this.olderRead) return this.olderRead;
+    if (!this.previous) return Promise.resolve();
+    const read = this.fetchOlder();
+    this.olderRead = read.finally(() => {
+      this.olderRead = undefined;
+      this.loadingOlder = false;
+    });
+    return this.olderRead;
+  }
+
+  private async fetchOlder() {
+    const id = this.#id;
+    if (!id || !this.ready) throw new Error("Conversation disconnected");
+    this.loadingOlder = true;
+    const end = this.firstSeq - 1;
+    let cursor = this.previous;
+    const model = this.beginOlder();
+    let expected: number | undefined;
+    let previous = "";
+    let first = 0;
+    do {
+      const page = await this.readTurns(cursor);
+      this.checkSlice(page, expected ?? page.firstSeq, end);
+      if (expected === undefined) {
+        if (!!page.previousCursor !== page.firstSeq > 1)
+          throw new Error("Invalid previous turn cursor");
+        first = page.firstSeq;
+        previous = page.previousCursor ?? "";
+        if (first > 1) model.seed(page.boundary ?? []);
+      }
+      for (const row of page.events) {
+        if (id !== this.#id) throw new Error("Conversation subscription retired");
+        if (sessionRowKinds.has(row.kind)) {
+          const hydrated = this.hydrate(row);
+          model.reduce(hydrated instanceof Promise ? await hydrated : hydrated);
+        }
+      }
+      expected = page.firstSeq + page.events.length;
+      cursor = page.nextCursor ?? "";
+    } while (cursor);
+    if (id !== this.#id || this.firstSeq !== end + 1)
+      throw new Error("Conversation history changed");
+    model.prepend();
+    this.firstSeq = first;
+    this.previous = previous;
+  }
+
+  private hydrate(event: ConversationEventV2) {
+    if (!sessionRowKinds.has(event.kind) || !isRecord(event.data) || !("payloadRef" in event.data))
+      return event;
+    return hydratePayload(
+      this.port,
+      this.conversationId,
+      event.seq,
+      event.data.payloadRef as ConversationPayloadReference,
+    ).then((data) => ({ ...event, data }) as ConversationEventV2);
+  }
+
   #retryTimer?: ReturnType<typeof setTimeout>;
   #retryDelay = 250;
   #badCursor: number | null = null;
@@ -142,6 +267,8 @@ export class SessionStream {
     this.#badCursor = null;
     this.#caughtUp = false;
     this.loadingHistory = true;
+    this.previous = "";
+    this.firstSeq = 1;
     this.reset();
     this.cursor = 0;
   }
@@ -194,16 +321,9 @@ export class SessionStream {
       previous = event.seq;
       if (event.seq <= this.cursor) continue;
       if (event.seq !== ++expected) throw new Error("Gap in history");
-      if (sessionRowKinds.has(event.kind) && isRecord(event.data) && "payloadRef" in event.data) {
-        const data = await hydratePayload(
-          this.port,
-          this.conversationId,
-          event.seq,
-          event.data.payloadRef as ConversationPayloadReference,
-        );
-        if (id !== this.#id) return;
-        hydrated.push({ ...event, data } as ConversationEventV2);
-      } else hydrated.push(event);
+      const row = this.hydrate(event);
+      hydrated.push(row instanceof Promise ? await row : row);
+      if (id !== this.#id) return;
     }
     if (id !== this.#id) return;
     let applied = this.cursor;

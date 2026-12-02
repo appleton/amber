@@ -62,6 +62,9 @@ export interface PublicSession {
   isSending: boolean;
   restoredWithoutHistory: boolean;
   historyReloadPending: boolean;
+  readonly prependedEvents?: number;
+  readonly loadingOlder?: boolean;
+  loadOlder?(): Promise<void>;
   handoffTargetAgentServer: string | null;
   configOptions: SessionConfigOption[];
   availableModes: { id: string; name: string }[];

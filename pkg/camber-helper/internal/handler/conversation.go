@@ -330,6 +330,24 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 				return true, nil, conversationError(methods.ConversationReasonStaleRevision)
 			}
 		}
+	case methods.ConversationReadTurnsMethod:
+		p, err := decodeDesktop[methods.ConversationReadTurns](req.Params)
+		if err != nil {
+			return true, nil, err
+		}
+		if p.StoreID != m.capability.StoreID {
+			return true, nil, conversationError(methods.ConversationReasonStaleRevision)
+		}
+		if _, err := h.acpNavHandler.ControlConversation(ctx, p.ConversationID); err != nil {
+			return true, nil, conversationError(methods.ConversationReasonNotFound)
+		}
+		page, err := h.acpNavHandler.ReadOwnedTurns(ctx, p)
+		if err == nil {
+			if _, err := h.acpNavHandler.ControlConversation(ctx, p.ConversationID); err != nil {
+				return true, nil, conversationError(methods.ConversationReasonNotFound)
+			}
+		}
+		return true, page, conversationReadError(err)
 	case methods.ConversationSubscribeV2Method:
 		p, err := decodeDesktop[methods.ConversationSubscribeV2](req.Params)
 		if err != nil {
@@ -856,9 +874,30 @@ func (h *CamberHandler) subscribeDesktop(ctx context.Context, p methods.Conversa
 	if p.BatchDelivery {
 		readPage = h.acpNavHandler.OwnedV2BatchPage
 	}
-	head, rows, err := readPage(ctx, p.ConversationID, p.AfterSeq, methods.ConversationPageSize)
-	if err != nil {
-		return page, conversationReadError(err)
+	var head int64
+	var rows []methods.ConversationEvent
+	var err error
+	if p.TailTurns != 0 {
+		if p.AfterSeq != 0 {
+			return page, conversationReadError(acpnav.ErrOwnedCursorAhead)
+		}
+		slice, err := h.acpNavHandler.ReadOwnedTurns(ctx, methods.ConversationReadTurns{ConversationID: p.ConversationID, StoreID: p.StoreID, Turns: p.TailTurns})
+		if err != nil {
+			return page, conversationReadError(err)
+		}
+		head = slice.ThroughSeq
+		page.FirstSeq = slice.FirstSeq
+		page.PreviousCursor = slice.PreviousCursor
+		page.Boundary = slice.Boundary
+		p.AfterSeq = slice.FirstSeq - 1
+		for _, e := range slice.Events {
+			rows = append(rows, e.ConversationEvent)
+		}
+	} else {
+		head, rows, err = readPage(ctx, p.ConversationID, p.AfterSeq, methods.ConversationPageSize)
+		if err != nil {
+			return page, conversationReadError(err)
+		}
 	}
 	if _, err := h.acpNavHandler.ControlConversation(ctx, p.ConversationID); err != nil {
 		return page, conversationError(methods.ConversationReasonNotFound)

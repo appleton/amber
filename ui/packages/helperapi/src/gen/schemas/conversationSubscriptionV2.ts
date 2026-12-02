@@ -9,13 +9,16 @@ import type { ConversationEventV2 } from "./conversationEventV2";
 export interface ConversationSubscriptionV2 {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  boundary?: ConversationEventV2[];
   /** @maxItems 128 */
   events: ConversationEventV2[];
+  firstSeq?: number;
   /**
    * @minimum 0
    * @maximum 9007199254740991
    */
   headSeq: number;
+  previousCursor?: string;
   /**
    * @minimum 0
    * @maximum 9007199254740991

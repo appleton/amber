@@ -2,7 +2,7 @@ import { render } from "@testing-library/svelte";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import SessionEventsRendererHarness from "./SessionEventsRenderer.test.svelte";
 import type { GroupedItem } from "./SessionEventsState.svelte";
-import { VIRTUALIZE_THRESHOLD } from "./chat/threadVirtualization";
+import { ESTIMATED_ROW_HEIGHT, VIRTUALIZE_THRESHOLD } from "./chat/threadVirtualization";
 
 // jsdom does not perform layout, so ResizeObserver callbacks never fire and
 // scrollHeight/clientHeight stay at 0. The windowed path therefore cannot be
@@ -67,6 +67,31 @@ describe("SessionEventsRenderer virtualization", () => {
         props: { events: [], items: makeItems(5) },
       });
     }).not.toThrow();
+  });
+
+  it("anchors a detached reader at the same pixel within a row when an earlier page is prepended", async () => {
+    const items = makeItems(100);
+    const scrollElement = document.createElement("div");
+    const rowStride = ESTIMATED_ROW_HEIGHT; // The border-box estimate includes the gap.
+    Object.defineProperties(scrollElement, {
+      scrollTop: { configurable: true, writable: true, value: 20 * rowStride + 37 },
+      clientHeight: { value: 100 },
+      scrollHeight: { value: 140 * rowStride },
+    });
+    const rect = (top: number, height: number) =>
+      ({ top, bottom: top + height, height }) as DOMRect;
+    scrollElement.getBoundingClientRect = () => rect(0, 100);
+    const { container, rerender } = render(SessionEventsRendererHarness, {
+      props: { events: [], items, scrollElement, preserveScrollAnchor: true },
+    });
+    const root = container.querySelector<HTMLElement>(".virtual-list")!;
+    root.getBoundingClientRect = () => rect(-scrollElement.scrollTop, 140 * rowStride);
+    for (const row of root.querySelectorAll<HTMLElement>("[data-vkey]")) {
+      const index = Number(row.dataset["vkey"]!.slice("event-".length));
+      row.getBoundingClientRect = () => rect(index * rowStride - scrollElement.scrollTop, 200);
+    }
+    await rerender({ items: makeItems(140), prependedEvents: 40 });
+    await vi.waitFor(() => expect(scrollElement.scrollTop).toBe(60 * rowStride + 37));
   });
 
   it("uses explicit scroll anchoring for a detached windowed transcript", () => {

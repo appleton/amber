@@ -55,6 +55,7 @@
     scrollElement?: HTMLElement;
     /** Keep the visible row fixed while a detached transcript corrects estimates. */
     preserveScrollAnchor?: boolean;
+    prependedEvents?: number;
   }
 
   let {
@@ -67,6 +68,7 @@
     expansion,
     scrollElement,
     preserveScrollAnchor = false,
+    prependedEvents = 0,
   }: Props = $props();
 
   export function isSwitchModeToolCall(event: SessionEvent) {
@@ -121,6 +123,16 @@
     item: GroupedItem;
     copyText?: string;
   };
+
+  // Timeline IDs use the first event index of a row. Keep those indices
+  // relative to the initial window so the virtual list can restore its anchor.
+  function rowKey(item: GroupedItem) {
+    if (!prependedEvents) return item.id;
+    return item.id.replace(
+      /^(event|group)-(\d+)$/,
+      (_, kind, index) => `${kind}-${Number(index) - prependedEvents}`,
+    );
+  }
 
   function agentMessageText(item: GroupedItem): string {
     // Groups can absorb interim agent messages (end-of-turn summaries, and
@@ -207,7 +219,7 @@
      and every non-chat-pane consumer render every row. gap 10px == gap-2.5. -->
 <VirtualList
   items={renderItemsWithFooters}
-  key={(entry) => entry.item.id}
+  key={(entry) => rowKey(entry.item)}
   {scrollElement}
   threshold={VIRTUALIZE_THRESHOLD}
   overscanPx={OVERSCAN_PX}

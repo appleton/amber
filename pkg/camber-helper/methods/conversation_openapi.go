@@ -17,6 +17,7 @@ func RegisterConversationV2Schemas(api huma.API) {
 	conversationSchemaRef[ACPElicitationParams](schemas)
 	conversationSchemaRef[ACPElicitationOutput](schemas)
 	registerConversationSchema[ConversationOpen, ConversationOpenResult](api, ConversationOpenMethod)
+	registerConversationSchema[ConversationReadTurns, ConversationTurnPage](api, ConversationReadTurnsMethod)
 	registerConversationSchema[ConversationSubscribeV2, ConversationSubscriptionV2](api, ConversationSubscribeV2Method)
 	registerConversationSchema[ConversationActivateSubscription, ConversationEmpty](api, ConversationActivateSubscriptionMethod)
 	registerConversationSchema[ConversationSetPresence, ConversationEmpty](api, ConversationSetPresenceMethod)

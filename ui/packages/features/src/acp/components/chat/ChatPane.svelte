@@ -828,7 +828,29 @@
       element.scrollHeight - element.scrollTop - element.clientHeight > 1;
   }
 
+  function loadEarlierAtTop() {
+    if (scrollEl && scrollEl.scrollTop < 320)
+      void chatSession
+        .loadOlder()
+        ?.catch((error) => console.warn("Loading earlier turns failed", error));
+  }
+
   function scroller(el: HTMLDivElement) {
+    // A short first window may have no scroll range. Backward intent at its
+    // upper edge still needs to reach history on a trackpad or touchscreen.
+    const wheel = (event: WheelEvent) => {
+      if (event.deltaY < 0) loadEarlierAtTop();
+    };
+    let touchY = 0;
+    const touchStart = (event: TouchEvent) => {
+      touchY = event.touches[0]?.clientY ?? 0;
+    };
+    const touchMove = (event: TouchEvent) => {
+      if ((event.touches[0]?.clientY ?? 0) > touchY) loadEarlierAtTop();
+    };
+    el.addEventListener("wheel", wheel, { passive: true });
+    el.addEventListener("touchstart", touchStart, { passive: true });
+    el.addEventListener("touchmove", touchMove, { passive: true });
     scrollEl = el;
     const manager = new ScrollManager(el, (attached) => (scrollDetached = !attached));
     scrollManager = manager;
@@ -864,6 +886,9 @@
 
     return () => {
       cancelAnimationFrame(animationFrame);
+      el.removeEventListener("wheel", wheel);
+      el.removeEventListener("touchstart", touchStart);
+      el.removeEventListener("touchmove", touchMove);
       mutationObserver.disconnect();
       resizeObserver.disconnect();
       manager.disconnect();
@@ -1386,7 +1411,10 @@
           data-chat-transcript-scroller
           data-overflow-top={hasTranscriptTopOverflow}
           data-overflow-bottom={hasTranscriptBottomOverflow}
-          onscroll={() => updateTranscriptOverflow()}
+          onscroll={() => {
+            updateTranscriptOverflow();
+            if (scrollDetached) loadEarlierAtTop();
+          }}
           {@attach scroller}
         >
           {#if initialLoadError || shouldWaitForInitialProject || shouldWaitForLocalDraft || isBlockingSessionLoading}
@@ -1421,6 +1449,7 @@
                 : undefined}
               {@attach transcriptImageContextMenu}
             >
+              {#if chatSession.loadingOlder}<Spinner size={24} />{/if}
               <Boundary name="ACPSessionEvents">
                 {#snippet failed(_error, _reset)}
                   <div
@@ -1458,6 +1487,7 @@
                       toolActivity={chatSession.toolActivity}
                       workspaceFolders={currentWorkspaceProjects}
                       scrollElement={scrollEl}
+                      prependedEvents={chatSession.timelinePrependCount}
                       preserveScrollAnchor={scrollDetached}
                     />
                   {/if}

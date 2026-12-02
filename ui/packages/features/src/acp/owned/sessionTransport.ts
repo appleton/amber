@@ -10,6 +10,7 @@ import { appState } from "../hostAdapter";
 import { isRecord, ownedErrorReason } from "./wire";
 
 export const sessionMethods = {
+  readTurns: helper.camberConversationReadTurns,
   open: helper.camberConversationOpen,
   subscribeV2: helper.camberConversationSubscribeV2,
   activateSubscription: helper.camberConversationActivateSubscription,
@@ -30,6 +31,7 @@ export const sessionMethods = {
 
 export interface SessionTransport {
   readonly batchDelivery?: boolean;
+  turnPaging?: boolean;
   readonly storeId: string;
   methods: typeof sessionMethods;
   onAppend(listener: Assistant["conversationDidAppend"]): () => void;

@@ -319,7 +319,13 @@ export interface HelperJsonRpcNotificationBatchEvent {
 
 interface PrimaryConversationBridge {
   endpoint: string;
-  capability: { batchDelivery?: boolean; protocolVersion: 2; storeId: string; mode: "owned" };
+  capability: {
+    batchDelivery?: boolean;
+    turnPaging?: boolean;
+    protocolVersion: 2;
+    storeId: string;
+    mode: "owned";
+  };
 }
 
 // Module state belongs to this document and is discarded on webview reload.

@@ -75,6 +75,17 @@ export class ACPChatSessionScopeWriter {
     return this.repo.getSessionByConversationId(activeConversationId);
   }
 
+  get timelinePrependCount() {
+    const count = this.session?.prependedEvents ?? 0;
+    if (!count || !this.useSubagentTranscriptTabs) return count;
+    return this.subagents.visibleOriginalIndices.filter((i) => i < count).length;
+  }
+  get loadingOlder() {
+    return !!this.session?.loadingOlder;
+  }
+  loadOlder() {
+    return this.session?.loadOlder?.();
+  }
   get sessionId() {
     return this.session?.sessionId ?? null;
   }

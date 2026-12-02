@@ -10,6 +10,7 @@ import (
 
 const (
 	ConversationOpenMethod                 = "camber/conversation/open"
+	ConversationReadTurnsMethod            = "camber/conversation/readTurns"
 	ConversationSubscribeV2Method          = "camber/conversation/subscribeV2"
 	ConversationActivateSubscriptionMethod = "camber/conversation/activateSubscription"
 	ConversationSetPresenceMethod          = "camber/conversation/setPresence"
@@ -49,6 +50,7 @@ const (
 
 // ConversationCapability is advertised only by an enabled v2 instance.
 type ConversationCapability struct {
+	TurnPaging      bool   `json:"turnPaging,omitempty"`
 	BatchDelivery   bool   `json:"batchDelivery,omitempty"`
 	ProtocolVersion int    `json:"protocolVersion" enum:"2"`
 	StoreID         string `json:"storeId" format:"uuid"`
@@ -59,6 +61,7 @@ func NewConversationCapability(storeID string) ConversationCapability {
 	return ConversationCapability{
 		ProtocolVersion: ConversationProtocolVersion,
 		BatchDelivery:   true,
+		TurnPaging:      true,
 		StoreID:         storeID,
 		Mode:            ConversationModeOwned,
 	}
@@ -122,13 +125,34 @@ type ConversationOpenResult struct {
 	Revision int64                    `json:"revision" minimum:"0" maximum:"9007199254740991"`
 }
 
+// Cursor is absent on open. PreviousCursor selects an older window; NextCursor
+// continues the current immutable window at the next bounded transport slice.
+type ConversationReadTurns struct {
+	ConversationID string `json:"conversationId" minLength:"1"`
+	StoreID        string `json:"storeId" format:"uuid"`
+	Turns          int    `json:"turns" minimum:"1" maximum:"100"`
+	Cursor         string `json:"cursor,omitempty" maxLength:"4096"`
+}
+type ConversationTurnPage struct {
+	FirstSeq       int64                 `json:"firstSeq"`
+	ThroughSeq     int64                 `json:"throughSeq"`
+	Boundary       []ConversationEventV2 `json:"boundary,omitempty"`
+	Events         []ConversationEventV2 `json:"events" nullable:"false"`
+	PreviousCursor string                `json:"previousCursor,omitempty"`
+	NextCursor     string                `json:"nextCursor,omitempty"`
+}
+
 type ConversationSubscribeV2 struct {
+	TailTurns     int  `json:"tailTurns,omitempty" minimum:"1" maximum:"100"`
 	BatchDelivery bool `json:"batchDelivery,omitempty"`
 	ConversationSubscribe
 	StoreID string `json:"storeId" format:"uuid"`
 }
 
 type ConversationSubscriptionV2 struct {
+	FirstSeq       int64                 `json:"firstSeq,omitempty"`
+	Boundary       []ConversationEventV2 `json:"boundary,omitempty" nullable:"false"`
+	PreviousCursor string                `json:"previousCursor,omitempty"`
 	SubscriptionID string                `json:"subscriptionId" format:"uuid"`
 	HeadSeq        int64                 `json:"headSeq" minimum:"0" maximum:"9007199254740991"`
 	Events         []ConversationEventV2 `json:"events" nullable:"false" maxItems:"128"`

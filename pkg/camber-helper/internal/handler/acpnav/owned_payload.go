@@ -162,16 +162,20 @@ func (s *Server) OwnedV2Page(ctx context.Context, id string, after int64, limit 
 // before applying its rows together. A single large reference can progress.
 func (s *Server) OwnedV2BatchPage(ctx context.Context, id string, after int64, limit int) (int64, []methods.ConversationEvent, error) {
 	head, rows, err := s.OwnedV2Page(ctx, id, after, limit)
+	return head, boundedReferences(rows), err
+}
+
+func boundedReferences(rows []methods.ConversationEvent) []methods.ConversationEvent {
 	var referenced int64
 	for i, row := range rows {
 		if ref, ok := parsePayloadReference(row.Data); ok {
 			if referenced > 0 && ref.Size > ownedPageBytes-referenced {
-				return head, rows[:i], err
+				return rows[:i]
 			}
 			referenced += ref.Size
 		}
 	}
-	return head, rows, err
+	return rows
 }
 
 func (t *OwnedTx) ownedHead() (int64, error) {
