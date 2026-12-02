@@ -38,6 +38,12 @@ import type {
 export type PublicAgentRepository = Pick<ACPAgentRepository, keyof ACPAgentRepository>;
 
 export interface PublicSession {
+  readonly historyStart?: number;
+  readonly fillingInitialWindow?: boolean;
+  readonly hasOlder?: boolean;
+  readonly appliedAt?: string;
+  readonly appliedSeq?: number;
+  readonly appliedLeg?: string;
   sessionId: SessionId | null;
   agentServer: string;
   cwd: string;
@@ -121,6 +127,7 @@ export interface PublicSession {
 }
 
 export interface PublicSessionRepository {
+  previewIdentity?(id: string): import("../../owned/viewportPreview").ViewIdentity | undefined;
   readonly disconnected?: boolean;
   readonly agents: PublicAgentRepository;
   emitter: EventTarget;

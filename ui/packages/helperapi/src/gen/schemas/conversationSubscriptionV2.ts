@@ -26,4 +26,5 @@ export interface ConversationSubscriptionV2 {
   revision: number;
   storeId: string;
   subscriptionId: string;
+  tailPreview?: ConversationEventV2[];
 }

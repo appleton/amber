@@ -13,71 +13,111 @@ function deferred<T>() {
 }
 
 describe("owned repository and pane", () => {
-  it("prepends complete turns during live delivery without rewinding state or the subscription", async () => {
+  it.each([false, true])(
+    "prepends complete turns during live delivery (automatic fill %s)",
+    async (automatic) => {
+      const f = fixture();
+      f.port.turnPaging = true;
+      f.port.boundedTail = automatic;
+      f.append("sessionBound", f.binding);
+      f.append("turnStarted", { turnId: "older" });
+      f.message("q1", "old question", "older");
+      f.append("approvalRequested", {
+        approval: { kind: "permission", agentServer: "codex", sessionId: "session-a", id: "p" },
+      });
+      f.append("queueChanged", { commandId: "q", text: "queued", action: "added" });
+      f.append("turnEnded", { turnId: "older", status: "completed" });
+      f.append("turnStarted", { turnId: "head" });
+      f.message("q2", "current question", "head");
+      const subscribe = f.methods.subscribeV2.getMockImplementation()!;
+      const gate = deferred<void>();
+      f.methods.subscribeV2.mockImplementationOnce(async (params) => {
+        expect(params.tailTurns).toBe(20);
+        expect(!!params.boundedTail).toBe(automatic);
+        const full = await subscribe(params);
+        f.methods.readTurns = vi.fn(async (p) => {
+          expect(p.cursor).toBe("previous");
+          expect(p.turns).toBe(automatic ? 19 : 20);
+          await gate.promise;
+          return { firstSeq: 1, throughSeq: 6, events: full.events.slice(0, 6) };
+        });
+        return {
+          ...full,
+          firstSeq: 7,
+          previousCursor: "previous",
+          boundary: [full.events[0]!, full.events[3]!, full.events[4]!],
+          events: full.events.slice(6),
+        };
+      });
+      const s = (await f.open())!;
+      expect(s.events).toHaveLength(1);
+      expect(s.model.activeTurnId).toBe("head");
+      expect(s.queuedPrompts.map((p) => p.text)).toEqual(["queued"]);
+      if (automatic) await vi.waitFor(() => expect(f.methods.readTurns).toHaveBeenCalledTimes(1));
+      const focused = document.activeElement;
+      const loading = s.loadOlder();
+      expect(s.loadOlder()).toBe(loading);
+      expect(s.loadingOlder).toBe(!automatic);
+      f.append("approvalResolved", { requestSeq: 4, reason: "answered" });
+      f.append("queueChanged", { commandId: "q", text: "queued", action: "dropped" });
+      f.append("acp", {
+        method: "session/update",
+        params: {
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "live response" },
+          },
+        },
+      });
+      await s.stream.waitFor(() => s.stream.cursor === 11);
+      expect(s.events).toHaveLength(2);
+      gate.resolve();
+      await loading;
+      expect(document.activeElement).toBe(focused);
+      expect(s.events.map((e) => e.eventKind)).toEqual([
+        "user_message",
+        "user_message",
+        "agent_message",
+      ]);
+      expect(s.activeTurnStartIndex).toBe(1);
+      expect(s.turns).toMatchObject([{ startIndex: 0, endIndex: 0 }]);
+      expect(s.queuedPrompts).toEqual([]);
+      expect(s.model.activeTurnId).toBe("head");
+      expect(s.stream.cursor).toBe(11);
+      expect(s.stream.hasOlder).toBe(false);
+      expect(s.loadingOlder).toBe(false);
+      f.repo.dispose();
+    },
+  );
+
+  it("shows the oversized turn excerpt until full replay reaches the subscription head", async () => {
     const f = fixture();
     f.port.turnPaging = true;
-    f.append("sessionBound", f.binding);
-    f.append("turnStarted", { turnId: "older" });
-    f.message("q1", "old question", "older");
-    f.append("approvalRequested", {
-      approval: { kind: "permission", agentServer: "codex", sessionId: "session-a", id: "p" },
-    });
-    f.append("queueChanged", { commandId: "q", text: "queued", action: "added" });
-    f.append("turnEnded", { turnId: "older", status: "completed" });
-    f.append("turnStarted", { turnId: "head" });
-    f.message("q2", "current question", "head");
+    f.port.boundedTail = true;
+    for (let i = 1; i <= 132; i++) f.message(String(i), "part " + i);
     const subscribe = f.methods.subscribeV2.getMockImplementation()!;
-    const gate = deferred<void>();
+    const page = deferred<ConversationSubscriptionV2>();
     f.methods.subscribeV2.mockImplementationOnce(async (params) => {
-      expect(params.tailTurns).toBe(20);
       const full = await subscribe(params);
-      f.methods.readTurns = vi.fn(async (p) => {
-        expect(p.cursor).toBe("previous");
-        await gate.promise;
-        return { firstSeq: 1, throughSeq: 6, events: full.events.slice(0, 6) };
-      });
+      page.resolve(full);
       return {
         ...full,
-        firstSeq: 7,
-        previousCursor: "previous",
-        boundary: [full.events[0]!, full.events[3]!, full.events[4]!],
-        events: full.events.slice(6),
+        firstSeq: 1,
+        tailPreview: full.events.slice(-1),
+        events: full.events.slice(0, 128),
       };
     });
-    const s = (await f.open())!;
-    expect(s.events).toHaveLength(1);
-    expect(s.model.activeTurnId).toBe("head");
-    expect(s.queuedPrompts.map((p) => p.text)).toEqual(["queued"]);
-    const loading = s.loadOlder();
-    expect(s.loadOlder()).toBe(loading);
-    expect(s.loadingOlder).toBe(true);
-    f.append("approvalResolved", { requestSeq: 4, reason: "answered" });
-    f.append("queueChanged", { commandId: "q", text: "queued", action: "dropped" });
-    f.append("acp", {
-      method: "session/update",
-      params: {
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "live response" },
-        },
-      },
-    });
-    await s.stream.waitFor(() => s.stream.cursor === 11);
-    expect(s.events).toHaveLength(2);
-    gate.resolve();
-    await loading;
-    expect(s.events.map((e) => e.eventKind)).toEqual([
-      "user_message",
-      "user_message",
-      "agent_message",
-    ]);
-    expect(s.activeTurnStartIndex).toBe(1);
-    expect(s.turns).toMatchObject([{ startIndex: 0, endIndex: 0 }]);
-    expect(s.queuedPrompts).toEqual([]);
-    expect(s.model.activeTurnId).toBe("head");
-    expect(s.stream.cursor).toBe(11);
-    expect(s.stream.hasOlder).toBe(false);
-    expect(s.loadingOlder).toBe(false);
+    const opening = f.open();
+    const full = await page.promise;
+    const session = f.repo.getSessionByConversationId("a")!;
+    await session.stream.waitFor(() => session.stream.cursor === 128);
+    expect(session.events).toMatchObject([{ content: [{ text: "part 132" }] }]);
+    expect(session.model.events).toHaveLength(0);
+    for (const listener of f.listeners)
+      await listener({ subscriptionId: full.subscriptionId, events: full.events.slice(128) });
+    await opening;
+    expect(session.events).toHaveLength(132);
+    expect(session.events.at(-1)).toMatchObject({ content: [{ text: "part 132" }] });
     f.repo.dispose();
   });
 

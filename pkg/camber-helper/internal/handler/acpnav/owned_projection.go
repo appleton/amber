@@ -112,6 +112,10 @@ CREATE TRIGGER IF NOT EXISTS owned_overview_nav_delete AFTER DELETE ON conversat
   'control/ownedConnectorRefresh/'||OLD.id
  ) OR instr(key,'control/ownedSteer/'||OLD.id||'/')=1 OR instr(key,'control/ownedCLIConfig/'||OLD.id||'/')=1;
 END;
+CREATE TRIGGER IF NOT EXISTS owned_overview_rebased AFTER INSERT ON conversation_events
+WHEN NEW.kind='historyRebased' BEGIN
+ UPDATE owned_overview_revision SET revision=revision+1;
+END;
 CREATE TRIGGER IF NOT EXISTS owned_overview_event AFTER INSERT ON conversation_events
 WHEN NEW.kind IN ('turnStarted','turnEnded','cancelRequested','sessionBound','sessionState',
  'approvalRequested','approvalResolved','queueChanged','summaryChanged','importCompleted','handoffChanged','configState')
@@ -171,7 +175,8 @@ func (s *Server) OwnedOverview(ctx context.Context, cursor *string, allowed func
 		after = key
 	}
 	rows, err := tx.QueryContext(ctx, `
-SELECT c.id, c.agent_server, c.title, c.nickname, coalesce(c.session_id,''), c.cwd,
+SELECT c.id, (SELECT coalesce(max(seq),0) FROM conversation_events WHERE conversation_id=c.id),
+ coalesce((SELECT at FROM conversation_events WHERE conversation_id=c.id ORDER BY seq DESC LIMIT 1),''), c.agent_server, c.title, c.nickname, coalesce(c.session_id,''), c.cwd,
  c.working_directories_json,c.archived,coalesce(l.leg_id,''),
  CASE WHEN s.status IN ('running','cancelling') THEN s.status
       WHEN t.turn_id IS NOT NULL OR EXISTS(SELECT 1 FROM owned_queue WHERE conversation_id=c.id) THEN 'running'
@@ -194,7 +199,7 @@ WHERE c.id>? ORDER BY c.id`, defaultAgentServerName, after)
 		var nickname, dirs string
 		var archived, readOnly bool
 		var b methods.ConversationBinding
-		if err := rows.Scan(&summary.ConversationID, &summary.AgentServer, &summary.Title, &nickname,
+		if err := rows.Scan(&summary.ConversationID, &summary.HeadSeq, &summary.HeadAt, &summary.AgentServer, &summary.Title, &nickname,
 			&b.SessionID, &b.Cwd, &dirs, &archived, &b.LegID, &summary.LiveStatus, &readOnly, &summary.UnreadThrough, &summary.NotifyCompletion); err != nil {
 			return out, err
 		}

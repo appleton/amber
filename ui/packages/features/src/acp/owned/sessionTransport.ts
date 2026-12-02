@@ -32,6 +32,7 @@ export const sessionMethods = {
 export interface SessionTransport {
   readonly batchDelivery?: boolean;
   turnPaging?: boolean;
+  boundedTail?: boolean;
   readonly storeId: string;
   methods: typeof sessionMethods;
   onAppend(listener: Assistant["conversationDidAppend"]): () => void;

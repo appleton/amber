@@ -175,6 +175,17 @@ export class OwnedChatSession implements PublicSession {
         const state = rows.findLast((row) => row.kind === "sessionState");
         if (state?.kind === "sessionState") this.suspended = state.data.loadState === "idle";
       },
+      (rows) => {
+        if (!rows.length) {
+          this.tailEvents = [];
+          return;
+        }
+        const excerpt = new SessionProjection();
+        for (const row of rows) excerpt.reduce(sessionRow(row), false, undefined, true);
+        excerpt.finishReplay();
+        this.tailEvents = excerpt.events;
+        excerpt.dispose();
+      },
       () => {
         let older = new SessionProjection();
         let staged: SessionProjection | undefined;
@@ -566,8 +577,27 @@ export class OwnedChatSession implements PublicSession {
   private get blockingHistory() {
     return this.stream.loadingHistory || this.model.historyReloadPending;
   }
+  get historyStart() {
+    return this.stream.historyStart;
+  }
+  get fillingInitialWindow() {
+    return this.stream.fillingInitialWindow || this.tailEvents.length > 0;
+  }
+  get hasOlder() {
+    return this.stream.hasOlder;
+  }
+  get appliedLeg() {
+    return this.model.binding?.legId;
+  }
+  get appliedAt() {
+    return this.stream.appliedAt;
+  }
+  get appliedSeq() {
+    return this.stream.ready ? this.stream.cursor : 0;
+  }
+  private tailEvents = $state.raw<PublicSession["events"]>([]);
   get events(): PublicSession["events"] {
-    if (this.blockingHistory) return [];
+    if (this.blockingHistory) return this.tailEvents;
     const staged = this.pendingHandoff;
     const events = staged
       ? [

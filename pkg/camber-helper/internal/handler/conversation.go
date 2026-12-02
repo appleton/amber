@@ -881,11 +881,12 @@ func (h *CamberHandler) subscribeDesktop(ctx context.Context, p methods.Conversa
 		if p.AfterSeq != 0 {
 			return page, conversationReadError(acpnav.ErrOwnedCursorAhead)
 		}
-		slice, err := h.acpNavHandler.ReadOwnedTurns(ctx, methods.ConversationReadTurns{ConversationID: p.ConversationID, StoreID: p.StoreID, Turns: p.TailTurns})
+		slice, err := h.acpNavHandler.ReadInitialTurns(ctx, methods.ConversationReadTurns{ConversationID: p.ConversationID, StoreID: p.StoreID, Turns: p.TailTurns}, p.BoundedTail)
 		if err != nil {
 			return page, conversationReadError(err)
 		}
 		head = slice.ThroughSeq
+		page.TailPreview = slice.Preview
 		page.FirstSeq = slice.FirstSeq
 		page.PreviousCursor = slice.PreviousCursor
 		page.Boundary = slice.Boundary
@@ -921,6 +922,10 @@ func (h *CamberHandler) subscribeDesktop(ctx context.Context, p methods.Conversa
 			size++
 		}
 		size += len(raw)
+		// Leave room for the display excerpt within the foreground budget.
+		if p.BoundedTail && len(page.Events) > 0 && size > methods.ConversationFirstTailBytes {
+			break
+		}
 		if size > methods.ConversationInlinePageBytes {
 			if len(page.Events) == 0 {
 				return page, conversationError(methods.ConversationReasonPayloadTooLarge)

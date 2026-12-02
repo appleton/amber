@@ -12,6 +12,8 @@ export interface ConversationOverviewSummary {
   binding?: ConversationBinding;
   conversationId: string;
   draft: boolean;
+  headAt?: string;
+  headSeq?: number;
   liveStatus: ConversationOverviewSummaryLiveStatus;
   notifyCompletion?: boolean;
   readOnly: boolean;

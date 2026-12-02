@@ -8,7 +8,7 @@ import type {
   ConversationOverviewResult,
   ConversationPendingApproval,
 } from "@camber/helperapi/schemas";
-import { SvelteSet } from "svelte/reactivity";
+import { createSubscriber, SvelteSet } from "svelte/reactivity";
 import { ownedErrorReason } from "./wire";
 
 export const OWNED_OVERVIEW_DID_CHANGE = "camber/conversation/overviewDidChange";
@@ -49,6 +49,23 @@ export class OwnedOverview {
     },
   ) {}
 
+  #notify = () => {};
+  #track = createSubscriber((update) => {
+    this.#notify = update;
+    return () => {
+      this.#notify = () => {};
+    };
+  });
+  get currentSnapshot() {
+    this.#track();
+    return this.#connected &&
+      this.#live &&
+      this.#snapshot &&
+      this.#snapshot.revision >= this.#requestedRevision
+      ? this.#snapshot
+      : undefined;
+  }
+
   get snapshot(): ConversationOverviewResult | undefined {
     return this.#snapshot;
   }
@@ -61,6 +78,7 @@ export class OwnedOverview {
       if (!Number.isSafeInteger(revision) || revision < 0) return;
       this.#requestedRevision = Math.max(this.#requestedRevision, revision);
       if (this.#snapshot === undefined || revision > this.#snapshot.revision) {
+        this.#notify();
         this.refreshInBackground();
       }
     });
@@ -78,6 +96,7 @@ export class OwnedOverview {
   disconnect(): void {
     this.#epoch++;
     this.#connected = false;
+    this.#notify();
     this.#live = false;
     this.#requestedRevision = 0;
     this.#refreshing = undefined;
@@ -184,6 +203,7 @@ export class OwnedOverview {
         }
         const live = this.#live;
         this.#live = true;
+        this.#notify();
         this.#apply?.(snapshot, live);
         return;
       } catch (error) {

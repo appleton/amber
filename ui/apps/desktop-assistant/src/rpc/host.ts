@@ -322,6 +322,7 @@ interface PrimaryConversationBridge {
   capability: {
     batchDelivery?: boolean;
     turnPaging?: boolean;
+    boundedTail?: boolean;
     protocolVersion: 2;
     storeId: string;
     mode: "owned";

@@ -23,6 +23,7 @@ import {
   type SessionServices,
 } from "./sessionFacade.svelte";
 import type { SessionTransport } from "./sessionTransport";
+import { forgetViewport, pruneViewports } from "./viewportPreview";
 
 export interface OwnedRepositoryOptions {
   draftTitleReset?: SessionServices["draftTitleReset"];
@@ -31,7 +32,7 @@ export interface OwnedRepositoryOptions {
   agents: PublicAgentRepository;
   status: ACPConversationStatusRepository;
   permissions: OwnedPermissionCoordinator;
-  overview: Pick<OwnedOverview, "refresh">;
+  overview: Pick<OwnedOverview, "refresh"> & Partial<Pick<OwnedOverview, "currentSnapshot">>;
   isClaudeAgent?: (agent: string) => boolean;
 }
 export class OwnedSessionRepository implements PublicSessionRepository {
@@ -57,6 +58,34 @@ export class OwnedSessionRepository implements PublicSessionRepository {
       localCompletion: (binding, seq) => opts.status.markOwnedLocalCompletion(binding, seq),
       permissions: (id, agent) => opts.permissions.unboundPermissionRequestsFor(id, agent),
       isClaudeAgent: opts.isClaudeAgent,
+    };
+  }
+  private knownIds?: Set<string>;
+  prunePreviews(ids: string[]) {
+    if (!this.opts.port.boundedTail) return;
+    const next = new Set(ids);
+    if (!this.knownIds) pruneViewports(this.opts.port.storeId, next);
+    else
+      for (const id of this.knownIds) if (!next.has(id)) forgetViewport(this.opts.port.storeId, id);
+    this.knownIds = next;
+  }
+  previewIdentity(id: string) {
+    if (this.disconnected) return;
+    const summary = this.opts.overview.currentSnapshot?.summaries.find(
+      (row) => row.conversationId === id,
+    );
+    if (!summary?.headSeq || !summary.headAt || !summary.binding || summary.liveStatus !== "idle")
+      return;
+    return {
+      store: this.opts.port.storeId,
+      conversation: id,
+      seq: summary.headSeq,
+      at: summary.headAt,
+      binding: JSON.stringify([
+        summary.binding.agentServer,
+        summary.binding.sessionId,
+        summary.binding.legId,
+      ]),
     };
   }
   getSessionByConversationId(id: string | null | undefined) {

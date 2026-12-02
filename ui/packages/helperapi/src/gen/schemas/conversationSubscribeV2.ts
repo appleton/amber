@@ -15,6 +15,7 @@ export interface ConversationSubscribeV2 {
    */
   afterSeq: number;
   batchDelivery?: boolean;
+  boundedTail?: boolean;
   /** @minLength 1 */
   conversationId: string;
   storeId: string;

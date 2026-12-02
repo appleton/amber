@@ -5,6 +5,7 @@ import { isRecord, ownedErrorReason } from "./wire";
 
 export class SessionStream {
   cursor = $state(0);
+  appliedAt = "";
   ready = $state(false);
   error = $state<Error | null>(null);
   #id: string | null = null;
@@ -15,6 +16,12 @@ export class SessionStream {
   loadingHistory = $state(false);
   private previous = "";
   private firstSeq = 1;
+  get historyStart() {
+    return this.firstSeq;
+  }
+  private fillTurns = 0;
+  fillingInitialWindow = $state(false);
+
   private olderRead?: Promise<void>;
   loadingOlder = $state(false);
   get hasOlder() {
@@ -35,6 +42,7 @@ export class SessionStream {
     private finishReplay: (atHead: boolean) => void,
     private reset: () => void,
     private seed: (rows: ConversationEventV2[]) => void,
+    private showExcerpt: (events: ConversationEventV2[]) => void,
     private beginOlder: () => {
       seed(rows: ConversationEventV2[]): void;
       reduce(row: ConversationEventV2): void;
@@ -99,7 +107,11 @@ export class SessionStream {
         storeId: store,
         subscriptionId,
         afterSeq: this.cursor,
-        ...(!this.cursor && this.port.turnPaging && { tailTurns: 20 }),
+        ...(!this.cursor &&
+          this.port.turnPaging && {
+            tailTurns: 20,
+            ...(this.port.boundedTail && { boundedTail: true }),
+          }),
         ...(this.port.batchDelivery && { batchDelivery: true }),
       });
       if (this.#id !== subscriptionId) {
@@ -130,6 +142,8 @@ export class SessionStream {
         this.cursor = page.firstSeq - 1;
         this.firstSeq = page.firstSeq;
         this.previous = page.previousCursor ?? "";
+        this.fillTurns = this.port.boundedTail && this.previous ? 20 : 0;
+        this.showExcerpt(page.tailPreview ?? []);
       }
       this.#head = page.headSeq;
       // A short resume keeps the mounted transcript, including an empty draft.
@@ -163,11 +177,11 @@ export class SessionStream {
     }
   }
 
-  private readTurns(cursor?: string) {
+  private readTurns(cursor: string, turns: number) {
     return this.port.methods.readTurns({
       conversationId: this.conversationId,
       storeId: this.port.storeId,
-      turns: 20,
+      turns,
       cursor,
     });
   }
@@ -197,25 +211,30 @@ export class SessionStream {
   }
 
   forgetOlder() {
+    this.fillingInitialWindow = false;
+    this.fillTurns = 0;
     this.previous = "";
     this.firstSeq = 1;
   }
 
-  loadOlder(): Promise<void> {
+  loadOlder(background = false): Promise<void> {
     if (this.olderRead) return this.olderRead;
     if (!this.previous) return Promise.resolve();
-    const read = this.fetchOlder();
+    const turns = this.fillTurns || 20;
+    this.fillTurns = 0;
+    const read = this.fetchOlder(turns, background || this.fillingInitialWindow);
     this.olderRead = read.finally(() => {
       this.olderRead = undefined;
+      this.fillingInitialWindow = false;
       this.loadingOlder = false;
     });
     return this.olderRead;
   }
 
-  private async fetchOlder() {
+  private async fetchOlder(turns: number, background: boolean) {
     const id = this.#id;
     if (!id || !this.ready) throw new Error("Conversation disconnected");
-    this.loadingOlder = true;
+    this.loadingOlder = !background;
     const end = this.firstSeq - 1;
     let cursor = this.previous;
     const model = this.beginOlder();
@@ -223,7 +242,7 @@ export class SessionStream {
     let previous = "";
     let first = 0;
     do {
-      const page = await this.readTurns(cursor);
+      const page = await this.readTurns(cursor, turns);
       this.checkSlice(page, expected ?? page.firstSeq, end);
       if (expected === undefined) {
         if (!!page.previousCursor !== page.firstSeq > 1)
@@ -264,8 +283,11 @@ export class SessionStream {
   #retryDelay = 250;
   #badCursor: number | null = null;
   private restartHistory() {
+    this.fillingInitialWindow = false;
     this.#badCursor = null;
     this.#caughtUp = false;
+    this.showExcerpt([]);
+    this.fillTurns = 0;
     this.loadingHistory = true;
     this.previous = "";
     this.firstSeq = 1;
@@ -329,11 +351,16 @@ export class SessionStream {
     let applied = this.cursor;
     try {
       for (const event of hydrated) {
+        if (this.fillTurns && event.seq <= this.#head && event.kind === "turnStarted")
+          this.fillTurns--;
         if (sessionRowKinds.has(event.kind)) this.reduce(event, event.seq > this.#head);
         applied = event.seq;
+        this.appliedAt = event.at;
         if (applied === this.#head) {
           this.#caughtUp = true;
+          this.fillingInitialWindow = !!this.fillTurns;
           this.finishReplay(true);
+          this.showExcerpt([]);
           this.loadingHistory = false;
         }
       }
@@ -348,7 +375,17 @@ export class SessionStream {
   }
 
   private update() {
+    const wasReady = this.ready;
     this.ready = !!this.#id && this.#activated && this.cursor >= this.#head;
+    if (!wasReady && this.ready && this.fillTurns && this.previous) {
+      const id = this.#id;
+      setTimeout(() => {
+        if (this.#id === id && this.fillTurns && this.ready)
+          void this.loadOlder(true).catch(() => {
+            /* Manual paging can retry. */
+          });
+      }, 0);
+    }
     for (const notify of this.#waiters) notify();
   }
 

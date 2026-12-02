@@ -290,6 +290,12 @@ export class ScrollManager {
     return this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight;
   }
 
+  restoreDetached(top: number) {
+    this.setAttached(false);
+    this.el.scrollTop = top;
+    this.lastScrollTop = this.el.scrollTop;
+  }
+
   scrollToBottom(behavior: ScrollBehavior = "instant") {
     this.clearExpandIntent();
     this.setAttached(true);

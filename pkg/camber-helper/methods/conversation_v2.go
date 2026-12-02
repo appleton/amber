@@ -35,6 +35,7 @@ const (
 
 	ConversationProtocolVersion   = 2
 	ConversationModeOwned         = "owned"
+	ConversationFirstTailBytes    = 400 << 10
 	ConversationInlinePageBytes   = 1 << 20
 	ConversationPayloadChunkBytes = 256 << 10
 )
@@ -50,6 +51,7 @@ const (
 
 // ConversationCapability is advertised only by an enabled v2 instance.
 type ConversationCapability struct {
+	BoundedTail     bool   `json:"boundedTail,omitempty"`
 	TurnPaging      bool   `json:"turnPaging,omitempty"`
 	BatchDelivery   bool   `json:"batchDelivery,omitempty"`
 	ProtocolVersion int    `json:"protocolVersion" enum:"2"`
@@ -62,6 +64,7 @@ func NewConversationCapability(storeID string) ConversationCapability {
 		ProtocolVersion: ConversationProtocolVersion,
 		BatchDelivery:   true,
 		TurnPaging:      true,
+		BoundedTail:     true,
 		StoreID:         storeID,
 		Mode:            ConversationModeOwned,
 	}
@@ -143,6 +146,7 @@ type ConversationTurnPage struct {
 }
 
 type ConversationSubscribeV2 struct {
+	BoundedTail   bool `json:"boundedTail,omitempty"`
 	TailTurns     int  `json:"tailTurns,omitempty" minimum:"1" maximum:"100"`
 	BatchDelivery bool `json:"batchDelivery,omitempty"`
 	ConversationSubscribe
@@ -150,6 +154,7 @@ type ConversationSubscribeV2 struct {
 }
 
 type ConversationSubscriptionV2 struct {
+	TailPreview    []ConversationEventV2 `json:"tailPreview,omitempty"`
 	FirstSeq       int64                 `json:"firstSeq,omitempty"`
 	Boundary       []ConversationEventV2 `json:"boundary,omitempty" nullable:"false"`
 	PreviousCursor string                `json:"previousCursor,omitempty"`
@@ -183,7 +188,9 @@ type ConversationOverviewResult struct {
 }
 
 type ConversationOverviewSummary struct {
-	NotifyCompletion *bool `json:"notifyCompletion,omitempty"`
+	HeadAt           string `json:"headAt,omitempty"`
+	HeadSeq          int64  `json:"headSeq,omitempty"`
+	NotifyCompletion *bool  `json:"notifyCompletion,omitempty"`
 	ConversationSummary
 	Binding       *ConversationBinding `json:"binding,omitempty"`
 	LiveStatus    string               `json:"liveStatus" enum:"idle,running,cancelling,interrupted"`

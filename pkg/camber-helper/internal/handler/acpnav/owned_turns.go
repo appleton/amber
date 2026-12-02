@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
@@ -39,7 +41,17 @@ func (c turnCursor) encode() string {
 }
 
 func (s *Server) ReadOwnedTurns(ctx context.Context, p methods.ConversationReadTurns) (methods.ConversationTurnPage, error) {
-	out := methods.ConversationTurnPage{Events: []methods.ConversationEventV2{}}
+	page, err := s.ReadInitialTurns(ctx, p, false)
+	return page.ConversationTurnPage, err
+}
+
+type InitialTurnPage struct {
+	methods.ConversationTurnPage
+	Preview []methods.ConversationEventV2
+}
+
+func (s *Server) ReadInitialTurns(ctx context.Context, p methods.ConversationReadTurns, bounded bool) (InitialTurnPage, error) {
+	out := InitialTurnPage{ConversationTurnPage: methods.ConversationTurnPage{Events: []methods.ConversationEventV2{}}}
 	if p.Turns < 1 || p.Turns > 100 {
 		return out, ErrOwnedCursorAhead
 	}
@@ -65,7 +77,7 @@ func (s *Server) ReadOwnedTurns(ctx context.Context, p methods.ConversationReadT
 	}
 	out.ThroughSeq = c.End
 	if c.Next == 0 {
-		first, boundary, err := t.turnBoundary(c.End, p.Turns)
+		first, boundary, err := t.turnBoundary(c.End, p.Turns, bounded, &out)
 		if err != nil {
 			return out, err
 		}
@@ -99,7 +111,7 @@ func (s *Server) ReadOwnedTurns(ctx context.Context, p methods.ConversationReadT
 // Reuse original sequence numbers so approval resolutions and payload reads
 // are identical to forward replay. When a prefix cannot be represented in a
 // small snapshot, serve it through the normal byte-bounded slices.
-func (t *OwnedTx) turnBoundary(end int64, turns int) (int64, []methods.ConversationEventV2, error) {
+func (t *OwnedTx) turnBoundary(end int64, turns int, bounded bool, page *InitialTurnPage) (int64, []methods.ConversationEventV2, error) {
 	rows, err := t.tx.QueryContext(t.ctx, `SELECT seq FROM conversation_events INDEXED BY owned_cli_turn_bounds
  WHERE conversation_id=? AND kind IN ('turnStarted','turnEnded') AND kind='turnStarted' AND seq<=?
  ORDER BY seq DESC LIMIT ?`, t.id, end, turns+1)
@@ -123,7 +135,29 @@ func (t *OwnedTx) turnBoundary(end int64, turns int) (int64, []methods.Conversat
 	if len(starts) > turns {
 		first = starts[turns-1]
 	}
-	first, err = t.fitTurnBytes(starts, first, end, 12<<20)
+	budget := int64(12 << 20)
+	if bounded {
+		budget = methods.ConversationFirstTailBytes
+	}
+	first, crossing, err := t.fitTurnBytes(starts, first, end, budget)
+	if err != nil {
+		return 0, nil, err
+	}
+	if bounded && len(starts) > 1 && first == starts[0] {
+		var ended bool
+		err = t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM conversation_events WHERE conversation_id=? AND seq BETWEEN ? AND ? AND kind='turnEnded')`, t.id, first, end).Scan(&ended)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !ended {
+			first = starts[1]
+		}
+	}
+	// Replay the complete minimum window for authoritative state, but send a
+	// small display-only excerpt immediately when even that window is too large.
+	if bounded && crossing >= first {
+		page.Preview, err = t.turnExcerpt(first, end)
+	}
 	if err != nil || first == 1 {
 		return first, nil, err
 	}
@@ -174,21 +208,21 @@ func (t *OwnedTx) turnBoundary(end int64, turns int) (int64, []methods.Conversat
 // Count logical JSON bytes including external payloads. SQLite needs only
 // the row and blob lengths. Keep the newest turn even when it alone exceeds
 // the budget; its transport slices are still bounded.
-func (t *OwnedTx) fitTurnBytes(starts []int64, first, end, budget int64) (int64, error) {
+func (t *OwnedTx) fitTurnBytes(starts []int64, first, end, budget int64) (int64, int64, error) {
 	if len(starts) == 0 {
-		return first, nil
+		return first, 0, nil
 	}
 	var crossing int64
 	err := t.tx.QueryRowContext(t.ctx, `SELECT seq FROM (
- SELECT e.seq,sum(coalesce(b.size,octet_length(e.data_json))) OVER (ORDER BY e.seq DESC ROWS UNBOUNDED PRECEDING) AS total
+ SELECT e.seq,sum(coalesce(b.size,octet_length(e.data_json))+octet_length(e.conversation_id)+octet_length(e.kind)+octet_length(e.at)+64) OVER (ORDER BY e.seq DESC ROWS UNBOUNDED PRECEDING) AS total
  FROM conversation_events e LEFT JOIN owned_event_blobs r ON r.conversation_id=e.conversation_id AND r.seq=e.seq
  LEFT JOIN owned_blobs b ON b.digest=r.digest
  WHERE e.conversation_id=? AND e.seq BETWEEN ? AND ?) WHERE total>? LIMIT 1`, t.id, first, end, budget).Scan(&crossing)
 	if err == sql.ErrNoRows {
-		return first, nil
+		return first, 0, nil
 	}
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	keep := starts[0]
 	for _, seq := range starts {
@@ -197,7 +231,76 @@ func (t *OwnedTx) fitTurnBytes(starts []int64, first, end, budget int64) (int64,
 		}
 		keep = seq
 	}
-	return keep, nil
+	return keep, crossing, nil
+}
+
+// Read newest first so the excerpt still includes the end of a large reply.
+func (t *OwnedTx) turnExcerpt(first, end int64) ([]methods.ConversationEventV2, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT seq,at,kind,data_json FROM conversation_events
+ WHERE conversation_id=? AND seq BETWEEN ? AND ? AND kind IN ('acp','userMessage') ORDER BY seq DESC LIMIT 32`, t.id, first, end)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []methods.ConversationEventV2
+	used := 0
+	for rows.Next() {
+		e := methods.ConversationEvent{ConversationID: t.id}
+		var data []byte
+		if err := rows.Scan(&e.Seq, &e.At, &e.Kind, &data); err != nil {
+			return nil, err
+		}
+		e.Data = data
+		if err := t.HydrateOwnedEvent(&e); err != nil {
+			return nil, err
+		}
+		if len(e.Data) > 16<<10 {
+			e.Data = excerptText(e.Kind, e.Data)
+			if len(e.Data) == 0 {
+				continue
+			}
+		}
+		used += len(e.Data) + 128
+		if used > 64<<10 {
+			break
+		}
+		out = append(out, methods.ConversationEventV2{ConversationEvent: e})
+	}
+	slices.Reverse(out)
+	return out, rows.Err()
+}
+
+// Avoid sending a multi-megabyte text block to paint its last few lines.
+func excerptText(kind string, data json.RawMessage) json.RawMessage {
+	var obj map[string]any
+	if json.Unmarshal(data, &obj) != nil {
+		return nil
+	}
+	var raw any
+	var text map[string]any
+	if kind == "acp" {
+		params, _ := obj["params"].(map[string]any)
+		update, _ := params["update"].(map[string]any)
+		text, _ = update["content"].(map[string]any)
+		raw = text["text"]
+	} else {
+		text = obj
+		raw = obj["text"]
+		delete(obj, "content")
+	}
+	value, ok := raw.(string)
+	if !ok {
+		return nil
+	}
+	if len(value) > 4096 {
+		value = strings.ToValidUTF8(value[len(value)-4096:], "")
+	}
+	text["text"] = value
+	out, _ := json.Marshal(obj)
+	if len(out) > 32<<10 {
+		return nil
+	}
+	return out
 }
 
 func (t *OwnedTx) turnBoundaryState(first, rebind int64) (int64, []methods.ConversationEventV2, error) {

@@ -145,6 +145,9 @@ export class Repositories {
       port: {
         storeId: conversationCapability.storeId,
         turnPaging: conversationCapability.turnPaging,
+        boundedTail:
+          get(appState).environment.assistantHost === "desktop" &&
+          conversationCapability.boundedTail,
         batchDelivery: conversationCapability.batchDelivery,
         methods: sessionMethods,
         onAppend: endpoint.append.subscribe,
@@ -188,6 +191,7 @@ export class Repositories {
     );
     onMount(() =>
       overview.start(endpoint.overview.subscribe, (snapshot, live) => {
+        repo.prunePreviews(snapshot.summaries.map((row) => row.conversationId));
         this.acpConversationStatusRepo.syncOwnedOverview(snapshot, live);
         for (const state of snapshot.agentStates) {
           agents.applyOwnedOverviewState(state);

@@ -58,7 +58,7 @@ func TestOwnedTurnPages(t *testing.T) {
 		appendRow("acp", fmt.Sprintf(`{"method":"session/update","padding":"%s"}`, strings.Repeat("a", 100000)))
 	}
 	require.NoError(t, s.OwnedWrite(ctx, "chat", func(tx *OwnedTx) error {
-		first, err := tx.fitTurnBytes([]int64{start, 3}, 1, start+12, 100000)
+		first, _, err := tx.fitTurnBytes([]int64{start, 3}, 1, start+12, 100000)
 		require.NoError(t, err)
 		assert.Equal(t, start, first, "keep the oversized head turn intact")
 		return nil
@@ -133,4 +133,45 @@ func TestOwnedTurnDependencies(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBoundedInitialTurns(t *testing.T) {
+	s := projectionServer(t)
+	ctx := t.Context()
+	seedOwnedRow(t, s, "chat")
+	require.NoError(t, s.EnrollOwned(ctx, "chat", nil))
+	var starts []int64
+	add := func(kind string, data any) int64 {
+		var seq int64
+		require.NoError(t, s.OwnedWrite(ctx, "chat", func(tx *OwnedTx) error {
+			var err error
+			seq, err = tx.Append(kind, data)
+			return err
+		}))
+		return seq
+	}
+	add("sessionBound", map[string]string{"legId": "initial"})
+	for i := range 5 {
+		turn := map[string]string{"turnId": fmt.Sprint(i)}
+		starts = append(starts, add("turnStarted", turn))
+		add("userMessage", map[string]string{"text": strings.Repeat("a", 170000)})
+		add("turnEnded", turn)
+	}
+	p := methods.ConversationReadTurns{ConversationID: "chat", StoreID: "s", Turns: 20}
+	page, err := s.ReadInitialTurns(ctx, p, true)
+	require.NoError(t, err)
+	assert.Equal(t, starts[3], page.FirstSeq)
+	require.Len(t, page.Boundary, 1)
+	assert.Empty(t, page.Preview)
+	turn := map[string]string{"turnId": "large"}
+	add("turnStarted", turn)
+	last := add("userMessage", map[string]string{"text": strings.Repeat("b", 500000) + "ending"})
+	page, err = s.ReadInitialTurns(ctx, p, true)
+	require.NoError(t, err)
+	assert.Equal(t, starts[4], page.FirstSeq, "running turn includes preceding complete turn")
+	require.NotEmpty(t, page.Preview)
+	tail := page.Preview[len(page.Preview)-1]
+	assert.Equal(t, last, tail.Seq)
+	assert.Contains(t, string(tail.Data), "ending")
+	assert.Less(t, len(tail.Data), 8192)
 }

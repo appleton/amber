@@ -17,6 +17,14 @@
   import { isWindowsOperatingSystem } from "../../prompt/menus/files/pathRewrites";
   import SessionPlan from "../events/SessionPlan.svelte";
   import SessionEventsRenderer from "../SessionEventsRenderer.svelte";
+  import {
+    restoreViewport,
+    matchesViewport,
+    captureViewport,
+    readViewport,
+    paintViewport,
+    type ViewportPreview,
+  } from "../../owned/viewportPreview";
   import { ScrollManager } from "./ScrollManager";
   import { Boundary } from "@camber/components/boundary";
   import { Spinner } from "@camber/components/spinner";
@@ -715,6 +723,148 @@
   // the renderer is back. A reader who was following the bottom is returned
   // to the newest content; a detached reader gets their place back unless the
   // conversation changed while hidden.
+  let preview = $state.raw<ViewportPreview>();
+  let buildLive = $state(true);
+  let pendingAnchor = $state.raw<ViewportPreview>();
+  $effect.pre(() => {
+    const id = activeConversationId;
+    const identity =
+      isDesktop && markReadWhenVisible && id && untrack(() => acp.previewIdentity?.(id));
+    const host = scrollEl;
+    preview = undefined;
+    pendingAnchor = undefined;
+    buildLive = true;
+    if (!host || !identity || !id) return;
+    let active = true;
+    let frame = 0;
+    const show = (view?: ViewportPreview) => {
+      const current = acp.previewIdentity?.(id);
+      if (
+        !active ||
+        !view ||
+        !matchesViewport(view, current) ||
+        Math.abs(host.clientWidth - view.width) > 1
+      )
+        return;
+      preview = view;
+      pendingAnchor = view;
+      buildLive = false;
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          // Let WebKit present this frame before mounting the live row tree.
+          setTimeout(() => {
+            if (active) buildLive = true;
+          }, 0);
+        });
+      });
+    };
+    const result = untrack(() => readViewport(identity));
+    if (result instanceof Promise)
+      void result.then((view) => {
+        if (!host.querySelector(`[data-view-id="${CSS.escape(id)}"] .virtual-list__row`))
+          show(view);
+      });
+    else untrack(() => show(result));
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+    };
+  });
+
+  // Keep an idle checkpoint as well. WebKit may suspend IndexedDB as soon as
+  // a native window closes, before a pagehide write gets a chance to commit.
+  $effect.pre(() => {
+    const id = activeConversationId;
+    const host = scrollEl;
+    const identity = isDesktop && markReadWhenVisible && id && acp.previewIdentity?.(id);
+    if (!id || !host || !identity) return;
+    const session = acp.getSessionByConversationId(id);
+    const seq = session?.appliedSeq;
+    if (
+      !seq ||
+      identity.seq !== seq ||
+      identity.at !== session?.appliedAt ||
+      !session ||
+      identity.binding !==
+        JSON.stringify([session.agentServer, session.sessionId, session.appliedLeg])
+    )
+      return;
+    let dirty = true;
+    const save = () => {
+      if (
+        dirty &&
+        host.isConnected &&
+        !preview &&
+        seq === session.appliedSeq &&
+        matchesViewport(identity, acp.previewIdentity?.(id)) &&
+        host.querySelector("[data-chat-transcript-content]")?.getAttribute("data-view-id") === id
+      ) {
+        captureViewport(host, identity, scrollManager?.attached ?? true, session.historyStart ?? 1);
+        dirty = false;
+      }
+    };
+    let timer = setTimeout(save, 250);
+    const schedule = () => {
+      dirty = true;
+      clearTimeout(timer);
+      timer = setTimeout(save, 250);
+    };
+    const observer = new MutationObserver(schedule);
+    observer.observe(host, { childList: true, subtree: true, characterData: true });
+    host.addEventListener("scroll", schedule);
+    window.addEventListener("pagehide", save);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+      host.removeEventListener("scroll", schedule);
+      window.removeEventListener("pagehide", save);
+      save();
+    };
+  });
+
+  $effect(() => {
+    const view = preview;
+    const host = scrollEl;
+    if (!view || !host) return;
+    const current = acp.previewIdentity?.(view.conversation);
+    if (!matchesViewport(view, current) || initialLoadError) {
+      preview = undefined;
+      pendingAnchor = undefined;
+      return;
+    }
+    if (!buildLive || isSessionLoading) return;
+    const session = acp.getSessionByConversationId(view.conversation);
+    if (!session || !chatSession.events.length) {
+      preview = undefined;
+      return;
+    }
+    let active = true;
+    const manager = scrollManager;
+    if (!manager) return;
+    const frame = requestAnimationFrame(() => {
+      void restoreViewport(host, manager, session, view, () => active && preview === view).then(
+        () => {
+          if (active && preview === view) preview = undefined;
+        },
+      );
+    });
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+    };
+  });
+
+  // ResizeObserver fires after layout. Reconcile the pinned edge in the
+  // prepend flush so even the first frame with older rows keeps its place.
+  $effect(() => {
+    if (!chatSession.timelinePrependCount || !markReadWhenVisible) return;
+    const manager = scrollManager;
+    const id = activeConversationId;
+    void tick().then(() => {
+      if (manager === scrollManager && id === activeConversationId) manager?.reconcileContentSize();
+    });
+  });
+
   let hiddenScroll: { top: number; attached: boolean; conversationId: string | null } | null = null;
   $effect.pre(() => {
     if (markReadWhenVisible) return;
@@ -731,6 +881,7 @@
     const saved = hiddenScroll;
     if (!saved) return;
     hiddenScroll = null;
+    if (untrack(() => pendingAnchor)) return;
     const el = scrollEl;
     if (!el) return;
     const keepPlace =
@@ -746,10 +897,12 @@
    * means "pin to bottom" (the reader was following the stream).
    */
   async function restoreScrollAfterRemount(el: HTMLElement, top: number | null) {
+    const id = activeConversationId;
     await tick();
     let lastHeight = -1;
     for (let attempt = 0; attempt < 30; attempt++) {
-      if (scrollEl !== el) return; // pane re-created underneath us
+      if (scrollEl !== el || id !== activeConversationId || pendingAnchor?.conversation === id)
+        return;
       el.scrollTop = top ?? el.scrollHeight;
       if (el.scrollHeight === lastHeight) return;
       lastHeight = el.scrollHeight;
@@ -770,7 +923,7 @@
     const conversationId = activeConversationId;
     const manager = scrollManager;
     lastScrolledConversationId = conversationId;
-    void scrollSessionToBottom(conversationId, manager);
+    if (!pendingAnchor || pendingAnchor.bottom) void scrollSessionToBottom(conversationId, manager);
   });
 
   // Point the git working-tree tracker at the active conversation's worktree
@@ -907,7 +1060,12 @@
   async function scrollSessionToBottom(conversationId: string, manager: ScrollManager) {
     await tick();
     for (let attempt = 0; attempt < 5; attempt++) {
-      if (activeConversationId !== conversationId || scrollManager !== manager) return;
+      if (
+        activeConversationId !== conversationId ||
+        scrollManager !== manager ||
+        (pendingAnchor?.conversation === conversationId && !pendingAnchor.bottom)
+      )
+        return;
       manager.scrollToBottom("instant");
       if (attempt < 4) await new Promise(requestAnimationFrame);
     }
@@ -1401,6 +1559,19 @@
         class="relative flex h-full min-w-0 flex-col"
         data-new-conversation-view-centered={shouldCenterComposer}
       >
+        {#if preview}
+          {@const view = preview}
+          <div
+            data-viewport-preview
+            inert
+            aria-hidden="true"
+            class="bg-psx-editor-background pointer-events-none absolute inset-x-0 top-0 z-10 overflow-hidden"
+            style:height={view.height + "px"}
+            {@attach (el) => {
+              paintViewport(el, view);
+            }}
+          ></div>
+        {/if}
         <div
           class={[
             shouldCenterComposer
@@ -1409,6 +1580,7 @@
             isDesktop && "desktop-transcript-scroller",
           ]}
           data-chat-transcript-scroller
+          inert={!!preview}
           data-overflow-top={hasTranscriptTopOverflow}
           data-overflow-bottom={hasTranscriptBottomOverflow}
           onscroll={() => {
@@ -1439,8 +1611,12 @@
           {:else if chatSession.events.length > 0 || (!readOnlyPreview && chatSession.pendingPermissionRequests.length > 0)}
             <div
               data-chat-transcript-content
+              data-view-id={chatSession.conversationId}
               class={[
                 "mx-auto flex w-full flex-col gap-2.5",
+                !scrollDetached &&
+                  acp.getSessionByConversationId(activeConversationId)?.fillingInitialWindow &&
+                  "min-h-full justify-end",
                 isMobile ? "px-3 py-4" : "px-4 py-10",
               ]}
               style:max-width={CHAT_CONTENT_MAX_WIDTH}
@@ -1477,7 +1653,7 @@
                          the hidden pane, not just its DOM patching. Scroll
                          position is saved/restored by the effects that track
                          this flag (search hiddenScroll). -->
-                  {#if scrollEl && markReadWhenVisible}
+                  {#if scrollEl && markReadWhenVisible && buildLive}
                     <SessionEventsRenderer
                       events={chatSession.timelineEvents}
                       items={chatSession.timelineItems}

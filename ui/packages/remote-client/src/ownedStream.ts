@@ -6,6 +6,7 @@ export interface OwnedConversationCapability {
   protocolVersion: 2;
   batchDelivery?: boolean;
   turnPaging?: boolean;
+  boundedTail?: boolean;
   mode: "owned";
   storeId: string;
 }
@@ -26,6 +27,7 @@ export function readOwnedConversationCapability(value: unknown): OwnedConversati
       protocolVersion: 2,
       mode: "owned",
       storeId: value.storeId,
+      ...("boundedTail" in value && value.boundedTail === true && { boundedTail: true }),
       ...("turnPaging" in value && value.turnPaging === true && { turnPaging: true }),
       ...("batchDelivery" in value && value.batchDelivery === true && { batchDelivery: true }),
     };

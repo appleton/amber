@@ -9,6 +9,7 @@ import { currentACPHostState, isSplitACPHost } from "../../hostAdapter";
 import { rpc } from "../../hostRpc";
 import { agentServerIconUrl } from "../../localAgentIcon";
 import { isACPChatConversation, type ACPConversationSummary } from "../../navTypes";
+import { matchesViewport, presentSidebarViewport } from "../../owned/viewportPreview";
 import type { ACPResolvedSessionInfo } from "../../sessionInfo";
 import { agentPickerIconProps, agentPickerIconUrl } from "../chat/menus/config/agentConfig";
 import {
@@ -141,6 +142,7 @@ export class AcpSidebarController {
   }
 
   destroy(): void {
+    this.openSessionGeneration++;
     this.conversationPreview.destroy();
   }
 
@@ -283,6 +285,27 @@ export class AcpSidebarController {
     openOptions: OpenSessionOptions = {},
   ): Promise<void> {
     const generation = ++this.openSessionGeneration;
+    const previous = this.options.getActiveConversationId?.();
+    if (
+      previous &&
+      previous !== session.id &&
+      currentACPHostState().environment.assistantHost === "desktop" &&
+      this.options.isChatActive?.()
+    ) {
+      const identity = this.repo.previewIdentity?.(session.id);
+      if (identity) {
+        const selected = () =>
+          generation === this.openSessionGeneration &&
+          this.options.getActiveConversationId?.() === previous &&
+          this.options.isChatActive?.() === true;
+        await presentSidebarViewport(
+          previous,
+          identity,
+          () => selected() && !!matchesViewport(identity, this.repo.previewIdentity?.(session.id)),
+        );
+        if (!selected()) return;
+      }
+    }
     const agentServer = this.getSessionAgentServer(session);
     const sessionCwd = cwd ?? this.options.resolveSessionCwd?.(session) ?? session.cwd;
     const fallbackCwds = openOptions.fallbackCwds ?? [];
