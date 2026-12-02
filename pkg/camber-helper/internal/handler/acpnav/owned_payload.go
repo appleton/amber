@@ -158,6 +158,22 @@ func (s *Server) OwnedV2Page(ctx context.Context, id string, after int64, limit 
 	return s.ownedHeadPage(ctx, id, after, limit, true, true)
 }
 
+// OwnedV2BatchPage also bounds the referenced data a batch consumer hydrates
+// before applying its rows together. A single large reference can progress.
+func (s *Server) OwnedV2BatchPage(ctx context.Context, id string, after int64, limit int) (int64, []methods.ConversationEvent, error) {
+	head, rows, err := s.OwnedV2Page(ctx, id, after, limit)
+	var referenced int64
+	for i, row := range rows {
+		if ref, ok := parsePayloadReference(row.Data); ok {
+			if referenced > 0 && ref.Size > ownedPageBytes-referenced {
+				return head, rows[:i], err
+			}
+			referenced += ref.Size
+		}
+	}
+	return head, rows, err
+}
+
 func (t *OwnedTx) ownedHead() (int64, error) {
 	var head int64
 	err := t.tx.QueryRowContext(t.ctx, `SELECT coalesce(max(seq),0) FROM conversation_events WHERE conversation_id=?`, t.id).Scan(&head)

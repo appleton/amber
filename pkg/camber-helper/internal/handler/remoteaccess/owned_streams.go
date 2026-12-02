@@ -2,6 +2,7 @@ package remoteaccess
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -118,7 +119,7 @@ func (r *OwnedStreamRegistry) attach(origin string, parent context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.connections[origin] = &ownedStreamConnection{
-		ctx: ctx, cancel: cancel,
+		ctx: ctx, cancel: cancel, batches: make(chan struct{}, 64),
 		subscriptions: make(map[string]*ownedStream),
 		pending:       make(map[string]*ownedStream),
 	}
@@ -171,7 +172,12 @@ func (r *OwnedStreamRegistry) startLocked(c *ownedStreamConnection, stream *owne
 		if stream.ctx.Err() != nil {
 			return
 		}
-		if err := stream.worker(stream.ctx, stream.notify); err != nil && stream.ctx.Err() == nil {
+		if err := stream.worker(stream.ctx, func(method string, params any) error {
+			if batch, ok := params.(methods.ConversationBatchV2); ok {
+				return stream.deliverBatch(c, method, batch)
+			}
+			return stream.notify(method, params)
+		}); err != nil && stream.ctx.Err() == nil {
 			slog.Warn("remoteaccess: owned stream failed", "error", err)
 			_ = stream.conn.Close()
 		}
@@ -185,6 +191,7 @@ func ownedStreamError(reason, message string) *jsonrpc2.Error {
 }
 
 type ownedStreamConnection struct {
+	batches       chan struct{}
 	ctx           context.Context
 	cancel        context.CancelFunc
 	subscriptions map[string]*ownedStream
@@ -239,6 +246,46 @@ func (s *ownedStream) notify(method string, params any) error {
 	err := s.conn.Notify(s.ctx, method, params)
 	if err != nil {
 		_ = s.conn.Close()
+	}
+	return err
+}
+
+// Fence the socket write against unsubscribe, then keep reading responses on
+// the endpoint lifetime. This lets reentrant payload reads and replacement
+// subscriptions proceed while bounding even abandoned JSON-RPC requests.
+func (s *ownedStream) deliverBatch(c *ownedStreamConnection, method string, batch methods.ConversationBatchV2) error {
+	select {
+	case c.batches <- struct{}{}:
+		defer func() { <-c.batches }()
+	default:
+		return errors.New("conversation socket delivery queue full")
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, 15*time.Second)
+	defer cancel()
+	s.writeMu.Lock()
+	if err := s.ctx.Err(); err != nil {
+		s.writeMu.Unlock()
+		return err
+	}
+	call, err := s.conn.DispatchCall(ctx, method, batch)
+	s.writeMu.Unlock()
+	if err != nil {
+		return err
+	}
+	var ack methods.ConversationBatchAck
+	if err = call.Wait(ctx, &ack); err == nil {
+		err = batch.CheckAck(ack)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		// Closing clears the JSON-RPC pending table, including retired streams.
+		_ = s.conn.Close()
+		return err
+	}
+	if err != nil && s.ctx.Err() == nil {
+		// A negative acknowledgement is local to this generation.
+		if resetErr := s.notify("camber/primary/resync", methods.ConversationUnsubscribe{SubscriptionID: s.subscriptionID}); resetErr == nil {
+			s.cancel()
+		}
 	}
 	return err
 }

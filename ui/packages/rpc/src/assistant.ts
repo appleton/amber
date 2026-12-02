@@ -18,12 +18,18 @@ import type {
  * Assistant encodes all RPC methods that can be sent from an extension host to the webview based
  * assistant instance
  */
+export type ConversationAppend = { subscriptionId: string } & (
+  | { event: ConversationEventV2 }
+  | { events: ConversationEventV2[] }
+);
 export interface Assistant {
   conversationDisconnected(): void;
   conversationOverviewDidChange(params: { revision: number }): void;
   conversationAgentDidChange(params: { agentServer: string; revision: number }): void;
   conversationDebugDidChange(params: { captureId: string; revision: number }): void;
-  conversationDidAppend(params: { subscriptionId: string; event: ConversationEventV2 }): void;
+  conversationDidAppend(
+    params: ConversationAppend,
+  ): Promise<{ appliedSeq: number } | undefined> | void;
   conversationResyncRequired(params: { subscriptionId?: string }): void;
   /**
    * The user's MCP connector store changed — possibly on another surface or in

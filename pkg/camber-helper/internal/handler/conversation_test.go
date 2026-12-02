@@ -2,8 +2,10 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,3 +170,113 @@ func (s *stagedTestStream) Stage(origin, requestID, subscriptionID string, worke
 	return nil
 }
 func (*stagedTestStream) Stop(string, string) {}
+
+// A request in flight fences the subscription cursor. Replacing the endpoint
+// before its ack must replay from the previous batch, including live appends.
+func TestConversationBatchReplay(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	store, err := acpnav.OpenOwned(ctx, filepath.Join(t.TempDir(), "profile", "nav.db"))
+	require.NoError(t, err)
+	nav := acpnav.NewServer()
+	nav.SetStore(store)
+	t.Cleanup(func() { require.NoError(t, nav.Close()) })
+	appendRows := func(count int, payload string) func(*acpnav.OwnedTx) error {
+		return func(tx *acpnav.OwnedTx) error {
+			for range count {
+				if _, err := tx.Append("turnStarted", methods.ConversationTurnStarted{TurnID: payload}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	require.NoError(t, nav.CreateOwnedSeed(ctx, methods.ACPNavConversation{ID: "demo", AgentServer: "agent", SessionID: "s", WorkspacePath: "/repo"}, "leg", appendRows(256, "t")))
+	require.NoError(t, nav.OwnedWrite(ctx, "demo", appendRows(10, strings.Repeat("z", 200<<10))))
+	h := &CamberHandler{acpNavHandler: nav}
+	h.desktopOwned.Store(&desktopConversations{})
+	r := NewPrimaryConversationStreams(ctx)
+	type delivery struct {
+		batch methods.ConversationBatchV2
+		ack   chan int64
+	}
+	deliveries := make(chan delivery, 4)
+	subscribe := func(endpoint string, after int64) methods.ConversationSubscriptionV2 {
+		_, _, _, err := r.Handle(&glsp.Context{Method: primaryPrefix + "attach", Params: primaryJSON(t, primaryEnvelope{Endpoint: endpoint}), Call: func(write context.Context, _ string, params, result any) error {
+			batch := params.(map[string]any)["params"].(methods.ConversationBatchV2)
+			d := delivery{batch: batch, ack: make(chan int64, 1)}
+			select {
+			case deliveries <- d:
+			case <-write.Done():
+				return write.Err()
+			}
+			select {
+			case seq := <-d.ack:
+				result.(*methods.ConversationBatchAck).AppliedSeq = seq
+				return nil
+			case <-write.Done():
+				return write.Err()
+			}
+		}}, nil)
+		require.NoError(t, err)
+		p := methods.ConversationSubscribeV2{BatchDelivery: true, StoreID: primaryTestStore, ConversationSubscribe: methods.ConversationSubscribe{SubscriptionID: primaryTestSub, ConversationID: "demo", AfterSeq: after}}
+		page, err := h.subscribeDesktop(ctx, p, r, "window/"+endpoint, "1")
+		require.NoError(t, err)
+		require.NoError(t, r.Activate("window/"+endpoint, primaryTestSub))
+		return page
+	}
+	next := func() delivery {
+		select {
+		case d := <-deliveries:
+			return d
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+			return delivery{}
+		}
+	}
+	cursor := int64(0)
+	check := func(rows []methods.ConversationEventV2) {
+		require.NotEmpty(t, rows)
+		require.LessOrEqual(t, len(rows), 128)
+		encoded, err := json.Marshal(rows)
+		require.NoError(t, err)
+		require.LessOrEqual(t, len(encoded), methods.ConversationInlinePageBytes)
+		for _, row := range rows {
+			cursor++
+			require.Equal(t, cursor, row.Seq)
+		}
+	}
+	page := subscribe("first", 0)
+	require.Len(t, page.Events, 128)
+	cursor = page.Events[127].Seq
+	d := next()
+	require.Len(t, d.batch.Events, 128)
+	check(d.batch.Events)
+	d.ack <- cursor
+	stalled := next()
+	require.Len(t, stalled.batch.Events, 5)
+	require.NoError(t, nav.OwnedWrite(ctx, "demo", appendRows(2, "live")))
+	select {
+	case <-deliveries:
+		t.Fatal("read ahead of acknowledgement")
+	case <-time.After(20 * time.Millisecond):
+	}
+	r.detach("window/first")
+	page = subscribe("second", cursor)
+	require.Len(t, page.Events, 5)
+	for i, row := range page.Events {
+		require.Equal(t, stalled.batch.Events[i], row)
+		cursor++
+	}
+	for cursor < 268 {
+		d = next()
+		check(d.batch.Events)
+		d.ack <- cursor
+	}
+	require.NoError(t, nav.OwnedWrite(ctx, "demo", appendRows(1, "single")))
+	d = next()
+	require.Len(t, d.batch.Events, 1)
+	check(d.batch.Events)
+	d.ack <- cursor
+	r.Stop("window/second", primaryTestSub)
+}

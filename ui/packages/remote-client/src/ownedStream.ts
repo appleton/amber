@@ -4,6 +4,7 @@ export const OWNED_DELIVERY_METHOD = "camber/conversation/didAppend";
 
 export interface OwnedConversationCapability {
   protocolVersion: 2;
+  batchDelivery?: boolean;
   mode: "owned";
   storeId: string;
 }
@@ -20,7 +21,12 @@ export function readOwnedConversationCapability(value: unknown): OwnedConversati
     typeof value.storeId === "string" &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.storeId)
   ) {
-    return { protocolVersion: 2, mode: "owned", storeId: value.storeId };
+    return {
+      protocolVersion: 2,
+      mode: "owned",
+      storeId: value.storeId,
+      ...("batchDelivery" in value && value.batchDelivery === true && { batchDelivery: true }),
+    };
   }
   throw new RemoteRpcError({
     code: -32040,

@@ -319,7 +319,7 @@ export interface HelperJsonRpcNotificationBatchEvent {
 
 interface PrimaryConversationBridge {
   endpoint: string;
-  capability: { protocolVersion: 2; storeId: string; mode: "owned" };
+  capability: { batchDelivery?: boolean; protocolVersion: 2; storeId: string; mode: "owned" };
 }
 
 // Module state belongs to this document and is discarded on webview reload.
@@ -999,7 +999,7 @@ export class DesktopHost {
       case "camber/conversation/didAppend":
       case "camber/primary/resync":
         if (isCurrent) {
-          await this.callWebview(
+          const ack = await this.callWebview(
             method === "camber/primary/resync"
               ? "conversationResyncRequired"
               : "conversationDidAppend",
@@ -1007,6 +1007,23 @@ export class DesktopHost {
             HELPER_NOTIFICATION_WEBVIEW_TIMEOUT_MS,
             isCurrent,
           );
+          if (
+            method === "camber/conversation/didAppend" &&
+            params &&
+            typeof params === "object" &&
+            "events" in params
+          ) {
+            const events = params.events;
+            if (
+              !Array.isArray(events) ||
+              !events.length ||
+              !ack ||
+              typeof ack !== "object" ||
+              !("appliedSeq" in ack) ||
+              ack.appliedSeq !== events.at(-1)?.seq
+            )
+              throw new Error("Conversation batch was not applied");
+          }
           return;
         }
         return; // Owned stream traffic belongs to the private endpoint.

@@ -351,7 +351,9 @@ it("shows each message once across duplicate delivery, a gap and late delivery t
     const rows: Parameters<typeof receive>[0][] = [];
     // Control the native deliveries while keeping the helper fixture's replay log intact.
     f.listeners.delete(receive);
-    f.listeners.add((row) => rows.push(row));
+    f.listeners.add((row) => {
+      rows.push(row);
+    });
     const respond = createWebviewResponseSender();
     const host = new DesktopHost(state, ({ command, payload, requestId }) => {
       if (command === "conversationDidAppend") receive(payload[0] as (typeof rows)[number]);

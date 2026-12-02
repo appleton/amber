@@ -33,11 +33,23 @@ export class SessionStream {
     if (this.#closed) throw new Error("Session closed");
     if (!this.#disposers.length) {
       this.#disposers.push(
-        this.port.onAppend(({ subscriptionId, event }) => {
+        this.port.onAppend((delivery) => {
+          const { subscriptionId } = delivery;
           if (subscriptionId !== this.#id) return;
-          this.#delivery = this.#delivery
-            .then(() => this.apply(subscriptionId, event))
-            .catch((error) => this.recover(subscriptionId, error));
+          const batch = "events" in delivery;
+          const applied = this.#delivery.then(async () => {
+            const events = batch ? delivery.events : [delivery.event];
+            if (!Array.isArray(events) || !events.length || events.length > 128)
+              throw new Error("Invalid delivery batch");
+            await this.apply(subscriptionId, events);
+            if (subscriptionId !== this.#id) throw new Error("Conversation subscription retired");
+            return { appliedSeq: events[events.length - 1]!.seq };
+          });
+          this.#delivery = applied.then(
+            () => {},
+            (error) => this.recover(subscriptionId, error),
+          );
+          if (batch) return applied;
         }),
         this.port.onReconnect((id) => {
           if ((!id || id === this.#id) && (!this.#corrupt || this.port.storeId !== this.#store))
@@ -74,6 +86,7 @@ export class SessionStream {
         storeId: store,
         subscriptionId,
         afterSeq: this.cursor,
+        ...(this.port.batchDelivery && { batchDelivery: true }),
       });
       if (this.#id !== subscriptionId) {
         void this.port.methods.unsubscribe({ subscriptionId }).catch(() => {});
@@ -95,10 +108,9 @@ export class SessionStream {
       this.loadingHistory =
         this.cursor < this.#head &&
         (this.loadingHistory || !this.#caughtUp || this.#head - this.cursor > 128);
-      for (const event of page.events) {
-        if (event.seq > this.#head) throw new Error("Event beyond page head");
-        await this.apply(subscriptionId, event);
-      }
+      if (page.events.some((event) => event.seq > this.#head))
+        throw new Error("Event beyond page head");
+      await this.apply(subscriptionId, page.events);
       if (this.#id !== subscriptionId) return;
       reading = false;
       await this.port.methods.activateSubscription({ subscriptionId });
@@ -159,49 +171,60 @@ export class SessionStream {
     this.update();
   }
 
-  private async apply(id: string, event: ConversationEventV2) {
+  private async apply(id: string, events: ConversationEventV2[]) {
+    // Resolve references before mutating the projection. Losing the subscription
+    // during a payload read leaves the entire batch available for redelivery.
+    const hydrated: ConversationEventV2[] = [];
     if (id !== this.#id) return;
-    if (
-      !isRecord(event) ||
-      event.conversationId !== this.conversationId ||
-      !Number.isSafeInteger(event.seq) ||
-      event.seq < 1 ||
-      typeof event.kind !== "string" ||
-      !event.kind ||
-      typeof event.at !== "string" ||
-      !event.at
-    )
-      throw new Error("Invalid event envelope");
-    if (event.seq <= this.cursor) return;
-    if (event.seq !== this.cursor + 1) throw new Error("Gap in history");
-    if (!sessionRowKinds.has(event.kind)) {
-      this.advance(event.seq);
-      return;
+    let expected = this.cursor;
+    let previous: number | undefined;
+    for (const event of events) {
+      if (
+        !isRecord(event) ||
+        event.conversationId !== this.conversationId ||
+        !Number.isSafeInteger(event.seq) ||
+        event.seq < 1 ||
+        typeof event.kind !== "string" ||
+        !event.kind ||
+        typeof event.at !== "string" ||
+        !event.at
+      )
+        throw new Error("Invalid event envelope");
+      if (previous !== undefined && event.seq !== previous + 1) throw new Error("Gap in history");
+      previous = event.seq;
+      if (event.seq <= this.cursor) continue;
+      if (event.seq !== ++expected) throw new Error("Gap in history");
+      if (sessionRowKinds.has(event.kind) && isRecord(event.data) && "payloadRef" in event.data) {
+        const data = await hydratePayload(
+          this.port,
+          this.conversationId,
+          event.seq,
+          event.data.payloadRef as ConversationPayloadReference,
+        );
+        if (id !== this.#id) return;
+        hydrated.push({ ...event, data } as ConversationEventV2);
+      } else hydrated.push(event);
     }
-    let data: unknown = event.data;
-    if (isRecord(data) && "payloadRef" in data) {
-      data = await hydratePayload(
-        this.port,
-        this.conversationId,
-        event.seq,
-        data.payloadRef as ConversationPayloadReference,
-      );
-      if (id !== this.#id) return;
+    if (id !== this.#id) return;
+    let applied = this.cursor;
+    try {
+      for (const event of hydrated) {
+        if (sessionRowKinds.has(event.kind)) this.reduce(event, event.seq > this.#head);
+        applied = event.seq;
+        if (applied === this.#head) {
+          this.#caughtUp = true;
+          this.finishReplay(true);
+          this.loadingHistory = false;
+        }
+      }
+    } finally {
+      if (applied !== this.cursor) {
+        this.cursor = applied;
+        this.#retryDelay = 250;
+        this.#badCursor = null;
+        this.update();
+      }
     }
-    this.reduce({ ...event, data } as ConversationEventV2, event.seq > this.#head);
-    this.advance(event.seq);
-  }
-
-  private advance(seq: number) {
-    this.#retryDelay = 250;
-    this.cursor = seq;
-    if (seq === this.#head) {
-      this.#caughtUp = true;
-      this.finishReplay(true);
-      this.loadingHistory = false;
-    }
-    this.#badCursor = null;
-    this.update();
   }
 
   private update() {

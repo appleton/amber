@@ -1097,11 +1097,23 @@ impl HelperProcess {
         let emitted = target.send(
             json!({"id":batch,"notifications":[{"method":method,"params":params["params"]}]}),
         );
-        let applied =
-            emitted.is_ok() && conversation_mode::applied(rx, Duration::from_secs(12)).await;
+        let prefix = if emitted.is_ok() {
+            conversation_mode::applied(rx, Duration::from_secs(12)).await
+        } else {
+            None
+        };
         self.windows.lock().unwrap().finish(batch);
-        if applied {
-            Ok(json!({}))
+        let events = params["params"]["events"].as_array();
+        if prefix == Some(1) {
+            if let Some(last) = events.and_then(|events| events.last()) {
+                Ok(json!({"appliedSeq":last["seq"]}))
+            } else {
+                Ok(json!({}))
+            }
+        } else if prefix.is_some() && events.is_some() {
+            Err(HelperJsonRpcError::transport(
+                "Conversation batch was not applied",
+            ))
         } else {
             // The application cursor is uncertain. Fence this generation
             // before acknowledging failure so delayed callbacks cannot attach
@@ -2044,7 +2056,7 @@ mod tests {
                 windows.ack("editor", "old", id, prefix);
                 assert_eq!(
                     conversation_mode::applied(rx, Duration::ZERO).await,
-                    prefix == 1
+                    Some(prefix)
                 );
             }
         });
@@ -2061,7 +2073,10 @@ mod tests {
             let (_, rx) = windows.begin("old", 7).unwrap();
             windows.replace("editor", "new".into());
             assert!(windows.bind("editor", "new", "editor"));
-            assert!(!conversation_mode::applied(rx, Duration::from_secs(1)).await);
+            assert_eq!(
+                conversation_mode::applied(rx, Duration::from_secs(1)).await,
+                None
+            );
             assert!(windows.begin("old", 8).is_none());
             assert!(!windows.bind("editor", "old", "editor"));
             let (label, mut rx) = windows.begin("new", 8).unwrap();
@@ -2073,7 +2088,10 @@ mod tests {
                 Err(tokio::sync::oneshot::error::TryRecvError::Empty)
             );
             windows.ack("editor", "new", 8, 1);
-            assert!(conversation_mode::applied(rx, Duration::ZERO).await);
+            assert_eq!(
+                conversation_mode::applied(rx, Duration::ZERO).await,
+                Some(1)
+            );
         });
     }
 
@@ -2090,13 +2108,16 @@ mod tests {
             assert!(windows.begin("old", u64::MAX).is_none());
             windows.replace("editor", "fresh".into());
             for rx in waiting {
-                assert!(!conversation_mode::applied(rx, Duration::ZERO).await);
+                assert_eq!(conversation_mode::applied(rx, Duration::ZERO).await, None);
             }
             assert!(windows.bind("editor", "fresh", "editor"));
             for id in 1..=2 {
                 let (_, rx) = windows.begin("fresh", id).unwrap();
                 windows.ack("editor", "fresh", id, 1);
-                assert!(conversation_mode::applied(rx, Duration::ZERO).await);
+                assert_eq!(
+                    conversation_mode::applied(rx, Duration::ZERO).await,
+                    Some(1)
+                );
             }
         });
     }
@@ -2112,8 +2133,14 @@ mod tests {
             let (_, slow) = windows.begin("one", 1).unwrap();
             let (_, fast) = windows.begin("two", 2).unwrap();
             windows.ack("b", "two", 2, 1);
-            assert!(conversation_mode::applied(fast, Duration::ZERO).await);
-            assert!(!conversation_mode::applied(slow, Duration::from_millis(1)).await);
+            assert_eq!(
+                conversation_mode::applied(fast, Duration::ZERO).await,
+                Some(1)
+            );
+            assert_eq!(
+                conversation_mode::applied(slow, Duration::from_millis(1)).await,
+                None
+            );
             windows.finish(1);
             assert_eq!(windows.retire("one"), Some("a"));
             windows.ack("a", "one", 1, 1);
@@ -2123,7 +2150,10 @@ mod tests {
             assert!(windows.bind("a", "fresh", "a"));
             let (_, next) = windows.begin("fresh", 3).unwrap();
             windows.ack("a", "fresh", 3, 1);
-            assert!(conversation_mode::applied(next, Duration::ZERO).await);
+            assert_eq!(
+                conversation_mode::applied(next, Duration::ZERO).await,
+                Some(1)
+            );
         });
     }
 

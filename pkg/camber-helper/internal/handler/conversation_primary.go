@@ -131,7 +131,15 @@ func (r *PrimaryConversationStreams) Activate(origin, subscriptionID string) err
 			// Stop waits for the applied acknowledgement of an in-flight row.
 			write, cancel := context.WithTimeout(e.ctx, 15*time.Second)
 			defer cancel()
-			return e.call(write, primaryPrefix+"deliver", map[string]any{"endpoint": e.id, "method": method, "params": params}, &methods.ConversationEmpty{})
+			envelope := map[string]any{"endpoint": e.id, "method": method, "params": params}
+			if batch, ok := params.(methods.ConversationBatchV2); ok {
+				var ack methods.ConversationBatchAck
+				if err := e.call(write, primaryPrefix+"deliver", envelope, &ack); err != nil {
+					return err
+				}
+				return batch.CheckAck(ack)
+			}
+			return e.call(write, primaryPrefix+"deliver", envelope, &methods.ConversationEmpty{})
 		}
 		err := s.worker(s.ctx, deliver)
 		if err != nil && s.ctx.Err() == nil {

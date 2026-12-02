@@ -94,8 +94,15 @@ async fn run(mut ws: Socket, mut commands: mpsc::Receiver<Command>) -> Option<Ch
         if let Some(channel) = target.as_ref() {
             if pending_ack.is_none() {
                 if !notifications.is_empty() {
-                    let batch: Vec<_> =
-                        notifications.drain(..notifications.len().min(16)).collect();
+                    // Deliver an acknowledged request by itself so its response maps
+                    // to exactly one applied webview batch.
+                    let count = notifications
+                        .iter()
+                        .take(16)
+                        .take_while(|m| m["id"].is_null())
+                        .count()
+                        .max(1);
+                    let batch: Vec<_> = notifications.drain(..count).collect();
                     sequence += 1;
                     if channel
                         .send(json!({"id":sequence,"notifications":batch}))
@@ -123,9 +130,19 @@ async fn run(mut ws: Socket, mut commands: mpsc::Receiver<Command>) -> Option<Ch
                 Some(Command::Ack(id, applied)) => {
                     if pending_ack.as_ref().is_some_and(|(pending, _)| *pending == id) {
                         let (_, batch) = pending_ack.take().unwrap();
-                        if !ack_batch(batch, applied, &mut notifications) { break }
-                    }
-                    None
+                        if let Some(request) = batch.first().filter(|m| !m["id"].is_null()) {
+                            let reply = if applied == 1 {
+                                let seq = request["params"]["events"].as_array().and_then(|events| events.last()).map(|last| &last["seq"]);
+                                json!({"jsonrpc":"2.0","id":request["id"],"result":{"appliedSeq":seq}})
+                            } else {
+                                json!({"jsonrpc":"2.0","id":request["id"],"error":{"code":-32603,"message":"Conversation batch was not applied"}})
+                            };
+                            Some(Message::text(reply.to_string()))
+                        } else {
+                            if !ack_batch(batch, applied, &mut notifications) { break }
+                            None
+                        }
+                    } else { None }
                 }
                 Some(Command::Request(method, params, reply)) => {
                     let mut request = json!({"jsonrpc":"2.0","method":method,"params":params});
@@ -146,7 +163,7 @@ async fn run(mut ws: Socket, mut commands: mpsc::Receiver<Command>) -> Option<Ch
                 match frame {
                     Some(Ok(Message::Text(frame))) => {
                         let Ok(msg) = serde_json::from_str::<Value>(&frame) else { break };
-                        if msg["method"].is_string() && !msg["id"].is_null() {
+                        if msg["method"].is_string() && !msg["id"].is_null() && msg["method"] != "camber/conversation/didAppend" {
                             let error = json!({"jsonrpc":"2.0","id":msg["id"],"error":{"code":-32601,"message":"Method not found"}});
                             Some(Message::text(error.to_string()))
                         } else if msg["method"].is_string() {
@@ -253,6 +270,20 @@ mod tests {
                 .await
                 .unwrap();
         }
+        daemon.send(Message::text(json!({"jsonrpc":"2.0","id":7,"method":"camber/conversation/didAppend","params":{"events":[{"seq":601},{"seq":602}]}}).to_string())).await.unwrap();
+        let batch = received.recv().await.unwrap();
+        assert_eq!(batch["notifications"][0]["params"]["events"][1]["seq"], 602);
+        assert!(timeout(Duration::from_millis(10), daemon.next())
+            .await
+            .is_err());
+        tx.send(Command::Ack(batch["id"].as_u64().unwrap(), 1))
+            .await
+            .unwrap();
+        let reply = daemon.next().await.unwrap().unwrap().into_text().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&reply).unwrap(),
+            json!({"jsonrpc":"2.0","id":7,"result":{"appliedSeq":602}})
+        );
         drop(tx);
         actor.await.unwrap();
     }

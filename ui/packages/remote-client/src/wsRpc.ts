@@ -29,7 +29,11 @@ export type NotificationHandler = (
   params: unknown,
   isCurrent: () => boolean,
 ) => void;
-export type RequestHandler = (method: string, params: unknown) => Promise<unknown>;
+export type RequestHandler = (
+  method: string,
+  params: unknown,
+  isCurrent: () => boolean,
+) => Promise<unknown>;
 
 export type WsRpcStatus = "connecting" | "open" | "closed";
 
@@ -211,9 +215,11 @@ export class WsRpc {
         return;
       }
       try {
-        const result = await this.#opts.onRequest(msg.method, msg.params);
+        const result = await this.#opts.onRequest(msg.method, msg.params, isCurrent);
+        if (!isCurrent()) return;
         this.#send({ jsonrpc: "2.0", id: msg.id, result: result ?? null });
       } catch (error) {
+        if (!isCurrent()) return;
         this.#send({
           jsonrpc: "2.0",
           id: msg.id,

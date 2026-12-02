@@ -522,3 +522,103 @@ func TestOwnedShellActions(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 	require.NoError(t, helper.conn.Call(ctx, "shutdown", nil, nil))
 }
+
+func TestOwnedWorktreeRemoval(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	for key, file := range map[string]string{"CAMBER_ASSISTANT_CONFIG_PATH": "assistant.json", "CAMBER_ACP_NAV_DB_PATH": "nav.db", "CAMBER_REMOTE_ACCESS_STATE": "remote.json", "CAMBER_LOCAL_INFERENCE_MODELS_DIR": "models", "CAMBER_SHELL_ENV_CACHE_PATH": "shell.json"} {
+		t.Setenv(key, filepath.Join(root, file))
+	}
+	t.Setenv("CAMBER_HELPER_BIN", fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/camber-helper"))
+	agent := fixtureBinary(t, ctx, root, "CAMBER_OWNED_AGENT_BIN", "agent", "../../../camber-cli/testdata/owned-agent")
+	counter := filepath.Join(root, "calls")
+	config, err := json.Marshal(transportObject{"agent_servers": transportObject{"fixture": transportObject{"type": "custom", "command": agent, "args": []string{"--counter", counter, "--history-dir", root, "--gate-dir", root}}}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(os.Getenv("CAMBER_ASSISTANT_CONFIG_PATH"), config, 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "claude.enabled"), nil, 0600))
+	helper, init, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop"})
+	require.NoError(t, err)
+	runCLI := actionsCLI(t, ctx, root, helper)
+	require.NoError(t, helper.conn.Call(ctx, "camber/primary/attach", transportObject{"endpoint": "worktree"}, nil))
+	call := func(method string, p any) {
+		t.Helper()
+		require.NoError(t, helper.conn.Call(ctx, "camber/primary/request", transportObject{"endpoint": "worktree", "method": method, "params": p}, nil))
+	}
+	repo := filepath.Join(root, "repo")
+	git := func(args ...string) {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput()
+		require.NoError(t, err, "%s", out)
+	}
+	git("init", repo)
+	git("-C", repo, "-c", "user.name=Fixture", "-c", "user.email=f@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "fixture")
+	target, other := filepath.Join(root, "idle-worktree"), filepath.Join(root, "busy-worktree")
+	require.NoError(t, helper.conn.Call(ctx, methods.ACPNavUpsertProjectMethod, methods.ACPNavUpsertProjectParams{Path: repo}, nil))
+	for _, path := range []string{target, other} {
+		git("-C", repo, "worktree", "add", "--detach", path)
+		require.NoError(t, helper.conn.Call(ctx, methods.ACPNavUpsertProjectMethod, methods.ACPNavUpsertProjectParams{Path: path, ParentPath: &repo, IsWorktree: true}, nil))
+	}
+
+	db, err := sql.Open("sqlite3", acpnav.DesktopStorePath(os.Getenv("CAMBER_ACP_NAV_DB_PATH")))
+	require.NoError(t, err)
+	defer db.Close()
+	waitEnd := func(id string) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			var status string
+			return db.QueryRowContext(ctx, "SELECT json_extract(data_json,'$.status') FROM conversation_events WHERE conversation_id=? AND kind='turnEnded'", id).Scan(&status) == nil && status == "completed"
+		}, 10*time.Second, 10*time.Millisecond)
+	}
+	draft := func(id, path string) {
+		t.Helper()
+		call(methods.ConversationOpenMethod, transportObject{"conversationId": id, "intent": "draft", "agentServer": "fixture", "workspace": path, "cwd": path})
+	}
+	send := func(id string) {
+		t.Helper()
+		call(methods.ConversationSendBlocksMethod, transportObject{"conversationId": id, "commandId": uuid.NewString(), "dispatch": "start", "text": "fixture hello", "content": []transportObject{{"type": "text", "text": "fixture hello"}}})
+	}
+	draft("idle-draft", target)
+	for _, id := range []string{"archived", "warm-claude"} {
+		draft(id, target)
+		send(id)
+		waitEnd(id)
+	}
+	runCLI("chat", "archive", "archived")
+	var warmSession string
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT session_id FROM conversations WHERE id='warm-claude'").Scan(&warmSession))
+	sub := uuid.NewString()
+	storeID := init["capabilities"].(map[string]any)["experimental"].(map[string]any)["conversation"].(map[string]any)["storeId"]
+	call(methods.ConversationSubscribeV2Method, transportObject{"conversationId": "warm-claude", "storeId": storeID, "subscriptionId": sub, "afterSeq": 0})
+	call(methods.ConversationSetPresenceMethod, transportObject{"subscriptionId": sub, "visible": true, "focused": true})
+	gate := filepath.Join(root, "prompt-received.hold")
+	require.NoError(t, os.WriteFile(gate, nil, 0600))
+	draft("active-chat", other)
+	send("active-chat")
+
+	// This turn in another worktree used to veto all CLI removals.
+	runCLI("worktrees", "remove", target)
+	require.NoDirExists(t, target)
+	var draftCount int
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM conversations WHERE id='idle-draft'").Scan(&draftCount))
+	require.Zero(t, draftCount)
+	for _, id := range []string{"archived", "warm-claude"} {
+		var archived bool
+		var workspace string
+		require.NoError(t, db.QueryRowContext(ctx, "SELECT archived, workspace_path FROM conversations WHERE id=?", id).Scan(&archived, &workspace))
+		require.True(t, archived)
+		require.Equal(t, repo, workspace)
+	}
+	records, err := os.ReadFile(counter)
+	require.NoError(t, err)
+	require.Contains(t, string(records), fmt.Sprintf(`{"method":"session/close","sessionId":%q}`, warmSession))
+
+	err = helper.conn.Call(ctx, methods.ControlDispatchMethod, transportObject{"command": "worktrees.remove", "args": transportObject{"workspacePath": other}}, nil)
+	require.ErrorContains(t, err, "active-chat has a running turn")
+	require.DirExists(t, other)
+	require.NoError(t, os.Remove(gate))
+	waitEnd("active-chat")
+	runCLI("worktrees", "remove", other)
+	require.NoDirExists(t, other)
+}

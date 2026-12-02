@@ -173,7 +173,7 @@ export class OwnedChatSession implements PublicSession {
     if (
       row.kind === "sessionBound" &&
       row.data.legId === this.model.binding?.legId &&
-      this.stream.cursor > 0
+      row.seq > 1
     ) {
       this.staging = new SessionProjection();
       this.staging.setVisible(this.transcriptVisible);

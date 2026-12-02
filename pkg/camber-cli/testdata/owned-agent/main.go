@@ -57,6 +57,7 @@ type fixture struct {
 	gates        string
 	earlyNew     bool
 	authProgress bool
+	claude       bool
 	scenario     *scenario
 	output       *json.Encoder
 	outputMu     sync.Mutex
@@ -93,6 +94,8 @@ func run(counterPath, history, gates string, earlyNew bool, script string) error
 	if gates != "" {
 		_, err := os.Stat(filepath.Join(gates, "auth-progress.enabled"))
 		f.authProgress = err == nil
+		_, err = os.Stat(filepath.Join(gates, "claude.enabled"))
+		f.claude = err == nil
 	}
 	if history != "" {
 		if err := f.loadHistory(); err != nil {
@@ -158,14 +161,20 @@ func (f *fixture) handle(ctx context.Context, req request) {
 		if f.authProgress {
 			auth = append(auth, object{"type": "agent", "id": "fixture-login", "name": "Fixture login"})
 		}
+		name := "owned-parity"
+		sessionCaps := object{"list": object{}}
+		if f.claude {
+			name = "@agentclientprotocol/claude-agent-acp"
+			sessionCaps["close"] = object{}
+		}
 		f.reply(req, object{
 			"protocolVersion": 1,
-			"agentInfo":       object{"name": "owned-parity", "title": "Owned Parity Fixture", "version": "1"},
+			"agentInfo":       object{"name": name, "title": "Owned Parity Fixture", "version": "1"},
 			"agentCapabilities": object{
 				"loadSession":         f.history != "",
 				"promptCapabilities":  object{"embeddedContext": f.configFixture()},
 				"_meta":               object{"camber/mcp_settings": f.configFixture()},
-				"sessionCapabilities": object{"list": object{}},
+				"sessionCapabilities": sessionCaps,
 			},
 			"authMethods": auth,
 		})
@@ -199,6 +208,11 @@ func (f *fixture) handle(ctx context.Context, req request) {
 			return
 		}
 		f.fail(req, -32601, "unsupported fixture method")
+	case "session/close":
+		f.mu.Lock()
+		delete(f.sessions, id)
+		f.mu.Unlock()
+		f.reply(req, object{})
 	case "session/new", "session/load":
 		f.workers.Go(func() { f.open(ctx, req) })
 	case "session/list":

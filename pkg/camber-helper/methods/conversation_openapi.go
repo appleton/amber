@@ -57,6 +57,8 @@ func RegisterConversationV2Schemas(api huma.API) {
 	conversationSchemaRef[ConversationErrorData](r)
 	// Both versions use the same didAppend method name.
 	conversationSchemaRef[ConversationDeliveryV2](r)
+	conversationSchemaRef[ConversationBatchV2](r)
+	conversationSchemaRef[ConversationBatchAck](r)
 }
 
 func registerConversationSchema[In, Out any](api huma.API, method string) {

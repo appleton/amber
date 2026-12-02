@@ -144,6 +144,7 @@ export class Repositories {
       draftTitleReset: (id) => this.acpConversationRepo.draftTitleReset(id),
       port: {
         storeId: conversationCapability.storeId,
+        batchDelivery: conversationCapability.batchDelivery,
         methods: sessionMethods,
         onAppend: endpoint.append.subscribe,
         onReconnect: endpoint.reconnect.subscribe,

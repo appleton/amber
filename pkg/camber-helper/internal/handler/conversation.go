@@ -570,11 +570,16 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 			return nil, primaryInvalid()
 		}
 		switch cliParams.Command {
-		case "agents.edit", "agents.remove", "projects.remove", "worktrees.remove":
+		case "agents.edit", "agents.remove", "projects.remove":
 			exclusive = true
 		}
 	}
-	if exclusive {
+	if r.Method == methods.ACPNavRemoveWorktreeMethod || cliParams.Command == "worktrees.remove" {
+		// Freeze admissions while removal checks the target's conversations.
+		// A settled admission can leave a live turn in a different workspace.
+		mode.admissions.Lock()
+		defer mode.admissions.Unlock()
+	} else if exclusive {
 		if !mode.admissions.TryLock() {
 			return nil, conversationError(methods.ConversationReasonBusy)
 		}
@@ -847,7 +852,11 @@ func (h *CamberHandler) authorizeOwnedSource(ctx context.Context, r ownedwriter.
 
 func (h *CamberHandler) subscribeDesktop(ctx context.Context, p methods.ConversationSubscribeV2, streams desktopStreams, origin, request string) (methods.ConversationSubscriptionV2, error) {
 	page := methods.ConversationSubscriptionV2{SubscriptionID: p.SubscriptionID, StoreID: p.StoreID, Events: []methods.ConversationEventV2{}}
-	head, rows, err := h.acpNavHandler.OwnedV2Page(ctx, p.ConversationID, p.AfterSeq, methods.ConversationPageSize)
+	readPage := h.acpNavHandler.OwnedV2Page
+	if p.BatchDelivery {
+		readPage = h.acpNavHandler.OwnedV2BatchPage
+	}
+	head, rows, err := readPage(ctx, p.ConversationID, p.AfterSeq, methods.ConversationPageSize)
 	if err != nil {
 		return page, conversationReadError(err)
 	}
@@ -886,7 +895,7 @@ func (h *CamberHandler) subscribeDesktop(ctx context.Context, p methods.Conversa
 		wake, stop := h.acpNavHandler.WatchOwnedAppends(p.ConversationID)
 		defer stop()
 		for {
-			head, rows, err := h.acpNavHandler.OwnedV2Page(ctx, p.ConversationID, cursor, methods.ConversationPageSize)
+			head, rows, err := readPage(ctx, p.ConversationID, cursor, methods.ConversationPageSize)
 			if err != nil {
 				return err
 			}
@@ -895,11 +904,22 @@ func (h *CamberHandler) subscribeDesktop(ctx context.Context, p methods.Conversa
 					return conversationError(methods.ConversationReasonNotFound)
 				}
 			}
-			for _, row := range rows {
-				if err := notify(methods.ConversationDidAppendMethod, methods.ConversationDeliveryV2{SubscriptionID: p.SubscriptionID, Event: methods.ConversationEventV2{ConversationEvent: row}}); err != nil {
+			if p.BatchDelivery && len(rows) > 0 {
+				events := make([]methods.ConversationEventV2, len(rows))
+				for i, row := range rows {
+					events[i].ConversationEvent = row
+				}
+				if err := notify(methods.ConversationDidAppendMethod, methods.ConversationBatchV2{SubscriptionID: p.SubscriptionID, Events: events}); err != nil {
 					return err
 				}
-				cursor = row.Seq
+				cursor = rows[len(rows)-1].Seq
+			} else {
+				for _, row := range rows {
+					if err := notify(methods.ConversationDidAppendMethod, methods.ConversationDeliveryV2{SubscriptionID: p.SubscriptionID, Event: methods.ConversationEventV2{ConversationEvent: row}}); err != nil {
+						return err
+					}
+					cursor = row.Seq
+				}
 			}
 			if cursor >= head {
 				select {

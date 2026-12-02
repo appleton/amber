@@ -31,6 +31,7 @@ type WebviewResponsePayload = {
 };
 
 type PendingWebviewCall = {
+  deliveryRequest?: boolean;
   resolve: (value: unknown) => void;
   reject: (reason?: unknown) => void;
 };
@@ -93,6 +94,11 @@ export class RemoteHost {
       resolveUrl: () => this.#resolveWsUrl(),
       onNotification: (method, params, isCurrent) =>
         this.#dispatchHelperNotification(method, params, isCurrent),
+      onRequest: async (method, params, isCurrent) => {
+        if (method !== OWNED_DELIVERY_METHOD || !this.#conversationCapability?.batchDelivery)
+          throw new Error("Unsupported remote request");
+        return await this.#callWebview("conversationDidAppend", [params], isCurrent, true);
+      },
       onStatusChange: (status) => this.#handleStatusChange(status),
     });
     this.#installLifecycleListeners();
@@ -109,6 +115,14 @@ export class RemoteHost {
   #handleStatusChange(status: WsRpcStatus) {
     this.#callbacks.onStatusChange?.(status);
     this.#socketGeneration++;
+    if (status === "closed") {
+      for (const [id, call] of this.#pendingWebviewCalls) {
+        if (call.deliveryRequest) {
+          this.#pendingWebviewCalls.delete(id);
+          call.reject(new Error("Conversation socket closed"));
+        }
+      }
+    }
     if (
       this.#connected &&
       status === "closed" &&
@@ -424,12 +438,13 @@ export class RemoteHost {
     command: string,
     payload: unknown[],
     isCurrent?: () => boolean,
+    deliveryRequest = false,
   ): Promise<unknown> {
     await this.#webviewReady;
     if (isCurrent && !isCurrent()) return undefined;
     return await new Promise((resolve, reject) => {
       const requestId = crypto.randomUUID();
-      this.#pendingWebviewCalls.set(requestId, { resolve, reject });
+      this.#pendingWebviewCalls.set(requestId, { resolve, reject, deliveryRequest });
       // The shared WebviewRPCServer routes {command, payload, requestId}
       // envelopes; it only ever reads `event.data`.
       const event = new MessageEvent("message", { data: { command, payload, requestId } });

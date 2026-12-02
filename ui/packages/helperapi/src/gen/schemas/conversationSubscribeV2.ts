@@ -14,6 +14,7 @@ export interface ConversationSubscribeV2 {
    * @maximum 9007199254740991
    */
   afterSeq: number;
+  batchDelivery?: boolean;
   /** @minLength 1 */
   conversationId: string;
   storeId: string;

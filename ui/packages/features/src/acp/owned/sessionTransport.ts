@@ -2,9 +2,9 @@ import type { ContentBlock } from "@agentclientprotocol/sdk";
 import * as helper from "@camber/helperapi";
 import type {
   ConversationContentBlock,
-  ConversationEventV2,
   ConversationPayloadReference,
 } from "@camber/helperapi/schemas";
+import type { Assistant } from "@camber/rpc/assistant";
 import { get } from "svelte/store";
 import { appState } from "../hostAdapter";
 import { isRecord, ownedErrorReason } from "./wire";
@@ -29,11 +29,10 @@ export const sessionMethods = {
 };
 
 export interface SessionTransport {
+  readonly batchDelivery?: boolean;
   readonly storeId: string;
   methods: typeof sessionMethods;
-  onAppend(
-    listener: (delivery: { subscriptionId: string; event: ConversationEventV2 }) => void,
-  ): () => void;
+  onAppend(listener: Assistant["conversationDidAppend"]): () => void;
   onReconnect(listener: (subscriptionId?: string) => void): () => void;
   onDisconnect?(listener: () => void): () => void;
 }

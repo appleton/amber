@@ -271,6 +271,9 @@ func TestConversationV2TransportFixtures(t *testing.T) {
 	second := eventFixture(ConversationKindTurnEnded, 2, `{"turnId":"turn","status":"completed"}`)
 	inFlight := `{"subscriptionId":` + fixtureID + `,"headSeq":4,"events":[` + first + "," + second + `],"storeId":` + fixtureID + `,"revision":1}`
 	roundTripConversationFixture[ConversationSubscriptionV2](t, inFlight)
+	batch := roundTripConversationFixture[ConversationBatchV2](t, `{"subscriptionId":`+fixtureID+`,"events":[`+first+","+second+`]}`)
+	assert.NoError(t, batch.CheckAck(ConversationBatchAck{AppliedSeq: 2}))
+	assert.Error(t, batch.CheckAck(ConversationBatchAck{AppliedSeq: 1}))
 	roundTripConversationFixture[ConversationDeliveryV2](t, `{"subscriptionId":`+fixtureID+`,"event":`+second+`}`)
 
 	roundTripConversationFixture[ConversationOpenResult](t, `{"binding":null,"state":{"legId":null,"loadState":"idle","historyState":"empty","readOnly":false,"capabilities":`+fixtureCapabilities+`},"readOnly":false,"revision":0}`)
@@ -281,7 +284,7 @@ func TestConversationV2TransportFixtures(t *testing.T) {
 }
 
 func TestConversationV2NegotiationAndLegacyAck(t *testing.T) {
-	capability := roundTripConversationFixture[ConversationCapability](t, `{"protocolVersion":2,"storeId":`+fixtureID+`,"mode":"owned"}`)
+	capability := roundTripConversationFixture[ConversationCapability](t, `{"batchDelivery":true,"protocolVersion":2,"storeId":`+fixtureID+`,"mode":"owned"}`)
 	assert.Equal(t, NewConversationCapability(capability.StoreID), capability)
 	assert.True(t, capability.SupportsVersion(2))
 	assert.False(t, capability.SupportsVersion(1))

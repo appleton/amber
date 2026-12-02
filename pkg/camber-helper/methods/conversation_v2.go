@@ -49,6 +49,7 @@ const (
 
 // ConversationCapability is advertised only by an enabled v2 instance.
 type ConversationCapability struct {
+	BatchDelivery   bool   `json:"batchDelivery,omitempty"`
 	ProtocolVersion int    `json:"protocolVersion" enum:"2"`
 	StoreID         string `json:"storeId" format:"uuid"`
 	Mode            string `json:"mode" enum:"owned"`
@@ -57,6 +58,7 @@ type ConversationCapability struct {
 func NewConversationCapability(storeID string) ConversationCapability {
 	return ConversationCapability{
 		ProtocolVersion: ConversationProtocolVersion,
+		BatchDelivery:   true,
 		StoreID:         storeID,
 		Mode:            ConversationModeOwned,
 	}
@@ -121,6 +123,7 @@ type ConversationOpenResult struct {
 }
 
 type ConversationSubscribeV2 struct {
+	BatchDelivery bool `json:"batchDelivery,omitempty"`
 	ConversationSubscribe
 	StoreID string `json:"storeId" format:"uuid"`
 }

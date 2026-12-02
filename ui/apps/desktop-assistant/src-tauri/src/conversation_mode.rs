@@ -127,6 +127,6 @@ impl<T: Clone> Windows<T> {
 
 // Each private batch contains exactly one delivery. A zero-length prefix,
 // reload, or missing acknowledgement requires replay from the applied cursor.
-pub(super) async fn applied(rx: oneshot::Receiver<usize>, deadline: Duration) -> bool {
-    matches!(tokio::time::timeout(deadline, rx).await, Ok(Ok(1)))
+pub(super) async fn applied(rx: oneshot::Receiver<usize>, deadline: Duration) -> Option<usize> {
+    tokio::time::timeout(deadline, rx).await.ok()?.ok()
 }

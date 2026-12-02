@@ -86,6 +86,10 @@ func (d *OwnedSessions) handoffSource(id string, b methods.ConversationBindingId
 	if !ok || w.binding != b || w.claude || caps.SessionCapabilities.Close == nil || caps.SessionCapabilities.Resume == nil {
 		return nil
 	}
+	return d.sessionCloseSource(id, b)
+}
+
+func (d *OwnedSessions) sessionCloseSource(id string, b methods.ConversationBindingIdentity) *handoffSource {
 	src := &handoffSource{owner: id, binding: b}
 	if tracker, ok := d.s.agent.(ownedGenerationSource); ok {
 		gen, err := tracker.OwnedGeneration(b.AgentServer)
@@ -122,8 +126,20 @@ func (d *OwnedSessions) CloseIdle(ctx context.Context, now time.Time) error {
 	d.pendingCloses = nil
 	d.mu.Unlock()
 	var result error
-	for _, src := range pending {
-		result = errors.Join(result, d.closeHandoffSource(ctx, src))
+	for i, src := range pending {
+		release, err := d.s.lockConversation(ctx, src.owner)
+		if err != nil {
+			d.mu.Lock()
+			d.pendingCloses = append(d.pendingCloses, pending[i:]...)
+			d.mu.Unlock()
+			return errors.Join(result, err)
+		}
+		// A removed worktree's archived conversation may have been reopened
+		// before the next sweep. Its new lease supersedes the deferred close.
+		if !d.isWarm(src.owner, src.binding) {
+			result = errors.Join(result, d.closeHandoffSource(ctx, src))
+		}
+		release()
 	}
 	d.mu.Lock()
 	if !d.visibilityDriven {

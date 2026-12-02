@@ -30,11 +30,19 @@ describe("owned repository and pane", () => {
     await s.stream.waitFor(() => s.stream.cursor === 128);
     expect(s.loadState.status).toBe("loading");
     expect(s.model.events).toBe(initialEvents);
-    for (const event of full.events.slice(128)) {
-      for (const listener of f.listeners) listener({ subscriptionId: full.subscriptionId, event });
-      await s.stream.waitFor(() => s.stream.cursor === event.seq);
-      if (event.seq < full.headSeq) expect(s.model.events).toBe(initialEvents);
+    const advances: number[] = [];
+    const published = s.stream.waitFor(() => {
+      advances.push(s.stream.cursor);
+      return s.stream.cursor === full.headSeq;
+    });
+    for (const listener of f.listeners) {
+      expect(
+        await listener({ subscriptionId: full.subscriptionId, events: full.events.slice(128) }),
+      ).toEqual({ appliedSeq: 132 });
     }
+    await published;
+    expect(advances).not.toContain(129);
+    expect(advances.at(-1)).toBe(132);
     await opening;
     expect(s.events).toHaveLength(132);
     for (const count of [133, 134]) {
@@ -144,16 +152,15 @@ describe("owned repository and pane", () => {
     await f.methods.unsubscribe(f.methods.subscribeV2.mock.calls[0]![0]);
     chunk(" extended");
     f.message("second", "second");
-    let intermediate: unknown;
+    let intermediate = false;
     const head = s.stream.waitFor(() => {
-      if (s.stream.cursor === 2)
-        intermediate = { status: s.loadState.status, text: JSON.stringify(s.events) };
+      if (s.stream.cursor === 2) intermediate = true;
       return s.stream.cursor === 3;
     });
     const resume = s.stream.connect();
     expect(s.loadState.status).toBe("success");
     await head;
-    expect(intermediate).toEqual({ status: "success", text: JSON.stringify(original) });
+    expect(intermediate).toBe(false);
     expect(JSON.stringify(original)).not.toContain("extended");
     expect(JSON.stringify(s.events)).toContain("extended");
     await resume;
@@ -974,4 +981,45 @@ it("trims idle persisted drafts but preserves an unsaved mode selection", async 
   expect(f.repo.getSessionByConversationId("draft-0")).toBeFalsy();
   expect(f.methods.unsubscribe).toHaveBeenCalled();
   f.repo.dispose();
+});
+
+it("replays the entire unacknowledged batch if the subscription changes during hydration", async () => {
+  const { createHash, webcrypto } = await import("node:crypto");
+  vi.stubGlobal("crypto", webcrypto);
+  const f = fixture();
+  try {
+    const session = (await f.open())!;
+    const [apply] = f.listeners;
+    const { subscriptionId } = f.methods.subscribeV2.mock.calls[0]![0];
+    const bytes = Buffer.from(
+      JSON.stringify({ turnId: "t", commandId: "q", dispatch: "start", text: "once" }),
+    );
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const payload = { bytes: bytes.toString("base64"), total: bytes.length, digest };
+    const blocked = deferred<typeof payload>();
+    f.methods.readPayload = vi.fn().mockReturnValueOnce(blocked.promise).mockResolvedValue(payload);
+    // Keep the durable fixture log and deliver its rows together.
+    f.listeners.delete(apply!);
+    f.append("turnStarted", { turnId: "t" });
+    f.append("userMessage", { payloadRef: { size: bytes.length, digest } });
+    f.listeners.add(apply!);
+    const page = await f.methods.subscribeV2.getMockImplementation()!({
+      subscriptionId,
+      conversationId: "a",
+      storeId: "store",
+      afterSeq: 0,
+    });
+    const old = apply!({ subscriptionId, events: page.events });
+    await vi.waitFor(() => expect(f.methods.readPayload).toHaveBeenCalledOnce());
+    expect(session.stream.cursor).toBe(0);
+    await session.stream.connect();
+    expect(f.methods.subscribeV2.mock.lastCall?.[0].afterSeq).toBe(0);
+    blocked.resolve(payload);
+    await expect(old).rejects.toThrow("retired");
+    expect(session.stream.cursor).toBe(2);
+    expect(session.events).toHaveLength(1);
+  } finally {
+    f.repo.dispose();
+    vi.unstubAllGlobals();
+  }
 });

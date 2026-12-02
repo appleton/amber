@@ -130,6 +130,27 @@ describe("RemoteHost owned WebSocket transport", () => {
     await expect(failed).rejects.toMatchObject(error);
   });
 
+  it("acknowledges a whole delivery only after the webview applies it", async () => {
+    const host = bootstrap({ ...capability, batchDelivery: true });
+    const messages: MessageEvent["data"][] = [];
+    host.webviewRpcListener.addEventListener("message", (e) => messages.push(e.data));
+    await host.handleHostRequest("ready", []);
+    const socket = await socketAt(0);
+    socket.open();
+    const params = { subscriptionId, events: [event(2), event(3)] };
+    socket.receive({ id: 17, method: OWNED_DELIVERY_METHOD, params });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({ command: "conversationDidAppend", payload: [params] });
+    expect(socket.sent).toEqual([]);
+    host.webviewResponseHandler(messages[0].command, {
+      requestId: messages[0].requestId,
+      response: { appliedSeq: 3 },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(socket.sent).toEqual([{ jsonrpc: "2.0", id: 17, result: { appliedSeq: 3 } }]);
+  });
+
   it("retires a closed socket and leaves resume cursor selection with the consumer", async () => {
     const host = bootstrap(capability);
     const commands = webviewMessages(host);

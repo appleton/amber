@@ -175,7 +175,7 @@ func TestOwnedSidecarTransport(t *testing.T) {
 	sub := "51d7d31b-0adb-497b-bb5f-050ab4f29302"
 	subscribe := func(phone *transportProbe, id string, seq int64) methods.ConversationSubscriptionV2 {
 		var page methods.ConversationSubscriptionV2
-		require.NoError(t, phone.conn.Call(ctx, methods.ConversationSubscribeV2Method, transportObject{"storeId": storeID, "conversationId": id, "subscriptionId": sub, "afterSeq": seq}, &page))
+		require.NoError(t, phone.conn.Call(ctx, methods.ConversationSubscribeV2Method, transportObject{"storeId": storeID, "conversationId": id, "batchDelivery": true, "subscriptionId": sub, "afterSeq": seq}, &page))
 		require.NoError(t, phone.conn.Call(ctx, methods.ConversationActivateSubscriptionMethod, transportObject{"subscriptionId": sub}, nil))
 		return page
 	}
@@ -186,7 +186,7 @@ func TestOwnedSidecarTransport(t *testing.T) {
 	call := func(method string, params any, out any) error {
 		return p.conn.Call(ctx, "camber/primary/request", transportObject{"endpoint": "window-a", "method": method, "params": params}, out)
 	}
-	require.NoError(t, call(methods.ConversationSubscribeV2Method, transportObject{"storeId": storeID, "conversationId": "demo", "subscriptionId": sub, "afterSeq": 0}, nil))
+	require.NoError(t, call(methods.ConversationSubscribeV2Method, transportObject{"storeId": storeID, "conversationId": "demo", "batchDelivery": true, "subscriptionId": sub, "afterSeq": 0}, nil))
 	require.NoError(t, call(methods.ConversationActivateSubscriptionMethod, transportObject{"subscriptionId": sub}, nil))
 	require.Error(t, first.conn.Call(ctx, methods.ACPNewSessionMethod, transportObject{}, nil))
 	const prompt = "fixture long approval"
@@ -200,7 +200,7 @@ func TestOwnedSidecarTransport(t *testing.T) {
 	require.Equal(t, init, peerInit)
 	require.NoError(t, follower.conn.Call(ctx, "camber/primary/attach", transportObject{"endpoint": "window-a"}, nil))
 	var wire *rpc.Error
-	refusal := follower.conn.Call(ctx, "camber/primary/request", transportObject{"endpoint": "window-a", "method": methods.ConversationSubscribeV2Method, "params": transportObject{"storeId": storeID, "conversationId": "local-only", "subscriptionId": sub, "afterSeq": 0}}, nil)
+	refusal := follower.conn.Call(ctx, "camber/primary/request", transportObject{"endpoint": "window-a", "method": methods.ConversationSubscribeV2Method, "params": transportObject{"storeId": storeID, "conversationId": "local-only", "batchDelivery": true, "subscriptionId": sub, "afterSeq": 0}}, nil)
 	require.ErrorAs(t, refusal, &wire)
 	require.EqualValues(t, -32040, wire.Code)
 	require.JSONEq(t, `{"reason":"NOT_FOUND"}`, string(*wire.Data))
@@ -507,7 +507,7 @@ else:
 		chat := "signed-in-" + provider
 		call(methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": chat, "cwd": root, "agentServer": provider}, nil)
 		sub := uuid.NewString()
-		call(methods.ConversationSubscribeV2Method, transportObject{"storeId": store, "conversationId": chat, "subscriptionId": sub, "afterSeq": 0}, nil)
+		call(methods.ConversationSubscribeV2Method, transportObject{"storeId": store, "conversationId": chat, "batchDelivery": true, "subscriptionId": sub, "afterSeq": 0}, nil)
 		call(methods.ConversationActivateSubscriptionMethod, transportObject{"subscriptionId": sub}, nil)
 		call(methods.ConversationSendBlocksMethod, transportObject{"conversationId": chat, "commandId": uuid.NewString(), "dispatch": "start", "text": "hello", "content": []transportObject{{"type": "text", "text": "hello"}}}, nil)
 		for {
@@ -585,7 +585,7 @@ else:
 	subscribe := func(after int64) methods.ConversationSubscriptionV2 {
 		sub := uuid.NewString()
 		var page methods.ConversationSubscriptionV2
-		call(methods.ConversationSubscribeV2Method, transportObject{"storeId": store, "conversationId": "remote", "subscriptionId": sub, "afterSeq": after}, &page)
+		call(methods.ConversationSubscribeV2Method, transportObject{"storeId": store, "conversationId": "remote", "batchDelivery": true, "subscriptionId": sub, "afterSeq": after}, &page)
 		call(methods.ConversationActivateSubscriptionMethod, transportObject{"subscriptionId": sub}, nil)
 		return page
 	}
@@ -761,7 +761,7 @@ func TestPublishedDaemon(t *testing.T) {
 	require.Contains(t, read.Content, "server content")
 	id, sub := uuid.NewString(), uuid.NewString()
 	call(methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": id, "cwd": root, "workspace": root, "agentServer": "fixture"}, nil)
-	call(methods.ConversationSubscribeV2Method, transportObject{"storeId": store, "conversationId": id, "subscriptionId": sub, "afterSeq": 0}, nil)
+	call(methods.ConversationSubscribeV2Method, transportObject{"storeId": store, "conversationId": id, "batchDelivery": true, "subscriptionId": sub, "afterSeq": 0}, nil)
 	call(methods.ConversationActivateSubscriptionMethod, transportObject{"subscriptionId": sub}, nil)
 	const prompt = "fixture hello"
 	call(methods.ConversationSendBlocksMethod, transportObject{"conversationId": id, "commandId": uuid.NewString(), "dispatch": "start", "text": prompt, "content": []transportObject{{"type": "text", "text": prompt}}}, nil)

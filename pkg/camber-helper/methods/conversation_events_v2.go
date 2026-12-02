@@ -2,6 +2,7 @@ package methods
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -33,6 +34,24 @@ type ConversationEventV2 struct {
 type ConversationDeliveryV2 struct {
 	SubscriptionID string              `json:"subscriptionId" format:"uuid"`
 	Event          ConversationEventV2 `json:"event"`
+}
+
+// ConversationBatchV2 is the opted-in didAppend request. OwnedV2Page bounds
+// its event array by encoded bytes and row count before delivery.
+type ConversationBatchV2 struct {
+	SubscriptionID string                `json:"subscriptionId" format:"uuid"`
+	Events         []ConversationEventV2 `json:"events" minItems:"1" maxItems:"128"`
+}
+
+type ConversationBatchAck struct {
+	AppliedSeq int64 `json:"appliedSeq"`
+}
+
+func (b ConversationBatchV2) CheckAck(ack ConversationBatchAck) error {
+	if len(b.Events) == 0 || ack.AppliedSeq != b.Events[len(b.Events)-1].Seq {
+		return errors.New("conversation batch acknowledgement cursor mismatch")
+	}
+	return nil
 }
 
 type ConversationPayloadReference struct {

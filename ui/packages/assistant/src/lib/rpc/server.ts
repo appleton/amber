@@ -116,9 +116,9 @@ export class WebviewRPCServer implements Assistant {
     }
   }
 
-  conversationDidAppend(params: Parameters<Assistant["conversationDidAppend"]>[0]): void {
+  conversationDidAppend(params: Parameters<Assistant["conversationDidAppend"]>[0]) {
     if (!this.conversationStream) throw new Error("Conversation subscription is unavailable");
-    this.conversationStream.conversationDidAppend(params);
+    return this.conversationStream.conversationDidAppend(params);
   }
 
   conversationResyncRequired(params: Parameters<Assistant["conversationResyncRequired"]>[0]): void {

@@ -260,7 +260,7 @@ func (d *OwnedSessions) runCLI(ctx context.Context, params *methods.ControlDispa
 	case "worktrees.create":
 		out, err = s.createWorktree(ctx, a, g)
 	case "worktrees.remove":
-		out, err = s.removeWorktree(ctx, a, g)
+		out, err = d.removeWorktree(ctx, a, g)
 	case "chat.list", "chat.children":
 		out, err = s.list(ctx, a, params.Command == "chat.children", g)
 	case "chat.inspect":

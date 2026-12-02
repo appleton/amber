@@ -125,9 +125,9 @@ describe("client", () => {
         server.route({
           data: { command: "conversationDidAppend", payload: [delivery], requestId },
         });
-      conversationStream.conversationDidAppend.mockImplementationOnce(() =>
-        expect(send).not.toHaveBeenCalled(),
-      );
+      conversationStream.conversationDidAppend.mockImplementationOnce(() => {
+        expect(send).not.toHaveBeenCalled();
+      });
       await append("applied");
       expect(conversationStream.conversationDidAppend).toHaveBeenCalledWith(delivery);
       expect(send).toHaveBeenCalledWith("conversationDidAppend", {

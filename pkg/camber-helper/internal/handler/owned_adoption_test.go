@@ -41,6 +41,26 @@ type transportProbe struct {
 
 func probeTransport(ctx context.Context, stream rpc.ObjectStream) *transportProbe {
 	p := &transportProbe{workspaceChanges: make(chan methods.WorkspaceChangedParams, 32), terminalWrites: make(chan methods.RemoteTerminalDidWriteParams, 128), rows: make(chan methods.ConversationDeliveryV2, 512), legacy: make(chan string, 512), opened: make(chan string, 1), authProgress: make(chan string, 16), agentChanges: make(chan methods.ConversationAgentDidChange, 128)}
+	deliver := func(raw json.RawMessage) (any, error) {
+		var delivery struct {
+			SubscriptionID string
+			Event          methods.ConversationEventV2
+			Events         []methods.ConversationEventV2
+		}
+		if err := json.Unmarshal(raw, &delivery); err != nil {
+			return nil, err
+		}
+		if delivery.Events == nil {
+			p.rows <- methods.ConversationDeliveryV2{SubscriptionID: delivery.SubscriptionID, Event: delivery.Event}
+			return transportObject{}, nil
+		}
+		var seq int64
+		for _, event := range delivery.Events {
+			p.rows <- methods.ConversationDeliveryV2{SubscriptionID: delivery.SubscriptionID, Event: event}
+			seq = event.Seq
+		}
+		return methods.ConversationBatchAck{AppliedSeq: seq}, nil
+	}
 	p.conn = rpc.NewConn(ctx, stream, rpc.HandlerWithError(func(_ context.Context, _ *rpc.Conn, r *rpc.Request) (any, error) {
 		switch r.Method {
 		case methods.ConversationOverviewDidChangeMethod:
@@ -82,11 +102,7 @@ func probeTransport(ctx context.Context, stream rpc.ObjectStream) *transportProb
 				return nil, err
 			}
 			if envelope.Method == methods.ConversationDidAppendMethod {
-				var row methods.ConversationDeliveryV2
-				if err := json.Unmarshal(envelope.Params, &row); err != nil {
-					return nil, err
-				}
-				p.rows <- row
+				return deliver(envelope.Params)
 			} else if envelope.Method == methods.JSONRPCNotifyMethod {
 				var update struct {
 					Message struct {
@@ -102,11 +118,7 @@ func probeTransport(ctx context.Context, stream rpc.ObjectStream) *transportProb
 				}
 			}
 		case methods.ConversationDidAppendMethod:
-			var d methods.ConversationDeliveryV2
-			if err := json.Unmarshal(*r.Params, &d); err != nil {
-				return nil, err
-			}
-			p.rows <- d
+			return deliver(*r.Params)
 		case methods.JSONRPCNotifyMethod, methods.ACPApprovalsDidChangeMethod:
 			p.legacy <- r.Method
 		}

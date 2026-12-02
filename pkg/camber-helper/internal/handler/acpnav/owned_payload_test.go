@@ -48,6 +48,11 @@ func TestOwnedPayloadLargeToolImageAndDelete(t *testing.T) {
 		require.NoError(t, err)
 		require.EqualValues(t, 2, head)
 		require.Len(t, page, 2)
+		for i, ev := range page {
+			_, batch, err := s.OwnedV2BatchPage(ctx, id, int64(i), 128)
+			require.NoError(t, err)
+			require.Equal(t, []methods.ConversationEvent{ev}, batch)
+		}
 		for _, ev := range page {
 			ref, ok := parsePayloadReference(ev.Data)
 			require.True(t, ok)
