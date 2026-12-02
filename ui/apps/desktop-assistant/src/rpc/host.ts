@@ -46,8 +46,8 @@ const WEBVIEW_RESPONSE_EVENT = "camber:desktop:webview-response";
 // back promptly, the webview was reloaded or the bridge message was lost; fail
 // before the native 30-second ACK timeout so it can retry the batch safely.
 const HELPER_NOTIFICATION_WEBVIEW_TIMEOUT_MS = 10_000;
-// Paired subscriptions have a 15s idle allowance between successful payload reads.
-const REMOTE_BATCH_IDLE_MS = 15_000;
+// Owned subscriptions allow 15s between successful payload reads.
+const BATCH_IDLE_MS = 15_000;
 const payloadReads = new Set<(read: ConversationReadPayload) => void>();
 
 // The helper waits 15s for camber/desktopApp/* answers; fail first with a reason.
@@ -1017,15 +1017,14 @@ export class DesktopHost {
             params !== null &&
             typeof params === "object" &&
             "events" in params;
-          const remoteBatch = this.composite && isBatch;
           const ack = await this.callWebview(
             method === "camber/primary/resync"
               ? "conversationResyncRequired"
               : "conversationDidAppend",
             [params],
-            remoteBatch ? REMOTE_BATCH_IDLE_MS : HELPER_NOTIFICATION_WEBVIEW_TIMEOUT_MS,
+            isBatch ? BATCH_IDLE_MS : HELPER_NOTIFICATION_WEBVIEW_TIMEOUT_MS,
             isCurrent,
-            remoteBatch ? (renew) => watchBatchReads(params.events, isCurrent, renew) : undefined,
+            isBatch ? (renew) => watchBatchReads(params.events, isCurrent, renew) : undefined,
           );
           if (isBatch) {
             const events = params.events;

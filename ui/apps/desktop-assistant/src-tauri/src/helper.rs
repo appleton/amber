@@ -338,12 +338,26 @@ pub async fn helper_jsonrpc(
                 "Conversation window has expired",
             ));
         }
-        return helper
+        let result = helper
             .send_request(
                 "camber/primary/request",
                 json!({"endpoint":id,"method":method,"params":params}),
             )
-            .await;
+            .await?;
+        if method == "camber/conversation/readPayload" {
+            if let (Some(conversation), Some(seq), Some(offset), Some(length)) = (
+                params["conversationId"].as_str(),
+                params["eventSeq"].as_u64(),
+                params["offset"].as_u64(),
+                params["length"].as_u64(),
+            ) {
+                let key = (conversation.to_owned(), seq);
+                for reads in helper.batch_reads.lock().unwrap().values_mut() {
+                    reads.record(&id, &key, offset, offset.saturating_add(length));
+                }
+            }
+        }
+        return Ok(result);
     }
     let result = helper.send_request(&method, params).await?;
     if !file_watcher::sync_after_helper_result(&app_handle, &method, &result)
@@ -426,17 +440,19 @@ pub async fn helper_jsonrpc_notification_bridge_ready(
     state.mark_notification_bridge_ready().await;
     let helper = state.helper_when_ready().await?;
     if let Some(channel) = channel {
-        let target = channel.channel_on(window.as_ref().clone());
+        let target = Arc::new(channel.channel_on(window.as_ref().clone()));
         let id = endpoint.unwrap_or_default();
-        if !helper
-            .windows
-            .lock()
-            .unwrap()
-            .bind(window.label(), &id, target)
         {
-            return Err(HelperJsonRpcError::transport(
-                "Conversation window has expired",
-            ));
+            let mut windows = helper.windows.lock().unwrap();
+            if !windows.bind(window.label(), &id, target.clone()) {
+                return Err(HelperJsonRpcError::transport(
+                    "Conversation window has expired",
+                ));
+            }
+            helper.watched_windows.lock().unwrap().insert(
+                window.label().to_owned(),
+                Some((id.clone(), Arc::downgrade(&target))),
+            );
         }
         let attach = helper
             .send_request("camber/primary/attach", json!({"endpoint":id}))
@@ -457,13 +473,19 @@ pub async fn helper_jsonrpc_notification_bridge_ready(
         .fetch_add(1, Ordering::Relaxed)
         .to_string();
     // Install before the await so a concurrent reload immediately fences this generation.
-    let old = helper
-        .windows
-        .lock()
-        .unwrap()
-        .replace(window.label(), id.clone());
     let label = window.label().to_owned();
-    if helper.watched_windows.lock().unwrap().insert(label.clone()) {
+    let (old, first) = {
+        let mut windows = helper.windows.lock().unwrap();
+        let old = windows.replace(&label, id.clone());
+        let first = helper
+            .watched_windows
+            .lock()
+            .unwrap()
+            .insert(label.clone(), None)
+            .is_none();
+        (old, first)
+    };
+    if first {
         let weak = Arc::downgrade(&helper);
         window.on_window_event(move |event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
@@ -954,9 +976,90 @@ struct PendingRequest {
     window_request: bool,
 }
 
+// Each batch gets its own idle clock. Only advancing reads of an event
+// referenced by this batch on its original endpoint can move the clock.
+struct BatchReads {
+    endpoint: String,
+    payloads: HashMap<(String, u64), (u64, u64)>,
+    last_read: Arc<Mutex<tokio::time::Instant>>,
+}
+
+impl BatchReads {
+    fn new(endpoint: &str, events: &[Value]) -> Self {
+        let payloads = events
+            .iter()
+            .filter_map(|row| {
+                let size = row.pointer("/data/payloadRef/size")?.as_u64()?;
+                Some((
+                    (
+                        row["conversationId"].as_str()?.to_owned(),
+                        row["seq"].as_u64()?,
+                    ),
+                    (size, 0),
+                ))
+            })
+            .collect();
+        Self {
+            endpoint: endpoint.to_owned(),
+            payloads,
+            last_read: Arc::new(Mutex::new(tokio::time::Instant::now())),
+        }
+    }
+
+    fn record(&mut self, endpoint: &str, key: &(String, u64), offset: u64, end: u64) {
+        if self.endpoint != endpoint {
+            return;
+        }
+        if let Some((size, through)) = self.payloads.get_mut(key) {
+            let end = end.min(*size);
+            if end > offset && end > *through {
+                *through = end;
+                *self.last_read.lock().unwrap() = tokio::time::Instant::now();
+            }
+        }
+    }
+}
+
+async fn applied_while_reading(
+    mut rx: tokio::sync::oneshot::Receiver<usize>,
+    last_read: Arc<Mutex<tokio::time::Instant>>,
+    idle: Duration,
+) -> Option<usize> {
+    loop {
+        let deadline = *last_read.lock().unwrap() + idle;
+        if let Ok(ack) = tokio::time::timeout_at(deadline, &mut rx).await {
+            return ack.ok();
+        }
+        if *last_read.lock().unwrap() + idle <= tokio::time::Instant::now() {
+            return None;
+        }
+    }
+}
+
+type WindowChannel = tauri::ipc::Channel<Value>;
+type WatchedWindows<T> = HashMap<String, Option<(String, Weak<T>)>>;
+
+// A scoped reset is a control notification. Even when every application-ack
+// slot is occupied, send it on the channel bound to this exact document.
+fn reset_target<T>(
+    windows: &conversation_mode::Windows<Arc<T>>,
+    watched: &WatchedWindows<T>,
+    endpoint: &str,
+) -> Option<Arc<T>> {
+    watched.iter().find_map(|(label, binding)| {
+        let (id, target) = binding.as_ref()?;
+        if id == endpoint && windows.matches(label, endpoint) {
+            target.upgrade()
+        } else {
+            None
+        }
+    })
+}
+
 struct HelperProcess {
-    windows: Mutex<conversation_mode::Windows<tauri::ipc::Channel<Value>>>,
-    watched_windows: Mutex<std::collections::HashSet<String>>,
+    batch_reads: Mutex<HashMap<u64, BatchReads>>,
+    windows: Mutex<conversation_mode::Windows<Arc<WindowChannel>>>,
+    watched_windows: Mutex<WatchedWindows<WindowChannel>>,
     conversation_capability: OnceLock<Value>,
     app_handle: AppHandle,
     child: async_runtime::Mutex<Option<CommandChild>>,
@@ -980,6 +1083,7 @@ impl HelperProcess {
         let (notification_tx, notification_rx) =
             async_runtime::channel(HELPER_NOTIFICATION_QUEUE_CAPACITY);
         let helper = Arc::new(Self {
+            batch_reads: Mutex::default(),
             windows: Mutex::default(),
             watched_windows: Mutex::default(),
             conversation_capability: OnceLock::new(),
@@ -1070,9 +1174,13 @@ impl HelperProcess {
         Ok(())
     }
 
-    async fn deliver_primary(&self, params: &Value) -> Result<Value, HelperJsonRpcError> {
-        let endpoint = params["endpoint"].as_str().unwrap_or_default();
-        let method = params["method"].as_str().unwrap_or_default();
+    async fn deliver_primary(&self, mut envelope: Value) -> Result<Value, HelperJsonRpcError> {
+        let params = envelope
+            .get_mut("params")
+            .map(Value::take)
+            .unwrap_or(Value::Null);
+        let endpoint = envelope["endpoint"].as_str().unwrap_or_default();
+        let method = envelope["method"].as_str().unwrap_or_default();
         if !matches!(
             method,
             "camber/conversation/didAppend"
@@ -1087,37 +1195,69 @@ impl HelperProcess {
             .state::<HelperState>()
             .next_notification_batch_id
             .fetch_add(1, Ordering::Relaxed);
+        let notification = |params: Value| {
+            let mut message = json!({"id":batch,"notifications":[{"method":method}]});
+            message["notifications"][0]["params"] = params;
+            message
+        };
+        if method == "camber/primary/resync" && params["subscriptionId"].is_string() {
+            let target = {
+                let windows = self.windows.lock().unwrap();
+                reset_target(&windows, &self.watched_windows.lock().unwrap(), endpoint)
+            }
+            .ok_or_else(|| HelperJsonRpcError::transport("Conversation window is retired"))?;
+            target
+                .send(notification(params))
+                .map_err(|err| HelperJsonRpcError::transport(err.to_string()))?;
+            return Ok(json!({}));
+        }
+        let events = params["events"]
+            .as_array()
+            .filter(|_| method == "camber/conversation/didAppend");
         let pending = self.windows.lock().unwrap().begin(endpoint, batch);
         let Some((target, rx)) = pending else {
-            self.expire_window(endpoint).await;
+            if events.is_none() {
+                self.expire_window(endpoint).await;
+            }
             return Err(HelperJsonRpcError::transport(
                 "Conversation window is retired or its delivery queue is full",
             ));
         };
-        let emitted = target.send(
-            json!({"id":batch,"notifications":[{"method":method,"params":params["params"]}]}),
-        );
+        let is_batch = events.is_some();
+        let last_seq = events
+            .and_then(|rows| rows.last())
+            .map(|row| row["seq"].clone());
+        let last_read = events.map(|events| {
+            let reads = BatchReads::new(endpoint, events);
+            let clock = reads.last_read.clone();
+            if !reads.payloads.is_empty() {
+                self.batch_reads.lock().unwrap().insert(batch, reads);
+            }
+            clock
+        });
+        let emitted = target.send(notification(params));
         let prefix = if emitted.is_ok() {
-            conversation_mode::applied(rx, Duration::from_secs(12)).await
+            if let Some(clock) = last_read {
+                applied_while_reading(rx, clock, Duration::from_secs(15)).await
+            } else {
+                conversation_mode::applied(rx, Duration::from_secs(12)).await
+            }
         } else {
             None
         };
+        self.batch_reads.lock().unwrap().remove(&batch);
         self.windows.lock().unwrap().finish(batch);
-        let events = params["params"]["events"].as_array();
         if prefix == Some(1) {
-            if let Some(last) = events.and_then(|events| events.last()) {
-                Ok(json!({"appliedSeq":last["seq"]}))
+            if let Some(seq) = last_seq {
+                Ok(json!({"appliedSeq":seq}))
             } else {
                 Ok(json!({}))
             }
-        } else if prefix.is_some() && events.is_some() {
+        } else if is_batch {
             Err(HelperJsonRpcError::transport(
                 "Conversation batch was not applied",
             ))
         } else {
-            // The application cursor is uncertain. Fence this generation
-            // before acknowledging failure so delayed callbacks cannot attach
-            // to a replacement subscription with the same ID.
             self.expire_window(endpoint).await;
             Err(HelperJsonRpcError::transport(
                 "Conversation delivery was not acknowledged",
@@ -1592,12 +1732,12 @@ async fn read_events(helper: Arc<HelperProcess>, mut rx: async_runtime::Receiver
         match event {
             CommandEvent::Stdout(bytes) => match framer.push(&bytes) {
                 Ok(messages) => {
-                    for message in messages {
+                    for mut message in messages {
                         if message["method"] == "camber/primary/deliver" {
                             if let Some(id) = message.get("id").cloned() {
                                 let helper = helper.clone();
                                 async_runtime::spawn(async move {
-                                    match helper.deliver_primary(&message["params"]).await {
+                                    match helper.deliver_primary(message["params"].take()).await {
                                         Ok(value) => {
                                             let _ = helper.send_response(id, value).await;
                                         }
@@ -2123,33 +2263,83 @@ mod tests {
     }
 
     #[test]
+    fn primary_batch_waits_for_advancing_reads_only() {
+        async_runtime::block_on(async {
+            let mut windows = conversation_mode::Windows::default();
+            windows.replace("editor", "one".into());
+            assert!(windows.bind("editor", "one", "editor"));
+            let mut reads = BatchReads::new(
+                "one",
+                &[json!({"conversationId":"a","seq":2,"data":{"payloadRef":{"size":40}}})],
+            );
+            let (_, rx) = windows.begin("one", 1).unwrap();
+            let idle = Duration::from_millis(300);
+            let waiting = tokio::spawn(applied_while_reading(rx, reads.last_read.clone(), idle));
+            let key = ("a".into(), 2);
+            for offset in [0, 10, 20] {
+                tokio::time::sleep(Duration::from_millis(140)).await;
+                reads.record("one", &key, offset, offset + 10);
+            }
+            let last = *reads.last_read.lock().unwrap();
+            reads.record("one", &key, 20, 30);
+            reads.record("two", &key, 30, 40);
+            reads.record("one", &("b".into(), 2), 0, 10);
+            assert_eq!(*reads.last_read.lock().unwrap(), last);
+            windows.ack("editor", "one", 1, 1);
+            assert_eq!(waiting.await.unwrap(), Some(1));
+        });
+    }
+
+    #[test]
+    fn scoped_reset_can_reach_a_full_window_but_not_a_replacement() {
+        let mut windows = conversation_mode::Windows::default();
+        windows.replace("editor", "one".into());
+        let target = Arc::new("channel");
+        let watched = HashMap::from([(
+            "editor".into(),
+            Some(("one".into(), Arc::downgrade(&target))),
+        )]);
+        assert!(windows.bind("editor", "one", target.clone()));
+        for id in 0..HELPER_NOTIFICATION_QUEUE_CAPACITY as u64 {
+            assert!(windows.begin("one", id).is_some());
+        }
+        assert!(windows.begin("one", u64::MAX).is_none());
+        assert_eq!(reset_target(&windows, &watched, "one"), Some(target));
+        windows.replace("editor", "replacement".into());
+        assert!(reset_target(&windows, &watched, "one").is_none());
+        assert!(reset_target(&windows, &watched, "replacement").is_none());
+    }
+
+    #[test]
     fn owned_timeout_releases_only_the_stalled_delivery() {
         async_runtime::block_on(async {
             let mut windows = conversation_mode::Windows::default();
             windows.replace("a", "one".into());
             assert!(windows.bind("a", "one", "a"));
-            windows.replace("b", "two".into());
-            assert!(windows.bind("b", "two", "b"));
             let (_, slow) = windows.begin("one", 1).unwrap();
-            let (_, fast) = windows.begin("two", 2).unwrap();
-            windows.ack("b", "two", 2, 1);
+            let (_, fast) = windows.begin("one", 2).unwrap();
+            windows.ack("a", "one", 2, 1);
             assert_eq!(
                 conversation_mode::applied(fast, Duration::ZERO).await,
                 Some(1)
             );
             assert_eq!(
-                conversation_mode::applied(slow, Duration::from_millis(1)).await,
+                applied_while_reading(
+                    slow,
+                    Arc::new(Mutex::new(tokio::time::Instant::now())),
+                    Duration::from_millis(1)
+                )
+                .await,
                 None
             );
             windows.finish(1);
-            assert_eq!(windows.retire("one"), Some("a"));
+            let (_, mut next) = windows.begin("one", 3).unwrap();
             windows.ack("a", "one", 1, 1);
-            assert!(windows.begin("one", 3).is_none());
-            assert!(windows.matches("b", "two"));
-            windows.replace("a", "fresh".into());
-            assert!(windows.bind("a", "fresh", "a"));
-            let (_, next) = windows.begin("fresh", 3).unwrap();
-            windows.ack("a", "fresh", 3, 1);
+            assert_eq!(
+                next.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+            );
+            windows.ack("a", "one", 3, 1);
             assert_eq!(
                 conversation_mode::applied(next, Duration::ZERO).await,
                 Some(1)

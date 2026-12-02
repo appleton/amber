@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -248,4 +249,59 @@ func primaryPairedSocket(t *testing.T) *websocket.Conn {
 	t.Cleanup(func() { conn.Close() })
 	require.NoError(t, conn.SetReadDeadline(time.Now().Add(3*time.Second)))
 	return conn
+}
+
+// The native peer enforces the idle deadline as it serves chunk reads.
+func TestPrimaryBatchCanOutliveWholeCallDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		streams := NewPrimaryConversationStreams(t.Context())
+		reset := make(chan string, 2)
+		call := func(ctx context.Context, _ string, params, result any) error {
+			body := params.(map[string]any)["params"]
+			if p, ok := body.(methods.ConversationUnsubscribe); ok {
+				reset <- p.SubscriptionID
+				return nil
+			}
+			batch := body.(methods.ConversationBatchV2)
+			switch batch.SubscriptionID {
+			case "stalled":
+				time.Sleep(15 * time.Second)
+				return context.DeadlineExceeded
+			case "slow":
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(24 * time.Second):
+				}
+			}
+			result.(*methods.ConversationBatchAck).AppliedSeq = 1
+			return nil
+		}
+		_, _, _, err := streams.Handle(&glsp.Context{Method: primaryPrefix + "attach", Params: []byte(`{"endpoint":"editor"}`), Call: call}, nil)
+		require.NoError(t, err)
+		activate := func(id string) <-chan error {
+			t.Helper()
+			applied := make(chan error, 1)
+			worker := func(_ context.Context, send func(string, any) error) error {
+				batch := methods.ConversationBatchV2{
+					SubscriptionID: id,
+					Events:         []methods.ConversationEventV2{{ConversationEvent: methods.ConversationEvent{ConversationID: id, Seq: 1}}},
+				}
+				err := send(methods.ConversationDidAppendMethod, batch)
+				applied <- err
+				return err
+			}
+			require.NoError(t, streams.StageV2("window/editor", "1", id, worker))
+			require.NoError(t, streams.Activate("window/editor", id))
+			return applied
+		}
+		slow := activate("slow")
+		stalled := activate("stalled")
+		require.NoError(t, <-activate("other"))
+		require.ErrorIs(t, <-stalled, context.DeadlineExceeded)
+		require.Equal(t, "stalled", <-reset)
+		require.NoError(t, <-slow)
+		synctest.Wait()
+		assert.Empty(t, reset)
+	})
 }

@@ -128,17 +128,18 @@ func (r *PrimaryConversationStreams) Activate(origin, subscriptionID string) err
 			if err := s.ctx.Err(); err != nil {
 				return err
 			}
-			// Stop waits for the applied acknowledgement of an in-flight row.
-			write, cancel := context.WithTimeout(e.ctx, 15*time.Second)
-			defer cancel()
 			envelope := map[string]any{"endpoint": e.id, "method": method, "params": params}
 			if batch, ok := params.(methods.ConversationBatchV2); ok {
 				var ack methods.ConversationBatchAck
-				if err := e.call(write, primaryPrefix+"deliver", envelope, &ack); err != nil {
+				// The native bridge enforces a per-batch idle deadline as it
+				// serves payload reads. Retirement cancels this generation's call.
+				if err := e.call(s.ctx, primaryPrefix+"deliver", envelope, &ack); err != nil {
 					return err
 				}
 				return batch.CheckAck(ack)
 			}
+			write, cancel := context.WithTimeout(e.ctx, 15*time.Second)
+			defer cancel()
 			return e.call(write, primaryPrefix+"deliver", envelope, &methods.ConversationEmpty{})
 		}
 		err := s.worker(s.ctx, deliver)
@@ -155,7 +156,7 @@ func (r *PrimaryConversationStreams) Activate(origin, subscriptionID string) err
 	return nil
 }
 
-// Stop fences new deliveries and waits for the last in-flight acknowledgement.
+// Stop cancels the current generation and waits for its worker to exit.
 func (r *PrimaryConversationStreams) Stop(origin, subscriptionID string) {
 	r.mu.Lock()
 	e := r.endpoints[origin]
