@@ -54,14 +54,18 @@ func (h *CamberHandler) workspaceFolderPaths() []string {
 	return workspacePaths
 }
 
-// skillRoots lists Claude-compatible roots alongside camber ones because the
+// skillRoots lists the shared ~/.agents root (where `camber skill setup`
+// installs by default) and Claude-compatible roots alongside camber ones because the
 // assistant ships Claude agents whose skills live under `.claude`. Within each
 // level the Claude root comes first so a camber skill wins a name collision,
 // and user roots come before workspace roots so workspace skills win overall.
 func skillRoots(homeDir, configDir string, workspacePaths []string) []skillRoot {
-	roots := make([]skillRoot, 0, 3*len(workspacePaths)+3)
+	roots := make([]skillRoot, 0, 3*len(workspacePaths)+4)
 	if homeDir != "" {
 		roots = append(roots, skillRoot{
+			dir:      filepath.Join(homeDir, ".agents", "skills"),
+			location: "user",
+		}, skillRoot{
 			dir:      filepath.Join(homeDir, ".claude", "skills"),
 			location: "user",
 		})
@@ -111,12 +115,8 @@ func discoverSkills(roots []skillRoot) []SkillSummary {
 			continue
 		}
 		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
 			dirPath := filepath.Join(root.dir, entry.Name())
-			dirInfo, err := os.Lstat(dirPath)
-			if err != nil || !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 {
+			if !isSkillDirectory(root, dirPath) {
 				continue
 			}
 			frontmatter, ok := readSkillFrontmatter(filepath.Join(dirPath, "SKILL.md"))
@@ -140,6 +140,28 @@ func discoverSkills(roots []skillRoot) []SkillSummary {
 		return strings.ToLower(skills[i].Name) < strings.ToLower(skills[j].Name)
 	})
 	return skills
+}
+
+// isSkillDirectory accepts a symlinked skill directory only in user roots,
+// which the user controls (a common setup links a skills repository into each
+// agent's folder). Workspace roots come from repositories, so a link there
+// could point anywhere on disk and is still rejected. SKILL.md itself must be
+// a regular file in either case.
+func isSkillDirectory(root skillRoot, dirPath string) bool {
+	info, err := os.Lstat(dirPath)
+	if err != nil {
+		return false
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		if root.location != "user" {
+			return false
+		}
+		info, err = os.Stat(dirPath)
+		if err != nil {
+			return false
+		}
+	}
+	return info.IsDir()
 }
 
 func readSkillFrontmatter(path string) (skillFrontmatter, bool) {
