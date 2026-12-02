@@ -69,7 +69,7 @@ export class SessionProjection {
   modes = $state.raw<SessionModeState | null>(null);
   availableCommands = $state.raw<AvailableCommand[]>([]);
   readOnly = $state(false);
-  supportsSteer: boolean | undefined;
+  supportsSteer = $state<boolean | undefined>(undefined);
   restoredWithoutHistory = $state(false);
   historyReloadPending = $state(false);
   lastStateSeq = 0;

@@ -174,16 +174,13 @@ export class ACPChatSessionScopeWriter {
   get isSending() {
     return this.session?.isSending ?? false;
   }
-  // A turn started on ANOTHER connected surface (phone prompting while the
-  // desktop watches, or vice versa) is invisible to the local prompt
-  // lifecycle: isPrompting only tracks prompts sent from this surface. The
-  // helper marks the conversation working for the whole turn and broadcasts
-  // it to every surface via camber/acpNav/didChange, so that pushed live
-  // status is the only signal that a remote-origin turn is in flight.
+  // The session log tracks remote-origin turns. Navigation status can show
+  // activity before the session stream is ready.
   get isRemoteWorking() {
-    if (this.isPrompting || this.isSending) return false;
+    if (this.isPrompting) return false;
     return Boolean(
-      this.session?.isRemoteWorking || this.activeConversationSummary?.liveStatus?.working,
+      this.session?.isRemoteWorking ||
+        (!this.isSending && this.activeConversationSummary?.liveStatus?.working),
     );
   }
   private get localActiveTurnStartIndex(): number | null {
@@ -230,16 +227,10 @@ export class ACPChatSessionScopeWriter {
     return this.session?.sessionInfo?.readOnly ?? false;
   }
   get canEnqueuePrompt() {
-    const session = this.session;
-    return Boolean(session?.isPromptActive && !this.isReadOnly);
+    return this.session?.canEnqueuePrompt ?? false;
   }
   get canSteerPrompt() {
-    const session = this.session;
-    return Boolean(
-      session?.isPromptActive &&
-        !this.isReadOnly &&
-        this.repo.agents.supportsSteering(session.agentServer),
-    );
+    return this.session?.canSteerPrompt ?? false;
   }
   get events() {
     return this.session?.events ?? [];

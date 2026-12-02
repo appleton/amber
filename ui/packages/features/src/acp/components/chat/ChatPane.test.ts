@@ -2531,6 +2531,12 @@ function makeSessionRepo(overrides: Record<string, any> = {}): any {
     get isPromptActive() {
       return repo.isPrompting;
     },
+    get canEnqueuePrompt() {
+      return repo.isPrompting && !repo.isReadOnly;
+    },
+    get canSteerPrompt() {
+      return repo.isPrompting && !repo.isReadOnly && repo.agents.supportsSteering();
+    },
     get isSending() {
       return repo.isSending;
     },

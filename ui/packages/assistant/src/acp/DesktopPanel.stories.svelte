@@ -2,6 +2,7 @@
   import { defineMeta } from "@storybook/addon-svelte-csf";
   import { expect, waitFor } from "storybook/test";
   import DesktopPanel from "./DesktopPanel.svelte";
+  import type { ComponentProps } from "svelte";
   import type { RPCError } from "@camber/rpc/generics";
 
   const { Story } = defineMeta({
@@ -27,7 +28,17 @@
   });
 
   // Create mock RPC handlers for Storybook
-  function createMockHostRequestHandler() {
+  function createMockHostRequestHandler(cliTurn = false) {
+    const cliId = "cli-conversation";
+    const turnId = "cli-turn";
+    const binding = {
+      agentServer: "poolside",
+      legId: "leg",
+      sessionId: "cli-session",
+      cwd: "/",
+      workingDirectories: ["/"],
+    };
+    const title = "CLI fixture conversation";
     const subscriptions = new Map<string, string>();
     let seq = 0;
     const agentState = {
@@ -38,9 +49,43 @@
       modes: null,
       authMethods: [],
       availableCommands: [],
-      capabilities: { mcp: false, steer: false, goal: false, rename: false, delete: false },
+      capabilities: { mcp: false, steer: cliTurn, goal: false, rename: false, delete: false },
     };
-    const conversations = new Map<string, object>();
+    const conversations = cliTurn
+      ? [
+          {
+            ...binding,
+            id: cliId,
+            title,
+            workspacePath: "CHAT",
+            updatedAt: new Date().toISOString(),
+            active: true,
+          },
+        ]
+      : [];
+    const makeEvent = (conversationId: string, kind: string, data: unknown) => ({
+      conversationId,
+      seq: ++seq,
+      at: new Date().toISOString(),
+      kind,
+      data,
+    });
+    function append(conversationId: string, kind: string, data: unknown) {
+      const event = makeEvent(conversationId, kind, data);
+      for (const [subscriptionId, id] of subscriptions) {
+        if (id !== conversationId) continue;
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: {
+              command: "conversationDidAppend",
+              payload: [{ subscriptionId, event }],
+              requestId: crypto.randomUUID(),
+            },
+          }),
+        );
+      }
+      return event.seq;
+    }
     return async (method: string, args: any) => {
       console.log("📞 RPC Call:", method, args);
 
@@ -70,6 +115,11 @@
               selectedCode: "console.log",
             },
           };
+        case "showDesktopContextMenu":
+          await expect(args[0].items).toEqual(
+            expect.arrayContaining([expect.objectContaining({ label: "Steer" })]),
+          );
+          return "interrupt-and-send-now";
         case "jsonrpc":
           if (args[0].startsWith("camber/acp/"))
             throw new Error("Owned shell requested " + args[0]);
@@ -81,7 +131,7 @@
               return agentState;
             case "camber/conversation/open":
               return {
-                binding: null,
+                binding: cliTurn && args[1].conversationId === cliId ? binding : null,
                 readOnly: false,
                 revision: 0,
                 state: {
@@ -94,7 +144,28 @@
             case "camber/conversation/subscribeV2": {
               const { conversationId, subscriptionId } = args[1];
               subscriptions.set(subscriptionId, conversationId);
-              return { storeId: "fixture", subscriptionId, headSeq: 0, revision: 1, events: [] };
+              const events =
+                cliTurn && conversationId === cliId && !seq
+                  ? [
+                      makeEvent(cliId, "sessionBound", binding),
+                      makeEvent(cliId, "turnStarted", { turnId }),
+                      makeEvent(cliId, "userMessage", {
+                        turnId,
+                        commandId: "cli",
+                        messageId: "cli",
+                        dispatch: "start",
+                        text: "Started from CLI",
+                        content: [{ type: "text", text: "Started from CLI" }],
+                      }),
+                    ]
+                  : [];
+              return {
+                storeId: "fixture",
+                subscriptionId,
+                headSeq: events.at(-1)?.seq ?? args[1].afterSeq,
+                revision: 1,
+                events,
+              };
             }
             case "camber/conversation/activateSubscription":
             case "camber/conversation/setPresence":
@@ -103,8 +174,37 @@
               subscriptions.delete(args[1].subscriptionId);
               return {};
             case "camber/conversation/sendBlocks": {
-              const { conversationId, commandId, text, content } = args[1];
-              const turnId = "first";
+              const { conversationId, commandId, text, content, dispatch } = args[1];
+              if (cliTurn) {
+                expect(conversationId).toBe(cliId);
+                expect(dispatch).toBe(text === "Queue from desktop" ? "queue" : "steer");
+                if (dispatch === "steer") {
+                  expect(args[1].turnId).toBe(turnId);
+                  return {
+                    commandId,
+                    seq: append(cliId, "userMessage", {
+                      turnId,
+                      commandId,
+                      messageId: commandId,
+                      dispatch,
+                      text,
+                      content,
+                    }),
+                  };
+                }
+                return {
+                  commandId,
+                  seq: append(cliId, "queueChanged", {
+                    action: "added",
+                    commandId,
+                    itemId: commandId,
+                    text,
+                    content,
+                    revision: 1,
+                  }),
+                };
+              }
+              const localTurnId = "first";
               for (const [kind, data] of [
                 [
                   "sessionBound",
@@ -116,41 +216,43 @@
                     workingDirectories: ["/"],
                   },
                 ],
-                ["turnStarted", { turnId }],
+                ["turnStarted", { turnId: localTurnId }],
                 [
                   "userMessage",
-                  { turnId, commandId, dispatch: "start", text, content, messageId: commandId },
+                  {
+                    turnId: localTurnId,
+                    commandId,
+                    dispatch: "start",
+                    text,
+                    content,
+                    messageId: commandId,
+                  },
                 ],
-                ["turnEnded", { turnId, status: "completed" }],
+                ["turnEnded", { turnId: localTurnId, status: "completed" }],
               ]) {
-                const event = {
-                  conversationId,
-                  seq: ++seq,
-                  at: new Date().toISOString(),
-                  kind,
-                  data,
-                };
-                for (const [subscriptionId, id] of subscriptions)
-                  if (id === conversationId)
-                    window.dispatchEvent(
-                      new MessageEvent("message", {
-                        data: {
-                          command: "conversationDidAppend",
-                          payload: [{ subscriptionId, event }],
-                          requestId: crypto.randomUUID(),
-                        },
-                      }),
-                    );
+                append(conversationId, kind as string, data);
               }
               return { commandId, seq };
             }
+            case "camber/conversation/cancelTurn": {
+              const { conversationId, commandId, queuePolicy } = args[1];
+              expect(conversationId).toBe(cliId);
+              expect(args[1].turnId).toBe(turnId);
+              expect(queuePolicy).toBe("drain");
+              return {
+                commandId,
+                seq: append(cliId, "turnEnded", { turnId, status: "cancelled" }),
+              };
+            }
             case "camber/acpNav/list":
-              return { projects: [], conversations: [...conversations.values()] };
+              return { projects: [], conversations };
             case "camber/acpNav/listAgentServers":
               return {
                 defaultAgentServer: "poolside",
                 agentServers: { poolside: { type: "custom", command: "fixture" } },
               };
+            case "camber/acpNav/createChat":
+              return { path: "/" };
             case "camber/acpNav/getConfigCache":
               return {};
             case "camber/getUserConfig":
@@ -209,6 +311,51 @@
       },
     },
   };
+  function cliTurnArgs(
+    desktopSteerWithEnter: boolean,
+  ): Partial<ComponentProps<typeof DesktopPanel>> {
+    const environment = {
+      ...mockInitialState.environment,
+      assistantHost: "desktop",
+      operatingSystem: "darwin",
+      desktopSteerWithEnter,
+    };
+    return {
+      rpcHostRequestHandler: createMockHostRequestHandler(true),
+      rpcWebViewResponseHandler: createMockWebViewResponseHandler(),
+      webviewRpcListener: createMockWebviewRpcListener(),
+      initialState: { ...mockInitialState, environment },
+      conversationCapability: { mode: "owned", protocolVersion: 2, storeId: "fixture" },
+    };
+  }
+
+  const playCliTurn =
+    (desktopSteerWithEnter: boolean): NonNullable<ComponentProps<typeof Story>["play"]> =>
+    async ({ canvas, userEvent }) => {
+      await userEvent.click(await canvas.findByText("CLI fixture conversation"));
+      await expect(await canvas.findByText("Started from CLI")).toBeVisible();
+      const editor = await canvas.findByTestId("prompt-input");
+      const text = desktopSteerWithEnter ? "Steer from desktop" : "Queue from desktop";
+      await userEvent.type(editor, text);
+      const submit = await canvas.findByRole("button", {
+        name: desktopSteerWithEnter ? "Steer" : "Enqueue",
+      });
+      await expect(submit).toBeEnabled();
+      await userEvent.keyboard("{Enter}");
+      await expect(await canvas.findByText(text, { selector: ".user-bubble *" })).toBeVisible();
+
+      if (!desktopSteerWithEnter) {
+        await userEvent.type(editor, "Steer with menu");
+        const enqueue = await canvas.findByRole("button", { name: "Enqueue" });
+        await userEvent.pointer({ target: enqueue, keys: "[MouseRight]" });
+        await expect(
+          await canvas.findByText("Steer with menu", { selector: ".user-bubble *" }),
+        ).toBeVisible();
+      }
+
+      await userEvent.click(canvas.getByRole("button", { name: "Stop" }));
+      await waitFor(() => expect(canvas.queryByRole("button", { name: "Stop" })).toBeNull());
+    };
 </script>
 
 <Story
@@ -231,4 +378,15 @@
     initialState: mockInitialState,
     conversationCapability: { mode: "owned", protocolVersion: 2, storeId: "fixture" },
   }}
+/>
+
+<Story
+  name="Queue and steer during a CLI turn"
+  args={cliTurnArgs(false)}
+  play={playCliTurn(false)}
+/>
+<Story
+  name="Steer with Enter during a CLI turn"
+  args={cliTurnArgs(true)}
+  play={playCliTurn(true)}
 />

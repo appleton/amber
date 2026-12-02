@@ -235,6 +235,10 @@ describe("owned repository and pane", () => {
         const session = f.repo.getSessionByConversationId("a")!;
         const transitions: { state: string; seq: number }[] = [];
         const sample = () => {
+          if (!session.stream.ready) {
+            expect(f.scope.canEnqueuePrompt).toBe(false);
+            expect(f.scope.canSteerPrompt).toBe(false);
+          }
           // Prompt renders Stop for an active turn even while setup disables Send.
           const state =
             f.scope.isPrompting || f.scope.isRemoteWorking
@@ -258,6 +262,7 @@ describe("owned repository and pane", () => {
         await caughtUp;
         await opening;
         sample();
+        expect(f.scope.canEnqueuePrompt).toBe(running);
         expect(f.methods.readPayload).toHaveBeenCalledTimes(150);
         expect(transitions).toEqual([
           { state: "loading", seq: 0 },
@@ -487,6 +492,9 @@ describe("owned repository and pane", () => {
     f.append("turnStarted", { turnId: "turn" });
     f.message("first", "first");
     await vi.waitFor(() => expect(f.scope.isRemoteWorking).toBe(true));
+    expect(f.scope.isPrompting).toBe(false);
+    expect(f.scope.canEnqueuePrompt).toBe(true);
+    expect(f.scope.canSteerPrompt).toBe(true);
     f.methods.sendBlocks.mockImplementation(async (p) => {
       const seq =
         p.dispatch === "queue"
@@ -526,6 +534,42 @@ describe("owned repository and pane", () => {
     f.append("turnEnded", { turnId: "turn", status: "cancelled" });
     await vi.waitFor(() => expect(f.scope.isRemoteWorking).toBe(false));
     f.repo.dispose();
+  });
+
+  it("keeps a running turn non-writable in inspection mode", async () => {
+    const f = fixture();
+    try {
+      f.append("turnStarted", { turnId: "turn" });
+      await f.repo.loadSessionRecord("session-a", "/repo", { conversationId: "a" }, "codex", {
+        readOnlyInspection: true,
+      });
+      expect(f.scope.isRemoteWorking).toBe(true);
+      expect(f.scope.canEnqueuePrompt).toBe(false);
+      expect(f.scope.canSteerPrompt).toBe(false);
+    } finally {
+      f.repo.dispose();
+    }
+  });
+
+  it("allows queueing without advertising steering when the session cannot steer", async () => {
+    const f = fixture();
+    try {
+      const session = (await f.open())!;
+      const seq = f.append("sessionState", {
+        legId: f.binding.legId,
+        loadState: "ready",
+        historyState: "ready",
+        readOnly: false,
+        capabilities: { steer: false },
+      });
+      await session.stream.waitFor(() => session.stream.cursor >= seq);
+      const start = f.append("turnStarted", { turnId: "turn" });
+      await session.stream.waitFor(() => session.stream.cursor >= start);
+      expect(f.scope.canEnqueuePrompt).toBe(true);
+      expect(f.scope.canSteerPrompt).toBe(false);
+    } finally {
+      f.repo.dispose();
+    }
   });
 
   it("replays an interrupted turn and explicitly retries the original message without a second echo", async () => {

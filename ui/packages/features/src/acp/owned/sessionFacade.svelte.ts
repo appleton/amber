@@ -77,7 +77,7 @@ export interface SessionServices {
 export class OwnedChatSession implements PublicSession {
   readonly stream: SessionStream;
   model = $state.raw(new SessionProjection());
-  private staging: SessionProjection | null = null;
+  private staging = $state.raw<SessionProjection | null>(null);
   private visible = false;
   private suspended = false;
   private transcriptVisible = true;
@@ -540,6 +540,23 @@ export class OwnedChatSession implements PublicSession {
   get isPrompting() {
     return this.turnOwner === "local";
   }
+  get canEnqueuePrompt() {
+    return (
+      this.stream.ready &&
+      this.turnOwner !== null &&
+      this.model.activeTurnId !== null &&
+      !this.staging &&
+      !this.model.readOnly &&
+      !this.model.historyFailure &&
+      this.intent !== "inspect"
+    );
+  }
+  get canSteerPrompt() {
+    return (
+      this.canEnqueuePrompt &&
+      (this.model.supportsSteer ?? this.services.agents.supportsSteering(this.agentServer))
+    );
+  }
   get handoffTargetAgentServer() {
     return this.handoffBusy;
   }
@@ -944,7 +961,7 @@ export class OwnedChatSession implements PublicSession {
     }
   }
   enqueuePrompt(p: ACPQueuedPrompt) {
-    if (!this.model.activeTurnId || this.model.readOnly) throw new Error("Cannot enqueue prompt");
+    if (!this.canEnqueuePrompt) throw new Error("Cannot enqueue prompt");
     this.clearPromptSuggestion();
     void this.sendBusy("queue", p);
   }
@@ -1003,7 +1020,7 @@ export class OwnedChatSession implements PublicSession {
     });
   }
   sendQueuedPrompt(id?: string) {
-    if (this.isPromptActive || this.isSending || this.model.readOnly)
+    if (this.model.activeTurnId || this.isPromptActive || this.isSending || this.model.readOnly)
       throw new Error("Cannot send queued prompt while the session is busy");
     void this.updateQueue(id, "dispatch", "idle");
   }

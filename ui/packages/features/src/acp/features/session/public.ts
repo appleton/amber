@@ -65,6 +65,8 @@ export interface PublicSession {
   setupStatus: string | null;
   isPromptActive: boolean;
   isPrompting: boolean;
+  readonly canEnqueuePrompt: boolean;
+  readonly canSteerPrompt: boolean;
   readonly waitingAfterInteraction?: boolean;
   isSending: boolean;
   restoredWithoutHistory: boolean;

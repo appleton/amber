@@ -157,11 +157,7 @@
       submitDisabled ||
         localModelMissing ||
         chatSession.isSessionSetupPending ||
-        (chatSession.isPrompting && !chatSession.canEnqueuePrompt) ||
-        // A turn started on another surface is running: sending would be
-        // rejected by the helper (one turn per conversation), and the local
-        // enqueue machinery can't flush after a turn it didn't start.
-        chatSession.isRemoteWorking,
+        (isTurnActive && !chatSession.canEnqueuePrompt),
     ),
   );
   let prompt: Prompt.Root;
@@ -256,7 +252,7 @@
   });
 
   async function sendPrompt(value: string, { sendNow = false } = {}): Promise<void> {
-    if (chatSession.isSessionSetupPending) return;
+    if (resolvedSubmitDisabled) return;
     const content = promptContent(value);
     clearDraftSidebarPreview();
     const conversationId = chatSession.pendingConversationId ?? chatSession.conversationId;
@@ -272,7 +268,7 @@
     contextRepo.reset();
     pastedAttachments?.clear();
     onSubmit?.(value);
-    if (chatSession.isPrompting) {
+    if (isTurnActive) {
       if (sendNow && chatSession.canSteerPrompt) {
         await chatSession.steerPrompt(value, content);
         return;

@@ -1242,10 +1242,11 @@
       void chatSession.steerQueuedPrompt(id);
       return;
     }
-    if (!chatSession.isPrompting) {
+    if (!isTurnActive) {
       chatSession.sendQueuedPrompt(id);
       return;
     }
+    if (!chatSession.canEnqueuePrompt) return;
     chatSession.prioritizeQueuedPrompt(id);
     onInterrupt();
   }
@@ -2044,7 +2045,7 @@
                           content={queuedPrompt.content}
                           position={index + 1}
                           total={chatSession.queuedPrompts.length}
-                          turnActive={chatSession.isPrompting}
+                          turnActive={isTurnActive}
                           steeringAvailable={chatSession.canSteerPrompt}
                           onCancel={() => chatSession.clearQueuedPrompt(queuedPrompt.id)}
                           onSendNow={() => onSendQueuedNow(queuedPrompt.id)}

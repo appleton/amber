@@ -91,6 +91,8 @@ describe("ACPChatSessionScopeWriter", () => {
 
     // A turn is running for this conversation but was not started here.
     expect(scope.isRemoteWorking).toBe(true);
+    expect(scope.canEnqueuePrompt).toBe(false);
+    expect(scope.canSteerPrompt).toBe(false);
 
     // A locally-initiated turn is not "remote": the local prompt lifecycle
     // owns the affordances.
@@ -356,28 +358,6 @@ describe("ACPChatSessionScopeWriter", () => {
     );
 
     expect(scope.subagents.referenceForKey("codex:thread-1")?.status).toBe("running");
-  });
-
-  it("offers steering only for an active writable session with a supported transport", () => {
-    const session = {
-      ...mockSession("conversation:1", () => {}),
-      sessionId: "session-1",
-      isPrompting: true,
-      isPromptActive: true,
-      sessionInfo: { readOnly: false },
-    };
-    const repo = mockRepo(session);
-    repo.agents.supportsSteering = vi.fn(() => true);
-    const scope = new ACPChatSessionScopeWriter(repo, () => "conversation:1");
-
-    expect(scope.canSteerPrompt).toBe(true);
-    expect(repo.agents.supportsSteering).toHaveBeenCalledWith("poolside");
-    session.sessionInfo.readOnly = true;
-    expect(scope.canSteerPrompt).toBe(false);
-    session.sessionInfo.readOnly = false;
-    session.isPrompting = false;
-    session.isPromptActive = false;
-    expect(scope.canSteerPrompt).toBe(false);
   });
 });
 
