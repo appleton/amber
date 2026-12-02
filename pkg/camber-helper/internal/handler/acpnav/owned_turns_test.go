@@ -278,3 +278,217 @@ func TestImportedPromptBoundaryKeepsSpanningMessage(t *testing.T) {
 		return nil
 	}))
 }
+
+func TestTurnBoundaryReplay(t *testing.T) {
+	for _, tc := range []string{"message", "external message", "step", "child message", "child tool", "queue", "settled placements", "plan", "excerpt", "leg", "rebase"} {
+		t.Run(tc, func(t *testing.T) {
+			s := projectionServer(t)
+			seedOwnedRow(t, s, "chat")
+			require.NoError(t, s.EnrollOwned(t.Context(), "chat", nil))
+			require.NoError(t, s.OwnedWrite(t.Context(), "chat", func(tx *OwnedTx) error {
+				add := func(kind string, data string) int64 {
+					seq, err := tx.Append(kind, json.RawMessage(data))
+					require.NoError(t, err)
+					return seq
+				}
+				acp := func(update string) int64 {
+					return add("acp", `{"method":"session/update","params":{"update":`+update+`}}`)
+				}
+				add("turnStarted", `{"turnId":"0"}`)
+				add("turnEnded", `{"turnId":"0"}`)
+				prior := add("turnStarted", `{"turnId":"1"}`)
+				msg := `{"sessionUpdate":"agent_message_chunk","messageId":"m","content":{"type":"text","text":"a"}}`
+				if tc == "step" {
+					msg = strings.Replace(msg, `"messageId":"m"`, `"_meta":{"camber/step_id":"m"}`, 1)
+				}
+				var revision int64
+				switch tc {
+				case "message", "step", "external message":
+					acp(msg)
+				case "child message", "child tool":
+					acp(`{"sessionUpdate":"tool_call","toolCallId":"a","_meta":{"claudeCode":{"subagent":true}}}`)
+				case "queue":
+					for i := range 200 {
+						for _, action := range []string{"added", "started"} {
+							revision = add("queueChanged", fmt.Sprintf(`{"commandId":"q%d","text":"queued","action":"%s"}`, i, action))
+						}
+					}
+				case "settled placements":
+					add("queueChanged", `{"itemId":"q0","commandId":"q0","text":"0","action":"added","revision":1}`)
+					for i := 1; i <= 200; i++ {
+						add("queueChanged", fmt.Sprintf(`{"itemId":"q%d","commandId":"q%d","text":"queued","action":"added","beforeItemId":"q%d","revision":%d}`, i, i, i-1, 2*i))
+						add("queueChanged", fmt.Sprintf(`{"itemId":"q%d","commandId":"q%d","text":"queued","action":"started","revision":%d}`, i-1, i-1, 2*i+1))
+					}
+					revision = add("queueChanged", `{"itemId":"q200","commandId":"q200","text":"queued","action":"started","revision":402}`)
+				case "plan":
+					for _, entries := range []string{`[{"content":"A"},{"content":"B"}]`, `[{"content":"B"},{"content":"A"}]`} {
+						acp(`{"sessionUpdate":"plan","entries":` + entries + `}`)
+					}
+				case "leg", "rebase":
+					raw := `{"handoffId":"leg","events":[{"text":"` + strings.Repeat("X", 2<<20) + `"}],"turns":[]}`
+					kind := "legacyLeg"
+					if tc == "rebase" {
+						kind = "historyRebased"
+						raw = `{"revision":1,"legacyLegs":[` + raw + `]}`
+					}
+					seq := add(kind, raw)
+					require.NoError(t, tx.ExternalizeOwnedPayload(seq, json.RawMessage(raw)))
+				}
+				add("turnEnded", `{"turnId":"1"}`)
+				cut := add("turnStarted", `{"turnId":"2"}`)
+				switch tc {
+				case "message", "step":
+					acp(msg)
+				case "external message":
+					raw := `{"method":"session/update","params":{"update":` + strings.Replace(msg, `"text":"a"`, `"text":"`+strings.Repeat("a", 300000)+`"`, 1) + `}}`
+					seq := add("acp", raw)
+					require.NoError(t, tx.ExternalizeOwnedPayload(seq, json.RawMessage(raw)))
+				case "child message":
+					acp(`{"sessionUpdate":"agent_message_chunk","_meta":{"claudeCode":{"parentToolUseId":"a"}},"content":{"type":"text","text":"child"}}`)
+				case "child tool":
+					acp(`{"sessionUpdate":"tool_call","toolCallId":"child","_meta":{"claudeCode":{"parentToolUseId":"a"}}}`)
+				case "excerpt":
+					add("userMessage", `{"text":"readable"}`)
+					for i := range 3 {
+						raw := fmt.Sprintf(`{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"image","data":"%s%d"}}}}`, strings.Repeat("X", 2<<20), i)
+						seq := add("acp", raw)
+						require.NoError(t, tx.ExternalizeOwnedPayload(seq, json.RawMessage(raw)))
+					}
+				}
+				end := add("turnEnded", `{"turnId":"2"}`)
+				// Withhold the chunks to detect any foreground attempt to hydrate.
+				if tc == "excerpt" || tc == "leg" || tc == "rebase" {
+					_, err := tx.tx.Exec("DELETE FROM owned_blob_chunks")
+					require.NoError(t, err)
+				}
+				if tc == "excerpt" {
+					preview, err := tx.turnExcerpt(cut, end)
+					require.NoError(t, err)
+					require.Len(t, preview, 1)
+					assert.Contains(t, string(preview[0].Data), "readable")
+					return nil
+				}
+				var excerpt int64
+				first, seed, err := tx.turnBoundary(end, 1, true, true, &excerpt)
+				require.NoError(t, err)
+				switch tc {
+				case "message", "step", "external message", "child message", "child tool":
+					assert.Equal(t, prior, first)
+				case "leg", "rebase":
+					require.Equal(t, cut, first)
+					require.Len(t, seed, 1)
+					assert.Contains(t, string(seed[0].Data), `"events":[]`)
+					assert.Contains(t, string(seed[0].Data), `"handoffId":"leg"`)
+				case "queue", "settled placements":
+					require.Equal(t, cut, first)
+					require.Len(t, seed, 2)
+					assert.Equal(t, revision, seed[1].Seq)
+					assert.Contains(t, string(seed[0].Data), `"added"`)
+					assert.Contains(t, string(seed[1].Data), `"started"`)
+				case "plan":
+					require.Equal(t, cut, first)
+					require.Len(t, seed, 1)
+					// Full replay establishes A's position with the first plan.
+					assert.Contains(t, string(seed[0].Data), `"entries":[{"content":"A"},{"content":"B"}]`)
+				}
+				return nil
+			}))
+		})
+	}
+}
+
+// A queued item's original placement can depend on an item since removed.
+// Keep the transitions needed for the surviving order and the next edit.
+func TestTurnBoundaryQueueOrderAndRevision(t *testing.T) {
+	s := projectionServer(t)
+	ctx := t.Context()
+	seedOwnedRow(t, s, "chat")
+	require.NoError(t, s.EnrollOwned(ctx, "chat", nil))
+	var cut, edit int64
+	var want []int64
+	require.NoError(t, s.OwnedWrite(ctx, "chat", func(tx *OwnedTx) error {
+		add := func(kind string, data any) int64 {
+			seq, err := tx.Append(kind, data)
+			require.NoError(t, err)
+			return seq
+		}
+		add("turnStarted", map[string]string{"turnId": "old"})
+		_, err := tx.tx.Exec(`WITH RECURSIVE n(seq) AS (VALUES(2) UNION ALL SELECT seq+1 FROM n WHERE seq<8200)
+ INSERT INTO conversation_events SELECT 'chat',seq,'now','userMessage','{"text":"old"}' FROM n`)
+		require.NoError(t, err)
+		var revision int64
+		queue := func(id, action, before string) int64 {
+			revision++
+			data := map[string]any{"itemId": id, "commandId": id, "action": action, "text": id, "revision": revision}
+			if id == "two" && action == "added" {
+				data["content"] = []any{map[string]any{"type": "text", "text": "original content"}}
+				data["options"] = map[string]any{"sandboxDefinitionId": "sandbox"}
+			}
+			if before != "" {
+				data["beforeItemId"] = before
+			}
+			return add("queueChanged", data)
+		}
+		for i := range 200 {
+			id := fmt.Sprint(i)
+			queue(id, "added", "")
+			queue(id, "started", "")
+		}
+		want = append(want, queue("anchor", "added", ""))
+		want = append(want, queue("one", "added", ""))
+		queue("two", "added", "")
+		for range 151 {
+			queue("two", "moved", "anchor")
+		}
+		want = append(want, queue("two", "moved", "anchor"))
+		want = append(want, queue("anchor", "dropped", ""))
+		add("turnEnded", map[string]string{"turnId": "old"})
+		cut = add("turnStarted", map[string]string{"turnId": "new"})
+		edit = queue("two", "edited", "")
+		add("turnEnded", map[string]string{"turnId": "new"})
+		return nil
+	}))
+	page, err := s.ReadInitialTurns(ctx, methods.ConversationReadTurns{ConversationID: "chat", StoreID: "store", Turns: 1}, true, true)
+	require.NoError(t, err)
+	require.Equal(t, cut, page.FirstSeq)
+	require.Len(t, page.Boundary, len(want))
+	for i, row := range page.Boundary {
+		assert.Equal(t, want[i], row.Seq)
+	}
+	assert.Contains(t, string(page.Boundary[2].Data), `"action":"added"`)
+	assert.Contains(t, string(page.Boundary[2].Data), `"content":[{"text":"original content","type":"text"}]`)
+	assert.Contains(t, string(page.Boundary[2].Data), `"options":{"sandboxDefinitionId":"sandbox"}`)
+	assert.Contains(t, string(page.Boundary[2].Data), `"beforeItemId":"anchor"`)
+	require.Len(t, page.Events, 3)
+	assert.Equal(t, edit, page.Events[1].Seq)
+	assert.Contains(t, string(page.Boundary[3].Data), `"revision":556`)
+	assert.Contains(t, string(page.Events[1].Data), `"revision":557`)
+}
+
+func TestTurnPagingProjectionUpgrade(t *testing.T) {
+	s := projectionServer(t)
+	ctx := t.Context()
+	seedOwnedRow(t, s, "chat")
+	require.NoError(t, s.EnrollOwned(ctx, "chat", nil))
+	_, err := s.store.db.Exec(`DROP TRIGGER owned_turn_insert_header; DROP TRIGGER owned_turn_externalize_links;
+ DROP TABLE owned_turn_leg_headers; DROP TABLE owned_turn_external_links;`)
+	require.NoError(t, err)
+	require.NoError(t, s.OwnedWrite(ctx, "chat", func(tx *OwnedTx) error {
+		for _, row := range []struct{ kind, raw string }{
+			{"legacyLeg", `{"handoffId":"frozen","events":[{"text":"` + strings.Repeat("x", 300000) + `"}],"turns":[]}`},
+			{"acp", `{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"m","content":{"type":"text","text":"` + strings.Repeat("x", 300000) + `"}}}}`},
+		} {
+			seq, err := tx.Append(row.kind, json.RawMessage(row.raw))
+			require.NoError(t, err)
+			require.NoError(t, tx.ExternalizeOwnedPayload(seq, json.RawMessage(row.raw)))
+		}
+		return nil
+	}))
+	s.ownedUploadCipher = nil // writer re-opens the pre-upgrade store
+	require.NoError(t, s.EnableOwnedProjections(ctx))
+	var header, key string
+	require.NoError(t, s.store.db.QueryRow("SELECT header FROM owned_turn_leg_headers").Scan(&header))
+	assert.JSONEq(t, `{"handoffId":"frozen","events":[],"turns":[]}`, header)
+	require.NoError(t, s.store.db.QueryRow("SELECT message_key FROM owned_turn_external_links").Scan(&key))
+	assert.Equal(t, "agent_message_chunk:m", key)
+}

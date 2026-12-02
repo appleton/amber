@@ -502,6 +502,13 @@ func (d *OwnedSessions) create(ctx context.Context, a Args, caller string, mode 
 	} else if err := s.checkSpawnEscalation(a, caller, parent, a.ParentID != ""); err != nil {
 		return nil, err
 	}
+	// Cover explicit destinations and paths inherited from the parent before
+	// validating registration or publishing the new navigation identity.
+	releaseBinding, err := s.admitWorkspaceBinding(a.WorkspacePath, a.ProjectPath, parent.WorkspacePath, parent.Cwd)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseBinding()
 	for _, requested := range []string{a.WorkspacePath, a.ProjectPath} {
 		if requested == chatWorkspacePath && mode == createIndependent {
 			continue
@@ -600,6 +607,14 @@ func (d *OwnedSessions) create(ctx context.Context, a Args, caller string, mode 
 			}
 			return nil, s.abandonSpawn(ctx, &v, err, false, g)
 		}
+		releaseWorktree, err := s.admitWorkspaceBinding(p.Path)
+		if err != nil {
+			return nil, s.abandonSpawn(ctx, &v, err, false, g)
+		}
+		defer releaseWorktree()
+		if err := s.checkRegisteredWorkspace(ctx, p.Path, g); err != nil {
+			return nil, s.abandonSpawn(ctx, &v, err, false, g)
+		}
 		v.WorkspacePath = p.Path
 		v.Cwd = p.Path
 		v.WorkingDirectories = []string{p.Path}
@@ -621,7 +636,6 @@ func (d *OwnedSessions) create(ctx context.Context, a Args, caller string, mode 
 	if _, err := s.nav.UpsertConversation(ctx, &methods.ACPNavUpsertConversationParams{Conversation: v.ACPNavConversation}, g); err != nil {
 		return nil, s.abandonSpawn(ctx, &v, err, false, g)
 	}
-	var err error
 	var initial spawnDefault
 	// Worktree setup is complete. The conversation lock still excludes
 	// other opens and sends while the driver binds the initial session.
@@ -1020,17 +1034,23 @@ func (s *Service) lockConversation(ctx context.Context, id string) (func(), erro
 				continue
 			}
 		}
-		if s.operations == nil {
-			s.operations = make(map[string]chan struct{})
-		}
-		done := make(chan struct{})
-		s.operations[id] = done
+		unlock := s.reserveConversationLocked(id)
 		s.mu.Unlock()
-		return sync.OnceFunc(func() {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			delete(s.operations, id)
-			close(done)
-		}), nil
+		return unlock, nil
 	}
+}
+
+// The caller holds s.mu and has checked that id is free.
+func (s *Service) reserveConversationLocked(id string) func() {
+	if s.operations == nil {
+		s.operations = make(map[string]chan struct{})
+	}
+	done := make(chan struct{})
+	s.operations[id] = done
+	return sync.OnceFunc(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.operations, id)
+		close(done)
+	})
 }

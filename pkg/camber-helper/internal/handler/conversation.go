@@ -581,7 +581,7 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 		return h.applyOwnedAgentSetting(ctx, mode, sessions, host, r)
 	}
 	interactiveRemoval := r.Method == methods.ACPNavRemoveWorktreeMethod || r.Method == methods.ACPNavRemoveProjectMethod
-	exclusive := interactiveRemoval
+	exclusive := r.Method == methods.ACPNavRemoveProjectMethod
 	var cliParams methods.ControlDispatchParams
 	if r.Method == methods.ControlDispatchMethod || r.Method == finishProjectRemoval {
 		if json.Unmarshal(r.Params, &cliParams) != nil {
@@ -592,12 +592,9 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 			exclusive = true
 		}
 	}
-	if r.Method == methods.ACPNavRemoveWorktreeMethod || cliParams.Command == "worktrees.remove" {
-		// Freeze admissions while removal checks the target's conversations.
-		// A settled admission can leave a live turn in a different workspace.
-		mode.admissions.Lock()
-		defer mode.admissions.Unlock()
-	} else if exclusive {
+	// Worktree teardown shares this gate with ordinary commands. Its workspace
+	// reservation and target conversation locks live in withIdleWorktree.
+	if exclusive {
 		if !mode.admissions.TryLock() {
 			return nil, conversationError(methods.ConversationReasonBusy)
 		}
@@ -605,6 +602,12 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 		if !interactiveRemoval && sessions.HasLiveTurns() {
 			return nil, conversationError(methods.ConversationReasonBusy)
 		}
+	} else if r.Method == methods.ACPNavRemoveWorktreeMethod || cliParams.Command == "worktrees.remove" {
+		// Only a destructive project or agent edit can own this write lock.
+		if !mode.admissions.TryRLock() {
+			return nil, conversationError(methods.ConversationReasonBusy)
+		}
+		defer mode.admissions.RUnlock()
 	} else {
 		mode.admissions.RLock()
 		defer mode.admissions.RUnlock()

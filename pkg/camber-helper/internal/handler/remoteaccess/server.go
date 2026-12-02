@@ -819,8 +819,10 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string, streams *Own
 		defer session.Close()
 	}
 	adapter.ownedStreams = streams
-	streams.attach(originID, ctx)
-	conn := jsonrpc2.NewConn(ctx, ownedSocketStream{Conn: socket}, adapter)
+	wire := &ownedSocketStream{Conn: socket, batches: make(map[string]*pendingBatch)}
+	streams.attach(originID, ctx, wire)
+	adapter.socket = wire
+	conn := jsonrpc2.NewConn(ctx, wire, adapter)
 	s.connected[deviceID]++
 	s.closeFns[connID] = func() { _ = conn.Close() }
 	s.mu.Unlock()
@@ -885,6 +887,7 @@ func closedChan() chan struct{} {
 // main handler, enforcing the method deny list and preserving the primary
 // server's FIFO-with-concurrent-methods ordering semantics.
 type connHandler struct {
+	socket       *ownedSocketStream
 	connID       string
 	dispatch     DispatchFunc
 	isConcurrent func(string) bool
@@ -940,6 +943,9 @@ func (h *connHandler) handleOne(ctx context.Context, conn *jsonrpc2.Conn, req *j
 		err = conn.Reply(ctx, req.ID, result)
 	} else {
 		err = conn.ReplyWithError(ctx, req.ID, rpcErr)
+	}
+	if req.Method == methods.ConversationReadPayloadMethod && rpcErr == nil && err == nil {
+		h.socket.payloadRead(req.Params)
 	}
 	if req.Method == methods.ConversationSubscribeMethod || req.Method == methods.ConversationSubscribeV2Method {
 		h.ownedStreams.finishReply(h.connID, h.namespacedID(req.ID).String(), conn, rpcErr == nil && err == nil)

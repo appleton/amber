@@ -5,6 +5,7 @@ import { tick } from "svelte";
 import { fromStore, get, writable } from "svelte/store";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACPError } from "../../errors";
+import { ownedSessionFixture } from "../../features/testSupport/ownedSession";
 import { appState } from "../../hostAdapter";
 import { initializeStatefulModule } from "../../hostRpc";
 import { forgetViewport, saveViewport } from "../../owned/viewportPreview";
@@ -1602,6 +1603,96 @@ EOF
     }
   });
 
+  it.each(["ahead", "failure"])(
+    "retires the retained preview when the session is %s",
+    async (transition) => {
+      appState.update((s) => ({
+        ...s,
+        environment: { ...s.environment, assistantHost: "desktop" },
+      }));
+      const repo = makeSessionRepo({
+        isPrompting: false,
+        ...(transition === "failure" && { events: [] }),
+      });
+      const view = retainPreview(repo);
+      const changed = writable(false);
+      const state = fromStore(changed);
+      Object.defineProperty(repo.getSessionByConversationId(view.conversation), "appliedSeq", {
+        get: () => (state.current && transition === "ahead" ? view.seq + 1 : 0),
+      });
+      Object.defineProperty(repo, "sessionLoadState", {
+        get: () =>
+          state.current
+            ? transition === "ahead"
+              ? { status: "success" }
+              : { status: "failure", error: new Error("Activation failed") }
+            : { status: "loading" },
+      });
+      try {
+        const { container } = render(Harness, {
+          props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+        });
+        const host = container.querySelector("[data-chat-transcript-scroller]")!;
+        expect(host.previousElementSibling).toHaveTextContent("Retained");
+        expect(host).toHaveProperty("inert", true);
+        changed.set(true);
+        await waitFor(() => expect(host).toHaveProperty("inert", false));
+        expect(container.querySelector("[data-viewport-preview]")).toBeNull();
+        if (transition === "failure") {
+          await fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+          expect(repo.retryAfterError).toHaveBeenCalledOnce();
+        } else await waitFor(() => expect(screen.getByText("hello")).toBeVisible());
+      } finally {
+        forgetViewport(view.store, view.conversation);
+      }
+    },
+  );
+
+  it("shows the oversized-turn excerpt while the initial replay is still loading", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const f = ownedSessionFixture();
+    f.port.turnPaging = f.port.boundedTail = true;
+    f.append("sessionBound", f.binding);
+    f.message("first", "Full transcript row");
+    f.message("last", "Tail excerpt");
+    const subscribe = f.methods.subscribeV2.getMockImplementation()!;
+    let deliverTail!: () => Promise<void>;
+    f.methods.subscribeV2.mockImplementationOnce(async (params) => {
+      const page = await subscribe(params);
+      const [binding, first, last] = page.events;
+      f.methods.readTurns = vi.fn(async () => ({ firstSeq: 1, throughSeq: 1, events: [binding!] }));
+      deliverTail = async () => {
+        for (const listener of f.listeners)
+          await listener({ subscriptionId: page.subscriptionId, events: [last!] });
+      };
+      return {
+        ...page,
+        firstSeq: 2,
+        previousCursor: "older",
+        boundary: [binding!],
+        events: [first!],
+        tailPreview: [last!],
+      };
+    });
+    try {
+      const opening = f.open();
+      render(Harness, {
+        props: {
+          sessionRepo: f.repo,
+          activeConversationId: "a",
+          conversationRepo: makeConversationRepo(),
+        },
+      });
+      expect(await screen.findByText("Tail excerpt")).toBeVisible();
+      expect(screen.queryByText("Full transcript row")).toBeNull();
+      await deliverTail();
+      await opening;
+      await waitFor(() => expect(screen.getByText("Full transcript row")).toBeVisible());
+    } finally {
+      f.repo.dispose();
+    }
+  });
+
   it.each([true, false])(
     "reserves the review inset and completes the pinned handoff while git status is pending (repository %s)",
     async (isRepo) => {
@@ -1609,37 +1700,11 @@ EOF
       appState.set({ ...state, environment: { ...state.environment, assistantHost: "desktop" } });
       const repo = makeSessionRepo({ isPrompting: false });
       const id = repo.conversationId;
-      const identity = {
-        store: "preview-handoff",
-        conversation: id,
-        seq: 8,
-        at: "head",
-        binding: "leg",
-      };
-      repo.previewIdentity = vi.fn(() => identity);
+      const identity = retainPreview(repo);
       const cursor = writable(0);
       const applied = fromStore(cursor);
       Object.defineProperty(repo.getSessionByConversationId(id), "appliedSeq", {
         get: () => applied.current,
-      });
-      saveViewport({
-        ...identity,
-        width: 0,
-        height: 500,
-        bottom: true,
-        historyStart: 1,
-        scrollTop: 300,
-        scrollHeight: 800,
-        rows: [
-          {
-            key: "event-0",
-            top: 400,
-            left: 0,
-            width: 200,
-            height: 100,
-            html: '<div class="virtual-list__row">Retained</div>',
-          },
-        ],
       });
       let resolveStatus!: (status: GitStatusOutput) => void;
       gitStatusMock.mockReturnValue(
@@ -2401,6 +2466,38 @@ function gitStatus(overrides: Partial<GitStatusOutput> = {}): GitStatusOutput {
     deletions: 0,
     ...overrides,
   };
+}
+
+function retainPreview(repo: ReturnType<typeof makeSessionRepo>) {
+  const id = repo.conversationId;
+  const identity = {
+    store: "preview-handoff",
+    conversation: id,
+    seq: 8,
+    at: "head",
+    binding: "leg",
+  };
+  repo.previewIdentity = vi.fn(() => identity);
+  saveViewport({
+    ...identity,
+    width: 0,
+    height: 500,
+    bottom: true,
+    historyStart: 1,
+    scrollTop: 300,
+    scrollHeight: 800,
+    rows: [
+      {
+        key: "event-0",
+        top: 400,
+        left: 0,
+        width: 200,
+        height: 100,
+        html: '<div class="virtual-list__row">Retained</div>',
+      },
+    ],
+  });
+  return identity;
 }
 
 function makeSessionRepo(overrides: Record<string, any> = {}): any {

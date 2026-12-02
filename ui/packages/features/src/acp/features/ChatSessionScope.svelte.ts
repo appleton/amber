@@ -4,6 +4,7 @@ import { createContext } from "svelte";
 import { DEFAULT_AGENT_SERVER } from "../agentServers";
 import { SessionEventsState, type ToolActivityMode } from "../components/SessionEventsState.svelte";
 import type { ACPConversationSummary } from "../navTypes";
+import { OwnedChatSession } from "../owned/sessionFacade.svelte";
 import { buildSubagentTranscriptIndex } from "../subagents";
 import type { ACPConversationRepository } from "./ConversationRepository.svelte";
 import {
@@ -447,9 +448,13 @@ export class ACPChatSessionScopeWriter {
     const session = this.session;
     if (!session) return;
     if (pendingReplies) {
-      const turn = session.activeTurnStartIndex;
+      const activeTurn = () =>
+        session instanceof OwnedChatSession
+          ? session.model.activeTurnId
+          : session.activeTurnStartIndex;
+      const turn = activeTurn();
       await pendingReplies;
-      if (session.activeTurnStartIndex !== turn) return;
+      if (activeTurn() !== turn) return;
       return session.cancel({ ...options, declinedForm: true });
     }
     return session.cancel(options);

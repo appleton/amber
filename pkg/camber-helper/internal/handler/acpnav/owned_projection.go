@@ -43,8 +43,17 @@ func (s *Server) EnableOwnedProjections(ctx context.Context) error {
 	if err := checkOwnedVersion(ctx, tx); err != nil {
 		return err
 	}
+	var pagingInstalled bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='owned_turn_insert_header')").Scan(&pagingInstalled); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, ownedProjectionSchema+turnPagingSchema+ownedUploadSchema+ownedToolSummarySchema); err != nil {
 		return err
+	}
+	if !pagingInstalled {
+		if err := backfillTurnPaging(ctx, tx); err != nil {
+			return err
+		}
 	}
 	// Upload buffers are encrypted with an ephemeral writer key. Discard
 	// buffers from an earlier writer before exposing the upload endpoints.

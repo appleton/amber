@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/sourcegraph/jsonrpc2"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
@@ -175,20 +176,56 @@ func (o *ownedTransport) allowsOrigin(r *http.Request) bool {
 
 type ownedSocketStream struct {
 	*websocket.Conn
+	writeMu sync.Mutex
+	batchMu sync.Mutex
+	batches map[string]*pendingBatch
 }
 
-func (s ownedSocketStream) ReadObject(v any) error {
-	kind, data, err := s.ReadMessage()
-	if err != nil {
-		return err
+func (s *ownedSocketStream) ReadObject(v any) error {
+	for {
+		kind, data, err := s.ReadMessage()
+		if err != nil {
+			return err
+		}
+		if kind != websocket.TextMessage {
+			return errors.New("expected a WebSocket text message")
+		}
+		// Without pending batches, let jsonrpc2 decode the frame directly.
+		// It ignores a late reply to a retired ID.
+		s.batchMu.Lock()
+		waiting := len(s.batches) > 0
+		s.batchMu.Unlock()
+		if !waiting {
+			return json.Unmarshal(data, v)
+		}
+		// Batch calls use a dedicated string-ID namespace. Ordinary RPC calls
+		// continue through jsonrpc2, including client requests with string IDs.
+		var header struct {
+			ID     jsonrpc2.ID
+			Method *string
+		}
+		if json.Unmarshal(data, &header) == nil && header.Method == nil && strings.HasPrefix(header.ID.Str, "batch:") {
+			var response jsonrpc2.Response
+			if err := json.Unmarshal(data, &response); err != nil {
+				return err
+			}
+			s.batchMu.Lock()
+			if batch := s.batches[header.ID.Str]; batch != nil {
+				select {
+				case batch.reply <- &response:
+				default:
+				}
+			}
+			s.batchMu.Unlock()
+			continue
+		}
+		return json.Unmarshal(data, v)
 	}
-	if kind != websocket.TextMessage {
-		return errors.New("expected a WebSocket text message")
-	}
-	return json.Unmarshal(data, v)
 }
 
-func (s ownedSocketStream) WriteObject(v any) error {
+func (s *ownedSocketStream) WriteObject(v any) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	if err := s.SetWriteDeadline(time.Now().Add(wsWriteTimeout)); err != nil {
 		return err
 	}

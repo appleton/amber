@@ -524,6 +524,7 @@ func TestOwnedShellActions(t *testing.T) {
 }
 
 func TestOwnedWorktreeRemoval(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -538,6 +539,7 @@ func TestOwnedWorktreeRemoval(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(os.Getenv("CAMBER_ASSISTANT_CONFIG_PATH"), config, 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "claude.enabled"), nil, 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "auth-progress.enabled"), nil, 0600))
 	helper, init, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop"})
 	require.NoError(t, err)
 	runCLI := actionsCLI(t, ctx, root, helper)
@@ -575,14 +577,14 @@ func TestOwnedWorktreeRemoval(t *testing.T) {
 		t.Helper()
 		call(methods.ConversationOpenMethod, transportObject{"conversationId": id, "intent": "draft", "agentServer": "fixture", "workspace": path, "cwd": path})
 	}
-	send := func(id string) {
+	send := func(id, text string) {
 		t.Helper()
-		call(methods.ConversationSendBlocksMethod, transportObject{"conversationId": id, "commandId": uuid.NewString(), "dispatch": "start", "text": "fixture hello", "content": []transportObject{{"type": "text", "text": "fixture hello"}}})
+		call(methods.ConversationSendBlocksMethod, transportObject{"conversationId": id, "commandId": uuid.NewString(), "dispatch": "start", "text": text, "content": []transportObject{{"type": "text", "text": text}}})
 	}
 	draft("idle-draft", target)
 	for _, id := range []string{"archived", "warm-claude"} {
 		draft(id, target)
-		send(id)
+		send(id, "fixture hello")
 		waitEnd(id)
 	}
 	runCLI("chat", "archive", "archived")
@@ -592,13 +594,69 @@ func TestOwnedWorktreeRemoval(t *testing.T) {
 	storeID := init["capabilities"].(map[string]any)["experimental"].(map[string]any)["conversation"].(map[string]any)["storeId"]
 	call(methods.ConversationSubscribeV2Method, transportObject{"conversationId": "warm-claude", "storeId": storeID, "subscriptionId": sub, "afterSeq": 0})
 	call(methods.ConversationSetPresenceMethod, transportObject{"subscriptionId": sub, "visible": true, "focused": true})
-	gate := filepath.Join(root, "prompt-received.hold")
-	require.NoError(t, os.WriteFile(gate, nil, 0600))
 	draft("active-chat", other)
-	send("active-chat")
+	send("active-chat", "fixture approval")
+	var seq int64
+	var data []byte
+	require.Eventually(t, func() bool {
+		return db.QueryRowContext(ctx, "SELECT seq, data_json FROM conversation_events WHERE conversation_id='active-chat' AND kind='approvalRequested'").Scan(&seq, &data) == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	var card methods.ConversationApprovalRequested
+	require.NoError(t, json.Unmarshal(data, &card))
 
-	// This turn in another worktree used to veto all CLI removals.
-	runCLI("worktrees", "remove", target)
+	// Keep the provider waiting for user input while removing another worktree.
+	authGate := filepath.Join(root, "authenticate.hold")
+	require.NoError(t, os.WriteFile(authGate, nil, 0600))
+	var loginResult methods.ConversationAgentOperationResult
+	login := make(chan error, 1)
+	go func() {
+		login <- helper.conn.Call(ctx, "camber/primary/request", transportObject{"endpoint": "worktree", "method": methods.ConversationAgentAuthenticateMethod, "params": transportObject{"agentServer": "fixture", "requestId": uuid.NewString(), "methodId": "fixture-login"}}, &loginResult)
+	}()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(root, "authenticate.reached"))
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	// Pause inside teardown, after the helper has reserved the target. An open
+	// elsewhere must succeed, even when a login and teardown are both pending.
+	settings := methods.ACPNavSetProjectSettingsParams{Path: repo, TeardownScript: "touch ../teardown.reached && while test -f ../teardown.hold; do sleep 0.05; done"}
+	require.NoError(t, helper.conn.Call(ctx, methods.ACPNavSetProjectSettingsMethod, settings, nil))
+	teardownGate := filepath.Join(root, "teardown.hold")
+	require.NoError(t, os.WriteFile(teardownGate, nil, 0600))
+	removed := make(chan error, 1)
+	go func() {
+		removed <- helper.conn.Call(ctx, methods.ControlDispatchMethod, transportObject{"command": "worktrees.remove", "args": transportObject{"workspacePath": target}}, nil)
+	}()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(root, "teardown.reached"))
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	draft("unrelated-draft", other)
+	err = helper.conn.Call(ctx, "camber/primary/request", transportObject{"endpoint": "worktree", "method": methods.ConversationOpenMethod, "params": transportObject{
+		"conversationId": "overlapping-draft", "intent": "draft", "agentServer": "fixture", "workspace": other, "cwd": other, "workingDirectories": []string{target},
+	}}, nil)
+	require.ErrorContains(t, err, "Workspace has an operation in progress")
+	select {
+	case msg := <-helper.authProgress:
+		require.Equal(t, "scoped fixture login", msg)
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing live login instructions")
+	}
+	require.NoError(t, helper.conn.Call(ctx, methods.ControlDispatchMethod, transportObject{"command": "chat.list"}, nil))
+	require.NoError(t, os.Remove(authGate))
+	require.NoError(t, <-login)
+	require.Equal(t, "succeeded", loginResult.Outcome)
+
+	err = helper.conn.Call(ctx, methods.ControlDispatchMethod, transportObject{"command": "worktrees.remove", "args": transportObject{"workspacePath": other}}, nil)
+	require.ErrorContains(t, err, "active-chat has a running turn")
+	require.DirExists(t, other)
+	a := card.Approval
+	call(methods.ConversationRespondMethod, methods.ConversationRespond{
+		ConversationCommand: methods.ConversationCommand{ConversationID: "active-chat", CommandID: uuid.NewString()}, RequestSeq: seq,
+		Answer: methods.ACPApprovalsRespondParams{Kind: a.Kind, ID: a.ID, AgentServer: a.AgentServer, SessionID: a.SessionID, OptionID: "allow"},
+	})
+	waitEnd("active-chat")
+	require.NoError(t, os.Remove(teardownGate))
+	require.NoError(t, <-removed)
 	require.NoDirExists(t, target)
 	var draftCount int
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM conversations WHERE id='idle-draft'").Scan(&draftCount))
@@ -614,11 +672,6 @@ func TestOwnedWorktreeRemoval(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(records), fmt.Sprintf(`{"method":"session/close","sessionId":%q}`, warmSession))
 
-	err = helper.conn.Call(ctx, methods.ControlDispatchMethod, transportObject{"command": "worktrees.remove", "args": transportObject{"workspacePath": other}}, nil)
-	require.ErrorContains(t, err, "active-chat has a running turn")
-	require.DirExists(t, other)
-	require.NoError(t, os.Remove(gate))
-	waitEnd("active-chat")
 	runCLI("worktrees", "remove", other)
 	require.NoDirExists(t, other)
 }

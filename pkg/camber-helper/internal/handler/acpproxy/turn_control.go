@@ -105,26 +105,47 @@ func (h *Handler) CurrentTurn(agentServer, sessionID string) (id, status string,
 }
 
 func (h *Handler) beginWorkspaceSession(cwd string) (func(), error) {
-	cwd = canonicalWorkspace(cwd)
+	return h.beginWorkspacePaths([]string{canonicalWorkspace(cwd)})
+}
+
+// AdmitWorkspaceBinding protects the paths of a new navigation row until
+// removal can find and lock its conversation ID in the navigation snapshot.
+func (h *Handler) AdmitWorkspaceBinding(paths ...string) (func(), error) {
+	var canonical []string
+	for _, path := range paths {
+		if path != "" {
+			canonical = append(canonical, canonicalWorkspace(path))
+		}
+	}
+	return h.beginWorkspacePaths(canonical)
+}
+
+func (h *Handler) beginWorkspacePaths(paths []string) (func(), error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for workspace := range h.reservedWorkspaces {
-		if withinWorkspace(workspace, cwd) {
-			return nil, workspaceBusyError()
+		for _, path := range paths {
+			if withinWorkspace(workspace, path) {
+				return nil, workspaceBusyError()
+			}
 		}
 	}
 	if h.workspaceSessionCalls == nil {
 		h.workspaceSessionCalls = make(map[string]int)
 	}
-	h.workspaceSessionCalls[cwd]++
+	for _, path := range paths {
+		h.workspaceSessionCalls[path]++
+	}
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			h.mu.Lock()
 			defer h.mu.Unlock()
-			h.workspaceSessionCalls[cwd]--
-			if h.workspaceSessionCalls[cwd] == 0 {
-				delete(h.workspaceSessionCalls, cwd)
+			for _, path := range paths {
+				h.workspaceSessionCalls[path]--
+				if h.workspaceSessionCalls[path] == 0 {
+					delete(h.workspaceSessionCalls, path)
+				}
 			}
 		})
 	}, nil

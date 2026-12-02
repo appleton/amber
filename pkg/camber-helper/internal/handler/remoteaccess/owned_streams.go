@@ -1,12 +1,15 @@
 package remoteaccess
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/sourcegraph/jsonrpc2"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
@@ -21,12 +24,14 @@ type OwnedStreamRegistry struct {
 	mu          sync.Mutex
 	connections map[string]*ownedStreamConnection
 	stageTTL    time.Duration
+	ackIdle     time.Duration
 }
 
 func NewOwnedStreamRegistry() *OwnedStreamRegistry {
 	return &OwnedStreamRegistry{
 		connections: make(map[string]*ownedStreamConnection),
 		stageTTL:    ownedStageTTL,
+		ackIdle:     15 * time.Second,
 	}
 }
 
@@ -114,12 +119,12 @@ func (r *OwnedStreamRegistry) stage(origin, requestID, subscriptionID string, wo
 	return nil
 }
 
-func (r *OwnedStreamRegistry) attach(origin string, parent context.Context) {
+func (r *OwnedStreamRegistry) attach(origin string, parent context.Context, socket *ownedSocketStream) {
 	ctx, cancel := context.WithCancel(parent)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.connections[origin] = &ownedStreamConnection{
-		ctx: ctx, cancel: cancel, batches: make(chan struct{}, 64),
+		ctx: ctx, cancel: cancel, socket: socket, ackIdle: r.ackIdle,
 		subscriptions: make(map[string]*ownedStream),
 		pending:       make(map[string]*ownedStream),
 	}
@@ -191,7 +196,8 @@ func ownedStreamError(reason, message string) *jsonrpc2.Error {
 }
 
 type ownedStreamConnection struct {
-	batches       chan struct{}
+	socket        *ownedSocketStream
+	ackIdle       time.Duration
 	ctx           context.Context
 	cancel        context.CancelFunc
 	subscriptions map[string]*ownedStream
@@ -250,42 +256,124 @@ func (s *ownedStream) notify(method string, params any) error {
 	return err
 }
 
-// Fence the socket write against unsubscribe, then keep reading responses on
-// the endpoint lifetime. This lets reentrant payload reads and replacement
-// subscriptions proceed while bounding even abandoned JSON-RPC requests.
+// jsonrpc2 keeps dispatched calls in its pending table until the peer replies.
+// Track batch replies here so unsubscribe and idle expiry can reclaim them
+// even when the socket stays open and the client never answers.
+type pendingBatch struct {
+	conversationID string
+	payloads       map[int64]batchPayload
+	progress       chan struct{}
+	reply          chan *jsonrpc2.Response
+}
+
+type batchPayload struct {
+	size        int64
+	readThrough int64
+}
+
+func (s *ownedSocketStream) payloadRead(params *json.RawMessage) {
+	var p methods.ConversationReadPayload
+	if params == nil || json.Unmarshal(*params, &p) != nil || p.EventSeq == nil {
+		return
+	}
+	s.batchMu.Lock()
+	defer s.batchMu.Unlock()
+	for _, batch := range s.batches {
+		payload, ok := batch.payloads[*p.EventSeq]
+		if !ok || batch.conversationID != p.ConversationID {
+			continue
+		}
+		end := min(payload.size, p.Offset+int64(p.Length))
+		if end <= payload.readThrough || p.Offset >= end {
+			continue
+		}
+		payload.readThrough = end
+		batch.payloads[*p.EventSeq] = payload
+		select {
+		case batch.progress <- struct{}{}:
+		default:
+		}
+	}
+}
+
 func (s *ownedStream) deliverBatch(c *ownedStreamConnection, method string, batch methods.ConversationBatchV2) error {
-	select {
-	case c.batches <- struct{}{}:
-		defer func() { <-c.batches }()
-	default:
-		return errors.New("conversation socket delivery queue full")
+	if len(batch.Events) == 0 {
+		return s.resync(errors.New("empty conversation batch"))
 	}
-	ctx, cancel := context.WithTimeout(c.ctx, 15*time.Second)
-	defer cancel()
+	pending := &pendingBatch{
+		conversationID: batch.Events[0].ConversationID,
+		payloads:       make(map[int64]batchPayload),
+		progress:       make(chan struct{}, 1),
+		reply:          make(chan *jsonrpc2.Response, 1),
+	}
+	for _, event := range batch.Events {
+		// External payloads use the canonical envelope emitted by OwnedV2BatchPage.
+		if bytes.HasPrefix(event.Data, []byte(`{"payloadRef":`)) {
+			var envelope methods.ConversationExternalPayload
+			if err := json.Unmarshal(event.Data, &envelope); err == nil {
+				pending.payloads[event.Seq] = batchPayload{size: envelope.PayloadRef.Size}
+			}
+		}
+	}
+	id := "batch:" + uuid.NewString()
+	socket := c.socket
+	socket.batchMu.Lock()
+	if len(socket.batches) >= 64 {
+		socket.batchMu.Unlock()
+		return s.resync(errors.New("conversation socket delivery queue full"))
+	}
+	socket.batches[id] = pending
+	socket.batchMu.Unlock()
+	defer func() {
+		socket.batchMu.Lock()
+		delete(socket.batches, id)
+		socket.batchMu.Unlock()
+	}()
+	request := jsonrpc2.Request{ID: jsonrpc2.ID{Str: id, IsString: true}, Method: method}
+	if err := request.SetParams(batch); err != nil {
+		return s.resync(err)
+	}
 	s.writeMu.Lock()
-	if err := s.ctx.Err(); err != nil {
-		s.writeMu.Unlock()
-		return err
+	err := s.ctx.Err()
+	if err == nil {
+		err = c.socket.WriteObject(request)
 	}
-	call, err := s.conn.DispatchCall(ctx, method, batch)
 	s.writeMu.Unlock()
 	if err != nil {
 		return err
 	}
-	var ack methods.ConversationBatchAck
-	if err = call.Wait(ctx, &ack); err == nil {
-		err = batch.CheckAck(ack)
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		// Closing clears the JSON-RPC pending table, including retired streams.
-		_ = s.conn.Close()
-		return err
-	}
-	if err != nil && s.ctx.Err() == nil {
-		// A negative acknowledgement is local to this generation.
-		if resetErr := s.notify("camber/primary/resync", methods.ConversationUnsubscribe{SubscriptionID: s.subscriptionID}); resetErr == nil {
-			s.cancel()
+	timer := time.NewTimer(c.ackIdle)
+	defer timer.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return s.ctx.Err()
+		case <-timer.C:
+			return s.resync(context.DeadlineExceeded)
+		case <-pending.progress:
+			timer.Reset(c.ackIdle)
+		case resp := <-pending.reply:
+			if resp.Error != nil {
+				return s.resync(resp.Error)
+			}
+			var ack methods.ConversationBatchAck
+			if resp.Result == nil {
+				return s.resync(errors.New("missing batch acknowledgement"))
+			}
+			if err := json.Unmarshal(*resp.Result, &ack); err != nil {
+				return s.resync(err)
+			}
+			if err := batch.CheckAck(ack); err != nil {
+				return s.resync(err)
+			}
+			return nil
 		}
+	}
+}
+
+func (s *ownedStream) resync(err error) error {
+	if resetErr := s.notify("camber/primary/resync", methods.ConversationUnsubscribe{SubscriptionID: s.subscriptionID}); resetErr == nil {
+		s.cancel()
 	}
 	return err
 }

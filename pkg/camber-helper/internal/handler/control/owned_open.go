@@ -289,6 +289,11 @@ func (d *OwnedSessions) openDraftLocked(ctx context.Context, p methods.Conversat
 	if len(dirs) == 0 {
 		dirs = []string{cwd}
 	}
+	release, err := d.s.admitWorkspaceBinding(append([]string{workspace, cwd}, dirs...)...)
+	if err != nil {
+		return out, err
+	}
+	defer release()
 	raw, err := json.Marshal(dirs)
 	if err != nil {
 		return out, err

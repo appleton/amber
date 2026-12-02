@@ -869,19 +869,15 @@
       presentedConversation !== activeConversationId &&
       openingSession?.appliedSeq !== undefined &&
       openingSession.sessionId &&
+      // During cold catch-up the facade exposes only the display excerpt.
+      // Start measuring the authoritative rows when the head is published.
+      (openingSession.initialWindowPublished ?? openingSession.appliedSeq) &&
       chatSession.events.length > 0 &&
       chatSession.sessionLoadState.status !== "failure",
   );
   $effect(() => {
     const host = scrollEl;
-    if (
-      !preparingTranscript ||
-      !host ||
-      !buildLive ||
-      !markReadWhenVisible ||
-      !(openingSession?.initialWindowPublished ?? openingSession?.appliedSeq)
-    )
-      return;
+    if (!preparingTranscript || !host || !buildLive || !markReadWhenVisible) return;
     const id = activeConversationId;
     const filling = openingSession?.fillingInitialWindow;
     const manager = scrollManager;
@@ -935,20 +931,20 @@
     // Mark-read can invalidate the global overview mid-replay. Keep an already
     // validated, inert frame while that read is pending. A changed head,
     // disconnection or failed refresh still retires it.
+    const session = acp.getSessionByConversationId(view.conversation);
+    const refreshing = !current && acp.revalidatingOverview;
     if (
-      !current &&
-      !initialLoadError &&
-      acp.revalidatingOverview &&
-      (openingSession?.appliedSeq ?? 0) <= view.seq
-    )
-      return;
-    if (!matchesViewport(view, current) || initialLoadError) {
+      initialLoadError ||
+      session?.loadState.status === "failure" ||
+      (session?.appliedSeq ?? 0) > view.seq ||
+      (!refreshing && !matchesViewport(view, current))
+    ) {
       preview = undefined;
       pendingAnchor = undefined;
+      buildLive = true;
       return;
     }
-    if (!buildLive || isSessionLoading) return;
-    const session = acp.getSessionByConversationId(view.conversation);
+    if (refreshing || !buildLive || isSessionLoading) return;
     if (!session || !chatSession.events.length) {
       if (session?.appliedSeq === view.seq) preview = undefined;
       return;
@@ -1685,7 +1681,7 @@
       >
         <!-- A reconnect notice can arrive independently of history. Keep it
              accessible without moving the desktop transcript. -->
-        {#if isDesktop && !readOnlyPreview && !preview && chatSession.events.length && chatSession.error && !chatSession.promptError}
+        {#if isDesktop && !readOnlyPreview && !preview && (chatSession.events.length || chatSession.sessionLoadState.status === "failure") && chatSession.error && !chatSession.promptError}
           <div class="absolute inset-x-4 top-2 z-10 mx-auto w-fit max-w-full" role="status">
             {@render reconnectNotice()}
           </div>

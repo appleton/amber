@@ -2,8 +2,10 @@ package remoteaccess
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -454,5 +456,112 @@ func TestPairedRejectsIncompatibleConversationVersion(t *testing.T) {
 		response := httptest.NewRecorder()
 		server.handleWS(response, request)
 		assert.Equal(t, http.StatusUpgradeRequired, response.Code)
+	}
+}
+
+func TestPairedBatchAckLifetime(t *testing.T) {
+	const chunk = 256 << 10
+	payload, err := json.Marshal(methods.ConversationUserMessage{TurnID: "turn", Dispatch: "start", Text: strings.Repeat("x", 2*chunk)})
+	require.NoError(t, err)
+	ref := methods.ConversationPayloadReference{Size: int64(len(payload)), Digest: fmt.Sprintf("%x", sha256.Sum256(payload))}
+	envelope, err := json.Marshal(methods.ConversationExternalPayload{PayloadRef: ref})
+	require.NoError(t, err)
+	for _, scenario := range []string{"progress", "stalled", "retired"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			const idle = 600 * time.Millisecond
+			streams := NewOwnedStreamRegistry()
+			streams.ackIdle = idle
+			h := newPairedOwnedHarness(t, streams, func(origin string, req *glsp.Context) (any, bool, bool, error) {
+				if req.Method == methods.ConversationReadPayloadMethod {
+					var read methods.ConversationReadPayload
+					if err := json.Unmarshal(req.Params, &read); err != nil {
+						return nil, true, false, err
+					}
+					return methods.ConversationReadPayloadResult{Bytes: payload[read.Offset : read.Offset+int64(read.Length)], Total: ref.Size, Digest: ref.Digest}, true, true, nil
+				}
+				return dispatchPairedOwned(streams, origin, req, func(ctx context.Context, notify func(string, any) error) error {
+					var p methods.ConversationSubscribeV2
+					if err := json.Unmarshal(req.Params, &p); err != nil {
+						return err
+					}
+					event := pairedDelivery(p.ConversationID, p.AfterSeq+1, methods.ConversationKindUserMessage).Event
+					event.Data = envelope
+					if err := notify(methods.ConversationDidAppendMethod, methods.ConversationBatchV2{SubscriptionID: p.SubscriptionID, Events: []methods.ConversationEventV2{event}}); err != nil {
+						return err
+					}
+					return notify("batch-applied", p.SubscriptionID)
+				})
+			})
+			socket := h.dialVersion("2", http.StatusSwitchingProtocols)
+			require.NoError(t, socket.SetReadDeadline(time.Now().Add(3*idle+5*time.Second)))
+			start := func(p methods.ConversationSubscribeV2) jsonrpc2.ID {
+				callPaired(t, socket, "subscribe", methods.ConversationSubscribeV2Method, p)
+				require.Nil(t, readOwnedMessage(t, socket).Error)
+				callPaired(t, socket, "activate", methods.ConversationActivateSubscriptionMethod, methods.ConversationActivateSubscription{SubscriptionID: p.SubscriptionID})
+				var id jsonrpc2.ID
+				for range 2 {
+					var frame struct {
+						ID     jsonrpc2.ID
+						Method string
+						Error  *jsonrpc2.Error
+					}
+					require.NoError(t, socket.ReadJSON(&frame))
+					require.Nil(t, frame.Error)
+					if frame.Method == methods.ConversationDidAppendMethod {
+						id = frame.ID
+					} else {
+						require.Equal(t, "activate", frame.ID.Str)
+					}
+				}
+				return id
+			}
+			ack := func(id jsonrpc2.ID, seq int64) {
+				require.NoError(t, socket.WriteJSON(map[string]any{"jsonrpc": "2.0", "id": id, "result": methods.ConversationBatchAck{AppliedSeq: seq}}))
+			}
+			p := pairedSubscribe(1)
+			old := start(p)
+			// A different conversation can apply rows on this same socket
+			// while the first batch is outstanding.
+			other := pairedSubscribe(7)
+			other.ConversationID = "other"
+			other.SubscriptionID = "ac618793-b449-4659-b091-ae740e1091dd"
+			ack(start(other), 8)
+			require.Equal(t, "batch-applied", readOwnedMessage(t, socket).Method)
+			if scenario == "retired" {
+				callPaired(t, socket, "stop", methods.ConversationUnsubscribeMethod, pairedActivation())
+				require.Equal(t, "stop", readOwnedMessage(t, socket).ID)
+			}
+			if scenario == "progress" {
+				seq := int64(2)
+				var received []byte
+				for offset := 0; offset < len(payload); offset += chunk {
+					time.Sleep(idle * 2 / 5)
+					callPaired(t, socket, "chunk", methods.ConversationReadPayloadMethod, methods.ConversationReadPayload{ConversationID: p.ConversationID, EventSeq: &seq, Offset: int64(offset), Length: min(chunk, len(payload)-offset)})
+					reply := readOwnedMessage(t, socket)
+					require.Equal(t, "chunk", reply.ID)
+					var part methods.ConversationReadPayloadResult
+					require.NoError(t, json.Unmarshal(reply.Result, &part))
+					received = append(received, part.Bytes...)
+				}
+				require.Equal(t, payload, received)
+				ack(old, 2)
+				require.Equal(t, "batch-applied", readOwnedMessage(t, socket).Method)
+			} else if scenario == "stalled" {
+				msg := readOwnedMessage(t, socket)
+				require.Equal(t, "camber/primary/resync", msg.Method)
+				require.JSONEq(t, `{"subscriptionId":"`+p.SubscriptionID+`"}`, string(msg.Params))
+			} else {
+				time.Sleep(idle * 2 / 3)
+			}
+			p.AfterSeq = 2
+			replacement := start(p)
+			if scenario == "retired" {
+				time.Sleep(idle / 2)
+				ack(old, 2)
+			}
+			ack(replacement, 3)
+			require.Equal(t, "batch-applied", readOwnedMessage(t, socket).Method)
+		})
 	}
 }

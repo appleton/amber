@@ -105,6 +105,15 @@ func (d *OwnedSessions) RemoveNavWorktree(ctx context.Context, path string, g *g
 	})
 }
 
+func (s *Service) admitWorkspaceBinding(paths ...string) (func(), error) {
+	if source, ok := s.agent.(interface {
+		AdmitWorkspaceBinding(...string) (func(), error)
+	}); ok {
+		return source.AdmitWorkspaceBinding(paths...)
+	}
+	return func() {}, nil
+}
+
 func (d *OwnedSessions) withIdleWorktree(ctx context.Context, path string, g *glsp.Context, remove func(string, *methods.ACPNavProject) (methods.ACPNavState, error)) (methods.ACPNavState, error) {
 	s := d.s
 	if path == "" {
@@ -141,7 +150,7 @@ func (d *OwnedSessions) withIdleWorktree(ctx context.Context, path string, g *gl
 		}
 	}
 	sort.Strings(ids)
-	unlock, err := s.lockCLITargets(ctx, ids)
+	unlock, err := s.reserveWorktreeConversations(ctx, ids)
 	if err != nil {
 		return methods.ACPNavState{}, err
 	}
@@ -197,6 +206,30 @@ func (d *OwnedSessions) withIdleWorktree(ctx context.Context, path string, g *gl
 		d.releaseWorktreeSessionLocked(ctx, id)
 	}
 	return state, nil
+}
+
+// Take all target IDs together. Waiting for one while holding another can
+// prevent a response needed by the command that owns the remaining ID.
+func (s *Service) reserveWorktreeConversations(ctx context.Context, ids []string) (func(), error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if s.operations[id] != nil {
+			return nil, ownedError("BUSY", "Cannot remove worktree: "+id+" has an operation in progress")
+		}
+	}
+	var releases []func()
+	for _, id := range ids {
+		releases = append(releases, s.reserveConversationLocked(id))
+	}
+	return func() {
+		for _, release := range releases {
+			release()
+		}
+	}, nil
 }
 
 func (d *OwnedSessions) releaseWorktreeSessionLocked(ctx context.Context, id string) {

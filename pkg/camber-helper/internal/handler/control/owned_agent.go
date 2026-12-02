@@ -813,6 +813,11 @@ func (d *OwnedSettings) InspectDiscovered(ctx context.Context, p methods.Convers
 			if item.UpdatedAt != nil {
 				row.UpdatedAt = *item.UpdatedAt
 			}
+			releaseBinding, err := d.s.admitWorkspaceBinding(row.WorkspacePath, row.Cwd)
+			if err != nil {
+				return out, err
+			}
+			defer releaseBinding()
 			if err := d.s.nav.StageDiscoveredHistory(ctx, row); err != nil {
 				return out, err
 			}

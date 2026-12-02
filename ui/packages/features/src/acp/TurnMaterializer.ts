@@ -162,27 +162,66 @@ export class TurnMaterializer {
   prepend(older: TurnMaterializer) {
     for (const [id, fields] of this.missingTools ?? []) older.updateTool(id, fields);
     this.missingTools = older.missingTools;
-    const offset = older.events.length;
-    this._events = [...older.events, ...this._events];
+    const continuations = new Map<number, Message>();
+    for (const [suffixKey, index] of this.messageIndex) {
+      const message = this._events[index] as Message;
+      if (message.messageId === null) continue;
+      let key = suffixKey;
+      const { eventKind, messageId } = message;
+      if (key === messageKey(eventKind, null, messageId)) {
+        const parent = older.explicitMessageRelationships.get(`${eventKind}|${messageId}`);
+        if (parent) key = messageKey(eventKind, parent, messageId);
+      }
+      const existingIndex = older.messageIndex.get(key);
+      if (existingIndex === undefined) continue;
+      continuations.set(index, older.events[existingIndex] as Message);
+      this.messageIndex.delete(suffixKey);
+      if (this.lastMessageKey === suffixKey) this.lastMessageKey = key;
+    }
+
+    const events = [...older.events];
+    // Turn boundaries fall between rows. A continuation updates the prefix
+    // without advancing the boundary, even for a turn consisting only of updates.
+    const boundaries = [events.length];
+    for (const [index, event] of this._events.entries()) {
+      const original = continuations.get(index);
+      if (original) {
+        const message = event as Message;
+        mergeMessageFields(
+          original,
+          message._meta,
+          message.eventKind === "user_message" && message.steer,
+        );
+        for (const block of message.content) appendMessageBlock(original, block);
+        if (
+          original.eventKind === "agent_thought" &&
+          message.eventKind === "agent_thought" &&
+          message.truncated
+        )
+          original.truncated = true;
+      } else events.push(event);
+      boundaries.push(events.length);
+    }
+    this._events = events;
     this._turns = [
       ...older.turns,
       ...this._turns.map((turn) => ({
         ...turn,
-        startIndex: turn.startIndex + offset,
-        endIndex: turn.endIndex + offset,
+        startIndex: boundaries[turn.startIndex]!,
+        endIndex: boundaries[turn.endIndex + 1]! - 1,
       })),
     ];
-    if (this.currentTurn) this.currentTurn.startIndex += offset;
+    if (this.currentTurn) this.currentTurn.startIndex = boundaries[this.currentTurn.startIndex]!;
     for (const [id, parent] of older.explicitMessageRelationships) {
       if (!this.explicitMessageRelationships.has(id))
         this.explicitMessageRelationships.set(id, parent);
     }
     for (const [current, prefix] of [
-      [this.toolCallIndex, older.toolCallIndex],
       [this.messageIndex, older.messageIndex],
+      [this.toolCallIndex, older.toolCallIndex],
       [this.compactionIndex, older.compactionIndex],
     ] as const) {
-      for (const [key, index] of current) current.set(key, index + offset);
+      for (const [key, index] of current) current.set(key, boundaries[index]!);
       for (const [key, index] of prefix) if (!current.has(key)) current.set(key, index);
     }
   }
@@ -271,15 +310,11 @@ export class TurnMaterializer {
     const explicitMessageKey = messageId !== null ? `${eventKind}|${messageId}` : null;
     const relationshipKey =
       parentToolUseId ??
-      (explicitMessageKey ? this.explicitMessageRelationships.get(explicitMessageKey) : null) ??
-      "__root__";
+      (explicitMessageKey ? this.explicitMessageRelationships.get(explicitMessageKey) : null);
     if (explicitMessageKey && parentToolUseId) {
       this.explicitMessageRelationships.set(explicitMessageKey, parentToolUseId);
     }
-    const key =
-      messageId !== null
-        ? `${eventKind}|${relationshipKey}|${messageId}`
-        : `${eventKind}|${relationshipKey}|__null__`;
+    const key = messageKey(eventKind, relationshipKey, messageId);
 
     let idx: number | undefined;
     if (messageId !== null) {
@@ -290,30 +325,8 @@ export class TurnMaterializer {
 
     if (idx !== undefined) {
       const msg = this._events[idx] as UserMessage | AgentMessage | AgentThought;
-      if (isSteer && msg.eventKind === "user_message") msg.steer = true;
-      if (chunk._meta) {
-        msg._meta = isRecord(msg._meta) ? mergeRecordFields(msg._meta, chunk._meta) : chunk._meta;
-      }
-      const block = content;
-      const lastBlock = msg.content[msg.content.length - 1];
-      if (block.type === "text" && lastBlock?.type === "text") {
-        if (msg.eventKind === "agent_thought") {
-          const keepFromPrevious = Math.max(MAX_AGENT_THOUGHT_TEXT_CHARS - block.text.length, 0);
-          const nextText =
-            block.text.length >= MAX_AGENT_THOUGHT_TEXT_CHARS
-              ? block.text.slice(-MAX_AGENT_THOUGHT_TEXT_CHARS)
-              : lastBlock.text.slice(-keepFromPrevious) + block.text;
-          if (lastBlock.text.length + block.text.length > MAX_AGENT_THOUGHT_TEXT_CHARS) {
-            msg.truncated = true;
-          }
-          msg.content[msg.content.length - 1] = { ...lastBlock, text: nextText };
-        } else {
-          msg.content[msg.content.length - 1] = { ...lastBlock, text: lastBlock.text + block.text };
-        }
-      } else {
-        msg.content.push(block);
-      }
-      if (msg.eventKind === "agent_thought") capAgentThoughtContent(msg);
+      mergeMessageFields(msg, chunk._meta, isSteer);
+      appendMessageBlock(msg, content);
     } else {
       idx = this._events.length;
       this.messageIndex.set(key, idx);
@@ -440,6 +453,39 @@ export class TurnMaterializer {
     });
     this.currentTurn = null;
   }
+}
+
+type Message = UserMessage | AgentMessage | AgentThought;
+
+function messageKey(kind: MessageKind, parent: string | null | undefined, id: string | null) {
+  return `${kind}|${parent ?? "__root__"}|${id ?? "__null__"}`;
+}
+
+function mergeMessageFields(msg: Message, meta: Message["_meta"], steer?: boolean) {
+  if (steer && msg.eventKind === "user_message") msg.steer = true;
+  if (meta) msg._meta = isRecord(msg._meta) ? mergeRecordFields(msg._meta, meta) : meta;
+}
+
+function appendMessageBlock(msg: Message, block: ContentBlock) {
+  const lastBlock = msg.content[msg.content.length - 1];
+  if (block.type === "text" && lastBlock?.type === "text") {
+    if (msg.eventKind === "agent_thought") {
+      const keepFromPrevious = Math.max(MAX_AGENT_THOUGHT_TEXT_CHARS - block.text.length, 0);
+      const nextText =
+        block.text.length >= MAX_AGENT_THOUGHT_TEXT_CHARS
+          ? block.text.slice(-MAX_AGENT_THOUGHT_TEXT_CHARS)
+          : lastBlock.text.slice(-keepFromPrevious) + block.text;
+      if (lastBlock.text.length + block.text.length > MAX_AGENT_THOUGHT_TEXT_CHARS) {
+        msg.truncated = true;
+      }
+      msg.content[msg.content.length - 1] = { ...lastBlock, text: nextText };
+    } else {
+      msg.content[msg.content.length - 1] = { ...lastBlock, text: lastBlock.text + block.text };
+    }
+  } else {
+    msg.content.push(block);
+  }
+  if (msg.eventKind === "agent_thought") capAgentThoughtContent(msg);
 }
 
 function getClaudeParentToolUseId(meta: Record<string, unknown> | null | undefined): string | null {

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import { SessionProjection } from "../owned/sessionProjection.svelte";
 import type { SessionEvent } from "../TurnMaterializer";
 import { ACPChatSessionScopeWriter } from "./ChatSessionScope.svelte";
-import { sessionRepositoryFixture } from "./testSupport/ownedSession";
+import { ownedSessionFixture, sessionRepositoryFixture } from "./testSupport/ownedSession";
 
 describe("ACPChatSessionScopeWriter", () => {
   it("keeps the active conversation id stable when a draft is promoted", async () => {
@@ -35,24 +36,46 @@ describe("ACPChatSessionScopeWriter", () => {
     expect(persistPendingConversation).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps an interrupt waiting for a form reply scoped to its original turn", async () => {
-    const session = {
-      ...mockSession("conversation:1", () => {}),
-      activeTurnStartIndex: 0,
-      cancel: vi.fn(),
-    };
-    const scope = new ACPChatSessionScopeWriter(mockRepo(session), () => "conversation:1");
-    let answered!: () => void;
-    const pending = new Promise<void>((resolve) => {
-      answered = resolve;
-    });
-    const stopped = scope.cancel({ sendQueuedPrompt: true }, pending);
-    expect(session.cancel).not.toHaveBeenCalled();
-    session.activeTurnStartIndex = 4;
-    answered();
-    await stopped;
-    expect(session.cancel).not.toHaveBeenCalled();
-  });
+  it.each([false, true])(
+    "fences a pending interrupt by turn identity (replacement=%s)",
+    async (replace) => {
+      const f = ownedSessionFixture();
+      f.append("sessionBound", f.binding);
+      f.append("turnStarted", { turnId: "original" });
+      const session = (await f.open())!;
+      const cancel = f.methods.cancelTurn.mockImplementation(async (p) => ({
+        commandId: p.commandId,
+        seq: f.append("cancelRequested", { turnId: p.turnId }),
+      }));
+      let answered!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        answered = resolve;
+      });
+      const stopped = f.scope.cancel({ sendQueuedPrompt: true }, pending);
+      expect(cancel).not.toHaveBeenCalled();
+      if (replace) {
+        f.append("turnEnded", { turnId: "original", status: "completed" });
+        const seq = f.append("turnStarted", { turnId: "replacement" });
+        await session.stream.waitFor(() => session.stream.cursor >= seq);
+      } else {
+        const older = new SessionProjection();
+        older.materializer.apply({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "older" },
+        });
+        session.model.prepend(older);
+      }
+      answered();
+      await stopped;
+      expect(cancel).toHaveBeenCalledTimes(replace ? 0 : 1);
+      if (!replace)
+        expect(cancel.mock.calls[0]?.[0]).toMatchObject({
+          turnId: "original",
+          queuePolicy: "drain",
+        });
+      f.repo.dispose();
+    },
+  );
 
   it("allows changing a staged handoff target", () => {
     const session = {

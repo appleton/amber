@@ -73,6 +73,65 @@ describe("Transcript compaction", () => {
   });
 });
 
+it("serializes cross-page message continuations and turn boundaries like full replay", () => {
+  const parent = { claudeCode: { parentToolUseId: "task", label: "old" } };
+  const earlier = (m: TurnMaterializer) => {
+    m.startTurn("1");
+    m.apply(textChunk("agent_message_chunk", "begin", "M", parent));
+    m.completeOpenToolCalls("2");
+  };
+  const later = (m: TurnMaterializer) => {
+    m.startTurn("3");
+    m.apply(textChunk("agent_message_chunk", "+next", "M", { extra: true }));
+    m.apply(imageChunk("agent_message_chunk", "img", "M"));
+    m.completeOpenToolCalls("4");
+    m.startTurn("5");
+    m.apply(textChunk("agent_thought_chunk", "different kind", "M"));
+    m.apply(
+      textChunk("agent_message_chunk", "sibling", "M", {
+        claudeCode: { parentToolUseId: "other" },
+      }),
+    );
+  };
+  const full = new TurnMaterializer();
+  earlier(full);
+  later(full);
+  const prefix = new TurnMaterializer();
+  earlier(prefix);
+  const paged = new TurnMaterializer();
+  later(paged);
+  paged.prepend(prefix);
+  expect(paged.events).toEqual(full.events);
+  expect(paged.currentTurnStartIndex).toEqual(full.currentTurnStartIndex);
+  for (const m of [paged, full]) {
+    m.apply(textChunk("agent_message_chunk", "+live", "M", parent));
+    m.completeOpenToolCalls("6");
+  }
+  expect(JSON.parse(JSON.stringify({ events: paged.events, turns: paged.turns }))).toEqual(
+    JSON.parse(JSON.stringify({ events: full.events, turns: full.turns })),
+  );
+});
+
+it("resolves inherited parent identity in chronological order over successive prepends", () => {
+  const parent = { claudeCode: { parentToolUseId: "task" } };
+  const chunks = [
+    textChunk("agent_message_chunk", "A", "M", parent),
+    textChunk("agent_message_chunk", "B", "M"),
+    textChunk("agent_message_chunk", "C", "M", parent),
+  ];
+  const full = new TurnMaterializer();
+  const pages = chunks.map((chunk) => {
+    full.apply(chunk);
+    const page = new TurnMaterializer();
+    page.apply(chunk);
+    return page;
+  });
+  const paged = pages[2]!;
+  paged.prepend(pages[1]!);
+  paged.prepend(pages[0]!);
+  expect(paged.events).toEqual(full.events);
+});
+
 function textChunk(
   sessionUpdate: "user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk",
   text: string,
