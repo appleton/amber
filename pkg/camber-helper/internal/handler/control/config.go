@@ -642,63 +642,6 @@ func isDangerousModeValue(value string) bool {
 	}
 }
 
-const (
-	modeReadOnly = iota
-	modeApproval
-	modeAutoEdit
-	modePrivileged
-)
-
-// privilegeRank distinguishes read-only, approval-gated, edit/automatic and
-// unrestricted modes. Unknown modes need authority but never confer it.
-func privilegeRank(value, name string) int {
-	if isDangerousModeValue(value) || isDangerousModeValue(name) {
-		return modePrivileged
-	}
-	rank := -1
-	for _, s := range []string{value, name} {
-		switch strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(s)) {
-		case "dontask", "plan", "planmode", "readonly", "read":
-			rank = max(rank, modeReadOnly)
-		case "default", "code", "build", "alwaysask", "ask", "normal":
-			rank = max(rank, modeApproval)
-		case "edit", "acceptedits", "auto", "agent", "workspacewrite":
-			rank = max(rank, modeAutoEdit)
-		}
-	}
-	if rank < 0 {
-		return modePrivileged
-	}
-	return rank
-}
-func configurationRank(options, modes json.RawMessage) int {
-	rank := -1
-	for _, o := range parseOptions(options) {
-		if !optionInCategory(o, "mode") {
-			continue
-		}
-		value, ok := o.Current.(string)
-		if !ok {
-			continue
-		}
-		name, _ := optionEntryName(o.Options, value)
-		rank = max(rank, privilegeRank(value, name))
-	}
-	if rank >= 0 {
-		return rank
-	}
-	legacy := parseLegacyModes(modes)
-	if legacy.Current == "" {
-		return modeApproval
-	}
-	for _, m := range legacy.Available {
-		if m.ID == legacy.Current {
-			return privilegeRank(m.ID, m.Name)
-		}
-	}
-	return privilegeRank(legacy.Current, "")
-}
-
 // escalationError explains how an agent can prove it may use a bypass mode.
 func escalationError(what, who string) error {
 	return &methods.JSONRPCError{Code: methods.CamberErrorCodeEntityInvalid, Message: "PERMISSION_ESCALATION: " + what + " is only allowed when the request carries --caller-token proving it comes from " + who + ", and that conversation is running in a permission-bypass mode right now. Pass the callerToken from your Camber host context, or choose a non-bypass mode."}
@@ -769,7 +712,7 @@ func schemaDangerousValue(options, modes json.RawMessage, a Args) (string, error
 			if current, ok := o.Current.(string); ok && current == value {
 				continue
 			}
-			if isDangerousModeValue(value) || isDangerousModeValue(name) || (isMode && privilegeRank(value, name) == modePrivileged) {
+			if isDangerousModeValue(value) || isDangerousModeValue(name) {
 				return value, nil
 			}
 		}
@@ -782,7 +725,7 @@ func schemaDangerousValue(options, modes json.RawMessage, a Args) (string, error
 		if m.ID != a.Mode {
 			continue
 		}
-		if m.ID != legacy.Current && privilegeRank(m.ID, m.Name) == modePrivileged {
+		if m.ID != legacy.Current && (isDangerousModeValue(m.ID) || isDangerousModeValue(m.Name)) {
 			return m.ID, nil
 		}
 		return "", nil
@@ -851,7 +794,7 @@ func optionsDangerous(options, modes json.RawMessage) bool {
 // decides whether a child would inherit a bypass mode, never authorization.
 func (s *Service) conversationDangerous(v View) bool {
 	if options, modes, found := s.liveConfiguration(v); found {
-		return configurationRank(options, modes) == modePrivileged
+		return optionsDangerous(options, modes)
 	}
 	if _, found, _ := savedConfiguration(v.Metadata); found {
 		// Judge the saved selections against the recorded schema (categories
@@ -866,7 +809,7 @@ func (s *Service) conversationDangerous(v View) bool {
 		}
 		return optionsDangerous(recorded.ConfigOptions, recorded.Modes)
 	}
-	return configurationRank(v.ConfigOptions, v.Modes) == modePrivileged
+	return optionsDangerous(v.ConfigOptions, v.Modes)
 }
 
 // liveConfiguration returns a session's configuration only while it is loaded.
@@ -927,7 +870,7 @@ func (s *Service) checkRestoreEscalation(ctx context.Context, loaded View, saved
 func restoreNeedsAuthority(loaded View, saved Args) bool {
 	value, _ := schemaDangerousValue(loaded.ConfigOptions, loaded.Modes, saved)
 	overlaySelections(&loaded, saved)
-	return value != "" || configurationRank(loaded.ConfigOptions, loaded.Modes) == modePrivileged
+	return value != "" || optionsDangerous(loaded.ConfigOptions, loaded.Modes)
 }
 
 // isPermissionEscalation reports a PERMISSION_ESCALATION rejection.
@@ -987,7 +930,7 @@ func (s *Service) configNamesMode(parent View, config map[string]any) bool {
 // checkSpawnEscalation runs before any spawn side effect. A child may get a
 // permission-bypass mode, explicitly or by inheriting it from a same-agent
 // parent, only when the caller proves it is that parent and the parent is
-// live in a bypass mode. First dispatch also checks the resulting provider default.
+// live in a bypass mode. Agent defaults are not caller choices.
 func (s *Service) checkSpawnEscalation(a Args, caller string, parent View, hasParent bool) error {
 	proven := hasParent && s.provenDangerousCaller(caller, parent)
 	if proven {
@@ -995,17 +938,6 @@ func (s *Service) checkSpawnEscalation(a Args, caller string, parent View, hasPa
 	}
 	if value := explicitDangerousValue(a); value != "" {
 		return escalationError("giving a child "+bypassModeText(value), "the parent conversation")
-	}
-	if hasParent && a.Mode != "" {
-		if options, modes, live := s.liveConfiguration(parent); live {
-			parent.ConfigOptions, parent.Modes = options, modes
-		} else if err := useSavedParentConfiguration(&parent); err != nil {
-			return err
-		}
-		rank := privilegeRank(a.Mode, "")
-		if rank < modePrivileged && rank > configurationRank(parent.ConfigOptions, parent.Modes) {
-			return ownedError("FORBIDDEN", "PERMISSION_ESCALATION: child mode exceeds the parent conversation's permissions")
-		}
 	}
 	sameAgent := a.AgentServer == "" || a.AgentServer == parent.AgentServer
 	if hasParent && sameAgent && a.Mode == "" && !s.configNamesMode(parent, a.Config) && s.conversationDangerous(parent) {

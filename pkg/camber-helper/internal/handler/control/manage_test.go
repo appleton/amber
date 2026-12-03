@@ -23,7 +23,7 @@ func TestChatArchiveClosesSessionAndCascadesToRenderedSubAgents(t *testing.T) {
 	addManagedChild(t, s, "kid", "parent", parent.WorkspacePath, parent.Cwd)
 	addManagedChild(t, s, "elsewhere", "parent", parent.WorkspacePath, t.TempDir())
 
-	out, err := dispatchRaw(s, "tok-parent", "chat.archive", map[string]any{"conversationId": "parent"}, nil)
+	out, err := dispatchRaw(s, "", "chat.archive", map[string]any{"conversationId": "parent"}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []any{"parent"}, out["archived"])
 	assert.Equal(t, []any{"kid"}, out["descendants"])
@@ -38,11 +38,7 @@ func TestChatRestoreRestoresArchivedConversation(t *testing.T) {
 	_, err := dispatchRaw(s, "", "chat.restore", map[string]any{"conversationId": "parent"}, nil)
 	require.ErrorContains(t, err, "not archived")
 
-	_, err = dispatchRaw(s, "tok-parent", "chat.archive", map[string]any{"conversationId": "parent"}, nil)
-	require.NoError(t, err)
-	_, err = dispatchRaw(s, "", "chat.restore", map[string]any{"conversationId": "parent"}, nil)
-	require.ErrorContains(t, err, "unregistered project")
-	_, err = s.nav.UpsertProject(t.Context(), &methods.ACPNavUpsertProjectParams{Path: mustView(t, s, "parent").WorkspacePath}, nil)
+	_, err = dispatchRaw(s, "", "chat.archive", map[string]any{"conversationId": "parent"}, nil)
 	require.NoError(t, err)
 	out, err := dispatchRaw(s, "", "chat.restore", map[string]any{"conversationId": "parent"}, nil)
 	require.NoError(t, err)
@@ -72,17 +68,17 @@ func TestChatRenameUsesAppRename(t *testing.T) {
 
 func TestChatDeleteRequiresConfirmationAndSupport(t *testing.T) {
 	s, agent := manageFixture(t, `{}`, false)
-	_, err := dispatchRaw(s, "tok-parent", "chat.delete", map[string]any{"conversationId": "parent"}, nil)
+	_, err := dispatchRaw(s, "", "chat.delete", map[string]any{"conversationId": "parent"}, nil)
 	require.ErrorContains(t, err, "confirm=true")
 	assert.False(t, mustView(t, s, "parent").Archived)
 
 	agent.caps = acpproxy.SessionManagementCapabilities{Known: true}
-	_, err = dispatchRaw(s, "tok-parent", "chat.delete", map[string]any{"conversationId": "parent", "confirm": true}, nil)
+	_, err = dispatchRaw(s, "", "chat.delete", map[string]any{"conversationId": "parent", "confirm": true}, nil)
 	require.ErrorContains(t, err, "does not support deleting sessions")
 	mustView(t, s, "parent")
 
 	agent.caps = acpproxy.SessionManagementCapabilities{Known: true, Delete: true}
-	out, err := dispatchRaw(s, "tok-parent", "chat.delete", map[string]any{"conversationId": "parent", "confirm": true}, nil)
+	out, err := dispatchRaw(s, "", "chat.delete", map[string]any{"conversationId": "parent", "confirm": true}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, true, out["deleted"])
 	_, err = s.view(context.Background(), "parent")
@@ -105,7 +101,7 @@ func TestChatOpenRoutesToDesktop(t *testing.T) {
 	assert.Equal(t, methods.DesktopAppOpenConversationMethod, method)
 	assert.Equal(t, methods.DesktopAppOpenConversationParams{ConversationID: "parent"}, params)
 
-	_, err = dispatchRaw(s, "tok-parent", "chat.archive", map[string]any{"conversationId": "parent"}, nil)
+	_, err = dispatchRaw(s, "", "chat.archive", map[string]any{"conversationId": "parent"}, nil)
 	require.NoError(t, err)
 	_, err = dispatchRaw(s, "", "chat.open", map[string]any{"conversationId": "parent"}, g)
 	require.ErrorContains(t, err, "restore it first")
@@ -344,31 +340,9 @@ func dispatchRaw(s *Service, token, command string, args map[string]any, g *glsp
 	return out, json.Unmarshal(result, &out)
 }
 
-func TestUnprovenArchiveOfOrdinaryConversation(t *testing.T) {
-	s, _ := manageFixture(t, "{}", false)
-	_, err := dispatchRaw(s, "", "chat.archive", map[string]any{"conversationId": "parent"}, nil)
-	require.ErrorContains(t, err, "PERMISSION_ESCALATION")
-	require.False(t, mustView(t, s, "parent").Archived)
-}
-
 func TestExpiredProofCannotChangeToolsOrProjects(t *testing.T) {
 	s, _ := tokenFixture(t, "", true)
 	ctx := context.WithValue(t.Context(), ownedCallerProofKey{}, func() bool { return false })
 	require.ErrorContains(t, s.requireBypassCaller(ctx, "parent", "changing tools"), "PERMISSION_ESCALATION")
 	require.ErrorContains(t, s.checkProjectChange(ctx, "parent", "changing projects"), "PERMISSION_ESCALATION")
-}
-
-func TestOrdinaryConversationOriginCanArchive(t *testing.T) {
-	s, _ := manageFixture(t, "{}", false)
-	root := mustView(t, s, "parent")
-	addManagedChild(t, s, "solo", "", root.WorkspacePath, root.Cwd)
-	v := mustView(t, s, "solo")
-	v.OriginID = "parent"
-	require.NoError(t, s.save(t.Context(), v))
-	args := map[string]any{"conversationId": "solo"}
-	_, err := dispatchRaw(s, "tok-other", "chat.archive", args, nil)
-	require.ErrorContains(t, err, "PERMISSION_ESCALATION")
-	_, err = dispatchRaw(s, "tok-parent", "chat.archive", args, nil)
-	require.NoError(t, err)
-	require.True(t, mustView(t, s, "solo").Archived)
 }

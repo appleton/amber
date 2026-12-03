@@ -704,7 +704,7 @@ func TestStandaloneWorktreeCreationAndRenameRespectReservation(t *testing.T) {
 	}
 	git("init", "-q")
 	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "fixture")
-	p, err := d.s.createWorktree(t.Context(), Args{ProjectPath: root, WorktreeName: "under-setup"}, "", nil)
+	p, err := d.s.createWorktree(t.Context(), Args{ProjectPath: root, WorktreeName: "under-setup"}, nil)
 	require.ErrorContains(t, err, "workspace reserved")
 	require.DirExists(t, p.Path)
 	_, err = dispatchRaw(d.s, "", "worktrees.rename", map[string]any{"workspacePath": p.Path, "name": "new"}, nil)

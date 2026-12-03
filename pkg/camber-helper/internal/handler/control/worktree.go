@@ -17,12 +17,8 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
-func (s *Service) createWorktree(ctx context.Context, a Args, caller string, g *glsp.Context) (methods.ACPNavProject, error) {
+func (s *Service) createWorktree(ctx context.Context, a Args, g *glsp.Context) (methods.ACPNavProject, error) {
 	root, err := s.registeredRootProject(ctx, a.ProjectPath, g)
-	if err != nil {
-		return methods.ACPNavProject{}, err
-	}
-	setup, err := s.cliWorktreeSetup(ctx, root, caller, g)
 	if err != nil {
 		return methods.ACPNavProject{}, err
 	}
@@ -39,7 +35,11 @@ func (s *Service) createWorktree(ctx context.Context, a Args, caller string, g *
 	if err = s.checkCreatedWorktree(ctx, p.Path, g); err != nil {
 		return p, err
 	}
-	if err = s.runCLIWorktreeScript(ctx, p.Path, setup, caller); err != nil {
+	settings, err := s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: a.ProjectPath}, g)
+	if err != nil {
+		return p, err
+	}
+	if err = runWorktreeScript(ctx, p.Path, settings.Settings.SetupScript); err != nil {
 		return p, err
 	}
 	return p, nil
@@ -58,26 +58,11 @@ func (s *Service) checkCreatedWorktree(ctx context.Context, path string, g *glsp
 	return ownedError("BUSY", "Worktree was removed before setup")
 }
 
-func (s *Service) cliWorktreeSetup(ctx context.Context, path, caller string, g *glsp.Context) (string, error) {
-	settings, err := s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: path}, g)
-	if err != nil {
-		return "", err
-	}
-	script := settings.Settings.SetupScript
-	if strings.TrimSpace(script) != "" {
-		err = s.requireBypassCaller(ctx, caller, "running the project setup script")
-	}
-	return script, err
-}
-
-// runCLIWorktreeScript uses the same login shell, environment, PTY, bounded
+// runWorktreeScript uses the same login shell, environment, PTY, bounded
 // output and process cleanup as the helper's existing worktree terminal path.
-func (s *Service) runCLIWorktreeScript(ctx context.Context, path, script, caller string) error {
+func runWorktreeScript(ctx context.Context, path, script string) error {
 	if strings.TrimSpace(script) == "" {
 		return nil
-	}
-	if err := s.requireBypassCaller(ctx, caller, "running a configured worktree script"); err != nil {
-		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -105,7 +90,7 @@ func (s *Service) runCLIWorktreeScript(ctx context.Context, path, script, caller
 	}
 }
 
-func (d *OwnedSessions) removeWorktree(ctx context.Context, a Args, caller string, g *glsp.Context) (any, error) {
+func (d *OwnedSessions) removeWorktree(ctx context.Context, a Args, g *glsp.Context) (any, error) {
 	path := a.WorkspacePath
 	if path == "" {
 		path = a.ProjectPath
@@ -126,7 +111,7 @@ func (d *OwnedSessions) removeWorktree(ctx context.Context, a Args, caller strin
 		if err != nil {
 			return methods.ACPNavState{}, err
 		}
-		if err = s.runCLIWorktreeScript(ctx, path, settings.Settings.TeardownScript, caller); err != nil {
+		if err = runWorktreeScript(ctx, path, settings.Settings.TeardownScript); err != nil {
 			return methods.ACPNavState{}, err
 		}
 		return s.nav.RemoveWorktreeSafely(ctx, path, g)

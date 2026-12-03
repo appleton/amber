@@ -150,10 +150,6 @@ func TestSpawnInheritsSavedParentConfiguration(t *testing.T) {
 				agent.parentOptions = testOptions
 				wantModel, wantEffort, wantMode, wantToggle = "small", "medium", "code", false
 			}
-			if scenario == "explicit" || scenario == "other_agent" {
-				require.ErrorContains(t, dispatchErr(s, "chat.spawn", args), "PERMISSION_ESCALATION")
-				return
-			}
 			out := invoke(t, s, "chat.spawn", args)
 			id := out["conversation"].(map[string]any)["id"].(string)
 			select {

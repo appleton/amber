@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	pkgerrors "github.com/pkg/errors"
@@ -155,17 +154,6 @@ func (s *Service) restoreConversation(ctx context.Context, v View, _ conversatio
 		return nil, err
 	}
 	defer release()
-	if methods.ClientOriginFromContext(ctx) == "control" && v.WorkspacePath != chatWorkspacePath && v.WorkspacePath != "IDE" {
-		state, err := s.nav.List(ctx, &methods.ACPNavListParams{}, g)
-		if err != nil {
-			return nil, err
-		}
-		if !slices.ContainsFunc(state.Projects, func(p methods.ACPNavProject) bool { return p.Path == v.WorkspacePath }) {
-			if err = s.checkProjectChange(ctx, caller, "restoring an unregistered project"); err != nil {
-				return nil, err
-			}
-		}
-	}
 	if _, err := s.nav.RestoreConversation(ctx, &methods.ACPNavRestoreConversationParams{Conversation: restorableConversation(v.ACPNavConversation)}, g); err != nil {
 		return nil, err
 	}

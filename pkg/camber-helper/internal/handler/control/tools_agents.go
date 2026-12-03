@@ -87,12 +87,7 @@ func init() {
 			"agentServer": agent,
 			"force":       map[string]any{"type": "boolean", "description": "Restart even while conversations are working (their turns are interrupted)"},
 		}, "agentServer"),
-		Run: withArgs(func(s *Service, ctx context.Context, a agentRestartArgs, caller string, g *glsp.Context) (any, error) {
-			if a.Force {
-				if err := s.requireBypassCaller(ctx, caller, "forcing an agent restart"); err != nil {
-					return nil, err
-				}
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, a agentRestartArgs, _ string, g *glsp.Context) (any, error) {
 			return s.restartAgentServer(ctx, a, g)
 		}),
 	})
@@ -349,11 +344,11 @@ func (s *Service) setAgentConfigDefault(ctx context.Context, a agentConfigDefaul
 		if a.Value == "" {
 			return nil, pkgerrors.Errorf("value is required")
 		}
-		needsProof, err := s.agentOptionNeedsProof(ctx, name, optionID, a.Value, g)
+		displayName, err := s.agentOptionValueName(ctx, name, optionID, a.Value, g)
 		if err != nil {
 			return nil, err
 		}
-		if needsProof {
+		if isDangerousModeValue(a.Value) || isDangerousModeValue(displayName) {
 			if err = s.requireBypassCaller(ctx, caller, "pinning "+bypassModeText(a.Value)+" as a default"); err != nil {
 				return nil, err
 			}
@@ -424,15 +419,17 @@ func (s *Service) agentServerTools() (AgentServerTools, error) {
 	return tools, nil
 }
 
-// Check the proposed default against the cached or freshly probed provider schema.
-func (s *Service) agentOptionNeedsProof(ctx context.Context, agentServer, optionID, value string, g *glsp.Context) (bool, error) {
+// agentOptionValueName validates value against the agent's configuration
+// schema (the cached one the app keeps, else a fresh probe) and returns its
+// display name.
+func (s *Service) agentOptionValueName(ctx context.Context, agentServer, optionID, value string, g *glsp.Context) (string, error) {
 	var options, modes json.RawMessage
 	if cache, err := s.nav.GetConfigCache(ctx, &methods.ACPNavGetConfigCacheParams{AgentServer: agentServer}, g); err == nil && cache.Entry != nil {
 		options, modes = cache.Entry.ConfigOptions, cache.Entry.Modes
 	} else {
 		options, modes, err = s.probeConfigOptions(ctx, agentServer, g)
 		if err != nil {
-			return false, pkgerrors.Wrapf(err, "reading agent %q configuration options", agentServer)
+			return "", pkgerrors.Wrapf(err, "reading agent %q configuration options", agentServer)
 		}
 	}
 	for _, o := range parseOptions(options) {
@@ -441,15 +438,15 @@ func (s *Service) agentOptionNeedsProof(ctx context.Context, agentServer, option
 		}
 		if o.Type == "boolean" {
 			if value != "true" && value != "false" {
-				return false, pkgerrors.Errorf("option %s takes true or false", optionID)
+				return "", pkgerrors.Errorf("option %s takes true or false", optionID)
 			}
-			return false, nil
+			return value, nil
 		}
 		name, found := optionEntryName(o.Options, value)
 		if !found {
-			return false, pkgerrors.Errorf("unsupported value %q for option %s (see agents config options)", value, optionID)
+			return "", pkgerrors.Errorf("unsupported value %q for option %s (see agents config options)", value, optionID)
 		}
-		return isDangerousModeValue(value) || isDangerousModeValue(name) || optionInCategory(o, "mode") && privilegeRank(value, name) == modePrivileged, nil
+		return name, nil
 	}
 	if optionID == "mode" {
 		var legacy struct {
@@ -461,11 +458,11 @@ func (s *Service) agentOptionNeedsProof(ctx context.Context, agentServer, option
 		_ = json.Unmarshal(modes, &legacy)
 		for _, m := range legacy.Available {
 			if m.ID == value {
-				return privilegeRank(value, m.Name) == modePrivileged, nil
+				return m.Name, nil
 			}
 		}
 	}
-	return false, pkgerrors.Errorf("agent %q does not offer option %s with value %q (see agents config options)", agentServer, optionID, value)
+	return "", pkgerrors.Errorf("agent %q does not offer option %s with value %q (see agents config options)", agentServer, optionID, value)
 }
 
 // editableAgentServerName validates an agent id an action may install, define

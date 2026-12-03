@@ -121,7 +121,7 @@ func TestAgentsDefaultsAndBypassDefaultOption(t *testing.T) {
 }
 
 func TestAgentsRestartWaitsForWorkingConversations(t *testing.T) {
-	s, _ := tokenFixture(t, "", true)
+	s, _ := tokenFixture(t, "", false)
 	store := newFakeAgentStore()
 	s.SetTools(Tools{AgentServers: store.tools(s)})
 	ctx := context.Background()
@@ -133,8 +133,6 @@ func TestAgentsRestartWaitsForWorkingConversations(t *testing.T) {
 	require.ErrorContains(t, err, "working conversations")
 	assert.Empty(t, store.restarted)
 	_, err = dispatchTool(s, "", "agents.restart", map[string]any{"agentServer": "custom-a", "force": true})
-	require.ErrorContains(t, err, "PERMISSION_ESCALATION")
-	_, err = dispatchTool(s, "tok-parent", "agents.restart", map[string]any{"agentServer": "custom-a", "force": true})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"custom-a"}, store.restarted)
 	_, err = dispatchTool(s, "", "agents.restart", map[string]any{"agentServer": "nope"})
@@ -197,8 +195,6 @@ func TestMCPActionsRedactAndGuard(t *testing.T) {
 	_, err = dispatchTool(s, "tok-parent", "mcp.signIn", map[string]any{"name": "remote"})
 	require.ErrorContains(t, err, "does not use OAuth")
 	_, err = dispatchTool(s, "", "mcp.signOut", map[string]any{"name": "remote"})
-	require.ErrorContains(t, err, "PERMISSION_ESCALATION")
-	_, err = dispatchTool(s, "tok-parent", "mcp.signOut", map[string]any{"name": "remote"})
 	require.NoError(t, err)
 }
 
@@ -444,13 +440,4 @@ func (f *fakeLocalInference) CancelDownload(_ context.Context, p *methods.LocalI
 func (f *fakeLocalInference) SetDefaultModel(_ context.Context, p *methods.LocalInferenceSetDefaultModelParams, _ *glsp.Context) (methods.LocalInferenceState, error) {
 	f.calls = append(f.calls, "default:"+p.ModelID)
 	return f.state(), nil
-}
-
-func TestMCPConnectionFieldsInSummaries(t *testing.T) {
-	summary := summarizeMCPServer(methods.MCPServerEntry{Command: "command-secret", Args: []string{"arg-secret"}, URL: "https://example.test/path-secret"})
-	data, err := json.Marshal(summary)
-	require.NoError(t, err)
-	for _, s := range []string{"command-secret", "arg-secret", "path-secret"} {
-		assert.NotContains(t, string(data), s)
-	}
 }

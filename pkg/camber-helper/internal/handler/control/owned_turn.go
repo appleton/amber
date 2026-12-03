@@ -376,7 +376,7 @@ func (s *Service) launchOwnedBlocksLocked(v View, p ownedPrompt, t *ownedTurn) {
 			err = e
 		} else if (p.generation != nil && p.generation != gen) || !gen.Owns(v.SessionID, v.ID) {
 			err = errors.New("owned agent generation changed before dispatch")
-		} else if p.spawnAdmission != nil {
+		} else if p.spawnDefault != nil {
 			ctx = acpproxy.WithOwnedSessionGuard(ctx, gen, v.ID, v.SessionID, func(atWrite context.Context) error { return p.checkEscalation(atWrite, s, v) })
 		}
 	}

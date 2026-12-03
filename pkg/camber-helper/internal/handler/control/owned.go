@@ -129,12 +129,12 @@ type ownedTurn struct {
 }
 
 type ownedPrompt struct {
-	previousDebug  *acpproxy.OwnedDebugTurn
-	spawnAdmission *spawnAdmission
-	origin         string
-	generation     *acpproxy.OwnedCaptureGeneration
-	sessions       *OwnedSessions
-	restored       bool
+	previousDebug *acpproxy.OwnedDebugTurn
+	spawnDefault  *spawnDefault
+	origin        string
+	generation    *acpproxy.OwnedCaptureGeneration
+	sessions      *OwnedSessions
+	restored      bool
 	methods.ConversationSend
 	requestID   string
 	instance    string

@@ -43,7 +43,7 @@ func TestRemovalProtectsNestedAndAliasedConversationPaths(t *testing.T) {
 			_, err = s.nav.UpsertConversation(context.Background(), &methods.ACPNavUpsertConversationParams{Conversation: c}, nil)
 			require.NoError(t, err)
 			require.NoError(t, s.save(context.Background(), View{ACPNavConversation: c, Record: Record{Status: "running"}}))
-			_, err = s.testCLI().removeWorktree(context.Background(), Args{WorkspacePath: root}, "", nil)
+			_, err = s.testCLI().removeWorktree(context.Background(), Args{WorkspacePath: root}, nil)
 			require.ErrorContains(t, err, "preparing or running")
 			assert.DirExists(t, nested)
 		})
