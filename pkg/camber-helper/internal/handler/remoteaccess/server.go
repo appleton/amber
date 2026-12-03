@@ -35,6 +35,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/sourcegraph/jsonrpc2"
 	"github.com/tliron/glsp"
+	"golang.org/x/net/netutil"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteaccess/webui"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/workspacefiles"
@@ -201,7 +202,12 @@ func (s *Server) enable(params methods.RemoteAccessEnableParams, expectedIP stri
 		}
 	}
 
+	listener = netutil.LimitListener(&sourceLimitedListener{Listener: listener, limit: 32, active: make(map[string]int)}, 128)
 	httpServer := &http.Server{
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      5 * time.Minute,
+		IdleTimeout:       time.Minute,
+		MaxHeaderBytes:    32 << 10,
 		Handler:           s.routes(staticDir, devServerURL),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -514,10 +520,10 @@ func (s *Server) routes(staticDir, devServerURL string) http.Handler {
 		mux.HandleFunc("POST /api/pair/complete", s.handlePairComplete)
 	}
 	mux.HandleFunc("POST /api/session", s.handleSession)
-	mux.HandleFunc("GET /api/me", s.handleMe)
-	mux.HandleFunc("GET /api/ws-ticket", s.handleWSTicket)
+	mux.HandleFunc("GET /api/me", sameOriginGET(s.handleMe))
+	mux.HandleFunc("GET /api/ws-ticket", sameOriginGET(s.handleWSTicket))
 	mux.HandleFunc("GET /api/ws", s.handleWS)
-	mux.HandleFunc("GET /api/file", s.handleFile)
+	mux.HandleFunc("GET /api/file", sameOriginGET(s.handleFile))
 	mux.HandleFunc("GET /ca.crt", s.handleCACert)
 	static := staticHandler(staticDir)
 	if devServerURL != "" {
@@ -525,6 +531,54 @@ func (s *Server) routes(staticDir, devServerURL string) http.Handler {
 	}
 	mux.Handle("/", static)
 	return mux
+}
+
+// Hold a slot until Close, including after the HTTP connection is upgraded.
+type sourceLimitedListener struct {
+	net.Listener
+	mu     sync.Mutex
+	active map[string]int
+	limit  int
+}
+
+func (l *sourceLimitedListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		host, _, err := net.SplitHostPort(conn.RemoteAddr().String())
+		if err != nil {
+			conn.Close()
+			continue
+		}
+		l.mu.Lock()
+		if l.active[host] < l.limit {
+			l.active[host]++
+			l.mu.Unlock()
+			return &sourceLimitedConn{Conn: conn, release: sync.OnceFunc(func() {
+				l.mu.Lock()
+				defer l.mu.Unlock()
+				l.active[host]--
+				if l.active[host] == 0 {
+					delete(l.active, host)
+				}
+			})}, nil
+		}
+		l.mu.Unlock()
+		conn.Close()
+	}
+}
+
+type sourceLimitedConn struct {
+	net.Conn
+	release func()
+}
+
+func (c *sourceLimitedConn) Close() error {
+	err := c.Conn.Close()
+	c.release()
+	return err
 }
 
 // devServerHandler reverse-proxies UI traffic (including the HMR WebSocket)
@@ -559,6 +613,26 @@ func checkOrigin(r *http.Request) bool {
 		return true
 	}
 	return origin == "http://"+r.Host || origin == "https://"+r.Host
+}
+
+func sameOriginGET(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		site := r.Header.Get("Sec-Fetch-Site")
+		if !checkOrigin(r) || (site != "" && site != "none" && site != "same-origin") {
+			http.Error(w, "same origin required", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func requestSource(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -601,7 +675,7 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
 		return
 	}
-	id, attemptToken, confirmationCode, expiresAt, err := s.auth.beginPairing(strings.ToUpper(strings.TrimSpace(body.Code)), strings.TrimSpace(body.DeviceName))
+	id, attemptToken, confirmationCode, expiresAt, err := s.auth.beginPairing(strings.ToUpper(strings.TrimSpace(body.Code)), strings.TrimSpace(body.DeviceName), requestSource(r))
 	if err != nil {
 		slog.Warn("remoteaccess: pairing attempt failed", "remote", r.RemoteAddr, "error", err)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
@@ -651,11 +725,21 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		DeviceToken string `json:"deviceToken"`
+		DeviceToken  string `json:"deviceToken"`
+		BrowserProof string `json:"browserProof"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, requestBodyMax)).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
 		return
+	}
+	// Cookies are shared across ports. Keep one half of the random device
+	// credential in origin-scoped storage and send the other only to /api/session.
+	_, port, _ := net.SplitHostPort(r.Host)
+	cookieName := "camber_device_" + port
+	if body.DeviceToken == "" && len(body.BrowserProof) == 22 {
+		if cookie, err := r.Cookie(cookieName); err == nil {
+			body.DeviceToken = body.BrowserProof + cookie.Value
+		}
 	}
 	sessionToken, deviceID, err := s.auth.createSession(body.DeviceToken)
 	if err != nil {
@@ -678,7 +762,14 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		Secure: r.TLS != nil,
 		MaxAge: int(sessionTTL.Seconds()),
 	})
-	writeJSON(w, http.StatusOK, map[string]string{"deviceId": deviceID})
+	reply := map[string]string{"deviceId": deviceID}
+	// Development slot jumps explicitly transfer the original token across origins.
+	if r.Header.Get("Camber-Browser-Recovery") == "1" && (s.opts.Daemon || os.Getenv("CAMBER_WORKTREE_ID") == "") && len(body.DeviceToken) == 43 {
+		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: body.DeviceToken[22:], Path: "/api/session", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: 400 * 24 * 60 * 60})
+		reply["browserProof"] = body.DeviceToken[:22]
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, reply)
 }
 
 func (s *Server) sessionDevice(r *http.Request) (string, bool) {
@@ -759,7 +850,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "reload with a compatible conversation client", http.StatusUpgradeRequired)
 		return
 	}
-	upgrader := websocket.Upgrader{CheckOrigin: checkOrigin}
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Time{})
+	_ = controller.SetWriteDeadline(time.Time{})
+	upgrader := websocket.Upgrader{CheckOrigin: checkOrigin, HandshakeTimeout: wsWriteTimeout}
 	socket, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		slog.Warn("remoteaccess: websocket upgrade failed", "error", err)
@@ -819,10 +913,16 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string, streams *Own
 		defer session.Close()
 	}
 	adapter.ownedStreams = streams
-	wire := &ownedSocketStream{Conn: socket, batches: make(map[string]*pendingBatch)}
+	wire := &ownedSocketStream{
+		Conn:            socket,
+		batches:         make(map[string]*pendingBatch),
+		batchSlots:      make(chan struct{}, 64),
+		admittedBatches: make(chan struct{}, 128),
+		ackIdle:         streams.ackIdle,
+	}
 	streams.attach(originID, ctx, wire)
 	adapter.socket = wire
-	conn := jsonrpc2.NewConn(ctx, wire, adapter)
+	conn := jsonrpc2.NewConn(ctx, wire, adapter, jsonrpc2.OnRecv(wire.receiveReply), jsonrpc2.SetLogger(socketRPCLogger{}))
 	s.connected[deviceID]++
 	s.closeFns[connID] = func() { _ = conn.Close() }
 	s.mu.Unlock()
@@ -934,9 +1034,16 @@ func (h *connHandler) handleOne(ctx context.Context, conn *jsonrpc2.Conn, req *j
 	if ctx.Err() != nil {
 		return
 	}
+	if req.Method == methods.ConversationReadPayloadMethod && !req.Notif {
+		h.socket.payloadRead(req.Params, false)
+	}
 	result, rpcErr := h.process(ctx, conn, req)
 	if req.Notif {
 		return
+	}
+	if req.Method == methods.ConversationReadPayloadMethod && rpcErr == nil {
+		h.socket.payloadReplies.Add(1)
+		defer h.socket.payloadReplies.Add(-1)
 	}
 	var err error
 	if rpcErr == nil {
@@ -945,7 +1052,7 @@ func (h *connHandler) handleOne(ctx context.Context, conn *jsonrpc2.Conn, req *j
 		err = conn.ReplyWithError(ctx, req.ID, rpcErr)
 	}
 	if req.Method == methods.ConversationReadPayloadMethod && rpcErr == nil && err == nil {
-		h.socket.payloadRead(req.Params)
+		h.socket.payloadRead(req.Params, true)
 	}
 	if req.Method == methods.ConversationSubscribeMethod || req.Method == methods.ConversationSubscribeV2Method {
 		h.ownedStreams.finishReply(h.connID, h.namespacedID(req.ID).String(), conn, rpcErr == nil && err == nil)

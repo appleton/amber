@@ -172,7 +172,7 @@ func (d *OwnedSessions) switchDraftAgentLocked(ctx context.Context, id, expected
 	return err
 }
 
-func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string, initial *spawnDefault, explicit *methods.ConversationDraftConfig, admit func(View, *methods.ConversationContentBlock) error) error {
+func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string, initial *spawnAdmission, explicit *methods.ConversationDraftConfig, admit func(View, *methods.ConversationContentBlock) error) error {
 	var draft methods.ConversationOpen
 	var pending *ownedHandoff
 	var out methods.ConversationOpenResult
@@ -341,7 +341,7 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 		if initial != nil {
 			// Native creation applies the caller and parent selections against this
 			// exact response below the session/new boundary, in legacy setter order.
-			*initial = spawnDefault{conversation: target.ID, agent: target.AgentServer, session: target.SessionID, options: bytes.Clone(target.ConfigOptions), modes: bytes.Clone(target.Modes)}
+
 			if source, ok := d.s.agent.(ownedGenerationSource); ok {
 				initial.generation, err = source.OwnedGeneration(target.AgentServer)
 				if err != nil {

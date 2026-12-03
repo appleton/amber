@@ -62,6 +62,7 @@ export class TurnMaterializer {
     index: number;
     key: string;
     content: ContentBlock | number;
+    throughSeq?: number;
     meta: Message["_meta"];
     steer: boolean;
   }[] = [];
@@ -175,12 +176,6 @@ export class TurnMaterializer {
     this.messageChunks = [];
   }
 
-  prepend(older: TurnMaterializer) {
-    const result = this.prependFromSources(older).next();
-    if (!result.done) throw new Error("A stored message chunk requires a source reader");
-    return result.value;
-  }
-
   *prependFromSources(older: TurnMaterializer): Generator<number, number[], ContentBlock> {
     const prefixKey = (key: string, index: number) => {
       const { eventKind, messageId } = this._events[index] as Message;
@@ -195,10 +190,19 @@ export class TurnMaterializer {
     for (const chunk of this.messageChunks ?? []) {
       const index = older.messageIndex.get(prefixKey(chunk.key, chunk.index));
       if (index === undefined) continue;
-      const content = typeof chunk.content === "number" ? yield chunk.content : chunk.content;
       const message = older.events[index] as Message;
       mergeMessageFields(message, chunk.meta, chunk.steer);
-      appendMessageBlock(message, content);
+      if (typeof chunk.content === "number") {
+        for (let seq = chunk.content; seq <= (chunk.throughSeq ?? chunk.content); seq++) {
+          const block = yield seq;
+          appendMessageBlock(
+            message,
+            message.eventKind === "user_message"
+              ? stripInjectedContextBlock(unwrapUserMessageBlock(block))
+              : block,
+          );
+        }
+      } else appendMessageBlock(message, chunk.content);
     }
 
     for (const [id, fields] of this.missingTools ?? []) older.updateTool(id, fields);
@@ -278,7 +282,8 @@ export class TurnMaterializer {
       if (
         event.eventKind === "tool_call" &&
         event.status !== "completed" &&
-        event.status !== "failed"
+        event.status !== "failed" &&
+        event.status !== "cancelled"
       ) {
         event.status = "completed";
       }
@@ -294,7 +299,8 @@ export class TurnMaterializer {
       if (
         event.eventKind === "tool_call" &&
         event.status !== "completed" &&
-        event.status !== "failed"
+        event.status !== "failed" &&
+        event.status !== "cancelled"
       ) {
         event.status = "cancelled";
       }
@@ -376,14 +382,27 @@ export class TurnMaterializer {
       if (message.eventKind === "agent_thought") capAgentThoughtContent(message);
       this._events.push(message);
     }
-    if (messageId !== null)
-      this.messageChunks?.push({
-        index: idx,
-        key,
-        content: sourceSeq ?? content,
-        meta: chunk._meta,
-        steer: isSteer,
-      });
+    if (messageId !== null && this.messageChunks) {
+      const last = this.messageChunks.at(-1);
+      if (
+        sourceSeq !== undefined &&
+        last &&
+        last.index === idx &&
+        typeof last.content === "number" &&
+        (last.throughSeq ?? last.content) + 1 === sourceSeq &&
+        !chunk._meta &&
+        !last.meta
+      ) {
+        last.throughSeq = sourceSeq;
+      } else
+        this.messageChunks.push({
+          index: idx,
+          key,
+          content: sourceSeq ?? content,
+          meta: chunk._meta,
+          steer: isSteer,
+        });
+    }
     this.lastMessageKey = key;
   }
 
@@ -406,7 +425,12 @@ export class TurnMaterializer {
 
   private settleMissingTools(status: "completed" | "cancelled") {
     for (const patch of this.missingTools?.values() ?? []) {
-      if (patch.status && patch.status !== "completed" && patch.status !== "failed")
+      if (
+        patch.status &&
+        patch.status !== "completed" &&
+        patch.status !== "failed" &&
+        patch.status !== "cancelled"
+      )
         patch.status = status;
     }
   }

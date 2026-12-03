@@ -70,77 +70,90 @@ describe("SessionEventsRenderer virtualization", () => {
     }).not.toThrow();
   });
 
-  it("anchors a detached reader at the same pixel within a row when an earlier page is prepended", async () => {
-    const f = ownedSessionFixture();
-    f.append("sessionBound", f.binding);
-    const chunk = (id: string) => ({
-      sessionUpdate: "user_message_chunk" as const,
-      messageId: id,
-      content: { type: "text" as const, text: id },
-    });
-    const append = (id: string) =>
-      f.append("acp", { method: "session/update", params: { update: chunk(id) } });
-    for (let i = 0; i < 40; i++) append(i === 0 ? "m-10" : "old-" + i);
-    for (let i = 0; i < 100; i++) append("m-" + i);
-    const subscribe = f.methods.subscribeV2.getMockImplementation()!;
-    f.methods.subscribeV2.mockImplementationOnce(async (params) => {
-      const full = await subscribe(params);
-      f.methods.readTurns = vi.fn(async () => ({
-        firstSeq: 1,
-        throughSeq: 41,
-        events: full.events.slice(0, 41),
-      }));
-      return { ...full, firstSeq: 42, previousCursor: "older", events: full.events.slice(41) };
-    });
-    const session = (await f.open())!;
-    const items = f.scope.timelineItems;
-    const scrollElement = document.createElement("div");
-    const rowStride = ESTIMATED_ROW_HEIGHT; // The border-box estimate includes the gap.
-    Object.defineProperties(scrollElement, {
-      scrollTop: { configurable: true, writable: true, value: 20 * rowStride + 37 },
-      clientHeight: { value: 100 },
-      scrollHeight: { value: 140 * rowStride },
-    });
-    const rect = (top: number, height: number) =>
-      ({ top, bottom: top + height, height }) as DOMRect;
-    scrollElement.getBoundingClientRect = () => rect(0, 100);
-    document.body.append(scrollElement);
-    const height = vi
-      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
-      .mockImplementation(function (this: HTMLElement) {
-        return this.dataset.vkey ? rowStride : 0;
+  it.each(["wheel", "touchstart", "pointerdown"])(
+    "anchors a detached reader with active %s intent at the same pixel within a row when an earlier page is prepended",
+    async (intent) => {
+      const f = ownedSessionFixture();
+      f.append("sessionBound", f.binding);
+      const chunk = (id: string) => ({
+        sessionUpdate: "user_message_chunk" as const,
+        messageId: id,
+        content: { type: "text" as const, text: id },
       });
-    const geometry = vi
-      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-      .mockImplementation(function (this: HTMLElement) {
-        if (!this.dataset.vkey) return rect(0, 0);
-        const root = this.parentElement!;
-        const spacer = Number.parseFloat((root.firstElementChild as HTMLElement).style.height) || 0;
-        const index = Array.from(root.children).indexOf(this) - 1;
-        return rect(spacer + index * rowStride - scrollElement.scrollTop, rowStride);
+      const append = (id: string) =>
+        f.append("acp", { method: "session/update", params: { update: chunk(id) } });
+      for (let i = 0; i < 40; i++) append(i === 0 ? "m-10" : "old-" + i);
+      for (let i = 0; i < 100; i++) append("m-" + i);
+      const subscribe = f.methods.subscribeV2.getMockImplementation()!;
+      f.methods.subscribeV2.mockImplementationOnce(async (params) => {
+        const full = await subscribe(params);
+        f.methods.readTurns = vi.fn(async () => ({
+          firstSeq: 1,
+          throughSeq: 41,
+          events: full.events.slice(0, 41),
+        }));
+        return { ...full, firstSeq: 42, previousCursor: "older", events: full.events.slice(41) };
       });
-    const { container, rerender, unmount } = render(SessionEventsRendererHarness, {
-      target: scrollElement,
-      props: { events: [], items, scrollElement, preserveScrollAnchor: true },
-    });
-    const root = container.querySelector<HTMLElement>(".virtual-list")!;
-    root.getBoundingClientRect = () => rect(-scrollElement.scrollTop, 140 * rowStride);
-    await session.loadOlder();
-    const keys = f.scope.timelineItems.map((item) => item.id);
-    expect(keys[0]).toBe(items[10]?.id);
-    expect(keys[49]).toBe(items[9]?.id);
-    expect(keys[59]).toBe(items[20]?.id);
-    expect(new Set(keys).size).toBe(keys.length);
-    await rerender({ items: f.scope.timelineItems, prependedEvents: f.scope.timelinePrependCount });
-    await vi.waitFor(() => expect(scrollElement.scrollTop).toBe(59 * rowStride + 37));
-    // First measurements of the newly mounted rows arrive after the keyed jump.
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(scrollElement.scrollTop).toBe(59 * rowStride + 37);
-    unmount();
-    geometry.mockRestore();
-    height.mockRestore();
-    f.repo.dispose();
-  });
+      const session = (await f.open())!;
+      const items = f.scope.timelineItems;
+      const scrollElement = document.createElement("div");
+      const rowStride = ESTIMATED_ROW_HEIGHT; // The border-box estimate includes the gap.
+      Object.defineProperties(scrollElement, {
+        scrollTop: { configurable: true, writable: true, value: 20 * rowStride + 37 },
+        clientHeight: { value: 100 },
+        scrollHeight: { value: 140 * rowStride },
+      });
+      const rect = (top: number, height: number) =>
+        ({ top, bottom: top + height, height }) as DOMRect;
+      scrollElement.getBoundingClientRect = () => rect(0, 100);
+      document.body.append(scrollElement);
+      const height = vi
+        .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+        .mockImplementation(function (this: HTMLElement) {
+          return this.dataset.vkey ? rowStride : 0;
+        });
+      const geometry = vi
+        .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+        .mockImplementation(function (this: HTMLElement) {
+          if (!this.dataset.vkey) return rect(0, 0);
+          const root = this.parentElement!;
+          const spacer =
+            Number.parseFloat((root.firstElementChild as HTMLElement).style.height) || 0;
+          const index = Array.from(root.children).indexOf(this) - 1;
+          return rect(spacer + index * rowStride - scrollElement.scrollTop, rowStride);
+        });
+      const { container, rerender, unmount } = render(SessionEventsRendererHarness, {
+        target: scrollElement,
+        props: { events: [], items, scrollElement, preserveScrollAnchor: true },
+      });
+      const root = container.querySelector<HTMLElement>(".virtual-list")!;
+      root.getBoundingClientRect = () => rect(-scrollElement.scrollTop, 140 * rowStride);
+      scrollElement.dispatchEvent(
+        Object.assign(new Event(intent, { bubbles: true }), {
+          touches: [{ clientY: 45 }],
+          deltaY: -40,
+        }),
+      );
+      await session.loadOlder();
+      const keys = f.scope.timelineItems.map((item) => item.id);
+      expect(keys[0]).toBe(items[10]?.id);
+      expect(keys[49]).toBe(items[9]?.id);
+      expect(keys[59]).toBe(items[20]?.id);
+      expect(new Set(keys).size).toBe(keys.length);
+      await rerender({
+        items: f.scope.timelineItems,
+        prependedEvents: f.scope.timelinePrependCount,
+      });
+      await vi.waitFor(() => expect(scrollElement.scrollTop).toBe(59 * rowStride + 37));
+      // First measurements of the newly mounted rows arrive after the keyed jump.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(scrollElement.scrollTop).toBe(59 * rowStride + 37);
+      unmount();
+      geometry.mockRestore();
+      height.mockRestore();
+      f.repo.dispose();
+    },
+  );
 
   it("uses explicit scroll anchoring for a detached windowed transcript", () => {
     const { container } = render(SessionEventsRendererHarness, {

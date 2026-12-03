@@ -333,3 +333,35 @@ func TestOwnedStoragePrivateFiles(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 0600, info.Mode().Perm())
 }
+
+func TestSecureDeleteOnWriterConnections(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "private", "nav.db")
+	store, err := OpenOwned(t.Context(), path)
+	require.NoError(t, err)
+	defer store.Close()
+	marker := bytes.Repeat([]byte("deleted transcript marker"), 400)
+	_, err = store.db.Exec("CREATE TABLE residue(data BLOB)")
+	require.NoError(t, err)
+	_, err = store.db.Exec("INSERT INTO residue VALUES(?)", marker)
+	require.NoError(t, err)
+	_, err = store.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	require.NoError(t, err)
+	_, err = store.db.Exec("DELETE FROM residue")
+	require.NoError(t, err)
+	_, err = store.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	require.NoError(t, err)
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.False(t, bytes.Contains(raw, marker[:24]))
+
+}
+
+func TestNavigationStoreLiteralPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "literal?mode=ro#test.db")
+	store, err := Open(t.Context(), path)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
+}

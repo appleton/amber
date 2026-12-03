@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -108,6 +109,31 @@ func runOperator(cmd *cobra.Command, args []string, dir string) error {
 	if resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		return fmt.Errorf("operator request: %s: %s", resp.Status, body)
+	}
+	if cmd.Name() == "revoke" {
+		var remaining json.RawMessage
+		var status struct {
+			LiveTerminals []string `json:"liveTerminals"`
+		}
+		for _, check := range []struct {
+			path string
+			out  any
+		}{{"/devices", &remaining}, {"/doctor", &status}} {
+			req, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, "http://operator"+check.path, nil)
+			if err != nil {
+				return err
+			}
+			response, err := client.Do(req)
+			if err != nil {
+				return fmt.Errorf("device revoked; checking %s: %w", check.path, err)
+			}
+			err = json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(check.out)
+			response.Body.Close()
+			if err != nil || response.StatusCode != http.StatusOK {
+				return fmt.Errorf("device revoked; could not read %s", check.path)
+			}
+		}
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"remainingDevices": remaining, "liveTerminals": status.LiveTerminals})
 	}
 	_, err = io.Copy(cmd.OutOrStdout(), resp.Body)
 	return err

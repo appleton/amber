@@ -64,7 +64,7 @@ describe("ACPChatSessionScopeWriter", () => {
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "older" },
         });
-        session.model.prepend(older);
+        expect(session.model.prependFromSources(older).next().done).toBe(true);
       }
       answered();
       await stopped;

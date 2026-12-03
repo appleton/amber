@@ -75,6 +75,54 @@ describe("Transcript compaction", () => {
   });
 });
 
+it.each(["user_message_chunk", "agent_message_chunk", "agent_thought_chunk"] as const)(
+  "re-reads consecutive %s chunks from their source positions when the original row arrives",
+  (kind) => {
+    const full = new TurnMaterializer();
+    const prefix = new TurnMaterializer();
+    const partial = new TurnMaterializer();
+    partial.discardBoundaryEvents();
+    const start = textChunk(kind, "start", "same");
+    prefix.apply(start);
+    full.apply(start);
+    const body =
+      kind === "user_message_chunk"
+        ? USER_MESSAGE_START_BOUNDARY + "continued" + USER_MESSAGE_END_BOUNDARY
+        : "continued";
+    const block = { type: "text" as const, text: body };
+    const update = textChunk(kind, body, "same");
+    for (const seq of [51, 52, 53]) {
+      partial.apply(update, seq);
+      full.apply(update);
+    }
+    const merge = partial.prependFromSources(prefix);
+    expect(merge.next().value).toBe(51);
+    expect(merge.next(block).value).toBe(52);
+    expect(merge.next(block).value).toBe(53);
+    expect(merge.next(block).done).toBe(true);
+    expect(partial.events).toEqual(full.events);
+  },
+);
+
+it("preserves a cancelled tool across a subsequent completed turn in paged and full histories", () => {
+  const prefix = new TurnMaterializer();
+  const full = new TurnMaterializer();
+  for (const model of [prefix, full]) {
+    model.startTurn("1");
+    model.apply(toolCall("t", "Read"));
+    model.cancelOpenToolCalls("2");
+  }
+  const tail = new TurnMaterializer();
+  tail.discardBoundaryEvents();
+  for (const model of [tail, full]) {
+    model.startTurn("3");
+    model.completeOpenToolCalls("4");
+  }
+  expect(tail.prependFromSources(prefix).next().done).toBe(true);
+  expect(tail.events).toEqual(full.events);
+  expect(full.events[0]).toMatchObject({ status: "cancelled" });
+});
+
 it("serializes cross-page message continuations and turn boundaries like full replay", () => {
   const parent = { claudeCode: { parentToolUseId: "task", label: "old" } };
   const earlier = (m: TurnMaterializer) => {
@@ -103,7 +151,7 @@ it("serializes cross-page message continuations and turn boundaries like full re
   const paged = new TurnMaterializer();
   paged.discardBoundaryEvents();
   later(paged);
-  paged.prepend(prefix);
+  expect(paged.prependFromSources(prefix).next().done).toBe(true);
   expect(paged.events).toEqual(full.events);
   expect(paged.currentTurnStartIndex).toEqual(full.currentTurnStartIndex);
   for (const m of [paged, full]) {
@@ -131,8 +179,8 @@ it("resolves inherited parent identity in chronological order over successive pr
     return page;
   });
   const paged = pages[2]!;
-  paged.prepend(pages[1]!);
-  paged.prepend(pages[0]!);
+  expect(paged.prependFromSources(pages[1]!).next().done).toBe(true);
+  expect(paged.prependFromSources(pages[0]!).next().done).toBe(true);
   expect(paged.events).toEqual(full.events);
 });
 
@@ -148,13 +196,14 @@ it.each(["before prepend", "after prepend"])(
       m.apply(textChunk("agent_message_chunk", "before", "message"));
     }
     for (const m of [tail, full]) m.apply(textChunk("user_message_chunk", "question", "q"));
-    if (arrival === "after prepend") tail.prepend(prefix);
+    if (arrival === "after prepend") expect(tail.prependFromSources(prefix).next().done).toBe(true);
     for (const m of [tail, full]) {
       m.apply(textChunk("agent_thought_chunk", "s".repeat(65536), "thought"));
       m.apply(imageChunk("agent_thought_chunk", "i".repeat(100000), "thought"));
       m.apply(textChunk("agent_message_chunk", "+after", "message"));
     }
-    if (arrival === "before prepend") tail.prepend(prefix);
+    if (arrival === "before prepend")
+      expect(tail.prependFromSources(prefix).next().done).toBe(true);
     const handoff = (m: TurnMaterializer) =>
       handoffContextText(
         {
@@ -1085,7 +1134,7 @@ describe("TurnMaterializer", () => {
         title: "original",
         kind: "read",
       });
-      head.prepend(earlier);
+      expect(head.prependFromSources(earlier).next().done).toBe(true);
       expect(head.events).toMatchObject([
         { eventKind: "tool_call", title: "updated", kind: "read", status: "completed" },
       ]);

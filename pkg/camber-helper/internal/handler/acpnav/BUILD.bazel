@@ -22,6 +22,7 @@ go_library(
         "owned_projection.go",
         "owned_summary.go",
         "owned_turns.go",
+        "owned_turn_checkpoints.go",
     ],
     embedsrcs = [
         "migrations/20260511120000_initial.down.sql",
@@ -72,6 +73,7 @@ go_library(
     deps = [
         "//pkg/common/userconfig",
         "//pkg/camber-helper/internal/dbmigrate",
+        "//pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2",
         "//pkg/camber-helper/internal/handler/acpregistry",
         "//pkg/camber-helper/methods",
         "@com_github_google_uuid//:uuid",
@@ -111,6 +113,7 @@ go_test(
     embedsrcs = ["conversation_stream.sql"],
     deps = [
         "//pkg/common/userconfig",
+        "//pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2",
         "//pkg/camber-helper/internal/handler/acpregistry",
         "//pkg/camber-helper/methods",
         "@com_github_adrg_xdg//:xdg",

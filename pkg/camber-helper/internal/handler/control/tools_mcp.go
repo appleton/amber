@@ -67,7 +67,12 @@ func init() {
 		registerAction(action, RegisteredAction{
 			Summary:     summary,
 			InputSchema: nameOnly,
-			Run: withArgs(func(s *Service, ctx context.Context, a mcpNameArgs, _ string, g *glsp.Context) (any, error) {
+			Run: withArgs(func(s *Service, ctx context.Context, a mcpNameArgs, caller string, g *glsp.Context) (any, error) {
+				if enabled {
+					if err := s.requireBypassCaller(ctx, caller, "enabling an MCP connector"); err != nil {
+						return nil, err
+					}
+				}
 				return s.setMCPServerEnabled(ctx, a.Name, enabled, g)
 			}),
 		})
@@ -96,7 +101,10 @@ func init() {
 	registerAction("mcp.signOut", RegisteredAction{
 		Summary:     "Sign out of an OAuth connector (delete its stored tokens).",
 		InputSchema: nameOnly,
-		Run: withArgs(func(s *Service, ctx context.Context, a mcpNameArgs, _ string, g *glsp.Context) (any, error) {
+		Run: withArgs(func(s *Service, ctx context.Context, a mcpNameArgs, caller string, g *glsp.Context) (any, error) {
+			if err := s.requireBypassCaller(ctx, caller, "signing out of an MCP connector"); err != nil {
+				return nil, err
+			}
 			tools, err := s.mcpTools()
 			if err != nil {
 				return nil, err
@@ -456,13 +464,12 @@ func mergeValues(current, set map[string]string, unset []string) map[string]stri
 
 func summarizeMCPServer(entry methods.MCPServerEntry) mcpServerSummary {
 	summary := mcpServerSummary{
-		Name:               entry.Name,
-		Enabled:            entry.Enabled,
-		Transport:          "stdio",
-		Command:            entry.Command,
-		Args:               entry.Args,
-		Env:                redactValues(entry.Env),
-		URL:                entry.URL,
+		Name:      entry.Name,
+		Enabled:   entry.Enabled,
+		Transport: "stdio",
+
+		Env: redactValues(entry.Env),
+
 		Headers:            redactValues(entry.Headers),
 		AuthMode:           string(entry.AuthMode),
 		OAuthScopes:        entry.OAuthScopes,
@@ -472,7 +479,14 @@ func summarizeMCPServer(entry methods.MCPServerEntry) mcpServerSummary {
 		OAuthAuthenticated: entry.OAuthAuthenticated,
 		BuiltinID:          entry.BuiltinID,
 	}
+	if entry.Command != "" {
+		summary.Command = secretRedaction
+	}
+	for range entry.Args {
+		summary.Args = append(summary.Args, secretRedaction)
+	}
 	if entry.URL != "" {
+		summary.URL = secretRedaction
 		summary.Transport = "http"
 	}
 	if entry.BearerToken != "" {

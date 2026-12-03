@@ -56,7 +56,7 @@ func (r *PrimaryConversationStreams) Handle(req *glsp.Context, dispatch func(*gl
 				return nil, true, true, primaryError(methods.ConversationReasonIDConflict)
 			}
 			ctx, cancel := context.WithCancel(r.parent)
-			r.endpoints[origin] = &primaryEndpoint{ctx: ctx, cancel: cancel, call: req.Call, streams: make(map[string]*primaryStream), id: p.Endpoint}
+			r.endpoints[origin] = &primaryEndpoint{ctx: ctx, cancel: cancel, call: req.Call, batchSlots: make(chan struct{}, 64), streams: make(map[string]*primaryStream), id: p.Endpoint}
 		}
 		return methods.ConversationEmpty{}, true, true, nil
 	case primaryPrefix + "request":
@@ -133,7 +133,15 @@ func (r *PrimaryConversationStreams) Activate(origin, subscriptionID string) err
 				var ack methods.ConversationBatchAck
 				// The native bridge enforces a per-batch idle deadline as it
 				// serves payload reads. Retirement cancels this generation's call.
-				if err := e.call(s.ctx, primaryPrefix+"deliver", envelope, &ack); err != nil {
+				write, cancel := context.WithTimeout(s.ctx, 10*time.Minute)
+				defer cancel()
+				select {
+				case e.batchSlots <- struct{}{}:
+					defer func() { <-e.batchSlots }()
+				case <-write.Done():
+					return write.Err()
+				}
+				if err := e.call(write, primaryPrefix+"deliver", envelope, &ack); err != nil {
 					return err
 				}
 				return batch.CheckAck(ack)
@@ -177,11 +185,12 @@ func (r *PrimaryConversationStreams) Stop(origin, subscriptionID string) {
 }
 
 type primaryEndpoint struct {
-	id      string
-	ctx     context.Context
-	cancel  context.CancelFunc
-	call    glsp.CallFunc
-	streams map[string]*primaryStream
+	batchSlots chan struct{}
+	id         string
+	ctx        context.Context
+	cancel     context.CancelFunc
+	call       glsp.CallFunc
+	streams    map[string]*primaryStream
 }
 type primaryStream struct {
 	ctx    context.Context

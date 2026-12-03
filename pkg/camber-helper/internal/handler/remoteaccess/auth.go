@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -46,7 +47,7 @@ type persistedState struct {
 }
 
 type pairingCode struct {
-	enrollFailures int
+	enrollFailures map[string]int
 	code           string
 	expiresAt      time.Time
 }
@@ -81,6 +82,9 @@ type session struct {
 // wsTicketTTL bounds how long a WebSocket ticket is valid. It is single-use and
 // only needs to survive the round-trip from /api/ws-ticket to the WS upgrade.
 const wsTicketTTL = 30 * time.Second
+
+// Separate windows may renew independently using one paired credential.
+const maxSessionsPerDevice = 64
 
 type wsTicket struct {
 	deviceID  string
@@ -234,39 +238,44 @@ func (s *authStore) prunePairingsLocked() {
 	s.pairings = kept
 }
 
+// A new random code gets a fresh budget for each connecting source.
+func (s *authStore) checkPairingCodeLocked(code, source string) int {
+	s.prunePendingLocked()
+	if len(s.pending) != 1 {
+		return http.StatusUnauthorized
+	}
+	pending := &s.pending[0]
+	if pending.enrollFailures[source] >= maxPairAttempts {
+		return http.StatusTooManyRequests
+	}
+	if subtle.ConstantTimeCompare([]byte(pending.code), []byte(code)) == 1 {
+		return http.StatusOK
+	}
+	if pending.enrollFailures == nil {
+		pending.enrollFailures = make(map[string]int)
+	}
+	pending.enrollFailures[source]++
+	if pending.enrollFailures[source] >= maxPairAttempts {
+		return http.StatusTooManyRequests
+	}
+	return http.StatusUnauthorized
+}
+
 // beginPairing consumes a QR enrollment secret and creates a pending phone
 // challenge. The returned confirmation code is shown on the phone and must be
 // typed on the desktop before a device token is created.
-func (s *authStore) beginPairing(code, deviceName string) (id, attemptToken, confirmationCode string, expiresAt time.Time, err error) {
+func (s *authStore) beginPairing(code, deviceName, source string) (id, attemptToken, confirmationCode string, expiresAt time.Time, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	now := s.now()
-	if now.Before(s.lockedTil) {
-		return "", "", "", time.Time{}, fmt.Errorf("pairing locked, retry after %s", s.lockedTil.Sub(now).Round(time.Second))
-	}
-
-	s.prunePendingLocked()
-	s.prunePairingsLocked()
-	matched := -1
-	for i, p := range s.pending {
-		if subtle.ConstantTimeCompare([]byte(p.code), []byte(code)) == 1 {
-			matched = i
-			break
-		}
-	}
-	if matched < 0 {
-		s.failures++
-		if s.failures >= maxPairAttempts {
-			s.lockedTil = now.Add(pairLockoutAfter)
-			s.failures = 0
-		}
+	switch s.checkPairingCodeLocked(code, source) {
+	case http.StatusTooManyRequests:
+		return "", "", "", time.Time{}, fmt.Errorf("pairing locked for this source")
+	case http.StatusUnauthorized:
 		return "", "", "", time.Time{}, fmt.Errorf("invalid or expired pairing code")
 	}
-
-	// One-time use.
-	s.pending = append(s.pending[:matched], s.pending[matched+1:]...)
-	s.failures = 0
+	s.pending = nil
 
 	if deviceName == "" {
 		deviceName = "Remote device"
@@ -406,12 +415,30 @@ func (s *authStore) createSession(deviceToken string) (sessionToken string, devi
 func (s *authStore) createSessionLocked(tokenHash string) (sessionToken string, deviceID string, err error) {
 	for i := range s.devices {
 		if subtle.ConstantTimeCompare([]byte(s.devices[i].TokenHash), []byte(tokenHash)) == 1 {
-			s.devices[i].LastSeenAt = s.now()
+			now := s.now()
+			deviceID = s.devices[i].ID
+			s.devices[i].LastSeenAt = now
 			_ = s.persistLocked()
+			var oldest string
+			count := 0
+			for token, session := range s.sessions {
+				if !now.Before(session.expiresAt) {
+					delete(s.sessions, token)
+					continue
+				}
+				if session.deviceID == deviceID {
+					count++
+					if oldest == "" || session.expiresAt.Before(s.sessions[oldest].expiresAt) {
+						oldest = token
+					}
+				}
+			}
+			if count >= maxSessionsPerDevice {
+				delete(s.sessions, oldest)
+			}
 			sessionToken = randomToken(32)
 			s.sessions[sessionToken] = session{
-				deviceID:  s.devices[i].ID,
-				expiresAt: s.now().Add(sessionTTL),
+				deviceID: deviceID, expiresAt: now.Add(sessionTTL),
 			}
 			return sessionToken, s.devices[i].ID, nil
 		}

@@ -88,7 +88,7 @@ func TestControlContextCarriesResolvableCallerToken(t *testing.T) {
 	require.NotNil(t, out[1].Text)
 	assert.Contains(t, out[1].Text.Text, `"callerToken":"`+origin.CallerToken+`"`)
 	assert.Contains(t, out[1].Text.Text, "CAMBER_CALLER_TOKEN")
-	for _, command := range []string{"chat subagent", "chat new", "chat config set", "chat send", "chat steer"} {
+	for _, command := range []string{"chat subagent", "chat new", "chat config set", "chat send", "chat steer", "chat archive", "chat rename", "chat delete"} {
 		assert.Contains(t, out[1].Text.Text, command, "token instructions name %s", command)
 	}
 	assert.NotContains(t, out[1].Text.Text, "chat spawn", "the host context points at chat subagent and chat new, not the legacy alias")

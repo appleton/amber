@@ -23,6 +23,7 @@ const (
 	ownedPageBytes       = 1 << 20
 	ownedInlineBytes     = methods.ConversationPayloadChunkBytes
 	ownedUploadLimit     = 256 << 20
+	ownedUploadMaxCount  = 1024
 	ownedUploadBudget    = 1 << 30
 	ownedUploadTTL       = time.Hour
 	ownedRecoveryReserve = 64 << 20
@@ -323,7 +324,7 @@ func payloadReference(digest []byte, total int64) (json.RawMessage, error) {
 }
 
 func parsePayloadReference(raw json.RawMessage) (methods.ConversationPayloadReference, bool) {
-	if !bytes.HasPrefix(raw, []byte(`{"payloadRef":`)) {
+	if !bytes.Contains(raw, []byte(`"payloadRef"`)) {
 		return methods.ConversationPayloadReference{}, false
 	}
 	var envelope methods.ConversationExternalPayload
@@ -359,15 +360,11 @@ func (s *Server) BeginOwnedUpload(ctx context.Context, owner string, p methods.C
 		case !errors.Is(err, ErrOwnedNotFound):
 			return err
 		}
-		var reserved int64
-		if err := t.tx.QueryRowContext(ctx, `SELECT coalesce(sum(size-written),0) FROM owned_uploads`).Scan(&reserved); err != nil {
+		var reserved, allocated, count int64
+		if err := t.tx.QueryRowContext(ctx, `SELECT coalesce(sum(size-written),0),coalesce(sum(size),0),count(*) FROM owned_uploads`).Scan(&reserved, &allocated, &count); err != nil {
 			return err
 		}
-		var allocated int64
-		if err := t.tx.QueryRowContext(ctx, `SELECT coalesce(sum(size),0) FROM owned_uploads`).Scan(&allocated); err != nil {
-			return err
-		}
-		if allocated+p.Size > ownedUploadBudget {
+		if count >= ownedUploadMaxCount || allocated+p.Size > ownedUploadBudget {
 			return ErrOwnedPayloadTooLarge
 		}
 		if err := t.checkPayloadSpace(reserved + p.Size); err != nil {

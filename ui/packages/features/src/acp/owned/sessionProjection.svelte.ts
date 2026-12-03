@@ -163,10 +163,6 @@ export class SessionProjection {
   eventRowId(index: number) {
     return this.rowIds[index] ?? this.nextRowId + index - this.rowIds.length;
   }
-  prepend(older: SessionProjection) {
-    const result = this.prependFromSources(older).next();
-    if (!result.done) throw new Error("A stored message chunk requires a source reader");
-  }
   *prependFromSources(older: SessionProjection): Generator<number, void, ContentBlock> {
     const destinations = yield* this.materializer.prependFromSources(older.materializer);
     const oldOffset = this.prefix.events.length;
@@ -183,7 +179,9 @@ export class SessionProjection {
     for (let i = length - 1; i >= 0; i--) ids[i] ??= --this.firstRowId;
     this.rowIds = ids;
     this.nextRowId = nextRowId;
-    this.prependedEvents += older.materializer.events.length + offset - oldOffset;
+    // The renderer captures its anchor when this revision advances. Even a
+    // continuation-only page can change the height or position of an existing row.
+    this.prependedEvents++;
     this.partialHistory = older.partialHistory;
     if (!this.partialHistory) this.summaryMetadata = null;
     this.legs = older.legs;
@@ -565,9 +563,8 @@ export class SessionProjection {
           }
         }
         if (update.sessionUpdate !== "current_mode_update" || m.events.length) {
-          // The ledger owns unbounded reasoning streams. Keep their sequence
-          // positions so a partial window need not retain discarded payloads.
-          m.apply(update, update.sessionUpdate === "agent_thought_chunk" ? row.seq : undefined);
+          // Re-read named continuations from the ledger only when their origin is paged in.
+          m.apply(update, row.seq);
         }
         switch (update.sessionUpdate) {
           case "usage_update":

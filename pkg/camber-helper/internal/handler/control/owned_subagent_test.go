@@ -185,10 +185,14 @@ func TestOwnedCLIIdleSteerFromLiveOrigin(t *testing.T) {
 			ctx := t.Context()
 			s := sessions.s
 			args := Args{AgentServer: "test", WorkspacePath: registerProject(t, s), Text: "first prompt"}
-			origin, err := cliTestDispatch(ctx, sessions, "chat.new", args, "")
+			// Bootstrap the origin through the desktop draft/send path.
+			originID := "desktop-origin"
+			name := "test"
+			_, err := sessions.Open(ctx, methods.ConversationOpen{ConversationID: originID, Intent: "draft", AgentServer: &name, Workspace: &args.WorkspacePath, Cwd: &args.WorkspacePath}, originID)
+			require.NoError(t, err)
+			_, err = sessions.SendBlocks(ctx, &methods.ConversationSendBlocks{ConversationCommand: methods.ConversationCommand{ConversationID: originID, CommandID: "3c51aa4c-f962-4bf5-ace9-ccc72b85568e"}, Dispatch: "start", Text: "first prompt", Content: []methods.ConversationContentBlock{{RawMessage: json.RawMessage(`{"type":"text","text":"first prompt"}`)}}}, originID)
 			require.NoError(t, err)
 			s.WaitOwnedTurns()
-			originID := origin["conversation"].(map[string]any)["id"].(string)
 			token := agent.CallerToken(originID)
 			target, err := cliTestDispatch(ctx, sessions, "chat.new", args, token)
 			require.NoError(t, err)

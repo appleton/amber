@@ -50,6 +50,14 @@ func (d *OwnedSessions) cliManage(ctx context.Context, command string, raw json.
 		if err == nil {
 			err = checkOwnedSource(ctx)
 		}
+		if err == nil && methods.ClientOriginFromContext(ctx) == "control" {
+			switch command {
+			case "chat.delete", "chat.archive", "chat.rename":
+				if caller == "" || (caller != v.ID && caller != authorityID(v)) || !stillOwnsCaller(ctx) {
+					err = ownedError("FORBIDDEN", "PERMISSION_ESCALATION: this action needs the caller token of the conversation, its parent or its origin")
+				}
+			}
+		}
 		if err == nil {
 			err = s.checkPromptEscalation(ctx, v, caller, strings.TrimPrefix(command, "chat."))
 		}

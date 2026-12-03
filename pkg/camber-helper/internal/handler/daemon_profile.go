@@ -30,6 +30,13 @@ func daemonKeychainWarning(ctx context.Context) string {
 
 func (h *CamberHandler) daemonDoctor(ctx context.Context) map[string]any {
 	report := h.remoteTerminals.TerminalDiagnostics()
+	live := []string{}
+	for _, tab := range h.remoteTerminals.List("") {
+		if tab.ExitCode == nil {
+			live = append(live, tab.ID)
+		}
+	}
+	report["liveTerminals"] = live
 	if runtime.GOOS == "darwin" {
 		report["loginKeychainReadable"] = keychainstatus.LoginReadable()
 	} else {

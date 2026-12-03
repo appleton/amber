@@ -55,31 +55,37 @@ export class RemoteTerminals {
       this.#attachWrites.set(terminalId, buffer);
     }
     try {
-      const result = (await this.request("camber/remoteTerminal/attach", { sessions })) as {
-        sessions: RemoteTerminalAttachResult[];
-      };
-      for (const session of result.sessions) {
-        const id = session.terminalId;
-        const pending = buffers.get(id);
-        if (!pending || this.#attachWrites.get(id) !== pending) continue;
-        const tracked = this.#terminals.get(id);
-        if (!tracked) continue;
-        if (!session.alive) {
-          this.#terminals.delete(id);
-          this.emit("assistantTerminalDidClose", [{ terminalId: id }]);
-          continue;
+      // Stale tab IDs can outnumber the helper's live terminal cap on reconnect.
+      for (let offset = 0; offset < sessions.length; offset += 8) {
+        const result = (await this.request("camber/remoteTerminal/attach", {
+          sessions: sessions.slice(offset, offset + 8),
+        })) as {
+          sessions: RemoteTerminalAttachResult[];
+        };
+        for (const session of result.sessions) {
+          const id = session.terminalId;
+          const pending = buffers.get(id);
+          if (!pending || this.#attachWrites.get(id) !== pending) continue;
+          const tracked = this.#terminals.get(id);
+          if (!tracked) continue;
+          if (!session.alive) {
+            this.#terminals.delete(id);
+            this.emit("assistantTerminalDidClose", [{ terminalId: id }]);
+            continue;
+          }
+          tracked.attached = true;
+          if (typeof session.seq === "number" && session.seq > tracked.lastSeq) {
+            if (session.data)
+              this.emit("assistantTerminalDidWrite", [
+                { terminalId: id, data: session.data, historical: coldAttach },
+              ]);
+            tracked.lastSeq = session.seq;
+          }
+          this.#attachWrites.delete(id);
+          for (const write of pending) this.#forwardTerminalWrite(write);
+          if (session.exitCode !== undefined)
+            this.emit("assistantTerminalDidExit", [{ terminalId: id, exitCode: session.exitCode }]);
         }
-        tracked.attached = true;
-        if (typeof session.seq === "number" && session.seq > tracked.lastSeq) {
-          if (session.data)
-            this.emit("assistantTerminalDidWrite", [
-              { terminalId: id, data: session.data, historical: coldAttach },
-            ]);
-          tracked.lastSeq = session.seq;
-        }
-        for (const write of pending) this.#forwardTerminalWrite(write);
-        if (session.exitCode !== undefined)
-          this.emit("assistantTerminalDidExit", [{ terminalId: id, exitCode: session.exitCode }]);
       }
     } finally {
       for (const [id, buffer] of buffers) {

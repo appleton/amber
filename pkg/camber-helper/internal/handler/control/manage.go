@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	pkgerrors "github.com/pkg/errors"
@@ -149,6 +150,22 @@ func (s *Service) restoreConversation(ctx context.Context, v View, _ conversatio
 	if path, ok := ctx.Value(ownedRestoreWorkspaceKey{}).(string); ok {
 		v.WorkspacePath = path
 	}
+	release, err := s.admitWorkspaceBinding(v.WorkspacePath, v.Cwd)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if methods.ClientOriginFromContext(ctx) == "control" && v.WorkspacePath != chatWorkspacePath && v.WorkspacePath != "IDE" {
+		state, err := s.nav.List(ctx, &methods.ACPNavListParams{}, g)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(state.Projects, func(p methods.ACPNavProject) bool { return p.Path == v.WorkspacePath }) {
+			if err = s.checkProjectChange(ctx, caller, "restoring an unregistered project"); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if _, err := s.nav.RestoreConversation(ctx, &methods.ACPNavRestoreConversationParams{Conversation: restorableConversation(v.ACPNavConversation)}, g); err != nil {
 		return nil, err
 	}
@@ -270,6 +287,11 @@ func renameWorktree(ctx context.Context, s *Service, raw json.RawMessage, _ stri
 	if err != nil {
 		return nil, err
 	}
+	release, err := s.admitWorkspaceBinding(path)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	target := canonicalControlPath(path)
 	for _, p := range state.Projects {
 		if !p.IsWorktree || canonicalControlPath(p.Path) != target {
@@ -299,7 +321,7 @@ func (s *Service) app() *appcontrol.Service {
 // permission-bypass mode may make them.
 func (s *Service) checkProjectChange(ctx context.Context, caller, what string) error {
 	if caller != "" {
-		if v, err := s.view(ctx, caller); err == nil && s.provenDangerousCaller(caller, v) {
+		if v, err := s.view(ctx, caller); err == nil && s.provenDangerousCaller(caller, v) && stillOwnsCaller(ctx) {
 			return nil
 		}
 	}

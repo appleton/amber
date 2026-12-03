@@ -21,6 +21,7 @@
     restoreViewport,
     matchesViewport,
     captureViewport,
+    snapshotViewport,
     readViewport,
     paintViewport,
     type ViewportPreview,
@@ -753,6 +754,8 @@
   // the renderer is back. A reader who was following the bottom is returned
   // to the newest content; a detached reader gets their place back unless the
   // conversation changed while hidden.
+  let transcriptContent = $state<HTMLElement>();
+  let renderer = $state<SessionEventsRenderer>();
   let preview = $state.raw<ViewportPreview>();
   let buildLive = $state(true);
   let pendingAnchor = $state.raw<ViewportPreview>();
@@ -776,9 +779,9 @@
         Math.abs(host.clientWidth - view.width) > 1
       )
         return;
-      preview = view;
       pendingAnchor = view;
       if (view.anchorOnly) return;
+      preview = view;
       buildLive = false;
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
@@ -807,33 +810,32 @@
   $effect.pre(() => {
     const id = activeConversationId;
     const host = scrollEl;
-    const identity = isDesktop && markReadWhenVisible && id && acp.previewIdentity?.(id);
-    if (!id || !host || !identity) return;
+    if (!isDesktop || !markReadWhenVisible || !id || !host) return;
     const session = acp.getSessionByConversationId(id);
     const seq = session?.appliedSeq;
-    if (
-      !seq ||
-      identity.seq !== seq ||
-      identity.at !== session?.appliedAt ||
-      !session ||
-      identity.binding !==
-        JSON.stringify([session.agentServer, session.sessionId, session.appliedLeg])
-    )
-      return;
+    if (!session || !seq) return;
     let dirty = true;
     const save = () => {
       if (
-        dirty &&
-        host.isConnected &&
-        !preview &&
-        presentedConversation === id &&
-        seq === session.appliedSeq &&
-        matchesViewport(identity, acp.previewIdentity?.(id)) &&
-        host.querySelector("[data-chat-transcript-content]")?.getAttribute("data-view-id") === id
-      ) {
-        captureViewport(host, identity, scrollManager?.attached ?? true, session.historyStart ?? 1);
-        dirty = false;
-      }
+        !dirty ||
+        !host.isConnected ||
+        preview?.conversation === id ||
+        presentedConversation !== id ||
+        seq !== session.appliedSeq ||
+        host.querySelector("[data-chat-transcript-content]")?.getAttribute("data-view-id") !== id
+      )
+        return;
+      const identity = acp.previewIdentity?.(id);
+      if (
+        !identity ||
+        identity.seq !== seq ||
+        identity.at !== session.appliedAt ||
+        identity.binding !==
+          JSON.stringify([session.agentServer, session.sessionId, session.appliedLeg])
+      )
+        return;
+      captureViewport(host, identity, scrollManager?.attached ?? true, session.historyStart ?? 1);
+      dirty = false;
     };
     let timer = setTimeout(save, 250);
     const schedule = () => {
@@ -875,6 +877,26 @@
       chatSession.events.length > 0 &&
       chatSession.sessionLoadState.status !== "failure",
   );
+  // Keep the already-visible excerpt through the first layout of the full
+  // window. Capture it before Svelte replaces the old rows, only on publish.
+  let excerpt = $state.raw<ReturnType<typeof snapshotViewport>>();
+  $effect.pre(() => {
+    const host = scrollEl;
+    if (
+      preparingTranscript &&
+      host &&
+      transcriptContent?.dataset.viewId === activeConversationId &&
+      transcriptContent?.hasAttribute("data-tail-excerpt")
+    ) {
+      excerpt = untrack(() => snapshotViewport(host, scrollManager?.attached ?? true));
+    } else excerpt = undefined;
+  });
+  const paintedView = $derived(
+    preview ?? (preparingTranscript && !excerpt?.anchorOnly ? excerpt : undefined),
+  );
+  const transcriptInert = $derived(
+    !!paintedView || (!!pendingAnchor?.anchorOnly && !!transcriptContent),
+  );
   $effect(() => {
     const host = scrollEl;
     if (!preparingTranscript || !host || !buildLive || !markReadWhenVisible) return;
@@ -885,10 +907,16 @@
     let cancelled = false;
     let frame = 0;
     let observer: MutationObserver | undefined;
+    const content = transcriptContent;
+    if (!id || !content || content.dataset.viewId !== id) return;
+    function reveal() {
+      if (cancelled) return;
+      if (following && manager?.attached) manager.scrollToBottom("instant");
+      presentedConversation = id;
+    }
+    const deadline = setTimeout(reveal, 750);
     function settle() {
-      if (cancelled || !host) return;
-      const content = host.querySelector<HTMLElement>("[data-chat-transcript-content]");
-      if (!id || content?.dataset.viewId !== id) return;
+      if (cancelled || !host || !content) return;
       if (filling && host.scrollHeight <= host.clientHeight) return;
       if (content.querySelector('.markdown[aria-busy="true"]')) {
         if (!observer) {
@@ -912,56 +940,78 @@
         });
         return;
       }
-      if (following && manager?.attached) manager.scrollToBottom("instant");
-      presentedConversation = id;
+      reveal();
     }
     void tick().then(settle);
     return () => {
       cancelled = true;
+      clearTimeout(deadline);
       observer?.disconnect();
       cancelAnimationFrame(frame);
     };
   });
 
-  $effect(() => {
-    const view = preview;
-    const host = scrollEl;
-    if (!view || !host) return;
+  const anchorStatus = $derived.by(() => {
+    const view = pendingAnchor;
+    if (!view) return "waiting";
     const current = acp.previewIdentity?.(view.conversation);
-    // Mark-read can invalidate the global overview mid-replay. Keep an already
-    // validated, inert frame while that read is pending. A changed head,
-    // disconnection or failed refresh still retires it.
-    const session = acp.getSessionByConversationId(view.conversation);
+    // Mark-read can temporarily invalidate the overview during replay.
     const refreshing = !current && acp.revalidatingOverview;
     if (
       initialLoadError ||
-      session?.loadState.status === "failure" ||
-      (session?.appliedSeq ?? 0) > view.seq ||
+      openingSession?.loadState.status === "failure" ||
+      (openingSession?.appliedSeq ?? 0) > view.seq ||
       (!refreshing && !matchesViewport(view, current))
-    ) {
+    )
+      return "retired";
+    if (refreshing || !buildLive || isSessionLoading || openingSession?.appliedSeq !== view.seq)
+      return "waiting";
+    if (!chatSession.events.length) return "retired";
+    return presentedConversation === view.conversation ? "ready" : "waiting";
+  });
+  $effect(() => {
+    const view = pendingAnchor;
+    const host = scrollEl;
+    if (!view || !host) return;
+    if (anchorStatus === "retired") {
       preview = undefined;
       pendingAnchor = undefined;
       buildLive = true;
+      if (scrollManager) void scrollSessionToBottom(view.conversation, scrollManager);
       return;
     }
-    if (refreshing || !buildLive || isSessionLoading) return;
-    if (!session || !chatSession.events.length) {
-      if (session?.appliedSeq === view.seq) preview = undefined;
-      return;
-    }
-    if (session.appliedSeq !== view.seq || presentedConversation !== view.conversation) return;
+    const session = openingSession;
+    if (anchorStatus !== "ready" || !session) return;
     let active = true;
     const manager = scrollManager;
     if (!manager) return;
+    const list = renderer;
+    if (!list) return;
+    const timeout = setTimeout(() => {
+      if (!active || pendingAnchor !== view) return;
+      active = false;
+      manager.scrollToBottom("instant");
+      preview = undefined;
+      pendingAnchor = undefined;
+    }, 1500);
     const frame = requestAnimationFrame(() => {
-      void restoreViewport(host, manager, session, view, () => active && preview === view).then(
-        () => {
-          if (active && preview === view) preview = undefined;
-        },
-      );
+      void restoreViewport(
+        host,
+        manager,
+        session,
+        view,
+        () => active && pendingAnchor === view,
+        (key, offset) => list.scrollToKey(key, offset),
+      ).then(() => {
+        if (active && pendingAnchor === view) {
+          preview = undefined;
+          pendingAnchor = undefined;
+        }
+      });
     });
     return () => {
       active = false;
+      clearTimeout(timeout);
       cancelAnimationFrame(frame);
     };
   });
@@ -1093,11 +1143,36 @@
       element.scrollHeight - element.scrollTop - element.clientHeight > 1;
   }
 
+  let olderRequest: { session: typeof openingSession; request: Promise<void> } | undefined;
+  let failedPage:
+    | { session: typeof openingSession; seq: number | undefined; until: number }
+    | undefined;
   function loadEarlierAtTop() {
-    if (scrollEl && scrollEl.scrollTop < 320)
-      void chatSession
-        .loadOlder()
-        ?.catch((error) => console.warn("Loading earlier turns failed", error));
+    const session = openingSession;
+    if (
+      !scrollEl ||
+      scrollEl.scrollTop >= 320 ||
+      !session?.appliedSeq ||
+      !session.hasOlder ||
+      pendingAnchor ||
+      (failedPage?.session === session &&
+        failedPage.seq === session.historyStart &&
+        performance.now() < failedPage.until)
+    )
+      return;
+    if (olderRequest?.session === session) return;
+    const request = session.loadOlder?.();
+    if (!request) return;
+    olderRequest = { session, request };
+    void request
+      .catch((error) => {
+        failedPage = { session, seq: session.historyStart, until: performance.now() + 1000 };
+        console.warn("Loading earlier turns failed", error);
+      })
+      .finally(async () => {
+        await tick();
+        if (olderRequest?.request === request) olderRequest = undefined;
+      });
   }
 
   function scroller(el: HTMLDivElement) {
@@ -1111,7 +1186,9 @@
       touchY = event.touches[0]?.clientY ?? 0;
     };
     const touchMove = (event: TouchEvent) => {
-      if ((event.touches[0]?.clientY ?? 0) > touchY) loadEarlierAtTop();
+      const y = event.touches[0]?.clientY ?? touchY;
+      if (y > touchY) loadEarlierAtTop();
+      touchY = y;
     };
     el.addEventListener("wheel", wheel, { passive: true });
     el.addEventListener("touchstart", touchStart, { passive: true });
@@ -1686,8 +1763,8 @@
             {@render reconnectNotice()}
           </div>
         {/if}
-        {#if preview}
-          {@const view = preview}
+        {#if paintedView}
+          {@const view = paintedView}
           <div
             data-viewport-preview
             inert
@@ -1699,6 +1776,16 @@
             }}
           ></div>
         {/if}
+        {#if pendingAnchor?.anchorOnly && !(initialLoadError || shouldWaitForInitialProject || shouldWaitForLocalDraft || isBlockingSessionLoading)}
+          <div
+            class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-center"
+            style:height={viewportHeight + "px"}
+            role="status"
+            aria-label="Loading conversation"
+          >
+            <Spinner size={24} />
+          </div>
+        {/if}
         <div
           class={[
             shouldCenterComposer
@@ -1708,7 +1795,8 @@
           ]}
           data-chat-transcript-scroller
           bind:clientHeight={viewportHeight}
-          inert={!!preview}
+          data-transcript-inert={transcriptInert ? "" : undefined}
+          inert={transcriptInert}
           data-overflow-top={hasTranscriptTopOverflow}
           data-overflow-bottom={hasTranscriptBottomOverflow}
           onscroll={() => {
@@ -1739,10 +1827,15 @@
           {:else if chatSession.events.length > 0 || (!readOnlyPreview && chatSession.pendingPermissionRequests.length > 0)}
             <div
               data-chat-transcript-content
-              style:visibility={preparingTranscript ? "hidden" : undefined}
+              bind:this={transcriptContent}
+              data-tail-excerpt={openingSession?.initialWindowPublished === false ? "" : undefined}
+              style:visibility={(preparingTranscript && !excerpt?.anchorOnly) ||
+              pendingAnchor?.anchorOnly
+                ? "hidden"
+                : undefined}
               data-view-id={chatSession.conversationId}
               class={[
-                "mx-auto flex w-full flex-col gap-2.5",
+                "relative mx-auto flex w-full flex-col gap-2.5",
                 !scrollDetached &&
                   acp.getSessionByConversationId(activeConversationId)?.fillingInitialWindow &&
                   "min-h-full justify-end",
@@ -1754,7 +1847,11 @@
                 : undefined}
               {@attach transcriptImageContextMenu}
             >
-              {#if chatSession.loadingOlder}<Spinner size={24} />{/if}
+              {#if chatSession.loadingOlder}<div
+                  class="pointer-events-none absolute inset-x-0 top-1 flex justify-center"
+                >
+                  <Spinner size={24} />
+                </div>{/if}
               <Boundary name="ACPSessionEvents">
                 {#snippet failed(_error, _reset)}
                   <div
@@ -1784,6 +1881,7 @@
                          this flag (search hiddenScroll). -->
                   {#if scrollEl && markReadWhenVisible && buildLive}
                     <SessionEventsRenderer
+                      bind:this={renderer}
                       events={chatSession.timelineEvents}
                       items={chatSession.timelineItems}
                       expansion={chatSession.timelineExpansion}
@@ -1793,7 +1891,11 @@
                       workspaceFolders={currentWorkspaceProjects}
                       scrollElement={scrollEl}
                       prependedEvents={chatSession.timelinePrependCount}
-                      followTail={isDesktop && !scrollDetached && preview?.bottom !== false}
+                      followTail={isDesktop &&
+                        !scrollDetached &&
+                        pendingAnchor?.bottom !== false &&
+                        (presentedConversation !== activeConversationId ||
+                          !hasTranscriptBottomOverflow)}
                       preserveScrollAnchor={scrollDetached}
                     />
                   {/if}

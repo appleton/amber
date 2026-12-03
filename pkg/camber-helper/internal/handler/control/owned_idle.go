@@ -28,9 +28,12 @@ func (d *OwnedSessions) setVisibility(ctx context.Context, id, claim string, vis
 	if id == "" || claim == "" {
 		return invalidOwned("missing presence identity")
 	}
-	release, err := d.s.lockConversation(ctx, id)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
+	}
+	release := d.s.tryLockConversation(id)
+	if release == nil {
+		return nil
 	}
 	defer release()
 	d.mu.Lock()
@@ -127,13 +130,20 @@ func (d *OwnedSessions) CloseIdle(ctx context.Context, now time.Time) error {
 	d.mu.Unlock()
 	var result error
 	for i, src := range pending {
-		release, err := d.s.lockConversation(ctx, src.owner)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			d.mu.Lock()
 			d.pendingCloses = append(d.pendingCloses, pending[i:]...)
 			d.mu.Unlock()
 			return errors.Join(result, err)
 		}
+		release := d.s.tryLockConversation(src.owner)
+		if release == nil {
+			d.mu.Lock()
+			d.pendingCloses = append(d.pendingCloses, src)
+			d.mu.Unlock()
+			continue
+		}
+
 		// A removed worktree's archived conversation may have been reopened
 		// before the next sweep. Its new lease supersedes the deferred close.
 		if !d.isWarm(src.owner, src.binding) {

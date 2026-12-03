@@ -113,3 +113,36 @@ func issueSessionCookie(t *testing.T, useTLS bool) *http.Cookie {
 	t.Fatalf("no %s cookie was set", SessionCookieName)
 	return nil
 }
+
+func TestBrowserRecoveryRequiresBothCredentialParts(t *testing.T) {
+	h := newHarness(t)
+	h.server.opts.Daemon = true
+	code, _ := h.server.auth.createPairingCode()
+	token, _, status := h.server.auth.enroll(code, "phone", "source")
+	require.Equal(t, 200, status)
+	session := func(body map[string]string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		raw, err := json.Marshal(body)
+		require.NoError(t, err)
+		r := httptest.NewRequest(http.MethodPost, "https://phone.example:8737/api/session", bytes.NewReader(raw))
+		r.Header.Set("Camber-Browser-Recovery", "1")
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		h.server.handleSession(w, r)
+		return w
+	}
+	first := session(map[string]string{"deviceToken": token}, nil)
+	require.Equal(t, 200, first.Code)
+	var reply map[string]string
+	require.NoError(t, json.Unmarshal(first.Body.Bytes(), &reply))
+	proof := map[string]string{"browserProof": reply["browserProof"]}
+	cookies := first.Result().Cookies()
+	require.Len(t, cookies, 2)
+	recovery := cookies[1]
+	assert.True(t, recovery.HttpOnly && recovery.Secure)
+	assert.Equal(t, "/api/session", recovery.Path)
+	assert.Equal(t, 401, session(proof, nil).Code)
+	assert.Equal(t, 401, session(nil, recovery).Code)
+	assert.Equal(t, 200, session(proof, recovery).Code)
+}

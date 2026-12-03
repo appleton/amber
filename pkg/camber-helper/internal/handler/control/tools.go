@@ -86,7 +86,7 @@ const secretRedaction = "[set]"
 // mode right now, the same proof provenDangerousCaller gives chat actions.
 func (s *Service) requireBypassCaller(ctx context.Context, caller, what string) error {
 	if caller != "" {
-		if ref, err := s.view(ctx, caller); err == nil && s.provenDangerousCaller(caller, ref) {
+		if ref, err := s.view(ctx, caller); err == nil && s.provenDangerousCaller(caller, ref) && stillOwnsCaller(ctx) {
 			return nil
 		}
 	}

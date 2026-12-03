@@ -298,6 +298,46 @@ func prepareServeNavDB(dir string) (string, error) {
 	return navPath, file.Close()
 }
 
+// Resolve the daemon config once, through directories where only the operator
+// (or root) can replace entries. Root-owned sticky ancestors include /tmp.
+func daemonConfigPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(abs))
+	if err != nil {
+		return "", err
+	}
+	for dir := parent; ; dir = filepath.Dir(dir) {
+		info, err := os.Stat(dir)
+		if err != nil {
+			return "", err
+		}
+		uid := int(info.Sys().(*syscall.Stat_t).Uid)
+		stickyAncestor := dir != parent && uid == 0 && info.Mode()&os.ModeSticky != 0
+		if !info.IsDir() || (uid != 0 && uid != os.Geteuid()) || (info.Mode().Perm()&0022 != 0 && !stickyAncestor) {
+			return "", fmt.Errorf("--agent-config directory %q must be protected from other users", dir)
+		}
+		if dir == filepath.Dir(dir) {
+			break
+		}
+	}
+	path = filepath.Join(parent, filepath.Base(abs))
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return path, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	uid := int(info.Sys().(*syscall.Stat_t).Uid)
+	if !info.Mode().IsRegular() || (uid != 0 && uid != os.Geteuid()) || info.Mode().Perm()&0022 != 0 {
+		return "", fmt.Errorf("--agent-config %q must be a regular file protected from other users", path)
+	}
+	return path, nil
+}
+
 func serveDaemon(ctx context.Context, opts ServeOptions) error {
 	if opts.TerminalShell != "" {
 		if !filepath.IsAbs(opts.TerminalShell) {
@@ -315,7 +355,7 @@ func serveDaemon(ctx context.Context, opts ServeOptions) error {
 	if opts.AgentConfig == "" {
 		opts.AgentConfig = filepath.Join(dir, "assistant.json")
 	}
-	config, err := filepath.Abs(opts.AgentConfig)
+	config, err := daemonConfigPath(opts.AgentConfig)
 	if err != nil {
 		return err
 	}

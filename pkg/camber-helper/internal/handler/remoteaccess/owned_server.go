@@ -6,12 +6,14 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -176,57 +178,63 @@ func (o *ownedTransport) allowsOrigin(r *http.Request) bool {
 
 type ownedSocketStream struct {
 	*websocket.Conn
-	writeMu sync.Mutex
-	batchMu sync.Mutex
-	batches map[string]*pendingBatch
+	writeMu         sync.Mutex
+	batchMu         sync.Mutex
+	batches         map[string]*pendingBatch
+	batchSlots      chan struct{}
+	admittedBatches chan struct{}
+	payloadReplies  atomic.Int32
+	ackIdle         time.Duration
 }
 
 func (s *ownedSocketStream) ReadObject(v any) error {
-	for {
-		kind, data, err := s.ReadMessage()
-		if err != nil {
-			return err
-		}
-		if kind != websocket.TextMessage {
-			return errors.New("expected a WebSocket text message")
-		}
-		// Without pending batches, let jsonrpc2 decode the frame directly.
-		// It ignores a late reply to a retired ID.
-		s.batchMu.Lock()
-		waiting := len(s.batches) > 0
-		s.batchMu.Unlock()
-		if !waiting {
-			return json.Unmarshal(data, v)
-		}
-		// Batch calls use a dedicated string-ID namespace. Ordinary RPC calls
-		// continue through jsonrpc2, including client requests with string IDs.
-		var header struct {
-			ID     jsonrpc2.ID
-			Method *string
-		}
-		if json.Unmarshal(data, &header) == nil && header.Method == nil && strings.HasPrefix(header.ID.Str, "batch:") {
-			var response jsonrpc2.Response
-			if err := json.Unmarshal(data, &response); err != nil {
-				return err
-			}
-			s.batchMu.Lock()
-			if batch := s.batches[header.ID.Str]; batch != nil {
-				select {
-				case batch.reply <- &response:
-				default:
-				}
-			}
-			s.batchMu.Unlock()
-			continue
-		}
-		return json.Unmarshal(data, v)
+	kind, data, err := s.ReadMessage()
+	if err != nil {
+		return err
 	}
+	if kind != websocket.TextMessage {
+		return errors.New("expected a WebSocket text message")
+	}
+	return json.Unmarshal(data, v)
+}
+
+// jsonrpc2 already decoded the envelope and distinguished requests from replies.
+func (s *ownedSocketStream) receiveReply(_ *jsonrpc2.Request, response *jsonrpc2.Response) {
+	if response == nil || !strings.HasPrefix(response.ID.Str, "batch:") {
+		return
+	}
+	s.batchMu.Lock()
+	defer s.batchMu.Unlock()
+	if batch := s.batches[response.ID.Str]; batch != nil {
+		select {
+		case batch.reply <- response:
+		default:
+		}
+	}
+}
+
+type socketRPCLogger struct{}
+
+func (socketRPCLogger) Printf(format string, args ...any) {
+	// Our separately tracked batch replies are unknown to jsonrpc2's call table.
+	if len(args) == 1 {
+		if id, ok := args[0].(jsonrpc2.ID); ok && strings.HasPrefix(id.Str, "batch:") {
+			return
+		}
+	}
+	log.Printf(format, args...)
 }
 
 func (s *ownedSocketStream) WriteObject(v any) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.SetWriteDeadline(time.Now().Add(wsWriteTimeout)); err != nil {
+	timeout := wsWriteTimeout
+	// A successful payload read can spend its transfer allowance in the socket
+	// write itself, including when a fast producer has filled the TCP buffer.
+	if s.payloadReplies.Load() > 0 {
+		timeout = payloadReadGrace
+	}
+	if err := s.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
 		return err
 	}
 	return s.WriteJSON(v)

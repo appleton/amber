@@ -512,7 +512,7 @@ it.each(["remote", "local"])(
         return { endpoint, capability: { storeId: "store" } };
       }
       if (args?.method === "camber/conversation/readPayload") {
-        await new Promise((resolve) => setTimeout(resolve, 8_000));
+        await new Promise((resolve) => setTimeout(resolve, 16_000));
         const { offset, length } = args.params;
         return {
           bytes: bytes.subarray(offset, offset + length).toString("base64"),
@@ -528,9 +528,17 @@ it.each(["remote", "local"])(
       await markHelperNotificationBridgeReady();
       await vi.advanceTimersByTimeAsync(16_000);
       const ack = "helper_jsonrpc_notification_batch_ack";
+      expect(invoke.mock.calls.filter(([command]) => command === ack)).toHaveLength(0);
+      // Native owns expiry and requests a reset for the stalled subscription.
+      const reset = host.handleHelperNotifications(
+        [{ method: "camber/primary/resync", params: { subscriptionId: "stalled" } }],
+        () => true,
+      );
+      await vi.advanceTimersByTimeAsync(0);
       expect(invoke).toHaveBeenCalledWith(ack, { endpoint, id: 2, applied: 0 });
       expect(invoke.mock.calls.filter(([command]) => command === ack)).toHaveLength(1);
-      await vi.advanceTimersByTimeAsync(8_000);
+      await vi.advanceTimersByTimeAsync(32_000);
+      await reset;
       await hydrated;
       await vi.advanceTimersByTimeAsync(0);
       expect(readPayload.mock.calls.map(([p]) => p.offset)).toEqual([0, 262144, 524288]);

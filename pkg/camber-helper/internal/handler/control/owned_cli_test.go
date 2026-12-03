@@ -269,11 +269,15 @@ func TestOwnedCLIArchiveWaitsForSettlement(t *testing.T) {
 	d, agent, _ := openFixture(t)
 	ctx := t.Context()
 	id := "legacy-native"
+	d.s.callers = fakeCallers{"archive-proof": id}
 	out, err := cliTestDispatch(ctx, d, "chat.send", Args{ConversationID: id, Text: "go"}, "")
 	require.NoError(t, err)
 	<-agent.started
 	done := make(chan error, 1)
-	go func() { _, err := cliTestDispatch(ctx, d, "chat.archive", Args{ConversationID: id}, ""); done <- err }()
+	go func() {
+		_, err := cliTestDispatch(ctx, d, "chat.archive", Args{ConversationID: id}, "archive-proof")
+		done <- err
+	}()
 	require.Eventually(t, func() bool { agent.mu.Lock(); defer agent.mu.Unlock(); return slices.Contains(agent.calls, "cancel") }, time.Second, 5*time.Millisecond)
 	v, err := d.s.view(ctx, id)
 	require.NoError(t, err)

@@ -34,6 +34,7 @@ go_library(
         "@com_github_sourcegraph_jsonrpc2//:jsonrpc2",
         "@com_github_tliron_glsp//:glsp",
         "@org_golang_x_sys//unix",
+        "@org_golang_x_net//netutil",
     ],
 )
 

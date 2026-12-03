@@ -23,7 +23,6 @@ import {
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import { mount } from "svelte";
-import { startCamberQABridge } from "./camberqaBridge";
 import {
   applyDesktopAccent,
   seedDesktopAccentFromCache,
@@ -311,7 +310,10 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
   logStartupDiagnostic("start.begin");
   const isRemote = isRemoteWindow(getCurrentWindow().label);
   const desktopInstance = isRemote ? undefined : camberqaDesktopInstance();
-  const onACPDebugReady = isRemote ? undefined : startCamberQABridge();
+  const onACPDebugReady =
+    import.meta.env.DEV && !isRemote
+      ? (await import("./camberqaBridge")).startCamberQABridge()
+      : undefined;
 
   const target = document.getElementById("app");
 

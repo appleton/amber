@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"github.com/adrg/xdg"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -662,4 +665,48 @@ func TestOwnedHistoryLargeFinalPage(t *testing.T) {
 	require.Len(t, page.Sessions, 2001)
 	assert.True(t, page.Complete)
 	assert.EqualValues(t, "last", page.Sessions[2000].SessionId)
+}
+
+type busyWorkspaceAgent struct{ *settingsAgent }
+
+func (busyWorkspaceAgent) AdmitWorkspaceBinding(...string) (func(), error) {
+	return nil, errors.New("workspace reserved")
+}
+
+func TestCreationAndDiscoveryRespectWorkspaceReservation(t *testing.T) {
+	d, a, db := settingsFixture(t)
+	d.s.agent = busyWorkspaceAgent{a}
+	root := registerProject(t, d.s)
+	agent, session := "fixture-agent", "real"
+	_, err := d.InspectDiscovered(t.Context(), methods.ConversationOpen{ConversationID: "unpublished", Intent: "inspect", AgentServer: &agent, Workspace: &root, DiscoveredSessionID: &session})
+	require.ErrorContains(t, err, "workspace reserved")
+	var wire *jsonrpc2.WireError
+	require.ErrorAs(t, err, &wire)
+	require.JSONEq(t, `{"reason":"BUSY"}`, string(*wire.Data))
+	_, err = d.create(t.Context(), Args{AgentServer: agent, WorkspacePath: root, Text: "task"}, "", createIndependent, nil)
+	require.ErrorContains(t, err, "workspace reserved")
+	var n int
+	require.NoError(t, db.QueryRow("SELECT count(*) FROM conversations WHERE id='unpublished'").Scan(&n))
+	require.Zero(t, n)
+}
+
+func TestStandaloneWorktreeCreationAndRenameRespectReservation(t *testing.T) {
+	t.Cleanup(xdg.Reload)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	xdg.Reload()
+	d, a, _ := settingsFixture(t)
+	d.s.agent = busyWorkspaceAgent{a}
+	root := registerProject(t, d.s)
+	git := func(args ...string) {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	git("init", "-q")
+	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "fixture")
+	p, err := d.s.createWorktree(t.Context(), Args{ProjectPath: root, WorktreeName: "under-setup"}, "", nil)
+	require.ErrorContains(t, err, "workspace reserved")
+	require.DirExists(t, p.Path)
+	_, err = dispatchRaw(d.s, "", "worktrees.rename", map[string]any{"workspacePath": p.Path, "name": "new"}, nil)
+	require.ErrorContains(t, err, "workspace reserved")
 }

@@ -4,6 +4,8 @@ import { sessionRow, sessionRowKinds } from "./sessionEvents";
 import { hydratePayload, PayloadReadError, type SessionTransport } from "./sessionTransport";
 import { isRecord, ownedErrorReason } from "./wire";
 
+export class HistoryBoundaryChanged extends Error {}
+
 export class SessionStream {
   cursor = $state(0);
   appliedAt = "";
@@ -13,6 +15,7 @@ export class SessionStream {
   #store = "";
   #closed = false;
   #head = 0;
+  #initialTailHead = 0;
   #caughtUp = false;
   loadingHistory = $state(false);
   // The reducer publishes the head before the activation round trip. The
@@ -28,6 +31,9 @@ export class SessionStream {
   private fillTurns = 0;
   fillingInitialWindow = $state(false);
 
+  private olderRetryAt = 0;
+  private olderRetryDelay = 250;
+  private fillTimer?: ReturnType<typeof setTimeout>;
   private olderRead?: Promise<void>;
   loadingOlder = $state(false);
   get hasOlder() {
@@ -129,6 +135,15 @@ export class SessionStream {
         return;
       }
       reading = true;
+      if (
+        page.subscriptionId !== subscriptionId ||
+        page.storeId !== store ||
+        !Number.isSafeInteger(page.headSeq) ||
+        page.headSeq < this.cursor ||
+        !Array.isArray(page.events) ||
+        page.events.length > 128
+      )
+        throw new Error("Invalid subscription page");
       let events = page.events;
       if (page.packedEvents) {
         if (
@@ -147,15 +162,7 @@ export class SessionStream {
         )
           throw new Error("Incomplete packed tail");
       }
-      if (
-        page.subscriptionId !== subscriptionId ||
-        page.storeId !== store ||
-        !Number.isSafeInteger(page.headSeq) ||
-        page.headSeq < this.cursor ||
-        !Array.isArray(page.events) ||
-        page.events.length > 128 ||
-        (page.headSeq > this.cursor && !events.length)
-      )
+      if (page.headSeq > this.cursor && !events.length)
         throw new Error("Invalid subscription page");
       if (page.firstSeq !== undefined) {
         if (
@@ -166,9 +173,11 @@ export class SessionStream {
           !!page.previousCursor !== page.firstSeq > 1
         )
           throw new Error("Invalid turn boundary");
-        if (page.firstSeq > 1) this.seed(page.boundary ?? []);
+        const boundary = this.checkBoundary(page.boundary, page.firstSeq);
+        if (page.firstSeq > 1) this.seed(boundary);
         this.cursor = page.firstSeq - 1;
         this.firstSeq = page.firstSeq;
+        this.#initialTailHead = page.headSeq;
         this.previous = page.previousCursor ?? "";
         this.fillTurns = this.port.boundedTail && this.previous ? 20 : 0;
         this.showExcerpt(page.tailPreview ?? []);
@@ -223,7 +232,7 @@ export class SessionStream {
       !Number.isSafeInteger(first) ||
       first < 1 ||
       !Number.isSafeInteger(end) ||
-      end < first - 1 ||
+      end < first ||
       page.firstSeq !== first ||
       page.throughSeq !== end ||
       page.events.length > 128 ||
@@ -237,25 +246,69 @@ export class SessionStream {
       throw new Error("Invalid conversation turn page");
   }
 
-  forgetOlder() {
-    this.fillingInitialWindow = false;
-    this.fillTurns = 0;
-    this.previous = "";
-    this.firstSeq = 1;
+  private checkBoundary(rows: ConversationEventV2[] | null | undefined, first: number) {
+    const boundary = rows ?? [];
+    if (
+      !Array.isArray(boundary) ||
+      boundary.some(
+        (row) =>
+          !row ||
+          row.conversationId !== this.conversationId ||
+          !Number.isSafeInteger(row.seq) ||
+          row.seq < 1 ||
+          row.seq >= first,
+      )
+    )
+      throw new Error("Invalid conversation boundary");
+    return boundary;
   }
 
-  loadOlder(background = false): Promise<void> {
-    if (this.olderRead) return this.olderRead;
+  loadOlder(reason: "scroll" | "fill" | "handoff" = "scroll"): Promise<void> {
     if (!this.previous) return Promise.resolve();
-    const turns = this.fillTurns || 20;
-    this.fillTurns = 0;
-    const read = this.fetchOlder(turns, background || this.fillingInitialWindow);
-    this.olderRead = read.finally(() => {
-      this.olderRead = undefined;
-      this.fillingInitialWindow = false;
-      this.loadingOlder = false;
-    });
-    return this.olderRead;
+    if (!this.ready)
+      return reason === "handoff"
+        ? Promise.reject(new Error("Conversation disconnected"))
+        : Promise.resolve();
+    if (this.olderRead) return this.olderRead;
+    if (reason !== "handoff" && Date.now() < this.olderRetryAt) return Promise.resolve();
+    const id = this.#id;
+    const read = this.fetchOlder(
+      this.fillTurns || 20,
+      reason === "fill" || this.fillingInitialWindow,
+    )
+      .then(
+        () => {
+          if (this.#id !== id) return;
+          this.fillTurns = 0;
+          this.olderRetryDelay = 250;
+          this.olderRetryAt = 0;
+        },
+        (error) => {
+          if (this.#id === id) {
+            const delay = this.olderRetryDelay;
+            this.olderRetryAt = Date.now() + delay;
+            this.olderRetryDelay = Math.min(delay * 2, 5000);
+            if (this.fillTurns) {
+              clearTimeout(this.fillTimer);
+              this.fillTimer = setTimeout(() => {
+                if (this.#id === id && this.fillTurns) {
+                  this.olderRetryAt = 0;
+                  void this.loadOlder("fill").catch(() => {});
+                }
+              }, delay);
+            }
+          }
+          throw error;
+        },
+      )
+      .finally(() => {
+        if (this.olderRead !== read) return;
+        this.olderRead = undefined;
+        this.fillingInitialWindow = false;
+        this.loadingOlder = false;
+      });
+    this.olderRead = read;
+    return read;
   }
 
   private async fetchOlder(turns: number, background: boolean) {
@@ -270,13 +323,15 @@ export class SessionStream {
     let first = 0;
     do {
       const page = await this.readTurns(cursor, turns);
+      if (id !== this.#id) throw new Error("Conversation subscription retired");
       this.checkSlice(page, expected ?? page.firstSeq, end);
       if (expected === undefined) {
         if (!!page.previousCursor !== page.firstSeq > 1)
           throw new Error("Invalid previous turn cursor");
         first = page.firstSeq;
         previous = page.previousCursor ?? "";
-        if (first > 1) model.seed(page.boundary ?? []);
+        const boundary = this.checkBoundary(page.boundary, first);
+        if (first > 1) model.seed(boundary);
       }
       for (const row of page.events) {
         if (id !== this.#id) throw new Error("Conversation subscription retired");
@@ -302,11 +357,14 @@ export class SessionStream {
       }
       if (!source || source.conversationId !== this.conversationId || source.seq !== seq)
         throw new Error("Missing continuation source");
+      if (id !== this.#id) throw new Error("Conversation subscription retired");
       const row = sessionRow(await this.hydrate(source));
       const update = row.kind === "acp" && isRecord(row.data.params) && row.data.params.update;
       if (
         !isRecord(update) ||
-        update.sessionUpdate !== "agent_thought_chunk" ||
+        !["agent_thought_chunk", "agent_message_chunk", "user_message_chunk"].includes(
+          String(update.sessionUpdate),
+        ) ||
         !isRecord(update.content)
       )
         throw new Error("Invalid continuation source");
@@ -322,14 +380,13 @@ export class SessionStream {
   // Leave it inactive and release it before reducing or fetching another page.
   private async readSourcePage(seq: number) {
     const subscriptionId = crypto.randomUUID();
+    const page = await this.port.methods.subscribeV2({
+      subscriptionId,
+      storeId: this.#store,
+      conversationId: this.conversationId,
+      afterSeq: seq - 1,
+    });
     try {
-      const page = await this.port.methods.subscribeV2({
-        subscriptionId,
-        storeId: this.#store,
-        conversationId: this.conversationId,
-        afterSeq: seq - 1,
-        ...(this.port.batchDelivery && { batchDelivery: true }),
-      });
       if (
         page.storeId !== this.#store ||
         page.subscriptionId !== subscriptionId ||
@@ -340,7 +397,7 @@ export class SessionStream {
         throw new Error("Invalid continuation source page");
       return page.events;
     } finally {
-      await this.port.methods.unsubscribe({ subscriptionId });
+      await this.port.methods.unsubscribe({ subscriptionId }).catch(() => {});
     }
   }
 
@@ -373,6 +430,13 @@ export class SessionStream {
 
   private async recover(id: string, error: unknown) {
     if (id !== this.#id) return;
+    // A fresh tail already includes changes through its snapshot head. Repeating
+    // a malformed snapshot must take the ordinary bounded recovery path.
+    if (error instanceof HistoryBoundaryChanged && this.cursor >= this.#initialTailHead) {
+      this.restartHistory();
+      await this.connect();
+      return;
+    }
     if (error instanceof PayloadReadError) {
       this.ready = false;
       this.release();
@@ -387,6 +451,8 @@ export class SessionStream {
     }
     this.finishReplay(false);
     this.loadingHistory = false;
+    this.showExcerpt([]);
+    this.fillingInitialWindow = false;
     this.#corrupt = true;
     this.error = new Error(
       `${this.conversationId} seq ${this.cursor + 1}: ${error instanceof Error ? error.message : String(error)}`,
@@ -457,9 +523,7 @@ export class SessionStream {
       const id = this.#id;
       const fill = () => {
         if (this.#id === id && this.fillTurns && this.ready)
-          void this.loadOlder(true).catch(() => {
-            /* Manual paging can retry. */
-          });
+          void this.loadOlder("fill").catch(() => {});
       };
       // Give the newly published window a paint opportunity before the
       // background RPC competes with its first render.
@@ -503,6 +567,11 @@ export class SessionStream {
         .catch(() => {});
   }
   private release() {
+    clearTimeout(this.fillTimer);
+    this.olderRead = undefined;
+    this.loadingOlder = false;
+    this.olderRetryAt = 0;
+    this.olderRetryDelay = 250;
     if (this.#id) void this.port.methods.unsubscribe({ subscriptionId: this.#id }).catch(() => {});
     this.#id = null;
   }

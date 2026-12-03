@@ -5,6 +5,10 @@ package ownedwriter
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,18 +55,18 @@ type Dispatch func(context.Context, Request) (json.RawMessage, error)
 type Start func(path string) (dispatch Dispatch, stop func(), err error)
 
 type Writer struct {
-	ctx          context.Context
-	cancel       context.CancelFunc
-	mu           sync.RWMutex
-	path, socket string
-	identity     os.FileInfo
-	lock         *os.File
-	start        Start
-	dispatch     Dispatch
-	stop         func()
-	server       *http.Server
-	listener     net.Listener
-	client       *http.Client
+	ctx                      context.Context
+	cancel                   context.CancelFunc
+	mu                       sync.RWMutex
+	path, socket, credential string
+	identity                 os.FileInfo
+	lock                     *os.File
+	start                    Start
+	dispatch                 Dispatch
+	stop                     func()
+	server                   *http.Server
+	listener                 net.Listener
+	client                   *http.Client
 }
 
 var ErrDeliveryUnknown = errors.New("owned writer reply lost; delivery unknown")
@@ -108,29 +112,18 @@ func Open(dbPath string, start Start) (*Writer, error) {
 	if !info.Mode().IsRegular() || st.Nlink != 1 {
 		return nil, errors.New("owned database must be a regular file with one link for SQLite WAL")
 	}
-	// A short, host-wide path works across different TMPDIR values and long
-	// worktree names. Validate before following any name inside this directory.
-	dir := fmt.Sprintf("/tmp/camber-writer-%d", os.Geteuid())
-	if err = os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, err
-	}
-	di, err := os.Lstat(dir)
-	if err != nil {
-		return nil, err
-	}
-	if !di.IsDir() || di.Mode().Perm() != 0700 || int(di.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
-		return nil, errors.New("insecure writer socket directory")
-	}
-	base := filepath.Join(dir, fmt.Sprintf("%x-%x", st.Dev, st.Ino))
 	lock, err := os.OpenFile(path+".owned.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return nil, err
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
-	w := &Writer{ctx: lifetime, cancel: cancel, path: path, socket: base + ".sock", lock: lock, start: start, identity: info}
-	w.client = &http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", w.socket)
-	}}}
+	w := &Writer{ctx: lifetime, cancel: cancel, path: path, lock: lock, start: start, identity: info}
+	li, err := lock.Stat()
+	if err != nil || !li.Mode().IsRegular() || li.Mode().Perm()&0077 != 0 || int(li.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() || li.Sys().(*syscall.Stat_t).Nlink != 1 {
+		cancel()
+		lock.Close()
+		return nil, errors.New("writer lock must be a private regular file")
+	}
 	if err = w.electLocked(); err == nil && w.dispatch == nil {
 		err = w.awaitOwner()
 	}
@@ -157,13 +150,19 @@ func (w *Writer) awaitOwner() error {
 		if err != nil {
 			return err
 		}
-		resp, err := w.client.Do(req)
+		req.Header.Set("Authorization", w.credential)
+		var resp *http.Response
+		if w.client != nil {
+			resp, err = w.client.Do(req)
+		} else {
+			err = os.ErrNotExist
+		}
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusNoContent {
 				return nil
 			}
-			return errors.New("invalid owned writer readiness response")
+			// A new owner may have rotated the credential during this probe.
 		}
 		select {
 		case <-ctx.Done():
@@ -191,6 +190,10 @@ func (w *Writer) electLocked() error {
 		return errors.New("owned database replaced during election")
 	}
 	if err = syscall.Flock(int(w.lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
+		var secret [32]byte
+		if _, e := w.lock.ReadAt(secret[:], 0); e == nil {
+			w.setCredentialLocked(secret[:])
+		}
 		return nil
 	} else if err != nil {
 		return err
@@ -201,11 +204,38 @@ func (w *Writer) electLocked() error {
 			syscall.Flock(int(w.lock.Fd()), syscall.LOCK_UN)
 		}
 	}()
-	if err = os.Remove(w.socket); err != nil && !errors.Is(err, os.ErrNotExist) {
+	var secret [32]byte
+	if _, e := w.lock.ReadAt(secret[:], 0); e == nil {
+		// A crashed owner cannot unlink its socket. Only the holder of the
+		// election lock retires its private directory.
+		stale := w.electionSocket(secret[:])
+		dir := filepath.Dir(stale)
+		if info, e := os.Lstat(dir); e == nil && info.IsDir() && info.Mode().Perm() == 0700 && int(info.Sys().(*syscall.Stat_t).Uid) == os.Geteuid() {
+			_ = os.Remove(stale)
+			_ = os.Remove(dir)
+		}
+	}
+	rand.Read(secret[:])
+	w.setCredentialLocked(secret[:])
+	dir := filepath.Dir(w.socket)
+	if err = os.Mkdir(dir, 0700); err != nil {
 		return err
 	}
+	defer func() {
+		if !ok {
+			os.Remove(dir)
+		}
+	}()
 	ln, err := net.Listen("unix", w.socket)
 	if err != nil {
+		return err
+	}
+	if err = os.Chmod(w.socket, 0600); err != nil {
+		ln.Close()
+		return err
+	}
+	if _, err = w.lock.WriteAt(secret[:], 0); err != nil {
+		ln.Close()
 		return err
 	}
 	dispatch, stop, err := w.start(w.path)
@@ -222,9 +252,70 @@ func (w *Writer) electLocked() error {
 	}
 	w.dispatch, w.stop, w.listener = dispatch, stop, ln
 	w.server = &http.Server{BaseContext: func(net.Listener) context.Context { return w.ctx }, Handler: http.HandlerFunc(w.serve), ReadTimeout: 30 * time.Second, ReadHeaderTimeout: 5 * time.Second}
-	go w.server.Serve(ln)
+	go w.server.Serve(writerListener{ln})
 	ok = true
 	return nil
+}
+
+func (w *Writer) electionSocket(secret []byte) string {
+	stat := w.identity.Sys().(*syscall.Stat_t)
+	hash := sha256.New()
+	fmt.Fprintf(hash, "%x/%x/", stat.Dev, stat.Ino)
+	hash.Write(secret)
+	sum := hash.Sum(nil)
+	name := "camber-writer-" + hex.EncodeToString(sum[:16])
+	// macOS limits sockaddr_un.sun_path to 104 bytes.
+	local := filepath.Join(filepath.Dir(w.path), name, "rpc")
+	if len(local) < 104 {
+		return local
+	}
+	return filepath.Join("/tmp", name, "rpc")
+}
+
+// Bind the short socket path to this election, independently of TMPDIR.
+func (w *Writer) setCredentialLocked(secret []byte) {
+	credential := hex.EncodeToString(secret)
+	if w.credential == credential {
+		return
+	}
+	socket := w.electionSocket(secret)
+	w.credential, w.socket = credential, socket
+	w.client = &http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		c, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		if err == nil && !sameUser(c) {
+			c.Close()
+			return nil, errors.New("invalid writer peer")
+		}
+		return c, err
+	}}}
+}
+
+type writerListener struct{ net.Listener }
+
+func (l writerListener) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if sameUser(c) {
+			return c, nil
+		}
+		c.Close()
+	}
+}
+func sameUser(conn net.Conn) bool {
+	c, ok := conn.(*net.UnixConn)
+	if !ok {
+		return false
+	}
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return false
+	}
+	valid := false
+	err = raw.Control(func(fd uintptr) { uid, err := peerUID(int(fd)); valid = err == nil && uid == uint32(os.Geteuid()) })
+	return err == nil && valid
 }
 
 type reply struct {
@@ -235,6 +326,10 @@ type reply struct {
 const maxForwardBytes = 16 << 20
 
 func (w *Writer) serve(rw http.ResponseWriter, r *http.Request) {
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte(w.credential)) != 1 {
+		http.Error(rw, "forbidden", http.StatusForbidden)
+		return
+	}
 	if r.Method == http.MethodGet && r.URL.Path == "/ready" {
 		rw.WriteHeader(http.StatusNoContent)
 		return
@@ -303,7 +398,11 @@ func (w *Writer) Call(ctx context.Context, req Request) (json.RawMessage, error)
 		defer w.mu.RUnlock()
 		return w.dispatch(ctx, req)
 	}
+	client, credential := w.client, w.credential
 	w.mu.RUnlock()
+	if client == nil {
+		return nil, deliveryUnknown()
+	}
 	raw, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
@@ -315,7 +414,8 @@ func (w *Writer) Call(ctx context.Context, req Request) (json.RawMessage, error)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := w.client.Do(msg)
+	msg.Header.Set("Authorization", credential)
+	resp, err := client.Do(msg)
 	if err != nil {
 		return nil, errors.Join(deliveryUnknown(), err)
 	}
@@ -342,6 +442,7 @@ func (w *Writer) Close() error {
 	}
 	if w.dispatch != nil {
 		w.listener.Close()
+		os.Remove(filepath.Dir(w.socket))
 		w.server.Close()
 		w.stop()
 		w.dispatch = nil

@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
 )
 
 // Only the profile's private directory holds recovery bytes. The directory
@@ -94,6 +96,25 @@ func RecoverEdits(path string) error {
 		return err
 	}
 	defer d.Close()
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return err
+	}
+	cutoff := time.Now().Add(-30 * 24 * time.Hour)
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), "unresolved-") || !entry.Type().IsRegular() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if info.ModTime().Before(cutoff) {
+			if err = os.Remove(filepath.Join(path, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
 	return j.recover(d)
 }
 func (j editJournal) recover(d *os.File) error {
@@ -127,6 +148,10 @@ func (j editJournal) recover(d *os.File) error {
 	// The original name was removed, replaced, or independently modified.
 	// Keep the private copy available for manual recovery.
 	backup := filepath.Join(string(j), "unresolved-"+rand.Text())
+	now := time.Now()
+	if err = os.Chtimes(path, now, now); err != nil {
+		return err
+	}
 	if err = os.Rename(path, backup); err != nil {
 		return err
 	}

@@ -249,12 +249,11 @@ func TestSpawnSavedDangerousParentIsNotEnough(t *testing.T) {
 		finishSpawn(t, agent)
 		assert.Equal(t, "code", childMode(t, agent))
 	})
-	t.Run("default applied by agent is not a caller choice", func(t *testing.T) {
+	t.Run("default bypass needs proof", func(t *testing.T) {
 		s, agent := tokenFixture(t, `{}`, false)
 		agent.options = json.RawMessage(`[{"id":"mode","type":"select","category":"mode","currentValue":"bypassPermissions","options":[{"value":"code"},{"value":"bypassPermissions"}]}]`)
 		_, err := dispatchAs(s, "", "chat.spawn", Args{ParentID: "parent", Text: "task"})
-		require.NoError(t, err)
-		finishSpawn(t, agent)
+		require.ErrorContains(t, err, "PERMISSION_ESCALATION")
 	})
 }
 
@@ -464,4 +463,27 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 	raw, err := json.Marshal(v)
 	require.NoError(t, err)
 	return raw
+}
+
+func TestChildCannotOutrankPlanningParent(t *testing.T) {
+	s, agent := tokenFixture(t, "{}", false)
+	agent.parentLive = true
+	agent.parentOptions = json.RawMessage(strings.Replace(driftOptions, `"currentValue":"code"`, `"currentValue":"plan"`, 1))
+	_, err := dispatchAs(s, "", "chat.subagent", Args{ParentID: "parent", Mode: "code", Text: "task"})
+	require.ErrorContains(t, err, "PERMISSION_ESCALATION")
+}
+func TestIndependentDefaultBypassNeedsCaller(t *testing.T) {
+	s, agent := tokenFixture(t, "{}", false)
+	agent.options = json.RawMessage(strings.Replace(driftOptions, `"currentValue":"code"`, `"currentValue":"bypassPermissions"`, 1))
+	_, err := dispatchAs(s, "", "chat.new", Args{AgentServer: "test", WorkspacePath: registerProject(t, s), Text: "task"})
+	require.ErrorContains(t, err, "PERMISSION_ESCALATION")
+}
+
+func TestUnknownPermissionModeRequiresProofButConfersNone(t *testing.T) {
+	s, a := tokenFixture(t, "{}", true)
+	a.parentOptions = json.RawMessage(`[{"id":"mode","category":"mode","type":"select","currentValue":"custom-new","options":[{"value":"custom-new"}]}]`)
+	parent, err := s.view(t.Context(), "parent")
+	require.NoError(t, err)
+	require.True(t, s.conversationDangerous(parent))
+	require.False(t, s.provenDangerousCaller("parent", parent))
 }

@@ -1,6 +1,5 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { UserScrollIntentTracker } from "@camber/components";
   import type { SessionEvent } from "../types";
   import { Boundary } from "@camber/components/boundary";
   import { VirtualList } from "@camber/components/virtual-list";
@@ -76,15 +75,9 @@
   }: Props = $props();
 
   let list: { scrollToKey(key: string, options: { offsetPx: number }): Promise<boolean> };
-  let intent: UserScrollIntentTracker | undefined;
-  $effect(() => {
-    if (!scrollElement) return;
-    intent = new UserScrollIntentTracker(scrollElement);
-    return () => {
-      intent?.disconnect();
-      intent = undefined;
-    };
-  });
+  export function scrollToKey(key: string, offsetPx: number) {
+    return list.scrollToKey(key, { offsetPx });
+  }
 
   let lastPrepend: number | undefined;
   $effect.pre(() => {
@@ -99,7 +92,6 @@
       return;
     const host = scrollElement;
     untrack(() => {
-      if (intent?.active()) return;
       // Keep the old visible row targeted while newly mounted prefix rows
       // report their first measurements. Subsequent user input releases it.
       const viewport = host.getBoundingClientRect();

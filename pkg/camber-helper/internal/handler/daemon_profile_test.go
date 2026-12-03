@@ -53,3 +53,18 @@ func TestDaemonKeychainSessionWarning(t *testing.T) {
 		}
 	}
 }
+
+func TestDaemonConfigPermissions(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "assistant.json")
+	_, err := daemonConfigPath(config)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(config, []byte("{}"), 0600))
+	require.NoError(t, os.Chmod(config, 0666))
+	_, err = daemonConfigPath(config)
+	require.Error(t, err)
+	require.NoError(t, os.Chmod(config, 0600))
+	require.NoError(t, os.Chmod(dir, 0777))
+	_, err = daemonConfigPath(config)
+	require.Error(t, err)
+}

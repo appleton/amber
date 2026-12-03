@@ -43,7 +43,7 @@ func TestRemovalProtectsNestedAndAliasedConversationPaths(t *testing.T) {
 			_, err = s.nav.UpsertConversation(context.Background(), &methods.ACPNavUpsertConversationParams{Conversation: c}, nil)
 			require.NoError(t, err)
 			require.NoError(t, s.save(context.Background(), View{ACPNavConversation: c, Record: Record{Status: "running"}}))
-			_, err = s.testCLI().removeWorktree(context.Background(), Args{WorkspacePath: root}, nil)
+			_, err = s.testCLI().removeWorktree(context.Background(), Args{WorkspacePath: root}, "", nil)
 			require.ErrorContains(t, err, "preparing or running")
 			assert.DirExists(t, nested)
 		})
@@ -105,4 +105,35 @@ func TestConversationLockWaitIsCancellable(t *testing.T) {
 	other, err := s.lockConversation(context.Background(), "b")
 	require.NoError(t, err)
 	other()
+}
+
+func TestWorktreeConversationReservationIsAllOrNothing(t *testing.T) {
+	s, _ := fixture(t)
+	finish, err := s.lockConversation(t.Context(), "busy")
+	require.NoError(t, err)
+	_, err = s.reserveWorktreeConversations(t.Context(), []string{"free", "busy"})
+	require.ErrorContains(t, err, "operation in progress")
+	s.mu.Lock()
+	_, held := s.operations["free"]
+	s.mu.Unlock()
+	require.False(t, held)
+	finish()
+	release, err := s.reserveWorktreeConversations(t.Context(), []string{"free", "busy"})
+	require.NoError(t, err)
+	release()
+}
+
+func TestDeferredCloseRetriesBusyConversation(t *testing.T) {
+	d, _, _ := openFixture(t)
+	src := handoffSource{owner: "legacy-native", binding: methods.ConversationBindingIdentity{AgentServer: "fixture-agent", SessionID: "old"}}
+	d.pendingCloses = []handoffSource{src}
+	release, err := d.s.lockConversation(t.Context(), src.owner)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	require.NoError(t, d.CloseIdle(ctx, time.Now()))
+	require.Equal(t, []handoffSource{src}, d.pendingCloses)
+	release()
+	require.NoError(t, d.CloseIdle(t.Context(), time.Now()))
+	require.Empty(t, d.pendingCloses)
 }

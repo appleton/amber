@@ -416,3 +416,37 @@ func TestRecoverInterruptedEdit(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceStatusIgnoresRequiredFilter(t *testing.T) {
+	f := newFixture(t)
+	git := func(args ...string) {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", f.root}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	git("init", "-q")
+	require.NoError(t, os.WriteFile(filepath.Join(f.root, "file"), []byte("old"), 0600))
+	git("add", "file")
+	require.NoError(t, os.WriteFile(filepath.Join(f.root, ".gitattributes"), []byte("file filter=fixture\n"), 0600))
+	git("config", "filter.fixture.required", "true")
+	git("config", "filter.fixture.clean", "false")
+	require.NoError(t, os.WriteFile(filepath.Join(f.root, "file"), []byte("modified"), 0600))
+	tree := f.ok("list", f.path(".")).(m.WorkspaceListOutput)
+	require.NotEmpty(t, tree.GitStatus)
+}
+
+func TestExpiredRecoveryCopies(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0700))
+	for _, name := range []string{"unresolved-old", "unresolved-recent", "other"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0600))
+	}
+	old := time.Now().Add(-31 * 24 * time.Hour)
+	for _, name := range []string{"unresolved-old", "other"} {
+		require.NoError(t, os.Chtimes(filepath.Join(dir, name), old, old))
+	}
+	require.NoError(t, RecoverEdits(dir))
+	require.NoFileExists(t, filepath.Join(dir, "unresolved-old"))
+	require.FileExists(t, filepath.Join(dir, "unresolved-recent"))
+	require.FileExists(t, filepath.Join(dir, "other"))
+}

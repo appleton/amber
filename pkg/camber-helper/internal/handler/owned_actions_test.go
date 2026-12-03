@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/ownedwriter"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 	"github.com/google/uuid"
 	rpc "github.com/sourcegraph/jsonrpc2"
@@ -540,9 +541,26 @@ func TestOwnedWorktreeRemoval(t *testing.T) {
 	require.NoError(t, os.WriteFile(os.Getenv("CAMBER_ASSISTANT_CONFIG_PATH"), config, 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "claude.enabled"), nil, 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "auth-progress.enabled"), nil, 0600))
+	// Pause the isolated removal subprocess after admission. The configured
+	// project script has its own caller-proof gate.
+	realGit, err := exec.LookPath("git")
+	require.NoError(t, err)
+	bin := filepath.Join(root, "test-bin")
+	require.NoError(t, os.Mkdir(bin, 0700))
+	t.Setenv("FIXTURE_REAL_GIT", realGit)
+	t.Setenv("FIXTURE_GATE_DIR", root)
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte(`#!/bin/sh
+case " $* " in
+ *" worktree remove "*)
+   touch "$FIXTURE_GATE_DIR/teardown.reached"
+   while test -f "$FIXTURE_GATE_DIR/teardown.hold"; do sleep 0.05; done
+   ;;
+esac
+exec "$FIXTURE_REAL_GIT" "$@"
+`), 0700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	helper, init, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop"})
 	require.NoError(t, err)
-	runCLI := actionsCLI(t, ctx, root, helper)
 	require.NoError(t, helper.conn.Call(ctx, "camber/primary/attach", transportObject{"endpoint": "worktree"}, nil))
 	call := func(method string, p any) {
 		t.Helper()
@@ -587,7 +605,10 @@ func TestOwnedWorktreeRemoval(t *testing.T) {
 		send(id, "fixture hello")
 		waitEnd(id)
 	}
-	runCLI("chat", "archive", "archived")
+	var archived methods.ConversationOpenResult
+	require.NoError(t, helper.conn.Call(ctx, "camber/primary/request", transportObject{"endpoint": "worktree", "method": methods.ConversationOpenMethod, "params": transportObject{"conversationId": "archived", "intent": "view"}}, &archived))
+	require.NotNil(t, archived.Binding)
+	call(methods.ConversationManageMethod, methods.ConversationManage{ConversationCommand: methods.ConversationCommand{ConversationID: "archived", CommandID: uuid.NewString()}, Action: "archive", ExpectedBinding: &archived.Binding.ConversationBindingIdentity})
 	var warmSession string
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT session_id FROM conversations WHERE id='warm-claude'").Scan(&warmSession))
 	sub := uuid.NewString()
@@ -619,6 +640,11 @@ func TestOwnedWorktreeRemoval(t *testing.T) {
 	// Pause inside teardown, after the helper has reserved the target. An open
 	// elsewhere must succeed, even when a login and teardown are both pending.
 	settings := methods.ACPNavSetProjectSettingsParams{Path: repo, TeardownScript: "touch ../teardown.reached && while test -f ../teardown.hold; do sleep 0.05; done"}
+	require.NoError(t, helper.conn.Call(ctx, methods.ACPNavSetProjectSettingsMethod, settings, nil))
+	err = helper.conn.Call(ctx, methods.ControlDispatchMethod, transportObject{"command": "worktrees.remove", "args": transportObject{"workspacePath": target}}, nil)
+	require.ErrorContains(t, err, "PERMISSION_ESCALATION")
+	require.NoFileExists(t, filepath.Join(root, "teardown.reached"))
+	settings.TeardownScript = ""
 	require.NoError(t, helper.conn.Call(ctx, methods.ACPNavSetProjectSettingsMethod, settings, nil))
 	teardownGate := filepath.Join(root, "teardown.hold")
 	require.NoError(t, os.WriteFile(teardownGate, nil, 0600))
@@ -672,6 +698,21 @@ func TestOwnedWorktreeRemoval(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(records), fmt.Sprintf(`{"method":"session/close","sessionId":%q}`, warmSession))
 
-	runCLI("worktrees", "remove", other)
+	require.NoError(t, helper.conn.Call(ctx, methods.ACPNavRemoveWorktreeMethod, methods.ACPNavRemoveWorktreeParams{Path: other}, nil))
 	require.NoDirExists(t, other)
+}
+
+func TestInteractiveWorktreeRemovalAdmission(t *testing.T) {
+	h := &CamberHandler{}
+	mode := &desktopConversations{}
+	h.desktopOwned.Store(mode)
+	request := ownedwriter.Request{Method: methods.ACPNavRemoveWorktreeMethod}
+	mode.admissions.Lock()
+	_, err := h.dispatchDesktopCommand(t.Context(), nil, nil, request)
+	mode.admissions.Unlock()
+	require.EqualError(t, err, conversationError(methods.ConversationReasonBusy).Error())
+	mode.admissions.RLock()
+	defer mode.admissions.RUnlock()
+	_, err = h.dispatchDesktopCommand(t.Context(), nil, nil, request)
+	require.EqualError(t, err, conversationError(methods.ConversationReasonForbidden).Error())
 }

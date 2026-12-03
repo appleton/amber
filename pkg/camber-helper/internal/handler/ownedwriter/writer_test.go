@@ -122,7 +122,7 @@ func TestCloseWithStalledReply(t *testing.T) {
 	defer conn.Close()
 	req, err := json.Marshal(Request{Method: "test", Source: Source{Instance: "test", Endpoint: "primary", Principal: "desktop"}})
 	require.NoError(t, err)
-	_, err = fmt.Fprintf(conn, "POST /call HTTP/1.1\r\nHost: writer\r\nContent-Length: %d\r\n\r\n%s", len(req), req)
+	_, err = fmt.Fprintf(conn, "POST /call HTTP/1.1\r\nHost: writer\r\nAuthorization: %s\r\nContent-Length: %d\r\n\r\n%s", owner.credential, len(req), req)
 	require.NoError(t, err)
 	select {
 	case <-entered:
@@ -176,4 +176,25 @@ func TestFollowerWaitsForRecovery(t *testing.T) {
 	require.NoError(t, b.err)
 	defer b.w.Close()
 	require.Equal(t, a.w.Path(), b.w.Path())
+}
+
+func TestWriterSocketRequiresElectionCredential(t *testing.T) {
+	owner, err := Open(filepath.Join(t.TempDir(), "nav.db"), func(string) (Dispatch, func(), error) {
+		return func(context.Context, Request) (json.RawMessage, error) { return nil, nil }, func() {}, nil
+	})
+	require.NoError(t, err)
+	defer owner.Close()
+	info, err := os.Stat(owner.socket)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
+	resp, err := owner.client.Get("http://writer/ready")
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, 403, resp.StatusCode)
+	resp, err = owner.client.Post("http://writer/call", "application/json", strings.NewReader("{}"))
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, 403, resp.StatusCode)
+	require.NoError(t, owner.Close())
+	require.NoDirExists(t, filepath.Dir(owner.socket))
 }

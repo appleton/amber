@@ -720,7 +720,12 @@ else:
 	require.NoError(t, e, children)
 	require.Contains(t, children, "fixture")
 	stale, _ := client.ticket()
-	operator("revoke", device.DeviceID)
+	var revocation struct {
+		RemainingDevices []json.RawMessage
+		LiveTerminals    []string
+	}
+	require.NoError(t, json.Unmarshal([]byte(operator("revoke", device.DeviceID)), &revocation))
+	require.NotNil(t, revocation.LiveTerminals)
 	select {
 	case <-p.conn.DisconnectNotify():
 	case <-ctx.Done():

@@ -23,7 +23,7 @@ func TestPairingFlow(t *testing.T) {
 	require.NotEmpty(t, code)
 	assert.True(t, expiresAt.After(time.Now()))
 
-	pairingID, attemptToken, confirmationCode, _, err := store.beginPairing(code, "Johan's phone")
+	pairingID, attemptToken, confirmationCode, _, err := store.beginPairing(code, "Johan's phone", "phone-source")
 	require.NoError(t, err)
 	assert.NotEmpty(t, pairingID)
 	assert.NotEmpty(t, attemptToken)
@@ -45,7 +45,7 @@ func TestPairingFlow(t *testing.T) {
 	assert.Equal(t, "Johan's phone", device.Name)
 
 	// Codes are single use.
-	_, _, _, _, err = store.beginPairing(code, "again")
+	_, _, _, _, err = store.beginPairing(code, "again", "phone-source")
 	require.Error(t, err)
 
 	// The token opens sessions; garbage does not.
@@ -67,7 +67,7 @@ func TestPairingFlow(t *testing.T) {
 func pairDevice(t *testing.T, store *authStore, name string) string {
 	t.Helper()
 	code, _ := store.createPairingCode()
-	pairingID, attemptToken, confirmationCode, _, err := store.beginPairing(code, name)
+	pairingID, attemptToken, confirmationCode, _, err := store.beginPairing(code, name, "phone-source")
 	require.NoError(t, err)
 	require.NoError(t, store.confirmPairing(pairingID, confirmationCode))
 	token, _, ok, err := store.completePairing(attemptToken)
@@ -124,7 +124,7 @@ func TestPairingCodeExpires(t *testing.T) {
 
 	now := time.Now()
 	store.now = func() time.Time { return now.Add(pairingCodeTTL + time.Second) }
-	_, _, _, _, err := store.beginPairing(code, "late")
+	_, _, _, _, err := store.beginPairing(code, "late", "phone-source")
 	require.Error(t, err)
 }
 
@@ -132,29 +132,23 @@ func TestNewCodeSupersedesOld(t *testing.T) {
 	store := newTestStore(t)
 	first, _ := store.createPairingCode()
 	_, _ = store.createPairingCode()
-	_, _, _, _, err := store.beginPairing(first, "old code")
+	_, _, _, _, err := store.beginPairing(first, "old code", "phone-source")
 	require.Error(t, err, "an older pairing code must be invalidated by a newer one")
 }
 
-func TestPairingRateLimitLocksOut(t *testing.T) {
+func TestPairingRateLimitIsScopedToSourceAndCode(t *testing.T) {
 	store := newTestStore(t)
-	_, _ = store.createPairingCode()
-
-	for i := 0; i < maxPairAttempts; i++ {
-		_, _, _, _, err := store.beginPairing("WRONG", "attacker")
+	code, _ := store.createPairingCode()
+	for range maxPairAttempts {
+		_, _, _, _, err := store.beginPairing("WRONG", "phone", "peer")
 		require.Error(t, err)
 	}
-	// Locked out now: even the real code is rejected.
-	code, _ := store.createPairingCode()
-	_, _, _, _, err := store.beginPairing(code, "victim")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "locked")
-
-	// After the lockout window, pairing works again.
-	now := time.Now()
-	store.now = func() time.Time { return now.Add(pairLockoutAfter + time.Second) }
-	code2, _ := store.createPairingCode()
-	_, _, _, _, err = store.beginPairing(code2, "victim")
+	_, _, _, _, err := store.beginPairing(code, "phone", "peer")
+	require.ErrorContains(t, err, "locked")
+	_, _, _, _, err = store.beginPairing(code, "phone", "operator")
+	require.NoError(t, err)
+	fresh, _ := store.createPairingCode()
+	_, _, _, _, err = store.beginPairing(fresh, "phone", "peer")
 	require.NoError(t, err)
 }
 
@@ -164,7 +158,7 @@ func TestDevicesPersistAcrossRestart(t *testing.T) {
 	require.NoError(t, err)
 
 	code, _ := store.createPairingCode()
-	pairingID, attemptToken, confirmationCode, _, err := store.beginPairing(code, "phone")
+	pairingID, attemptToken, confirmationCode, _, err := store.beginPairing(code, "phone", "phone-source")
 	require.NoError(t, err)
 	require.NoError(t, store.confirmPairing(pairingID, confirmationCode))
 	token, device, ok, err := store.completePairing(attemptToken)
@@ -187,7 +181,7 @@ func TestDevicesPersistAcrossRestart(t *testing.T) {
 func TestRevokeDeviceKillsSessions(t *testing.T) {
 	store := newTestStore(t)
 	code, _ := store.createPairingCode()
-	pairingID, attemptToken, confirmationCode, _, err := store.beginPairing(code, "phone")
+	pairingID, attemptToken, confirmationCode, _, err := store.beginPairing(code, "phone", "phone-source")
 	require.NoError(t, err)
 	require.NoError(t, store.confirmPairing(pairingID, confirmationCode))
 	token, device, ok, err := store.completePairing(attemptToken)
@@ -237,7 +231,7 @@ func TestWSTicketSingleUseAndExpiry(t *testing.T) {
 func TestSessionExpiry(t *testing.T) {
 	store := newTestStore(t)
 	code, _ := store.createPairingCode()
-	pairingID, attemptToken, confirmationCode, _, err := store.beginPairing(code, "phone")
+	pairingID, attemptToken, confirmationCode, _, err := store.beginPairing(code, "phone", "phone-source")
 	require.NoError(t, err)
 	require.NoError(t, store.confirmPairing(pairingID, confirmationCode))
 	token, _, ok, err := store.completePairing(attemptToken)
@@ -285,15 +279,15 @@ func TestDaemonCodeReplacementExpiryAndConcurrentRedemption(t *testing.T) {
 	store.now = func() time.Time { return now }
 	old, _ := store.createPairingCode()
 	code, expires := store.createPairingCode()
-	_, _, status := store.enroll(old, "Mac")
+	_, _, status := store.enroll(old, "Mac", "operator")
 	require.Equal(t, 401, status)
 	now = expires
-	_, _, status = store.enroll(code, "Mac")
+	_, _, status = store.enroll(code, "Mac", "operator")
 	require.Equal(t, 401, status)
 	code, _ = store.createPairingCode()
 	outcomes := make(chan int, 2)
 	for range 2 {
-		go func() { _, _, s := store.enroll(code, "Mac"); outcomes <- s }()
+		go func() { _, _, s := store.enroll(code, "Mac", "operator"); outcomes <- s }()
 	}
 	assert.ElementsMatch(t, []int{200, 401}, []int{<-outcomes, <-outcomes})
 	assert.Len(t, store.listDevices(), 1)
@@ -303,11 +297,58 @@ func TestNewDaemonCodeAfterExhaustedAttempts(t *testing.T) {
 	s := newTestStore(t)
 	old, _ := s.createPairingCode()
 	for range maxPairAttempts {
-		s.enroll("wrong", "peer")
+		s.enroll("wrong", "peer", "peer-ip")
 	}
-	_, _, locked := s.enroll(old, "Mac")
+	_, _, locked := s.enroll(old, "Mac", "peer-ip")
 	require.Equal(t, 429, locked)
+	_, _, allowed := s.enroll(old, "Mac", "operator")
+	require.Equal(t, 200, allowed)
 	code, _ := s.createPairingCode()
-	_, _, status := s.enroll(code, "Mac")
+	_, _, status := s.enroll(code, "Mac", "operator")
 	require.Equal(t, 200, status)
+}
+
+func TestExpiredSessionsPrunedOnRenewal(t *testing.T) {
+	s := newTestStore(t)
+	code, _ := s.createPairingCode()
+	token, _, status := s.enroll(code, "Mac", "operator")
+	require.Equal(t, 200, status)
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	_, _, err := s.createSession(token)
+	require.NoError(t, err)
+	now = now.Add(24 * time.Hour)
+	_, _, err = s.createSession(token)
+	require.NoError(t, err)
+	assert.Len(t, s.sessions, 1)
+}
+
+func TestSessionBudgetIsPerDevice(t *testing.T) {
+	s := newTestStore(t)
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	enroll := func() (string, string) {
+		code, _ := s.createPairingCode()
+		token, _, status := s.enroll(code, "phone", "source")
+		require.Equal(t, 200, status)
+		cookie, _, err := s.createSession(token)
+		require.NoError(t, err)
+		return token, cookie
+	}
+	token, first := enroll()
+	_, peer := enroll()
+	var latest string
+	for range maxSessionsPerDevice {
+		now = now.Add(time.Second)
+		var err error
+		latest, _, err = s.createSession(token)
+		require.NoError(t, err)
+	}
+	_, ok := s.validateSession(first)
+	assert.False(t, ok)
+	_, ok = s.validateSession(peer)
+	assert.True(t, ok)
+	_, ok = s.validateSession(latest)
+	assert.True(t, ok)
+	assert.Len(t, s.sessions, maxSessionsPerDevice+1)
 }

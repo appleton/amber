@@ -1,7 +1,6 @@
 package remoteaccess
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +15,7 @@ import (
 )
 
 const ownedStageTTL = 30 * time.Second
+const payloadReadGrace = time.Minute
 
 type OwnedStreamWorker = func(context.Context, func(method string, params any) error) error
 
@@ -124,7 +124,7 @@ func (r *OwnedStreamRegistry) attach(origin string, parent context.Context, sock
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.connections[origin] = &ownedStreamConnection{
-		ctx: ctx, cancel: cancel, socket: socket, ackIdle: r.ackIdle,
+		ctx: ctx, cancel: cancel, socket: socket,
 		subscriptions: make(map[string]*ownedStream),
 		pending:       make(map[string]*ownedStream),
 	}
@@ -197,7 +197,6 @@ func ownedStreamError(reason, message string) *jsonrpc2.Error {
 
 type ownedStreamConnection struct {
 	socket        *ownedSocketStream
-	ackIdle       time.Duration
 	ctx           context.Context
 	cancel        context.CancelFunc
 	subscriptions map[string]*ownedStream
@@ -263,17 +262,19 @@ type pendingBatch struct {
 	conversationID string
 	payloads       map[int64]batchPayload
 	progress       chan struct{}
+	deadline       time.Time
 	reply          chan *jsonrpc2.Response
 }
 
 type batchPayload struct {
-	size        int64
-	readThrough int64
+	size             int64
+	readThrough      int64
+	requestedThrough int64
 }
 
-func (s *ownedSocketStream) payloadRead(params *json.RawMessage) {
+func (s *ownedSocketStream) payloadRead(params *json.RawMessage, completed bool) {
 	var p methods.ConversationReadPayload
-	if params == nil || json.Unmarshal(*params, &p) != nil || p.EventSeq == nil {
+	if params == nil || json.Unmarshal(*params, &p) != nil || p.EventSeq == nil || p.Offset < 0 || p.Length < 1 || p.Length > 256<<10 {
 		return
 	}
 	s.batchMu.Lock()
@@ -284,10 +285,20 @@ func (s *ownedSocketStream) payloadRead(params *json.RawMessage) {
 			continue
 		}
 		end := min(payload.size, p.Offset+int64(p.Length))
-		if end <= payload.readThrough || p.Offset >= end {
+		through := &payload.requestedThrough
+		grace := payloadReadGrace // Allow one advancing request time to read and transfer its chunk.
+		if completed {
+			through = &payload.readThrough
+			grace = s.ackIdle
+			if end == payload.size {
+				grace = payloadReadGrace
+			}
+		}
+		if end <= *through || p.Offset >= end {
 			continue
 		}
-		payload.readThrough = end
+		*through = end
+		batch.deadline = time.Now().Add(grace)
 		batch.payloads[*p.EventSeq] = payload
 		select {
 		case batch.progress <- struct{}{}:
@@ -300,28 +311,24 @@ func (s *ownedStream) deliverBatch(c *ownedStreamConnection, method string, batc
 	if len(batch.Events) == 0 {
 		return s.resync(errors.New("empty conversation batch"))
 	}
-	pending := &pendingBatch{
-		conversationID: batch.Events[0].ConversationID,
-		payloads:       make(map[int64]batchPayload),
-		progress:       make(chan struct{}, 1),
-		reply:          make(chan *jsonrpc2.Response, 1),
-	}
-	for _, event := range batch.Events {
-		// External payloads use the canonical envelope emitted by OwnedV2BatchPage.
-		if bytes.HasPrefix(event.Data, []byte(`{"payloadRef":`)) {
-			var envelope methods.ConversationExternalPayload
-			if err := json.Unmarshal(event.Data, &envelope); err == nil {
-				pending.payloads[event.Seq] = batchPayload{size: envelope.PayloadRef.Size}
-			}
-		}
-	}
+	pending := newPendingBatch(batch)
 	id := "batch:" + uuid.NewString()
 	socket := c.socket
-	socket.batchMu.Lock()
-	if len(socket.batches) >= 64 {
-		socket.batchMu.Unlock()
+	// Keep a bounded waiting room so one more live pane can wait for an ack
+	// without accumulating unbounded batches when a peer stops responding.
+	select {
+	case socket.admittedBatches <- struct{}{}:
+		defer func() { <-socket.admittedBatches }()
+	default:
 		return s.resync(errors.New("conversation socket delivery queue full"))
 	}
+	select {
+	case socket.batchSlots <- struct{}{}:
+		defer func() { <-socket.batchSlots }()
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	}
+	socket.batchMu.Lock()
 	socket.batches[id] = pending
 	socket.batchMu.Unlock()
 	defer func() {
@@ -342,31 +349,62 @@ func (s *ownedStream) deliverBatch(c *ownedStreamConnection, method string, batc
 	if err != nil {
 		return err
 	}
-	timer := time.NewTimer(c.ackIdle)
+	if err := pending.wait(s.ctx, socket, batch); err != nil {
+		if s.ctx.Err() != nil {
+			return s.ctx.Err()
+		}
+		return s.resync(err)
+	}
+	return nil
+}
+
+func newPendingBatch(batch methods.ConversationBatchV2) *pendingBatch {
+	pending := &pendingBatch{
+		conversationID: batch.Events[0].ConversationID,
+		payloads:       make(map[int64]batchPayload),
+		progress:       make(chan struct{}, 1),
+		reply:          make(chan *jsonrpc2.Response, 1),
+	}
+	for _, event := range batch.Events {
+		var envelope methods.ConversationExternalPayload
+		if json.Unmarshal(event.Data, &envelope) == nil && envelope.PayloadRef.Size > 0 {
+			pending.payloads[event.Seq] = batchPayload{size: envelope.PayloadRef.Size}
+		}
+	}
+	return pending
+}
+
+func (pending *pendingBatch) wait(ctx context.Context, socket *ownedSocketStream, batch methods.ConversationBatchV2) error {
+	timer := time.NewTimer(socket.ackIdle)
 	defer timer.Stop()
 	for {
 		select {
-		case <-s.ctx.Done():
-			return s.ctx.Err()
+		case <-ctx.Done():
+			return ctx.Err()
 		case <-timer.C:
-			return s.resync(context.DeadlineExceeded)
+			socket.batchMu.Lock()
+			remaining := time.Until(pending.deadline)
+			socket.batchMu.Unlock()
+			if remaining <= 0 {
+				return context.DeadlineExceeded
+			}
+			timer.Reset(remaining)
 		case <-pending.progress:
-			timer.Reset(c.ackIdle)
+			socket.batchMu.Lock()
+			timer.Reset(time.Until(pending.deadline))
+			socket.batchMu.Unlock()
 		case resp := <-pending.reply:
 			if resp.Error != nil {
-				return s.resync(resp.Error)
+				return resp.Error
 			}
 			var ack methods.ConversationBatchAck
 			if resp.Result == nil {
-				return s.resync(errors.New("missing batch acknowledgement"))
+				return errors.New("missing batch acknowledgement")
 			}
 			if err := json.Unmarshal(*resp.Result, &ack); err != nil {
-				return s.resync(err)
+				return err
 			}
-			if err := batch.CheckAck(ack); err != nil {
-				return s.resync(err)
-			}
-			return nil
+			return batch.CheckAck(ack)
 		}
 	}
 }

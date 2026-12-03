@@ -17,19 +17,19 @@ func (h *Handler) ReserveWorkspace(ctx context.Context, path string) (func(), er
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	path = canonicalWorkspace(path)
+	path = CanonicalWorkspace(path)
 	if path == "" {
 		return nil, &jsonrpc2.WireError{Code: -32602, Message: "Workspace path is required"}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for existing := range h.reservedWorkspaces {
-		if withinWorkspace(existing, path) || withinWorkspace(path, existing) {
+		if WithinWorkspace(existing, path) || WithinWorkspace(path, existing) {
 			return nil, workspaceBusyError()
 		}
 	}
 	for cwd, count := range h.workspaceSessionCalls {
-		if count > 0 && withinWorkspace(path, cwd) {
+		if count > 0 && WithinWorkspace(path, cwd) {
 			return nil, workspaceBusyError()
 		}
 	}
@@ -105,7 +105,7 @@ func (h *Handler) CurrentTurn(agentServer, sessionID string) (id, status string,
 }
 
 func (h *Handler) beginWorkspaceSession(cwd string) (func(), error) {
-	return h.beginWorkspacePaths([]string{canonicalWorkspace(cwd)})
+	return h.beginWorkspacePaths([]string{CanonicalWorkspace(cwd)})
 }
 
 // AdmitWorkspaceBinding protects the paths of a new navigation row until
@@ -113,8 +113,8 @@ func (h *Handler) beginWorkspaceSession(cwd string) (func(), error) {
 func (h *Handler) AdmitWorkspaceBinding(paths ...string) (func(), error) {
 	var canonical []string
 	for _, path := range paths {
-		if path != "" {
-			canonical = append(canonical, canonicalWorkspace(path))
+		if path != "" && path != "CHAT" && path != "IDE" {
+			canonical = append(canonical, CanonicalWorkspace(path))
 		}
 	}
 	return h.beginWorkspacePaths(canonical)
@@ -125,7 +125,7 @@ func (h *Handler) beginWorkspacePaths(paths []string) (func(), error) {
 	defer h.mu.Unlock()
 	for workspace := range h.reservedWorkspaces {
 		for _, path := range paths {
-			if withinWorkspace(workspace, path) {
+			if WithinWorkspace(workspace, path) {
 				return nil, workspaceBusyError()
 			}
 		}
@@ -151,22 +151,23 @@ func (h *Handler) beginWorkspacePaths(paths []string) (func(), error) {
 	}, nil
 }
 
-func canonicalWorkspace(path string) string {
-	if path == "" {
-		return ""
+// CanonicalWorkspace resolves the longest existing prefix and retains the missing suffix.
+func CanonicalWorkspace(path string) string {
+	if path == "" || path == "CHAT" || path == "IDE" {
+		return path
 	}
 	if absolute, err := filepath.Abs(path); err == nil {
 		path = absolute
 	}
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		path = resolved
+		path = diskWorkspacePath(resolved)
 	} else {
 		// Keep aliases such as /var -> /private/var stable after teardown
 		// removes the final path components but still holds its reservation.
 		for parent := filepath.Dir(path); ; parent = filepath.Dir(parent) {
 			if resolved, err := filepath.EvalSymlinks(parent); err == nil {
 				suffix, _ := filepath.Rel(parent, path)
-				path = filepath.Join(resolved, suffix)
+				path = filepath.Join(diskWorkspacePath(resolved), suffix)
 				break
 			}
 			if parent == filepath.Dir(parent) {
@@ -180,7 +181,8 @@ func canonicalWorkspace(path string) string {
 	return filepath.Clean(path)
 }
 
-func withinWorkspace(workspace, cwd string) bool {
+// WithinWorkspace reports containment of canonical paths. An unknown cwd blocks removal.
+func WithinWorkspace(workspace, cwd string) bool {
 	// Missing cwd is unknown, so exclude it conservatively during teardown.
 	if cwd == "" {
 		return true

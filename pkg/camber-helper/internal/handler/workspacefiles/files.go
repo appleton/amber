@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/git"
 	"io"
 	"io/fs"
 	"mime"
@@ -526,7 +527,7 @@ func treeStatus(ctx context.Context, root, subtree string) []m.WorkspaceGitStatu
 	if err != nil {
 		return result
 	}
-	out, err := workspaceGit(ctx, "--no-optional-locks", "--literal-pathspecs", "-C", root, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--", subtree).Output()
+	out, err := git.ReadCommand(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--", ":(literal)"+subtree).Output()
 	if err != nil {
 		return result
 	}

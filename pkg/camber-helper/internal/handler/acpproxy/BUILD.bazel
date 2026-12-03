@@ -29,6 +29,8 @@ go_library(
         "session_configuration.go",
         "session_management.go",
         "turn_control.go",
+        "workspace_path_darwin.go",
+        "workspace_path_other.go",
         "owned_agent_commands.go",
         "owned_debug.go",
         "owned_debug_sanitize.go",

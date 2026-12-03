@@ -165,3 +165,44 @@ it("fences a reconnect to a different store before opening the socket", async ()
   expect(onConversationStoreChanged).toHaveBeenCalledOnce();
   expect(Socket.instances).toEqual([first]);
 });
+
+it("retires only the scoped phone delivery when the helper resyncs it", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json({
+      ticket: "fixture",
+      conversationCapability: { ...capability, batchDelivery: true },
+    }),
+  );
+  const host = new RemoteHost();
+  await vi.advanceTimersByTimeAsync(0);
+  const socket = Socket.instances[0]!;
+  socket.open();
+  await host.handleHostRequest("ready", []);
+  for (const id of ["stalled", "other"])
+    socket.receive({
+      id,
+      method: "camber/conversation/didAppend",
+      params: { subscriptionId: id, events: [{ seq: 1 }] },
+    });
+  await vi.advanceTimersByTimeAsync(0);
+  socket.receive({ method: "camber/primary/resync", params: { subscriptionId: "stalled" } });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(socket.sent).toEqual([
+    expect.objectContaining({ id: "stalled", error: expect.anything() }),
+  ]);
+});
+
+it("opens only supported external URL schemes", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ ticket: "fixture", conversationCapability: capability }),
+  );
+  const host = new RemoteHost();
+  const open = vi.spyOn(window, "open").mockImplementation(() => null);
+  try {
+    for (const url of ["data:text/plain,local", "https://example.invalid/"])
+      await host.handleHostRequest("openExternalURL", [url]);
+    expect(open).toHaveBeenCalledExactlyOnceWith("https://example.invalid/", "_blank", "noopener");
+  } finally {
+    open.mockRestore();
+  }
+});

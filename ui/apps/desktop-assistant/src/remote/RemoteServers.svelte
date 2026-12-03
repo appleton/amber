@@ -37,6 +37,20 @@
     await invoke("open_remote_server", { id });
     dialog.close();
   }
+  async function forget(id: string) {
+    // Destroying a window can return before WebKit releases its data store.
+    // Native retains the profile and credential until removal succeeds.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await invoke("remove_remote_server", { id });
+        break;
+      } catch (reason) {
+        if (reason !== "runtime error: failed to remove data store" || attempt >= 4) throw reason;
+        await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** attempt));
+      }
+    }
+    await reload();
+  }
   async function enroll() {
     const caPem = await certificates?.item(0)?.text();
     const profile = await invoke<Profile>("enroll_remote_server", { name, url, code, caPem });
@@ -63,14 +77,8 @@
     <div class="server">
       <div><strong>{profile.name}</strong><small>{profile.url}</small></div>
       <Button disabled={busy} onclick={() => perform(() => open(profile.id))}>Open</Button>
-      <Button
-        appearance="ghost"
-        disabled={busy}
-        onclick={() =>
-          perform(async () => {
-            await invoke("remove_remote_server", { id: profile.id });
-            await reload();
-          })}>Forget</Button
+      <Button appearance="ghost" disabled={busy} onclick={() => perform(() => forget(profile.id))}
+        >Forget</Button
       >
     </div>
   {/each}

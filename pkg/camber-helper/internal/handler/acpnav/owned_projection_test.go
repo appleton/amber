@@ -489,3 +489,13 @@ func TestOwnedCreateWhileStreaming(t *testing.T) {
 	}
 	require.NoError(t, <-done)
 }
+
+func TestIdleAppendInvalidatesOverview(t *testing.T) {
+	s, add := newTurnPageTestServer(t)
+	before, err := s.OwnedOverviewRevision(t.Context())
+	require.NoError(t, err)
+	add("acp", `{"method":"session/update","params":{"update":{"sessionUpdate":"usage_update"}}}`)
+	after, err := s.OwnedOverviewRevision(t.Context())
+	require.NoError(t, err)
+	assert.Greater(t, after, before)
+}

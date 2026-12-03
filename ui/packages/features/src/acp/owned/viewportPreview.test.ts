@@ -6,6 +6,7 @@ import {
   forgetViewport,
   paintViewport,
   presentSidebarViewport,
+  pruneViewports,
   readViewport,
   restoreViewport,
   saveViewport,
@@ -60,7 +61,80 @@ describe("retained viewport", () => {
     const big = view("big");
     big.rows[0]!.html = "界".repeat(23000);
     saveViewport(big);
-    expect(await readViewport(big)).toBeUndefined();
+    expect(await readViewport(big)).toMatchObject({
+      anchorOnly: true,
+      rows: [{ key: "group-0", html: "" }],
+    });
+  });
+  it("prunes replaced stores when the current store publishes its catalog", async () => {
+    const old = view("chat", "replaced");
+    const current = view("chat", "current");
+    saveViewport(old);
+    saveViewport(current);
+    pruneViewports(current.store, new Set(["chat"]));
+    expect(await readViewport(old)).toBeUndefined();
+    expect(await readViewport(current)).toEqual(current);
+  });
+  it.skipIf(typeof indexedDB === "undefined")(
+    "does not rewrite stored HTML on a memory hit",
+    async () => {
+      const saved = view("memory-read");
+      saveViewport(saved);
+      const request = indexedDB.open("camber-transcript-viewports-v1");
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const readEntry = async () => {
+        const req = db
+          .transaction("views")
+          .objectStore("views")
+          .get(JSON.stringify([saved.store, saved.conversation]));
+        return new Promise<{ used: number }>((resolve, reject) => {
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      };
+      try {
+        const before = await readEntry();
+        expect(before.used).toBeGreaterThan(0);
+        expect(await readViewport(saved)).toBe(saved);
+        expect((await readEntry()).used).toEqual(before.used);
+      } finally {
+        db.close();
+      }
+    },
+  );
+  it("omits non-displayed text and preserves closed details", () => {
+    const saved = view("visibility");
+    saved.rows[0]!.html =
+      '<div>shown<span hidden>copy</span><style>.foo{}</style><script>source</script><span style="display:none">duplicate</span><details><summary>title</summary>closed</details></div>';
+    const layer = document.createElement("div");
+    paintViewport(layer, saved);
+    expect(layer.textContent).toBe("showntitleclosed");
+    expect(layer.querySelector("details")?.open).toBe(false);
+  });
+  it("does not drain deep history for a retained bottom or detached reader", async () => {
+    const saved = view("deep");
+    const manager = { scrollToBottom: vi.fn(), restoreDetached: vi.fn() };
+    const session = {
+      hasOlder: true,
+      historyStart: 3000,
+      loadOlder: vi.fn(async () => {
+        session.historyStart--;
+      }),
+    };
+    await restoreViewport(
+      document.createElement("div"),
+      manager,
+      session,
+      { ...saved, bottom: true },
+      () => true,
+    );
+    expect(session.loadOlder).not.toHaveBeenCalled();
+    await restoreViewport(document.createElement("div"), manager, session, saved, () => true);
+    expect(session.loadOlder.mock.calls.length).toBeLessThanOrEqual(3);
+    expect(manager.scrollToBottom).toHaveBeenCalledTimes(2);
   });
   it("captures a nested list inside its transcript row exactly once on handoff", async () => {
     const host = document.createElement("div");
@@ -150,8 +224,13 @@ it("presents a validated sidebar selection before navigation and removes it on s
     expect(host.inert).toBe(true);
     expect(document.activeElement).toBe(composer);
     current = false;
+    const replacement = document.createElement("div");
+    replacement.dataset.viewportPreview = "";
+    host.before(replacement);
     await presentation;
-    expect(host.inert).toBe(false);
+    expect(host.inert).toBe(true);
+    replacement.remove();
+    host.inert = false;
     expect(layer?.isConnected).toBe(false);
     expect(host).toBeVisible();
     expect(document.activeElement).toBe(composer);

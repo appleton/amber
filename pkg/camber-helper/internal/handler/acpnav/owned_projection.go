@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
 	"strconv"
 	"strings"
 
@@ -43,17 +44,19 @@ func (s *Server) EnableOwnedProjections(ctx context.Context) error {
 	if err := checkOwnedVersion(ctx, tx); err != nil {
 		return err
 	}
-	var pagingInstalled bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='owned_turn_insert_header')").Scan(&pagingInstalled); err != nil {
+	if _, err := tx.ExecContext(ctx, ownedProjectionSchema+ownedUploadSchema+ownedToolSummarySchema); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, ownedProjectionSchema+turnPagingSchema+ownedUploadSchema+ownedToolSummarySchema); err != nil {
+	var installed, hasEvents bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='owned_turn_backfill'),
+ EXISTS(SELECT 1 FROM conversation_events)`).Scan(&installed, &hasEvents); err != nil {
 		return err
 	}
-	if !pagingInstalled {
-		if err := backfillTurnPaging(ctx, tx); err != nil {
+	if !installed && !hasEvents {
+		if err := installTurnPaging(ctx, tx); err != nil {
 			return err
 		}
+		installed = true
 	}
 	// Upload buffers are encrypted with an ephemeral writer key. Discard
 	// buffers from an earlier writer before exposing the upload endpoints.
@@ -62,6 +65,9 @@ func (s *Server) EnableOwnedProjections(ctx context.Context) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	if hasEvents {
+		go upgradeTurnPaging(ctx, s.store.db, installed)
 	}
 	s.ownedUploadCipher = aead
 	s.ownedProjections.Store(true)
@@ -125,9 +131,11 @@ CREATE TRIGGER IF NOT EXISTS owned_overview_rebased AFTER INSERT ON conversation
 WHEN NEW.kind='historyRebased' BEGIN
  UPDATE owned_overview_revision SET revision=revision+1;
 END;
-CREATE TRIGGER IF NOT EXISTS owned_overview_event AFTER INSERT ON conversation_events
+DROP TRIGGER IF EXISTS owned_overview_event;
+CREATE TRIGGER owned_overview_event AFTER INSERT ON conversation_events
 WHEN NEW.kind IN ('turnStarted','turnEnded','cancelRequested','sessionBound','sessionState',
  'approvalRequested','approvalResolved','queueChanged','summaryChanged','importCompleted','handoffChanged','configState')
+ OR coalesce((SELECT status FROM owned_summary WHERE conversation_id=NEW.conversation_id),'idle') NOT IN ('running','cancelling')
 BEGIN
  UPDATE owned_overview_revision SET revision=revision+1;
 END;

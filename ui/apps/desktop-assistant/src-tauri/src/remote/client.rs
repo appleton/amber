@@ -132,7 +132,11 @@ impl ClientOrigin {
             Duration::from_secs(15),
             connect_async_tls_with_config(
                 url.as_str(),
-                None,
+                Some(
+                    tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+                        .max_message_size(Some(32 << 20))
+                        .max_frame_size(Some(32 << 20)),
+                ),
                 true,
                 Some(Connector::NativeTls(self.tls.clone())),
             ),
@@ -267,6 +271,8 @@ mod tests {
         );
         let (mut socket, cap) = client.connect(&cookie).await.unwrap();
         assert_eq!(cap["protocolVersion"], 2);
+        assert_eq!(socket.get_config().max_message_size, Some(32 << 20));
+        assert_eq!(socket.get_config().max_frame_size, Some(32 << 20));
         let frame = socket.next().await.unwrap().unwrap();
         let value: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
         assert_eq!(value["method"], "fixture/connected");

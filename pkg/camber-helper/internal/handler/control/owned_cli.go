@@ -153,59 +153,54 @@ func (d *OwnedSessions) cliCreateResult(ctx context.Context, out any) (any, erro
 	return response, nil
 }
 
-// spawnDefault is private to one native create and its first synchronous
-// admission. Never persist it or reconstruct it on retry or restore.
-type spawnDefault struct {
-	conversation, agent, session string
-	options, modes               json.RawMessage
-	generation                   *acpproxy.OwnedCaptureGeneration
-}
-
-// Config setters and nav persistence may re-encode JSON and synchronize the
-// legacy mode mirror. Compare the effective permission schema, including
-// display names, independently of unrelated model and effort changes.
-func spawnMode(options, modes json.RawMessage) string {
-	var permissions []option
-	for _, option := range parseOptions(options) {
-		if optionInCategory(option, "mode") {
-			permissions = append(permissions, option)
-		}
-	}
-	if len(permissions) > 0 {
-		raw, _ := json.Marshal(permissions)
-		return string(raw)
-	}
-	var legacy any
-	if json.Unmarshal(modes, &legacy) != nil {
-		return ""
-	}
-	raw, _ := json.Marshal(legacy)
-	return string(raw)
+// Pin the provider generation across CLI create and first dispatch.
+type spawnAdmission struct {
+	generation *acpproxy.OwnedCaptureGeneration
 }
 
 func (p ownedPrompt) checkEscalation(ctx context.Context, s *Service, v View) error {
 	if !stillOwnsCaller(ctx) {
 		return ownedError("FORBIDDEN", "Caller proof expired")
 	}
-	proof := p.spawnDefault
-	if proof != nil && !p.restored && v.ID == proof.conversation && v.AgentServer == proof.agent && v.SessionID == proof.session {
-		options, modes, live := s.liveConfiguration(v)
-		if !live {
-			if proof.generation != nil {
-				return ownedError("STALE_REVISION", "Provider configuration unavailable before first prompt")
-			}
-			options, modes = v.ConfigOptions, v.Modes
-		}
-		if spawnMode(options, modes) == spawnMode(proof.options, proof.modes) {
-			return nil
-		}
+	if p.spawnAdmission == nil {
+		return s.checkPromptEscalation(ctx, v, p.caller, "sending to")
 	}
-	return s.checkPromptEscalation(ctx, v, p.caller, "sending to")
+	options, modes, live := s.liveConfiguration(v)
+	if !live {
+		if p.generation != nil && configurationRank(v.ConfigOptions, v.Modes) == modePrivileged {
+			return ownedError("STALE_REVISION", "Provider configuration unavailable before first prompt")
+		}
+		options, modes = v.ConfigOptions, v.Modes
+	}
+	rank := configurationRank(options, modes)
+	if rank == modePrivileged && !s.provenPromptCaller(ctx, p.caller, v) {
+		return promptEscalationError(v, "sending to")
+	}
+	if v.ParentID == "" {
+		return nil
+	}
+	parent, err := s.view(ctx, v.ParentID)
+	if err != nil {
+		return err
+	}
+	if options, modes, live := s.liveConfiguration(parent); live {
+		parent.ConfigOptions, parent.Modes = options, modes
+	} else if err = useSavedParentConfiguration(&parent); err != nil {
+		return err
+	}
+	parentRank := configurationRank(parent.ConfigOptions, parent.Modes)
+	if parentRank == modePrivileged && !optionsDangerous(parent.ConfigOptions, parent.Modes) {
+		parentRank = modeReadOnly
+	}
+	if rank > parentRank {
+		return ownedError("FORBIDDEN", "PERMISSION_ESCALATION: child mode exceeds the parent conversation's permissions")
+	}
+	return nil
 }
 
 // The create request digest and preparation record are already durable. Keep
 // the same conversation reservation through configuration and first admission.
-func (d *OwnedSessions) launchCreateLocked(ctx context.Context, v *View, a Args, mode createMode, caller string, initial *spawnDefault) error {
+func (d *OwnedSessions) launchCreateLocked(ctx context.Context, v *View, a Args, mode createMode, caller string, initial *spawnAdmission) error {
 	if err := checkOwnedSource(ctx); err != nil {
 		return err
 	}
@@ -216,9 +211,10 @@ func (d *OwnedSessions) launchCreateLocked(ctx context.Context, v *View, a Args,
 	p := methods.ConversationSend{ConversationCommand: command, Text: a.Text, Dispatch: "start"}
 	r := ownedReceipt{driver: &d.s.owned, command: command, digest: v.RequestHash}
 	prompt := cliPrompt(ctx, p, a.RequestID, caller)
-	if a.Mode == "" && !configSetsCategory(v.ConfigOptions, a.Config, "mode") && optionsDangerous(initial.options, initial.modes) {
-		prompt.spawnDefault = initial
-		prompt.generation = initial.generation
+	prompt.spawnAdmission = initial
+	prompt.generation = initial.generation
+	if err := prompt.checkEscalation(ctx, d.s, *v); err != nil {
+		return err
 	}
 	if _, err := d.s.admitOwnedLocked(ctx, &r, *v, prompt); err != nil {
 		return err

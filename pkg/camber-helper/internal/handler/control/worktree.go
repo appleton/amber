@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -18,8 +17,12 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
-func (s *Service) createWorktree(ctx context.Context, a Args, g *glsp.Context) (methods.ACPNavProject, error) {
+func (s *Service) createWorktree(ctx context.Context, a Args, caller string, g *glsp.Context) (methods.ACPNavProject, error) {
 	root, err := s.registeredRootProject(ctx, a.ProjectPath, g)
+	if err != nil {
+		return methods.ACPNavProject{}, err
+	}
+	setup, err := s.cliWorktreeSetup(ctx, root, caller, g)
 	if err != nil {
 		return methods.ACPNavProject{}, err
 	}
@@ -28,21 +31,53 @@ func (s *Service) createWorktree(ctx context.Context, a Args, g *glsp.Context) (
 	if err != nil {
 		return p, err
 	}
-	settings, err := s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: a.ProjectPath}, g)
+	release, err := s.admitWorkspaceBinding(p.Path)
 	if err != nil {
 		return p, err
 	}
-	if err = runWorktreeScript(ctx, p.Path, settings.Settings.SetupScript); err != nil {
+	defer release()
+	if err = s.checkCreatedWorktree(ctx, p.Path, g); err != nil {
+		return p, err
+	}
+	if err = s.runCLIWorktreeScript(ctx, p.Path, setup, caller); err != nil {
 		return p, err
 	}
 	return p, nil
 }
 
-// runWorktreeScript uses the same login shell, environment, PTY, bounded
+func (s *Service) checkCreatedWorktree(ctx context.Context, path string, g *glsp.Context) error {
+	state, err := s.nav.List(ctx, &methods.ACPNavListParams{}, g)
+	if err != nil {
+		return err
+	}
+	for _, p := range state.Projects {
+		if p.IsWorktree && p.Path == path {
+			return nil
+		}
+	}
+	return ownedError("BUSY", "Worktree was removed before setup")
+}
+
+func (s *Service) cliWorktreeSetup(ctx context.Context, path, caller string, g *glsp.Context) (string, error) {
+	settings, err := s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: path}, g)
+	if err != nil {
+		return "", err
+	}
+	script := settings.Settings.SetupScript
+	if strings.TrimSpace(script) != "" {
+		err = s.requireBypassCaller(ctx, caller, "running the project setup script")
+	}
+	return script, err
+}
+
+// runCLIWorktreeScript uses the same login shell, environment, PTY, bounded
 // output and process cleanup as the helper's existing worktree terminal path.
-func runWorktreeScript(ctx context.Context, path, script string) error {
+func (s *Service) runCLIWorktreeScript(ctx context.Context, path, script, caller string) error {
 	if strings.TrimSpace(script) == "" {
 		return nil
+	}
+	if err := s.requireBypassCaller(ctx, caller, "running a configured worktree script"); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -70,7 +105,7 @@ func runWorktreeScript(ctx context.Context, path, script string) error {
 	}
 }
 
-func (d *OwnedSessions) removeWorktree(ctx context.Context, a Args, g *glsp.Context) (any, error) {
+func (d *OwnedSessions) removeWorktree(ctx context.Context, a Args, caller string, g *glsp.Context) (any, error) {
 	path := a.WorkspacePath
 	if path == "" {
 		path = a.ProjectPath
@@ -91,7 +126,7 @@ func (d *OwnedSessions) removeWorktree(ctx context.Context, a Args, g *glsp.Cont
 		if err != nil {
 			return methods.ACPNavState{}, err
 		}
-		if err = runWorktreeScript(ctx, path, settings.Settings.TeardownScript); err != nil {
+		if err = s.runCLIWorktreeScript(ctx, path, settings.Settings.TeardownScript, caller); err != nil {
 			return methods.ACPNavState{}, err
 		}
 		return s.nav.RemoveWorktreeSafely(ctx, path, g)
@@ -109,7 +144,11 @@ func (s *Service) admitWorkspaceBinding(paths ...string) (func(), error) {
 	if source, ok := s.agent.(interface {
 		AdmitWorkspaceBinding(...string) (func(), error)
 	}); ok {
-		return source.AdmitWorkspaceBinding(paths...)
+		release, err := source.AdmitWorkspaceBinding(paths...)
+		if err != nil {
+			return nil, ownedError("BUSY", err.Error())
+		}
+		return release, nil
 	}
 	return func() {}, nil
 }
@@ -203,7 +242,7 @@ func (d *OwnedSessions) withIdleWorktree(ctx context.Context, path string, g *gl
 	// locks still exclude new bindings and prompts during cleanup.
 	releaseSessions()
 	for _, id := range ids {
-		d.releaseWorktreeSessionLocked(ctx, id)
+		d.releaseWorktreeSession(ctx, id)
 	}
 	return state, nil
 }
@@ -211,16 +250,34 @@ func (d *OwnedSessions) withIdleWorktree(ctx context.Context, path string, g *gl
 // Take all target IDs together. Waiting for one while holding another can
 // prevent a response needed by the command that owns the remaining ID.
 func (s *Service) reserveWorktreeConversations(ctx context.Context, ids []string) (func(), error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		if s.operations[id] != nil {
-			return nil, ownedError("BUSY", "Cannot remove worktree: "+id+" has an operation in progress")
+	deadline := time.NewTimer(250 * time.Millisecond)
+	defer deadline.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		var pending chan struct{}
+		var busy string
+		for _, id := range ids {
+			if pending = s.operations[id]; pending != nil {
+				busy = id
+				break
+			}
+		}
+		if pending == nil {
+			break
+		}
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-deadline.C:
+			return nil, ownedError("BUSY", "Cannot remove worktree: "+busy+" has an operation in progress")
+		case <-pending:
 		}
 	}
+	defer s.mu.Unlock()
 	var releases []func()
 	for _, id := range ids {
 		releases = append(releases, s.reserveConversationLocked(id))
@@ -232,7 +289,7 @@ func (s *Service) reserveWorktreeConversations(ctx context.Context, ids []string
 	}, nil
 }
 
-func (d *OwnedSessions) releaseWorktreeSessionLocked(ctx context.Context, id string) {
+func (d *OwnedSessions) releaseWorktreeSession(ctx context.Context, id string) {
 	d.mu.Lock()
 	w, warm := d.warm[id]
 	delete(d.warm, id)
@@ -259,11 +316,7 @@ func (d *OwnedSessions) releaseWorktreeSessionLocked(ctx context.Context, id str
 func conversationUsesWorktree(c methods.ACPNavConversation, root string) bool {
 	root = canonicalControlPath(root)
 	for _, candidate := range append([]string{c.WorkspacePath, c.Cwd}, c.WorkingDirectories...) {
-		if candidate == "" {
-			continue
-		}
-		rel, err := filepath.Rel(root, canonicalControlPath(candidate))
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+		if candidate != "" && acpproxy.WithinWorkspace(root, canonicalControlPath(candidate)) {
 			return true
 		}
 	}
@@ -291,27 +344,7 @@ func cleanControlPath(field, path string) (string, error) {
 }
 
 func canonicalControlPath(path string) string {
-	if path == "" {
-		return ""
-	}
-	if absolute, err := filepath.Abs(path); err == nil {
-		path = absolute
-	}
-	for parent := path; ; parent = filepath.Dir(parent) {
-		if resolved, err := filepath.EvalSymlinks(parent); err == nil {
-			suffix, _ := filepath.Rel(parent, path)
-			path = filepath.Join(resolved, suffix)
-			break
-		}
-		if parent == filepath.Dir(parent) {
-			break
-		}
-	}
-	path = filepath.Clean(path)
-	if runtime.GOOS == "windows" {
-		path = strings.ToLower(path)
-	}
-	return path
+	return acpproxy.CanonicalWorkspace(path)
 }
 
 // checkRegisteredWorkspace requires a caller-supplied path to be, or lie
@@ -327,8 +360,7 @@ func (s *Service) checkRegisteredWorkspace(ctx context.Context, path string, g *
 	target := canonicalControlPath(path)
 	for _, p := range state.Projects {
 		root := canonicalControlPath(p.Path)
-		rel, relErr := filepath.Rel(root, target)
-		if relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+		if acpproxy.WithinWorkspace(root, target) {
 			return nil
 		}
 	}

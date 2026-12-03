@@ -213,6 +213,9 @@ func (a *OwnedImport) publishFrames(t *OwnedTx, base, count int64) (*methods.Con
 	if count == 0 {
 		return nil, nil
 	}
+	if t.hydrate && t.foldFrom == 0 {
+		t.foldFrom = base + 1
+	}
 	at := time.Now().UTC().Format(time.RFC3339Nano)
 	for first := int64(0); first < count; {
 		end := min(first+methods.ConversationPageSize, count)

@@ -33,6 +33,7 @@ type OwnedTx struct {
 	changedAgent string
 	appended     bool
 	keepRecency  bool
+	foldFrom     int64
 }
 
 // KeepRecency leaves the conversation's sidebar position unchanged for the
@@ -356,6 +357,9 @@ func (t *OwnedTx) Append(kind string, data any) (int64, error) {
 		RETURNING seq`, t.id, time.Now().UTC().Format(time.RFC3339Nano), kind, raw, t.id).Scan(&seq)
 	if err == nil {
 		t.appended = true
+		if t.hydrate && (kind == "queueChanged" || (kind == "acp" && bytes.Contains(raw, []byte(`"plan"`)))) && t.foldFrom == 0 {
+			t.foldFrom = seq
+		}
 		if t.hooks != nil {
 			if kind == "acp" && bytes.Contains(raw, []byte("available_commands_update")) {
 				var agent string
@@ -437,6 +441,11 @@ func (s *Server) withOwnedTx(ctx context.Context, id string, fn func(*OwnedTx) e
 	t := OwnedTx{ctx: ctx, tx: tx, id: id, hooks: s.projectionHooks.Load(), hydrate: s.ownedProjections.Load()}
 	if err := fn(&t); err != nil {
 		return err
+	}
+	if t.foldFrom != 0 {
+		if err := t.completeTurnCheckpoints(); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err

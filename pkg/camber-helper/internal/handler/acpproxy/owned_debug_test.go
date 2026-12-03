@@ -54,7 +54,7 @@ func TestOwnedDebugCaptureScopesAndCorrelation(t *testing.T) {
 	require.Len(t, page.Entries, 2)
 	assert.Equal(t, "request", page.Entries[0].Type)
 	assert.Equal(t, "session/new", page.Entries[1].Method)
-	assert.JSONEq(t, `{"sessionId":"s","token":"ordinary"}`, string(page.Entries[1].Params))
+	assert.JSONEq(t, `{"sessionId":"s","token":"[redacted]"}`, string(page.Entries[1].Params))
 	require.NotNil(t, page.NextCursor)
 	oldCursor := page.NextCursor
 	_, err = d.Read("two", pageParams)

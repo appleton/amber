@@ -19,3 +19,12 @@ camber-helper --help
 ```
 
 Assistant client code lives under [`../../ui/apps/`](../../ui/apps/).
+
+
+## Daemon account and revocation
+
+A paired device can run a shell and select absolute file paths with the daemon account's permissions. Each workspaceFiles operation checks entries against its selected root. Provider processes inherit the profile environment and run with the same account's access to files, including the profile's secret-store key. Providers may keep their own copies of prompts and host context.
+
+Revoking a device disconnects its sockets and invalidates its credential. The operator command lists the remaining enrolled devices and running shared terminals. Previously started turns, durable shells, files written by the account and independently enrolled devices can survive revocation.
+
+The workspace edit journal preserves conflicting recovery copies in the private profile. Startup removes unresolved copies older than 30 days.

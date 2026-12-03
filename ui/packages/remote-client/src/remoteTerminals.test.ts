@@ -43,3 +43,13 @@ it("retries a failed attach when listing a surviving terminal", async () => {
     "attach",
   ]);
 });
+
+it("reattaches stale and live IDs in bounded groups", async () => {
+  const request = vi.fn().mockResolvedValue({ sessions: [] });
+  const terminals = new RemoteTerminals(request, vi.fn());
+  const sessions = Array.from({ length: 17 }, (_, i) => ({ terminalId: String(i), sinceSeq: 0 }));
+  await terminals.reattach(sessions);
+  const groups = request.mock.calls.map(([, p]) => p.sessions);
+  expect(groups.map((g) => g.length)).toEqual([8, 8, 1]);
+  expect(groups.flat()).toEqual(sessions);
+});

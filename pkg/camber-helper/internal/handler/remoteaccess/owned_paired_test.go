@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -464,12 +465,14 @@ func TestPairedBatchAckLifetime(t *testing.T) {
 	payload, err := json.Marshal(methods.ConversationUserMessage{TurnID: "turn", Dispatch: "start", Text: strings.Repeat("x", 2*chunk)})
 	require.NoError(t, err)
 	ref := methods.ConversationPayloadReference{Size: int64(len(payload)), Digest: fmt.Sprintf("%x", sha256.Sum256(payload))}
-	envelope, err := json.Marshal(methods.ConversationExternalPayload{PayloadRef: ref})
+	envelope, err := json.Marshal(map[string]any{"metadata": true, "payloadRef": ref})
 	require.NoError(t, err)
 	for _, scenario := range []string{"progress", "stalled", "retired"} {
 		t.Run(scenario, func(t *testing.T) {
-			t.Parallel()
-			const idle = 600 * time.Millisecond
+			idle := 15 * time.Second
+			if scenario == "stalled" {
+				idle = time.Second
+			}
 			streams := NewOwnedStreamRegistry()
 			streams.ackIdle = idle
 			h := newPairedOwnedHarness(t, streams, func(origin string, req *glsp.Context) (any, bool, bool, error) {
@@ -536,7 +539,7 @@ func TestPairedBatchAckLifetime(t *testing.T) {
 				seq := int64(2)
 				var received []byte
 				for offset := 0; offset < len(payload); offset += chunk {
-					time.Sleep(idle * 2 / 5)
+
 					callPaired(t, socket, "chunk", methods.ConversationReadPayloadMethod, methods.ConversationReadPayload{ConversationID: p.ConversationID, EventSeq: &seq, Offset: int64(offset), Length: min(chunk, len(payload)-offset)})
 					reply := readOwnedMessage(t, socket)
 					require.Equal(t, "chunk", reply.ID)
@@ -551,17 +554,74 @@ func TestPairedBatchAckLifetime(t *testing.T) {
 				msg := readOwnedMessage(t, socket)
 				require.Equal(t, "camber/primary/resync", msg.Method)
 				require.JSONEq(t, `{"subscriptionId":"`+p.SubscriptionID+`"}`, string(msg.Params))
-			} else {
-				time.Sleep(idle * 2 / 3)
 			}
 			p.AfterSeq = 2
 			replacement := start(p)
 			if scenario == "retired" {
-				time.Sleep(idle / 2)
+
 				ack(old, 2)
 			}
 			ack(replacement, 3)
 			require.Equal(t, "batch-applied", readOwnedMessage(t, socket).Method)
 		})
 	}
+}
+
+func TestBatchIdleDeadlineOnlyAdvancesForMatchingReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		row := pairedDelivery("c", 1, methods.ConversationKindUserMessage).Event
+		row.Data = json.RawMessage(`{"meta":true, "payloadRef":{"size":1024}}`)
+		batch := methods.ConversationBatchV2{Events: []methods.ConversationEventV2{row}}
+		pending := newPendingBatch(batch)
+		socket := &ownedSocketStream{ackIdle: 15 * time.Second, batches: map[string]*pendingBatch{"batch": pending}}
+		done := make(chan error, 1)
+		go func() { done <- pending.wait(t.Context(), socket, batch) }()
+		read := func(id string, offset int64, completed bool) {
+			seq := int64(1)
+			raw, err := json.Marshal(methods.ConversationReadPayload{ConversationID: id, EventSeq: &seq, Offset: offset, Length: 128})
+			require.NoError(t, err)
+			params := json.RawMessage(raw)
+			socket.payloadRead(&params, completed)
+			synctest.Wait()
+		}
+		synctest.Wait()
+		read("c", 0, false)
+		time.Sleep(20 * time.Second)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			require.FailNowf(t, "expired during advancing read", "%v", err)
+		default:
+		}
+		read("c", 0, true)
+		time.Sleep(10 * time.Second)
+		read("c", 0, false)
+		read("c", 0, true)
+		read("another", 128, true)
+		time.Sleep(5 * time.Second)
+		require.ErrorIs(t, <-done, context.DeadlineExceeded)
+	})
+}
+
+func TestPairedBatchWaitsForAvailableSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		socket := &ownedSocketStream{batchSlots: make(chan struct{}, 64), admittedBatches: make(chan struct{}, 128)}
+		for range cap(socket.batchSlots) {
+			socket.batchSlots <- struct{}{}
+			socket.admittedBatches <- struct{}{}
+		}
+		s := &ownedStream{ctx: ctx}
+		done := make(chan error, 1)
+		batch := methods.ConversationBatchV2{Events: []methods.ConversationEventV2{pairedDelivery("c", 1, methods.ConversationKindUserMessage).Event}}
+		go func() {
+			done <- s.deliverBatch(&ownedStreamConnection{socket: socket}, methods.ConversationDidAppendMethod, batch)
+		}()
+		synctest.Wait()
+		assert.Len(t, socket.admittedBatches, 65)
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+		assert.Len(t, socket.admittedBatches, 64)
+	})
 }

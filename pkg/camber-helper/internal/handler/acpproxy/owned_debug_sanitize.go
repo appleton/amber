@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -327,6 +328,36 @@ func ownedCredentialMethod(method string) bool {
 	return false
 }
 
+var ownedURLPattern = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s<>"']+`)
+
+func redactOwnedURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		if strings.ContainsAny(raw, "@?") {
+			return ownedRedaction
+		}
+		return raw
+	}
+	dirty := u.User != nil
+	u.User = nil
+	q := u.Query()
+	for key := range q {
+		if credentialKey(strings.ToLower(ownedCredentialKeyReplacer.Replace(key))) {
+			q.Del(key)
+			dirty = true
+		}
+	}
+	if !dirty {
+		return raw
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func credentialKey(canonical string) bool {
+	return canonical == "auth" || canonical == "signature" || canonical == "sig" || canonical == "authorization" || canonical == "password" || canonical == "credentials" || strings.HasSuffix(canonical, "token") || strings.HasSuffix(canonical, "secret") || strings.HasSuffix(canonical, "key")
+}
+
 func sanitizeOwnedValue(value any, tokens []string) (any, bool) {
 	switch value := value.(type) {
 	case string:
@@ -340,6 +371,9 @@ func sanitizeOwnedValue(value any, tokens []string) (any, bool) {
 			clean = strings.ReplaceAll(clean, token, ownedRedaction)
 		}
 		clean = ownedTokenPattern.ReplaceAllString(clean, ownedRedaction)
+		if strings.Contains(clean, "://") {
+			clean = ownedURLPattern.ReplaceAllStringFunc(clean, redactOwnedURL)
+		}
 		return clean, clean != value
 	case []any:
 		changed := false
@@ -368,8 +402,14 @@ func sanitizeOwnedValue(value any, tokens []string) (any, bool) {
 				changed = true
 			}
 			canonical := strings.ToLower(ownedCredentialKeyReplacer.Replace(key))
-			switch canonical {
-			case "headers", "env":
+			switch {
+			case canonical == "headers" || canonical == "env":
+				if entries, ok := item.(map[string]any); ok {
+					for k := range entries {
+						entries[k] = ownedRedaction
+					}
+					changed = true
+				}
 				// Resolved HTTP headers and stdio environment entries are ACP
 				// name/value pairs. The name need not identify a secret.
 				entries, _ := item.([]any)
@@ -382,7 +422,7 @@ func sanitizeOwnedValue(value any, tokens []string) (any, bool) {
 						}
 					}
 				}
-			case "callertoken", "authorization", "accesstoken", "refreshtoken", "idtoken", "clientsecret", "apikey", "password", "credentials":
+			case credentialKey(canonical) && !(canonical == "secret" && item == true):
 				if schema, ok := item.(map[string]any); ok && schema["type"] != nil {
 					safe, _ := sanitizeOwnedValue(schema, tokens)
 					value[key] = safe
@@ -394,7 +434,7 @@ func sanitizeOwnedValue(value any, tokens []string) (any, bool) {
 				}
 				changed = true
 				continue
-			case "default", "value", "examples", "example", "enum":
+			case canonical == "default" || canonical == "value" || canonical == "examples" || canonical == "example" || canonical == "enum":
 				if secretField {
 					delete(value, key)
 					changed = true

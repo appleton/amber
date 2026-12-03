@@ -30,8 +30,9 @@ var deniedPrefixes = []string{
 	// through the desktop's authenticated user-local socket.
 	"camber/control/",
 	// Remote-access administration: a paired device must not mint pairing
-	// codes (persistence that survives its own revocation), revoke other
+	// codes over JSON-RPC, revoke other
 	// devices, or reconfigure/disable the server it is connected through.
+	// A shell running as the operator can still use the daemon control socket.
 	"camber/remoteAccess/",
 }
 

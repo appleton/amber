@@ -258,9 +258,9 @@ func (d *OwnedSessions) runCLI(ctx context.Context, params *methods.ControlDispa
 	case "projects.list", "worktrees.list", "worktrees.inspect":
 		out, err = s.projects(ctx, params.Command, a, g)
 	case "worktrees.create":
-		out, err = s.createWorktree(ctx, a, g)
+		out, err = s.createWorktree(ctx, a, caller, g)
 	case "worktrees.remove":
-		out, err = d.removeWorktree(ctx, a, g)
+		out, err = d.removeWorktree(ctx, a, caller, g)
 	case "chat.list", "chat.children":
 		out, err = s.list(ctx, a, params.Command == "chat.children", g)
 	case "chat.inspect":
@@ -590,6 +590,13 @@ func (d *OwnedSessions) create(ctx context.Context, a Args, caller string, mode 
 			v.RootID = id
 		}
 	}
+	var setupScript string
+	if a.WorktreeName != "" {
+		setupScript, err = s.cliWorktreeSetup(ctx, a.ProjectPath, caller, g)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err := s.save(ctx, v); err != nil {
 		return nil, err
 	}
@@ -612,7 +619,7 @@ func (d *OwnedSessions) create(ctx context.Context, a Args, caller string, mode 
 			return nil, s.abandonSpawn(ctx, &v, err, false, g)
 		}
 		defer releaseWorktree()
-		if err := s.checkRegisteredWorkspace(ctx, p.Path, g); err != nil {
+		if err := s.checkCreatedWorktree(ctx, p.Path, g); err != nil {
 			return nil, s.abandonSpawn(ctx, &v, err, false, g)
 		}
 		v.WorkspacePath = p.Path
@@ -625,10 +632,7 @@ func (d *OwnedSessions) create(ctx context.Context, a Args, caller string, mode 
 		if _, err = s.nav.UpsertConversation(ctx, &methods.ACPNavUpsertConversationParams{Conversation: v.ACPNavConversation}, g); err != nil {
 			return nil, s.abandonSpawn(ctx, &v, err, false, g)
 		}
-		settings, settingsErr := s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: a.ProjectPath}, g)
-		if settingsErr == nil {
-			settingsErr = runWorktreeScript(ctx, v.Cwd, settings.Settings.SetupScript)
-		}
+		settingsErr := s.runCLIWorktreeScript(ctx, v.Cwd, setupScript, caller)
 		if settingsErr != nil {
 			return nil, s.abandonSpawn(ctx, &v, settingsErr, false, g)
 		}
@@ -636,7 +640,7 @@ func (d *OwnedSessions) create(ctx context.Context, a Args, caller string, mode 
 	if _, err := s.nav.UpsertConversation(ctx, &methods.ACPNavUpsertConversationParams{Conversation: v.ACPNavConversation}, g); err != nil {
 		return nil, s.abandonSpawn(ctx, &v, err, false, g)
 	}
-	var initial spawnDefault
+	var initial spawnAdmission
 	// Worktree setup is complete. The conversation lock still excludes
 	// other opens and sends while the driver binds the initial session.
 	v.Status = "idle"
@@ -1038,6 +1042,16 @@ func (s *Service) lockConversation(ctx context.Context, id string) (func(), erro
 		s.mu.Unlock()
 		return unlock, nil
 	}
+}
+
+// tryLockConversation lets background cleanup skip an active user operation.
+func (s *Service) tryLockConversation(id string) func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.operations[id] != nil {
+		return nil
+	}
+	return s.reserveConversationLocked(id)
 }
 
 // The caller holds s.mu and has checked that id is free.

@@ -218,3 +218,21 @@ func TestOwnedPayloadUploadRetryIsolationAndExpiry(t *testing.T) {
 	assert.Zero(t, storageCount(t, s.store, "SELECT count(*) FROM owned_uploads"))
 	assert.Zero(t, storageCount(t, s.store, "SELECT count(*) FROM owned_upload_chunks"))
 }
+
+func TestUploadReservationCount(t *testing.T) {
+	s := projectionServer(t)
+	seedOwnedRow(t, s, "draft")
+	_, err := s.store.db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1024)
+ INSERT INTO owned_uploads(conversation_id,upload_id,owner,size,digest,expires)
+ SELECT 'draft',printf('%08x-0000-0000-0000-000000000000',i),'owner',1,zeroblob(32),4000000000 FROM n`)
+	require.NoError(t, err)
+	p := methods.ConversationBeginUpload{ConversationUploadIdentity: methods.ConversationUploadIdentity{ConversationID: "draft", UploadID: "00000001-0000-0000-0000-000000000000"}, Size: 1, Digest: hex.EncodeToString(make([]byte, 32))}
+	require.NoError(t, s.BeginOwnedUpload(t.Context(), "owner", p))
+	p.UploadID = uuid.NewString()
+	require.ErrorIs(t, s.BeginOwnedUpload(t.Context(), "owner", p), ErrOwnedPayloadTooLarge)
+}
+func TestPayloadReferenceAfterExtensionField(t *testing.T) {
+	raw := json.RawMessage(`{"version":1,"payloadRef":{"size":1,"digest":"` + hex.EncodeToString(make([]byte, 32)) + `"}}`)
+	_, ok := parsePayloadReference(raw)
+	require.True(t, ok)
+}

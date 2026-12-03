@@ -30,7 +30,7 @@ const keyOf = (store: string, id: string) => JSON.stringify([store, id]);
 const persistedKeys = new Set<string>();
 const memory = new Map<string, ViewportPreview>();
 // Revisit from RAM can clone the sanitized row nodes prepared on departure.
-const preparedRows = new WeakMap<ViewportPreview, HTMLElement[]>();
+const preparedRows = new WeakMap<Row[], HTMLElement[]>();
 type RecordEntry = { key: string; used: number; view: ViewportPreview };
 let database: Promise<IDBDatabase> | undefined;
 
@@ -82,6 +82,10 @@ function writeRecent(table: IDBObjectStore, key: string, view: ViewportPreview) 
       const oldest = index.openKeyCursor();
       oldest.onsuccess = () => {
         if (oldest.result) {
+          if (memory.has(String(oldest.result.primaryKey))) {
+            oldest.result.continue();
+            return;
+          }
           persistedKeys.delete(String(oldest.result.primaryKey));
           table.delete(oldest.result.primaryKey);
         }
@@ -105,8 +109,15 @@ export function forgetViewport(store: string, id: string) {
 
 export function saveViewport(view: ViewportPreview) {
   if (new TextEncoder().encode(JSON.stringify(view)).length > maxBytes) {
-    forgetViewport(view.store, view.conversation);
-    return;
+    view = {
+      ...view,
+      anchorOnly: true,
+      rows: view.rows.slice(0, 1).map((row) => ({ ...row, html: "" })),
+    };
+    if (new TextEncoder().encode(JSON.stringify(view)).length > maxBytes) {
+      forgetViewport(view.store, view.conversation);
+      return;
+    }
   }
   const key = keyOf(view.store, view.conversation);
   remember(key, view);
@@ -133,7 +144,6 @@ export function readViewport(
   if (cached) {
     if (!matchesViewport(cached, current)) return undefined;
     remember(key, cached);
-    void persist(key, cached).catch(() => {});
     return cached;
   }
   return openDatabase()
@@ -161,12 +171,12 @@ export function readViewport(
 // The preview contains text, presentational elements and icon geometry only.
 // Reconstruct with the same allowlist when reading persisted markup.
 const tags = new Set(
-  "div span p pre code strong em b i u s small blockquote ul ol li h1 h2 h3 h4 h5 h6 table thead tbody tr td th br hr a button svg path circle rect line polyline polygon g".split(
+  "div span p pre code strong em b i u s small blockquote ul ol li h1 h2 h3 h4 h5 h6 table thead tbody tr td th br hr a button details summary svg path circle rect line polyline polygon g".split(
     " ",
   ),
 );
 const attrs = new Set(
-  "class viewBox fill stroke stroke-width stroke-linecap stroke-linejoin d x y width height cx cy r x1 x2 y1 y2 points transform".split(
+  "class open viewBox fill stroke stroke-width stroke-linecap stroke-linejoin d x y width height cx cy r x1 x2 y1 y2 points transform".split(
     " ",
   ),
 );
@@ -176,6 +186,12 @@ function displayNode(node: Node): Node {
       node.nodeType === Node.TEXT_NODE ? (node.textContent ?? "") : "",
     );
   const tag = node.localName;
+  if (
+    node.matches("[hidden],style,script,template") ||
+    (node instanceof HTMLElement &&
+      (node.style.display === "none" || node.style.visibility === "hidden"))
+  )
+    return document.createTextNode("");
   const svg = node.namespaceURI === "http://www.w3.org/2000/svg";
   const el =
     tags.has(tag) && svg
@@ -195,6 +211,11 @@ export function captureViewport(
   bottom: boolean,
   historyStart: number,
 ) {
+  const snapshot = snapshotViewport(host, bottom);
+  if (snapshot) saveViewport({ ...identity, historyStart, ...snapshot });
+}
+
+export function snapshotViewport(host: HTMLElement, bottom: boolean) {
   const rect = host.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
   const rows: Row[] = [];
@@ -209,7 +230,9 @@ export function captureViewport(
       (el.textContent?.length ?? 0) > maxBytes
     )
       anchorOnly = true;
-    const node = anchorOnly ? undefined : (displayNode(el) as HTMLElement);
+    const candidate = anchorOnly ? undefined : displayNode(el);
+    const node = candidate instanceof HTMLElement ? candidate : undefined;
+    if (!node) anchorOnly = true;
     if (node) nodes.push(node);
     rows.push({
       key: el.dataset.vkey ?? "",
@@ -222,8 +245,6 @@ export function captureViewport(
   }
   if (rows.length) {
     const view = {
-      ...identity,
-      historyStart,
       width: rect.width,
       height: rect.height,
       scrollTop: host.scrollTop,
@@ -232,14 +253,17 @@ export function captureViewport(
       anchorOnly,
       rows: anchorOnly ? rows.map((row) => ({ ...row, html: "" })) : rows,
     };
-    if (!anchorOnly) preparedRows.set(view, nodes);
-    saveViewport(view);
+    if (!anchorOnly) preparedRows.set(view.rows, nodes);
+    return view;
   }
 }
 
-export function paintViewport(layer: HTMLElement, view: ViewportPreview) {
+export function paintViewport(
+  layer: HTMLElement,
+  view: Pick<ViewportPreview, "bottom" | "height" | "rows" | "scrollHeight">,
+) {
   const rows = document.createDocumentFragment();
-  const nodes = preparedRows.get(view);
+  const nodes = preparedRows.get(view.rows);
   for (const [index, row] of view.rows.entries()) {
     let el: HTMLElement;
     const cached = nodes?.[index];
@@ -248,7 +272,9 @@ export function paintViewport(layer: HTMLElement, view: ViewportPreview) {
       const template = document.createElement("template");
       template.innerHTML = row.html;
       if (!template.content.firstElementChild) continue;
-      el = displayNode(template.content.firstElementChild) as HTMLElement;
+      const node = displayNode(template.content.firstElementChild);
+      if (!(node instanceof HTMLElement)) continue;
+      el = node;
     }
     el.dataset.vkey = row.key;
     Object.assign(el.style, {
@@ -268,7 +294,7 @@ export function paintViewport(layer: HTMLElement, view: ViewportPreview) {
 
 export function pruneViewports(store: string, ids: ReadonlySet<string>) {
   for (const [key, view] of memory)
-    if (view.store === store && !ids.has(view.conversation)) memory.delete(key);
+    if (view.store !== store || !ids.has(view.conversation)) memory.delete(key);
   void openDatabase()
     .then((db) => {
       const req = db.transaction("views", "readwrite").objectStore("views").openKeyCursor();
@@ -277,8 +303,8 @@ export function pruneViewports(store: string, ids: ReadonlySet<string>) {
         if (!cursor) return;
         const pair: unknown = JSON.parse(String(cursor.key));
         const [namespace, id] = Array.isArray(pair) ? pair : [];
-        if (namespace === store && typeof id === "string") {
-          if (ids.has(id)) rememberPersistedKey(String(cursor.key));
+        if (typeof id === "string") {
+          if (namespace === store && ids.has(id)) rememberPersistedKey(String(cursor.key));
           else {
             persistedKeys.delete(String(cursor.key));
             (req.source as IDBObjectStore).delete(cursor.key);
@@ -296,14 +322,22 @@ export async function restoreViewport(
   session: Pick<PublicSession, "loadOlder" | "historyStart" | "hasOlder">,
   view: ViewportPreview,
   active: () => boolean,
+  scrollToKey?: (key: string, offsetPx: number) => Promise<boolean>,
 ) {
-  // Materialize the same history before matching row geometry. This also joins
-  // an in-flight background fill without queuing another read.
-  while (
-    active() &&
+  if (!active()) return;
+  if (view.bottom) {
+    manager.scrollToBottom("instant");
+    return;
+  }
+  // Older pages are an optimization for restoring nearby reading positions.
+  // A deep bookmark must not make opening a conversation a full replay.
+  for (
+    let pages = 0;
+    pages < 3 &&
     session.hasOlder &&
     session.loadOlder &&
-    (session.historyStart ?? 1) > view.historyStart
+    (session.historyStart ?? 1) > view.historyStart;
+    pages++
   ) {
     const start = session.historyStart;
     try {
@@ -312,18 +346,48 @@ export async function restoreViewport(
     } catch {
       break;
     }
+    if (!active()) return;
     if (start === session.historyStart) break;
   }
   if (!active()) return;
-  if (view.bottom) {
+  if ((session.historyStart ?? 1) > view.historyStart) {
     manager.scrollToBottom("instant");
     return;
+  }
+  const first = view.rows[0];
+  if (first && scrollToKey) {
+    manager.restoreDetached(host.scrollTop);
+    if (await scrollToKey(first.key, first.top)) {
+      // scrollToKey starts a model jump. First measurements can correct the
+      // window over subsequent frames before the mounted row is stable.
+      let lastHeight = -1;
+      let lastScrollTop = -1;
+      let stableFrames = 0;
+      for (let frame = 0; active() && frame < 30; frame++) {
+        await new Promise(requestAnimationFrame);
+        if (!active()) return;
+        const row = host.querySelector<HTMLElement>(
+          `.virtual-list__row[data-vkey="${CSS.escape(first.key)}"]`,
+        );
+        if (!row) continue;
+        const delta =
+          row.getBoundingClientRect().top - host.getBoundingClientRect().top - first.top;
+        const height = host.scrollHeight;
+        if (Math.abs(delta) >= 0.5) manager.restoreDetached(host.scrollTop + delta);
+        stableFrames =
+          height === lastHeight && host.scrollTop === lastScrollTop ? stableFrames + 1 : 0;
+        if (stableFrames >= 2) break;
+        lastHeight = height;
+        lastScrollTop = host.scrollTop;
+      }
+      return;
+    }
+    if (!active()) return;
   }
   const fromBottom = view.scrollHeight - view.height - view.scrollTop;
   manager.restoreDetached(host.scrollHeight - host.clientHeight - fromBottom);
   await tick();
   if (!active()) return;
-  const first = view.rows[0];
   const target = first && host.querySelector<HTMLElement>(`[data-vkey="${CSS.escape(first.key)}"]`);
   if (target)
     manager.restoreDetached(
@@ -405,6 +469,8 @@ export async function presentSidebarViewport(
     });
   } finally {
     layer.remove();
-    host.inert = false;
+    host.inert =
+      host.hasAttribute("data-transcript-inert") ||
+      !!host.previousElementSibling?.hasAttribute("data-viewport-preview");
   }
 }

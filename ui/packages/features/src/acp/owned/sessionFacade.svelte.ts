@@ -48,7 +48,7 @@ import type { OwnedDebug } from "./debug";
 import { sessionRow } from "./sessionEvents";
 import { draftScope, firstPrompt } from "./sessionHost";
 import { SessionProjection } from "./sessionProjection.svelte";
-import { SessionStream } from "./sessionStream.svelte";
+import { HistoryBoundaryChanged, SessionStream } from "./sessionStream.svelte";
 import { prepareContent, type sessionMethods, type SessionTransport } from "./sessionTransport";
 import { isRpcReply, ownedErrorReason } from "./wire";
 
@@ -221,6 +221,12 @@ export class OwnedChatSession implements PublicSession {
       this.staging = new SessionProjection();
       this.staging.setVisible(this.transcriptVisible);
     }
+    if (
+      this.stream.hasOlder &&
+      (row.kind === "legacyLeg" ||
+        (this.staging && (row.kind === "historyRebased" || row.kind === "importCompleted")))
+    )
+      throw new HistoryBoundaryChanged("Partial history crossed a leg boundary");
     const model = this.staging ?? this.model;
     const oldTitle = model.sessionInfo?.title;
     const previousTarget = model.pendingHandoff?.targetAgentServer;
@@ -259,11 +265,6 @@ export class OwnedChatSession implements PublicSession {
       this.selected.clear();
       this.selectedMode = null;
     }
-    if (
-      row.kind === "legacyLeg" ||
-      (this.staging && (row.kind === "importCompleted" || row.kind === "historyRebased"))
-    )
-      this.stream.forgetOlder();
     if (this.staging && (row.kind === "historyRebased" || row.kind === "importCompleted")) {
       this.model.dispose();
       this.model = this.staging;
@@ -1299,7 +1300,7 @@ export class OwnedChatSession implements PublicSession {
         if (this.closed || this.model.binding?.legId !== b.legId || this.pendingHandoff !== staged)
           throw new Error("The active conversation changed while preparing the handoff");
       }
-      while (this.stream.hasOlder) await this.loadOlder();
+      while (this.stream.hasOlder) await this.stream.loadOlder("handoff");
       if (this.model.binding?.legId !== b.legId) throw new Error("Conversation binding changed");
       const cmd = this.command();
       const context = handoffContextContent(

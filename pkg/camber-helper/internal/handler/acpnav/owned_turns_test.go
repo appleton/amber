@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/appleton/camber/pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -280,7 +282,7 @@ func TestImportedPromptBoundaryKeepsSpanningMessage(t *testing.T) {
 }
 
 func TestTurnBoundaryReplay(t *testing.T) {
-	for _, tc := range []string{"message", "external message", "step", "child message", "child tool", "queue", "settled placements", "plan", "excerpt", "leg", "rebase"} {
+	for _, tc := range []string{"message", "external message", "external origin", "step", "child message", "child tool", "queue", "settled placements", "plan", "excerpt", "leg", "rebase"} {
 		t.Run(tc, func(t *testing.T) {
 			s := projectionServer(t)
 			seedOwnedRow(t, s, "chat")
@@ -305,6 +307,10 @@ func TestTurnBoundaryReplay(t *testing.T) {
 				switch tc {
 				case "message", "step", "external message":
 					acp(msg)
+				case "external origin":
+					raw := `{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"a","rawOutput":"` + strings.Repeat("x", 300000) + `"}}}`
+					seq := add("acp", raw)
+					require.NoError(t, tx.ExternalizeOwnedPayload(seq, json.RawMessage(raw)))
 				case "child message", "child tool":
 					acp(`{"sessionUpdate":"tool_call","toolCallId":"a","_meta":{"claudeCode":{"subagent":true}}}`)
 				case "queue":
@@ -337,6 +343,8 @@ func TestTurnBoundaryReplay(t *testing.T) {
 				add("turnEnded", `{"turnId":"1"}`)
 				cut := add("turnStarted", `{"turnId":"2"}`)
 				switch tc {
+				case "external origin":
+					acp(`{"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed"}`)
 				case "message", "step":
 					acp(msg)
 				case "external message":
@@ -372,7 +380,7 @@ func TestTurnBoundaryReplay(t *testing.T) {
 				first, seed, err := tx.turnBoundary(end, 1, true, true, &excerpt)
 				require.NoError(t, err)
 				switch tc {
-				case "message", "step", "external message", "child message", "child tool":
+				case "message", "step", "external message", "external origin", "child message", "child tool":
 					assert.Equal(t, prior, first)
 				case "leg", "rebase":
 					require.Equal(t, cut, first)
@@ -470,7 +478,7 @@ func TestTurnPagingProjectionUpgrade(t *testing.T) {
 	ctx := t.Context()
 	seedOwnedRow(t, s, "chat")
 	require.NoError(t, s.EnrollOwned(ctx, "chat", nil))
-	_, err := s.store.db.Exec(`DROP TRIGGER owned_turn_insert_header; DROP TRIGGER owned_turn_externalize_links;
+	_, err := s.store.db.Exec(`DROP TRIGGER owned_turn_import_cuts; DROP TABLE owned_turn_backfill; DROP TRIGGER owned_turn_insert_header; DROP TRIGGER owned_turn_externalize_links;
  DROP TABLE owned_turn_leg_headers; DROP TABLE owned_turn_external_links;`)
 	require.NoError(t, err)
 	require.NoError(t, s.OwnedWrite(ctx, "chat", func(tx *OwnedTx) error {
@@ -486,9 +494,270 @@ func TestTurnPagingProjectionUpgrade(t *testing.T) {
 	}))
 	s.ownedUploadCipher = nil // writer re-opens the pre-upgrade store
 	require.NoError(t, s.EnableOwnedProjections(ctx))
+	require.Eventually(t, func() bool {
+		var n int
+		return s.store.db.QueryRow("SELECT count(*) FROM owned_turn_backfill").Scan(&n) == nil && n == 0
+	}, 5*time.Second, time.Millisecond)
 	var header, key string
 	require.NoError(t, s.store.db.QueryRow("SELECT header FROM owned_turn_leg_headers").Scan(&header))
 	assert.JSONEq(t, `{"handoffId":"frozen","events":[],"turns":[]}`, header)
 	require.NoError(t, s.store.db.QueryRow("SELECT message_key FROM owned_turn_external_links").Scan(&key))
 	assert.Equal(t, "agent_message_chunk:m", key)
+}
+
+func newTurnPageTestServer(t *testing.T) (*Server, func(kind, data string) int64) {
+	s := projectionServer(t)
+	ctx := t.Context()
+	seedOwnedRow(t, s, "chat")
+	require.NoError(t, s.EnrollOwned(ctx, "chat", nil))
+	return s, func(kind, data string) int64 {
+		var seq int64
+		require.NoError(t, s.OwnedWrite(ctx, "chat", func(tx *OwnedTx) error { var err error; seq, err = tx.Append(kind, json.RawMessage(data)); return err }))
+		return seq
+	}
+}
+
+// One prompt_suggestion per turn, as claude-acp emits.
+func TestClaudeSuggestionsKeepTailPage(t *testing.T) {
+	for _, turns := range []int{140, 160} {
+		s, add := newTurnPageTestServer(t)
+		add("sessionBound", `{"legId":"a"}`)
+		add("acp", `{"method":"_claude/sdkMessage","params":{"sessionId":"s","message":{"type":"active_goal","value":null}}}`)
+		for i := range turns {
+			add("turnStarted", fmt.Sprintf(`{"turnId":"%d"}`, i))
+			add("userMessage", `{"text":"hi","commandId":"c","dispatch":"start"}`)
+			add("acp", `{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}`)
+			add("acp", `{"method":"_claude/sdkMessage","params":{"sessionId":"s","message":{"type":"prompt_suggestion","suggestion":"next"}}}`)
+			add("turnEnded", fmt.Sprintf(`{"turnId":"%d","status":"completed"}`, i))
+		}
+		page, err := s.ReadInitialTurns(t.Context(), methods.ConversationReadTurns{ConversationID: "chat", StoreID: "store", Turns: 20}, true, true)
+		require.NoError(t, err)
+		require.Greater(t, page.FirstSeq, int64(1))
+		require.NotEmpty(t, page.PreviousCursor)
+		require.Len(t, page.Boundary, 2)
+		assert.Contains(t, string(page.Boundary[1].Data), "active_goal")
+
+	}
+}
+
+func TestExternalToolKeepsTailPage(t *testing.T) {
+	s, add := newTurnPageTestServer(t)
+	add("sessionBound", `{"legId":"a"}`)
+	for i := range 40 {
+		add("turnStarted", fmt.Sprintf(`{"turnId":"%d"}`, i))
+		if i == 2 {
+			raw := `{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"big","status":"completed","rawOutput":"` + strings.Repeat("x", 300<<10) + `"}}}`
+			var seq int64
+			require.NoError(t, s.OwnedWrite(t.Context(), "chat", func(tx *OwnedTx) error {
+				var err error
+				seq, err = tx.Append("acp", json.RawMessage(raw))
+				require.NoError(t, err)
+				return tx.ExternalizeOwnedPayload(seq, json.RawMessage(raw))
+			}))
+		}
+		add("acp", `{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}`)
+		add("turnEnded", fmt.Sprintf(`{"turnId":"%d","status":"completed"}`, i))
+	}
+	page, err := s.ReadInitialTurns(t.Context(), methods.ConversationReadTurns{ConversationID: "chat", StoreID: "store", Turns: 20}, true, true)
+	require.NoError(t, err)
+	require.Greater(t, page.FirstSeq, int64(1))
+	require.NotEmpty(t, page.PreviousCursor)
+}
+
+func TestWriterStartupWithCorruptHistoricalPayload(t *testing.T) {
+	s := projectionServer(t)
+	ctx := t.Context()
+	seedOwnedRow(t, s, "chat")
+	require.NoError(t, s.EnrollOwned(ctx, "chat", nil))
+	_, err := s.store.db.Exec(`DROP TRIGGER owned_turn_import_cuts; DROP TABLE owned_turn_backfill; DROP TRIGGER owned_turn_insert_header; DROP TRIGGER owned_turn_externalize_links;
+ DROP TABLE owned_turn_leg_headers; DROP TABLE owned_turn_external_links;`)
+	require.NoError(t, err)
+	raw := `{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"m","content":{"type":"text","text":"` + strings.Repeat("x", 600000) + `"}}}}`
+	require.NoError(t, s.OwnedWrite(ctx, "chat", func(tx *OwnedTx) error {
+		seq, err := tx.Append("acp", json.RawMessage(raw))
+		require.NoError(t, err)
+		return tx.ExternalizeOwnedPayload(seq, json.RawMessage(raw))
+	}))
+	_, err = s.store.db.Exec(`DELETE FROM owned_blob_chunks WHERE ordinal=1`)
+	require.NoError(t, err)
+	s.ownedUploadCipher = nil
+	require.NoError(t, s.EnableOwnedProjections(ctx))
+	require.Eventually(t, func() bool {
+		var corrupt int
+		return s.store.db.QueryRow("SELECT corrupt FROM owned_turn_backfill WHERE conversation_id='chat'").Scan(&corrupt) == nil && corrupt == 1
+	}, 5*time.Second, time.Millisecond)
+	seedOwnedRow(t, s, "healthy")
+	require.NoError(t, s.EnrollOwned(ctx, "healthy", nil))
+	require.NoError(t, s.OwnedWrite(ctx, "healthy", func(tx *OwnedTx) error {
+		_, err := tx.Append("turnStarted", map[string]string{"turnId": "1"})
+		return err
+	}))
+
+}
+
+// Fold pending request identity and content the same way for the full log
+// and the actual cut returned by the helper. Both budget limits must preserve
+// every outstanding approval, including requests preceding the oldest page.
+func TestPendingApprovalBoundaryEquivalence(t *testing.T) {
+	for _, size := range []int{1, 20 << 10} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			s := projectionServer(t)
+			seedOwnedRow(t, s, "chat")
+			require.NoError(t, s.EnrollOwned(t.Context(), "chat", nil))
+			require.NoError(t, s.OwnedWrite(t.Context(), "chat", func(tx *OwnedTx) error {
+				var full []methods.ConversationEventV2
+				add := func(kind, data string) {
+					seq, err := tx.Append(kind, json.RawMessage(data))
+					require.NoError(t, err)
+					full = append(full, methods.ConversationEventV2{ConversationEvent: methods.ConversationEvent{Seq: seq, Kind: kind, Data: json.RawMessage(data)}})
+				}
+				for i := range 145 {
+					add("turnStarted", fmt.Sprintf(`{"turnId":"%d"}`, i))
+					add("approvalRequested", fmt.Sprintf(`{"label":"%s"}`, strings.Repeat("x", size)))
+					add("turnEnded", `{}`)
+				}
+				add("approvalResolved", `{"requestSeq":2}`)
+				var excerpt int64
+				first, boundary, err := tx.turnBoundary(int64(len(full)), 1, false, false, &excerpt)
+				require.NoError(t, err)
+				require.Greater(t, first, int64(1))
+				require.LessOrEqual(t, len(boundary), maxBoundaryRows)
+				reduce := func(rows []methods.ConversationEventV2) map[int64]string {
+					pending := map[int64]string{}
+					for _, e := range rows {
+						switch e.Kind {
+						case "approvalRequested":
+							pending[e.Seq] = string(e.Data)
+						case "approvalResolved":
+							var r struct{ RequestSeq int64 }
+							require.NoError(t, json.Unmarshal(e.Data, &r))
+							delete(pending, r.RequestSeq)
+						}
+					}
+					return pending
+				}
+				assert.Equal(t, reduce(full), reduce(append(boundary, full[first-1:]...)))
+				return nil
+			}))
+		})
+	}
+}
+
+func TestSessionInfoBoundaryEquivalence(t *testing.T) {
+	s := projectionServer(t)
+	seedOwnedRow(t, s, "chat")
+	require.NoError(t, s.EnrollOwned(t.Context(), "chat", nil))
+	require.NoError(t, s.OwnedWrite(t.Context(), "chat", func(tx *OwnedTx) error {
+		var full []methods.ConversationEventV2
+		for i := range 180 {
+			_, err := tx.Append("turnStarted", map[string]string{"turnId": fmt.Sprint(i)})
+			require.NoError(t, err)
+			update := map[string]any{"sessionUpdate": "session_info_update", "updatedAt": fmt.Sprint(i)}
+			if i == 0 {
+				update["title"] = "first"
+				update["_meta"] = map[string]string{"agent": "a"}
+			}
+			if i == 60 {
+				update["title"] = nil
+			}
+			if i == 100 {
+				update["_meta"] = map[string]string{"branch": "main"}
+			}
+			raw, err := json.Marshal(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": "s", "update": update}})
+			require.NoError(t, err)
+			seq, err := tx.Append("acp", json.RawMessage(raw))
+			require.NoError(t, err)
+			full = append(full, methods.ConversationEventV2{ConversationEvent: methods.ConversationEvent{Seq: seq, Kind: "acp", Data: raw}})
+		}
+		var excerpt int64
+		first, seed, err := tx.turnBoundary(full[len(full)-1].Seq, 1, false, false, &excerpt)
+		require.NoError(t, err)
+		require.Greater(t, first, int64(1))
+		require.Less(t, len(seed), 6)
+		reduce := func(rows []methods.ConversationEventV2) map[string]any {
+			state := map[string]any{}
+			for _, row := range rows {
+				var f struct {
+					Params struct{ Update map[string]any }
+				}
+				require.NoError(t, json.Unmarshal(row.Data, &f))
+				for k, v := range f.Params.Update {
+					if k == "_meta" {
+						for mk, mv := range v.(map[string]any) {
+							state["meta."+mk] = mv
+						}
+					} else {
+						state[k] = v
+					}
+				}
+			}
+			return state
+		}
+		got := append([]methods.ConversationEventV2{}, seed...)
+		for _, row := range full {
+			if row.Seq >= first {
+				got = append(got, row)
+			}
+		}
+		assert.Equal(t, reduce(full), reduce(got))
+		return nil
+	}))
+}
+
+func TestBoundaryCheckpointsMatchOriginalFold(t *testing.T) {
+	s, _ := newTurnPageTestServer(t)
+	require.NoError(t, s.OwnedWrite(t.Context(), "chat", func(tx *OwnedTx) error {
+		add := func(kind, raw string) { _, err := tx.Append(kind, json.RawMessage(raw)); require.NoError(t, err) }
+		add("queueChanged", `{"itemId":"keep","commandId":"k","action":"added","text":"keep"}`)
+		add("acp", `{"method":"session/update","params":{"update":{"sessionUpdate":"plan","entries":[{"content":"first"},{"content":"second"}]}}}`)
+		for i := range 180 {
+			add("turnStarted", fmt.Sprintf(`{"turnId":"%d"}`, i))
+			add("queueChanged", `{"itemId":"transient","commandId":"c","action":"added","text":"message"}`)
+			add("acp", `{"method":"session/update","params":{"update":{"sessionUpdate":"plan","entries":[{"content":"second"},{"content":"first"}]}}}`)
+			add("queueChanged", `{"itemId":"transient","commandId":"c","action":"started"}`)
+			add("turnEnded", `{}`)
+		}
+		return nil
+	}))
+	require.NoError(t, s.OwnedWrite(t.Context(), "chat", func(tx *OwnedTx) error {
+		head, err := tx.ownedHead()
+		require.NoError(t, err)
+		var excerpt int64
+		cut, seed, err := tx.turnBoundary(head, 1, false, false, &excerpt)
+		require.NoError(t, err)
+		res, err := tx.tx.Exec("DELETE FROM owned_turn_checkpoints WHERE length(seed)>0")
+		require.NoError(t, err)
+		n, err := res.RowsAffected()
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, n, int64(6))
+		wantCut, wantSeed, err := tx.turnBoundary(head, 1, false, false, &excerpt)
+		require.NoError(t, err)
+		assert.Equal(t, wantCut, cut)
+		assert.Equal(t, wantSeed, seed)
+		return nil
+	}))
+}
+
+func TestNewSessionBindingWithinTurnPage(t *testing.T) {
+	s, add := newTurnPageTestServer(t)
+	add("sessionBound", `{"legId":"a"}`)
+	for i := range 12 {
+		add("turnStarted", fmt.Sprintf(`{"turnId":"%d"}`, i))
+		if i == 11 {
+			add("sessionBound", `{"legId":"b"}`)
+		}
+		add("turnEnded", fmt.Sprintf(`{"turnId":"%d"}`, i))
+	}
+	p, err := s.ReadOwnedTurns(t.Context(), methods.ConversationReadTurns{ConversationID: "chat", Turns: 1})
+	require.NoError(t, err)
+	require.Greater(t, p.FirstSeq, int64(1))
+	require.NotEmpty(t, p.PreviousCursor)
+}
+
+func TestInvalidTurnCount(t *testing.T) {
+	s, _ := newTurnPageTestServer(t)
+	for _, turns := range []int{0, 101} {
+		_, err := s.ReadOwnedTurns(t.Context(), methods.ConversationReadTurns{ConversationID: "chat", Turns: turns})
+		assert.ErrorIs(t, err, jsonrpc2.ErrInvalidParams)
+	}
 }

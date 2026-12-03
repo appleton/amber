@@ -60,6 +60,9 @@
   }: Props = $props();
 
   let currentConversationId = $state(activeConversationId);
+  export function selectConversation(id: string) {
+    currentConversationId = id;
+  }
 
   _setACPContextForTests(sessionRepo);
   _setACPSetupScriptOutputContextForTests(new AcpSetupScriptOutputRepositoryWriter());

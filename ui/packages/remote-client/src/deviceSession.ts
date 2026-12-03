@@ -1,11 +1,12 @@
 // Silent session recovery. The helper keeps remote session tokens in memory
 // with a 12h TTL, so every helper restart (any desktop app restart) and every
 // long gap invalidates the cookie. The device token from pairing is persisted
-// in localStorage and can mint a fresh session without user interaction —
-// auth failures must recover in place instead of reloading into the pairing
+// across an HttpOnly cookie and origin-scoped storage after migration. Session
+// failures must recover in place instead of reloading into the pairing
 // flow (a page reload throws away the transcript, cursors, and scroll state
 // over nothing more than an expired cookie).
 
+const BROWSER_PROOF_KEY = "camber-remote-browser-proof";
 export const DEVICE_TOKEN_STORAGE_KEY = "camber-remote-device-token";
 
 // CamberQA worktree development: each worktree slot's mobile app is a
@@ -63,17 +64,23 @@ export type SessionRecovery =
 
 export async function recoverSession(fetchFn: typeof fetch = fetch): Promise<SessionRecovery> {
   const deviceToken = localStorage.getItem(DEVICE_TOKEN_STORAGE_KEY);
-  if (!deviceToken) return { status: "unauthorized" };
+  const browserProof = localStorage.getItem(BROWSER_PROOF_KEY);
+  if (!deviceToken && !browserProof) return { status: "unauthorized" };
   try {
     const resp = await fetchFn("/api/session", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "Camber-Browser-Recovery": "1" },
       credentials: "same-origin",
-      body: JSON.stringify({ deviceToken }),
+      body: JSON.stringify(deviceToken ? { deviceToken } : { browserProof }),
     });
     if (resp.status === 401 || resp.status === 403) return { status: "unauthorized" };
     if (!resp.ok) return { status: "unavailable" };
-    const body = (await resp.json()) as { deviceId?: string };
+    const body = (await resp.json()) as { deviceId?: string; browserProof?: string };
+    if (typeof body.browserProof === "string" && body.browserProof.length === 22) {
+      localStorage.setItem(BROWSER_PROOF_KEY, body.browserProof);
+      if (deviceToken === localStorage.getItem(DEVICE_TOKEN_STORAGE_KEY))
+        localStorage.removeItem(DEVICE_TOKEN_STORAGE_KEY);
+    }
     return {
       status: "recovered",
       deviceId: typeof body.deviceId === "string" ? body.deviceId : null,

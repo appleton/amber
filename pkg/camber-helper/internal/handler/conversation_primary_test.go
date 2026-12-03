@@ -264,6 +264,14 @@ func TestPrimaryBatchCanOutliveWholeCallDeadline(t *testing.T) {
 			}
 			batch := body.(methods.ConversationBatchV2)
 			switch batch.SubscriptionID {
+			case "wrong-ack":
+				return nil
+			case "unresponsive":
+				if _, ok := ctx.Deadline(); !ok {
+					return context.Canceled
+				}
+				<-ctx.Done()
+				return ctx.Err()
 			case "stalled":
 				time.Sleep(15 * time.Second)
 				return context.DeadlineExceeded
@@ -295,6 +303,10 @@ func TestPrimaryBatchCanOutliveWholeCallDeadline(t *testing.T) {
 			require.NoError(t, streams.Activate("window/editor", id))
 			return applied
 		}
+		require.Error(t, <-activate("wrong-ack"))
+		require.Equal(t, "wrong-ack", <-reset)
+		require.ErrorIs(t, <-activate("unresponsive"), context.DeadlineExceeded)
+		require.Equal(t, "unresponsive", <-reset)
 		slow := activate("slow")
 		stalled := activate("stalled")
 		require.NoError(t, <-activate("other"))
@@ -303,5 +315,39 @@ func TestPrimaryBatchCanOutliveWholeCallDeadline(t *testing.T) {
 		require.NoError(t, <-slow)
 		synctest.Wait()
 		assert.Empty(t, reset)
+	})
+}
+
+func TestPrimaryBatchCapacityWaitsForAcknowledgements(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		streams := NewPrimaryConversationStreams(t.Context())
+		release := make(chan struct{})
+		var started atomic.Int32
+		call := func(_ context.Context, _ string, _ any, result any) error {
+			started.Add(1)
+			<-release
+			result.(*methods.ConversationBatchAck).AppliedSeq = 1
+			return nil
+		}
+		_, _, _, err := streams.Handle(&glsp.Context{Method: primaryPrefix + "attach", Params: []byte(`{"endpoint":"one"}`), Call: call}, nil)
+		require.NoError(t, err)
+		done := make(chan error, 65)
+		for i := range 65 {
+			id := fmt.Sprint(i)
+			batch := methods.ConversationBatchV2{SubscriptionID: id, Events: []methods.ConversationEventV2{{ConversationEvent: methods.ConversationEvent{Seq: 1}}}}
+			err := streams.StageV2("window/one", "", id, func(_ context.Context, send func(string, any) error) error {
+				err := send(methods.ConversationDidAppendMethod, batch)
+				done <- err
+				return err
+			})
+			require.NoError(t, err)
+			require.NoError(t, streams.Activate("window/one", id))
+		}
+		synctest.Wait()
+		assert.EqualValues(t, 64, started.Load())
+		close(release)
+		for range 65 {
+			require.NoError(t, <-done)
+		}
 	})
 }

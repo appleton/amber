@@ -387,13 +387,30 @@ func (s *AssistantConfigAgentServerStore) saveLocked(cfg assistantConfig, raw ma
 	if err != nil {
 		return fmt.Errorf("assistant config: encoding %s: %w", s.path, err)
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return fmt.Errorf("assistant config: creating directory: %w", err)
 	}
-	if err := os.WriteFile(s.path, append(data, '\n'), 0o644); err != nil {
+	if err := writePrivateConfig(s.path, data); err != nil {
 		return fmt.Errorf("assistant config: writing %s: %w", s.path, err)
 	}
 	return nil
+}
+
+// Tighten legacy files before writing credentials. Open the configured path
+// directly so an operator-managed symlink keeps pointing to the same file.
+func writePrivateConfig(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0600)
+	if err != nil {
+		return err
+	}
+	err = f.Chmod(0600)
+	if err == nil {
+		err = f.Truncate(0)
+	}
+	if err == nil {
+		_, err = f.Write(append(data, '\n'))
+	}
+	return stderrors.Join(err, f.Close())
 }
 
 func assistantRegistryInstallsPath(configPath string) string {
@@ -432,10 +449,10 @@ func saveAssistantRegistryInstallState(path string, state assistantRegistryInsta
 	if err != nil {
 		return fmt.Errorf("assistant config: encoding registry installs %s: %w", path, err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("assistant config: creating registry installs directory: %w", err)
 	}
-	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+	if err := writePrivateConfig(path, data); err != nil {
 		return fmt.Errorf("assistant config: writing registry installs %s: %w", path, err)
 	}
 	return nil

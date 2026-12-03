@@ -62,6 +62,17 @@ describe("desktop external links", () => {
     },
   );
 
+  it("blocks native navigation from SVG anchors", () => {
+    cleanup = installExternalLinkHandler(openExternal);
+    const anchor = document.createElementNS("http://www.w3.org/2000/svg", "a");
+    anchor.setAttribute("href", "/settings");
+    document.body.append(anchor);
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    anchor.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
   it("leaves previously handled clicks alone", () => {
     const prevent = (event: MouseEvent) => event.preventDefault();
     document.addEventListener("click", prevent, { capture: true });

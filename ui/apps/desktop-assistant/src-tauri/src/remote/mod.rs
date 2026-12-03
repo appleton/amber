@@ -110,15 +110,9 @@ pub async fn enroll_remote_server(
 pub async fn remove_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> {
     let registry = app.state::<State>();
     let _lock = registry.lifecycle.lock().await;
-    profiles::update(&app, |profiles| {
-        let index = profiles
-            .iter()
-            .position(|p| p.id == id)
-            .ok_or("Unknown server")?;
-        profiles::remove(&profiles[index])?;
-        profiles.remove(index);
-        Ok(())
-    })?;
+    if !profiles::list(&app)?.iter().any(|profile| profile.id == id) {
+        return Err("Unknown server".into());
+    }
     let prefix = format!("remote-{id}-");
     registry
         .windows
@@ -135,7 +129,28 @@ pub async fn remove_remote_server(app: AppHandle, id: Uuid) -> Result<(), String
             result = Err(e.to_string());
         }
     }
-    result
+    result?;
+    #[cfg(target_os = "macos")]
+    if objc2::available!(macos = 14.0)
+        && app
+            .fetch_data_store_identifiers()
+            .await
+            .map_err(|e| e.to_string())?
+            .contains(id.as_bytes())
+    {
+        app.remove_data_store(*id.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    profiles::update(&app, |profiles| {
+        let index = profiles
+            .iter()
+            .position(|p| p.id == id)
+            .ok_or("Unknown server")?;
+        profiles::remove(&profiles[index])?;
+        profiles.remove(index);
+        Ok(())
+    })
 }
 #[tauri::command]
 pub async fn open_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> {

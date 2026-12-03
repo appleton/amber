@@ -31,6 +31,9 @@ import (
 // helper host through the remote surface.
 const maxTerminals = 8
 
+// Shared durable tabs remain visible across devices. Keep a separate host ceiling.
+const maxHostTerminals = 2 * maxTerminals
+
 // maxBufferBytes bounds the retained output per terminal used for reconnect
 // backfill. Matches the shared UI repository's own replay buffer order of
 // magnitude.
@@ -57,12 +60,13 @@ type Manager struct {
 }
 
 type terminal struct {
-	owner        string // private login PTYs live only for this authenticated connection
-	id           string
-	cwd          string
-	title        string
-	createdAt    string
-	worktreePath string
+	creatorDevice string
+	owner         string // private login PTYs live only for this authenticated connection
+	id            string
+	cwd           string
+	title         string
+	createdAt     string
+	worktreePath  string
 
 	mu          sync.Mutex
 	ptmx        *os.File
@@ -119,7 +123,14 @@ func (m *Manager) create(origin string, params methods.RemoteTerminalCreateParam
 	if m.daemon && login == nil {
 		limit--
 	}
-	if len(m.terminals) >= limit {
+	device, _, _ := strings.Cut(origin, "/")
+	deviceCount := 0
+	for _, tab := range m.terminals {
+		if tab.creatorDevice == device {
+			deviceCount++
+		}
+	}
+	if deviceCount >= limit || len(m.terminals) >= maxHostTerminals {
 		// Exited terminals are only kept around for attach/exit-code display;
 		// evict them before refusing a new shell.
 		for id, t := range m.terminals {
@@ -128,10 +139,13 @@ func (m *Manager) create(origin string, params methods.RemoteTerminalCreateParam
 			t.mu.Unlock()
 			if exited {
 				delete(m.terminals, id)
+				if t.creatorDevice == device {
+					deviceCount--
+				}
 			}
 		}
 	}
-	if len(m.terminals) >= limit {
+	if deviceCount >= limit || len(m.terminals) >= maxHostTerminals {
 		return methods.RemoteTerminalTab{}, fmt.Errorf("remoteterminal: too many terminals (max %d)", limit)
 	}
 
@@ -197,7 +211,7 @@ func (m *Manager) create(origin string, params methods.RemoteTerminalCreateParam
 	if worktreePath == "" {
 		worktreePath = params.Cwd
 	}
-	t := &terminal{
+	t := &terminal{creatorDevice: device,
 		id:           uuid.NewString(),
 		cwd:          params.Cwd,
 		worktreePath: worktreePath,
@@ -365,8 +379,16 @@ func (m *Manager) List(origin string) []methods.RemoteTerminalTab {
 // Attach re-subscribes a reconnected client and backfills the output it
 // missed. Terminals the manager no longer has come back Alive:false.
 func (m *Manager) Attach(origin string, sessions []methods.RemoteTerminalAttachSession) []methods.RemoteTerminalAttachResult {
-	results := make([]methods.RemoteTerminalAttachResult, 0, len(sessions))
+	seen := make(map[string]bool)
+	results := make([]methods.RemoteTerminalAttachResult, 0, min(len(sessions), maxHostTerminals))
 	for _, s := range sessions {
+		if len(results) >= maxHostTerminals {
+			break
+		}
+		if seen[s.TerminalID] {
+			continue
+		}
+		seen[s.TerminalID] = true
 		t, err := m.get(origin, s.TerminalID)
 		if err != nil {
 			results = append(results, methods.RemoteTerminalAttachResult{TerminalID: s.TerminalID})

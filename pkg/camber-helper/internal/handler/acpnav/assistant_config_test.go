@@ -39,6 +39,9 @@ func TestAssistantConfigAgentServerStoreSetAndList(t *testing.T) {
 		},
 	}, &defaultAgentServer, nil))
 
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
 	agentServers, err := store.ListAgentServers(ctx)
 	require.NoError(t, err)
 	require.Equal(t, methods.ACPAgentServerConfig{

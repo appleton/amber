@@ -353,6 +353,10 @@ func TestLoginCapacityReserved(t *testing.T) {
 	}
 	_, err := m.Create(origin, p)
 	require.Error(t, err)
+	_, err = m.Create("remote:device/second-socket", p)
+	require.Error(t, err)
+	_, err = m.Create("remote:second-device/socket", p)
+	require.NoError(t, err)
 	_, err = m.CreateLogin(origin, p, exec.Command("/bin/sleep", "30"))
 	require.NoError(t, err)
 }
@@ -374,4 +378,13 @@ func TestDeleteHangsUpInteractiveShellJobs(t *testing.T) {
 	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(dir, "ready")); return err == nil }, 3*time.Second, 10*time.Millisecond)
 	require.NoError(t, m.Delete(origin, tab.ID))
 	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(dir, "received")); return err == nil }, 3*time.Second, 10*time.Millisecond)
+}
+
+func TestRepeatedAttachReturnsSingleBackfill(t *testing.T) {
+	m := NewManager(nil)
+	m.terminals["one"] = &terminal{id: "one", subscribers: map[string]struct{}{}, buf: []byte("abc"), seq: 3}
+	session := methods.RemoteTerminalAttachSession{TerminalID: "one"}
+	out := m.Attach("remote:a/1", []methods.RemoteTerminalAttachSession{session, session})
+	require.Len(t, out, 1)
+	require.Equal(t, "abc", out[0].Data)
 }

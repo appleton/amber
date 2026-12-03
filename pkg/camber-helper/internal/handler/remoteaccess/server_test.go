@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -456,6 +457,11 @@ func TestEnableDisableLifecycle(t *testing.T) {
 	port := freePort(t)
 	status, err := srv.Enable(methods.RemoteAccessEnableParams{Bind: BindLoopback, Port: port})
 	require.NoError(t, err)
+	assert.Positive(t, srv.httpServer.ReadTimeout)
+	assert.Positive(t, srv.httpServer.IdleTimeout)
+	assert.Positive(t, srv.httpServer.WriteTimeout)
+	assert.Positive(t, srv.httpServer.MaxHeaderBytes)
+
 	assert.True(t, status.Enabled)
 	require.Len(t, status.URLs, 1)
 	assert.Equal(t, fmt.Sprintf("http://127.0.0.1:%d", port), status.URLs[0])
@@ -546,7 +552,7 @@ func TestDocumentPreservesUpstreamTiming(t *testing.T) {
 	routes := s.routes("", "")
 	assert.Empty(t, timing(routes))
 	code, _ := s.auth.createPairingCode()
-	id, attempt, confirm, _, err := s.auth.beginPairing(code, "phone")
+	id, attempt, confirm, _, err := s.auth.beginPairing(code, "phone", "source")
 	require.NoError(t, err)
 	require.NoError(t, s.auth.confirmPairing(id, confirm))
 	device, _, ok, err := s.auth.completePairing(attempt)
@@ -571,4 +577,51 @@ type timedDocumentTransport struct{}
 
 func (timedDocumentTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Server-Timing": {"upstream"}}, Body: http.NoBody}, nil
+}
+
+func TestCookieRoutesRejectSiblingOrigins(t *testing.T) {
+	h := newHarness(t)
+	h.pairAndLogin()
+	for _, path := range []string{"/api/me", "/api/file?path=/dev/null", "/api/ws-ticket"} {
+		req, err := http.NewRequest(http.MethodGet, h.http.URL+path, nil)
+		require.NoError(t, err)
+		req.Header.Set("Sec-Fetch-Site", "same-site")
+		resp, err := h.client.Do(req)
+		require.NoError(t, err)
+		resp.Body.Close()
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+		assert.Equal(t, "same-origin", resp.Header.Get("Cross-Origin-Resource-Policy"))
+	}
+}
+
+func TestSourceConnectionSlotsReleaseOnClose(t *testing.T) {
+	base, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer base.Close()
+	listener := &sourceLimitedListener{Listener: base, limit: 1, active: make(map[string]int)}
+	dial := func() net.Conn {
+		c, err := net.DialTimeout("tcp4", base.Addr().String(), time.Second)
+		require.NoError(t, err)
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	dial()
+	first, err := listener.Accept()
+	require.NoError(t, err)
+	defer first.Close()
+	excess := dial()
+	accepted := make(chan net.Conn, 1)
+	go func() { c, _ := listener.Accept(); accepted <- c }()
+	require.NoError(t, excess.SetReadDeadline(time.Now().Add(time.Second)))
+	_, err = excess.Read(make([]byte, 1))
+	require.ErrorIs(t, err, io.EOF)
+	require.NoError(t, first.Close())
+	dial()
+	select {
+	case next := <-accepted:
+		require.NotNil(t, next)
+		next.Close()
+	case <-time.After(time.Second):
+		require.FailNow(t, "released slot unavailable")
+	}
 }

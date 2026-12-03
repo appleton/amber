@@ -2,11 +2,11 @@ package remoteaccess
 
 import (
 	"context"
-	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -64,37 +64,28 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "verified HTTPS origin required", http.StatusForbidden)
 		return
 	}
+	source := requestSource(r)
 	var body struct{ Code, DeviceName string }
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, requestBodyMax)).Decode(&body); err != nil || strings.TrimSpace(body.DeviceName) == "" || len(body.DeviceName) > 256 {
+		slog.Warn("remoteaccess: malformed enrollment", "source", source)
 		http.Error(w, "invalid enrollment request", 400)
 		return
 	}
-	token, id, status := s.auth.enroll(strings.ToUpper(strings.TrimSpace(body.Code)), strings.TrimSpace(body.DeviceName))
+	token, id, status := s.auth.enroll(strings.ToUpper(strings.TrimSpace(body.Code)), strings.TrimSpace(body.DeviceName), source)
 	if status != 200 {
+		slog.Warn("remoteaccess: enrollment failed", "source", source, "status", status)
 		http.Error(w, http.StatusText(status), status)
 		return
 	}
 	writeJSON(w, 200, map[string]string{"deviceToken": token, "deviceId": id})
 }
 
-func (s *authStore) enroll(code, name string) (string, string, int) {
+func (s *authStore) enroll(code, name, source string) (string, string, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.prunePendingLocked()
-	if len(s.pending) != 1 {
-		return "", "", 401
-	}
-	pending := &s.pending[0]
-	if pending.enrollFailures >= maxPairAttempts {
-		return "", "", 429
-	}
-	if subtle.ConstantTimeCompare([]byte(pending.code), []byte(code)) != 1 {
-		pending.enrollFailures++
-		if pending.enrollFailures >= maxPairAttempts {
-			return "", "", 429
-		}
-		return "", "", 401
+	if status := s.checkPairingCodeLocked(code, source); status != http.StatusOK {
+		return "", "", status
 	}
 	token, device, err := s.addDeviceLocked(name)
 	if err != nil {

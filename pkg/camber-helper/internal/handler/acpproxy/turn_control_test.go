@@ -132,3 +132,32 @@ func TestWorkspaceReservationExcludesSessionSetupInBothDirections(t *testing.T) 
 	require.NoError(t, err)
 	finishSetup()
 }
+
+func TestAdmissionReservesFilesystemIdentity(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "Project")
+	require.NoError(t, os.Mkdir(path, 0700))
+	alias := filepath.Join(root, "project")
+	if _, err := os.Stat(alias); err != nil {
+		t.Skip("case-sensitive volume")
+	}
+	h := NewHandler(dummyConfig(), nil, nil)
+	release, err := h.AdmitWorkspaceBinding(alias)
+	require.NoError(t, err)
+	_, err = h.ReserveWorkspace(t.Context(), path)
+	require.Error(t, err)
+	release()
+	done, err := h.ReserveWorkspace(t.Context(), path)
+	require.NoError(t, err)
+	defer done()
+	_, err = h.AdmitWorkspaceBinding(alias)
+	require.Error(t, err)
+}
+
+func TestChatSentinelDoesNotReserveAPath(t *testing.T) {
+	h := NewHandler(dummyConfig(), nil, nil)
+	release, err := h.AdmitWorkspaceBinding("CHAT", "IDE")
+	require.NoError(t, err)
+	defer release()
+	require.Empty(t, h.workspaceSessionCalls)
+}

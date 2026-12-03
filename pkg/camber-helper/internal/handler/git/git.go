@@ -64,9 +64,54 @@ func runGit(ctx context.Context, dir string, args ...string) (stdout string, exi
 }
 
 func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	switch args[0] {
+	case "diff", "diff-index", "diff-files", "status":
+		return ReadCommand(ctx, dir, args...)
+	}
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = gitEnv()
+	return cmd
+}
+
+// ReadCommand prepares a status or diff for a background view. Disable
+// configured converters even when the selected directory is a linked worktree.
+func ReadCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	options := []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never"}
+	probe := exec.CommandContext(ctx, "git", "-C", dir, "config", "--includes", "--null", "--name-only", "--list")
+	keys, err := probe.Output()
+	for _, key := range strings.Split(string(keys), "\x00") {
+		if !strings.HasPrefix(key, "filter.") {
+			continue
+		}
+		idx := strings.LastIndexByte(key, '.')
+		if idx <= len("filter.") {
+			continue
+		}
+		if strings.ContainsAny(key, "=\r\n") {
+			err = errors.New("unsupported repository filter name")
+			break
+		}
+		switch key[idx+1:] {
+		case "clean", "smudge", "process":
+			options = append(options, "-c", key+"=")
+		case "required":
+			options = append(options, "-c", key+"=false")
+		}
+	}
+	options = append(options, args[0])
+	switch args[0] {
+	case "diff", "diff-files", "diff-index":
+		options = append(options, "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty")
+	case "status":
+		options = append(options, "--ignore-submodules=dirty")
+	}
+	cmd := exec.CommandContext(ctx, "git", append(options, args[1:]...)...)
+	cmd.Dir = dir
+	cmd.Env = append(gitEnv(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0")
+	if err != nil {
+		cmd.Err = err
+	}
 	return cmd
 }
 

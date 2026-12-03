@@ -88,3 +88,14 @@ func ownedIngressReassemble(t *testing.T, h *Handler, s *OwnedSanitizer, chunks 
 	}
 	return out.String()
 }
+
+func TestOwnedCredentialShapes(t *testing.T) {
+	for _, raw := range []string{`{"env":{"SOME_NAME":"fixture-secret"}}`, `{"headers":{"X-Custom":"fixture-secret"}}`, `{"bearerToken":"fixture-secret","privateKey":"fixture-secret","secret":"fixture-secret"}`, `{"url":"https://name:fixture-secret@example.com/path?access_token=fixture-secret"}`, `{"text":"endpoint https://example.com/path?token=fixture-secret failed"}`} {
+		var v any
+		require.NoError(t, json.Unmarshal([]byte(raw), &v))
+		safe, _ := sanitizeOwnedValue(v, nil)
+		data, err := json.Marshal(safe)
+		require.NoError(t, err)
+		require.NotContains(t, string(data), "fixture-secret")
+	}
+}

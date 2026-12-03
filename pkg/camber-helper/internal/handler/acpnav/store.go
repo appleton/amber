@@ -70,14 +70,28 @@ type controlLink struct {
 func Open(ctx context.Context, dbPath string) (*Store, error) {
 	region := trace.StartRegion(ctx, "acpnav.open")
 	defer region.End()
-	return openNavDB(ctx, fmt.Sprintf("file:%s?%s", dbPath, navOpenParams().Encode()))
+	path, err := filepath.Abs(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	// SQLite inherits the database mode when creating WAL and journal files.
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err = f.Close(); err != nil {
+		return nil, err
+	}
+	uri := url.URL{Scheme: "file", Path: path, RawQuery: navOpenParams().Encode()}
+	return openNavDB(ctx, uri.String())
 }
 
 func navOpenParams() url.Values {
 	return url.Values{
-		"mode":          {"rwc"},
-		"_busy_timeout": {"5000"},
-		"_foreign_keys": {"true"},
+		"mode":           {"rwc"},
+		"_busy_timeout":  {"5000"},
+		"_foreign_keys":  {"true"},
+		"_secure_delete": {"on"},
 	}
 }
 

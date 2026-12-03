@@ -13,11 +13,12 @@ export function installExternalLinkHandler(
     if (event.button !== (event.type === "auxclick" ? 1 : 0)) return;
     if (!(event.target instanceof Element)) return;
     const anchor = event.target.closest("a[href]");
-    if (!(anchor instanceof HTMLAnchorElement)) return;
+    if (!anchor) return;
 
     // The webview is an app surface; all link navigation goes through an
     // explicit host action. Native navigation callbacks only allow or deny.
     event.preventDefault();
+    if (!(anchor instanceof HTMLAnchorElement)) return;
     let url: URL;
     try {
       url = new URL(anchor.href);

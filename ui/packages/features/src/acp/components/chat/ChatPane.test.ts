@@ -8,7 +8,8 @@ import { ACPError } from "../../errors";
 import { ownedSessionFixture } from "../../features/testSupport/ownedSession";
 import { appState } from "../../hostAdapter";
 import { initializeStatefulModule } from "../../hostRpc";
-import { forgetViewport, saveViewport } from "../../owned/viewportPreview";
+import { markdownHost } from "../../markdownHost";
+import { forgetViewport, readViewport, saveViewport } from "../../owned/viewportPreview";
 import Harness from "./ChatPane.test.svelte";
 import { ScrollManager } from "./ScrollManager";
 
@@ -1603,6 +1604,217 @@ EOF
     }
   });
 
+  it("reveals late-mounted content while its file-exists request is still pending", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const check = stallFileCheck();
+    const repo = makeSessionRepo({
+      events: [
+        {
+          eventKind: "agent_message",
+          messageId: "file",
+          content: [{ type: "text", text: "Read `src/main.ts`" }],
+        },
+      ],
+      isPrompting: false,
+    });
+    Object.assign(repo.getSessionByConversationId(repo.conversationId), { appliedSeq: 10 });
+    const loaded = writable(false);
+    const state = fromStore(loaded);
+    const conversations = makeConversationRepo();
+    Object.defineProperty(conversations, "refreshState", {
+      get: () => ({ status: state.current ? "success" : "loading" }),
+    });
+    try {
+      const { container } = render(Harness, {
+        props: { sessionRepo: repo, conversationRepo: conversations },
+      });
+      expect(container.querySelector("[data-chat-transcript-content]")).toBeNull();
+      await new Promise(requestAnimationFrame);
+      loaded.set(true);
+      await waitFor(() => expect(check).toHaveBeenCalled());
+      await waitFor(
+        () => expect(container.querySelector(".markdown[aria-busy=true]")).toBeVisible(),
+        { timeout: 2000 },
+      );
+    } finally {
+      check.mockRestore();
+    }
+  });
+
+  it("keeps the first row in place while the earlier-page spinner appears", async () => {
+    const repo = makeSessionRepo({ isPrompting: false });
+    const busy = writable(false);
+    const state = fromStore(busy);
+    Object.defineProperty(repo.getSessionByConversationId(repo.conversationId), "loadingOlder", {
+      get: () => state.current,
+    });
+    const { container } = render(Harness, {
+      props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+    });
+    const content = container.querySelector<HTMLElement>("[data-chat-transcript-content]")!;
+    const row = content.querySelector(".virtual-list__row")!;
+    const before = row.getBoundingClientRect().top;
+    busy.set(true);
+    await tick();
+    expect(content.querySelector(".spinner")).toBeVisible();
+    expect(row.getBoundingClientRect().top).toBe(before);
+    busy.set(false);
+    await tick();
+    expect(content.querySelector(".spinner")).toBeNull();
+    expect(row.getBoundingClientRect().top).toBe(before);
+  });
+  it("paces failed earlier-page reads during a wheel gesture", async () => {
+    const repo = makeSessionRepo();
+    const session = repo.getSessionByConversationId(repo.conversationId);
+    const loadOlder = vi.fn().mockRejectedValue(new Error("disconnected"));
+    Object.assign(session, { loadOlder, hasOlder: true, historyStart: 50, appliedSeq: 100 });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { container } = render(Harness, {
+        props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+      });
+      const host = container.querySelector("[data-chat-transcript-scroller]")!;
+      await fireEvent.wheel(host, { deltaY: -20 });
+      await tick();
+      await fireEvent.wheel(host, { deltaY: -20 });
+      expect(loadOlder).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+  it("windows around a bare scroll after the initial pinned reveal", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const events = Array.from({ length: 160 }, (_, i) => ({
+      eventKind: "user_message",
+      messageId: "m" + i,
+      content: [{ type: "text", text: "Row " + i }],
+    }));
+    const repo = makeSessionRepo({
+      events,
+      isPrompting: false,
+      sessionLoadState: { status: "success" },
+    });
+    Object.assign(repo.getSessionByConversationId(repo.conversationId), { appliedSeq: 10 });
+    const { container } = render(Harness, {
+      props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+    });
+    const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
+    Object.defineProperties(host, {
+      scrollHeight: { value: 32000, configurable: true },
+      clientHeight: { value: 500, configurable: true },
+    });
+    await waitFor(() => expect(host.querySelector('[data-vkey="event-159"]')).toBeVisible());
+    // Let the initial scroll-to-bottom and ResizeObserver delivery complete
+    // before moving the reader away from that pinned position.
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    host.scrollTop = 16000;
+    await fireEvent.scroll(host);
+    await waitFor(() => expect(host.querySelector('[data-vkey="event-80"]')).not.toBeNull());
+  });
+  it("captures the departure scroll when the destination already has a preview", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const repo = makeSessionRepo({ isPrompting: false, sessionLoadState: { status: "success" } });
+    const next = makeSessionRepo({
+      conversationId: "next",
+      events: [],
+      sessionLoadState: { status: "loading" },
+    });
+    const nextView = retainPreview(next);
+    const current = repo.getSessionByConversationId(repo.conversationId);
+    const identity = {
+      ...nextView,
+      conversation: repo.conversationId,
+      binding: JSON.stringify([current.agentServer, current.sessionId, "leg"]),
+    };
+    Object.assign(current, { appliedSeq: identity.seq, appliedAt: identity.at, appliedLeg: "leg" });
+    const revision = writable(1);
+    const overview = fromStore(revision);
+    repo.previewIdentity = (id: string) => {
+      void overview.current;
+      return { ...(id === identity.conversation ? identity : nextView) };
+    };
+    repo.getSessionByConversationId = (id: string) =>
+      id === identity.conversation ? current : next.getSessionByConversationId(id);
+    const { container, component } = render(Harness, {
+      props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+    });
+    const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
+    const row = await waitFor(() => {
+      const row = host.querySelector<HTMLElement>(".virtual-list__row");
+      expect(row).toBeVisible();
+      return row!;
+    });
+    host.getBoundingClientRect = () => new DOMRect(0, 0, 800, 500);
+    const measure = vi
+      .spyOn(row, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 800, 200));
+    await fireEvent.scroll(host);
+    await waitFor(() => expect(measure).toHaveBeenCalled());
+    measure.mockClear();
+    revision.set(2);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(measure).not.toHaveBeenCalled();
+    Object.defineProperty(host, "scrollTop", { configurable: true, writable: true, value: 123 });
+    await fireEvent.scroll(host);
+    component.selectConversation(next.conversationId);
+    await tick();
+    expect(container.querySelector("[data-viewport-preview]")).toHaveTextContent("Retained");
+    expect((await readViewport(identity))?.scrollTop).toBe(123);
+    forgetViewport(identity.store, identity.conversation);
+    forgetViewport(nextView.store, nextView.conversation);
+  });
+  it("restores an initially unmounted row in a windowed transcript", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const events = Array.from({ length: 160 }, (_, i) => ({
+      eventKind: "user_message",
+      messageId: "m" + i,
+      content: [{ type: "text", text: "Row " + i }],
+    }));
+    const repo = makeSessionRepo({
+      events,
+      isPrompting: false,
+      sessionLoadState: { status: "success" },
+    });
+    const view = retainPreview(repo, false, false, "event-80");
+    const seq = writable(0);
+    const cursor = fromStore(seq);
+    Object.defineProperty(repo.getSessionByConversationId(view.conversation), "appliedSeq", {
+      get: () => cursor.current,
+    });
+    try {
+      const { container } = render(Harness, {
+        props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+      });
+      const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
+      Object.defineProperties(host, {
+        scrollHeight: { value: 32000, configurable: true },
+        clientHeight: { value: 500, configurable: true },
+      });
+      await waitFor(() => expect(host.querySelector(".virtual-list--windowed")).not.toBeNull());
+      expect(host.querySelector('[data-vkey="event-80"]')).toBeNull();
+      seq.set(view.seq);
+      await waitFor(() => expect(host).toHaveProperty("inert", false), { timeout: 2500 });
+      expect(host.querySelector('[data-vkey="event-80"]')).toHaveTextContent("Row 80");
+    } finally {
+      forgetViewport(view.store, view.conversation);
+    }
+  });
+  it("keeps the loading indicator visible for an anchor-only revisit", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const repo = makeSessionRepo({ events: [], sessionLoadState: { status: "loading" } });
+    const view = retainPreview(repo, false, true);
+    try {
+      const { container } = render(Harness, {
+        props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+      });
+      expect(container.querySelector("[data-viewport-preview]")).toBeNull();
+      expect(screen.getByRole("status", { name: "Loading conversation" })).toBeVisible();
+    } finally {
+      forgetViewport(view.store, view.conversation);
+    }
+  });
+
   it.each(["ahead", "failure"])(
     "retires the retained preview when the session is %s",
     async (transition) => {
@@ -1614,7 +1826,8 @@ EOF
         isPrompting: false,
         ...(transition === "failure" && { events: [] }),
       });
-      const view = retainPreview(repo);
+      const view = retainPreview(repo, false);
+      const bottom = vi.spyOn(ScrollManager.prototype, "scrollToBottom");
       const changed = writable(false);
       const state = fromStore(changed);
       Object.defineProperty(repo.getSessionByConversationId(view.conversation), "appliedSeq", {
@@ -1632,17 +1845,35 @@ EOF
         const { container } = render(Harness, {
           props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
         });
-        const host = container.querySelector("[data-chat-transcript-scroller]")!;
+        const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
         expect(host.previousElementSibling).toHaveTextContent("Retained");
         expect(host).toHaveProperty("inert", true);
+        Object.defineProperties(host, {
+          scrollHeight: { value: 900, configurable: true },
+          clientHeight: { value: 400, configurable: true },
+        });
+        Object.defineProperty(host, "scrollTop", {
+          configurable: true,
+          writable: true,
+          value: 250,
+        });
+        await fireEvent.scroll(host);
+        await fireEvent.wheel(host, { deltaY: -120 });
+        host.scrollTop = 130;
+        await fireEvent.scroll(host);
+        bottom.mockClear();
         changed.set(true);
         await waitFor(() => expect(host).toHaveProperty("inert", false));
         expect(container.querySelector("[data-viewport-preview]")).toBeNull();
         if (transition === "failure") {
           await fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
           expect(repo.retryAfterError).toHaveBeenCalledOnce();
-        } else await waitFor(() => expect(screen.getByText("hello")).toBeVisible());
+        } else {
+          await waitFor(() => expect(screen.getByText("hello")).toBeVisible());
+          expect(bottom).toHaveBeenCalledWith("instant");
+        }
       } finally {
+        bottom.mockRestore();
         forgetViewport(view.store, view.conversation);
       }
     },
@@ -1653,7 +1884,8 @@ EOF
     const f = ownedSessionFixture();
     f.port.turnPaging = f.port.boundedTail = true;
     f.append("sessionBound", f.binding);
-    f.message("first", "Full transcript row");
+    const check = stallFileCheck();
+    f.message("first", "Full transcript row `src/main.ts`");
     f.message("last", "Tail excerpt");
     const subscribe = f.methods.subscribeV2.getMockImplementation()!;
     let deliverTail!: () => Promise<void>;
@@ -1685,10 +1917,27 @@ EOF
       });
       expect(await screen.findByText("Tail excerpt")).toBeVisible();
       expect(screen.queryByText("Full transcript row")).toBeNull();
+      const host = screen.getByText("Tail excerpt").closest("[data-chat-transcript-scroller]")!;
+      const loadOlder = vi.spyOn(f.repo.getSessionByConversationId("a")!, "loadOlder");
+      await fireEvent.wheel(host, { deltaY: -50 });
+      expect(loadOlder).not.toHaveBeenCalled();
+      expect(f.methods.readTurns).not.toHaveBeenCalled();
+      // Supply the visible excerpt geometry when the DOM runner has no layout.
+      if (!host.getBoundingClientRect().width) {
+        host.getBoundingClientRect = () => new DOMRect(0, 0, 800, 500);
+        host.querySelector(".virtual-list__row")!.getBoundingClientRect = () =>
+          new DOMRect(0, 300, 800, 200);
+      }
       await deliverTail();
       await opening;
-      await waitFor(() => expect(screen.getByText("Full transcript row")).toBeVisible());
+      await waitFor(() => expect(check).toHaveBeenCalled());
+      expect(host.previousElementSibling).toHaveAttribute("data-viewport-preview");
+      expect(host.previousElementSibling).toHaveTextContent("Tail excerpt");
+      await waitFor(() => expect(screen.getByText("Full transcript row")).toBeVisible(), {
+        timeout: 2000,
+      });
     } finally {
+      check.mockRestore();
       f.repo.dispose();
     }
   });
@@ -2468,7 +2717,21 @@ function gitStatus(overrides: Partial<GitStatusOutput> = {}): GitStatusOutput {
   };
 }
 
-function retainPreview(repo: ReturnType<typeof makeSessionRepo>) {
+function stallFileCheck() {
+  return vi
+    .spyOn(
+      markdownHost as Required<Pick<typeof markdownHost, "checkFileExists">>,
+      "checkFileExists",
+    )
+    .mockReturnValue(new Promise<boolean>(() => {}));
+}
+
+function retainPreview(
+  repo: ReturnType<typeof makeSessionRepo>,
+  bottom = true,
+  anchorOnly = false,
+  rowKey = "event-0",
+) {
   const id = repo.conversationId;
   const identity = {
     store: "preview-handoff",
@@ -2482,13 +2745,14 @@ function retainPreview(repo: ReturnType<typeof makeSessionRepo>) {
     ...identity,
     width: 0,
     height: 500,
-    bottom: true,
+    bottom,
+    anchorOnly,
     historyStart: 1,
     scrollTop: 300,
     scrollHeight: 800,
     rows: [
       {
-        key: "event-0",
+        key: rowKey,
         top: 400,
         left: 0,
         width: 200,

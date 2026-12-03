@@ -31,7 +31,8 @@ type WebviewResponsePayload = {
 };
 
 type PendingWebviewCall = {
-  deliveryRequest?: boolean;
+  dispatch?: () => void;
+  subscriptionId?: string;
   resolve: (value: unknown) => void;
   reject: (reason?: unknown) => void;
 };
@@ -62,8 +63,7 @@ export interface RemoteHostCallbacks {
 
 export class RemoteHost {
   #rpc: WsRpc;
-  #webviewReady: Promise<void>;
-  #resolveWebviewReady!: () => void;
+  #webviewReady = false;
   #webviewListeners = new Set<EventListenerOrEventListenerObject>();
   #pendingWebviewCalls = new Map<string, PendingWebviewCall>();
   #callbacks: RemoteHostCallbacks;
@@ -87,9 +87,6 @@ export class RemoteHost {
 
   constructor(callbacks: RemoteHostCallbacks = {}) {
     this.#callbacks = callbacks;
-    this.#webviewReady = new Promise((resolve) => {
-      this.#resolveWebviewReady = resolve;
-    });
     this.#rpc = new WsRpc({
       resolveUrl: () => this.#resolveWsUrl(),
       onNotification: (method, params, isCurrent) =>
@@ -97,7 +94,14 @@ export class RemoteHost {
       onRequest: async (method, params, isCurrent) => {
         if (method !== OWNED_DELIVERY_METHOD || !this.#conversationCapability?.batchDelivery)
           throw new Error("Unsupported remote request");
-        return await this.#callWebview("conversationDidAppend", [params], isCurrent, true);
+        const subscriptionId = (params as { subscriptionId?: unknown } | null)?.subscriptionId;
+        if (typeof subscriptionId !== "string") throw new Error("Missing subscription ID");
+        return await this.#callWebview(
+          "conversationDidAppend",
+          [params],
+          isCurrent,
+          subscriptionId,
+        );
       },
       onStatusChange: (status) => this.#handleStatusChange(status),
     });
@@ -115,23 +119,17 @@ export class RemoteHost {
   #handleStatusChange(status: WsRpcStatus) {
     this.#callbacks.onStatusChange?.(status);
     this.#socketGeneration++;
-    if (status === "closed") {
-      for (const [id, call] of this.#pendingWebviewCalls) {
-        if (call.deliveryRequest) {
-          this.#pendingWebviewCalls.delete(id);
-          call.reject(new Error("Conversation socket closed"));
-        }
-      }
-    }
+    const wasConnected = this.#connected;
+    this.#connected = status === "open";
+    if (status === "closed") this.#retireDeliveries();
     if (
-      this.#connected &&
+      wasConnected &&
       status === "closed" &&
       this.#conversationCapability &&
       this.#runtimeRequestedCapability
     ) {
       void this.#callWebview("conversationDisconnected", [], () => !this.#connected);
     }
-    this.#connected = status === "open";
     if (status !== "open") return;
     this.#resolveBootstrap();
     if (!this.#everOpened) {
@@ -146,7 +144,9 @@ export class RemoteHost {
         "conversationResyncRequired",
         [{}],
         () => this.#socketGeneration === generation,
-      );
+      ).catch(() => {
+        if (this.#socketGeneration === generation) this.#rpc.forceReconnect();
+      });
     }
     void this.#resyncAfterReconnect(generation);
   }
@@ -330,6 +330,11 @@ export class RemoteHost {
     switch (method) {
       case "jsonrpc": {
         const rpcMethod = args[0] as string;
+        if (
+          rpcMethod === "camber/conversation/unsubscribe" &&
+          typeof (args[1] as { subscriptionId?: unknown })?.subscriptionId === "string"
+        )
+          this.#retireDeliveries((args[1] as { subscriptionId: string }).subscriptionId);
         if (rpcMethod.startsWith("camber/conversation/")) {
           return await this.#rpc.callOnOpenSocket(rpcMethod, args[1]);
         }
@@ -350,16 +355,20 @@ export class RemoteHost {
       }
 
       case "ready":
-        this.#resolveWebviewReady();
+        this.#webviewReady = true;
+        for (const call of this.#pendingWebviewCalls.values()) call.dispatch?.();
         return undefined;
 
       // Local browser capabilities.
       case "writeToClipboard":
         await navigator.clipboard.writeText(String(args[0] ?? ""));
         return undefined;
-      case "openExternalURL":
-        window.open(String(args[0]), "_blank", "noopener");
+      case "openExternalURL": {
+        const url = URL.canParse(String(args[0])) ? new URL(String(args[0])) : undefined;
+        if (url && ["https:", "http:", "mailto:"].includes(url.protocol))
+          window.open(url.href, "_blank", "noopener");
         return undefined;
+      }
       case "showInfoMessage":
         console.info("camber:", args[0]);
         return undefined;
@@ -434,33 +443,71 @@ export class RemoteHost {
     }
   };
 
+  #retireDeliveries(subscriptionId?: string) {
+    for (const [id, call] of this.#pendingWebviewCalls) {
+      if (
+        call.subscriptionId !== undefined &&
+        (subscriptionId === undefined || call.subscriptionId === subscriptionId)
+      ) {
+        this.#pendingWebviewCalls.delete(id);
+        call.reject(new Error("Conversation delivery retired"));
+      }
+    }
+  }
+
   async #callWebview(
     command: string,
     payload: unknown[],
     isCurrent?: () => boolean,
-    deliveryRequest = false,
+    subscriptionId?: string,
   ): Promise<unknown> {
-    await this.#webviewReady;
-    if (isCurrent && !isCurrent()) return undefined;
-    return await new Promise((resolve, reject) => {
-      const requestId = crypto.randomUUID();
-      this.#pendingWebviewCalls.set(requestId, { resolve, reject, deliveryRequest });
-      // The shared WebviewRPCServer routes {command, payload, requestId}
-      // envelopes; it only ever reads `event.data`.
-      const event = new MessageEvent("message", { data: { command, payload, requestId } });
-      for (const listener of this.#webviewListeners) {
-        if (typeof listener === "function") {
-          listener(event);
-        } else {
-          listener.handleEvent(event);
-        }
-      }
-    });
+    const requestId = crypto.randomUUID();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await new Promise((resolve, reject) => {
+        const call: PendingWebviewCall = {
+          resolve,
+          reject,
+          subscriptionId,
+          dispatch: () => {
+            delete call.dispatch;
+            if (isCurrent && !isCurrent()) {
+              resolve(undefined);
+              return;
+            }
+            const event = new MessageEvent("message", { data: { command, payload, requestId } });
+            try {
+              for (const listener of this.#webviewListeners) {
+                if (typeof listener === "function") listener(event);
+                else listener.handleEvent(event);
+              }
+            } catch (error) {
+              reject(error);
+            }
+          },
+        };
+        this.#pendingWebviewCalls.set(requestId, call);
+        if (command === "conversationResyncRequired")
+          timer = setTimeout(() => reject(new Error("Conversation resync timed out")), 12_000);
+        if (this.#webviewReady) call.dispatch?.();
+      });
+    } finally {
+      clearTimeout(timer);
+      this.#pendingWebviewCalls.delete(requestId);
+    }
   }
 
   #dispatchHelperNotification(method: string, params: unknown, isCurrent: () => boolean): void {
     // Terminal output and conversation streams are scoped to the current socket.
     if (!isCurrent()) return;
+    if (method === "camber/primary/resync") {
+      const id = (params as { subscriptionId?: unknown } | null)?.subscriptionId;
+      this.#retireDeliveries(typeof id === "string" ? id : undefined);
+      void this.#callWebview("conversationResyncRequired", [params], isCurrent).catch(() => {
+        if (isCurrent()) this.#rpc.forceReconnect();
+      });
+      return;
+    }
     switch (method) {
       case OWNED_DELIVERY_METHOD:
         if (this.#conversationCapability) {

@@ -1,5 +1,5 @@
 //! Owned protocol negotiation and per-window stream delivery.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -25,13 +25,24 @@ fn valid_store_id(id: &str) -> bool {
 
 pub(super) struct Windows<T> {
     by_label: HashMap<String, (String, Option<T>)>,
-    pending: HashMap<u64, (String, oneshot::Sender<usize>)>,
+    watched: HashSet<String>,
+    pending: HashMap<u64, Pending>,
+}
+
+struct Pending {
+    endpoint: String,
+    request: Value,
+    subscription: Option<String>,
+    control: bool,
+    reads: Option<super::BatchReads>,
+    ack: oneshot::Sender<usize>,
 }
 
 impl<T> Default for Windows<T> {
     fn default() -> Self {
         Self {
             by_label: HashMap::new(),
+            watched: HashSet::new(),
             pending: HashMap::new(),
         }
     }
@@ -51,6 +62,15 @@ impl<T: Clone> Windows<T> {
         old
     }
 
+    pub(super) fn watch(&mut self, label: &str) -> bool {
+        self.watched.insert(label.to_owned())
+    }
+
+    pub(super) fn destroy(&mut self, label: &str) -> Option<String> {
+        self.watched.remove(label);
+        self.remove(label)
+    }
+
     pub(super) fn bind(&mut self, label: &str, endpoint: &str, target: T) -> bool {
         let Some((id, slot)) = self.by_label.get_mut(label) else {
             return false;
@@ -64,7 +84,7 @@ impl<T: Clone> Windows<T> {
 
     pub(super) fn remove(&mut self, label: &str) -> Option<String> {
         let (old, _) = self.by_label.remove(label)?;
-        self.pending.retain(|_, (endpoint, _)| endpoint != &old);
+        self.pending.retain(|_, p| p.endpoint != old);
         Some(old)
     }
 
@@ -76,7 +96,7 @@ impl<T: Clone> Windows<T> {
             .0
             .clone();
         let (_, target) = self.by_label.remove(&label)?;
-        self.pending.retain(|_, (id, _)| id != endpoint);
+        self.pending.retain(|_, p| p.endpoint != endpoint);
         target
     }
 
@@ -86,25 +106,78 @@ impl<T: Clone> Windows<T> {
             .is_some_and(|(id, _)| id == endpoint)
     }
 
+    #[cfg(test)]
     pub(super) fn begin(
         &mut self,
         endpoint: &str,
         batch: u64,
     ) -> Option<(T, oneshot::Receiver<usize>)> {
+        self.begin_delivery(endpoint, batch, Value::Null, None, false, None)
+    }
+
+    pub(super) fn begin_delivery(
+        &mut self,
+        endpoint: &str,
+        batch: u64,
+        request: Value,
+        subscription: Option<String>,
+        control: bool,
+        reads: Option<super::BatchReads>,
+    ) -> Option<(T, oneshot::Receiver<usize>)> {
         let (_, target) = self.by_label.values().find(|(id, _)| id == endpoint)?;
+        // Scoped resets need independent, bounded capacity under data backpressure.
         if self
             .pending
             .values()
-            .filter(|(id, _)| id == endpoint)
+            .filter(|p| p.endpoint == endpoint && p.control == control)
             .count()
             >= super::HELPER_NOTIFICATION_QUEUE_CAPACITY
         {
             return None;
         }
         let target = target.as_ref()?.clone();
-        let (tx, rx) = oneshot::channel();
-        self.pending.insert(batch, (endpoint.to_owned(), tx));
+        let (ack, rx) = oneshot::channel();
+        self.pending.insert(
+            batch,
+            Pending {
+                endpoint: endpoint.to_owned(),
+                request,
+                subscription,
+                control,
+                reads,
+                ack,
+            },
+        );
         Some((target, rx))
+    }
+
+    pub(super) fn cancel_request(&mut self, id: &Value) {
+        self.pending.retain(|_, p| &p.request != id);
+    }
+
+    pub(super) fn stop(&mut self, endpoint: &str, subscription: &str) {
+        self.pending.retain(|_, p| {
+            p.endpoint != endpoint || p.subscription.as_deref() != Some(subscription)
+        });
+    }
+
+    pub(super) fn start_read(&mut self, endpoint: &str, params: &Value) -> Vec<u64> {
+        self.pending
+            .iter_mut()
+            .filter_map(|(id, p)| {
+                (p.endpoint == endpoint
+                    && p.reads.as_mut().is_some_and(|reads| reads.start(params)))
+                .then_some(*id)
+            })
+            .collect()
+    }
+
+    pub(super) fn finish_read(&mut self, ids: Vec<u64>) {
+        for id in ids {
+            if let Some(reads) = self.pending.get_mut(&id).and_then(|p| p.reads.as_mut()) {
+                reads.finish();
+            }
+        }
     }
 
     pub(super) fn ack(&mut self, label: &str, endpoint: &str, batch: u64, applied: usize) {
@@ -112,10 +185,10 @@ impl<T: Clone> Windows<T> {
             && self
                 .pending
                 .get(&batch)
-                .is_some_and(|(id, _)| id == endpoint)
+                .is_some_and(|p| p.endpoint == endpoint)
         {
-            if let Some((_, tx)) = self.pending.remove(&batch) {
-                let _ = tx.send(applied);
+            if let Some(p) = self.pending.remove(&batch) {
+                let _ = p.ack.send(applied);
             }
         }
     }
