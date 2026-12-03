@@ -116,6 +116,30 @@ describe("DesktopSplitsPane subagent tabs", () => {
     );
   });
 
+  it("returns keyboard focus to the file viewer after switching conversations", async () => {
+    const previous = get(appState);
+    try {
+      appState.set({ ...previous, isEditorFocused: true });
+      const view = render(Harness, {
+        props: { events: [], splitsCache: new DesktopSplitsCache() },
+      });
+      window.dispatchEvent(
+        new CustomEvent("camber:desktop-open-file-tab", {
+          detail: { path: "/workspace/main.ts" },
+        }),
+      );
+      const viewer = await screen.findByText("/workspace/main.ts");
+      viewer.focus();
+      expect(viewer).toHaveFocus();
+      await view.rerender({ layoutKey: "another-conversation" });
+      await waitFor(() => expect(screen.queryByText("/workspace/main.ts")).toBeNull());
+      await view.rerender({ layoutKey: "conversation-test" });
+      await waitFor(() => expect(screen.getByText("/workspace/main.ts")).toHaveFocus());
+    } finally {
+      appState.set(previous);
+    }
+  });
+
   it("creates, deduplicates, updates, closes, and reopens a Claude transcript tab", async () => {
     const splitsCache = new DesktopSplitsCache();
     const view = render(Harness, {

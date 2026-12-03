@@ -14,6 +14,7 @@ import { webviewCommandForHelperNotification } from "@camber/rpc/assistant";
 import { recoverSession, type SessionRecovery } from "./deviceSession";
 import {
   OWNED_DELIVERY_METHOD,
+  negotiateSubscription,
   readOwnedConversationCapability,
   type OwnedConversationCapability,
 } from "./ownedStream";
@@ -336,7 +337,12 @@ export class RemoteHost {
         )
           this.#retireDeliveries((args[1] as { subscriptionId: string }).subscriptionId);
         if (rpcMethod.startsWith("camber/conversation/")) {
-          return await this.#rpc.callOnOpenSocket(rpcMethod, args[1]);
+          return await this.#rpc.callOnOpenSocket(
+            rpcMethod,
+            rpcMethod === "camber/conversation/subscribeV2"
+              ? negotiateSubscription(args[1], this.#conversationCapability)
+              : args[1],
+          );
         }
         if (rpcMethod.startsWith("camber/acp/session/"))
           throw new Error("Use conversation protocol v2");

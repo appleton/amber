@@ -7,6 +7,8 @@ export interface OwnedConversationCapability {
   batchDelivery?: boolean;
   turnPaging?: boolean;
   packedTail?: boolean;
+  pagedHistory?: boolean;
+  deferSettledTools?: boolean;
   boundedTail?: boolean;
   mode: "owned";
   storeId: string;
@@ -28,6 +30,9 @@ export function readOwnedConversationCapability(value: unknown): OwnedConversati
       protocolVersion: 2,
       mode: "owned",
       storeId: value.storeId,
+      ...("pagedHistory" in value && value.pagedHistory === true && { pagedHistory: true }),
+      ...("deferSettledTools" in value &&
+        value.deferSettledTools === true && { deferSettledTools: true }),
       ...("packedTail" in value && value.packedTail === true && { packedTail: true }),
       ...("boundedTail" in value && value.boundedTail === true && { boundedTail: true }),
       ...("turnPaging" in value && value.turnPaging === true && { turnPaging: true }),
@@ -39,4 +44,17 @@ export function readOwnedConversationCapability(value: unknown): OwnedConversati
     message: "Reload with a compatible conversation client",
     data: { reason: "UNSUPPORTED_VERSION" },
   });
+}
+
+// Old helpers validate request shapes strictly. Intersect the mounted client's
+// opt-ins with the capabilities of the currently connected helper.
+export function negotiateSubscription(
+  params: unknown,
+  capability: Pick<OwnedConversationCapability, "pagedHistory" | "deferSettledTools"> | undefined,
+) {
+  if (!params || typeof params !== "object") return params;
+  const request = { ...params } as Record<string, unknown>;
+  if (!capability?.pagedHistory) delete request.pagedHistory;
+  if (!capability?.deferSettledTools) delete request.deferSettledTools;
+  return request;
 }

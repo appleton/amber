@@ -12,7 +12,7 @@ export function installExternalLinkHandler(
     if (event.defaultPrevented) return;
     if (event.button !== (event.type === "auxclick" ? 1 : 0)) return;
     if (!(event.target instanceof Element)) return;
-    const anchor = event.target.closest("a[href]");
+    const anchor = event.target.closest("a[*|href]");
     if (!anchor) return;
 
     // The webview is an app surface; all link navigation goes through an

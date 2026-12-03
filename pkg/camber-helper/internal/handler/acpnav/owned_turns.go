@@ -295,6 +295,15 @@ func (s *Server) ReadInitialTurns(ctx context.Context, p methods.ConversationRea
 		return out, err
 	}
 	c := turnCursor{Store: p.StoreID, Conversation: p.ConversationID, End: head}
+	if p.StartSeq != 0 {
+		if p.Cursor != "" || p.StartSeq < 1 {
+			return out, jsonrpc2.ErrInvalidParams
+		}
+		if p.StartSeq > head {
+			return out, ErrOwnedCursorAhead
+		}
+		c.Next = p.StartSeq
+	}
 	if p.Cursor != "" {
 		raw, err := base64.RawURLEncoding.DecodeString(p.Cursor)
 		if err != nil || json.Unmarshal(raw, &c) != nil || c.encode() != p.Cursor || c.Store != p.StoreID || c.Conversation != p.ConversationID || c.End < 1 || c.End > head || c.Next < 0 || c.Next > c.End {
@@ -304,7 +313,7 @@ func (s *Server) ReadInitialTurns(ctx context.Context, p methods.ConversationRea
 	out.ThroughSeq = c.End
 	var excerptFrom int64
 	if c.Next == 0 {
-		first, boundary, err := t.turnBoundary(c.End, p.Turns, bounded, bounded && pack, &excerptFrom)
+		first, boundary, err := t.turnBoundary(c.End, p.Turns, bounded, p.DeferSettledTools || (!p.PagedHistory && bounded && pack), p.PagedHistory, &excerptFrom)
 		if err != nil {
 			return out, err
 		}
@@ -418,7 +427,7 @@ func (t *OwnedTx) packTurnWindow(first, end int64, boundary []methods.Conversati
 // Reuse original sequence numbers so approval resolutions and payload reads
 // are identical to forward replay. When a prefix cannot be represented in a
 // small snapshot, serve it through the normal byte-bounded slices.
-func (t *OwnedTx) turnBoundary(end int64, turns int, bounded, deferPastTools bool, excerptFrom *int64) (int64, []methods.ConversationEventV2, error) {
+func (t *OwnedTx) turnBoundary(end int64, turns int, bounded, deferPastTools, pagedHistory bool, excerptFrom *int64) (int64, []methods.ConversationEventV2, error) {
 	// A peer may still be running the previous writer.
 	var installed bool
 	err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='owned_turn_backfill')`).Scan(&installed)
@@ -498,10 +507,21 @@ func (t *OwnedTx) turnBoundary(end int64, turns int, bounded, deferPastTools boo
 		return 0, nil, err
 	}
 
+	// An unfinished replacement still needs the prior projection for display.
+	// Once promoted, modern clients can cross the bind but must replay the
+	// staging interval as a unit. Legacy clients can only start after promotion.
+	var promotion int64
+	if rebind > 0 {
+		err = t.tx.QueryRowContext(t.ctx, `SELECT coalesce(min(seq),0) FROM conversation_events INDEXED BY owned_turn_seq
+ WHERE conversation_id=? AND seq>? AND seq<=? AND `+structuralPredicate+` AND kind IN ('importCompleted','historyRebased')`, t.id, rebind, end).Scan(&promotion)
+		if err != nil || promotion == 0 {
+			return 1, nil, err
+		}
+	}
 	// Resolve transitive dependencies. Widening for one tool can expose
 	// another tool update whose creation is still outside the window.
 	for first > 1 {
-		// The packed-tail reader keeps updates for tools on older pages.
+		// A deferring reader keeps updates for tools on older pages.
 		// Prepend applies those patches to the original tool. Continue to
 		// include compactions and subagent roots needed to group child rows.
 		var settled int64
@@ -555,16 +575,25 @@ func (t *OwnedTx) turnBoundary(end int64, turns int, bounded, deferPastTools boo
 			return 0, nil, err
 		}
 		if !crossing.Valid {
-			var needsReplay bool
-			err = t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM conversation_events INDEXED BY owned_turn_seq
- WHERE conversation_id=?1 AND seq BETWEEN ?2 AND ?3 AND `+structuralPredicate+` AND kind IN ('legacyLeg','historyRebased'))
- OR (?4>0 AND NOT EXISTS(SELECT 1 FROM conversation_events INDEXED BY owned_turn_seq WHERE conversation_id=?1 AND seq>?4 AND seq<?2
- AND `+structuralPredicate+` AND kind IN ('importCompleted','historyRebased')))`, t.id, first, end, rebind).Scan(&needsReplay)
-			if err != nil || needsReplay {
-				return 1, nil, err
+			seedFrom := rebind
+			if !pagedHistory {
+				var frozen bool
+				err = t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM conversation_events INDEXED BY owned_turn_seq
+ WHERE conversation_id=? AND seq BETWEEN ? AND ? AND `+structuralPredicate+` AND kind IN ('legacyLeg','historyRebased'))`, t.id, first, end).Scan(&frozen)
+				if err != nil || frozen || promotion >= first {
+					return 1, nil, err
+				}
+			} else if rebind > 0 && first <= promotion {
+				if first > rebind {
+					first = rebind
+					continue
+				}
+				seedFrom, err = t.lastRebind(first - 1)
+				if err != nil {
+					return 0, nil, err
+				}
 			}
-
-			cut, boundary, err := t.turnBoundaryState(first, rebind)
+			cut, boundary, err := t.turnBoundaryState(first, seedFrom)
 			if err != nil || cut == first || cut <= 1 {
 				return cut, boundary, err
 			}

@@ -32,14 +32,23 @@
   import DesktopSplitsPane from "./DesktopSplitsPane.svelte";
   import type { DesktopSplitsCache } from "./desktopSplitsCache";
 
+  import FileViewer from "./DesktopSplitsPane.file.mock.svelte";
+
   interface Props {
+    layoutKey?: string;
     title?: string;
     showFiles?: boolean;
     events: SessionEvent[];
     splitsCache: DesktopSplitsCache;
   }
 
-  let { events, splitsCache, title, showFiles = false }: Props = $props();
+  let {
+    events,
+    splitsCache,
+    title,
+    showFiles = false,
+    layoutKey = "conversation-test",
+  }: Props = $props();
   const session = {
     sessionId: "session-test",
     conversationId: "conversation-test",
@@ -113,7 +122,8 @@
       <ClipboardProvider onWrite={vi.fn()}>
         <DisplayProvider>
           <DesktopSplitsPane
-            layoutKey="conversation-test"
+            {layoutKey}
+            desktopFileViewerPanel={FileViewer}
             {splitsCache}
             rightSidebarVisible={showFiles}
             terminalWorktreePath="/workspace"

@@ -111,6 +111,132 @@ describe("owned repository and pane", () => {
     f.repo.dispose();
   });
 
+  it.each(["handoff", "replacement"])(
+    "pages across a %s without appending the superseded transcript",
+    async (kind) => {
+      const f = fixture();
+      f.port.turnPaging = true;
+      f.append("sessionBound", f.binding);
+      f.message("old", "superseded");
+      const leg = (ordinal: number) => ({
+        handoffId: "leg" + ordinal,
+        ordinal,
+        schemaVersion: 1,
+        source: f.binding,
+        target: f.binding,
+        turns: [],
+        events: [
+          {
+            eventKind: "agent_message",
+            messageId: "f" + ordinal,
+            content: [{ type: "text", text: "frozen " + ordinal }],
+          },
+        ],
+      });
+      f.append("legacyLeg", leg(1));
+      f.message("middle", "old leg");
+      if (kind === "handoff") f.append("legacyLeg", leg(2));
+      else {
+        f.append("sessionBound", f.binding);
+        f.message("replacement", "replacement");
+        f.append("historyRebased", {
+          previousRevision: 1,
+          revision: 2,
+          activeLegId: f.binding.legId,
+          stagedReplayRange: null,
+          legacyLegs: [leg(2)],
+        });
+      }
+      f.message("current", "current");
+      const subscribe = f.methods.subscribeV2.getMockImplementation()!;
+      const full = await subscribe({
+        subscriptionId: "snapshot",
+        conversationId: "a",
+        storeId: "store",
+        afterSeq: 0,
+      });
+      const complete = fixture();
+      complete.methods.subscribeV2.mockImplementationOnce(async (p) => ({
+        ...full,
+        subscriptionId: p.subscriptionId,
+      }));
+      const oracle = (await complete.open())!;
+      f.methods.subscribeV2.mockImplementationOnce(
+        async (p) =>
+          ({
+            ...full,
+            subscriptionId: p.subscriptionId,
+            pagedHistory: true,
+            firstSeq: 5,
+            previousCursor: "prev",
+            boundary: [full.events[0]!, { ...full.events[2]!, data: { ...leg(1), events: [] } }],
+            events: full.events.slice(4),
+          }) as ConversationSubscriptionV2,
+      );
+      f.methods.readTurns = vi.fn(async () => ({
+        firstSeq: 1,
+        throughSeq: 4,
+        events: full.events.slice(0, 4),
+      }));
+      const paged = (await f.open())!;
+      const frozenIndex = () =>
+        paged.events.findIndex(
+          (event) => event.eventKind === "agent_message" && event.messageId === "f2",
+        );
+      expect(frozenIndex()).toBeGreaterThanOrEqual(0);
+      const anchor = paged.eventRowId(frozenIndex());
+      await paged.loadOlder();
+      expect(paged.eventRowId(frozenIndex())).toBe(anchor);
+      expect(f.methods.subscribeV2).toHaveBeenCalledTimes(1);
+      expect(paged.events).toEqual(oracle.events);
+      expect(paged.turns).toEqual(oracle.turns);
+      f.repo.dispose();
+      complete.repo.dispose();
+    },
+  );
+
+  it("reads a continuation by absolute sequence without allocating a subscription", async () => {
+    const f = fixture();
+    f.port.turnPaging = true;
+    f.append("sessionBound", f.binding);
+    const chunk = (text: string) =>
+      f.append("acp", {
+        method: "session/update",
+        params: {
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            messageId: "id",
+            content: { type: "text", text },
+          },
+        },
+      });
+    chunk("first");
+    chunk("s".repeat(65536));
+    const subscribe = f.methods.subscribeV2.getMockImplementation()!;
+    f.methods.subscribeV2.mockImplementationOnce(async (p) => {
+      const full = await subscribe(p);
+      f.methods.readTurns = vi.fn(async (request) =>
+        request.startSeq
+          ? { firstSeq: 3, throughSeq: 3, events: full.events.slice(2) }
+          : { firstSeq: 1, throughSeq: 2, events: full.events.slice(0, 2) },
+      );
+      return {
+        ...full,
+        pagedHistory: true,
+        firstSeq: 3,
+        previousCursor: "prev",
+        boundary: [full.events[0]!],
+        events: full.events.slice(2),
+      };
+    });
+    const session = (await f.open())!;
+    await session.loadOlder();
+    expect(f.methods.readTurns).toHaveBeenCalledWith(expect.objectContaining({ startSeq: 3 }));
+    expect(f.methods.subscribeV2).toHaveBeenCalledTimes(1);
+    expect(session.events).toMatchObject([{ content: [{ text: "first" + "s".repeat(65536) }] }]);
+    f.repo.dispose();
+  });
+
   it("discards an in-flight older page when a live import promotes a replacement leg", async () => {
     const f = fixture();
     f.port.turnPaging = true;
@@ -1581,6 +1707,11 @@ it("replays the entire unacknowledged batch if the subscription changes during h
   vi.stubGlobal("crypto", webcrypto);
   const f = fixture();
   try {
+    const subscribe = f.methods.subscribeV2.getMockImplementation()!;
+    f.methods.subscribeV2.mockImplementation(async (p) => ({
+      ...(await subscribe(p)),
+      pagedHistory: true,
+    }));
     const session = (await f.open())!;
     const [apply] = f.listeners;
     const { subscriptionId } = f.methods.subscribeV2.mock.calls[0]![0];
@@ -1604,6 +1735,7 @@ it("replays the entire unacknowledged batch if the subscription changes during h
     });
     const old = apply!({ subscriptionId, events: page.events });
     await vi.waitFor(() => expect(f.methods.readPayload).toHaveBeenCalledOnce());
+    expect(f.methods.readPayload).toHaveBeenCalledWith(expect.objectContaining({ subscriptionId }));
     expect(session.stream.cursor).toBe(0);
     await session.stream.connect();
     expect(f.methods.subscribeV2.mock.lastCall?.[0].afterSeq).toBe(0);

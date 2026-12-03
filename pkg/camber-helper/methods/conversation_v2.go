@@ -51,24 +51,29 @@ const (
 
 // ConversationCapability is advertised only by an enabled v2 instance.
 type ConversationCapability struct {
-	PackedTail      bool   `json:"packedTail,omitempty"`
-	BoundedTail     bool   `json:"boundedTail,omitempty"`
-	TurnPaging      bool   `json:"turnPaging,omitempty"`
-	BatchDelivery   bool   `json:"batchDelivery,omitempty"`
-	ProtocolVersion int    `json:"protocolVersion" enum:"2"`
-	StoreID         string `json:"storeId" format:"uuid"`
-	Mode            string `json:"mode" enum:"owned"`
+	// PagedHistory supports leg-aware prepend, absolute source reads and subscription-scoped hydration.
+	PagedHistory      bool   `json:"pagedHistory,omitempty"`
+	DeferSettledTools bool   `json:"deferSettledTools,omitempty"`
+	PackedTail        bool   `json:"packedTail,omitempty"`
+	BoundedTail       bool   `json:"boundedTail,omitempty"`
+	TurnPaging        bool   `json:"turnPaging,omitempty"`
+	BatchDelivery     bool   `json:"batchDelivery,omitempty"`
+	ProtocolVersion   int    `json:"protocolVersion" enum:"2"`
+	StoreID           string `json:"storeId" format:"uuid"`
+	Mode              string `json:"mode" enum:"owned"`
 }
 
 func NewConversationCapability(storeID string) ConversationCapability {
 	return ConversationCapability{
-		ProtocolVersion: ConversationProtocolVersion,
-		BatchDelivery:   true,
-		TurnPaging:      true,
-		BoundedTail:     true,
-		PackedTail:      true,
-		StoreID:         storeID,
-		Mode:            ConversationModeOwned,
+		PagedHistory:      true,
+		DeferSettledTools: true,
+		ProtocolVersion:   ConversationProtocolVersion,
+		BatchDelivery:     true,
+		TurnPaging:        true,
+		BoundedTail:       true,
+		PackedTail:        true,
+		StoreID:           storeID,
+		Mode:              ConversationModeOwned,
 	}
 }
 
@@ -132,31 +137,38 @@ type ConversationOpenResult struct {
 
 // Cursor is absent on open. PreviousCursor selects an older window; NextCursor
 // continues the current immutable window at the next bounded transport slice.
+// StartSeq selects a bounded source slice directly and excludes Cursor.
 type ConversationReadTurns struct {
-	ConversationID string `json:"conversationId" minLength:"1"`
-	StoreID        string `json:"storeId" format:"uuid"`
-	Turns          int    `json:"turns" minimum:"1" maximum:"100"`
-	Cursor         string `json:"cursor,omitempty" maxLength:"4096"`
+	StartSeq          int64  `json:"startSeq,omitempty" minimum:"1" maximum:"9007199254740991"`
+	PagedHistory      bool   `json:"pagedHistory,omitempty"`
+	DeferSettledTools bool   `json:"deferSettledTools,omitempty"`
+	ConversationID    string `json:"conversationId" minLength:"1"`
+	StoreID           string `json:"storeId" format:"uuid"`
+	Turns             int    `json:"turns" minimum:"1" maximum:"100"`
+	Cursor            string `json:"cursor,omitempty" maxLength:"4096"`
 }
 type ConversationTurnPage struct {
 	FirstSeq       int64                 `json:"firstSeq"`
 	ThroughSeq     int64                 `json:"throughSeq"`
-	Boundary       []ConversationEventV2 `json:"boundary,omitempty"`
+	Boundary       []ConversationEventV2 `json:"boundary,omitempty" nullable:"true"`
 	Events         []ConversationEventV2 `json:"events" nullable:"false"`
 	PreviousCursor string                `json:"previousCursor,omitempty"`
 	NextCursor     string                `json:"nextCursor,omitempty"`
 }
 
 type ConversationSubscribeV2 struct {
-	PackedTail    bool `json:"packedTail,omitempty"`
-	BoundedTail   bool `json:"boundedTail,omitempty"`
-	TailTurns     int  `json:"tailTurns,omitempty" minimum:"1" maximum:"100"`
-	BatchDelivery bool `json:"batchDelivery,omitempty"`
+	PagedHistory      bool `json:"pagedHistory,omitempty"`
+	DeferSettledTools bool `json:"deferSettledTools,omitempty"`
+	PackedTail        bool `json:"packedTail,omitempty"`
+	BoundedTail       bool `json:"boundedTail,omitempty"`
+	TailTurns         int  `json:"tailTurns,omitempty" minimum:"1" maximum:"100"`
+	BatchDelivery     bool `json:"batchDelivery,omitempty"`
 	ConversationSubscribe
 	StoreID string `json:"storeId" format:"uuid"`
 }
 
 type ConversationSubscriptionV2 struct {
+	PagedHistory bool `json:"pagedHistory,omitempty"`
 	// Gzip-compressed JSON event array, base64 on the wire. Mutually exclusive with Events.
 	PackedEvents   []byte                `json:"packedEvents,omitempty"`
 	TailPreview    []ConversationEventV2 `json:"tailPreview,omitempty"`
@@ -344,6 +356,7 @@ type ConversationMCPChange struct {
 }
 
 type ConversationReadPayload struct {
+	SubscriptionID string  `json:"subscriptionId,omitempty" format:"uuid"`
 	ConversationID string  `json:"conversationId" minLength:"1"`
 	EventSeq       *int64  `json:"eventSeq,omitempty" minimum:"1" maximum:"9007199254740991"`
 	UploadHandle   *string `json:"uploadHandle,omitempty" minLength:"1"`

@@ -18,6 +18,7 @@ import type {
   UpsertSecretParams,
 } from "@camber/helperapi/schemas";
 import { getUnknownErrorMessage } from "@camber/lib/errors";
+import { negotiateSubscription } from "@camber/remote-client";
 import {
   INFO_MESSAGE_EVENT,
   InfoMessageType,
@@ -335,6 +336,8 @@ interface PrimaryConversationBridge {
     batchDelivery?: boolean;
     turnPaging?: boolean;
     packedTail?: boolean;
+    pagedHistory?: boolean;
+    deferSettledTools?: boolean;
     boundedTail?: boolean;
     protocolVersion: 2;
     storeId: string;
@@ -1189,7 +1192,14 @@ async function helperJsonRpc(method: string, params: object): Promise<unknown> {
         typeof params.subscriptionId === "string"
       )
         retireDeliveries(params.subscriptionId);
-      return await invoke("helper_jsonrpc", { method, params, endpoint: bridge.endpoint });
+      return await invoke("helper_jsonrpc", {
+        method,
+        params:
+          method === "camber/conversation/subscribeV2"
+            ? negotiateSubscription(params, bridge.capability)
+            : params,
+        endpoint: bridge.endpoint,
+      });
     }
     return await invoke("helper_jsonrpc", { method, params });
   } catch (error) {

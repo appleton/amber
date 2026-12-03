@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { OWNED_DELIVERY_METHOD } from "./ownedStream";
+import {
+  OWNED_DELIVERY_METHOD,
+  negotiateSubscription,
+  readOwnedConversationCapability,
+} from "./ownedStream";
 import { RemoteHost, type RemoteHostCallbacks } from "./remoteHost";
 import { CONNECTION_LOST_MESSAGE } from "./wsRpc";
 
@@ -193,4 +197,20 @@ describe("RemoteHost owned WebSocket transport", () => {
       );
     },
   );
+});
+
+it("intersects paging opt-ins with the connected helper's capabilities", () => {
+  const request = { pagedHistory: true, deferSettledTools: true, tailTurns: 20 };
+  expect(negotiateSubscription(request, readOwnedConversationCapability(capability))).toEqual({
+    tailTurns: 20,
+  });
+  expect(
+    negotiateSubscription(
+      request,
+      readOwnedConversationCapability({ ...capability, deferSettledTools: true }),
+    ),
+  ).toEqual({ tailTurns: 20, deferSettledTools: true });
+  expect(
+    negotiateSubscription(request, readOwnedConversationCapability({ ...capability, ...request })),
+  ).toEqual(request);
 });

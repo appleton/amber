@@ -647,6 +647,14 @@ export const camberConversationReadPayload = async (
     conversationReadPayload,
   );
 };
+export const camberConversationReadTurns = async (
+  conversationReadTurns: NonReadonly<ConversationReadTurns>,
+): Promise<ConversationTurnPage> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/conversation/readTurns"),
+    conversationReadTurns,
+  );
+};
 export const camberConversationRename = async (
   conversationRename: NonReadonly<ConversationRename>,
 ): Promise<ConversationAck> => {
@@ -715,14 +723,6 @@ export const camberConversationSubscribe = async (
   return await runtime.jsonrpcCall(
     toJsonrpcMethod("/camber/conversation/subscribe"),
     conversationSubscribe,
-  );
-};
-export const camberConversationReadTurns = async (
-  conversationReadTurns: NonReadonly<ConversationReadTurns>,
-): Promise<ConversationTurnPage> => {
-  return await runtime.jsonrpcCall(
-    toJsonrpcMethod("/camber/conversation/readTurns"),
-    conversationReadTurns,
   );
 };
 export const camberConversationSubscribeV2 = async (

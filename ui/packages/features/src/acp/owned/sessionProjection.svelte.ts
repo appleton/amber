@@ -111,6 +111,15 @@ export class SessionProjection {
   materializer = new TurnMaterializer("complete");
   private prefix = materializeConversationHistory({});
   private legs = new Map<string, ConversationLegacyLeg>();
+  // Only full rows read after the seed are authoritative when an older page
+  // supplies the bodies of frozen legs. Rebase replaces the entire leg list.
+  private fullLegs = new Set<string>();
+  private replacedLegs = false;
+  private replacedTranscript = false;
+  private replacedProjection = false;
+  markReplacement() {
+    this.replacedProjection = true;
+  }
   private seen = new Set<string>();
   private fallbackGoal = false;
   private importedLeg = false;
@@ -155,6 +164,8 @@ export class SessionProjection {
       ...this.materializer.events.filter((event) => event.eventKind === "compaction"),
     );
     this.materializer.discardBoundaryEvents();
+    this.fullLegs.clear();
+    this.replacedLegs = this.replacedTranscript = false;
   }
   prependedEvents = $state(0);
   private rowIds: number[] = [];
@@ -164,13 +175,45 @@ export class SessionProjection {
     return this.rowIds[index] ?? this.nextRowId + index - this.rowIds.length;
   }
   *prependFromSources(older: SessionProjection): Generator<number, void, ContentBlock> {
-    const destinations = yield* this.materializer.prependFromSources(older.materializer);
-    const oldOffset = this.prefix.events.length;
+    if (this.replacedProjection) return;
+    const destinations = this.replacedTranscript
+      ? this.materializer.events.map((_, index) => index)
+      : yield* this.materializer.prependFromSources(older.materializer);
+    const oldPrefix = this.prefix.events;
+    const oldOffset = oldPrefix.length;
     const nextRowId =
       this.nextRowId + Math.max(0, oldOffset + destinations.length - this.rowIds.length);
-    const offset = older.prefix.events.length;
+    if (!this.replacedLegs) {
+      for (const id of this.fullLegs) older.legs.set(id, this.legs.get(id)!);
+      if (this.fullLegs.size) older.rebuildPrefix();
+      this.legs = older.legs;
+      this.prefix = older.prefix;
+      this.replacedLegs = older.replacedLegs;
+      for (const id of older.fullLegs) this.fullLegs.add(id);
+    }
+    this.replacedTranscript ||= older.replacedTranscript;
+    this.replacedProjection = older.replacedProjection;
+    const offset = this.prefix.events.length;
     const length = offset + this.materializer.events.length;
     const ids = new Array<number>(length);
+    // Frozen event bodies retain their identity as headers gain their older
+    // contents. Dividers are recreated when materializing the merged legs.
+    let previous = oldOffset - 1;
+    for (let i = offset - 1; i >= 0 && previous >= 0; i--) {
+      const before = oldPrefix[previous]!;
+      const after = this.prefix.events[i]!;
+      if (
+        before === after ||
+        (before.eventKind === "handoff" &&
+          after.eventKind === "handoff" &&
+          before.sourceSessionId === after.sourceSessionId &&
+          before.sourceAgentServer === after.sourceAgentServer &&
+          before.targetAgentServer === after.targetAgentServer &&
+          before.createdAt === after.createdAt)
+      ) {
+        ids[i] = this.eventRowId(previous--);
+      }
+    }
     for (const [index, destination] of destinations.entries()) {
       ids[offset + destination] ??= this.eventRowId(oldOffset + index);
     }
@@ -184,8 +227,6 @@ export class SessionProjection {
     this.prependedEvents++;
     this.partialHistory = older.partialHistory;
     if (!this.partialHistory) this.summaryMetadata = null;
-    this.legs = older.legs;
-    this.prefix = older.prefix;
     for (const id of older.seen) this.seen.add(id);
     this.publish();
   }
@@ -329,6 +370,8 @@ export class SessionProjection {
         this.modes = row.data.modes;
         return;
       case "legacyLeg":
+        this.replacedTranscript = true;
+        this.fullLegs.add(row.data.handoffId);
         this.legs.set(row.data.handoffId, row.data);
         this.rebuildPrefix();
         m.reset();
@@ -336,6 +379,8 @@ export class SessionProjection {
         this.publish();
         return;
       case "historyRebased":
+        this.replacedLegs = true;
+        this.fullLegs.clear();
         this.legs = new Map(row.data.legacyLegs.map((l) => [l.handoffId, l]));
         this.rebuildPrefix();
         this.publish();

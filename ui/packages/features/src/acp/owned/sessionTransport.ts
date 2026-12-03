@@ -66,6 +66,7 @@ export async function hydratePayload(
   conversationId: string,
   eventSeq: number,
   ref: ConversationPayloadReference,
+  subscriptionId?: string,
 ): Promise<unknown> {
   if (
     !Number.isSafeInteger(ref.size) ||
@@ -88,7 +89,13 @@ export async function hydratePayload(
     const length = Math.min(chunkSize, bytes.length - offset);
     const started = performance.now();
     const page = await port.methods
-      .readPayload({ conversationId, eventSeq, offset, length })
+      .readPayload({
+        conversationId,
+        eventSeq,
+        offset,
+        length,
+        ...(subscriptionId && { subscriptionId }),
+      })
       .catch((error) => {
         if (
           ownedErrorReason(error) === "NOT_FOUND" ||

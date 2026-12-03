@@ -1633,7 +1633,7 @@ EOF
       loaded.set(true);
       await waitFor(() => expect(check).toHaveBeenCalled());
       await waitFor(
-        () => expect(container.querySelector(".markdown[aria-busy=true]")).toBeVisible(),
+        () => expect(container.querySelector(".markdown[data-markdown-pending]")).toBeVisible(),
         { timeout: 2000 },
       );
     } finally {

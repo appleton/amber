@@ -12,6 +12,13 @@ export interface ConversationReadTurns {
   conversationId: string;
   /** @maxLength 4096 */
   cursor?: string;
+  deferSettledTools?: boolean;
+  pagedHistory?: boolean;
+  /**
+   * @minimum 1
+   * @maximum 9007199254740991
+   */
+  startSeq?: number;
   storeId: string;
   /**
    * @minimum 1

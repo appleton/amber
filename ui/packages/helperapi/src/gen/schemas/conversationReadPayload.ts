@@ -25,6 +25,7 @@ export interface ConversationReadPayload {
    * @maximum 9007199254740991
    */
   offset: number;
+  subscriptionId?: string;
   /** @minLength 1 */
   uploadHandle?: string;
 }

@@ -19,6 +19,7 @@ export interface ConversationSubscriptionV2 {
    */
   headSeq: number;
   packedEvents?: string;
+  pagedHistory?: boolean;
   previousCursor?: string;
   /**
    * @minimum 0

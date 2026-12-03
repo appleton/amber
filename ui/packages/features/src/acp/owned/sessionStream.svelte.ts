@@ -23,6 +23,7 @@ export class SessionStream {
   get publishedHead() {
     return this.cursor > 0 && this.cursor >= this.#head && !this.loadingHistory && !this.error;
   }
+  pagedHistory = false;
   private previous = "";
   private firstSeq = 1;
   get historyStart() {
@@ -119,9 +120,11 @@ export class SessionStream {
         storeId: store,
         subscriptionId,
         afterSeq: this.cursor,
+        pagedHistory: true,
         ...(!this.cursor &&
           this.port.turnPaging && {
             tailTurns: 20,
+            deferSettledTools: true,
             ...(this.port.boundedTail && {
               boundedTail: true,
               ...(this.port.packedTail &&
@@ -144,6 +147,7 @@ export class SessionStream {
         page.events.length > 128
       )
         throw new Error("Invalid subscription page");
+      this.pagedHistory = page.pagedHistory === true;
       let events = page.events;
       if (page.packedEvents) {
         if (
@@ -218,6 +222,7 @@ export class SessionStream {
       conversationId: this.conversationId,
       storeId: this.port.storeId,
       turns,
+      ...(this.pagedHistory && { pagedHistory: true }),
       cursor,
     });
   }
@@ -376,9 +381,18 @@ export class SessionStream {
     this.previous = previous;
   }
 
-  // Read an absolute ledger position using the initial page of a subscription.
-  // Leave it inactive and release it before reducing or fetching another page.
   private async readSourcePage(seq: number) {
+    if (this.pagedHistory) {
+      const page = await this.port.methods.readTurns({
+        conversationId: this.conversationId,
+        storeId: this.#store,
+        turns: 1,
+        startSeq: seq,
+      });
+      this.checkSlice(page, seq, page.throughSeq);
+      return page.events;
+    }
+    // Older helpers expose fixed-position reads only through an inactive subscription.
     const subscriptionId = crypto.randomUUID();
     const page = await this.port.methods.subscribeV2({
       subscriptionId,
@@ -409,6 +423,7 @@ export class SessionStream {
       this.conversationId,
       event.seq,
       event.data.payloadRef as ConversationPayloadReference,
+      this.pagedHistory ? (this.#id ?? undefined) : undefined,
     ).then((data) => ({ ...event, data }) as ConversationEventV2);
   }
 

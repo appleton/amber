@@ -2401,6 +2401,9 @@ mod tests {
             .start_read("other", &read)
             .is_empty());
         let mut other = read.clone();
+        other["subscriptionId"] = json!("another");
+        assert!(windows.lock().unwrap().start_read("one", &other).is_empty());
+        let mut other = read.clone();
         other["conversationId"] = json!("other");
         assert!(windows.lock().unwrap().start_read("one", &other).is_empty());
         let ids = windows.lock().unwrap().start_read("one", &read);

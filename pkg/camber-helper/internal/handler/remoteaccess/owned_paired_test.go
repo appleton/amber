@@ -625,3 +625,17 @@ func TestPairedBatchWaitsForAvailableSlot(t *testing.T) {
 		assert.Len(t, socket.admittedBatches, 64)
 	})
 }
+
+func TestReadRenewsOnlyItsSubscription(t *testing.T) {
+	row := pairedDelivery("c", 1, methods.ConversationKindUserMessage).Event
+	row.Data = json.RawMessage(`{"payloadRef":{"size":1024}}`)
+	socket := &ownedSocketStream{batches: map[string]*pendingBatch{}}
+	for _, id := range []string{"left", "right"} {
+		socket.batches[id] = newPendingBatch(methods.ConversationBatchV2{SubscriptionID: id, Events: []methods.ConversationEventV2{row}})
+	}
+	raw := json.RawMessage(`{"conversationId":"c","eventSeq":1,"offset":0,"length":100,"subscriptionId":"left"}`)
+	socket.payloadRead(&raw, false)
+	socket.payloadRead(&raw, true)
+	assert.EqualValues(t, 100, socket.batches["left"].payloads[1].readThrough)
+	assert.Equal(t, batchPayload{size: 1024}, socket.batches["right"].payloads[1])
+}

@@ -166,6 +166,10 @@ impl<T: Clone> Windows<T> {
             .iter_mut()
             .filter_map(|(id, p)| {
                 (p.endpoint == endpoint
+                    && params.get("subscriptionId").is_none_or(|s| {
+                        s.as_str()
+                            .is_some_and(|s| Some(s) == p.subscription.as_deref())
+                    })
                     && p.reads.as_mut().is_some_and(|reads| reads.start(params)))
                 .then_some(*id)
             })

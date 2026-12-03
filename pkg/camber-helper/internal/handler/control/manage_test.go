@@ -52,16 +52,16 @@ func TestChatRestoreRestoresArchivedConversation(t *testing.T) {
 
 func TestChatRenameUsesAppRename(t *testing.T) {
 	s, agent := manageFixture(t, `{}`, false)
-	_, err := dispatchRaw(s, "tok-parent", "chat.rename", map[string]any{"conversationId": "parent", "name": "  "}, nil)
+	_, err := dispatchRaw(s, "", "chat.rename", map[string]any{"conversationId": "parent", "name": "  "}, nil)
 	require.ErrorContains(t, err, "name is required")
 
-	out, err := dispatchRaw(s, "tok-parent", "chat.rename", map[string]any{"conversationId": "parent", "name": "Plain"}, nil)
+	out, err := dispatchRaw(s, "", "chat.rename", map[string]any{"conversationId": "parent", "name": "Plain"}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "Plain", out["conversation"].(map[string]any)["nickname"])
 	assert.Empty(t, agent.renamedSessions(), "no agent-side rename without the capability")
 
 	agent.caps = acpproxy.SessionManagementCapabilities{Known: true, Rename: true}
-	_, err = dispatchRaw(s, "tok-parent", "chat.rename", map[string]any{"conversationId": "parent", "name": "Fancy"}, nil)
+	_, err = dispatchRaw(s, "", "chat.rename", map[string]any{"conversationId": "parent", "name": "Fancy"}, nil)
 	require.NoError(t, err)
 	v := mustView(t, s, "parent")
 	assert.Equal(t, "Fancy", v.Nickname)

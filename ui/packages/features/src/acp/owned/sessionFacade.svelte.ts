@@ -198,6 +198,7 @@ export class OwnedChatSession implements PublicSession {
               staged = new SessionProjection();
             (staged ?? older).reduce(row, false, undefined, true);
             if (staged && (row.kind === "importCompleted" || row.kind === "historyRebased")) {
+              staged.markReplacement();
               older = staged;
               staged = undefined;
             }
@@ -223,6 +224,7 @@ export class OwnedChatSession implements PublicSession {
     }
     if (
       this.stream.hasOlder &&
+      (live || !this.stream.pagedHistory) &&
       (row.kind === "legacyLeg" ||
         (this.staging && (row.kind === "historyRebased" || row.kind === "importCompleted")))
     )
@@ -267,6 +269,7 @@ export class OwnedChatSession implements PublicSession {
     }
     if (this.staging && (row.kind === "historyRebased" || row.kind === "importCompleted")) {
       this.model.dispose();
+      this.staging.markReplacement();
       this.model = this.staging;
       this.staging = null;
     }

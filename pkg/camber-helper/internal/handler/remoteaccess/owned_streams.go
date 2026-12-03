@@ -259,6 +259,7 @@ func (s *ownedStream) notify(method string, params any) error {
 // Track batch replies here so unsubscribe and idle expiry can reclaim them
 // even when the socket stays open and the client never answers.
 type pendingBatch struct {
+	subscriptionID string
 	conversationID string
 	payloads       map[int64]batchPayload
 	progress       chan struct{}
@@ -281,7 +282,7 @@ func (s *ownedSocketStream) payloadRead(params *json.RawMessage, completed bool)
 	defer s.batchMu.Unlock()
 	for _, batch := range s.batches {
 		payload, ok := batch.payloads[*p.EventSeq]
-		if !ok || batch.conversationID != p.ConversationID {
+		if !ok || batch.conversationID != p.ConversationID || (p.SubscriptionID != "" && p.SubscriptionID != batch.subscriptionID) {
 			continue
 		}
 		end := min(payload.size, p.Offset+int64(p.Length))
@@ -360,6 +361,7 @@ func (s *ownedStream) deliverBatch(c *ownedStreamConnection, method string, batc
 
 func newPendingBatch(batch methods.ConversationBatchV2) *pendingBatch {
 	pending := &pendingBatch{
+		subscriptionID: batch.SubscriptionID,
 		conversationID: batch.Events[0].ConversationID,
 		payloads:       make(map[int64]batchPayload),
 		progress:       make(chan struct{}, 1),

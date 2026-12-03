@@ -46,12 +46,21 @@ describe("MarkdownBlock", () => {
     expect(afterSettlement[0]).toBe(firstSegment);
     const liveSegment = afterSettlement[1];
 
+    const busyChanges: MutationRecord[] = [];
+    const observer = new MutationObserver((changes) => busyChanges.push(...changes));
+    observer.observe(container, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["aria-busy"],
+    });
     await rerender({ content: "First paragraph\n\nSecond grows", streaming: true });
     const afterTailGrowth = await waitFor(() => {
       const elements = container.querySelectorAll(":scope > .markdown > .markdown");
       expect(elements[1]?.textContent).toContain("Second grows");
       return elements;
     });
+    observer.disconnect();
+    expect(busyChanges).toHaveLength(0);
     expect(afterTailGrowth[0]).toBe(firstSegment);
     expect(afterTailGrowth[1]).toBe(liveSegment);
     expect(afterTailGrowth[1]?.textContent).toContain("Second grows");
@@ -113,10 +122,11 @@ describe("MarkdownBlock", () => {
     });
 
     await waitFor(() => expect(checkFileExists).toHaveBeenCalled());
-    expect(container.querySelector('.markdown[aria-busy="true"]')).toBeInTheDocument();
+    expect(container.querySelector(".markdown[aria-busy]")).toBeNull();
+    expect(container.querySelector(".markdown[data-markdown-pending]")).toBeInTheDocument();
     finish(true);
     const chip = await screen.findByRole("button", { name: "Open file main.ts" });
-    expect(container.querySelector('.markdown[aria-busy="true"]')).toBeNull();
+    expect(container.querySelector(".markdown[data-markdown-pending]")).toBeNull();
     expect(container.textContent).not.toContain('"');
     expect(container.textContent).toContain("The entry point is ");
     expect(container.textContent).toContain(", open it.");

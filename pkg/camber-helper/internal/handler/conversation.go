@@ -391,7 +391,8 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 		}
 		return true, methods.ConversationEmpty{}, err
 	default:
-		id, err := desktopCommandTarget(req.Method, req.Params)
+		writerParams := req.Params
+		id, err := prepareWriterParams(req.Method, &writerParams)
 		if err != nil {
 			return true, nil, err
 		}
@@ -413,7 +414,7 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 			}
 			return true, result, err
 		}
-		result, err := m.writer.Call(ctx, ownedwriter.Request{Source: source, Method: req.Method, Params: req.Params})
+		result, err := m.writer.Call(ctx, ownedwriter.Request{Source: source, Method: req.Method, Params: writerParams})
 		if err == nil && req.Method == methods.ConversationDebugSetCaptureMethod {
 			e.watch.Do(func() { go h.watchDebug(m, lifetime, origin, source) })
 		}
@@ -421,7 +422,9 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 	}
 }
 
-func desktopCommandTarget(method string, raw json.RawMessage) (string, error) {
+// prepareWriterParams validates the command and returns the conversation to authorize.
+func prepareWriterParams(method string, params *json.RawMessage) (string, error) {
+	raw := *params
 	switch method {
 	case methods.ConversationDebugSetCaptureMethod, methods.ConversationDebugReadMethod, methods.ConversationDebugClearMethod, methods.ConversationAgentStateMethod, methods.ConversationAgentRefreshConfigMethod, methods.ConversationAgentHistoryMethod, methods.ConversationAgentAuthenticateMethod, methods.ConversationAgentLogoutMethod, methods.ConversationAgentRestartMethod:
 		return "", nil
@@ -457,6 +460,12 @@ func desktopCommandTarget(method string, raw json.RawMessage) (string, error) {
 		return p.ConversationID, err
 	case methods.ConversationReadPayloadMethod:
 		p, err := decodeDesktop[methods.ConversationReadPayload](raw)
+		if err == nil && p.SubscriptionID != "" {
+			// The endpoint tracks delivery progress. Its elected writer may
+			// still validate storage reads against the older strict schema.
+			p.SubscriptionID = ""
+			*params, err = json.Marshal(p)
+		}
 		return p.ConversationID, err
 	case methods.ConversationManageMethod:
 		p, err := decodeDesktop[methods.ConversationManage](raw)
@@ -872,7 +881,7 @@ func (h *CamberHandler) authorizeOwnedSource(ctx context.Context, r ownedwriter.
 }
 
 func (h *CamberHandler) subscribeDesktop(ctx context.Context, p methods.ConversationSubscribeV2, streams desktopStreams, origin, request string) (methods.ConversationSubscriptionV2, error) {
-	page := methods.ConversationSubscriptionV2{SubscriptionID: p.SubscriptionID, StoreID: p.StoreID, Events: []methods.ConversationEventV2{}}
+	page := methods.ConversationSubscriptionV2{PagedHistory: p.PagedHistory, SubscriptionID: p.SubscriptionID, StoreID: p.StoreID, Events: []methods.ConversationEventV2{}}
 	readPage := h.acpNavHandler.OwnedV2Page
 	if p.BatchDelivery {
 		readPage = h.acpNavHandler.OwnedV2BatchPage
@@ -884,7 +893,7 @@ func (h *CamberHandler) subscribeDesktop(ctx context.Context, p methods.Conversa
 		if p.AfterSeq != 0 {
 			return page, conversationReadError(acpnav.ErrOwnedCursorAhead)
 		}
-		slice, err := h.acpNavHandler.ReadInitialTurns(ctx, methods.ConversationReadTurns{ConversationID: p.ConversationID, StoreID: p.StoreID, Turns: p.TailTurns}, p.BoundedTail, p.PackedTail)
+		slice, err := h.acpNavHandler.ReadInitialTurns(ctx, methods.ConversationReadTurns{ConversationID: p.ConversationID, StoreID: p.StoreID, Turns: p.TailTurns, PagedHistory: p.PagedHistory, DeferSettledTools: p.DeferSettledTools}, p.BoundedTail, p.PackedTail)
 		if err != nil {
 			return page, conversationReadError(err)
 		}

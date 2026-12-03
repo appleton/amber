@@ -280,3 +280,11 @@ func TestConversationBatchReplay(t *testing.T) {
 	d.ack <- cursor
 	r.Stop("window/second", primaryTestSub)
 }
+
+func TestPayloadSubscriptionStaysOnDeliveryEndpoint(t *testing.T) {
+	raw := json.RawMessage(`{"conversationId":"chat","eventSeq":2,"offset":0,"length":12,"subscriptionId":"51b6e822-949b-45eb-87d8-4265796a192d"}`)
+	id, err := prepareWriterParams(methods.ConversationReadPayloadMethod, &raw)
+	require.NoError(t, err)
+	assert.Equal(t, "chat", id)
+	assert.JSONEq(t, `{"conversationId":"chat","eventSeq":2,"offset":0,"length":12}`, string(raw))
+}

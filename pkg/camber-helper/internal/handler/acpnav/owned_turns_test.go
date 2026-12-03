@@ -134,6 +134,10 @@ func TestOwnedTurnDependencies(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, older.Events, 5)
 				assert.Contains(t, string(older.Events[3].Data), "user_message")
+				p.PagedHistory = true
+				paged, err := s.ReadOwnedTurns(ctx, p)
+				require.NoError(t, err)
+				assert.EqualValues(t, 3, paged.FirstSeq)
 			} else if kind == "compaction" {
 				assert.EqualValues(t, 6, page.FirstSeq)
 				require.Len(t, page.Boundary, 1)
@@ -154,6 +158,10 @@ func TestOwnedTurnDependencies(t *testing.T) {
 					assert.EqualValues(t, 526, packed.FirstSeq, "defer costly cross-turn patches")
 				}
 				assert.NotEmpty(t, packed.PreviousCursor)
+				p.DeferSettledTools = true
+				plain, err := s.ReadInitialTurns(ctx, p, true, false)
+				require.NoError(t, err)
+				assert.Equal(t, packed.FirstSeq, plain.FirstSeq)
 			}
 		})
 	}
@@ -377,7 +385,7 @@ func TestTurnBoundaryReplay(t *testing.T) {
 					return nil
 				}
 				var excerpt int64
-				first, seed, err := tx.turnBoundary(end, 1, true, true, &excerpt)
+				first, seed, err := tx.turnBoundary(end, 1, true, true, false, &excerpt)
 				require.NoError(t, err)
 				switch tc {
 				case "message", "step", "external message", "external origin", "child message", "child tool":
@@ -618,7 +626,7 @@ func TestPendingApprovalBoundaryEquivalence(t *testing.T) {
 				}
 				add("approvalResolved", `{"requestSeq":2}`)
 				var excerpt int64
-				first, boundary, err := tx.turnBoundary(int64(len(full)), 1, false, false, &excerpt)
+				first, boundary, err := tx.turnBoundary(int64(len(full)), 1, false, false, false, &excerpt)
 				require.NoError(t, err)
 				require.Greater(t, first, int64(1))
 				require.LessOrEqual(t, len(boundary), maxBoundaryRows)
@@ -670,7 +678,7 @@ func TestSessionInfoBoundaryEquivalence(t *testing.T) {
 			full = append(full, methods.ConversationEventV2{ConversationEvent: methods.ConversationEvent{Seq: seq, Kind: "acp", Data: raw}})
 		}
 		var excerpt int64
-		first, seed, err := tx.turnBoundary(full[len(full)-1].Seq, 1, false, false, &excerpt)
+		first, seed, err := tx.turnBoundary(full[len(full)-1].Seq, 1, false, false, false, &excerpt)
 		require.NoError(t, err)
 		require.Greater(t, first, int64(1))
 		require.Less(t, len(seed), 6)
@@ -723,14 +731,14 @@ func TestBoundaryCheckpointsMatchOriginalFold(t *testing.T) {
 		head, err := tx.ownedHead()
 		require.NoError(t, err)
 		var excerpt int64
-		cut, seed, err := tx.turnBoundary(head, 1, false, false, &excerpt)
+		cut, seed, err := tx.turnBoundary(head, 1, false, false, false, &excerpt)
 		require.NoError(t, err)
 		res, err := tx.tx.Exec("DELETE FROM owned_turn_checkpoints WHERE length(seed)>0")
 		require.NoError(t, err)
 		n, err := res.RowsAffected()
 		require.NoError(t, err)
 		require.GreaterOrEqual(t, n, int64(6))
-		wantCut, wantSeed, err := tx.turnBoundary(head, 1, false, false, &excerpt)
+		wantCut, wantSeed, err := tx.turnBoundary(head, 1, false, false, false, &excerpt)
 		require.NoError(t, err)
 		assert.Equal(t, wantCut, cut)
 		assert.Equal(t, wantSeed, seed)
@@ -760,4 +768,39 @@ func TestInvalidTurnCount(t *testing.T) {
 		_, err := s.ReadOwnedTurns(t.Context(), methods.ConversationReadTurns{ConversationID: "chat", Turns: turns})
 		assert.ErrorIs(t, err, jsonrpc2.ErrInvalidParams)
 	}
+}
+
+func TestAbsoluteSourcePage(t *testing.T) {
+	s, add := newTurnPageTestServer(t)
+	for range 150 {
+		add("turnStarted", `{"turnId":"t"}`)
+	}
+	p := methods.ConversationReadTurns{ConversationID: "chat", Turns: 1}
+	p.StartSeq = 5
+	page, err := s.ReadOwnedTurns(t.Context(), p)
+	require.NoError(t, err)
+	require.Len(t, page.Events, 128)
+	assert.EqualValues(t, 5, page.Events[0].Seq)
+	assert.Empty(t, page.Boundary)
+}
+
+func TestTurnPageKeepsPromotedReplacementTogether(t *testing.T) {
+	s, add := newTurnPageTestServer(t)
+	add("sessionBound", `{"legId":"a"}`)
+	for range 5 {
+		add("turnStarted", `{"turnId":"t"}`)
+	}
+	bind := add("sessionBound", `{"legId":"a"}`)
+	add("turnStarted", `{"turnId":"imported"}`)
+	p := methods.ConversationReadTurns{ConversationID: "chat", Turns: 1, PagedHistory: true}
+	before, err := s.ReadOwnedTurns(t.Context(), p)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, before.FirstSeq)
+	add("importCompleted", `{"legId":"a","replayCount":1}`)
+	after, err := s.ReadOwnedTurns(t.Context(), p)
+	require.NoError(t, err)
+	assert.Equal(t, bind, after.FirstSeq)
+	require.Len(t, after.Boundary, 1)
+	assert.Equal(t, "sessionBound", after.Boundary[0].Kind)
+	assert.NotEmpty(t, after.PreviousCursor)
 }

@@ -918,14 +918,14 @@
     function settle() {
       if (cancelled || !host || !content) return;
       if (filling && host.scrollHeight <= host.clientHeight) return;
-      if (content.querySelector('.markdown[aria-busy="true"]')) {
+      if (content.querySelector(".markdown[data-markdown-pending]")) {
         if (!observer) {
           observer = new MutationObserver(() => void tick().then(settle));
           observer.observe(content, {
             subtree: true,
             childList: true,
             attributes: true,
-            attributeFilter: ["aria-busy"],
+            attributeFilter: ["data-markdown-pending"],
           });
         }
         return;

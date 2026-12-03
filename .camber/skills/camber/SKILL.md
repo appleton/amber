@@ -11,7 +11,7 @@ Learn it from the tool, not from memory - commands change:
 
 - `camber skill show` prints the installed app's own guide. Read it first.
 - `camber --help`, then `camber <command> --help` (e.g. `camber chat --help`, `camber chat new --help`) for exact flags.
-- `camber status --json` checks the connection; `camber instances` lists running desktops.
+- `camber status --json` checks the connection; `camber instances list` lists running desktops.
 
 Rules:
 

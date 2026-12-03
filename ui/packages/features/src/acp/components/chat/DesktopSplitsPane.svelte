@@ -1470,7 +1470,9 @@
     const reachedContent = event.target !== contentElement;
     if (reachedContent) {
       currentEntry.lastFocusedTab =
-        kind === "chat" || (kind === "terminal" && event.target.matches(".xterm-helper-textarea"))
+        kind === "chat" ||
+        kind === "file" ||
+        (kind === "terminal" && event.target.matches(".xterm-helper-textarea"))
           ? tabId
           : undefined;
     }
