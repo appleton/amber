@@ -422,7 +422,7 @@ func sanitizeOwnedValue(value any, tokens []string) (any, bool) {
 						}
 					}
 				}
-			case credentialKey(canonical) && !(canonical == "secret" && item == true):
+			case credentialKey(canonical) && (canonical != "secret" || item != true):
 				if schema, ok := item.(map[string]any); ok && schema["type"] != nil {
 					safe, _ := sanitizeOwnedValue(schema, tokens)
 					value[key] = safe
