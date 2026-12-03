@@ -417,10 +417,10 @@ func (s *ownedSocketStream) beginBatchRead(p methods.ConversationReadPayload) fu
 	}
 }
 
-func (b *pendingBatch) renew(grace time.Duration) {
-	b.deadline = time.Now().Add(grace)
+func (pending *pendingBatch) renew(grace time.Duration) {
+	pending.deadline = time.Now().Add(grace)
 	select {
-	case b.progress <- struct{}{}:
+	case pending.progress <- struct{}{}:
 	default:
 	}
 }
