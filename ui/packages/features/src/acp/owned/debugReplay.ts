@@ -23,7 +23,7 @@ export function materializeLocalDebugDump(entries: ACPDumpEntry[], agentServer: 
     sessionId = id;
     break;
   }
-  const materializer = new TurnMaterializer("complete");
+  const materializer = new TurnMaterializer("complete", agentServer);
   let sessionInfo = buildSessionInfo(sessionId, "/", "native_session");
   const pending = new Map<unknown, ACPPendingPermissionRequest>();
 

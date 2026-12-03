@@ -13,6 +13,7 @@ import type {
 } from "@camber/helperapi/schemas";
 import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "../agentServers";
 import { parseClaudePromptSuggestion, type ACPPromptSuggestion } from "../claudePromptSuggestions";
+import { handoffSnapshotEvent } from "../codexNotice";
 import { ACPError } from "../errors";
 import {
   findModeConfigOption,
@@ -143,6 +144,7 @@ export class SessionProjection {
 
   bind(b: ConversationBinding, conversationId: string) {
     this.binding = b;
+    this.materializer.agentServer = b.agentServer;
     this.sessionInfo = mergeSeedSessionInfo(b.sessionId, b.cwd, {
       ...this.sessionInfo,
       sessionId: b.sessionId,
@@ -203,7 +205,7 @@ export class SessionProjection {
       const before = oldPrefix[previous]!;
       const after = this.prefix.events[i]!;
       if (
-        before === after ||
+        handoffSnapshotEvent(before) === handoffSnapshotEvent(after) ||
         (before.eventKind === "handoff" &&
           after.eventKind === "handoff" &&
           before.sourceSessionId === after.sourceSessionId &&

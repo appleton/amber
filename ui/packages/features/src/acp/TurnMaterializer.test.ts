@@ -23,6 +23,66 @@ import {
   type SessionEvent,
 } from "./TurnMaterializer";
 
+describe("Codex adapter warnings", () => {
+  const prefix = "Warning: Falling back from WebSockets to HTTPS transport. ";
+  const warnings = [
+    prefix + "request timed out",
+    prefix + "stream disconnected before completion: Network is unreachable (os error 51)",
+    "Config warning: configuration option ignored\n\nSelect another option.",
+  ] as const;
+  it.each(warnings)("isolates %s from the next anonymous reply", (text) => {
+    const m = new TurnMaterializer("complete", "codex-acp");
+    m.apply(textChunk("agent_message_chunk", text + "\n\n"));
+    m.apply(textChunk("agent_message_chunk", "Here is the reply."));
+    expect(m.events).toMatchObject([
+      { eventKind: "agent_notice", text: text + "\n\n" },
+      { eventKind: "agent_message", content: [{ text: "Here is the reply." }] },
+    ]);
+  });
+
+  it.each([
+    ["claude-acp", "", warnings[0], null],
+    ["codex-acp", "", warnings[0], "model-item"],
+    ["codex-acp", "", "The log says Warning: retrying", null],
+    ["codex-acp", "The log says ", warnings[0], null],
+    ["codex-acp", "", "Reconnecting...", null],
+    ["codex-acp", "", "Warning: retrying\n\nHere is my answer.", null],
+  ] as const)("preserves prose from %s (%s%s, id %s)", (server, before, text, id) => {
+    const m = new TurnMaterializer("complete", server);
+    if (before) m.apply(textChunk("agent_message_chunk", before, id));
+    m.apply(textChunk("agent_message_chunk", text, id));
+    expect(m.events).toMatchObject([
+      { eventKind: "agent_message", content: [{ text: before + text }] },
+    ]);
+  });
+
+  it("keeps turn indexes and named continuations identical after prepend", () => {
+    const prefixPage = new TurnMaterializer("page", "codex-acp");
+    const suffix = new TurnMaterializer("page", "codex-acp");
+    const full = new TurnMaterializer("complete", "codex-acp");
+    const applyTurn = (m: TurnMaterializer, updates: SessionUpdate[]) => {
+      m.startTurn("start");
+      for (const update of updates) m.apply(update);
+      m.completeOpenToolCalls("end");
+    };
+    const first = [textChunk("agent_message_chunk", "Earlier", "item")];
+    const second = [
+      textChunk("agent_message_chunk", warnings[0]),
+      textChunk("agent_message_chunk", warnings[1]),
+      textChunk("agent_message_chunk", " continuation", "item"),
+      textChunk("agent_message_chunk", "Final reply", "final"),
+    ];
+    applyTurn(prefixPage, first);
+    applyTurn(suffix, second);
+    applyTurn(full, first);
+    applyTurn(full, second);
+    expect(suffix.prependFromSources(prefixPage).next().done).toBe(true);
+    expect(suffix.events).toEqual(full.events);
+    expect(suffix.turns).toEqual(full.turns);
+    expect(full.turns[1]).toMatchObject({ startIndex: 1, endIndex: 3 });
+  });
+});
+
 describe("Transcript compaction", () => {
   it("keeps streamed summary blocks in one row at the compaction boundary", () => {
     const materializer = new TurnMaterializer();

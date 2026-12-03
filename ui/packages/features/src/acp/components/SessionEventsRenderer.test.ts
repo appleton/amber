@@ -59,6 +59,44 @@ describe("SessionEventsRenderer", () => {
     },
   );
 
+  it("renders the Codex transport warning as a status and copies only the reply", async () => {
+    const warning = "Warning: Falling back from WebSockets to HTTPS transport. request timed out";
+    const reply = "The connection recovered and the tests passed.";
+    const m = new TurnMaterializer("complete", "codex-acp");
+    m.apply({
+      sessionUpdate: "user_message_chunk",
+      content: { type: "text", text: "Please run the tests." },
+    });
+    m.startTurn();
+    m.apply({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: warning + "\n\n" },
+    });
+    m.apply({
+      sessionUpdate: "agent_message_chunk",
+      messageId: "reply",
+      content: { type: "text", text: reply },
+    });
+    m.completeOpenToolCalls(new Date());
+    const { container } = render(SessionEventsRendererHarness, {
+      props: { events: [...m.events], turns: m.turns },
+    });
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent(warning);
+    expect(follows(screen.getByText(reply), status)).toBe(true);
+    expect(container.querySelectorAll("[data-agent-message]")).toHaveLength(1);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    try {
+      const buttons = responseCopyButtons(container);
+      expect(buttons).toHaveLength(1);
+      await fireEvent.click(buttons[0]!);
+      expect(writeText).toHaveBeenCalledWith(reply);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("renders a collapsed compaction summary between conversation messages", async () => {
     const { container } = render(SessionEventsRendererHarness, {
       props: {

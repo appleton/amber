@@ -1,8 +1,43 @@
 import type { ACPNavConversationLeg } from "@camber/helperapi/schemas";
 import { describe, expect, it } from "vitest";
+import { TurnMaterializer } from "../../TurnMaterializer";
+import { handoffSnapshotEvent } from "../../codexNotice";
 import { materializeConversationHistory } from "./handoffHistory";
 
 describe("materializeConversationHistory", () => {
+  it("restores Codex warnings from schema-v1 handoffs using the source leg", () => {
+    const transcript = new TurnMaterializer("complete", "codex-acp");
+    const content = { type: "text", text: "Warning: Reconnecting...\n\n" } as const;
+    transcript.startTurn("start");
+    transcript.apply({ sessionUpdate: "agent_message_chunk", content });
+    transcript.apply({
+      sessionUpdate: "agent_message_chunk",
+      messageId: "final",
+      content: { type: "text", text: "Done." },
+    });
+    transcript.completeOpenToolCalls("end");
+    const events = JSON.parse(JSON.stringify(transcript.events.map(handoffSnapshotEvent)));
+    expect(events[0]).toEqual({ eventKind: "agent_message", messageId: null, content: [content] });
+    const leg = {
+      handoffId: "handoff",
+      ordinal: 0,
+      agentServer: "codex-acp",
+      targetAgentServer: "claude-acp",
+      sessionId: "source",
+      schemaVersion: 1,
+      createdAt: "end",
+      events,
+      turns: transcript.turns,
+    };
+    const restored = materializeConversationHistory({ legs: [leg] });
+    expect(restored.events.slice(0, -1)).toEqual(transcript.events);
+    expect(restored.turns).toEqual(transcript.turns);
+    const claude = materializeConversationHistory({
+      legs: [{ ...leg, agentServer: "claude-acp" }],
+    });
+    expect(claude.events.slice(0, -1)).toEqual(events);
+  });
+
   it("joins frozen agent legs with handoff boundaries and offsets turns", () => {
     const legs: ACPNavConversationLeg[] = [
       {

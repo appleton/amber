@@ -1,4 +1,5 @@
 import type { ContentBlock, Plan, SessionUpdate } from "@agentclientprotocol/sdk";
+import { codexNotice } from "./codexNotice";
 import { isHandoffContextBlock } from "./features/session/handoffContext";
 import { isHostContextBlock, stripInjectedContextBlock } from "./features/session/hostContext";
 import { ACP_USER_MESSAGE_STEER_META_KEY } from "./features/session/steering";
@@ -67,7 +68,10 @@ export class TurnMaterializer {
     steer: boolean;
   }[] = [];
   // Full-history consumers never prepend and need no replay journal.
-  constructor(history: "page" | "complete" = "page") {
+  constructor(
+    history: "page" | "complete" = "page",
+    public agentServer?: string,
+  ) {
     if (history === "complete") this.messageChunks = undefined;
   }
   private explicitMessageRelationships = new Map<string, string>();
@@ -371,7 +375,6 @@ export class TurnMaterializer {
       appendMessageBlock(msg, content);
     } else {
       idx = this._events.length;
-      this.messageIndex.set(key, idx);
       const message = {
         eventKind,
         messageId,
@@ -379,6 +382,15 @@ export class TurnMaterializer {
         ...(chunk._meta ? { _meta: chunk._meta } : {}),
         ...(isSteer ? { steer: true as const } : {}),
       } as UserMessage | AgentMessage | AgentThought;
+      if (message.eventKind === "agent_message") {
+        const notice = codexNotice(message, this.agentServer);
+        if (notice) {
+          this._events.push(notice);
+          this.resetContinuation();
+          return;
+        }
+      }
+      this.messageIndex.set(key, idx);
       if (message.eventKind === "agent_thought") capAgentThoughtContent(message);
       this._events.push(message);
     }

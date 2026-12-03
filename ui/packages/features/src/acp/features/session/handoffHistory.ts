@@ -1,5 +1,6 @@
 import type { Plan } from "@agentclientprotocol/sdk";
 import type { ACPNavConversationLeg } from "@camber/helperapi/schemas";
+import { codexNotice } from "../../codexNotice";
 import type { SessionEvent, TurnMetadata } from "../../TurnMaterializer";
 
 export const HANDOFF_HISTORY_SCHEMA_VERSION = 1;
@@ -32,7 +33,13 @@ export function materializeConversationHistory(history: unknown): MaterializedCo
     const localTurns = validTurns(leg.turns, leg.events.length);
 
     const eventOffset = events.length;
-    events.push(...leg.events);
+    for (const event of leg.events) {
+      events.push(
+        event.eventKind === "agent_message"
+          ? (codexNotice(event, leg.agentServer) ?? event)
+          : event,
+      );
+    }
     turns.push(
       ...localTurns.map((turn) => ({
         ...turn,

@@ -274,7 +274,7 @@ export class SessionEventsState {
         const previous = result[j];
         if (
           previous.kind === "event" &&
-          (previous.event.eventKind === "compaction" ||
+          (isTranscriptBoundary(previous.event) ||
             (previous.event.eventKind === "user_message" && !previous.event.steer))
         ) {
           return false;
@@ -682,7 +682,7 @@ export class SessionEventsState {
     for (let i = segmentStart; i <= events.length; i++) {
       const isBoundary =
         i === events.length ||
-        events[i].eventKind === "compaction" ||
+        isTranscriptBoundary(events[i]) ||
         this.postTurnMessages.has(i) ||
         (isSteerMessage(events[i]) && !this.findTurnForIndex(i));
       if (!isBoundary) continue;
@@ -819,7 +819,7 @@ export class SessionEventsState {
         const end = Math.min(turn.endIndex, events.length - 1);
         let start = turn.startIndex;
         for (let i = start; i <= end + 1; i++) {
-          if (i <= end && events[i].eventKind !== "compaction") continue;
+          if (i <= end && !isTranscriptBoundary(events[i])) continue;
           const item = this.computeInterruptedFold(events, turn, foldPlan, start, i - 1);
           if (item) items.push(item);
           start = i + 1;
@@ -950,6 +950,10 @@ export class SessionEventsState {
     }
     return -1;
   }
+}
+
+function isTranscriptBoundary(event: SessionEvent): boolean {
+  return event.eventKind === "agent_notice" || event.eventKind === "compaction";
 }
 
 function isSteerMessage(event: SessionEvent): boolean {

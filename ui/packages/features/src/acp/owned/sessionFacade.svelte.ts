@@ -8,6 +8,7 @@ import type {
 } from "@camber/helperapi/schemas";
 import { failure, loading, success, waiting } from "@camber/lib/async-state";
 import { SvelteMap } from "svelte/reactivity";
+import { handoffSnapshotEvent } from "../codexNotice";
 import { ACPError, normalizeACPError } from "../errors";
 import {
   applyDefaultConfigOptions,
@@ -181,6 +182,7 @@ export class OwnedChatSession implements PublicSession {
           return;
         }
         const excerpt = new SessionProjection();
+        excerpt.materializer.agentServer = this.model.binding?.agentServer;
         for (const row of rows) excerpt.reduce(sessionRow(row), false, undefined, true);
         excerpt.finishReplay();
         this.tailEvents = excerpt.events;
@@ -1320,7 +1322,7 @@ export class OwnedChatSession implements PublicSession {
       const snapshot = JSON.parse(
         JSON.stringify({
           schemaVersion: 1,
-          events: this.model.materializer.events,
+          events: this.model.materializer.events.map(handoffSnapshotEvent),
           turns: this.model.materializer.turns.filter((t) => t.endIndex >= t.startIndex),
           plan: this.model.materializer.plan,
           context,
