@@ -72,6 +72,27 @@ it.each([60, 120])(
           deltaY,
         });
       };
+      // Give excess wheel travel somewhere observable to go. At the transcript
+      // tail even the momentum portion of a gesture must leave the pane still.
+      container.style.cssText = "height:600px;overflow:auto";
+      const spacer = document.createElement("div");
+      spacer.style.height = "100vh";
+      container.append(spacer);
+      try {
+        await frame();
+        const tail = [...host.querySelectorAll<HTMLElement>("[data-vkey]")].at(-1)!;
+        const baseline = tail.getBoundingClientRect().bottom;
+        for (const delta of [32, 12, 3, 1]) {
+          await wheel(delta);
+          await frame();
+          await frame();
+          expect(container.scrollTop).toBe(0);
+          expect(Math.abs(tail.getBoundingClientRect().bottom - baseline)).toBeLessThan(1);
+        }
+      } finally {
+        spacer.remove();
+        container.style.cssText = "";
+      }
       // Record from the first wheel input. CDP can deliver it a frame after
       // the initial layout has scheduled its legitimate opening pin.
       host.addEventListener(

@@ -170,7 +170,10 @@ export class UserScrollIntentTracker {
 
   private onWheel = (event: WheelEvent) => {
     const now = performance.now();
-    this.towardsBottom = event.deltaY > 0;
+    // A momentum packet with no vertical travel cannot reverse a live gesture.
+    if (event.deltaY !== 0 || now - this.lastWheelAt >= this.wheelIntentMs) {
+      this.towardsBottom = event.deltaY > 0;
+    }
     if (event.deltaY < 0) this.lastWheelUpAt = now;
     this.lastWheelAt = now;
     this.bump();

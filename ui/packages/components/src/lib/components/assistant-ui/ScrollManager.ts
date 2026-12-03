@@ -151,10 +151,11 @@ export class ScrollManager {
       // hot wheel/key window) covers scrollbar dragging and keyboard
       // scrolling, which emit no wheel events. A clamp has neither, stays
       // attached, and reconciliation re-pins to the new bottom.
+      // A WebKit elastic rebound moves upward while still past the bottom.
       if (
         movedUp &&
         (strict
-          ? this.intent.leavingBottom()
+          ? dist > 0 && this.intent.leavingBottom()
           : this.userScrollIntent() ||
             (this.intent.active() && dist > this.options.detachThreshold))
       ) {
@@ -252,6 +253,7 @@ export class ScrollManager {
     }
 
     const grew = scrollHeight > this.lastScrollHeight;
+    const previousMax = Math.max(this.lastScrollHeight - this.lastClientHeight, 0);
     this.lastScrollHeight = scrollHeight;
     this.lastClientHeight = clientHeight;
 
@@ -262,7 +264,12 @@ export class ScrollManager {
       // them — re-attaching here would hijack a reader who scrolled up just
       // before the tail re-rendered shorter (a code fence closing, a
       // virtualized row's estimate resolving smaller).
-      if (this.isAttached) {
+      // Beyond both limits, this is elastic travel, even if a streamed row
+      // resized during the gesture. An instant write cuts the rebound short.
+      const elastic =
+        this.options.requireUserReturnToBottom &&
+        this.el.scrollTop > previousMax + ScrollManager.SCROLL_POSITION_EPSILON_PX;
+      if (this.isAttached && !elastic) {
         this.writeScrollTop(maxScrollTop, "instant");
       }
       return;

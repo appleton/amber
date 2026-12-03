@@ -2576,6 +2576,12 @@
     --desktop-transcript-overflow-mask-top: transparent;
   }
 
+  /* A trackpad gesture can stay latched to this scroller at the tail.
+     Let it reach the last pixel without stretching the transcript past it. */
+  .desktop-transcript-scroller[data-overflow-top="true"][data-overflow-bottom="false"] {
+    overscroll-behavior-y: none;
+  }
+
   .desktop-transcript-scroller[data-overflow-bottom="true"] {
     --desktop-transcript-overflow-mask-bottom: transparent;
   }

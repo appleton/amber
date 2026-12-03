@@ -254,6 +254,60 @@ describe("ScrollManager", () => {
     mgr.disconnect();
   });
 
+  it("stays attached while a bottom-edge wheel gesture rebounds", () => {
+    const el = makeScrollEl({ scrollHeight: 1000, clientHeight: 200, scrollTop: 800 });
+    const changed = vi.fn();
+    const mgr = new ScrollManager(el, changed);
+    for (const [deltaY, top] of [
+      [32, 818],
+      [12, 825],
+      [3, 820],
+      [0, 810],
+      [-1, 804], // reversing direction first unwinds the remaining stretch
+      [-1, 800],
+    ] as const) {
+      el.dispatchEvent(new WheelEvent("wheel", { deltaY }));
+      scrollTo(el, top);
+    }
+    expect(changed).not.toHaveBeenCalled();
+    expect(mgr.attached).toBe(true);
+    wheelUp(el);
+    scrollTo(el, 799);
+    expect(mgr.attached).toBe(false);
+    mgr.disconnect();
+  });
+
+  it("keeps following when growth puts a wheel rebound inside the new scroll range", () => {
+    const opts = { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 };
+    const el = makeScrollEl(opts);
+    const mgr = new ScrollManager(el);
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: 24 }));
+    scrollTo(el, 820);
+    opts.scrollHeight += 18;
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: 0 }));
+    scrollTo(el, 815);
+    expect(mgr.attached).toBe(true);
+    mutate(mgr);
+    expect(el.scrollTo).toHaveBeenCalledWith({ top: 818, behavior: "instant" });
+    mgr.disconnect();
+  });
+
+  it("lets elastic overscroll settle as streamed content grows under the viewport", () => {
+    const opts = { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 };
+    const el = makeScrollEl(opts);
+    const mgr = new ScrollManager(el);
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: 24 }));
+    scrollTo(el, 820);
+    opts.scrollHeight += 5;
+    mutate(mgr);
+    expect(el.scrollTo).not.toHaveBeenCalled();
+    scrollTo(el, 805);
+    opts.scrollHeight += 10;
+    mutate(mgr);
+    expect(el.scrollTo).toHaveBeenCalledWith({ top: 815, behavior: "instant" });
+    mgr.disconnect();
+  });
+
   it("lets a one-pixel trackpad movement detach before the next streamed chunk", () => {
     const size = { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 };
     const el = makeScrollEl(size);
