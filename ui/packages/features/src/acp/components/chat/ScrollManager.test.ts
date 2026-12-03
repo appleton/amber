@@ -104,7 +104,7 @@ describe("ScrollManager", () => {
       expect(requestAnimationFrameMock).toHaveBeenCalledOnce();
       expect(el.scrollTo).not.toHaveBeenCalled();
       frame?.(performance.now());
-      expect(el.scrollTo).toHaveBeenCalledWith({ top: 886, behavior: "instant" });
+      expect(el.scrollTo).toHaveBeenCalledWith({ top: el.scrollHeight, behavior: "instant" });
       mgr.disconnect();
     } finally {
       vi.unstubAllGlobals();
@@ -130,7 +130,7 @@ describe("ScrollManager", () => {
       expect(el.scrollTo).not.toHaveBeenCalled();
 
       vi.advanceTimersByTime(100);
-      expect(el.scrollTo).toHaveBeenCalledWith({ top: 1100, behavior: "instant" });
+      expect(el.scrollTo).toHaveBeenCalledWith({ top: el.scrollHeight, behavior: "instant" });
       expect(mgr.attached).toBe(true);
       mgr.disconnect();
     } finally {
@@ -182,7 +182,7 @@ describe("ScrollManager", () => {
 
     mgr.reconcileContentSize();
 
-    expect(el.scrollTo).toHaveBeenCalledWith({ top: 842, behavior: "instant" });
+    expect(el.scrollTo).toHaveBeenCalledWith({ top: el.scrollHeight, behavior: "instant" });
     expect(mgr.attached).toBe(true);
     mgr.disconnect();
   });
@@ -211,7 +211,7 @@ describe("ScrollManager", () => {
 
     mgr.reconcileContentSize();
 
-    expect(el.scrollTo).toHaveBeenCalledWith({ top: 928, behavior: "instant" });
+    expect(el.scrollTo).toHaveBeenCalledWith({ top: el.scrollHeight, behavior: "instant" });
     expect(mgr.attached).toBe(true);
     mgr.disconnect();
   });
@@ -238,11 +238,41 @@ describe("ScrollManager", () => {
     mgr.disconnect();
   });
 
+  it("pins to WebKit’s reachable bottom across fractional layout changes", () => {
+    const size = { scrollHeight: 1000, clientHeight: 200, scrollTop: 0 };
+    const el = makeScrollEl(size);
+    // WebKit exposes integer heights even when their difference rounds down.
+    const bottom = () => size.scrollHeight - size.clientHeight + 1;
+    el.scrollTo = (options: ScrollToOptions | number = {}, y: number = 0) => {
+      el.scrollTop = Math.min(bottom(), typeof options === "number" ? y : (options.top ?? 0));
+    };
+    const changed = vi.fn();
+    const mgr = new ScrollManager(el, changed);
+    try {
+      mgr.scrollToBottom();
+      expect(el.scrollTop).toBe(bottom());
+      size.scrollHeight += 20;
+      mgr.reconcileContentSize();
+      expect(el.scrollTop).toBe(bottom());
+      el.dispatchEvent(new WheelEvent("wheel", { deltaY: 3, deltaMode: 1 }));
+      scrollTo(el, bottom());
+      expect(changed).not.toHaveBeenCalled();
+      wheelUp(el);
+      scrollTo(el, bottom() - 1);
+      expect(mgr.attached).toBe(false);
+    } finally {
+      mgr.disconnect();
+    }
+  });
+
   it("detaches when a wheel interrupts a pin before its scroll event arrives", () => {
     const size = { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 };
     const el = makeScrollEl(size);
     el.scrollTo = (options: ScrollToOptions | number = {}, y: number = 0) => {
-      el.scrollTop = typeof options === "number" ? y : (options.top ?? 0);
+      el.scrollTop = Math.min(
+        el.scrollHeight - el.clientHeight,
+        typeof options === "number" ? y : (options.top ?? 0),
+      );
     };
     const mgr = new ScrollManager(el);
     size.scrollHeight += 100;
@@ -288,7 +318,7 @@ describe("ScrollManager", () => {
     scrollTo(el, 815);
     expect(mgr.attached).toBe(true);
     mutate(mgr);
-    expect(el.scrollTo).toHaveBeenCalledWith({ top: 818, behavior: "instant" });
+    expect(el.scrollTo).toHaveBeenCalledWith({ top: el.scrollHeight, behavior: "instant" });
     mgr.disconnect();
   });
 
@@ -304,7 +334,7 @@ describe("ScrollManager", () => {
     scrollTo(el, 805);
     opts.scrollHeight += 10;
     mutate(mgr);
-    expect(el.scrollTo).toHaveBeenCalledWith({ top: 815, behavior: "instant" });
+    expect(el.scrollTo).toHaveBeenCalledWith({ top: el.scrollHeight, behavior: "instant" });
     mgr.disconnect();
   });
 
@@ -444,7 +474,7 @@ describe("ScrollManager", () => {
     expect(mgr.attached).toBe(true);
     // Reconciliation then chases the new bottom instead of stranding.
     mutate(mgr);
-    expect(el.scrollTo).toHaveBeenCalledWith({ top: 117187, behavior: "instant" });
+    expect(el.scrollTo).toHaveBeenCalledWith({ top: el.scrollHeight, behavior: "instant" });
     mgr.disconnect();
   });
 
@@ -531,7 +561,7 @@ describe("ScrollManager", () => {
     scrollTo(el, 800);
     opts.scrollHeight = 1300;
     mutate(mgr);
-    expect(el.scrollTo).toHaveBeenCalledWith({ top: 1100, behavior: "instant" });
+    expect(el.scrollTo).toHaveBeenCalledWith({ top: el.scrollHeight, behavior: "instant" });
     expect(mgr.attached).toBe(true);
     mgr.disconnect();
   });
@@ -547,7 +577,7 @@ describe("ScrollManager", () => {
       vi.advanceTimersByTime(500); // past the 400ms expand-intent window
       opts.scrollHeight = 1300;
       mutate(mgr);
-      expect(el.scrollTo).toHaveBeenCalledWith({ top: 1100, behavior: "instant" });
+      expect(el.scrollTo).toHaveBeenCalledWith({ top: el.scrollHeight, behavior: "instant" });
       expect(mgr.attached).toBe(true);
       mgr.disconnect();
     } finally {
@@ -583,7 +613,7 @@ describe("ScrollManager", () => {
     menuTrigger.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     opts.scrollHeight = 1300;
     mutate(mgr);
-    expect(el.scrollTo).toHaveBeenCalledWith({ top: 1100, behavior: "instant" });
+    expect(el.scrollTo).toHaveBeenCalledWith({ top: el.scrollHeight, behavior: "instant" });
     expect(mgr.attached).toBe(true);
     mgr.disconnect();
   });
@@ -640,7 +670,7 @@ describe("ScrollManager", () => {
       mgr.scrollToBottom();
       opts.scrollHeight = 1300;
       mutate(mgr);
-      expect(el.scrollTo).toHaveBeenCalledWith({ top: 1100, behavior: "instant" });
+      expect(el.scrollTo).toHaveBeenCalledWith({ top: el.scrollHeight, behavior: "instant" });
       vi.advanceTimersByTime(400);
       expect(mgr.attached).toBe(true);
       mgr.disconnect();
@@ -657,7 +687,7 @@ describe("ScrollManager", () => {
     mgr.scrollToBottom();
     expect(mgr.attached).toBe(true);
     expect(changes).toEqual([false, true]);
-    expect(el.scrollTo).toHaveBeenCalledWith({ top: 800, behavior: "instant" });
+    expect(el.scrollTo).toHaveBeenCalledWith({ top: el.scrollHeight, behavior: "instant" });
     mgr.disconnect();
   });
 
@@ -700,7 +730,7 @@ describe("ScrollManager", () => {
       mutate(mgr);
       expect(el.scrollTo).not.toHaveBeenCalled();
       vi.advanceTimersByTime(200); // the deferred reconciliation fires
-      expect(el.scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: "instant" });
+      expect(el.scrollTo).toHaveBeenCalledWith({ top: el.scrollHeight, behavior: "instant" });
       expect(mgr.attached).toBe(true);
       mgr.disconnect();
     } finally {
@@ -715,7 +745,7 @@ describe("ScrollManager", () => {
     scrollTo(el, 800);
     opts.scrollHeight = 900; // max scrollTop 700 < the reader's 800
     mutate(mgr);
-    expect(el.scrollTo).toHaveBeenCalledWith({ top: 700, behavior: "instant" });
+    expect(el.scrollTo).toHaveBeenCalledWith({ top: el.scrollHeight, behavior: "instant" });
     expect(mgr.attached).toBe(true);
     mgr.disconnect();
   });
@@ -755,7 +785,7 @@ describe("ScrollManager", () => {
 
     expect(mgr.attached).toBe(true);
     mutate(mgr);
-    expect(el.scrollTo).toHaveBeenLastCalledWith({ top: 1200, behavior: "instant" });
+    expect(el.scrollTo).toHaveBeenLastCalledWith({ top: el.scrollHeight, behavior: "instant" });
     expect(mgr.attached).toBe(true);
     mgr.disconnect();
   });

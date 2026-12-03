@@ -58,6 +58,9 @@ export class ScrollManager {
   /** Last observed scrollTop, used to tell an upward scroll (detach intent). */
   private lastScrollTop: number;
 
+  /** The browser-clamped bottom of the last instant transcript pin. */
+  private pinnedBottom?: { scrollHeight: number; clientHeight: number; top: number };
+
   /** Shared wheel/touch/pointer/key input tracking — see its module docs. */
   private readonly intent: UserScrollIntentTracker;
 
@@ -270,7 +273,7 @@ export class ScrollManager {
         this.options.requireUserReturnToBottom &&
         this.el.scrollTop > previousMax + ScrollManager.SCROLL_POSITION_EPSILON_PX;
       if (this.isAttached && !elastic) {
-        this.writeScrollTop(maxScrollTop, "instant");
+        this.writeBottom("instant");
       }
       return;
     }
@@ -287,7 +290,7 @@ export class ScrollManager {
     }
 
     if (maxScrollTop - this.el.scrollTop <= ScrollManager.SCROLL_POSITION_EPSILON_PX) return;
-    this.writeScrollTop(maxScrollTop, "instant");
+    this.writeBottom("instant");
   }
 
   /**
@@ -306,7 +309,12 @@ export class ScrollManager {
   }
 
   private distanceFromBottom() {
-    return this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight;
+    const { scrollHeight, clientHeight, scrollTop } = this.el;
+    const pin = this.pinnedBottom;
+    if (pin && pin.scrollHeight === scrollHeight && pin.clientHeight === clientHeight) {
+      return pin.top - scrollTop;
+    }
+    return scrollHeight - clientHeight - scrollTop;
   }
 
   get inputGeneration() {
@@ -326,13 +334,28 @@ export class ScrollManager {
   scrollToBottom(behavior: ScrollBehavior = "instant") {
     this.clearExpandIntent();
     this.setAttached(true);
-    this.writeScrollTop(Math.max(this.el.scrollHeight - this.el.clientHeight, 0), behavior);
+    this.writeBottom(behavior);
   }
 
-  private writeScrollTop(top: number, behavior: ScrollBehavior) {
+  private writeBottom(behavior: ScrollBehavior) {
+    // CSSOM rounds the two heights separately. Let the browser clamp a
+    // transcript pin to its reachable edge, including the final partial pixel.
+    const transcript = this.options.requireUserReturnToBottom;
+    const { scrollHeight, clientHeight } = this.el;
+    const top = transcript ? scrollHeight : Math.max(scrollHeight - clientHeight, 0);
     this.el.scrollTo({ top, behavior });
     // A wheel can interrupt a pin before the browser delivers its scroll event.
-    if (this.options.requireUserReturnToBottom) this.lastScrollTop = this.el.scrollTop;
+    if (transcript) {
+      this.lastScrollTop = this.el.scrollTop;
+      this.pinnedBottom =
+        behavior === "instant"
+          ? {
+              scrollHeight,
+              clientHeight,
+              top: this.lastScrollTop,
+            }
+          : undefined;
+    }
   }
 
   stopObservingMutations() {

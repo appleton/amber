@@ -1971,7 +1971,8 @@ EOF
           clientHeight: { configurable: true, value: 500 },
         });
         host.scrollTo = (options?: ScrollToOptions | number) => {
-          if (typeof options === "object") host.scrollTop = options.top ?? 0;
+          if (typeof options === "object")
+            host.scrollTop = Math.min(options.top ?? 0, host.scrollHeight - host.clientHeight);
         };
         await waitFor(() => expect(host.querySelector(".virtual-list__row")).not.toBeNull());
         const slot = container.querySelector("[data-review-slot]");
@@ -2053,7 +2054,10 @@ EOF
       clientHeight: { configurable: true, value: 500 },
     });
     host.scrollTo = (options: ScrollToOptions | number = {}, y: number = 0) => {
-      host.scrollTop = typeof options === "number" ? y : (options.top ?? 0);
+      host.scrollTop = Math.min(
+        typeof options === "number" ? y : (options.top ?? 0),
+        host.scrollHeight - host.clientHeight,
+      );
     };
     // Initial publish, prepend, then a code block growing after its first layout.
     for (height of [800, 3400, 3660]) {

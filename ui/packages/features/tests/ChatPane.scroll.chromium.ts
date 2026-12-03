@@ -72,6 +72,23 @@ it.each([60, 120])(
           deltaY,
         });
       };
+      // The review overlay reserves space with padding on the transcript.
+      // A padding-only resize must finish the pin before the next wheel notch.
+      const content = host.querySelector<HTMLElement>("[data-chat-transcript-content]")!;
+      await frame();
+      await frame();
+      content.style.paddingBottom = parseFloat(getComputedStyle(content).paddingBottom) + 12 + "px";
+      await frame();
+      await frame();
+      const pinnedTop = host.scrollTop;
+      const tailRow = [...host.querySelectorAll<HTMLElement>("[data-vkey]")].at(-1)!;
+      const pinnedRowBottom = tailRow.getBoundingClientRect().bottom;
+      await wheel(53);
+      for (let i = 0; i < 8; i++) {
+        await frame();
+        expect(host.scrollTop).toBe(pinnedTop);
+        expect(tailRow.getBoundingClientRect().bottom).toBe(pinnedRowBottom);
+      }
       // Give excess wheel travel somewhere observable to go. At the transcript
       // tail even the momentum portion of a gesture must leave the pane still.
       container.style.cssText = "height:600px;overflow:auto";

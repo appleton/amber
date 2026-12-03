@@ -1243,15 +1243,16 @@
       scheduleOverflowUpdate();
     });
     resizeObserver.observe(el);
+    // The desktop review inset changes padding without resizing the content box.
     let observedContent = el.firstElementChild;
-    if (observedContent) resizeObserver.observe(observedContent);
+    if (observedContent) resizeObserver.observe(observedContent, { box: "border-box" });
 
     const mutationObserver = new MutationObserver(() => {
       const nextContent = el.firstElementChild;
       if (nextContent !== observedContent) {
         if (observedContent) resizeObserver.unobserve(observedContent);
         observedContent = nextContent;
-        if (observedContent) resizeObserver.observe(observedContent);
+        if (observedContent) resizeObserver.observe(observedContent, { box: "border-box" });
       }
       scheduleOverflowUpdate();
     });
