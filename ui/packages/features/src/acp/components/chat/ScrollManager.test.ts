@@ -238,6 +238,46 @@ describe("ScrollManager", () => {
     mgr.disconnect();
   });
 
+  it("detaches when a wheel interrupts a pin before its scroll event arrives", () => {
+    const size = { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 };
+    const el = makeScrollEl(size);
+    el.scrollTo = (options: ScrollToOptions | number = {}, y: number = 0) => {
+      el.scrollTop = typeof options === "number" ? y : (options.top ?? 0);
+    };
+    const mgr = new ScrollManager(el);
+    size.scrollHeight += 100;
+    mutate(mgr);
+    expect(el.scrollTop).toBe(900);
+    wheelUp(el);
+    scrollTo(el, 890);
+    expect(mgr.attached).toBe(false);
+    mgr.disconnect();
+  });
+
+  it("lets a one-pixel trackpad movement detach before the next streamed chunk", () => {
+    const size = { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 };
+    const el = makeScrollEl(size);
+    const mgr = new ScrollManager(el);
+    wheelUp(el);
+    scrollTo(el, 799);
+    expect(mgr.attached).toBe(false);
+    mgr.disconnect();
+  });
+
+  it("keeps a detached reader detached across a layout-driven scroll at the bottom", () => {
+    const size = { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 };
+    const el = makeScrollEl(size);
+    const mgr = new ScrollManager(el);
+    mgr.restoreDetached(400);
+    size.scrollHeight = 600;
+    scrollTo(el, 400);
+    size.scrollHeight += 80;
+    mutate(mgr);
+    expect(el.scrollTo).not.toHaveBeenCalled();
+    expect(mgr.attached).toBe(false);
+    mgr.disconnect();
+  });
+
   it("detaches on a wheel-driven upward scroll even within the detach band", () => {
     const el = makeScrollEl({ scrollHeight: 1000, clientHeight: 200, scrollTop: 800 });
     const mgr = new ScrollManager(el);
@@ -362,13 +402,15 @@ describe("ScrollManager", () => {
     mgr.disconnect();
   });
 
-  it("re-attaches once scrolled back near the bottom", () => {
+  it("re-attaches when the user scrolls back to the bottom", () => {
     const el = makeScrollEl({ scrollHeight: 1000, clientHeight: 200, scrollTop: 800 });
     const mgr = new ScrollManager(el);
     scrollTo(el, 800);
     dragScrollbarTo(el, 400); // past the band => detach
     expect(mgr.attached).toBe(false);
-    scrollTo(el, 770); // distance 30, within the 50px re-attach band
+    dragScrollbarTo(el, 770);
+    expect(mgr.attached).toBe(false);
+    dragScrollbarTo(el, 800);
     expect(mgr.attached).toBe(true);
     mgr.disconnect();
   });
@@ -395,7 +437,7 @@ describe("ScrollManager", () => {
     const mgr = new ScrollManager(el, (attached) => changes.push(attached));
     scrollTo(el, 800); // still attached — no callback
     dragScrollbarTo(el, 400); // detach
-    scrollTo(el, 780); // re-attach
+    dragScrollbarTo(el, 800); // re-attach
     expect(changes).toEqual([false, true]);
     mgr.disconnect();
   });

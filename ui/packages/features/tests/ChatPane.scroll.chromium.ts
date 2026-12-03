@@ -1,0 +1,144 @@
+import "#tailwind.css";
+import { cleanup, render, waitFor } from "@testing-library/svelte";
+import { cdp } from "@vitest/browser/context";
+import type {} from "@vitest/browser/providers/playwright";
+import { afterEach, expect, it, vi } from "vitest";
+import Harness from "../src/acp/components/chat/ChatPane.test.svelte";
+import { ACPConversationRepositoryWriter } from "../src/acp/features/ConversationRepository.svelte";
+import { ownedSessionFixture } from "../src/acp/features/testSupport/ownedSession";
+import { appState } from "../src/acp/hostAdapter";
+import { initializeStatefulModule } from "../src/acp/hostRpc";
+
+afterEach(cleanup);
+
+it.each([60, 120])(
+  "keeps the reading row fixed during and after wheel input in a %i-row stream",
+  async (count) => {
+    initializeStatefulModule(vi.fn().mockResolvedValue(undefined));
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const f = ownedSessionFixture();
+    f.append("sessionBound", f.binding);
+    for (let i = 0; i < count - 1; i++) f.message("m" + i, "History " + i, "turn-" + i);
+    f.append("turnStarted", { turnId: "stream" });
+    const chunk = () =>
+      f.append("acp", {
+        method: "session/update",
+        params: {
+          sessionId: "session-a",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "\n\nAnother paragraph." },
+          },
+        },
+      });
+    chunk();
+    const session = (await f.open())!;
+    const conversations = Object.assign(new ACPConversationRepositoryWriter(), { projects: [] });
+    conversations.refreshState = { status: "success", value: [] };
+    const { container, unmount } = render(Harness, {
+      props: {
+        sessionRepo: f.repo,
+        conversationRepo: conversations.publicAPI(),
+        activeConversationId: "a",
+      },
+    });
+    try {
+      const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
+      host.style.cssText = "height:400px;flex:none;overflow:auto;width:700px";
+      const frame = () => new Promise(requestAnimationFrame);
+      await waitFor(() => {
+        expect(Boolean(host.querySelector(".virtual-list--windowed"))).toBe(count > 60);
+        expect(host.scrollTop).toBeGreaterThan(1000);
+        expect(host.scrollHeight - host.scrollTop - host.clientHeight).toBeLessThan(2);
+      });
+      const scroll = vi.spyOn(host, "scrollTo");
+      const bottomWrites: number[] = [];
+      const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
+      Object.defineProperty(host, "scrollTop", {
+        get: () => scrollTop.get!.call(host),
+        set: (value: number) => {
+          if (value >= host.scrollHeight - host.clientHeight - 1) bottomWrites.push(value);
+          scrollTop.set!.call(host, value);
+        },
+      });
+      const wheel = async (deltaY: number) => {
+        const r = host.getBoundingClientRect();
+        const iframe = window.frameElement?.getBoundingClientRect();
+        await cdp().send("Input.dispatchMouseEvent", {
+          type: "mouseWheel",
+          x: r.left + 50 + (iframe?.left ?? 0),
+          y: r.top + 100 + (iframe?.top ?? 0),
+          deltaX: 0,
+          deltaY,
+        });
+      };
+      // Record from the first wheel input. CDP can deliver it a frame after
+      // the initial layout has scheduled its legitimate opening pin.
+      host.addEventListener(
+        "wheel",
+        () => {
+          scroll.mockClear();
+          bottomWrites.length = 0;
+        },
+        { once: true, capture: true },
+      );
+      await wheel(-280);
+      await waitFor(() =>
+        expect(host.scrollHeight - host.scrollTop - host.clientHeight).toBeGreaterThan(180),
+      );
+      for (const duringGesture of [true, false]) {
+        if (duringGesture) {
+          await wheel(-12);
+          await frame();
+          await frame();
+        } else await new Promise((resolve) => setTimeout(resolve, 300));
+        const rows = [...host.querySelectorAll<HTMLElement>("[data-vkey]")];
+        const index = rows.findIndex(
+          (row) => row.getBoundingClientRect().bottom > host.getBoundingClientRect().top,
+        );
+        const anchor = rows[index]!;
+        const above = rows[index - 1]!;
+        const below = rows.at(-1)!;
+        const offset = () => anchor.getBoundingClientRect().top - host.getBoundingClientRect().top;
+        const before = offset();
+        above.style.paddingTop = duringGesture ? "48px" : "96px";
+        below.style.paddingTop = duringGesture ? "70px" : "140px";
+        if (count === 60 && duringGesture)
+          f.append("acp", {
+            method: "session/update",
+            params: {
+              update: {
+                sessionUpdate: "tool_call",
+                toolCallId: "tool",
+                title: "Progress",
+                status: "in_progress",
+              },
+            },
+          });
+        const seq = chunk();
+        await session.stream.waitFor(() => session.stream.cursor >= seq);
+        for (let i = 0; i < 5; i++) await frame();
+        const readingRow = host.querySelector<HTMLElement>(`[data-vkey="${anchor.dataset.vkey}"]`)!;
+        expect(host.querySelector(".virtual-list--windowed")).toBeTruthy();
+        expect(
+          Math.abs(
+            readingRow.getBoundingClientRect().top - host.getBoundingClientRect().top - before,
+          ),
+        ).toBeLessThan(1);
+        expect(scroll).not.toHaveBeenCalled();
+        expect(bottomWrites).toEqual([]);
+      }
+      await wheel(100000);
+      await waitFor(() =>
+        expect(host.scrollHeight - host.scrollTop - host.clientHeight).toBeLessThan(2),
+      );
+      const seq = chunk();
+      await session.stream.waitFor(() => session.stream.cursor >= seq);
+      for (let i = 0; i < 5; i++) await frame();
+      expect(host.scrollHeight - host.scrollTop - host.clientHeight).toBeLessThan(2);
+    } finally {
+      unmount();
+      f.repo.dispose();
+    }
+  },
+);

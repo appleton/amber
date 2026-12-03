@@ -13,6 +13,9 @@ export interface ScrollManagerOptions {
   /** Distance from the bottom at which a downward scroll re-attaches. */
   attachThreshold?: number;
 
+  /** Only resume following when the user scrolls all the way back down. */
+  requireUserReturnToBottom?: boolean;
+
   /** Preserve the viewport when a disclosure inside the scroller is opened. */
   trackDisclosureExpansions?: boolean;
 
@@ -131,7 +134,9 @@ export class ScrollManager {
 
   private onScroll = () => {
     const scrollTop = this.el.scrollTop;
-    const movedUp = scrollTop < this.lastScrollTop - ScrollManager.SCROLL_UP_INTENT_PX;
+    const delta = scrollTop - this.lastScrollTop;
+    const strict = this.options.requireUserReturnToBottom;
+    const movedUp = strict ? delta < 0 : delta < -ScrollManager.SCROLL_UP_INTENT_PX;
     this.lastScrollTop = scrollTop;
 
     const dist = this.distanceFromBottom();
@@ -148,11 +153,18 @@ export class ScrollManager {
       // attached, and reconciliation re-pins to the new bottom.
       if (
         movedUp &&
-        (this.userScrollIntent() || (this.intent.active() && dist > this.options.detachThreshold))
+        (strict
+          ? this.intent.leavingBottom()
+          : this.userScrollIntent() ||
+            (this.intent.active() && dist > this.options.detachThreshold))
       ) {
         this.setAttached(false);
       }
-    } else if (dist <= this.options.attachThreshold && !movedUp) {
+    } else if (
+      strict
+        ? delta > 0 && dist <= 1 && this.intent.returningToBottom()
+        : dist <= this.options.attachThreshold && !movedUp
+    ) {
       this.setAttached(true);
     }
 
@@ -251,7 +263,7 @@ export class ScrollManager {
       // before the tail re-rendered shorter (a code fence closing, a
       // virtualized row's estimate resolving smaller).
       if (this.isAttached) {
-        this.el.scrollTo({ top: maxScrollTop, behavior: "instant" });
+        this.writeScrollTop(maxScrollTop, "instant");
       }
       return;
     }
@@ -268,7 +280,7 @@ export class ScrollManager {
     }
 
     if (maxScrollTop - this.el.scrollTop <= ScrollManager.SCROLL_POSITION_EPSILON_PX) return;
-    this.el.scrollTo({ top: maxScrollTop, behavior: "instant" });
+    this.writeScrollTop(maxScrollTop, "instant");
   }
 
   /**
@@ -290,6 +302,14 @@ export class ScrollManager {
     return this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight;
   }
 
+  get inputGeneration() {
+    return this.intent.generation;
+  }
+
+  get scrollingUp() {
+    return this.userScrollIntent();
+  }
+
   restoreDetached(top: number) {
     this.setAttached(false);
     this.el.scrollTop = top;
@@ -299,7 +319,13 @@ export class ScrollManager {
   scrollToBottom(behavior: ScrollBehavior = "instant") {
     this.clearExpandIntent();
     this.setAttached(true);
-    this.el.scrollTo({ top: Math.max(this.el.scrollHeight - this.el.clientHeight, 0), behavior });
+    this.writeScrollTop(Math.max(this.el.scrollHeight - this.el.clientHeight, 0), behavior);
+  }
+
+  private writeScrollTop(top: number, behavior: ScrollBehavior) {
+    this.el.scrollTo({ top, behavior });
+    // A wheel can interrupt a pin before the browser delivers its scroll event.
+    if (this.options.requireUserReturnToBottom) this.lastScrollTop = this.el.scrollTop;
   }
 
   stopObservingMutations() {

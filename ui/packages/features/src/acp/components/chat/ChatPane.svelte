@@ -303,20 +303,23 @@
     return loaded.split("/").at(-1) === selected.split("/").at(-1);
   }
 
-  // Drop the detached-scroll flag when the conversation changes: it belongs to
-  // the previous transcript, and the new one renders (and is scrolled to its
-  // bottom) before any scroll event would clear it — without this the
-  // jump-to-bottom button flashes over the incoming conversation.
-  $effect(() => {
-    void chatSession.conversationId;
-    scrollDetached = false;
-  });
-
   let scrollManager = $state<ScrollManager>();
   let scrollEl = $state<HTMLElement>();
   let viewportHeight = $state(0);
   /** True when auto-scroll has let go of the bottom (user scrolled up). */
   let scrollDetached = $state(false);
+
+  // Drop the detached-scroll flag when the conversation changes: it belongs to
+  // the previous transcript, and the new one renders (and is scrolled to its
+  // bottom) before any scroll event would clear it — without this the
+  // jump-to-bottom button flashes over the incoming conversation.
+  let selectionInputGeneration = 0;
+  $effect.pre(() => {
+    void activeConversationId;
+    selectionInputGeneration = scrollManager?.inputGeneration ?? 0;
+    scrollDetached = false;
+  });
+
   let hasTranscriptTopOverflow = $state(false);
   let hasTranscriptBottomOverflow = $state(false);
   let terminalCollapsed = $state(true);
@@ -903,6 +906,7 @@
     const id = activeConversationId;
     const filling = openingSession?.fillingInitialWindow;
     const manager = scrollManager;
+    const generation = manager?.inputGeneration;
     const following = pendingAnchor?.bottom !== false && !scrollDetached;
     let cancelled = false;
     let frame = 0;
@@ -911,7 +915,13 @@
     if (!id || !content || content.dataset.viewId !== id) return;
     function reveal() {
       if (cancelled) return;
-      if (following && manager?.attached) manager.scrollToBottom("instant");
+      if (
+        following &&
+        manager?.attached &&
+        generation === manager.inputGeneration &&
+        !(manager.scrollingUp && generation !== selectionInputGeneration)
+      )
+        manager.scrollToBottom("instant");
       presentedConversation = id;
     }
     const deadline = setTimeout(reveal, 750);
@@ -977,7 +987,7 @@
       preview = undefined;
       pendingAnchor = undefined;
       buildLive = true;
-      if (scrollManager) void scrollSessionToBottom(view.conversation, scrollManager);
+      if (scrollManager?.attached) void scrollSessionToBottom(view.conversation, scrollManager);
       return;
     }
     const session = openingSession;
@@ -987,10 +997,11 @@
     if (!manager) return;
     const list = renderer;
     if (!list) return;
+    const uninterrupted = () => selectionInputGeneration === manager.inputGeneration;
     const timeout = setTimeout(() => {
       if (!active || pendingAnchor !== view) return;
       active = false;
-      manager.scrollToBottom("instant");
+      if (manager.attached && uninterrupted()) manager.scrollToBottom("instant");
       preview = undefined;
       pendingAnchor = undefined;
     }, 1500);
@@ -1000,7 +1011,7 @@
         manager,
         session,
         view,
-        () => active && pendingAnchor === view,
+        () => active && uninterrupted() && pendingAnchor === view,
         (key, offset) => list.scrollToKey(key, offset),
       ).then(() => {
         if (active && pendingAnchor === view) {
@@ -1027,13 +1038,20 @@
     });
   });
 
-  let hiddenScroll: { top: number; attached: boolean; conversationId: string | null } | null = null;
+  type HiddenScroll = {
+    top: number;
+    row?: { key: string; offset: number };
+    attached: boolean;
+    conversationId: string | null;
+  };
+  let hiddenScroll: HiddenScroll | null = null;
   $effect.pre(() => {
     if (markReadWhenVisible) return;
     const el = scrollEl;
     if (!el) return;
     hiddenScroll = {
       top: el.scrollTop,
+      row: untrack(() => renderer?.visibleRow()),
       attached: scrollManager?.attached ?? true,
       conversationId: untrack(() => activeConversationId),
     };
@@ -1048,24 +1066,38 @@
     if (!el) return;
     const keepPlace =
       !saved.attached && saved.conversationId === untrack(() => activeConversationId);
-    void restoreScrollAfterRemount(el, keepPlace ? saved.top : null);
+    void restoreScrollAfterRemount(el, keepPlace ? saved : null);
   });
 
   /**
    * Reapplies scroll position after the transcript remounts. Remounting a long
    * virtualized thread re-measures rows over several frames (each pass can
    * grow scrollHeight), so a fixed number of attempts undershoots — keep
-   * applying until the height is stable across two frames. `top === null`
+   * applying until the height is stable across two frames. `saved === null`
    * means "pin to bottom" (the reader was following the stream).
    */
-  async function restoreScrollAfterRemount(el: HTMLElement, top: number | null) {
+  async function restoreScrollAfterRemount(el: HTMLElement, saved: HiddenScroll | null) {
     const id = activeConversationId;
+    const manager = scrollManager;
+    const generation = manager?.inputGeneration;
     await tick();
     let lastHeight = -1;
     for (let attempt = 0; attempt < 30; attempt++) {
-      if (scrollEl !== el || id !== activeConversationId || pendingAnchor?.conversation === id)
+      if (
+        scrollEl !== el ||
+        id !== activeConversationId ||
+        pendingAnchor?.conversation === id ||
+        manager?.inputGeneration !== generation ||
+        manager?.scrollingUp ||
+        (!saved && !manager?.attached)
+      )
         return;
-      el.scrollTop = top ?? el.scrollHeight;
+      if (saved) {
+        if (saved.row && (await renderer?.scrollToKey(saved.row.key, saved.row.offset))) return;
+        if (generation === manager?.inputGeneration) manager?.restoreDetached(saved.top);
+        return;
+      }
+      el.scrollTop = el.scrollHeight;
       if (el.scrollHeight === lastHeight) return;
       lastHeight = el.scrollHeight;
       await new Promise(requestAnimationFrame);
@@ -1246,8 +1278,12 @@
   }
 
   async function scrollSessionToBottom(conversationId: string, manager: ScrollManager) {
+    const generation = manager.inputGeneration;
     await tick();
     if (
+      !scrollDetached &&
+      !(manager.scrollingUp && generation !== selectionInputGeneration) &&
+      generation === manager.inputGeneration &&
       activeConversationId === conversationId &&
       scrollManager === manager &&
       !(pendingAnchor?.conversation === conversationId && !pendingAnchor.bottom)

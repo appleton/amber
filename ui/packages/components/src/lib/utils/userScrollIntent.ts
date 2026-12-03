@@ -76,6 +76,18 @@ export class UserScrollIntentTracker {
   /** When the user last pressed a scroll key (PgUp/PgDn, arrows, Home/End, Space). */
   private lastScrollKeyAt = Number.NEGATIVE_INFINITY;
 
+  private towardsBottom = false;
+
+  leavingBottom(): boolean {
+    return this.inputIsLive() && !this.towardsBottom;
+  }
+
+  returningToBottom(): boolean {
+    return (
+      this.inputIsLive() && ((this.pointerIsDown && this.lastTouchY == null) || this.towardsBottom)
+    );
+  }
+
   private generationCounter = 0;
 
   constructor(el: HTMLElement, options: UserScrollIntentTrackerOptions = {}) {
@@ -158,12 +170,14 @@ export class UserScrollIntentTracker {
 
   private onWheel = (event: WheelEvent) => {
     const now = performance.now();
+    this.towardsBottom = event.deltaY > 0;
     if (event.deltaY < 0) this.lastWheelUpAt = now;
     this.lastWheelAt = now;
     this.bump();
   };
 
   private onTouchStart = (event: TouchEvent) => {
+    this.towardsBottom = false;
     this.lastTouchY = event.touches[0]?.clientY ?? null;
   };
 
@@ -171,6 +185,7 @@ export class UserScrollIntentTracker {
     const y = event.touches[0]?.clientY;
     if (y == null) return;
     const now = performance.now();
+    this.towardsBottom = this.lastTouchY != null && y < this.lastTouchY;
     if (this.lastTouchY != null && y > this.lastTouchY) {
       this.lastTouchUpAt = now;
     }
@@ -184,6 +199,7 @@ export class UserScrollIntentTracker {
   };
 
   private onPointerDown = () => {
+    this.towardsBottom = false;
     this.pointerIsDown = true;
     this.bump();
   };
@@ -202,6 +218,9 @@ export class UserScrollIntentTracker {
 
   private onKeyDown = (event: KeyboardEvent) => {
     if (SCROLL_KEYS.includes(event.key)) {
+      this.towardsBottom =
+        ["ArrowDown", "PageDown", "End"].includes(event.key) ||
+        (event.key === " " && !event.shiftKey);
       this.lastScrollKeyAt = performance.now();
       this.bump();
     }

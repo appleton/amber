@@ -79,6 +79,20 @@
     return list.scrollToKey(key, { offsetPx });
   }
 
+  export function visibleRow() {
+    if (!scrollElement) return;
+    const viewport = scrollElement.getBoundingClientRect();
+    const rows = scrollElement.querySelector(".virtual-list")?.children ?? [];
+    for (const row of rows) {
+      if (!(row instanceof HTMLElement) || !row.dataset.vkey) continue;
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom <= viewport.top) continue;
+      if (rect.top < viewport.bottom)
+        return { key: row.dataset.vkey, offset: rect.top - viewport.top };
+      break;
+    }
+  }
+
   let lastPrepend: number | undefined;
   $effect.pre(() => {
     const previous = lastPrepend;
@@ -90,20 +104,11 @@
       !scrollElement
     )
       return;
-    const host = scrollElement;
     untrack(() => {
       // Keep the old visible row targeted while newly mounted prefix rows
       // report their first measurements. Subsequent user input releases it.
-      const viewport = host.getBoundingClientRect();
-      const rows = host.querySelector(".virtual-list")?.children ?? [];
-      for (const row of rows) {
-        if (!(row instanceof HTMLElement) || !row.dataset.vkey) continue;
-        const rect = row.getBoundingClientRect();
-        if (rect.bottom <= viewport.top) continue;
-        if (rect.top < viewport.bottom)
-          void list?.scrollToKey(row.dataset.vkey, { offsetPx: rect.top - viewport.top });
-        break;
-      }
+      const anchor = visibleRow();
+      if (anchor) void list?.scrollToKey(anchor.key, { offsetPx: anchor.offset });
     });
   });
 
@@ -253,7 +258,7 @@
   estimateHeight={ESTIMATED_ROW_HEIGHT}
   pinThresholdPx={AT_BOTTOM_THRESHOLD_PX}
   gap={10}
-  {preserveScrollAnchor}
+  preserveScrollAnchor={preserveScrollAnchor && "reading-row"}
   {followTail}
 >
   {#snippet row(entry, _index)}

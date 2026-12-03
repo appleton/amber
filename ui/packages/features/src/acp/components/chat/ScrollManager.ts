@@ -10,6 +10,7 @@ export class ScrollManager extends SharedScrollManager {
   constructor(el: HTMLDivElement, onAttachedChange?: (attached: boolean) => void) {
     super(el, {
       onAttachedChange,
+      requireUserReturnToBottom: true,
       detachThreshold: AT_BOTTOM_THRESHOLD_PX,
       trackDisclosureExpansions: true,
     });

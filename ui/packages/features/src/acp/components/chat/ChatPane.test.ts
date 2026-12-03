@@ -1870,7 +1870,7 @@ EOF
           expect(repo.retryAfterError).toHaveBeenCalledOnce();
         } else {
           await waitFor(() => expect(screen.getByText("hello")).toBeVisible());
-          expect(bottom).toHaveBeenCalledWith("instant");
+          expect(bottom).not.toHaveBeenCalled();
         }
       } finally {
         bottom.mockRestore();
