@@ -1,6 +1,8 @@
 package acpproxy
 
 import (
+	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -23,4 +25,39 @@ func diskWorkspacePath(path string) string {
 		}
 	}
 	return path
+}
+
+// Missing names have no on-disk spelling. Compare those components according
+// to their parent volume, including when a reservation spans mkdir or removal.
+func withinFoldedWorkspace(workspace, cwd string) bool {
+	if !filepath.IsAbs(workspace) || !filepath.IsAbs(cwd) {
+		return false
+	}
+	root := strings.Split(strings.TrimPrefix(workspace, "/"), "/")
+	parts := strings.Split(strings.TrimPrefix(cwd, "/"), "/")
+	if len(root) > len(parts) {
+		return false
+	}
+	parent := "/"
+	for i, name := range root {
+		if name != parts[i] && (!strings.EqualFold(name, parts[i]) || !caseInsensitiveDirectory(parent)) {
+			return false
+		}
+		parent = filepath.Join(parent, name)
+	}
+	return true
+}
+
+func caseInsensitiveDirectory(parent string) bool {
+	const pcCaseSensitive = 11 // Darwin _PC_CASE_SENSITIVE
+	for {
+		sensitive, err := syscall.Pathconf(parent, pcCaseSensitive)
+		if err == nil {
+			return sensitive == 0
+		}
+		if err != syscall.ENOENT || parent == "/" {
+			return false
+		}
+		parent = filepath.Dir(parent)
+	}
 }

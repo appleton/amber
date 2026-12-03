@@ -113,7 +113,9 @@ export class ScrollManager {
     this.lastScrollTop = el.scrollTop;
 
     el.addEventListener("scroll", this.onScroll, { passive: true });
-    this.intent = new UserScrollIntentTracker(el);
+    this.intent = new UserScrollIntentTracker(el, {
+      onDownwardInput: options.requireUserReturnToBottom ? this.onDownwardInput : undefined,
+    });
 
     if (this.options.trackDisclosureExpansions) {
       // Capture phase: the attribute must be read before the disclosure's own
@@ -134,6 +136,24 @@ export class ScrollManager {
       });
     }
   }
+
+  private onDownwardInput = (event: WheelEvent | TouchEvent) => {
+    if (this.isAttached || event.defaultPrevented || this.distanceFromBottom() > 1) return;
+    // At the clamped edge there may never be a scroll event. Respect nested
+    // scrollers (and their scroll-chain boundary) before accepting the input.
+    for (const target of event.composedPath()) {
+      if (target === this.el) break;
+      if (!(target instanceof HTMLElement) || target.scrollHeight <= target.clientHeight) continue;
+      const style = getComputedStyle(target);
+      if (
+        ["auto", "scroll", "overlay"].includes(style.overflowY) &&
+        (target.scrollTop + target.clientHeight < target.scrollHeight - 1 ||
+          ["contain", "none"].includes(style.overscrollBehaviorY))
+      )
+        return;
+    }
+    this.setAttached(true);
+  };
 
   private onScroll = () => {
     const scrollTop = this.el.scrollTop;
@@ -158,7 +178,7 @@ export class ScrollManager {
       if (
         movedUp &&
         (strict
-          ? dist > 0 && this.intent.leavingBottom()
+          ? dist > 0 && this.intent.leavingBottom(dist > this.options.detachThreshold)
           : this.userScrollIntent() ||
             (this.intent.active() && dist > this.options.detachThreshold))
       ) {

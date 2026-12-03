@@ -1,6 +1,7 @@
 package remoteaccess
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -351,4 +352,22 @@ func TestSessionBudgetIsPerDevice(t *testing.T) {
 	_, ok = s.validateSession(latest)
 	assert.True(t, ok)
 	assert.Len(t, s.sessions, maxSessionsPerDevice+1)
+}
+
+func TestPairingCodeRotationBudget(t *testing.T) {
+	s := newTestStore(t)
+	code, _ := s.createPairingCode()
+	for i := range 200 {
+		s.enroll("wrong", "phone", fmt.Sprintf("source-%d", i))
+	}
+	_, _, status := s.enroll(code, "phone", "fresh")
+	assert.NotEqual(t, 200, status)
+	code, _ = s.createPairingCode()
+	for i := range maxPairAttempts {
+		s.enroll("wrong", "phone", fmt.Sprintf("2001:db8::%x", i))
+	}
+	_, _, status = s.enroll(code, "phone", "2001:db8::ffff")
+	assert.Equal(t, 429, status)
+	_, _, status = s.enroll(code, "phone", "2001:db8:1::1")
+	assert.Equal(t, 200, status)
 }

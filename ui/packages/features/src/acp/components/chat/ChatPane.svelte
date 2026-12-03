@@ -309,17 +309,6 @@
   /** True when auto-scroll has let go of the bottom (user scrolled up). */
   let scrollDetached = $state(false);
 
-  // Drop the detached-scroll flag when the conversation changes: it belongs to
-  // the previous transcript, and the new one renders (and is scrolled to its
-  // bottom) before any scroll event would clear it — without this the
-  // jump-to-bottom button flashes over the incoming conversation.
-  let selectionInputGeneration = 0;
-  $effect.pre(() => {
-    void activeConversationId;
-    selectionInputGeneration = scrollManager?.inputGeneration ?? 0;
-    scrollDetached = false;
-  });
-
   let hasTranscriptTopOverflow = $state(false);
   let hasTranscriptBottomOverflow = $state(false);
   let terminalCollapsed = $state(true);
@@ -919,7 +908,7 @@
         following &&
         manager?.attached &&
         generation === manager.inputGeneration &&
-        !(manager.scrollingUp && generation !== selectionInputGeneration)
+        !(manager.scrollingUp && generation !== 0)
       )
         manager.scrollToBottom("instant");
       presentedConversation = id;
@@ -997,7 +986,7 @@
     if (!manager) return;
     const list = renderer;
     if (!list) return;
-    const uninterrupted = () => selectionInputGeneration === manager.inputGeneration;
+    const uninterrupted = () => manager.inputGeneration === 0;
     const timeout = setTimeout(() => {
       if (!active || pendingAnchor !== view) return;
       active = false;
@@ -1208,6 +1197,9 @@
   }
 
   function scroller(el: HTMLDivElement) {
+    // The DOM node survives selection changes. Give each transcript its own
+    // follow state, gesture generation and pending layout reconciliations.
+    void activeConversationId;
     // A short first window may have no scroll range. Backward intent at its
     // upper edge still needs to reach history on a trackpad or touchscreen.
     const wheel = (event: WheelEvent) => {
@@ -1283,7 +1275,7 @@
     await tick();
     if (
       !scrollDetached &&
-      !(manager.scrollingUp && generation !== selectionInputGeneration) &&
+      !(manager.scrollingUp && generation !== 0) &&
       generation === manager.inputGeneration &&
       activeConversationId === conversationId &&
       scrollManager === manager &&

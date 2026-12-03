@@ -80,6 +80,7 @@
     "test": "vitest run",
     "test:storybook": "vitest run --project storybook",
     "test:storybook:watch": "vitest --project storybook",
+    "test:transcript": "CAMBER_SKIP_STORYBOOK_VITE=1 vitest run --project transcript",
     "test:unit": "CAMBER_SKIP_STORYBOOK_VITE=1 vitest run --project unit",
     "test:unit:watch": "CAMBER_SKIP_STORYBOOK_VITE=1 vitest --project unit",
     "test:watch": "vitest"

@@ -183,7 +183,7 @@ func conversationReadError(err error) error {
 type desktopStreams interface {
 	EndpointContext(string) context.Context
 	SubscriptionContext(string, string) context.Context
-	StageV2(string, string, string, remoteaccess.OwnedStreamWorker) error
+	StageV2(string, string, string, remoteaccess.OwnedStreamWorker, ...methods.ConversationEventV2) error
 	Activate(string, string) error
 	Stop(string, string)
 }
@@ -990,7 +990,7 @@ func (h *CamberHandler) subscribeDesktop(ctx context.Context, p methods.Conversa
 			}
 		}
 	}
-	if err := streams.StageV2(origin, request, p.SubscriptionID, worker); err != nil {
+	if err := streams.StageV2(origin, request, p.SubscriptionID, worker, page.Events...); err != nil {
 		return page, err
 	}
 	m := h.desktopOwned.Load()

@@ -291,6 +291,8 @@ pub fn run() {
 
             control::start_on_setup(app);
             helper::start_on_setup(app);
+            #[cfg(target_os = "macos")]
+            remote::retry_store_cleanup(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())

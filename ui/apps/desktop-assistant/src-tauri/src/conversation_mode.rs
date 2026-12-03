@@ -31,7 +31,6 @@ pub(super) struct Windows<T> {
 
 struct Pending {
     endpoint: String,
-    request: Value,
     subscription: Option<String>,
     control: bool,
     reads: Option<super::BatchReads>,
@@ -112,24 +111,27 @@ impl<T: Clone> Windows<T> {
         endpoint: &str,
         batch: u64,
     ) -> Option<(T, oneshot::Receiver<usize>)> {
-        self.begin_delivery(endpoint, batch, Value::Null, None, false, None)
+        self.begin_delivery(endpoint, batch, None, false, None)
     }
 
     pub(super) fn begin_delivery(
         &mut self,
         endpoint: &str,
         batch: u64,
-        request: Value,
         subscription: Option<String>,
         control: bool,
         reads: Option<super::BatchReads>,
     ) -> Option<(T, oneshot::Receiver<usize>)> {
         let (_, target) = self.by_label.values().find(|(id, _)| id == endpoint)?;
-        // Scoped resets need independent, bounded capacity under data backpressure.
+        // Bound batches, ordinary notifications and scoped resets independently.
         if self
             .pending
             .values()
-            .filter(|p| p.endpoint == endpoint && p.control == control)
+            .filter(|p| {
+                p.endpoint == endpoint
+                    && p.control == control
+                    && p.reads.is_some() == reads.is_some()
+            })
             .count()
             >= super::HELPER_NOTIFICATION_QUEUE_CAPACITY
         {
@@ -141,7 +143,6 @@ impl<T: Clone> Windows<T> {
             batch,
             Pending {
                 endpoint: endpoint.to_owned(),
-                request,
                 subscription,
                 control,
                 reads,
@@ -149,10 +150,6 @@ impl<T: Clone> Windows<T> {
             },
         );
         Some((target, rx))
-    }
-
-    pub(super) fn cancel_request(&mut self, id: &Value) {
-        self.pending.retain(|_, p| &p.request != id);
     }
 
     pub(super) fn stop(&mut self, endpoint: &str, subscription: &str) {

@@ -46,6 +46,8 @@ func TestOwnedProjectionControlOverviewAndMarkRead(t *testing.T) {
 	const visibleClaim = "desktop:visible"
 	require.NoError(t, d.RenewVisibility(ctx, id, visibleClaim, true, false))
 	assert.False(t, d.OwnedCompletionViewed(id))
+	release, err := d.s.lockConversation(ctx, id)
+	require.NoError(t, err)
 	require.NoError(t, d.SetVisible(ctx, id, visibleClaim, true))
 	assert.True(t, d.OwnedCompletionViewed(id))
 	require.NoError(t, d.SetVisible(ctx, id, visibleClaim, false))
@@ -58,6 +60,7 @@ func TestOwnedProjectionControlOverviewAndMarkRead(t *testing.T) {
 		_, err := tx.Append("turnEnded", methods.ConversationTurnEnded{TurnID: "test-turn", Status: "completed"})
 		return err
 	}))
+	release()
 	assert.Greater(t, readRevision(), initial)
 	snapshot, err := d.s.nav.OwnedOverview(ctx, nil, func(candidate, _ string) bool { return candidate == id })
 	require.NoError(t, err)

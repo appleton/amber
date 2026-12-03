@@ -502,6 +502,14 @@ func TestTurnPagingProjectionUpgrade(t *testing.T) {
 	}))
 	s.ownedUploadCipher = nil // writer re-opens the pre-upgrade store
 	require.NoError(t, s.EnableOwnedProjections(ctx))
+	var ready bool
+	require.NoError(t, s.store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='owned_turn_backfill')").Scan(&ready))
+	require.True(t, ready, "writer readiness includes paging index installation")
+	// Commands can arrive immediately while the background backfill is running.
+	require.NoError(t, s.OwnedWrite(ctx, "chat", func(tx *OwnedTx) error {
+		_, err := tx.Append("userMessage", map[string]string{"text": "during upgrade"})
+		return err
+	}))
 	require.Eventually(t, func() bool {
 		var n int
 		return s.store.db.QueryRow("SELECT count(*) FROM owned_turn_backfill").Scan(&n) == nil && n == 0

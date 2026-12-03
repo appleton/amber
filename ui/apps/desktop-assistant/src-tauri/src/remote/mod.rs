@@ -110,9 +110,15 @@ pub async fn enroll_remote_server(
 pub async fn remove_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> {
     let registry = app.state::<State>();
     let _lock = registry.lifecycle.lock().await;
-    if !profiles::list(&app)?.iter().any(|profile| profile.id == id) {
-        return Err("Unknown server".into());
-    }
+    profiles::update(&app, |profiles| {
+        let index = profiles
+            .iter()
+            .position(|p| p.id == id)
+            .ok_or("Unknown server")?;
+        profiles::remove(&profiles[index])?;
+        profiles.remove(index);
+        Ok(())
+    })?;
     let prefix = format!("remote-{id}-");
     registry
         .windows
@@ -129,29 +135,72 @@ pub async fn remove_remote_server(app: AppHandle, id: Uuid) -> Result<(), String
             result = Err(e.to_string());
         }
     }
-    result?;
     #[cfg(target_os = "macos")]
-    if objc2::available!(macos = 14.0)
-        && app
-            .fetch_data_store_identifiers()
-            .await
-            .map_err(|e| e.to_string())?
-            .contains(id.as_bytes())
-    {
-        app.remove_data_store(*id.as_bytes())
-            .await
-            .map_err(|e| e.to_string())?;
+    if objc2::available!(macos = 14.0) {
+        schedule_store_cleanup(&app, id);
     }
-    profiles::update(&app, |profiles| {
-        let index = profiles
-            .iter()
-            .position(|p| p.id == id)
-            .ok_or("Unknown server")?;
-        profiles::remove(&profiles[index])?;
-        profiles.remove(index);
-        Ok(())
-    })
+    result
 }
+// Keep only the UUID of explicitly forgotten stores. WebKit may still own
+// the store after destroy() returns, including until this process exits.
+#[cfg(target_os = "macos")]
+fn cleanup_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
+    Some(
+        app.path()
+            .app_config_dir()
+            .ok()?
+            .join("forgotten-webview-stores"),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn schedule_store_cleanup(app: &AppHandle, id: Uuid) {
+    if let Some(dir) = cleanup_dir(app) {
+        if std::fs::create_dir_all(&dir).is_ok() {
+            let _ = std::fs::File::create_new(dir.join(id.to_string()));
+        }
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { clean_store(&app, id).await });
+}
+
+#[cfg(target_os = "macos")]
+async fn clean_store(app: &AppHandle, id: Uuid) {
+    let Ok(stores) = app.fetch_data_store_identifiers().await else {
+        return;
+    };
+    if stores.contains(id.as_bytes()) && app.remove_data_store(*id.as_bytes()).await.is_err() {
+        return;
+    }
+    if let Some(dir) = cleanup_dir(app) {
+        let _ = std::fs::remove_file(dir.join(id.to_string()));
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn retry_store_cleanup(app: &AppHandle) {
+    if !objc2::available!(macos = 14.0) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(dir) = cleanup_dir(&app) else { return };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let Ok(active) = profiles::list(&app) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if let Ok(id) = Uuid::parse_str(&entry.file_name().to_string_lossy()) {
+                if !active.iter().any(|profile| profile.id == id) {
+                    clean_store(&app, id).await;
+                }
+            }
+        }
+    });
+}
+
 #[tauri::command]
 pub async fn open_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> {
     #[cfg(target_os = "macos")]

@@ -10,6 +10,7 @@ import (
 	"github.com/tliron/glsp"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteaccess"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
@@ -73,7 +74,22 @@ func (r *PrimaryConversationStreams) Handle(req *glsp.Context, dispatch func(*gl
 		}
 		inner := *req
 		inner.Method, inner.Params = p.Method, p.Params
-		return dispatch(&inner, origin)
+		var finish func()
+		if inner.Method == methods.ConversationReadPayloadMethod {
+			var read methods.ConversationReadPayload
+			if json.Unmarshal(inner.Params, &read) == nil && read.SubscriptionID != "" {
+				r.mu.Lock()
+				if s := e.streams[read.SubscriptionID]; s != nil {
+					finish = s.timer.BeginReadLocked(read)
+				}
+				r.mu.Unlock()
+			}
+		}
+		result, handled, valid, err := dispatch(&inner, origin)
+		if finish != nil && err == nil && valid {
+			finish()
+		}
+		return result, handled, valid, err
 	default:
 		return nil, false, false, nil
 	}
@@ -81,7 +97,7 @@ func (r *PrimaryConversationStreams) Handle(req *glsp.Context, dispatch func(*gl
 
 // StageV2 matches the paired stream registry interface. Stdio uses explicit
 // activation by the window after the first page has been installed.
-func (r *PrimaryConversationStreams) StageV2(origin, _, subscriptionID string, worker func(context.Context, func(string, any) error) error) error {
+func (r *PrimaryConversationStreams) StageV2(origin, _, subscriptionID string, worker func(context.Context, func(string, any) error) error, events ...methods.ConversationEventV2) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e := r.endpoints[origin]
@@ -91,17 +107,17 @@ func (r *PrimaryConversationStreams) StageV2(origin, _, subscriptionID string, w
 	if e.streams[subscriptionID] != nil {
 		return primaryError(methods.ConversationReasonIDConflict)
 	}
+	if len(e.streams) >= remoteaccess.MaxOwnedSubscriptions {
+		return primaryError(methods.ConversationReasonBusy)
+	}
 	ctx, cancel := context.WithCancel(e.ctx)
 	s := &primaryStream{ctx: ctx, cancel: cancel, worker: worker, done: make(chan struct{})}
 	e.streams[subscriptionID] = s
-	s.timer = time.AfterFunc(r.stageTTL, func() {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		if !s.active && e.streams[subscriptionID] == s {
-			delete(e.streams, subscriptionID)
-			s.cancel()
-		}
+	s.timer = remoteaccess.NewStageLease(r.stageTTL, events, &r.mu, func() {
+		delete(e.streams, subscriptionID)
+		s.cancel()
 	})
+
 	return nil
 }
 
@@ -121,7 +137,7 @@ func (r *PrimaryConversationStreams) Activate(origin, subscriptionID string) err
 		return nil
 	}
 	s.active = true
-	s.timer.Stop()
+	s.timer.StopLocked()
 	go func() {
 		defer close(s.done)
 		deliver := func(method string, params any) error {
@@ -174,7 +190,7 @@ func (r *PrimaryConversationStreams) Stop(origin, subscriptionID string) {
 	}
 	s := e.streams[subscriptionID]
 	s.cancel()
-	s.timer.Stop()
+	s.timer.StopLocked()
 	if !s.active {
 		delete(e.streams, subscriptionID)
 	}
@@ -195,7 +211,7 @@ type primaryEndpoint struct {
 type primaryStream struct {
 	ctx    context.Context
 	cancel context.CancelFunc
-	timer  *time.Timer
+	timer  *remoteaccess.StageLease
 	worker func(context.Context, func(string, any) error) error
 	done   chan struct{}
 	active bool
@@ -208,7 +224,7 @@ func (r *PrimaryConversationStreams) detach(origin string) {
 	if e != nil {
 		e.cancel()
 		for _, s := range e.streams {
-			s.timer.Stop()
+			s.timer.StopLocked()
 		}
 	}
 	r.mu.Unlock()

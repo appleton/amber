@@ -52,11 +52,10 @@ func (s *Server) EnableOwnedProjections(ctx context.Context) error {
  EXISTS(SELECT 1 FROM conversation_events)`).Scan(&installed, &hasEvents); err != nil {
 		return err
 	}
-	if !installed && !hasEvents {
+	if !installed {
 		if err := installTurnPaging(ctx, tx); err != nil {
 			return err
 		}
-		installed = true
 	}
 	// Upload buffers are encrypted with an ephemeral writer key. Discard
 	// buffers from an earlier writer before exposing the upload endpoints.
@@ -67,7 +66,7 @@ func (s *Server) EnableOwnedProjections(ctx context.Context) error {
 		return err
 	}
 	if hasEvents {
-		go upgradeTurnPaging(ctx, s.store.db, installed)
+		go backfillTurnPaging(ctx, s.store.db)
 	}
 	s.ownedUploadCipher = aead
 	s.ownedProjections.Store(true)

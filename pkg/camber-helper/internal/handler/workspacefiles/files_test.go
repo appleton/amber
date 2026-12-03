@@ -114,6 +114,18 @@ func TestWriteExistingText(t *testing.T) {
 	assert.Equal(t, "short", f.ok("read", f.path("script")).(m.WorkspaceReadOutput).Content)
 }
 
+// The native socket budgets six JSON bytes per text byte, plus the RPC envelope.
+func TestReadMaximumEscapedText(t *testing.T) {
+	f := newFixture(t)
+	path := f.path("text")
+	f.ok("create", path)
+	require.NoError(t, os.Truncate(filepath.Join(f.root, path.Path), MaxFileBytes))
+	out := f.ok("read", path).(m.WorkspaceReadOutput)
+	require.Len(t, out.Content, MaxFileBytes)
+	assert.Equal(t, byte(0), out.Content[MaxFileBytes-1])
+	assert.True(t, f.ok("exists", path).(m.WorkspaceExistsOutput).Exists)
+}
+
 func TestWorkspaceBounds(t *testing.T) {
 	f := newFixture(t)
 	outside := t.TempDir()

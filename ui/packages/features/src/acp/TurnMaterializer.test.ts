@@ -28,6 +28,7 @@ describe("Codex adapter warnings", () => {
   const warnings = [
     prefix + "request timed out",
     prefix + "stream disconnected before completion: Network is unreachable (os error 51)",
+    "Warning: This session was recorded with model `saved` but is resuming with `other`. Consider switching back to `saved` as it may affect Codex performance.",
     "Config warning: configuration option ignored\n\nSelect another option.",
   ] as const;
   it.each(warnings)("isolates %s from the next anonymous reply", (text) => {
@@ -54,6 +55,37 @@ describe("Codex adapter warnings", () => {
     expect(m.events).toMatchObject([
       { eventKind: "agent_message", content: [{ text: before + text }] },
     ]);
+  });
+
+  it.each([
+    "Warning: ",
+    "Warning: this migration deletes drafts.\n\n",
+    "Config warning: review these settings.",
+  ])("retains anonymous prose in handoff: %s", (opening) => {
+    const m = new TurnMaterializer("complete", "codex-acp");
+    m.apply(textChunk("agent_message_chunk", opening));
+    m.apply(textChunk("agent_message_chunk", "Check the backup."));
+    expect(m.events).toMatchObject([
+      { eventKind: "agent_message", content: [{ text: opening + "Check the backup." }] },
+    ]);
+    expect(
+      handoffContextText(
+        {
+          agentServer: "codex-acp",
+          sessionId: "s",
+          cwd: "/",
+          events: m.events,
+          plan: m.plan,
+          metadata: EMPTY_ACP_SESSION_METADATA,
+        },
+        "b",
+      ),
+    ).toContain(opening + "Check the backup.");
+  });
+  it("recognizes the transport fallback on the codex server alias", () => {
+    const m = new TurnMaterializer("complete", "codex");
+    m.apply(textChunk("agent_message_chunk", warnings[0]));
+    expect(m.events[0]?.eventKind).toBe("agent_notice");
   });
 
   it("keeps turn indexes and named continuations identical after prepend", () => {

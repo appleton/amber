@@ -14,6 +14,8 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
+// MaxOwnedSubscriptions bounds idle workers as well as subscriptions awaiting activation.
+const MaxOwnedSubscriptions = 256
 const ownedStageTTL = 30 * time.Second
 const payloadReadGrace = time.Minute
 
@@ -37,13 +39,13 @@ func NewOwnedStreamRegistry() *OwnedStreamRegistry {
 
 // Stage starts a standalone v1 worker after the subscribe reply is written.
 func (r *OwnedStreamRegistry) Stage(origin, requestID, subscriptionID string, worker OwnedStreamWorker) error {
-	return r.stage(origin, requestID, subscriptionID, worker, false)
+	return r.stage(origin, requestID, subscriptionID, worker, false, nil)
 }
 
 // StageV2 reserves a subscription until the reply is written and its origin
 // activates it. requestID is the namespaced subscribe request ID.
-func (r *OwnedStreamRegistry) StageV2(origin, requestID, subscriptionID string, worker OwnedStreamWorker) error {
-	return r.stage(origin, requestID, subscriptionID, worker, true)
+func (r *OwnedStreamRegistry) StageV2(origin, requestID, subscriptionID string, worker OwnedStreamWorker, events ...methods.ConversationEventV2) error {
+	return r.stage(origin, requestID, subscriptionID, worker, true, events)
 }
 
 // Activate releases a replied v2 subscription. Repeating activation on a
@@ -88,7 +90,7 @@ func (r *OwnedStreamRegistry) Stop(origin, subscriptionID string) {
 	r.mu.Unlock()
 }
 
-func (r *OwnedStreamRegistry) stage(origin, requestID, subscriptionID string, worker OwnedStreamWorker, explicitActivation bool) error {
+func (r *OwnedStreamRegistry) stage(origin, requestID, subscriptionID string, worker OwnedStreamWorker, explicitActivation bool, events []methods.ConversationEventV2) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c := r.connections[origin]
@@ -99,6 +101,10 @@ func (r *OwnedStreamRegistry) stage(origin, requestID, subscriptionID string, wo
 		return ownedStreamError(methods.ConversationReasonIDConflict, "subscription or request ID already in use")
 	}
 
+	if len(c.subscriptions) >= MaxOwnedSubscriptions {
+		return ownedStreamError(methods.ConversationReasonBusy, "subscription limit reached")
+	}
+
 	ctx, cancel := context.WithCancel(c.ctx)
 	stream := &ownedStream{
 		requestID: requestID, subscriptionID: subscriptionID, ctx: ctx, cancel: cancel,
@@ -106,13 +112,7 @@ func (r *OwnedStreamRegistry) stage(origin, requestID, subscriptionID string, wo
 	}
 	// Standalone v1 has always used the reply as its only barrier.
 	if explicitActivation {
-		stream.expiry = time.AfterFunc(r.stageTTL, func() {
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			if !stream.started {
-				c.removeStreamLocked(stream)
-			}
-		})
+		stream.expiry = NewStageLease(r.stageTTL, events, &r.mu, func() { c.removeStreamLocked(stream) })
 	}
 	c.subscriptions[subscriptionID] = stream
 	c.pending[requestID] = stream
@@ -230,7 +230,7 @@ type ownedStream struct {
 	cancel             context.CancelFunc
 	worker             OwnedStreamWorker
 	explicitActivation bool
-	expiry             *time.Timer
+	expiry             *StageLease
 	started            bool
 	conn               *jsonrpc2.Conn
 	writeMu            sync.Mutex
@@ -238,8 +238,90 @@ type ownedStream struct {
 
 func (s *ownedStream) stopExpiry() {
 	if s.expiry != nil {
-		s.expiry.Stop()
+		s.expiry.StopLocked()
 	}
+}
+
+// StageLease tracks the first page only until activation. All operations use
+// the registry lock, including the timer callback and read completions.
+type StageLease struct {
+	mu              *sync.Mutex
+	timer           *time.Timer
+	deadline, limit time.Time
+	conversationID  string
+	payloads        map[int64]batchPayload
+}
+
+func NewStageLease(ttl time.Duration, events []methods.ConversationEventV2, mu *sync.Mutex, expire func()) *StageLease {
+	now := time.Now()
+	l := &StageLease{mu: mu, deadline: now.Add(ttl), limit: now.Add(10 * time.Minute)}
+	if len(events) > 0 {
+		l.conversationID = events[0].ConversationID
+		l.payloads = payloadReferences(events)
+	}
+	l.timer = time.AfterFunc(ttl, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if l.timer == nil {
+			return
+		}
+		if left := time.Until(l.deadline); left > 0 {
+			l.timer.Reset(left)
+			return
+		}
+		expire()
+	})
+	return l
+}
+
+func (l *StageLease) StopLocked() {
+	if l.timer != nil {
+		l.timer.Stop()
+		l.timer = nil
+	}
+	l.payloads = nil
+}
+
+// BeginReadLocked grants one transfer interval to a matching advancing read.
+// The completion belongs to this generation even if the peer reuses its ID.
+func (l *StageLease) BeginReadLocked(p methods.ConversationReadPayload) func() {
+	if l == nil || l.timer == nil || p.EventSeq == nil || p.ConversationID != l.conversationID {
+		return nil
+	}
+	payload, ok := l.payloads[*p.EventSeq]
+	if !ok || !payload.advance(p, 1) {
+		return nil
+	}
+	l.payloads[*p.EventSeq] = payload
+	l.renewLocked()
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.timer != nil {
+			l.renewLocked()
+		}
+	}
+}
+
+func (l *StageLease) renewLocked() {
+	next := time.Now().Add(payloadReadGrace)
+	if next.After(l.limit) {
+		next = l.limit
+	}
+	if next.After(l.deadline) {
+		l.deadline = next
+	}
+}
+
+func (r *OwnedStreamRegistry) beginStageRead(origin string, p methods.ConversationReadPayload) func() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c := r.connections[origin]; c != nil && p.SubscriptionID != "" {
+		if s := c.subscriptions[p.SubscriptionID]; s != nil {
+			return s.expiry.BeginReadLocked(p)
+		}
+	}
+	return nil
 }
 
 func (s *ownedStream) notify(method string, params any) error {
@@ -259,6 +341,7 @@ func (s *ownedStream) notify(method string, params any) error {
 // Track batch replies here so unsubscribe and idle expiry can reclaim them
 // even when the socket stays open and the client never answers.
 type pendingBatch struct {
+	inFlight       int
 	subscriptionID string
 	conversationID string
 	payloads       map[int64]batchPayload
@@ -273,38 +356,72 @@ type batchPayload struct {
 	requestedThrough int64
 }
 
-func (s *ownedSocketStream) payloadRead(params *json.RawMessage, completed bool) {
-	var p methods.ConversationReadPayload
-	if params == nil || json.Unmarshal(*params, &p) != nil || p.EventSeq == nil || p.Offset < 0 || p.Length < 1 || p.Length > 256<<10 {
-		return
+// The initial and final chunks may be shorter than the progress interval.
+func (payload *batchPayload) advance(p methods.ConversationReadPayload, interval int64) bool {
+	if p.Offset < 0 || p.Offset >= payload.size || p.Length < 1 || p.Length > 256<<10 {
+		return false
 	}
+	end := p.Offset + min(payload.size-p.Offset, int64(p.Length))
+	previous := payload.requestedThrough
+	if end <= previous || (previous != 0 && end < payload.size && end-previous < interval) {
+		return false
+	}
+	payload.requestedThrough = end
+	return true
+}
+
+func (s *ownedSocketStream) beginBatchRead(p methods.ConversationReadPayload) func(bool) {
+	if p.EventSeq == nil {
+		return nil
+	}
+	seq := *p.EventSeq
 	s.batchMu.Lock()
 	defer s.batchMu.Unlock()
+	var reads []*pendingBatch
 	for _, batch := range s.batches {
-		payload, ok := batch.payloads[*p.EventSeq]
-		if !ok || batch.conversationID != p.ConversationID || (p.SubscriptionID != "" && p.SubscriptionID != batch.subscriptionID) {
+		payload, ok := batch.payloads[seq]
+		if !ok || batch.conversationID != p.ConversationID || (p.SubscriptionID != "" && batch.subscriptionID != p.SubscriptionID) {
 			continue
 		}
-		end := min(payload.size, p.Offset+int64(p.Length))
-		through := &payload.requestedThrough
-		grace := payloadReadGrace // Allow one advancing request time to read and transfer its chunk.
-		if completed {
-			through = &payload.readThrough
-			grace = s.ackIdle
-			if end == payload.size {
-				grace = payloadReadGrace
+		// The adaptive remote reader uses chunks down to 8 KiB on slow links.
+		if !payload.advance(p, 8<<10) {
+			continue
+		}
+		batch.payloads[seq] = payload
+		batch.inFlight++
+		batch.renew(payloadReadGrace)
+		reads = append(reads, batch)
+	}
+	if len(reads) == 0 {
+		return nil
+	}
+	return func(success bool) {
+		s.batchMu.Lock()
+		defer s.batchMu.Unlock()
+		for _, batch := range reads {
+			batch.inFlight--
+			payload := batch.payloads[seq]
+			if success {
+				end := p.Offset + min(payload.size-p.Offset, int64(p.Length))
+				payload.readThrough = max(payload.readThrough, end)
+				batch.payloads[seq] = payload
+			}
+			if batch.inFlight == 0 && success {
+				grace := s.ackIdle
+				if payload.readThrough == payload.size {
+					grace = payloadReadGrace
+				}
+				batch.renew(grace)
 			}
 		}
-		if end <= *through || p.Offset >= end {
-			continue
-		}
-		*through = end
-		batch.deadline = time.Now().Add(grace)
-		batch.payloads[*p.EventSeq] = payload
-		select {
-		case batch.progress <- struct{}{}:
-		default:
-		}
+	}
+}
+
+func (b *pendingBatch) renew(grace time.Duration) {
+	b.deadline = time.Now().Add(grace)
+	select {
+	case b.progress <- struct{}{}:
+	default:
 	}
 }
 
@@ -360,20 +477,26 @@ func (s *ownedStream) deliverBatch(c *ownedStreamConnection, method string, batc
 }
 
 func newPendingBatch(batch methods.ConversationBatchV2) *pendingBatch {
-	pending := &pendingBatch{
+	return &pendingBatch{
 		subscriptionID: batch.SubscriptionID,
 		conversationID: batch.Events[0].ConversationID,
-		payloads:       make(map[int64]batchPayload),
+		payloads:       payloadReferences(batch.Events),
 		progress:       make(chan struct{}, 1),
 		reply:          make(chan *jsonrpc2.Response, 1),
 	}
-	for _, event := range batch.Events {
+}
+func payloadReferences(events []methods.ConversationEventV2) map[int64]batchPayload {
+	var refs map[int64]batchPayload
+	for _, event := range events {
 		var envelope methods.ConversationExternalPayload
 		if json.Unmarshal(event.Data, &envelope) == nil && envelope.PayloadRef.Size > 0 {
-			pending.payloads[event.Seq] = batchPayload{size: envelope.PayloadRef.Size}
+			if refs == nil {
+				refs = make(map[int64]batchPayload)
+			}
+			refs[event.Seq] = batchPayload{size: envelope.PayloadRef.Size}
 		}
 	}
-	return pending
+	return refs
 }
 
 func (pending *pendingBatch) wait(ctx context.Context, socket *ownedSocketStream, batch methods.ConversationBatchV2) error {

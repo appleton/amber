@@ -66,6 +66,7 @@ type Writer struct {
 	stop                     func()
 	server                   *http.Server
 	listener                 net.Listener
+	stopLegacyRefusal        func()
 	client                   *http.Client
 }
 
@@ -164,6 +165,9 @@ func (w *Writer) awaitOwner() error {
 			}
 			// A new owner may have rotated the credential during this probe.
 		}
+		if w.legacyOwnerRunning(ctx) {
+			return fmt.Errorf("an older Camber is running with conversation store %s; quit that Camber instance and restart all instances with the same build", w.path)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -238,6 +242,12 @@ func (w *Writer) electLocked() error {
 		ln.Close()
 		return err
 	}
+	stopLegacy := w.refuseLegacyFollowers()
+	defer func() {
+		if !ok && stopLegacy != nil {
+			stopLegacy()
+		}
+	}()
 	dispatch, stop, err := w.start(w.path)
 	if err != nil {
 		ln.Close()
@@ -251,8 +261,10 @@ func (w *Writer) electLocked() error {
 		return errors.New("incomplete owned writer startup")
 	}
 	w.dispatch, w.stop, w.listener = dispatch, stop, ln
+	w.stopLegacyRefusal = stopLegacy
 	w.server = &http.Server{BaseContext: func(net.Listener) context.Context { return w.ctx }, Handler: http.HandlerFunc(w.serve), ReadTimeout: 30 * time.Second, ReadHeaderTimeout: 5 * time.Second}
 	go w.server.Serve(writerListener{ln})
+
 	ok = true
 	return nil
 }
@@ -441,6 +453,9 @@ func (w *Writer) Close() error {
 		return nil
 	}
 	if w.dispatch != nil {
+		if w.stopLegacyRefusal != nil {
+			w.stopLegacyRefusal()
+		}
 		w.listener.Close()
 		os.Remove(filepath.Dir(w.socket))
 		w.server.Close()

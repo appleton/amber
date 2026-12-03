@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,17 +142,27 @@ func TestAdmissionReservesFilesystemIdentity(t *testing.T) {
 	if _, err := os.Stat(alias); err != nil {
 		t.Skip("case-sensitive volume")
 	}
-	h := NewHandler(dummyConfig(), nil, nil)
-	release, err := h.AdmitWorkspaceBinding(alias)
-	require.NoError(t, err)
-	_, err = h.ReserveWorkspace(t.Context(), path)
-	require.Error(t, err)
-	release()
-	done, err := h.ReserveWorkspace(t.Context(), path)
-	require.NoError(t, err)
-	defer done()
-	_, err = h.AdmitWorkspaceBinding(alias)
-	require.Error(t, err)
+	for _, suffix := range []string{"", "Missing"} {
+		t.Run("suffix-"+suffix, func(t *testing.T) {
+			path, alias := filepath.Join(path, suffix), filepath.Join(alias, strings.ToLower(suffix))
+			h := NewHandler(dummyConfig(), nil, nil)
+			release, err := h.AdmitWorkspaceBinding(alias)
+			require.NoError(t, err)
+			_, err = h.ReserveWorkspace(t.Context(), path)
+			require.Error(t, err)
+			release()
+			done, err := h.ReserveWorkspace(t.Context(), path)
+			require.NoError(t, err)
+			defer done()
+			_, err = h.AdmitWorkspaceBinding(alias)
+			require.Error(t, err)
+			if suffix != "" {
+				require.NoError(t, os.Mkdir(path, 0700))
+				_, err = h.AdmitWorkspaceBinding(alias)
+				require.Error(t, err)
+			}
+		})
+	}
 }
 
 func TestChatSentinelDoesNotReserveAPath(t *testing.T) {

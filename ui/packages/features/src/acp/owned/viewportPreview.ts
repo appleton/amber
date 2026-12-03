@@ -329,35 +329,10 @@ export async function restoreViewport(
     manager.scrollToBottom("instant");
     return;
   }
-  // Older pages are an optimization for restoring nearby reading positions.
-  // A deep bookmark must not make opening a conversation a full replay.
-  for (
-    let pages = 0;
-    pages < 3 &&
-    session.hasOlder &&
-    session.loadOlder &&
-    (session.historyStart ?? 1) > view.historyStart;
-    pages++
-  ) {
-    const start = session.historyStart;
-    try {
-      await session.loadOlder();
-      await tick();
-    } catch {
-      break;
-    }
-    if (!active()) return;
-    if (start === session.historyStart) break;
-  }
-  if (!active()) return;
-  if ((session.historyStart ?? 1) > view.historyStart) {
-    manager.scrollToBottom("instant");
-    return;
-  }
   const first = view.rows[0];
-  if (first && scrollToKey) {
-    manager.restoreDetached(host.scrollTop);
-    if (await scrollToKey(first.key, first.top)) {
+  if (first && scrollToKey) manager.restoreDetached(host.scrollTop);
+  for (let pages = 0; ; pages++) {
+    if (first && scrollToKey && (await scrollToKey(first.key, first.top))) {
       // scrollToKey starts a model jump. First measurements can correct the
       // window over subsequent frames before the mounted row is stable.
       let lastHeight = -1;
@@ -383,7 +358,25 @@ export async function restoreViewport(
       return;
     }
     if (!active()) return;
+    // The visible row can be much newer than the oldest saved page.
+    if (
+      pages >= 3 ||
+      !session.hasOlder ||
+      !session.loadOlder ||
+      (session.historyStart ?? 1) <= view.historyStart
+    )
+      break;
+    const start = session.historyStart;
+    try {
+      await session.loadOlder();
+      await tick();
+    } catch {
+      break;
+    }
+    if (!active()) return;
+    if (start === session.historyStart) break;
   }
+  if (!active()) return;
   const fromBottom = view.scrollHeight - view.height - view.scrollTop;
   manager.restoreDetached(host.scrollHeight - host.clientHeight - fromBottom);
   await tick();

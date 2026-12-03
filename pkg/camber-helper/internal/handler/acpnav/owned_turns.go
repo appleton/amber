@@ -137,37 +137,8 @@ CREATE TRIGGER IF NOT EXISTS owned_turn_checkpoint AFTER INSERT ON conversation_
  WHERE conversation_id=NEW.conversation_id AND kind=NEW.kind),0);
 END;`
 
-// A writer opening an existing database publishes paging indexes after
-// election. Older readers continue to use their original WAL snapshot.
-func upgradeTurnPaging(ctx context.Context, db *sql.DB, installed bool) {
-	if !installed {
-		start := time.Now()
-		for _, index := range turnPagingIndexes {
-			if _, err := db.ExecContext(ctx, index); err != nil {
-				slog.Warn("Turn paging index build interrupted", "error", err)
-				return
-			}
-		}
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			return
-		}
-		defer tx.Rollback()
-		if err = installTurnPaging(ctx, tx); err == nil {
-			err = tx.Commit()
-		}
-		if err != nil {
-			slog.Warn("Turn paging index installation interrupted", "error", err)
-			return
-		}
-		slog.Info("Installed turn paging indexes", "elapsed", time.Since(start))
-	}
-	backfillTurnPaging(ctx, db)
-}
-
 func installTurnPaging(ctx context.Context, tx *sql.Tx) error {
-	// The indexes already exist on background upgrades. Empty stores install
-	// them here so the first append can immediately use turn paging.
+	// Build the indexes before writer readiness so appends never contend with DDL.
 	for _, index := range turnPagingIndexes {
 		if _, err := tx.ExecContext(ctx, index); err != nil {
 			return err

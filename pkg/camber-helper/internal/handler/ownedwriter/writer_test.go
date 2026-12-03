@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -197,4 +200,56 @@ func TestWriterSocketRequiresElectionCredential(t *testing.T) {
 	require.Equal(t, 403, resp.StatusCode)
 	require.NoError(t, owner.Close())
 	require.NoDirExists(t, filepath.Dir(owner.socket))
+}
+
+func TestLiveLegacyWriterRequiresRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nav.db")
+	require.NoError(t, os.WriteFile(path, nil, 0600))
+	lock, err := os.OpenFile(path+".owned.lock", os.O_CREATE|os.O_RDWR, 0600)
+	require.NoError(t, err)
+	defer lock.Close()
+	require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	st := info.Sys().(*syscall.Stat_t)
+	dir := fmt.Sprintf("/tmp/camber-writer-%d", os.Geteuid())
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	ln, err := net.Listen("unix", filepath.Join(dir, fmt.Sprintf("%x-%x.sock", st.Dev, st.Ino)))
+	require.NoError(t, err)
+	defer ln.Close()
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })}
+	go server.Serve(ln)
+	defer server.Close()
+	started := time.Now()
+	_, err = Open(path, func(string) (Dispatch, func(), error) { return nil, nil, errors.New("unexpected election") })
+	require.ErrorContains(t, err, "older Camber")
+	require.ErrorContains(t, err, path)
+	require.Less(t, time.Since(started), 2*time.Second)
+}
+
+func TestLegacyFollowerGetsImmediateRestartResponse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nav.db")
+	owner, err := Open(path, func(string) (Dispatch, func(), error) {
+		return func(context.Context, Request) (json.RawMessage, error) {
+			return nil, errors.New("legacy request reached dispatch")
+		}, func() {}, nil
+	})
+	require.NoError(t, err)
+	defer owner.Close()
+	st := owner.identity.Sys().(*syscall.Stat_t)
+	socket := fmt.Sprintf("/tmp/camber-writer-%d/%x-%x.sock", os.Geteuid(), st.Dev, st.Ino)
+	client := http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}}}
+	for _, probe := range []struct{ method, path string }{{http.MethodGet, "/ready"}, {http.MethodPost, "/call"}} {
+		req, err := http.NewRequestWithContext(t.Context(), probe.method, "http://writer"+probe.path, nil)
+		require.NoError(t, err)
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		require.NoError(t, err)
+		require.Equal(t, http.StatusUpgradeRequired, resp.StatusCode)
+		require.Contains(t, string(body), "restart")
+	}
 }

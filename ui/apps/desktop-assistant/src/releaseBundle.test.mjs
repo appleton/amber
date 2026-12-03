@@ -4,6 +4,21 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+test("release connect-src permits the registry, registry icons and rendered image downloads", async () => {
+  const config = JSON.parse(
+    await readFile(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"),
+  );
+  const sources = config.app.security.csp["connect-src"].split(/\s+/);
+  for (const url of [
+    "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json",
+    "https://registry-icon.example/icon.svg",
+    "http://image.example/image.png",
+  ]) {
+    const { origin, protocol } = new URL(url);
+    assert.ok(sources.includes(origin) || sources.includes(protocol), url);
+  }
+});
+
 // Run against the output of build:frontend, including lazy-loaded chunks.
 test("the shipped JavaScript excludes the CamberQA command bridge", async () => {
   const dist =

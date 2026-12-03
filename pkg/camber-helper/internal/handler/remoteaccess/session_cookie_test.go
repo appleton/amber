@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"testing"
 
@@ -145,4 +146,45 @@ func TestBrowserRecoveryRequiresBothCredentialParts(t *testing.T) {
 	assert.Equal(t, 401, session(proof, nil).Code)
 	assert.Equal(t, 401, session(nil, recovery).Code)
 	assert.Equal(t, 200, session(proof, recovery).Code)
+}
+
+func TestBrowserSessionsAcrossPorts(t *testing.T) {
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	type listener struct {
+		s     *Server
+		base  *url.URL
+		proof string
+	}
+	var listeners []listener
+	for _, port := range []string{"8737", "8738"} {
+		s := &Server{auth: newTestStore(t), opts: Options{Daemon: true}}
+		code, _ := s.auth.createPairingCode()
+		token, _, status := s.auth.enroll(code, "phone", "source")
+		require.Equal(t, 200, status)
+		base, err := url.Parse("https://phone.example:" + port + "/api/session")
+		require.NoError(t, err)
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", base.String(), bytes.NewBufferString(`{"deviceToken":"`+token+`"}`))
+		r.Header.Set("Camber-Browser-Recovery", "1")
+		s.handleSession(w, r)
+		require.Equal(t, 200, w.Code)
+		jar.SetCookies(base, w.Result().Cookies())
+		var reply map[string]string
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reply))
+		listeners = append(listeners, listener{s, base, reply["browserProof"]})
+	}
+	for _, l := range listeners {
+		r := httptest.NewRequest("POST", l.base.String(), bytes.NewBufferString(`{"browserProof":"`+l.proof+`"}`))
+		r.Header.Set("Camber-Browser-Recovery", "1")
+		for _, cookie := range jar.Cookies(l.base) {
+			r.AddCookie(cookie)
+		}
+		_, ok := l.s.sessionDevice(r)
+		assert.True(t, ok)
+		w := httptest.NewRecorder()
+		l.s.handleSession(w, r)
+		require.Equal(t, 200, w.Code)
+		jar.SetCookies(l.base, w.Result().Cookies())
+	}
 }

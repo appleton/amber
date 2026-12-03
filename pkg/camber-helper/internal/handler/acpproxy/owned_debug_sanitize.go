@@ -25,6 +25,7 @@ const ownedBase32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 // or debug storage. Give each independently consumed frame stream its own
 // instance (or pass distinct stream identifiers).
 type OwnedSanitizer struct {
+	debug     bool
 	handler   *Handler
 	mu        sync.Mutex
 	tails     map[ownedSecretStream]ownedSecretTail
@@ -118,7 +119,7 @@ func (s *OwnedSanitizer) Notification(source, session, method string, raw json.R
 			}
 		}
 	}
-	value, cleaned := sanitizeOwnedValue(value, tokens)
+	value, cleaned := s.sanitizeOwnedValue(value, tokens)
 	if !changed && !cleaned {
 		return raw, nil
 	}
@@ -333,7 +334,7 @@ var ownedURLPattern = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s<>"']+`)
 func redactOwnedURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
-		if strings.ContainsAny(raw, "@?") {
+		if strings.ContainsAny(raw, "@?#") {
 			return ownedRedaction
 		}
 		return raw
@@ -347,6 +348,21 @@ func redactOwnedURL(raw string) string {
 			dirty = true
 		}
 	}
+	fragment := strings.Split(u.EscapedFragment(), "&")
+	kept := fragment[:0]
+	for _, part := range fragment {
+		key, _, param := strings.Cut(part, "=")
+		key, _ = url.QueryUnescape(key)
+		if param && credentialKey(strings.ToLower(ownedCredentialKeyReplacer.Replace(key))) {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	if len(kept) != len(fragment) {
+		u.RawFragment = strings.Join(kept, "&")
+		u.Fragment, _ = url.PathUnescape(u.RawFragment)
+		dirty = true
+	}
 	if !dirty {
 		return raw
 	}
@@ -358,7 +374,7 @@ func credentialKey(canonical string) bool {
 	return canonical == "auth" || canonical == "signature" || canonical == "sig" || canonical == "authorization" || canonical == "password" || canonical == "credentials" || strings.HasSuffix(canonical, "token") || strings.HasSuffix(canonical, "secret") || strings.HasSuffix(canonical, "key")
 }
 
-func sanitizeOwnedValue(value any, tokens []string) (any, bool) {
+func (s *OwnedSanitizer) sanitizeOwnedValue(value any, tokens []string) (any, bool) {
 	switch value := value.(type) {
 	case string:
 		clean := value
@@ -371,14 +387,14 @@ func sanitizeOwnedValue(value any, tokens []string) (any, bool) {
 			clean = strings.ReplaceAll(clean, token, ownedRedaction)
 		}
 		clean = ownedTokenPattern.ReplaceAllString(clean, ownedRedaction)
-		if strings.Contains(clean, "://") {
+		if s.debug && strings.Contains(clean, "://") {
 			clean = ownedURLPattern.ReplaceAllStringFunc(clean, redactOwnedURL)
 		}
 		return clean, clean != value
 	case []any:
 		changed := false
 		for i, item := range value {
-			next, dirty := sanitizeOwnedValue(item, tokens)
+			next, dirty := s.sanitizeOwnedValue(item, tokens)
 			value[i] = next
 			changed = changed || dirty
 		}
@@ -395,53 +411,56 @@ func sanitizeOwnedValue(value any, tokens []string) (any, bool) {
 		}
 		secretField := value["format"] == "password" || value["writeOnly"] == true || value["secret"] == true
 		for key, item := range value {
-			safeKey, keyDirty := sanitizeOwnedValue(key, tokens)
+			safeKey, keyDirty := s.sanitizeOwnedValue(key, tokens)
 			if keyDirty {
 				delete(value, key)
 				key = safeKey.(string)
 				changed = true
 			}
-			canonical := strings.ToLower(ownedCredentialKeyReplacer.Replace(key))
-			switch {
-			case canonical == "headers" || canonical == "env":
-				if entries, ok := item.(map[string]any); ok {
-					for k := range entries {
-						entries[k] = ownedRedaction
+			if s.debug {
+				canonical := strings.ToLower(ownedCredentialKeyReplacer.Replace(key))
+				switch {
+				case canonical == "headers" || canonical == "env":
+					if entries, ok := item.(map[string]any); ok {
+						for k := range entries {
+							entries[k] = ownedRedaction
+						}
+						changed = true
 					}
-					changed = true
-				}
-				// Resolved HTTP headers and stdio environment entries are ACP
-				// name/value pairs. The name need not identify a secret.
-				entries, _ := item.([]any)
-				for _, entry := range entries {
-					pair, _ := entry.(map[string]any)
-					if _, named := pair["name"].(string); named {
-						if _, exists := pair["value"]; exists {
-							pair["value"] = ownedRedaction
-							changed = true
+					// Resolved HTTP headers and stdio environment entries are ACP
+					// name/value pairs. The name need not identify a secret.
+					entries, _ := item.([]any)
+					for _, entry := range entries {
+						pair, _ := entry.(map[string]any)
+						if _, named := pair["name"].(string); named {
+							if _, exists := pair["value"]; exists {
+								pair["value"] = ownedRedaction
+								changed = true
+							}
 						}
 					}
-				}
-			case credentialKey(canonical) && (canonical != "secret" || item != true):
-				if schema, ok := item.(map[string]any); ok && schema["type"] != nil {
-					safe, _ := sanitizeOwnedValue(schema, tokens)
-					value[key] = safe
-					for _, attribute := range []string{"default", "value", "example", "examples", "enum"} {
-						delete(schema, attribute)
+				case credentialKey(canonical) && (canonical != "secret" || item != true):
+					if schema, ok := item.(map[string]any); ok && schema["type"] != nil {
+						safe, _ := s.sanitizeOwnedValue(schema, tokens)
+						value[key] = safe
+						for _, attribute := range []string{"default", "value", "example", "examples", "enum"} {
+							delete(schema, attribute)
+						}
+					} else {
+						value[key] = ownedRedaction
 					}
-				} else {
-					value[key] = ownedRedaction
-				}
-				changed = true
-				continue
-			case canonical == "default" || canonical == "value" || canonical == "examples" || canonical == "example" || canonical == "enum":
-				if secretField {
-					delete(value, key)
 					changed = true
 					continue
+				case canonical == "default" || canonical == "value" || canonical == "examples" || canonical == "example" || canonical == "enum":
+					if secretField {
+						delete(value, key)
+						changed = true
+						continue
+					}
 				}
 			}
-			next, dirty := sanitizeOwnedValue(item, tokens)
+
+			next, dirty := s.sanitizeOwnedValue(item, tokens)
 			value[key] = next
 			changed = changed || dirty || keyDirty
 		}

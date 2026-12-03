@@ -22,7 +22,7 @@
   prepend that enables windowing preserves visible row geometry.
 -->
 <script lang="ts" generics="TItem">
-  import { tick, untrack, type Snippet } from "svelte";
+  import { onDestroy, tick, untrack, type Snippet } from "svelte";
   import { UserScrollIntentTracker } from "../../utils/userScrollIntent.js";
   import { trackReadingRow } from "./readingRowAnchor.js";
   import { HeightCache } from "./heightCache.js";
@@ -729,14 +729,10 @@
       rowObserver?.disconnect();
       rowObserver = null;
     }
-    return () => {
-      rowObserver?.disconnect();
-      rowObserver = null;
-      if (flushRaf !== undefined) {
-        cancelAnimationFrame(flushRaf);
-        flushRaf = undefined;
-      }
-    };
+  });
+  onDestroy(() => {
+    rowObserver?.disconnect();
+    if (flushRaf !== undefined) cancelAnimationFrame(flushRaf);
   });
 
   // The container's DOM scrollHeight only reflects the

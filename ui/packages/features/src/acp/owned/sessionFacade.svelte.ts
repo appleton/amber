@@ -149,19 +149,22 @@ export class OwnedChatSession implements PublicSession {
         this.staging?.finishReplay();
         if (atHead) this.publishTurnOwner();
       },
-      () => {
+      (storeChanged) => {
         this.model.dispose();
         this.staging?.dispose();
-        this.echoes = [];
-        this.mergeFailedPrompt = false;
-        this.retryUnsent = null;
-        this.uncertain = null;
-        this.localTurn = null;
+        // Same-store replay must still correlate pending commands with their rows.
+        if (storeChanged) {
+          this.echoes = [];
+          this.mergeFailedPrompt = false;
+          this.retryUnsent = null;
+          this.uncertain = null;
+          this.localTurn = null;
+          this.localQueue.clear();
+          this.failedDraft = null;
+          this.attempts.clear();
+        }
         this.turnOwner = null;
         this.suspended = false;
-        this.localQueue.clear();
-        this.failedDraft = null;
-        this.attempts.clear();
         this.model = new SessionProjection();
         this.model.setVisible(this.transcriptVisible);
         this.staging = null;
@@ -188,6 +191,7 @@ export class OwnedChatSession implements PublicSession {
         this.tailEvents = excerpt.events;
         excerpt.dispose();
       },
+      () => this.model.olderHistory,
       () => {
         let older = new SessionProjection();
         let staged: SessionProjection | undefined;
@@ -882,12 +886,20 @@ export class OwnedChatSession implements PublicSession {
     const finish = async () => {
       if (store !== this.services.port.storeId) throw new Error("Conversation store changed");
       const stop = new AbortController();
+      const rewinds = this.stream.cursorRewinds;
+      // A restored ledger may have rolled back the admitted turn itself.
+      // Wait for replay to finish before deciding its terminal row is gone.
+      const settled = () =>
+        attempt.ended ||
+        (attempt.turn !== null &&
+          this.stream.cursorRewinds !== rewinds &&
+          this.stream.ready &&
+          this.activeTurnId !== attempt.turn);
       try {
         const ack = this.receipt(id, call, stop.signal);
         // A correlated terminal row also proves admission. A delayed RPC
         // reply must not keep the composer busy after the turn has settled.
-        if (settle)
-          await Promise.race([ack, this.stream.waitFor(() => attempt.ended, stop.signal)]);
+        if (settle) await Promise.race([ack, this.stream.waitFor(settled, stop.signal)]);
         else await ack;
       } catch (error) {
         if (isRpcReply(error) && ownedErrorReason(error) !== "DELIVERY_UNKNOWN") {
@@ -920,7 +932,14 @@ export class OwnedChatSession implements PublicSession {
       } finally {
         stop.abort();
       }
-      if (settle) await this.stream.waitFor(() => attempt.ended);
+      if (settle) {
+        await this.stream.waitFor(settled);
+        if (!attempt.ended) {
+          attempt.turn = null;
+          this.uncertain = finish;
+          throw new Error("Conversation history changed before the turn settled");
+        }
+      }
       this.attempts.delete(id);
       if (this.uncertain === finish) this.uncertain = null;
     };

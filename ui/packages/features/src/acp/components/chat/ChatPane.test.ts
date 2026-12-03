@@ -1764,6 +1764,50 @@ EOF
     forgetViewport(identity.store, identity.conversation);
     forgetViewport(nextView.store, nextView.conversation);
   });
+  it("restores Jump to bottom when switching between detached conversations", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const repo = makeSessionRepo({ sessionLoadState: { status: "success" }, isPrompting: false });
+    const next = makeSessionRepo({
+      conversationId: "detached-next",
+      sessionLoadState: { status: "success" },
+      isPrompting: false,
+    });
+    const view = retainPreview(next, false);
+    const first = repo.getSessionByConversationId(repo.conversationId);
+    const second = next.getSessionByConversationId(next.conversationId);
+    Object.assign(second, { appliedSeq: view.seq });
+    repo.getSessionByConversationId = (id: string) => (id === view.conversation ? second : first);
+    repo.previewIdentity = (id: string) => (id === view.conversation ? view : undefined);
+    try {
+      const { container, component } = render(Harness, {
+        props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+      });
+      const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
+      Object.defineProperties(host, {
+        scrollHeight: { value: 1200, configurable: true },
+        clientHeight: { value: 500, configurable: true },
+      });
+      host.scrollTo = (options?: ScrollToOptions | number) => {
+        if (typeof options === "object") host.scrollTop = Math.min(700, options.top ?? 0);
+      };
+      await waitFor(() => expect(host.querySelector(".virtual-list__row")).toBeTruthy());
+      host.scrollTop = 700;
+      await fireEvent.scroll(host);
+      await fireEvent.wheel(host, { deltaY: -100 });
+      host.scrollTop = 600;
+      await fireEvent.scroll(host);
+      expect(screen.getByLabelText("Jump to bottom")).toBeVisible();
+      component.selectConversation(view.conversation);
+      await tick();
+      expect(container.querySelector("[data-viewport-preview]")).toBeTruthy();
+      await waitFor(() => expect(container.querySelector("[data-viewport-preview]")).toBeNull(), {
+        timeout: 2500,
+      });
+      expect(screen.getByLabelText("Jump to bottom")).toBeVisible();
+    } finally {
+      forgetViewport(view.store, view.conversation);
+    }
+  });
   it("restores an initially unmounted row in a windowed transcript", async () => {
     appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
     const events = Array.from({ length: 160 }, (_, i) => ({

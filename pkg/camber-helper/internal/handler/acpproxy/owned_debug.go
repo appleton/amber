@@ -134,8 +134,10 @@ type ownedDebugChange struct {
 // NewOwnedDebug constructs the elected helper's in-memory capture registry.
 // The publisher sends revision-only invalidations to the given endpoint.
 func NewOwnedDebug(h *Handler, notify func(string, methods.ConversationDebugDidChange)) *OwnedDebug {
+	sanitizer := h.NewOwnedSanitizer()
+	sanitizer.debug = true
 	return &OwnedDebug{
-		sanitizer: h.NewOwnedSanitizer(), ordinals: map[string]int64{},
+		sanitizer: sanitizer, ordinals: map[string]int64{},
 		captures: make(map[string]*ownedDebugCapture),
 		agents:   make(map[string]*ownedDebugAgent),
 		notify:   notify,

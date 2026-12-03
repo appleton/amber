@@ -754,3 +754,45 @@ func TestDiscard(t *testing.T) {
 	assert.Equal(t, "one\ntwo\nthree\n", string(contents))
 	assert.NoFileExists(t, filepath.Join(dir, "new.txt"))
 }
+
+func TestReadCommandRespectsFiltersAndSubmodules(t *testing.T) {
+	dir := newTestRepo(t)
+	runGitT(t, dir, "config", "filter.upper.clean", "tr a-z A-Z")
+	runGitT(t, dir, "config", "diff.readable.textconv", "sed s/three/rendered/")
+	writeFile(t, dir, ".gitattributes", "tracked.txt filter=upper diff=readable\n")
+	runGitT(t, dir, "add", "--renormalize", "tracked.txt")
+	runGitT(t, dir, "add", ".gitattributes")
+	sub := newTestRepo(t)
+	runGitT(t, dir, "-c", "protocol.file.allow=always", "submodule", "add", sub, "module")
+	runGitT(t, dir, "commit", "-am", "filtered file and submodule")
+	past := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(filepath.Join(dir, "tracked.txt"), past, past))
+	writeFile(t, filepath.Join(dir, "module"), "tracked.txt", "changed")
+	for _, args := range [][]string{{"status", "--porcelain"}, {"diff", "--name-only"}} {
+		out, err := ReadCommand(t.Context(), dir, args...).CombinedOutput()
+		require.NoError(t, err, string(out))
+		assert.NotContains(t, string(out), "tracked.txt")
+		assert.Contains(t, string(out), "module")
+	}
+
+	// git-crypt and other binary clean filters use a diff driver to render
+	// printable working-tree content and the stored representation.
+	writeFile(t, dir, "tracked.txt", "one\ntwo\nthree new lines\n")
+	out, err := ReadCommand(t.Context(), dir, "diff", "--", "tracked.txt").CombinedOutput()
+	require.NoError(t, err, string(out))
+	assert.Contains(t, string(out), "+rendered new lines")
+}
+
+func TestPreparingReadCommandDoesNotRunGit(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// The former config probe used -C and ran before the caller started cmd.
+	script := "#!/bin/sh\ntouch \"$MARKER\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0700))
+	marker := filepath.Join(dir, "ran-git")
+	t.Setenv("MARKER", marker)
+	cmd := ReadCommand(t.Context(), dir, "diff", "--name-only")
+	require.NoFileExists(t, marker)
+	require.NoError(t, cmd.Run())
+	require.FileExists(t, marker)
+}

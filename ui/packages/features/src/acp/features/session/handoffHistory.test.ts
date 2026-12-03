@@ -7,7 +7,10 @@ import { materializeConversationHistory } from "./handoffHistory";
 describe("materializeConversationHistory", () => {
   it("restores Codex warnings from schema-v1 handoffs using the source leg", () => {
     const transcript = new TurnMaterializer("complete", "codex-acp");
-    const content = { type: "text", text: "Warning: Reconnecting...\n\n" } as const;
+    const content = {
+      type: "text",
+      text: "Warning: Falling back from WebSockets to HTTPS transport. request timed out\n\n",
+    } as const;
     transcript.startTurn("start");
     transcript.apply({ sessionUpdate: "agent_message_chunk", content });
     transcript.apply({

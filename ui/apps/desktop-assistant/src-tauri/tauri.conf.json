@@ -39,7 +39,7 @@
         "script-src-elem": "'self' 'unsafe-inline' blob: https://cdnjs.cloudflare.com https://esm.sh https://cdn.jsdelivr.net https://unpkg.com https://fonts.googleapis.com https://fonts.gstatic.com https://fonts.bunny.net",
         "style-src-elem": "'self' 'unsafe-inline' https:",
         "style-src-attr": "'unsafe-inline'",
-        "connect-src": "'self' ipc: http://ipc.localhost https://ipc.localhost blob: data:",
+        "connect-src": "'self' ipc: http: https: blob: data:",
         "img-src": "'self' data: blob: http: https:",
         "font-src": "'self' data: blob: https:",
         "media-src": "'self' blob: data: http: https:",

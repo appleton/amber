@@ -9,6 +9,7 @@ export class HistoryBoundaryChanged extends Error {}
 export class SessionStream {
   cursor = $state(0);
   appliedAt = "";
+  cursorRewinds = 0;
   ready = $state(false);
   error = $state<Error | null>(null);
   #id: string | null = null;
@@ -25,6 +26,9 @@ export class SessionStream {
   }
   pagedHistory = false;
   private previous = "";
+  private frozenHeaders: ConversationEventV2[] = [];
+  olderError = $state<Error | null>(null);
+  private fillFailures = 0;
   private firstSeq = 1;
   get historyStart() {
     return this.firstSeq;
@@ -53,9 +57,10 @@ export class SessionStream {
     readonly conversationId: string,
     private reduce: (event: ConversationEventV2, live: boolean) => void,
     private finishReplay: (atHead: boolean) => void,
-    private reset: () => void,
+    private reset: (storeChanged: boolean) => void,
     private seed: (rows: ConversationEventV2[]) => void,
     private showExcerpt: (events: ConversationEventV2[]) => void,
+    private olderHistory: () => "all" | "legs" | "none",
     private beginOlder: () => {
       seed(rows: ConversationEventV2[]): void;
       reduce(row: ConversationEventV2): void;
@@ -102,7 +107,7 @@ export class SessionStream {
     clearTimeout(this.#retryTimer);
     const store = this.port.storeId;
     if (this.#store && this.#store !== store) {
-      this.restartHistory();
+      this.restartHistory(true);
     }
     this.#store = store;
     this.error = null;
@@ -114,6 +119,7 @@ export class SessionStream {
     this.#activated = false;
     this.ready = false;
     let reading = false;
+    let activating = false;
     try {
       const page = await this.port.methods.subscribeV2({
         conversationId: this.conversationId,
@@ -183,6 +189,7 @@ export class SessionStream {
         this.firstSeq = page.firstSeq;
         this.#initialTailHead = page.headSeq;
         this.previous = page.previousCursor ?? "";
+        this.frozenHeaders = this.legHeaders(boundary);
         this.fillTurns = this.port.boundedTail && this.previous ? 20 : 0;
         this.showExcerpt(page.tailPreview ?? []);
       }
@@ -195,6 +202,7 @@ export class SessionStream {
       await this.apply(subscriptionId, events);
       if (this.#id !== subscriptionId) return;
       reading = false;
+      activating = true;
       await this.port.methods.activateSubscription({ subscriptionId });
       if (this.#id !== subscriptionId) return;
       this.#activated = true;
@@ -204,8 +212,13 @@ export class SessionStream {
     } catch (error) {
       if (subscriptionId !== this.#id) return;
       if (ownedErrorReason(error) === "CURSOR_AHEAD" && this.cursor > 0) {
+        this.cursorRewinds++;
         this.restartHistory();
         await this.connect();
+        return;
+      }
+      if (activating && ownedErrorReason(error) === "NOT_FOUND") {
+        this.retryConnection();
         return;
       }
       if (reading) await this.recover(subscriptionId, error);
@@ -285,6 +298,8 @@ export class SessionStream {
         () => {
           if (this.#id !== id) return;
           this.fillTurns = 0;
+          this.olderError = null;
+          this.fillFailures = 0;
           this.olderRetryDelay = 250;
           this.olderRetryAt = 0;
         },
@@ -293,7 +308,11 @@ export class SessionStream {
             const delay = this.olderRetryDelay;
             this.olderRetryAt = Date.now() + delay;
             this.olderRetryDelay = Math.min(delay * 2, 5000);
-            if (this.fillTurns) {
+            if (this.fillTurns && ++this.fillFailures >= 3) {
+              this.fillTurns = 0;
+              this.olderError = error instanceof Error ? error : new Error(String(error));
+              console.warn("Loading earlier turns failed", this.olderError);
+            } else if (this.fillTurns) {
               clearTimeout(this.fillTimer);
               this.fillTimer = setTimeout(() => {
                 if (this.#id === id && this.fillTurns) {
@@ -316,6 +335,22 @@ export class SessionStream {
     return read;
   }
 
+  private legHeaders(rows: ConversationEventV2[]) {
+    const lastRebase = rows.findLastIndex((row) => row.kind === "historyRebased");
+    return rows.filter(
+      (row, i) => i >= lastRebase && (row.kind === "historyRebased" || row.kind === "legacyLeg"),
+    );
+  }
+
+  private trimOlder() {
+    if (!this.pagedHistory) return;
+    const mode = this.olderHistory();
+    if (mode === "none" || (mode === "legs" && !this.frozenHeaders.length)) {
+      this.previous = "";
+      this.fillTurns = 0;
+    }
+  }
+
   private async fetchOlder(turns: number, background: boolean) {
     const id = this.#id;
     if (!id || !this.ready) throw new Error("Conversation disconnected");
@@ -326,28 +361,45 @@ export class SessionStream {
     let expected: number | undefined;
     let previous = "";
     let first = 0;
-    do {
-      const page = await this.readTurns(cursor, turns);
+    let headers = this.frozenHeaders;
+    if (this.pagedHistory && this.olderHistory() === "legs") {
+      // Only frozen bodies can contribute before a leg that replaced the transcript.
+      const header = headers.at(-1)!;
+      const [body] = await this.readSourcePage(header.seq);
       if (id !== this.#id) throw new Error("Conversation subscription retired");
-      this.checkSlice(page, expected ?? page.firstSeq, end);
-      if (expected === undefined) {
-        if (!!page.previousCursor !== page.firstSeq > 1)
-          throw new Error("Invalid previous turn cursor");
-        first = page.firstSeq;
-        previous = page.previousCursor ?? "";
-        const boundary = this.checkBoundary(page.boundary, first);
-        if (first > 1) model.seed(boundary);
-      }
-      for (const row of page.events) {
+      if (body?.kind !== header.kind) throw new Error("Invalid frozen leg source");
+      const hydrated = await this.hydrate(body);
+      if (id !== this.#id) throw new Error("Conversation subscription retired");
+      headers = headers.slice(0, -1);
+      model.seed(headers);
+      model.reduce(hydrated);
+      first = header.seq;
+      previous = this.previous;
+    } else {
+      do {
+        const page = await this.readTurns(cursor, turns);
         if (id !== this.#id) throw new Error("Conversation subscription retired");
-        if (sessionRowKinds.has(row.kind)) {
-          const hydrated = this.hydrate(row);
-          model.reduce(hydrated instanceof Promise ? await hydrated : hydrated);
+        this.checkSlice(page, expected ?? page.firstSeq, end);
+        if (expected === undefined) {
+          if (!!page.previousCursor !== page.firstSeq > 1)
+            throw new Error("Invalid previous turn cursor");
+          first = page.firstSeq;
+          previous = page.previousCursor ?? "";
+          const boundary = this.checkBoundary(page.boundary, first);
+          headers = this.legHeaders(boundary);
+          if (first > 1) model.seed(boundary);
         }
-      }
-      expected = page.firstSeq + page.events.length;
-      cursor = page.nextCursor ?? "";
-    } while (cursor);
+        for (const row of page.events) {
+          if (id !== this.#id) throw new Error("Conversation subscription retired");
+          if (sessionRowKinds.has(row.kind)) {
+            const hydrated = this.hydrate(row);
+            model.reduce(hydrated instanceof Promise ? await hydrated : hydrated);
+          }
+        }
+        expected = page.firstSeq + page.events.length;
+        cursor = page.nextCursor ?? "";
+      } while (cursor);
+    }
     if (id !== this.#id || this.firstSeq !== end + 1)
       throw new Error("Conversation history changed");
     const merge = model.prepend();
@@ -379,6 +431,8 @@ export class SessionStream {
     }
     this.firstSeq = first;
     this.previous = previous;
+    this.frozenHeaders = headers;
+    this.trimOlder();
   }
 
   private async readSourcePage(seq: number) {
@@ -430,7 +484,7 @@ export class SessionStream {
   #retryTimer?: ReturnType<typeof setTimeout>;
   #retryDelay = 250;
   #badCursor: number | null = null;
-  private restartHistory() {
+  private restartHistory(storeChanged = false) {
     this.fillingInitialWindow = false;
     this.#badCursor = null;
     this.#caughtUp = false;
@@ -439,8 +493,17 @@ export class SessionStream {
     this.loadingHistory = true;
     this.previous = "";
     this.firstSeq = 1;
-    this.reset();
+    this.olderError = null;
+    this.frozenHeaders = [];
+    this.reset(storeChanged);
     this.cursor = 0;
+  }
+
+  private retryConnection() {
+    this.ready = false;
+    this.release();
+    this.#retryTimer = setTimeout(() => void this.connect().catch(() => {}), this.#retryDelay);
+    this.#retryDelay = Math.min(this.#retryDelay * 2, 5000);
   }
 
   private async recover(id: string, error: unknown) {
@@ -453,10 +516,7 @@ export class SessionStream {
       return;
     }
     if (error instanceof PayloadReadError) {
-      this.ready = false;
-      this.release();
-      this.#retryTimer = setTimeout(() => void this.connect().catch(() => {}), this.#retryDelay);
-      this.#retryDelay = Math.min(this.#retryDelay * 2, 5000);
+      this.retryConnection();
       return;
     }
     if (this.#badCursor !== this.cursor) {
@@ -515,6 +575,7 @@ export class SessionStream {
         this.appliedAt = event.at;
         if (applied === this.#head) {
           this.#caughtUp = true;
+          this.trimOlder();
           this.fillingInitialWindow = !!this.fillTurns;
           this.finishReplay(true);
           this.showExcerpt([]);
@@ -583,6 +644,7 @@ export class SessionStream {
   }
   private release() {
     clearTimeout(this.fillTimer);
+    this.fillFailures = 0;
     this.olderRead = undefined;
     this.loadingOlder = false;
     this.olderRetryAt = 0;

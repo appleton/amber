@@ -1069,11 +1069,10 @@ type WindowChannel = tauri::ipc::Channel<Value>;
 type PrimaryWindows = Arc<Mutex<conversation_mode::Windows<Arc<WindowChannel>>>>;
 
 // Reserve the slot on the stdout reader before spawning the acknowledgement
-// waiter, so a following Stop or $/cancelRequest cannot overtake registration.
+// waiter, so a following Stop cannot overtake registration.
 fn deliver_primary(
     windows: PrimaryWindows,
     batch: u64,
-    request: Value,
     mut envelope: Value,
     expire: impl AsyncFnOnce(&str),
 ) -> impl Future<Output = Result<Value, HelperJsonRpcError>> {
@@ -1109,7 +1108,6 @@ fn deliver_primary(
         windows.begin_delivery(
             endpoint,
             batch,
-            request,
             subscription.filter(|_| is_batch).map(str::to_owned),
             reset.is_some(),
             reads,
@@ -1755,7 +1753,6 @@ async fn read_events(helper: Arc<HelperProcess>, mut rx: async_runtime::Receiver
                                 let delivery = deliver_primary(
                                     helper.windows.clone(),
                                     batch,
-                                    id.clone(),
                                     message["params"].take(),
                                     async move |endpoint| owner.expire_window(endpoint).await,
                                 );
@@ -1770,12 +1767,6 @@ async fn read_events(helper: Arc<HelperProcess>, mut rx: async_runtime::Receiver
                                     }
                                 });
                             }
-                        } else if message["method"] == "$/cancelRequest" {
-                            helper
-                                .windows
-                                .lock()
-                                .unwrap()
-                                .cancel_request(&message["params"]["id"]);
                         } else {
                             helper.handle_message(message).await;
                         }
@@ -2340,15 +2331,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn primary_delivery_releases_capacity_and_routes_scoped_resets() {
         let (windows, mut messages) = primary_fixture(false);
-        let deliver = |id, params| {
-            tokio::spawn(deliver_primary(
-                windows.clone(),
-                id,
-                json!(id + 1000),
-                params,
-                keep_window,
-            ))
-        };
+        let deliver =
+            |id, params| tokio::spawn(deliver_primary(windows.clone(), id, params, keep_window));
         let mut jobs = Vec::new();
         for id in 0..HELPER_NOTIFICATION_QUEUE_CAPACITY as u64 {
             jobs.push(deliver(id, batch_envelope("old")));
@@ -2358,6 +2342,13 @@ mod tests {
             .await
             .unwrap()
             .is_err());
+        let notice = deliver(
+            99,
+            json!({"endpoint":"one","method":"camber/jsonrpc/notify","params":{}}),
+        );
+        assert_eq!(messages.recv().await.unwrap()["id"], 99);
+        windows.lock().unwrap().ack("editor", "one", 99, 1);
+        assert!(notice.await.unwrap().is_ok());
         let reset = deliver(
             101,
             json!({"endpoint":"one","method":"camber/primary/resync","params":{"subscriptionId":"overflow"}}),
@@ -2387,7 +2378,6 @@ mod tests {
             tokio::spawn(deliver_primary(
                 windows.clone(),
                 id,
-                json!(id),
                 batch_envelope("s"),
                 keep_window,
             ))
@@ -2448,7 +2438,6 @@ mod tests {
             tokio::spawn(deliver_primary(
                 windows.clone(),
                 id,
-                json!(id),
                 batch_envelope(subscription),
                 keep_window,
             ));
@@ -2457,7 +2446,6 @@ mod tests {
         let reset = tokio::spawn(deliver_primary(
             windows.clone(),
             3,
-            json!(3),
             json!({"endpoint":"one","method":"camber/primary/resync","params":{"subscriptionId":"stale"}}),
             keep_window,
         ));
@@ -2470,21 +2458,16 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn primary_delivery_cleans_up_on_cancel_retirement_and_send_failure() {
+    async fn primary_delivery_cleans_up_on_retirement_and_send_failure() {
         let (windows, mut messages) = primary_fixture(false);
         let deliver = |id| {
             tokio::spawn(deliver_primary(
                 windows.clone(),
                 id,
-                json!(id + 100),
                 batch_envelope("s"),
                 keep_window,
             ))
         };
-        let cancelled = deliver(1);
-        windows.lock().unwrap().cancel_request(&json!(101));
-        assert!(cancelled.await.unwrap().is_err());
-        assert!(messages.try_recv().is_err());
         let retired = deliver(2);
         messages.recv().await.unwrap();
         windows.lock().unwrap().retire("one");
@@ -2493,20 +2476,16 @@ mod tests {
         assert!(retired.await.unwrap().is_err());
 
         let (closed, _) = primary_fixture(true);
-        assert!(deliver_primary(
-            closed.clone(),
-            3,
-            json!(3),
-            batch_envelope("s"),
-            keep_window
-        )
-        .await
-        .is_err());
+        assert!(
+            deliver_primary(closed.clone(), 3, batch_envelope("s"), keep_window)
+                .await
+                .is_err()
+        );
         assert!(closed.lock().unwrap().start_read("one", &read).is_empty());
         let reset = json!({"endpoint":"one","method":"camber/primary/resync","params":{"subscriptionId":"s"}});
         let (windows, mut messages) = primary_fixture(false);
         let expired = AtomicBool::new(false);
-        let delivery = deliver_primary(windows.clone(), 4, json!(4), reset, async |endpoint| {
+        let delivery = deliver_primary(windows.clone(), 4, reset, async |endpoint| {
             assert_eq!(endpoint, "one");
             expired.store(true, Ordering::Relaxed);
         });

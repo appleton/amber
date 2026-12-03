@@ -9,8 +9,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
@@ -23,6 +25,7 @@ const (
 	pairingCodeTTL   = 5 * time.Minute
 	sessionTTL       = 12 * time.Hour
 	maxPairAttempts  = 10
+	maxCodeFailures  = 200
 	pairLockoutAfter = 5 * time.Minute
 	// SessionCookieName carries the remote session token.
 	SessionCookieName = "camber_remote_session"
@@ -47,6 +50,7 @@ type persistedState struct {
 }
 
 type pairingCode struct {
+	failures       int
 	enrollFailures map[string]int
 	code           string
 	expiresAt      time.Time
@@ -245,6 +249,14 @@ func (s *authStore) checkPairingCodeLocked(code, source string) int {
 		return http.StatusUnauthorized
 	}
 	pending := &s.pending[0]
+	if addr, err := netip.ParseAddr(source); err == nil {
+		addr = addr.Unmap()
+		if addr.Is6() {
+			source = netip.PrefixFrom(addr, 64).Masked().String()
+		} else {
+			source = addr.String()
+		}
+	}
 	if pending.enrollFailures[source] >= maxPairAttempts {
 		return http.StatusTooManyRequests
 	}
@@ -253,6 +265,12 @@ func (s *authStore) checkPairingCodeLocked(code, source string) int {
 	}
 	if pending.enrollFailures == nil {
 		pending.enrollFailures = make(map[string]int)
+	}
+	pending.failures++
+	if pending.failures >= maxCodeFailures {
+		s.pending = nil
+		slog.Warn("remoteaccess: pairing code expired after too many failed attempts")
+		return http.StatusTooManyRequests
 	}
 	pending.enrollFailures[source]++
 	if pending.enrollFailures[source] >= maxPairAttempts {

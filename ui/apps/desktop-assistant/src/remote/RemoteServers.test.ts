@@ -41,43 +41,13 @@ it("forgets the chosen credential and refreshes the list", async () => {
   expect(invoke).toHaveBeenCalledWith("remove_remote_server", { id: saved.id });
 });
 
-it("finishes Forget when WebKit releases the closed profile window", async () => {
-  vi.useFakeTimers();
-  try {
-    vi.mocked(invoke)
-      .mockClear()
-      .mockRejectedValueOnce("runtime error: failed to remove data store")
-      .mockResolvedValue([]);
-    button("Forget").click();
-    await tick();
-    expect(button("Open").disabled).toBe(true);
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(vi.mocked(invoke).mock.calls).toEqual([
-      ["remove_remote_server", { id: saved.id }],
-      ["remove_remote_server", { id: saved.id }],
-      ["list_remote_servers"],
-    ]);
-    expect(dialog.textContent).not.toContain(saved.name);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-it.each([
-  ["runtime error: failed to remove data store", 5],
-  ["Cannot remove device credential from Keychain", 1],
-])("leaves the profile available after %s", async (reason, attempts) => {
-  vi.useFakeTimers();
-  try {
-    vi.mocked(invoke).mockClear().mockRejectedValue(reason);
-    button("Forget").click();
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(invoke).toHaveBeenCalledTimes(attempts);
-    expect(dialog.querySelector("[role=alert]")?.textContent).toBe(reason);
-    expect(button("Forget").disabled).toBe(false);
-  } finally {
-    vi.useRealTimers();
-  }
+it("leaves the profile available if Keychain refuses removal", async () => {
+  const reason = "Cannot remove device credential from Keychain";
+  vi.mocked(invoke).mockClear().mockRejectedValue(reason);
+  button("Forget").click();
+  await vi.waitFor(() => expect(dialog.querySelector("[role=alert]")?.textContent).toBe(reason));
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(button("Forget").disabled).toBe(false);
 });
 
 it("keeps enrolment errors in the dialog and never opens a failed profile", async () => {

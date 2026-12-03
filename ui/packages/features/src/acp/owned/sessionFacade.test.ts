@@ -103,7 +103,15 @@ describe("owned repository and pane", () => {
       } as ConversationSubscriptionV2;
     });
     const s = (await f.open())!;
-    f.append("legacyLeg", leg(2));
+    f.methods.sendBlocks.mockImplementationOnce(async (params) => {
+      f.append("legacyLeg", leg(2));
+      f.append("turnStarted", { turnId: "new" });
+      const seq = f.message(params.commandId, params.text, "new");
+      f.append("turnEnded", { turnId: "new", status: "completed" });
+      return { commandId: params.commandId, seq };
+    });
+    await f.scope.send("new", undefined);
+    expect(f.scope.isSending).toBe(false);
     await vi.waitFor(() =>
       expect(s.events.filter((e) => e.eventKind === "agent_message")).toHaveLength(2),
     );
@@ -173,11 +181,10 @@ describe("owned repository and pane", () => {
             events: full.events.slice(4),
           }) as ConversationSubscriptionV2,
       );
-      f.methods.readTurns = vi.fn(async () => ({
-        firstSeq: 1,
-        throughSeq: 4,
-        events: full.events.slice(0, 4),
-      }));
+      f.methods.readTurns = vi.fn(async ({ startSeq }) => {
+        expect(startSeq).toBe(3);
+        return { firstSeq: 3, throughSeq: 3, events: full.events.slice(2, 3) };
+      });
       const paged = (await f.open())!;
       const frozenIndex = () =>
         paged.events.findIndex(
@@ -185,7 +192,10 @@ describe("owned repository and pane", () => {
         );
       expect(frozenIndex()).toBeGreaterThanOrEqual(0);
       const anchor = paged.eventRowId(frozenIndex());
+      if (kind === "replacement") expect(paged.hasOlder).toBe(false);
       await paged.loadOlder();
+      expect(paged.hasOlder).toBe(false);
+      expect(f.methods.readTurns).toHaveBeenCalledTimes(kind === "replacement" ? 0 : 1);
       expect(paged.eventRowId(frozenIndex())).toBe(anchor);
       expect(f.methods.subscribeV2).toHaveBeenCalledTimes(1);
       expect(paged.events).toEqual(oracle.events);
@@ -194,6 +204,132 @@ describe("owned repository and pane", () => {
       complete.repo.dispose();
     },
   );
+
+  it("resubscribes from the applied cursor when activation expires", async () => {
+    const { createHash, webcrypto } = await import("node:crypto");
+    vi.stubGlobal("crypto", webcrypto);
+    const f = fixture();
+    try {
+      const bytes = Buffer.from(JSON.stringify(f.binding));
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const slow = deferred<void>();
+      f.methods.readPayload = vi.fn(async () => {
+        await slow.promise;
+        return { bytes: bytes.toString("base64"), total: bytes.length, digest };
+      });
+      f.append("sessionBound", { payloadRef: { size: bytes.length, digest } });
+      f.methods.activateSubscription.mockRejectedValueOnce({
+        code: -32040,
+        data: { reason: "NOT_FOUND" },
+      });
+      const opening = f.open();
+      await vi.waitFor(() => expect(f.methods.readPayload).toHaveBeenCalledOnce());
+      expect(f.methods.activateSubscription).not.toHaveBeenCalled();
+      slow.resolve();
+      const s = (await opening)!;
+      expect(f.methods.subscribeV2.mock.lastCall?.[0].afterSeq).toBe(1);
+      expect(f.methods.readPayload).toHaveBeenCalledOnce();
+      const seq = f.message("next", "live");
+      await s.stream.waitFor(() => s.stream.cursor === seq);
+      expect(s.events).toMatchObject([{ content: [{ text: "live" }] }]);
+    } finally {
+      f.repo.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("retains an admitted send across a cursor-ahead restart", async () => {
+    const f = fixture();
+    f.append("sessionBound", f.binding);
+    f.append("turnStarted", { turnId: "prior" });
+    f.message("previous", "previous", "prior");
+    f.append("turnEnded", { turnId: "prior", status: "completed" });
+    const s = (await f.open())!;
+    f.methods.sendBlocks.mockImplementationOnce(async (params) => {
+      f.append("turnStarted", { turnId: "turn" });
+      const seq = f.message(params.commandId, params.text);
+      await s.stream.waitFor(() => s.stream.cursor === seq);
+      f.methods.subscribeV2.mockRejectedValueOnce({
+        code: -32040,
+        data: { reason: "CURSOR_AHEAD" },
+      });
+      await s.stream.connect();
+      f.append("turnEnded", { turnId: "turn", status: "completed" });
+      return { commandId: params.commandId, seq };
+    });
+    await f.scope.send("continue", undefined);
+    expect(f.methods.sendBlocks).toHaveBeenCalledOnce();
+    expect(f.methods.subscribeV2).toHaveBeenCalledTimes(3);
+    expect(f.scope.isSending).toBe(false);
+    f.repo.dispose();
+  });
+
+  it("settles an admitted send when the restored ledger no longer contains its turn", async () => {
+    const f = fixture();
+    f.append("sessionBound", f.binding);
+    const s = (await f.open())!;
+    const subscribe = f.methods.subscribeV2.getMockImplementation()!;
+    f.methods.sendBlocks.mockImplementationOnce(async (params) => {
+      f.append("turnStarted", { turnId: "lost" });
+      const seq = f.message(params.commandId, params.text, "lost");
+      return { commandId: params.commandId, seq };
+    });
+    const sent = f.scope.send("lost", undefined);
+    await s.stream.waitFor(() => s.stream.cursor === 3);
+    f.methods.subscribeV2
+      .mockRejectedValueOnce({ code: -32040, data: { reason: "CURSOR_AHEAD" } })
+      .mockImplementationOnce(async (p) => {
+        const full = await subscribe(p);
+        return { ...full, events: full.events.slice(0, 1), headSeq: 1 };
+      });
+    await s.stream.connect();
+    await sent;
+    expect(s.isSending).toBe(false);
+    expect(s.promptError).not.toBeNull();
+    expect(f.methods.sendBlocks).toHaveBeenCalledTimes(1);
+    f.repo.dispose();
+  });
+
+  it("stops automatic fill after repeated failures and allows an explicit retry", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    try {
+      f.port.turnPaging = f.port.boundedTail = true;
+      f.message("1", "older");
+      f.message("2", "newer");
+      const subscribe = f.methods.subscribeV2.getMockImplementation()!;
+      f.methods.subscribeV2.mockImplementationOnce(async (p) => {
+        const full = await subscribe(p);
+        f.methods.readTurns = vi.fn(async () => {
+          throw new Error("older page unavailable");
+        });
+        return { ...full, firstSeq: 2, previousCursor: "prev", events: full.events.slice(1) };
+      });
+      const s = (await f.open())!;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(f.methods.readTurns).toHaveBeenCalledTimes(3);
+      expect(s.stream.ready).toBe(true);
+      expect(s.stream.olderError?.message).toContain("older page unavailable");
+      f.methods.readTurns = vi.fn(async () => ({
+        firstSeq: 1,
+        throughSeq: 1,
+        events: (
+          await subscribe({
+            conversationId: "a",
+            storeId: "store",
+            subscriptionId: "snapshot",
+            afterSeq: 0,
+          })
+        ).events.slice(0, 1),
+      }));
+      await s.loadOlder();
+      expect(s.stream.olderError).toBeNull();
+      expect(s.events).toHaveLength(2);
+    } finally {
+      f.repo.dispose();
+      vi.useRealTimers();
+    }
+  });
 
   it("reads a continuation by absolute sequence without allocating a subscription", async () => {
     const f = fixture();

@@ -31,11 +31,6 @@ func (d *OwnedSessions) setVisibility(ctx context.Context, id, claim string, vis
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	release := d.s.tryLockConversation(id)
-	if release == nil {
-		return nil
-	}
-	defer release()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	_, exists := d.visible[id][claim]

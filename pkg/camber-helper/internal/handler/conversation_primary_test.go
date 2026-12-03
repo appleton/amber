@@ -351,3 +351,25 @@ func TestPrimaryBatchCapacityWaitsForAcknowledgements(t *testing.T) {
 		}
 	})
 }
+
+func TestPrimaryFirstPageReadAndActivation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewPrimaryConversationStreams(t.Context())
+		delivered := make(chan struct{})
+		_, _, _, err := r.Handle(&glsp.Context{Method: primaryPrefix + "attach", Params: primaryJSON(t, primaryEnvelope{Endpoint: "one"}), Call: func(_ context.Context, _ string, _ any, _ any) error { close(delivered); return nil }}, nil)
+		require.NoError(t, err)
+		defer r.detach("window/one")
+		event := methods.ConversationEventV2{ConversationEvent: methods.ConversationEvent{ConversationID: "c", Seq: 1, Data: json.RawMessage(`{"payloadRef":{"size":1048576}}`)}}
+		require.NoError(t, r.StageV2("window/one", "request", primaryTestSub, primaryRowWorker("c"), event))
+		time.Sleep(25 * time.Second)
+		seq := int64(1)
+		read := methods.ConversationReadPayload{ConversationID: "c", SubscriptionID: primaryTestSub, EventSeq: &seq, Length: 65536}
+		_, _, _, err = r.Handle(&glsp.Context{Method: primaryPrefix + "request", Params: primaryJSON(t, primaryRequest{Endpoint: "one", Method: methods.ConversationReadPayloadMethod, Params: primaryJSON(t, read)})}, func(*glsp.Context, string) (any, bool, bool, error) {
+			time.Sleep(35 * time.Second)
+			return methods.ConversationReadPayloadResult{}, true, true, nil
+		})
+		require.NoError(t, err)
+		require.NoError(t, r.Activate("window/one", primaryTestSub))
+		<-delivered
+	})
+}

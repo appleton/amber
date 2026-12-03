@@ -41,6 +41,9 @@ export interface UserScrollIntentTrackerOptions {
 
   /** Called on every input that bumps {@link UserScrollIntentTracker.generation}. */
   onIntent?: () => void;
+
+  /** Direct downward wheel or touch input, even when no scroll event follows. */
+  onDownwardInput?: (event: WheelEvent | TouchEvent) => void;
 }
 
 export class UserScrollIntentTracker {
@@ -77,14 +80,24 @@ export class UserScrollIntentTracker {
   private lastScrollKeyAt = Number.NEGATIVE_INFINITY;
 
   private towardsBottom = false;
+  private lastTouchReturnAt = Number.NEGATIVE_INFINITY;
+  private readonly onDownwardInput?: UserScrollIntentTrackerOptions["onDownwardInput"];
 
-  leavingBottom(): boolean {
-    return this.inputIsLive() && !this.towardsBottom;
+  leavingBottom(pastThreshold: boolean): boolean {
+    return (
+      !this.towardsBottom &&
+      (this.upwardIntent() ||
+        (pastThreshold &&
+          ((this.pointerIsDown && this.lastTouchY == null) ||
+            performance.now() - this.lastScrollKeyAt < this.wheelIntentMs)))
+    );
   }
 
   returningToBottom(): boolean {
     return (
-      this.inputIsLive() && ((this.pointerIsDown && this.lastTouchY == null) || this.towardsBottom)
+      (this.inputIsLive() &&
+        ((this.pointerIsDown && this.lastTouchY == null) || this.towardsBottom)) ||
+      performance.now() - this.lastTouchReturnAt < this.touchInertiaMs
     );
   }
 
@@ -95,6 +108,7 @@ export class UserScrollIntentTracker {
     this.wheelIntentMs = options.wheelIntentMs ?? UserScrollIntentTracker.WHEEL_INTENT_MS;
     this.touchInertiaMs = options.touchInertiaMs ?? UserScrollIntentTracker.TOUCH_INERTIA_MS;
     this.onIntent = options.onIntent;
+    this.onDownwardInput = options.onDownwardInput;
 
     el.addEventListener("wheel", this.onWheel, { passive: true });
     el.addEventListener("touchstart", this.onTouchStart, { passive: true });
@@ -108,6 +122,7 @@ export class UserScrollIntentTracker {
     window.addEventListener("pointerup", this.onPointerUp, { passive: true });
     window.addEventListener("pointercancel", this.onPointerUp, { passive: true });
     el.addEventListener("scroll", this.onScroll, { passive: true });
+    el.addEventListener("scrollend", this.endTouchReturn);
     el.addEventListener("keydown", this.onKeyDown);
   }
 
@@ -148,6 +163,7 @@ export class UserScrollIntentTracker {
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("pointercancel", this.onPointerUp);
     this.el.removeEventListener("scroll", this.onScroll);
+    this.el.removeEventListener("scrollend", this.endTouchReturn);
     this.el.removeEventListener("keydown", this.onKeyDown);
   }
 
@@ -168,7 +184,12 @@ export class UserScrollIntentTracker {
     );
   }
 
+  private endTouchReturn = () => {
+    this.lastTouchReturnAt = Number.NEGATIVE_INFINITY;
+  };
+
   private onWheel = (event: WheelEvent) => {
+    this.endTouchReturn();
     const now = performance.now();
     // A momentum packet with no vertical travel cannot reverse a live gesture.
     if (event.deltaY !== 0 || now - this.lastWheelAt >= this.wheelIntentMs) {
@@ -176,11 +197,13 @@ export class UserScrollIntentTracker {
     }
     if (event.deltaY < 0) this.lastWheelUpAt = now;
     this.lastWheelAt = now;
+    if (event.deltaY > 0) this.onDownwardInput?.(event);
     this.bump();
   };
 
   private onTouchStart = (event: TouchEvent) => {
     this.towardsBottom = false;
+    this.endTouchReturn();
     this.lastTouchY = event.touches[0]?.clientY ?? null;
   };
 
@@ -192,6 +215,10 @@ export class UserScrollIntentTracker {
     if (this.lastTouchY != null && y > this.lastTouchY) {
       this.lastTouchUpAt = now;
     }
+    if (this.towardsBottom) {
+      this.lastTouchReturnAt = now;
+      this.onDownwardInput?.(event);
+    } else this.endTouchReturn();
     this.lastTouchY = y;
     this.lastTouchMoveAt = now;
     this.bump();
@@ -203,6 +230,7 @@ export class UserScrollIntentTracker {
 
   private onPointerDown = () => {
     this.towardsBottom = false;
+    this.endTouchReturn();
     this.pointerIsDown = true;
     this.bump();
   };
@@ -216,11 +244,14 @@ export class UserScrollIntentTracker {
     // and touch inertia keep scrolling after the last input event. Count a
     // scroll as user input only while one of those windows is live, so
     // programmatic scrollTo writes never bump the generation.
+    const now = performance.now();
+    if (now - this.lastTouchReturnAt < this.touchInertiaMs) this.lastTouchReturnAt = now;
     if (this.inputIsLive()) this.bump();
   };
 
   private onKeyDown = (event: KeyboardEvent) => {
     if (SCROLL_KEYS.includes(event.key)) {
+      this.endTouchReturn();
       this.towardsBottom =
         ["ArrowDown", "PageDown", "End"].includes(event.key) ||
         (event.key === " " && !event.shiftKey);

@@ -188,8 +188,11 @@ func WithinWorkspace(workspace, cwd string) bool {
 		return true
 	}
 	relative, err := filepath.Rel(workspace, cwd)
-	return err == nil && relative != ".." && !filepath.IsAbs(relative) &&
-		!strings.HasPrefix(relative, ".."+string(filepath.Separator))
+	if err == nil && relative != ".." && !filepath.IsAbs(relative) &&
+		!strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return true
+	}
+	return withinFoldedWorkspace(workspace, cwd)
 }
 
 func workspaceBusyError() error {

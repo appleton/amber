@@ -119,9 +119,10 @@ func (m *Manager) create(origin string, params methods.RemoteTerminalCreateParam
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	limit := maxTerminals
+	limit, hostLimit := maxTerminals, maxHostTerminals
 	if m.daemon && login == nil {
 		limit--
+		hostLimit--
 	}
 	device, _, _ := strings.Cut(origin, "/")
 	deviceCount := 0
@@ -130,7 +131,7 @@ func (m *Manager) create(origin string, params methods.RemoteTerminalCreateParam
 			deviceCount++
 		}
 	}
-	if deviceCount >= limit || len(m.terminals) >= maxHostTerminals {
+	if deviceCount >= limit || len(m.terminals) >= hostLimit {
 		// Exited terminals are only kept around for attach/exit-code display;
 		// evict them before refusing a new shell.
 		for id, t := range m.terminals {
@@ -145,7 +146,10 @@ func (m *Manager) create(origin string, params methods.RemoteTerminalCreateParam
 			}
 		}
 	}
-	if deviceCount >= limit || len(m.terminals) >= maxHostTerminals {
+	if len(m.terminals) >= hostLimit {
+		return methods.RemoteTerminalTab{}, fmt.Errorf("remoteterminal: too many terminals (host max %d)", hostLimit)
+	}
+	if deviceCount >= limit {
 		return methods.RemoteTerminalTab{}, fmt.Errorf("remoteterminal: too many terminals (max %d)", limit)
 	}
 

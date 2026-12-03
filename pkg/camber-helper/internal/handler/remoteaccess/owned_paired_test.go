@@ -576,12 +576,17 @@ func TestBatchIdleDeadlineOnlyAdvancesForMatchingReads(t *testing.T) {
 		socket := &ownedSocketStream{ackIdle: 15 * time.Second, batches: map[string]*pendingBatch{"batch": pending}}
 		done := make(chan error, 1)
 		go func() { done <- pending.wait(t.Context(), socket, batch) }()
+		finishes := map[int64]func(bool){}
 		read := func(id string, offset int64, completed bool) {
 			seq := int64(1)
-			raw, err := json.Marshal(methods.ConversationReadPayload{ConversationID: id, EventSeq: &seq, Offset: offset, Length: 128})
-			require.NoError(t, err)
-			params := json.RawMessage(raw)
-			socket.payloadRead(&params, completed)
+			if completed {
+				if finish := finishes[offset]; finish != nil {
+					finish(true)
+					delete(finishes, offset)
+				}
+			} else {
+				finishes[offset] = socket.beginBatchRead(methods.ConversationReadPayload{ConversationID: id, EventSeq: &seq, Offset: offset, Length: 128})
+			}
 			synctest.Wait()
 		}
 		synctest.Wait()
@@ -597,6 +602,7 @@ func TestBatchIdleDeadlineOnlyAdvancesForMatchingReads(t *testing.T) {
 		time.Sleep(10 * time.Second)
 		read("c", 0, false)
 		read("c", 0, true)
+		read("another", 128, false)
 		read("another", 128, true)
 		time.Sleep(5 * time.Second)
 		require.ErrorIs(t, <-done, context.DeadlineExceeded)
@@ -633,9 +639,165 @@ func TestReadRenewsOnlyItsSubscription(t *testing.T) {
 	for _, id := range []string{"left", "right"} {
 		socket.batches[id] = newPendingBatch(methods.ConversationBatchV2{SubscriptionID: id, Events: []methods.ConversationEventV2{row}})
 	}
-	raw := json.RawMessage(`{"conversationId":"c","eventSeq":1,"offset":0,"length":100,"subscriptionId":"left"}`)
-	socket.payloadRead(&raw, false)
-	socket.payloadRead(&raw, true)
+	seq := int64(1)
+	finish := socket.beginBatchRead(methods.ConversationReadPayload{ConversationID: "c", EventSeq: &seq, Length: 100, SubscriptionID: "left"})
+	require.NotNil(t, finish)
+	finish(true)
 	assert.EqualValues(t, 100, socket.batches["left"].payloads[1].readThrough)
 	assert.Equal(t, batchPayload{size: 1024}, socket.batches["right"].payloads[1])
+}
+
+func TestOverlappingBatchReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		row := pairedDelivery("c", 1, methods.ConversationKindUserMessage).Event
+		row.Data = json.RawMessage(`{"payloadRef":{"size":1048576}}`)
+		pending := newPendingBatch(methods.ConversationBatchV2{Events: []methods.ConversationEventV2{row}})
+		socket := &ownedSocketStream{ackIdle: 15 * time.Second, batches: map[string]*pendingBatch{"batch": pending}}
+		seq := int64(1)
+		read := func(offset int64) func(bool) {
+			finish := socket.beginBatchRead(methods.ConversationReadPayload{ConversationID: "c", EventSeq: &seq, Length: 65536, Offset: offset})
+			require.NotNil(t, finish)
+			return finish
+		}
+		first := read(0)
+		second := read(65536)
+		second(true)
+		assert.GreaterOrEqual(t, time.Until(pending.deadline), time.Minute)
+		first(true)
+		assert.Equal(t, 15*time.Second, time.Until(pending.deadline))
+	})
+}
+
+func TestOneByteBatchReadsExpire(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		row := pairedDelivery("c", 1, methods.ConversationKindUserMessage).Event
+		row.Data = json.RawMessage(`{"payloadRef":{"size":1048576}}`)
+		pending := newPendingBatch(methods.ConversationBatchV2{Events: []methods.ConversationEventV2{row}})
+		socket := &ownedSocketStream{ackIdle: 15 * time.Second, batches: map[string]*pendingBatch{"batch": pending}}
+		seq := int64(1)
+		for i := range 61 {
+			finish := socket.beginBatchRead(methods.ConversationReadPayload{ConversationID: "c", EventSeq: &seq, Length: 1, Offset: int64(i)})
+			if finish != nil {
+				finish(true)
+			}
+			time.Sleep(10 * time.Second)
+		}
+		assert.False(t, pending.deadline.After(time.Now()))
+	})
+}
+
+func TestSubscriptionAdmission(t *testing.T) {
+	r := NewOwnedStreamRegistry()
+	r.attach("phone", t.Context(), nil)
+	defer r.detach("phone")
+	worker := func(ctx context.Context, _ func(string, any) error) error { <-ctx.Done(); return nil }
+	for i := range MaxOwnedSubscriptions {
+		id := fmt.Sprint(i)
+		require.NoError(t, r.StageV2("phone", id, id, worker))
+	}
+	r.finishReply("phone", "0", &jsonrpc2.Conn{}, true)
+	require.NoError(t, r.Activate("phone", "0"))
+	assert.Error(t, r.StageV2("phone", "extra", "extra", worker))
+	r.Stop("phone", "0")
+	require.NoError(t, r.StageV2("phone", "replacement", "replacement", worker))
+}
+
+func TestStagedPairedPageRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewOwnedStreamRegistry()
+		r.attach("phone", t.Context(), nil)
+		defer r.detach("phone")
+		delivered := make(chan struct{})
+		worker := func(context.Context, func(string, any) error) error { close(delivered); return nil }
+		row := pairedDelivery("c", 1, methods.ConversationKindUserMessage).Event
+		row.Data = json.RawMessage(`{"payloadRef":{"size":1048576}}`)
+		for _, id := range []string{"live", "idle"} {
+			require.NoError(t, r.StageV2("phone", id, id, worker, row))
+			r.finishReply("phone", id, &jsonrpc2.Conn{}, true)
+		}
+		seq := int64(1)
+		read := methods.ConversationReadPayload{ConversationID: "c", SubscriptionID: "live", EventSeq: &seq, Length: 65536}
+		time.Sleep(20 * time.Second)
+		finish := r.beginStageRead("phone", read)
+		require.NotNil(t, finish)
+		time.Sleep(35 * time.Second)
+		finish()
+		require.Nil(t, r.beginStageRead("phone", read))
+		require.Error(t, r.Activate("phone", "idle"))
+		require.NoError(t, r.Activate("phone", "live"))
+		<-delivered
+	})
+}
+
+func TestFirstPageReadRequiresReferenceAndExpiresAtCeiling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewOwnedStreamRegistry()
+		r.attach("phone", t.Context(), nil)
+		defer r.detach("phone")
+		row := pairedDelivery("c", 1, methods.ConversationKindUserMessage).Event
+		row.Data = json.RawMessage(`{"payloadRef":{"size":1048576}}`)
+		require.NoError(t, r.StageV2("phone", "subscribe", "sub", nil, row))
+		seq := int64(1)
+		read := methods.ConversationReadPayload{ConversationID: "other", SubscriptionID: "sub", EventSeq: &seq, Length: 1}
+		require.Nil(t, r.beginStageRead("phone", read))
+		read.ConversationID = "c"
+		seq = 2
+		require.Nil(t, r.beginStageRead("phone", read))
+		seq = 1
+		lifetime := r.SubscriptionContext("phone", "sub")
+		for i := range 20 {
+			read.Offset = int64(i)
+			finish := r.beginStageRead("phone", read)
+			require.NotNil(t, finish)
+			finish()
+			time.Sleep(30 * time.Second)
+		}
+		synctest.Wait()
+		require.ErrorIs(t, lifetime.Err(), context.Canceled)
+	})
+}
+
+func TestPairedSlowFirstPageThenLiveAppend(t *testing.T) {
+	streams := NewOwnedStreamRegistry()
+	streams.stageTTL = 500 * time.Millisecond
+	row := pairedDelivery("conversation", 1, methods.ConversationKindUserMessage).Event
+	payload := []byte(`{"text":"hello"}`)
+	digest := fmt.Sprintf("%x", sha256.Sum256(payload))
+	row.Data = json.RawMessage(fmt.Sprintf(`{"payloadRef":{"size":%d,"digest":"%s"}}`, len(payload), digest))
+	worker := func(ctx context.Context, notify func(string, any) error) error {
+		return notify(methods.ConversationDidAppendMethod, pairedDelivery("conversation", 2, methods.ConversationKindTurnStarted))
+	}
+	h := newPairedOwnedHarness(t, streams, func(origin string, req *glsp.Context) (any, bool, bool, error) {
+		switch req.Method {
+		case methods.ConversationSubscribeV2Method:
+			page := methods.ConversationSubscriptionV2{SubscriptionID: pairedSubscriptionID, StoreID: pairedStoreID, HeadSeq: 1, Events: []methods.ConversationEventV2{row}}
+			return page, true, true, streams.StageV2(origin, req.RequestID.String(), pairedSubscriptionID, worker, row)
+		case methods.ConversationReadPayloadMethod:
+			time.Sleep(streams.stageTTL + 100*time.Millisecond)
+			return methods.ConversationReadPayloadResult{Total: int64(len(payload)), Bytes: payload, Digest: digest}, true, true, nil
+		default:
+			return dispatchPairedOwned(streams, origin, req, worker)
+		}
+	})
+	socket := h.dialVersion("2", http.StatusSwitchingProtocols)
+	subscribePaired(t, socket, 0)
+	seq := int64(1)
+	callPaired(t, socket, "chunk", methods.ConversationReadPayloadMethod, methods.ConversationReadPayload{ConversationID: "conversation", EventSeq: &seq, SubscriptionID: pairedSubscriptionID, Length: len(payload)})
+	reply := readOwnedMessage(t, socket)
+	require.Nil(t, reply.Error)
+	var part methods.ConversationReadPayloadResult
+	require.NoError(t, json.Unmarshal(reply.Result, &part))
+	require.Equal(t, payload, part.Bytes)
+	callPaired(t, socket, "activate", methods.ConversationActivateSubscriptionMethod, pairedActivation())
+	var delivery methods.ConversationDeliveryV2
+	for range 2 {
+		msg := readOwnedMessage(t, socket)
+		require.Nil(t, msg.Error)
+		if msg.Method == methods.ConversationDidAppendMethod {
+			require.NoError(t, json.Unmarshal(msg.Params, &delivery))
+		} else {
+			require.Equal(t, "activate", msg.ID)
+		}
+	}
+	assert.EqualValues(t, 2, delivery.Event.Seq)
 }

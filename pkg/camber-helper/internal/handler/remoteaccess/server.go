@@ -747,8 +747,14 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unknown device token"})
 		return
 	}
+	sessionName := SessionCookieName
+	// Native clients parse the original name. Browsers already identify
+	// themselves when requesting a recoverable session.
+	if r.Header.Get("Camber-Browser-Recovery") == "1" || r.Header.Get("Origin") != "" {
+		sessionName = browserSessionCookieName(r)
+	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookieName,
+		Name:     sessionName,
 		Value:    sessionToken,
 		Path:     "/",
 		HttpOnly: true,
@@ -772,7 +778,24 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, reply)
 }
 
+func browserSessionCookieName(r *http.Request) string {
+	_, port, _ := net.SplitHostPort(r.Host)
+	if port == "" {
+		if r.TLS != nil {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return SessionCookieName + "_" + port
+}
+
 func (s *Server) sessionDevice(r *http.Request) (string, bool) {
+	if cookie, err := r.Cookie(browserSessionCookieName(r)); err == nil {
+		if id, ok := s.auth.validateSession(cookie.Value); ok {
+			return id, true
+		}
+	}
 	cookie, err := r.Cookie(SessionCookieName)
 	if err != nil {
 		return "", false
@@ -1034,8 +1057,14 @@ func (h *connHandler) handleOne(ctx context.Context, conn *jsonrpc2.Conn, req *j
 	if ctx.Err() != nil {
 		return
 	}
-	if req.Method == methods.ConversationReadPayloadMethod && !req.Notif {
-		h.socket.payloadRead(req.Params, false)
+	var finishBatch func(bool)
+	var finishStage func()
+	if req.Method == methods.ConversationReadPayloadMethod && !req.Notif && req.Params != nil {
+		var p methods.ConversationReadPayload
+		if json.Unmarshal(*req.Params, &p) == nil {
+			finishBatch = h.socket.beginBatchRead(p)
+			finishStage = h.ownedStreams.beginStageRead(h.connID, p)
+		}
 	}
 	result, rpcErr := h.process(ctx, conn, req)
 	if req.Notif {
@@ -1051,8 +1080,11 @@ func (h *connHandler) handleOne(ctx context.Context, conn *jsonrpc2.Conn, req *j
 	} else {
 		err = conn.ReplyWithError(ctx, req.ID, rpcErr)
 	}
-	if req.Method == methods.ConversationReadPayloadMethod && rpcErr == nil && err == nil {
-		h.socket.payloadRead(req.Params, true)
+	if finishBatch != nil {
+		finishBatch(rpcErr == nil && err == nil)
+	}
+	if finishStage != nil && rpcErr == nil && err == nil {
+		finishStage()
 	}
 	if req.Method == methods.ConversationSubscribeMethod || req.Method == methods.ConversationSubscribeV2Method {
 		h.ownedStreams.finishReply(h.connID, h.namespacedID(req.ID).String(), conn, rpcErr == nil && err == nil)

@@ -38,17 +38,7 @@
     dialog.close();
   }
   async function forget(id: string) {
-    // Destroying a window can return before WebKit releases its data store.
-    // Native retains the profile and credential until removal succeeds.
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await invoke("remove_remote_server", { id });
-        break;
-      } catch (reason) {
-        if (reason !== "runtime error: failed to remove data store" || attempt >= 4) throw reason;
-        await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** attempt));
-      }
-    }
+    await invoke("remove_remote_server", { id });
     await reload();
   }
   async function enroll() {

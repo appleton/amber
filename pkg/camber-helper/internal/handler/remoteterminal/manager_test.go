@@ -355,10 +355,18 @@ func TestLoginCapacityReserved(t *testing.T) {
 	require.Error(t, err)
 	_, err = m.Create("remote:device/second-socket", p)
 	require.Error(t, err)
-	_, err = m.Create("remote:second-device/socket", p)
+	for range maxTerminals - 1 {
+		_, err = m.Create("remote:second-device/socket", p)
+		require.NoError(t, err)
+	}
+	_, err = m.Create("remote:third-device/socket", p)
 	require.NoError(t, err)
+	_, err = m.Create("remote:third-device/socket", p)
+	require.ErrorContains(t, err, "host max 15")
 	_, err = m.CreateLogin(origin, p, exec.Command("/bin/sleep", "30"))
 	require.NoError(t, err)
+	_, err = m.CreateLogin("remote:third-device/socket", p, exec.Command("/bin/sleep", "30"))
+	require.ErrorContains(t, err, "host max 16")
 }
 
 func TestDeleteHangsUpInteractiveShellJobs(t *testing.T) {

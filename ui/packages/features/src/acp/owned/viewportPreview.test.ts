@@ -132,10 +132,40 @@ describe("retained viewport", () => {
       () => true,
     );
     expect(session.loadOlder).not.toHaveBeenCalled();
-    await restoreViewport(document.createElement("div"), manager, session, saved, () => true);
-    expect(session.loadOlder.mock.calls.length).toBeLessThanOrEqual(3);
-    expect(manager.scrollToBottom).toHaveBeenCalledTimes(2);
+    expect(manager.scrollToBottom).toHaveBeenCalledTimes(1);
+    const host = document.createElement("div");
+    Object.defineProperties(host, { clientHeight: { value: 100 }, scrollHeight: { value: 500 } });
+    const scrollToKey = vi.fn(async () => false);
+    await restoreViewport(host, manager, session, saved, () => true, scrollToKey);
+    expect(session.loadOlder).toHaveBeenCalledTimes(3);
+    expect(scrollToKey).toHaveBeenCalledTimes(4);
+    expect(manager.scrollToBottom).toHaveBeenCalledTimes(1);
+    expect(manager.restoreDetached).toHaveBeenLastCalledWith(232);
   });
+  it.each([0, 1, 3])(
+    "restores the saved visible row as soon as it is loaded (%i prepends)",
+    async (pages) => {
+      const host = document.createElement("div");
+      const row = document.createElement("div");
+      row.className = "virtual-list__row";
+      row.dataset.vkey = "group-0";
+      host.append(row);
+      const manager = { scrollToBottom: vi.fn(), restoreDetached: vi.fn() };
+      const session = {
+        hasOlder: true,
+        historyStart: 3000,
+        loadOlder: vi.fn(async () => {
+          session.historyStart--;
+        }),
+      };
+      const scrollToKey = vi.fn(async () => session.historyStart === 3000 - pages);
+      await restoreViewport(host, manager, session, view("deep"), () => true, scrollToKey);
+      expect(session.loadOlder).toHaveBeenCalledTimes(pages);
+      expect(scrollToKey).toHaveBeenLastCalledWith("group-0", -12);
+      expect(manager.scrollToBottom).not.toHaveBeenCalled();
+      expect(manager.restoreDetached).toHaveBeenCalledWith(12);
+    },
+  );
   it("captures a nested list inside its transcript row exactly once on handoff", async () => {
     const host = document.createElement("div");
     host.innerHTML =

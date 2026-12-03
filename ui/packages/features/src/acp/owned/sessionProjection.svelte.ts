@@ -13,7 +13,7 @@ import type {
 } from "@camber/helperapi/schemas";
 import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "../agentServers";
 import { parseClaudePromptSuggestion, type ACPPromptSuggestion } from "../claudePromptSuggestions";
-import { handoffSnapshotEvent } from "../codexNotice";
+import { codexResumeWarningModel, handoffSnapshotEvent, isCodexServer } from "../codexNotice";
 import { ACPError } from "../errors";
 import {
   findModeConfigOption,
@@ -118,6 +118,10 @@ export class SessionProjection {
   private replacedLegs = false;
   private replacedTranscript = false;
   private replacedProjection = false;
+  get olderHistory() {
+    if (this.replacedProjection || (this.replacedTranscript && this.replacedLegs)) return "none";
+    return this.replacedTranscript ? "legs" : "all";
+  }
   markReplacement() {
     this.replacedProjection = true;
   }
@@ -596,16 +600,13 @@ export class SessionProjection {
         if (
           !this.activeTurnId &&
           this.lastStateSeq &&
-          ["codex", "codex-acp"].includes(this.binding?.agentServer ?? "") &&
+          isCodexServer(this.binding?.agentServer) &&
           update.sessionUpdate === "agent_message_chunk" &&
           update.content.type === "text"
         ) {
-          const match =
-            /^Warning: This session was recorded with model `([^`]+)` but is resuming with `[^`]+`\. Consider switching back to `\1` as it may affect Codex performance\.\s*$/.exec(
-              update.content.text,
-            );
-          if (match) {
-            this.resumeWarning = { model: match[1]!, update, confirmed: false };
+          const model = codexResumeWarningModel(update.content.text);
+          if (model) {
+            this.resumeWarning = { model, update, confirmed: false };
             return;
           }
         }

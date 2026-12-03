@@ -362,6 +362,73 @@ describe("ScrollManager", () => {
     mgr.disconnect();
   });
 
+  it("follows after downward input at a clamped edge, unless a nested scroller consumes it", () => {
+    const size = { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 };
+    const el = makeScrollEl(size);
+    const mgr = new ScrollManager(el);
+    try {
+      mgr.restoreDetached(500);
+      size.scrollHeight = 650;
+      scrollTo(el, 450);
+      expect(mgr.attached).toBe(false);
+      const nested = makeScrollEl({ scrollHeight: 500, clientHeight: 100 });
+      nested.style.overflowY = "auto";
+      el.append(nested);
+      nested.dispatchEvent(new WheelEvent("wheel", { deltaY: 10, bubbles: true }));
+      expect(mgr.attached).toBe(false);
+      el.dispatchEvent(new WheelEvent("wheel", { deltaY: 10 }));
+      expect(mgr.attached).toBe(true);
+      size.scrollHeight += 100;
+      mutate(mgr);
+      expect(el.scrollTo).toHaveBeenCalledWith({ top: 750, behavior: "instant" });
+    } finally {
+      mgr.disconnect();
+    }
+  });
+
+  it("follows when continuous touch momentum reaches bottom after finger-up", () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const el = makeScrollEl({ scrollHeight: 2000, clientHeight: 200 });
+    const mgr = new ScrollManager(el);
+    try {
+      mgr.restoreDetached(500);
+      touch(el, "touchstart", 300);
+      touch(el, "touchmove", 200);
+      scrollTo(el, 600);
+      touch(el, "touchend", 200);
+      for (let top = 610; top <= 1800; top += 10) {
+        vi.advanceTimersByTime(16);
+        scrollTo(el, top);
+      }
+      expect(mgr.attached).toBe(true);
+    } finally {
+      mgr.disconnect();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["pointerdown", "horizontal wheel", "touchstart", "PageUp"])(
+    "keeps following through a small layout clamp during %s",
+    (input) => {
+      const size = { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 };
+      const el = makeScrollEl(size);
+      const mgr = new ScrollManager(el);
+      try {
+        if (input === "horizontal wheel") el.dispatchEvent(new WheelEvent("wheel", { deltaX: 40 }));
+        else if (input === "touchstart") touch(el, "touchstart", 100);
+        else if (input === "PageUp") el.dispatchEvent(new KeyboardEvent("keydown", { key: input }));
+        else el.dispatchEvent(new Event(input));
+        size.scrollHeight -= 30;
+        el.scrollTop = 770;
+        size.scrollHeight += 10;
+        el.dispatchEvent(new Event("scroll"));
+        expect(mgr.attached).toBe(true);
+      } finally {
+        mgr.disconnect();
+      }
+    },
+  );
+
   it("detaches on a wheel-driven upward scroll even within the detach band", () => {
     const el = makeScrollEl({ scrollHeight: 1000, clientHeight: 200, scrollTop: 800 });
     const mgr = new ScrollManager(el);

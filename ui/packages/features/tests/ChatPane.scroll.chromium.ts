@@ -3,6 +3,7 @@ import { cleanup, render, waitFor } from "@testing-library/svelte";
 import { cdp } from "@vitest/browser/context";
 import type {} from "@vitest/browser/providers/playwright";
 import { afterEach, expect, it, vi } from "vitest";
+import { trackReadingRow } from "../../components/src/lib/components/virtual-list/readingRowAnchor";
 import Harness from "../src/acp/components/chat/ChatPane.test.svelte";
 import { ACPConversationRepositoryWriter } from "../src/acp/features/ConversationRepository.svelte";
 import { ownedSessionFixture } from "../src/acp/features/testSupport/ownedSession";
@@ -180,3 +181,29 @@ it.each([60, 120])(
     }
   },
 );
+
+it("holds the paragraph inside a tall reading row when an earlier image grows", async () => {
+  const host = document.createElement("div");
+  host.style.cssText = "height:200px;overflow:auto;overflow-anchor:none";
+  const root = document.createElement("div");
+  const row = document.createElement("div");
+  row.dataset.vkey = "long-answer";
+  row.innerHTML =
+    '<div style="height:700px"></div><p>Reading here</p><div style="height:700px"></div>';
+  root.append(row);
+  host.append(root);
+  document.body.prepend(host);
+  const paragraph = row.querySelector("p")!;
+  host.scrollTop = paragraph.getBoundingClientRect().top - host.getBoundingClientRect().top + 4;
+  const before = paragraph.getBoundingClientRect().top;
+  const stop = trackReadingRow(root, host, () => false);
+  try {
+    (row.firstElementChild as HTMLElement).style.height = "900px";
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    expect(paragraph.getBoundingClientRect().top).toBeCloseTo(before);
+  } finally {
+    stop();
+    host.remove();
+  }
+});

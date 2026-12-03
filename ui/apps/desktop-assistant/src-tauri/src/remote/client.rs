@@ -9,6 +9,10 @@ use tokio_tungstenite::{
     connect_async_tls_with_config, Connector, MaybeTlsStream, WebSocketStream,
 };
 
+// workspacefiles.MaxFileBytes of text can expand to six JSON bytes per input
+// byte. Match the helper's socket allowance for the path and RPC envelope.
+const MAX_MESSAGE_BYTES: usize = 6 * (20 << 20) + (64 << 10);
+
 pub(super) type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 pub(super) struct ClientOrigin {
     url: Url,
@@ -134,8 +138,8 @@ impl ClientOrigin {
                 url.as_str(),
                 Some(
                     tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
-                        .max_message_size(Some(32 << 20))
-                        .max_frame_size(Some(32 << 20)),
+                        .max_message_size(Some(MAX_MESSAGE_BYTES))
+                        .max_frame_size(Some(MAX_MESSAGE_BYTES)),
                 ),
                 true,
                 Some(Connector::NativeTls(self.tls.clone())),
@@ -190,7 +194,7 @@ async fn body(request: RequestBuilder) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use futures_util::StreamExt;
+    use futures_util::{SinkExt, StreamExt};
     use std::{
         fs,
         io::{BufRead, BufReader},
@@ -271,10 +275,28 @@ mod tests {
         );
         let (mut socket, cap) = client.connect(&cookie).await.unwrap();
         assert_eq!(cap["protocolVersion"], 2);
-        assert_eq!(socket.get_config().max_message_size, Some(32 << 20));
-        assert_eq!(socket.get_config().max_frame_size, Some(32 << 20));
+        assert_eq!(
+            socket.get_config().max_message_size,
+            Some(MAX_MESSAGE_BYTES)
+        );
+        assert_eq!(socket.get_config().max_frame_size, Some(MAX_MESSAGE_BYTES));
         let frame = socket.next().await.unwrap().unwrap();
         let value: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
         assert_eq!(value["method"], "fixture/connected");
+        for method in ["camber/workspaceFiles/read", "camber/workspaceFiles/exists"] {
+            socket
+                .send(tokio_tungstenite::tungstenite::Message::text(
+                    json!({"jsonrpc":"2.0","id":1,"method":method}).to_string(),
+                ))
+                .await
+                .unwrap();
+            let response = socket.next().await.unwrap().unwrap();
+            let data: Value = serde_json::from_str(response.to_text().unwrap()).unwrap();
+            if method.ends_with("/read") {
+                assert_eq!(data["result"]["content"].as_str().unwrap().len(), 20 << 20);
+            } else {
+                assert_eq!(data["result"]["exists"], true);
+            }
+        }
     }
 }

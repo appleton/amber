@@ -93,9 +93,32 @@ func TestOwnedCredentialShapes(t *testing.T) {
 	for _, raw := range []string{`{"env":{"SOME_NAME":"fixture-secret"}}`, `{"headers":{"X-Custom":"fixture-secret"}}`, `{"bearerToken":"fixture-secret","privateKey":"fixture-secret","secret":"fixture-secret"}`, `{"url":"https://name:fixture-secret@example.com/path?access_token=fixture-secret"}`, `{"text":"endpoint https://example.com/path?token=fixture-secret failed"}`} {
 		var v any
 		require.NoError(t, json.Unmarshal([]byte(raw), &v))
-		safe, _ := sanitizeOwnedValue(v, nil)
+		safe, _ := (&OwnedSanitizer{debug: true}).sanitizeOwnedValue(v, nil)
 		data, err := json.Marshal(safe)
 		require.NoError(t, err)
 		require.NotContains(t, string(data), "fixture-secret")
+	}
+}
+
+func TestStoredTranscriptPreservesToolArgumentsAndText(t *testing.T) {
+	s := (&Handler{}).NewOwnedSanitizer()
+	for _, raw := range []string{
+		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"press","rawInput":{"key":"Enter","sort_key":"name","primaryKey":["id"],"nextPageToken":"abc"}}}}`,
+		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Run git clone ssh://git@github.com/org/repo.git then open https://maps.googleapis.com/maps/api/js?key=YOUR_KEY&v=weekly"}}}}`,
+		"{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"t1\",\"content\":[{\"type\":\"diff\",\"path\":\"/w/a.ts\",\"oldText\":\"\",\"newText\":\"const r = await fetch(`https://${HOST}/api/users?id=${id}`);\\nconst u = 'https://example.com/cb?state=1&token=' + t;\"}]}}}",
+	} {
+		clean, err := s.Notification("agent", "s", "session/update", json.RawMessage(raw))
+		require.NoError(t, err)
+		assert.Equal(t, raw, string(clean))
+	}
+}
+
+func TestDebugURLFragments(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"https://example.test/#camberDeviceToken=fixture", "https://example.test/"},
+		{"https://example.test/#section-2", "https://example.test/#section-2"},
+		{"https://example.test/?token=secret#section-2", "https://example.test/#section-2"},
+	} {
+		assert.Equal(t, tc.want, redactOwnedURL(tc.raw))
 	}
 }
