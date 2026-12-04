@@ -41,6 +41,7 @@ func TestDiscoverSkills(t *testing.T) {
 func TestSkillRoots(t *testing.T) {
 	roots := skillRoots("/home/user", "/home/user/.config", []string{"/ws"})
 	assert.Equal(t, []skillRoot{
+		{dir: filepath.Join("/home/user", ".agents", "skills"), location: "user"},
 		{dir: filepath.Join("/home/user", ".claude", "skills"), location: "user"},
 		{dir: filepath.Join("/home/user/.config", "poolside", "skills"), location: "user"},
 		{dir: filepath.Join("/home/user/.config", "camber", "skills"), location: "user"},
@@ -85,6 +86,36 @@ description: |
 	require.True(t, ok)
 	assert.Equal(t, "uv", frontmatter.Name)
 	assert.Equal(t, "Use uv for Python environments.\nPrefer inline metadata.", frontmatter.Description)
+}
+
+func TestDiscoverSkillsFollowsSymlinkedDirectoriesInUserRoots(t *testing.T) {
+	root := t.TempDir()
+	target := t.TempDir()
+	writeSkill(t, target, "linked", "linked", "From a skills repository")
+	if err := os.Symlink(filepath.Join(target, "linked"), filepath.Join(root, "linked")); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+
+	skills := discoverSkills([]skillRoot{{dir: root, location: "user"}})
+
+	require.Len(t, skills, 1)
+	assert.Equal(t, "linked", skills[0].Name)
+	assert.Equal(t, filepath.Join(root, "linked"), skills[0].DirPath)
+}
+
+func TestDiscoverSkillsRejectsSymlinkedSkillFileInUserRoots(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	writeSkill(t, outside, "real", "real", "Outside")
+	dir := filepath.Join(root, "linkedfile")
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	if err := os.Symlink(filepath.Join(outside, "real", "SKILL.md"), filepath.Join(dir, "SKILL.md")); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+
+	skills := discoverSkills([]skillRoot{{dir: root, location: "user"}})
+
+	assert.Empty(t, skills)
 }
 
 func TestDiscoverSkillsRejectsSymlinkedDirectories(t *testing.T) {

@@ -1,0 +1,13 @@
+DROP TRIGGER owned_event_blobs_gc;
+DROP TABLE owned_event_blobs;
+DROP TABLE owned_blob_chunks;
+DROP TABLE owned_blobs;
+DROP TABLE owned_deletions;
+DROP INDEX conversation_receipts_pending;
+DROP TABLE owned_approvals;
+DROP TABLE owned_queue;
+DROP TABLE owned_turns;
+DROP TABLE owned_import_frames;
+DROP TABLE owned_imports;
+DROP TABLE owned_legs;
+UPDATE owned_schema SET version=1 WHERE singleton=1;

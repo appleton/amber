@@ -24,8 +24,16 @@ type Pending = {
   reject: (reason: unknown) => void;
 };
 
-export type NotificationHandler = (method: string, params: unknown) => void;
-export type RequestHandler = (method: string, params: unknown) => Promise<unknown>;
+export type NotificationHandler = (
+  method: string,
+  params: unknown,
+  isCurrent: () => boolean,
+) => void;
+export type RequestHandler = (
+  method: string,
+  params: unknown,
+  isCurrent: () => boolean,
+) => Promise<unknown>;
 
 export type WsRpcStatus = "connecting" | "open" | "closed";
 
@@ -38,7 +46,7 @@ export interface WsRpcOptions {
   // time (tickets expire quickly, so this runs before every connect attempt).
   resolveUrl: () => Promise<string>;
   onNotification: NotificationHandler;
-  onRequest: RequestHandler;
+  onRequest?: RequestHandler;
   onStatusChange?: (status: WsRpcStatus) => void;
 }
 
@@ -137,8 +145,9 @@ export class WsRpc {
       this.#outbox = [];
       for (const frame of queued) ws.send(frame);
     };
+    const isCurrent = () => this.#ws === ws && ws.readyState === WebSocket.OPEN;
     ws.onmessage = (event) => {
-      void this.#handleMessage(event.data);
+      void this.#handleMessage(event.data, isCurrent);
     };
     ws.onclose = () => {
       if (this.#ws !== ws) return;
@@ -154,7 +163,9 @@ export class WsRpc {
     };
   }
 
-  close() {
+  close(reason = new Error("Connection closed")) {
+    this.#failPending(reason);
+    this.#outbox = [];
     this.#closed = true;
     if (this.#reconnectTimer != null) {
       clearTimeout(this.#reconnectTimer);
@@ -170,7 +181,7 @@ export class WsRpc {
     this.#pending.clear();
   }
 
-  async #handleMessage(data: unknown) {
+  async #handleMessage(data: unknown, isCurrent: () => boolean) {
     if (typeof data !== "string") return;
     let msg: any;
     try {
@@ -194,10 +205,21 @@ export class WsRpc {
 
     // Server -> client request: dispatch and reply.
     if ("method" in msg && "id" in msg && msg.id != null) {
+      if (!isCurrent()) return;
+      if (!this.#opts.onRequest) {
+        this.#send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          error: { code: -32601, message: "Method not found" },
+        });
+        return;
+      }
       try {
-        const result = await this.#opts.onRequest(msg.method, msg.params);
+        const result = await this.#opts.onRequest(msg.method, msg.params, isCurrent);
+        if (!isCurrent()) return;
         this.#send({ jsonrpc: "2.0", id: msg.id, result: result ?? null });
       } catch (error) {
+        if (!isCurrent()) return;
         this.#send({
           jsonrpc: "2.0",
           id: msg.id,
@@ -209,7 +231,7 @@ export class WsRpc {
 
     // Server -> client notification.
     if ("method" in msg) {
-      this.#opts.onNotification(msg.method, msg.params);
+      this.#opts.onNotification(msg.method, msg.params, isCurrent);
     }
   }
 
@@ -217,6 +239,7 @@ export class WsRpc {
   // frame to be flushed on the next open. It never throws, so callers awaiting
   // a response simply wait for the connection instead of erroring in a loop.
   #send(msg: object) {
+    if (this.#closed) return;
     const frame = JSON.stringify(msg);
     if (this.#ws?.readyState === WebSocket.OPEN) {
       this.#ws.send(frame);
@@ -226,12 +249,32 @@ export class WsRpc {
   }
 
   call(method: string, params: unknown): Promise<unknown> {
+    if (this.#closed) return Promise.reject(new Error("Connection closed"));
     const id = this.#nextId++;
     const promise = new Promise<unknown>((resolve, reject) => {
       this.#pending.set(id, { resolve, reject });
     });
     this.#send({ jsonrpc: "2.0", id, method, params });
     return promise;
+  }
+
+  // Owned requests belong to the negotiated socket. A later socket must
+  // subscribe anew from the consumer's last applied cursor.
+  callOnOpenSocket(method: string, params: unknown): Promise<unknown> {
+    const ws = this.#ws;
+    if (ws?.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error(CONNECTION_LOST_MESSAGE));
+    }
+    const id = this.#nextId++;
+    return new Promise((resolve, reject) => {
+      this.#pending.set(id, { resolve, reject });
+      try {
+        ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+      } catch (error) {
+        this.#pending.delete(id);
+        reject(error);
+      }
+    });
   }
 
   notify(method: string, params: unknown): void {

@@ -37,6 +37,21 @@ describe("desktop file tree context menu", () => {
     );
   });
 
+  it.each(["file", "directory"] as const)(
+    "keeps the local %s menu order and gates Mac-only operations",
+    (kind) => {
+      const local = buildDesktopFileTreeContextMenuSpec(request(kind), true);
+      const remote = buildDesktopFileTreeContextMenuSpec(request(kind), true, true);
+      expect(labels(remote)).toEqual(labels(local));
+      for (const item of local) {
+        if (item.kind !== "action") continue;
+        const enabled = !["revealInFinder", "cut", "copy"].includes(item.action) && item.enabled;
+        expect(remote).toContainEqual({ ...item, enabled });
+      }
+      expect(submenuLabels(remote)).toEqual(kind === "file" ? ["In-app viewer"] : []);
+    },
+  );
+
   it("uses the expected macOS accelerator strings", () => {
     const spec = buildDesktopFileTreeContextMenuSpec(request("directory"), true);
 

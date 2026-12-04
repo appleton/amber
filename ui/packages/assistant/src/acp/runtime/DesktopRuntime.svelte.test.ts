@@ -16,6 +16,7 @@ describe("DesktopRuntime", () => {
       environment: {
         ...initial.environment,
         assistantHost: "desktop",
+        isRemote: false,
       },
     });
     initializeACPHostRpc(vi.fn().mockResolvedValue(undefined));
@@ -23,6 +24,50 @@ describe("DesktopRuntime", () => {
       jsonrpcCall: vi.fn().mockResolvedValue({ path: "/state/camber/chat" }),
       jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
     });
+  });
+
+  it.each(["handleNewChat", "handleNewConversation"] as const)(
+    "%s creates a remote chat in the bound helper's directory",
+    async (action) => {
+      appState.update((s) => ({
+        ...s,
+        defaultCwd: "/home/service",
+        environment: { ...s.environment, isRemote: true },
+      }));
+      const path = "/server/profile/state/poolside/chats/example";
+      const jsonrpcCall = vi.fn().mockResolvedValue({ path });
+      initializeHelperApi({ jsonrpcCall, jsonrpcNotify: vi.fn() });
+      const core = createCore();
+      const runtime = new DesktopRuntime(core);
+      const id = await runtime[action]();
+      expect(id).toMatch(/^conversation:/);
+      expect(jsonrpcCall).toHaveBeenCalledWith("camber/acpNav/createChat", { sessionId: id });
+      expect(core.acpRepo.createSession).toHaveBeenCalledWith(path, "codex", id, { isChat: true });
+      expect(runtime.terminalWorktreePath).toBe(path);
+      expect(
+        core.acpRepo.getSessionByConversationId(id!)!.persistPendingConversation,
+      ).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("keeps remote chat operations in the chat directory even under a registered project", () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, isRemote: true } }));
+    const core = createCore({ projects: [project("/home/service")] });
+    const cwd = "/home/service/profile/state/poolside/chats/example";
+    core.acpRepo.createSession(cwd, "codex", "chat", { isChat: true });
+    core.activeConversationId = "chat";
+    const runtime = new DesktopRuntime(core);
+    expect(runtime.terminalWorktreePath).toBe(cwd);
+    expect(runtime.currentACPWorkspaceFolders[0]?.path).toBe(cwd);
+  });
+
+  it("opens a remote terminal in the bound cwd when provider metadata reports root", () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, isRemote: true } }));
+    const core = createCore();
+    const session = core.acpRepo.createSession("/home/service", "codex", "chat");
+    Object.assign(session, { sessionInfo: { cwd: "/" } });
+    core.activeConversationId = session.conversationId;
+    expect(new DesktopRuntime(core).terminalWorktreePath).toBe("/home/service");
   });
 
   it("opens a draft conversation and surfaces it in the sidebar immediately", async () => {
@@ -527,6 +572,7 @@ type Session = {
   sessionId: string | null;
   agentServer: string;
   cwd: string;
+  isChat?: boolean;
   pendingCwd?: string;
   pendingConversationId?: string | null;
   persistPendingConversation: ReturnType<typeof vi.fn>;
@@ -593,7 +639,7 @@ function createCore({
           cwd: string,
           agentServer: string,
           pendingConversationId: string | null,
-          _options?: { isChat?: boolean },
+          options?: { isChat?: boolean },
         ) => {
           const conversationId = pendingConversationId ?? `conversation-${nextConversation++}`;
           const session: Session = {
@@ -601,6 +647,7 @@ function createCore({
             sessionId: null,
             agentServer,
             cwd,
+            isChat: options?.isChat,
             pendingCwd: cwd,
             pendingConversationId,
             persistPendingConversation: vi.fn(),

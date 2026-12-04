@@ -41,6 +41,8 @@ func newGlspContext(
 }
 
 func TestPromptPublishesTurnEndedAfterFailedCompaction(t *testing.T) {
+	t.Setenv("CAMBER_INSTANCE_ID", "fixture")
+	issued := make(chan string, 1)
 	agentInR, agentInW := io.Pipe()
 	agentOutR, agentOutW := io.Pipe()
 	t.Cleanup(func() {
@@ -56,10 +58,17 @@ func TestPromptPublishesTurnEndedAfterFailedCompaction(t *testing.T) {
 			return
 		}
 		var req struct {
-			ID any `json:"id"`
+			ID     any `json:"id"`
+			Params struct{ Prompt []struct{ Text string } }
 		}
 		if json.Unmarshal(scanner.Bytes(), &req) != nil {
 			return
+		}
+		for _, block := range req.Params.Prompt {
+			if token := ownedTokenPattern.FindString(block.Text); token != "" {
+				issued <- token
+				break
+			}
 		}
 		messages := []map[string]any{
 			{
@@ -92,13 +101,21 @@ func TestPromptPublishesTurnEndedAfterFailedCompaction(t *testing.T) {
 		return HandlerConfig{AgentServers: map[string]AgentServerConfig{
 			DefaultAgentServerName: {Command: "unused-in-test"},
 		}}
-	}, nil, nil)
-	sink := &fakeEventSink{}
-	h.SetSessionEvents(sink)
+	}, nil, &listingLiveStatusSink{conversations: []methods.ACPNavConversation{{ID: "chat", AgentServer: DefaultAgentServerName, SessionID: "sess-1"}}})
+	h.EnableOwnedCallerTokens()
 	gCtx := newGlspContext(nil, nil)
 	proc, client := h.processFor(DefaultAgentServerName, gCtx)
 	proc.state = processState{kind: processStateRunning}
-	proc.conn = acpsdk.NewClientSideConnection(client, agentInW, agentOutR)
+	var frames []json.RawMessage
+	h.SetOwnedCapture(func(_, _ string, raw json.RawMessage) error {
+		frames = append(frames, append(json.RawMessage(nil), raw...))
+		return nil
+	})
+	reader := h.ownedProcessReader(DefaultAgentServerName, &sessionConfigurationCache{}, bufio.NewReader(agentOutR))
+	generation, err := h.OwnedGeneration(DefaultAgentServerName)
+	require.NoError(t, err)
+	require.NoError(t, generation.Bind("sess-1", "chat", func() error { return nil }))
+	proc.conn = acpsdk.NewClientSideConnection(client, agentInW, reader)
 	proc.initResp = &acpsdk.InitializeResponse{ProtocolVersion: acpsdk.ProtocolVersionNumber}
 	proc.session = "sess-1"
 
@@ -113,13 +130,21 @@ func TestPromptPublishesTurnEndedAfterFailedCompaction(t *testing.T) {
 	}, gCtx)
 	require.Error(t, err)
 	assert.Nil(t, resp)
+	select {
+	case token := <-issued:
+		_, valid := h.ResolveCallerToken(token)
+		assert.False(t, valid, "a failed prompt must retire the credential sent to its provider")
+	default:
+		t.Fatal("provider received no caller credential")
+	}
 	require.NoError(t, client.waitForSessionUpdates(context.Background()))
 
-	published, _ := sink.snapshot()
-	require.GreaterOrEqual(t, len(published), 3)
-	assert.Equal(t, methods.ACPCompactionUpdateMethod, published[len(published)-2].message["method"])
-	assert.Equal(t, methods.ACPTurnEndedMethod, published[len(published)-1].message["method"])
-	assert.Equal(t, []string{"begin:sess-1", "end:sess-1"}, sink.turnSnapshot())
+	require.Len(t, frames, 1)
+	assert.Contains(t, string(frames[0]), "compaction-failed")
+	assert.Contains(t, string(frames[0]), "started")
+	_, status, ok := h.CurrentTurn(DefaultAgentServerName, "sess-1")
+	assert.True(t, ok)
+	assert.Equal(t, "failed", status)
 }
 
 type notifyCapture struct {
@@ -377,9 +402,6 @@ func TestMethodsRequireInitialization(t *testing.T) {
 	_, err = h.LoadSession(context.Background(), &methods.ACPLoadSessionParams{}, gCtx)
 	require.ErrorContains(t, err, "call initialize first")
 
-	_, err = h.ResumeSession(context.Background(), &methods.ACPResumeSessionParams{}, gCtx)
-	require.ErrorContains(t, err, "call initialize first")
-
 	_, err = h.ListSessions(context.Background(), &methods.ACPListSessionsParams{}, gCtx)
 	require.ErrorContains(t, err, "call initialize first")
 
@@ -625,8 +647,6 @@ func TestSteerForwardsNativeExtension(t *testing.T) {
 			"claude-acp": {Command: "unused-in-test"},
 		}}
 	}, nil, nil)
-	sink := &fakeEventSink{}
-	h.SetSessionEvents(sink)
 	gCtx := newGlspContext(nil, nil)
 	proc, client := h.processFor("claude-acp", gCtx)
 	proc.state = processState{kind: processStateRunning}
@@ -647,19 +667,6 @@ func TestSteerForwardsNativeExtension(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, resp)
 	assert.Equal(t, methods.ACPSteerOutcomeInjected, resp.Outcome)
-	waitFor(t, func() bool {
-		published, _ := sink.snapshot()
-		return len(published) == 1
-	})
-	published, _ := sink.snapshot()
-	paramsMap, ok := published[0].message["params"].(map[string]any)
-	require.True(t, ok)
-	update, ok := paramsMap["update"].(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, map[string]any{
-		methods.ACPUserMessageSteerMetaKey: true,
-	}, update["_meta"])
-
 	select {
 	case req := <-requests:
 		assert.Equal(t, methods.ACPSessionSteeringExtensionMethod, req.Method)
@@ -672,90 +679,6 @@ func TestSteerForwardsNativeExtension(t *testing.T) {
 		assert.Equal(t, map[string]any{"steering": map[string]any{"idleBehavior": "promptRequired"}}, params.Meta)
 	case <-time.After(time.Second):
 		require.FailNow(t, "steering request was not forwarded to the agent")
-	}
-}
-
-func TestPromptSkipsUserMessageMirrorForSteerFallback(t *testing.T) {
-	for _, tt := range []struct {
-		name             string
-		meta             map[string]any
-		wantUserMessages int
-	}{
-		{name: "ordinary prompt mirrors its user message", meta: nil, wantUserMessages: 1},
-		{
-			name:             "steer fallback prompt is not mirrored again",
-			meta:             map[string]any{methods.ACPSteerFallbackMetaKey: true},
-			wantUserMessages: 0,
-		},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			agentInR, agentInW := io.Pipe()
-			agentOutR, agentOutW := io.Pipe()
-			t.Cleanup(func() {
-				agentInR.Close()
-				agentInW.Close()
-				agentOutR.Close()
-				agentOutW.Close()
-			})
-
-			go func() {
-				scanner := bufio.NewScanner(agentInR)
-				if !scanner.Scan() {
-					return
-				}
-				var req struct {
-					ID any `json:"id"`
-				}
-				if json.Unmarshal(scanner.Bytes(), &req) != nil {
-					return
-				}
-				resp, _ := json.Marshal(map[string]any{
-					"jsonrpc": "2.0",
-					"id":      req.ID,
-					"result":  map[string]any{"stopReason": "end_turn"},
-				})
-				if _, err := agentOutW.Write(append(resp, '\n')); err != nil {
-					return
-				}
-			}()
-
-			h := NewHandler(func() HandlerConfig {
-				return HandlerConfig{AgentServers: map[string]AgentServerConfig{
-					DefaultAgentServerName: {Command: "unused-in-test"},
-				}}
-			}, nil, nil)
-			sink := &fakeEventSink{}
-			h.SetSessionEvents(sink)
-			gCtx := newGlspContext(nil, nil)
-			proc, client := h.processFor(DefaultAgentServerName, gCtx)
-			proc.state = processState{kind: processStateRunning}
-			proc.conn = acpsdk.NewClientSideConnection(client, agentInW, agentOutR)
-			proc.initResp = &acpsdk.InitializeResponse{ProtocolVersion: acpsdk.ProtocolVersionNumber}
-			proc.session = "sess-1"
-
-			resp, err := h.Prompt(context.Background(), &methods.ACPPromptParams{
-				ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: DefaultAgentServerName},
-				PromptRequest: acpsdk.PromptRequest{
-					SessionId: "sess-1",
-					Prompt: []acpsdk.ContentBlock{{
-						Text: &acpsdk.ContentBlockText{Type: "text", Text: "focus on the failing test"},
-					}},
-					Meta: tt.meta,
-				},
-			}, gCtx)
-			require.NoError(t, err)
-			require.NotNil(t, resp)
-			require.NoError(t, client.waitForSessionUpdates(context.Background()))
-
-			published, _ := sink.snapshot()
-			userMessages := 0
-			for _, entry := range published {
-				if entry.message["method"] == acpsdk.ClientMethodSessionUpdate {
-					userMessages++
-				}
-			}
-			assert.Equal(t, tt.wantUserMessages, userMessages)
-		})
 	}
 }
 
@@ -1187,19 +1110,21 @@ func TestCodexGoalControlForwardsNativeExtension(t *testing.T) {
 			"codex-acp": {Command: "unused-in-test"},
 		}}
 	}, nil, nil)
-	notifyStarted := make(chan notifyCapture, 1)
-	releaseNotify := make(chan struct{})
-	gCtx := &glsp.Context{
-		Notify: func(_ context.Context, method string, params any) error {
-			notifyStarted <- notifyCapture{method: method, params: params}
-			<-releaseNotify
-			return nil
-		},
-		Call: func(_ context.Context, _ string, _ any, _ any) error { return nil },
-	}
+	captured := make(chan json.RawMessage, 1)
+	release := make(chan struct{})
+	h.SetOwnedCapture(func(_, _ string, raw json.RawMessage) error {
+		captured <- append(json.RawMessage(nil), raw...)
+		<-release
+		return nil
+	})
+	gCtx := newGlspContext(nil, nil)
 	proc, client := h.processFor("codex-acp", gCtx)
 	proc.state = processState{kind: processStateRunning}
-	proc.conn = acpsdk.NewClientSideConnection(client, agentInW, agentOutR)
+	reader := h.ownedProcessReader("codex-acp", &sessionConfigurationCache{}, bufio.NewReader(agentOutR))
+	generation, err := h.OwnedGeneration("codex-acp")
+	require.NoError(t, err)
+	require.NoError(t, generation.Bind("sess-1", "chat", func() error { return nil }))
+	proc.conn = acpsdk.NewClientSideConnection(client, agentInW, reader)
 	proc.initResp = &acpsdk.InitializeResponse{ProtocolVersion: acpsdk.ProtocolVersionNumber}
 
 	type controlResult struct {
@@ -1218,12 +1143,12 @@ func TestCodexGoalControlForwardsNativeExtension(t *testing.T) {
 		controlDone <- controlResult{resp: resp, err: err}
 	}()
 
-	var delivered notifyCapture
+	var delivered json.RawMessage
 	select {
-	case delivered = <-notifyStarted:
+	case delivered = <-captured:
 	case <-time.After(time.Second):
-		close(releaseNotify)
-		require.FailNow(t, "goal update was not queued for client delivery")
+		close(release)
+		require.FailNow(t, "goal update did not reach owned capture")
 	}
 	returnedBeforeDelivery := false
 	select {
@@ -1231,13 +1156,13 @@ func TestCodexGoalControlForwardsNativeExtension(t *testing.T) {
 		returnedBeforeDelivery = true
 	case <-time.After(50 * time.Millisecond):
 	}
-	close(releaseNotify)
+	close(release)
 	require.False(t, returnedBeforeDelivery, "goal control returned before its goal update was delivered")
 
 	result := <-controlDone
 	require.NoError(t, result.err)
 	require.NotNil(t, result.resp)
-	assert.Equal(t, methods.JSONRPCNotifyMethod, delivered.method)
+	assert.Contains(t, string(delivered), "Goal paused")
 	select {
 	case req := <-requests:
 		assert.Equal(t, methods.ACPCodexGoalControlExtensionMethod, req.Method)
@@ -1605,6 +1530,12 @@ func TestCloseSession(t *testing.T) {
 			},
 		}
 
+		// A replacement with a reused session ID must never receive the source close.
+		old := &OwnedCaptureGeneration{cache: &sessionConfigurationCache{}, owners: map[string]string{"already-closed": "owner"}}
+		stale := WithOwnedSessionGuard(t.Context(), old, "owner", "already-closed", nil)
+		_, err := h.CloseSession(stale, closeParams("already-closed"), gCtx)
+		require.ErrorContains(t, err, "generation changed")
+
 		out, err := h.CloseSession(context.Background(), closeParams("already-closed"), gCtx)
 		require.NoError(t, err)
 		assert.NotNil(t, out)
@@ -1785,7 +1716,8 @@ func TestEnsureStartedWiresEnvelope(t *testing.T) {
 		_, client := h.processFor(DefaultAgentServerName, gCtx)
 		require.NotNil(t, client.notify, "notify should be wired after ensureStarted")
 
-		client.notify(context.Background(), "session/update", map[string]string{"key": "val"})
+		client.notify(context.Background(), "session/update", nil)
+		client.notify(context.Background(), "authenticate/update", map[string]string{"key": "val"})
 
 		require.Len(t, captures, 1)
 		assert.Equal(t, methods.JSONRPCNotifyMethod, captures[0].method)
@@ -1796,60 +1728,10 @@ func TestEnsureStartedWiresEnvelope(t *testing.T) {
 		envelope, ok := bridge["message"].(map[string]any)
 		require.True(t, ok)
 		assert.Equal(t, "2.0", envelope["jsonrpc"])
-		assert.Equal(t, "session/update", envelope["method"])
+		assert.Equal(t, "authenticate/update", envelope["method"])
 		assert.Equal(t, map[string]string{"key": "val"}, envelope["params"])
 	})
 
-	t.Run("request wraps in JSON-RPC envelope with unique id", func(t *testing.T) {
-		var captures []callCapture
-		gCtx := newGlspContext(nil, &captures)
-
-		h := NewHandler(dummyConfig(), nil, nil)
-		_, _ = h.ensureStarted(context.Background(), gCtx, DefaultAgentServerName, nil)
-		_, client := h.processFor(DefaultAgentServerName, gCtx)
-		require.NotNil(t, client.request, "request should be wired after ensureStarted")
-
-		var result any
-		_ = client.request(context.Background(), "session/request_permission", "params1", &result)
-		_ = client.request(context.Background(), "session/request_permission", "params2", &result)
-
-		require.Len(t, captures, 2)
-		for i, c := range captures {
-			assert.Equal(t, methods.JSONRPCRequestMethod, c.method, "call %d", i)
-
-			bridge, ok := c.params.(map[string]any)
-			require.True(t, ok, "call %d", i)
-			assert.Equal(t, DefaultAgentServerName, bridge["agentServer"], "call %d", i)
-			envelope, ok := bridge["message"].(map[string]any)
-			require.True(t, ok, "call %d", i)
-			assert.Equal(t, "2.0", envelope["jsonrpc"], "call %d", i)
-			assert.Equal(t, "session/request_permission", envelope["method"], "call %d", i)
-			assert.NotEmpty(t, envelope["id"], "call %d: id should be set", i)
-		}
-
-		// IDs should be unique across calls.
-		id0 := captures[0].params.(map[string]any)["message"].(map[string]any)["id"]
-		id1 := captures[1].params.(map[string]any)["message"].(map[string]any)["id"]
-		assert.NotEqual(t, id0, id1, "each request should get a unique id")
-	})
-
-	t.Run("closures wired only once", func(t *testing.T) {
-		var captures1 []notifyCapture
-		gCtx1 := newGlspContext(&captures1, nil)
-
-		var captures2 []notifyCapture
-		gCtx2 := newGlspContext(&captures2, nil)
-
-		h := NewHandler(dummyConfig(), nil, nil)
-		_, _ = h.ensureStarted(context.Background(), gCtx1, DefaultAgentServerName, nil)
-		_, _ = h.ensureStarted(context.Background(), gCtx2, DefaultAgentServerName, nil)
-		_, client := h.processFor(DefaultAgentServerName, gCtx1)
-
-		client.notify(context.Background(), "test", nil)
-
-		assert.Len(t, captures1, 1, "should use first glsp context")
-		assert.Len(t, captures2, 0, "second glsp context should be ignored")
-	})
 }
 
 func TestAgentLaunchErrorToJSONRPC(t *testing.T) {

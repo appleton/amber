@@ -3,6 +3,7 @@ package shellenv
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -132,4 +133,23 @@ func TestMergePathLists(t *testing.T) {
 
 func pathList(dirs ...string) string {
 	return strings.Join(dirs, string(os.PathListSeparator))
+}
+
+func TestCaptureServiceEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "executed")
+	shell := filepath.Join(dir, "shell")
+	require.NoError(t, os.WriteFile(shell, []byte("#!/bin/sh\ntouch \"$CAPTURE_TEST_MARKER\"\n"), 0700))
+	t.Setenv("SHELL", shell)
+	t.Setenv("CAPTURE_TEST_MARKER", marker)
+	t.Setenv("CAMBER_SKIP_LOGIN_SHELL", "1")
+	assert.Empty(t, Capture())
+	assert.NoFileExists(t, marker)
+	if runtime.GOOS == "linux" {
+		t.Setenv("CAMBER_SKIP_LOGIN_SHELL", "")
+		t.Setenv("DISPLAY", "")
+		t.Setenv("WAYLAND_DISPLAY", "")
+		assert.Empty(t, Capture())
+		assert.NoFileExists(t, marker)
+	}
 }

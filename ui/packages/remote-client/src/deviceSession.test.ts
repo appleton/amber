@@ -32,6 +32,19 @@ describe("recoverSession", () => {
     });
   });
 
+  it("migrates a legacy token and recovers with the browser proof", async () => {
+    const browserProof = "p".repeat(22);
+    const mint = vi.fn(async () => response(200, { deviceId: "phone", browserProof }));
+    await recoverSession(mint);
+    expect(localStorage.getItem(DEVICE_TOKEN_STORAGE_KEY)).toBeNull();
+    expect(
+      await recoverSession(async (_url, init) => {
+        expect(JSON.parse(String(init?.body))).toEqual({ browserProof });
+        return response(200, { deviceId: "phone", browserProof });
+      }),
+    ).toEqual({ status: "recovered", deviceId: "phone" });
+  });
+
   it("reports unauthorized when the token is rejected", async () => {
     const fetchFn = vi.fn(async () => response(401, { error: "unknown device token" }));
     expect(await recoverSession(fetchFn as typeof fetch)).toEqual({ status: "unauthorized" });

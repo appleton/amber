@@ -16,7 +16,15 @@
     type FileLike,
   } from "./pathRewrites.js";
   import { attachFilePathToContext } from "./fileContextAttachment";
-  import { classifyFileSearchQuery, searchProjectFiles } from "./fileSearch.js";
+  import {
+    retainWorkspaceWatch,
+    DESKTOP_FILE_TREE_CHANGED_EVENT,
+  } from "../../../features/DesktopGitChangesState.svelte";
+  import {
+    acpDesktopWorkspaceRoot,
+    classifyFileSearchQuery,
+    searchProjectFiles,
+  } from "./fileSearch.js";
   import { decideFilePickerAction, type KeyboardSnapshot } from "./filesMenuKeyboard.js";
   import {
     getACPChatSessionScope,
@@ -146,6 +154,12 @@
   // `document` to intercept keys. The decision logic itself is already
   // pure (`decideFilePickerAction`), so the plugin would just dispatch
   // its result.
+  $effect(() =>
+    retainWorkspaceWatch(
+      acpDesktopWorkspaceRoot($appState, acpChatSession?.activeWorkspaceCwd, acpProjects?.projects),
+    ),
+  );
+
   onMount(() => {
     const handler = (e: KeyboardEvent) => {
       const snapshot: KeyboardSnapshot = {
@@ -184,7 +198,15 @@
       }
     };
     document.addEventListener("keydown", handler, { capture: true });
-    return () => document.removeEventListener("keydown", handler, { capture: true });
+    const refreshFiles = () => {
+      if (search) void searchFiles(search);
+    };
+    if ($appState.environment.isRemote)
+      window.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, refreshFiles);
+    return () => {
+      document.removeEventListener("keydown", handler, { capture: true });
+      window.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, refreshFiles);
+    };
   });
 
   async function handleInsert(value: string) {

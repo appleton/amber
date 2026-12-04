@@ -1,4 +1,5 @@
 <script lang="ts">
+  import TranscriptStatusLabel from "./TranscriptStatusLabel.svelte";
   import Icon from "@camber/components/icon";
   import type { Snippet } from "svelte";
 
@@ -158,10 +159,7 @@
         />
       </button>
     {:else}
-      <span
-        class="text-psx-foreground-secondary bg-psx-editor-background flex h-[24px] items-center text-sm"
-        >{label}</span
-      >
+      <TranscriptStatusLabel {label} />
     {/if}
   </div>
 

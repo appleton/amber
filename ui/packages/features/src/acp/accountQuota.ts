@@ -2,10 +2,10 @@ import { camberAcpQuotaRead } from "@camber/helperapi";
 import type { ACPReadQuotaOutput } from "@camber/helperapi/schemas";
 import { writable } from "svelte/store";
 import { normalizeAgentServerName } from "./agentServers";
-import type { ACPConnectionPool } from "./ConnectionPool";
+import type { ACPConnectionPoolHandle } from "./connectionPoolContext";
 
 const refreshIntervalMs = 10_000;
-type QuotaConnection = Pick<ACPConnectionPool, "connect">;
+type QuotaConnection = Pick<ACPConnectionPoolHandle, "ensureReady">;
 const quotasByPool = new WeakMap<
   QuotaConnection,
   Map<string, ReturnType<typeof createAccountQuota>>
@@ -16,7 +16,7 @@ export function getAccountQuota(agentServer: string, connectionPool?: QuotaConne
   const server = normalizeAgentServerName(agentServer);
   const create = () =>
     createAccountQuota(async () => {
-      await connectionPool?.connect(server);
+      await connectionPool?.ensureReady(server);
       return await camberAcpQuotaRead({ agentServer: server });
     });
 

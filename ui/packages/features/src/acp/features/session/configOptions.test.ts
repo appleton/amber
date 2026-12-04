@@ -1,12 +1,7 @@
-import type {
-  ClientSideConnection,
-  SessionConfigOption,
-  SessionModeState,
-} from "@agentclientprotocol/sdk";
-import { describe, expect, it, vi } from "vitest";
+import type { SessionConfigOption } from "@agentclientprotocol/sdk";
+import { describe, expect, it } from "vitest";
 import {
   applyDefaultConfigOptions,
-  applySessionConfigSelections,
   collaborationModeSurface,
   exitModeForConfigOption,
   findCollaborationModeConfigOption,
@@ -15,7 +10,6 @@ import {
   normalizeSessionConfigSnapshot,
   planValueForConfigOption,
   promptConfigKind,
-  sessionConfigSnapshot,
   shouldPersistConfigSelection,
   updateBooleanConfigOptionValue,
   updateConfigOptionValue,
@@ -327,42 +321,6 @@ describe("applyDefaultConfigOptions", () => {
   });
 });
 
-describe("sessionConfigSnapshot", () => {
-  it("returns undefined when configOptions is empty and modes is null", () => {
-    expect(sessionConfigSnapshot([], null)).toBeUndefined();
-  });
-
-  it("captures select and boolean option values and modeId", () => {
-    const configOptions: SessionConfigOption[] = [
-      selectOption("model", "model-b", ["model-a", "model-b"]),
-      selectOption("permission_mode", "full_access", ["default", "full_access"]),
-      booleanOption("thinking", true),
-    ];
-    const modes: SessionModeState = {
-      currentModeId: "plan",
-      availableModes: [
-        { id: "default", name: "Default" },
-        { id: "plan", name: "Plan" },
-      ],
-    };
-
-    const snapshot = sessionConfigSnapshot(configOptions, modes);
-
-    expect(snapshot).toEqual({
-      selections: { model: "model-b", permission_mode: "full_access", thinking: true },
-      modeId: "plan",
-    });
-  });
-
-  it("returns a snapshot with null modeId when modes is null but configOptions are present", () => {
-    const configOptions: SessionConfigOption[] = [
-      selectOption("model", "model-a", ["model-a", "model-b"]),
-    ];
-    const snapshot = sessionConfigSnapshot(configOptions, null);
-    expect(snapshot).toEqual({ selections: { model: "model-a" }, modeId: null });
-  });
-});
-
 describe("normalizeSessionConfigSnapshot", () => {
   it("returns undefined for non-objects", () => {
     expect(normalizeSessionConfigSnapshot(null)).toBeUndefined();
@@ -452,92 +410,21 @@ describe("mergeConfigSelections", () => {
   });
 });
 
-describe("applySessionConfigSelections", () => {
-  function mockConn() {
-    return {
-      setSessionConfigOption: vi.fn().mockResolvedValue(undefined),
-    } as unknown as Pick<ClientSideConnection, "setSessionConfigOption">;
+it("preserves defaults for removed or retyped selections, and carries a typed boolean", () => {
+  const options = [selectOption("model", "b", ["b", "c"]), booleanOption("thinking", false)];
+  for (const invalid of ["gone", true]) {
+    expect(
+      mergeConfigSelections(
+        options,
+        new Map<string, string | boolean>([
+          ["model", invalid],
+          ["gone", "x"],
+          ["thinking", "true"],
+        ]),
+      ),
+    ).toEqual(options);
   }
-
-  it("skips selections whose option or value no longer exists", async () => {
-    const conn = mockConn();
-    const configOptions = [selectOption("model", "model-b", ["model-b", "model-c"])];
-
-    const result = await applySessionConfigSelections({
-      conn,
-      sessionId: "s-1",
-      configOptions,
-      selections: new Map<string, string | boolean>([
-        ["model", "model-a"], // vanished value
-        ["gone", "anything"], // vanished option
-      ]),
-      isCurrent: () => true,
-    });
-
-    expect(conn.setSessionConfigOption).not.toHaveBeenCalled();
-    expect(result).toBe(configOptions);
-  });
-
-  it("skips selections whose value type no longer matches the option", async () => {
-    const conn = mockConn();
-    const configOptions = [
-      selectOption("model", "model-a", ["model-a", "true"]),
-      booleanOption("thinking", false),
-    ];
-
-    const result = await applySessionConfigSelections({
-      conn,
-      sessionId: "s-1",
-      configOptions,
-      selections: new Map<string, string | boolean>([
-        ["model", true],
-        ["thinking", "true"],
-      ]),
-      isCurrent: () => true,
-    });
-
-    expect(conn.setSessionConfigOption).not.toHaveBeenCalled();
-    expect(result).toBe(configOptions);
-  });
-
-  it("re-applies boolean selections with the boolean wire type", async () => {
-    const conn = mockConn();
-
-    const result = await applySessionConfigSelections({
-      conn,
-      sessionId: "s-1",
-      configOptions: [booleanOption("thinking", false)],
-      selections: new Map<string, string | boolean>([["thinking", true]]),
-      isCurrent: () => true,
-    });
-
-    expect(conn.setSessionConfigOption).toHaveBeenCalledWith({
-      sessionId: "s-1",
-      configId: "thinking",
-      value: true,
-      type: "boolean",
-    });
-    expect(result?.[0]).toMatchObject({ id: "thinking", currentValue: true });
-  });
-
-  it("applies a known selection when the agent omitted the option from its response", async () => {
-    const conn = mockConn();
-    const configOptions = [selectOption("model", "model-b", ["model-a", "model-b"])];
-
-    const result = await applySessionConfigSelections({
-      conn,
-      sessionId: "s-1",
-      configOptions,
-      reportedConfigOptions: [],
-      selections: new Map<string, string | boolean>([["model", "model-b"]]),
-      isCurrent: () => true,
-    });
-
-    expect(conn.setSessionConfigOption).toHaveBeenCalledWith({
-      sessionId: "s-1",
-      configId: "model",
-      value: "model-b",
-    });
-    expect(result).toEqual(configOptions);
+  expect(mergeConfigSelections(options, new Map([["thinking", true]]))[1]).toMatchObject({
+    currentValue: true,
   });
 });

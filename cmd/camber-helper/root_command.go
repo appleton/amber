@@ -31,7 +31,7 @@ func rootCommand() *cobra.Command {
 		runtime.GOMAXPROCS(cpuMax)
 
 		slog.Info("creating server")
-		s, _ := server.NewDefault()
+		s, h := server.NewDefault()
 
 		// set memory soft limit for go heap.
 		// N.B. this is for the Go heap. CGO allocated memory (treesitter) is not visible to
@@ -42,9 +42,13 @@ func rootCommand() *cobra.Command {
 			return s.RunStdio()
 		}
 
+		h.SetTCPTransport()
 		slog.Info("starting tcp listener", "port", *listenPort)
 		return s.RunTCP(fmt.Sprintf("0.0.0.0:%d", *listenPort))
 	}
 
+	// LSP clients may pass their own flags.
+	rootCmd.FParseErrWhitelist.UnknownFlags = true
+	rootCmd.AddCommand(apiDocsCommand(), serveCommand(), daemonCommand(), tailCommand())
 	return rootCmd
 }

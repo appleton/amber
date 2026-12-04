@@ -1,60 +1,6 @@
-import type {
-  ClientSideConnection,
-  InitializeResponse,
-  SessionNotification,
-} from "@agentclientprotocol/sdk";
-import { initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ACPConnectionPool } from "../../ConnectionPool";
-import { DEFAULT_AGENT_SERVER } from "../../agentServers";
-import { ACPSessionRepositoryWriter } from "../SessionRepository.svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { transcriptFixture } from "../testSupport/ownedSession";
 import { enableAcpTranscriptBatching } from "./transcriptBatching";
-
-function mockConnection(overrides: Partial<ClientSideConnection> = {}): ClientSideConnection {
-  return {
-    initialize: vi.fn().mockResolvedValue({}),
-    newSession: vi.fn().mockResolvedValue({ sessionId: "s-new" }),
-    loadSession: vi.fn().mockResolvedValue({}),
-    prompt: vi.fn().mockResolvedValue({}),
-    cancel: vi.fn().mockResolvedValue({}),
-    setSessionMode: vi.fn().mockResolvedValue({}),
-    setSessionConfigOption: vi.fn().mockResolvedValue({}),
-    ...overrides,
-  } as unknown as ClientSideConnection;
-}
-
-async function connectRepo(
-  repo: ACPSessionRepositoryWriter,
-  conn: ClientSideConnection = mockConnection(),
-  initializeResponse: InitializeResponse = {
-    protocolVersion: 1,
-    authMethods: [],
-    agentCapabilities: { loadSession: true },
-  } as InitializeResponse,
-): Promise<ClientSideConnection> {
-  repo.agents.setConnectionPool({
-    connect: vi.fn().mockResolvedValue({ conn, initializeResponse, transport: {} }),
-  } as unknown as ACPConnectionPool);
-  await repo.agents.connect();
-  return conn;
-}
-
-function streamingNotification(text: string, sessionId = "s-loaded"): SessionNotification {
-  return {
-    sessionId,
-    update: {
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text },
-    },
-  } as SessionNotification;
-}
-
-beforeEach(() => {
-  initializeHelperApi({
-    jsonrpcCall: vi.fn().mockResolvedValue({ entry: null }),
-    jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
-  });
-});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -64,18 +10,9 @@ afterEach(() => {
 
 describe("ACP transcript batching", () => {
   it("publishes session.events synchronously when batching is disabled (default)", async () => {
-    const repo = new ACPSessionRepositoryWriter();
-    await connectRepo(repo);
-    const session = await repo.loadSessionRecord(
-      "s-loaded",
-      "/repo",
-      [],
-      undefined,
-      DEFAULT_AGENT_SERVER,
-    );
-    expect(session).not.toBeNull();
+    const { session, appendChunk } = await transcriptFixture();
 
-    repo.handleSessionUpdate(DEFAULT_AGENT_SERVER, streamingNotification("hello"));
+    await appendChunk("hello");
 
     // Without batching, events are visible immediately — no RAF needed
     expect(session!.events).toHaveLength(1);
@@ -100,16 +37,7 @@ describe("ACP transcript batching", () => {
 
     enableAcpTranscriptBatching();
 
-    const repo = new ACPSessionRepositoryWriter();
-    await connectRepo(repo);
-    const session = await repo.loadSessionRecord(
-      "s-loaded",
-      "/repo",
-      [],
-      undefined,
-      DEFAULT_AGENT_SERVER,
-    );
-    expect(session).not.toBeNull();
+    const { session, appendChunk } = await transcriptFixture();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     // Snapshot of events before the burst
@@ -119,7 +47,7 @@ describe("ACP transcript batching", () => {
     // update, but reactive transcript state (and therefore the DOM) publishes
     // only once on the next animation frame.
     for (let index = 0; index < 1_000; index++) {
-      repo.handleSessionUpdate(DEFAULT_AGENT_SERVER, streamingNotification(`chunk ${index}`));
+      await appendChunk(`chunk ${index}`);
     }
 
     // Events stay deferred throughout the visible cadence and the entire burst
@@ -155,22 +83,13 @@ describe("ACP transcript batching", () => {
     vi.stubGlobal("cancelAnimationFrame", () => {});
 
     enableAcpTranscriptBatching();
-    const repo = new ACPSessionRepositoryWriter();
-    await connectRepo(repo);
-    const session = await repo.loadSessionRecord(
-      "s-loaded",
-      "/repo",
-      [],
-      undefined,
-      DEFAULT_AGENT_SERVER,
-    );
-    expect(session).not.toBeNull();
+    const { session, appendChunk } = await transcriptFixture();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     const publishedSnapshots = new Set<unknown>();
     for (let window = 0; window < 10; window++) {
       for (let chunk = 0; chunk < 100; chunk++) {
-        repo.handleSessionUpdate(DEFAULT_AGENT_SERVER, streamingNotification(`${window}:${chunk}`));
+        await appendChunk(`${window}:${chunk}`);
       }
 
       vi.advanceTimersByTime(32);
@@ -195,20 +114,11 @@ describe("ACP transcript batching", () => {
 
     enableAcpTranscriptBatching();
 
-    const repo = new ACPSessionRepositoryWriter();
-    await connectRepo(repo);
-    const session = await repo.loadSessionRecord(
-      "s-loaded",
-      "/repo",
-      [],
-      undefined,
-      DEFAULT_AGENT_SERVER,
-    );
-    expect(session).not.toBeNull();
+    const { session, appendChunk, message } = await transcriptFixture();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     // Queue a streaming chunk, then advance to the frame-aligned stage.
-    repo.handleSessionUpdate(DEFAULT_AGENT_SERVER, streamingNotification("streaming"));
+    await appendChunk("streaming");
     expect(vi.getTimerCount()).toBe(1);
     expect(rafQueue).toHaveLength(0);
     vi.advanceTimersByTime(32);
@@ -216,7 +126,8 @@ describe("ACP transcript batching", () => {
     expect(vi.getTimerCount()).toBe(1); // rAF fallback
 
     // Trigger an immediate (non-streaming) publish via addUserMessage
-    session!.addUserMessage("user says something");
+    const seq = message("user", "user says something");
+    await session.stream.waitFor(() => session.stream.cursor === seq);
 
     // The pending RAF and fallback timer are cancelled and state is current.
     expect(rafQueue).toHaveLength(0);

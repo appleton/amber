@@ -42,9 +42,7 @@ func gitOutputAllowExit1(ctx context.Context, dir string, args ...string) (strin
 }
 
 func runGit(ctx context.Context, dir string, args ...string) (stdout string, exitCode int, err error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	cmd.Env = gitEnv()
+	cmd := gitCommand(ctx, dir, args...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -63,6 +61,31 @@ func runGit(ctx context.Context, dir string, args ...string) (stdout string, exi
 		return string(out), code, pkgerrors.Errorf("git %s: %s", strings.Join(args, " "), message)
 	}
 	return string(out), 0, nil
+}
+
+func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	switch args[0] {
+	case "diff", "diff-index", "diff-files", "status":
+		return ReadCommand(ctx, dir, args...)
+	}
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false"}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = gitEnv()
+	return cmd
+}
+
+// ReadCommand prepares a status or diff using the repository's clean filters.
+func ReadCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	options := []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never"}
+	options = append(options, args[0])
+	switch args[0] {
+	case "diff", "diff-files", "diff-index":
+		options = append(options, "--no-ext-diff")
+	}
+	cmd := exec.CommandContext(ctx, "git", append(options, args[1:]...)...)
+	cmd.Dir = dir
+	cmd.Env = append(gitEnv(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0")
+	return cmd
 }
 
 // gitEnv is the environment for every git command this package spawns.

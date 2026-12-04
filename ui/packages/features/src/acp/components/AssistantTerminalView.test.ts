@@ -1,5 +1,6 @@
 import type { AssistantTerminalTab } from "@camber/rpc";
 import { render, waitFor } from "@testing-library/svelte";
+import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { tick, type ComponentProps } from "svelte";
 import {
@@ -28,15 +29,16 @@ const LIVE_PROBE_REPLY = "\x1b[0n";
 describe("AssistantTerminalView", () => {
   let hostMessageSender: ReturnType<typeof vi.fn>;
   let focusTerminal: MockInstance<Terminal["focus"]>;
+  let notifyResize: () => void;
 
   beforeAll(() => {
     vi.stubGlobal(
       "ResizeObserver",
-      vi.fn().mockImplementation(() => ({
-        observe: vi.fn(),
-        unobserve: vi.fn(),
-        disconnect: vi.fn(),
-      })),
+      vi.fn().mockImplementation((callback: ResizeObserverCallback) => {
+        const observer = { observe: vi.fn(), unobserve: vi.fn(), disconnect: vi.fn() };
+        notifyResize = () => callback([], observer);
+        return observer;
+      }),
     );
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
       window.setTimeout(() => callback(performance.now()), 0);
@@ -232,6 +234,45 @@ describe("AssistantTerminalView", () => {
       await flushDeferredFocus();
 
       expect(focusTerminal).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves focus on the composer through output, resize and remote attach backfill", async () => {
+      const repo = makeRepo("t1", "");
+      const composer = document.createElement("textarea");
+      document.body.append(composer);
+      const fit = vi.spyOn(FitAddon.prototype, "fit");
+      const write = vi.spyOn(Terminal.prototype, "write");
+      try {
+        const { container } = await renderAndWaitForTerminal({ repo, focusToken: 1 });
+        await waitFor(() => expect(focusTerminal).toHaveBeenCalledTimes(1));
+        composer.focus();
+
+        repo.terminalDidWrite("t1", "ordinary output");
+        await waitFor(() =>
+          expect(write).toHaveBeenCalledWith("ordinary output", expect.anything()),
+        );
+        const terminal = container.querySelector(".terminal-xterm")!;
+        Object.defineProperties(terminal, {
+          clientWidth: { value: 400 },
+          clientHeight: { value: 200 },
+        });
+        fit.mockClear();
+        notifyResize();
+        await waitFor(() => expect(fit).toHaveBeenCalled());
+
+        // RemoteTerminals emits this historical output event on cold reattach.
+        repo.terminalDidWrite("t1", "reattached output", true);
+        await waitFor(() =>
+          expect(write).toHaveBeenCalledWith("reattached output", expect.anything()),
+        );
+        await flushDeferredFocus();
+        expect(composer).toHaveFocus();
+        expect(focusTerminal).toHaveBeenCalledTimes(1);
+      } finally {
+        fit.mockRestore();
+        write.mockRestore();
+        composer.remove();
+      }
     });
 
     it("hands focus back when a render replaces the terminal the user was typing in", async () => {

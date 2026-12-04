@@ -7,8 +7,6 @@
 import type { _ACPElicitationParamsMeta } from "./_aCPElicitationParamsMeta";
 
 export interface ACPElicitationParams {
-  /** A URL to the JSON Schema for this object. */
-  readonly $schema?: string;
   _meta?: _ACPElicitationParamsMeta;
   agentServer?: string;
   elicitationId: string;

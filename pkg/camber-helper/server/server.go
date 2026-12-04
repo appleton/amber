@@ -1,11 +1,23 @@
 package server
 
 import (
+	"context"
+
 	"github.com/tliron/glsp/server"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler"
 	"github.com/appleton/camber/pkg/camber-helper/internal/shellenv"
 )
+
+type ServeOptions = handler.ServeOptions
+
+const DefaultServePort = handler.DefaultServePort
+
+func InitDaemonProfile(path string) error { return handler.InitDaemonProfile(path) }
+
+func Serve(ctx context.Context, options ServeOptions) error {
+	return handler.Serve(ctx, options)
+}
 
 func NewDefault() (*server.Server, *handler.CamberHandler) {
 	// GUI launch contexts (Finder on macOS) hand the helper a minimal

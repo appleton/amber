@@ -3,10 +3,8 @@ import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { get } from "svelte/store";
 import { describe, expect, it, vi } from "vitest";
-import {
-  ACPSessionRepositoryWriter,
-  type ACPSessionRepository,
-} from "../../features/SessionRepository.svelte";
+import { type ACPSessionRepository } from "../../features/SessionRepository.svelte";
+import { previewSessionRepository } from "../../features/testSupport/previewSessionRepository";
 import { CODEX_GOAL_CONTROL_METHOD, type ACPGoalState } from "../../goals";
 import { appState } from "../../hostAdapter";
 import Harness from "./GoalIndicator.test.svelte";
@@ -167,7 +165,7 @@ describe("GoalIndicator", () => {
         jsonrpcCall: vi.fn().mockResolvedValue({ entry: null }),
         jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
       });
-      const repo = new ACPSessionRepositoryWriter();
+      const repo = previewSessionRepository();
       const session = repo.createSession("/repo", "codex-acp", "conversation:test");
       session.setGoal({
         source: "codex",
@@ -176,7 +174,7 @@ describe("GoalIndicator", () => {
         controlMethod: CODEX_GOAL_CONTROL_METHOD,
         createdAt: 1,
       });
-      render(Harness, { props: { repo: repo.publicAPI() } });
+      render(Harness, { props: { repo: repo } });
 
       await fireEvent.click(
         screen.getByRole("button", { name: "Goal, Active: Finish the migration" }),

@@ -56,7 +56,7 @@ func TestSendAndSteerToBypassConversationNeedProvenCaller(t *testing.T) {
 		s, agent := tokenFixture(t, `{}`, true)
 		_, err := dispatchAs(s, "tok-parent", "chat.steer", Args{ConversationID: "parent", Text: "go"})
 		require.NoError(t, err)
-		assert.Equal(t, []string{"steer"}, agent.callList())
+		assert.Equal(t, []string{"load", "steer"}, agent.callList())
 	})
 	t.Run("safe target needs no token", func(t *testing.T) {
 		s, agent := tokenFixture(t, savedSafe, false)
@@ -174,7 +174,7 @@ func TestSpawnConflictingValuesClosesPreparedSession(t *testing.T) {
 	assert.Equal(t, []string{"new", "close:cancel"}, agent.calls)
 	agent.mu.Unlock()
 	digest := sha256.Sum256([]byte("parent\x00conflict"))
-	child, err := s.view(context.Background(), "child-"+hex.EncodeToString(digest[:16]), nil)
+	child, err := s.view(context.Background(), "child-"+hex.EncodeToString(digest[:16]))
 	require.NoError(t, err)
 	assert.Equal(t, "failed", child.Status)
 	assert.Contains(t, child.Error, "conflicting values")
@@ -272,7 +272,7 @@ func TestRestoreJudgesSavedSelectionsAgainstLoadedSchema(t *testing.T) {
 				assert.Equal(t, []string{"load", "close"}, agent.callList(), "loaded to read the schema, then closed without applying or prompting")
 				_, _, live := agent.SessionConfiguration("test", "parent-session")
 				assert.False(t, live, "no loaded session is left behind")
-				parent, viewErr := s.view(context.Background(), "parent", nil)
+				parent, viewErr := s.view(context.Background(), "parent")
 				require.NoError(t, viewErr)
 				assert.NotEqual(t, "running", parent.Status)
 				assert.JSONEq(t, tc.metadata, string(parent.Metadata), "saved selections untouched")
@@ -311,7 +311,7 @@ func TestSavedBypassJudgedByRecordedSchemaBeforeLoading(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, agent := schemaFixture(t, tc.schema, tc.metadata)
-			v, err := s.view(context.Background(), "parent", nil)
+			v, err := s.view(context.Background(), "parent")
 			require.NoError(t, err)
 			v.ConfigOptions = json.RawMessage(tc.schema)
 			require.NoError(t, s.save(context.Background(), v))
@@ -396,7 +396,7 @@ func TestModelSwitchRelabellingModeNeedsProof(t *testing.T) {
 			agent.options = json.RawMessage(relabelSchema("small", "ask", "Auto"))
 			_, err := dispatchAs(s, token, "chat.config.set", batch)
 			require.ErrorContains(t, err, "PERMISSION_ESCALATION")
-			assert.Equal(t, []string{"set:model"}, agent.callList(), "no value applied after the refusal")
+			assert.Equal(t, []string{"load", "set:model"}, agent.callList(), "no value applied after the refusal")
 			assert.Equal(t, "ask", childMode(t, agent.driftAgent))
 		}
 	})
@@ -413,7 +413,7 @@ func TestModelSwitchRelabellingModeNeedsProof(t *testing.T) {
 		agent.options = json.RawMessage(relabelSchema("small", "bypassPermissions", "Auto"))
 		_, err := dispatchAs(s, "tok-parent", "chat.config.set", batch)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"set:model", "set:mode"}, agent.callList())
+		assert.Equal(t, []string{"load", "set:model", "set:mode"}, agent.callList())
 		assert.Equal(t, "x-auto", childMode(t, agent.driftAgent))
 	})
 
@@ -426,7 +426,7 @@ func TestModelSwitchRelabellingModeNeedsProof(t *testing.T) {
 			assert.Equal(t, []string{"load", "set:model", "close"}, agent.callList())
 			_, _, live := agent.SessionConfiguration("test", "parent-session")
 			assert.False(t, live, "no loaded session is left behind")
-			parent, viewErr := s.view(context.Background(), "parent", nil)
+			parent, viewErr := s.view(context.Background(), "parent")
 			require.NoError(t, viewErr)
 			assert.JSONEq(t, saved, string(parent.Metadata), "saved selections untouched")
 		}

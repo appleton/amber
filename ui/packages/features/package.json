@@ -18,6 +18,12 @@
       "svelte": "./dist/acp/navTypes.js",
       "default": "./dist/acp/navTypes.js"
     },
+    "./acp/owned": {
+      "types": "./src/acp/owned/index.ts",
+      "development": "./src/acp/owned/index.ts",
+      "svelte": "./dist/acp/owned/index.js",
+      "default": "./dist/acp/owned/index.js"
+    },
     "./context": {
       "types": "./src/context/index.ts",
       "development": "./src/context/index.ts",
@@ -74,6 +80,7 @@
     "test": "vitest run",
     "test:storybook": "vitest run --project storybook",
     "test:storybook:watch": "vitest --project storybook",
+    "test:transcript": "CAMBER_SKIP_STORYBOOK_VITE=1 vitest run --project transcript",
     "test:unit": "CAMBER_SKIP_STORYBOOK_VITE=1 vitest run --project unit",
     "test:unit:watch": "CAMBER_SKIP_STORYBOOK_VITE=1 vitest --project unit",
     "test:watch": "vitest"
@@ -84,7 +91,6 @@
     ]
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "^0.28.1",
     "@camber/components": "workspace:*",
     "@camber/dnd": "workspace:*",
     "@camber/helperapi": "workspace:*",
@@ -106,6 +112,7 @@
     "runed": "^0.37.1"
   },
   "devDependencies": {
+    "@agentclientprotocol/sdk": "^0.28.1",
     "@camber/eslint-config": "workspace:*",
     "@camber/prettier-config": "workspace:*",
     "@camber/storybook-config": "workspace:*",

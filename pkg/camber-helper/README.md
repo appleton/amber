@@ -32,6 +32,15 @@ Some important details about LSP:
 - Therefore, we currently assume a server has a singleton relationship with a client. If this changes, look at the stateful fields of the server to determine what needs to be updated.
 - `Call(ctx)` doesn't check for context cancellation: it will always be sent. Don't rely on context cancellation for JSON-RPC; use the abort mechanism.
 
+## Conversations
+
+The helper runs ACP providers, dispatches conversation commands and persists
+a sequenced event log in the navigation database. Desktop and paired mobile
+use the v2 command and subscription API. The desktop CLI uses the same
+executor through the control dispatcher. See
+[Helper-owned conversations](../../docs/thick-helper/README.md) for writer
+election, legacy adoption, store paths, cleanup and process tests.
+
 ## Startup readiness diagnostics
 
 `initialize` responds after configuration, navigation schema migration and agent

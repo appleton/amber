@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	pkgerrors "github.com/pkg/errors"
@@ -16,6 +16,8 @@ import (
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
+
+var errOptionNotApplied = errors.New("agent did not apply configuration option")
 
 type option struct {
 	ID       string            `json:"id"`
@@ -103,117 +105,6 @@ func inheritCompatible(parent, child json.RawMessage, a Args) map[string]any {
 	return out
 }
 
-func (s *Service) configure(ctx context.Context, a Args, set bool, caller string, g *glsp.Context) (any, error) {
-	releaseOperation, lockErr := s.lockConversation(ctx, a.ConversationID)
-	if lockErr != nil {
-		return nil, lockErr
-	}
-	defer releaseOperation()
-	v, err := s.view(ctx, a.ConversationID, g)
-	if err != nil {
-		return nil, err
-	}
-	if set {
-		if err = archivedError(v); err != nil {
-			return nil, err
-		}
-	}
-	cached := false
-	if source, ok := s.agent.(interface {
-		SessionConfiguration(string, string) (json.RawMessage, json.RawMessage, bool)
-	}); ok {
-		if options, modes, found := source.SessionConfiguration(v.AgentServer, v.SessionID); found {
-			v.ConfigOptions = options
-			v.Modes = modes
-			cached = true
-			if !set {
-				return map[string]any{"conversationId": v.ID, "configOptions": options, "modes": modes}, nil
-			}
-		}
-	}
-	// Agent-origin calls may select a bypass mode only when the token-proven
-	// caller (the target, or its parent or origin) is live in one; see
-	// checkConfigEscalation.
-	refs := []View{v}
-	if set {
-		if authority := authorityID(v); authority != "" {
-			if ref, perr := s.view(ctx, authority, g); perr == nil {
-				refs = append(refs, ref)
-			}
-		}
-		if err = s.checkConfigEscalation(a, caller, false, v, refs); err != nil {
-			return nil, err
-		}
-	}
-	// A restore re-applies saved selections; it may bring back a saved bypass
-	// mode only for a proven caller (see checkPromptEscalation). Listing still
-	// works without proof, from the recorded schema and saved selections.
-	if !cached {
-		if gateErr := s.checkPromptEscalation(ctx, v, caller, "restoring", g); gateErr != nil {
-			if set {
-				return nil, gateErr
-			}
-			savedConfigurationView(&v)
-			return map[string]any{"conversationId": v.ID, "configOptions": v.ConfigOptions, "modes": v.Modes, "restored": false}, nil
-		}
-	}
-	if v.Status == "running" || s.log.Cursor(v.AgentServer, v.SessionID).TurnActive {
-		return nil, pkgerrors.Errorf("configuration discovery and changes require an idle conversation")
-	}
-	release, err := s.reserveIdle(ctx, v.AgentServer, v.SessionID)
-	if err != nil {
-		return nil, err
-	}
-	release = sync.OnceFunc(release)
-	defer release()
-	if !cached {
-		recorded := v
-		if err = s.restoreSessionReserved(ctx, &v, caller, g); err != nil {
-			// Closing a refused restore takes the idle reservation itself.
-			release()
-			err = s.closeRefusedRestore(ctx, v, err, g)
-			if !set && isPermissionEscalation(err) {
-				// The loaded schema showed the saved selection is a bypass mode
-				// the caller may not restore: list the saved view instead.
-				savedConfigurationView(&recorded)
-				return map[string]any{"conversationId": recorded.ID, "configOptions": recorded.ConfigOptions, "modes": recorded.Modes, "restored": false}, nil
-			}
-			return nil, err
-		}
-	}
-
-	if set {
-		if len(a.Config) == 0 && a.Model == "" && a.Effort == "" && a.Mode == "" {
-			return nil, pkgerrors.Errorf("config, model, effort or mode is required")
-		}
-		// Resolve against the loaded schema so display names count, before
-		// any setter runs.
-		if err = s.checkConfigEscalation(a, caller, true, v, refs); err != nil {
-			return nil, err
-		}
-		// A setter can return a new schema that relabels a later selection;
-		// the guard re-judges what is left by the same caller rule, decided
-		// now: the batch itself may change the target's live mode.
-		proven := s.provenDangerousCaller(caller, refs...)
-		guard := func(value string) error {
-			if proven {
-				return nil
-			}
-			return escalationError("selecting "+bypassModeText(value), "the conversation, or its parent or origin")
-		}
-		if err = s.applyConfig(ctx, &v, a, guard, g); err != nil {
-			return nil, err
-		}
-	}
-	if err = s.save(ctx, v); err != nil {
-		return nil, err
-	}
-	return map[string]any{"conversationId": v.ID, "configOptions": v.ConfigOptions, "modes": v.Modes}, nil
-}
-
-// bypassGuard decides whether the caller may move a session to the named
-// permission-bypass value, returning a PERMISSION_ESCALATION error if not.
-// Each path supplies its own caller rule (config set, restore, spawn).
 type bypassGuard func(value string) error
 
 func (s *Service) applyConfig(ctx context.Context, v *View, a Args, guard bypassGuard, g *glsp.Context) error {
@@ -250,7 +141,7 @@ func (s *Service) applyConfigWithPersistence(ctx context.Context, v *View, a Arg
 		}
 		found := ""
 		for _, o := range opts {
-			if o.Category == category || o.ID == category || (category == "thought_level" && (o.ID == "reasoning_effort" || o.ID == "effort")) {
+			if optionInCategory(o, category) {
 				if found != "" && found != o.ID {
 					return pkgerrors.Errorf("multiple %s options; use an explicit option id", category)
 				}
@@ -271,26 +162,8 @@ func (s *Service) applyConfigWithPersistence(ctx context.Context, v *View, a Arg
 	// Validate option identities and wire types before changing the model. A
 	// model change may advertise a different set of effort values, so validate
 	// those selections against the authoritative schema returned afterwards.
-	initial := map[string]option{}
-	for _, o := range opts {
-		initial[o.ID] = o
-	}
-	for id, value := range values {
-		o, ok := initial[id]
-		if !ok {
-			return pkgerrors.Errorf("unknown configuration option %q", id)
-		}
-		if o.Type == "boolean" {
-			if _, ok := value.(bool); !ok {
-				return pkgerrors.Errorf("configuration option %s requires a boolean", id)
-			}
-		} else if o.Type == "select" {
-			if _, ok := value.(string); !ok {
-				return pkgerrors.Errorf("configuration option %s requires a string", id)
-			}
-		} else {
-			return pkgerrors.Errorf("unsupported configuration option type %q", o.Type)
-		}
+	if err := validateConfigKeys(opts, values); err != nil {
+		return err
 	}
 	for _, o := range opts {
 		if o.Category != "model" && o.ID != "model" {
@@ -387,16 +260,7 @@ func (s *Service) applyConfigWithPersistence(ctx context.Context, v *View, a Arg
 		if byID[id].Current == values[id] {
 			continue
 		}
-		payload := map[string]any{"sessionId": v.SessionID, "configId": id, "value": values[id]}
-		if byID[id].Type == "boolean" {
-			payload["type"] = "boolean"
-		}
-		raw, _ := json.Marshal(payload)
-		var req acpsdk.SetSessionConfigOptionRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
-			return pkgerrors.WithStack(err)
-		}
-		resp, err := s.agent.SetConfigOption(ctx, &methods.ACPSetConfigOptionParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: v.AgentServer}, SetSessionConfigOptionRequest: req}, g)
+		resp, err := s.setConfigOption(ctx, *v, id, values[id], g)
 		if err != nil {
 			return err
 		}
@@ -441,10 +305,24 @@ func (s *Service) applyConfigWithPersistence(ctx context.Context, v *View, a Arg
 	}
 	for id, value := range values {
 		if current[id] != value {
-			return pkgerrors.Errorf("agent did not apply configuration option %s", id)
+			return fmt.Errorf("%w %s", errOptionNotApplied, id)
 		}
 	}
 	return nil
+}
+
+func (s *Service) setConfigOption(ctx context.Context, v View, id string, value any, g *glsp.Context) (*methods.ACPSetConfigOptionOutput, error) {
+	session, config := acpsdk.SessionId(v.SessionID), acpsdk.SessionConfigId(id)
+	p := methods.ACPSetConfigOptionParams{ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: v.AgentServer}}
+	switch value := value.(type) {
+	case bool:
+		p.Boolean = &acpsdk.SetSessionConfigOptionBoolean{ConfigId: config, SessionId: session, Value: value, Type: "boolean"}
+	case string:
+		p.ValueId = &acpsdk.SetSessionConfigOptionValueId{ConfigId: config, SessionId: session, Value: acpsdk.SessionConfigValueId(value)}
+	default:
+		return nil, pkgerrors.Errorf("unsupported value for configuration option %s", id)
+	}
+	return s.agent.SetConfigOption(ctx, &p, g)
 }
 
 // recheckPendingBypass judges selections not yet applied against the schema
@@ -486,16 +364,12 @@ func currentModeValue(options, modes json.RawMessage) string {
 			return value
 		}
 	}
-	var legacy struct {
-		Current string `json:"currentModeId"`
-	}
-	_ = json.Unmarshal(modes, &legacy)
-	return legacy.Current
+	return parseLegacyModes(modes).Current
 }
 
-func (s *Service) persistSessionConfig(ctx context.Context, v *View, g *glsp.Context) error {
+func sessionConfigSnapshot(v *View) (json.RawMessage, error) {
 	if len(v.ConfigOptions) == 0 && len(v.Modes) == 0 {
-		return nil
+		return nil, nil
 	}
 	selections := map[string]any{}
 	for _, o := range parseOptions(v.ConfigOptions) {
@@ -509,16 +383,20 @@ func (s *Service) persistSessionConfig(ctx context.Context, v *View, g *glsp.Con
 		Current any `json:"currentModeId"`
 	}
 	_ = json.Unmarshal(v.Modes, &mode)
-	snapshot, err := json.Marshal(map[string]any{"selections": selections, "modeId": mode.Current})
-	if err != nil {
+	return json.Marshal(map[string]any{"selections": selections, "modeId": mode.Current})
+}
+
+func (s *Service) persistSessionConfig(ctx context.Context, v *View, g *glsp.Context) error {
+	snapshot, err := sessionConfigSnapshot(v)
+	if err != nil || snapshot == nil {
 		return pkgerrors.WithStack(err)
 	}
 	return s.nav.SetConversationConfig(ctx, v.ID, v.AgentServer, v.SessionID, snapshot, g)
 }
 
-func validateConfigKeys(raw json.RawMessage, values map[string]any) error {
+func validateConfigKeys(options []option, values map[string]any) error {
 	byID := map[string]option{}
-	for _, o := range parseOptions(raw) {
+	for _, o := range options {
 		byID[o.ID] = o
 	}
 	for id, value := range values {
@@ -612,28 +490,28 @@ func (s *Service) restoreSessionReserved(ctx context.Context, v *View, caller st
 		// The option is authoritative; never replay both representations.
 		saved.Mode = ""
 	}
-	if err = s.checkRestoreEscalation(ctx, *v, saved, caller, g); err != nil {
+	if err = s.checkRestoreEscalation(ctx, *v, advertisedSelections(*v, saved), caller); err != nil {
 		return &restoreRefusedError{err: err}
 	}
 	if len(saved.Config) == 0 && saved.Mode == "" {
 		return nil
 	}
-	loaded := *v
-	guard := func(string) error {
-		if s.provenPromptCaller(ctx, caller, loaded, g) {
-			return nil
-		}
-		return promptEscalationError(loaded, "restoring")
-	}
-	// A continuation must not silently substitute a different model or effort
-	// when the persisted selection is no longer supported by this agent.
-	if err = s.applyConfigWithPersistence(ctx, v, saved, guard, g, false); err != nil {
+	if err = s.applyRememberedConfig(ctx, v, saved, caller, g); err != nil {
 		if isPermissionEscalation(err) {
 			return &restoreRefusedError{err: err}
 		}
 		return err
 	}
 	return s.persistSessionConfig(ctx, v, g)
+}
+
+func (s *Service) restoreGuard(ctx context.Context, loaded View, caller string) bypassGuard {
+	return func(string) error {
+		if s.provenPromptCaller(ctx, caller, loaded) {
+			return nil
+		}
+		return promptEscalationError(loaded, "restoring")
+	}
 }
 
 func savedConfiguration(raw json.RawMessage) (Args, bool, error) {
@@ -790,6 +668,20 @@ func explicitDangerousValue(a Args) string {
 	return ""
 }
 
+type legacyModeState struct {
+	Current   string `json:"currentModeId"`
+	Available []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"availableModes"`
+}
+
+func parseLegacyModes(raw json.RawMessage) legacyModeState {
+	var modes legacyModeState
+	_ = json.Unmarshal(raw, &modes)
+	return modes
+}
+
 // schemaDangerousValue resolves requested values against a session's schema
 // and returns one that changes the session to a permission-bypass choice,
 // judged by value or display name (as the UI does). Re-selecting the current
@@ -828,14 +720,7 @@ func schemaDangerousValue(options, modes json.RawMessage, a Args) (string, error
 	if a.Mode == "" || modeOption {
 		return "", nil
 	}
-	var legacy struct {
-		Current   string `json:"currentModeId"`
-		Available []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"availableModes"`
-	}
-	_ = json.Unmarshal(modes, &legacy)
+	legacy := parseLegacyModes(modes)
 	for _, m := range legacy.Available {
 		if m.ID != a.Mode {
 			continue
@@ -892,14 +777,7 @@ func optionsDangerous(options, modes json.RawMessage) bool {
 	if found {
 		return false
 	}
-	var legacy struct {
-		Current   string `json:"currentModeId"`
-		Available []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"availableModes"`
-	}
-	_ = json.Unmarshal(modes, &legacy)
+	legacy := parseLegacyModes(modes)
 	if isDangerousModeValue(legacy.Current) {
 		return true
 	}
@@ -969,8 +847,8 @@ func (s *Service) provenDangerousCaller(caller string, refs ...View) bool {
 // from saved selections, in a permission-bypass mode accepts them only from a
 // token-proven caller that is the conversation itself, or its parent or origin
 // (see authorityID) while that conversation is live in a bypass mode.
-func (s *Service) checkPromptEscalation(ctx context.Context, v View, caller, action string, g *glsp.Context) error {
-	if !s.conversationDangerous(v) || s.provenPromptCaller(ctx, caller, v, g) {
+func (s *Service) checkPromptEscalation(ctx context.Context, v View, caller, action string) error {
+	if !s.conversationDangerous(v) || s.provenPromptCaller(ctx, caller, v) {
 		return nil
 	}
 	return promptEscalationError(v, action)
@@ -981,18 +859,18 @@ func (s *Service) checkPromptEscalation(ctx context.Context, v View, caller, act
 // restored session would run in a permission-bypass mode, by the saved
 // selections (value or display name) or the loaded state they leave in place,
 // and then applies checkPromptEscalation's caller rule.
-func (s *Service) checkRestoreEscalation(ctx context.Context, loaded View, saved Args, caller string, g *glsp.Context) error {
-	// An unsupported saved value is reported by applyConfig, not here.
-	value, _ := schemaDangerousValue(loaded.ConfigOptions, loaded.Modes, saved)
-	effective := loaded
-	overlaySelections(&effective, saved)
-	if value == "" && !optionsDangerous(effective.ConfigOptions, effective.Modes) {
-		return nil
-	}
-	if s.provenPromptCaller(ctx, caller, loaded, g) {
+func (s *Service) checkRestoreEscalation(ctx context.Context, loaded View, saved Args, caller string) error {
+	// Check the effective loaded state as well as the requested mode.
+	if !restoreNeedsAuthority(loaded, saved) || s.provenPromptCaller(ctx, caller, loaded) {
 		return nil
 	}
 	return promptEscalationError(loaded, "restoring")
+}
+
+func restoreNeedsAuthority(loaded View, saved Args) bool {
+	value, _ := schemaDangerousValue(loaded.ConfigOptions, loaded.Modes, saved)
+	overlaySelections(&loaded, saved)
+	return value != "" || optionsDangerous(loaded.ConfigOptions, loaded.Modes)
 }
 
 // isPermissionEscalation reports a PERMISSION_ESCALATION rejection.
@@ -1008,8 +886,8 @@ func promptEscalationError(v View, action string) error {
 // provenPromptCaller reports whether the token-proven caller is the target
 // itself, or the target's authority (control parent or origin) live in a
 // permission-bypass mode.
-func (s *Service) provenPromptCaller(ctx context.Context, caller string, v View, g *glsp.Context) bool {
-	if caller == "" {
+func (s *Service) provenPromptCaller(ctx context.Context, caller string, v View) bool {
+	if caller == "" || !stillOwnsCaller(ctx) {
 		return false
 	}
 	if caller == v.ID {
@@ -1019,7 +897,7 @@ func (s *Service) provenPromptCaller(ctx context.Context, caller string, v View,
 	if authority == "" || caller != authority {
 		return false
 	}
-	ref, err := s.view(ctx, authority, g)
+	ref, err := s.view(ctx, authority)
 	return err == nil && s.provenDangerousCaller(caller, ref)
 }
 
@@ -1085,4 +963,105 @@ func (s *Service) checkConfigEscalation(a Args, caller string, schema bool, v Vi
 		return nil
 	}
 	return escalationError("selecting "+bypassModeText(value), "the conversation, or its parent or origin")
+}
+
+// restoreOwnedConfig runs after the proxy has drained the load reply and
+// released its reader lock. Setters may themselves generate notifications.
+func (d *OwnedSessions) restoreOwnedConfig(ctx context.Context, v *View, caller string) error {
+	saved, _, err := savedConfiguration(v.Metadata)
+	if err != nil {
+		return err
+	}
+	return d.s.applyRememberedConfig(ctx, v, saved, caller, d.s.owned.g)
+}
+
+// Each setter can replace the entire schema. Choose the next advertised
+// selection from its reply, applying the model before dependent options.
+func (s *Service) applyRememberedConfig(ctx context.Context, v *View, saved Args, caller string, g *glsp.Context) error {
+	guard := s.restoreGuard(ctx, *v, caller)
+	for {
+		offered := advertisedSelections(*v, saved)
+		if err := s.checkRestoreEscalation(ctx, *v, offered, caller); err != nil {
+			return err
+		}
+		next := ""
+		for _, opt := range parseOptions(v.ConfigOptions) {
+			value, ok := offered.Config[opt.ID]
+			if !ok || value == opt.Current {
+				continue
+			}
+			if optionInCategory(opt, "model") {
+				next = opt.ID
+				break
+			}
+			if next == "" || opt.ID < next {
+				next = opt.ID
+			}
+		}
+		if next == "" {
+			if offered.Mode == "" {
+				return nil
+			}
+			return s.applyConfigWithPersistence(ctx, v, Args{Mode: offered.Mode}, guard, g, false)
+		}
+		beforeOptions := v.ConfigOptions
+		selection := Args{Config: map[string]any{next: offered.Config[next]}}
+		if err := s.applyConfigWithPersistence(ctx, v, selection, guard, g, false); err != nil {
+			// A setter can retire its own option/value as well as later ones.
+			if !errors.Is(err, errOptionNotApplied) || len(advertisedSelections(*v, selection).Config) != 0 {
+				return err
+			}
+		}
+		if configSetsCategory(beforeOptions, selection.Config, "mode") {
+			saved.Mode = ""
+		}
+		delete(saved.Config, next)
+	}
+}
+
+func advertisedSelections(v View, saved Args) Args {
+	options := parseOptions(v.ConfigOptions)
+	offered := make(map[string]any)
+	// An older session can have only a legacy modeId. Newer agents expose
+	// the same choice as a config option, sometimes under a different id.
+	var modeOptions []option
+	for _, o := range options {
+		if optionInCategory(o, "mode") {
+			modeOptions = append(modeOptions, o)
+		}
+		switch value := saved.Config[o.ID].(type) {
+		case bool:
+			if o.Type == "boolean" {
+				offered[o.ID] = value
+			}
+		case string:
+			if o.Type == "select" && allowed(o.Options, value) {
+				offered[o.ID] = value
+			}
+		}
+	}
+	if len(modeOptions) > 0 {
+		if o := modeOptions[0]; len(modeOptions) == 1 && saved.Mode != "" && o.Type == "select" && allowed(o.Options, saved.Mode) {
+			if _, hasConfig := saved.Config[o.ID]; !hasConfig {
+				offered[o.ID] = saved.Mode
+			}
+		}
+		saved.Mode = ""
+	}
+	saved.Config = offered
+	if saved.Mode != "" {
+		var modes acpsdk.SessionModeState
+		_ = json.Unmarshal(v.Modes, &modes)
+		exists := false
+		for _, m := range modes.AvailableModes {
+			if string(m.Id) == saved.Mode {
+				exists = true
+				break
+			}
+		}
+		if !exists || string(modes.CurrentModeId) == saved.Mode {
+			saved.Mode = ""
+		}
+	}
+	return saved
 }

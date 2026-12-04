@@ -1,6 +1,4 @@
-import { camberAcpNavList, camberAcpNavUpsertConversation } from "@camber/helperapi";
 import type { WorkspaceFolder } from "@camber/rpc";
-import { normalizeAgentServerName } from "../../agentServers";
 import {
   getExecCommand,
   isExecCommandToolCall,
@@ -8,12 +6,7 @@ import {
 import { getDiffPath, getLocationPath, getRawInputPath } from "../../components/shared/toolPaths";
 import { getBasename, getReadableFileInfo } from "../../shared/paths";
 import type { ToolCall } from "../../types";
-import type { ACPSession } from "./Session.svelte";
-import {
-  normalizeSessionConfigSnapshot,
-  sessionConfigSnapshot,
-  type ACPSessionConfigSnapshot,
-} from "./configOptions";
+import { normalizeSessionConfigSnapshot, type ACPSessionConfigSnapshot } from "./configOptions";
 
 const MAX_PROCESSES = 3;
 const MAX_FILES = 4;
@@ -52,77 +45,6 @@ export const EMPTY_ACP_SESSION_METADATA: ACPSessionMetadataSnapshot = {
   explored: [],
   edited: [],
 };
-
-type PersistOptions = {
-  persist?: boolean;
-};
-
-export class ACPSessionMetadata {
-  private lastPersistedJSON = "";
-  private persistChain = Promise.resolve();
-
-  constructor(private readonly session: ACPSession) {}
-
-  refresh({ persist = true }: PersistOptions = {}): void {
-    const session = this.session;
-    const extracted = extractACPSessionMetadata(session.events, {
-      projectPath: this.projectPath(),
-    });
-    // Local sessions mirror the agent-wide config cache, so only agent-backed
-    // sessions capture per-session config; fall back to the previous snapshot
-    // so a refresh before config arrives can't wipe the stored value.
-    const sessionConfig =
-      session.sessionId === null
-        ? session.metadata.sessionConfig
-        : (sessionConfigSnapshot(session.configOptions, session.modes) ??
-          session.metadata.sessionConfig);
-    const next: ACPSessionMetadataSnapshot =
-      sessionConfig !== undefined ? { ...extracted, sessionConfig } : extracted;
-    const nextJSON = stableMetadataJSON(next);
-    if (nextJSON === stableMetadataJSON(session.metadata)) {
-      return;
-    }
-
-    session.metadata = next;
-    if (persist) {
-      this.queuePersist(next, nextJSON);
-    }
-  }
-
-  reset(): void {
-    this.session.metadata = EMPTY_ACP_SESSION_METADATA;
-  }
-
-  // Drop the stored config snapshot. refresh() deliberately preserves the
-  // previous snapshot while config state is empty (it can't tell "not loaded
-  // yet" from "agent has no config"), so callers that do know — e.g. a
-  // session/load response with no config surface — clear it explicitly.
-  dropSessionConfig(): void {
-    if (this.session.metadata.sessionConfig === undefined) return;
-    const { sessionConfig: _dropped, ...rest } = this.session.metadata;
-    const next = rest as ACPSessionMetadataSnapshot;
-    this.session.metadata = next;
-    this.queuePersist(next, stableMetadataJSON(next));
-  }
-
-  private projectPath(): string | null {
-    return this.session.sessionInfo?.cwd ?? this.session.pendingCwd ?? this.session.cwd ?? null;
-  }
-
-  private queuePersist(metadata: ACPSessionMetadataSnapshot, metadataJSON: string): void {
-    // Read-only sessions (archived conversations opened for inspection, debug
-    // dumps) must not write back to the sidebar database: the nav upsert
-    // force-reactivates the conversation, which would silently un-archive it.
-    if (this.session.sessionInfo?.readOnly) return;
-    if (metadataJSON === this.lastPersistedJSON) return;
-    this.lastPersistedJSON = metadataJSON;
-    this.persistChain = this.persistChain
-      .then(() => persistMetadataToSidebarDatabase(this.session, metadata))
-      .catch((error) => {
-        console.error("Failed to persist ACP session metadata", error);
-      });
-  }
-}
 
 export function extractACPSessionMetadata(
   events: Array<{ eventKind: string }>,
@@ -266,43 +188,4 @@ function cloneStringArray(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
     : [];
-}
-
-function stableMetadataJSON(metadata: ACPSessionMetadataSnapshot): string {
-  return JSON.stringify(metadata);
-}
-
-async function findNavConversation(session: ACPSession) {
-  const agentServer = normalizeAgentServerName(session.agentServer);
-  const state = await camberAcpNavList({});
-  return (
-    (state.conversations ?? []).find((candidate) => {
-      if (normalizeAgentServerName(candidate.agentServer) !== agentServer) return false;
-      if (session.conversationId && candidate.id === session.conversationId) return true;
-      return Boolean(session.sessionId && candidate.sessionId === session.sessionId);
-    }) ?? null
-  );
-}
-
-export async function loadPersistedSessionConfig(
-  session: ACPSession,
-): Promise<ACPSessionConfigSnapshot | null> {
-  const conversation = await findNavConversation(session);
-  const metadata = normalizeACPSessionMetadata(conversation?.metadata);
-  return metadata?.sessionConfig ?? null;
-}
-
-async function persistMetadataToSidebarDatabase(
-  session: ACPSession,
-  metadata: ACPSessionMetadataSnapshot,
-): Promise<void> {
-  const conversation = await findNavConversation(session);
-  if (!conversation) return;
-
-  await camberAcpNavUpsertConversation({
-    conversation: {
-      ...conversation,
-      metadata,
-    },
-  });
 }

@@ -1,6 +1,9 @@
 package remoteterminal
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -96,16 +99,16 @@ func TestInteractiveWriteEchoAndDelete(t *testing.T) {
 	tab, err := m.Create("remote:dev/conn1", methods.RemoteTerminalCreateParams{Cwd: t.TempDir()})
 	require.NoError(t, err)
 
-	require.NoError(t, m.Write(tab.ID, "printf marker-$((40+2))\n"))
+	require.NoError(t, m.Write("remote:dev/conn1", tab.ID, "printf marker-$((40+2))\n"))
 	waitFor(t, func() bool { return strings.Contains(rec.output(tab.ID), "marker-42") })
 
-	require.NoError(t, m.Delete(tab.ID))
+	require.NoError(t, m.Delete("remote:dev/conn1", tab.ID))
 	waitFor(t, func() bool {
 		_, exited := rec.exitCode(tab.ID)
 		return exited
 	})
-	assert.Empty(t, m.List())
-	assert.ErrorIs(t, m.Write(tab.ID, "x"), ErrNotFound)
+	assert.Empty(t, m.List("remote:dev/conn1"))
+	assert.ErrorIs(t, m.Write("remote:dev/conn1", tab.ID, "x"), ErrNotFound)
 }
 
 func TestAttachBackfill(t *testing.T) {
@@ -157,10 +160,10 @@ func TestCloseForPath(t *testing.T) {
 	dir := t.TempDir()
 	_, err := m.Create("remote:dev/conn1", methods.RemoteTerminalCreateParams{Cwd: dir})
 	require.NoError(t, err)
-	require.Len(t, m.List(), 1)
+	require.Len(t, m.List("remote:dev/conn1"), 1)
 
-	m.CloseForPath(dir)
-	assert.Empty(t, m.List())
+	m.CloseForPath("remote:dev/conn1", dir)
+	assert.Empty(t, m.List("remote:dev/conn1"))
 }
 
 func TestCreateRejectsMissingCwd(t *testing.T) {
@@ -189,4 +192,207 @@ func TestLocaleEnvDefaultsToUTF8OnlyWhenUnset(t *testing.T) {
 	assert.Equal(t, []string{"LANG=en_US.UTF-8"}, localeEnv([]string{"TERM=xterm-256color", "LANG=", "LANGUAGE=en"}))
 	assert.Nil(t, localeEnv([]string{"LANG=de_DE.UTF-8"}))
 	assert.Nil(t, localeEnv([]string{"LC_ALL=C"}))
+}
+
+func TestSubscribersAndDistinctWorktree(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	writes := make(chan string, 16)
+	manager := NewManager(func(origin, method string, params any) {
+		if method == methods.RemoteTerminalDidWriteMethod {
+			writes <- origin
+		}
+	})
+	defer manager.Close()
+	root := t.TempDir()
+	tab, err := manager.Create("desktop", methods.RemoteTerminalCreateParams{Cwd: t.TempDir(), WorktreePath: root, Command: "sleep 5"})
+	require.NoError(t, err)
+	assert.Equal(t, root, tab.WorktreePath)
+	attached := manager.Attach("phone", []methods.RemoteTerminalAttachSession{{TerminalID: tab.ID}})
+	require.Len(t, attached, 1)
+	require.True(t, attached[0].Alive)
+	term, err := manager.get("desktop", tab.ID)
+	require.NoError(t, err)
+	manager.appendAndEmit(term, []byte("one"))
+	assert.ElementsMatch(t, []string{"desktop", "phone"}, []string{<-writes, <-writes})
+	manager.Detach("phone")
+	manager.appendAndEmit(term, []byte("two"))
+	assert.Equal(t, "desktop", <-writes)
+	result := manager.Attach("phone-again", []methods.RemoteTerminalAttachSession{{TerminalID: tab.ID, SinceSeq: 3}})
+	require.Len(t, result, 1)
+	assert.Equal(t, "two", result[0].Data)
+	manager.CloseForPath("desktop", root)
+	assert.Empty(t, manager.List("desktop"))
+}
+
+func TestDaemonAccountShellSeesLoginConfiguration(t *testing.T) {
+	home := t.TempDir()
+	config := filepath.Join(home, "config")
+	cwd := filepath.Join(home, "project")
+	require.NoError(t, os.MkdirAll(config, 0700))
+	require.NoError(t, os.Mkdir(cwd, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(config, "user-init"), []byte("config-loaded"), 0600))
+	shell := filepath.Join(home, "fish")
+	require.NoError(t, os.WriteFile(shell, []byte(`#!/bin/sh
+printf '%s\n' "$1" "$SHELL" "$HOME" "$USER" "$LOGNAME" "$TERM" "$LANG" "$PWD"
+cat "$XDG_CONFIG_HOME/user-init"
+`), 0700))
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("USER", "wrong-user")
+	t.Setenv("LOGNAME", "wrong-name")
+	t.Setenv("LANG", "")
+	t.Setenv("LC_ALL", "")
+	rec := newNotifyRecorder()
+	m := NewManager(rec.notify)
+	defer m.Close()
+	m.ConfigureDaemon(map[string]string{"XDG_CONFIG_HOME": config}, shell)
+	tab, err := m.Create("remote:one", methods.RemoteTerminalCreateParams{Cwd: cwd})
+	require.NoError(t, err)
+	waitFor(t, func() bool { _, ok := rec.exitCode(tab.ID); return ok })
+	output := rec.output(tab.ID)
+	for _, want := range []string{"-il", shell, home, cwd, "xterm-256color", "en_US.UTF-8", "config-loaded"} {
+		assert.Contains(t, output, want)
+	}
+	assert.NotContains(t, output, "wrong-")
+}
+
+func TestInteractiveFishLoadsPrivateUserConfig(t *testing.T) {
+	fish, err := exec.LookPath("fish")
+	if err != nil {
+		t.Skip("fish is not installed")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "profile", "config"))
+	config := filepath.Join(home, "account-config")
+	require.NoError(t, os.MkdirAll(filepath.Join(config, "fish"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(config, "fish", "config.fish"), []byte(`
+if status is-interactive; and status is-login
+    set -gx PATH "$HOME/private-bin" $PATH
+    printf 'login fish path=%s\n' $PATH[1]
+end
+`), 0600))
+	rec := newNotifyRecorder()
+	m := NewManager(rec.notify)
+	defer m.Close()
+	m.ConfigureDaemon(map[string]string{"XDG_CONFIG_HOME": config}, fish)
+	tab, err := m.Create("remote:one", methods.RemoteTerminalCreateParams{Cwd: home})
+	require.NoError(t, err)
+	waitFor(t, func() bool { return strings.Contains(rec.output(tab.ID), "login fish path="+home+"/private-bin") })
+}
+
+func TestDaemonLoginShellProfiles(t *testing.T) {
+	for _, name := range []string{"bash", "zsh", "fish"} {
+		t.Run(name, func(t *testing.T) {
+			shell, err := exec.LookPath(name)
+			if err != nil {
+				t.Skipf("%s not installed", name)
+			}
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("ZDOTDIR", home)
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "daemon", "config"))
+			config := filepath.Join(home, ".config", "fish")
+			write := func(path, content string) {
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+				require.NoError(t, os.WriteFile(path, []byte(content), 0600))
+			}
+			switch name {
+			case "bash":
+				write(filepath.Join(home, ".bash_profile"), "[[ $- == *i* ]] && shopt -q login_shell && echo loaded-$TERM")
+			case "zsh":
+				write(filepath.Join(home, ".zshrc"), "[[ -o login && -o interactive ]] && echo loaded-$TERM")
+			case "fish":
+				write(filepath.Join(config, "conf.d", "test.fish"), "set -g confd_loaded yes")
+				write(filepath.Join(config, "functions", "test_marker.fish"), "function test_marker; echo loaded-$TERM; end")
+				seed := exec.Command(shell, "-c", "set -U camber_profile_test ok")
+				seed.Env = append(os.Environ(), "XDG_CONFIG_HOME="+filepath.Dir(config))
+				require.NoError(t, seed.Run())
+				write(filepath.Join(config, "config.fish"), "if status is-interactive; and status is-login; and test \"$confd_loaded\" = yes; and test \"$camber_profile_test\" = ok; test_marker; end")
+			}
+			rec := newNotifyRecorder()
+			m := NewManager(rec.notify)
+			defer m.Close()
+			m.ConfigureDaemon(map[string]string{"XDG_CONFIG_HOME": ""}, shell)
+			tab, err := m.Create("remote:test", methods.RemoteTerminalCreateParams{Cwd: home})
+			require.NoError(t, err)
+			waitFor(t, func() bool { return strings.Contains(rec.output(tab.ID), "loaded-xterm-256color") })
+		})
+	}
+}
+
+func TestStalledLoginWriteEndsOnDetach(t *testing.T) {
+	m := NewManager(newNotifyRecorder().notify)
+	defer m.Close()
+	const origin = "remote:device/owner"
+	out, err := m.CreateLogin(origin, methods.RemoteTerminalCreateParams{Cwd: t.TempDir()}, exec.Command("/bin/sh", "-c", "stty raw -echo; exec sleep 30"))
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() { done <- m.Write(origin, out.ID, strings.Repeat("x", 1<<20)) }()
+	time.Sleep(50 * time.Millisecond)
+	m.Detach(origin)
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("PTY write remained blocked after detach")
+	}
+	assert.Empty(t, m.List(origin))
+}
+func TestLoginCapacityReserved(t *testing.T) {
+	m := NewManager(newNotifyRecorder().notify)
+	m.ConfigureDaemon(nil, "/bin/sh")
+	defer m.Close()
+	const origin = "remote:device/socket"
+	p := methods.RemoteTerminalCreateParams{Cwd: t.TempDir(), Command: "exec sleep 30"}
+	for range maxTerminals - 1 {
+		_, err := m.Create(origin, p)
+		require.NoError(t, err)
+	}
+	_, err := m.Create(origin, p)
+	require.Error(t, err)
+	_, err = m.Create("remote:device/second-socket", p)
+	require.Error(t, err)
+	for range maxTerminals - 1 {
+		_, err = m.Create("remote:second-device/socket", p)
+		require.NoError(t, err)
+	}
+	_, err = m.Create("remote:third-device/socket", p)
+	require.NoError(t, err)
+	_, err = m.Create("remote:third-device/socket", p)
+	require.ErrorContains(t, err, "host max 15")
+	_, err = m.CreateLogin(origin, p, exec.Command("/bin/sleep", "30"))
+	require.NoError(t, err)
+	_, err = m.CreateLogin("remote:third-device/socket", p, exec.Command("/bin/sleep", "30"))
+	require.ErrorContains(t, err, "host max 16")
+}
+
+func TestDeleteHangsUpInteractiveShellJobs(t *testing.T) {
+	shell, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("requires zsh")
+	}
+	dir := t.TempDir()
+	m := NewManager(newNotifyRecorder().notify)
+	defer m.Close()
+	cmd := exec.Command(shell, "-fi")
+	cmd.Dir = dir
+	const origin = "remote:device/socket"
+	tab, err := m.CreateLogin(origin, methods.RemoteTerminalCreateParams{Cwd: dir}, cmd)
+	require.NoError(t, err)
+	require.NoError(t, m.Write(origin, tab.ID, "(trap 'touch received; exit' HUP; touch ready; sleep 2) &\n"))
+	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(dir, "ready")); return err == nil }, 3*time.Second, 10*time.Millisecond)
+	require.NoError(t, m.Delete(origin, tab.ID))
+	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(dir, "received")); return err == nil }, 3*time.Second, 10*time.Millisecond)
+}
+
+func TestRepeatedAttachReturnsSingleBackfill(t *testing.T) {
+	m := NewManager(nil)
+	m.terminals["one"] = &terminal{id: "one", subscribers: map[string]struct{}{}, buf: []byte("abc"), seq: 3}
+	session := methods.RemoteTerminalAttachSession{TerminalID: "one"}
+	out := m.Attach("remote:a/1", []methods.RemoteTerminalAttachSession{session, session})
+	require.Len(t, out, 1)
+	require.Equal(t, "abc", out[0].Data)
 }

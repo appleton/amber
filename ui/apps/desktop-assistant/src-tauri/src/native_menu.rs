@@ -60,9 +60,28 @@ use tauri::{Emitter, Manager};
 #[tauri::command]
 pub async fn show_native_menu(
     window: WebviewWindow,
-    request: NativeMenuRequest,
+    mut request: NativeMenuRequest,
 ) -> Result<Option<String>, String> {
+    if crate::remote::is_remote(window.label()) {
+        strip_file_icons(&mut request.items);
+    }
     show_native_menu_impl(window, request).await
+}
+
+fn strip_file_icons(items: &mut [WireItem]) {
+    for item in items {
+        let icon = match item {
+            WireItem::Action { icon, .. } => icon,
+            WireItem::Submenu { icon, items, .. } => {
+                strip_file_icons(items);
+                icon
+            }
+            WireItem::Separator { .. } => continue,
+        };
+        if let Some(icon) = icon {
+            icon.file_path = None;
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

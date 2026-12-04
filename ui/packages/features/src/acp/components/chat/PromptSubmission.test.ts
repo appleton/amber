@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ownedSessionFixture } from "../../features/testSupport/ownedSession";
 import { appState } from "../../hostAdapter";
 import Prompt from "./Prompt.svelte";
 
@@ -55,7 +56,8 @@ const mocks = vi.hoisted(() => {
 vi.mock("@camber/components/prompt", async () => ({
   Root: (await import("./PromptSubmit.test.svelte")).default,
 }));
-vi.mock("../../features/ChatSessionScope.svelte", () => ({
+vi.mock("../../features/ChatSessionScope.svelte", async (original) => ({
+  ...(await original<typeof import("../../features/ChatSessionScope.svelte")>()),
   getACPChatSessionScope: () => mocks.chatSession,
 }));
 vi.mock("../../features/ConversationRepository.svelte", () => ({
@@ -94,6 +96,41 @@ describe("ACP Prompt submission", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("keeps an idle draft subscribed across a burst of composer edits", async () => {
+    const f = ownedSessionFixture();
+    try {
+      const draft = f.repo.createSession("/repo", "codex", "a");
+      const open = f.methods.open.getMockImplementation()!;
+      f.methods.open.mockImplementation(async (params) => {
+        const reply = await open(params);
+        return { ...reply, state: { ...reply.state, loadState: "idle" } };
+      });
+      await draft.open();
+      f.methods.open.mockClear();
+      f.methods.subscribeV2.mockClear();
+      mocks.chatSession.ensureDraftPersisted.mockImplementation(() =>
+        f.scope.ensureDraftPersisted(),
+      );
+      render(Prompt, { props: { draftKey: "burst" } });
+      for (let i = 0; i < 40; i++) {
+        await fireEvent.input(screen.getByTestId("prompt-input"), {
+          target: { value: "x".repeat(i + 1) },
+        });
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect(f.methods.open).not.toHaveBeenCalled();
+      expect(f.methods.subscribeV2).not.toHaveBeenCalled();
+    } finally {
+      mocks.chatSession.ensureDraftPersisted.mockReset();
+      f.repo.dispose();
+    }
+  });
+
+  it("previews an empty pending draft while sign-in disables the editor", () => {
+    render(Prompt, { props: { draftKey: "sign-in-draft", disabled: true } });
+    expect(mocks.conversations.setDraftTitle).toHaveBeenCalledWith("conversation-1", "");
   });
 
   it("clears the draft indicator when a pending conversation is submitted", async () => {

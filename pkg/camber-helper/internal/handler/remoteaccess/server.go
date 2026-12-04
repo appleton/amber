@@ -34,10 +34,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/sourcegraph/jsonrpc2"
-	wsjsonrpc2 "github.com/sourcegraph/jsonrpc2/websocket"
 	"github.com/tliron/glsp"
+	"golang.org/x/net/netutil"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteaccess/webui"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/workspacefiles"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
@@ -61,6 +62,10 @@ const (
 
 // Options configures the remote access server at construction time.
 type Options struct {
+	TrashDataHome        string
+	Daemon               bool
+	InvalidateFileSearch func()
+	DetachTerminals      func(string)
 	// StatePath is the JSON file paired-device state persists to.
 	StatePath string
 	// Dispatch routes permitted requests into the main handler.
@@ -69,27 +74,26 @@ type Options struct {
 	IsConcurrentMethod func(method string) bool
 	// Hub fans helper->client traffic out to remote connections.
 	Hub *Hub
-	// OnDisconnect, when set, is called with a connection's origin ID after
-	// it closes, so per-connection handler state (e.g. acpnav view-state
-	// entries) does not outlive the connection.
-	OnDisconnect func(originID string)
 }
 
 // Server is the remote access HTTP/WebSocket server. It is constructed once
 // with the handler and started/stopped via the camber/remoteAccess/*
 // JSON-RPC methods (desktop settings UI owns the lifecycle).
 type Server struct {
-	opts Options
+	opts  Options
+	owned *ownedTransport
 
-	mu         sync.Mutex
-	auth       *authStore
-	httpServer *http.Server
-	listener   net.Listener
-	bind       string
-	port       int
-	staticDir  string
-	enabled    bool
-	tls        bool
+	mu          sync.Mutex
+	serveDone   chan error
+	pairedOwned *pairedOwnedTransport
+	auth        *authStore
+	httpServer  *http.Server
+	listener    net.Listener
+	bind        string
+	port        int
+	staticDir   string
+	enabled     bool
+	tls         bool
 	// tsDNSName is this node's MagicDNS name when a trusted Tailscale cert is
 	// in use; advertised URLs use it so the cert validates.
 	tsDNSName string
@@ -111,6 +115,9 @@ type Server struct {
 }
 
 func NewServer(opts Options) (*Server, error) {
+	if err := workspacefiles.RecoverEdits(filepath.Join(filepath.Dir(opts.StatePath), "workspace-edits")); err != nil {
+		slog.Warn("workspace edit recovery deferred until the next write", "error", err)
+	}
 	auth, err := newAuthStore(opts.StatePath)
 	if err != nil {
 		return nil, err
@@ -128,6 +135,10 @@ func NewServer(opts Options) (*Server, error) {
 
 // Enable starts (or restarts) the listener according to params.
 func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.RemoteAccessStatus, error) {
+	return s.enable(params, "")
+}
+
+func (s *Server) enable(params methods.RemoteAccessEnableParams, expectedIP string) (methods.RemoteAccessStatus, error) {
 	if err := s.Disable(); err != nil {
 		return methods.RemoteAccessStatus{}, err
 	}
@@ -141,11 +152,20 @@ func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.Remote
 		port = defaultPort()
 	}
 
-	addr, err := bindAddress(bind)
+	var addr string
+	var err error
+	if s.opts.Daemon && bind == BindTailscale {
+		addr, err = daemonTailnetIP()
+	} else {
+		addr, err = bindAddress(bind)
+	}
 	if err != nil {
 		return methods.RemoteAccessStatus{}, err
 	}
 
+	if expectedIP != "" && addr != expectedIP {
+		return methods.RemoteAccessStatus{}, fmt.Errorf("listen IP must match %s address %s", bind, addr)
+	}
 	listener, err := net.Listen("tcp", fmt.Sprintf("%s:%d", addr, port))
 	if err != nil {
 		return methods.RemoteAccessStatus{}, fmt.Errorf("remoteaccess: listen: %w", err)
@@ -161,7 +181,7 @@ func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.Remote
 			listener.Close()
 			return methods.RemoteAccessStatus{}, fmt.Errorf("remoteaccess: staticDir %q is not a readable directory", staticDir)
 		}
-	} else if envDir := os.Getenv("CAMBER_REMOTE_STATIC"); envDir != "" {
+	} else if envDir := os.Getenv("CAMBER_REMOTE_STATIC"); envDir != "" && !s.opts.Daemon {
 		if info, err := os.Stat(envDir); err == nil && info.IsDir() {
 			staticDir = envDir
 		} else {
@@ -172,7 +192,7 @@ func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.Remote
 	// A dev server (param, or env in dev runs) gets all non-/api traffic
 	// proxied to it so UI changes apply without re-embedding or restarting.
 	devServerURL := params.DevServerURL
-	if devServerURL == "" {
+	if devServerURL == "" && !s.opts.Daemon {
 		devServerURL = os.Getenv("CAMBER_REMOTE_DEV_SERVER")
 	}
 	if devServerURL != "" {
@@ -182,7 +202,12 @@ func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.Remote
 		}
 	}
 
+	listener = netutil.LimitListener(&sourceLimitedListener{Listener: listener, limit: 32, active: make(map[string]int)}, 128)
 	httpServer := &http.Server{
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      5 * time.Minute,
+		IdleTimeout:       time.Minute,
+		MaxHeaderBytes:    32 << 10,
 		Handler:           s.routes(staticDir, devServerURL),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -192,11 +217,12 @@ func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.Remote
 	// workers) that browsers only grant over https. Loopback is already a
 	// secure origin, so it stays plain HTTP. TLS uses a persisted self-signed
 	// cert.
-	useTLS := bind != BindLoopback
+	useTLS := s.opts.Daemon || bind != BindLoopback
 	tsDNSName := ""
 	tlsWarning := ""
 	var caPEM []byte
 	certDir := filepath.Dir(s.opts.StatePath)
+	stopCert := func() {}
 	if useTLS {
 		var cert tls.Certificate
 
@@ -206,10 +232,14 @@ func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.Remote
 		// installing the CA on the phone, the page loads after a
 		// click-through but wss handshakes are silently refused.
 		if bind == BindTailscale {
-			if tsCert, name, tsErr := tailscaleCert(certDir); tsErr == nil {
+			if tsCert, name, tsErr := tailscaleCert(context.Background(), certDir); tsErr == nil {
 				cert = tsCert
 				tsDNSName = name
 			} else {
+				if s.opts.Daemon {
+					listener.Close()
+					return methods.RemoteAccessStatus{}, fmt.Errorf("obtain Tailscale certificate: %w", tsErr)
+				}
 				tlsWarning = fmt.Sprintf(
 					"Couldn't get a trusted Tailscale certificate (%v). Serving with this desktop's own certificate instead — the phone must install and trust the desktop's CA certificate, or the connection will fail.",
 					tsErr)
@@ -232,9 +262,17 @@ func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.Remote
 		}
 
 		httpServer.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		if s.opts.Daemon && tsDNSName != "" {
+			httpServer.TLSConfig.Certificates = nil
+			var certCtx context.Context
+			certCtx, stopCert = context.WithCancel(context.Background())
+			httpServer.TLSConfig.GetCertificate = renewDaemonCert(certCtx, certDir, tsDNSName, cert, time.Hour, time.Now)
+		}
 	}
 
 	s.mu.Lock()
+	done := make(chan error, 1)
+	s.serveDone = done
 	s.listener = listener
 	s.httpServer = httpServer
 	s.bind = bind
@@ -259,6 +297,8 @@ func (s *Server) Enable(params methods.RemoteAccessEnableParams) (methods.Remote
 		} else {
 			serveErr = httpServer.Serve(listener)
 		}
+		stopCert()
+		done <- serveErr
 		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			slog.Error("remoteaccess: server stopped", "error", serveErr)
 		}
@@ -354,7 +394,9 @@ func (s *Server) Status() methods.RemoteAccessStatus {
 		status.URLs = serviceURLs(bind, port, secure, tsDNSName)
 		status.TLS = tlsInfo(secure, tsDNSName, tlsWarning, hasCA, status.URLs)
 	}
-	status.Tailscale = s.tailscaleInfo()
+	if !s.opts.Daemon || bind == BindTailscale {
+		status.Tailscale = s.tailscaleInfo()
+	}
 	total := 0
 	for _, d := range s.auth.listDevices() {
 		n := connectedByDevice[d.ID]
@@ -471,21 +513,72 @@ func (s *Server) RevokeDevice(deviceID string) error {
 
 func (s *Server) routes(staticDir, devServerURL string) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/pair", s.handlePair)
-	mux.HandleFunc("POST /api/pair/complete", s.handlePairComplete)
+	if s.opts.Daemon {
+		mux.HandleFunc("POST /api/enroll", s.handleEnroll)
+	} else {
+		mux.HandleFunc("POST /api/pair", s.handlePair)
+		mux.HandleFunc("POST /api/pair/complete", s.handlePairComplete)
+	}
 	mux.HandleFunc("POST /api/session", s.handleSession)
-	mux.HandleFunc("GET /api/me", s.handleMe)
-	mux.HandleFunc("GET /api/ws-ticket", s.handleWSTicket)
+	mux.HandleFunc("GET /api/me", sameOriginGET(s.handleMe))
+	mux.HandleFunc("GET /api/ws-ticket", sameOriginGET(s.handleWSTicket))
 	mux.HandleFunc("GET /api/ws", s.handleWS)
-	mux.HandleFunc("GET /api/file", s.handleFile)
+	mux.HandleFunc("GET /api/file", sameOriginGET(s.handleFile))
 	mux.HandleFunc("GET /ca.crt", s.handleCACert)
 	static := staticHandler(staticDir)
 	if devServerURL != "" {
-		mux.Handle("/", devServerHandler(devServerURL, static))
-	} else {
-		mux.Handle("/", static)
+		static = devServerHandler(devServerURL, static)
 	}
+	mux.Handle("/", static)
 	return mux
+}
+
+// Hold a slot until Close, including after the HTTP connection is upgraded.
+type sourceLimitedListener struct {
+	net.Listener
+	mu     sync.Mutex
+	active map[string]int
+	limit  int
+}
+
+func (l *sourceLimitedListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		host, _, err := net.SplitHostPort(conn.RemoteAddr().String())
+		if err != nil {
+			conn.Close()
+			continue
+		}
+		l.mu.Lock()
+		if l.active[host] < l.limit {
+			l.active[host]++
+			l.mu.Unlock()
+			return &sourceLimitedConn{Conn: conn, release: sync.OnceFunc(func() {
+				l.mu.Lock()
+				defer l.mu.Unlock()
+				l.active[host]--
+				if l.active[host] == 0 {
+					delete(l.active, host)
+				}
+			})}, nil
+		}
+		l.mu.Unlock()
+		conn.Close()
+	}
+}
+
+type sourceLimitedConn struct {
+	net.Conn
+	release func()
+}
+
+func (c *sourceLimitedConn) Close() error {
+	err := c.Conn.Close()
+	c.release()
+	return err
 }
 
 // devServerHandler reverse-proxies UI traffic (including the HMR WebSocket)
@@ -520,6 +613,26 @@ func checkOrigin(r *http.Request) bool {
 		return true
 	}
 	return origin == "http://"+r.Host || origin == "https://"+r.Host
+}
+
+func sameOriginGET(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		site := r.Header.Get("Sec-Fetch-Site")
+		if !checkOrigin(r) || (site != "" && site != "none" && site != "same-origin") {
+			http.Error(w, "same origin required", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func requestSource(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -562,7 +675,7 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
 		return
 	}
-	id, attemptToken, confirmationCode, expiresAt, err := s.auth.beginPairing(strings.ToUpper(strings.TrimSpace(body.Code)), strings.TrimSpace(body.DeviceName))
+	id, attemptToken, confirmationCode, expiresAt, err := s.auth.beginPairing(strings.ToUpper(strings.TrimSpace(body.Code)), strings.TrimSpace(body.DeviceName), requestSource(r))
 	if err != nil {
 		slog.Warn("remoteaccess: pairing attempt failed", "remote", r.RemoteAddr, "error", err)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
@@ -612,11 +725,21 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		DeviceToken string `json:"deviceToken"`
+		DeviceToken  string `json:"deviceToken"`
+		BrowserProof string `json:"browserProof"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, requestBodyMax)).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
 		return
+	}
+	// Cookies are shared across ports. Keep one half of the random device
+	// credential in origin-scoped storage and send the other only to /api/session.
+	_, port, _ := net.SplitHostPort(r.Host)
+	cookieName := "camber_device_" + port
+	if body.DeviceToken == "" && len(body.BrowserProof) == 22 {
+		if cookie, err := r.Cookie(cookieName); err == nil {
+			body.DeviceToken = body.BrowserProof + cookie.Value
+		}
 	}
 	sessionToken, deviceID, err := s.auth.createSession(body.DeviceToken)
 	if err != nil {
@@ -624,8 +747,14 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unknown device token"})
 		return
 	}
+	sessionName := SessionCookieName
+	// Native clients parse the original name. Browsers already identify
+	// themselves when requesting a recoverable session.
+	if r.Header.Get("Camber-Browser-Recovery") == "1" || r.Header.Get("Origin") != "" {
+		sessionName = browserSessionCookieName(r)
+	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookieName,
+		Name:     sessionName,
 		Value:    sessionToken,
 		Path:     "/",
 		HttpOnly: true,
@@ -639,10 +768,34 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		Secure: r.TLS != nil,
 		MaxAge: int(sessionTTL.Seconds()),
 	})
-	writeJSON(w, http.StatusOK, map[string]string{"deviceId": deviceID})
+	reply := map[string]string{"deviceId": deviceID}
+	// Development slot jumps explicitly transfer the original token across origins.
+	if r.Header.Get("Camber-Browser-Recovery") == "1" && (s.opts.Daemon || os.Getenv("CAMBER_WORKTREE_ID") == "") && len(body.DeviceToken) == 43 {
+		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: body.DeviceToken[22:], Path: "/api/session", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: 400 * 24 * 60 * 60})
+		reply["browserProof"] = body.DeviceToken[:22]
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, reply)
+}
+
+func browserSessionCookieName(r *http.Request) string {
+	_, port, _ := net.SplitHostPort(r.Host)
+	if port == "" {
+		if r.TLS != nil {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return SessionCookieName + "_" + port
 }
 
 func (s *Server) sessionDevice(r *http.Request) (string, bool) {
+	if cookie, err := r.Cookie(browserSessionCookieName(r)); err == nil {
+		if id, ok := s.auth.validateSession(cookie.Value); ok {
+			return id, true
+		}
+	}
 	cookie, err := r.Cookie(SessionCookieName)
 	if err != nil {
 		return "", false
@@ -667,8 +820,10 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	// CamberQA worktree development only: advertise this helper's worktree
 	// identity and the other live slots so the mobile app can offer jumping
 	// to another worktree's mobile surface.
-	if camberqa := detectCamberQAInstance(); camberqa != nil {
-		body["camberqa"] = camberqa
+	if !s.opts.Daemon {
+		if camberqa := detectCamberQAInstance(); camberqa != nil {
+			body["camberqa"] = camberqa
+		}
 	}
 	writeJSON(w, http.StatusOK, body)
 }
@@ -692,7 +847,13 @@ func (s *Server) handleWSTicket(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"ticket": s.auth.createWSTicket(deviceID)})
+	paired := s.pairedOwnedTransport()
+	if paired == nil {
+		http.Error(w, "conversation store unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"ticket": s.auth.createWSTicket(deviceID), "conversationCapability": paired.capability})
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
@@ -707,37 +868,89 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 		return
 	}
-	upgrader := websocket.Upgrader{CheckOrigin: checkOrigin}
+	paired := s.pairedOwnedTransport()
+	if paired == nil || r.URL.Query().Get("conversationProtocol") != strconv.Itoa(paired.capability.ProtocolVersion) {
+		http.Error(w, "reload with a compatible conversation client", http.StatusUpgradeRequired)
+		return
+	}
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Time{})
+	_ = controller.SetWriteDeadline(time.Time{})
+	upgrader := websocket.Upgrader{CheckOrigin: checkOrigin, HandshakeTimeout: wsWriteTimeout}
 	socket, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		slog.Warn("remoteaccess: websocket upgrade failed", "error", err)
 		return
 	}
-	s.serveConn(socket, deviceID)
+	s.serveConn(socket, deviceID, paired.streams)
 }
 
 // serveConn runs one authenticated remote JSON-RPC connection to completion.
-func (s *Server) serveConn(socket *websocket.Conn, deviceID string) {
+func (s *Server) serveConn(socket *websocket.Conn, deviceID string, streams *OwnedStreamRegistry) {
 	connID := deviceID + "/" + uuid.NewString()
 	originID := "remote:" + connID
 
+	// JSON can expand each byte of a text edit to a six-byte Unicode escape.
+	socket.SetReadLimit(6*workspacefiles.MaxFileBytes + (64 << 10))
+
+	// Set read handlers before jsonrpc2 starts its reader goroutine.
+	_ = socket.SetReadDeadline(time.Now().Add(wsReadDeadline))
+	socket.SetPongHandler(func(string) error {
+		return socket.SetReadDeadline(time.Now().Add(wsReadDeadline))
+	})
+
+	registered := make(chan struct{})
 	adapter := &connHandler{
+		registered:   registered,
 		connID:       originID,
 		dispatch:     s.opts.Dispatch,
 		isConcurrent: s.opts.IsConcurrentMethod,
 		head:         closedChan(),
 	}
-	conn := jsonrpc2.NewConn(
-		context.Background(),
-		wsjsonrpc2.NewObjectStream(socket),
-		adapter,
-	)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.mu.Lock()
+	if !s.enabled || (s.owned == nil && !s.auth.hasDevice(deviceID)) {
+		s.mu.Unlock()
+		_ = socket.Close()
+		return
+	}
+	if s.owned != nil {
+		s.owned.connections.Add(1)
+		defer s.owned.connections.Done()
+		adapter.standalone = true
+	}
+	if !adapter.standalone {
+		session, err := workspacefiles.NewSession(ctx, originID, s.opts.TrashDataHome, filepath.Join(filepath.Dir(s.opts.StatePath), "workspace-edits"), func(_ context.Context, method string, params any) {
+			if s.opts.InvalidateFileSearch != nil {
+				s.opts.InvalidateFileSearch()
+			}
+			s.opts.Hub.NotifyClient(originID, method, params)
+		})
+		if err != nil {
+			s.mu.Unlock()
+			_ = socket.Close()
+			return
+		}
+		ctx = session.WithContext(ctx)
+		defer session.Close()
+	}
+	adapter.ownedStreams = streams
+	wire := &ownedSocketStream{
+		Conn:            socket,
+		batches:         make(map[string]*pendingBatch),
+		batchSlots:      make(chan struct{}, 64),
+		admittedBatches: make(chan struct{}, 128),
+		ackIdle:         streams.ackIdle,
+	}
+	streams.attach(originID, ctx, wire)
+	adapter.socket = wire
+	conn := jsonrpc2.NewConn(ctx, wire, adapter, jsonrpc2.OnRecv(wire.receiveReply), jsonrpc2.SetLogger(socketRPCLogger{}))
+	s.connected[deviceID]++
+	s.closeFns[connID] = func() { _ = conn.Close() }
+	s.mu.Unlock()
 
 	// Keepalive: ping on an interval, extend the read deadline on pong.
-	_ = socket.SetReadDeadline(time.Now().Add(wsReadDeadline))
-	socket.SetPongHandler(func(string) error {
-		return socket.SetReadDeadline(time.Now().Add(wsReadDeadline))
-	})
 	stopPing := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(wsPingInterval)
@@ -752,20 +965,24 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string) {
 		}
 	}()
 
-	notify := func(ctx context.Context, method string, params any) error {
-		return conn.Notify(ctx, method, params)
+	unregister := func() {}
+	if !adapter.standalone {
+		unregister = s.opts.Hub.RegisterRemote(originID, connNotify(conn), func() { _ = conn.Close() })
 	}
-	unregister := s.opts.Hub.RegisterRemote(originID, notify, func() { _ = conn.Close() })
 
-	s.mu.Lock()
-	s.connected[deviceID]++
-	s.closeFns[connID] = func() { _ = conn.Close() }
-	s.mu.Unlock()
-
+	close(registered)
 	slog.Info("remoteaccess: client connected", "device", deviceID, "conn", connID)
 	<-conn.DisconnectNotify()
+	cancel()
 	close(stopPing)
 	unregister()
+	if !adapter.standalone && s.opts.DetachTerminals != nil {
+		// Let admitted create/attach calls finish before removing this subscriber.
+		adapter.terminalCalls.Lock()
+		s.opts.DetachTerminals(originID)
+		adapter.terminalCalls.Unlock()
+	}
+	streams.detach(originID)
 
 	s.mu.Lock()
 	s.connected[deviceID]--
@@ -774,15 +991,13 @@ func (s *Server) serveConn(socket *websocket.Conn, deviceID string) {
 	}
 	delete(s.closeFns, connID)
 	s.mu.Unlock()
-	if s.opts.OnDisconnect != nil {
-		// Drain in-flight handlers first so a request racing the disconnect
-		// cannot re-register per-connection state after cleanup. Bounded so a
-		// still-streaming prompt does not pin this goroutine; the only
-		// handlers that write per-connection state finish in milliseconds.
-		adapter.drain(2 * time.Second)
-		s.opts.OnDisconnect(originID)
-	}
 	slog.Info("remoteaccess: client disconnected", "device", deviceID, "conn", connID)
+}
+
+func connNotify(conn *jsonrpc2.Conn) func(context.Context, string, any) error {
+	return func(ctx context.Context, method string, params any) error {
+		return conn.Notify(ctx, method, params)
+	}
 }
 
 func closedChan() chan struct{} {
@@ -795,27 +1010,29 @@ func closedChan() chan struct{} {
 // main handler, enforcing the method deny list and preserving the primary
 // server's FIFO-with-concurrent-methods ordering semantics.
 type connHandler struct {
+	socket       *ownedSocketStream
 	connID       string
 	dispatch     DispatchFunc
 	isConcurrent func(string) bool
+	ownedStreams *OwnedStreamRegistry
+	standalone   bool
 
-	// inflight counts running request goroutines so disconnect cleanup can
-	// drain them: a handler racing the disconnect (e.g. an acpnav view-state
-	// write) must not re-register per-connection state after OnDisconnect
-	// already cleared it.
-	inflight sync.WaitGroup
-
-	mx   sync.Mutex
-	head chan struct{}
+	registered    <-chan struct{}
+	terminalCalls sync.RWMutex
+	mx            sync.Mutex
+	head          chan struct{}
 }
 
 func (h *connHandler) Handle(ctx context.Context, conn *jsonrpc2.Conn, req *jsonrpc2.Request) {
-	h.inflight.Add(1)
-	if req.Method == "$/cancelRequest" || h.isConcurrent(req.Method) {
-		go func() {
-			defer h.inflight.Done()
-			h.handleOne(ctx, conn, req)
-		}()
+	if req.Notif && (h.standalone || ownedSubscriptionMethod(req.Method)) {
+		return
+	}
+	concurrent := req.Method == "$/cancelRequest" || h.isConcurrent(req.Method)
+	if ownedSubscriptionMethod(req.Method) {
+		concurrent = false
+	}
+	if concurrent {
+		go h.handleOne(ctx, conn, req)
 		return
 	}
 	h.mx.Lock()
@@ -824,45 +1041,68 @@ func (h *connHandler) Handle(ctx context.Context, conn *jsonrpc2.Conn, req *json
 	h.head = thisReq
 	h.mx.Unlock()
 	go func() {
-		defer h.inflight.Done()
 		defer close(thisReq)
 		<-previous
 		h.handleOne(ctx, conn, req)
 	}()
 }
 
-// drain waits for in-flight request goroutines, giving up after timeout so a
-// long-running handler (a streaming prompt) cannot pin the cleanup goroutine.
-func (h *connHandler) drain(timeout time.Duration) {
-	done := make(chan struct{})
-	go func() {
-		h.inflight.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(timeout):
-	}
-}
-
 func (h *connHandler) handleOne(ctx context.Context, conn *jsonrpc2.Conn, req *jsonrpc2.Request) {
+	<-h.registered
+	switch req.Method {
+	case methods.RemoteTerminalCreateMethod, methods.RemoteTerminalAttachMethod, "camber/remoteTerminal/createLogin":
+		h.terminalCalls.RLock()
+		defer h.terminalCalls.RUnlock()
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	var finishBatch func(bool)
+	var finishStage func()
+	if req.Method == methods.ConversationReadPayloadMethod && !req.Notif && req.Params != nil {
+		var p methods.ConversationReadPayload
+		if json.Unmarshal(*req.Params, &p) == nil {
+			finishBatch = h.socket.beginBatchRead(p)
+			finishStage = h.ownedStreams.beginStageRead(h.connID, p)
+		}
+	}
 	result, rpcErr := h.process(ctx, conn, req)
 	if req.Notif {
 		return
 	}
-	if rpcErr != nil {
-		if err := conn.ReplyWithError(ctx, req.ID, rpcErr); err != nil {
-			slog.Debug("remoteaccess: reply error failed", "error", err)
-		}
-		return
+	if req.Method == methods.ConversationReadPayloadMethod && rpcErr == nil {
+		h.socket.payloadReplies.Add(1)
+		defer h.socket.payloadReplies.Add(-1)
 	}
-	if err := conn.Reply(ctx, req.ID, result); err != nil {
+	var err error
+	if rpcErr == nil {
+		err = conn.Reply(ctx, req.ID, result)
+	} else {
+		err = conn.ReplyWithError(ctx, req.ID, rpcErr)
+	}
+	if finishBatch != nil {
+		finishBatch(rpcErr == nil && err == nil)
+	}
+	if finishStage != nil && rpcErr == nil && err == nil {
+		finishStage()
+	}
+	if req.Method == methods.ConversationSubscribeMethod || req.Method == methods.ConversationSubscribeV2Method {
+		h.ownedStreams.finishReply(h.connID, h.namespacedID(req.ID).String(), conn, rpcErr == nil && err == nil)
+	}
+	if err != nil {
 		slog.Debug("remoteaccess: reply failed", "error", err)
+		_ = conn.Close()
 	}
 }
 
 func (h *connHandler) process(ctx context.Context, conn *jsonrpc2.Conn, req *jsonrpc2.Request) (any, *jsonrpc2.Error) {
-	if !MethodAllowed(req.Method) {
+	allowed := MethodAllowed(req.Method)
+	if h.standalone {
+		allowed = ownedMethodAllowed(req.Method)
+	} else {
+		allowed = allowed && pairedOwnedMethodAllowed(req.Method)
+	}
+	if !allowed {
 		slog.Warn("remoteaccess: denied method", "method", req.Method, "conn", h.connID)
 		return nil, &jsonrpc2.Error{
 			Code:    jsonrpc2.CodeMethodNotFound,
@@ -874,12 +1114,16 @@ func (h *connHandler) process(ctx context.Context, conn *jsonrpc2.Conn, req *jso
 		Method:    req.Method,
 		RequestID: h.namespacedID(req.ID),
 		Context:   ctx,
-		Notify: func(ctx context.Context, method string, params any) error {
-			return conn.Notify(ctx, method, params)
-		},
+		Notify:    connNotify(conn),
 		Call: func(ctx context.Context, method string, params any, result any) error {
 			return conn.Call(ctx, method, params, result)
 		},
+	}
+	if h.standalone {
+		glspCtx.Notify = func(context.Context, string, any) error { return nil }
+		glspCtx.Call = func(context.Context, string, any, any) error {
+			return errors.New("owned conversation connections do not accept server requests")
+		}
 	}
 	if req.Params != nil {
 		glspCtx.Params = *req.Params

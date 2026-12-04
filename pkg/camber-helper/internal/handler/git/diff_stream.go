@@ -444,9 +444,7 @@ func gitChangeStatus(code byte) string {
 }
 
 func streamGitLines(ctx context.Context, dir string, args []string, handle func(string) error) error {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	cmd.Env = gitEnv()
+	cmd := gitCommand(ctx, dir, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return pkgerrors.WithStack(err)
@@ -621,9 +619,7 @@ func (f *diffFileStream) close() {
 func produceDiffChunks(session *diffSession, path string, results chan<- diffChunkResult) {
 	defer close(results)
 	args, allowExit1 := diffFileArgs(session, path)
-	cmd := exec.CommandContext(session.ctx, "git", args...)
-	cmd.Dir = session.path
-	cmd.Env = gitEnv()
+	cmd := gitCommand(session.ctx, session.path, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		sendDiffChunkResult(session.ctx, results, diffChunkResult{done: true, err: pkgerrors.WithStack(err)})

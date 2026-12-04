@@ -108,17 +108,17 @@ func (l *SessionLog) PollBetweenRedacted(agent, session, cursor, end string, red
 			return out, pkgerrors.Errorf("cursor is beyond the selected turn")
 		}
 	}
-	if len(entry.events) > 0 && entry.events[0].seq > after+1 {
+	if len(entry.events) > 0 && entry.events[0].Seq > after+1 {
 		out.ResetRequired = true
 	}
 	last := after
 	size := 0
 	if !out.ResetRequired || cursor == "" {
 		for _, event := range entry.events {
-			if event.seq <= after || event.seq > upper {
+			if event.Seq <= after || event.Seq > upper {
 				continue
 			}
-			item := ControlEvent{Seq: event.seq, Method: event.method, Params: event.params}
+			item := event
 			encoded, err := json.Marshal(item)
 			if err != nil {
 				return out, pkgerrors.WithStack(err)
@@ -127,7 +127,7 @@ func (l *SessionLog) PollBetweenRedacted(agent, session, cursor, end string, red
 			if len(encoded) > controlEventCap {
 				// Reduce a copy for the control view; the stored log keeps the
 				// original for remote clients.
-				params := event.params
+				params := event.Params
 				if redact != nil {
 					var redacted struct {
 						Params any `json:"params"`
@@ -151,20 +151,19 @@ func (l *SessionLog) PollBetweenRedacted(agent, session, cursor, end string, red
 			}
 			if reduced {
 				out.ReducedEvents++
-				if isAgentMessageChunk(event.params) {
+				if isAgentMessageChunk(event.Params) {
 					out.AgentTextReduced = true
 				}
 			}
 			size += len(encoded)
 			out.Events = append(out.Events, item)
-			last = event.seq
+			last = event.Seq
 		}
 	}
 	if !out.HasMore {
 		last = upper
 	}
-	raw, _ := json.Marshal(controlCursor{Agent: agent, Session: session, Epoch: l.epoch, Seq: last})
-	out.Cursor = base64.RawURLEncoding.EncodeToString(raw)
+	out.Cursor = l.cursorAt(agent, session, last)
 	out.NextCursor = out.Cursor
 	return out, nil
 }
@@ -174,8 +173,7 @@ func (l *SessionLog) ControlCursor(agent, session string) string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	entry := l.peekLocked(agent, session)
-	raw, _ := json.Marshal(controlCursor{Agent: agent, Session: session, Epoch: l.epoch, Seq: entry.seq})
-	return base64.RawURLEncoding.EncodeToString(raw)
+	return l.cursorAt(agent, session, entry.seq)
 }
 
 // TurnCursor captures the boundary before the latest UI- or CLI-started turn.
@@ -183,12 +181,7 @@ func (l *SessionLog) TurnCursor(agent, session string) string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	entry := l.peekLocked(agent, session)
-	seq := entry.turnStartSeq - 1
-	if seq < 0 {
-		seq = 0
-	}
-	raw, _ := json.Marshal(controlCursor{Agent: agent, Session: session, Epoch: l.epoch, Seq: seq})
-	return base64.RawURLEncoding.EncodeToString(raw)
+	return l.cursorAt(agent, session, max(0, entry.turnStartSeq-1))
 }
 
 // CursorEpochCurrent distinguishes process restarts from ordinary bounded
@@ -207,9 +200,9 @@ func (l *SessionLog) CursorEpochCurrent(cursor string) bool {
 	return c.Epoch == l.epoch
 }
 
-// CursorAt encodes a boundary captured by the ACP proxy's serialized event queue.
-func (l *SessionLog) CursorAt(agent, session, epoch string, seq int64) string {
-	raw, _ := json.Marshal(controlCursor{Agent: agent, Session: session, Epoch: epoch, Seq: seq})
+// cursorAt encodes a boundary captured by the ACP proxy's serialized event queue.
+func (l *SessionLog) cursorAt(agent, session string, seq int64) string {
+	raw, _ := json.Marshal(controlCursor{Agent: agent, Session: session, Epoch: l.epoch, Seq: seq})
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 

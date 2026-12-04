@@ -1,12 +1,8 @@
-import type {
-  AgentCapabilities,
-  ClientSideConnection,
-  InitializeResponse,
-  SessionInfo,
-} from "@agentclientprotocol/sdk";
+import type { AgentCapabilities, SessionInfo } from "@agentclientprotocol/sdk";
 import { normalizeAgentServerName } from "../agentServers";
 import { normalizeACPError, type ACPRequestError } from "../errors";
 import { sortConversationSummaries, type ACPConversationSummary } from "../navTypes";
+import type { OwnedAgentServices } from "../owned/agentServices";
 import { normalizeSessionInfo } from "../sessionInfo";
 
 type AgentCapabilitiesWithSessionDelete = AgentCapabilities & {
@@ -74,8 +70,7 @@ export class AggregatedSessionListSource implements ConversationListSource {
 
   constructor(
     private readonly getAgentServers: () => string[],
-    private readonly getConnection: (agentServer: string) => Promise<ClientSideConnection | null>,
-    private readonly getInitializeResponse: (agentServer: string) => InitializeResponse | null,
+    private readonly source: Pick<OwnedAgentServices, "history">,
     options: AggregatedSessionListSourceOptions = {},
   ) {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_SESSION_LIST_TIMEOUT_MS;
@@ -140,15 +135,8 @@ export class AggregatedSessionListSource implements ConversationListSource {
   }
 
   private async listServerSessions(agentServer: string, cwd: string): Promise<ServerListOutcome> {
-    const conn = await this.getConnection(agentServer);
-    if (!conn) {
-      return { status: "skipped", agentServer };
-    }
-
-    const initResponse = this.getInitializeResponse(agentServer);
-    if (!supportsSessionList(initResponse?.agentCapabilities ?? null)) {
-      return { status: "skipped", agentServer };
-    }
+    let revision: number | undefined;
+    const deadline = Date.now() + this.timeoutMs;
 
     const listAll = cwd === "/" || cwd === "";
     const sessions: ACPConversationSummary[] = [];
@@ -159,10 +147,17 @@ export class AggregatedSessionListSource implements ConversationListSource {
     // Cursor-based pagination per the ACP session/list spec: keep following
     // nextCursor until the agent reports the end of its results.
     do {
-      const res = await conn.listSessions({
+      const pageParams: { cwd?: string; cursor?: string } = {
         ...(listAll ? {} : { cwd }),
         ...(cursor ? { cursor } : {}),
-      });
+      };
+      const res = await this.source.history({ agentServer, ...pageParams });
+      if (res.error) throw normalizeACPError(res.error);
+      if (revision !== undefined && res.revision !== revision)
+        throw new Error("Agent changed during history discovery");
+      revision = res.revision;
+      if (!res.complete && !res.nextCursor && !res.sessions.length && !pageCount)
+        return { status: "skipped", agentServer };
       pageCount += 1;
       sessions.push(
         ...res.sessions.map((session) => {
@@ -177,16 +172,13 @@ export class AggregatedSessionListSource implements ConversationListSource {
       );
       cursor = res.nextCursor ?? null;
       if (!cursor) {
-        complete = true;
-      } else if (res.sessions.length === 0) {
-        // A cursor alongside an empty page makes no forward progress toward
-        // either cap; stop rather than page forever, and stay incomplete.
-        break;
+        complete = res.complete;
       }
     } while (
       cursor &&
       sessions.length < this.maxSessionsPerServer &&
-      pageCount < MAX_SESSION_LIST_PAGES
+      pageCount < MAX_SESSION_LIST_PAGES &&
+      Date.now() < deadline
     );
 
     // A single oversized page can overshoot the cap; enforce it as a hard

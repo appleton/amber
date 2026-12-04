@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { mount, unmount } from "svelte";
 import "./app.css";
 import DesktopStartupFrame, { type StartupIssue } from "./DesktopStartupFrame.svelte";
@@ -39,6 +40,29 @@ const simulatedStartupIssue = import.meta.env.DEV
 
 initStartupDiagnostics();
 seedStartupTheme();
+
+let serversDialog: Promise<ReturnType<typeof mount>> | undefined;
+function openRemoteServers() {
+  serversDialog ??= import("./remote/RemoteServers.svelte")
+    .then(({ default: Dialog }) =>
+      mount(Dialog, {
+        target: document.body,
+        props: {
+          onclose: async () => {
+            if (serversDialog) await unmount(await serversDialog);
+            serversDialog = undefined;
+          },
+        },
+      }),
+    )
+    .catch((error) => {
+      serversDialog = undefined;
+      throw error;
+    });
+}
+if (isTauri()) {
+  void getCurrentWebviewWindow().listen("camber:open-remote-server", openRemoteServers);
+}
 
 const resumedAttempt = readAutoRetryCount();
 if (resumedAttempt > 0) {

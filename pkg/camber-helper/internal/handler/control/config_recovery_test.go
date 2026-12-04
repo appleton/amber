@@ -54,7 +54,7 @@ func TestConfigurationRecoveryBeforeDiscoveryUpdateAndSend(t *testing.T) {
 			assert.Equal(t, "load", calls[0])
 			assert.Equal(t, "prompt", calls[len(calls)-1])
 
-			stored, err := s.view(context.Background(), "parent", nil)
+			stored, err := s.view(context.Background(), "parent")
 			require.NoError(t, err)
 			saved, found, err := savedConfiguration(stored.Metadata)
 			require.NoError(t, err)
@@ -79,7 +79,14 @@ func TestConfigurationRecoveryUsesLiveValuesWithoutReload(t *testing.T) {
 	assert.Zero(t, agent.loads)
 }
 
-func TestFailedConfigurationRecoveryPreservesSelectionsAndBlocksSend(t *testing.T) {
+func TestRememberedLegacyModeOnConfigOption(t *testing.T) {
+	var view View
+	view.ConfigOptions = json.RawMessage(`[{"id":"approval","category":"mode","type":"select","options":[{"value":"ask"},{"value":"plan"}]}]`)
+	assert.Equal(t, map[string]any{"approval": "plan"}, advertisedSelections(view, Args{Mode: "plan"}).Config)
+	assert.Empty(t, advertisedSelections(view, Args{Mode: "missing"}).Config)
+}
+
+func TestConfigurationRecoveryDropsUnavailableSelections(t *testing.T) {
 	for _, unavailable := range []string{"model", "reasoning_effort"} {
 		t.Run(unavailable, func(t *testing.T) {
 			s, base := fixture(t)
@@ -95,53 +102,22 @@ func TestFailedConfigurationRecoveryPreservesSelectionsAndBlocksSend(t *testing.
 			agent := &configurationRecoveryAgent{fakeAgent: base, loadOptions: loadOptions}
 			s.agent = agent
 			setRecoveryParent(t, s)
-			before, err := s.view(context.Background(), "parent", nil)
+			before, err := s.view(context.Background(), "parent")
 			require.NoError(t, err)
 			before.ConfigOptions, before.Modes = testOptions, recoveryModes()
 			require.NoError(t, s.save(context.Background(), before))
 
-			// Each failed action must preserve the saved target, even when the
-			// model was already applied before validating dependent selections.
-			for i, action := range []string{"chat.config.list", "chat.config.set", "chat.send", "chat.send"} {
-				raw, err := json.Marshal(Args{ConversationID: "parent", Text: "continue", Config: map[string]any{"toggle": false}})
-				require.NoError(t, err)
-				_, err = s.Dispatch(context.Background(), &methods.ControlDispatchParams{Command: action, Args: raw}, nil)
-				require.ErrorContains(t, err, "unsupported value for configuration option "+unavailable)
-				after, err := s.view(context.Background(), "parent", nil)
-				require.NoError(t, err)
-				assert.JSONEq(t, string(before.Metadata), string(after.Metadata))
-				assert.JSONEq(t, string(before.ConfigOptions), string(after.ConfigOptions))
-				assert.JSONEq(t, string(before.Modes), string(after.Modes))
-				_, _, live := agent.SessionConfiguration(before.AgentServer, before.SessionID)
-				assert.False(t, live, "a partial restoration must not be usable by the next send")
-				assert.Equal(t, i+1, agent.loads, "every retry must reload and reapply the saved selections")
-				assert.False(t, agent.reserved)
-			}
-			base.mu.Lock()
-			calls := append([]string(nil), base.calls...)
-			base.mu.Unlock()
-			assert.NotContains(t, calls, "prompt")
-			if unavailable == "reasoning_effort" {
-				assert.Contains(t, calls, "set:model", "exercise failure after the recursive model update")
-			}
-
-			// Once the agent supports the saved selections again, the same
-			// conversation recovers without losing any of the user's choices.
-			agent.loadOptions = nil
 			invoke(t, s, "chat.send", Args{ConversationID: "parent", Text: "continue"})
 			select {
 			case <-base.started:
 			case <-time.After(time.Second):
-				require.FailNow(t, "recovered continuation did not start")
+				require.FailNow(t, "continuation did not start")
 			}
-			optionsRaw, modes, live := agent.SessionConfiguration(before.AgentServer, before.SessionID)
+			effective, _, live := agent.SessionConfiguration(before.AgentServer, before.SessionID)
 			require.True(t, live)
-			assert.Equal(t, map[string]any{"model": "large", "reasoning_effort": "high", "toggle": true}, recoveryValues(optionsRaw))
-			var mode struct {
-				Current string `json:"currentModeId"`
-			}
-			require.NoError(t, json.Unmarshal(modes, &mode))
-			assert.Equal(t, "plan", mode.Current)
+			values := recoveryValues(effective)
+			assert.Equal(t, true, values["toggle"])
+			assert.Equal(t, recoveryValues(loadOptions)[unavailable], values[unavailable])
 			finishRecoveryTurn(t, s, base, "parent")
 		})
 	}
@@ -156,7 +132,7 @@ func TestSpawnInheritsSavedParentConfiguration(t *testing.T) {
 			setRecoveryParent(t, s)
 			// The old CLI record can disagree with a newer UI selection. Saved
 			// navigation metadata wins when there is no live parent session.
-			parent, err := s.view(context.Background(), "parent", nil)
+			parent, err := s.view(context.Background(), "parent")
 			require.NoError(t, err)
 			parent.ConfigOptions = testOptions
 			require.NoError(t, s.save(context.Background(), parent))
@@ -200,7 +176,7 @@ func TestSpawnInheritsSavedParentConfiguration(t *testing.T) {
 
 func setRecoveryParent(t *testing.T, s *Service) {
 	t.Helper()
-	v, err := s.view(context.Background(), "parent", nil)
+	v, err := s.view(context.Background(), "parent")
 	require.NoError(t, err)
 	v.SessionID = "parent-session"
 	v.Metadata = json.RawMessage(`{"explored":["keep"],"sessionConfig":{"selections":{"model":"large","reasoning_effort":"high","toggle":true},"modeId":"plan"}}`)
@@ -212,7 +188,7 @@ func finishRecoveryTurn(t *testing.T, s *Service, base *fakeAgent, id string) {
 	t.Helper()
 	close(base.finish)
 	require.Eventually(t, func() bool {
-		v, err := s.view(context.Background(), id, nil)
+		v, err := s.view(context.Background(), id)
 		return err == nil && v.Status == "completed"
 	}, time.Second, 10*time.Millisecond)
 }

@@ -2,6 +2,7 @@ package acpnav
 
 import (
 	"context"
+	"crypto/cipher"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/tliron/glsp"
 
@@ -19,17 +21,17 @@ import (
 )
 
 type Server struct {
-	store            *Store
-	agentServerStore AgentServerStore
-	stateFilter      func(methods.ACPNavState) methods.ACPNavState
-	mu               sync.Mutex
-	liveStatuses     map[string]methods.ACPNavConversationLiveStatus
-	// activeSessions tracks which conversations each client connection is
-	// currently viewing, keyed by client origin (methods.ClientOriginFromContext)
-	// then by live-status key. A conversation counts as watched — so a
-	// completing turn does not mark it unread — while ANY origin views it, and
-	// unread survives one surface closing a conversation another still shows.
-	activeSessions        map[string]map[string]bool
+	projectionHooks       atomic.Pointer[OwnedProjectionHooks]
+	ownedProjections      atomic.Bool
+	ownedUploadCipher     cipher.AEAD
+	ownedWakeMu           sync.Mutex
+	ownedWake             chan struct{}
+	ownedWatchers         map[string]map[chan struct{}]struct{}
+	store                 *Store
+	agentServerStore      AgentServerStore
+	stateFilter           func(methods.ACPNavState) methods.ACPNavState
+	mu                    sync.Mutex
+	liveStatuses          map[string]methods.ACPNavConversationLiveStatus
 	archivedSessionCloser ArchivedSessionCloser
 	projectsChanged       func()
 }
@@ -40,8 +42,7 @@ type InstalledRegistryAgentServerStore interface {
 
 func NewServer() *Server {
 	return &Server{
-		liveStatuses:   map[string]methods.ACPNavConversationLiveStatus{},
-		activeSessions: map[string]map[string]bool{},
+		liveStatuses: map[string]methods.ACPNavConversationLiveStatus{},
 	}
 }
 
@@ -50,6 +51,9 @@ func (s *Server) SetStore(store *Store) {
 		_ = s.store.Close()
 	}
 	s.store = store
+	s.ownedProjections.Store(false)
+	s.projectionHooks.Store(nil)
+	s.ownedUploadCipher = nil
 	s.applyArchivedSessionCloser()
 	if s.agentServerStore == nil {
 		s.agentServerStore = store
@@ -185,23 +189,7 @@ func (s *Server) SetAgentServers(ctx context.Context, req *methods.ACPNavSetAgen
 	if err := s.agentServerStore.SetAgentServers(ctx, req.AgentServers, req.DefaultAgentServer, req.DefaultAgentServerPinned); err != nil {
 		return methods.ACPNavAgentServersState{}, err
 	}
-	agentServers, err := s.agentServerStore.ListAgentServers(ctx)
-	if err != nil {
-		return methods.ACPNavAgentServersState{}, err
-	}
-	defaultAgentServer, err := s.agentServerStore.GetDefaultAgentServer(ctx)
-	if err != nil {
-		return methods.ACPNavAgentServersState{}, err
-	}
-	defaultAgentServerPinned, err := s.agentServerStore.GetDefaultAgentServerPinned(ctx)
-	if err != nil {
-		return methods.ACPNavAgentServersState{}, err
-	}
-	return methods.ACPNavAgentServersState{
-		AgentServers:             agentServers,
-		DefaultAgentServer:       defaultAgentServer,
-		DefaultAgentServerPinned: defaultAgentServerPinned,
-	}, nil
+	return s.ListAgentServers(ctx, nil, nil)
 }
 
 func (s *Server) RecordInstalledRegistryAgentServer(ctx context.Context, name string, cfg methods.ACPAgentServerConfig) error {
@@ -252,11 +240,7 @@ func (s *Server) SetFileOpener(ctx context.Context, req *methods.ACPNavSetFileOp
 	if err := s.store.SetFileOpener(ctx, req.FileOpener); err != nil {
 		return methods.ACPNavFileOpenerState{}, err
 	}
-	fileOpener, err := s.store.GetFileOpener(ctx)
-	if err != nil {
-		return methods.ACPNavFileOpenerState{}, err
-	}
-	return methods.ACPNavFileOpenerState{FileOpener: fileOpener}, nil
+	return s.GetFileOpener(ctx, nil, nil)
 }
 
 func (s *Server) GetGithubColorMode(ctx context.Context, _ *methods.ACPNavGetGithubColorModeParams, _ *glsp.Context) (methods.ACPNavGithubColorModeState, error) {
@@ -277,11 +261,7 @@ func (s *Server) SetGithubColorMode(ctx context.Context, req *methods.ACPNavSetG
 	if err := s.store.SetGithubColorMode(ctx, req.ColorMode); err != nil {
 		return methods.ACPNavGithubColorModeState{}, err
 	}
-	mode, err := s.store.GetGithubColorMode(ctx)
-	if err != nil {
-		return methods.ACPNavGithubColorModeState{}, err
-	}
-	return methods.ACPNavGithubColorModeState{ColorMode: mode}, nil
+	return s.GetGithubColorMode(ctx, nil, nil)
 }
 
 func (s *Server) GetWorktreeBranchPrefix(ctx context.Context, _ *methods.ACPNavGetWorktreeBranchPrefixParams, _ *glsp.Context) (methods.ACPNavWorktreeBranchPrefixState, error) {
@@ -302,11 +282,7 @@ func (s *Server) SetWorktreeBranchPrefix(ctx context.Context, req *methods.ACPNa
 	if err := s.store.SetWorktreeBranchPrefix(ctx, req.Prefix); err != nil {
 		return methods.ACPNavWorktreeBranchPrefixState{}, err
 	}
-	prefix, err := s.store.GetWorktreeBranchPrefix(ctx)
-	if err != nil {
-		return methods.ACPNavWorktreeBranchPrefixState{}, err
-	}
-	return methods.ACPNavWorktreeBranchPrefixState{Prefix: prefix}, nil
+	return s.GetWorktreeBranchPrefix(ctx, nil, nil)
 }
 
 func (s *Server) GetKeybindings(ctx context.Context, _ *methods.ACPNavGetKeybindingsParams, _ *glsp.Context) (methods.ACPNavKeybindingsState, error) {
@@ -327,11 +303,7 @@ func (s *Server) SetKeybindings(ctx context.Context, req *methods.ACPNavSetKeybi
 	if err := s.store.SetKeybindings(ctx, req.Keybindings); err != nil {
 		return methods.ACPNavKeybindingsState{}, err
 	}
-	keybindings, err := s.store.GetKeybindings(ctx)
-	if err != nil {
-		return methods.ACPNavKeybindingsState{}, err
-	}
-	return methods.ACPNavKeybindingsState{Keybindings: keybindings}, nil
+	return s.GetKeybindings(ctx, nil, nil)
 }
 
 func (s *Server) UpsertProject(ctx context.Context, req *methods.ACPNavUpsertProjectParams, gCtx *glsp.Context) (methods.ACPNavProject, error) {
@@ -343,7 +315,7 @@ func (s *Server) UpsertProject(ctx context.Context, req *methods.ACPNavUpsertPro
 		return methods.ACPNavProject{}, err
 	}
 	s.notifyProjectsChanged()
-	s.notifyDidChange(ctx, gCtx)
+	s.NotifyDidChange(ctx, gCtx)
 	return project, nil
 }
 
@@ -354,12 +326,7 @@ func (s *Server) SetProjectCollapsed(ctx context.Context, req *methods.ACPNavSet
 	if err := s.store.SetProjectCollapsed(ctx, req.Path, req.Collapsed); err != nil {
 		return methods.ACPNavState{}, err
 	}
-	state, err := s.listWithLiveStatus(ctx)
-	if err != nil {
-		return methods.ACPNavState{}, err
-	}
-	s.notifyState(ctx, gCtx, state)
-	return state, nil
+	return s.notifyCurrentState(ctx, gCtx)
 }
 
 func (s *Server) RenameProject(ctx context.Context, req *methods.ACPNavRenameProjectParams, gCtx *glsp.Context) (methods.ACPNavState, error) {
@@ -369,12 +336,7 @@ func (s *Server) RenameProject(ctx context.Context, req *methods.ACPNavRenamePro
 	if err := s.store.RenameProject(ctx, req.Path, req.Name); err != nil {
 		return methods.ACPNavState{}, err
 	}
-	state, err := s.listWithLiveStatus(ctx)
-	if err != nil {
-		return methods.ACPNavState{}, err
-	}
-	s.notifyState(ctx, gCtx, state)
-	return state, nil
+	return s.notifyCurrentState(ctx, gCtx)
 }
 
 func (s *Server) ReorderProjects(ctx context.Context, req *methods.ACPNavReorderProjectsParams, gCtx *glsp.Context) (methods.ACPNavState, error) {
@@ -384,12 +346,7 @@ func (s *Server) ReorderProjects(ctx context.Context, req *methods.ACPNavReorder
 	if err := s.store.ReorderProjects(ctx, req.Paths); err != nil {
 		return methods.ACPNavState{}, err
 	}
-	state, err := s.listWithLiveStatus(ctx)
-	if err != nil {
-		return methods.ACPNavState{}, err
-	}
-	s.notifyState(ctx, gCtx, state)
-	return state, nil
+	return s.notifyCurrentState(ctx, gCtx)
 }
 
 func (s *Server) ReorderWorktrees(ctx context.Context, req *methods.ACPNavReorderWorktreesParams, gCtx *glsp.Context) (methods.ACPNavState, error) {
@@ -399,12 +356,7 @@ func (s *Server) ReorderWorktrees(ctx context.Context, req *methods.ACPNavReorde
 	if err := s.store.ReorderWorktrees(ctx, req.ParentPath, req.Paths); err != nil {
 		return methods.ACPNavState{}, err
 	}
-	state, err := s.listWithLiveStatus(ctx)
-	if err != nil {
-		return methods.ACPNavState{}, err
-	}
-	s.notifyState(ctx, gCtx, state)
-	return state, nil
+	return s.notifyCurrentState(ctx, gCtx)
 }
 
 func (s *Server) GetProjectSettings(ctx context.Context, req *methods.ACPNavGetProjectSettingsParams, _ *glsp.Context) (methods.ACPNavProjectSettingsState, error) {
@@ -426,7 +378,7 @@ func (s *Server) SetProjectSettings(ctx context.Context, req *methods.ACPNavSetP
 	if err != nil {
 		return methods.ACPNavProjectSettingsState{}, err
 	}
-	s.notifyDidChange(ctx, gCtx)
+	s.NotifyDidChange(ctx, gCtx)
 	return methods.ACPNavProjectSettingsState{Settings: settings}, nil
 }
 
@@ -471,7 +423,7 @@ func (s *Server) createWorktree(ctx context.Context, req *methods.ACPNavCreateWo
 	if !pathExists(project.Path) {
 		return methods.ACPNavProject{}, fmt.Errorf("created worktree path does not exist: %s", project.Path)
 	}
-	s.notifyDidChange(ctx, gCtx)
+	s.NotifyDidChange(ctx, gCtx)
 	return project, nil
 }
 
@@ -483,12 +435,7 @@ func (s *Server) RemoveProject(ctx context.Context, req *methods.ACPNavRemovePro
 		return methods.ACPNavState{}, err
 	}
 	s.notifyProjectsChanged()
-	state, err := s.listWithLiveStatus(ctx)
-	if err != nil {
-		return methods.ACPNavState{}, err
-	}
-	s.notifyState(ctx, gCtx, state)
-	return state, nil
+	return s.notifyCurrentState(ctx, gCtx)
 }
 
 func (s *Server) RemoveWorktree(ctx context.Context, req *methods.ACPNavRemoveWorktreeParams, gCtx *glsp.Context) (methods.ACPNavState, error) {
@@ -499,12 +446,7 @@ func (s *Server) RemoveWorktree(ctx context.Context, req *methods.ACPNavRemoveWo
 		return methods.ACPNavState{}, err
 	}
 	s.notifyProjectsChanged()
-	state, err := s.listWithLiveStatus(ctx)
-	if err != nil {
-		return methods.ACPNavState{}, err
-	}
-	s.notifyState(ctx, gCtx, state)
-	return state, nil
+	return s.notifyCurrentState(ctx, gCtx)
 }
 
 func (s *Server) UpsertConversation(ctx context.Context, req *methods.ACPNavUpsertConversationParams, gCtx *glsp.Context) (methods.ACPNavState, error) {
@@ -514,12 +456,7 @@ func (s *Server) UpsertConversation(ctx context.Context, req *methods.ACPNavUpse
 	if err := s.store.UpsertConversation(ctx, req.Conversation); err != nil {
 		return methods.ACPNavState{}, err
 	}
-	state, err := s.listWithLiveStatus(ctx)
-	if err != nil {
-		return methods.ACPNavState{}, err
-	}
-	s.notifyState(ctx, gCtx, state)
-	return state, nil
+	return s.notifyCurrentState(ctx, gCtx)
 }
 
 func (s *Server) PrepareConversationHandoff(ctx context.Context, req *methods.ACPNavPrepareConversationHandoffParams, _ *glsp.Context) (methods.ACPNavConversationHandoffOutput, error) {
@@ -527,16 +464,6 @@ func (s *Server) PrepareConversationHandoff(ctx context.Context, req *methods.AC
 		return methods.ACPNavConversationHandoffOutput{}, sql.ErrConnDone
 	}
 	if err := s.store.PrepareConversationHandoff(ctx, *req); err != nil {
-		return methods.ACPNavConversationHandoffOutput{}, err
-	}
-	return methods.ACPNavConversationHandoffOutput{}, nil
-}
-
-func (s *Server) AbortConversationHandoff(ctx context.Context, req *methods.ACPNavAbortConversationHandoffParams, _ *glsp.Context) (methods.ACPNavConversationHandoffOutput, error) {
-	if s.store == nil {
-		return methods.ACPNavConversationHandoffOutput{}, sql.ErrConnDone
-	}
-	if err := s.store.AbortConversationHandoff(ctx, req.HandoffID); err != nil {
 		return methods.ACPNavConversationHandoffOutput{}, err
 	}
 	return methods.ACPNavConversationHandoffOutput{}, nil
@@ -560,12 +487,8 @@ func (s *Server) BindConversationSession(ctx context.Context, gCtx *glsp.Context
 	if err := s.store.BindConversationSession(ctx, conversationID, agentServer, sessionID, cwd); err != nil {
 		return err
 	}
-	state, err := s.listWithLiveStatus(ctx)
-	if err != nil {
-		return err
-	}
-	s.notifyState(ctx, gCtx, state)
-	return nil
+	_, err := s.notifyCurrentState(ctx, gCtx)
+	return err
 }
 
 // UpdateConversationTitle persists an agent-generated title without changing
@@ -574,16 +497,16 @@ func (s *Server) UpdateConversationTitle(ctx context.Context, gCtx *glsp.Context
 	if s.store == nil {
 		return sql.ErrConnDone
 	}
+	if s.ownedProjections.Load() {
+		// Agent title changes now commit with the original v2 frame.
+		return nil
+	}
 	changed, err := s.store.UpdateConversationTitle(ctx, agentServer, sessionID, title)
 	if err != nil || !changed {
 		return err
 	}
-	state, err := s.listWithLiveStatus(ctx)
-	if err != nil {
-		return err
-	}
-	s.notifyState(ctx, gCtx, state)
-	return nil
+	_, err = s.notifyCurrentState(ctx, gCtx)
+	return err
 }
 
 // BindConversationSessionHandoff atomically commits the frozen source leg and
@@ -615,12 +538,7 @@ func (s *Server) RestoreConversation(ctx context.Context, req *methods.ACPNavRes
 	if err := s.store.RestoreConversation(ctx, req.Conversation); err != nil {
 		return methods.ACPNavState{}, err
 	}
-	state, err := s.listWithLiveStatus(ctx)
-	if err != nil {
-		return methods.ACPNavState{}, err
-	}
-	s.notifyState(ctx, gCtx, state)
-	return state, nil
+	return s.notifyCurrentState(ctx, gCtx)
 }
 
 func (s *Server) ArchiveConversation(ctx context.Context, req *methods.ACPNavArchiveConversationParams, gCtx *glsp.Context) (methods.ACPNavState, error) {
@@ -664,128 +582,7 @@ func (s *Server) RenameConversation(ctx context.Context, req *methods.ACPNavRena
 	if err := s.store.RenameConversation(ctx, req.ConversationID, req.Nickname, req.Title); err != nil {
 		return methods.ACPNavState{}, err
 	}
-	state, err := s.listWithLiveStatus(ctx)
-	if err != nil {
-		return methods.ACPNavState{}, err
-	}
-	s.notifyState(ctx, gCtx, state)
-	return state, nil
-}
-
-func (s *Server) SetConversationViewState(ctx context.Context, req *methods.ACPNavSetConversationViewStateParams, gCtx *glsp.Context) (methods.ACPNavState, error) {
-	if s.store == nil {
-		return methods.ACPNavState{}, sql.ErrConnDone
-	}
-	origin := methods.ClientOriginFromContext(ctx)
-	key, hasKey := liveStatusKey(req.AgentServer, req.SessionID)
-	if !hasKey && !req.Reset {
-		return s.listWithLiveStatus(ctx)
-	}
-
-	// Resolved before taking s.mu: it reads the database. Best-effort: a
-	// failed lookup must not stop the conversation itself being marked viewed.
-	var descendantKeys []string
-	if hasKey && req.Active {
-		var err error
-		if descendantKeys, err = s.descendantLiveStatusKeys(ctx, key); err != nil {
-			slog.WarnContext(ctx, "acpnav: resolving descendant conversations failed", "error", err)
-		}
-	}
-
-	statusChanged := false
-	s.mu.Lock()
-	if req.Reset {
-		delete(s.activeSessions, origin)
-	}
-	if hasKey {
-		if req.Active {
-			if s.activeSessions[origin] == nil {
-				s.activeSessions[origin] = map[string]bool{}
-			}
-			s.activeSessions[origin][key] = true
-			status := s.liveStatuses[key]
-			if status.Unread {
-				status.Unread = false
-				statusChanged = true
-				s.setLiveStatusLocked(key, status)
-			}
-			// Viewing a parent also reads its spawned descendants' completed
-			// turns. Ones still needing input keep their state.
-			for _, descendantKey := range descendantKeys {
-				status, ok := s.liveStatuses[descendantKey]
-				if !ok || !status.Unread || status.WaitingForUser {
-					continue
-				}
-				status.Unread = false
-				statusChanged = true
-				s.setLiveStatusLocked(descendantKey, status)
-			}
-		} else {
-			delete(s.activeSessions[origin], key)
-			if len(s.activeSessions[origin]) == 0 {
-				delete(s.activeSessions, origin)
-			}
-		}
-	}
-	s.mu.Unlock()
-
-	state, err := s.listWithLiveStatus(ctx)
-	if err != nil {
-		return methods.ACPNavState{}, err
-	}
-	if statusChanged {
-		s.notifyState(ctx, gCtx, state)
-	}
-	return state, nil
-}
-
-// descendantLiveStatusKeys returns the live status keys of every conversation
-// that renders as a sub-agent of the conversation bound to key: descended via
-// control-state ParentID links and in the same sidebar group (see
-// sidebarGroup). The walk continues through descendants in other groups, so
-// same-group conversations below them still count, matching the archive
-// cascade. Cycle-safe.
-func (s *Server) descendantLiveStatusKeys(ctx context.Context, key string) ([]string, error) {
-	state, err := s.store.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	children := map[string][]methods.ACPNavConversation{}
-	var roots []methods.ACPNavConversation
-	for _, conversation := range state.Conversations {
-		if conversationKey, ok := liveStatusKey(conversation.AgentServer, conversation.SessionID); ok && conversationKey == key {
-			roots = append(roots, conversation)
-		}
-		if conversation.ParentID != "" && conversation.ParentID != conversation.ID {
-			children[conversation.ParentID] = append(children[conversation.ParentID], conversation)
-		}
-	}
-	var keys []string
-	added := map[string]bool{key: true}
-	for _, root := range roots {
-		rootGroup := sidebarGroup(root.WorkspacePath, root.Cwd)
-		seen := map[string]bool{root.ID: true}
-		queue := []string{root.ID}
-		for len(queue) > 0 {
-			id := queue[0]
-			queue = queue[1:]
-			for _, child := range children[id] {
-				if seen[child.ID] {
-					continue
-				}
-				seen[child.ID] = true
-				queue = append(queue, child.ID)
-				if sidebarGroup(child.WorkspacePath, child.Cwd) != rootGroup {
-					continue
-				}
-				if childKey, ok := liveStatusKey(child.AgentServer, child.SessionID); ok && !added[childKey] {
-					added[childKey] = true
-					keys = append(keys, childKey)
-				}
-			}
-		}
-	}
-	return keys, nil
+	return s.notifyCurrentState(ctx, gCtx)
 }
 
 type ConversationLiveStatusPatch struct {
@@ -810,44 +607,19 @@ func (s *Server) SetConversationLiveStatus(
 	}
 	changed := s.applyConversationLiveStatus(agentServer, sessionID, patch)
 	if changed {
-		s.notifyDidChange(ctx, gCtx)
+		s.NotifyDidChange(ctx, gCtx)
 	}
 	return nil
 }
 
 func (s *Server) CompletePrompt(ctx context.Context, gCtx *glsp.Context, agentServer string, sessionID string) error {
-	key, ok := liveStatusKey(agentServer, sessionID)
-	if !ok {
+	if strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
-	s.mu.Lock()
-	active := s.sessionActiveLocked(key)
-	s.mu.Unlock()
 	return s.SetConversationLiveStatus(ctx, gCtx, agentServer, sessionID, ConversationLiveStatusPatch{
 		Working: Bool(false),
-		Unread:  Bool(!active),
+		Unread:  Bool(true),
 	})
-}
-
-// ClearClientViewState forgets every conversation a client connection reported
-// as viewed. Called when a remote client disconnects so its view-state entries
-// stop suppressing unread marks. Purely bookkeeping: no visible status changes,
-// so nothing is notified.
-func (s *Server) ClearClientViewState(originID string) {
-	s.mu.Lock()
-	delete(s.activeSessions, originID)
-	s.mu.Unlock()
-}
-
-// sessionActiveLocked reports whether any client connection is viewing the
-// conversation. Callers must hold s.mu.
-func (s *Server) sessionActiveLocked(key string) bool {
-	for _, sessions := range s.activeSessions {
-		if sessions[key] {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Server) ClearAgentServerInFlightStatus(ctx context.Context, gCtx *glsp.Context, agentServer string) error {
@@ -873,7 +645,7 @@ func (s *Server) ClearAgentServerInFlightStatus(ctx context.Context, gCtx *glsp.
 	s.mu.Unlock()
 
 	if changed {
-		s.notifyDidChange(ctx, gCtx)
+		s.NotifyDidChange(ctx, gCtx)
 	}
 	return nil
 }
@@ -919,6 +691,11 @@ func (s *Server) listWithLiveStatus(ctx context.Context) (methods.ACPNavState, e
 		return methods.ACPNavState{}, err
 	}
 	state = s.overlayLiveStatus(state)
+	if s.ownedProjections.Load() {
+		if err := s.ownedNavStatuses(ctx, state); err != nil {
+			return methods.ACPNavState{}, err
+		}
+	}
 	if s.stateFilter != nil {
 		state = s.stateFilter(state)
 	}
@@ -945,16 +722,24 @@ func (s *Server) overlayLiveStatus(state methods.ACPNavState) methods.ACPNavStat
 	return state
 }
 
-func (s *Server) notifyDidChange(ctx context.Context, gCtx *glsp.Context) {
+func (s *Server) notifyCurrentState(ctx context.Context, gCtx *glsp.Context) (methods.ACPNavState, error) {
+	state, err := s.listWithLiveStatus(ctx)
+	if err != nil {
+		return methods.ACPNavState{}, err
+	}
+	s.notifyState(ctx, gCtx, state)
+	return state, nil
+}
+
+// NotifyDidChange pushes the current navigation state to connected clients.
+func (s *Server) NotifyDidChange(ctx context.Context, gCtx *glsp.Context) {
 	if gCtx == nil {
 		return
 	}
-	state, err := s.listWithLiveStatus(ctx)
+	_, err := s.notifyCurrentState(ctx, gCtx)
 	if err != nil {
 		slog.Debug("acpnav: failed to list state for didChange notification", "error", err)
-		return
 	}
-	s.notifyState(ctx, gCtx, state)
 }
 
 func (s *Server) notifyState(ctx context.Context, gCtx *glsp.Context, state methods.ACPNavState) {
@@ -978,12 +763,6 @@ func liveStatusKey(agentServer, sessionID string) (string, bool) {
 
 func liveStatusIsEmpty(status methods.ACPNavConversationLiveStatus) bool {
 	return !status.Working && !status.WaitingForUser && !status.Unread
-}
-
-// NotifyDidChange pushes the current navigation state to every client, for
-// callers whose change did not already notify (DeleteConversation does not).
-func (s *Server) NotifyDidChange(ctx context.Context, gCtx *glsp.Context) {
-	s.notifyDidChange(ctx, gCtx)
 }
 
 func (s *Server) DeleteConversation(ctx context.Context, req *methods.ACPNavDeleteConversationParams, _ *glsp.Context) (methods.ACPNavState, error) {

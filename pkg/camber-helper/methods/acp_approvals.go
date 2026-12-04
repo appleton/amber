@@ -2,24 +2,9 @@ package methods
 
 import "encoding/json"
 
-// Approvals: helper-owned pending-approval state. Agent-initiated permission
-// prompts and elicitations are registered in the helper's approval store and
-// pushed to every surface as STATE (idempotent set), instead of being raced
-// as first-response-wins RPC broadcasts. Surfaces answer via the respond
-// method; the first valid answer wins atomically and the shrunken set is
-// pushed to everyone, so a prompt can never linger as a stale card on a
-// surface that lost the race.
-const (
-	// ACPApprovalsDidChangeMethod notifies every surface of the full pending
-	// approval set whenever it changes. Also the shape returned by list.
-	ACPApprovalsDidChangeMethod = acpMethodPrefix + "approvals/didChange"
-	// ACPApprovalsRespondMethod answers one pending approval. First valid
-	// answer wins; later answers get OutcomeAlreadyResolved.
-	ACPApprovalsRespondMethod = acpMethodPrefix + "approvals/respond"
-	// ACPApprovalsListMethod returns the current pending set; surfaces pull it
-	// at boot and after a reconnect, and rely on didChange pushes in between.
-	ACPApprovalsListMethod = acpMethodPrefix + "approvals/list"
-)
+// The notification hub blocks the legacy pending-set broadcast. Surfaces read
+// pending approvals from their authorized conversation streams and overview.
+const ACPApprovalsDidChangeMethod = acpMethodPrefix + "approvals/didChange"
 
 // Approval kinds.
 const (

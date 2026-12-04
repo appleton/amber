@@ -2,8 +2,6 @@ package handler
 
 import (
 	"fmt"
-	"reflect"
-	"time"
 
 	"github.com/mitchellh/mapstructure"
 	pkgerrors "github.com/pkg/errors"
@@ -23,20 +21,12 @@ type ClientCapabilitiesConfig struct {
 }
 
 // Config is the configuration that can be specified in initialize calls.
-// See ConfigChange for fields that can be updated via the workspace/didChangeConfiguration
-// calls.
 type Config struct {
 	AssistantHost        string                                `json:"assistantHost"`
 	AssistantEnvironment string                                `json:"assistantEnvironment"`
 	ClientCapabilities   ClientCapabilitiesConfig              `json:"clientCapabilities,omitempty"`
 	SessionID            string                                `json:"sessionId"`
 	ACPAgentServers      map[string]acpproxy.AgentServerConfig `json:"agentServers,omitempty"`
-}
-
-// ConfigChange are the fields in Config that can be dynamically updated.
-// nil means no change. We use zero values to unset fields
-type ConfigChange struct {
-	ACPAgentServers *map[string]acpproxy.AgentServerConfig `json:"agentServers,omitempty"`
 }
 
 func fromInitializationOptions(initOptions any) (*Config, error) {
@@ -57,40 +47,11 @@ func fromInitializationOptions(initOptions any) (*Config, error) {
 	return &conf, nil
 }
 
-func updateConfig(configChange any, c *Config) error {
-	change := ConfigChange{}
-	err := decodeConfig(configChange, &change)
-	if err != nil {
-		return fmt.Errorf("failed to decode Config: %w", err)
-	}
-
-	if change.ACPAgentServers != nil {
-		c.ACPAgentServers = *change.ACPAgentServers
-	}
-
-	return nil
-}
-
 func decodeConfig(input any, targetPtr any) error {
 	config := &mapstructure.DecoderConfig{
 		Result:               targetPtr,
 		TagName:              "json",
 		IgnoreUntaggedFields: true,
-		DecodeHook: mapstructure.ComposeDecodeHookFunc(
-			mapstructure.StringToTimeHookFunc(time.RFC3339),
-			func(f reflect.Kind, t reflect.Kind, data interface{}) (interface{}, error) {
-				if f != reflect.String || t != reflect.Struct {
-					return data, nil
-				}
-				if reflect.TypeOf(time.Time{}) != reflect.TypeOf(data) {
-					return data, nil
-				}
-				parsedTime, err := time.Parse(time.RFC3339, data.(string))
-				if err != nil {
-					return nil, err
-				}
-				return parsedTime, nil
-			}),
 	}
 
 	dec, err := mapstructure.NewDecoder(config)

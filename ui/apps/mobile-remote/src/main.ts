@@ -10,7 +10,6 @@ import {
   deviceTokenHandoffHash,
   recoverSession,
   RemoteHost,
-  type StaleSession,
 } from "@camber/remote-client";
 import { mount } from "svelte";
 
@@ -97,9 +96,8 @@ async function mountApp() {
     homeDirectory: "",
   };
 
-  // Registered by MobileShell once mounted; re-syncs the conversation list
-  // and force-reloads sessions whose live stream could not be resumed.
-  let resyncShell: ((staleSessions?: StaleSession[]) => void) | null = null;
+  // Refresh the conversation list after the authenticated socket reconnects.
+  let resyncShell: (() => void) | null = null;
   // Registered by MobileShell once mounted; pushes the file viewer page when
   // the shared UI asks the host to open a file (chips, tool cards, links).
   let openFileInShell: ((path: string, line?: number) => void) | null = null;
@@ -135,7 +133,13 @@ async function mountApp() {
     .catch(() => {});
 
   const connectionPill = createConnectionPill();
+  let mounted = false;
   const host = new RemoteHost({
+    onConversationStoreChanged: () => window.location.reload(),
+    onConversationCompatibilityError: (error) => {
+      if (mounted) window.location.reload();
+      else target!.textContent = error.message;
+    },
     onStatusChange: (status) => {
       connectionPill(status);
       hostStatus.connected = status === "open";
@@ -149,12 +153,7 @@ async function mountApp() {
       // drops us into the boot path, which lands on the pairing screen.
       window.location.reload();
     },
-    onReconnected: (staleSessions) => {
-      resyncShell?.(staleSessions);
-    },
-    onStaleSessions: (staleSessions) => {
-      resyncShell?.(staleSessions);
-    },
+    onReconnected: () => resyncShell?.(),
   });
 
   // Appearance is a mobile-local setting (see settings.ts): persist it here
@@ -178,9 +177,17 @@ async function mountApp() {
   });
 
   await init();
+  let conversationCapability;
+  try {
+    conversationCapability = await host.getConversationCapability();
+  } catch {
+    // The compatibility handler has already shown the helper's update message.
+    return;
+  }
   mount(MobilePanel, {
     target: target!,
     props: {
+      conversationCapability,
       rpcHostRequestHandler: host.handleHostRequest,
       rpcWebViewResponseHandler: host.webviewResponseHandler,
       webviewRpcListener: host.webviewRpcListener,
@@ -191,7 +198,7 @@ async function mountApp() {
         theme: themePreference,
         onThemeChange: applyThemePreference,
       },
-      registerResync: (resync: (staleSessions?: StaleSession[]) => void) => {
+      registerResync: (resync: () => void) => {
         resyncShell = resync;
       },
       registerOpenFile: (open: (path: string, line?: number) => void) => {
@@ -199,6 +206,7 @@ async function mountApp() {
       },
     },
   });
+  mounted = true;
 }
 
 void (async () => {

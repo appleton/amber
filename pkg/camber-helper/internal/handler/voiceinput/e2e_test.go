@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,9 @@ import (
 // PCM16 WAV (e.g. produced by `say -o f.wav --file-format=WAVE
 // --data-format=LEI16@16000 "hello"`).
 func TestEndToEndTranscription(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip(linuxUnavailableReason)
+	}
 	audioPath := os.Getenv("CAMBER_VOICE_INPUT_E2E_AUDIO")
 	if audioPath == "" {
 		t.Skip("set CAMBER_VOICE_INPUT_E2E_AUDIO to a 16 kHz mono WAV to run")

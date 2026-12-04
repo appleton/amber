@@ -62,6 +62,20 @@ describe("desktop external links", () => {
     },
   );
 
+  it.each([
+    ["href", null],
+    ["xlink:href", "http://www.w3.org/1999/xlink"],
+  ] as const)("blocks native navigation from SVG anchors using %s", (attribute, namespace) => {
+    cleanup = installExternalLinkHandler(openExternal);
+    const anchor = document.createElementNS("http://www.w3.org/2000/svg", "a");
+    anchor.setAttributeNS(namespace, attribute, "https://example.org/guide");
+    document.body.append(anchor);
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    anchor.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
   it("leaves previously handled clicks alone", () => {
     const prevent = (event: MouseEvent) => event.preventDefault();
     document.addEventListener("click", prevent, { capture: true });

@@ -139,76 +139,6 @@ export async function camberGithubPrUrl(params: GitHubPRUrlParams): Promise<GitH
   return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/github/prUrl"), params);
 }
 
-// --- Approvals (camber/acp/approvals/*) ---
-//
-// Hand-written bindings for the helper-owned pending-approval state
-// (pkg/camber-helper/internal/handler/approvals). Permission prompts and
-// elicitations are pushed to every surface as a reconciled set via the
-// camber/acp/approvals/didChange notification; these bindings pull the boot/
-// reconnect snapshot and answer one approval.
-
-export type ACPApprovalKind = "permission" | "elicitation";
-
-/** ACP session/request_permission content, verbatim (SDK ToolCallUpdate / PermissionOption shapes). */
-export interface ACPApprovalPermission {
-  toolCall: unknown;
-  options: unknown;
-}
-
-export interface ACPApprovalElicitation {
-  sessionId?: string;
-  mode: "form" | "url";
-  message: string;
-  elicitationId: string;
-  requestedSchema?: unknown;
-  url?: string;
-  _meta?: Record<string, unknown>;
-}
-
-/** One pending approval, identified everywhere by (agentServer, sessionId, kind, id). */
-export interface ACPApproval {
-  agentServer: string;
-  sessionId: string;
-  kind: ACPApprovalKind;
-  /** toolCallId for permissions, elicitationId for elicitations. */
-  id: string;
-  permission?: ACPApprovalPermission;
-  elicitation?: ACPApprovalElicitation;
-  createdAt?: string;
-}
-
-/** didChange payload and list output: the complete pending set. */
-export interface ACPApprovalsDidChangeParams {
-  pending: ACPApproval[];
-}
-
-export interface ACPApprovalsRespondParams {
-  agentServer: string;
-  sessionId: string;
-  kind: ACPApprovalKind;
-  id: string;
-  optionId?: string;
-  overrideRules?: string[];
-  action?: "accept" | "decline" | "cancel";
-  content?: Record<string, unknown>;
-}
-
-export type ACPApprovalRespondOutcome = "accepted" | "already_resolved" | "invalid";
-
-export interface ACPApprovalsRespondOutput {
-  outcome: ACPApprovalRespondOutcome;
-}
-
-export async function camberAcpApprovalsList(): Promise<ACPApprovalsDidChangeParams> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/acp/approvals/list"), {});
-}
-
-export async function camberAcpApprovalsRespond(
-  params: ACPApprovalsRespondParams,
-): Promise<ACPApprovalsRespondOutput> {
-  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/acp/approvals/respond"), params);
-}
-
 export interface GitHubLinksParams {
   path: string;
 }
@@ -364,26 +294,6 @@ export async function camberVoiceInputTranscribe(
   params: VoiceInputTranscribeParams,
 ): Promise<VoiceInputTranscribeResult> {
   return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/voiceInput/transcribe"), params);
-}
-
-// --- Conversation view state (camber/acpNav/setConversationViewState) ---
-//
-// Hand-written variant of the generated binding: the generated schema lags
-// the helper's `reset` field, which drops every view-state entry this client
-// connection reported before applying the update (sent on the first report
-// after a webview boot).
-
-export interface ConversationViewStateParams {
-  agentServer: string;
-  sessionId: string;
-  active: boolean;
-  reset?: boolean;
-}
-
-export async function camberAcpNavReportConversationViewState(
-  params: ConversationViewStateParams,
-): Promise<void> {
-  await runtime.jsonrpcCall(toJsonrpcMethod("/camber/acpNav/setConversationViewState"), params);
 }
 
 // --- Remote access administration (camber/remoteAccess/*) ---

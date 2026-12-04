@@ -9,7 +9,9 @@ import {
   isDirectoryListing,
   isFileWrite,
 } from "./components/shared/toolPaths";
+import { handoffContextText } from "./features/session/handoffContext";
 import { hostContextBlock } from "./features/session/hostContext";
+import { EMPTY_ACP_SESSION_METADATA } from "./features/session/SessionMetadata";
 import {
   USER_MESSAGE_END_BOUNDARY,
   USER_MESSAGE_START_BOUNDARY,
@@ -20,6 +22,98 @@ import {
   TurnMaterializer,
   type SessionEvent,
 } from "./TurnMaterializer";
+
+describe("Codex adapter warnings", () => {
+  const prefix = "Warning: Falling back from WebSockets to HTTPS transport. ";
+  const warnings = [
+    prefix + "request timed out",
+    prefix + "stream disconnected before completion: Network is unreachable (os error 51)",
+    "Warning: This session was recorded with model `saved` but is resuming with `other`. Consider switching back to `saved` as it may affect Codex performance.",
+    "Config warning: configuration option ignored\n\nSelect another option.",
+  ] as const;
+  it.each(warnings)("isolates %s from the next anonymous reply", (text) => {
+    const m = new TurnMaterializer("complete", "codex-acp");
+    m.apply(textChunk("agent_message_chunk", text + "\n\n"));
+    m.apply(textChunk("agent_message_chunk", "Here is the reply."));
+    expect(m.events).toMatchObject([
+      { eventKind: "agent_notice", text: text + "\n\n" },
+      { eventKind: "agent_message", content: [{ text: "Here is the reply." }] },
+    ]);
+  });
+
+  it.each([
+    ["claude-acp", "", warnings[0], null],
+    ["codex-acp", "", warnings[0], "model-item"],
+    ["codex-acp", "", "The log says Warning: retrying", null],
+    ["codex-acp", "The log says ", warnings[0], null],
+    ["codex-acp", "", "Reconnecting...", null],
+    ["codex-acp", "", "Warning: retrying\n\nHere is my answer.", null],
+  ] as const)("preserves prose from %s (%s%s, id %s)", (server, before, text, id) => {
+    const m = new TurnMaterializer("complete", server);
+    if (before) m.apply(textChunk("agent_message_chunk", before, id));
+    m.apply(textChunk("agent_message_chunk", text, id));
+    expect(m.events).toMatchObject([
+      { eventKind: "agent_message", content: [{ text: before + text }] },
+    ]);
+  });
+
+  it.each([
+    "Warning: ",
+    "Warning: this migration deletes drafts.\n\n",
+    "Config warning: review these settings.",
+  ])("retains anonymous prose in handoff: %s", (opening) => {
+    const m = new TurnMaterializer("complete", "codex-acp");
+    m.apply(textChunk("agent_message_chunk", opening));
+    m.apply(textChunk("agent_message_chunk", "Check the backup."));
+    expect(m.events).toMatchObject([
+      { eventKind: "agent_message", content: [{ text: opening + "Check the backup." }] },
+    ]);
+    expect(
+      handoffContextText(
+        {
+          agentServer: "codex-acp",
+          sessionId: "s",
+          cwd: "/",
+          events: m.events,
+          plan: m.plan,
+          metadata: EMPTY_ACP_SESSION_METADATA,
+        },
+        "b",
+      ),
+    ).toContain(opening + "Check the backup.");
+  });
+  it("recognizes the transport fallback on the codex server alias", () => {
+    const m = new TurnMaterializer("complete", "codex");
+    m.apply(textChunk("agent_message_chunk", warnings[0]));
+    expect(m.events[0]?.eventKind).toBe("agent_notice");
+  });
+
+  it("keeps turn indexes and named continuations identical after prepend", () => {
+    const prefixPage = new TurnMaterializer("page", "codex-acp");
+    const suffix = new TurnMaterializer("page", "codex-acp");
+    const full = new TurnMaterializer("complete", "codex-acp");
+    const applyTurn = (m: TurnMaterializer, updates: SessionUpdate[]) => {
+      m.startTurn("start");
+      for (const update of updates) m.apply(update);
+      m.completeOpenToolCalls("end");
+    };
+    const first = [textChunk("agent_message_chunk", "Earlier", "item")];
+    const second = [
+      textChunk("agent_message_chunk", warnings[0]),
+      textChunk("agent_message_chunk", warnings[1]),
+      textChunk("agent_message_chunk", " continuation", "item"),
+      textChunk("agent_message_chunk", "Final reply", "final"),
+    ];
+    applyTurn(prefixPage, first);
+    applyTurn(suffix, second);
+    applyTurn(full, first);
+    applyTurn(full, second);
+    expect(suffix.prependFromSources(prefixPage).next().done).toBe(true);
+    expect(suffix.events).toEqual(full.events);
+    expect(suffix.turns).toEqual(full.turns);
+    expect(full.turns[1]).toMatchObject({ startIndex: 1, endIndex: 3 });
+  });
+});
 
 describe("Transcript compaction", () => {
   it("keeps streamed summary blocks in one row at the compaction boundary", () => {
@@ -72,6 +166,156 @@ describe("Transcript compaction", () => {
     expect(materializer.events).toMatchObject([{ summary: [] }]);
   });
 });
+
+it.each(["user_message_chunk", "agent_message_chunk", "agent_thought_chunk"] as const)(
+  "re-reads consecutive %s chunks from their source positions when the original row arrives",
+  (kind) => {
+    const full = new TurnMaterializer();
+    const prefix = new TurnMaterializer();
+    const partial = new TurnMaterializer();
+    partial.discardBoundaryEvents();
+    const start = textChunk(kind, "start", "same");
+    prefix.apply(start);
+    full.apply(start);
+    const body =
+      kind === "user_message_chunk"
+        ? USER_MESSAGE_START_BOUNDARY + "continued" + USER_MESSAGE_END_BOUNDARY
+        : "continued";
+    const block = { type: "text" as const, text: body };
+    const update = textChunk(kind, body, "same");
+    for (const seq of [51, 52, 53]) {
+      partial.apply(update, seq);
+      full.apply(update);
+    }
+    const merge = partial.prependFromSources(prefix);
+    expect(merge.next().value).toBe(51);
+    expect(merge.next(block).value).toBe(52);
+    expect(merge.next(block).value).toBe(53);
+    expect(merge.next(block).done).toBe(true);
+    expect(partial.events).toEqual(full.events);
+  },
+);
+
+it("preserves a cancelled tool across a subsequent completed turn in paged and full histories", () => {
+  const prefix = new TurnMaterializer();
+  const full = new TurnMaterializer();
+  for (const model of [prefix, full]) {
+    model.startTurn("1");
+    model.apply(toolCall("t", "Read"));
+    model.cancelOpenToolCalls("2");
+  }
+  const tail = new TurnMaterializer();
+  tail.discardBoundaryEvents();
+  for (const model of [tail, full]) {
+    model.startTurn("3");
+    model.completeOpenToolCalls("4");
+  }
+  expect(tail.prependFromSources(prefix).next().done).toBe(true);
+  expect(tail.events).toEqual(full.events);
+  expect(full.events[0]).toMatchObject({ status: "cancelled" });
+});
+
+it("serializes cross-page message continuations and turn boundaries like full replay", () => {
+  const parent = { claudeCode: { parentToolUseId: "task", label: "old" } };
+  const earlier = (m: TurnMaterializer) => {
+    m.startTurn("1");
+    m.apply(textChunk("agent_message_chunk", "begin", "M", parent));
+    m.completeOpenToolCalls("2");
+  };
+  const later = (m: TurnMaterializer) => {
+    m.startTurn("3");
+    m.apply(textChunk("agent_message_chunk", "+next", "M", { extra: true }));
+    m.apply(imageChunk("agent_message_chunk", "img", "M"));
+    m.completeOpenToolCalls("4");
+    m.startTurn("5");
+    m.apply(textChunk("agent_thought_chunk", "different kind", "M"));
+    m.apply(
+      textChunk("agent_message_chunk", "sibling", "M", {
+        claudeCode: { parentToolUseId: "other" },
+      }),
+    );
+  };
+  const full = new TurnMaterializer();
+  earlier(full);
+  later(full);
+  const prefix = new TurnMaterializer();
+  earlier(prefix);
+  const paged = new TurnMaterializer();
+  paged.discardBoundaryEvents();
+  later(paged);
+  expect(paged.prependFromSources(prefix).next().done).toBe(true);
+  expect(paged.events).toEqual(full.events);
+  expect(paged.currentTurnStartIndex).toEqual(full.currentTurnStartIndex);
+  for (const m of [paged, full]) {
+    m.apply(textChunk("agent_message_chunk", "+live", "M", parent));
+    m.completeOpenToolCalls("6");
+  }
+  expect(JSON.parse(JSON.stringify({ events: paged.events, turns: paged.turns }))).toEqual(
+    JSON.parse(JSON.stringify({ events: full.events, turns: full.turns })),
+  );
+});
+
+it("resolves inherited parent identity in chronological order over successive prepends", () => {
+  const parent = { claudeCode: { parentToolUseId: "task" } };
+  const chunks = [
+    textChunk("agent_message_chunk", "A", "M", parent),
+    textChunk("agent_message_chunk", "B", "M"),
+    textChunk("agent_message_chunk", "C", "M", parent),
+  ];
+  const full = new TurnMaterializer();
+  const pages = chunks.map((chunk, index) => {
+    full.apply(chunk);
+    const page = new TurnMaterializer();
+    if (index > 0) page.discardBoundaryEvents();
+    page.apply(chunk);
+    return page;
+  });
+  const paged = pages[2]!;
+  expect(paged.prependFromSources(pages[1]!).next().done).toBe(true);
+  expect(paged.prependFromSources(pages[0]!).next().done).toBe(true);
+  expect(paged.events).toEqual(full.events);
+});
+
+it.each(["before prepend", "after prepend"])(
+  "replays the bounded thought and handoff when the continuation arrives %s",
+  (arrival) => {
+    const prefix = new TurnMaterializer();
+    const tail = new TurnMaterializer();
+    tail.discardBoundaryEvents();
+    const full = new TurnMaterializer();
+    for (const m of [prefix, full]) {
+      m.apply(textChunk("agent_thought_chunk", "prefix", "thought"));
+      m.apply(textChunk("agent_message_chunk", "before", "message"));
+    }
+    for (const m of [tail, full]) m.apply(textChunk("user_message_chunk", "question", "q"));
+    if (arrival === "after prepend") expect(tail.prependFromSources(prefix).next().done).toBe(true);
+    for (const m of [tail, full]) {
+      m.apply(textChunk("agent_thought_chunk", "s".repeat(65536), "thought"));
+      m.apply(imageChunk("agent_thought_chunk", "i".repeat(100000), "thought"));
+      m.apply(textChunk("agent_message_chunk", "+after", "message"));
+    }
+    if (arrival === "before prepend")
+      expect(tail.prependFromSources(prefix).next().done).toBe(true);
+    const handoff = (m: TurnMaterializer) =>
+      handoffContextText(
+        {
+          agentServer: "a",
+          sessionId: "s",
+          cwd: "/",
+          events: m.events,
+          plan: m.plan,
+          metadata: EMPTY_ACP_SESSION_METADATA,
+        },
+        "b",
+      );
+    for (const live of [false, true]) {
+      if (live)
+        for (const m of [tail, full]) m.apply(textChunk("agent_message_chunk", "+live", "message"));
+      expect(handoff(tail)).toEqual(handoff(full));
+      expect(tail.events).toEqual(full.events);
+    }
+  },
+);
 
 function textChunk(
   sessionUpdate: "user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk",
@@ -963,6 +1207,29 @@ describe("TurnMaterializer", () => {
         expect(getToolNameLabel(event)).toBe("Create");
         expect(isFileWrite(event)).toBe(true);
       }
+    });
+
+    it("applies a late live update when prepend reveals its original tool", () => {
+      const head = new TurnMaterializer();
+      head.discardBoundaryEvents();
+      head.apply({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "old",
+        title: "updated",
+        status: "in_progress",
+      });
+      head.completeOpenToolCalls();
+      const earlier = new TurnMaterializer();
+      earlier.apply({
+        sessionUpdate: "tool_call",
+        toolCallId: "old",
+        title: "original",
+        kind: "read",
+      });
+      expect(head.prependFromSources(earlier).next().done).toBe(true);
+      expect(head.events).toMatchObject([
+        { eventKind: "tool_call", title: "updated", kind: "read", status: "completed" },
+      ]);
     });
 
     it("keeps tool names across partial metadata updates", () => {

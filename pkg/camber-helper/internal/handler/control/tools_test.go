@@ -77,7 +77,7 @@ func TestAgentsAddEditRemoveCustomAgent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []any{"mine-chat"}, out["archivedConversations"])
 	assert.NotContains(t, store.state.AgentServers, "mine")
-	archived, err := s.view(ctx, "mine-chat", nil)
+	archived, err := s.view(ctx, "mine-chat")
 	require.NoError(t, err)
 	assert.True(t, archived.Archived)
 	assert.Contains(t, agent.callList(), "close:cancel")

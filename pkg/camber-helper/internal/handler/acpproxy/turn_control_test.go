@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,7 +58,7 @@ func TestNamedTurnControlCannotAffectReplacementTurn(t *testing.T) {
 
 func TestPromptDuringLoadReportsLoading(t *testing.T) {
 	h := NewHandler(dummyConfig(), nil, nil)
-	h.loadScopes[promptSessionKey{agentServer: DefaultAgentServerName, sessionID: "session"}] = "client"
+	h.loadDone[promptSessionKey{agentServer: DefaultAgentServerName, sessionID: "session"}] = make(chan struct{})
 	_, reserved := h.beginPromptInFlight(DefaultAgentServerName, "session", "prompt")
 	assert.False(t, reserved)
 	require.ErrorContains(t, h.promptBusyError(DefaultAgentServerName, "session"), "history is loading")
@@ -114,11 +115,6 @@ func TestWorkspaceReservationExcludesSessionSetupInBothDirections(t *testing.T) 
 		LoadSessionRequest:   acpsdk.LoadSessionRequest{SessionId: "loaded", Cwd: child},
 	}, gCtx)
 	require.ErrorContains(t, err, "operation in progress")
-	_, err = h.ResumeSession(ctx, &methods.ACPResumeSessionParams{
-		ACPAgentServerParams: methods.ACPAgentServerParams{AgentServer: DefaultAgentServerName},
-		ResumeSessionRequest: acpsdk.ResumeSessionRequest{SessionId: "resumed", Cwd: child},
-	}, gCtx)
-	require.ErrorContains(t, err, "operation in progress")
 	for _, cwd := range []string{workspace, child, filepath.Join(child, ".."), ""} {
 		_, err := h.beginWorkspaceSession(cwd)
 		require.ErrorContains(t, err, "operation in progress", cwd)
@@ -138,73 +134,41 @@ func TestWorkspaceReservationExcludesSessionSetupInBothDirections(t *testing.T) 
 	finishSetup()
 }
 
-type cursorEventSink struct{ fakeEventSink }
-
-func (s *cursorEventSink) Cursor(agentServer, sessionID string) SessionCursor {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return SessionCursor{Epoch: "epoch", Seq: int64(len(s.published))}
+func TestAdmissionReservesFilesystemIdentity(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "Project")
+	require.NoError(t, os.Mkdir(path, 0700))
+	alias := filepath.Join(root, "project")
+	if _, err := os.Stat(alias); err != nil {
+		t.Skip("case-sensitive volume")
+	}
+	for _, suffix := range []string{"", "Missing"} {
+		t.Run("suffix-"+suffix, func(t *testing.T) {
+			path, alias := filepath.Join(path, suffix), filepath.Join(alias, strings.ToLower(suffix))
+			h := NewHandler(dummyConfig(), nil, nil)
+			release, err := h.AdmitWorkspaceBinding(alias)
+			require.NoError(t, err)
+			_, err = h.ReserveWorkspace(t.Context(), path)
+			require.Error(t, err)
+			release()
+			done, err := h.ReserveWorkspace(t.Context(), path)
+			require.NoError(t, err)
+			defer done()
+			_, err = h.AdmitWorkspaceBinding(alias)
+			require.Error(t, err)
+			if suffix != "" {
+				require.NoError(t, os.Mkdir(path, 0700))
+				_, err = h.AdmitWorkspaceBinding(alias)
+				require.Error(t, err)
+			}
+		})
+	}
 }
 
-func TestTurnEndCursorIsFixedBeforeLaterTurnEvents(t *testing.T) {
+func TestChatSentinelDoesNotReserveAPath(t *testing.T) {
 	h := NewHandler(dummyConfig(), nil, nil)
-	sink := &cursorEventSink{}
-	h.events = sink
-	client := &acpClient{handler: h, agentServer: DefaultAgentServerName}
-	turn, reserved := h.beginPromptInFlight(DefaultAgentServerName, "session", "")
-	require.True(t, reserved)
-	assert.NotEmpty(t, turn.turnID, "UI prompts also receive a stable identity")
-	h.mu.Lock()
-	turn.eventsQueued = true
-	h.mu.Unlock()
-	client.enqueueTurnEndedForTurn("session", turn)
-	h.completeTurn(DefaultAgentServerName, "session", turn, nil, nil)
-	client.asyncNotifications.enqueue(func(context.Context, string, any) {
-		sink.PublishSessionUpdate(DefaultAgentServerName, "session", "", false, map[string]any{"later": true})
-	}, "later", nil)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	require.NoError(t, client.waitForSessionUpdates(ctx))
-	epoch, seq, ok, err := h.TurnEndCursor(ctx, DefaultAgentServerName, "session", turn.turnID)
+	release, err := h.AdmitWorkspaceBinding("CHAT", "IDE")
 	require.NoError(t, err)
-	require.True(t, ok)
-	assert.Equal(t, "epoch", epoch)
-	assert.Equal(t, int64(1), seq)
-	assert.Equal(t, int64(2), sink.Cursor(DefaultAgentServerName, "session").Seq)
-}
-
-func TestObserveTurnRetainsBoundariesAfterAnotherTurnStarts(t *testing.T) {
-	h := NewHandler(dummyConfig(), nil, nil)
-	sink := &cursorEventSink{}
-	h.events = sink
-	client := &acpClient{handler: h, agentServer: DefaultAgentServerName}
-	first, reserved := h.beginPromptInFlight(DefaultAgentServerName, "session", "ui-a")
-	require.True(t, reserved)
-	h.mu.Lock()
-	first.eventsQueued = true
-	first.startCursor = SessionCursor{Epoch: "epoch", Seq: 0}
-	h.mu.Unlock()
-	client.enqueueTurnEndedForTurn("session", first)
-	h.completeTurn(DefaultAgentServerName, "session", first, nil, nil)
-	_, reserved = h.beginPromptInFlight(DefaultAgentServerName, "session", "ui-b")
-	require.True(t, reserved)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	observed, found, err := h.ObserveTurn(ctx, DefaultAgentServerName, "session", "ui-a")
-	require.NoError(t, err)
-	require.True(t, found)
-	assert.Equal(t, "completed", observed.Status)
-	assert.True(t, observed.Finished)
-	assert.Equal(t, int64(0), observed.StartSeq)
-	assert.Equal(t, int64(1), observed.EndSeq)
-	h.mu.Lock()
-	first.cancelled = true
-	h.mu.Unlock()
-	observed, found, err = h.ObserveTurn(ctx, DefaultAgentServerName, "session", "ui-a")
-	require.NoError(t, err)
-	require.True(t, found)
-	assert.Equal(t, "cancelled", observed.Status)
-	_, found, err = h.ObserveTurn(ctx, DefaultAgentServerName, "other-session", "ui-a")
-	require.NoError(t, err)
-	assert.False(t, found)
+	defer release()
+	require.Empty(t, h.workspaceSessionCalls)
 }

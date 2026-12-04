@@ -2,7 +2,6 @@ package control
 
 import (
 	"context"
-	"encoding/json"
 	"regexp"
 	"strconv"
 	"strings"
@@ -39,45 +38,26 @@ func init() {
 	}
 	registerAction("mcp.list", RegisteredAction{
 		Summary: "List the user's MCP connectors. Environment, header and token values are redacted.",
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, _ string, g *glsp.Context) (any, error) {
-			if err := decodeActionArgs(raw, &struct{}{}); err != nil {
-				return nil, err
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, _ struct{}, _ string, g *glsp.Context) (any, error) {
 			return s.listMCPServers(ctx, g)
-		},
+		}),
 	})
 	registerAction("mcp.add", RegisteredAction{
 		Summary:     "Add an MCP connector, as the Add connector form does (non-OAuth connectors must pass a connection test first). Needs --caller-token from a conversation live in a permission-bypass mode.",
 		InputSchema: objectSchema(entry, "name"),
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, caller string, g *glsp.Context) (any, error) {
-			var a mcpServerArgs
-			if err := decodeActionArgs(raw, &a); err != nil {
-				return nil, err
-			}
-			return s.addMCPServer(ctx, a, caller, g)
-		},
+		Run:         withArgs((*Service).addMCPServer),
 	})
 	registerAction("mcp.edit", RegisteredAction{
 		Summary:     "Change an MCP connector's command, endpoint, headers, environment or authentication. Needs --caller-token from a conversation live in a permission-bypass mode.",
 		InputSchema: objectSchema(entry, "name"),
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, caller string, g *glsp.Context) (any, error) {
-			var a mcpServerArgs
-			if err := decodeActionArgs(raw, &a); err != nil {
-				return nil, err
-			}
-			return s.editMCPServer(ctx, a, caller, g)
-		},
+		Run:         withArgs((*Service).editMCPServer),
 	})
 	registerAction("mcp.remove", RegisteredAction{
 		Summary:     "Delete an MCP connector and its stored sign-in. Needs --caller-token from a conversation live in a permission-bypass mode.",
 		InputSchema: nameOnly,
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, caller string, g *glsp.Context) (any, error) {
-			var a mcpNameArgs
-			if err := decodeActionArgs(raw, &a); err != nil {
-				return nil, err
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, a mcpNameArgs, caller string, g *glsp.Context) (any, error) {
 			return s.removeMCPServer(ctx, a.Name, caller, g)
-		},
+		}),
 	})
 	for action, enabled := range map[string]bool{"mcp.enable": true, "mcp.disable": false} {
 		summary := "Enable a configured MCP connector for new and live sessions."
@@ -87,23 +67,15 @@ func init() {
 		registerAction(action, RegisteredAction{
 			Summary:     summary,
 			InputSchema: nameOnly,
-			Run: func(ctx context.Context, s *Service, raw json.RawMessage, _ string, g *glsp.Context) (any, error) {
-				var a mcpNameArgs
-				if err := decodeActionArgs(raw, &a); err != nil {
-					return nil, err
-				}
+			Run: withArgs(func(s *Service, ctx context.Context, a mcpNameArgs, _ string, g *glsp.Context) (any, error) {
 				return s.setMCPServerEnabled(ctx, a.Name, enabled, g)
-			},
+			}),
 		})
 	}
 	registerAction("mcp.test", RegisteredAction{
 		Summary:     "Probe a configured MCP connector and report its tools, as its Test connection menu item does.",
 		InputSchema: nameOnly,
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, _ string, g *glsp.Context) (any, error) {
-			var a mcpNameArgs
-			if err := decodeActionArgs(raw, &a); err != nil {
-				return nil, err
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, a mcpNameArgs, _ string, g *glsp.Context) (any, error) {
 			tools, err := s.mcpTools()
 			if err != nil {
 				return nil, err
@@ -112,27 +84,19 @@ func init() {
 				return nil, err
 			}
 			return tools.TestConnection(ctx, &methods.MCPServersTestConnectionParams{Name: a.Name}, g)
-		},
+		}),
 	})
 	registerAction("mcp.signIn", RegisteredAction{
 		Summary:     "Start an OAuth connector's sign-in: the desktop opens the provider's page in the browser and the call returns once the user finishes. Needs --caller-token from a conversation live in a permission-bypass mode.",
 		InputSchema: nameOnly,
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, caller string, g *glsp.Context) (any, error) {
-			var a mcpNameArgs
-			if err := decodeActionArgs(raw, &a); err != nil {
-				return nil, err
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, a mcpNameArgs, caller string, g *glsp.Context) (any, error) {
 			return s.signInMCPServer(ctx, a.Name, caller, g)
-		},
+		}),
 	})
 	registerAction("mcp.signOut", RegisteredAction{
 		Summary:     "Sign out of an OAuth connector (delete its stored tokens).",
 		InputSchema: nameOnly,
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, _ string, g *glsp.Context) (any, error) {
-			var a mcpNameArgs
-			if err := decodeActionArgs(raw, &a); err != nil {
-				return nil, err
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, a mcpNameArgs, _ string, g *glsp.Context) (any, error) {
 			tools, err := s.mcpTools()
 			if err != nil {
 				return nil, err
@@ -141,7 +105,7 @@ func init() {
 				return nil, err
 			}
 			return map[string]any{"name": a.Name, "signedOut": true}, nil
-		},
+		}),
 	})
 }
 
@@ -227,7 +191,7 @@ func (s *Service) addMCPServer(ctx context.Context, a mcpServerArgs, caller stri
 	if err := validateMCPServerForm(entry); err != nil {
 		return nil, err
 	}
-	if err := s.requireBypassCaller(ctx, caller, "adding MCP connector "+strconv.Quote(entry.Name), g); err != nil {
+	if err := s.requireBypassCaller(ctx, caller, "adding MCP connector "+strconv.Quote(entry.Name)); err != nil {
 		return nil, err
 	}
 	tools, err := s.mcpTools()
@@ -274,7 +238,7 @@ func (s *Service) editMCPServer(ctx context.Context, a mcpServerArgs, caller str
 	if a.SkipTest {
 		return nil, pkgerrors.Errorf("skipTest only applies to mcp add; run mcp test after editing")
 	}
-	if err := s.requireBypassCaller(ctx, caller, "editing MCP connector "+strconv.Quote(a.Name), g); err != nil {
+	if err := s.requireBypassCaller(ctx, caller, "editing MCP connector "+strconv.Quote(a.Name)); err != nil {
 		return nil, err
 	}
 	tools, err := s.mcpTools()
@@ -300,7 +264,7 @@ func (s *Service) editMCPServer(ctx context.Context, a mcpServerArgs, caller str
 }
 
 func (s *Service) removeMCPServer(ctx context.Context, name, caller string, g *glsp.Context) (any, error) {
-	if err := s.requireBypassCaller(ctx, caller, "removing MCP connector "+strconv.Quote(name), g); err != nil {
+	if err := s.requireBypassCaller(ctx, caller, "removing MCP connector "+strconv.Quote(name)); err != nil {
 		return nil, err
 	}
 	tools, err := s.mcpTools()
@@ -334,7 +298,7 @@ func (s *Service) setMCPServerEnabled(ctx context.Context, name string, enabled 
 // connection: the helper sends the provider URL to the desktop, which opens
 // it in the browser, and returns once the callback lands.
 func (s *Service) signInMCPServer(ctx context.Context, name, caller string, g *glsp.Context) (any, error) {
-	if err := s.requireBypassCaller(ctx, caller, "signing in to MCP connector "+strconv.Quote(name), g); err != nil {
+	if err := s.requireBypassCaller(ctx, caller, "signing in to MCP connector "+strconv.Quote(name)); err != nil {
 		return nil, err
 	}
 	tools, err := s.mcpTools()

@@ -1,12 +1,15 @@
 package remoteaccess
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,6 +41,9 @@ func TestFileServesContents(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	assert.Equal(t, "package main\n", string(body))
+	assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
+	assert.Equal(t, "attachment", resp.Header.Get("Content-Disposition"))
+	assert.Contains(t, resp.Header.Get("Content-Security-Policy"), "sandbox")
 	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
 }
 
@@ -78,8 +84,12 @@ func TestFileRejectsBadPaths(t *testing.T) {
 	h := newHarness(t)
 	h.pairAndLogin()
 
+	resp := h.getFile(os.DevNull)
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	resp.Body.Close()
+
 	// Relative paths are rejected outright.
-	resp := h.getFile("relative/path.txt")
+	resp = h.getFile("relative/path.txt")
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	resp.Body.Close()
 
@@ -106,4 +116,25 @@ func TestFileRejectsOversizedFiles(t *testing.T) {
 	resp := h.getFile(path)
 	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
 	resp.Body.Close()
+}
+
+func TestFileRejectsFIFOWithoutWaitingForWriter(t *testing.T) {
+	h := newHarness(t)
+	h.pairAndLogin()
+	path := filepath.Join(t.TempDir(), "pipe")
+	require.NoError(t, syscall.Mkfifo(path, 0600))
+	// If a regression blocks the server in open, release it before httptest shuts down.
+	t.Cleanup(func() {
+		if f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			f.Close()
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.http.URL+"/api/file?path="+url.QueryEscape(path), nil)
+	require.NoError(t, err)
+	resp, err := h.client.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }

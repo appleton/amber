@@ -69,6 +69,11 @@ func isSteeringTurnBoundaryError(err error) bool {
 // Handler proxies ACP methods to one `pool acp` (or third-party) subprocess
 // per configured agent server.
 type Handler struct {
+	ownedDebug      *OwnedDebug
+	ownedExit       func(context.Context, string)
+	ownedLoads      sync.Map // load scopes visible to the synchronous stdio reader without h.mu
+	ownedSeedFrame  func(agent, session string, frame json.RawMessage) error
+	ownedFrame      func(agent, session string, frame json.RawMessage) error
 	mu              sync.Mutex
 	procs           map[string]*process
 	clients         map[string]*acpClient
@@ -83,17 +88,10 @@ type Handler struct {
 	// outcome instead of running a duplicate turn.
 	finishedTurns     map[string]*activeTurn
 	finishedTurnOrder []string
-	// loadScopes maps sessions with a session/load in flight to the client
-	// that requested it; loadDone signals the load's completion to waiters.
-	loadScopes map[promptSessionKey]string
-	loadDone   map[promptSessionKey]chan struct{}
-	// probeSessions holds open config-probe sessions (configProbeMetaKey) so
-	// CloseSession can drop their session-log entries; lazily allocated.
-	probeSessions  map[promptSessionKey]struct{}
-	readFile       ReadFileFn
-	configFn       ConfigFn
-	liveStatusSink LiveStatusSink
-	events         SessionEventSink
+	loadDone          map[promptSessionKey]chan struct{}
+	readFile          ReadFileFn
+	configFn          ConfigFn
+	liveStatusSink    LiveStatusSink
 	// approvals holds pending permission prompts and elicitations as
 	// helper-owned state; agent requests block on it and surfaces answer via
 	// camber/acp/approvals/respond. Set once at wiring time.
@@ -140,7 +138,6 @@ func NewHandler(cfg ConfigFn, readFile ReadFileFn, liveStatusSink LiveStatusSink
 		clients:         map[string]*acpClient{},
 		promptsInFlight: map[promptSessionKey]*activeTurn{},
 		finishedTurns:   map[string]*activeTurn{},
-		loadScopes:      map[promptSessionKey]string{},
 		loadDone:        map[promptSessionKey]chan struct{}{},
 	}
 }
@@ -151,17 +148,10 @@ func (h *Handler) SetApprovals(store *approvals.Store) {
 	h.approvals = store
 }
 
-// RespondApproval answers one pending approval on behalf of a surface.
-func (h *Handler) RespondApproval(ctx context.Context, params *methods.ACPApprovalsRespondParams, gCtx *glsp.Context) (methods.ACPApprovalsRespondOutput, error) {
-	if h.approvals == nil {
-		return methods.ACPApprovalsRespondOutput{Outcome: methods.ACPApprovalOutcomeAlreadyResolved}, nil
-	}
-	params.AgentServer = normalizeServerName(params.AgentServer)
-	return h.approvals.Respond(*params), nil
-}
+// ApprovalStore returns the store shared with agent permission waiters.
+func (h *Handler) ApprovalStore() *approvals.Store { return h.approvals }
 
-// ListApprovals returns the current pending approval set; surfaces pull it at
-// boot and after reconnects, relying on didChange pushes in between.
+// ListApprovals supplies the pending-card field for historical CLI polls.
 func (h *Handler) ListApprovals(ctx context.Context, params *struct{}, gCtx *glsp.Context) (methods.ACPApprovalsDidChangeParams, error) {
 	if h.approvals == nil {
 		return methods.ACPApprovalsDidChangeParams{Pending: []methods.ACPApproval{}}, nil
@@ -225,7 +215,7 @@ func (h *Handler) StopChangedAgentServers(before, after map[string]AgentServerCo
 	toStop := map[string]struct{}{}
 	for serverName, beforeConfig := range before {
 		afterConfig, ok := after[serverName]
-		if !ok || !sameAgentServerRuntimeConfig(beforeConfig, afterConfig) {
+		if !ok || !SameAgentServerRuntimeConfig(beforeConfig, afterConfig) {
 			toStop[serverName] = struct{}{}
 		}
 	}
@@ -248,7 +238,8 @@ func (h *Handler) StopChangedAgentServers(before, after map[string]AgentServerCo
 	return nil
 }
 
-func sameAgentServerRuntimeConfig(a, b AgentServerConfig) bool {
+// SameAgentServerRuntimeConfig compares definitions that determine process identity.
+func SameAgentServerRuntimeConfig(a, b AgentServerConfig) bool {
 	a = normalizeAgentServerRuntimeConfig(a)
 	b = normalizeAgentServerRuntimeConfig(b)
 	// AgentServerConfig is intentionally plain structured data. A unit test
@@ -300,19 +291,14 @@ func (h *Handler) processFor(serverName string, gCtx *glsp.Context) (*process, *
 			handler:     h,
 		}
 		client.notify = func(ctx context.Context, method string, params any) {
+			if method != "authenticate/update" {
+				return
+			}
 			gCtx.Notify(ctx, methods.JSONRPCNotifyMethod, bridgeMessage(serverName, map[string]any{
 				"jsonrpc": "2.0",
 				"method":  method,
 				"params":  params,
 			}))
-		}
-		client.request = func(ctx context.Context, method string, params any, result any) error {
-			return gCtx.Call(ctx, methods.JSONRPCRequestMethod, bridgeMessage(serverName, map[string]any{
-				"jsonrpc": "2.0",
-				"id":      uuid.NewString(),
-				"method":  method,
-				"params":  params,
-			}), result)
 		}
 		client.lspNotify = func(ctx context.Context, method string, params any) {
 			gCtx.Notify(ctx, method, params)
@@ -365,6 +351,9 @@ func (h *Handler) ensureStarted(ctx context.Context, gCtx *glsp.Context, serverN
 				slog.Debug("acpproxy: failed to clear status after server exit", "server", serverName, "error", statusErr)
 			}
 		}
+		if h.ownedExit != nil {
+			h.ownedExit(context.Background(), serverName)
+		}
 		notifyAgentServerDidExit(gCtx, serverName, err)
 	})
 	return proc, agentLaunchErrorToJSONRPC(err)
@@ -407,11 +396,6 @@ func notifyAgentServerDidExit(gCtx *glsp.Context, serverName string, err error) 
 	}
 }
 
-// refreshAuthAfterCallError is retained as a no-op. The helper is ACP-only and
-// no longer brokers Camber backend tokens; ACP agents authenticate
-// themselves, so there is nothing to refresh after an agent call error.
-func (h *Handler) refreshAuthAfterCallError(_ context.Context, _ string, _ error) {}
-
 func (h *Handler) initializedProcess(gCtx *glsp.Context, serverName string) (*process, error) {
 	serverName = normalizeServerName(serverName)
 	if err := h.validateServerName(serverName); err != nil {
@@ -421,18 +405,9 @@ func (h *Handler) initializedProcess(gCtx *glsp.Context, serverName string) (*pr
 	return proc, nil
 }
 
-func (h *Handler) processReadyForCall(ctx context.Context, gCtx *glsp.Context, serverName string) (*process, error) {
-	_ = ctx
-	proc, err := h.initializedProcess(gCtx, serverName)
-	if err != nil {
-		return nil, err
-	}
-	return proc, nil
-}
-
 func (h *Handler) processReadyForSession(ctx context.Context, gCtx *glsp.Context, serverName string) (*process, error) {
 	serverName = normalizeServerName(serverName)
-	proc, err := h.processReadyForCall(ctx, gCtx, serverName)
+	proc, err := h.initializedProcess(gCtx, serverName)
 	if err != nil {
 		return nil, err
 	}
@@ -508,7 +483,7 @@ func (h *Handler) RestartServer(_ context.Context, params *methods.ACPAgentServe
 }
 
 func (h *Handler) Authenticate(ctx context.Context, params *methods.ACPAuthenticateParams, gCtx *glsp.Context) (*methods.ACPAuthenticateOutput, error) {
-	proc, err := h.processReadyForCall(ctx, gCtx, params.AgentServer)
+	proc, err := h.initializedProcess(gCtx, params.AgentServer)
 	if err != nil {
 		return nil, err
 	}
@@ -518,9 +493,18 @@ func (h *Handler) Authenticate(ctx context.Context, params *methods.ACPAuthentic
 		return nil, err
 	}
 
+	if progress, ok := ctx.Value(ownedAuthProgressKey{}).(func(json.RawMessage)); ok {
+		cache := proc.configurationForConn(conn)
+		if cache == nil {
+			return nil, errors.New("authentication process changed")
+		}
+		cache.mu.Lock()
+		cache.authProgress = progress
+		cache.mu.Unlock()
+		defer func() { cache.mu.Lock(); cache.authProgress = nil; cache.mu.Unlock() }()
+	}
 	resp, err := conn.Authenticate(ctx, params.AuthenticateRequest)
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, preserveACPError("acpproxy: authenticate", err)
 	}
 
@@ -528,7 +512,7 @@ func (h *Handler) Authenticate(ctx context.Context, params *methods.ACPAuthentic
 }
 
 func (h *Handler) Logout(ctx context.Context, params *methods.ACPLogoutParams, gCtx *glsp.Context) (*methods.ACPLogoutOutput, error) {
-	proc, err := h.processReadyForCall(ctx, gCtx, params.AgentServer)
+	proc, err := h.initializedProcess(gCtx, params.AgentServer)
 	if err != nil {
 		return nil, err
 	}
@@ -612,31 +596,10 @@ func (h *Handler) NewSession(ctx context.Context, params *methods.ACPNewSessionP
 	// Runs concurrently with session/new below; see claude_auth_probe.go.
 	claudeAuthResult := h.maybeProbeClaudeAuthStatus(ctx, proc, params.AgentServer, req.Meta)
 
-	// A probe's id is unknown until session/new returns, but the agent may
-	// stream its updates first: the gate holds unrecognised sessions' events
-	// until the probe is registered (see probeGate).
-	probe := isConfigProbeSession(req.Meta)
-	var probeClient *acpClient
-	if probe && h.events != nil {
-		_, probeClient = h.processFor(normalizeServerName(params.AgentServer), gCtx)
-		probeClient.beginProbe()
-	}
 	proc.mu.Lock()
 	resp, err := proc.newSessionLocked(ctx, req)
 	proc.mu.Unlock()
-	probeID := ""
-	if probe && err == nil {
-		probeID = string(resp.SessionId)
-		h.trackProbeSession(params.AgentServer, probeID)
-	}
-	if probeClient != nil {
-		events := h.events
-		probeClient.asyncNotifications.enqueue(func(_ context.Context, _ string, _ any) {
-			probeClient.endProbe(events, probeID)
-		}, "", nil)
-	}
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, err
 	}
 	if claudeAuthResult != nil {
@@ -649,11 +612,6 @@ func (h *Handler) NewSession(ctx context.Context, params *methods.ACPNewSessionP
 	// the helper witnesses session/new, so the binding must not depend on the
 	// client echoing it back over a possibly-flaky socket. Live status is
 	// keyed by session id and silently unattachable until this lands.
-	// Config probes are closed right after reading their options: they get no
-	// history slot, and their updates bypass the session log (tracked above).
-	if !probe {
-		h.markSessionHistory(params.AgentServer, string(resp.SessionId), true)
-	}
 	if convID := acp.DecodeSessionConversationID(req.Meta); convID != "" && h.liveStatusSink != nil {
 		handoffID := acp.DecodeSessionHandoffID(req.Meta)
 		if handoffID != "" {
@@ -682,9 +640,6 @@ func (h *Handler) LoadSession(ctx context.Context, params *methods.ACPLoadSessio
 	_, client := h.processFor(serverName, gCtx)
 
 	req := params.LoadSessionRequest
-	if response, attached, err := h.attachLiveSession(ctx, serverName, req, client); attached {
-		return response, err
-	}
 	releaseWorkspace, err := h.beginWorkspaceSession(req.Cwd)
 	if err != nil {
 		return nil, err
@@ -696,154 +651,26 @@ func (h *Handler) LoadSession(ctx context.Context, params *methods.ACPLoadSessio
 	// duration of the load (through the notification flush below): the agent
 	// interleaves replay updates with any in-flight turn's live updates, and
 	// replayed history must not be broadcast to clients that already have it.
-	release, scopeErr := h.beginSessionLoad(ctx, serverName, string(req.SessionId), methods.ClientOriginFromContext(ctx))
+	release, scopeErr := h.beginSessionLoad(ctx, serverName, string(req.SessionId))
 	if scopeErr != nil {
 		return nil, scopeErr
 	}
-	// The agent replays the session's entire history during the load; capture
-	// it as the session's history snapshot so a later turn (whoever starts
-	// it) can be live-attached with the full transcript. Every scoped message
-	// is captured, and the capture is committed only for a successful load,
-	// after the scope is released.
-	loaded := false
-	endHistory := h.beginLoadHistory(client, serverName, string(req.SessionId))
-	defer func() {
-		release()
-		endHistory(loaded)
-	}()
-
+	defer release()
 	proc.mu.Lock()
 	resp, err := proc.loadSessionLocked(ctx, req)
 	proc.mu.Unlock()
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return resp, err
 	}
 	if flushErr := client.waitForSessionUpdates(ctx); flushErr != nil {
 		return nil, preserveACPError("acpproxy: load session notifications", flushErr)
 	}
-	loaded = true
-
-	// Report the session's live-event cursor as of the completed replay so
-	// the client can seq-gate subsequent live updates (the replay/live
-	// cutover) and resume after reconnects. Live events were scoped away from
-	// the log during the window, so the pre-load seq is exact.
-	if h.events != nil && resp != nil {
-		cursor := h.events.Cursor(serverName, string(req.SessionId))
-		if resp.Meta == nil {
-			resp.Meta = map[string]any{}
-		}
-		resp.Meta[methods.LoadSessionCursorMetaKey] = map[string]any{
-			"epoch":      cursor.Epoch,
-			"seq":        cursor.Seq,
-			"turnActive": cursor.TurnActive,
-		}
-	}
-
 	notifySessionResolved(ctx, gCtx, serverName, string(req.SessionId), req.McpServers, unavailable)
 	return resp, nil
-}
-
-func (h *Handler) ResumeSession(ctx context.Context, params *methods.ACPResumeSessionParams, gCtx *glsp.Context) (*methods.ACPResumeSessionOutput, error) {
-	serverName := normalizeServerName(params.AgentServer)
-	proc, err := h.processReadyForSession(ctx, gCtx, serverName)
-	if err != nil {
-		return nil, err
-	}
-
-	req := params.ResumeSessionRequest
-	releaseIdle, err := h.ReserveIdleSession(ctx, serverName, string(req.SessionId))
-	if err != nil {
-		return nil, err
-	}
-	defer releaseIdle()
-	releaseWorkspace, err := h.beginWorkspaceSession(req.Cwd)
-	if err != nil {
-		return nil, err
-	}
-	defer releaseWorkspace()
-	unavailable := h.injectUserMCPServers(ctx, proc, serverName, req.Meta, &req.McpServers)
-
-	// A resume reattaches the agent session without changing its past, so a
-	// transcript the session log already retains (from session/new or an
-	// earlier load, plus every live event since) stays valid and a later
-	// live attach can still present it. Without one, obtain it now, while the
-	// session is idle: ACP's only way to read history is session/load.
-	if !h.hasCompleteHistory(serverName, string(req.SessionId)) {
-		if resp, ok := h.resumeByCapturingLoad(ctx, gCtx, proc, serverName, req); ok {
-			notifySessionResolved(ctx, gCtx, serverName, string(req.SessionId), req.McpServers, unavailable)
-			return resp, nil
-		}
-	}
-
-	proc.mu.Lock()
-	resp, err := proc.resumeSessionLocked(ctx, req)
-	proc.mu.Unlock()
-	if err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
-		return resp, err
-	}
-
-	notifySessionResolved(ctx, gCtx, serverName, string(req.SessionId), req.McpServers, unavailable)
-	return resp, nil
-}
-
-// resumeByCapturingLoad reattaches an idle session with session/load instead
-// of session/resume, so the session log captures the agent's replay as the
-// session's history (see beginLoadHistory) for a later live attach. The
-// replay reaches no client: the caller asked for a resume, which leaves its
-// transcript untouched. ok is false when the agent cannot load sessions or
-// the load fails; the caller then resumes as asked, and the session's history
-// stays unknown (a live attach of a later turn is refused and the desktop
-// reloads once that turn ends).
-func (h *Handler) resumeByCapturingLoad(ctx context.Context, gCtx *glsp.Context, proc *process, serverName string, req acpsdk.ResumeSessionRequest) (*acpsdk.ResumeSessionResponse, bool) {
-	if !proc.supportsLoadSession() {
-		return nil, false
-	}
-	if _, ok := h.events.(sessionHistoryCaptureSink); !ok {
-		return nil, false
-	}
-	_, client := h.processFor(serverName, gCtx)
-	sessionID := string(req.SessionId)
-	release, err := h.beginSessionLoad(ctx, serverName, sessionID, historyCaptureOrigin)
-	if err != nil {
-		return nil, false
-	}
-	loaded := false
-	endHistory := h.beginLoadHistory(client, serverName, sessionID)
-	defer func() {
-		release()
-		endHistory(loaded)
-	}()
-
-	mcpServers := req.McpServers
-	if mcpServers == nil {
-		mcpServers = []acpsdk.McpServer{}
-	}
-	proc.mu.Lock()
-	resp, err := proc.loadSessionLocked(ctx, acpsdk.LoadSessionRequest{
-		Meta:                  req.Meta,
-		AdditionalDirectories: req.AdditionalDirectories,
-		Cwd:                   req.Cwd,
-		McpServers:            mcpServers,
-		SessionId:             req.SessionId,
-	})
-	proc.mu.Unlock()
-	if err != nil {
-		slog.Info("acpproxy: history-capturing load failed; resuming instead", "server", serverName, "session_id", sessionID, "error", err)
-		return nil, false
-	}
-	if err := client.waitForSessionUpdates(ctx); err != nil {
-		// The agent did load the session; only the capture is incomplete.
-		slog.Warn("acpproxy: history-capturing load flush failed", "server", serverName, "session_id", sessionID, "error", err)
-	} else {
-		loaded = true
-	}
-	return &acpsdk.ResumeSessionResponse{Meta: resp.Meta, ConfigOptions: resp.ConfigOptions, Modes: resp.Modes}, true
 }
 
 func (h *Handler) ListSessions(ctx context.Context, params *methods.ACPListSessionsParams, gCtx *glsp.Context) (*methods.ACPListSessionsOutput, error) {
-	proc, err := h.processReadyForCall(ctx, gCtx, params.AgentServer)
+	proc, err := h.initializedProcess(gCtx, params.AgentServer)
 	if err != nil {
 		return nil, err
 	}
@@ -855,7 +682,6 @@ func (h *Handler) ListSessions(ctx context.Context, params *methods.ACPListSessi
 
 	resp, err := conn.ListSessions(ctx, params.ListSessionsRequest)
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, preserveACPError("acpproxy: list sessions", err)
 	}
 
@@ -863,7 +689,7 @@ func (h *Handler) ListSessions(ctx context.Context, params *methods.ACPListSessi
 }
 
 func (h *Handler) DeleteSession(ctx context.Context, params *methods.ACPDeleteSessionParams, gCtx *glsp.Context) (*methods.ACPDeleteSessionOutput, error) {
-	proc, err := h.processReadyForCall(ctx, gCtx, params.AgentServer)
+	proc, err := h.initializedProcess(gCtx, params.AgentServer)
 	if err != nil {
 		return nil, err
 	}
@@ -875,7 +701,6 @@ func (h *Handler) DeleteSession(ctx context.Context, params *methods.ACPDeleteSe
 
 	resp, err := conn.DeleteSession(ctx, params.DeleteSessionRequest)
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, preserveACPError("acpproxy: delete session", err)
 	}
 
@@ -903,7 +728,6 @@ func (h *Handler) CloseSession(ctx context.Context, params *methods.ACPCloseSess
 		return nil, err
 	}
 	defer releaseIdle()
-	defer h.releaseProbeSession(params.AgentServer, string(params.SessionId))
 	h.mu.Lock()
 	proc := h.procs[normalizeServerName(params.AgentServer)]
 	h.mu.Unlock()
@@ -916,6 +740,10 @@ func (h *Handler) CloseSession(ctx context.Context, params *methods.ACPCloseSess
 		return &methods.ACPCloseSessionOutput{}, nil
 	}
 
+	if err := checkOwnedSessionGuard(ctx, proc, conn, string(params.SessionId)); err != nil {
+		return nil, err
+	}
+
 	if !proc.supportsSessionClose() {
 		return &methods.ACPCloseSessionOutput{}, nil
 	}
@@ -926,14 +754,13 @@ func (h *Handler) CloseSession(ctx context.Context, params *methods.ACPCloseSess
 		// closed by another trigger — archive then evict, or an agent restart)
 		// is in the desired state.
 		if isSessionGoneError(err) {
-			proc.configurationForConn(conn).closeSession(string(params.SessionId))
+			proc.forgetClosedSession(conn, string(params.SessionId))
 			return &methods.ACPCloseSessionOutput{}, nil
 		}
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, preserveACPError("acpproxy: close session", err)
 	}
 
-	proc.configurationForConn(conn).closeSession(string(params.SessionId))
+	proc.forgetClosedSession(conn, string(params.SessionId))
 	return &resp, nil
 }
 
@@ -988,14 +815,17 @@ func (h *Handler) RenameSession(ctx context.Context, params *methods.ACPRenameSe
 
 func (h *Handler) Steer(ctx context.Context, params *methods.ACPSteerParams, gCtx *glsp.Context) (*methods.ACPSteerOutput, error) {
 	serverName := normalizeServerName(params.AgentServer)
-	proc, err := h.processReadyForCall(ctx, gCtx, serverName)
+	proc, err := h.initializedProcess(gCtx, serverName)
 	if err != nil {
 		return nil, err
 	}
-	_, client := h.processFor(serverName, gCtx)
 
 	conn, err := proc.initializedConn()
 	if err != nil {
+		return nil, err
+	}
+
+	if err := checkOwnedSessionGuard(ctx, proc, conn, string(params.SessionID)); err != nil {
 		return nil, err
 	}
 
@@ -1015,15 +845,8 @@ func (h *Handler) Steer(ctx context.Context, params *methods.ACPSteerParams, gCt
 		h.finishPromptSteer(serverName, string(params.SessionID), tracked, accepted)
 	}()
 
-	if h.events != nil {
-		publishUserMessage(client, h.events, serverName, string(params.SessionID), methods.ClientOriginFromContext(ctx), params.Prompt, true)
-	} else {
-		relayUserMessageToOtherClients(gCtx, client, serverName, string(params.SessionID), params.Prompt, true)
-	}
-
 	raw, err := conn.CallExtension(ctx, methods.ACPSessionSteeringExtensionMethod, params.ACPSteerRequest)
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, serverName, err)
 		return nil, preserveACPError("acpproxy: steer session", err)
 	}
 
@@ -1036,7 +859,7 @@ func (h *Handler) Steer(ctx context.Context, params *methods.ACPSteerParams, gCt
 }
 
 func (h *Handler) callExtension(ctx context.Context, gCtx *glsp.Context, agentServer, extensionMethod, prefix string, request any, output any) error {
-	proc, err := h.processReadyForCall(ctx, gCtx, agentServer)
+	proc, err := h.initializedProcess(gCtx, agentServer)
 	if err != nil {
 		return err
 	}
@@ -1048,7 +871,6 @@ func (h *Handler) callExtension(ctx context.Context, gCtx *glsp.Context, agentSe
 
 	raw, err := conn.CallExtension(ctx, extensionMethod, request)
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, agentServer, err)
 		return preserveACPError(prefix, err)
 	}
 	if output == nil || len(raw) == 0 {
@@ -1171,7 +993,7 @@ func (h *Handler) Prompt(ctx context.Context, params *methods.ACPPromptParams, g
 		}
 	}
 
-	proc, err := h.processReadyForCall(ctx, gCtx, serverName)
+	proc, err := h.initializedProcess(gCtx, serverName)
 	if err != nil {
 		return nil, err
 	}
@@ -1187,6 +1009,9 @@ func (h *Handler) Prompt(ctx context.Context, params *methods.ACPPromptParams, g
 	}
 	if sessionID == "" {
 		return nil, fmt.Errorf("acpproxy: no active session; call session/new first")
+	}
+	if err := checkOwnedSessionGuard(ctx, proc, conn, string(sessionID)); err != nil {
+		return nil, err
 	}
 	// Reject overlapping prompts before any side effect (live status, task
 	// turn, user-message relay): a second concurrent Prompt on the same agent
@@ -1238,23 +1063,23 @@ func (h *Handler) runTurn(ctx context.Context, params *methods.ACPPromptParams, 
 	// prompt while a load scopes the session's updates to the loading client
 	// (SESSION_LOADING), and beginSessionLoad refuses a load while this turn
 	// holds the reservation, so the turn's output reaches every client.
-	if h.events != nil {
-		h.events.BeginTurn(serverName, string(sessionID))
-		h.mu.Lock()
-		turn.eventsQueued = true
-		h.mu.Unlock()
-		defer client.enqueueTurnEndedForTurn(sessionID, turn)
-		// Capture the boundary on the publication queue, after prior turns'
-		// final events and before this turn's user message or agent output.
-		client.asyncNotifications.enqueue(func(_ context.Context, _ string, _ any) {
-			cursor := h.events.Cursor(serverName, string(sessionID))
-			h.mu.Lock()
-			turn.startCursor = cursor
-			h.mu.Unlock()
-		}, "", nil)
-		if err := client.waitForSessionUpdates(ctx); err != nil {
-			return nil, err
+	var generation *OwnedCaptureGeneration
+	var publication debugTurnPublication
+	if h.ownedDebug != nil {
+		publication, _ = ctx.Value(debugTurnKey{}).(debugTurnPublication)
+		turn.debug = publication.current
+		proc.mu.Lock()
+		if proc.conn == conn && proc.ownedReplay != nil {
+			generation = proc.ownedReplay.generation
 		}
+		proc.mu.Unlock()
+	}
+	if generation != nil {
+		defer func() {
+			client.enqueueDebugTurnEnded(sessionID, turn, generation)
+			// Drain SDK callbacks before releasing this turn's publication boundary.
+			_ = client.waitForSessionUpdates(context.Background())
+		}()
 	}
 	if h.liveStatusSink != nil {
 		if statusErr := h.liveStatusSink.SetConversationLiveStatus(ctx, gCtx, serverName, string(sessionID), acpnav.ConversationLiveStatusPatch{
@@ -1273,27 +1098,24 @@ func (h *Handler) runTurn(ctx context.Context, params *methods.ACPPromptParams, 
 	req := params.PromptRequest
 	req.SessionId = sessionID
 
-	// A steer fallback re-delivers a message Steer already mirrored to the
-	// other surfaces; mirroring it again would show it there twice.
-	if !isSteerFallbackPrompt(req.Meta) {
-		if h.events != nil {
-			publishUserMessage(client, h.events, serverName, string(sessionID), methods.ClientOriginFromContext(ctx), req.Prompt, false)
-		} else {
-			relayUserMessageToOtherClients(gCtx, client, serverName, string(sessionID), req.Prompt, false)
-		}
-	}
-
 	promptCtx, releasePrompt, err := proc.contextForPrompt(ctx, conn)
 	if err != nil {
 		return nil, err
 	}
 	defer releasePrompt()
 
-	// Add caller identity only to the agent-bound request. The user-message
-	// relay above keeps the user's original content and existing host context.
 	initResp, _ := proc.initializeResponse()
 	embeddedContext := initResp != nil && initResp.AgentCapabilities.PromptCapabilities.EmbeddedContext
-	req.Prompt = withControlContext(req.Prompt, h.promptControlContext(ctx, serverName, string(sessionID)), embeddedContext)
+	if generation != nil && generation.debug != nil {
+		key := debugPromptKey{generation.id, string(sessionID)}
+		generation.debug.prompts.Store(key, &debugPrompt{req.Prompt, publication.previous})
+		defer generation.debug.prompts.Delete(key)
+	}
+	origin := h.promptControlContext(ctx, serverName, string(sessionID))
+	if origin != nil {
+		defer h.expirePromptToken(origin.CallerToken)
+	}
+	req.Prompt = withControlContext(req.Prompt, origin, embeddedContext)
 
 	resp, promptErr := conn.Prompt(promptCtx, req)
 	if proc.claudeSettlesSteeredPromptEarly() {
@@ -1330,7 +1152,6 @@ func (h *Handler) runTurn(ctx context.Context, params *methods.ACPPromptParams, 
 		if cause := context.Cause(promptCtx); errors.As(cause, &connectorErr) {
 			return nil, cause
 		}
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, promptErr)
 		return nil, preserveACPError("acpproxy: prompt", promptErr)
 	}
 
@@ -1341,16 +1162,16 @@ func (h *Handler) runTurn(ctx context.Context, params *methods.ACPPromptParams, 
 // the client-generated idempotency key from the prompt's _meta, or a helper
 // generated identity when omitted; resp/err are set before done closes.
 type activeTurn struct {
+	debug          *OwnedDebugTurn
 	key            promptSessionKey
 	turnID         string
 	done           chan struct{}
 	resp           *methods.ACPPromptOutput
 	err            error
 	controlPending int
-	eventsQueued   bool
-	eventsDone     chan struct{}
-	endCursor      SessionCursor
-	startCursor    SessionCursor
+
+	// Standalone cancel waits for the prompt write or early settlement.
+	promptWritten, promptReturned chan struct{}
 
 	// Claude adapters before 0.65.0 return from session/prompt at the result
 	// boundary interrupted by steering, while the injected continuation keeps
@@ -1385,7 +1206,7 @@ func (h *Handler) beginPromptInFlight(serverName, sessionID, turnID string) (att
 	if _, reserved := h.idleSessions[key]; reserved {
 		return nil, false
 	}
-	if _, loading := h.loadScopes[key]; loading {
+	if _, loading := h.loadDone[key]; loading {
 		return nil, false
 	}
 	if running := h.promptsInFlight[key]; running != nil {
@@ -1399,16 +1220,22 @@ func (h *Handler) beginPromptInFlight(serverName, sessionID, turnID string) (att
 		turnID:            turnID,
 		done:              make(chan struct{}),
 		steerStateChanged: make(chan struct{}),
-		eventsDone:        make(chan struct{}),
 	}
 	if turn.turnID == "" {
 		turn.turnID = uuid.NewString()
+	}
+	if h.ownedFrame != nil {
+		turn.promptWritten = make(chan struct{})
+		turn.promptReturned = make(chan struct{})
 	}
 	h.promptsInFlight[key] = turn
 	return turn, true
 }
 
 func (h *Handler) completeTurn(serverName, sessionID string, turn *activeTurn, resp *methods.ACPPromptOutput, err error) {
+	if turn.promptReturned != nil {
+		close(turn.promptReturned)
+	}
 	turn.resp = resp
 	turn.err = err
 	for {
@@ -1570,86 +1397,8 @@ func (h *Handler) finishedTurn(turnID string) *activeTurn {
 	return h.finishedTurns[turnID]
 }
 
-func relayedUserMessageUpdate(messageID string, block acpsdk.ContentBlock, steer bool) map[string]any {
-	update := map[string]any{
-		"sessionUpdate": "user_message_chunk",
-		"messageId":     messageID,
-		"content":       block,
-	}
-	if steer {
-		update["_meta"] = map[string]any{methods.ACPUserMessageSteerMetaKey: true}
-	}
-	return update
-}
-
-// isSteerFallbackPrompt reports whether a prompt's _meta marks it as
-// re-delivering a steer message the agent declined to inject; Steer mirrored
-// that user message to the other surfaces already.
-func isSteerFallbackPrompt(meta map[string]any) bool {
-	return meta[methods.ACPSteerFallbackMetaKey] == true
-}
-
-// publishUserMessage mirrors a prompt's user message to the other connected
-// surfaces through the event sink, replacing relayUserMessageToOtherClients
-// when the sink is installed. The stamped events land in the session log so a
-// reconnecting surface replays them too. The prompting surface rendered the
-// message locally already: the primary is simply skipped, while a remote
-// origin still receives its stamped copy — tagged with its device so its
-// transport drops the content — keeping the seq stream gapless for every
-// remote. The publishes go through the client's async notification queue so
-// they cannot be reordered against agent updates.
-func publishUserMessage(client *acpClient, events SessionEventSink, serverName, sessionID, originID string, blocks []acpsdk.ContentBlock, steer bool) {
-	originDevice := methods.ClientOriginDevice(originID)
-	skipPrimary := originID == methods.PrimaryClientOrigin
-	messageID := uuid.NewString()
-	for _, block := range blocks {
-		message := map[string]any{
-			"jsonrpc": "2.0",
-			"method":  acpsdk.ClientMethodSessionUpdate,
-			"params": map[string]any{
-				"sessionId": sessionID,
-				"update":    relayedUserMessageUpdate(messageID, block, steer),
-			},
-		}
-		client.asyncNotifications.enqueue(func(ctx context.Context, method string, params any) {
-			client.publishSessionEvent(events, sessionID, originDevice, skipPrimary, message)
-		}, methods.JSONRPCNotifyMethod, message)
-	}
-}
-
-// relayUserMessageToOtherClients mirrors a prompt's user message to every
-// OTHER connected surface (desktop watching while a phone replies, or vice
-// versa) as the same user_message_chunk session updates a session/load replay
-// would produce. Without this only the originating client — which renders its
-// user message locally — ever sees the prompt: agents do not echo it, so on
-// other surfaces the turn's agent chunks glue onto the previous message. The
-// updates go through the client's async notification queue so they cannot
-// overtake or be overtaken by agent session updates, and through the
-// NotifyOthers hub sentinel so the origin gets no duplicate.
-func relayUserMessageToOtherClients(gCtx *glsp.Context, client *acpClient, serverName, sessionID string, blocks []acpsdk.ContentBlock, steer bool) {
-	notify := func(ctx context.Context, method string, params any) {
-		if err := gCtx.Notify(ctx, method, params); err != nil {
-			slog.Debug("acpproxy: relay user message to other clients", "server", serverName, "error", err)
-		}
-	}
-	messageID := uuid.NewString()
-	for _, block := range blocks {
-		client.asyncNotifications.enqueue(notify, methods.NotifyOthersMethod, methods.NotifyOthersParams{
-			Method: methods.JSONRPCNotifyMethod,
-			Params: bridgeMessage(serverName, map[string]any{
-				"jsonrpc": "2.0",
-				"method":  acpsdk.ClientMethodSessionUpdate,
-				"params": map[string]any{
-					"sessionId": sessionID,
-					"update":    relayedUserMessageUpdate(messageID, block, steer),
-				},
-			}),
-		})
-	}
-}
-
 func (h *Handler) Cancel(ctx context.Context, params *methods.ACPCancelParams, gCtx *glsp.Context) (*methods.ACPCancelOutput, error) {
-	proc, err := h.processReadyForCall(ctx, gCtx, params.AgentServer)
+	proc, err := h.initializedProcess(gCtx, params.AgentServer)
 	if err != nil {
 		return nil, err
 	}
@@ -1665,11 +1414,28 @@ func (h *Handler) Cancel(ctx context.Context, params *methods.ACPCancelParams, g
 	if sessionID == "" {
 		return nil, fmt.Errorf("acpproxy: no active session; call session/new first")
 	}
+	// A guarded close may cancel first. Pin that write to the same generation.
+	if err := checkOwnedSessionGuard(ctx, proc, conn, string(sessionID)); err != nil {
+		return nil, err
+	}
 	releaseControl, err := h.acquireTurnControl(params.AgentServer, string(sessionID), expectedTurnID(params.Meta))
 	if err != nil {
 		return nil, err
 	}
 	defer releaseControl()
+	if h.ownedFrame != nil && expectedTurnID(params.Meta) != "" {
+		// The reservation pins this turn until Cancel releases it.
+		h.mu.Lock()
+		turn := h.promptsInFlight[promptSessionKey{agentServer: normalizeServerName(params.AgentServer), sessionID: string(sessionID)}]
+		h.mu.Unlock()
+		select {
+		case <-turn.promptWritten:
+		case <-turn.promptReturned:
+			return nil, errors.New("prompt settled before cancel was dispatched")
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	if h.liveStatusSink != nil {
 		defer func() {
 			if statusErr := h.liveStatusSink.CompletePrompt(context.Background(), gCtx, params.AgentServer, string(sessionID)); statusErr != nil {
@@ -1687,12 +1453,13 @@ func (h *Handler) Cancel(ctx context.Context, params *methods.ACPCancelParams, g
 	// resolves the store entries via ctx); this covers agents that don't, so
 	// no surface is left showing approvals for a dead turn.
 	if h.approvals != nil {
-		h.approvals.CancelSession(normalizeServerName(params.AgentServer), string(sessionID))
+		if err := h.approvals.CancelSession(normalizeServerName(params.AgentServer), string(sessionID)); err != nil {
+			return nil, err
+		}
 	}
 	if err := conn.Cancel(ctx, acpsdk.CancelNotification{
 		SessionId: sessionID,
 	}); err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, preserveACPError("acpproxy: cancel", err)
 	}
 	h.cancelPromptWait(params.AgentServer, string(sessionID))
@@ -1701,7 +1468,7 @@ func (h *Handler) Cancel(ctx context.Context, params *methods.ACPCancelParams, g
 }
 
 func (h *Handler) SetMode(ctx context.Context, params *methods.ACPSetModeParams, gCtx *glsp.Context) (*methods.ACPSetModeOutput, error) {
-	proc, err := h.processReadyForCall(ctx, gCtx, params.AgentServer)
+	proc, err := h.initializedProcess(gCtx, params.AgentServer)
 	if err != nil {
 		return nil, err
 	}
@@ -1717,26 +1484,23 @@ func (h *Handler) SetMode(ctx context.Context, params *methods.ACPSetModeParams,
 	if sessionID == "" {
 		return nil, fmt.Errorf("acpproxy: no active session; call session/new first")
 	}
+	if err := checkOwnedSessionGuard(ctx, proc, conn, string(sessionID)); err != nil {
+		return nil, err
+	}
 	resp, err := conn.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{
 		SessionId: sessionID,
 		ModeId:    params.ModeId,
 	})
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, preserveACPError("acpproxy: set mode", err)
 	}
 	proc.configurationForConn(conn).setMode(string(sessionID), params.ModeId)
-	if err := h.publishControlConfiguration(ctx, params.AgentServer, sessionID, acpsdk.SessionUpdate{
-		CurrentModeUpdate: &acpsdk.SessionCurrentModeUpdate{CurrentModeId: params.ModeId, SessionUpdate: "current_mode_update"},
-	}, gCtx); err != nil {
-		return nil, err
-	}
 
 	return &resp, nil
 }
 
 func (h *Handler) SetConfigOption(ctx context.Context, params *methods.ACPSetConfigOptionParams, gCtx *glsp.Context) (*methods.ACPSetConfigOptionOutput, error) {
-	proc, err := h.processReadyForCall(ctx, gCtx, params.AgentServer)
+	proc, err := h.initializedProcess(gCtx, params.AgentServer)
 	if err != nil {
 		return nil, err
 	}
@@ -1750,17 +1514,14 @@ func (h *Handler) SetConfigOption(ctx context.Context, params *methods.ACPSetCon
 		return nil, err
 	}
 
+	if err := checkOwnedSessionGuard(ctx, proc, conn, string(sessionID)); err != nil {
+		return nil, err
+	}
 	resp, err := conn.SetSessionConfigOption(ctx, req)
 	if err != nil {
-		h.refreshAuthAfterCallError(ctx, params.AgentServer, err)
 		return nil, preserveACPError("acpproxy: set config option", err)
 	}
 	proc.configurationForConn(conn).capture(string(sessionID), resp.ConfigOptions, nil)
-	if err := h.publishControlConfiguration(ctx, params.AgentServer, sessionID, acpsdk.SessionUpdate{
-		ConfigOptionUpdate: &acpsdk.SessionConfigOptionUpdate{ConfigOptions: resp.ConfigOptions, SessionUpdate: "config_option_update"},
-	}, gCtx); err != nil {
-		return nil, err
-	}
 
 	return &resp, nil
 }

@@ -3,7 +3,7 @@ import { get, writable } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appState, type AppState, type AppStore } from "../hostAdapter";
 import { ACPAgentServersRepository } from "./AgentServersRepository.svelte";
-import type { ACPSessionRepositoryWriter } from "./SessionRepository.svelte";
+import type { ACPSessionRepository } from "./SessionRepository.svelte";
 
 vi.mock("@camber/helperapi", () => ({
   camberAcpNavListAgentServers: vi.fn(),
@@ -41,6 +41,7 @@ function createRepo(appStore: AppStore) {
     agents: {
       defaultAgentServer: "poolside",
       defaultAgentServerPinned: false,
+      syncDefaultConfigOptions: vi.fn(),
       configureAgentServers: vi.fn(() => ({
         changed: true,
         removedAgentServers: new Set<string>(),
@@ -80,7 +81,7 @@ function createRepo(appStore: AppStore) {
       }),
     },
     reconcileAgentServerConfiguration: vi.fn(),
-  } as unknown as ACPSessionRepositoryWriter;
+  } as unknown as ACPSessionRepository;
 
   return {
     repo: new ACPAgentServersRepository({

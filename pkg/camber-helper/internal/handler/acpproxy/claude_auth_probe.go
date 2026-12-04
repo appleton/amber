@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os/exec"
 	"slices"
@@ -12,6 +13,39 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 	"golang.org/x/mod/semver"
 )
+
+// LoginCommand uses the same provider CLI and credential environment as the
+// initialized adapter. The paired viewer sends only the configured agent name.
+func (h *Handler) LoginCommand(agent string) (*exec.Cmd, error) {
+	h.mu.Lock()
+	proc := h.procs[normalizeServerName(agent)]
+	h.mu.Unlock()
+	if proc != nil {
+		for _, provider := range []struct{ names, args []string }{
+			{[]string{claudeAgentPackageName, "claude-acp", "claude-code-acp"}, []string{"--cli", "auth", "login", "--claudeai"}},
+			{[]string{"@agentclientprotocol/codex-acp"}, []string{"cli", "login", "--device-auth"}},
+		} {
+			binary, args, env, dir, _, ok := proc.commandSnapshot(provider.names...)
+			if ok {
+				cmd := exec.Command(binary, append(args, provider.args...)...)
+				cmd.Dir = dir
+				cmd.Env = append(env, "BROWSER=/usr/bin/false")
+				return cmd, nil
+			}
+		}
+		// The original Rust adapter has no bundled CLI passthrough.
+		if _, _, env, dir, _, ok := proc.commandSnapshot("codex-acp", "@zed-industries/codex-acp"); ok {
+			binary, err := resolveExecutablePath("codex", env)
+			if err != nil {
+				return nil, errors.New("install the Codex CLI on the server agent's PATH or upgrade to @agentclientprotocol/codex-acp, then try signing in again")
+			}
+			cmd := exec.Command(binary, "login", "--device-auth")
+			cmd.Env, cmd.Dir = append(env, "BROWSER=/usr/bin/false"), dir
+			return cmd, nil
+		}
+	}
+	return nil, errors.New("login agent is unavailable; refresh its configuration and try signing in again")
+}
 
 // The Claude ACP adapter creates sessions without checking credentials — auth
 // failures only surface when a prompt hits the API — so a config-probe
@@ -27,6 +61,14 @@ import (
 const claudeAgentPackageName = "@agentclientprotocol/claude-agent-acp"
 const claudeAuthStatusTimeout = 30 * time.Second
 
+type verifyClaudeLoginKey struct{}
+
+// WithClaudeLoginVerification requests a fresh, conclusive status from Claude
+// when a daemon checks an agent that previously reported being signed out.
+func WithClaudeLoginVerification(ctx context.Context) context.Context {
+	return context.WithValue(ctx, verifyClaudeLoginKey{}, true)
+}
+
 type claudeAuthStatus struct {
 	LoggedIn    bool   `json:"loggedIn"`
 	AuthMethod  string `json:"authMethod"`
@@ -39,13 +81,14 @@ type claudeAuthStatus struct {
 // or a previous check on this subprocess already verified a usable state —
 // login or a non-first-party provider); otherwise it returns a channel that
 // yields either an auth_required error to surface in place of the session/new
-// result, or nil to proceed. The check fails open: timeouts, spawn errors, and
-// unparseable output never block the probe.
+// result, or nil to proceed. Ordinary discovery tolerates an inconclusive
+// status check. Verifying a server login requires a readable status document.
 func (h *Handler) maybeProbeClaudeAuthStatus(ctx context.Context, proc *process, agentServer string, meta any) <-chan error {
-	if !isConfigProbeSession(meta) || !proc.needsClaudeAuthStatusCheck() {
+	verify, _ := ctx.Value(verifyClaudeLoginKey{}).(bool)
+	if !isConfigProbeSession(meta) || (!verify && !proc.needsClaudeAuthStatusCheck()) {
 		return nil
 	}
-	binary, args, env, dir, snapshotCmd, ok := proc.commandSnapshot(claudeAgentPackageName)
+	binary, args, env, dir, snapshotCmd, ok := proc.commandSnapshot(claudeAgentPackageName, "claude-acp", "claude-code-acp")
 	if !ok {
 		return nil
 	}
@@ -62,6 +105,8 @@ func (h *Handler) maybeProbeClaudeAuthStatus(ctx context.Context, proc *process,
 		configureProcessCommand(cmd)
 		cmd.Env = env
 		cmd.Dir = dir
+		cmd.Cancel = func() error { return killProcessTree(cmd) }
+		cmd.WaitDelay = time.Second
 		var stdout bytes.Buffer
 		cmd.Stdout = &stdout
 		// A logged-out status exits non-zero, so only treat the run as failed
@@ -72,7 +117,11 @@ func (h *Handler) maybeProbeClaudeAuthStatus(ctx context.Context, proc *process,
 		if err := json.Unmarshal(stdout.Bytes(), &status); err != nil {
 			slog.Warn("acpproxy: claude auth status check inconclusive",
 				"server", agentServer, "runErr", runErr, "parseErr", err)
-			result <- nil
+			if verify {
+				result <- errors.New("could not verify the server login with Claude. Check the login terminal and the daemon user's credential store, then check login again")
+			} else {
+				result <- nil
+			}
 			return
 		}
 		if status.LoggedIn {

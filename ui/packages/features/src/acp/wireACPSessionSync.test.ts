@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { sessionRepositoryFixture } from "./features/testSupport/ownedSession";
 import { ACP_SESSION_CLOSE_EVENT, ACP_SESSION_DELETE_EVENT } from "./navTypes";
 import { wireACPSessionSync } from "./wireACPSessionSync";
 
@@ -218,5 +219,24 @@ describe("wireACPSessionSync", () => {
     expect(session.clearActiveSession).not.toHaveBeenCalled();
 
     stop();
+  });
+});
+
+describe("session cleanup", () => {
+  it("releases the closed draft while keeping another pane's draft", () => {
+    const sessions = sessionRepositoryFixture();
+    const emitter = new EventTarget();
+    const stop = wireACPSessionSync({ emitter, sessions });
+    const a = sessions.createSession("/repo", "codex", "a");
+    const b = sessions.createSession("/repo", "codex", "b");
+    emitter.dispatchEvent(
+      new CustomEvent(ACP_SESSION_CLOSE_EVENT, {
+        detail: { agentServer: "codex", conversationId: a.conversationId, sessionId: null },
+      }),
+    );
+    expect(sessions.getSessionByConversationId("a")).toBeNull();
+    expect(sessions.getSessionByConversationId("b")).toBe(b);
+    stop();
+    sessions.dispose();
   });
 });

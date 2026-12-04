@@ -51,6 +51,10 @@ export interface NotificationShowParams {
   toolCall?: ToolCallUpdate;
 }
 
+export interface OwnedAttention extends NotificationShowParams {
+  generation: string;
+}
+
 function notificationBody(type: NotificationType, toolCall?: ToolCallUpdate): string {
   switch (type) {
     case "approval":
@@ -81,6 +85,7 @@ function approvalAction(kind: ToolKind | null | undefined): string {
 
 export class NotificationRepositoryWriter {
   private active = new Map<string, (() => void) | undefined>();
+  private ownedAttention = new Map<string, OwnedAttention>();
 
   constructor(
     private showSession: (agentServer: string, sessionId: SessionId) => void,
@@ -90,7 +95,35 @@ export class NotificationRepositoryWriter {
     private notifier: Notifier = webNotifier,
   ) {}
 
-  async show({ type, sessionId, agentServer, toolCall }: NotificationShowParams): Promise<void> {
+  show(params: NotificationShowParams): Promise<void> {
+    return this.showCurrent(params);
+  }
+
+  syncOwnedAttention(attention: readonly OwnedAttention[], live: boolean): void {
+    const previous = this.ownedAttention;
+    this.ownedAttention = new Map(
+      attention.map((item) => {
+        const key = notificationKey(item.sessionId, item.agentServer);
+        const old = previous.get(key);
+        return [key, live && old?.generation === item.generation ? old : item];
+      }),
+    );
+    for (const [key, item] of previous) {
+      if (!live || this.ownedAttention.get(key)?.generation !== item.generation) {
+        this.dismiss(item.sessionId, item.agentServer);
+      }
+    }
+    if (!live) return;
+    for (const [key, item] of this.ownedAttention) {
+      if (previous.get(key)?.generation === item.generation) continue;
+      void this.showCurrent(item, () => this.ownedAttention.get(key) === item);
+    }
+  }
+
+  private async showCurrent(
+    { type, sessionId, agentServer, toolCall }: NotificationShowParams,
+    stillCurrent?: () => boolean,
+  ): Promise<void> {
     if (!this.notifyOnApproval() || this.isEditorFocused()) {
       return;
     }
@@ -108,13 +141,14 @@ export class NotificationRepositoryWriter {
 
     try {
       const granted = await this.notifier.ensurePermission();
-      if (!this.active.has(key)) return;
+      if (!this.active.has(key) || stillCurrent?.() === false) return;
       if (granted) {
         this.createNotification(type, sessionId, agentServer, toolCall);
       } else {
         this.active.delete(key);
       }
     } catch (e) {
+      if (stillCurrent?.() === false) return;
       this.active.delete(key);
       console.error("Notification permission check failed", e);
     }

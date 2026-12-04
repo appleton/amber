@@ -6,6 +6,15 @@
 #   gh workflow run camber-helper-build --ref <YOUR_BRANCH> -f 'tag=0.0.1-build.1'
 name: camber-helper-build
 on:
+  pull_request:
+    paths:
+      - "pkg/**"
+      - "cmd/**"
+      - "ui/packages/camberqa/scripts/owned-parity/cases/**"
+      - "scripts/test-helper-linux.sh"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/helper-build.yml"
   workflow_call:
     inputs:
       tag:
@@ -39,6 +48,7 @@ on:
 
 jobs:
   build:
+    if: github.event_name != 'pull_request' || inputs.ref != '' || inputs.tag != '' || inputs.version != ''
     uses: ./.github/workflows/reusable-bazel-build.yml
     with:
       bazel_target: //cmd/camber-helper:camber-helper
@@ -52,6 +62,7 @@ jobs:
     secrets: inherit
 
   mlx-sidecar:
+    if: github.event_name != 'pull_request' || inputs.ref != '' || inputs.tag != '' || inputs.version != ''
     runs-on: macos-latest
     steps:
       - name: Checkout
@@ -103,6 +114,7 @@ jobs:
           retention-days: 7
 
   whisper-server:
+    if: github.event_name != 'pull_request' || inputs.ref != '' || inputs.tag != '' || inputs.version != ''
     runs-on: macos-latest
     steps:
       - name: Checkout
@@ -169,3 +181,49 @@ jobs:
             dist/camber-whisper-server-darwin-arm64.tar.gz
             dist/camber-whisper-server-darwin-arm64.checksum
           retention-days: 7
+
+  process-tests:
+    if: github.event_name == 'pull_request' && inputs.ref == '' && inputs.tag == '' && inputs.version == ''
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: commit.gpgsign
+      GIT_CONFIG_VALUE_0: "false"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .tool-versions
+      - name: Build and test the helper
+        env:
+          CAMBER_FIXTURE_HELPER_TEST: "1"
+        run: |
+          node --test ui/packages/camberqa/scripts/owned-parity/cases/suite.test.mjs
+          export CAMBER_HELPER_BIN="$RUNNER_TEMP/camber-helper"
+          go build -tags=fts5 -o "$CAMBER_HELPER_BIN" ./cmd/camber-helper
+          go test -tags=fts5,integration -count=1 ./pkg/camber-helper/internal/handler/... ./pkg/camber-cli -run '^Test(Owned|DesktopUpgrade|InitializeAlwaysElectsConversationWriter|PairedRejectsIncompatibleConversationVersion|Standalone(V1Exchange|RejectsExplicitDesktopSource)|AttachEndToEnd)'
+          go test -tags=fts5 -count=1 -v ./pkg/camber-helper/internal/handler/ownedwriter ./pkg/camber-cli/testdata/owned-agent
+
+  linux-tests:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .tool-versions
+      - name: Build and test Linux helper and CLI
+        run: scripts/test-helper-linux.sh

@@ -10,9 +10,16 @@ import (
 // The shutdown request is sent from the client to the server. It asks the server to shut down, but to not exit
 // (otherwise the response might not be delivered correctly to the client).
 // https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#shutdown
-func (h *CamberHandler) shutdown(context *glsp.Context) error {
+func (h *CamberHandler) shutdown(request *glsp.Context) error {
 	h.receivedShutdown.Store(true)
 
+	if mode := h.desktopOwned.Load(); mode != nil {
+		mode.cancel()
+		<-mode.overviewDone
+		if err := mode.writer.Close(); err != nil {
+			slog.Error("owned writer shutdown", "err", err)
+		}
+	}
 	for _, closable := range h.cleanupFns {
 		if err := closable(); err != nil {
 			slog.Error("cleanup function errored", "err", err)

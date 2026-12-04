@@ -71,10 +71,15 @@ const refs = new Map<string, Element>();
 const TRANSPARENT_PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
 const webIssues: WebIssue[] = [];
 let webIssueCaptureStarted = false;
-let getACPDebugAPI: (() => ACPDebugAPI | undefined) | undefined;
+type ACPDebugCommands = Pick<ACPDebugAPI, "dumpJSON" | "load" | "restartServer">;
 
-export function startCamberQABridge(getDebugAPI?: () => ACPDebugAPI | undefined) {
-  getACPDebugAPI = getDebugAPI;
+let debugAPI: ACPDebugCommands | undefined;
+
+export function startCamberQABridge() {
+  debugAPI = undefined;
+  const onACPDebugReady = (debug: ACPDebugCommands) => {
+    debugAPI = debug;
+  };
   const params = new URLSearchParams(window.location.search);
   const bridgeUrl =
     params.get("camberqaBridgeUrl") ??
@@ -82,10 +87,11 @@ export function startCamberQABridge(getDebugAPI?: () => ACPDebugAPI | undefined)
   const token =
     params.get("camberqaBridgeToken") ??
     (import.meta.env.VITE_CAMBERQA_BRIDGE_TOKEN as string | undefined);
-  if (!bridgeUrl || !token) return;
-
-  startWebIssueCapture();
-  void poll(bridgeUrl, token);
+  if (bridgeUrl && token) {
+    startWebIssueCapture();
+    void poll(bridgeUrl, token);
+  }
+  return onACPDebugReady;
 }
 
 /**
@@ -316,11 +322,8 @@ function formatConsoleArg(arg: unknown): string {
   }
 }
 
-function acpDebugBridge(): {
-  dumpJSON: () => string;
-  load: (entries: string) => Promise<void>;
-} {
-  const bridge = getACPDebugAPI?.();
+function acpDebugBridge(): ACPDebugCommands {
+  const bridge = debugAPI;
   if (!bridge) {
     throw new Error("ACP debug bridge is not available");
   }
@@ -1423,9 +1426,7 @@ async function camberqaDebugGo(args: string[]): Promise<string> {
 async function restartACPServer(args: string[]): Promise<string> {
   const agentServer = args[0]?.trim();
   if (!agentServer) throw new Error('Usage: restartACPServer "agent-server"');
-  const debug = getACPDebugAPI?.();
-  if (!debug) throw new Error("ACP debug API is not available");
-  await debug.restartServer(agentServer);
+  await acpDebugBridge().restartServer(agentServer);
   return `ACP server restarted: ${agentServer}`;
 }
 

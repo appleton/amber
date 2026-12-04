@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
-	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tliron/glsp"
@@ -44,7 +43,7 @@ func TestRemovalProtectsNestedAndAliasedConversationPaths(t *testing.T) {
 			_, err = s.nav.UpsertConversation(context.Background(), &methods.ACPNavUpsertConversationParams{Conversation: c}, nil)
 			require.NoError(t, err)
 			require.NoError(t, s.save(context.Background(), View{ACPNavConversation: c, Record: Record{Status: "running"}}))
-			_, err = s.removeWorktree(context.Background(), Args{WorkspacePath: root}, nil)
+			_, err = s.testCLI().removeWorktree(context.Background(), Args{WorkspacePath: root}, nil)
 			require.ErrorContains(t, err, "preparing or running")
 			assert.DirExists(t, nested)
 		})
@@ -77,7 +76,7 @@ func TestUnrelatedStopRemainsAvailableDuringPreparation(t *testing.T) {
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		_, _ = s.create(context.Background(), Args{ParentID: "parent", Text: "prepare", RequestID: "blocked"}, "", createLegacySpawn, nil)
+		_, _ = s.testCLI().create(context.Background(), Args{ParentID: "parent", Text: "prepare", RequestID: "blocked"}, "", createLegacySpawn, nil)
 	}()
 	defer func() { close(agent.release); <-finished }()
 	select {
@@ -108,33 +107,33 @@ func TestConversationLockWaitIsCancellable(t *testing.T) {
 	other()
 }
 
-type observedAgent struct {
-	*fakeAgent
-	turn methods.ControlObservedTurn
+func TestWorktreeConversationReservationIsAllOrNothing(t *testing.T) {
+	s, _ := fixture(t)
+	finish, err := s.lockConversation(t.Context(), "busy")
+	require.NoError(t, err)
+	_, err = s.reserveWorktreeConversations(t.Context(), []string{"free", "busy"})
+	require.ErrorContains(t, err, "operation in progress")
+	s.mu.Lock()
+	_, held := s.operations["free"]
+	s.mu.Unlock()
+	require.False(t, held)
+	finish()
+	release, err := s.reserveWorktreeConversations(t.Context(), []string{"free", "busy"})
+	require.NoError(t, err)
+	release()
 }
 
-func (f *observedAgent) CurrentTurn(string, string) (string, string, bool) {
-	return "ui-b", "running", true
-}
-func (f *observedAgent) ObserveTurn(_ context.Context, _, _, id string) (methods.ControlObservedTurn, bool, error) {
-	return f.turn, id == f.turn.TurnID, nil
-}
-func TestPollDrainsRetainedUITurnAfterNextTurnStarts(t *testing.T) {
-	s, base := fixture(t)
-	_, err := s.nav.UpsertConversation(context.Background(), &methods.ACPNavUpsertConversationParams{Conversation: methods.ACPNavConversation{ID: "ui", AgentServer: "test", SessionID: "session", WorkspacePath: t.TempDir()}}, nil)
+func TestDeferredCloseRetriesBusyConversation(t *testing.T) {
+	d, _, _ := openFixture(t)
+	src := handoffSource{owner: "legacy-native", binding: methods.ConversationBindingIdentity{AgentServer: "fixture-agent", SessionID: "old"}}
+	d.pendingCloses = []handoffSource{src}
+	release, err := d.s.lockConversation(t.Context(), src.owner)
 	require.NoError(t, err)
-	publish := func(text string) {
-		s.log.Publish("test", "session", "", false, map[string]any{"method": "session/update", "params": map[string]any{"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}}}})
-	}
-	publish("turn A")
-	publish("turn B")
-	s.log.BeginTurn("test", "session")
-	s.agent = &observedAgent{fakeAgent: base, turn: methods.ControlObservedTurn{TurnID: "ui-a", Status: "completed", Epoch: s.log.ProcessEpoch(), StartSeq: 0, EndSeq: 1, Finished: true, Result: &methods.ACPPromptOutput{StopReason: acpsdk.StopReasonEndTurn}}}
-	out := invoke(t, s, "chat.output", Args{ConversationID: "ui", TurnID: "ui-a"})
-	assert.Equal(t, "turn A", out["text"])
-	assert.Equal(t, true, out["complete"])
-	assert.Equal(t, "completed", out["status"])
-	page := invoke(t, s, "chat.poll", Args{ConversationID: "ui", TurnID: "ui-a", Cursor: out["nextCursor"].(string)})
-	assert.Empty(t, page["events"])
-	assert.Equal(t, true, page["terminal"])
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	require.NoError(t, d.CloseIdle(ctx, time.Now()))
+	require.Equal(t, []handoffSource{src}, d.pendingCloses)
+	release()
+	require.NoError(t, d.CloseIdle(t.Context(), time.Now()))
+	require.Empty(t, d.pendingCloses)
 }

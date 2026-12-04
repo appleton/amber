@@ -9,10 +9,12 @@ import type { ACPConversationRepository } from "./ConversationRepository.svelte"
 import {
   textPromptContent,
   type ACPQueuedPrompt,
-  type ACPSession,
   type ACPSessionCancelOptions,
 } from "./Session.svelte";
-import type { ACPSessionRepository } from "./SessionRepository.svelte";
+import type {
+  PublicSessionRepository as ACPSessionRepository,
+  PublicSession,
+} from "./session/public";
 import type { ACPCollaborationModeSurface } from "./session/types";
 
 type NoSetters<T> = { readonly [K in keyof T]: T[K] };
@@ -37,6 +39,12 @@ export class ACPChatSessionScopeWriter {
   ) {
     const scope = this;
     this.timelineState = new SessionEventsState({
+      rowId: (index) => {
+        const source = this.useSubagentTranscriptTabs
+          ? (this.subagents.visibleOriginalIndices[index] ?? index)
+          : index;
+        return this.session?.eventRowId?.(source) ?? source;
+      },
       get events() {
         return scope.timelineEvents;
       },
@@ -46,10 +54,10 @@ export class ACPChatSessionScopeWriter {
       get activeTurnStartIndex() {
         return scope.useSubagentTranscriptTabs
           ? scope.subagents.topLevelActiveTurnStartIndex
-          : scope.localActiveTurnStartIndex;
+          : scope.timelineActiveTurnStartIndex;
       },
       get isPrompting() {
-        return scope.isPrompting;
+        return scope.isPrompting || scope.remoteCompactTurn;
       },
       get toolActivity() {
         return scope.toolActivity;
@@ -62,17 +70,26 @@ export class ACPChatSessionScopeWriter {
   private readonly subagentState = $derived.by(() => {
     const codexTurnActive = this.isPrompting || this.isSending || this.isRemoteWorking;
     return buildSubagentTranscriptIndex(this.events, this.turns, {
-      activeTurnStartIndex: this.localActiveTurnStartIndex,
+      activeTurnStartIndex: this.timelineActiveTurnStartIndex,
       codexTurnActive,
       codexActiveTurnStartIndex: codexTurnActive ? this.codexActiveTurnStartIndex : undefined,
     });
   });
 
-  private get session(): ACPSession | null {
+  private get session(): PublicSession | null {
     const activeConversationId = this.getActiveConversationId?.() ?? null;
     return this.repo.getSessionByConversationId(activeConversationId);
   }
 
+  get timelinePrependCount() {
+    return this.session?.prependedEvents ?? 0;
+  }
+  get loadingOlder() {
+    return !!this.session?.loadingOlder;
+  }
+  loadOlder() {
+    return this.session?.loadOlder?.();
+  }
   get sessionId() {
     return this.session?.sessionId ?? null;
   }
@@ -161,19 +178,23 @@ export class ACPChatSessionScopeWriter {
   get isSending() {
     return this.session?.isSending ?? false;
   }
-  // A turn started on ANOTHER connected surface (phone prompting while the
-  // desktop watches, or vice versa) is invisible to the local prompt
-  // lifecycle: isPrompting only tracks prompts sent from this surface. The
-  // helper marks the conversation working for the whole turn and broadcasts
-  // it to every surface via camber/acpNav/didChange, so that pushed live
-  // status is the only signal that a remote-origin turn is in flight.
+  // The session log tracks remote-origin turns. Navigation status can show
+  // activity before the session stream is ready.
   get isRemoteWorking() {
-    if (this.isPrompting || this.isSending) return false;
-    return Boolean(this.activeConversationSummary?.liveStatus?.working);
+    if (this.isPrompting) return false;
+    return Boolean(
+      this.session?.isRemoteWorking ||
+        (!this.isSending && this.activeConversationSummary?.liveStatus?.working),
+    );
   }
-  private get localActiveTurnStartIndex(): number | null {
+  private get remoteCompactTurn() {
+    return this.toolActivity === "compact" && this.session?.isRemoteWorking === true;
+  }
+  private get timelineActiveTurnStartIndex(): number | null {
     const session = this.session;
-    return session?.isPrompting ? session.activeTurnStartIndex : null;
+    return session && (session.isPrompting || this.remoteCompactTurn)
+      ? session.activeTurnStartIndex
+      : null;
   }
   private get codexActiveTurnStartIndex(): number {
     if (this.isPrompting) {
@@ -215,16 +236,10 @@ export class ACPChatSessionScopeWriter {
     return this.session?.sessionInfo?.readOnly ?? false;
   }
   get canEnqueuePrompt() {
-    const session = this.session;
-    return Boolean(session?.isPromptActive && !this.isReadOnly);
+    return this.session?.canEnqueuePrompt ?? false;
   }
   get canSteerPrompt() {
-    const session = this.session;
-    return Boolean(
-      session?.isPromptActive &&
-        !this.isReadOnly &&
-        this.repo.agents.supportsSteering(session.agentServer),
-    );
+    return this.session?.canSteerPrompt ?? false;
   }
   get events() {
     return this.session?.events ?? [];
@@ -294,9 +309,9 @@ export class ACPChatSessionScopeWriter {
   }
   get error() {
     const loadState = this.session?.loadState;
-    return loadState?.status === "failure"
-      ? loadState.error
-      : this.repo.agents.nonSessionErrorFor(this.activeAgentServer);
+    if (loadState?.status === "failure") return loadState.error;
+    const error = this.repo.agents.nonSessionErrorFor(this.activeAgentServer);
+    return error === this.session?.restoringAgentExit ? null : error;
   }
   get pendingPermissionRequests() {
     const session = this.session;
@@ -424,14 +439,29 @@ export class ACPChatSessionScopeWriter {
   ): Promise<string | null> {
     const session = this.session;
     if (!session) throw new Error("Cannot send prompt without an active ACP session");
-    const createdSessionId = await session.serialize((gen) =>
-      session.sendCore(gen, text, sandboxDefinitionId, newSessionMeta, cwd, content),
+    const createdSessionId = await session.send(
+      text,
+      sandboxDefinitionId,
+      newSessionMeta,
+      cwd,
+      content,
     );
     return createdSessionId;
   }
 
-  async cancel(options?: ACPSessionCancelOptions): Promise<void> {
-    return this.session?.cancel(options);
+  async cancel(
+    options?: ACPSessionCancelOptions,
+    pendingReplies?: Promise<unknown>,
+  ): Promise<void> {
+    const session = this.session;
+    if (!session) return;
+    if (pendingReplies) {
+      const turn = session.activeTurnId;
+      await pendingReplies;
+      if (session.activeTurnId !== turn) return;
+      return session.cancel({ ...options, declinedForm: true });
+    }
+    return session.cancel(options);
   }
 
   async handoff(targetAgentServer: string): Promise<void> {

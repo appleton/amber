@@ -1,10 +1,15 @@
 import { createContext } from "svelte";
-import type { ACPConnectionPool } from "./ConnectionPool";
+import type { ACPDebugAPI } from "./debugDump";
+
+export interface ACPConnectionPoolHandle {
+  readonly debug: ACPDebugAPI;
+  ensureReady(agentServer: string): Promise<void>;
+}
 
 const [getACPConnectionPoolContext, setACPConnectionPoolContext] =
-  createContext<ACPConnectionPool>();
+  createContext<ACPConnectionPoolHandle>();
 
-function getOptionalACPConnectionPoolContext(): ACPConnectionPool | undefined {
+function getOptionalACPConnectionPoolContext(): ACPConnectionPoolHandle | undefined {
   try {
     return getACPConnectionPoolContext();
   } catch {

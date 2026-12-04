@@ -21,6 +21,11 @@ import {
   type GitHubColorMode,
   type GitHubStatusCategory,
 } from "../github/githubStatus";
+import { noopWindowBinding, type WindowBindingPort } from "../windowBinding";
+import {
+  DESKTOP_FILE_TREE_CHANGED_EVENT,
+  type DesktopFileTreeChangedEventDetail,
+} from "./DesktopGitChangesState.svelte";
 
 // How often we re-poll GitHub for the visible worktrees. The helper caches per
 // repo for 30s, so this interval mostly costs a cheap helper round-trip.
@@ -39,6 +44,8 @@ export type ACPGithubRepository = ACPGithubRepositoryWriter;
 // status keyed by path and exposes detail/auth passthroughs for the panel and
 // settings UI. The sidebar drives polling via start().
 export class ACPGithubRepositoryWriter {
+  constructor(private readonly windowBinding: WindowBindingPort = noopWindowBinding) {}
+
   // Reassigned (not mutated in place) on each refresh so template reads react.
   private statuses = $state(new Map<string, GitHubWorktreeStatus>());
   // Whether any GitHub auth is configured. Starts true so we don't flash a
@@ -54,6 +61,21 @@ export class ACPGithubRepositoryWriter {
   private timer: ReturnType<typeof setInterval> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private focusHandler: (() => void) | null = null;
+  private readonly workspaceChanged = (event: Event) => {
+    const paths = this.getPaths();
+    const { changes } = (event as CustomEvent<DesktopFileTreeChangedEventDetail>).detail;
+    if (
+      changes?.some((change) =>
+        paths.some(
+          (root) =>
+            change.path === root ||
+            change.path === root + "/.git" ||
+            change.path?.startsWith(root + "/.git/"),
+        ),
+      )
+    )
+      void this.refresh();
+  };
   private inFlight = false;
   private retryEnabled = true;
   private retryAttempts = 0;
@@ -176,6 +198,8 @@ export class ACPGithubRepositoryWriter {
     if (typeof window !== "undefined" && this.focusHandler === null) {
       this.focusHandler = () => void this.refresh();
       window.addEventListener("focus", this.focusHandler);
+      if (this.windowBinding.isRemote())
+        window.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, this.workspaceChanged);
     }
   }
 
@@ -188,6 +212,7 @@ export class ACPGithubRepositoryWriter {
     }
     if (this.focusHandler !== null && typeof window !== "undefined") {
       window.removeEventListener("focus", this.focusHandler);
+      window.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, this.workspaceChanged);
       this.focusHandler = null;
     }
   }
@@ -246,8 +271,8 @@ const [getACPGithubContext, setACPGithubRepositoryContext] = createContext<ACPGi
 
 export { getACPGithubContext };
 
-export function setACPGithubContext(): ACPGithubRepositoryWriter {
-  const repo = new ACPGithubRepositoryWriter();
+export function setACPGithubContext(windowBinding?: WindowBindingPort): ACPGithubRepositoryWriter {
+  const repo = new ACPGithubRepositoryWriter(windowBinding);
   setACPGithubRepositoryContext(repo.publicAPI());
   return repo;
 }

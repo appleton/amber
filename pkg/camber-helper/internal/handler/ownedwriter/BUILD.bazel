@@ -1,0 +1,28 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "ownedwriter",
+    srcs = [
+        "legacy.go",
+        "peer_darwin.go",
+        "peer_linux.go",
+        "peer_other.go",
+        "writer.go",
+    ],
+    importpath = "github.com/appleton/camber/pkg/camber-helper/internal/handler/ownedwriter",
+    visibility = ["//pkg/camber-helper:__subpackages__"],
+    deps = [
+        "//pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2",
+        "@org_golang_x_sys//unix",
+    ],
+)
+
+go_test(
+    name = "ownedwriter_test",
+    srcs = ["writer_test.go"],
+    embed = [":ownedwriter"],
+    deps = [
+        "//pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2",
+        "@com_github_stretchr_testify//require",
+    ],
+)

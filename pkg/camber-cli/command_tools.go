@@ -16,15 +16,9 @@ import (
 // control/tools*.go). Commands that define something the desktop will run or
 // connect to need --caller-token from a conversation in a permission-bypass
 // mode; secret values are read from files or stdin and never printed.
-func init() {
-	registerCommandExtension(addAgentToolCommands)
-	registerCommandExtension(addMCPCommands)
-	registerCommandExtension(addSkillsAndModelsCommands)
-}
-
 const bypassNote = " Needs --caller-token from a conversation running in a permission-bypass mode."
 
-func addAgentToolCommands(kit CommandKit) {
+func addAgentToolCommands(kit commandKit) {
 	agents := kit.Group("agents", "Discover agents and their configuration")
 	agentArg := func(cmd *cobra.Command, args []string) (map[string]any, error) {
 		return map[string]any{"agentServer": args[0]}, nil
@@ -110,7 +104,7 @@ func addAgentToolCommands(kit CommandKit) {
 	kit.Add(agents, "runtimes", "Report whether the runtimes registry agents launch through (npx) are available", "agents.runtimes", cobra.NoArgs, noActionArgs)
 }
 
-func addMCPCommands(kit CommandKit) {
+func addMCPCommands(kit commandKit) {
 	mcp := kit.Group("mcp", "Manage MCP connectors")
 	nameArg := func(cmd *cobra.Command, args []string) (map[string]any, error) {
 		return map[string]any{"name": args[0]}, nil
@@ -201,7 +195,7 @@ func addMCPCommands(kit CommandKit) {
 	kit.Add(mcp, "sign-out NAME", "Sign out of an OAuth connector", "mcp.signOut", cobra.ExactArgs(1), nameArg)
 }
 
-func addSkillsAndModelsCommands(kit CommandKit) {
+func addSkillsAndModelsCommands(kit commandKit) {
 	skills := kit.Group("skills", "List installed skills")
 	listSkills := kit.Add(skills, "list", "List installed skills and where each comes from", "skills.list", cobra.NoArgs, func(cmd *cobra.Command, args []string) (map[string]any, error) {
 		input := map[string]any{}

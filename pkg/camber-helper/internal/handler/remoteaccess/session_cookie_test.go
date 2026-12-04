@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"testing"
 
@@ -112,4 +113,78 @@ func issueSessionCookie(t *testing.T, useTLS bool) *http.Cookie {
 	}
 	t.Fatalf("no %s cookie was set", SessionCookieName)
 	return nil
+}
+
+func TestBrowserRecoveryRequiresBothCredentialParts(t *testing.T) {
+	h := newHarness(t)
+	h.server.opts.Daemon = true
+	code, _ := h.server.auth.createPairingCode()
+	token, _, status := h.server.auth.enroll(code, "phone", "source")
+	require.Equal(t, 200, status)
+	session := func(body map[string]string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		raw, err := json.Marshal(body)
+		require.NoError(t, err)
+		r := httptest.NewRequest(http.MethodPost, "https://phone.example:8737/api/session", bytes.NewReader(raw))
+		r.Header.Set("Camber-Browser-Recovery", "1")
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		h.server.handleSession(w, r)
+		return w
+	}
+	first := session(map[string]string{"deviceToken": token}, nil)
+	require.Equal(t, 200, first.Code)
+	var reply map[string]string
+	require.NoError(t, json.Unmarshal(first.Body.Bytes(), &reply))
+	proof := map[string]string{"browserProof": reply["browserProof"]}
+	cookies := first.Result().Cookies()
+	require.Len(t, cookies, 2)
+	recovery := cookies[1]
+	assert.True(t, recovery.HttpOnly && recovery.Secure)
+	assert.Equal(t, "/api/session", recovery.Path)
+	assert.Equal(t, 401, session(proof, nil).Code)
+	assert.Equal(t, 401, session(nil, recovery).Code)
+	assert.Equal(t, 200, session(proof, recovery).Code)
+}
+
+func TestBrowserSessionsAcrossPorts(t *testing.T) {
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	type listener struct {
+		s     *Server
+		base  *url.URL
+		proof string
+	}
+	var listeners []listener
+	for _, port := range []string{"8737", "8738"} {
+		s := &Server{auth: newTestStore(t), opts: Options{Daemon: true}}
+		code, _ := s.auth.createPairingCode()
+		token, _, status := s.auth.enroll(code, "phone", "source")
+		require.Equal(t, 200, status)
+		base, err := url.Parse("https://phone.example:" + port + "/api/session")
+		require.NoError(t, err)
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", base.String(), bytes.NewBufferString(`{"deviceToken":"`+token+`"}`))
+		r.Header.Set("Camber-Browser-Recovery", "1")
+		s.handleSession(w, r)
+		require.Equal(t, 200, w.Code)
+		jar.SetCookies(base, w.Result().Cookies())
+		var reply map[string]string
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reply))
+		listeners = append(listeners, listener{s, base, reply["browserProof"]})
+	}
+	for _, l := range listeners {
+		r := httptest.NewRequest("POST", l.base.String(), bytes.NewBufferString(`{"browserProof":"`+l.proof+`"}`))
+		r.Header.Set("Camber-Browser-Recovery", "1")
+		for _, cookie := range jar.Cookies(l.base) {
+			r.AddCookie(cookie)
+		}
+		_, ok := l.s.sessionDevice(r)
+		assert.True(t, ok)
+		w := httptest.NewRecorder()
+		l.s.handleSession(w, r)
+		require.Equal(t, 200, w.Code)
+		jar.SetCookies(l.base, w.Result().Cookies())
+	}
 }

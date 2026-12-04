@@ -22,13 +22,9 @@ func init() {
 			"workspacePath": map[string]any{"type": "string", "description": "Registered project or worktree whose skill directories to scan instead of the desktop's workspace folders"},
 			"agentServer":   map[string]any{"type": "string", "description": "Also include skill commands this agent published (from its cached configuration)"},
 		}),
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, _ string, g *glsp.Context) (any, error) {
-			var a skillsListArgs
-			if err := decodeActionArgs(raw, &a); err != nil {
-				return nil, err
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, a skillsListArgs, _ string, g *glsp.Context) (any, error) {
 			return s.listSkills(ctx, a, g)
-		},
+		}),
 	})
 }
 

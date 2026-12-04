@@ -13,6 +13,9 @@ export interface ScrollManagerOptions {
   /** Distance from the bottom at which a downward scroll re-attaches. */
   attachThreshold?: number;
 
+  /** Only resume following when the user scrolls all the way back down. */
+  requireUserReturnToBottom?: boolean;
+
   /** Preserve the viewport when a disclosure inside the scroller is opened. */
   trackDisclosureExpansions?: boolean;
 
@@ -54,6 +57,9 @@ export class ScrollManager {
 
   /** Last observed scrollTop, used to tell an upward scroll (detach intent). */
   private lastScrollTop: number;
+
+  /** The browser-clamped bottom of the last instant transcript pin. */
+  private pinnedBottom?: { scrollHeight: number; clientHeight: number; top: number };
 
   /** Shared wheel/touch/pointer/key input tracking — see its module docs. */
   private readonly intent: UserScrollIntentTracker;
@@ -107,7 +113,9 @@ export class ScrollManager {
     this.lastScrollTop = el.scrollTop;
 
     el.addEventListener("scroll", this.onScroll, { passive: true });
-    this.intent = new UserScrollIntentTracker(el);
+    this.intent = new UserScrollIntentTracker(el, {
+      onDownwardInput: options.requireUserReturnToBottom ? this.onDownwardInput : undefined,
+    });
 
     if (this.options.trackDisclosureExpansions) {
       // Capture phase: the attribute must be read before the disclosure's own
@@ -129,9 +137,29 @@ export class ScrollManager {
     }
   }
 
+  private onDownwardInput = (event: WheelEvent | TouchEvent) => {
+    if (this.isAttached || event.defaultPrevented || this.distanceFromBottom() > 1) return;
+    // At the clamped edge there may never be a scroll event. Respect nested
+    // scrollers (and their scroll-chain boundary) before accepting the input.
+    for (const target of event.composedPath()) {
+      if (target === this.el) break;
+      if (!(target instanceof HTMLElement) || target.scrollHeight <= target.clientHeight) continue;
+      const style = getComputedStyle(target);
+      if (
+        ["auto", "scroll", "overlay"].includes(style.overflowY) &&
+        (target.scrollTop + target.clientHeight < target.scrollHeight - 1 ||
+          ["contain", "none"].includes(style.overscrollBehaviorY))
+      )
+        return;
+    }
+    this.setAttached(true);
+  };
+
   private onScroll = () => {
     const scrollTop = this.el.scrollTop;
-    const movedUp = scrollTop < this.lastScrollTop - ScrollManager.SCROLL_UP_INTENT_PX;
+    const delta = scrollTop - this.lastScrollTop;
+    const strict = this.options.requireUserReturnToBottom;
+    const movedUp = strict ? delta < 0 : delta < -ScrollManager.SCROLL_UP_INTENT_PX;
     this.lastScrollTop = scrollTop;
 
     const dist = this.distanceFromBottom();
@@ -146,13 +174,21 @@ export class ScrollManager {
       // hot wheel/key window) covers scrollbar dragging and keyboard
       // scrolling, which emit no wheel events. A clamp has neither, stays
       // attached, and reconciliation re-pins to the new bottom.
+      // A WebKit elastic rebound moves upward while still past the bottom.
       if (
         movedUp &&
-        (this.userScrollIntent() || (this.intent.active() && dist > this.options.detachThreshold))
+        (strict
+          ? dist > 0 && this.intent.leavingBottom(dist > this.options.detachThreshold)
+          : this.userScrollIntent() ||
+            (this.intent.active() && dist > this.options.detachThreshold))
       ) {
         this.setAttached(false);
       }
-    } else if (dist <= this.options.attachThreshold && !movedUp) {
+    } else if (
+      strict
+        ? delta > 0 && dist <= 1 && this.intent.returningToBottom()
+        : dist <= this.options.attachThreshold && !movedUp
+    ) {
       this.setAttached(true);
     }
 
@@ -240,6 +276,7 @@ export class ScrollManager {
     }
 
     const grew = scrollHeight > this.lastScrollHeight;
+    const previousMax = Math.max(this.lastScrollHeight - this.lastClientHeight, 0);
     this.lastScrollHeight = scrollHeight;
     this.lastClientHeight = clientHeight;
 
@@ -250,8 +287,13 @@ export class ScrollManager {
       // them — re-attaching here would hijack a reader who scrolled up just
       // before the tail re-rendered shorter (a code fence closing, a
       // virtualized row's estimate resolving smaller).
-      if (this.isAttached) {
-        this.el.scrollTo({ top: maxScrollTop, behavior: "instant" });
+      // Beyond both limits, this is elastic travel, even if a streamed row
+      // resized during the gesture. An instant write cuts the rebound short.
+      const elastic =
+        this.options.requireUserReturnToBottom &&
+        this.el.scrollTop > previousMax + ScrollManager.SCROLL_POSITION_EPSILON_PX;
+      if (this.isAttached && !elastic) {
+        this.writeBottom("instant");
       }
       return;
     }
@@ -268,7 +310,7 @@ export class ScrollManager {
     }
 
     if (maxScrollTop - this.el.scrollTop <= ScrollManager.SCROLL_POSITION_EPSILON_PX) return;
-    this.el.scrollTo({ top: maxScrollTop, behavior: "instant" });
+    this.writeBottom("instant");
   }
 
   /**
@@ -287,13 +329,53 @@ export class ScrollManager {
   }
 
   private distanceFromBottom() {
-    return this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight;
+    const { scrollHeight, clientHeight, scrollTop } = this.el;
+    const pin = this.pinnedBottom;
+    if (pin && pin.scrollHeight === scrollHeight && pin.clientHeight === clientHeight) {
+      return pin.top - scrollTop;
+    }
+    return scrollHeight - clientHeight - scrollTop;
+  }
+
+  get inputGeneration() {
+    return this.intent.generation;
+  }
+
+  get scrollingUp() {
+    return this.userScrollIntent();
+  }
+
+  restoreDetached(top: number) {
+    this.setAttached(false);
+    this.el.scrollTop = top;
+    this.lastScrollTop = this.el.scrollTop;
   }
 
   scrollToBottom(behavior: ScrollBehavior = "instant") {
     this.clearExpandIntent();
     this.setAttached(true);
-    this.el.scrollTo({ top: Math.max(this.el.scrollHeight - this.el.clientHeight, 0), behavior });
+    this.writeBottom(behavior);
+  }
+
+  private writeBottom(behavior: ScrollBehavior) {
+    // CSSOM rounds the two heights separately. Let the browser clamp a
+    // transcript pin to its reachable edge, including the final partial pixel.
+    const transcript = this.options.requireUserReturnToBottom;
+    const { scrollHeight, clientHeight } = this.el;
+    const top = transcript ? scrollHeight : Math.max(scrollHeight - clientHeight, 0);
+    this.el.scrollTo({ top, behavior });
+    // A wheel can interrupt a pin before the browser delivers its scroll event.
+    if (transcript) {
+      this.lastScrollTop = this.el.scrollTop;
+      this.pinnedBottom =
+        behavior === "instant"
+          ? {
+              scrollHeight,
+              clientHeight,
+              top: this.lastScrollTop,
+            }
+          : undefined;
+    }
   }
 
   stopObservingMutations() {

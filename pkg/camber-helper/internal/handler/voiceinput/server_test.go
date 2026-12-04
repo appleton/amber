@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -58,7 +59,11 @@ func TestStateUnavailableWithoutBinary(t *testing.T) {
 	assert.False(t, state.Supported)
 	assert.False(t, state.Ready)
 	assert.Equal(t, methods.VoiceInputRuntimeUnavailable, state.Runtime)
-	assert.Equal(t, whisperServerMissingReason, state.UnavailableReason)
+	if runtime.GOOS == "linux" {
+		assert.Equal(t, linuxUnavailableReason, state.UnavailableReason)
+	} else {
+		assert.Equal(t, whisperServerMissingReason, state.UnavailableReason)
+	}
 	assert.Equal(t, defaultModelID, state.SelectedModelID)
 	require.Len(t, state.Models, len(catalog))
 	for _, model := range state.Models {
@@ -74,9 +79,17 @@ func TestStateReadyWithBinaryAndModel(t *testing.T) {
 	state, err := s.GetState(context.Background(), &methods.VoiceInputGetStateParams{}, nil)
 	require.NoError(t, err)
 
-	assert.True(t, state.Supported)
-	assert.True(t, state.Ready)
-	assert.Equal(t, methods.VoiceInputRuntimeStopped, state.Runtime)
+	if runtime.GOOS == "linux" {
+		assert.False(t, state.Supported)
+		assert.False(t, state.Ready)
+		assert.Equal(t, methods.VoiceInputRuntimeUnavailable, state.Runtime)
+		_, err := s.ensureSidecar(t.Context(), "fake-model")
+		require.EqualError(t, err, linuxUnavailableReason)
+	} else {
+		assert.True(t, state.Supported)
+		assert.True(t, state.Ready)
+		assert.Equal(t, methods.VoiceInputRuntimeStopped, state.Runtime)
+	}
 	var base methods.VoiceInputModel
 	for _, model := range state.Models {
 		if model.ID == defaultModelID {

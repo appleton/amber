@@ -24,38 +24,19 @@ const ACPSteerFallbackMetaKey = "camber/steer_fallback"
 
 // ACP method names for client → agent requests.
 const (
-	ACPInitializeMethod           = acpMethodPrefix + acpsdk.AgentMethodInitialize
-	ACPAuthenticateMethod         = acpMethodPrefix + acpsdk.AgentMethodAuthenticate
-	ACPLogoutMethod               = acpMethodPrefix + acpsdk.AgentMethodLogout
-	ACPNewSessionMethod           = acpMethodPrefix + acpsdk.AgentMethodSessionNew
-	ACPLoadSessionMethod          = acpMethodPrefix + acpsdk.AgentMethodSessionLoad
-	ACPResumeSessionMethod        = acpMethodPrefix + acpsdk.AgentMethodSessionResume
-	ACPListSessionsMethod         = acpMethodPrefix + acpsdk.AgentMethodSessionList
-	ACPPromptMethod               = acpMethodPrefix + acpsdk.AgentMethodSessionPrompt
-	ACPSteerMethod                = acpMethodPrefix + ACPSessionSteeringExtensionMethod
-	ACPCancelMethod               = acpMethodPrefix + acpsdk.AgentMethodSessionCancel
-	ACPSetModeMethod              = acpMethodPrefix + acpsdk.AgentMethodSessionSetMode
-	ACPSetConfigOptionMethod      = acpMethodPrefix + acpsdk.AgentMethodSessionSetConfigOption
-	ACPDeleteSessionMethod        = acpMethodPrefix + acpsdk.AgentMethodSessionDelete
-	ACPCloseSessionMethod         = acpMethodPrefix + acpsdk.AgentMethodSessionClose
-	ACPRenameSessionMethod        = acpMethodPrefix + acp.ExtensionMethodSessionRename
-	ACPRestartServerMethod        = acpMethodPrefix + "server/restart"
-	ACPMCPSettingsMethod          = acpMethodPrefix + acp.ExtensionMethodMCPSettings
-	ACPMCPSetServerDisabledMethod = acpMethodPrefix + acp.ExtensionMethodMCPSetServerDisabled
-	ACPMCPDeleteSecretsMethod     = acpMethodPrefix + acp.ExtensionMethodMCPDeleteSecrets
-	ACPMCPAuthenticateMethod      = acpMethodPrefix + acp.ExtensionMethodMCPAuthenticate
-	ACPMCPSetInputVariableMethod  = acpMethodPrefix + acp.ExtensionMethodMCPSetInputVariable
-	ACPElicitationCreateMethod    = acpMethodPrefix + "elicitation/create"
-	ACPElicitationResponseMethod  = ACPElicitationCreateMethod + "resp"
-	ACPCompactionUpdateMethod     = acpMethodPrefix + "compaction_update"
-	ACPTurnEndedMethod            = acpMethodPrefix + "turn_ended"
+	ACPNewSessionMethod       = acpMethodPrefix + acpsdk.AgentMethodSessionNew
+	ACPLoadSessionMethod      = acpMethodPrefix + acpsdk.AgentMethodSessionLoad
+	ACPPromptMethod           = acpMethodPrefix + acpsdk.AgentMethodSessionPrompt
+	ACPSteerMethod            = acpMethodPrefix + ACPSessionSteeringExtensionMethod
+	ACPCancelMethod           = acpMethodPrefix + acpsdk.AgentMethodSessionCancel
+	ACPSetModeMethod          = acpMethodPrefix + acpsdk.AgentMethodSessionSetMode
+	ACPSetConfigOptionMethod  = acpMethodPrefix + acpsdk.AgentMethodSessionSetConfigOption
+	ACPCompactionUpdateMethod = acpMethodPrefix + "compaction_update"
+	ACPTurnEndedMethod        = acpMethodPrefix + "turn_ended"
 )
 
 // Generic JSON-RPC bridge method names for agent → client messages.
-const (
-	JSONRPCNotifyMethod  = "camber/jsonrpc/notify"
-	JSONRPCRequestMethod = "camber/jsonrpc/request"
-)
+const JSONRPCNotifyMethod = "camber/jsonrpc/notify"
 
 const ACPAgentServerDidExitMethod = "camber/acp/serverDidExit"
 
@@ -92,11 +73,6 @@ type ACPNewSessionParams struct {
 type ACPLoadSessionParams struct {
 	ACPAgentServerParams
 	acpsdk.LoadSessionRequest
-}
-
-type ACPResumeSessionParams struct {
-	ACPAgentServerParams
-	acpsdk.ResumeSessionRequest
 }
 
 type ACPListSessionsParams struct {
@@ -214,10 +190,6 @@ func (p *ACPNewSessionParams) UnmarshalJSON(b []byte) error {
 
 func (p *ACPLoadSessionParams) UnmarshalJSON(b []byte) error {
 	return decodeACPParams(b, &p.AgentServer, &p.LoadSessionRequest)
-}
-
-func (p *ACPResumeSessionParams) UnmarshalJSON(b []byte) error {
-	return decodeACPParams(b, &p.AgentServer, &p.ResumeSessionRequest)
 }
 
 func (p *ACPListSessionsParams) UnmarshalJSON(b []byte) error {

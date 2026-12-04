@@ -6,8 +6,6 @@
  */
 
 export interface ACPCompactionNotification {
-  /** A URL to the JSON Schema for this object. */
-  readonly $schema?: string;
   id: string;
   phase: string;
   sessionId?: string;

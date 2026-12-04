@@ -9,11 +9,15 @@ package remoteterminal
 import (
 	"errors"
 	"fmt"
+	"golang.org/x/sys/unix"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -26,6 +30,9 @@ import (
 // maxTerminals bounds live PTYs so a misbehaving client cannot fork-bomb the
 // helper host through the remote surface.
 const maxTerminals = 8
+
+// Shared durable tabs remain visible across devices. Keep a separate host ceiling.
+const maxHostTerminals = 2 * maxTerminals
 
 // maxBufferBytes bounds the retained output per terminal used for reconnect
 // backfill. Matches the shared UI repository's own replay buffer order of
@@ -43,23 +50,31 @@ var ErrNotFound = errors.New("remoteterminal: no such terminal")
 // Manager tracks the live remote terminals. All methods are safe for
 // concurrent use.
 type Manager struct {
-	notify NotifyFunc
+	notify          NotifyFunc
+	configuredShell string
+	daemon          bool
+	originalXDG     map[string]string
 
 	mu        sync.Mutex
 	terminals map[string]*terminal
 }
 
 type terminal struct {
-	id           string
-	cwd          string
-	title        string
-	createdAt    string
-	worktreePath string
+	creatorDevice string
+	owner         string // private login PTYs live only for this authenticated connection
+	id            string
+	cwd           string
+	title         string
+	createdAt     string
+	worktreePath  string
 
-	mu         sync.Mutex
-	ptmx       *os.File
-	cmd        *exec.Cmd
-	subscriber string
+	mu          sync.Mutex
+	ptmx        *os.File
+	cmd         *exec.Cmd
+	done        chan struct{}
+	writeMu     sync.Mutex
+	waiting     bool // protected by mu; PID can be recycled after Wait starts
+	subscribers map[string]struct{}
 	// buf retains the trailing output; bufStart is the absolute byte offset
 	// of buf[0] and seq the offset just past the end. utf8Tail holds back an
 	// incomplete multi-byte sequence split across PTY reads so every emitted
@@ -76,9 +91,25 @@ func NewManager(notify NotifyFunc) *Manager {
 	return &Manager{notify: notify, terminals: map[string]*terminal{}}
 }
 
-// Create spawns a PTY in params.Cwd subscribed to origin. With a Command it
-// runs `shell -lc command`; otherwise it starts an interactive login shell.
+// ConfigureDaemon restores the service account environment for interactive terminals.
+func (m *Manager) ConfigureDaemon(originalXDG map[string]string, shell string) {
+	m.daemon = true
+	m.configuredShell = shell
+	m.originalXDG = originalXDG
+}
+
 func (m *Manager) Create(origin string, params methods.RemoteTerminalCreateParams) (methods.RemoteTerminalTab, error) {
+	return m.create(origin, params, nil)
+}
+
+func (m *Manager) CreateLogin(origin string, params methods.RemoteTerminalCreateParams, cmd *exec.Cmd) (methods.RemoteTerminalTab, error) {
+	if !strings.HasPrefix(origin, "remote:") || cmd == nil {
+		return methods.RemoteTerminalTab{}, errors.New("login requires a paired connection and a provider command")
+	}
+	return m.create(origin, params, cmd)
+}
+
+func (m *Manager) create(origin string, params methods.RemoteTerminalCreateParams, login *exec.Cmd) (methods.RemoteTerminalTab, error) {
 	if params.Cwd == "" {
 		return methods.RemoteTerminalTab{}, errors.New("remoteterminal: cwd is required")
 	}
@@ -87,7 +118,20 @@ func (m *Manager) Create(origin string, params methods.RemoteTerminalCreateParam
 	}
 
 	m.mu.Lock()
-	if len(m.terminals) >= maxTerminals {
+	defer m.mu.Unlock()
+	limit, hostLimit := maxTerminals, maxHostTerminals
+	if m.daemon && login == nil {
+		limit--
+		hostLimit--
+	}
+	device, _, _ := strings.Cut(origin, "/")
+	deviceCount := 0
+	for _, tab := range m.terminals {
+		if tab.creatorDevice == device {
+			deviceCount++
+		}
+	}
+	if deviceCount >= limit || len(m.terminals) >= hostLimit {
 		// Exited terminals are only kept around for attach/exit-code display;
 		// evict them before refusing a new shell.
 		for id, t := range m.terminals {
@@ -96,27 +140,54 @@ func (m *Manager) Create(origin string, params methods.RemoteTerminalCreateParam
 			t.mu.Unlock()
 			if exited {
 				delete(m.terminals, id)
+				if t.creatorDevice == device {
+					deviceCount--
+				}
 			}
 		}
 	}
-	if len(m.terminals) >= maxTerminals {
-		m.mu.Unlock()
-		return methods.RemoteTerminalTab{}, fmt.Errorf("remoteterminal: too many terminals (max %d)", maxTerminals)
+	if len(m.terminals) >= hostLimit {
+		return methods.RemoteTerminalTab{}, fmt.Errorf("remoteterminal: too many terminals (host max %d)", hostLimit)
 	}
-	m.mu.Unlock()
+	if deviceCount >= limit {
+		return methods.RemoteTerminalTab{}, fmt.Errorf("remoteterminal: too many terminals (max %d)", limit)
+	}
 
 	shell := loginShell()
+	if m.daemon {
+		shell, _ = m.terminalShell()
+	}
 	var cmd *exec.Cmd
-	if params.Command != "" {
-		cmd = exec.Command(shell, "-lc", params.Command)
+	if login != nil {
+		cmd = login
+	} else if params.Command != "" {
+		program := shell
+		if m.daemon {
+			switch filepath.Base(shell) {
+			case "sh", "bash", "zsh", "ksh", "dash":
+			default:
+				program = "/bin/sh"
+			}
+		}
+		cmd = exec.Command(program, "-lc", params.Command)
+	} else if m.daemon {
+		cmd = exec.Command(shell, "-il")
 	} else {
 		cmd = exec.Command(shell, "-l")
 	}
-	cmd.Dir = params.Cwd
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+	if login == nil {
+		cmd.Dir = params.Cwd
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(cmd.Env, "TERM=xterm-256color")
 	cmd.Env = append(cmd.Env, localeEnv(cmd.Env)...)
-	for k, v := range params.Env {
-		cmd.Env = append(cmd.Env, k+"="+v)
+	if m.daemon && login == nil {
+		cmd.Env = m.terminalEnv(cmd.Env, shell)
+	}
+	if login == nil {
+		for k, v := range params.Env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
 	}
 
 	cols, rows := params.Cols, params.Rows
@@ -131,42 +202,83 @@ func (m *Manager) Create(origin string, params methods.RemoteTerminalCreateParam
 		return methods.RemoteTerminalTab{}, fmt.Errorf("remoteterminal: start shell: %w", err)
 	}
 
-	t := &terminal{
+	// creack/pty returns a blocking master. Give Go a nonblocking descriptor
+	// so Close and write deadlines can interrupt a stalled terminal.
+	master, err := pollableMaster(ptmx)
+	_ = ptmx.Close()
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return methods.RemoteTerminalTab{}, err
+	}
+	worktreePath := params.WorktreePath
+	if worktreePath == "" {
+		worktreePath = params.Cwd
+	}
+	t := &terminal{creatorDevice: device,
 		id:           uuid.NewString(),
 		cwd:          params.Cwd,
-		worktreePath: params.Cwd,
+		worktreePath: worktreePath,
 		title:        filepath.Base(params.Cwd),
 		createdAt:    time.Now().UTC().Format(time.RFC3339),
-		ptmx:         ptmx,
+		ptmx:         master,
+		done:         make(chan struct{}),
 		cmd:          cmd,
-		subscriber:   origin,
+		subscribers:  map[string]struct{}{origin: {}},
 	}
 
-	m.mu.Lock()
+	if login != nil {
+		t.owner = origin
+	}
 	m.terminals[t.id] = t
-	m.mu.Unlock()
 
 	go m.readLoop(t)
 	return t.tab(), nil
 }
 
-func (m *Manager) Write(id string, data string) error {
-	t, err := m.get(id)
+func pollableMaster(master *os.File) (*os.File, error) {
+	fd, err := unix.FcntlInt(master.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err = unix.SetNonblock(fd, true); err != nil {
+		unix.Close(fd)
+		return nil, err
+	}
+	file := os.NewFile(uintptr(fd), master.Name())
+	if err = file.SetWriteDeadline(time.Time{}); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+func (t *terminal) write(data string) error {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	if err := t.ptmx.SetWriteDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		return err
+	}
+	_, err := t.ptmx.WriteString(data)
+	return err
+}
+
+func (m *Manager) Write(origin, id string, data string) error {
+	t, err := m.get(origin, id)
 	if err != nil {
 		return err
 	}
 	t.mu.Lock()
-	ptmx, exited := t.ptmx, t.exited
+	exited := t.exited
 	t.mu.Unlock()
 	if exited {
 		return nil
 	}
-	_, err = ptmx.Write([]byte(data))
-	return err
+	return t.write(data)
 }
 
-func (m *Manager) Resize(id string, cols, rows int) error {
-	t, err := m.get(id)
+func (m *Manager) Resize(origin, id string, cols, rows int) error {
+	t, err := m.get(origin, id)
 	if err != nil {
 		return err
 	}
@@ -183,8 +295,8 @@ func (m *Manager) Resize(id string, cols, rows int) error {
 
 // Clear drops the retained buffer (the client already reset its own copy) and
 // asks the shell to repaint the prompt.
-func (m *Manager) Clear(id string) error {
-	t, err := m.get(id)
+func (m *Manager) Clear(origin, id string) error {
+	t, err := m.get(origin, id)
 	if err != nil {
 		return err
 	}
@@ -208,15 +320,19 @@ func (m *Manager) Clear(id string) error {
 		// fd — Go's runtime refcounts the fd through the os.File.
 		go func() {
 			waitForRawMode(ptmx, 2*time.Second)
-			_, _ = ptmx.Write([]byte("\x0c"))
+			_ = t.write("\x0c")
 		}()
 	}
 	return nil
 }
 
-func (m *Manager) Delete(id string) error {
+func (m *Manager) Delete(origin, id string) error {
 	m.mu.Lock()
 	t := m.terminals[id]
+	if t != nil && t.owner != "" && t.owner != origin {
+		m.mu.Unlock()
+		return ErrNotFound
+	}
 	delete(m.terminals, id)
 	m.mu.Unlock()
 	if t == nil {
@@ -228,7 +344,7 @@ func (m *Manager) Delete(id string) error {
 
 // CloseForPath kills every terminal at or beneath path (a worktree, or a
 // project and all its worktrees).
-func (m *Manager) CloseForPath(path string) {
+func (m *Manager) CloseForPath(origin, path string) {
 	// An empty or root path would produce prefix "/" and match every
 	// terminal; no legitimate caller closes "everything by path".
 	if strings.TrimSuffix(path, "/") == "" {
@@ -238,6 +354,9 @@ func (m *Manager) CloseForPath(path string) {
 	m.mu.Lock()
 	var doomed []*terminal
 	for id, t := range m.terminals {
+		if t.owner != "" && t.owner != origin {
+			continue
+		}
 		if t.worktreePath == path || strings.HasPrefix(t.worktreePath+"/", prefix) {
 			doomed = append(doomed, t)
 			delete(m.terminals, id)
@@ -249,12 +368,14 @@ func (m *Manager) CloseForPath(path string) {
 	}
 }
 
-func (m *Manager) List() []methods.RemoteTerminalTab {
+func (m *Manager) List(origin string) []methods.RemoteTerminalTab {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	tabs := make([]methods.RemoteTerminalTab, 0, len(m.terminals))
 	for _, t := range m.terminals {
-		tabs = append(tabs, t.tab())
+		if t.owner == "" || t.owner == origin {
+			tabs = append(tabs, t.tab())
+		}
 	}
 	return tabs
 }
@@ -262,15 +383,23 @@ func (m *Manager) List() []methods.RemoteTerminalTab {
 // Attach re-subscribes a reconnected client and backfills the output it
 // missed. Terminals the manager no longer has come back Alive:false.
 func (m *Manager) Attach(origin string, sessions []methods.RemoteTerminalAttachSession) []methods.RemoteTerminalAttachResult {
-	results := make([]methods.RemoteTerminalAttachResult, 0, len(sessions))
+	seen := make(map[string]bool)
+	results := make([]methods.RemoteTerminalAttachResult, 0, min(len(sessions), maxHostTerminals))
 	for _, s := range sessions {
-		t, err := m.get(s.TerminalID)
+		if len(results) >= maxHostTerminals {
+			break
+		}
+		if seen[s.TerminalID] {
+			continue
+		}
+		seen[s.TerminalID] = true
+		t, err := m.get(origin, s.TerminalID)
 		if err != nil {
 			results = append(results, methods.RemoteTerminalAttachResult{TerminalID: s.TerminalID})
 			continue
 		}
 		t.mu.Lock()
-		t.subscriber = origin
+		t.subscribers[origin] = struct{}{}
 		result := methods.RemoteTerminalAttachResult{
 			TerminalID: s.TerminalID,
 			Alive:      true,
@@ -292,6 +421,22 @@ func (m *Manager) Attach(origin string, sessions []methods.RemoteTerminalAttachS
 	return results
 }
 
+// Detach ends private login PTYs and removes subscriptions to durable shells.
+func (m *Manager) Detach(origin string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, t := range m.terminals {
+		if t.owner == origin && origin != "" {
+			delete(m.terminals, id)
+			t.kill()
+			continue
+		}
+		t.mu.Lock()
+		delete(t.subscribers, origin)
+		t.mu.Unlock()
+	}
+}
+
 // Close kills every terminal; used on helper shutdown.
 func (m *Manager) Close() error {
 	m.mu.Lock()
@@ -307,11 +452,11 @@ func (m *Manager) Close() error {
 	return nil
 }
 
-func (m *Manager) get(id string) (*terminal, error) {
+func (m *Manager) get(origin, id string) (*terminal, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t := m.terminals[id]
-	if t == nil {
+	if t == nil || t.owner != "" && t.owner != origin {
 		return nil, ErrNotFound
 	}
 	return t, nil
@@ -320,6 +465,7 @@ func (m *Manager) get(id string) (*terminal, error) {
 // readLoop pumps PTY output into the retained buffer and streams it to the
 // subscribed client, then reports the exit.
 func (m *Manager) readLoop(t *terminal) {
+	defer close(t.done)
 	chunk := make([]byte, 8192)
 	for {
 		n, err := t.ptmx.Read(chunk)
@@ -331,6 +477,9 @@ func (m *Manager) readLoop(t *terminal) {
 		}
 	}
 
+	t.mu.Lock()
+	t.waiting = true
+	t.mu.Unlock()
 	err := t.cmd.Wait()
 	exitCode := 0
 	var exitErr *exec.ExitError
@@ -343,14 +492,14 @@ func (m *Manager) readLoop(t *terminal) {
 	t.mu.Lock()
 	t.exited = true
 	t.exitCode = &exitCode
-	subscriber := t.subscriber
 	_ = t.ptmx.Close()
-	t.mu.Unlock()
-
-	m.notify(subscriber, methods.RemoteTerminalDidExitMethod, methods.RemoteTerminalDidExitParams{
-		TerminalID: t.id,
-		ExitCode:   &exitCode,
-	})
+	defer t.mu.Unlock()
+	for subscriber := range t.subscribers {
+		m.notify(subscriber, methods.RemoteTerminalDidExitMethod, methods.RemoteTerminalDidExitParams{
+			TerminalID: t.id,
+			ExitCode:   &exitCode,
+		})
+	}
 }
 
 func (m *Manager) appendAndEmit(t *terminal, raw []byte) {
@@ -367,7 +516,6 @@ func (m *Manager) appendAndEmit(t *terminal, raw []byte) {
 		t.buf = t.buf[trim:]
 		t.bufStart += int64(trim)
 	}
-	subscriber := t.subscriber
 	params := methods.RemoteTerminalDidWriteParams{
 		TerminalID: t.id,
 		Data:       string(data),
@@ -375,11 +523,15 @@ func (m *Manager) appendAndEmit(t *terminal, raw []byte) {
 	}
 	// Emit under the lock so per-terminal Seq ordering matches delivery order
 	// (the hub enqueue is non-blocking).
-	m.notify(subscriber, methods.RemoteTerminalDidWriteMethod, params)
+	for subscriber := range t.subscribers {
+		m.notify(subscriber, methods.RemoteTerminalDidWriteMethod, params)
+	}
 	t.mu.Unlock()
 }
 
 func (t *terminal) tab() methods.RemoteTerminalTab {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	return methods.RemoteTerminalTab{
 		ID:           t.id,
 		Title:        t.title,
@@ -391,12 +543,96 @@ func (t *terminal) tab() methods.RemoteTerminalTab {
 }
 
 func (t *terminal) kill() {
+	// Interactive shells forward HUP to their jobs. Give the shell time to
+	// do that before closing its controlling PTY and forcing termination.
+	if t.signalJobs(syscall.SIGHUP) == nil {
+		select {
+		case <-t.done:
+			return
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	_ = t.signalJobs(syscall.SIGKILL)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.cmd.Process != nil {
-		_ = t.cmd.Process.Kill()
-	}
 	_ = t.ptmx.Close()
+}
+
+// PTY children start a new session and process group. A non-interactive
+// shell can leave jobs in this group. Only address it by PID while the
+// child is unreaped, so a recycled PID can never target an unrelated job.
+func (t *terminal) signalJobs(sig syscall.Signal) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.waiting {
+		return t.cmd.Process.Signal(sig)
+	}
+	return syscall.Kill(-t.cmd.Process.Pid, sig)
+}
+
+func (m *Manager) terminalShell() (string, string) {
+	if m.configuredShell != "" {
+		return m.configuredShell, "--terminal-shell"
+	}
+	return daemonLoginShell()
+}
+
+func daemonLoginShell() (string, string) {
+	if shell := accountLoginShell(); shell != "" {
+		return shell, "account database"
+	}
+	if shell := os.Getenv("SHELL"); filepath.IsAbs(shell) {
+		if _, err := exec.LookPath(shell); err == nil {
+			return shell, "SHELL"
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		return "/bin/zsh", "platform default"
+	}
+	return "/bin/sh", "platform default"
+}
+
+func (m *Manager) terminalEnv(entries []string, shell string) []string {
+	env := entries[:0]
+	for _, entry := range entries {
+		name, _, _ := strings.Cut(entry, "=")
+		if _, overridden := m.originalXDG[name]; !overridden {
+			env = append(env, entry)
+		}
+	}
+	entries = env
+	for k, v := range m.originalXDG {
+		if v != "" {
+			entries = append(entries, k+"="+v)
+		}
+	}
+	entries = append(entries, "SHELL="+shell)
+	if account, err := user.Current(); err == nil {
+		entries = append(entries, "USER="+account.Username, "LOGNAME="+account.Username)
+		if !filepath.IsAbs(os.Getenv("HOME")) || os.Getenv("HOME") == "/" {
+			entries = append(entries, "HOME="+account.HomeDir)
+		}
+	}
+	return entries
+}
+
+// TerminalDiagnostics reports the pre-startup environment of a new interactive tab.
+func (m *Manager) TerminalDiagnostics() map[string]any {
+	login, loginSource := daemonLoginShell()
+	shell, source := m.terminalShell()
+	env := map[string]string{}
+	for _, entry := range m.terminalEnv(os.Environ(), shell) {
+		key, value, _ := strings.Cut(entry, "=")
+		env[key] = value
+	}
+	visible := map[string]any{"TERM": "xterm-256color"}
+	for _, key := range []string{"HOME", "USER", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_DIRS", "XDG_DATA_DIRS", "XDG_RUNTIME_DIR"} {
+		visible[key] = nil
+		if v, ok := env[key]; ok {
+			visible[key] = v
+		}
+	}
+	return map[string]any{"loginShell": login, "loginShellSource": loginSource, "argv": []string{shell, "-il"}, "shellSource": source, "environment": visible, "pathSource": "daemon launch environment, before interactive login scripts"}
 }
 
 func loginShell() string {

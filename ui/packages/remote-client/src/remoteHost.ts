@@ -1,3 +1,4 @@
+import { RemoteTerminals } from "./remoteTerminals";
 // RemoteHost implements the webview host RPC surface over the helper's remote
 // access WebSocket. It plays the role DesktopHost/the VS Code extension play
 // on those surfaces: outbound host requests funnel into `handleHostRequest`,
@@ -11,8 +12,13 @@
 import { webviewCommandForHelperNotification } from "@camber/rpc/assistant";
 
 import { recoverSession, type SessionRecovery } from "./deviceSession";
-import { SessionStreamGate, type StaleSession } from "./sessionStreamGate";
-import { CONNECTION_LOST_MESSAGE, WsRpc, type WsRpcStatus } from "./wsRpc";
+import {
+  OWNED_DELIVERY_METHOD,
+  negotiateSubscription,
+  readOwnedConversationCapability,
+  type OwnedConversationCapability,
+} from "./ownedStream";
+import { RemoteRpcError, WsRpc, type WsRpcStatus } from "./wsRpc";
 
 // Structurally identical to @camber/assistant's WebviewRPCListener runtime
 // prop (Pick<Window, ...>); declared here so this transport package does not
@@ -26,33 +32,13 @@ type WebviewResponsePayload = {
 };
 
 type PendingWebviewCall = {
+  dispatch?: () => void;
+  subscriptionId?: string;
   resolve: (value: unknown) => void;
   reject: (reason?: unknown) => void;
 };
 
-// The helper-side remote terminal tab, shaped like the shared UI's
-// AssistantTerminalTab so it can be handed straight to the terminal repo.
-type RemoteTerminalTab = {
-  id: string;
-  title: string;
-  cwd: string;
-  worktreePath: string;
-  createdAt: string;
-  exitCode?: number;
-};
-
-type RemoteTerminalWrite = { terminalId: string; data: string; seq: number };
-
-type RemoteTerminalAttachResult = {
-  terminalId: string;
-  alive: boolean;
-  data?: string;
-  seq?: number;
-  truncated?: boolean;
-  exitCode?: number;
-};
-
-export type { WsRpcStatus as ConnectionStatus, StaleSession };
+export type { WsRpcStatus as ConnectionStatus };
 
 // Helper notifications whose surfaces the mobile shell deliberately does not
 // render. They still fan out to this client (the hub broadcasts everything),
@@ -62,7 +48,9 @@ export type { WsRpcStatus as ConnectionStatus, StaleSession };
 const UNRENDERED_ON_MOBILE = new Set(["camber/localInference/didChange"]);
 
 export interface RemoteHostCallbacks {
+  onConversationStoreChanged?: () => void;
   onStatusChange?: (status: WsRpcStatus) => void;
+  onConversationCompatibilityError?: (error: RemoteRpcError) => void;
   // A file open requested by the shared UI (file chips, tool cards, markdown
   // links). The mobile app pushes its file viewer screen; without a handler
   // the request is dropped, matching the old stubbed behavior.
@@ -71,82 +59,97 @@ export interface RemoteHostCallbacks {
   // re-pairing can fix this. Plain session-cookie expiry never reaches here —
   // it is recovered silently with the device token.
   onAuthExpired?: () => void;
-  // Fired after the socket reopens following a real disconnect, once
-  // /api/me re-confirmed the session and camber/remote/resume replayed the
-  // missed live events. staleSessions are the ones the helper could NOT
-  // resume (helper restart, buffer evicted): their in-memory transcripts may
-  // be missing messages and must be re-loaded. The conversation list should
-  // be refreshed either way.
-  onReconnected?: (staleSessions: StaleSession[]) => void;
-  // Fired when a session's live stream broke while connected (an event gap
-  // that never filled, or a helper restart detected mid-stream). Same
-  // remediation as a failed resume: re-load the session.
-  onStaleSessions?: (staleSessions: StaleSession[]) => void;
+  onReconnected?: () => void;
 }
 
 export class RemoteHost {
   #rpc: WsRpc;
-  #webviewReady: Promise<void>;
-  #resolveWebviewReady!: () => void;
+  #webviewReady = false;
   #webviewListeners = new Set<EventListenerOrEventListenerObject>();
   #pendingWebviewCalls = new Map<string, PendingWebviewCall>();
   #callbacks: RemoteHostCallbacks;
   #everOpened = false;
+  #connected = false;
   #probing = false;
-  #deviceId: string | null = null;
-  #gate: SessionStreamGate;
-  #openWaiters: (() => void)[] = [];
   #recovering: Promise<SessionRecovery> | null = null;
   #authExpiredFired = false;
-  // Live helper-side terminals this client is subscribed to. lastSeq is the
-  // absolute output byte offset already forwarded to the webview, used to
-  // dedupe live events against an attach backfill after a reconnect.
-  #terminals = new Map<string, { lastSeq: number }>();
-  #coldAttachWrites = new Map<string, RemoteTerminalWrite[]>();
+  #runtimeRequestedCapability = false;
+  #socketGeneration = 0;
+  #bootstrapError?: Error;
+  #resolveBootstrap!: () => void;
+  #bootstrap = new Promise<void>((resolve) => {
+    this.#resolveBootstrap = resolve;
+  });
+  #conversationCapability?: OwnedConversationCapability;
+  #terminals = new RemoteTerminals(
+    (method, params) => this.#rpc.call(method, params),
+    (command, args) => void this.#callWebview(command, args),
+  );
 
   constructor(callbacks: RemoteHostCallbacks = {}) {
     this.#callbacks = callbacks;
-    this.#gate = new SessionStreamGate({
-      onStale: (session) => this.#callbacks.onStaleSessions?.([session]),
-      ownDeviceId: () => this.#deviceId,
-    });
-    this.#webviewReady = new Promise((resolve) => {
-      this.#resolveWebviewReady = resolve;
-    });
     this.#rpc = new WsRpc({
       resolveUrl: () => this.#resolveWsUrl(),
-      onNotification: (method, params) => this.#dispatchHelperNotification(method, params),
-      onRequest: (method, params) => this.#dispatchHelperRequest(method, params),
+      onNotification: (method, params, isCurrent) =>
+        this.#dispatchHelperNotification(method, params, isCurrent),
+      onRequest: async (method, params, isCurrent) => {
+        if (method !== OWNED_DELIVERY_METHOD || !this.#conversationCapability?.batchDelivery)
+          throw new Error("Unsupported remote request");
+        const subscriptionId = (params as { subscriptionId?: unknown } | null)?.subscriptionId;
+        if (typeof subscriptionId !== "string") throw new Error("Missing subscription ID");
+        return await this.#callWebview(
+          "conversationDidAppend",
+          [params],
+          isCurrent,
+          subscriptionId,
+        );
+      },
       onStatusChange: (status) => this.#handleStatusChange(status),
     });
     this.#installLifecycleListeners();
-    void this.#loadDeviceId();
   }
 
-  async #loadDeviceId(): Promise<void> {
-    if (this.#deviceId !== null) return;
-    try {
-      const resp = await fetch("/api/me", { credentials: "same-origin" });
-      if (!resp.ok) return;
-      const body = (await resp.json()) as { deviceId?: string };
-      if (typeof body.deviceId === "string") this.#deviceId = body.deviceId;
-    } catch {
-      // Next reconnect's /api/me check retries; until then no own-echo drops
-      // happen, which is safe (we cannot have prompted yet).
-    }
+  async getConversationCapability(): Promise<OwnedConversationCapability> {
+    this.#runtimeRequestedCapability = true;
+    await this.#bootstrap;
+    if (this.#bootstrapError) throw this.#bootstrapError;
+    if (!this.#conversationCapability) throw new Error("Conversation capability unavailable");
+    return this.#conversationCapability;
   }
 
   #handleStatusChange(status: WsRpcStatus) {
     this.#callbacks.onStatusChange?.(status);
+    this.#socketGeneration++;
+    const wasConnected = this.#connected;
+    this.#connected = status === "open";
+    if (status === "closed") this.#retireDeliveries();
+    if (
+      wasConnected &&
+      status === "closed" &&
+      this.#conversationCapability &&
+      this.#runtimeRequestedCapability
+    ) {
+      void this.#callWebview("conversationDisconnected", [], () => !this.#connected);
+    }
     if (status !== "open") return;
-    const waiters = this.#openWaiters;
-    this.#openWaiters = [];
-    for (const resolve of waiters) resolve();
+    this.#resolveBootstrap();
     if (!this.#everOpened) {
       this.#everOpened = true;
       return;
     }
-    void this.#resyncAfterReconnect();
+    const generation = this.#socketGeneration;
+    if (this.#conversationCapability && this.#runtimeRequestedCapability) {
+      // This socket has its own authenticated ticket and no subscriptions.
+      // A view that is still mounting can receive this after ready.
+      void this.#callWebview(
+        "conversationResyncRequired",
+        [{}],
+        () => this.#socketGeneration === generation,
+      ).catch(() => {
+        if (this.#socketGeneration === generation) this.#rpc.forceReconnect();
+      });
+    }
+    void this.#resyncAfterReconnect(generation);
   }
 
   // iOS kills background sockets (often without a close event), so treat every
@@ -189,16 +192,14 @@ export class RemoteHost {
       this.#recovering = null;
     });
     const recovery = await this.#recovering;
-    if (recovery.status === "recovered") {
-      if (recovery.deviceId !== null) this.#deviceId = recovery.deviceId;
-    } else if (recovery.status === "unauthorized" && !this.#authExpiredFired) {
+    if (recovery.status === "unauthorized" && !this.#authExpiredFired) {
       this.#authExpiredFired = true;
       this.#callbacks.onAuthExpired?.();
     }
     return recovery;
   }
 
-  async #resyncAfterReconnect() {
+  async #resyncAfterReconnect(generation: number) {
     // Re-check auth first: the session cookie may have expired (helper
     // restart, 12h TTL) while we were offline. An expired cookie recovers in
     // place with the device token — never with a page reload, which would
@@ -207,95 +208,15 @@ export class RemoteHost {
       const resp = await fetch("/api/me", { credentials: "same-origin" });
       if (resp.status === 401 || resp.status === 403) {
         if ((await this.#recoverAuth()).status !== "recovered") return;
-      } else if (resp.ok) {
-        const body = (await resp.json()) as { deviceId?: string };
-        if (typeof body.deviceId === "string") this.#deviceId = body.deviceId;
       }
     } catch {
       // Network flaked again; the next reconnect will retry the whole path.
       return;
     }
-    const staleSessions = await this.#resumeSessions();
-    await this.#reattachTerminals();
-    this.#callbacks.onReconnected?.(staleSessions);
-  }
-
-  // Re-subscribe to the helper-side terminals after a reconnect (the helper
-  // streams output to one client connection, and ours changed) and backfill
-  // whatever was missed. Terminals the helper lost (restart) are closed in
-  // the webview.
-  async #reattachTerminals(sessions?: { terminalId: string; sinceSeq: number }[]): Promise<void> {
-    const coldAttach = sessions !== undefined;
-    sessions ??= [...this.#terminals.entries()].map(([terminalId, t]) => ({
-      terminalId,
-      sinceSeq: t.lastSeq,
-    }));
-    if (sessions.length === 0) return;
-    // The helper subscribes before its attach response reaches the client.
-    // Preserve the boundary between historical scrollback and new output.
-    if (coldAttach) {
-      for (const { terminalId } of sessions) this.#coldAttachWrites.set(terminalId, []);
-    }
-    try {
-      const result = (await this.#rpc.call("camber/remoteTerminal/attach", { sessions })) as {
-        sessions?: RemoteTerminalAttachResult[];
-      };
-      for (const session of result.sessions ?? []) {
-        if (!session.alive) {
-          this.#terminals.delete(session.terminalId);
-          void this.#callWebview("assistantTerminalDidClose", [{ terminalId: session.terminalId }]);
-          continue;
-        }
-        const tracked = this.#terminals.get(session.terminalId);
-        if (session.data) {
-          void this.#callWebview("assistantTerminalDidWrite", [
-            { terminalId: session.terminalId, data: session.data, historical: coldAttach },
-          ]);
-        }
-        if (tracked && typeof session.seq === "number" && session.seq > tracked.lastSeq) {
-          tracked.lastSeq = session.seq;
-        }
-        if (session.exitCode !== undefined) {
-          void this.#callWebview("assistantTerminalDidExit", [
-            { terminalId: session.terminalId, exitCode: session.exitCode },
-          ]);
-        }
-      }
-    } catch (error) {
-      console.warn("camber: terminal reattach failed", error);
-    } finally {
-      if (coldAttach) {
-        for (const { terminalId } of sessions) {
-          const pending = this.#coldAttachWrites.get(terminalId) ?? [];
-          this.#coldAttachWrites.delete(terminalId);
-          if (this.#terminals.has(terminalId)) {
-            for (const write of pending) this.#forwardTerminalWrite(write);
-          }
-        }
-      }
-    }
-  }
-
-  // Ask the helper to replay the live events missed while offline. Sessions
-  // it cannot bridge are marked stale (their events stay gated off) and
-  // reported so the caller re-loads them.
-  async #resumeSessions(): Promise<StaleSession[]> {
-    const cursors = this.#gate.cursors();
-    if (cursors.length === 0) return [];
-    try {
-      const result = (await this.#rpc.call("camber/remote/resume", { sessions: cursors })) as {
-        sessions?: { agentServer: string; sessionId: string; resumed: boolean }[];
-      };
-      const stale = (result.sessions ?? []).filter((s) => !s.resumed);
-      for (const s of stale) this.#gate.markStale(s.agentServer, s.sessionId);
-      return stale.map(({ agentServer, sessionId }) => ({ agentServer, sessionId }));
-    } catch (error) {
-      console.warn("camber: resume after reconnect failed", error);
-      // Without a successful resume nothing was replayed; treat every
-      // cursored session as stale so the caller re-loads them.
-      for (const c of cursors) this.#gate.markStale(c.agentServer, c.sessionId);
-      return cursors.map(({ agentServer, sessionId }) => ({ agentServer, sessionId }));
-    }
+    const isCurrent = () => this.#socketGeneration === generation;
+    if (!isCurrent()) return;
+    await this.#terminals.reattach().catch(console.warn);
+    if (isCurrent()) this.#callbacks.onReconnected?.();
   }
 
   // Fetch a fresh single-use WS ticket over HTTP (where the session cookie is
@@ -313,9 +234,36 @@ export class RemoteHost {
       resp = await fetch("/api/ws-ticket", { credentials: "same-origin" });
     }
     if (!resp.ok) throw new Error(`ws-ticket ${resp.status}`);
-    const { ticket } = (await resp.json()) as { ticket: string };
+    const { ticket, conversationCapability } = (await resp.json()) as {
+      ticket: string;
+      conversationCapability?: unknown;
+    };
+    try {
+      const capability = readOwnedConversationCapability(conversationCapability);
+      if (
+        this.#conversationCapability &&
+        capability.storeId !== this.#conversationCapability.storeId
+      ) {
+        // A running shell and its pending commands belong to exactly one store.
+        const error = new Error("Conversation store changed; reload required");
+        this.#bootstrapError = error;
+        this.#resolveBootstrap();
+        this.#rpc.close(error);
+        this.#callbacks.onConversationStoreChanged?.();
+        throw error;
+      }
+      this.#conversationCapability = capability;
+    } catch (error) {
+      if (error instanceof RemoteRpcError) {
+        this.#rpc.close(error);
+        this.#bootstrapError = error;
+        this.#resolveBootstrap();
+        this.#callbacks.onConversationCompatibilityError?.(error);
+      }
+      throw error;
+    }
     const wsProto = location.protocol === "https:" ? "wss" : "ws";
-    return `${wsProto}://${location.host}/api/ws?ticket=${encodeURIComponent(ticket)}`;
+    return `${wsProto}://${location.host}/api/ws?ticket=${encodeURIComponent(ticket)}&conversationProtocol=${this.#conversationCapability.protocolVersion}`;
   }
 
   // Fetch a file's bytes from the helper's session-gated /api/file endpoint,
@@ -383,98 +331,63 @@ export class RemoteHost {
     switch (method) {
       case "jsonrpc": {
         const rpcMethod = args[0] as string;
-        if (rpcMethod === "camber/acp/session/prompt") {
-          return await this.#promptWithRetry(args[1]);
+        if (
+          rpcMethod === "camber/conversation/unsubscribe" &&
+          typeof (args[1] as { subscriptionId?: unknown })?.subscriptionId === "string"
+        )
+          this.#retireDeliveries((args[1] as { subscriptionId: string }).subscriptionId);
+        if (rpcMethod.startsWith("camber/conversation/")) {
+          return await this.#rpc.callOnOpenSocket(
+            rpcMethod,
+            rpcMethod === "camber/conversation/subscribeV2"
+              ? negotiateSubscription(args[1], this.#conversationCapability)
+              : args[1],
+          );
         }
-        const result = await this.#rpc.call(rpcMethod, args[1]);
-        if (rpcMethod === "camber/acp/session/load") {
-          this.#applyLoadCursor(args[1], result);
-        }
-        return result;
+        if (rpcMethod.startsWith("camber/acp/session/"))
+          throw new Error("Use conversation protocol v2");
+        return await this.#rpc.call(rpcMethod, args[1]);
       }
-      case "jsonrpcNotify":
-        this.#rpc.notify(args[0] as string, args[1]);
+      case "jsonrpcNotify": {
+        const rpcMethod = args[0] as string;
+        if (
+          rpcMethod.startsWith("camber/acp/session/") ||
+          rpcMethod.startsWith("camber/conversation/")
+        ) {
+          throw new Error("Conversation operations require a v2 request");
+        }
+        this.#rpc.notify(rpcMethod, args[1]);
         return undefined;
+      }
 
       case "ready":
-        this.#resolveWebviewReady();
+        this.#webviewReady = true;
+        for (const call of this.#pendingWebviewCalls.values()) call.dispatch?.();
         return undefined;
 
       // Local browser capabilities.
       case "writeToClipboard":
         await navigator.clipboard.writeText(String(args[0] ?? ""));
         return undefined;
-      case "openExternalURL":
-        window.open(String(args[0]), "_blank", "noopener");
+      case "openExternalURL": {
+        const url = URL.canParse(String(args[0])) ? new URL(String(args[0])) : undefined;
+        if (url && ["https:", "http:", "mailto:"].includes(url.protocol))
+          window.open(url.href, "_blank", "noopener");
         return undefined;
+      }
       case "showInfoMessage":
         console.info("camber:", args[0]);
         return undefined;
 
-      // Worktree terminals are helper-side PTYs (camber/remoteTerminal/*),
-      // so the shared terminal repository — and worktree setup/teardown
-      // scripts run through it — work against the desktop machine.
-      case "createAssistantTerminal": {
-        const [worktreePath, command, env, , , cols, rows] = args as [
-          string,
-          string | undefined,
-          Record<string, string> | undefined,
-          unknown,
-          unknown,
-          number | undefined,
-          number | undefined,
-        ];
-        const result = (await this.#rpc.call("camber/remoteTerminal/create", {
-          cwd: worktreePath,
-          command,
-          env,
-          // Spawn at the measured pane size so the first prompt paints at the
-          // right width; the helper falls back to 80x24 when omitted.
-          cols,
-          rows,
-        })) as { tab: RemoteTerminalTab };
-        this.#terminals.set(result.tab.id, { lastSeq: 0 });
-        return result.tab;
-      }
-      case "listAssistantTerminals": {
-        const result = (await this.#rpc.call("camber/remoteTerminal/list", {})) as {
-          tabs?: RemoteTerminalTab[];
-        };
-        const tabs = result.tabs ?? [];
-        // Terminals we don't know yet survived a page reload: subscribe this
-        // connection to them and replay their scrollback from the start.
-        const unknown = tabs.filter((tab) => !this.#terminals.has(tab.id));
-        for (const tab of unknown) this.#terminals.set(tab.id, { lastSeq: 0 });
-        if (unknown.length > 0) {
-          void this.#reattachTerminals(unknown.map((tab) => ({ terminalId: tab.id, sinceSeq: 0 })));
-        }
-        return tabs;
-      }
+      case "createAssistantTerminal":
+      case "listAssistantTerminals":
       case "writeAssistantTerminal":
-        await this.#rpc.call("camber/remoteTerminal/write", {
-          terminalId: args[0],
-          data: args[1],
-        });
-        return undefined;
       case "resizeAssistantTerminal":
-        await this.#rpc.call("camber/remoteTerminal/resize", {
-          terminalId: args[0],
-          cols: args[1],
-          rows: args[2],
-        });
-        return undefined;
       case "clearAssistantTerminal":
-        await this.#rpc.call("camber/remoteTerminal/clear", { terminalId: args[0] });
-        return undefined;
       case "deleteAssistantTerminal":
-        this.#terminals.delete(String(args[0]));
-        await this.#rpc.call("camber/remoteTerminal/delete", { terminalId: args[0] });
-        return undefined;
       case "closeAssistantTerminalsForWorktree":
       case "closeAssistantTerminalsForProject":
-        await this.#rpc.call("camber/remoteTerminal/closeForPath", { path: args[0] });
-        return undefined;
-
+        return this.#terminals.handle(method, args);
       // File reads go over the helper's authenticated /api/file endpoint (the
       // desktop and VS Code hosts answer these from their local filesystem).
       case "checkFileExists":
@@ -536,143 +449,93 @@ export class RemoteHost {
     }
   };
 
-  async #callWebview(command: string, payload: unknown[]): Promise<unknown> {
-    await this.#webviewReady;
-    return await new Promise((resolve, reject) => {
-      const requestId = crypto.randomUUID();
-      this.#pendingWebviewCalls.set(requestId, { resolve, reject });
-      // The shared WebviewRPCServer routes {command, payload, requestId}
-      // envelopes; it only ever reads `event.data`.
-      const event = new MessageEvent("message", { data: { command, payload, requestId } });
-      for (const listener of this.#webviewListeners) {
-        if (typeof listener === "function") {
-          listener(event);
-        } else {
-          listener.handleEvent(event);
-        }
-      }
-    });
-  }
-
-  // Prompts survive connection drops. The turn keeps running helper-side
-  // when our socket dies, so a prompt call rejected by the socket close is
-  // re-issued with the same _meta turnId once the connection is back: the
-  // helper attaches the retry to the running turn (or returns the stored
-  // result if it finished while we were offline) instead of starting a
-  // duplicate turn.
-  async #promptWithRetry(params: unknown): Promise<unknown> {
-    const request = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
-    const meta = (
-      request._meta && typeof request._meta === "object" ? request._meta : {}
-    ) as Record<string, unknown>;
-    meta["camber/turnId"] = crypto.randomUUID();
-    request._meta = meta;
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await this.#rpc.call("camber/acp/session/prompt", request);
-      } catch (error) {
-        const lost = error instanceof Error && error.message === CONNECTION_LOST_MESSAGE;
-        if (!lost || attempt >= 5) throw error;
-        await this.#nextOpen();
+  #retireDeliveries(subscriptionId?: string) {
+    for (const [id, call] of this.#pendingWebviewCalls) {
+      if (
+        call.subscriptionId !== undefined &&
+        (subscriptionId === undefined || call.subscriptionId === subscriptionId)
+      ) {
+        this.#pendingWebviewCalls.delete(id);
+        call.reject(new Error("Conversation delivery retired"));
       }
     }
   }
 
-  // Resolves on the next socket open (immediately if already open).
-  #nextOpen(): Promise<void> {
-    if (this.#rpc.isOpen) return Promise.resolve();
-    return new Promise((resolve) => {
-      this.#openWaiters.push(resolve);
-    });
+  async #callWebview(
+    command: string,
+    payload: unknown[],
+    isCurrent?: () => boolean,
+    subscriptionId?: string,
+  ): Promise<unknown> {
+    const requestId = crypto.randomUUID();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await new Promise((resolve, reject) => {
+        const call: PendingWebviewCall = {
+          resolve,
+          reject,
+          subscriptionId,
+          dispatch: () => {
+            delete call.dispatch;
+            if (isCurrent && !isCurrent()) {
+              resolve(undefined);
+              return;
+            }
+            const event = new MessageEvent("message", { data: { command, payload, requestId } });
+            try {
+              for (const listener of this.#webviewListeners) {
+                if (typeof listener === "function") listener(event);
+                else listener.handleEvent(event);
+              }
+            } catch (error) {
+              reject(error);
+            }
+          },
+        };
+        this.#pendingWebviewCalls.set(requestId, call);
+        if (command === "conversationResyncRequired")
+          timer = setTimeout(() => reject(new Error("Conversation resync timed out")), 12_000);
+        if (this.#webviewReady) call.dispatch?.();
+      });
+    } finally {
+      clearTimeout(timer);
+      this.#pendingWebviewCalls.delete(requestId);
+    }
   }
 
-  // Anchor the session's live-event cursor from a session/load response: the
-  // replay covered everything up to the reported seq, so stamped events at or
-  // below it are duplicates the gate must drop (the replay/live cutover).
-  #applyLoadCursor(params: unknown, result: unknown): void {
-    const req = params as { agentServer?: string; sessionId?: string } | undefined;
-    const meta = (result as { _meta?: Record<string, unknown> } | null)?._meta?.[
-      "camber/sessionCursor"
-    ] as { epoch?: string; seq?: number } | undefined;
-    if (!req?.sessionId || typeof meta?.epoch !== "string" || typeof meta?.seq !== "number") {
+  #dispatchHelperNotification(method: string, params: unknown, isCurrent: () => boolean): void {
+    // Terminal output and conversation streams are scoped to the current socket.
+    if (!isCurrent()) return;
+    if (method === "camber/primary/resync") {
+      const id = (params as { subscriptionId?: unknown } | null)?.subscriptionId;
+      this.#retireDeliveries(typeof id === "string" ? id : undefined);
+      void this.#callWebview("conversationResyncRequired", [params], isCurrent).catch(() => {
+        if (isCurrent()) this.#rpc.forceReconnect();
+      });
       return;
     }
-    const drained = this.#gate.setBaseline(
-      req.agentServer ?? "poolside",
-      req.sessionId,
-      meta.epoch,
-      meta.seq,
-    );
-    for (const envelope of drained) {
-      void this.#callWebview("jsonrpcNotify", [envelope]);
-    }
-  }
-
-  #forwardTerminalWrite(write: RemoteTerminalWrite): void {
-    const tracked = this.#terminals.get(write.terminalId);
-    // Drop chunks an attach backfill already covered.
-    if (tracked && write.seq <= tracked.lastSeq) return;
-    if (tracked) {
-      tracked.lastSeq = write.seq;
-    } else {
-      this.#terminals.set(write.terminalId, { lastSeq: write.seq });
-    }
-    void this.#callWebview("assistantTerminalDidWrite", [
-      { terminalId: write.terminalId, data: write.data },
-    ]);
-  }
-
-  #dispatchHelperNotification(method: string, params: unknown): void {
-    // Mobile-specific handling first (the live-session seq gate and terminal
-    // output dedup); everything else routes through the shared helper
-    // notification table so a notification added there reaches this surface
-    // without touching this file, unless its surface is deliberately not
-    // rendered on mobile (see UNRENDERED_ON_MOBILE).
     switch (method) {
-      case "camber/jsonrpc/notify": {
-        const admitted = this.#gate.admit(params);
-        if (admitted === null) {
-          // Not a stamped session event (load replay, config probes, other
-          // notification bridges): pass through untouched.
-          void this.#callWebview("jsonrpcNotify", [params]);
-          return;
-        }
-        for (const envelope of admitted) {
-          void this.#callWebview("jsonrpcNotify", [envelope]);
+      case OWNED_DELIVERY_METHOD:
+        if (this.#conversationCapability) {
+          void this.#callWebview("conversationDidAppend", [params], isCurrent);
         }
         return;
-      }
-      case "camber/remoteTerminal/didWrite": {
-        const write = params as RemoteTerminalWrite;
-        const pending = this.#coldAttachWrites.get(write.terminalId);
-        if (pending) pending.push(write);
-        else this.#forwardTerminalWrite(write);
-        return;
-      }
-      case "camber/remoteTerminal/didExit": {
-        const exit = params as { terminalId: string; exitCode?: number };
-        void this.#callWebview("assistantTerminalDidExit", [exit]);
-        return;
-      }
     }
+    if (this.#terminals.notification(method, params)) return;
     if (UNRENDERED_ON_MOBILE.has(method)) return;
-    const command = webviewCommandForHelperNotification(method);
+    const command = webviewCommandForHelperNotification(method, params);
     if (!command) {
       console.debug("remoteHost: unhandled helper notification", method);
       return;
     }
-    void this.#callWebview(command, [params]);
-  }
 
-  async #dispatchHelperRequest(method: string, params: unknown): Promise<unknown> {
-    switch (method) {
-      case "camber/jsonrpc/request":
-        return await this.#callWebview("jsonrpcRequest", [params]);
-      case "camber/acp/elicitation/create":
-        return await this.#callWebview("elicitation", [params]);
-      default:
-        throw new Error(`remoteHost: unsupported helper request ${method}`);
-    }
+    void this.#callWebview(
+      command,
+      [params],
+      method.startsWith("camber/conversation/") || command === "jsonrpcNotify"
+        ? isCurrent
+        : undefined,
+    );
   }
 }
 

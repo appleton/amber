@@ -3,7 +3,6 @@
   import { toolActivityFrom } from "../SessionEventsState.svelte";
   import Prompt from "./Prompt.svelte";
   import { getACPContext } from "../../features/SessionRepository.svelte";
-  import { reportConversationViewState } from "../../features/conversationViewState";
   import { setACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
   import { getACPAgentServersRepo } from "../../features/AgentServersRepository.svelte";
   import { getACPConversationRepo } from "../../features/ConversationRepository.svelte";
@@ -18,7 +17,18 @@
   import { isWindowsOperatingSystem } from "../../prompt/menus/files/pathRewrites";
   import SessionPlan from "../events/SessionPlan.svelte";
   import SessionEventsRenderer from "../SessionEventsRenderer.svelte";
+  import {
+    restoreViewport,
+    matchesViewport,
+    captureViewport,
+    snapshotViewport,
+    readViewport,
+    paintViewport,
+    type ViewportPreview,
+  } from "../../owned/viewportPreview";
   import { ScrollManager } from "./ScrollManager";
+  import { cubicInOut } from "svelte/easing";
+  import { slide } from "svelte/transition";
   import { Boundary } from "@camber/components/boundary";
   import { Spinner } from "@camber/components/spinner";
   import ChatEmptyState from "./ChatEmptyState.svelte";
@@ -174,24 +184,49 @@
   // branch opens "Stage and Commit...". No polling:
   // refreshes are driven by the host file watcher, in-app git mutations,
   // turn completion, and window focus (see DesktopGitChangesState).
-  const gitChanges = new DesktopGitChangesState();
+  const gitChanges = new DesktopGitChangesState(acp);
   onMount(() => () => gitChanges.dispose());
   // $derived.by so the supportsReviewBar reference (declared later) resolves
   // lazily.
   let desktopConversationOverlaysHeight = $state(0);
+  const selectedSummary = $derived.by(() =>
+    isDesktop && activeConversationId
+      ? conversations.sessions.find((row) => row.id === activeConversationId)
+      : undefined,
+  );
+  // A bound sidebar entry can be selected before its first slice arrives.
+  // Paint its worktree footer during that interval as well as during replay.
+  const hasReviewTranscript = $derived.by(
+    () =>
+      chatSession.events.length > 0 ||
+      !!preview ||
+      (!!selectedSummary?.sessionId && !openingSession?.initialWindowPublished),
+  );
   let showGitChangesSummary = $derived.by(
-    () => supportsReviewBar && chatSession.events.length > 0 && gitChanges.isRepo,
+    () => supportsReviewBar && hasReviewTranscript && gitChanges.isRepo,
+  );
+  // Keep the desktop review row in the layout while git status resolves,
+  // including for workspaces outside a repository.
+  let reserveReviewRow = $derived.by(
+    () => isDesktop && supportsReviewBar && !!terminalScopePath && hasReviewTranscript,
   );
   let showConversationOverlays = $derived(
     !readOnlyPreview &&
       !hasPendingPermissionRequests &&
-      ((chatSession.plan && chatSession.plan.entries.length > 0) || showGitChangesSummary),
+      ((chatSession.plan && chatSession.plan.entries.length > 0) ||
+        reserveReviewRow ||
+        showGitChangesSummary),
   );
   let showConversationOverlayStack = $derived(
     !readOnlyPreview && (showConversationOverlays || chatSession.queuedPrompts.length > 0),
   );
   let desktopConversationOverlaysInset = $derived(
-    showConversationOverlayStack ? desktopConversationOverlaysHeight : 0,
+    showConversationOverlayStack
+      ? Math.max(
+          desktopConversationOverlaysHeight,
+          reserveReviewRow && !hasPendingPermissionRequests ? 32 : 0,
+        )
+      : 0,
   );
   // Keep the "Working…" indicator visible for the entire turn the agent is
   // running — including while a tool call is in flight (e.g. a long, blocking
@@ -203,7 +238,9 @@
   // connected surface (isRemoteWorking, e.g. the phone prompting this
   // conversation while the desktop watches).
   let isTurnActive = $derived(chatSession.isPrompting || chatSession.isRemoteWorking);
-  let showWorkingIndicator = $derived(isTurnActive && !hasPendingPermissionRequests);
+  // The optimistic prompt is visible before the helper publishes its turn.
+  let mountWorkingIndicator = $derived(chatSession.isSending || isTurnActive);
+  let showWorkingIndicator = $derived(mountWorkingIndicator && !hasPendingPermissionRequests);
   let streamingIndicatorIconUrl = $derived.by(() => {
     const server = chatSession.sessionAgentServer ?? chatSession.activeAgentServer;
     return server ? agentIconUrl(registry, server) : undefined;
@@ -268,19 +305,12 @@
     return loaded.split("/").at(-1) === selected.split("/").at(-1);
   }
 
-  // Drop the detached-scroll flag when the conversation changes: it belongs to
-  // the previous transcript, and the new one renders (and is scrolled to its
-  // bottom) before any scroll event would clear it — without this the
-  // jump-to-bottom button flashes over the incoming conversation.
-  $effect(() => {
-    void chatSession.conversationId;
-    scrollDetached = false;
-  });
-
   let scrollManager = $state<ScrollManager>();
   let scrollEl = $state<HTMLElement>();
+  let viewportHeight = $state(0);
   /** True when auto-scroll has let go of the bottom (user scrolled up). */
   let scrollDetached = $state(false);
+
   let hasTranscriptTopOverflow = $state(false);
   let hasTranscriptBottomOverflow = $state(false);
   let terminalCollapsed = $state(true);
@@ -418,7 +448,9 @@
         (project.name === worktreeName || pathBasename(project.path) === worktreeName),
     );
   });
-  let currentConversationCwd = $derived(chatSession.activeWorkspaceCwd ?? pendingConversationCwd());
+  let currentConversationCwd = $derived(
+    chatSession.activeWorkspaceCwd ?? selectedSummary?.cwd ?? pendingConversationCwd(),
+  );
   let setupScriptOutput = $derived(setupScriptOutputs.outputFor(currentConversationCwd));
   let inlineSetupScriptOutput = $derived(
     setupScriptOutput?.surface === "terminal" ? null : setupScriptOutput,
@@ -687,41 +719,6 @@
     }
   });
 
-  // Primitive so unrelated appState churn does not re-run effects reading it.
-  let editorFocusedForViewState = $derived($appState.isEditorFocused === true);
-
-  // Viewing a parent also clears its spawned descendants' unread state. A
-  // separate effect that reads descendants untracked: it re-runs only when this
-  // conversation is activated or focused, never on a child's later status
-  // change or on the parent's own unread flipping.
-  $effect(() => {
-    const sessionId = chatSession.sessionId;
-    const agentServer = chatSession.sessionAgentServer;
-    if (!sessionId || !agentServer) return;
-    if (!markReadWhenVisible) return;
-    if (!editorFocusedForViewState) return;
-    untrack(() => {
-      const summary = conversations.getSession(sessionId, agentServer);
-      if (summary) acp.clearDescendantUnread(summary.id, conversations.sessions);
-    });
-  });
-
-  // Tell the helper this surface is watching the conversation: completing
-  // turns skip the unread mark while any surface watches, and activating a
-  // conversation clears its unread flag on every surface. Losing focus or
-  // switching away reports the conversation inactive via the effect cleanup.
-  // The focus flag goes through a primitive $derived so unrelated appState
-  // churn does not re-run the effect and emit redundant inactive/active pairs.
-  $effect(() => {
-    const sessionId = chatSession.sessionId;
-    const agentServer = chatSession.sessionAgentServer;
-    if (!sessionId || !agentServer) return;
-    if (!markReadWhenVisible) return;
-    if (!editorFocusedForViewState) return;
-    reportConversationViewState({ sessionId, agentServer, active: true });
-    return () => reportConversationViewState({ sessionId, agentServer, active: false });
-  });
-
   // While this pane is the visible chat surface (markReadWhenVisible mirrors
   // the desktop chat tab's selection), keep the active conversation's session
   // on the responsive visible transcript flush cadence. Sessions no pane displays —
@@ -751,13 +748,301 @@
   // the renderer is back. A reader who was following the bottom is returned
   // to the newest content; a detached reader gets their place back unless the
   // conversation changed while hidden.
-  let hiddenScroll: { top: number; attached: boolean; conversationId: string | null } | null = null;
+  let transcriptContent = $state<HTMLElement>();
+  let renderer = $state<SessionEventsRenderer>();
+  let preview = $state.raw<ViewportPreview>();
+  let buildLive = $state(true);
+  let pendingAnchor = $state.raw<ViewportPreview>();
+  $effect.pre(() => {
+    const id = activeConversationId;
+    const identity =
+      isDesktop && markReadWhenVisible && id && untrack(() => acp.previewIdentity?.(id));
+    const host = scrollEl;
+    preview = undefined;
+    pendingAnchor = undefined;
+    buildLive = true;
+    if (!host || !identity || !id) return;
+    let active = true;
+    let frame = 0;
+    const show = (view?: ViewportPreview) => {
+      const current = acp.previewIdentity?.(id);
+      if (
+        !active ||
+        !view ||
+        !matchesViewport(view, current) ||
+        Math.abs(host.clientWidth - view.width) > 1
+      )
+        return;
+      pendingAnchor = view;
+      if (view.anchorOnly) return;
+      preview = view;
+      buildLive = false;
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          // Let WebKit present this frame before mounting the live row tree.
+          setTimeout(() => {
+            if (active) buildLive = true;
+          }, 0);
+        });
+      });
+    };
+    const result = untrack(() => readViewport(identity));
+    if (result instanceof Promise)
+      void result.then((view) => {
+        if (!host.querySelector(`[data-view-id="${CSS.escape(id)}"] .virtual-list__row`))
+          show(view);
+      });
+    else untrack(() => show(result));
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+    };
+  });
+
+  // Keep an idle checkpoint as well. WebKit may suspend IndexedDB as soon as
+  // a native window closes, before a pagehide write gets a chance to commit.
+  $effect.pre(() => {
+    const id = activeConversationId;
+    const host = scrollEl;
+    if (!isDesktop || !markReadWhenVisible || !id || !host) return;
+    const session = acp.getSessionByConversationId(id);
+    const seq = session?.appliedSeq;
+    if (!session || !seq) return;
+    let dirty = true;
+    const save = () => {
+      if (
+        !dirty ||
+        !host.isConnected ||
+        preview?.conversation === id ||
+        presentedConversation !== id ||
+        seq !== session.appliedSeq ||
+        host.querySelector("[data-chat-transcript-content]")?.getAttribute("data-view-id") !== id
+      )
+        return;
+      const identity = acp.previewIdentity?.(id);
+      if (
+        !identity ||
+        identity.seq !== seq ||
+        identity.at !== session.appliedAt ||
+        identity.binding !==
+          JSON.stringify([session.agentServer, session.sessionId, session.appliedLeg])
+      )
+        return;
+      captureViewport(host, identity, scrollManager?.attached ?? true, session.historyStart ?? 1);
+      dirty = false;
+    };
+    let timer = setTimeout(save, 250);
+    const schedule = () => {
+      dirty = true;
+      clearTimeout(timer);
+      timer = setTimeout(save, 250);
+    };
+    const observer = new MutationObserver(schedule);
+    observer.observe(host, { childList: true, subtree: true, characterData: true });
+    host.addEventListener("scroll", schedule);
+    window.addEventListener("pagehide", save);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+      host.removeEventListener("scroll", schedule);
+      window.removeEventListener("pagehide", save);
+      save();
+    };
+  });
+
+  // The first slice can be shorter than the viewport. Its final position is
+  // unknowable until the prepend determines whether the transcript scrolls.
+  // Lay it out underneath the retained view (or before the first reveal).
+  let presentedConversation = $state<string | null>(null);
+  $effect.pre(() => {
+    void activeConversationId;
+    presentedConversation = null;
+  });
+  const openingSession = $derived(acp.getSessionByConversationId(activeConversationId));
+  const preparingTranscript = $derived(
+    isDesktop &&
+      activeConversationId &&
+      presentedConversation !== activeConversationId &&
+      openingSession?.appliedSeq !== undefined &&
+      openingSession.sessionId &&
+      // During cold catch-up the facade exposes only the display excerpt.
+      // Start measuring the authoritative rows when the head is published.
+      (openingSession.initialWindowPublished ?? openingSession.appliedSeq) &&
+      chatSession.events.length > 0 &&
+      chatSession.sessionLoadState.status !== "failure",
+  );
+  // Keep the already-visible excerpt through the first layout of the full
+  // window. Capture it before Svelte replaces the old rows, only on publish.
+  let excerpt = $state.raw<ReturnType<typeof snapshotViewport>>();
+  $effect.pre(() => {
+    const host = scrollEl;
+    if (
+      preparingTranscript &&
+      host &&
+      transcriptContent?.dataset.viewId === activeConversationId &&
+      transcriptContent?.hasAttribute("data-tail-excerpt")
+    ) {
+      excerpt = untrack(() => snapshotViewport(host, scrollManager?.attached ?? true));
+    } else excerpt = undefined;
+  });
+  const paintedView = $derived(
+    preview ?? (preparingTranscript && !excerpt?.anchorOnly ? excerpt : undefined),
+  );
+  const transcriptInert = $derived(
+    !!paintedView || (!!pendingAnchor?.anchorOnly && !!transcriptContent),
+  );
+  $effect(() => {
+    const host = scrollEl;
+    if (!preparingTranscript || !host || !buildLive || !markReadWhenVisible) return;
+    const id = activeConversationId;
+    const filling = openingSession?.fillingInitialWindow;
+    const manager = scrollManager;
+    const generation = manager?.inputGeneration;
+    const following = pendingAnchor?.bottom !== false && !scrollDetached;
+    let cancelled = false;
+    let frame = 0;
+    let observer: MutationObserver | undefined;
+    const content = transcriptContent;
+    if (!id || !content || content.dataset.viewId !== id) return;
+    function reveal() {
+      if (cancelled) return;
+      if (
+        following &&
+        manager?.attached &&
+        generation === manager.inputGeneration &&
+        !(manager.scrollingUp && generation !== 0)
+      )
+        manager.scrollToBottom("instant");
+      presentedConversation = id;
+    }
+    const deadline = setTimeout(reveal, 750);
+    function settle() {
+      if (cancelled || !host || !content) return;
+      if (filling && host.scrollHeight <= host.clientHeight) return;
+      if (content.querySelector(".markdown[data-markdown-pending]")) {
+        if (!observer) {
+          observer = new MutationObserver(() => void tick().then(settle));
+          observer.observe(content, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            attributeFilter: ["data-markdown-pending"],
+          });
+        }
+        return;
+      }
+      observer?.disconnect();
+      const images = Array.from(content.querySelectorAll("img")).filter(
+        (image) => !image.complete && /^(data:|blob:)/.test(image.currentSrc || image.src),
+      );
+      if (images.length) {
+        void Promise.allSettled(images.map((image) => image.decode())).then(() => {
+          if (!cancelled) frame = requestAnimationFrame(settle);
+        });
+        return;
+      }
+      reveal();
+    }
+    void tick().then(settle);
+    return () => {
+      cancelled = true;
+      clearTimeout(deadline);
+      observer?.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  });
+
+  const anchorStatus = $derived.by(() => {
+    const view = pendingAnchor;
+    if (!view) return "waiting";
+    const current = acp.previewIdentity?.(view.conversation);
+    // Mark-read can temporarily invalidate the overview during replay.
+    const refreshing = !current && acp.revalidatingOverview;
+    if (
+      initialLoadError ||
+      openingSession?.loadState.status === "failure" ||
+      (openingSession?.appliedSeq ?? 0) > view.seq ||
+      (!refreshing && !matchesViewport(view, current))
+    )
+      return "retired";
+    if (refreshing || !buildLive || isSessionLoading || openingSession?.appliedSeq !== view.seq)
+      return "waiting";
+    if (!chatSession.events.length) return "retired";
+    return presentedConversation === view.conversation ? "ready" : "waiting";
+  });
+  $effect(() => {
+    const view = pendingAnchor;
+    const host = scrollEl;
+    if (!view || !host) return;
+    if (anchorStatus === "retired") {
+      preview = undefined;
+      pendingAnchor = undefined;
+      buildLive = true;
+      if (scrollManager?.attached) void scrollSessionToBottom(view.conversation, scrollManager);
+      return;
+    }
+    const session = openingSession;
+    if (anchorStatus !== "ready" || !session) return;
+    let active = true;
+    const manager = scrollManager;
+    if (!manager) return;
+    const list = renderer;
+    if (!list) return;
+    const uninterrupted = () => manager.inputGeneration === 0;
+    const timeout = setTimeout(() => {
+      if (!active || pendingAnchor !== view) return;
+      active = false;
+      if (manager.attached && uninterrupted()) manager.scrollToBottom("instant");
+      preview = undefined;
+      pendingAnchor = undefined;
+    }, 1500);
+    const frame = requestAnimationFrame(() => {
+      void restoreViewport(
+        host,
+        manager,
+        session,
+        view,
+        () => active && uninterrupted() && pendingAnchor === view,
+        (key, offset) => list.scrollToKey(key, offset),
+      ).then(() => {
+        if (active && pendingAnchor === view) {
+          preview = undefined;
+          pendingAnchor = undefined;
+        }
+      });
+    });
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+      cancelAnimationFrame(frame);
+    };
+  });
+
+  // ResizeObserver fires after layout. Reconcile the pinned edge in the
+  // prepend flush so even the first frame with older rows keeps its place.
+  $effect(() => {
+    if (!chatSession.timelinePrependCount || !markReadWhenVisible) return;
+    const manager = scrollManager;
+    const id = activeConversationId;
+    void tick().then(() => {
+      if (manager === scrollManager && id === activeConversationId) manager?.reconcileContentSize();
+    });
+  });
+
+  type HiddenScroll = {
+    top: number;
+    row?: { key: string; offset: number };
+    attached: boolean;
+    conversationId: string | null;
+  };
+  let hiddenScroll: HiddenScroll | null = null;
   $effect.pre(() => {
     if (markReadWhenVisible) return;
     const el = scrollEl;
     if (!el) return;
     hiddenScroll = {
       top: el.scrollTop,
+      row: untrack(() => renderer?.visibleRow()),
       attached: scrollManager?.attached ?? true,
       conversationId: untrack(() => activeConversationId),
     };
@@ -767,26 +1052,43 @@
     const saved = hiddenScroll;
     if (!saved) return;
     hiddenScroll = null;
+    if (untrack(() => pendingAnchor)) return;
     const el = scrollEl;
     if (!el) return;
     const keepPlace =
       !saved.attached && saved.conversationId === untrack(() => activeConversationId);
-    void restoreScrollAfterRemount(el, keepPlace ? saved.top : null);
+    void restoreScrollAfterRemount(el, keepPlace ? saved : null);
   });
 
   /**
    * Reapplies scroll position after the transcript remounts. Remounting a long
    * virtualized thread re-measures rows over several frames (each pass can
    * grow scrollHeight), so a fixed number of attempts undershoots — keep
-   * applying until the height is stable across two frames. `top === null`
+   * applying until the height is stable across two frames. `saved === null`
    * means "pin to bottom" (the reader was following the stream).
    */
-  async function restoreScrollAfterRemount(el: HTMLElement, top: number | null) {
+  async function restoreScrollAfterRemount(el: HTMLElement, saved: HiddenScroll | null) {
+    const id = activeConversationId;
+    const manager = scrollManager;
+    const generation = manager?.inputGeneration;
     await tick();
     let lastHeight = -1;
     for (let attempt = 0; attempt < 30; attempt++) {
-      if (scrollEl !== el) return; // pane re-created underneath us
-      el.scrollTop = top ?? el.scrollHeight;
+      if (
+        scrollEl !== el ||
+        id !== activeConversationId ||
+        pendingAnchor?.conversation === id ||
+        manager?.inputGeneration !== generation ||
+        manager?.scrollingUp ||
+        (!saved && !manager?.attached)
+      )
+        return;
+      if (saved) {
+        if (saved.row && (await renderer?.scrollToKey(saved.row.key, saved.row.offset))) return;
+        if (generation === manager?.inputGeneration) manager?.restoreDetached(saved.top);
+        return;
+      }
+      el.scrollTop = el.scrollHeight;
       if (el.scrollHeight === lastHeight) return;
       lastHeight = el.scrollHeight;
       await new Promise(requestAnimationFrame);
@@ -797,7 +1099,7 @@
     if (
       !activeConversationId ||
       activeConversationId === lastScrolledConversationId ||
-      isSessionLoading ||
+      chatSession.conversationId !== activeConversationId ||
       chatSession.events.length === 0 ||
       !scrollManager
     ) {
@@ -806,12 +1108,12 @@
     const conversationId = activeConversationId;
     const manager = scrollManager;
     lastScrolledConversationId = conversationId;
-    void scrollSessionToBottom(conversationId, manager);
+    if (!pendingAnchor || pendingAnchor.bottom) void scrollSessionToBottom(conversationId, manager);
   });
 
   // Point the git working-tree tracker at the active conversation's worktree
   // on hosts that show the review bar (desktop + VS Code).
-  $effect(() => {
+  $effect.pre(() => {
     gitChanges.setWorktreePath(supportsReviewBar ? terminalScopePath : undefined);
   });
 
@@ -864,7 +1166,59 @@
       element.scrollHeight - element.scrollTop - element.clientHeight > 1;
   }
 
+  let olderRequest: { session: typeof openingSession; request: Promise<void> } | undefined;
+  let failedPage:
+    | { session: typeof openingSession; seq: number | undefined; until: number }
+    | undefined;
+  function loadEarlierAtTop() {
+    const session = openingSession;
+    if (
+      !scrollEl ||
+      scrollEl.scrollTop >= 320 ||
+      !session?.appliedSeq ||
+      !session.hasOlder ||
+      pendingAnchor ||
+      (failedPage?.session === session &&
+        failedPage.seq === session.historyStart &&
+        performance.now() < failedPage.until)
+    )
+      return;
+    if (olderRequest?.session === session) return;
+    const request = session.loadOlder?.();
+    if (!request) return;
+    olderRequest = { session, request };
+    void request
+      .catch((error) => {
+        failedPage = { session, seq: session.historyStart, until: performance.now() + 1000 };
+        console.warn("Loading earlier turns failed", error);
+      })
+      .finally(async () => {
+        await tick();
+        if (olderRequest?.request === request) olderRequest = undefined;
+      });
+  }
+
   function scroller(el: HTMLDivElement) {
+    // The DOM node survives selection changes. Give each transcript its own
+    // follow state, gesture generation and pending layout reconciliations.
+    void activeConversationId;
+    // A short first window may have no scroll range. Backward intent at its
+    // upper edge still needs to reach history on a trackpad or touchscreen.
+    const wheel = (event: WheelEvent) => {
+      if (event.deltaY < 0) loadEarlierAtTop();
+    };
+    let touchY = 0;
+    const touchStart = (event: TouchEvent) => {
+      touchY = event.touches[0]?.clientY ?? 0;
+    };
+    const touchMove = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY ?? touchY;
+      if (y > touchY) loadEarlierAtTop();
+      touchY = y;
+    };
+    el.addEventListener("wheel", wheel, { passive: true });
+    el.addEventListener("touchstart", touchStart, { passive: true });
+    el.addEventListener("touchmove", touchMove, { passive: true });
     scrollEl = el;
     const manager = new ScrollManager(el, (attached) => (scrollDetached = !attached));
     scrollManager = manager;
@@ -877,22 +1231,22 @@
       animationFrame = requestAnimationFrame(() => updateTranscriptOverflow(el));
     };
     const resizeObserver = new ResizeObserver(() => {
-      // VirtualList corrects estimated row heights after layout. Share one
-      // animation-frame reconciliation with DOM mutations so we never write
-      // scrollTop from inside ResizeObserver delivery and re-enter layout.
-      manager.scheduleContentSizeReconciliation();
+      // Resize delivery precedes paint. Updating only the scroll offset here
+      // keeps late markdown and image layout pinned in that same paint.
+      manager.reconcileContentSize();
       scheduleOverflowUpdate();
     });
     resizeObserver.observe(el);
+    // The desktop review inset changes padding without resizing the content box.
     let observedContent = el.firstElementChild;
-    if (observedContent) resizeObserver.observe(observedContent);
+    if (observedContent) resizeObserver.observe(observedContent, { box: "border-box" });
 
     const mutationObserver = new MutationObserver(() => {
       const nextContent = el.firstElementChild;
       if (nextContent !== observedContent) {
         if (observedContent) resizeObserver.unobserve(observedContent);
         observedContent = nextContent;
-        if (observedContent) resizeObserver.observe(observedContent);
+        if (observedContent) resizeObserver.observe(observedContent, { box: "border-box" });
       }
       scheduleOverflowUpdate();
     });
@@ -900,6 +1254,9 @@
 
     return () => {
       cancelAnimationFrame(animationFrame);
+      el.removeEventListener("wheel", wheel);
+      el.removeEventListener("touchstart", touchStart);
+      el.removeEventListener("touchmove", touchMove);
       mutationObserver.disconnect();
       resizeObserver.disconnect();
       manager.disconnect();
@@ -908,18 +1265,25 @@
     };
   }
 
+  let remoteDisconnected = $derived(Boolean($appState.environment.isRemote && acp.disconnected));
+
   function onSubmit() {
     if (isNewConversation) centerNewConversationComposer = false;
     scrollManager?.scrollToBottom();
   }
 
   async function scrollSessionToBottom(conversationId: string, manager: ScrollManager) {
+    const generation = manager.inputGeneration;
     await tick();
-    for (let attempt = 0; attempt < 5; attempt++) {
-      if (activeConversationId !== conversationId || scrollManager !== manager) return;
+    if (
+      !scrollDetached &&
+      !(manager.scrollingUp && generation !== 0) &&
+      generation === manager.inputGeneration &&
+      activeConversationId === conversationId &&
+      scrollManager === manager &&
+      !(pendingAnchor?.conversation === conversationId && !pendingAnchor.bottom)
+    )
       manager.scrollToBottom("instant");
-      if (attempt < 4) await new Promise(requestAnimationFrame);
-    }
   }
 
   function defaultConversationCwd(): string {
@@ -987,8 +1351,11 @@
   }
 
   function onInterrupt() {
-    elicitation.declineAllForChat(chatSession.sessionId, chatSession.sessionAgentServer);
-    void chatSession.cancel({ sendQueuedPrompt: true });
+    const declines = elicitation.declineAllForChat(
+      chatSession.sessionId,
+      chatSession.sessionAgentServer,
+    );
+    void chatSession.cancel({ sendQueuedPrompt: true }, declines);
   }
 
   function onSendQueuedNow(id?: string) {
@@ -996,10 +1363,11 @@
       void chatSession.steerQueuedPrompt(id);
       return;
     }
-    if (!chatSession.isPrompting) {
+    if (!isTurnActive) {
       chatSession.sendQueuedPrompt(id);
       return;
     }
+    if (!chatSession.canEnqueuePrompt) return;
     chatSession.prioritizeQueuedPrompt(id);
     onInterrupt();
   }
@@ -1062,6 +1430,33 @@
     const method = acp.agents
       .authMethodsForAgent(agentServer)
       .find((candidate) => candidate.id === methodId);
+    if ($appState.environment.isRemote) {
+      const identity = acp.agents.getInitializeResponse?.(agentServer)?.agentInfo?.name;
+      const codex = identity === "@agentclientprotocol/codex-acp" || agentServer === "codex-acp";
+      const device = codex && (methodId === "chat-gpt" || methodId === "chat-gpt-device-code");
+      if (!(device || methodId === "camber-codex-device" || methodId === "camber-claude-account")) {
+        attemptedAuthMethodByAgent = { ...attemptedAuthMethodByAgent, [agentServer]: methodId };
+        return;
+      }
+      try {
+        const launched = await handleTerminalAuthenticate(
+          {
+            type: "terminal",
+            id: device ? "camber-codex-device" : methodId,
+            name: method?.name ?? methodId,
+          },
+          agentServer,
+        );
+        if (!launched) throw new Error("The server did not open a login terminal.");
+        attemptedAuthMethodByAgent = { ...attemptedAuthMethodByAgent, [agentServer]: methodId };
+      } catch (error) {
+        rpc.showInfoMessage(
+          error instanceof Error ? error.message : String(error),
+          InfoMessageType.error,
+        );
+      }
+      return;
+    }
     if (method?.type === "terminal") {
       // Only record the attempt once the login terminal actually launched:
       // the launch can fail (no command, no tab) and the panel must not
@@ -1121,6 +1516,7 @@
   }
 
   async function handleRetryAuthentication(methodId: string) {
+    if ($appState.environment.isRemote) return handleAuthenticate(methodId);
     const agentServer = chatSession.activeAgentServer;
     const method = acp.agents
       .authMethodsForAgent(agentServer)
@@ -1179,7 +1575,13 @@
     method: ACPAuthMethodTerminal,
     agentServer: string,
   ): Promise<boolean> {
-    const command = terminalAuthCommand(method, agentServer);
+    const remoteLogin =
+      $appState.environment.isRemote &&
+      (method.id === "camber-claude-account" || method.id === "camber-codex-device");
+    // Login PTYs resolve the configured provider and its environment on the daemon.
+    const command = remoteLogin
+      ? { command: agentServer, env: undefined }
+      : terminalAuthCommand(method, agentServer);
     if (!command) {
       rpc.showInfoMessage(
         `Unable to run ${method.name}: the agent did not provide a CLI command and no configured agent command was found.`,
@@ -1192,22 +1594,36 @@
       terminalScopePath || currentConversationCwd || resolveSessionCwd($appState);
     // Auth commands open in the bottom panel rather than a main split tab, so
     // the login shell sits alongside the chat instead of replacing it.
+    const launch = remoteLogin
+      ? { command: command.command, commandMode: "agentLogin" as const }
+      : {};
     const tab =
       terminalSurface === "external" && openExternalTerminal
-        ? await openExternalTerminal(worktreePath, { env: command.env, placement: "bottomPanel" })
-        : await assistantTerminals.createTab(worktreePath, undefined, command.env);
+        ? await openExternalTerminal(worktreePath, {
+            ...launch,
+            env: command.env,
+            placement: "bottomPanel",
+          })
+        : await assistantTerminals.createTab(
+            worktreePath,
+            launch.command,
+            command.env,
+            launch.commandMode,
+          );
     if (usesLegacyTerminalPanel) {
       terminalCollapsed = false;
     }
     if (!tab) return false;
 
-    await delay(100);
-    await assistantTerminals.write(tab.id, `${command.command.trim()}\n`);
+    if (!remoteLogin) {
+      await delay(100);
+      await assistantTerminals.write(tab.id, `${command.command.trim()}\n`);
+    }
     pendingTerminalAuthMethodByAgent = {
       ...pendingTerminalAuthMethodByAgent,
       [agentServer]: method.id,
     };
-    startTerminalAuthPolling(method.id, agentServer);
+    if (!remoteLogin) startTerminalAuthPolling(method.id, agentServer);
     return true;
   }
 
@@ -1303,6 +1719,18 @@
   }
 </script>
 
+{#snippet reconnectNotice()}
+  {#if chatSession.error}
+    <AcpPromptError
+      error={chatSession.error}
+      prefix="Error"
+      buttonLabel="Reconnect"
+      isStreaming={chatSession.isPrompting}
+      onRetry={() => void chatSession.retryAfterError()}
+    />
+  {/if}
+{/snippet}
+
 <svelte:window
   onmousemove={(event) => moveDesktopTerminalResize(event)}
   onmouseup={() => stopDesktopTerminalResize()}
@@ -1359,6 +1787,36 @@
         class="relative flex h-full min-w-0 flex-col"
         data-new-conversation-view-centered={shouldCenterComposer}
       >
+        <!-- A reconnect notice can arrive independently of history. Keep it
+             accessible without moving the desktop transcript. -->
+        {#if isDesktop && !readOnlyPreview && !preview && (chatSession.events.length || chatSession.sessionLoadState.status === "failure") && chatSession.error && !chatSession.promptError}
+          <div class="absolute inset-x-4 top-2 z-10 mx-auto w-fit max-w-full" role="status">
+            {@render reconnectNotice()}
+          </div>
+        {/if}
+        {#if paintedView}
+          {@const view = paintedView}
+          <div
+            data-viewport-preview
+            inert
+            aria-hidden="true"
+            class="bg-psx-editor-background pointer-events-none absolute inset-x-0 top-0 z-10 overflow-hidden"
+            style:height={(viewportHeight || view.height) + "px"}
+            {@attach (el) => {
+              paintViewport(el, view);
+            }}
+          ></div>
+        {/if}
+        {#if pendingAnchor?.anchorOnly && !(initialLoadError || shouldWaitForInitialProject || shouldWaitForLocalDraft || isBlockingSessionLoading)}
+          <div
+            class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-center"
+            style:height={viewportHeight + "px"}
+            role="status"
+            aria-label="Loading conversation"
+          >
+            <Spinner size={24} />
+          </div>
+        {/if}
         <div
           class={[
             shouldCenterComposer
@@ -1367,9 +1825,15 @@
             isDesktop && "desktop-transcript-scroller",
           ]}
           data-chat-transcript-scroller
+          bind:clientHeight={viewportHeight}
+          data-transcript-inert={transcriptInert ? "" : undefined}
+          inert={transcriptInert}
           data-overflow-top={hasTranscriptTopOverflow}
           data-overflow-bottom={hasTranscriptBottomOverflow}
-          onscroll={() => updateTranscriptOverflow()}
+          onscroll={() => {
+            updateTranscriptOverflow();
+            if (scrollDetached) loadEarlierAtTop();
+          }}
           {@attach scroller}
         >
           {#if initialLoadError || shouldWaitForInitialProject || shouldWaitForLocalDraft || isBlockingSessionLoading}
@@ -1394,8 +1858,18 @@
           {:else if chatSession.events.length > 0 || (!readOnlyPreview && chatSession.pendingPermissionRequests.length > 0)}
             <div
               data-chat-transcript-content
+              bind:this={transcriptContent}
+              data-tail-excerpt={openingSession?.initialWindowPublished === false ? "" : undefined}
+              style:visibility={(preparingTranscript && !excerpt?.anchorOnly) ||
+              pendingAnchor?.anchorOnly
+                ? "hidden"
+                : undefined}
+              data-view-id={chatSession.conversationId}
               class={[
-                "mx-auto flex w-full flex-col gap-2.5",
+                "relative mx-auto flex w-full flex-col gap-2.5",
+                !scrollDetached &&
+                  acp.getSessionByConversationId(activeConversationId)?.fillingInitialWindow &&
+                  "min-h-full justify-end",
                 isMobile ? "px-3 py-4" : "px-4 py-10",
               ]}
               style:max-width={CHAT_CONTENT_MAX_WIDTH}
@@ -1404,6 +1878,11 @@
                 : undefined}
               {@attach transcriptImageContextMenu}
             >
+              {#if chatSession.loadingOlder}<div
+                  class="pointer-events-none absolute inset-x-0 top-1 flex justify-center"
+                >
+                  <Spinner size={24} />
+                </div>{/if}
               <Boundary name="ACPSessionEvents">
                 {#snippet failed(_error, _reset)}
                   <div
@@ -1431,8 +1910,9 @@
                          the hidden pane, not just its DOM patching. Scroll
                          position is saved/restored by the effects that track
                          this flag (search hiddenScroll). -->
-                  {#if scrollEl && markReadWhenVisible}
+                  {#if scrollEl && markReadWhenVisible && buildLive}
                     <SessionEventsRenderer
+                      bind:this={renderer}
                       events={chatSession.timelineEvents}
                       items={chatSession.timelineItems}
                       expansion={chatSession.timelineExpansion}
@@ -1441,6 +1921,12 @@
                       toolActivity={chatSession.toolActivity}
                       workspaceFolders={currentWorkspaceProjects}
                       scrollElement={scrollEl}
+                      prependedEvents={chatSession.timelinePrependCount}
+                      followTail={isDesktop &&
+                        !scrollDetached &&
+                        pendingAnchor?.bottom !== false &&
+                        (presentedConversation !== activeConversationId ||
+                          !hasTranscriptBottomOverflow)}
                       preserveScrollAnchor={scrollDetached}
                     />
                   {/if}
@@ -1453,20 +1939,14 @@
                     isStreaming={chatSession.isPrompting}
                     onRetry={() => void chatSession.retryLastPrompt()}
                   />
-                {:else if chatSession.error}
-                  <AcpPromptError
-                    error={chatSession.error}
-                    prefix="Error"
-                    buttonLabel="Reconnect"
-                    isStreaming={chatSession.isPrompting}
-                    onRetry={() => void chatSession.retryAfterError()}
-                  />
+                {:else if chatSession.error && !isDesktop}
+                  {@render reconnectNotice()}
                 {/if}
                 {#if chatSession.setupStatus}
                   <div class="flex h-7 items-center">
                     <StreamingIndicator label={chatSession.setupStatus} />
                   </div>
-                {:else if isTurnActive}
+                {:else if mountWorkingIndicator}
                   <!-- Stay mounted for the whole turn so the shimmer never restarts.
                          While a permission request is pending we collapse the row to
                          height 0 instead of unmounting, then reveal the still-running
@@ -1711,7 +2191,7 @@
                           content={queuedPrompt.content}
                           position={index + 1}
                           total={chatSession.queuedPrompts.length}
-                          turnActive={chatSession.isPrompting}
+                          turnActive={isTurnActive}
                           steeringAvailable={chatSession.canSteerPrompt}
                           onCancel={() => chatSession.clearQueuedPrompt(queuedPrompt.id)}
                           onSendNow={() => onSendQueuedNow(queuedPrompt.id)}
@@ -1740,17 +2220,29 @@
                   <!-- Git-only repository summary. The branch opens Stage and
                          Commit; diff stats open Review Diff. The legacy
                          task/version status center has been removed. -->
-                  {#if showGitChangesSummary}
-                    <DesktopGitChangesSummary
-                      files={gitChanges.changedFileCount}
-                      additions={gitChanges.additions}
-                      deletions={gitChanges.deletions}
-                      branch={gitChanges.branchLabel}
-                      upstream={gitChanges.upstreamLabel}
-                      desktop={isDesktop}
-                      onReview={openReview}
-                      onOpenDiff={openDiff}
-                    />
+                  {#if showGitChangesSummary || reserveReviewRow}
+                    <div class={reserveReviewRow ? "h-8" : undefined} data-review-slot>
+                      <!-- Only a repository change within a resolved conversation
+                           enters the local slide block on its own. -->
+                      {#key activeConversationId}
+                        {#if gitChanges.status}
+                          {#if showGitChangesSummary}
+                            <div transition:slide={{ duration: 180, easing: cubicInOut }}>
+                              <DesktopGitChangesSummary
+                                files={gitChanges.changedFileCount}
+                                additions={gitChanges.additions}
+                                deletions={gitChanges.deletions}
+                                branch={gitChanges.branchLabel}
+                                upstream={gitChanges.upstreamLabel}
+                                desktop={isDesktop}
+                                onReview={openReview}
+                                onOpenDiff={openDiff}
+                              />
+                            </div>
+                          {/if}
+                        {/if}
+                      {/key}
+                    </div>
                   {/if}
                 </div>
               {/if}
@@ -1798,6 +2290,9 @@
                        enabled while silently swallowing every click (PE-2466).
                        The composer's own disabled state does the blocking. -->
                 <div
+                  title={remoteDisconnected
+                    ? "Remote helper disconnected. Reconnect to send."
+                    : undefined}
                   data-testid="prompt-interaction-container"
                   class={[
                     // Own stacking context so the floating menus deep inside
@@ -1827,7 +2322,8 @@
                       : undefined}
                     onConfigureAgents={onShowAgentSettings}
                     disabled={noAuthenticatedAgentAvailable || chatSession.isReadOnly}
-                    submitDisabled={isSessionSetupPending ||
+                    submitDisabled={remoteDisconnected ||
+                      isSessionSetupPending ||
                       hasPendingElicitation ||
                       noAuthenticatedAgentAvailable ||
                       chatSession.isReadOnly}
@@ -1875,6 +2371,7 @@
 {#if usesLegacyTerminalPanel && !terminalCollapsed}
   {#key terminalScopePath}
     <AssistantTerminalPanel
+      focusOnOpen
       worktreePath={terminalScopePath}
       width={desktopTerminalWidth}
       resizing={desktopTerminalResizing}
@@ -2072,6 +2569,12 @@
 
   .desktop-transcript-scroller[data-overflow-top="true"] {
     --desktop-transcript-overflow-mask-top: transparent;
+  }
+
+  /* A trackpad gesture can stay latched to this scroller at the tail.
+     Let it reach the last pixel without stretching the transcript past it. */
+  .desktop-transcript-scroller[data-overflow-top="true"][data-overflow-bottom="false"] {
+    overscroll-behavior-y: none;
   }
 
   .desktop-transcript-scroller[data-overflow-bottom="true"] {

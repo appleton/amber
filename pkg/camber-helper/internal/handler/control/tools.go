@@ -84,9 +84,9 @@ const secretRedaction = "[set]"
 // MCP server command or endpoint), removing one, or loosening permissions
 // needs a token-proven caller whose loaded session is in a permission-bypass
 // mode right now, the same proof provenDangerousCaller gives chat actions.
-func (s *Service) requireBypassCaller(ctx context.Context, caller, what string, g *glsp.Context) error {
+func (s *Service) requireBypassCaller(ctx context.Context, caller, what string) error {
 	if caller != "" {
-		if ref, err := s.view(ctx, caller, g); err == nil && s.provenDangerousCaller(caller, ref) {
+		if ref, err := s.view(ctx, caller); err == nil && s.provenDangerousCaller(caller, ref) && stillOwnsCaller(ctx) {
 			return nil
 		}
 	}

@@ -2,14 +2,17 @@ package control
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"path/filepath"
-	"runtime"
+	"sort"
 	"strings"
 	"time"
 
 	pkgerrors "github.com/pkg/errors"
 	"github.com/tliron/glsp"
 
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpproxy"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteterminal"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
@@ -24,6 +27,14 @@ func (s *Service) createWorktree(ctx context.Context, a Args, g *glsp.Context) (
 	if err != nil {
 		return p, err
 	}
+	release, err := s.admitWorkspaceBinding(p.Path)
+	if err != nil {
+		return p, err
+	}
+	defer release()
+	if err = s.checkCreatedWorktree(ctx, p.Path, g); err != nil {
+		return p, err
+	}
 	settings, err := s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: a.ProjectPath}, g)
 	if err != nil {
 		return p, err
@@ -32,6 +43,19 @@ func (s *Service) createWorktree(ctx context.Context, a Args, g *glsp.Context) (
 		return p, err
 	}
 	return p, nil
+}
+
+func (s *Service) checkCreatedWorktree(ctx context.Context, path string, g *glsp.Context) error {
+	state, err := s.nav.List(ctx, &methods.ACPNavListParams{}, g)
+	if err != nil {
+		return err
+	}
+	for _, p := range state.Projects {
+		if p.IsWorktree && p.Path == path {
+			return nil
+		}
+	}
+	return ownedError("BUSY", "Worktree was removed before setup")
 }
 
 // runWorktreeScript uses the same login shell, environment, PTY, bounded
@@ -65,26 +89,72 @@ func runWorktreeScript(ctx context.Context, path, script string) error {
 		}
 	}
 }
-func (s *Service) removeWorktree(ctx context.Context, a Args, g *glsp.Context) (any, error) {
+
+func (d *OwnedSessions) removeWorktree(ctx context.Context, a Args, g *glsp.Context) (any, error) {
 	path := a.WorkspacePath
 	if path == "" {
 		path = a.ProjectPath
 	}
+	s := d.s
+	return d.withIdleWorktree(ctx, path, g, func(path string, project *methods.ACPNavProject) (methods.ACPNavState, error) {
+		// Reject dirty/untracked work before the teardown script runs. The check
+		// is isolated git (no hooks, fsmonitor or repo filter drivers), as is the
+		// non-force removal below.
+		if err := s.nav.CheckWorktreeClean(ctx, path); err != nil {
+			return methods.ACPNavState{}, err
+		}
+		settingsPath := path
+		if project.ParentPath != nil {
+			settingsPath = *project.ParentPath
+		}
+		settings, err := s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: settingsPath}, g)
+		if err != nil {
+			return methods.ACPNavState{}, err
+		}
+		if err = runWorktreeScript(ctx, path, settings.Settings.TeardownScript); err != nil {
+			return methods.ACPNavState{}, err
+		}
+		return s.nav.RemoveWorktreeSafely(ctx, path, g)
+	})
+}
+
+// RemoveNavWorktree completes the interactive teardown after the client ran its script.
+func (d *OwnedSessions) RemoveNavWorktree(ctx context.Context, path string, g *glsp.Context) (methods.ACPNavState, error) {
+	return d.withIdleWorktree(ctx, path, g, func(path string, _ *methods.ACPNavProject) (methods.ACPNavState, error) {
+		return d.s.nav.RemoveWorktree(ctx, &methods.ACPNavRemoveWorktreeParams{Path: path}, g)
+	})
+}
+
+func (s *Service) admitWorkspaceBinding(paths ...string) (func(), error) {
+	if source, ok := s.agent.(interface {
+		AdmitWorkspaceBinding(...string) (func(), error)
+	}); ok {
+		release, err := source.AdmitWorkspaceBinding(paths...)
+		if err != nil {
+			return nil, ownedError("BUSY", err.Error())
+		}
+		return release, nil
+	}
+	return func() {}, nil
+}
+
+func (d *OwnedSessions) withIdleWorktree(ctx context.Context, path string, g *glsp.Context, remove func(string, *methods.ACPNavProject) (methods.ACPNavState, error)) (methods.ACPNavState, error) {
+	s := d.s
 	if path == "" {
-		return nil, pkgerrors.Errorf("workspacePath is required")
+		return methods.ACPNavState{}, pkgerrors.Errorf("workspacePath is required")
 	}
 	if source, ok := s.agent.(interface {
 		ReserveWorkspace(context.Context, string) (func(), error)
 	}); ok {
 		release, reserveErr := source.ReserveWorkspace(ctx, path)
 		if reserveErr != nil {
-			return nil, reserveErr
+			return methods.ACPNavState{}, reserveErr
 		}
 		defer release()
 	}
 	state, err := s.nav.List(ctx, &methods.ACPNavListParams{}, g)
 	if err != nil {
-		return nil, err
+		return methods.ACPNavState{}, err
 	}
 	var project *methods.ACPNavProject
 	for i := range state.Projects {
@@ -95,58 +165,143 @@ func (s *Service) removeWorktree(ctx context.Context, a Args, g *glsp.Context) (
 		}
 	}
 	if project == nil {
-		return nil, pkgerrors.Errorf("worktree %s does not exist", path)
+		return methods.ACPNavState{}, pkgerrors.Errorf("worktree %s does not exist", path)
 	}
+	var ids []string
 	for _, c := range state.Conversations {
-		if conversationUsesWorktree(c, path) && c.SessionID != "" {
-			release, reserveErr := s.reserveIdle(ctx, c.AgentServer, c.SessionID)
-			if reserveErr != nil {
-				return nil, reserveErr
-			}
-			defer release()
+		if conversationUsesWorktree(c, path) {
+			ids = append(ids, c.ID)
 		}
 	}
-	for _, c := range state.Conversations {
-		view, viewErr := s.view(ctx, c.ID, g)
-		if viewErr != nil {
-			return nil, viewErr
-		}
-		record := view.Record
-		if conversationUsesWorktree(c, path) && (record.Status == "preparing" || record.Status == "running") {
-			return nil, pkgerrors.Errorf("worktree has a preparing or running conversation %s", c.ID)
-		}
-		if conversationUsesWorktree(c, path) && (s.log.Cursor(c.AgentServer, c.SessionID).TurnActive || (c.LiveStatus != nil && c.LiveStatus.Working)) {
-			return nil, pkgerrors.Errorf("worktree has a running conversation %s", c.ID)
-		}
-	}
-	// Reject dirty/untracked work before the teardown script runs. The check
-	// is isolated git (no hooks, fsmonitor or repo filter drivers), as is the
-	// non-force removal below.
-	if err = s.nav.CheckWorktreeClean(ctx, path); err != nil {
-		return nil, err
-	}
-	settingsPath := path
-	if project.ParentPath != nil {
-		settingsPath = *project.ParentPath
-	}
-	settings, err := s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: settingsPath}, g)
+	sort.Strings(ids)
+	unlock, err := s.reserveWorktreeConversations(ctx, ids)
 	if err != nil {
-		return nil, err
+		return methods.ACPNavState{}, err
 	}
-	if err = runWorktreeScript(ctx, path, settings.Settings.TeardownScript); err != nil {
-		return nil, err
+	defer unlock()
+
+	var busy []string
+	reservations := make(map[sessionKey]func())
+	releaseSessions := func() {
+		for key, release := range reservations {
+			release()
+			delete(reservations, key)
+		}
 	}
-	return s.nav.RemoveWorktreeSafely(ctx, path, g)
+	defer releaseSessions()
+	for _, id := range ids {
+		v, err := s.view(ctx, id)
+		if err != nil {
+			return methods.ACPNavState{}, err
+		}
+		_, running := s.owned.live.Load(id)
+		if running || s.log.Cursor(v.AgentServer, v.SessionID).TurnActive || (v.LiveStatus != nil && v.LiveStatus.Working) {
+			busy = append(busy, id+" has a running turn")
+			continue
+		}
+		if v.Status == "preparing" || v.Status == "running" {
+			busy = append(busy, id+" has a preparing or running turn")
+			continue
+		}
+		key := sessionKey{acpproxy.NormalizeAgentServerName(v.AgentServer), v.SessionID}
+		if v.SessionID != "" && reservations[key] == nil {
+			release, err := s.reserveIdle(ctx, key.agent, key.session)
+			if err != nil {
+				if ctx.Err() != nil {
+					return methods.ACPNavState{}, ctx.Err()
+				}
+				busy = append(busy, fmt.Sprintf("%s: %v", id, err))
+				continue
+			}
+			reservations[key] = release
+		}
+	}
+	if len(busy) != 0 {
+		return methods.ACPNavState{}, ownedError("BUSY", "Cannot remove worktree: "+strings.Join(busy, "; "))
+	}
+	state, err = remove(path, project)
+	if err != nil {
+		return state, err
+	}
+	// CloseSession acquires its own idle reservation. Workspace and conversation
+	// locks still exclude new bindings and prompts during cleanup.
+	releaseSessions()
+	for _, id := range ids {
+		d.releaseWorktreeSession(ctx, id)
+	}
+	return state, nil
+}
+
+// Take all target IDs together. Waiting for one while holding another can
+// prevent a response needed by the command that owns the remaining ID.
+func (s *Service) reserveWorktreeConversations(ctx context.Context, ids []string) (func(), error) {
+	deadline := time.NewTimer(250 * time.Millisecond)
+	defer deadline.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		var pending chan struct{}
+		var busy string
+		for _, id := range ids {
+			if pending = s.operations[id]; pending != nil {
+				busy = id
+				break
+			}
+		}
+		if pending == nil {
+			break
+		}
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-deadline.C:
+			return nil, ownedError("BUSY", "Cannot remove worktree: "+busy+" has an operation in progress")
+		case <-pending:
+		}
+	}
+	defer s.mu.Unlock()
+	var releases []func()
+	for _, id := range ids {
+		releases = append(releases, s.reserveConversationLocked(id))
+	}
+	return func() {
+		for _, release := range releases {
+			release()
+		}
+	}, nil
+}
+
+func (d *OwnedSessions) releaseWorktreeSession(ctx context.Context, id string) {
+	d.mu.Lock()
+	w, warm := d.warm[id]
+	delete(d.warm, id)
+	delete(d.visible, id)
+	d.mu.Unlock()
+	if !warm {
+		return
+	}
+	b := w.binding
+	driver := &d.s.owned
+	driver.captureMu.Lock()
+	key := sessionKey{b.AgentServer, b.SessionID}
+	if driver.routes[key] == id {
+		delete(driver.routes, key)
+	}
+	driver.captureMu.Unlock()
+	if src := d.sessionCloseSource(id, b); src != nil {
+		if err := d.closeHandoffSource(ctx, *src); err != nil {
+			slog.Warn("worktree removed; session close scheduled for retry", "conversation", id, "error", err)
+		}
+	}
 }
 
 func conversationUsesWorktree(c methods.ACPNavConversation, root string) bool {
 	root = canonicalControlPath(root)
 	for _, candidate := range append([]string{c.WorkspacePath, c.Cwd}, c.WorkingDirectories...) {
-		if candidate == "" {
-			continue
-		}
-		rel, err := filepath.Rel(root, canonicalControlPath(candidate))
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+		if candidate != "" && acpproxy.WithinWorkspace(root, canonicalControlPath(candidate)) {
 			return true
 		}
 	}
@@ -174,27 +329,7 @@ func cleanControlPath(field, path string) (string, error) {
 }
 
 func canonicalControlPath(path string) string {
-	if path == "" {
-		return ""
-	}
-	if absolute, err := filepath.Abs(path); err == nil {
-		path = absolute
-	}
-	for parent := path; ; parent = filepath.Dir(parent) {
-		if resolved, err := filepath.EvalSymlinks(parent); err == nil {
-			suffix, _ := filepath.Rel(parent, path)
-			path = filepath.Join(resolved, suffix)
-			break
-		}
-		if parent == filepath.Dir(parent) {
-			break
-		}
-	}
-	path = filepath.Clean(path)
-	if runtime.GOOS == "windows" {
-		path = strings.ToLower(path)
-	}
-	return path
+	return acpproxy.CanonicalWorkspace(path)
 }
 
 // checkRegisteredWorkspace requires a caller-supplied path to be, or lie
@@ -210,8 +345,7 @@ func (s *Service) checkRegisteredWorkspace(ctx context.Context, path string, g *
 	target := canonicalControlPath(path)
 	for _, p := range state.Projects {
 		root := canonicalControlPath(p.Path)
-		rel, relErr := filepath.Rel(root, target)
-		if relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+		if acpproxy.WithinWorkspace(root, target) {
 			return nil
 		}
 	}

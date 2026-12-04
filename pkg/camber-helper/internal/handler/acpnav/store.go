@@ -44,6 +44,7 @@ var migrationsFS embed.FS
 
 type Store struct {
 	db         *sql.DB
+	snapshots  *sql.DB
 	worktreeMu sync.Mutex
 	repoLocks  sync.Map
 	// runGit runs git with args. A non-nil env replaces any git config
@@ -59,11 +60,6 @@ type Store struct {
 	// archivedSessionCloser closes sessions of descendants archived by the
 	// cascade; see Server.SetArchivedSessionCloser.
 	archivedSessionCloser atomic.Pointer[ArchivedSessionCloser]
-	// linksMu guards parentLinks, a lazily loaded cache of control-state
-	// parent/root links keyed by conversation id (nil until first load). It is
-	// kept coherent by writeControlState, the only writer of control state.
-	linksMu     sync.Mutex
-	parentLinks map[string]controlLink
 }
 
 type controlLink struct {
@@ -74,18 +70,40 @@ type controlLink struct {
 func Open(ctx context.Context, dbPath string) (*Store, error) {
 	region := trace.StartRegion(ctx, "acpnav.open")
 	defer region.End()
-	params := url.Values{
-		"mode":          {"rwc"},
-		"_busy_timeout": {"5000"},
-		"_foreign_keys": {"true"},
+	path, err := filepath.Abs(dbPath)
+	if err != nil {
+		return nil, err
 	}
-	db, err := sql.Open("sqlite3", fmt.Sprintf("file:%s?%s", dbPath, params.Encode()))
+	// SQLite inherits the database mode when creating WAL and journal files.
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err = f.Close(); err != nil {
+		return nil, err
+	}
+	uri := url.URL{Scheme: "file", Path: path, RawQuery: navOpenParams().Encode()}
+	return openNavDB(ctx, uri.String())
+}
+
+func navOpenParams() url.Values {
+	return url.Values{
+		"mode":           {"rwc"},
+		"_busy_timeout":  {"5000"},
+		"_foreign_keys":  {"true"},
+		"_secure_delete": {"on"},
+	}
+}
+
+func openNavDB(ctx context.Context, uri string) (*Store, error) {
+	store, err := openNavStore(uri)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 
+	db := store.db
 	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=WAL"); err != nil {
-		_ = db.Close()
+		_ = store.Close()
 		return nil, fmt.Errorf("enabling acp nav wal mode: %w", err)
 	}
 
@@ -98,16 +116,28 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 	})
 	migrationRegion.End()
 	if migrationErr != nil {
-		_ = db.Close()
+		_ = store.Close()
 		return nil, fmt.Errorf("migrating acp nav db: %w", migrationErr)
 	}
 
-	store := &Store{db: db, preparedWorktrees: map[string]struct{}{}, runGit: runGitCommand}
 	if _, err := store.reconcileArchivedOrphans(ctx); err != nil {
-		_ = db.Close()
+		_ = store.Close()
 		return nil, fmt.Errorf("reconciling archived sub-agents: %w", err)
 	}
 	return store, nil
+}
+
+// go-sqlite3 configures BEGIN per connection and ignores TxOptions.ReadOnly.
+func openNavStore(uri string) (*Store, error) {
+	db, err := sql.Open("sqlite3", uri+"&_txlock=immediate")
+	if err != nil {
+		return nil, err
+	}
+	snapshots, err := sql.Open("sqlite3", uri+"&_query_only=true")
+	if err != nil {
+		return nil, stderrors.Join(err, db.Close())
+	}
+	return &Store{db: db, snapshots: snapshots, preparedWorktrees: map[string]struct{}{}, runGit: runGitCommand}, nil
 }
 
 // runGitCommand runs git. With a nil env git inherits the helper's
@@ -132,7 +162,7 @@ func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	return s.db.Close()
+	return stderrors.Join(s.snapshots.Close(), s.db.Close())
 }
 
 func (s *Store) List(ctx context.Context) (methods.ACPNavState, error) {
@@ -214,28 +244,6 @@ func (s *Store) GetDefaultAgentServerPinned(ctx context.Context) (bool, error) {
 	return false, nil
 }
 
-func (s *Store) SetDefaultAgentServer(ctx context.Context, agentServer string) error {
-	agentServer = strings.TrimSpace(normalizeAgentServerName(agentServer))
-	if agentServer == "" {
-		_, err := s.db.ExecContext(ctx, `DELETE FROM metadata WHERE key = ?`, defaultAgentServerKey)
-		if err != nil {
-			return fmt.Errorf("clearing default agent server: %w", err)
-		}
-		return nil
-	}
-	_, err := s.db.ExecContext(ctx, `
-INSERT INTO metadata(key, value)
-VALUES (?, ?)
-ON CONFLICT(key) DO UPDATE SET value = excluded.value
-`, defaultAgentServerKey, agentServer)
-	if err != nil {
-		return fmt.Errorf("setting default agent server: %w", err)
-	}
-	return nil
-}
-
-// GetFileOpener returns the user's preferred desktop file opener id, or an empty
-// string when no explicit choice has been persisted.
 func (s *Store) GetFileOpener(ctx context.Context) (string, error) {
 	var fileOpener string
 	err := s.db.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = ?`, fileOpenerKey).Scan(&fileOpener)
@@ -410,7 +418,7 @@ func (s *Store) SetAgentServers(ctx context.Context, agentServers methods.ACPAge
 	if err != nil {
 		return fmt.Errorf("starting tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_servers`); err != nil {
 		return fmt.Errorf("clearing agent servers: %w", err)
@@ -426,12 +434,8 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value
 		return fmt.Errorf("recording agent server seed marker: %w", err)
 	}
 	if defaultAgentServer != nil {
-		agentServer := strings.TrimSpace(normalizeAgentServerName(*defaultAgentServer))
-		if agentServer == "" {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM metadata WHERE key = ?`, defaultAgentServerKey); err != nil {
-				return fmt.Errorf("clearing default agent server: %w", err)
-			}
-		} else if _, err := tx.ExecContext(ctx, `
+		agentServer := normalizeAgentServerName(*defaultAgentServer)
+		if _, err := tx.ExecContext(ctx, `
 INSERT INTO metadata(key, value)
 VALUES (?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value
@@ -443,10 +447,7 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value
 }
 
 func (s *Store) GetConfigCache(ctx context.Context, agentServer string) (*methods.ACPNavConfigCacheEntry, error) {
-	agentServer = strings.TrimSpace(normalizeAgentServerName(agentServer))
-	if agentServer == "" {
-		return nil, fmt.Errorf("agentServer is required")
-	}
+	agentServer = normalizeAgentServerName(agentServer)
 
 	var entry methods.ACPNavConfigCacheEntry
 	var configOptionsJSON, modesJSON, availableCommandsJSON, promptCapabilitiesJSON, agentInfoJSON string
@@ -478,10 +479,7 @@ WHERE agent_server = ?
 }
 
 func (s *Store) UpsertConfigCache(ctx context.Context, entry methods.ACPNavUpsertConfigCacheParams) (*methods.ACPNavConfigCacheEntry, error) {
-	agentServer := strings.TrimSpace(normalizeAgentServerName(entry.AgentServer))
-	if agentServer == "" {
-		return nil, fmt.Errorf("agentServer is required")
-	}
+	agentServer := normalizeAgentServerName(entry.AgentServer)
 	configOptionsJSON := rawJSONOrDefault(entry.ConfigOptions, "[]")
 	modesJSON := rawJSONOrDefault(entry.Modes, "null")
 	availableCommandsJSON := rawJSONOrDefault(entry.AvailableCommands, "[]")
@@ -516,8 +514,14 @@ ON CONFLICT(agent_server) DO UPDATE SET
 }
 
 func (s *Store) SeedAgentServersIfNeeded(ctx context.Context, agentServers methods.ACPAgentServers) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("starting tx: %w", err)
+	}
+	defer tx.Rollback()
+
 	var seeded string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = ?`, agentServersSeededKey).Scan(&seeded)
+	err = tx.QueryRowContext(ctx, `SELECT value FROM metadata WHERE key = ?`, agentServersSeededKey).Scan(&seeded)
 	if err == nil {
 		return nil
 	}
@@ -529,12 +533,6 @@ func (s *Store) SeedAgentServersIfNeeded(ctx context.Context, agentServers metho
 	if err != nil {
 		return err
 	}
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("starting tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
 
 	if err := insertAgentServers(ctx, tx, normalized); err != nil {
 		return err
@@ -555,7 +553,7 @@ func (s *Store) UpsertProject(ctx context.Context, p methods.ACPNavUpsertProject
 	if err != nil {
 		return methods.ACPNavProject{}, fmt.Errorf("starting tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 	if parent != nil {
 		if err := s.upsertProjectTx(ctx, tx, *parent, now); err != nil {
 			return methods.ACPNavProject{}, err
@@ -704,7 +702,7 @@ func (s *Store) ReorderProjects(ctx context.Context, paths []string) error {
 	if err != nil {
 		return fmt.Errorf("starting project reorder: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	now := nowString()
 	for index, path := range paths {
@@ -744,7 +742,7 @@ func (s *Store) ReorderWorktrees(ctx context.Context, parentPath string, paths [
 	if err != nil {
 		return fmt.Errorf("starting worktree reorder: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	now := nowString()
 	for index, path := range paths {
@@ -1222,22 +1220,19 @@ func (s *Store) UpsertConversation(ctx context.Context, c methods.ACPNavConversa
 		c.Cwd = c.WorkspacePath
 	}
 	c.WorkingDirectories = normalizeWorkingDirectories(c.WorkingDirectories, c.Cwd)
-	if c.ID == "" && c.SessionID != "" {
-		id, err := s.conversationIDForSession(ctx, c.WorkspacePath, c.AgentServer, c.SessionID)
-		if err != nil {
-			return err
-		}
-		c.ID = id
-	}
-	if c.ID == "" {
-		id, err := newConversationID()
-		if err != nil {
-			return err
-		}
-		c.ID = id
-	}
-	insertedArchived, err := s.upsertConversationTx(ctx, s.db, c, nowString())
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := resolveConversationID(ctx, tx, &c, c.ID == ""); err != nil {
+		return err
+	}
+	insertedArchived, err := s.upsertConversationTx(ctx, tx, c, nowString())
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	if insertedArchived && c.SessionID != "" {
@@ -1430,7 +1425,7 @@ func (s *Store) PrepareConversationHandoff(ctx context.Context, params methods.A
 	if err != nil {
 		return fmt.Errorf("starting conversation handoff: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	var existingConversationID, existingSourceAgentServer, existingSourceSessionID, existingTargetAgentServer string
 	var existingCommitted int
@@ -1501,21 +1496,6 @@ WHERE conversation_legs.committed = 0
 	return nil
 }
 
-func (s *Store) AbortConversationHandoff(ctx context.Context, handoffID string) error {
-	handoffID = strings.TrimSpace(handoffID)
-	if handoffID == "" {
-		return nil
-	}
-	_, err := s.db.ExecContext(ctx, `
-DELETE FROM conversation_legs
-WHERE handoff_id = ? AND committed = 0
-`, handoffID)
-	if err != nil {
-		return fmt.Errorf("aborting conversation handoff: %w", err)
-	}
-	return nil
-}
-
 func (s *Store) BindConversationSessionHandoff(ctx context.Context, conversationID, agentServer, sessionID, cwd, handoffID string) error {
 	conversationID = strings.TrimSpace(conversationID)
 	agentServer = strings.TrimSpace(agentServer)
@@ -1529,7 +1509,7 @@ func (s *Store) BindConversationSessionHandoff(ctx context.Context, conversation
 	if err != nil {
 		return fmt.Errorf("starting handoff binding: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	var sourceAgentServer, sourceSessionID, targetAgentServer, targetSessionID string
 	var committed int
@@ -1693,29 +1673,15 @@ func (s *Store) RestoreConversation(ctx context.Context, c methods.ACPNavConvers
 	if pathToRestore != ideWorkspacePath && !pathExists(pathToRestore) {
 		return fmt.Errorf("workspace path does not exist: %s", c.WorkspacePath)
 	}
-	if c.SessionID != "" {
-		id, found, err := s.existingConversationIDForSession(ctx, c.WorkspacePath, c.AgentServer, c.SessionID)
-		if err != nil {
-			return err
-		}
-		if found {
-			c.ID = id
-		}
-	}
-	if c.ID == "" {
-		id, err := newConversationID()
-		if err != nil {
-			return err
-		}
-		c.ID = id
-	}
-
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("starting tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
+	if err := resolveConversationID(ctx, tx, &c, true); err != nil {
+		return err
+	}
 	now := nowString()
 	if c.WorkspacePath != ideWorkspacePath && c.WorkspacePath != chatWorkspacePath {
 		originalWorkspacePath := c.WorkspacePath
@@ -1749,36 +1715,26 @@ func (s *Store) RestoreConversation(ctx context.Context, c methods.ACPNavConvers
 	return tx.Commit()
 }
 
-func (s *Store) existingConversationIDForSession(ctx context.Context, workspacePath, agentServer, sessionID string) (string, bool, error) {
-	var id string
-	err := s.db.QueryRowContext(ctx, `
-SELECT id
-FROM conversations
-WHERE workspace_path = ? AND agent_server = ? AND session_id = ?
-`, workspacePath, agentServer, sessionID).Scan(&id)
-	if err == nil {
-		return id, true, nil
+// Restore prefers the saved binding even when the caller also supplied an ID.
+func resolveConversationID(ctx context.Context, tx *sql.Tx, c *methods.ACPNavConversation, lookupBinding bool) error {
+	if lookupBinding && c.SessionID != "" {
+		var id string
+		err := tx.QueryRowContext(ctx, `SELECT id FROM conversations WHERE workspace_path=? AND agent_server=? AND session_id=?`,
+			c.WorkspacePath, c.AgentServer, c.SessionID).Scan(&id)
+		if err == nil {
+			c.ID = id
+		} else if !stderrors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("looking up conversation for session: %w", err)
+		}
 	}
-	if !stderrors.Is(err, sql.ErrNoRows) {
-		return "", false, fmt.Errorf("looking up conversation for session: %w", err)
+	if c.ID == "" {
+		id, err := newConversationID()
+		if err != nil {
+			return err
+		}
+		c.ID = id
 	}
-	return "", false, nil
-}
-
-func (s *Store) conversationIDForSession(ctx context.Context, workspacePath, agentServer, sessionID string) (string, error) {
-	var id string
-	err := s.db.QueryRowContext(ctx, `
-SELECT id
-FROM conversations
-WHERE workspace_path = ? AND agent_server = ? AND session_id = ?
-`, workspacePath, agentServer, sessionID).Scan(&id)
-	if err == nil {
-		return id, nil
-	}
-	if !stderrors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("looking up conversation for session: %w", err)
-	}
-	return newConversationID()
+	return nil
 }
 
 func (s *Store) RemoveProject(ctx context.Context, path string) error {
@@ -1790,7 +1746,7 @@ func (s *Store) RemoveProject(ctx context.Context, path string) error {
 	if err != nil {
 		return fmt.Errorf("starting tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx, `
 DELETE FROM conversations
@@ -1864,7 +1820,7 @@ func (s *Store) removeWorktree(ctx context.Context, path string, force bool) err
 	if err != nil {
 		return fmt.Errorf("starting tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	// Conversations with an agent-side session survive worktree removal:
 	// archive them under the parent project so they stay reachable from the
@@ -1924,11 +1880,6 @@ WHERE workspace_path = ?3 AND session_id != ''
 	return nil
 }
 
-func (s *Store) ArchiveConversation(ctx context.Context, workspacePath, conversationID, agentServer, sessionID string) error {
-	_, _, err := s.archiveConversation(ctx, workspacePath, conversationID, agentServer, sessionID)
-	return err
-}
-
 // archiveConversation archives the matching conversations and cascades to
 // the sub-agents rendered under them. It returns the ids it archived directly
 // and the ids the cascade archived.
@@ -1940,7 +1891,7 @@ func (s *Store) archiveConversation(ctx context.Context, workspacePath, conversa
 	if err != nil {
 		return nil, nil, fmt.Errorf("starting tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	// Archiving is idempotent: an already-archived conversation succeeds, so
 	// racing archive callers (UI cascade vs. helper cascade) never error.
@@ -2042,7 +1993,7 @@ func (s *Store) deleteConversations(ctx context.Context, where string, args ...a
 	if err != nil {
 		return fmt.Errorf("starting conversation deletion: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 
 	rows, err := tx.QueryContext(ctx, `
 SELECT id, workspace_path, cwd
@@ -2078,15 +2029,18 @@ DELETE FROM conversations
 		if conversation.workspacePath != chatWorkspacePath {
 			continue
 		}
-		expectedCwd := cleanPath(chatStoragePath(conversation.id))
+		expectedCwd := filepath.Join(cleanPath(userconfig.StateDirectory()), chatStorageDirectoryName, chatStorageName(conversation.id))
 		if cleanPath(conversation.cwd) != expectedCwd {
-			return fmt.Errorf(
-				"refusing to delete unexpected chat working directory %q (expected %q)",
-				conversation.cwd,
-				expectedCwd,
-			)
+			// Project-less chats may run in the server home or another user directory.
+			continue
 		}
-		if err := os.RemoveAll(expectedCwd); err != nil {
+		state, err := os.OpenRoot(userconfig.StateDirectory())
+		if err != nil {
+			return fmt.Errorf("opening chat storage: %w", err)
+		}
+		err = state.RemoveAll(filepath.Join(chatStorageDirectoryName, chatStorageName(conversation.id)))
+		state.Close()
+		if err != nil {
 			return fmt.Errorf("deleting chat working directory %q: %w", expectedCwd, err)
 		}
 	}
@@ -2156,8 +2110,8 @@ func (s *Store) listConversations(ctx context.Context) ([]methods.ACPNavConversa
 
 func (s *Store) queryConversations(ctx context.Context, id string) ([]methods.ACPNavConversation, error) {
 	query := `
-SELECT id, workspace_path, agent_server, COALESCE(session_id, ''), cwd, title, nickname, updated_at, active, archived, working_directories_json, metadata_json
-FROM conversations
+SELECT id, workspace_path, agent_server, COALESCE(session_id, ''), cwd, title, nickname, updated_at, active, archived, working_directories_json, metadata_json, coalesce(m.value,'')
+FROM conversations LEFT JOIN metadata m ON m.key='control/conversation/' || conversations.id
 `
 	var args []any
 	if id != "" {
@@ -2179,7 +2133,7 @@ FROM conversations
 		var c methods.ACPNavConversation
 		var active, archived int
 		var workingDirectoriesJSON string
-		var metadataJSON string
+		var metadataJSON, controlJSON string
 		if err := rows.Scan(
 			&c.ID,
 			&c.WorkspacePath,
@@ -2192,7 +2146,7 @@ FROM conversations
 			&active,
 			&archived,
 			&workingDirectoriesJSON,
-			&metadataJSON,
+			&metadataJSON, &controlJSON,
 		); err != nil {
 			return nil, fmt.Errorf("scanning conversation: %w", err)
 		}
@@ -2203,6 +2157,10 @@ FROM conversations
 			c.Metadata = json.RawMessage(metadataJSON)
 		}
 		c.WorkingDirectories = normalizeWorkingDirectories(c.WorkingDirectories, c.Cwd)
+		var link controlLink
+		if controlJSON != "" && json.Unmarshal([]byte(controlJSON), &link) == nil {
+			c.ParentID, c.RootID = link.ParentID, link.RootID
+		}
 		c.Active = active != 0
 		c.Archived = archived != 0
 		conversations = append(conversations, c)
@@ -2210,105 +2168,23 @@ FROM conversations
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows.Close()
-	return conversations, s.attachControlParents(ctx, conversations)
+	return conversations, nil
 }
 
-// attachControlParents fills ParentID/RootID from the cached control-state
-// links. The control package owns the record shape; only the link fields are
-// decoded, and only once per record write (not per list).
-func (s *Store) attachControlParents(ctx context.Context, conversations []methods.ACPNavConversation) error {
-	if len(conversations) == 0 {
-		return nil
-	}
-	s.linksMu.Lock()
-	defer s.linksMu.Unlock()
-	if err := s.loadParentLinksLocked(ctx); err != nil {
-		return err
-	}
-	for i := range conversations {
-		l := s.parentLinks[conversations[i].ID]
-		conversations[i].ParentID, conversations[i].RootID = l.ParentID, l.RootID
-	}
-	return nil
-}
-
-func (s *Store) loadParentLinksLocked(ctx context.Context) error {
-	if s.parentLinks != nil {
-		return nil
-	}
-	// A key range (not LIKE, which cannot use the BINARY primary key index)
-	// keeps this off the never-pruned control/turn/ records.
-	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM metadata WHERE key >= ? AND key < ?`, "control/conversation/", "control/conversation0")
-	if err != nil {
-		return fmt.Errorf("listing control state: %w", err)
-	}
-	defer rows.Close()
-	links := map[string]controlLink{}
-	for rows.Next() {
-		var key, raw string
-		if err := rows.Scan(&key, &raw); err != nil {
-			return fmt.Errorf("scanning control state: %w", err)
-		}
-		if l, ok := decodeControlLink(raw); ok {
-			links[strings.TrimPrefix(key, "control/conversation/")] = l
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	s.parentLinks = links
-	return nil
-}
-
-func decodeControlLink(raw string) (controlLink, bool) {
-	var l controlLink
-	ok := json.Unmarshal([]byte(raw), &l) == nil && (l.ParentID != "" || l.RootID != "")
-	return l, ok
-}
-
-// writeControlState upserts a control-state record and keeps the parent-link
-// cache coherent. The lock spans the write so concurrent writers to one key
-// cannot leave the cache disagreeing with the row.
 func (s *Store) writeControlState(ctx context.Context, id, raw string) error {
-	s.linksMu.Lock()
-	defer s.linksMu.Unlock()
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "control/"+id, raw); err != nil {
-		return err
-	}
-	convID, ok := strings.CutPrefix(id, "conversation/")
-	if !ok || s.parentLinks == nil {
-		return nil
-	}
-	if l, ok := decodeControlLink(raw); ok {
-		s.parentLinks[convID] = l
-	} else {
-		delete(s.parentLinks, convID)
-	}
-	return nil
+	_, err := s.db.ExecContext(ctx, `INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "control/"+id, raw)
+	return err
 }
 
-// deleteControlState removes a control-state record and drops its entry from
-// the parent-link cache under the same lock writeControlState holds.
 func (s *Store) deleteControlState(ctx context.Context, id string) error {
-	s.linksMu.Lock()
-	defer s.linksMu.Unlock()
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM metadata WHERE key = ?`, "control/"+id); err != nil {
-		return err
-	}
-	if convID, ok := strings.CutPrefix(id, "conversation/"); ok && s.parentLinks != nil {
-		delete(s.parentLinks, convID)
-	}
-	return nil
+	_, err := s.db.ExecContext(ctx, `DELETE FROM metadata WHERE key=?`, "control/"+id)
+	return err
 }
 
 func normalizeAgentServers(agentServers methods.ACPAgentServers) (methods.ACPAgentServers, error) {
 	normalized := methods.ACPAgentServers{}
 	for name, cfg := range agentServers {
 		name = normalizeAgentServerName(name)
-		if name == "" {
-			return nil, fmt.Errorf("agent server name is required")
-		}
 		cfg.Command = strings.TrimSpace(cfg.Command)
 		// The built-in camber agent may have no command; acpproxy
 		// resolves it at process start. Its entry still needs to be

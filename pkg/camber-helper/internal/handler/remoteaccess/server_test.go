@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -46,6 +48,11 @@ type testHarness struct {
 
 func newHarness(t *testing.T) *testHarness {
 	t.Helper()
+	return newHarnessWithStreams(t, NewOwnedStreamRegistry())
+}
+
+func newHarnessWithStreams(t *testing.T, streams *OwnedStreamRegistry) *testHarness {
+	t.Helper()
 	h := &testHarness{t: t}
 	srv, err := NewServer(Options{
 		StatePath: filepath.Join(t.TempDir(), "state.json"),
@@ -58,6 +65,8 @@ func newHarness(t *testing.T) *testHarness {
 		},
 	})
 	require.NoError(t, err)
+	require.NoError(t, srv.ConfigureOwnedStreams(streams, methods.NewConversationCapability(pairedStoreID)))
+	srv.enabled = true // httptest owns the listener.
 	h.server = srv
 	h.http = httptest.NewServer(srv.routes("", ""))
 	t.Cleanup(h.http.Close)
@@ -118,9 +127,9 @@ func (h *testHarness) pairAndLogin() {
 
 func (h *testHarness) dialWS() (*jsonrpc2.Conn, *websocket.Conn) {
 	h.t.Helper()
-	wsURL := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/ws"
+	wsURL := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/ws?conversationProtocol=2"
 	header := http.Header{}
-	u, err := neturl(h.http.URL)
+	u, err := url.Parse(h.http.URL)
 	require.NoError(h.t, err)
 	for _, c := range h.client.Jar.Cookies(u) {
 		header.Add("Cookie", c.String())
@@ -218,7 +227,7 @@ func TestWSTicketAuthConnects(t *testing.T) {
 	resp.Body.Close()
 	require.NotEmpty(t, body.Ticket)
 
-	wsURL := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/ws?ticket=" + body.Ticket
+	wsURL := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/ws?conversationProtocol=2&ticket=" + body.Ticket
 	socket, wsResp, err := websocket.DefaultDialer.Dial(wsURL, nil) // no cookie header
 	require.NoError(t, err)
 	if wsResp != nil && wsResp.Body != nil {
@@ -242,7 +251,7 @@ func TestWSTicketIsSingleUse(t *testing.T) {
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 	resp.Body.Close()
 
-	wsURL := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/ws?ticket=" + body.Ticket
+	wsURL := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/ws?conversationProtocol=2&ticket=" + body.Ticket
 	s1, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
 	require.NoError(t, err)
 	s1.Close()
@@ -271,7 +280,7 @@ func TestUnauthenticatedRequestsRejected(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	resp.Body.Close()
 
-	resp, err = h.client.Get(h.http.URL + "/api/ws")
+	resp, err = h.client.Get(h.http.URL + "/api/ws?conversationProtocol=2")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	resp.Body.Close()
@@ -399,9 +408,9 @@ func TestNotificationFanOutReachesWSClient(t *testing.T) {
 	h.pairAndLogin()
 
 	received := make(chan *jsonrpc2.Request, 1)
-	wsURL := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/ws"
+	wsURL := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/api/ws?conversationProtocol=2"
 	header := http.Header{}
-	u, err := neturl(h.http.URL)
+	u, err := url.Parse(h.http.URL)
 	require.NoError(t, err)
 	for _, c := range h.client.Jar.Cookies(u) {
 		header.Add("Cookie", c.String())
@@ -424,14 +433,11 @@ func TestNotificationFanOutReachesWSClient(t *testing.T) {
 
 	// Simulate helper->client traffic from the primary connection.
 	wrapped := h.server.opts.Hub.WrapNotify(PrimaryOrigin, func(context.Context, string, any) error { return nil })
-	require.NoError(t, wrapped(context.Background(), methods.JSONRPCNotifyMethod, map[string]any{
-		"agentServer": "poolside",
-		"message":     map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{}},
-	}))
+	require.NoError(t, wrapped(context.Background(), methods.ACPNavDidChangeMethod, methods.ACPNavDidChangeParams{}))
 
 	select {
 	case req := <-received:
-		assert.Equal(t, methods.JSONRPCNotifyMethod, req.Method)
+		assert.Equal(t, methods.ACPNavDidChangeMethod, req.Method)
 	case <-time.After(2 * time.Second):
 		t.Fatal("fan-out notification never reached the websocket client")
 	}
@@ -451,6 +457,11 @@ func TestEnableDisableLifecycle(t *testing.T) {
 	port := freePort(t)
 	status, err := srv.Enable(methods.RemoteAccessEnableParams{Bind: BindLoopback, Port: port})
 	require.NoError(t, err)
+	assert.Positive(t, srv.httpServer.ReadTimeout)
+	assert.Positive(t, srv.httpServer.IdleTimeout)
+	assert.Positive(t, srv.httpServer.WriteTimeout)
+	assert.Positive(t, srv.httpServer.MaxHeaderBytes)
+
 	assert.True(t, status.Enabled)
 	require.Len(t, status.URLs, 1)
 	assert.Equal(t, fmt.Sprintf("http://127.0.0.1:%d", port), status.URLs[0])
@@ -490,8 +501,6 @@ func freePort(t *testing.T) int {
 	return port
 }
 
-func neturl(raw string) (*url.URL, error) { return url.Parse(raw) }
-
 func TestSetAutoStart(t *testing.T) {
 	srv, err := NewServer(Options{
 		StatePath: filepath.Join(t.TempDir(), "state.json"),
@@ -528,4 +537,91 @@ func TestSetAutoStart(t *testing.T) {
 	status = srv.Status()
 	assert.False(t, status.AutoStart)
 	assert.Empty(t, status.AutoStartBind)
+}
+
+func TestDocumentPreservesUpstreamTiming(t *testing.T) {
+	s, err := NewServer(Options{StatePath: filepath.Join(t.TempDir(), "state.json")})
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Sec-Fetch-Dest", "document")
+	timing := func(routes http.Handler) string {
+		response := httptest.NewRecorder()
+		routes.ServeHTTP(response, req)
+		return strings.Join(response.Header().Values("Server-Timing"), ",")
+	}
+	routes := s.routes("", "")
+	assert.Empty(t, timing(routes))
+	code, _ := s.auth.createPairingCode()
+	id, attempt, confirm, _, err := s.auth.beginPairing(code, "phone", "source")
+	require.NoError(t, err)
+	require.NoError(t, s.auth.confirmPairing(id, confirm))
+	device, _, ok, err := s.auth.completePairing(attempt)
+	require.NoError(t, err)
+	require.True(t, ok)
+	token, _, err := s.auth.createSession(device)
+	require.NoError(t, err)
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
+	assert.Empty(t, timing(routes))
+	req.Header.Set("Sec-Fetch-Dest", "script")
+	assert.Empty(t, timing(routes))
+	req.Header.Set("Sec-Fetch-Dest", "document")
+	proxyRoutes := s.routes("", "http://upstream.test")
+	handler, _ := proxyRoutes.(*http.ServeMux).Handler(req)
+	handler.(*httputil.ReverseProxy).Transport = timedDocumentTransport{}
+	assert.Equal(t, "upstream", timing(proxyRoutes))
+	require.NoError(t, s.ConfigureOwnedStreams(NewOwnedStreamRegistry(), methods.NewConversationCapability(pairedStoreID)))
+	assert.Equal(t, "upstream", timing(proxyRoutes))
+}
+
+type timedDocumentTransport struct{}
+
+func (timedDocumentTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Server-Timing": {"upstream"}}, Body: http.NoBody}, nil
+}
+
+func TestCookieRoutesRejectSiblingOrigins(t *testing.T) {
+	h := newHarness(t)
+	h.pairAndLogin()
+	for _, path := range []string{"/api/me", "/api/file?path=/dev/null", "/api/ws-ticket"} {
+		req, err := http.NewRequest(http.MethodGet, h.http.URL+path, nil)
+		require.NoError(t, err)
+		req.Header.Set("Sec-Fetch-Site", "same-site")
+		resp, err := h.client.Do(req)
+		require.NoError(t, err)
+		resp.Body.Close()
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+		assert.Equal(t, "same-origin", resp.Header.Get("Cross-Origin-Resource-Policy"))
+	}
+}
+
+func TestSourceConnectionSlotsReleaseOnClose(t *testing.T) {
+	base, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer base.Close()
+	listener := &sourceLimitedListener{Listener: base, limit: 1, active: make(map[string]int)}
+	dial := func() net.Conn {
+		c, err := net.DialTimeout("tcp4", base.Addr().String(), time.Second)
+		require.NoError(t, err)
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	dial()
+	first, err := listener.Accept()
+	require.NoError(t, err)
+	defer first.Close()
+	excess := dial()
+	accepted := make(chan net.Conn, 1)
+	go func() { c, _ := listener.Accept(); accepted <- c }()
+	require.NoError(t, excess.SetReadDeadline(time.Now().Add(time.Second)))
+	_, err = excess.Read(make([]byte, 1))
+	require.ErrorIs(t, err, io.EOF)
+	require.NoError(t, first.Close())
+	dial()
+	select {
+	case next := <-accepted:
+		require.NotNil(t, next)
+		next.Close()
+	case <-time.After(time.Second):
+		require.FailNow(t, "released slot unavailable")
+	}
 }

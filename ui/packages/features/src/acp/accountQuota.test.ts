@@ -10,7 +10,7 @@ afterEach(() => vi.useRealTimers());
 it("shares an in-flight quota read and the result across subscribers", async () => {
   vi.useFakeTimers();
   vi.mocked(camberAcpQuotaRead).mockResolvedValue({ buckets: [], availableResets: 2 });
-  const pool = { connect: vi.fn().mockResolvedValue(undefined) };
+  const pool = { ensureReady: vi.fn().mockResolvedValue(undefined) };
   const firstQuota = getAccountQuota("codex-acp", pool);
   const secondQuota = getAccountQuota("codex-acp", pool);
   const first = vi.fn();
@@ -24,7 +24,7 @@ it("shares an in-flight quota read and the result across subscribers", async () 
   secondQuota.refresh();
 
   expect(camberAcpQuotaRead).toHaveBeenCalledExactlyOnceWith({ agentServer: "codex-acp" });
-  expect(pool.connect).toHaveBeenCalledExactlyOnceWith("codex-acp");
+  expect(pool.ensureReady).toHaveBeenCalledExactlyOnceWith("codex-acp");
   const result = { buckets: [], availableResets: 2, loading: false, unavailable: false };
   expect(first).toHaveBeenLastCalledWith(result);
   expect(second).toHaveBeenLastCalledWith(result);
@@ -54,3 +54,18 @@ it.each(["while reading", "during cooldown"])(
     expect(get(quota).availableResets).toBe(1);
   },
 );
+
+it("reads quota once per owned host through its ready handle", async () => {
+  vi.useFakeTimers();
+  vi.mocked(camberAcpQuotaRead).mockClear().mockResolvedValue({ buckets: [], availableResets: 1 });
+  const host = { ensureReady: vi.fn(async () => {}) };
+  const shared = getAccountQuota("codex-acp", host);
+  expect(getAccountQuota("codex-acp", host)).toBe(shared);
+  const other = getAccountQuota("codex-acp", { ...host });
+  expect(other).not.toBe(shared);
+  shared.refresh();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(host.ensureReady).toHaveBeenCalledExactlyOnceWith("codex-acp");
+  expect(camberAcpQuotaRead).toHaveBeenCalledExactlyOnceWith({ agentServer: "codex-acp" });
+  expect(get(shared).availableResets).toBe(1);
+});

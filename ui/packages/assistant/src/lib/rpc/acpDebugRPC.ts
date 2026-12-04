@@ -1,9 +1,10 @@
 import type { DebugRPCHandler } from "./debugRPC.js";
 
-interface ACPDebugAPI {
+// camberqa imports these method names in Node, outside the Svelte application.
+interface ACPDebugCommands {
   dumpJSON(agentServer?: string): string;
-  load(entries: string, agentServer?: string): Promise<void>;
   restartServer(agentServer?: string): Promise<void>;
+  load(entries: string, agentServer?: string): Promise<void>;
 }
 
 export const ACP_DEBUG_RPC_METHODS = {
@@ -12,7 +13,7 @@ export const ACP_DEBUG_RPC_METHODS = {
   restartServer: "acp.restartServer",
 } as const;
 
-export function acpDebugRPCHandlers(debug: ACPDebugAPI): Record<string, DebugRPCHandler> {
+export function acpDebugRPCHandlers(debug: ACPDebugCommands): Record<string, DebugRPCHandler> {
   return {
     [ACP_DEBUG_RPC_METHODS.dumpJSON]: (params) => debug.dumpJSON(agentServerParam(params)),
     [ACP_DEBUG_RPC_METHODS.loadDump]: (params) => {

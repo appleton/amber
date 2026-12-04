@@ -18,13 +18,13 @@
   navigation and item-array updates converge without displacing the row the
   reader is following.
 
-  Layout: the list is a flex column with `gap` between rows; while windowed it
-  switches to block flow and folds the gap into each row's border-box (so a
-  measured row's height already includes the inter-row spacing).
+  Both layouts include inter-row spacing in the row border-box so a
+  prepend that enables windowing preserves visible row geometry.
 -->
 <script lang="ts" generics="TItem">
-  import { tick, untrack, type Snippet } from "svelte";
+  import { onDestroy, tick, untrack, type Snippet } from "svelte";
   import { UserScrollIntentTracker } from "../../utils/userScrollIntent.js";
+  import { trackReadingRow } from "./readingRowAnchor.js";
   import { HeightCache } from "./heightCache.js";
   import { computeVirtualWindow } from "./virtualWindow.js";
 
@@ -54,7 +54,9 @@
     /** Keep the last row mounted while the viewport is at the bottom. Default true. */
     pinToBottom?: boolean;
     /** Keep the first visible row fixed while estimated heights are measured. */
-    preserveScrollAnchor?: boolean;
+    preserveScrollAnchor?: boolean | "reading-row";
+    /** The owning scroller is following the tail, including before its first layout. */
+    followTail?: boolean;
     /**
      * Optional stable group identity used when the exact visible row disappears
      * during an item update. The list preserves the viewport's offset within
@@ -87,6 +89,7 @@
     gap = 0,
     pinToBottom = true,
     preserveScrollAnchor = false,
+    followTail = false,
     anchorGroup,
     relativeToScrollElement = false,
     pinThresholdPx = 200,
@@ -97,7 +100,7 @@
   // crosses ticks, so checking only the current boolean would let a correction
   // captured before a reattach run during a later detached interval.
   const scrollAnchorToken = $derived.by(() =>
-    preserveScrollAnchor ? Symbol("scroll-anchor") : undefined,
+    preserveScrollAnchor === true ? Symbol("scroll-anchor") : undefined,
   );
 
   // Height cache — fresh per component instance.
@@ -132,6 +135,13 @@
   // Shared user-input tracking (wheel/touch/pointer/scroll keys). Corrections
   // captured before an input must not run after it — see staleAnchor.
   let intentTracker: UserScrollIntentTracker | undefined;
+
+  $effect(() => {
+    const root = virtualRoot;
+    const host = scrollElement;
+    if (preserveScrollAnchor === "reading-row" && root && host)
+      return trackReadingRow(root, host, () => !!scrollTarget);
+  });
 
   interface ItemMetadata {
     item: TItem;
@@ -713,19 +723,16 @@
     return rowObserver;
   }
 
+  const measureRows = $derived(windowed || preserveScrollAnchor === "reading-row");
   $effect(() => {
-    if (!windowed) {
+    if (!measureRows) {
       rowObserver?.disconnect();
       rowObserver = null;
     }
-    return () => {
-      rowObserver?.disconnect();
-      rowObserver = null;
-      if (flushRaf !== undefined) {
-        cancelAnimationFrame(flushRaf);
-        flushRaf = undefined;
-      }
-    };
+  });
+  onDestroy(() => {
+    rowObserver?.disconnect();
+    if (flushRaf !== undefined) cancelAnimationFrame(flushRaf);
   });
 
   // The container's DOM scrollHeight only reflects the
@@ -757,6 +764,7 @@
       viewportHeight: geometry.viewportHeight,
       overscanPx,
       pinEnd,
+      followTail: followTail && !scrollTarget,
     });
     // A hidden or not-yet-laid-out container cannot accept the model jump.
     // Do not stretch one contiguous rendered window to a distant target while
@@ -790,13 +798,15 @@
     };
   });
 
-  // Observe a row on mount (and take an immediate measurement so the first paint
-  // has a real height), then capture a final measurement and unobserve on
-  // destroy. Measure-before-unmount keeps spacer heights exact, so unmounting a
-  // row never shifts the scroll position.
+  const firstIndex = $derived(windowed ? win.start : 0);
+  const mountedItems = $derived(windowed ? items.slice(firstIndex, win.end + 1) : items);
+
+  // Wait until all rows have replaced the top spacer before reading layout.
+  // Measuring a partially mounted window can clamp scrollTop above the tail
+  // even when the completed list has exactly the same height.
   function measureRow(el: HTMLElement) {
     getRowObserver().observe(el);
-    measureEntry(el);
+    void tick().then(() => measureEntry(el));
     return () => {
       if (el.isConnected && el.offsetHeight > 0) {
         const k = el.dataset["vkey"];
@@ -807,37 +817,33 @@
   }
 </script>
 
-{#if windowed}
-  <div
-    bind:this={virtualRoot}
-    class="virtual-list virtual-list--windowed"
-    class:virtual-list--manual-anchor={preserveScrollAnchor}
-    style="--vlist-gap:{gap}px"
-  >
-    <div style="height:{win.topPad}px" aria-hidden="true"></div>
-    {#each items.slice(win.start, win.end + 1) as item, localIndex (key(item, win.start + localIndex))}
-      {@const index = win.start + localIndex}
-      <div class="virtual-list__row" data-vkey={key(item, index)} {@attach measureRow}>
-        {@render row(item, index)}
-      </div>
-    {/each}
-    <div style="height:{win.bottomPad}px" aria-hidden="true"></div>
-  </div>
-{:else}
-  <div bind:this={virtualRoot} class="virtual-list" style="--vlist-gap:{gap}px">
-    {#each items as item, index (key(item, index))}
-      <div class="virtual-list__row" data-vkey={key(item, index)}>
-        {@render row(item, index)}
-      </div>
-    {/each}
-  </div>
-{/if}
+<div
+  bind:this={virtualRoot}
+  class="virtual-list"
+  class:virtual-list--windowed={windowed}
+  class:virtual-list--manual-anchor={preserveScrollAnchor &&
+    (windowed || preserveScrollAnchor === "reading-row")}
+  style="--vlist-gap:{gap}px"
+>
+  {#if windowed}<div style="height:{win.topPad}px" aria-hidden="true"></div>{/if}
+  {#each mountedItems as item, localIndex (key(item, firstIndex + localIndex))}
+    {@const index = firstIndex + localIndex}
+    <div
+      class="virtual-list__row"
+      class:spaced={index < items.length - 1}
+      data-vkey={key(item, index)}
+      {@attach measureRows ? measureRow : undefined}
+    >
+      {@render row(item, index)}
+    </div>
+  {/each}
+  {#if windowed}<div style="height:{win.bottomPad}px" aria-hidden="true"></div>{/if}
+</div>
 
 <style>
   .virtual-list {
     display: flex;
     flex-direction: column;
-    gap: var(--vlist-gap, 0);
   }
 
   /* Windowed: spacers replace off-screen rows, so flex `gap` can't be used (it
@@ -852,7 +858,7 @@
   .virtual-list--manual-anchor {
     overflow-anchor: none;
   }
-  .virtual-list--windowed .virtual-list__row {
+  .virtual-list__row.spaced {
     padding-bottom: var(--vlist-gap, 0);
   }
 

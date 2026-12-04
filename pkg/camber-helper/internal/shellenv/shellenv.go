@@ -50,7 +50,10 @@ var (
 // disable the repair until the next restart. Returns nil when the environment
 // could not be captured (Windows, missing shell, timeout).
 func Capture() []string {
-	if runtime.GOOS == "windows" {
+	// A service owns its environment. Sourcing interactive shell profiles
+	// here can prompt for input or overwrite explicitly configured paths.
+	if runtime.GOOS == "windows" || os.Getenv("CAMBER_SKIP_LOGIN_SHELL") == "1" ||
+		(runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "") {
 		return nil
 	}
 
@@ -284,6 +287,9 @@ func captureFromLoginShell() []string {
 
 	script := fmt.Sprintf("printf '%%s\\n' %s; env; printf '%%s\\n' %s", markerStart, markerEnd)
 	cmd := exec.CommandContext(ctx, shell, shellArgs(shell, script)...)
+	// A background process started by a profile can inherit the output pipe
+	// and keep Output waiting even after the shell itself exits.
+	cmd.WaitDelay = 250 * time.Millisecond
 	output, err := cmd.Output()
 	if err != nil {
 		slog.Warn("shellenv: login shell capture failed", "shell", shell, "err", err)

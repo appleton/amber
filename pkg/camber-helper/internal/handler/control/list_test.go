@@ -161,7 +161,7 @@ func TestChatChildrenPagesSlimSummariesOfDirectChildren(t *testing.T) {
 	ids := addConversations(t, s, 5, workspace, json.RawMessage(`{"big":"`+strings.Repeat("m", 4096)+`"}`))
 	// c000..c003 are children of parent; c004 is a grandchild.
 	for i, id := range ids {
-		v, err := s.view(context.Background(), id, nil)
+		v, err := s.view(context.Background(), id)
 		require.NoError(t, err)
 		v.ParentID, v.RootID = "parent", "parent"
 		if i == 4 {
@@ -201,7 +201,7 @@ func TestChatChildrenByteCapEndsPageEarly(t *testing.T) {
 	s, _ := fixture(t)
 	ids := addConversations(t, s, 40, "/"+strings.Repeat("w", 20*1024), nil)
 	for _, id := range ids {
-		v, err := s.view(context.Background(), id, nil)
+		v, err := s.view(context.Background(), id)
 		require.NoError(t, err)
 		v.ParentID = "parent"
 		require.NoError(t, s.save(context.Background(), v))

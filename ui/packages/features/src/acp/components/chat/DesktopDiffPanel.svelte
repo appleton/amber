@@ -14,6 +14,7 @@
   import { onDestroy, untrack } from "svelte";
   import { extractErrorMessage } from "../../errors";
   import {
+    retainWorkspaceWatch,
     DESKTOP_FILE_TREE_CHANGED_EVENT,
     DESKTOP_GIT_CHANGED_EVENT,
     type DesktopFileTreeChangedEventDetail,
@@ -43,6 +44,7 @@
   type DiffDocumentController = ReturnType<typeof DesktopDiffDocument>;
 
   let { worktreePath, relativePath, openToken }: Props = $props();
+  $effect(() => retainWorkspaceWatch(worktreePath));
 
   /** Which changes the combined diff covers. */
   let scope = $state<GitDiffScope>("uncommitted");

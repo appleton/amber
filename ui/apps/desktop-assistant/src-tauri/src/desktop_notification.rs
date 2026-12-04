@@ -59,9 +59,13 @@ define_class!(
                 if let Some(app) = APP_HANDLE.get() {
                     center.removeDeliveredNotification(notification);
 
-                    if let Some(id) = notification_id_from_identifier(&identifier) {
-                        focus_desktop_app(app);
-                        if let Err(err) = app.emit(DESKTOP_NOTIFICATION_CLICK_EVENT, id) {
+                    if let Some((label, id)) = notification_id_from_identifier(&identifier) {
+                        focus_desktop_app(app, label);
+                        if let Err(err) = app.emit_to(
+                            tauri::EventTarget::webview_window(label),
+                            DESKTOP_NOTIFICATION_CLICK_EVENT,
+                            id,
+                        ) {
                             eprintln!("failed to emit desktop notification click: {err}");
                         }
                     } else {
@@ -95,22 +99,27 @@ impl DesktopNotificationDelegate {
 
 #[tauri::command]
 pub async fn send_clickable_notification(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     id: u32,
     title: String,
     body: String,
 ) -> Result<(), String> {
-    send_clickable_notification_impl(app, id, title, body).await
+    send_clickable_notification_impl(app, window.label().into(), id, title, body).await
 }
 
 #[tauri::command]
-pub async fn cancel_clickable_notification(id: u32) -> Result<(), String> {
-    cancel_clickable_notification_impl(id).await
+pub async fn cancel_clickable_notification(
+    window: tauri::WebviewWindow,
+    id: u32,
+) -> Result<(), String> {
+    cancel_clickable_notification_impl(window.label().into(), id).await
 }
 
 #[cfg(target_os = "macos")]
 async fn send_clickable_notification_impl(
     app: tauri::AppHandle,
+    label: String,
     id: u32,
     title: String,
     body: String,
@@ -122,7 +131,7 @@ async fn send_clickable_notification_impl(
             configure_notification_application(&app_for_notification);
             install_notification_delegate()?;
 
-            let identifier = notification_identifier(id);
+            let identifier = notification_identifier(&label, id);
             let notification = NSUserNotification::new();
             notification.setIdentifier(Some(&NSString::from_str(&identifier)));
             notification.setTitle(Some(&NSString::from_str(&title)));
@@ -140,14 +149,14 @@ async fn send_clickable_notification_impl(
 }
 
 #[cfg(target_os = "macos")]
-async fn cancel_clickable_notification_impl(id: u32) -> Result<(), String> {
+async fn cancel_clickable_notification_impl(label: String, id: u32) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let Some(app) = APP_HANDLE.get() else {
             return Ok(());
         };
 
         run_on_main_thread_sync(app, move || {
-            remove_notification_with_identifier(&notification_identifier(id));
+            remove_notification_with_identifier(&notification_identifier(&label, id));
             Ok(())
         })
     })
@@ -279,21 +288,24 @@ pub(crate) fn notification_icon_image() -> Option<Retained<NSImage>> {
 }
 
 #[cfg(target_os = "macos")]
-fn notification_identifier(id: u32) -> String {
-    format!("{NOTIFICATION_IDENTIFIER_PREFIX}{id}")
+fn notification_identifier(label: &str, id: u32) -> String {
+    if label == "main" {
+        format!("{NOTIFICATION_IDENTIFIER_PREFIX}{id}")
+    } else {
+        format!("{NOTIFICATION_IDENTIFIER_PREFIX}{label}/{id}")
+    }
 }
 
 #[cfg(target_os = "macos")]
-fn notification_id_from_identifier(identifier: &str) -> Option<u32> {
-    identifier
-        .strip_prefix(NOTIFICATION_IDENTIFIER_PREFIX)?
-        .parse()
-        .ok()
+fn notification_id_from_identifier(identifier: &str) -> Option<(&str, u32)> {
+    let suffix = identifier.strip_prefix(NOTIFICATION_IDENTIFIER_PREFIX)?;
+    let (label, id) = suffix.split_once('/').unwrap_or(("main", suffix));
+    Some((label, id.parse().ok()?))
 }
 
 #[cfg(target_os = "macos")]
-fn focus_desktop_app(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+fn focus_desktop_app(app: &tauri::AppHandle, label: &str) {
+    if let Some(window) = app.get_webview_window(label) {
         if let Err(err) = window.show() {
             eprintln!("failed to show desktop window from notification: {err}");
         }
@@ -321,6 +333,7 @@ fn focus_desktop_app(app: &tauri::AppHandle) {
 #[cfg(not(target_os = "macos"))]
 async fn send_clickable_notification_impl(
     _app: tauri::AppHandle,
+    _label: String,
     _id: u32,
     _title: String,
     _body: String,
@@ -329,6 +342,6 @@ async fn send_clickable_notification_impl(
 }
 
 #[cfg(not(target_os = "macos"))]
-async fn cancel_clickable_notification_impl(_id: u32) -> Result<(), String> {
+async fn cancel_clickable_notification_impl(_label: String, _id: u32) -> Result<(), String> {
     Err(CLICKABLE_NOTIFICATIONS_UNSUPPORTED.to_string())
 }

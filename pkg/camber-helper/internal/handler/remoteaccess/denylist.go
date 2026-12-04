@@ -1,6 +1,10 @@
 package remoteaccess
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/appleton/camber/pkg/camber-helper/methods"
+)
 
 // Remote clients may invoke every JSON-RPC method EXCEPT the deny list below.
 //
@@ -26,8 +30,9 @@ var deniedPrefixes = []string{
 	// through the desktop's authenticated user-local socket.
 	"camber/control/",
 	// Remote-access administration: a paired device must not mint pairing
-	// codes (persistence that survives its own revocation), revoke other
+	// codes over JSON-RPC, revoke other
 	// devices, or reconfigure/disable the server it is connected through.
+	// A shell running as the operator can still use the daemon control socket.
 	"camber/remoteAccess/",
 }
 
@@ -42,4 +47,24 @@ func MethodAllowed(method string) bool {
 		}
 	}
 	return true
+}
+
+func pairedOwnedMethodAllowed(method string) bool {
+	switch method {
+	case methods.ConversationListMethod, methods.ConversationSubscribeMethod,
+		methods.ConversationSendMethod, methods.ConversationCancelMethod, methods.ConversationDidAppendMethod:
+		return false
+	default:
+		return true
+	}
+}
+
+func ownedSubscriptionMethod(method string) bool {
+	switch method {
+	case methods.ConversationSubscribeMethod, methods.ConversationSubscribeV2Method,
+		methods.ConversationActivateSubscriptionMethod, methods.ConversationUnsubscribeMethod:
+		return true
+	default:
+		return false
+	}
 }

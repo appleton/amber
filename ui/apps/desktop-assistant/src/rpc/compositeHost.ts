@@ -1,0 +1,404 @@
+import { RemoteTerminals } from "@camber/remote-client";
+import type { DesktopFileTree, DesktopHost } from "./host";
+
+export class RemoteActionUnavailable extends Error {
+  readonly code = "UNAVAILABLE";
+  constructor(method: string) {
+    super(`${method} is unavailable in a remote window`);
+  }
+}
+
+type Route = "presentation" | "helper" | "workspace" | "terminal" | "unavailable";
+
+// Compile-time coverage of the public DesktopHost surface. Private transport
+// entry points are not callable by name from a remote webview.
+export const desktopRoutes = {
+  handleHostRequest: "unavailable",
+  handleHelperRequest: "unavailable",
+  handleHelperNotifications: "unavailable",
+  jsonrpc: "helper",
+  jsonrpcNotify: "helper",
+  checkFileExists: "workspace",
+  getFileIconDefinition: "presentation",
+  setFileIconDefinitionResolver: "unavailable",
+  getCodeSymbols: "unavailable",
+  openExternalURL: "presentation",
+  openFile: "workspace",
+  openImageFile: "workspace",
+  getUrlContents: "unavailable",
+  getFileContents: "workspace",
+  getImageFileData: "workspace",
+  getPromptContext: "unavailable",
+  openTerminal: "unavailable",
+  listAssistantTerminals: "terminal",
+  createAssistantTerminal: "terminal",
+  deleteAssistantTerminal: "terminal",
+  writeAssistantTerminal: "terminal",
+  clearAssistantTerminal: "terminal",
+  resizeAssistantTerminal: "terminal",
+  closeAssistantTerminalsForWorktree: "terminal",
+  closeAssistantTerminalsForProject: "terminal",
+  showInfoMessage: "presentation",
+  mcpOAuthCallback: "helper",
+  openSettings: "presentation",
+  selectProjectFolder: "workspace",
+  saveTextFile: "presentation",
+  getDesktopSettings: "presentation",
+  getDesktopAppVersion: "presentation",
+  openDesktopChangelog: "presentation",
+  ready: "presentation",
+  reportError: "presentation",
+  reportEvent: "presentation",
+  setColorTheme: "presentation",
+  setDesktopThemePreference: "presentation",
+  setDesktopChatPreferences: "presentation",
+  setDesktopCodePreferences: "presentation",
+  setDesktopTerminalPreferences: "presentation",
+  setDesktopToolActivity: "presentation",
+  setDesktopSteerWithEnter: "presentation",
+  setDesktopWindowVibrancy: "presentation",
+  setDesktopAppIconTint: "presentation",
+  setDesktopUpdateChannel: "presentation",
+  setDesktopAutoInstallUpdates: "presentation",
+  switchDesktopToStable: "presentation",
+  setDesktopFileOpener: "presentation",
+  openPathWithOpener: "workspace",
+  openAssistantConfigWithOpener: "unavailable",
+  showDesktopFileTreeContextMenu: "presentation",
+  showDesktopContextMenu: "presentation",
+  showDesktopQuotaPopover: "presentation",
+  updateDesktopQuotaPopover: "presentation",
+  closeDesktopQuotaPopover: "presentation",
+  showDesktopSystemContextMenu: "presentation",
+  fileIconDataUri: "unavailable",
+  showNativeConfirmDialog: "presentation",
+  showNativeErrorDialog: "presentation",
+  fileUrlPasteboardHasFiles: "presentation",
+  revealPathInFinder: "unavailable",
+  writeFileUrlToPasteboard: "unavailable",
+  trashPath: "workspace",
+  pasteFilesIntoDirectory: "workspace",
+  listDirectoryTree: "workspace",
+  listDirectorySubtree: "workspace",
+  setACPAgentServers: "helper",
+  openAcpChat: "presentation",
+  closeAcpChat: "unavailable",
+  setWebviewFocus: "presentation",
+  upsertSecret: "helper",
+  deleteSecret: "helper",
+  listSecrets: "helper",
+  getSecret: "helper",
+  writeToClipboard: "presentation",
+  writeImageToPasteboard: "workspace",
+  writeImageDataToPasteboard: "presentation",
+  getConversationCapability: "helper",
+  getConfiguration: "helper",
+  getContext: "unavailable",
+  updateHelperConfig: "unavailable",
+} as const satisfies Record<keyof DesktopHost, Route>;
+
+export interface RemoteWindowPort {
+  request(method: string, params: object): Promise<unknown>;
+  capability(): Promise<unknown>;
+  notify(method: string, params: object): Promise<void>;
+  emit(command: string, args: unknown[]): void;
+  // Only files explicitly selected on the viewing machine. A native clipboard
+  // adapter can return these directly, without exposing client paths on RPC.
+  clipboardFiles(): Promise<File[]>;
+  homeDirectory: string;
+}
+
+const prefix = "camber/workspaceFiles/";
+
+function parent(path: string): string {
+  return path.slice(0, path.lastIndexOf("/")) || "/";
+}
+
+export class CompositeHost {
+  readonly terminals: RemoteTerminals;
+  private generation = 0;
+  private watches = new Map<
+    string,
+    {
+      consumers: number;
+      registered: boolean;
+      pending: Promise<void>;
+      timer?: ReturnType<typeof setTimeout>;
+    }
+  >();
+  constructor(
+    private readonly local: DesktopHost,
+    private readonly remote: RemoteWindowPort,
+  ) {
+    this.terminals = new RemoteTerminals(remote.request, remote.emit, true);
+  }
+
+  retain(root: string): () => void {
+    let watch = this.watches.get(root);
+    if (!watch) {
+      watch = { consumers: 0, registered: false, pending: Promise.resolve() };
+      this.watches.set(root, watch);
+    }
+    watch.consumers++;
+    if (watch.consumers === 1) this.syncWatch(root);
+    return () => {
+      if (--watch.consumers === 0) this.syncWatch(root);
+    };
+  }
+
+  private syncWatch(root: string) {
+    const watch = this.watches.get(root)!;
+    clearTimeout(watch.timer);
+    const generation = this.generation;
+    watch.pending = watch.pending
+      .then(async () => {
+        if (this.generation !== generation || this.watches.get(root) !== watch) return;
+        if (watch.consumers === 0) {
+          // Unwatch is idempotent, including after a lost watch response.
+          await this.remote.request(prefix + "unwatch", { root });
+          if (this.generation !== generation) return;
+          watch.registered = false;
+          if (!watch.consumers) this.watches.delete(root);
+          return;
+        }
+        if (watch.registered) return;
+        const result = (await this.remote.request(prefix + "watch", { root })) as {
+          partial: boolean;
+        };
+        if (this.generation !== generation) return;
+        watch.registered = true;
+        if (result.partial) {
+          // Partial can mean either an incomplete scan or a full socket. Poll the
+          // visible view until registration becomes complete.
+          this.retryWatch(root, watch);
+        }
+      })
+      .catch((error) => {
+        if (this.generation !== generation) return;
+        this.local.reportError(error);
+        this.retryWatch(root, watch);
+      });
+  }
+
+  private retryWatch(
+    root: string,
+    watch: { consumers: number; registered: boolean; timer?: ReturnType<typeof setTimeout> },
+  ) {
+    if (this.watches.get(root) !== watch) return;
+    clearTimeout(watch.timer);
+    watch.timer = setTimeout(() => {
+      if (this.watches.get(root) !== watch) return;
+      if (watch.consumers) {
+        watch.registered = false;
+        this.refreshRoots([root]);
+      }
+      this.syncWatch(root);
+    }, 5000);
+  }
+
+  async reattach() {
+    this.generation++;
+    const roots: string[] = [];
+    for (const [root, watch] of this.watches) {
+      clearTimeout(watch.timer);
+      if (!watch.consumers) {
+        this.watches.delete(root);
+        continue;
+      }
+      roots.push(root);
+      watch.pending = Promise.resolve();
+      watch.registered = false;
+      this.syncWatch(root);
+    }
+    this.refreshRoots(roots);
+    await this.terminals.reattach();
+  }
+
+  private refreshRoots(roots: string[]) {
+    window.dispatchEvent(
+      new CustomEvent("camber:desktop-file-tree-changed", {
+        detail: { resync: true, changes: roots.map((path) => ({ path, type: 2 })) },
+      }),
+    );
+    window.dispatchEvent(new Event("camber:desktop-git-changed"));
+  }
+
+  private file(path: string, viewerRoot?: unknown) {
+    if (path.startsWith("file://")) {
+      const url = new URL(path);
+      if (url.hostname && url.hostname !== "localhost")
+        throw new Error("Expected a file on this server");
+      path = decodeURIComponent(url.pathname);
+    }
+    if (!path.startsWith("/") || path.split("/").some((part) => part === ".." || part === ".")) {
+      throw new Error("Expected an absolute server path");
+    }
+    // A restored viewer can mount before the tree or alongside a nested project's tree.
+    const containsFile = (dir: string) => dir && path.startsWith(dir === "/" ? "/" : dir + "/");
+    const root =
+      (typeof viewerRoot === "string" && containsFile(viewerRoot) && viewerRoot) ||
+      [...this.watches.keys(), this.remote.homeDirectory]
+        .filter(containsFile)
+        .sort((a, b) => b.length - a.length)[0] ||
+      parent(path);
+    return { root, path: path.slice(root === "/" ? 1 : root.length + 1) };
+  }
+  async tree(root: string, path: string, includeGitIgnored: boolean) {
+    const tree = (await this.remote.request(prefix + "list", {
+      root,
+      path,
+      includeGitIgnored,
+    })) as DesktopFileTree;
+    // The native tree defers every directory, including ones whose contents
+    // cannot be read. An expansion attempts its own list and handles the error.
+    return {
+      ...tree,
+      deferredDirectories: tree.entries
+        .filter((entry) => entry.kind === "directory")
+        .map((entry) => entry.relativePath),
+    };
+  }
+  private async pickFolder() {
+    let root = this.remote.homeDirectory || "/";
+    for (;;) {
+      const tree = await this.tree(root, ".", true);
+      const children = tree.entries.filter((e) => e.kind === "directory");
+      const selected = await this.local.showDesktopSystemContextMenu({
+        position: { x: 24, y: 48 },
+        items: [
+          { kind: "action", id: "select", label: `Add ${root}` },
+          { kind: "action", id: "up", label: "Parent folder", enabled: root !== "/" },
+          ...children.map((e) => ({ kind: "action" as const, id: e.path, label: e.relativePath })),
+        ],
+      });
+      if (!selected) return undefined;
+      if (selected === "select") return { path: root, name: root.split("/").pop() || "/" };
+      root = selected === "up" ? parent(root) : selected;
+    }
+  }
+
+  async handleHostRequest(method: string, args: unknown[]): Promise<unknown> {
+    if (!Object.hasOwn(desktopRoutes, method)) throw new RemoteActionUnavailable(method);
+    switch (desktopRoutes[method as keyof typeof desktopRoutes]) {
+      case "unavailable":
+        throw new RemoteActionUnavailable(method);
+      case "presentation": {
+        const fn = this.local[method as keyof DesktopHost] as (...args: unknown[]) => unknown;
+        return fn.apply(this.local, args);
+      }
+      case "terminal":
+        return this.terminals.handle(method, args);
+      case "helper":
+        return this.helper(method, args);
+      case "workspace":
+        return this.workspace(method, args);
+    }
+  }
+
+  private async helper(method: string, args: unknown[]) {
+    switch (method) {
+      case "getConversationCapability":
+        return this.remote.capability();
+      case "getConfiguration": {
+        const { agentServers } = (await this.remote.request(
+          "camber/acpNav/listAgentServers",
+          {},
+        )) as { agentServers: unknown };
+        const settings = await this.local.getConfiguration();
+        return { ...settings, agentServers, acpAgentServers: agentServers };
+      }
+      case "jsonrpcNotify": {
+        const name = args[0] as string;
+        if (
+          !name.startsWith("camber/") ||
+          name.startsWith("camber/conversation/") ||
+          name.startsWith("camber/primary/") ||
+          name.startsWith("camber/acp/session/")
+        )
+          throw new RemoteActionUnavailable(name);
+        return this.remote.notify(name, args[1] as object);
+      }
+      case "jsonrpc": {
+        const name = args[0] as string;
+        const params = (args[1] ?? {}) as Record<string, unknown>;
+        return this.remote.request(name, params);
+      }
+      case "mcpOAuthCallback":
+        return this.remote.request("camber/mcpOAuthCallback", { url: args[0] });
+      case "setACPAgentServers":
+        return this.remote.request("camber/acpNav/setAgentServers", { agentServers: args[0] });
+      default:
+        return this.remote.request("camber/" + method, args[0] as object);
+    }
+  }
+
+  private async workspace(method: string, args: unknown[]) {
+    const path = args[0] as string;
+    switch (method) {
+      case "selectProjectFolder":
+        return this.pickFolder();
+      case "listDirectoryTree":
+        return this.tree(path, ".", Boolean(args[1]));
+      case "listDirectorySubtree":
+        return this.tree(path, args[1] as string, Boolean(args[2]));
+      case "checkFileExists":
+        return (
+          (await this.remote.request(prefix + "exists", this.file(path))) as { exists: boolean }
+        ).exists;
+      case "getFileContents":
+        return this.remote.request(prefix + "read", this.file(path, args[1]));
+      case "getImageFileData":
+        return this.remote.request(prefix + "read", { ...this.file(path, args[1]), image: true });
+      case "writeImageToPasteboard": {
+        const { data } = (await this.remote.request(prefix + "read", {
+          ...this.file(path),
+          image: true,
+        })) as { data: string };
+        return this.local.writeImageDataToPasteboard(data);
+      }
+      case "trashPath":
+        return this.remote.request(prefix + "trash", this.file(path));
+      case "pasteFilesIntoDirectory": {
+        const files = await this.remote.clipboardFiles();
+        if (!files.length) throw new Error("No files available on the clipboard");
+        let pasted = 0;
+        for (const file of files) {
+          if (
+            file.size > 20 * 1024 * 1024 ||
+            !file.name ||
+            /[/\\]/.test(file.name) ||
+            file.name === "." ||
+            file.name === ".."
+          )
+            throw new Error("Invalid upload name or file exceeds 20 MiB");
+          const data = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onerror = () => reject(reader.error);
+            reader.onload = () => resolve(String(reader.result).split(",")[1]);
+            reader.readAsDataURL(file);
+          });
+          await this.remote.request(prefix + "upload", { root: path, path: file.name, data });
+          pasted++;
+        }
+        return { pasted };
+      }
+      case "openPathWithOpener":
+      case "openFile":
+      case "openImageFile": {
+        if (typeof path !== "string") throw new RemoteActionUnavailable(method);
+        if (method === "openPathWithOpener" && args[1] !== "poolside")
+          throw new RemoteActionUnavailable(method);
+        const i = method === "openPathWithOpener" ? 2 : 1;
+        window.dispatchEvent(
+          new CustomEvent("camber:desktop-open-file-tab", {
+            detail: { path, line: args[i], column: args[i + 1] },
+            cancelable: true,
+          }),
+        );
+        return;
+      }
+      default:
+        throw new RemoteActionUnavailable(method);
+    }
+  }
+}

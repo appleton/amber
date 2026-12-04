@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import type { ComponentProps } from "svelte";
+import { get } from "svelte/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getConversationActions } from "../conversationActions.svelte";
+import { appState } from "../hostAdapter";
 import { initializeStatefulModule } from "../hostRpc";
 import type { ACPNavConversation, ACPNavProject } from "../navTypes";
 import { ACP_CHAT_WORKSPACE_PATH } from "../workspaceScope";
@@ -84,6 +86,36 @@ afterEach(() => {
 });
 
 describe("DesktopSideBar sub-agent nesting", () => {
+  it("shows legacy home-scoped remote conversations in Chats", async () => {
+    const previous = get(appState);
+    try {
+      appState.set({
+        ...previous,
+        homeDirectory: "/home/service",
+        environment: { ...previous.environment, isRemote: true },
+      });
+      render(Harness, {
+        props: {
+          projects: [project("/repo")],
+          conversations: [
+            conv("old", "/home/service"),
+            conv("project", "/repo", { workspacePath: "/" }),
+            conv("chat", "/repo", { workspacePath: "CHAT" }),
+          ],
+        },
+      });
+      expect(present("Title old")).toBe(true);
+      expect(present("Title project")).toBe(true);
+      expect(present("Title chat")).toBe(true);
+      await fireEvent.click(screen.getByRole("button", { name: /Collapse Chats/ }));
+      await waitFor(() => expect(present("Title old")).toBe(false));
+      expect(present("Title chat")).toBe(false);
+      expect(present("Title project")).toBe(true);
+    } finally {
+      appState.set(previous);
+    }
+  });
+
   it("nests a child under its rendered parent", () => {
     render(Harness, {
       props: {

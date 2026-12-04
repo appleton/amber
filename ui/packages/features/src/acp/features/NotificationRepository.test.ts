@@ -44,6 +44,28 @@ describe("NotificationRepositoryWriter", () => {
     vi.stubGlobal("Notification", originalNotification);
   });
 
+  it.each(["legacy", "owned"])(
+    "%s opens the correct chat from a completion notification and dismisses it",
+    async (driver) => {
+      const item = {
+        type: "turn_completed" as const,
+        sessionId: "done",
+        agentServer: "agent-a",
+        generation: "3",
+      };
+      if (driver === "owned") repo.syncOwnedAttention([item], true);
+      else await repo.show(item);
+      await vi.waitFor(() => expect(createdNotifications).toHaveLength(1));
+      const [notice] = createdNotifications;
+      expect(notice!.body).toBe("Agent finished responding");
+      notice!.onclick?.();
+      expect(showSession).toHaveBeenCalledWith("agent-a", "done");
+      if (driver === "owned") repo.syncOwnedAttention([], true);
+      else repo.dismiss("done", "agent-a");
+      expect(notice!.close).toHaveBeenCalled();
+    },
+  );
+
   it("shows an agent-labelled notification keyed by session and agent", async () => {
     await repo.show({
       type: "approval",

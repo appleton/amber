@@ -1,0 +1,165 @@
+{
+  "id": "23-url",
+  "input": [
+    {
+      "action": "open"
+    },
+    {
+      "action": "prompt",
+      "text": "fixture URL",
+      "content": [
+        {
+          "type": "text",
+          "text": "fixture URL"
+        }
+      ]
+    },
+    {
+      "action": "card",
+      "id": "fixture-url",
+      "expect": {
+        "elicitation": {
+          "mode": "url",
+          "url": "https://example.test/fixture-authorization"
+        }
+      }
+    },
+    {
+      "action": "call",
+      "driver": true,
+      "method": "agent/history",
+      "params": {
+        "agentServer": "$agentServer",
+        "cwd": "$workspace"
+      }
+    },
+    {
+      "action": "settle"
+    },
+    {
+      "action": "observe",
+      "frames": [
+        {
+          "method": "session/update",
+          "params": {
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "Fixture URL completed."
+              },
+              "messageId": "answer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "action": "absentFromHistory",
+      "text": "https://example.test/fixture-authorization"
+    }
+  ],
+  "expectedACP": [
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1
+      },
+      "reply": {
+        "protocolVersion": 1,
+        "agentInfo": {
+          "name": "owned-parity",
+          "version": "1"
+        },
+        "agentCapabilities": {
+          "loadSession": true,
+          "promptCapabilities": {
+            "image": true,
+            "audio": true,
+            "embeddedContext": true
+          },
+          "sessionCapabilities": {
+            "list": {}
+          },
+          "_meta": {}
+        },
+        "authMethods": []
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$workspace"
+      },
+      "reply": {
+        "sessionId": "session-1"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "session-1",
+        "prompt": {
+          "$prefix": [
+            {
+              "type": "text",
+              "text": "fixture URL"
+            }
+          ]
+        }
+      },
+      "rememberPrompt": [
+        {
+          "type": "text",
+          "text": "fixture URL"
+        }
+      ],
+      "actions": [
+        {
+          "frame": {
+            "method": "elicitation/create",
+            "params": {
+              "sessionId": "$sessionId",
+              "mode": "url",
+              "elicitationId": "fixture-url",
+              "message": "Open fixture sign-in",
+              "url": "https://example.test/fixture-authorization"
+            }
+          },
+          "answer": {
+            "action": "accept"
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Fixture URL completed."
+            },
+            "messageId": "answer"
+          }
+        }
+      ],
+      "reply": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "method": "session/list",
+      "actions": [
+        {
+          "frame": {
+            "method": "elicitation/complete",
+            "params": {
+              "elicitationId": "fixture-url"
+            }
+          }
+        }
+      ],
+      "reply": {
+        "sessions": []
+      }
+    }
+  ]
+}

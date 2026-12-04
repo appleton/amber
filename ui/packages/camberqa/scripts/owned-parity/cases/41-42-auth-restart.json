@@ -1,0 +1,315 @@
+{
+  "id": "41-42-auth-restart",
+  "input": [
+    {
+      "action": "open"
+    },
+    {
+      "action": "prompt",
+      "text": "fixture unauthorized",
+      "content": [
+        {
+          "type": "text",
+          "text": "fixture unauthorized"
+        }
+      ],
+      "error": "Authentication required"
+    },
+    {
+      "action": "call",
+      "method": "agent/authenticate",
+      "driver": true,
+      "params": {
+        "agentServer": "$agentServer",
+        "requestId": "$uuid",
+        "methodId": "fixture-login"
+      },
+      "expect": {
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "action": "observe",
+      "live": true,
+      "frames": [
+        {
+          "method": "camber/jsonrpc/notify",
+          "params": {
+            "agentServer": "$agentServer",
+            "message": {
+              "method": "authenticate/update",
+              "params": {
+                "message": "Fixture login complete"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "action": "gate",
+      "name": "before-agent-exit"
+    },
+    {
+      "action": "prompt",
+      "text": "fixture exit",
+      "content": [
+        {
+          "type": "text",
+          "text": "fixture exit"
+        }
+      ]
+    },
+    {
+      "action": "observe",
+      "frames": [
+        {
+          "method": "session/update",
+          "params": {
+            "update": {
+              "sessionUpdate": "agent_message_chunk",
+              "content": {
+                "type": "text",
+                "text": "Fixture output before exit."
+              },
+              "messageId": "answer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "action": "gate",
+      "name": "before-agent-exit",
+      "release": true
+    },
+    {
+      "action": "settle",
+      "status": "failed"
+    },
+    {
+      "action": "observe",
+      "live": true,
+      "frames": [
+        {
+          "method": "camber/acp/serverDidExit",
+          "params": {
+            "agentServer": "$agentServer"
+          }
+        }
+      ]
+    },
+    {
+      "action": "call",
+      "method": "agent/restart",
+      "driver": true,
+      "params": {
+        "agentServer": "$agentServer",
+        "requestId": "$uuid"
+      },
+      "expect": {
+        "outcome": "succeeded"
+      }
+    },
+    {
+      "action": "call",
+      "method": "open",
+      "driver": true,
+      "params": {
+        "conversationId": "$conversationId",
+        "intent": "view"
+      }
+    },
+    {
+      "action": "prompt",
+      "text": "fixture restarted",
+      "content": [
+        {
+          "type": "text",
+          "text": "fixture restarted"
+        }
+      ]
+    },
+    {
+      "action": "settle"
+    },
+    {
+      "action": "observe",
+      "emitted": [8]
+    }
+  ],
+  "expectedACP": [
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1
+      },
+      "reply": {
+        "protocolVersion": 1,
+        "agentInfo": {
+          "name": "owned-parity",
+          "version": "1"
+        },
+        "agentCapabilities": {
+          "loadSession": true,
+          "promptCapabilities": {
+            "image": true,
+            "audio": true,
+            "embeddedContext": true
+          },
+          "sessionCapabilities": {
+            "list": {}
+          },
+          "_meta": {}
+        },
+        "authMethods": [
+          {
+            "id": "fixture-login",
+            "name": "Fixture Login"
+          }
+        ]
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$workspace"
+      },
+      "error": {
+        "code": -32000,
+        "message": "Authentication required"
+      }
+    },
+    {
+      "method": "authenticate",
+      "params": {
+        "methodId": "fixture-login"
+      },
+      "actions": [
+        {
+          "frame": {
+            "method": "authenticate/update",
+            "params": {
+              "message": "Fixture login complete"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$workspace"
+      },
+      "reply": {
+        "sessionId": "session-1"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "session-1",
+        "prompt": {
+          "$prefix": [
+            {
+              "type": "text",
+              "text": "fixture exit"
+            }
+          ]
+        }
+      },
+      "actions": [
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Fixture output before exit."
+            },
+            "messageId": "answer"
+          }
+        },
+        {
+          "gate": "before-agent-exit"
+        },
+        {
+          "exit": true
+        }
+      ]
+    },
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1
+      },
+      "reply": {
+        "protocolVersion": 1,
+        "agentInfo": {
+          "name": "owned-parity",
+          "version": "1"
+        },
+        "agentCapabilities": {
+          "loadSession": true,
+          "promptCapabilities": {
+            "image": true,
+            "audio": true,
+            "embeddedContext": true
+          },
+          "sessionCapabilities": {
+            "list": {}
+          },
+          "_meta": {}
+        },
+        "authMethods": [
+          {
+            "id": "fixture-login",
+            "name": "Fixture Login"
+          }
+        ]
+      }
+    },
+    {
+      "method": "session/load",
+      "params": {
+        "sessionId": "session-1",
+        "cwd": "$workspace"
+      },
+      "replay": true
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "session-1",
+        "prompt": {
+          "$prefix": [
+            {
+              "type": "text",
+              "text": "fixture restarted"
+            }
+          ]
+        }
+      },
+      "rememberPrompt": [
+        {
+          "type": "text",
+          "text": "fixture restarted"
+        }
+      ],
+      "actions": [
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Fixture agent restarted."
+            },
+            "messageId": "restart"
+          }
+        }
+      ],
+      "reply": {
+        "stopReason": "end_turn"
+      }
+    }
+  ]
+}

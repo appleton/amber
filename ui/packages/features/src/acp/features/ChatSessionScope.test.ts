@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import { SessionProjection } from "../owned/sessionProjection.svelte";
 import type { SessionEvent } from "../TurnMaterializer";
 import { ACPChatSessionScopeWriter } from "./ChatSessionScope.svelte";
+import { ownedSessionFixture, sessionRepositoryFixture } from "./testSupport/ownedSession";
 
 describe("ACPChatSessionScopeWriter", () => {
   it("keeps the active conversation id stable when a draft is promoted", async () => {
@@ -33,6 +35,48 @@ describe("ACPChatSessionScopeWriter", () => {
 
     expect(persistPendingConversation).toHaveBeenCalledTimes(1);
   });
+
+  it.each([false, true])(
+    "fences a pending interrupt by turn identity (replacement=%s)",
+    async (replace) => {
+      const f = ownedSessionFixture();
+      f.append("sessionBound", f.binding);
+      f.append("turnStarted", { turnId: "original" });
+      const session = (await f.open())!;
+      expect(session.activeTurnId).toBe("original");
+      const cancel = f.methods.cancelTurn.mockImplementation(async (p) => ({
+        commandId: p.commandId,
+        seq: f.append("cancelRequested", { turnId: p.turnId }),
+      }));
+      let answered!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        answered = resolve;
+      });
+      const stopped = f.scope.cancel({ sendQueuedPrompt: true }, pending);
+      expect(cancel).not.toHaveBeenCalled();
+      if (replace) {
+        f.append("turnEnded", { turnId: "original", status: "completed" });
+        const seq = f.append("turnStarted", { turnId: "replacement" });
+        await session.stream.waitFor(() => session.stream.cursor >= seq);
+      } else {
+        const older = new SessionProjection();
+        older.materializer.apply({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "older" },
+        });
+        expect(session.model.prependFromSources(older).next().done).toBe(true);
+      }
+      answered();
+      await stopped;
+      expect(cancel).toHaveBeenCalledTimes(replace ? 0 : 1);
+      if (!replace)
+        expect(cancel.mock.calls[0]?.[0]).toMatchObject({
+          turnId: "original",
+          queuePolicy: "drain",
+        });
+      f.repo.dispose();
+    },
+  );
 
   it("allows changing a staged handoff target", () => {
     const session = {
@@ -71,6 +115,8 @@ describe("ACPChatSessionScopeWriter", () => {
 
     // A turn is running for this conversation but was not started here.
     expect(scope.isRemoteWorking).toBe(true);
+    expect(scope.canEnqueuePrompt).toBe(false);
+    expect(scope.canSteerPrompt).toBe(false);
 
     // A locally-initiated turn is not "remote": the local prompt lifecycle
     // owns the affordances.
@@ -150,6 +196,7 @@ describe("ACPChatSessionScopeWriter", () => {
       completedTool("read-1"),
       completedTool("read-2"),
       completedTool("read-3"),
+      completedTool("read-4"),
     ];
     const chatSession = {
       ...mockSession("conversation:1", () => {}),
@@ -183,6 +230,33 @@ describe("ACPChatSessionScopeWriter", () => {
 
     expect(projectScope.toolActivity).toBe("detailed");
     expect(projectScope.timelineItems.some((item) => item.kind === "event_group")).toBe(false);
+  });
+
+  it("keeps the compact tool tail live for a turn started on another surface", () => {
+    const session = {
+      ...mockSession("conversation:1", () => {}),
+      isRemoteWorking: true,
+      activeTurnStartIndex: 1,
+      events: [
+        { eventKind: "user_message", messageId: "prompt", content: [] },
+        ...["a", "b", "c", "d"].map(completedTool),
+      ] satisfies SessionEvent[],
+      turns: [],
+    };
+    const scope = new ACPChatSessionScopeWriter(
+      mockRepo(session),
+      () => "conversation:1",
+      undefined,
+      undefined,
+      () => "compact",
+    );
+    expect(scope.timelineItems).toMatchObject([
+      { index: 0 },
+      { kind: "event_group", live: true, events: [{ index: 1 }] },
+      { event: { toolCallId: "b" } },
+      { event: { toolCallId: "c" } },
+      { event: { toolCallId: "d" } },
+    ]);
   });
 
   // PE-2460: the history-unavailable notice replaces the transcript area, so
@@ -337,28 +411,6 @@ describe("ACPChatSessionScopeWriter", () => {
 
     expect(scope.subagents.referenceForKey("codex:thread-1")?.status).toBe("running");
   });
-
-  it("offers steering only for an active writable session with a supported transport", () => {
-    const session = {
-      ...mockSession("conversation:1", () => {}),
-      sessionId: "session-1",
-      isPrompting: true,
-      isPromptActive: true,
-      sessionInfo: { readOnly: false },
-    };
-    const repo = mockRepo(session);
-    repo.agents.supportsSteering = vi.fn(() => true);
-    const scope = new ACPChatSessionScopeWriter(repo, () => "conversation:1");
-
-    expect(scope.canSteerPrompt).toBe(true);
-    expect(repo.agents.supportsSteering).toHaveBeenCalledWith("poolside");
-    session.sessionInfo.readOnly = true;
-    expect(scope.canSteerPrompt).toBe(false);
-    session.sessionInfo.readOnly = false;
-    session.isPrompting = false;
-    session.isPromptActive = false;
-    expect(scope.canSteerPrompt).toBe(false);
-  });
 });
 
 function completedTool(toolCallId: string): SessionEvent {
@@ -415,9 +467,7 @@ function mockSession(conversationId: string, send: () => void) {
     isPromptActive: false,
     isSending: false,
     queuedPrompts: [],
-    serialize: async (fn: (gen: number) => Promise<string | null>) => fn(0),
-    sendCore: async (
-      _gen: number,
+    send: async (
       _text: string,
       _sandboxDefinitionId: string | undefined,
       _newSessionMeta: Record<string, unknown> | undefined,
@@ -429,3 +479,23 @@ function mockSession(conversationId: string, send: () => void) {
     },
   };
 }
+
+describe("pane scope", () => {
+  it("keeps draft identity and focus with the corresponding pane when switching conversations", () => {
+    const repo = sessionRepositoryFixture();
+    const a = repo.createSession("/a", "codex", "a");
+    const b = repo.createSession("/b", "codex", "b");
+    let selected = "a";
+    const scope = new ACPChatSessionScopeWriter(repo, () => selected);
+    a.requestPromptFocus();
+    expect(scope.conversationId).toBe("a");
+    selected = "b";
+    expect(scope.pendingConversationId).toBe("b");
+    expect(scope.activeWorkspaceCwd).toBe("/b");
+    expect(b.consumePromptFocusRequest()).toBe(false);
+    selected = "a";
+    expect(scope.pendingSessionCwd).toBe("/a");
+    expect(a.consumePromptFocusRequest()).toBe(true);
+    repo.dispose();
+  });
+});

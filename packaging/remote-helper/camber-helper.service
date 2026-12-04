@@ -1,0 +1,13 @@
+[Unit]
+Description=Camber headless conversation helper
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/camber-helper daemon
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+UMask=0077
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

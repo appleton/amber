@@ -16,7 +16,7 @@ import (
 // setupRemoteAccess constructs the remote access server and registers its
 // control methods. These methods are callable only by the primary client
 // (desktop settings UI); the remote deny list blocks them for paired devices.
-func setupRemoteAccess(h *CamberHandler) {
+func setupRemoteAccess(h *CamberHandler, dataHome string) {
 	statePath := os.Getenv("CAMBER_REMOTE_ACCESS_STATE")
 	if statePath == "" {
 		cacheDir, err := filesystem.CamberCacheDir()
@@ -28,25 +28,22 @@ func setupRemoteAccess(h *CamberHandler) {
 	}
 	if statePath != "" {
 		srv, err := remoteaccess.NewServer(remoteaccess.Options{
-			StatePath:          statePath,
-			Dispatch:           h.HandleRemote,
-			IsConcurrentMethod: h.IsConcurrentMethod,
-			Hub:                h.remoteHub,
-			OnDisconnect:       h.acpNavHandler.ClearClientViewState,
+			StatePath:            statePath,
+			TrashDataHome:        dataHome,
+			Daemon:               h.daemon,
+			Dispatch:             h.HandleRemote,
+			IsConcurrentMethod:   h.IsConcurrentMethod,
+			Hub:                  h.remoteHub,
+			InvalidateFileSearch: h.fileSearchHandler.Invalidate,
+			DetachTerminals:      h.remoteTerminals.Detach,
 		})
 		if err != nil {
 			slog.Error("remoteaccess: initialization failed, remote access unavailable", "error", err)
 		} else {
 			h.remoteAccess = srv
 			h.cleanupFns = append(h.cleanupFns, srv.Close)
-			autoStartRemoteAccess(srv)
 		}
 	}
-
-	registerExtensionMethod(h, JSONRPCOperation{
-		Method:      methods.RemoteResumeParams{}.MethodName(),
-		Description: methods.RemoteResumeParams{}.Description(),
-	}, h.remoteResume)
 
 	registerExtensionMethod(h, JSONRPCOperation{
 		Method:      methods.RemoteAccessStatusParams{}.MethodName(),

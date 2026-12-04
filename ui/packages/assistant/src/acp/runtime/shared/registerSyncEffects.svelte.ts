@@ -1,13 +1,12 @@
 import {
   AggregatedSessionListSource,
+  appState,
   refreshACPNavState,
-  wireACPHistorySync,
   wireACPSessionSync,
 } from "@camber/features/acp";
 import { onDestroy, onMount } from "svelte";
 import { get } from "svelte/store";
 
-import { appState, resolveSessionCwd } from "../../../lib/store";
 import type { Repositories } from "./Repositories.svelte";
 import { watchAgentUpdates } from "./watchAgentUpdates";
 
@@ -23,7 +22,6 @@ function bootDiag(event: string): void {
 
 // Wires ACP history/session sync, local history source, nav polling, and initial refreshes.
 export function registerSyncEffects({ repositories }: RegisterSyncEffectsOptions) {
-  let stopACPHistorySync = () => {};
   let stopACPSessionSync = () => {};
   let stopACPNavPoll = () => {};
   let stopAgentUpdates = () => {};
@@ -42,36 +40,22 @@ export function registerSyncEffects({ repositories }: RegisterSyncEffectsOptions
     repositories.acpLocalHistoryRepo.setListSource(
       new AggregatedSessionListSource(
         () => repositories.acpRepo.agents.agentServerNames,
-        (agentServer) => repositories.acpRepo.agents.connectServer(agentServer),
-        (agentServer) => repositories.acpRepo.agents.getInitializeResponse(agentServer),
+        repositories.acpRepo.agents.ownedServices,
       ),
     );
-    stopACPHistorySync = wireACPHistorySync({
-      emitter: repositories.acpRepo.emitter,
-      capture: repositories.acpConnectionPool.debug.capture,
-      history: {
-        hideSession: (conversationId) =>
-          repositories.acpConversationRepo.hideSession(conversationId),
-        showSession: (conversationId) =>
-          repositories.acpConversationRepo.showSession(conversationId),
-        upsertConversation: (workspacePath, session) =>
-          repositories.acpConversationRepo.upsertConversation(workspacePath, session),
-        updateSessionTitle: (conversationId, title) =>
-          repositories.acpConversationRepo.updateSessionTitle(conversationId, title),
-        touchSession: (conversationId) =>
-          repositories.acpConversationRepo.touchSession(conversationId),
-      },
-      getRefreshCwd: () => resolveSessionCwd(get(appState)),
-    });
     stopACPSessionSync = wireACPSessionSync({
       emitter: repositories.acpConversationRepo.emitter,
       capture: repositories.acpConnectionPool.debug.capture,
       sessions: repositories.acpRepo,
     });
-    const pollInterval = window.setInterval(() => {
-      if (document.hidden) return;
-      void refreshACPNavState(repositories.acpProjectRepo, repositories.acpConversationRepo);
-    }, 5000);
+    const pollInterval = window.setInterval(
+      () => {
+        if (document.hidden) return;
+        void repositories.overview.refresh().catch(console.error);
+        void refreshACPNavState(repositories.acpProjectRepo, repositories.acpConversationRepo);
+      },
+      get(appState).environment.isRemote ? 60_000 : 5_000,
+    );
     stopACPNavPoll = () => window.clearInterval(pollInterval);
 
     // One combined acpNav/list feeds both repos; separate refresh() calls
@@ -87,7 +71,6 @@ export function registerSyncEffects({ repositories }: RegisterSyncEffectsOptions
   });
 
   onDestroy(() => {
-    stopACPHistorySync();
     stopACPSessionSync();
     stopACPNavPoll();
     stopAgentUpdates();

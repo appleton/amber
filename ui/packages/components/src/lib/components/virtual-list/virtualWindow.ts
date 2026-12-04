@@ -22,6 +22,7 @@ export interface VirtualWindowInput {
    * is never unmounted while the user is stuck to the bottom.
    */
   pinEnd: boolean;
+  followTail?: boolean;
 }
 
 export interface VirtualWindow {
@@ -46,6 +47,19 @@ export function computeVirtualWindow(input: VirtualWindowInput): VirtualWindow {
 
   if (count === 0) {
     return { start: 0, end: -1, topPad: 0, bottomPad: 0 };
+  }
+
+  if (input.followTail) {
+    // scrollTop still describes the previous tree when the first window or a
+    // prepend mounts. Select the visible suffix directly from its bottom edge.
+    let start = count;
+    let height = 0;
+    while (start > 0 && (start === count || height < viewportHeight + overscanPx)) {
+      height += heightFor(--start);
+    }
+    let topPad = 0;
+    for (let i = 0; i < start; i++) topPad += heightFor(i);
+    return { start, end: count - 1, topPad, bottomPad: 0 };
   }
 
   const renderTop = scrollTop - overscanPx;

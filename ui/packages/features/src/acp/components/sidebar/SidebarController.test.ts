@@ -4,7 +4,7 @@ import { tick } from "svelte";
 import { get } from "svelte/store";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_SERVER } from "../../agentServers";
-import { ACPSessionRepositoryWriter } from "../../features/SessionRepository.svelte";
+import { previewSessionRepository } from "../../features/testSupport/previewSessionRepository";
 import { appState } from "../../hostAdapter";
 import type { ACPConversationSummary } from "../../navTypes";
 import { buildSessionInfo } from "../../sessionInfo";
@@ -23,7 +23,7 @@ describe("AcpSidebarController", () => {
     });
 
     try {
-      const repo = new ACPSessionRepositoryWriter();
+      const repo = previewSessionRepository();
       repo.createSession("/repo", DEFAULT_AGENT_SERVER, "conversation-1");
       const { sessionId: _sessionId, ...sessionInfo } = buildSessionInfo(
         "source-session",
@@ -40,7 +40,7 @@ describe("AcpSidebarController", () => {
       };
 
       render(SidebarControllerAgentHarness, {
-        props: { repo: repo.publicAPI(), summary },
+        props: { repo: repo, summary },
       });
       expect(screen.getByTestId("sidebar-agent")).toHaveTextContent(DEFAULT_AGENT_SERVER);
 

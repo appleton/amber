@@ -1,4 +1,5 @@
 import type { ContentBlock, Plan, SessionUpdate } from "@agentclientprotocol/sdk";
+import { codexNotice } from "./codexNotice";
 import { isHandoffContextBlock } from "./features/session/handoffContext";
 import { isHostContextBlock, stripInjectedContextBlock } from "./features/session/hostContext";
 import { ACP_USER_MESSAGE_STEER_META_KEY } from "./features/session/steering";
@@ -56,8 +57,28 @@ export class TurnMaterializer {
   private _turns: TurnMetadata[] = [];
   private _plan: Plan | null = null;
   private messageIndex = new Map<string, number>();
+  // Partial windows may receive named continuations before their original row
+  // arrives. Reduction loses intermediate metadata and discarded thought blocks.
+  private messageChunks?: {
+    index: number;
+    key: string;
+    content: ContentBlock | number;
+    throughSeq?: number;
+    meta: Message["_meta"];
+    steer: boolean;
+  }[] = [];
+  // Full-history consumers never prepend and need no replay journal.
+  constructor(
+    history: "page" | "complete" = "page",
+    public agentServer?: string,
+  ) {
+    if (history === "complete") this.messageChunks = undefined;
+  }
   private explicitMessageRelationships = new Map<string, string>();
   private toolCallIndex = new Map<string, number>();
+  // A live update can refer to a call in a page the reader has not opened.
+  // Keep its merged fields until prepend brings the original call into view.
+  private missingTools?: Map<string, Partial<ToolCall>>;
   private compactionIndex = new Map<string, number>();
   private activeCompactions = new Set<string>();
   private lastMessageKey: string | null = null;
@@ -83,12 +104,13 @@ export class TurnMaterializer {
     return this.activeCompactions.size > 0;
   }
 
-  apply(update: TranscriptUpdate): void {
+  apply(update: TranscriptUpdate, sourceSeq?: number): void {
     const eventKind = chunkKindMap[update.sessionUpdate];
     if (eventKind) {
       this.applyMessageChunk(
         eventKind,
         update as SessionUpdate & { content: ContentBlock; messageId?: string | null },
+        sourceSeq,
       );
       return;
     }
@@ -118,17 +140,133 @@ export class TurnMaterializer {
     }
   }
 
+  // A resume may extend a message or update an existing tool call while its
+  // previous version is still on screen. Those two reducers mutate in place.
+  detachPublishedEvents(): void {
+    this._events = this._events.map((event) => {
+      switch (event.eventKind) {
+        case "agent_message":
+        case "agent_thought":
+        case "user_message":
+          return { ...event, content: [...event.content] };
+        case "tool_call":
+          return { ...event };
+        default:
+          return event;
+      }
+    });
+  }
+
   reset(): void {
     this._events = [];
     this._plan = null;
     this.messageIndex.clear();
+    this.messageChunks = undefined;
     this.explicitMessageRelationships.clear();
     this.toolCallIndex.clear();
+    this.missingTools = undefined;
     this.compactionIndex.clear();
     this.activeCompactions.clear();
     this.lastMessageKey = null;
     this._turns = [];
     this.currentTurn = null;
+  }
+
+  discardBoundaryEvents() {
+    const plan = this._plan;
+    this.reset();
+    this._plan = plan;
+    this.missingTools = new Map();
+    this.messageChunks = [];
+  }
+
+  *prependFromSources(older: TurnMaterializer): Generator<number, number[], ContentBlock> {
+    const prefixKey = (key: string, index: number) => {
+      const { eventKind, messageId } = this._events[index] as Message;
+      if (key === messageKey(eventKind, null, messageId)) {
+        const parent = older.explicitMessageRelationships.get(`${eventKind}|${messageId}`);
+        if (parent) return messageKey(eventKind, parent, messageId);
+      }
+      return key;
+    };
+    // Only the private older page changes while a source is being read. Live
+    // chunks added during that read are visited by the same ordered iterator.
+    for (const chunk of this.messageChunks ?? []) {
+      const index = older.messageIndex.get(prefixKey(chunk.key, chunk.index));
+      if (index === undefined) continue;
+      const message = older.events[index] as Message;
+      mergeMessageFields(message, chunk.meta, chunk.steer);
+      if (typeof chunk.content === "number") {
+        for (let seq = chunk.content; seq <= (chunk.throughSeq ?? chunk.content); seq++) {
+          const block = yield seq;
+          appendMessageBlock(
+            message,
+            message.eventKind === "user_message"
+              ? stripInjectedContextBlock(unwrapUserMessageBlock(block))
+              : block,
+          );
+        }
+      } else appendMessageBlock(message, chunk.content);
+    }
+
+    for (const [id, fields] of this.missingTools ?? []) older.updateTool(id, fields);
+    this.missingTools = older.missingTools;
+    const continuations = new Map<number, number>();
+    for (const [suffixKey, index] of this.messageIndex) {
+      const message = this._events[index] as Message;
+      if (message.messageId === null) continue;
+      const key = prefixKey(suffixKey, index);
+      const existingIndex = older.messageIndex.get(key);
+      if (existingIndex === undefined) continue;
+      continuations.set(index, existingIndex);
+      this.messageIndex.delete(suffixKey);
+      if (this.lastMessageKey === suffixKey) this.lastMessageKey = key;
+    }
+
+    const events = [...older.events];
+    // Turn boundaries fall between rows. A continuation updates the prefix
+    // without advancing the boundary, even for a turn consisting only of updates.
+    const boundaries = [events.length];
+    const destinations: number[] = [];
+    for (const [index, event] of this._events.entries()) {
+      const original = continuations.get(index);
+      destinations.push(original ?? events.length);
+      if (original === undefined) events.push(event);
+      boundaries.push(events.length);
+    }
+    if (older.messageChunks) {
+      for (const chunk of this.messageChunks ?? []) {
+        older.messageChunks.push({
+          ...chunk,
+          key: prefixKey(chunk.key, chunk.index),
+          index: destinations[chunk.index]!,
+        });
+      }
+    }
+    this.messageChunks = older.messageChunks;
+    this._events = events;
+    this._turns = [
+      ...older.turns,
+      ...this._turns.map((turn) => ({
+        ...turn,
+        startIndex: boundaries[turn.startIndex]!,
+        endIndex: boundaries[turn.endIndex + 1]! - 1,
+      })),
+    ];
+    if (this.currentTurn) this.currentTurn.startIndex = boundaries[this.currentTurn.startIndex]!;
+    for (const [id, parent] of older.explicitMessageRelationships) {
+      if (!this.explicitMessageRelationships.has(id))
+        this.explicitMessageRelationships.set(id, parent);
+    }
+    for (const [current, prefix] of [
+      [this.messageIndex, older.messageIndex],
+      [this.toolCallIndex, older.toolCallIndex],
+      [this.compactionIndex, older.compactionIndex],
+    ] as const) {
+      for (const [key, index] of current) current.set(key, boundaries[index]!);
+      for (const [key, index] of prefix) if (!current.has(key)) current.set(key, index);
+    }
+    return destinations;
   }
 
   resetContinuation(): void {
@@ -143,11 +281,13 @@ export class TurnMaterializer {
   }
 
   completeOpenToolCalls(endedAt?: Date | string): void {
+    this.settleMissingTools("completed");
     for (const event of this._events) {
       if (
         event.eventKind === "tool_call" &&
         event.status !== "completed" &&
-        event.status !== "failed"
+        event.status !== "failed" &&
+        event.status !== "cancelled"
       ) {
         event.status = "completed";
       }
@@ -158,11 +298,13 @@ export class TurnMaterializer {
   }
 
   cancelOpenToolCalls(endedAt?: Date | string): void {
+    this.settleMissingTools("cancelled");
     for (const event of this._events) {
       if (
         event.eventKind === "tool_call" &&
         event.status !== "completed" &&
-        event.status !== "failed"
+        event.status !== "failed" &&
+        event.status !== "cancelled"
       ) {
         event.status = "cancelled";
       }
@@ -191,6 +333,7 @@ export class TurnMaterializer {
       messageId?: string | null;
       _meta?: Record<string, unknown> | null;
     },
+    sourceSeq?: number,
   ): void {
     const isSteer =
       eventKind === "user_message" && chunk._meta?.[ACP_USER_MESSAGE_STEER_META_KEY] === true;
@@ -213,15 +356,11 @@ export class TurnMaterializer {
     const explicitMessageKey = messageId !== null ? `${eventKind}|${messageId}` : null;
     const relationshipKey =
       parentToolUseId ??
-      (explicitMessageKey ? this.explicitMessageRelationships.get(explicitMessageKey) : null) ??
-      "__root__";
+      (explicitMessageKey ? this.explicitMessageRelationships.get(explicitMessageKey) : null);
     if (explicitMessageKey && parentToolUseId) {
       this.explicitMessageRelationships.set(explicitMessageKey, parentToolUseId);
     }
-    const key =
-      messageId !== null
-        ? `${eventKind}|${relationshipKey}|${messageId}`
-        : `${eventKind}|${relationshipKey}|__null__`;
+    const key = messageKey(eventKind, relationshipKey, messageId);
 
     let idx: number | undefined;
     if (messageId !== null) {
@@ -232,33 +371,10 @@ export class TurnMaterializer {
 
     if (idx !== undefined) {
       const msg = this._events[idx] as UserMessage | AgentMessage | AgentThought;
-      if (isSteer && msg.eventKind === "user_message") msg.steer = true;
-      if (chunk._meta) {
-        msg._meta = isRecord(msg._meta) ? mergeRecordFields(msg._meta, chunk._meta) : chunk._meta;
-      }
-      const block = content;
-      const lastBlock = msg.content[msg.content.length - 1];
-      if (block.type === "text" && lastBlock?.type === "text") {
-        if (msg.eventKind === "agent_thought") {
-          const keepFromPrevious = Math.max(MAX_AGENT_THOUGHT_TEXT_CHARS - block.text.length, 0);
-          const nextText =
-            block.text.length >= MAX_AGENT_THOUGHT_TEXT_CHARS
-              ? block.text.slice(-MAX_AGENT_THOUGHT_TEXT_CHARS)
-              : lastBlock.text.slice(-keepFromPrevious) + block.text;
-          if (lastBlock.text.length + block.text.length > MAX_AGENT_THOUGHT_TEXT_CHARS) {
-            msg.truncated = true;
-          }
-          msg.content[msg.content.length - 1] = { ...lastBlock, text: nextText };
-        } else {
-          msg.content[msg.content.length - 1] = { ...lastBlock, text: lastBlock.text + block.text };
-        }
-      } else {
-        msg.content.push(block);
-      }
-      if (msg.eventKind === "agent_thought") capAgentThoughtContent(msg);
+      mergeMessageFields(msg, chunk._meta, isSteer);
+      appendMessageBlock(msg, content);
     } else {
       idx = this._events.length;
-      this.messageIndex.set(key, idx);
       const message = {
         eventKind,
         messageId,
@@ -266,8 +382,38 @@ export class TurnMaterializer {
         ...(chunk._meta ? { _meta: chunk._meta } : {}),
         ...(isSteer ? { steer: true as const } : {}),
       } as UserMessage | AgentMessage | AgentThought;
+      if (message.eventKind === "agent_message") {
+        const notice = codexNotice(message, this.agentServer);
+        if (notice) {
+          this._events.push(notice);
+          this.resetContinuation();
+          return;
+        }
+      }
+      this.messageIndex.set(key, idx);
       if (message.eventKind === "agent_thought") capAgentThoughtContent(message);
       this._events.push(message);
+    }
+    if (messageId !== null && this.messageChunks) {
+      const last = this.messageChunks.at(-1);
+      if (
+        sourceSeq !== undefined &&
+        last &&
+        last.index === idx &&
+        typeof last.content === "number" &&
+        (last.throughSeq ?? last.content) + 1 === sourceSeq &&
+        !chunk._meta &&
+        !last.meta
+      ) {
+        last.throughSeq = sourceSeq;
+      } else
+        this.messageChunks.push({
+          index: idx,
+          key,
+          content: sourceSeq ?? content,
+          meta: chunk._meta,
+          steer: isSteer,
+        });
     }
     this.lastMessageKey = key;
   }
@@ -285,10 +431,30 @@ export class TurnMaterializer {
   }
 
   private applyToolCallUpdate(update: SessionUpdate & { sessionUpdate: "tool_call_update" }): void {
-    const idx = this.toolCallIndex.get(update.toolCallId);
-    if (idx === undefined) return;
-    const existing = this._events[idx] as ToolCall;
-    const { sessionUpdate: _, toolCallId: __, ...fields } = update;
+    const { sessionUpdate: _, toolCallId, ...fields } = update;
+    this.updateTool(toolCallId, fields);
+  }
+
+  private settleMissingTools(status: "completed" | "cancelled") {
+    for (const patch of this.missingTools?.values() ?? []) {
+      if (
+        patch.status &&
+        patch.status !== "completed" &&
+        patch.status !== "failed" &&
+        patch.status !== "cancelled"
+      )
+        patch.status = status;
+    }
+  }
+
+  private updateTool(id: string, fields: Record<string, unknown>) {
+    const idx = this.toolCallIndex.get(id);
+    let existing: Partial<ToolCall>;
+    if (idx === undefined) {
+      if (!this.missingTools) return;
+      existing = this.missingTools.get(id) ?? {};
+      this.missingTools.set(id, existing);
+    } else existing = this._events[idx] as ToolCall;
     for (const [k, v] of Object.entries(fields)) {
       if (v == null) continue;
       // Status updates can carry partial metadata, so preserve keys set on the
@@ -367,6 +533,39 @@ export class TurnMaterializer {
     });
     this.currentTurn = null;
   }
+}
+
+type Message = UserMessage | AgentMessage | AgentThought;
+
+function messageKey(kind: MessageKind, parent: string | null | undefined, id: string | null) {
+  return `${kind}|${parent ?? "__root__"}|${id ?? "__null__"}`;
+}
+
+function mergeMessageFields(msg: Message, meta: Message["_meta"], steer?: boolean) {
+  if (steer && msg.eventKind === "user_message") msg.steer = true;
+  if (meta) msg._meta = isRecord(msg._meta) ? mergeRecordFields(msg._meta, meta) : meta;
+}
+
+function appendMessageBlock(msg: Message, block: ContentBlock) {
+  const lastBlock = msg.content[msg.content.length - 1];
+  if (block.type === "text" && lastBlock?.type === "text") {
+    if (msg.eventKind === "agent_thought") {
+      const keepFromPrevious = Math.max(MAX_AGENT_THOUGHT_TEXT_CHARS - block.text.length, 0);
+      const nextText =
+        block.text.length >= MAX_AGENT_THOUGHT_TEXT_CHARS
+          ? block.text.slice(-MAX_AGENT_THOUGHT_TEXT_CHARS)
+          : lastBlock.text.slice(-keepFromPrevious) + block.text;
+      if (lastBlock.text.length + block.text.length > MAX_AGENT_THOUGHT_TEXT_CHARS) {
+        msg.truncated = true;
+      }
+      msg.content[msg.content.length - 1] = { ...lastBlock, text: nextText };
+    } else {
+      msg.content[msg.content.length - 1] = { ...lastBlock, text: lastBlock.text + block.text };
+    }
+  } else {
+    msg.content.push(block);
+  }
+  if (msg.eventKind === "agent_thought") capAgentThoughtContent(msg);
 }
 
 function getClaudeParentToolUseId(meta: Record<string, unknown> | null | undefined): string | null {

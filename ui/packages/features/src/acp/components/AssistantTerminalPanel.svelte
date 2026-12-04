@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "@camber/components/icon";
+  import { untrack } from "svelte";
   import AssistantTerminalView from "./AssistantTerminalView.svelte";
   import { getAssistantTerminalRepo } from "../features/AssistantTerminalRepository.svelte";
 
@@ -7,18 +8,23 @@
     worktreePath: string;
     width: number;
     resizing: boolean;
+    focusOnOpen?: boolean;
     onClose: () => void;
     onResizeStart: (event: MouseEvent) => void;
   }
 
-  let { worktreePath, width, resizing, onClose, onResizeStart }: Props = $props();
+  let {
+    worktreePath,
+    width,
+    resizing,
+    focusOnOpen = false,
+    onClose,
+    onResizeStart,
+  }: Props = $props();
 
   const assistantTerminals = getAssistantTerminalRepo();
   const activeTab = $derived(assistantTerminals.activeTab);
-  // The panel is only mounted while the user has it open, so its terminal takes
-  // focus on arrival and on every tab the user creates or picks. Terminals do
-  // not focus themselves on render — see AssistantTerminalView.
-  let focusToken = $state(1);
+  let focusToken = $state(untrack(() => (focusOnOpen ? 1 : 0)));
 
   $effect(() => {
     void assistantTerminals.ensureTabForWorktree(worktreePath);

@@ -79,16 +79,22 @@ func TestControlConversationIncludesLiveStatusAndHostFiltering(t *testing.T) {
 
 func TestListIncludesControlParentLinks(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(ctx, filepath.Join(t.TempDir(), "nav.db"))
+	path := filepath.Join(t.TempDir(), "private", "nav.db")
+	store, err := OpenOwned(ctx, path)
 	require.NoError(t, err)
 	server := NewServer()
 	server.SetStore(store)
 	defer server.Close()
 	require.NoError(t, store.UpsertConversation(ctx, methods.ACPNavConversation{ID: "parent", AgentServer: "test", WorkspacePath: t.TempDir()}))
 	require.NoError(t, store.UpsertConversation(ctx, methods.ACPNavConversation{ID: "child", AgentServer: "test", WorkspacePath: t.TempDir()}))
+	peer, err := OpenOwnedPeer(ctx, path)
+	require.NoError(t, err)
+	defer peer.Close()
+	_, err = peer.List(ctx)
+	require.NoError(t, err)
 	require.NoError(t, server.WriteControlState(ctx, "conversation/child", map[string]string{"parentId": "parent", "rootId": "parent", "task": "x"}))
 
-	state, err := store.List(ctx)
+	state, err := peer.List(ctx)
 	require.NoError(t, err)
 	byID := map[string]methods.ACPNavConversation{}
 	for _, c := range state.Conversations {

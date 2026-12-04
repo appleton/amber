@@ -1258,17 +1258,18 @@ describe("SessionEventsState", () => {
         toolActivity: "compact",
       });
 
-      expect(state.grouped).toHaveLength(4);
+      expect(state.grouped).toHaveLength(5);
       expect(state.grouped[1]).toMatchObject({
         kind: "event_group",
         live: true,
-        events: [{ index: 1 }, { index: 2 }, { index: 3 }, { index: 4 }],
+        events: [{ index: 1 }, { index: 2 }, { index: 3 }],
       });
-      expect(state.grouped[2]).toMatchObject({
+      expect(state.grouped[2]).toMatchObject({ event: { toolCallId: "edit-1" } });
+      expect(state.grouped[3]).toMatchObject({
         kind: "event",
         event: { eventKind: "tool_call", toolCallId: "edit-2" },
       });
-      expect(state.grouped[3]).toMatchObject({
+      expect(state.grouped[4]).toMatchObject({
         kind: "event",
         event: { eventKind: "tool_call", toolCallId: "run-2" },
       });
@@ -1284,12 +1285,13 @@ describe("SessionEventsState", () => {
           tool("edit-1", "edit", "completed"),
           tool("edit-2", "edit", "completed"),
           tool("run-2", "execute", "in_progress"),
+          tool("run-3", "execute", "in_progress"),
         ],
         isPrompting: true,
         toolActivity: "compact",
       });
 
-      expect(state.grouped).toHaveLength(6);
+      expect(state.grouped).toHaveLength(7);
       expect(state.grouped[1]).toMatchObject({
         kind: "event_group",
         live: true,
@@ -1307,6 +1309,7 @@ describe("SessionEventsState", () => {
       });
       expect(state.grouped[4]).toMatchObject({ event: { toolCallId: "edit-2" } });
       expect(state.grouped[5]).toMatchObject({ event: { toolCallId: "run-2" } });
+      expect(state.grouped[6]).toMatchObject({ event: { toolCallId: "run-3" } });
     });
 
     it("renders a trailing steer prompt after compact mode's active tools", () => {
@@ -1324,15 +1327,16 @@ describe("SessionEventsState", () => {
         toolActivity: "compact",
       });
 
-      expect(state.grouped).toHaveLength(5);
+      expect(state.grouped).toHaveLength(6);
       expect(state.grouped[1]).toMatchObject({
         kind: "event_group",
         live: true,
-        events: [{ index: 1 }, { index: 2 }, { index: 3 }],
+        events: [{ index: 1 }, { index: 2 }],
       });
-      expect(state.grouped[2]).toMatchObject({ event: { toolCallId: "edit-2" } });
-      expect(state.grouped[3]).toMatchObject({ event: { toolCallId: "run-2" } });
-      expect(state.grouped[4]).toMatchObject({
+      expect(state.grouped[2]).toMatchObject({ event: { toolCallId: "edit-1" } });
+      expect(state.grouped[3]).toMatchObject({ event: { toolCallId: "edit-2" } });
+      expect(state.grouped[4]).toMatchObject({ event: { toolCallId: "run-2" } });
+      expect(state.grouped[5]).toMatchObject({
         kind: "event",
         index: 6,
         event: { eventKind: "user_message", steer: true },
@@ -1355,7 +1359,7 @@ describe("SessionEventsState", () => {
         toolActivity: "compact",
       });
 
-      expect(state.grouped).toHaveLength(4);
+      expect(state.grouped).toHaveLength(5);
       expect(state.grouped[1]).toMatchObject({
         id: "group-2",
         kind: "event_group",
@@ -1364,15 +1368,15 @@ describe("SessionEventsState", () => {
           { index: 1, event: { eventKind: "agent_thought" } },
           { index: 2, event: { toolCallId: "read-1" } },
           { index: 3, event: { eventKind: "agent_thought" } },
-          { index: 4, event: { toolCallId: "read-2" } },
           { index: 5, event: { eventKind: "agent_thought" } },
         ],
       });
-      expect(state.grouped[2]).toMatchObject({ kind: "event", index: 6 });
-      expect(state.grouped[3]).toMatchObject({ kind: "event", index: 7 });
+      expect(state.grouped[2]).toMatchObject({ event: { toolCallId: "read-2" } });
+      expect(state.grouped[3]).toMatchObject({ kind: "event", index: 6 });
+      expect(state.grouped[4]).toMatchObject({ kind: "event", index: 7 });
     });
 
-    it("keeps the last two tool calls visible and folds the message between them", () => {
+    it("keeps the last three tool calls visible and folds the message between them", () => {
       const state = new SessionEventsState({
         events: [
           { eventKind: "user_message", messageId: "u1", content: [] },
@@ -1386,24 +1390,25 @@ describe("SessionEventsState", () => {
         toolActivity: "compact",
       });
 
-      expect(state.grouped).toHaveLength(4);
+      expect(state.grouped).toHaveLength(5);
       expect(state.grouped[1]).toMatchObject({
         id: "group-1",
         kind: "event_group",
         live: true,
-        events: [{ index: 1 }, { index: 2 }, { index: 4 }],
+        events: [{ index: 1 }, { index: 4 }],
       });
-      expect(state.grouped[2]).toMatchObject({
+      expect(state.grouped[2]).toMatchObject({ event: { toolCallId: "read-2" } });
+      expect(state.grouped[3]).toMatchObject({
         kind: "event",
         event: { eventKind: "tool_call", toolCallId: "read-3" },
       });
-      expect(state.grouped[3]).toMatchObject({
+      expect(state.grouped[4]).toMatchObject({
         kind: "event",
         event: { eventKind: "tool_call", toolCallId: "run-1", status: "completed" },
       });
     });
 
-    it("lets a trailing thought take the second slot", () => {
+    it("keeps three tools visible alongside a trailing thought", () => {
       const state = new SessionEventsState({
         events: [
           { eventKind: "user_message", messageId: "u1", content: [] },
@@ -1416,24 +1421,18 @@ describe("SessionEventsState", () => {
         toolActivity: "compact",
       });
 
-      expect(state.grouped).toHaveLength(4);
-      expect(state.grouped[1]).toMatchObject({
-        kind: "event_group",
-        live: true,
-        events: [{ index: 1 }, { index: 2 }],
-      });
-      expect(state.grouped[2]).toMatchObject({
-        kind: "event",
-        event: { eventKind: "tool_call", toolCallId: "read-3" },
-      });
-      expect(state.grouped[3]).toMatchObject({
+      expect(state.grouped).toHaveLength(5);
+      expect(state.grouped[1]).toMatchObject({ event: { toolCallId: "read-1" } });
+      expect(state.grouped[2]).toMatchObject({ event: { toolCallId: "read-2" } });
+      expect(state.grouped[3]).toMatchObject({ event: { toolCallId: "read-3" } });
+      expect(state.grouped[4]).toMatchObject({
         kind: "event",
         liveThought: true,
         event: { eventKind: "agent_thought" },
       });
     });
 
-    it("folds even a single tool once activity trails the newest call", () => {
+    it("keeps early tools visible when a thought arrives", () => {
       const state = new SessionEventsState({
         events: [
           { eventKind: "user_message", messageId: "u1", content: [] },
@@ -1446,15 +1445,8 @@ describe("SessionEventsState", () => {
       });
 
       expect(state.grouped).toHaveLength(4);
-      expect(state.grouped[1]).toMatchObject({
-        kind: "event_group",
-        live: true,
-        events: [{ index: 1 }],
-      });
-      expect(state.grouped[2]).toMatchObject({
-        kind: "event",
-        event: { eventKind: "tool_call", toolCallId: "read-2" },
-      });
+      expect(state.grouped[1]).toMatchObject({ event: { toolCallId: "read-1" } });
+      expect(state.grouped[2]).toMatchObject({ event: { toolCallId: "read-2" } });
       expect(state.grouped[3]).toMatchObject({
         kind: "event",
         liveThought: true,
@@ -1476,24 +1468,25 @@ describe("SessionEventsState", () => {
         toolActivity: "compact",
       });
 
-      expect(state.grouped).toHaveLength(4);
+      expect(state.grouped).toHaveLength(5);
       expect(state.grouped[1]).toMatchObject({
         id: "group-2",
         kind: "event_group",
         live: true,
-        events: [{ index: 1 }, { index: 2 }, { index: 3 }],
+        events: [{ index: 1 }, { index: 2 }],
       });
-      expect(state.grouped[2]).toMatchObject({
+      expect(state.grouped[2]).toMatchObject({ event: { toolCallId: "read-2" } });
+      expect(state.grouped[3]).toMatchObject({
         kind: "event",
         event: { eventKind: "tool_call", toolCallId: "read-3" },
       });
-      expect(state.grouped[3]).toMatchObject({
+      expect(state.grouped[4]).toMatchObject({
         kind: "event",
         event: { eventKind: "tool_call", toolCallId: "run-1" },
       });
     });
 
-    it("keeps the trailing message visible until a later tool folds it", () => {
+    it("keeps the trailing message visible alongside the tools", () => {
       const state = new SessionEventsState({
         events: [
           { eventKind: "user_message", messageId: "u1", content: [] },
@@ -1506,17 +1499,11 @@ describe("SessionEventsState", () => {
         toolActivity: "compact",
       });
 
-      expect(state.grouped).toHaveLength(4);
-      expect(state.grouped[1]).toMatchObject({
-        kind: "event_group",
-        live: true,
-        events: [{ index: 1 }, { index: 2 }],
-      });
-      expect(state.grouped[2]).toMatchObject({
-        kind: "event",
-        event: { eventKind: "tool_call", toolCallId: "read-3" },
-      });
-      expect(state.grouped[3]).toMatchObject({
+      expect(state.grouped).toHaveLength(5);
+      expect(state.grouped[1]).toMatchObject({ event: { toolCallId: "read-1" } });
+      expect(state.grouped[2]).toMatchObject({ event: { toolCallId: "read-2" } });
+      expect(state.grouped[3]).toMatchObject({ event: { toolCallId: "read-3" } });
+      expect(state.grouped[4]).toMatchObject({
         kind: "event",
         event: { eventKind: "agent_message", content: [{ text: "Here is what I found so far" }] },
       });
@@ -1553,7 +1540,8 @@ describe("SessionEventsState", () => {
         { kind: "event", index: 1 },
         { kind: "event", index: 2 },
         { kind: "event", index: 3 },
-        { kind: "event_group", live: true, events: [{ index: 4 }, { index: 5 }, { index: 6 }] },
+        { kind: "event_group", live: true, events: [{ index: 4 }, { index: 5 }] },
+        { kind: "event", index: 6 },
         { kind: "event", index: 7 },
         { kind: "event", index: 8 },
       ]);
@@ -1578,8 +1566,8 @@ describe("SessionEventsState", () => {
       const state = new SessionEventsState({
         events: [
           { eventKind: "user_message", messageId: "u1", content: [] },
-          tool("read-1", "read", "completed"),
           tool("run-1", "execute", "failed"),
+          tool("read-1", "read", "completed"),
           tool("read-2", "read", "completed"),
           tool("run-2", "execute", "in_progress"),
         ],
@@ -1587,23 +1575,24 @@ describe("SessionEventsState", () => {
         toolActivity: "compact",
       });
 
-      expect(state.grouped).toHaveLength(4);
+      expect(state.grouped).toHaveLength(5);
       expect(state.grouped[1]).toMatchObject({
         kind: "event_group",
         live: true,
-        events: [{ index: 1 }, { index: 2 }],
+        events: [{ index: 1 }],
       });
-      expect(state.grouped[2]).toMatchObject({
+      expect(state.grouped[2]).toMatchObject({ event: { toolCallId: "read-1" } });
+      expect(state.grouped[3]).toMatchObject({
         kind: "event",
         event: { eventKind: "tool_call", toolCallId: "read-2" },
       });
-      expect(state.grouped[3]).toMatchObject({
+      expect(state.grouped[4]).toMatchObject({
         kind: "event",
         event: { eventKind: "tool_call", toolCallId: "run-2" },
       });
     });
 
-    it("keeps a constant two-slot tail through the think cycle", () => {
+    it("keeps three real tools visible through the think cycle", () => {
       const base = [
         { eventKind: "user_message", messageId: "u1", content: [] },
         tool("read-1", "read", "completed"),
@@ -1613,44 +1602,42 @@ describe("SessionEventsState", () => {
       const grouping = (events: SessionEvent[]) =>
         new SessionEventsState({ events, isPrompting: true, toolActivity: "compact" }).grouped;
 
-      // [last tool, think…]
       const thinking = grouping([...base, tool("think-1", "think", "in_progress")]);
-      expect(thinking).toHaveLength(4);
-      expect(thinking[1]).toMatchObject({
-        kind: "event_group",
-        events: [{ index: 1 }, { index: 2 }],
-      });
-      expect(thinking[2]).toMatchObject({ event: { toolCallId: "read-3" } });
-      expect(thinking[3]).toMatchObject({ event: { toolCallId: "think-1" } });
+      expect(thinking).toMatchObject([
+        { index: 0 },
+        { index: 1 },
+        { index: 2 },
+        { index: 3 },
+        { index: 4 },
+      ]);
 
-      // [last-1, last] — the finished think folds, the older read stays put.
       const nextTool = grouping([
         ...base,
         tool("think-1", "think", "completed"),
         tool("run-1", "execute", "pending"),
       ]);
-      expect(nextTool).toHaveLength(4);
+      expect(nextTool).toHaveLength(5);
       expect(nextTool[1]).toMatchObject({
         kind: "event_group",
-        events: [{ index: 1 }, { index: 2 }, { index: 4 }],
+        events: [{ index: 1 }, { index: 4 }],
       });
-      expect(nextTool[2]).toMatchObject({ event: { toolCallId: "read-3" } });
-      expect(nextTool[3]).toMatchObject({ event: { toolCallId: "run-1" } });
+      expect(nextTool[3]).toMatchObject({ event: { toolCallId: "read-3" } });
+      expect(nextTool[4]).toMatchObject({ event: { toolCallId: "run-1" } });
 
-      // [last tool, think…] again — read-3 folds, run-1 takes the first slot.
+      // The new think step leaves the real-tool boundary in place.
       const thinkingAgain = grouping([
         ...base,
         tool("think-1", "think", "completed"),
         tool("run-1", "execute", "completed"),
         tool("think-2", "think", "in_progress"),
       ]);
-      expect(thinkingAgain).toHaveLength(4);
+      expect(thinkingAgain).toHaveLength(6);
       expect(thinkingAgain[1]).toMatchObject({
         kind: "event_group",
-        events: [{ index: 1 }, { index: 2 }, { index: 3 }, { index: 4 }],
+        events: [{ index: 1 }, { index: 4 }],
       });
-      expect(thinkingAgain[2]).toMatchObject({ event: { toolCallId: "run-1" } });
-      expect(thinkingAgain[3]).toMatchObject({ event: { toolCallId: "think-2" } });
+      expect(thinkingAgain[4]).toMatchObject({ event: { toolCallId: "run-1" } });
+      expect(thinkingAgain[5]).toMatchObject({ event: { toolCallId: "think-2" } });
     });
 
     it("summarizes the finished turn into a plain group", () => {
@@ -1858,10 +1845,10 @@ describe("pinned expanded tools (PE-2402)", () => {
     });
 
     state.expansion.setOpen("read-2", false);
-    expect(state.grouped).toHaveLength(4);
+    expect(state.grouped).toHaveLength(5);
     expect(state.grouped[1]).toMatchObject({
       kind: "event_group",
-      events: [{ index: 1 }, { index: 2 }, { index: 3 }],
+      events: [{ index: 1 }, { index: 2 }],
     });
   });
 

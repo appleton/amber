@@ -2,6 +2,7 @@ package remoteaccess
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
@@ -13,14 +14,11 @@ import (
 
 // PrimaryOrigin identifies the primary (stdio/TCP) client connection in the
 // hub. Remote WebSocket connections get unique generated origin IDs.
-const PrimaryOrigin = "primary"
+const PrimaryOrigin = methods.PrimaryClientOrigin
 
 // notifyQueueSize bounds the per-remote-client notification queue. A remote
 // client that cannot drain this many notifications is dropped rather than
-// letting it stall helper -> client traffic. Sized so a resume replay burst
-// (sessionLogMaxReplay, half of this) plus concurrent live traffic fits: an
-// agent streams ~50-100 session/update chunks per second, so the replay half
-// covers several seconds of mid-turn disconnection.
+// letting it stall other clients.
 const notifyQueueSize = 1024
 
 type notifyMsg struct {
@@ -89,6 +87,11 @@ func NewHub() *Hub {
 	return &Hub{remotes: map[string]*remoteClient{}}
 }
 
+// Transcript and approval delivery is scoped to durable conversation subscriptions.
+func sessionBridgeMethod(method string) bool {
+	return method == methods.JSONRPCNotifyMethod || method == methods.ACPApprovalsDidChangeMethod
+}
+
 // SetPrimary records the primary connection's raw notify function. Call this
 // with the UNWRAPPED function before wrapping, or fan-out would loop.
 func (h *Hub) SetPrimary(notify glsp.NotifyFunc) {
@@ -112,10 +115,6 @@ func (h *Hub) RegisterRemote(id string, notify glsp.NotifyFunc, drop func()) fun
 	h.mu.Unlock()
 	go client.run(notify)
 
-	// Pending approvals reach late joiners as state: the client pulls
-	// camber/acp/approvals/list after connecting and reconciles by key, so
-	// there is no per-connection re-delivery (and no duplicate prompts).
-
 	return func() {
 		h.mu.Lock()
 		delete(h.remotes, id)
@@ -132,19 +131,13 @@ func (h *Hub) RemoteCount() int {
 
 // WrapNotify returns a NotifyFunc that first notifies the originating
 // connection, then relays the notification to every other live client.
-//
-// The NotifyOthersMethod sentinel inverts that: the wrapped payload goes to
-// every client EXCEPT the origin. Handlers use it for actions the origin
-// already rendered locally (e.g. the user message of a prompt).
 func (h *Hub) WrapNotify(originID string, orig glsp.NotifyFunc) glsp.NotifyFunc {
 	return func(ctx context.Context, method string, params any) error {
-		if method == methods.NotifyOthersMethod {
-			relay, ok := params.(methods.NotifyOthersParams)
-			if !ok {
-				return errors.New("remoteaccess: NotifyOthersMethod requires methods.NotifyOthersParams")
-			}
-			h.fanOutNotify(originID, relay.Method, relay.Params)
+		if sessionBridgeMethod(method) {
 			return nil
+		}
+		if method == methods.ConversationDidAppendMethod {
+			return errors.New("remoteaccess: conversation delivery requires a subscription endpoint")
 		}
 		err := orig(ctx, method, params)
 		h.fanOutNotify(originID, method, params)
@@ -153,11 +146,14 @@ func (h *Hub) WrapNotify(originID string, orig glsp.NotifyFunc) glsp.NotifyFunc 
 }
 
 func (h *Hub) fanOutNotify(originID string, method string, params any) {
+	if method == methods.ConversationDidAppendMethod || sessionBridgeMethod(method) {
+		return
+	}
 	h.mu.Lock()
 	primary := h.primaryNotify
 	clients := make([]*remoteClient, 0, len(h.remotes))
 	for id, c := range h.remotes {
-		if id == originID {
+		if originID != "" && id == originID {
 			continue
 		}
 		clients = append(clients, c)
@@ -174,52 +170,15 @@ func (h *Hub) fanOutNotify(originID string, method string, params any) {
 	}
 }
 
-// NotifyAll queues a notification for the primary and every remote client with
-// no origin exclusion. Used for helper-owned state pushes (e.g. the approvals
-// didChange set) that must reach every surface, including the one that
-// triggered the underlying change.
-func (h *Hub) NotifyAll(method string, params any) {
-	h.mu.Lock()
-	primary := h.primaryNotify
-	clients := make([]*remoteClient, 0, len(h.remotes))
-	for _, c := range h.remotes {
-		clients = append(clients, c)
-	}
-	h.mu.Unlock()
-
-	if primary != nil {
-		if err := primary(context.Background(), method, params); err != nil {
-			slog.Debug("remoteaccess: NotifyAll to primary failed", "error", err)
-		}
-	}
-	for _, c := range clients {
-		c.enqueue(notifyMsg{method: method, params: params})
-	}
-}
-
-// NotifyRemotes queues helper-owned state for every remote client without
-// sending an irrelevant notification to the primary desktop/IDE connection.
-func (h *Hub) NotifyRemotes(method string, params any) {
-	h.enqueueRemotesExcept("", notifyMsg{method: method, params: params})
-}
-
-// enqueueRemotesExcept queues a notification for every live remote client but
-// excludeID. The SessionLog calls this under its own lock so a Resume replay
-// and subsequent live events cannot interleave out of order per client.
-func (h *Hub) enqueueRemotesExcept(excludeID string, msg notifyMsg) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for id, c := range h.remotes {
-		if id == excludeID {
-			continue
-		}
-		c.enqueue(msg)
-	}
-}
+// NotifyAll sends shared state changes to every surface.
+func (h *Hub) NotifyAll(method string, params any) { h.fanOutNotify("", method, params) }
 
 // enqueueTo queues a notification for one remote client, reporting whether
 // the client is still registered.
 func (h *Hub) enqueueTo(id string, msg notifyMsg) bool {
+	if sessionBridgeMethod(msg.method) {
+		return false
+	}
 	h.mu.Lock()
 	c := h.remotes[id]
 	h.mu.Unlock()
@@ -232,6 +191,9 @@ func (h *Hub) enqueueTo(id string, msg notifyMsg) bool {
 
 // NotifyPrimary sends a notification to the primary connection only.
 func (h *Hub) NotifyPrimary(ctx context.Context, method string, params any) {
+	if sessionBridgeMethod(method) {
+		return
+	}
 	h.mu.Lock()
 	primary := h.primaryNotify
 	h.mu.Unlock()
@@ -244,8 +206,7 @@ func (h *Hub) NotifyPrimary(ctx context.Context, method string, params any) {
 }
 
 // NotifyClient delivers a notification to exactly one client (primary or
-// remote), bypassing fan-out. Used to scope session/load replay traffic to
-// the client that requested the load.
+// remote), bypassing fan-out for endpoint-specific updates such as debug capture.
 func (h *Hub) NotifyClient(originID string, method string, params any) {
 	if originID == PrimaryOrigin {
 		h.NotifyPrimary(context.Background(), method, params)
@@ -253,5 +214,16 @@ func (h *Hub) NotifyClient(originID string, method string, params any) {
 	}
 	if !h.enqueueTo(originID, notifyMsg{method: method, params: params}) {
 		slog.Debug("remoteaccess: notify to departed client dropped", "client", originID, "method", method)
+	}
+}
+
+// NotifyOwnedAuthProgress sends only this request's ephemeral ACP login
+// update to its authenticated paired connection.
+func (h *Hub) NotifyOwnedAuthProgress(origin, agent string, params json.RawMessage) {
+	h.mu.Lock()
+	client := h.remotes[origin]
+	h.mu.Unlock()
+	if client != nil {
+		client.enqueue(notifyMsg{method: methods.JSONRPCNotifyMethod, params: map[string]any{"agentServer": agent, "message": map[string]any{"jsonrpc": "2.0", "method": "authenticate/update", "params": params}}})
 	}
 }

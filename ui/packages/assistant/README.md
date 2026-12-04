@@ -3,7 +3,9 @@
 ## About
 
 This is the shared Svelte assistant shell used by the desktop app and its
-mobile remote companion.
+mobile remote companion. The shell renders the helper-owned conversation
+stream through the current host adapter. Desktop and mobile use the same
+conversation commands and event projection.
 
 ## Building and running from source
 

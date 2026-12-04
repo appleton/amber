@@ -3,6 +3,7 @@ package approvals
 import (
 	"context"
 	"testing"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
@@ -232,4 +233,45 @@ func TestUnkeyablePermissionIsCancelledImmediately(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, resp.Outcome.Cancelled)
 	assert.Empty(t, store.Pending())
+}
+
+func TestPermissionReplacementWithoutOwnedHooks(t *testing.T) {
+	store, pushed := newPushedStore()
+	first := startPermission(t, store, pushed, "s1", "read")
+	second := startPermission(t, store, pushed, "s1", "read")
+	assert.NotNil(t, (<-first).Outcome.Cancelled)
+	require.Len(t, store.Pending(), 1)
+	assert.Equal(t, methods.ACPApprovalOutcomeAccepted, store.Respond(respondPermission("s1", "read", "allow")).Outcome)
+	assert.NotNil(t, (<-second).Outcome.Selected)
+	assert.Empty(t, <-pushed)
+}
+
+func TestOwnedInteractionOverrideRules(t *testing.T) {
+	for _, option := range []string{"allow", "always"} {
+		t.Run(option, func(t *testing.T) {
+			store := NewStore()
+			req := OwnedRequest{ConversationID: "chat", Seq: 9}
+			store.SetOwnedHooks(func(methods.ACPApproval, OwnedRequest) (OwnedRequest, error) { return req, nil }, func(OwnedRequest) error { return nil })
+			store.EnableInteractions([]byte("test-key"), func(OwnedRequest) error { return nil })
+			p := permissionFixture("s", "tool")
+			p.Options = append(p.Options, acpsdk.PermissionOption{OptionId: "always", Kind: "allow_always"})
+			done := make(chan acpsdk.RequestPermissionResponse, 1)
+			go func() { out, _ := store.RequestPermission(t.Context(), "poolside", p); done <- out }()
+			require.Eventually(t, func() bool { return len(store.PendingOwned("chat")) == 1 }, time.Second, time.Millisecond)
+			answer := respondPermission("s", "tool", option)
+			answer.OverrideRules = []string{"tool:allow", "git status *"}
+			assert.Equal(t, methods.ACPApprovalOutcomeAlreadyResolved, store.Respond(answer).Outcome)
+			bad := answer
+			bad.OverrideRules = []string{"  "}
+			result, err := store.RespondOwned(bad, req, func() error { return nil })
+			require.NoError(t, err)
+			assert.Equal(t, methods.ACPApprovalOutcomeInvalid, result.Outcome)
+			result, err = store.RespondOwned(answer, req, func() error { return nil })
+			require.NoError(t, err)
+			require.Equal(t, methods.ACPApprovalOutcomeAccepted, result.Outcome)
+			out := <-done
+			require.NotNil(t, out.Outcome.Selected)
+			assert.Equal(t, answer.OverrideRules, out.Outcome.Selected.Meta["camber/permission_override_rules"])
+		})
+	}
 }

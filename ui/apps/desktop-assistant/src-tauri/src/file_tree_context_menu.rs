@@ -27,8 +27,23 @@ pub struct DesktopFilePasteResult {
 }
 
 #[tauri::command]
-pub fn file_url_pasteboard_has_files(app_handle: AppHandle) -> Result<bool, String> {
+pub fn file_url_pasteboard_has_files(
+    app_handle: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<bool, String> {
+    if crate::remote::is_remote(window.label()) {
+        if !window.is_focused().unwrap_or(false) {
+            return Ok(false);
+        }
+        return Ok(crate::remote::imports::can_import(&clipboard_paths(
+            &app_handle,
+        )?));
+    }
     pasteboard_has_file_urls(&app_handle)
+}
+
+pub(crate) fn clipboard_paths(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
+    Ok(read_file_url_pasteboard_impl(app)?.paths)
 }
 
 #[tauri::command]

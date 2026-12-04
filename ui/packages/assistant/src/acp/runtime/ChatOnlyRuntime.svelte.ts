@@ -108,13 +108,11 @@ export class ChatOnlyRuntime {
         const load = this.#core.acpRepo.loadSessionRecord(
           initialChatState.sessionId,
           cwd,
-          [],
           {
             conversationId: initialChatState.conversationId,
             ...(initialChatState.readOnly ? { readOnly: true } : {}),
           },
           initialChatState.agentServer,
-          { fallbackCwds: initialChatState.fallbackCwds ?? [] },
         );
         this.#core.activeConversationId = initialChatState.conversationId;
         void load.then((session) => {
@@ -144,7 +142,11 @@ export class ChatOnlyRuntime {
       this.#lastMcpSettingsKey = key;
 
       void (async () => {
-        const value = await fetchAllowCustomMCPServers(agentServer, sessionId);
+        const services = this.#core.acpRepo.agents.ownedServices;
+        const conversationId = this.#activeSession?.conversationId;
+        const value = conversationId
+          ? await fetchAllowCustomMCPServers(services, conversationId)
+          : null;
         if (this.#lastMcpSettingsKey !== key) return;
         this.#activeAllowCustomMcp = value;
       })();

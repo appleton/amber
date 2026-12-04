@@ -27,10 +27,14 @@ function createMockServer(overrides: Partial<MCPServerInputs> = {}): MCPServerIn
   };
 }
 
+const mcpSettings = vi.fn();
+const mcpChange = vi.fn(async (p) => ({ commandId: p.commandId }));
+
 function createACPContext(overrides: Record<string, any> = {}) {
   const { agents: agentOverrides, ...contextOverrides } = overrides;
   const defaultAgents = {
     defaultAgentServer: "pool",
+    ownedServices: { mcpSettings, mcpChange },
     configProbeSessionIdsByAgentServer: {},
     ensureConfigProbe: vi.fn().mockResolvedValue(undefined),
     initializeResponses: {
@@ -55,16 +59,36 @@ function createACPContext(overrides: Record<string, any> = {}) {
 
 describe("ACPMCPSettingsRepositoryWriter", () => {
   beforeEach(() => {
-    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  it("displays the active session's server settings and custom-server policy", async () => {
+    const snapshot = {
+      mcpServers: [createMockServer()],
+      allowCustomMCPServers: true,
+      hasLocalMCPServers: false,
+      localMCPServerNames: [],
+    };
+    mcpSettings.mockResolvedValue(snapshot);
+    const repo = new ACPMCPSettingsRepositoryWriter(createACPContext(), {
+      getActiveSession: () => ({ agentServer: "pool", sessionId: "s", conversationId: "nav" }),
+    });
+    await repo.fetchSettings();
+    expect(repo.servers).toEqual(snapshot.mcpServers);
+    expect(repo.activeSessionAllowsCustomMCPServers()).toBe(true);
   });
 
   it("uses the active ACP session when one is available", async () => {
     const repo = new ACPMCPSettingsRepositoryWriter(createACPContext(), {
-      getActiveSession: () => ({ agentServer: "pool", sessionId: "session-1" }),
+      getActiveSession: () => ({
+        agentServer: "pool",
+        sessionId: "session-1",
+        conversationId: "nav",
+      }),
     });
     const mockServers = [createMockServer()];
 
-    rawACPHostRpc.jsonrpc.mockResolvedValue({
+    mcpSettings.mockResolvedValue({
       mcpServers: mockServers,
       allowCustomMCPServers: true,
       hasLocalMCPServers: false,
@@ -73,17 +97,18 @@ describe("ACPMCPSettingsRepositoryWriter", () => {
 
     await repo.fetchSettings();
 
-    expect(rawACPHostRpc.jsonrpc).toHaveBeenCalledWith("camber/acp/_poolside/mcp/settings", {
-      agentServer: "pool",
-      sessionId: "session-1",
-    });
+    expect(mcpSettings).toHaveBeenCalledWith({ conversationId: "nav" });
     expect(repo.servers).toEqual(mockServers);
     expect(repo.activeSessionAllowsCustomMCPServers()).toBe(true);
   });
 
   it("exposes the active session's custom MCP policy but not a config probe's", async () => {
     const activeRepo = new ACPMCPSettingsRepositoryWriter(createACPContext(), {
-      getActiveSession: () => ({ agentServer: "pool", sessionId: "session-1" }),
+      getActiveSession: () => ({
+        agentServer: "pool",
+        sessionId: "session-1",
+        conversationId: "nav",
+      }),
     });
     const probeRepo = new ACPMCPSettingsRepositoryWriter(
       createACPContext({
@@ -92,7 +117,7 @@ describe("ACPMCPSettingsRepositoryWriter", () => {
         },
       }),
     );
-    rawACPHostRpc.jsonrpc.mockResolvedValue({
+    mcpSettings.mockResolvedValue({
       mcpServers: [],
       allowCustomMCPServers: false,
     });
@@ -122,7 +147,7 @@ describe("ACPMCPSettingsRepositoryWriter", () => {
     );
     const mockServers = [createMockServer()];
 
-    rawACPHostRpc.jsonrpc.mockResolvedValue({
+    mcpSettings.mockResolvedValue({
       mcpServers: mockServers,
       allowCustomMCPServers: true,
       hasLocalMCPServers: false,
@@ -131,10 +156,7 @@ describe("ACPMCPSettingsRepositoryWriter", () => {
 
     await repo.fetchSettings();
 
-    expect(rawACPHostRpc.jsonrpc).toHaveBeenCalledWith("camber/acp/_poolside/mcp/settings", {
-      agentServer: "pool",
-      sessionId: "config-session-1",
-    });
+    expect(mcpSettings).toHaveBeenCalledWith({ agentServer: "pool" });
     expect(repo.servers).toEqual(mockServers);
   });
 
@@ -175,8 +197,9 @@ describe("ACPMCPSettingsRepositoryWriter", () => {
   });
 
   it("does not call active-session ACP MCP methods while no settings session is available", async () => {
-    const repo = new ACPMCPSettingsRepositoryWriter(createACPContext());
-    rawACPHostRpc.jsonrpc.mockResolvedValue({});
+    const repo = new ACPMCPSettingsRepositoryWriter(
+      createACPContext({ agents: { initializeResponses: {} } }),
+    );
 
     await repo.setVariableValue(
       { serverName: "server-1", serverID: "server-1", serverURL: "https://example.com" } as never,
@@ -184,12 +207,16 @@ describe("ACPMCPSettingsRepositoryWriter", () => {
       "secret",
     );
 
-    expect(rawACPHostRpc.jsonrpc).not.toHaveBeenCalled();
+    expect(mcpChange).not.toHaveBeenCalled();
   });
 
   it("applies connector toggles globally and to the active conversation", async () => {
     const repo = new ACPMCPSettingsRepositoryWriter(createACPContext(), {
-      getActiveSession: () => ({ agentServer: "pool", sessionId: "session-1" }),
+      getActiveSession: () => ({
+        agentServer: "pool",
+        sessionId: "session-1",
+        conversationId: "nav",
+      }),
     });
     rawACPHostRpc.jsonrpc.mockResolvedValue({});
 
@@ -200,35 +227,32 @@ describe("ACPMCPSettingsRepositoryWriter", () => {
       "camber/mcpServers/setPoolServerDisabled",
       { serverName: "Linear", disabled: false },
     );
-    expect(rawACPHostRpc.jsonrpc).toHaveBeenNthCalledWith(
-      2,
-      "camber/acp/_poolside/mcp/set_server_disabled",
-      {
-        agentServer: "pool",
-        sessionId: "session-1",
-        serverName: "Linear",
-        disabled: false,
-      },
-    );
+    expect(mcpChange).toHaveBeenCalledWith({
+      commandId: expect.any(String),
+      conversationId: "nav",
+      operation: { type: "setServerDisabled", serverName: "Linear", disabled: false },
+    });
     expect(repo.disabledState.Linear).toBe(false);
   });
 
   it("rolls back the global toggle when the active conversation update fails", async () => {
     const repo = new ACPMCPSettingsRepositoryWriter(createACPContext(), {
-      getActiveSession: () => ({ agentServer: "pool", sessionId: "session-1" }),
+      getActiveSession: () => ({
+        agentServer: "pool",
+        sessionId: "session-1",
+        conversationId: "nav",
+      }),
     });
     repo.servers = [createMockServer({ serverName: "Linear", disabled: true })];
-    rawACPHostRpc.jsonrpc
-      .mockResolvedValueOnce({})
-      .mockRejectedValueOnce(new Error("session unavailable"))
-      .mockResolvedValueOnce({});
+    rawACPHostRpc.jsonrpc.mockResolvedValue({});
+    mcpChange.mockRejectedValueOnce(new Error("session unavailable"));
 
     await expect(repo.persistServerDisabled("Linear", false)).rejects.toThrow(
       "session unavailable",
     );
 
     expect(rawACPHostRpc.jsonrpc).toHaveBeenNthCalledWith(
-      3,
+      2,
       "camber/mcpServers/setPoolServerDisabled",
       { serverName: "Linear", disabled: true },
     );

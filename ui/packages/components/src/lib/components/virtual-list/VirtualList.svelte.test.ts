@@ -31,6 +31,39 @@ function rect(top: number, bottom: number): DOMRect {
 }
 
 describe("VirtualList", () => {
+  it("keeps mounted rows observed when a new row crosses the windowing threshold", async () => {
+    const observers: Set<Element>[] = [];
+    const original = globalThis.ResizeObserver;
+    class Observer {
+      targets = new Set<Element>();
+      constructor() {
+        observers.push(this.targets);
+      }
+      observe(target: Element) {
+        this.targets.add(target);
+      }
+      unobserve(target: Element) {
+        this.targets.delete(target);
+      }
+      disconnect() {
+        this.targets.clear();
+      }
+    }
+    globalThis.ResizeObserver = Observer;
+    try {
+      const scrollElement = document.createElement("div");
+      const { container, rerender } = render(Harness, {
+        props: { items: items(5), scrollElement },
+      });
+      await rerender({ items: items(6) });
+      const rows = container.querySelectorAll(".virtual-list__row");
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) expect(observers.some((targets) => targets.has(row))).toBe(true);
+    } finally {
+      globalThis.ResizeObserver = original;
+    }
+  });
+
   it("renders every row and does not window without a scrollElement", () => {
     const { container } = render(Harness, { props: { items: items(20) } });
     expect(container.querySelector(".virtual-list--windowed")).toBeNull();

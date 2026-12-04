@@ -5,7 +5,7 @@ import type { ACPRegistryAgent } from "../agentRegistry";
 import { appState, type AppState, type AppStore } from "../hostAdapter";
 import type { AcpAgentRegistryRepository } from "./AgentRegistryRepository.svelte";
 import { ACPAgentUpdateRepository } from "./AgentUpdateRepository.svelte";
-import type { ACPSessionRepositoryWriter } from "./SessionRepository.svelte";
+import type { ACPSessionRepository } from "./SessionRepository.svelte";
 
 vi.mock("@camber/helperapi", () => ({
   camberAcpNavInstallAgentServer: vi.fn(async () => ({ installed: true })),
@@ -56,7 +56,7 @@ function createRepo(
       restart: vi.fn(async () => undefined),
       refreshCachedConfig: vi.fn(async () => undefined),
     },
-  } as unknown as ACPSessionRepositoryWriter;
+  } as unknown as ACPSessionRepository;
 
   return {
     appStore,

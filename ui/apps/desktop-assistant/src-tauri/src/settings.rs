@@ -667,16 +667,15 @@ fn open_file_path_with_opener(
     column: Option<u32>,
 ) -> Result<(), String> {
     if opener_id == in_app_file_opener_id() {
-        app_handle
-            .emit(
-                OPEN_FILE_TAB_EVENT,
-                DesktopOpenFileTabPayload {
-                    path: path.to_string_lossy().to_string(),
-                    line,
-                    column,
-                },
-            )
-            .map_err(|err| err.to_string())?;
+        crate::main_events::send(
+            app_handle,
+            OPEN_FILE_TAB_EVENT,
+            DesktopOpenFileTabPayload {
+                path: path.to_string_lossy().to_string(),
+                line,
+                column,
+            },
+        )?;
         return Ok(());
     }
 
@@ -839,15 +838,19 @@ fn prepend_navigation_menu_items<R: Runtime>(
 
 #[tauri::command]
 pub fn set_navigation_menu_enabled(
-    app_handle: AppHandle,
+    window: tauri::WebviewWindow,
     back_enabled: bool,
     forward_enabled: bool,
 ) -> Result<(), String> {
-    let Some(menu) = app_handle.menu() else {
+    let Some(menu) = window.app_handle().menu() else {
         return Ok(());
     };
 
     for (id, enabled) in [
+        (
+            OPEN_IN_IDE_MENU_ID,
+            !crate::remote::is_remote(window.label()),
+        ),
         (NAVIGATE_BACK_MENU_ID, back_enabled),
         (NAVIGATE_FORWARD_MENU_ID, forward_enabled),
     ] {
@@ -875,6 +878,13 @@ fn insert_file_menu<R: Runtime>(app_handle: &AppHandle<R>, menu: &Menu<R>) -> ta
         true,
         Some("CmdOrCtrl+Shift+O"),
     )?;
+    let remote = MenuItem::with_id(
+        app_handle,
+        crate::remote::MENU_ID,
+        "Open Remote Server…",
+        true,
+        None::<&str>,
+    )?;
     let open_in_ide = MenuItem::with_id(
         app_handle,
         OPEN_IN_IDE_MENU_ID,
@@ -890,6 +900,7 @@ fn insert_file_menu<R: Runtime>(app_handle: &AppHandle<R>, menu: &Menu<R>) -> ta
         file_menu.insert(&new_project, 1)?;
         file_menu.insert(&PredefinedMenuItem::separator(app_handle)?, 2)?;
         file_menu.insert(&open_in_ide, 3)?;
+        file_menu.insert(&remote, 4)?;
         return Ok(());
     }
 
@@ -902,6 +913,7 @@ fn insert_file_menu<R: Runtime>(app_handle: &AppHandle<R>, menu: &Menu<R>) -> ta
             &new_project,
             &PredefinedMenuItem::separator(app_handle)?,
             &open_in_ide,
+            &remote,
         ],
     )?;
 
@@ -2633,7 +2645,7 @@ fn should_open_with_default_app(path: &std::path::Path) -> bool {
     )
 }
 
-fn image_mime_type(path: &str) -> Option<&'static str> {
+pub(crate) fn image_mime_type(path: &str) -> Option<&'static str> {
     let file_path = validate_file_path(path).ok()?;
     match file_path
         .extension()

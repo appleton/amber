@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { SessionEvent } from "../types";
   import { Boundary } from "@camber/components/boundary";
   import { VirtualList } from "@camber/components/virtual-list";
@@ -14,6 +15,7 @@
   import ModeChange from "./events/ModeChange.svelte";
   import SessionHandoff from "./events/SessionHandoff.svelte";
   import UserMessage from "./events/UserMessage.svelte";
+  import TranscriptStatusLabel from "./events/TranscriptStatusLabel.svelte";
   import SessionCompaction from "./events/SessionCompaction.svelte";
   import ToolCall from "./events/ToolCall.svelte";
   import ToolCallGroup from "./events/tool/ToolCallGroup.svelte";
@@ -55,6 +57,8 @@
     scrollElement?: HTMLElement;
     /** Keep the visible row fixed while a detached transcript corrects estimates. */
     preserveScrollAnchor?: boolean;
+    followTail?: boolean;
+    prependedEvents?: number;
   }
 
   let {
@@ -67,7 +71,47 @@
     expansion,
     scrollElement,
     preserveScrollAnchor = false,
+    followTail = false,
+    prependedEvents = 0,
   }: Props = $props();
+
+  let list: { scrollToKey(key: string, options: { offsetPx: number }): Promise<boolean> };
+  export function scrollToKey(key: string, offsetPx: number) {
+    return list.scrollToKey(key, { offsetPx });
+  }
+
+  export function visibleRow() {
+    if (!scrollElement) return;
+    const viewport = scrollElement.getBoundingClientRect();
+    const rows = scrollElement.querySelector(".virtual-list")?.children ?? [];
+    for (const row of rows) {
+      if (!(row instanceof HTMLElement) || !row.dataset.vkey) continue;
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom <= viewport.top) continue;
+      if (rect.top < viewport.bottom)
+        return { key: row.dataset.vkey, offset: rect.top - viewport.top };
+      break;
+    }
+  }
+
+  let lastPrepend: number | undefined;
+  $effect.pre(() => {
+    const previous = lastPrepend;
+    lastPrepend = prependedEvents;
+    if (
+      previous === undefined ||
+      prependedEvents <= previous ||
+      !preserveScrollAnchor ||
+      !scrollElement
+    )
+      return;
+    untrack(() => {
+      // Keep the old visible row targeted while newly mounted prefix rows
+      // report their first measurements. Subsequent user input releases it.
+      const anchor = visibleRow();
+      if (anchor) void list?.scrollToKey(anchor.key, { offsetPx: anchor.offset });
+    });
+  });
 
   export function isSwitchModeToolCall(event: SessionEvent) {
     if (event.eventKind !== "tool_call") return;
@@ -206,6 +250,7 @@
 <!-- Long threads are windowed (only near-viewport rows in the DOM); short ones
      and every non-chat-pane consumer render every row. gap 10px == gap-2.5. -->
 <VirtualList
+  bind:this={list}
   items={renderItemsWithFooters}
   key={(entry) => entry.item.id}
   {scrollElement}
@@ -214,7 +259,8 @@
   estimateHeight={ESTIMATED_ROW_HEIGHT}
   pinThresholdPx={AT_BOTTOM_THRESHOLD_PX}
   gap={10}
-  {preserveScrollAnchor}
+  preserveScrollAnchor={preserveScrollAnchor && "reading-row"}
+  {followTail}
 >
   {#snippet row(entry, _index)}
     {@const item = entry.item}
@@ -270,6 +316,10 @@
           />
         {:else if event.eventKind === "handoff"}
           <SessionHandoff {event} />
+        {:else if event.eventKind === "agent_notice"}
+          <div role="status">
+            <TranscriptStatusLabel label={event.text.trimEnd()} />
+          </div>
         {:else if event.eventKind === "compaction"}
           <SessionCompaction {event} />
         {/if}

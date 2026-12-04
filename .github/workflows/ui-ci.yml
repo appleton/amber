@@ -76,6 +76,22 @@ jobs:
       - name: Visualization navigation regressions
         if: matrix.name == 'Test'
         run: |
-          pnpm -F @camber/desktop-assistant exec vitest run --project unit src/externalLinks.test.ts
+          pnpm -F @camber/desktop-assistant exec vitest run --project unit src/externalLinks.test.ts src/camberqaBridge.test.ts src/rpc/host.test.ts
           pnpm -F @camber/components exec playwright install --with-deps chromium
           pnpm -F @camber/components test:storybook src/lib/components/markdown/Visualization.stories.svelte
+
+  storybook:
+    name: Storybook · ${{ matrix.package }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [features, assistant]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: ./.github/actions/ui-setup
+      - run: pnpm -F "@camber/${{ matrix.package }}" exec playwright install --with-deps chromium
+      - name: Transcript scroll regressions
+        if: matrix.package == 'features'
+        run: pnpm -F @camber/features test:transcript
+      - run: pnpm -F "@camber/${{ matrix.package }}" test:storybook

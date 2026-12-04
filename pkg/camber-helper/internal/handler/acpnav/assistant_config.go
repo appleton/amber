@@ -24,7 +24,7 @@ const assistantConfigAgentServerTypeCustom = "custom"
 const assistantConfigAgentServerTypeLocal = "local"
 
 type AgentServerStore interface {
-	ListAgentServers(ctx context.Context) (methods.ACPAgentServers, error)
+	ListAgentServers(context.Context) (methods.ACPAgentServers, error)
 	GetDefaultAgentServer(ctx context.Context) (string, error)
 	GetDefaultAgentServerPinned(ctx context.Context) (bool, error)
 	SetAgentServers(ctx context.Context, agentServers methods.ACPAgentServers, defaultAgentServer *string, defaultAgentServerPinned *bool) error
@@ -66,11 +66,6 @@ type assistantRegistryInstallState struct {
 	AgentServers methods.ACPAgentServers `json:"agent_servers,omitempty"`
 }
 
-type assistantRegistryRepairCandidate struct {
-	name       string
-	configured methods.ACPAgentServerConfig
-}
-
 func AssistantConfigPath() string {
 	if path := os.Getenv("CAMBER_ASSISTANT_CONFIG_PATH"); path != "" {
 		return path
@@ -82,7 +77,7 @@ func NewAssistantConfigAgentServerStore(path string) *AssistantConfigAgentServer
 	return &AssistantConfigAgentServerStore{path: path}
 }
 
-func (s *AssistantConfigAgentServerStore) ListAgentServers(ctx context.Context) (methods.ACPAgentServers, error) {
+func (s *AssistantConfigAgentServerStore) ListAgentServers(context.Context) (methods.ACPAgentServers, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -93,19 +88,14 @@ func (s *AssistantConfigAgentServerStore) ListAgentServers(ctx context.Context) 
 	if cfg.AgentServers == nil {
 		return methods.ACPAgentServers{}, nil
 	}
-	installedAgentServers, err := loadAssistantRegistryInstalls(s.path)
+	installs, err := loadAssistantRegistryInstallState(assistantRegistryInstallsPath(s.path))
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := resolveAssistantConfigAgentServers(ctx, cfg.AgentServers, installedAgentServers)
-	if err != nil {
-		return nil, err
-	}
-	return withManagedAgentServers(resolved), nil
+	return resolveAssistantConfigAgentServers(cfg.AgentServers, installs.AgentServers), nil
 }
 
-func (s *AssistantConfigAgentServerStore) GetDefaultAgentServer(ctx context.Context) (string, error) {
-	_ = ctx
+func (s *AssistantConfigAgentServerStore) GetDefaultAgentServer(_ context.Context) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -116,8 +106,7 @@ func (s *AssistantConfigAgentServerStore) GetDefaultAgentServer(ctx context.Cont
 	return normalizeAgentServerName(cfg.DefaultAgentServer), nil
 }
 
-func (s *AssistantConfigAgentServerStore) GetDefaultAgentServerPinned(ctx context.Context) (bool, error) {
-	_ = ctx
+func (s *AssistantConfigAgentServerStore) GetDefaultAgentServerPinned(_ context.Context) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -128,8 +117,7 @@ func (s *AssistantConfigAgentServerStore) GetDefaultAgentServerPinned(ctx contex
 	return cfg.DefaultAgentServerPinned, nil
 }
 
-func (s *AssistantConfigAgentServerStore) SetAgentServers(ctx context.Context, agentServers methods.ACPAgentServers, defaultAgentServer *string, defaultAgentServerPinned *bool) error {
-	_ = ctx
+func (s *AssistantConfigAgentServerStore) SetAgentServers(_ context.Context, agentServers methods.ACPAgentServers, defaultAgentServer *string, defaultAgentServerPinned *bool) error {
 	normalized, err := normalizeAssistantConfigAgentServers(agentServers)
 	if err != nil {
 		return err
@@ -144,7 +132,7 @@ func (s *AssistantConfigAgentServerStore) SetAgentServers(ctx context.Context, a
 	}
 	cfg.AgentServers = normalized
 	if defaultAgentServer != nil {
-		cfg.DefaultAgentServer = strings.TrimSpace(normalizeAgentServerName(*defaultAgentServer))
+		cfg.DefaultAgentServer = normalizeAgentServerName(*defaultAgentServer)
 	}
 	if defaultAgentServerPinned != nil {
 		cfg.DefaultAgentServerPinned = *defaultAgentServerPinned
@@ -152,8 +140,7 @@ func (s *AssistantConfigAgentServerStore) SetAgentServers(ctx context.Context, a
 	return s.saveLocked(cfg, raw)
 }
 
-func (s *AssistantConfigAgentServerStore) SeedAgentServersIfNeeded(ctx context.Context, agentServers methods.ACPAgentServers) error {
-	_ = ctx
+func (s *AssistantConfigAgentServerStore) SeedAgentServersIfNeeded(_ context.Context, agentServers methods.ACPAgentServers) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -222,24 +209,17 @@ func (s *AssistantConfigAgentServerStore) RepairInstalledRegistryAgentServers(ct
 	if err != nil {
 		return err
 	}
-	if len(candidates) == 0 {
-		return nil
-	}
 
 	repairs := methods.ACPAgentServers{}
-	for _, candidate := range candidates {
-		resolved, err := resolve(ctx, candidate.name)
+	for _, name := range candidates {
+		resolved, err := resolve(ctx, name)
 		if err != nil {
 			continue
 		}
-		resolved = cloneAgentServerConfig(resolved)
-		resolved.Type = assistantConfigAgentServerTypeRegistry
-		resolved.DefaultConfigOptions = cloneStringMap(candidate.configured.DefaultConfigOptions)
-		resolved.PinnedConfigOptions = cloneStringSlice(candidate.configured.PinnedConfigOptions)
-		if !installedAssistantRegistryConfigAvailable(candidate.name, resolved) {
+		if !installedAssistantRegistryConfigAvailable(name, resolved) {
 			continue
 		}
-		repairs[candidate.name] = resolved
+		repairs[name] = cloneAgentServerConfig(resolved)
 	}
 	if len(repairs) == 0 {
 		return nil
@@ -247,7 +227,7 @@ func (s *AssistantConfigAgentServerStore) RepairInstalledRegistryAgentServers(ct
 	return s.recordInstalledRegistryAgentServerRepairs(repairs)
 }
 
-func (s *AssistantConfigAgentServerStore) installedRegistryAgentServerRepairCandidates() ([]assistantRegistryRepairCandidate, error) {
+func (s *AssistantConfigAgentServerStore) installedRegistryAgentServerRepairCandidates() ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -261,32 +241,21 @@ func (s *AssistantConfigAgentServerStore) installedRegistryAgentServerRepairCand
 	if err != nil {
 		return nil, err
 	}
-	if state.AgentServers == nil {
-		state.AgentServers = methods.ACPAgentServers{}
-	}
 
-	candidates := []assistantRegistryRepairCandidate{}
+	candidates := []string{}
 	for name, configured := range cfg.AgentServers {
 		name = normalizeAgentServerName(name)
-		if name == "" || configured.Type != assistantConfigAgentServerTypeRegistry {
+		if configured.Type != assistantConfigAgentServerTypeRegistry {
 			continue
 		}
 		if installed, ok := state.AgentServers[name]; ok && installedAssistantRegistryConfigAvailable(name, installed) {
 			continue
 		}
-		candidates = append(candidates, assistantRegistryRepairCandidate{
-			name:       name,
-			configured: cloneAgentServerConfig(configured),
-		})
+		candidates = append(candidates, name)
 	}
 	if _, ok := cfg.AgentServers[defaultAgentServerName]; !ok {
 		if installed, ok := state.AgentServers[defaultAgentServerName]; !ok || !installedAssistantRegistryConfigAvailable(defaultAgentServerName, installed) {
-			candidates = append(candidates, assistantRegistryRepairCandidate{
-				name: defaultAgentServerName,
-				configured: methods.ACPAgentServerConfig{
-					Type: assistantConfigAgentServerTypeRegistry,
-				},
-			})
+			candidates = append(candidates, defaultAgentServerName)
 		}
 	}
 	return candidates, nil
@@ -305,9 +274,6 @@ func (s *AssistantConfigAgentServerStore) recordInstalledRegistryAgentServerRepa
 	if err != nil {
 		return err
 	}
-	if state.AgentServers == nil {
-		state.AgentServers = methods.ACPAgentServers{}
-	}
 
 	changed := false
 	for name, resolved := range repairs {
@@ -322,7 +288,6 @@ func (s *AssistantConfigAgentServerStore) recordInstalledRegistryAgentServerRepa
 		if installed, ok := state.AgentServers[name]; ok && installedAssistantRegistryConfigAvailable(name, installed) {
 			continue
 		}
-		resolved = cloneAgentServerConfig(resolved)
 		resolved.Type = assistantConfigAgentServerTypeRegistry
 		resolved.DefaultConfigOptions = cloneStringMap(configured.DefaultConfigOptions)
 		resolved.PinnedConfigOptions = cloneStringSlice(configured.PinnedConfigOptions)
@@ -336,12 +301,21 @@ func (s *AssistantConfigAgentServerStore) recordInstalledRegistryAgentServerRepa
 	return saveAssistantRegistryInstallState(installsPath, state)
 }
 
-func (s *AssistantConfigAgentServerStore) RecordInstalledRegistryAgentServer(ctx context.Context, name string, cfg methods.ACPAgentServerConfig) error {
-	_ = ctx
+func (s *AssistantConfigAgentServerStore) RecordInstalledRegistryAgentServer(_ context.Context, name string, cfg methods.ACPAgentServerConfig) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.recordInstalledRegistryAgentServerLocked(name, cfg)
+	name = normalizeAgentServerName(name)
+	cfg = cloneAgentServerConfig(cfg)
+	cfg.Type = assistantConfigAgentServerTypeRegistry
+
+	path := assistantRegistryInstallsPath(s.path)
+	state, err := loadAssistantRegistryInstallState(path)
+	if err != nil {
+		return err
+	}
+	state.AgentServers[name] = cfg
+	return saveAssistantRegistryInstallState(path, state)
 }
 
 func (s *AssistantConfigAgentServerStore) loadLocked() (assistantConfig, map[string]json.RawMessage, error) {
@@ -413,44 +387,30 @@ func (s *AssistantConfigAgentServerStore) saveLocked(cfg assistantConfig, raw ma
 	if err != nil {
 		return fmt.Errorf("assistant config: encoding %s: %w", s.path, err)
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return fmt.Errorf("assistant config: creating directory: %w", err)
 	}
-	if err := os.WriteFile(s.path, append(data, '\n'), 0o644); err != nil {
+	if err := writePrivateConfig(s.path, data); err != nil {
 		return fmt.Errorf("assistant config: writing %s: %w", s.path, err)
 	}
 	return nil
 }
 
-func (s *AssistantConfigAgentServerStore) recordInstalledRegistryAgentServerLocked(name string, cfg methods.ACPAgentServerConfig) error {
-	name = normalizeAgentServerName(name)
-	if name == "" {
-		return fmt.Errorf("assistant config: installed agent server name is required")
-	}
-	cfg = cloneAgentServerConfig(cfg)
-	cfg.Type = assistantConfigAgentServerTypeRegistry
-
-	path := assistantRegistryInstallsPath(s.path)
-	state, err := loadAssistantRegistryInstallState(path)
+// Tighten legacy files before writing credentials. Open the configured path
+// directly so an operator-managed symlink keeps pointing to the same file.
+func writePrivateConfig(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0600)
 	if err != nil {
 		return err
 	}
-	if state.AgentServers == nil {
-		state.AgentServers = methods.ACPAgentServers{}
+	err = f.Chmod(0600)
+	if err == nil {
+		err = f.Truncate(0)
 	}
-	state.AgentServers[name] = cfg
-	return saveAssistantRegistryInstallState(path, state)
-}
-
-func loadAssistantRegistryInstalls(configPath string) (methods.ACPAgentServers, error) {
-	state, err := loadAssistantRegistryInstallState(assistantRegistryInstallsPath(configPath))
-	if err != nil {
-		return nil, err
+	if err == nil {
+		_, err = f.Write(append(data, '\n'))
 	}
-	if state.AgentServers == nil {
-		return methods.ACPAgentServers{}, nil
-	}
-	return cloneAgentServers(state.AgentServers), nil
+	return stderrors.Join(err, f.Close())
 }
 
 func assistantRegistryInstallsPath(configPath string) string {
@@ -489,24 +449,13 @@ func saveAssistantRegistryInstallState(path string, state assistantRegistryInsta
 	if err != nil {
 		return fmt.Errorf("assistant config: encoding registry installs %s: %w", path, err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("assistant config: creating registry installs directory: %w", err)
 	}
-	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+	if err := writePrivateConfig(path, data); err != nil {
 		return fmt.Errorf("assistant config: writing registry installs %s: %w", path, err)
 	}
 	return nil
-}
-
-func cloneAgentServers(input methods.ACPAgentServers) methods.ACPAgentServers {
-	if len(input) == 0 {
-		return methods.ACPAgentServers{}
-	}
-	out := make(methods.ACPAgentServers, len(input))
-	for name, cfg := range input {
-		out[name] = cloneAgentServerConfig(cfg)
-	}
-	return out
 }
 
 func cloneAgentServerConfig(cfg methods.ACPAgentServerConfig) methods.ACPAgentServerConfig {
@@ -542,9 +491,6 @@ func normalizeAssistantConfigAgentServers(agentServers methods.ACPAgentServers) 
 	normalized := methods.ACPAgentServers{}
 	for name, cfg := range agentServers {
 		name = normalizeAgentServerName(name)
-		if name == "" {
-			return nil, fmt.Errorf("agent server name is required")
-		}
 		cfg.Type = strings.TrimSpace(cfg.Type)
 		cfg.Command = strings.TrimSpace(cfg.Command)
 		if cfg.Type == assistantConfigAgentServerTypeRegistry {
@@ -571,9 +517,6 @@ func normalizeMigratedAgentServers(agentServers methods.ACPAgentServers) methods
 	normalized := methods.ACPAgentServers{}
 	for name, cfg := range agentServers {
 		name = normalizeAgentServerName(name)
-		if name == "" {
-			continue
-		}
 		if cfg.Type == assistantConfigAgentServerTypeRegistry || len(cfg.Binary) > 0 {
 			cfg = methods.ACPAgentServerConfig{
 				Type:                 assistantConfigAgentServerTypeRegistry,
@@ -618,8 +561,7 @@ func compactAssistantConfigAgentServers(agentServers methods.ACPAgentServers) me
 	return compacted
 }
 
-func resolveAssistantConfigAgentServers(ctx context.Context, agentServers methods.ACPAgentServers, installedAgentServers methods.ACPAgentServers) (methods.ACPAgentServers, error) {
-	_ = ctx
+func resolveAssistantConfigAgentServers(agentServers, installedAgentServers methods.ACPAgentServers) methods.ACPAgentServers {
 	resolved := methods.ACPAgentServers{}
 	for name, cfg := range agentServers {
 		name = normalizeAgentServerName(name)
@@ -629,9 +571,7 @@ func resolveAssistantConfigAgentServers(ctx context.Context, agentServers method
 		}
 		installed, ok := installedAgentServers[name]
 		if !ok || !installedAssistantRegistryConfigAvailable(name, installed) {
-			unresolved := cloneAgentServerConfig(cfg)
-			unresolved.Type = assistantConfigAgentServerTypeRegistry
-			resolved[name] = unresolved
+			resolved[name] = cloneAgentServerConfig(cfg)
 			continue
 		}
 		installed = cloneAgentServerConfig(installed)
@@ -640,25 +580,17 @@ func resolveAssistantConfigAgentServers(ctx context.Context, agentServers method
 		installed.PinnedConfigOptions = cloneStringSlice(cfg.PinnedConfigOptions)
 		resolved[name] = installed
 	}
-	return resolved, nil
-}
-
-func withManagedAgentServers(agentServers methods.ACPAgentServers) methods.ACPAgentServers {
-	out := methods.ACPAgentServers{}
-	for name, cfg := range agentServers {
-		out[normalizeAgentServerName(name)] = cloneAgentServerConfig(cfg)
-	}
-	if _, ok := out[defaultAgentServerName]; !ok {
-		out[defaultAgentServerName] = methods.ACPAgentServerConfig{
+	if _, ok := resolved[defaultAgentServerName]; !ok {
+		resolved[defaultAgentServerName] = methods.ACPAgentServerConfig{
 			Type: assistantConfigAgentServerTypeCustom,
 		}
 	}
-	if _, ok := out[methods.LocalAgentServerName]; !ok {
-		out[methods.LocalAgentServerName] = methods.ACPAgentServerConfig{
+	if _, ok := resolved[methods.LocalAgentServerName]; !ok {
+		resolved[methods.LocalAgentServerName] = methods.ACPAgentServerConfig{
 			Type: assistantConfigAgentServerTypeLocal,
 		}
 	}
-	return out
+	return resolved
 }
 
 func installedAssistantRegistryConfigAvailable(name string, cfg methods.ACPAgentServerConfig) bool {

@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -17,11 +18,14 @@ const modelsDirPollInterval = 2 * time.Second
 // directory on macOS and re-registration as they come and go. Returns a stop
 // function for the handler's cleanup list.
 func (s *Server) WatchModelsDirectory() func() error {
+	if runtime.GOOS == "linux" {
+		return func() error { return nil }
+	}
 	return s.watchModelsDirectory(modelsDirPollInterval)
 }
 
 func (s *Server) watchModelsDirectory(interval time.Duration) func() error {
-	stamp := currentModelsDirStamp(s.modelsDirectory(configFile{}))
+	stamp, _ := s.watchedCatalogStamp()
 	done := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(interval)
@@ -31,7 +35,7 @@ func (s *Server) watchModelsDirectory(interval time.Duration) func() error {
 			case <-done:
 				return
 			case <-ticker.C:
-				next := currentModelsDirStamp(s.modelsDirectory(configFile{}))
+				next, owned := s.watchedCatalogStamp()
 				changed := !maps.Equal(next, stamp)
 				stamp = next
 				if !changed {
@@ -49,7 +53,7 @@ func (s *Server) watchModelsDirectory(interval time.Duration) func() error {
 				// Before a client connects there is no one to tell, and its
 				// initial state read is fresh anyway; skipping also keeps the
 				// no-notifier warning out of the logs.
-				if s.clientNotifier() == nil {
+				if !owned && s.clientNotifier() == nil {
 					continue
 				}
 				s.notifyStateBestEffort()
@@ -60,6 +64,21 @@ func (s *Server) watchModelsDirectory(interval time.Duration) func() error {
 		close(done)
 		return nil
 	}
+}
+
+// The writer also follows default-model changes made by another helper
+// sharing this profile, even when no window has called GetState.
+func (s *Server) watchedCatalogStamp() (map[string]dirStamp, bool) {
+	stamp := currentModelsDirStamp(s.modelsDirectory(configFile{}))
+	s.mu.Lock()
+	owned := s.ownedCatalogChanged != nil
+	s.mu.Unlock()
+	if owned {
+		if info, err := os.Stat(s.configPath); err == nil {
+			stamp[s.configPath] = dirStamp{modTime: info.ModTime(), size: info.Size()}
+		}
+	}
+	return stamp, owned
 }
 
 func (s *Server) anyDownloadRunning() bool {

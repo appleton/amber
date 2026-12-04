@@ -15,7 +15,7 @@ use notify::{
     Config, RecommendedWatcher, RecursiveMode, Watcher,
 };
 use serde_json::{json, Value};
-use tauri::{async_runtime, AppHandle, Emitter, Manager, Url};
+use tauri::{async_runtime, AppHandle, Manager, Url};
 
 use crate::helper;
 
@@ -181,7 +181,8 @@ async fn flush_pending_changes(
         .iter()
         .map(|(path, typ, _)| desktop_file_tree_change_payload(Path::new(path), *typ))
         .collect::<Vec<_>>();
-    if let Err(err) = app_handle.emit(
+    if let Err(err) = crate::main_events::send(
+        &app_handle,
         DESKTOP_FILE_TREE_CHANGED_EVENT,
         json!({ "changes": file_tree_changes }),
     ) {
@@ -221,7 +222,8 @@ pub(crate) fn emit_desktop_file_tree_changes(
         return;
     }
 
-    if let Err(err) = app_handle.emit(
+    if let Err(err) = crate::main_events::send(
+        &app_handle,
         DESKTOP_FILE_TREE_CHANGED_EVENT,
         json!({ "changes": file_tree_changes }),
     ) {

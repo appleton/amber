@@ -28,6 +28,7 @@ export type CodexSubagentEntry = {
 export type SubagentTranscriptIndex = {
   references: ReadonlyMap<string, SubagentReference>;
   topLevelEvents: SessionEvent[];
+  visibleOriginalIndices: readonly number[];
   topLevelTurns: TurnMetadata[];
   topLevelActiveTurnStartIndex: number | null;
   referenceForKey(key: string): SubagentReference | undefined;
@@ -130,6 +131,7 @@ export function buildSubagentTranscriptIndex(
   return {
     references: publicReferences,
     topLevelEvents,
+    visibleOriginalIndices,
     topLevelTurns: remapTurns(turns, visibleOriginalIndices),
     topLevelActiveTurnStartIndex,
     referenceForKey(key) {

@@ -58,7 +58,6 @@
     closePreviewAfterDelete: boolean;
   } | null>(null);
   let previewLoadGeneration = 0;
-  let rootProjects = $derived(projects.projects.filter((project) => !project.isWorktree));
   let groupedHistorySessions = $derived(
     groupSessionsByProject(localHistory.sessions ?? [], searchQuery, projects.projects),
   );
@@ -124,23 +123,16 @@
     session: ACPConversationSummary,
     navSession: ACPConversationSummary,
   ): Promise<void> {
-    await openHistorySessionPreview(session, navSession, [], false);
+    await openHistorySessionPreview(session, navSession, false);
   }
 
   async function openHistorySessionReadOnly(session: ACPConversationSummary): Promise<void> {
-    const fallbackCwds = [
-      session.workspacePath,
-      selectedProjectPath,
-      rootProjects[0]?.path,
-      "/",
-    ].filter((path): path is string => Boolean(path));
-    await openHistorySessionPreview(session, session, fallbackCwds, true);
+    await openHistorySessionPreview(session, session, true);
   }
 
   async function openHistorySessionPreview(
     historySession: ACPConversationSummary,
     sessionToLoad: ACPConversationSummary,
-    fallbackCwds: string[],
     canRestore: boolean,
   ): Promise<void> {
     const generation = ++previewLoadGeneration;
@@ -153,7 +145,7 @@
       "/";
     const restoreSession = canRestore ? historySession : undefined;
     preview = { conversationId: sessionToLoad.id, title, session: historySession, restoreSession };
-    const conversationId = await sidebar.loadSessionPreview(sessionToLoad, cwd, fallbackCwds);
+    const conversationId = await sidebar.loadSessionPreview(sessionToLoad, cwd);
     if (generation !== previewLoadGeneration || !preview) return;
     preview = { conversationId, title, session: historySession, restoreSession };
   }

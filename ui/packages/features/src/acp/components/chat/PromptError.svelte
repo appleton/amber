@@ -1,7 +1,6 @@
 <script lang="ts">
   import Icon from "@camber/components/icon";
   import { ZigZagError } from "@camber/components/zigzag-error";
-  import truncate from "lodash/truncate";
   import { appState } from "../../hostAdapter";
   import Button from "../ui/CamberButton.svelte";
   import { formatACPError, formatACPErrorSummary, type ACPRequestError } from "../../errors";
@@ -25,11 +24,13 @@
   const { customUI } = $appState.environment.capabilities;
   const theme = customUI ? "web" : "app";
 
-  // The tooltip keeps the agent's full text (including any upstream payload)
-  // for anyone diagnosing; the visible line stays readable.
-  const formattedError = $derived(formatACPError(error, { prefix }));
+  const formatted = $derived(formatACPError(error, { prefix }));
+  // Agent startup output may itself end in JSON. Keep the subprocess diagnostic
+  // intact while retaining the compact presentation of upstream HTTP responses.
   const errorMessage = $derived(
-    truncate(formatACPErrorSummary(error, { prefix }), { length: 280 }),
+    /acpproxy: initialize|subprocess stderr/i.test(formatted)
+      ? formatted
+      : formatACPErrorSummary(error, { prefix }),
   );
 </script>
 
@@ -38,7 +39,8 @@
     {theme}
     variant="error"
     message={errorMessage}
-    title={formattedError}
+    title={formatted !== errorMessage ? formatted : undefined}
+    class="min-w-0 select-text whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
     data-testid="error-message"
   />
   {#if onRetry}

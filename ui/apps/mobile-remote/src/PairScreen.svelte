@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { DEVICE_TOKEN_STORAGE_KEY } from "@camber/remote-client";
+  import { DEVICE_TOKEN_STORAGE_KEY, recoverSession } from "@camber/remote-client";
 
   interface Props {
     onPaired: () => void;
@@ -38,14 +38,8 @@
     return "Remote browser";
   }
 
-  async function openSession(deviceToken: string) {
-    const sessionResp = await fetch("/api/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({ deviceToken }),
-    });
-    if (!sessionResp.ok) {
+  async function openSession() {
+    if ((await recoverSession()).status !== "recovered") {
       error = "Could not open a session";
       return;
     }
@@ -70,7 +64,7 @@
         return;
       }
       localStorage.setItem(DEVICE_TOKEN_STORAGE_KEY, completeBody.deviceToken);
-      await openSession(completeBody.deviceToken);
+      await openSession();
     } catch {
       error = "Could not reach the desktop. Are you on the same tailnet?";
     }
@@ -103,21 +97,6 @@
       busy = false;
     }
   }
-
-  // If we hold a device token from an earlier pairing, try a silent login.
-  $effect(() => {
-    const token = localStorage.getItem(DEVICE_TOKEN_STORAGE_KEY);
-    if (!token) return;
-    void (async () => {
-      const resp = await fetch("/api/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({ deviceToken: token }),
-      });
-      if (resp.ok) onPaired();
-    })();
-  });
 
   $effect(() => {
     const onHashChange = () => {

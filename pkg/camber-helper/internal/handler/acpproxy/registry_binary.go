@@ -19,7 +19,38 @@ import (
 	"strings"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpregistry"
+	"github.com/appleton/camber/pkg/camber-helper/internal/shellenv"
 )
+
+// DiagnosticCommand resolves a configured executable without installing an agent,
+// pruning its package cache, or exposing arguments and credential environment.
+func DiagnosticCommand(name string, cfg AgentServerConfig) string {
+	command := cfg.Command
+	if len(cfg.Binary) > 0 {
+		target, _ := acpregistry.BinaryTarget(runtime.GOOS, runtime.GOARCH)
+		b, ok := cfg.Binary[target]
+		if !ok {
+			return "(no distribution for this platform)"
+		}
+		root, err := acpregistry.BinaryInstallRoot(name, b.Archive, b.SHA256)
+		if err != nil || !filepath.IsLocal(b.Cmd) {
+			return "(invalid distribution)"
+		}
+		command = filepath.Join(root, b.Cmd)
+	}
+	if command == "" {
+		return "(resolved by registry at launch)"
+	}
+	env := shellenv.Merge(os.Environ(), nil)
+	if path, ok := cfg.Env["PATH"]; ok {
+		env = append(env, "PATH="+path)
+	}
+	resolved, err := resolveExecutablePath(command, env)
+	if err != nil || !isExecutableFile(resolved) {
+		return command + " (unavailable)"
+	}
+	return resolved
+}
 
 func PrepareRegistryBinary(ctx context.Context, serverName string, binaries map[string]AgentServerBinaryDistribution) (string, []string, map[string]string, error) {
 	target, err := acpregistry.BinaryTarget(runtime.GOOS, runtime.GOARCH)

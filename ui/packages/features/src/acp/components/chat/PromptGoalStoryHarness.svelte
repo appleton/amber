@@ -5,7 +5,6 @@
   import { getACPContext } from "../../features/SessionRepository.svelte";
   import { setACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
   import { setACPHandoffConfirmationContext } from "../../features/HandoffConfirmationContext";
-  import { buildSessionInfo } from "../../sessionInfo";
   import { appState } from "../../hostAdapter";
   import type { ACPGoalState } from "../../goals";
   import Prompt from "./Prompt.svelte";
@@ -40,15 +39,6 @@
   const conversationId = `storybook-goal-${Math.random().toString(36).slice(2)}`;
   const agentServer = untrack(() => (goal?.source === "claude" ? "claude-acp" : "codex-acp"));
   const session = repo.createSession("/workspace", agentServer, conversationId);
-  session.sessionId = "storybook-goal-session";
-  session.sessionInfo = buildSessionInfo(session.sessionId, "/workspace", "native_session");
-  session.availableCommands = [
-    {
-      name: "goal",
-      description: "Set a goal to keep pursuing",
-      input: { hint: "[<objective>|clear|pause|resume]" },
-    },
-  ];
   setACPChatSessionScope(repo, () => conversationId);
 
   $effect(() => {

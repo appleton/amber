@@ -1,6 +1,6 @@
 import type {
-  ACPConnectionPool as ACPConnectionPoolType,
   ACPConversationRepository,
+  ACPDebugAPI,
   ACPProjectRepository,
   ACPSessionRepository,
   Notifier,
@@ -21,8 +21,17 @@ export interface RuntimeProps {
   rpcHostRequestHandler: HostMessageSender;
   webviewRpcListener?: WebviewRPCListener;
   initialState?: CamberInitialState;
+  conversationCapability?: {
+    batchDelivery?: boolean;
+    turnPaging?: boolean;
+    packedTail?: boolean;
+    boundedTail?: boolean;
+    protocolVersion: 2;
+    mode: "owned";
+    storeId: string;
+  };
   notifier?: Notifier;
-  onACPConnectionPoolReady?: (pool: ACPConnectionPoolType) => void;
+  onACPDebugReady?: (debug: ACPDebugAPI) => void;
   onACPAttentionCountChange?: (count: number) => void;
   repositories?: Repositories | (() => Repositories);
   skipCoreEffects?: boolean;

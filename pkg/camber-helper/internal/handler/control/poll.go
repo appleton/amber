@@ -12,108 +12,43 @@ import (
 	"github.com/tliron/glsp"
 )
 
-func (s *Service) poll(ctx context.Context, a Args, command string, g *glsp.Context) (any, error) {
+func (d *OwnedSessions) poll(ctx context.Context, a Args, command string, g *glsp.Context) (any, error) {
+	s := d.s
 	deadline := time.Now().Add(time.Duration(a.WaitMs) * time.Millisecond)
+	var wake <-chan struct{}
+	if a.WaitMs > 0 {
+		var stop func()
+		wake, stop = s.nav.WatchOwnedAppends(a.ConversationID)
+		defer stop()
+	}
 	for {
-		v, err := s.view(ctx, a.ConversationID, g)
+		v, err := s.view(ctx, a.ConversationID)
 		if err != nil {
 			return nil, err
 		}
-		actualID, actualStatus, actualFound := "", "", false
-		if source, ok := s.agent.(interface {
-			CurrentTurn(string, string) (string, string, bool)
-		}); ok {
-			actualID, actualStatus, actualFound = source.CurrentTurn(v.AgentServer, v.SessionID)
+		v, page, running, owned, err := d.cliPollPage(ctx, v, a, command)
+		if err != nil {
+			return nil, err
 		}
-		selected := v.Record
-		if a.TurnID != "" {
-			var saved Record
-			if err = s.nav.ReadControlState(ctx, "turn/"+a.TurnID, &saved); err != nil {
+		if !owned {
+			v, page, running, err = s.legacyPollPage(ctx, v, a, command)
+			if err != nil {
 				return nil, err
 			}
-			if saved.TurnID != "" && strings.HasPrefix(saved.TurnID, v.ID+"/") {
-				selected = saved
-			} else if observed, found, observeErr := s.observedTurn(ctx, v, a.TurnID); observeErr != nil {
-				return nil, observeErr
-			} else if found {
-				selected = observed
-			} else if actualFound && actualID == a.TurnID {
-				selected.TurnID = actualID
-				selected.Status = actualStatus
-				selected.Cursor = s.log.TurnCursor(v.AgentServer, v.SessionID)
-				selected.EndCursor = ""
-				selected.Result = nil
-				selected.Error = ""
-			} else {
-				return nil, pkgerrors.Errorf("turnId does not belong to this conversation or is no longer retained")
-			}
-		}
-		if a.TurnID == "" && actualFound && actualID != v.TurnID {
-			selected.TurnID = actualID
-			selected.Status = actualStatus
-			selected.Cursor = s.log.TurnCursor(v.AgentServer, v.SessionID)
-			selected.EndCursor = ""
-			selected.Result = nil
-			selected.Error = ""
-			if observed, found, observeErr := s.observedTurn(ctx, v, actualID); observeErr != nil {
-				return nil, observeErr
-			} else if found {
-				selected = observed
-			}
-		}
-		if selected.EndCursor == "" && selected.Status != "running" && selected.TurnID != "" {
-			if boundaries, ok := s.agent.(interface {
-				TurnEndCursor(context.Context, string, string, string) (string, int64, bool, error)
-			}); ok {
-				epoch, seq, found, e := boundaries.TurnEndCursor(ctx, v.AgentServer, v.SessionID, selected.TurnID)
-				if e != nil {
-					return nil, e
-				}
-				if found {
-					selected.EndCursor = s.log.CursorAt(v.AgentServer, v.SessionID, epoch, seq)
-				}
-			}
-		}
-		v.Record = selected
-		cursor := a.Cursor
-		if cursor == "" {
-			cursor = selected.Cursor
-		}
-		// An explicit cursor (a previous page's nextCursor) always wins;
-		// otherwise output starts at the turn and snapshot at the oldest
-		// retained event.
-		if command == "chat.output" && a.Cursor == "" {
-			cursor = selected.Cursor
-			if cursor == "" {
-				cursor = s.log.TurnCursor(v.AgentServer, v.SessionID)
-			}
-		}
-		if command == "chat.snapshot" && a.Cursor == "" {
-			cursor = ""
-		}
-		page, err := s.log.PollBetweenRedacted(v.AgentServer, v.SessionID, cursor, selected.EndCursor, s.redactor())
-		if err != nil {
-			return nil, err
-		}
-		running := page.TurnActive || v.Status == "running"
-		if selected.EndCursor != "" {
-			running = false
-		}
-		if v.Status == "running" && v.Cursor != "" {
-			boundary, e := s.log.Poll(v.AgentServer, v.SessionID, v.Cursor)
-			if e == nil && boundary.ResetRequired && !s.log.CursorEpochCurrent(v.Cursor) && !page.TurnActive {
-				v.Status = "interrupted"
-				v.Error = "helper restarted or output history expired; inspect before resuming"
-				running = false
-				page.ResetRequired = true
-			}
-		}
-		if selected.EndCursor == "" && v.LiveStatus != nil && v.LiveStatus.Working {
-			running = true
 		}
 		pending := []methods.ACPApproval{}
-		if selected.EndCursor == "" {
-			if source, ok := s.agent.(interface {
+		if v.EndCursor == "" {
+			if owned && s.owned.approvals != nil {
+				for _, live := range s.owned.approvals.PendingOwned(v.ID) {
+					card := live.Approval
+					if card.Elicitation != nil {
+						if err := redactElicitation(&card); err != nil {
+							return nil, err
+						}
+					}
+					pending = append(pending, card)
+				}
+			} else if source, ok := s.agent.(interface {
 				ListApprovals(context.Context, *struct{}, *glsp.Context) (methods.ACPApprovalsDidChangeParams, error)
 			}); ok {
 				if approvals, e := source.ListApprovals(ctx, &struct{}{}, g); e == nil {
@@ -125,12 +60,20 @@ func (s *Service) poll(ctx context.Context, a Args, command string, g *glsp.Cont
 				}
 			}
 		}
-		waiting := selected.EndCursor == "" && (len(pending) > 0 || (v.LiveStatus != nil && v.LiveStatus.WaitingForUser))
-		if len(page.Events) == 0 && !page.ResetRequired && running && !waiting && time.Now().Before(deadline) {
+		waiting := v.EndCursor == "" && (len(pending) > 0 || (v.LiveStatus != nil && v.LiveStatus.WaitingForUser))
+		if len(page.Events) == 0 && (!owned || !page.HasMore) && !page.ResetRequired && running && !waiting && time.Now().Before(deadline) {
+			delay := 100 * time.Millisecond
+			if owned {
+				delay = time.Until(deadline)
+			} else {
+				wake = nil
+			}
 			select {
+			case <-wake:
+				continue
 			case <-ctx.Done():
 				return nil, ctx.Err()
-			case <-time.After(100 * time.Millisecond):
+			case <-time.After(delay):
 				continue
 			}
 		}
@@ -192,27 +135,6 @@ func (s *Service) poll(ctx context.Context, a Args, command string, g *glsp.Cont
 		fitPollResponse(out, pending, s.redactor())
 		return out, nil
 	}
-}
-
-func (s *Service) observedTurn(ctx context.Context, v View, id string) (Record, bool, error) {
-	source, ok := s.agent.(interface {
-		ObserveTurn(context.Context, string, string, string) (methods.ControlObservedTurn, bool, error)
-	})
-	if !ok {
-		return Record{}, false, nil
-	}
-	observed, found, err := source.ObserveTurn(ctx, v.AgentServer, v.SessionID, id)
-	if err != nil || !found {
-		return Record{}, false, err
-	}
-	record := v.Record
-	record.TurnID, record.Status, record.Result, record.Error = observed.TurnID, observed.Status, observed.Result, observed.Error
-	record.Cursor = s.log.CursorAt(v.AgentServer, v.SessionID, observed.Epoch, observed.StartSeq)
-	record.EndCursor = ""
-	if observed.Finished {
-		record.EndCursor = s.log.CursorAt(v.AgentServer, v.SessionID, observed.Epoch, observed.EndSeq)
-	}
-	return record, true, nil
 }
 
 const (
@@ -340,4 +262,51 @@ func encodedLen(v any) int {
 		return 0
 	}
 	return len(raw)
+}
+
+func (s *Service) legacyPollPage(ctx context.Context, v View, a Args, command string) (View, remoteaccess.ControlPoll, bool, error) {
+	actualID, status, live := s.currentTurn(v)
+	if a.TurnID != "" {
+		var saved Record
+		if err := s.nav.ReadControlState(ctx, "turn/"+a.TurnID, &saved); err != nil {
+			return v, remoteaccess.ControlPoll{}, false, err
+		}
+		if saved.TurnID != "" && strings.HasPrefix(saved.TurnID, v.ID+"/") {
+			v.Record = saved
+		} else if live && actualID == a.TurnID {
+			s.selectLiveTurn(&v, actualID, status)
+		} else {
+			return v, remoteaccess.ControlPoll{}, false, pkgerrors.Errorf("turnId does not belong to this conversation or is no longer retained")
+		}
+	} else if live && actualID != v.TurnID {
+		s.selectLiveTurn(&v, actualID, status)
+	}
+	cursor := a.Cursor
+	if cursor == "" && command != "chat.snapshot" {
+		cursor = v.Cursor
+		if cursor == "" && command == "chat.output" {
+			cursor = s.log.TurnCursor(v.AgentServer, v.SessionID)
+		}
+	}
+	page, err := s.log.PollBetweenRedacted(v.AgentServer, v.SessionID, cursor, v.EndCursor, s.redactor())
+	if err != nil {
+		return v, remoteaccess.ControlPoll{}, false, err
+	}
+	running := page.TurnActive || v.Status == "running"
+	if v.EndCursor != "" {
+		running = false
+	}
+	if v.Status == "running" && v.Cursor != "" {
+		boundary, e := s.log.Poll(v.AgentServer, v.SessionID, v.Cursor)
+		if e == nil && boundary.ResetRequired && !s.log.CursorEpochCurrent(v.Cursor) && !page.TurnActive {
+			v.Status = "interrupted"
+			v.Error = "helper restarted or output history expired; inspect before resuming"
+			running = false
+			page.ResetRequired = true
+		}
+	}
+	if v.EndCursor == "" && v.LiveStatus != nil && v.LiveStatus.Working {
+		running = true
+	}
+	return v, page, running, nil
 }

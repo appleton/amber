@@ -27,7 +27,6 @@ const hostOwnedPaths = new Set([
   "/camber/remoteTerminal/attach",
   "/camber/remoteTerminal/clear",
   "/camber/remoteTerminal/closeForPath",
-  "/camber/remoteTerminal/create",
   "/camber/remoteTerminal/delete",
   "/camber/remoteTerminal/list",
   "/camber/remoteTerminal/resize",

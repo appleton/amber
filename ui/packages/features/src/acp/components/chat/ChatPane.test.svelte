@@ -27,10 +27,7 @@
   import { _setACPWorktreeContextForTests } from "../../features/WorktreeRepository";
   import { setAssistantTerminalContext } from "../../features/AssistantTerminalRepository.svelte";
   import { setACPAgentRegistryContext } from "../../features/AgentRegistryRepository.svelte";
-  import {
-    setACPConversationStatusContext,
-    type ACPConversationStatusRepository,
-  } from "../../features/ConversationStatusRepository.svelte";
+  import { setACPConversationStatusContext } from "../../features/ConversationStatusRepository.svelte";
   import { setNotificationContext } from "../../features/NotificationRepository.svelte";
   import AcpHandoffConfirmationProvider from "../HandoffConfirmationProvider.svelte";
 
@@ -63,6 +60,9 @@
   }: Props = $props();
 
   let currentConversationId = $state(activeConversationId);
+  export function selectConversation(id: string) {
+    currentConversationId = id;
+  }
 
   _setACPContextForTests(sessionRepo);
   _setACPSetupScriptOutputContextForTests(new AcpSetupScriptOutputRepositoryWriter());
@@ -94,10 +94,8 @@
     () => false,
     () => true,
   );
-  const conversationStatus = setACPConversationStatusContext(
-    notificationRepo.publicAPI(),
-  ).publicAPI() as ACPConversationStatusRepository;
-  setElicitationContext(conversationStatus);
+  setACPConversationStatusContext(notificationRepo.publicAPI());
+  setElicitationContext();
   _setContextRepoContextForTests();
 </script>
 

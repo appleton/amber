@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -24,8 +23,8 @@ import (
 // must use that name for the cert to validate). Requires HTTPS certificates to
 // be enabled for the tailnet; otherwise it returns an error and the caller
 // falls back to a self-signed certificate.
-func tailscaleCert(dir string) (cert tls.Certificate, dnsName string, err error) {
-	dnsName, err = tailscaleDNSName()
+func tailscaleCert(parent context.Context, dir string) (cert tls.Certificate, dnsName string, err error) {
+	dnsName, err = tailscaleDNSName(parent)
 	if err != nil {
 		return tls.Certificate{}, "", err
 	}
@@ -40,7 +39,7 @@ func tailscaleCert(dir string) (cert tls.Certificate, dnsName string, err error)
 	// with no fallback.
 	if c, err := tls.LoadX509KeyPair(certPath, keyPath); err == nil && len(c.Certificate) > 0 {
 		if leaf, perr := x509.ParseCertificate(c.Certificate[0]); perr == nil &&
-			time.Now().Before(leaf.NotAfter.Add(-24*time.Hour)) &&
+			!time.Now().Before(leaf.NotBefore) && time.Now().Before(leaf.NotAfter.Add(-24*time.Hour)) &&
 			leaf.VerifyHostname(dnsName) == nil {
 			return c, dnsName, nil
 		}
@@ -50,7 +49,7 @@ func tailscaleCert(dir string) (cert tls.Certificate, dnsName string, err error)
 	if err != nil {
 		return tls.Certificate{}, "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 60*time.Second)
 	defer cancel()
 	// `tailscale cert` provisions/renews the cert. The macOS GUI variant is
 	// sandboxed and cannot write files outside its own container, so have it
@@ -58,9 +57,7 @@ func tailscaleCert(dir string) (cert tls.Certificate, dnsName string, err error)
 	out, err := tailscaleCommand(ctx, bin, "cert",
 		"--cert-file", "-", "--key-file", "-", dnsName).Output()
 	if err != nil {
-		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
-			return tls.Certificate{}, "", fmt.Errorf("tailscale cert: %w: %s", err, clipOutput(exitErr.Stderr))
-		}
+		// The command handles a private key. Keep both output streams out of logs.
 		return tls.Certificate{}, "", fmt.Errorf("tailscale cert: %w", err)
 	}
 	certPEM, keyPEM, err := splitCertPEM(out)
@@ -73,6 +70,10 @@ func tailscaleCert(dir string) (cert tls.Certificate, dnsName string, err error)
 		return tls.Certificate{}, "", fmt.Errorf("loading tailscale cert: %w", err)
 	}
 
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil || leaf.VerifyHostname(dnsName) != nil || time.Now().Before(leaf.NotBefore) || !time.Now().Before(leaf.NotAfter) {
+		return tls.Certificate{}, "", errors.New("tailscale cert returned an invalid certificate for the current MagicDNS name")
+	}
 	// Cache to disk so future enables skip issuance; serving works either way.
 	if werr := writeCertCache(certPath, keyPath, certPEM, keyPEM); werr != nil {
 		slog.Warn("remoteaccess: could not cache tailscale cert", "error", werr)
@@ -124,12 +125,12 @@ func splitCertPEM(out []byte) (certPEM, keyPEM []byte, err error) {
 }
 
 // tailscaleDNSName returns this node's MagicDNS name (without the trailing dot).
-func tailscaleDNSName() (string, error) {
+func tailscaleDNSName(parent context.Context) (string, error) {
 	bin, err := tailscaleBinary()
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	out, err := tailscaleCommand(ctx, bin, "status", "--json").Output()
 	if err != nil {

@@ -155,7 +155,6 @@
     const loaded = await core.acpRepo.loadSessionRecord(
       session.sessionId,
       cwd,
-      [],
       seed,
       agentServer,
       session.workspacePath === "CHAT" ? { isChat: true } : {},

@@ -31,8 +31,23 @@ type controlConversationSource interface {
 	List(context.Context, *methods.ACPNavListParams, *glsp.Context) (methods.ACPNavState, error)
 }
 
+type controlInstanceKey struct{}
+
+// WithControlInstance identifies the native instance that admitted a forwarded
+// owned prompt. Only authenticated ingress supplies this value.
+func WithControlInstance(ctx context.Context, instance string) context.Context {
+	return context.WithValue(ctx, controlInstanceKey{}, instance)
+}
+func ControlInstance(ctx context.Context) string {
+	instance, _ := ctx.Value(controlInstanceKey{}).(string)
+	return instance
+}
+
 func (h *Handler) promptControlContext(ctx context.Context, serverName, sessionID string) *controlContext {
-	instanceID := os.Getenv("CAMBER_INSTANCE_ID")
+	instanceID := ControlInstance(ctx)
+	if instanceID == "" {
+		instanceID = os.Getenv("CAMBER_INSTANCE_ID")
+	}
 	source, ok := h.liveStatusSink.(controlConversationSource)
 	if instanceID == "" || !ok {
 		return nil
@@ -62,7 +77,7 @@ func withControlContext(prompt []acpsdk.ContentBlock, origin *controlContext, em
 	identity, _ := json.Marshal(origin)
 	text := "\nCamber CLI origin (the conversation running this agent, independent of UI focus):\n" +
 		string(identity) +
-		"\nUse `camber skill show` for current CLI instructions. Pass the instanceId with --instance. Use `chat subagent CONVERSATION_ID` (your conversationId as the parent) for a sub-task of your own work in your workspace; it is nested under you and archived with you. Use `chat new --workspace PATH` or `chat new --project PATH [--new-worktree NAME]` for a separate piece of work the user manages independently. Pass callerToken with --caller-token on `chat subagent`, `chat new`, `chat config set`, `chat send` and `chat steer` so the desktop can verify which conversation is asking; it is required to give a sub-agent or new conversation a permission-bypass mode, and to send to or steer a conversation that is (or would resume) in one, and it records you as the origin of a `chat new` conversation. Keep the token private: do not write it to files, task text, or other conversations. Use explicit target IDs; do not infer your origin from the focused desktop conversation.\n"
+		"\nUse `camber skill show` for current CLI instructions. Pass the instanceId with --instance. Use `chat subagent CONVERSATION_ID` (your conversationId as the parent) for a sub-task of your own work in your workspace; it is nested under you and archived with you. Use `chat new --workspace PATH` or `chat new --project PATH [--new-worktree NAME]` for a separate piece of work the user manages independently. For this turn, set CAMBER_CALLER_TOKEN to callerToken in the environment of the individual camber invocation for `chat subagent`, `chat new`, `chat config set`, `chat send` and `chat steer` so the desktop can verify which conversation is asking; it is required to give a sub-agent or new conversation a permission-bypass mode, and to send to or steer a conversation that is (or would resume) in one, and it records you as the origin of a `chat new` conversation. Keep the token private: do not write it to files, task text, or other conversations. Use explicit target IDs; do not infer your origin from the focused desktop conversation.\n"
 	out := append([]acpsdk.ContentBlock(nil), prompt...)
 	for i, block := range out {
 		if block.Resource == nil || block.Resource.Resource.TextResourceContents == nil {

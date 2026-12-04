@@ -7,7 +7,8 @@
   import { setACPGithubContext } from "../src/acp/features/GithubRepository.svelte";
   import { setACPLocalHistoryContext } from "../src/acp/features/LocalHistoryRepository.svelte";
   import { setACPProjectContext } from "../src/acp/features/ProjectRepository.svelte";
-  import { setACPContext } from "../src/acp/features/SessionRepository.svelte";
+  import { previewSessionRepository } from "../src/acp/features/testSupport/previewSessionRepository";
+  import { setACPRepositoryContext } from "../src/acp/features/SessionRepository.svelte";
   import { setACPWorktreeContext } from "../src/acp/features/WorktreeRepository";
   import { setAssistantTerminalContext } from "../src/acp/features/AssistantTerminalRepository.svelte";
   import { appState } from "../src/acp/hostAdapter";
@@ -18,7 +19,7 @@
 
   let { children }: Props = $props();
 
-  const repo = setACPContext();
+  const repo = setACPRepositoryContext(previewSessionRepository());
 
   setACPProjectContext();
   setACPGithubContext();

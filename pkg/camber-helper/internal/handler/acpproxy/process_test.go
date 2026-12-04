@@ -162,6 +162,32 @@ func TestStandardCompactionOverACP(t *testing.T) {
 	assert.JSONEq(t, `{"sessionId":"s1","update":{"sessionUpdate":"compaction_update","compactionId":"c2","status":"_new_status"}}`, string(updates[4]))
 }
 
+func TestExitDrainsAfterSlowCapture(t *testing.T) {
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	defer r.Close()
+	defer w.Close()
+	cmd := exec.Command("/usr/bin/printf", "event\nfinal reply\n")
+	cmd.Stdout = w
+	require.NoError(t, cmd.Start())
+	require.NoError(t, w.Close())
+	pipe := &processOutput{File: r}
+	first := make([]byte, len("event\n"))
+	_, err = io.ReadFull(pipe, first)
+	require.NoError(t, err)
+	require.Equal(t, "event\n", string(first))
+	exited, drained, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	p := &process{}
+	go func() { defer close(done); p.watchExit("fixture", cmd, exited, pipe, drained, nil) }()
+	<-exited
+	time.Sleep(1200 * time.Millisecond) // An earlier frame is still in its synchronous capture callback.
+	data, err := io.ReadAll(pipe)
+	close(drained)
+	<-done
+	require.NoError(t, err)
+	assert.Equal(t, "final reply\n", string(data))
+}
+
 func TestMarkExited(t *testing.T) {
 	t.Run("clears active process state", func(t *testing.T) {
 		cmd := &exec.Cmd{}
@@ -395,13 +421,6 @@ func TestSupportsSessionClose(t *testing.T) {
 	})
 }
 
-// newProcessWithFakeSessionAgent wires a running process to a fake agent that
-// answers every session/new call with a fresh sequential session id, and
-// answers session/load and session/resume with an empty result, so tests can
-// drive newSessionLocked, loadSessionLocked, and resumeSessionLocked without a
-// real subprocess. The returned func performs one session/new call (tagged as
-// a config probe when probe is true) and returns the session id the fake
-// agent assigned.
 func newProcessWithFakeSessionAgent(t *testing.T) (*process, func(probe bool) acpsdk.SessionId) {
 	t.Helper()
 
@@ -428,7 +447,7 @@ func newProcessWithFakeSessionAgent(t *testing.T) (*process, func(probe bool) ac
 			case "session/new":
 				n++
 				result = map[string]any{"sessionId": fmt.Sprintf("session-%d", n)}
-			case "session/load", "session/resume":
+			case "session/load":
 				result = map[string]any{}
 			default:
 				continue
@@ -568,10 +587,6 @@ func TestNewSessionLockedConfigProbePreservesPromptRuntimeErr(t *testing.T) {
 	})
 }
 
-// newLoadSessionRequest and newResumeSessionRequest build minimal requests for
-// driving loadSessionLocked/resumeSessionLocked against the fake agent set up
-// by newProcessWithFakeSessionAgent, tagged as a config probe when probe is
-// true.
 func newLoadSessionRequest(id acpsdk.SessionId, probe bool) acpsdk.LoadSessionRequest {
 	req := acpsdk.LoadSessionRequest{SessionId: id, Cwd: "/tmp", McpServers: []acpsdk.McpServer{}}
 	if probe {
@@ -580,18 +595,6 @@ func newLoadSessionRequest(id acpsdk.SessionId, probe bool) acpsdk.LoadSessionRe
 	return req
 }
 
-func newResumeSessionRequest(id acpsdk.SessionId, probe bool) acpsdk.ResumeSessionRequest {
-	req := acpsdk.ResumeSessionRequest{SessionId: id, Cwd: "/tmp"}
-	if probe {
-		req.Meta = map[string]any{configProbeMetaKey: true}
-	}
-	return req
-}
-
-// TestLoadSessionLockedConfigProbeFallback covers FIX 2's loadSessionLocked
-// half: no client sends the probe marker on session/load today (it is latent,
-// see the configProbeMetaKey comment in handler.go), but the guard must match
-// newSessionLocked's so the bug cannot come back on this path either.
 func TestLoadSessionLockedConfigProbeFallback(t *testing.T) {
 	t.Run("adopts a probe session as the fallback when none is set", func(t *testing.T) {
 		proc, _ := newProcessWithFakeSessionAgent(t)
@@ -638,57 +641,6 @@ func TestLoadSessionLockedConfigProbeFallback(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, acpsdk.SessionId("loaded-session"), fallback)
-	})
-}
-
-// TestResumeSessionLockedConfigProbeFallback mirrors
-// TestLoadSessionLockedConfigProbeFallback for resumeSessionLocked.
-func TestResumeSessionLockedConfigProbeFallback(t *testing.T) {
-	t.Run("adopts a probe session as the fallback when none is set", func(t *testing.T) {
-		proc, _ := newProcessWithFakeSessionAgent(t)
-
-		proc.mu.Lock()
-		_, err := proc.resumeSessionLocked(context.Background(), newResumeSessionRequest("probe-session", true))
-		fallback := proc.session
-		proc.mu.Unlock()
-
-		require.NoError(t, err)
-		assert.Equal(t, acpsdk.SessionId("probe-session"), fallback)
-	})
-
-	t.Run("does not repoint an established fallback to a probe resume", func(t *testing.T) {
-		proc, newSession := newProcessWithFakeSessionAgent(t)
-		realID := newSession(false)
-		require.NotEmpty(t, realID)
-		proc.mu.Lock()
-		proc.promptRuntimeErr = &mcpConnectorCredentialsError{}
-		proc.mu.Unlock()
-
-		proc.mu.Lock()
-		_, err := proc.resumeSessionLocked(context.Background(), newResumeSessionRequest("probe-session", true))
-		fallback := proc.session
-		latched := proc.promptRuntimeErr
-		proc.mu.Unlock()
-
-		require.NoError(t, err)
-		assert.Equal(t, realID, fallback, "a probe resume must not repoint an established fallback")
-		var connectorErr *mcpConnectorCredentialsError
-		assert.ErrorAs(t, latched, &connectorErr,
-			"a probe resume must not clear the runtime-error latch either")
-	})
-
-	t.Run("a non-probe resume still repoints the fallback", func(t *testing.T) {
-		proc, newSession := newProcessWithFakeSessionAgent(t)
-		realID := newSession(false)
-		require.NotEmpty(t, realID)
-
-		proc.mu.Lock()
-		_, err := proc.resumeSessionLocked(context.Background(), newResumeSessionRequest("resumed-session", false))
-		fallback := proc.session
-		proc.mu.Unlock()
-
-		require.NoError(t, err)
-		assert.Equal(t, acpsdk.SessionId("resumed-session"), fallback)
 	})
 }
 
@@ -749,15 +701,6 @@ func TestScanForAuthUpdates(t *testing.T) {
 	})
 }
 
-func TestLineTail(t *testing.T) {
-	tail := newLineTail(2)
-	tail.Add("first")
-	tail.Add("second")
-	tail.Add("third")
-
-	assert.Equal(t, "second\nthird", tail.String())
-}
-
 func TestInitializeError(t *testing.T) {
 	t.Run("preserves original error when stderr is empty", func(t *testing.T) {
 		err := initializeError(assert.AnError, "")
@@ -775,12 +718,16 @@ func TestInitializeError(t *testing.T) {
 	})
 }
 
-func TestScanStderrCapturesTail(t *testing.T) {
-	tail := newLineTail(3)
-
-	scanStderr("poolside", strings.NewReader("one\ntwo\nthree\nfour\n"), tail, nil)
-
-	assert.Equal(t, "two\nthree\nfour", tail.String())
+func TestScanStderrCapturesInitializeDiagnostic(t *testing.T) {
+	for _, tc := range []struct {
+		limit int
+		want  string
+	}{{64, "one\ntwo\nthree\nfour"}, {7, "one\ntwo\n[additional agent stderr omitted]"}} {
+		capture := &initializeStderr{limit: tc.limit}
+		scanStderr("fixture", strings.NewReader("one\ntwo\nthree\nfour\n"), capture, nil)
+		assert.Equal(t, tc.want, capture.finish())
+		assert.True(t, capture.finished())
+	}
 }
 
 func TestScanStderrReportsMCPConnectorCredentialsError(t *testing.T) {
@@ -1112,6 +1059,16 @@ func TestResolveExecutablePath(t *testing.T) {
 }
 
 func TestCamberNPMCacheDir(t *testing.T) {
+	t.Run("private daemon cache", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("CAMBER_ACP_NPM_CACHE_DIR", dir)
+		got, err := camberNPMCacheDir()
+		require.NoError(t, err)
+		assert.Equal(t, dir, got)
+		t.Setenv("CAMBER_ACP_NPM_CACHE_DIR", "relative")
+		_, err = camberNPMCacheDir()
+		require.Error(t, err)
+	})
 	t.Run("falls back to temp dir when user cache is unavailable", func(t *testing.T) {
 		t.Setenv("HOME", "")
 		t.Setenv("XDG_CACHE_HOME", "")
@@ -1220,7 +1177,7 @@ func TestStartLockedSelfHeal(t *testing.T) {
 
 		binDir := t.TempDir()
 		markerFile = filepath.Join(binDir, "runs")
-		script := "#!/bin/sh\necho run >> " + markerFile + "\necho boom >&2\nexit 1\n"
+		script := "#!/bin/sh\necho run >> " + markerFile + "\necho MODULE_NOT_FOUND >&2\nexit 1\n"
 		require.NoError(t, os.WriteFile(filepath.Join(binDir, "npx"), []byte(script), 0o755))
 
 		cfg = startConfig{
@@ -1249,6 +1206,16 @@ func TestStartLockedSelfHeal(t *testing.T) {
 		assert.ErrorAs(t, err, &handshakeErr)
 		assert.NoDirExists(t, installDir)
 		assert.Equal(t, 2, countRuns(t, markerFile))
+	})
+
+	t.Run("agent configuration error preserves install", func(t *testing.T) {
+		cfg, install, marker := setup(t)
+		script := "#!/bin/sh\necho run >> " + marker + "\necho 'CODEX_HOME directory does not exist' >&2\nexit 1\n"
+		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(marker), "npx"), []byte(script), 0755))
+		proc := &process{}
+		require.Error(t, proc.startLocked(context.Background(), cfg, &acpClient{}, defaultInitializeRequest()))
+		assert.DirExists(t, install)
+		assert.Equal(t, 1, countRuns(t, marker))
 	})
 
 	t.Run("does not retry when there is no cache entry to clear", func(t *testing.T) {

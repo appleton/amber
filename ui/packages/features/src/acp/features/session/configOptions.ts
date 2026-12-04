@@ -1,9 +1,7 @@
 import type {
-  ClientSideConnection,
   SessionConfigOption,
   SessionConfigSelectGroup,
   SessionConfigSelectOption,
-  SessionId,
   SessionModeState,
 } from "@agentclientprotocol/sdk";
 import {
@@ -378,33 +376,9 @@ export function exitModeForModes(modes: SessionModeState): string | null {
   );
 }
 
-export function currentConfigSelections(
-  configOptions: SessionConfigOption[],
-): Map<string, string | boolean> {
-  const selections = new Map<string, string | boolean>();
-  for (const option of configOptions) {
-    if (option.type === "select" || option.type === "boolean") {
-      selections.set(option.id, option.currentValue);
-    }
-  }
-  return selections;
-}
-
-// A captured selection is only re-applicable when the option still has the
-// same shape and, for selects, still offers the captured value. Sending a
-// vanished value would make the agent reject the whole restore.
-export function selectionApplies(option: SessionConfigOption, value: string | boolean): boolean {
-  if (option.type === "boolean") return typeof value === "boolean";
-  if (option.type === "select") return typeof value === "string" && optionHasValue(option, value);
-  return false;
-}
-
 // Overlay captured selections onto an agent's config response so the picker
 // keeps showing the user's choice while the selections are re-applied over
-// the wire, instead of flashing the agent's defaults. Callers must reconcile
-// against the pre-merge options: applySessionConfigSelections skips values
-// that already match currentValue, so comparing against the merged surface
-// would suppress the wire calls.
+// the wire, instead of flashing the agent's defaults.
 export function mergeConfigSelections(
   configOptions: SessionConfigOption[],
   selections: Map<string, string | boolean>,
@@ -428,17 +402,6 @@ export type ACPSessionConfigSnapshot = {
   modeId: string | null; // modes.currentModeId at capture time
 };
 
-export function sessionConfigSnapshot(
-  configOptions: SessionConfigOption[],
-  modes: SessionModeState | null,
-): ACPSessionConfigSnapshot | undefined {
-  if (configOptions.length === 0 && modes === null) return undefined;
-  return {
-    selections: Object.fromEntries(currentConfigSelections(configOptions)),
-    modeId: modes?.currentModeId ?? null,
-  };
-}
-
 export function normalizeSessionConfigSnapshot(
   value: unknown,
 ): ACPSessionConfigSnapshot | undefined {
@@ -452,50 +415,4 @@ export function normalizeSessionConfigSnapshot(
   }
   const modeId = typeof candidate.modeId === "string" ? candidate.modeId : null;
   return { selections, modeId };
-}
-
-export async function applySessionConfigSelections({
-  conn,
-  sessionId,
-  configOptions,
-  reportedConfigOptions = configOptions,
-  selections,
-  isCurrent,
-  reconcileConfigOptions,
-  onApplied,
-}: {
-  conn: Pick<ClientSideConnection, "setSessionConfigOption">;
-  sessionId: SessionId;
-  configOptions: SessionConfigOption[];
-  reportedConfigOptions?: SessionConfigOption[];
-  selections: Map<string, string | boolean>;
-  isCurrent: () => boolean;
-  reconcileConfigOptions?: (
-    reported: SessionConfigOption[],
-    fallback: SessionConfigOption[],
-  ) => SessionConfigOption[];
-  onApplied?: (configOptions: SessionConfigOption[]) => void;
-}): Promise<SessionConfigOption[] | null> {
-  let nextConfigOptions = configOptions;
-  let nextReportedConfigOptions = reportedConfigOptions;
-  for (const [configId, value] of selections) {
-    const option = nextConfigOptions.find((candidate) => candidate.id === configId);
-    const reported = nextReportedConfigOptions.find((candidate) => candidate.id === configId);
-    if (!option || reported?.currentValue === value || !selectionApplies(option, value)) continue;
-    const res =
-      typeof value === "boolean"
-        ? await conn.setSessionConfigOption({ sessionId, configId, value, type: "boolean" })
-        : await conn.setSessionConfigOption({ sessionId, configId, value });
-    if (!isCurrent()) return null;
-    const fallback =
-      typeof value === "boolean"
-        ? updateBooleanConfigOptionValue(nextConfigOptions, configId, value)
-        : updateConfigOptionValue(nextConfigOptions, configId, value);
-    nextReportedConfigOptions = res?.configOptions ?? fallback;
-    nextConfigOptions = res?.configOptions
-      ? (reconcileConfigOptions?.(res.configOptions, fallback) ?? res.configOptions)
-      : fallback;
-    onApplied?.(nextConfigOptions);
-  }
-  return nextConfigOptions;
 }

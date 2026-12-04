@@ -35,3 +35,13 @@ macOS only.
 
 For development, `CAMBER_DESKTOP_LOCAL_HELPER=1` builds the helper locally;
 `CAMBER_HELPER_VERSION=helper/vM.m.p` pins a downloaded release.
+
+## Helper-owned conversations
+
+Publish the protocol-v2 helper with its matched embedded mobile UI first.
+Package the desktop and bundled CLI against that exact helper tag. Run the
+[headless release smoke](ui/packages/camberqa/README.md#headless-conversation-checks)
+against the bundled helper. Verify desktop and paired mobile with the matched
+runtime and rehearse upgrade on a copy of a populated navigation database.
+See [Desktop upgrade and cleanup](docs/thick-helper/README.md#desktop-upgrade-and-cleanup)
+for store paths and the procedure for retiring the original database.

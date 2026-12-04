@@ -7,7 +7,14 @@
   import { InfoMessageType } from "@camber/rpc";
   import Icon from "@camber/components/icon";
   import * as Prompt from "@camber/components/prompt";
-  import { flushSync, onDestroy, onMount, type ComponentProps, type Snippet } from "svelte";
+  import {
+    flushSync,
+    onDestroy,
+    onMount,
+    untrack,
+    type ComponentProps,
+    type Snippet,
+  } from "svelte";
   import { getOptionalACPConnectionPoolContext } from "../../connectionPoolContext";
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
   import { getACPConversationRepo } from "../../features/ConversationRepository.svelte";
@@ -150,11 +157,7 @@
       submitDisabled ||
         localModelMissing ||
         chatSession.isSessionSetupPending ||
-        (chatSession.isPrompting && !chatSession.canEnqueuePrompt) ||
-        // A turn started on another surface is running: sending would be
-        // rejected by the helper (one turn per conversation), and the local
-        // enqueue machinery can't flush after a turn it didn't start.
-        chatSession.isRemoteWorking,
+        (isTurnActive && !chatSession.canEnqueuePrompt),
     ),
   );
   let prompt: Prompt.Root;
@@ -249,7 +252,7 @@
   });
 
   async function sendPrompt(value: string, { sendNow = false } = {}): Promise<void> {
-    if (chatSession.isSessionSetupPending) return;
+    if (resolvedSubmitDisabled) return;
     const content = promptContent(value);
     clearDraftSidebarPreview();
     const conversationId = chatSession.pendingConversationId ?? chatSession.conversationId;
@@ -265,7 +268,7 @@
     contextRepo.reset();
     pastedAttachments?.clear();
     onSubmit?.(value);
-    if (chatSession.isPrompting) {
+    if (isTurnActive) {
       if (sendNow && chatSession.canSteerPrompt) {
         await chatSession.steerPrompt(value, content);
         return;
@@ -580,6 +583,15 @@
 
   $effect(() => {
     promptValue = draftPrompt;
+  });
+
+  $effect(() => {
+    // A pending sign-in disables editor change callbacks. Mirror the initial
+    // draft text as the enabled editor does, keeping its saved row intact.
+    const id = chatSession.pendingConversationId;
+    if (disabled && id && !chatSession.isReadOnly) {
+      untrack(() => conversations.setDraftTitle(id, promptValue));
+    }
   });
 
   // Dictation lands in this prompt: the text present when recording started

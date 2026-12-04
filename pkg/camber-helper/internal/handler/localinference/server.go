@@ -96,6 +96,8 @@ type Server struct {
 	// host (VS Code extension, desktop app) runs its own helper and fans out
 	// to its webviews itself. If two hosts ever share one helper, didChange
 	// notifications would only reach whichever client called most recently.
+	ownedCatalogChanged func()
+	ownedCatalog        string
 	notify              localInferenceNotifier
 	httpClient          *http.Client
 	hfBaseURL           string
@@ -560,6 +562,28 @@ func (s *Server) rememberClient(gCtx *glsp.Context) {
 }
 
 func (s *Server) notifyDidChange(ctx context.Context, state methods.LocalInferenceState) error {
+	s.mu.Lock()
+	callback := s.ownedCatalogChanged
+	if callback != nil {
+		key := state.Runtime.DefaultModelID + "\x00" + fmt.Sprint(state.Runtime.Status == methods.LocalInferenceRuntimeExternal)
+		for _, m := range state.Catalog {
+			if m.Downloaded && !m.Disabled {
+				key += "\x00" + m.ID
+				if m.Default {
+					key += "\x01"
+				}
+			}
+		}
+		if key != s.ownedCatalog {
+			s.ownedCatalog = key
+		} else {
+			callback = nil
+		}
+	}
+	s.mu.Unlock()
+	if callback != nil {
+		callback()
+	}
 	notify := s.clientNotifier()
 	if notify == nil {
 		slog.Warn("local inference: no client notifier registered for state change", localInferenceDownloadsLogAttrs(state.Downloads)...)
@@ -708,4 +732,11 @@ func cleanModelsDirectory(dir string) string {
 		dir = abs
 	}
 	return filepath.Clean(dir)
+}
+
+// SetOwnedCatalogNotifier installs the elected driver's model-list observer.
+func (s *Server) SetOwnedCatalogNotifier(f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ownedCatalogChanged = f
 }

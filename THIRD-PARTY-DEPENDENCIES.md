@@ -3,9 +3,9 @@
 Generated from the patched Syft SBOM and evaluated by Grant against `grant.yaml`.
 
 - Grant result: `compliant`
-- SBOM package records: `1898`
-- Grant packages evaluated: `1695`
-- Allowed: `1695`
+- SBOM package records: `1915`
+- Grant packages evaluated: `1711`
+- Allowed: `1711`
 - Denied: `0`
 - Ignored: `0`
 - Unlicensed: `0`
@@ -1320,6 +1320,9 @@ The table preserves every unique ecosystem, package, and version record from the
 | rust-crate | android_system_properties | 0.1.5 | MIT |
 | rust-crate | anyhow | 1.0.102 | MIT |
 | rust-crate | arbitrary | 1.4.2 | MIT |
+| rust-crate | asn1-rs | 0.7.2 | MIT |
+| rust-crate | asn1-rs-derive | 0.6.0 | MIT |
+| rust-crate | asn1-rs-impl | 0.2.0 | MIT |
 | rust-crate | async-broadcast | 0.7.2 | MIT |
 | rust-crate | async-channel | 2.5.0 | Apache-2.0 |
 | rust-crate | async-executor | 1.14.0 | Apache-2.0 |
@@ -1385,7 +1388,9 @@ The table preserves every unique ecosystem, package, and version record from the
 | rust-crate | darling | 0.23.0 | MIT |
 | rust-crate | darling_core | 0.23.0 | MIT |
 | rust-crate | darling_macro | 0.23.0 | MIT |
+| rust-crate | data-encoding | 2.11.1 | MIT |
 | rust-crate | dbus | 0.9.11 | Apache-2.0 |
+| rust-crate | der-parser | 10.0.0 | MIT |
 | rust-crate | deranged | 0.5.8 | MIT |
 | rust-crate | derive_arbitrary | 1.4.2 | MIT |
 | rust-crate | derive_more | 2.1.1 | MIT |
@@ -1536,6 +1541,7 @@ The table preserves every unique ecosystem, package, and version record from the
 | rust-crate | memchr | 2.8.0 | Unlicense |
 | rust-crate | memoffset | 0.9.1 | MIT |
 | rust-crate | mime | 0.3.17 | MIT |
+| rust-crate | minimal-lexical | 0.2.1 | MIT |
 | rust-crate | minisign-verify | 0.2.5 | MIT |
 | rust-crate | miniz_oxide | 0.8.9 | MIT |
 | rust-crate | mio | 1.2.0 | MIT |
@@ -1546,10 +1552,13 @@ The table preserves every unique ecosystem, package, and version record from the
 | rust-crate | ndk-sys | 0.6.0+11769913 | MIT |
 | rust-crate | new_debug_unreachable | 1.0.6 | MIT |
 | rust-crate | nix | 0.28.0 | MIT |
+| rust-crate | nom | 7.1.3 | MIT |
 | rust-crate | notify | 8.2.0 | CC0-1.0 |
 | rust-crate | notify-rust | 4.17.0 | MIT |
 | rust-crate | notify-types | 2.1.0 | MIT |
+| rust-crate | num-bigint | 0.4.8 | MIT |
 | rust-crate | num-conv | 0.2.1 | MIT |
+| rust-crate | num-integer | 0.1.47 | MIT |
 | rust-crate | num-traits | 0.2.19 | MIT |
 | rust-crate | num_enum | 0.7.6 | BSD-3-Clause |
 | rust-crate | num_enum_derive | 0.7.6 | BSD-3-Clause |
@@ -1573,6 +1582,7 @@ The table preserves every unique ecosystem, package, and version record from the
 | rust-crate | objc2-ui-kit | 0.3.2 | Zlib |
 | rust-crate | objc2-user-notifications | 0.3.2 | Zlib |
 | rust-crate | objc2-web-kit | 0.3.2 | Zlib |
+| rust-crate | oid-registry | 0.8.1 | MIT |
 | rust-crate | once_cell | 1.21.4 | MIT |
 | rust-crate | opaque-debug | 0.3.1 | MIT |
 | rust-crate | open | 5.3.4 | MIT |
@@ -1639,6 +1649,7 @@ The table preserves every unique ecosystem, package, and version record from the
 | rust-crate | rfd | 0.16.0 | MIT |
 | rust-crate | rustc-hash | 2.1.2 | Apache-2.0 |
 | rust-crate | rustc_version | 0.4.1 | MIT |
+| rust-crate | rusticata-macros | 4.1.0 | MIT |
 | rust-crate | rustix | 1.1.4 | Apache-2.0 |
 | rust-crate | rustls-pki-types | 1.15.0 | MIT |
 | rust-crate | rustversion | 1.0.22 | MIT |
@@ -1668,6 +1679,7 @@ The table preserves every unique ecosystem, package, and version record from the
 | rust-crate | serialize-to-javascript | 0.1.2 | MIT |
 | rust-crate | serialize-to-javascript-impl | 0.1.2 | MIT |
 | rust-crate | servo_arc | 0.4.3 | MIT |
+| rust-crate | sha1 | 0.10.7 | MIT |
 | rust-crate | sha2 | 0.10.9 | MIT |
 | rust-crate | shared_child | 1.1.1 | MIT |
 | rust-crate | shared_library | 0.1.9 | Apache-2.0 |
@@ -1692,6 +1704,7 @@ The table preserves every unique ecosystem, package, and version record from the
 | rust-crate | swift-rs | 1.0.7 | MIT |
 | rust-crate | syn | 1.0.109 | MIT |
 | rust-crate | syn | 2.0.117 | MIT |
+| rust-crate | syn | 3.0.10 | MIT |
 | rust-crate | sync_wrapper | 1.0.2 | Apache-2.0 |
 | rust-crate | synstructure | 0.13.2 | MIT |
 | rust-crate | system-deps | 6.2.2 | MIT |
@@ -1732,7 +1745,9 @@ The table preserves every unique ecosystem, package, and version record from the
 | rust-crate | tinyvec | 1.11.0 | Zlib |
 | rust-crate | tinyvec_macros | 0.1.1 | MIT |
 | rust-crate | tokio | 1.52.3 | MIT |
+| rust-crate | tokio-macros | 2.7.2 | MIT |
 | rust-crate | tokio-native-tls | 0.3.1 | MIT |
+| rust-crate | tokio-tungstenite | 0.29.0 | MIT |
 | rust-crate | tokio-util | 0.7.18 | MIT |
 | rust-crate | toml | 0.8.2 | MIT |
 | rust-crate | toml | 0.9.12+spec-1.1.0 | MIT |
@@ -1754,6 +1769,7 @@ The table preserves every unique ecosystem, package, and version record from the
 | rust-crate | tracing-core | 0.1.36 | MIT |
 | rust-crate | tray-icon | 0.23.1 | MIT |
 | rust-crate | try-lock | 0.2.5 | MIT |
+| rust-crate | tungstenite | 0.29.0 | MIT |
 | rust-crate | typeid | 1.0.3 | MIT |
 | rust-crate | typenum | 1.20.0 | MIT |
 | rust-crate | uds_windows | 1.2.1 | MIT |
@@ -1866,6 +1882,7 @@ The table preserves every unique ecosystem, package, and version record from the
 | rust-crate | wry | 0.55.1 | Apache-2.0 |
 | rust-crate | x11 | 2.21.0 | MIT |
 | rust-crate | x11-dl | 2.21.0 | MIT |
+| rust-crate | x509-parser | 0.18.1 | MIT |
 | rust-crate | xattr | 1.6.1 | MIT |
 | rust-crate | xcap | 0.3.3 | Apache-2.0 |
 | rust-crate | xcb | 1.7.0 | MIT |

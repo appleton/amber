@@ -5,44 +5,36 @@ import "encoding/json"
 const acpNavMethodPrefix = "camber/acpNav/"
 
 const (
-	ACPNavListMethod                       = acpNavMethodPrefix + "list"
-	ACPNavCreateChatMethod                 = acpNavMethodPrefix + "createChat"
-	ACPNavUpsertProjectMethod              = acpNavMethodPrefix + "upsertProject"
-	ACPNavRenameProjectMethod              = acpNavMethodPrefix + "renameProject"
-	ACPNavSetProjectCollapsedMethod        = acpNavMethodPrefix + "setProjectCollapsed"
-	ACPNavReorderProjectsMethod            = acpNavMethodPrefix + "reorderProjects"
-	ACPNavReorderWorktreesMethod           = acpNavMethodPrefix + "reorderWorktrees"
-	ACPNavGetProjectSettingsMethod         = acpNavMethodPrefix + "getProjectSettings"
-	ACPNavSetProjectSettingsMethod         = acpNavMethodPrefix + "setProjectSettings"
-	ACPNavPrepareWorktreeMethod            = acpNavMethodPrefix + "prepareWorktree"
-	ACPNavReleasePreparedWorktreeMethod    = acpNavMethodPrefix + "releasePreparedWorktree"
-	ACPNavCreateWorktreeMethod             = acpNavMethodPrefix + "createWorktree"
-	ACPNavRemoveProjectMethod              = acpNavMethodPrefix + "removeProject"
-	ACPNavRemoveWorktreeMethod             = acpNavMethodPrefix + "removeWorktree"
-	ACPNavRenameConversationMethod         = acpNavMethodPrefix + "renameConversation"
-	ACPNavUpsertConversationMethod         = acpNavMethodPrefix + "upsertConversation"
-	ACPNavPrepareConversationHandoffMethod = acpNavMethodPrefix + "prepareConversationHandoff"
-	ACPNavAbortConversationHandoffMethod   = acpNavMethodPrefix + "abortConversationHandoff"
-	ACPNavGetConversationHistoryMethod     = acpNavMethodPrefix + "getConversationHistory"
-	ACPNavRestoreConversationMethod        = acpNavMethodPrefix + "restoreConversation"
-	ACPNavArchiveConversationMethod        = acpNavMethodPrefix + "archiveConversation"
-	ACPNavDeleteConversationMethod         = acpNavMethodPrefix + "deleteConversation"
-	ACPNavListAgentServersMethod           = acpNavMethodPrefix + "listAgentServers"
-	ACPNavCheckAgentRuntimesMethod         = acpNavMethodPrefix + "checkAgentRuntimes"
-	ACPNavInstallAgentServerMethod         = acpNavMethodPrefix + "installAgentServer"
-	ACPNavSetAgentServersMethod            = acpNavMethodPrefix + "setAgentServers"
-	ACPNavGetConfigCacheMethod             = acpNavMethodPrefix + "getConfigCache"
-	ACPNavUpsertConfigCacheMethod          = acpNavMethodPrefix + "upsertConfigCache"
-	ACPNavSetConversationViewStateMethod   = acpNavMethodPrefix + "setConversationViewState"
-	ACPNavGetFileOpenerMethod              = acpNavMethodPrefix + "getFileOpener"
-	ACPNavSetFileOpenerMethod              = acpNavMethodPrefix + "setFileOpener"
-	ACPNavGetKeybindingsMethod             = acpNavMethodPrefix + "getKeybindings"
-	ACPNavSetKeybindingsMethod             = acpNavMethodPrefix + "setKeybindings"
-	ACPNavGetGithubColorModeMethod         = acpNavMethodPrefix + "getGithubColorMode"
-	ACPNavSetGithubColorModeMethod         = acpNavMethodPrefix + "setGithubColorMode"
-	ACPNavGetWorktreeBranchPrefixMethod    = acpNavMethodPrefix + "getWorktreeBranchPrefix"
-	ACPNavSetWorktreeBranchPrefixMethod    = acpNavMethodPrefix + "setWorktreeBranchPrefix"
-	ACPNavDidChangeMethod                  = acpNavMethodPrefix + "didChange"
+	ACPNavListMethod                    = acpNavMethodPrefix + "list"
+	ACPNavCreateChatMethod              = acpNavMethodPrefix + "createChat"
+	ACPNavUpsertProjectMethod           = acpNavMethodPrefix + "upsertProject"
+	ACPNavRenameProjectMethod           = acpNavMethodPrefix + "renameProject"
+	ACPNavSetProjectCollapsedMethod     = acpNavMethodPrefix + "setProjectCollapsed"
+	ACPNavReorderProjectsMethod         = acpNavMethodPrefix + "reorderProjects"
+	ACPNavReorderWorktreesMethod        = acpNavMethodPrefix + "reorderWorktrees"
+	ACPNavGetProjectSettingsMethod      = acpNavMethodPrefix + "getProjectSettings"
+	ACPNavSetProjectSettingsMethod      = acpNavMethodPrefix + "setProjectSettings"
+	ACPNavPrepareWorktreeMethod         = acpNavMethodPrefix + "prepareWorktree"
+	ACPNavReleasePreparedWorktreeMethod = acpNavMethodPrefix + "releasePreparedWorktree"
+	ACPNavCreateWorktreeMethod          = acpNavMethodPrefix + "createWorktree"
+	ACPNavRemoveProjectMethod           = acpNavMethodPrefix + "removeProject"
+	ACPNavRemoveWorktreeMethod          = acpNavMethodPrefix + "removeWorktree"
+	ACPNavUpsertConversationMethod      = acpNavMethodPrefix + "upsertConversation"
+	ACPNavGetConversationHistoryMethod  = acpNavMethodPrefix + "getConversationHistory"
+	ACPNavListAgentServersMethod        = acpNavMethodPrefix + "listAgentServers"
+	ACPNavCheckAgentRuntimesMethod      = acpNavMethodPrefix + "checkAgentRuntimes"
+	ACPNavInstallAgentServerMethod      = acpNavMethodPrefix + "installAgentServer"
+	ACPNavSetAgentServersMethod         = acpNavMethodPrefix + "setAgentServers"
+	ACPNavGetConfigCacheMethod          = acpNavMethodPrefix + "getConfigCache"
+	ACPNavGetFileOpenerMethod           = acpNavMethodPrefix + "getFileOpener"
+	ACPNavSetFileOpenerMethod           = acpNavMethodPrefix + "setFileOpener"
+	ACPNavGetKeybindingsMethod          = acpNavMethodPrefix + "getKeybindings"
+	ACPNavSetKeybindingsMethod          = acpNavMethodPrefix + "setKeybindings"
+	ACPNavGetGithubColorModeMethod      = acpNavMethodPrefix + "getGithubColorMode"
+	ACPNavSetGithubColorModeMethod      = acpNavMethodPrefix + "setGithubColorMode"
+	ACPNavGetWorktreeBranchPrefixMethod = acpNavMethodPrefix + "getWorktreeBranchPrefix"
+	ACPNavSetWorktreeBranchPrefixMethod = acpNavMethodPrefix + "setWorktreeBranchPrefix"
+	ACPNavDidChangeMethod               = acpNavMethodPrefix + "didChange"
 )
 
 type ACPNavProject struct {
@@ -259,10 +251,6 @@ type ACPNavPrepareConversationHandoffParams struct {
 	CreatedAt         string          `json:"createdAt"`
 }
 
-type ACPNavAbortConversationHandoffParams struct {
-	HandoffID string `json:"handoffId"`
-}
-
 type ACPNavGetConversationHistoryParams struct {
 	ConversationID string `json:"conversationId"`
 }
@@ -336,17 +324,6 @@ type ACPNavUpsertConfigCacheParams struct {
 	AvailableCommands  json.RawMessage `json:"availableCommands"`
 	PromptCapabilities json.RawMessage `json:"promptCapabilities,omitempty"`
 	AgentInfo          json.RawMessage `json:"agentInfo,omitempty"`
-}
-
-type ACPNavSetConversationViewStateParams struct {
-	AgentServer string `json:"agentServer"`
-	SessionID   string `json:"sessionId"`
-	Active      bool   `json:"active"`
-	// Reset drops every view-state entry this client connection reported
-	// before applying the update. Surfaces whose view resets without a
-	// disconnect (a desktop webview reload) send it on their first report so
-	// sessions left open before the reload stop counting as watched.
-	Reset bool `json:"reset,omitempty"`
 }
 
 type ACPNavGetFileOpenerParams struct{}

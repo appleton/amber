@@ -1,0 +1,6 @@
+/* Both the sidebar and the pane insert the retained viewport immediately
+     before this scroller. Keep live layout measurable during restoration,
+     and hand paint back in the same DOM update that removes the snapshot. */
+[data-viewport-preview] + [data-chat-transcript-scroller] {
+  opacity: 0;
+}

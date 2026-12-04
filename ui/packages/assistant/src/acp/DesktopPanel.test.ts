@@ -311,31 +311,34 @@ describe("DesktopPanel integration", () => {
     expect(hostMessageSender).toHaveBeenCalledWith("writeToClipboard", ["session-to-copy"]);
   });
 
-  it("lands directly in a standalone chat on desktop when there are no projects", async () => {
-    const repositories = new TestRepositories();
+  it.each([false, true])(
+    "seeds a managed launch chat without projects (remote=%s)",
+    async (isRemote) => {
+      const repositories = new TestRepositories();
 
-    await renderDesktopPanel({
-      repositories,
-      initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp" }),
-    });
+      await renderDesktopPanel({
+        repositories,
+        initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp", isRemote }),
+      });
 
-    // No projects: instead of a "get started" page, the user lands in a ready-to-type chat
-    // seeded in an isolated chat working directory.
-    await waitFor(() =>
-      expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
-        "/state/camber/chat",
-        "poolside",
-        expect.stringMatching(/^conversation:/),
-        { isChat: true },
-      ),
-    );
-    expect(await screen.findByRole("button", { name: "Submit" })).toBeInTheDocument();
-    expect(screen.queryByText("Get Started")).toBeNull();
-    // With only the built-in Camber agent configured, the set-up-agent nudge shows.
-    expect(screen.getByRole("button", { name: "Set up another agent" })).toBeInTheDocument();
-    // Draft chat is not persisted to the sidebar until the first message is sent.
-    expect(repositories.acpConversationRepo.createPendingConversation).not.toHaveBeenCalled();
-  });
+      // No projects: instead of a "get started" page, the user lands in a ready-to-type chat
+      // seeded in an isolated chat working directory.
+      await waitFor(() =>
+        expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
+          "/state/camber/chat",
+          "poolside",
+          expect.stringMatching(/^conversation:/),
+          { isChat: true },
+        ),
+      );
+      expect(await screen.findByRole("button", { name: "Submit" })).toBeInTheDocument();
+      expect(screen.queryByText("Get Started")).toBeNull();
+      // With only the built-in Camber agent configured, the set-up-agent nudge shows.
+      expect(screen.getByRole("button", { name: "Set up another agent" })).toBeInTheDocument();
+      // Draft chat is not persisted to the sidebar until the first message is sent.
+      expect(repositories.acpConversationRepo.createPendingConversation).not.toHaveBeenCalled();
+    },
+  );
 
   it("hides the set-up-agent action once more than one extra agent is configured", async () => {
     const repositories = new TestRepositories();
@@ -1399,7 +1402,6 @@ Workspace: \`/tmp/project-a\`
     expect(
       within(dialog).queryByRole("option", { name: /^Matching archived conversation/ }),
     ).toBeNull();
-    expect(repositories.acpConversationRepo.archivedConversations).not.toHaveBeenCalled();
 
     await fireEvent.input(input, { target: { value: "Matching" } });
 
@@ -1409,7 +1411,6 @@ Workspace: \`/tmp/project-a\`
     expect(
       within(dialog).queryByRole("option", { name: /^Matching archived conversation/ }),
     ).toBeNull();
-    expect(repositories.acpConversationRepo.archivedConversations).not.toHaveBeenCalled();
   });
 
   it("shows desktop new-tab actions in the command search", async () => {
@@ -1534,6 +1535,107 @@ Workspace: \`/tmp/project-a\`
     window.dispatchEvent(new CustomEvent("camber:desktop-select-next-tab"));
 
     await waitFor(() => expect(terminalInput).toHaveFocus());
+  });
+
+  it.each(["composer", "terminal"] as const)(
+    "restores the %s on sidebar return and window refocus with a visible terminal",
+    async (target) => {
+      hostMessageSender.mockImplementation(async (method: string) => {
+        if (method === "createAssistantTerminal") {
+          return {
+            id: "return-terminal",
+            title: "zsh",
+            cwd: "/tmp/project-a",
+            worktreePath: "/tmp/project-a",
+            createdAt: new Date().toISOString(),
+          };
+        }
+      });
+      const repositories = new TestRepositories({
+        projects: [project("/tmp/project-a")],
+        conversations: [
+          conversationSummary("first", "/tmp/project-a", "First conversation"),
+          conversationSummary("second", "/tmp/project-a", "Second conversation"),
+        ],
+      });
+      await renderDesktopPanel({
+        repositories,
+        initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp/project-a" }),
+      });
+      const composer = () => screen.getByRole("textbox", { name: "Prompt" });
+      const terminal = () => document.querySelector<HTMLTextAreaElement>(".xterm-helper-textarea");
+      const input = () => (target === "composer" ? composer() : terminal());
+
+      await fireEvent.click(await screen.findByText("First conversation"));
+      await waitFor(() =>
+        expect(screen.getByTestId("prompt-session-key")).toHaveTextContent("first"),
+      );
+      await fireEvent.click(screen.getByRole("button", { name: "Show panel" }));
+      await waitFor(() => expect(terminal()).toHaveFocus());
+
+      const originalInput = input()!;
+      originalInput.focus();
+      await fireEvent.input(originalInput, { data: "a", inputType: "insertText" });
+      await fireEvent.click(screen.getByText("Second conversation"));
+      await waitFor(() =>
+        expect(screen.getByTestId("prompt-session-key")).toHaveTextContent("second"),
+      );
+      expect(terminal()).toBeNull();
+
+      await fireEvent.click(screen.getByText("First conversation"));
+      await waitFor(() => {
+        expect(terminal()).toBeInTheDocument();
+        expect(input()).toHaveFocus();
+      });
+
+      appState.update((current) => ({ ...current, isEditorFocused: false }));
+      input()!.blur();
+      await tick();
+      expect(document.body).toHaveFocus();
+      appState.update((current) => ({ ...current, isEditorFocused: true }));
+
+      await waitFor(() => expect(input()).toHaveFocus());
+    },
+  );
+
+  it("keeps the composer focused when a terminal finishes opening after the user switches back", async () => {
+    let finish!: (terminal: object) => void;
+    const terminalReady = new Promise((resolve) => (finish = resolve));
+    hostMessageSender.mockImplementation(async (method: string) => {
+      if (method === "createAssistantTerminal") return await terminalReady;
+    });
+    const repositories = new TestRepositories({ projects: [project("/tmp/project-a")] });
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp/project-a" }),
+    });
+
+    await screen.findByRole("textbox", { name: "Prompt" });
+    window.dispatchEvent(
+      new CustomEvent("camber:desktop-new-tab", { detail: { kind: "terminal" } }),
+    );
+    await screen.findByRole("tab", { name: "Terminal" });
+    await fireEvent.click(screen.getByRole("tab", { name: /^Chatting with/ }));
+    const composer = screen.getByRole("textbox", { name: "Prompt" });
+    await waitFor(() => expect(composer).toHaveFocus());
+
+    finish({
+      id: "late-terminal",
+      title: "zsh",
+      cwd: "/tmp/project-a",
+      worktreePath: "/tmp/project-a",
+      createdAt: new Date().toISOString(),
+    });
+    await screen.findByRole("tab", { name: "/tmp/project-a" });
+    expect(composer).toHaveFocus();
+
+    await fireEvent.click(screen.getByRole("tab", { name: "/tmp/project-a" }));
+    const terminal = () => document.querySelector(".xterm-helper-textarea");
+    await waitFor(() => expect(terminal()).toHaveFocus());
+    await fireEvent.click(screen.getByRole("tab", { name: /^Chatting with/ }));
+    await waitFor(() => expect(composer).toHaveFocus());
+    await fireEvent.click(screen.getByRole("tab", { name: "/tmp/project-a" }));
+    await waitFor(() => expect(terminal()).toHaveFocus());
   });
 
   it("shows a worktree setup terminal without taking focus from the prompt", async () => {
@@ -1933,10 +2035,9 @@ Workspace: \`/tmp/project-a\`
     expect(repositories.acpRepo.loadSessionRecord).toHaveBeenCalledWith(
       "s-archived",
       "/tmp/restored-project",
-      [],
       expect.objectContaining({ id: "s-archived" }),
       "poolside",
-      { fallbackCwds: [], readOnlyInspection: true },
+      { readOnlyInspection: true },
     );
   });
 
@@ -2261,11 +2362,9 @@ Workspace: \`/tmp/project-a\`
     expect(repositories.acpRepo.loadSessionRecord).toHaveBeenCalledWith(
       "s-archived",
       "/tmp/restored-project",
-      [],
       expect.objectContaining({ id: "s-archived", readOnly: true }),
       "poolside",
       {
-        fallbackCwds: expect.arrayContaining(["/tmp/restored-project"]),
         readOnlyInspection: true,
       },
     );
@@ -2450,10 +2549,9 @@ Workspace: \`/tmp/project-a\`
     expect(repositories.acpRepo.loadSessionRecord).toHaveBeenCalledWith(
       "s-active",
       "/tmp/project-a",
-      [],
       expect.objectContaining({ id: "s-active" }),
       "poolside",
-      { fallbackCwds: [], readOnlyInspection: true },
+      { readOnlyInspection: true },
     );
     const previewDialog = await screen.findByRole("dialog", { name: "Active conversation" });
     expect(within(previewDialog).queryByRole("button", { name: "Restore" })).toBeNull();
@@ -3712,7 +3810,6 @@ class TestRepositories {
     this.acpProjectRepo = makeProjectRepo(projects);
     this.acpConversationRepo = makeConversationRepo(conversations, {
       restoreConversation,
-      archivedConversations: localHistory,
     });
     this.acpLocalHistoryRepo = makeLocalHistoryRepo(localHistory);
     this.githubBranches = githubBranches;
@@ -3778,7 +3875,7 @@ class TestRepositories {
     this.acpConversationStatusRepo = setACPConversationStatusContext(
       this.notificationRepo.publicAPI(),
     );
-    this.elicitation = setElicitationContext(this.acpConversationStatusRepo.publicAPI());
+    this.elicitation = setElicitationContext();
     return this as unknown as Repositories;
   }
 
@@ -3819,7 +3916,6 @@ function makeSessionRepo(sessions: Map<string, any>) {
       nonSessionErrorFor: vi.fn(() => null),
       ensureConfigProbe: vi.fn().mockResolvedValue(undefined),
       setConnectionPool: vi.fn(),
-      setHelperApiClient: vi.fn(),
     },
     getSessionByConversationId: vi.fn((conversationId: string | null | undefined) =>
       conversationId ? (sessions.get(conversationId) ?? null) : null,
@@ -3852,13 +3948,7 @@ function makeSessionRepo(sessions: Map<string, any>) {
       },
     ),
     loadSessionRecord: vi.fn(
-      (
-        sessionId: string,
-        cwd: string,
-        _workspaces: unknown[] = [],
-        _conversationId?: string,
-        agentServer = "poolside",
-      ) => {
+      (sessionId: string, cwd: string, _conversationId?: string, agentServer = "poolside") => {
         const session = makeSession({
           conversationId: sessionId,
           sessionId,
@@ -3938,8 +4028,7 @@ function makeSession({
     retryAfterError: vi.fn().mockResolvedValue(undefined),
     setConfigOption: vi.fn().mockResolvedValue(undefined),
     togglePlanMode: vi.fn().mockResolvedValue(undefined),
-    serialize: (operation: (generation: number) => Promise<string | null>) => operation(0),
-    sendCore: vi.fn().mockResolvedValue(null),
+    send: vi.fn().mockResolvedValue(null),
   };
 }
 
@@ -3999,10 +4088,8 @@ function makeConversationRepo(
   conversations: ACPConversationSummary[],
   {
     restoreConversation,
-    archivedConversations = [],
   }: {
     restoreConversation?: ReturnType<typeof vi.fn>;
-    archivedConversations?: ACPConversationSummary[];
   } = {},
 ) {
   const writer = new ACPConversationRepositoryWriter();
@@ -4025,7 +4112,6 @@ function makeConversationRepo(
       return session;
     });
   repo.archiveSession = vi.fn().mockResolvedValue(undefined);
-  repo.archivedConversations = vi.fn().mockResolvedValue(archivedConversations);
   repo.deleteSession = vi.fn().mockResolvedValue(undefined);
   return repo;
 }
@@ -4043,6 +4129,7 @@ function state({
   workspaces = [],
   defaultCwd,
   homeDirectory,
+  isRemote = false,
   isEditorFocused = true,
   desktopInstance,
 }: {
@@ -4050,6 +4137,7 @@ function state({
   workspaces?: { path: string; name: string; index: number }[];
   defaultCwd: string;
   homeDirectory?: string;
+  isRemote?: boolean;
   isEditorFocused?: boolean;
   desktopInstance?: DesktopInstanceInfo;
 }) {
@@ -4064,6 +4152,7 @@ function state({
       ...base.environment,
       assistantEnv: "test" as const,
       assistantHost,
+      isRemote,
       desktopInstance,
       capabilities: {
         ...base.environment.capabilities,

@@ -1,31 +1,24 @@
 import type { SessionId } from "@agentclientprotocol/sdk";
-import { camberAcpApprovalsRespond, type ACPApproval } from "@camber/helperapi";
-import type { ACPElicitationOutput, ACPElicitationParams } from "@camber/helperapi/schemas";
-import { find } from "lodash";
-import type { ACPConversationStatusRepository } from "../acp";
+import type {
+  ACPElicitationOutput,
+  ACPElicitationParams,
+  ConversationPendingApproval,
+} from "@camber/helperapi/schemas";
+import { normalizeAgentServerName, ownedApprovalId, type OwnedOverview } from "../acp";
 import type { FieldValue } from "./types";
 
 interface PendingElicitation {
   request: ACPElicitationParams;
-  /** Legacy (host-RPC-delivered) elicitations resolve a local promise. */
+  /** Local forms in preview and test fixtures resolve a promise. */
   resolve?: (response: ACPElicitationOutput) => void;
-  /**
-   * Store-backed elicitations (reconciled from the helper's approval store)
-   * answer through camber/acp/approvals/respond instead; removal arrives
-   * with the next didChange push.
-   */
-  approval?: { agentServer: string; sessionId: string; kind: "elicitation"; id: string };
+  owned?: {
+    card: ConversationPendingApproval;
+    overview: Pick<OwnedOverview, "respond" | "approvalHidden">;
+  };
 }
 export class ElicitationRepository {
-  private conversationStatus: ACPConversationStatusRepository;
-
-  constructor(conversationStatus: ACPConversationStatusRepository) {
-    this.conversationStatus = conversationStatus;
-  }
-
   // Map of elicitationId -> pending elicitation awaiting user response
   private pendingByElicitationId = $state<Map<string, PendingElicitation>>(new Map());
-  private approvalsRevision = 0;
 
   /**
    * Answers typed into a form that has not been resolved yet, by elicitation
@@ -52,13 +45,14 @@ export class ElicitationRepository {
   /**
    * First pending elicitation shown in a given chat. Entries tagged with a
    * session belong to that chat only; unattributed entries (no sessionId,
-   * e.g. legacy hosts) cannot be routed to one chat, so every chat shows them.
+   * e.g. local previews) cannot be routed to one chat, so every chat shows them.
    */
   firstPendingForChat(
     sessionId: SessionId | null,
     agentServer: string | null,
   ): ACPElicitationParams | undefined {
-    for (const { request } of this.pendingByElicitationId.values()) {
+    for (const { request, owned } of this.pendingByElicitationId.values()) {
+      if (owned?.overview.approvalHidden(request.elicitationId)) continue;
       if (visibleInChat(request, sessionId, agentServer)) return request;
     }
     return undefined;
@@ -69,13 +63,6 @@ export class ElicitationRepository {
   }
 
   register(request: ACPElicitationParams): Promise<ACPElicitationOutput> {
-    if (request.sessionId != null && request.agentServer != null) {
-      this.conversationStatus.markWaitingForUser({
-        type: "elicitation",
-        sessionId: request.sessionId as SessionId,
-        agentServer: request.agentServer,
-      });
-    }
     return new Promise<ACPElicitationOutput>((resolve) => {
       const next = new Map(this.pendingByElicitationId);
       next.set(request.elicitationId, { request, resolve });
@@ -93,11 +80,14 @@ export class ElicitationRepository {
 
   /** Declines the elicitations a given chat shows (see firstPendingForChat). */
   declineAllForChat(sessionId: SessionId | null, agentServer: string | null) {
-    for (const [elicitationId, entry] of Array.from(this.pendingByElicitationId)) {
+    const replies: Promise<void>[] = [];
+    for (const [elicitationId, entry] of this.pendingByElicitationId) {
       if (visibleInChat(entry.request, sessionId, agentServer)) {
-        this.resolve(elicitationId, { action: "decline" });
+        const reply = this.resolve(elicitationId, { action: "decline" });
+        if (reply) replies.push(reply);
       }
     }
+    if (replies.length) return Promise.all(replies);
   }
 
   cancel(elicitationId: string) {
@@ -105,71 +95,38 @@ export class ElicitationRepository {
   }
 
   isElicitationPending(elicitationId: string): boolean {
-    return this.pendingByElicitationId.has(elicitationId);
+    const entry = this.pendingByElicitationId.get(elicitationId);
+    return entry !== undefined && !entry.owned?.overview.approvalHidden(elicitationId);
   }
 
-  hasPendingForSession(sessionId: SessionId, agentServer: string): boolean {
-    return (
-      find(
-        Array.from(this.pendingByElicitationId.values()),
-        ({ request }) => request.sessionId === sessionId && request.agentServer === agentServer,
-      ) != null
-    );
-  }
-
-  /**
-   * Reconcile helper-pushed elicitation approvals: the pending map's
-   * store-backed entries are fully replaced on every push, so an elicitation
-   * answered on any surface disappears here too, and reconnect re-delivery is
-   * idempotent. Legacy promise-backed entries are preserved.
-   */
-  reconcileApprovals(pending: ACPApproval[]): void {
-    this.approvalsRevision++;
+  reconcileOwnedApprovals(
+    pending: readonly ConversationPendingApproval[],
+    overview: Pick<OwnedOverview, "respond" | "approvalHidden">,
+  ): void {
     const next = new Map<string, PendingElicitation>();
     for (const [id, entry] of this.pendingByElicitationId) {
-      if (!entry.approval) next.set(id, entry);
+      if (!entry.owned) next.set(id, entry);
     }
-    for (const approval of pending) {
-      if (approval.kind !== "elicitation" || !approval.elicitation) continue;
-      const existing = this.pendingByElicitationId.get(approval.id);
-      if (existing?.approval) {
-        next.set(approval.id, existing);
-        continue;
-      }
-      const request = {
-        ...approval.elicitation,
-        sessionId: approval.sessionId,
-        agentServer: approval.agentServer,
-      } as ACPElicitationParams;
-      next.set(approval.id, {
-        request,
-        approval: {
-          agentServer: approval.agentServer,
-          sessionId: approval.sessionId,
-          kind: "elicitation",
-          id: approval.id,
+    for (const card of pending) {
+      const { approval } = card;
+      if (approval.kind !== "elicitation" || approval.elicitation?.mode !== "form") continue;
+      const id = ownedApprovalId(card);
+      const existing = this.pendingByElicitationId.get(id);
+      next.set(
+        id,
+        existing ?? {
+          owned: { card, overview },
+          request: {
+            ...approval.elicitation,
+            elicitationId: id,
+            sessionId: approval.sessionId,
+            agentServer: normalizeAgentServerName(approval.agentServer),
+          },
         },
-      });
-      if (approval.sessionId) {
-        this.conversationStatus.markWaitingForUser({
-          type: "elicitation",
-          sessionId: approval.sessionId as SessionId,
-          agentServer: approval.agentServer,
-        });
-      }
+      );
     }
-    // Clear waiting status for store-backed entries that vanished. Their
-    // drafts go too: the helper no longer holds the request, so it was
-    // answered — here or on another surface — and will not be asked again.
     for (const [id, entry] of this.pendingByElicitationId) {
-      if (!entry.approval || next.has(id)) continue;
-      this.draftsByElicitationId.delete(id);
-      if (entry.request.sessionId != null && entry.request.agentServer != null) {
-        this.conversationStatus.clearWaitingForUser(
-          entry.request.sessionId as SessionId,
-          entry.request.agentServer,
-        );
-      }
+      if (entry.owned && !next.has(id)) this.draftsByElicitationId.delete(id);
     }
     if (!sameEntries(this.pendingByElicitationId, next)) {
       this.pendingByElicitationId = next;
@@ -179,67 +136,18 @@ export class ElicitationRepository {
   private resolve(elicitationId: string, response: ACPElicitationOutput) {
     const entry = this.pendingByElicitationId.get(elicitationId);
     if (!entry) return;
-    if (entry.approval) {
-      // Answer through the helper; the entry is removed optimistically and
-      // authoritative removal arrives with the next didChange push. A losing
-      // race answer reports already_resolved, which lands on the same removal.
-      const approvalsRevision = this.approvalsRevision;
-      void camberAcpApprovalsRespond({
-        ...entry.approval,
-        action: response.action as "accept" | "decline" | "cancel",
-        ...(response.content ? { content: response.content } : {}),
-      })
-        .then(({ outcome }) => {
-          if (outcome === "invalid") {
-            this.restoreStoreBackedEntry(elicitationId, entry, approvalsRevision);
-            return;
-          }
-          // Only now is the removal above authoritative, so only now may the
-          // draft go: the two failure paths put the card back, and it has to
-          // come back with the answers still in it.
-          this.draftsByElicitationId.delete(elicitationId);
+    if (entry.owned) {
+      return entry.owned.overview
+        .respond(entry.owned.card, {
+          action: response.action,
+          ...(response.content ? { content: response.content } : {}),
         })
-        .catch((error) => {
-          console.error("acp: elicitation respond failed", error);
-          this.restoreStoreBackedEntry(elicitationId, entry, approvalsRevision);
-        });
+        .catch(() => console.debug("acp: owned elicitation response failed"));
     }
-    if (entry.request.sessionId != null && entry.request.agentServer != null) {
-      this.conversationStatus.clearWaitingForUser(
-        entry.request.sessionId as SessionId,
-        entry.request.agentServer,
-      );
-    }
-    // A promise-backed entry has no round trip to lose, so its removal is
-    // authoritative immediately; store-backed ones drop their draft in the
-    // response handler above.
-    if (!entry.approval) this.draftsByElicitationId.delete(elicitationId);
+    this.draftsByElicitationId.delete(elicitationId);
     entry.resolve?.(response);
     const next = new Map(this.pendingByElicitationId);
     next.delete(elicitationId);
-    this.pendingByElicitationId = next;
-  }
-
-  private restoreStoreBackedEntry(
-    elicitationId: string,
-    entry: PendingElicitation,
-    approvalsRevision: number,
-  ): void {
-    if (
-      this.approvalsRevision !== approvalsRevision ||
-      this.pendingByElicitationId.has(elicitationId)
-    ) {
-      return;
-    }
-    if (entry.request.sessionId != null && entry.request.agentServer != null) {
-      this.conversationStatus.markWaitingForUser({
-        type: "elicitation",
-        sessionId: entry.request.sessionId as SessionId,
-        agentServer: entry.request.agentServer,
-      });
-    }
-    const next = new Map(this.pendingByElicitationId);
-    next.set(elicitationId, entry);
     this.pendingByElicitationId = next;
   }
 }

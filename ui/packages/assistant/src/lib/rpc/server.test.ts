@@ -8,10 +8,11 @@ import {
 
 describe("client", () => {
   let server: WebviewRPCServer;
+  let conversationStream: Record<keyof NonNullable<WebviewRPCServer["conversationStream"]>, Mock>;
   let addEventListener: Mock;
   let removeEventListener: Mock;
   let send: MockInstance<WebViewRPCResponseSender>;
-  let acpTransport: { receive: Mock };
+  const handleAuthenticateUpdate = vi.fn();
   let localInferenceRepo: { applyDidChange: Mock };
   let assistantTerminals: {
     terminalDidOpen: Mock;
@@ -22,9 +23,17 @@ describe("client", () => {
   };
 
   beforeEach(async () => {
+    conversationStream = {
+      conversationDisconnected: vi.fn(),
+      conversationOverviewDidChange: vi.fn(),
+      conversationDebugDidChange: vi.fn(),
+      conversationAgentDidChange: vi.fn(),
+      conversationDidAppend: vi.fn(),
+      conversationResyncRequired: vi.fn(),
+    };
     addEventListener = vi.fn();
     removeEventListener = vi.fn();
-    acpTransport = { receive: vi.fn() };
+    handleAuthenticateUpdate.mockClear();
     localInferenceRepo = { applyDidChange: vi.fn() };
     assistantTerminals = {
       terminalDidOpen: vi.fn(),
@@ -38,16 +47,16 @@ describe("client", () => {
       { addEventListener, removeEventListener },
       (_command, _payload) => {}, // We intercept calls for the test
       {} as any, // appState
-      {} as any, // elicitationRepo
-      acpTransport as any,
       {} as any, // contextRepo
       assistantTerminals,
-      {} as any,
+      { agents: { handleAuthenticateUpdate } } as any,
       undefined,
       undefined,
       undefined,
       undefined,
       localInferenceRepo as any,
+      undefined,
+      conversationStream,
     );
 
     send = vi.spyOn(server, "sendMessage");
@@ -99,6 +108,45 @@ describe("client", () => {
     it("skips when no handler is configured", async () => {
       await server.route({ data: {} } as MessageEvent<AssistantMessage>);
       expect(send).not.toHaveBeenCalled();
+    });
+
+    it("acknowledges an owned row after application and reports a rejected row", async () => {
+      const delivery = {
+        subscriptionId: "dc1c788a-39f3-4c32-ab95-5599f26afc48",
+        event: {
+          conversationId: "chat",
+          seq: 1,
+          at: "2026-01-01T00:00:00Z",
+          kind: "turnStarted" as const,
+          data: { turnId: "turn" },
+        },
+      };
+      const append = (requestId: string) =>
+        server.route({
+          data: { command: "conversationDidAppend", payload: [delivery], requestId },
+        });
+      conversationStream.conversationDidAppend.mockImplementationOnce(() => {
+        expect(send).not.toHaveBeenCalled();
+      });
+      await append("applied");
+      expect(conversationStream.conversationDidAppend).toHaveBeenCalledWith(delivery);
+      expect(send).toHaveBeenCalledWith("conversationDidAppend", {
+        requestId: "applied",
+        response: undefined,
+      });
+      conversationStream.conversationDidAppend.mockImplementationOnce(() => {
+        throw new Error("stale cursor");
+      });
+      await append("failed");
+      expect(send).toHaveBeenCalledWith("conversationDidAppend", {
+        requestId: "failed",
+        error: expect.objectContaining({ message: "stale cursor" }),
+      });
+      const reset = { subscriptionId: delivery.subscriptionId };
+      await server.route({
+        data: { command: "conversationResyncRequired", requestId: "reload", payload: [reset] },
+      });
+      expect(conversationStream.conversationResyncRequired).toHaveBeenCalledWith(reset);
     });
 
     it("applies local inference notifications to the injected repository", async () => {
@@ -201,8 +249,6 @@ describe("client", () => {
         {} as any,
         {} as any,
         {} as any,
-        {} as any,
-        {} as any,
         undefined,
         undefined,
         { removeProject: async (path: string) => void order.push(`remove:${path}`) } as any,
@@ -221,59 +267,16 @@ describe("client", () => {
       });
     });
 
-    it("delivers an ACP notification batch in order through one RPC request", async () => {
-      const notifications = [
-        { jsonrpc: "2.0", method: "session/update", params: { value: 1 } },
-        { jsonrpc: "2.0", method: "session/update", params: { value: 2 } },
-      ];
-
+    it("routes authentication progress to its agent", async () => {
+      const params = { authUri: "https://example.test/device" };
       await server.route({
         data: {
-          command: "jsonrpcNotifyBatch",
-          payload: [notifications],
-          requestId: "notification-batch-1",
+          command: "jsonrpcNotify",
+          requestId: "auth",
+          payload: [{ agentServer: "test", message: { method: "authenticate/update", params } }],
         },
       });
-
-      expect(acpTransport.receive.mock.calls).toEqual(
-        notifications.map((notification) => [notification]),
-      );
-      expect(send).toHaveBeenCalledWith("jsonrpcNotifyBatch", {
-        requestId: "notification-batch-1",
-        response: { applied: 2 },
-      });
-    });
-
-    it("reports the applied prefix when an ACP notification fails mid-batch", async () => {
-      const notifications = [
-        { jsonrpc: "2.0", method: "session/update", params: { value: 1 } },
-        { jsonrpc: "2.0", method: "session/update", params: { value: 2 } },
-        { jsonrpc: "2.0", method: "session/update", params: { value: 3 } },
-      ];
-      acpTransport.receive
-        .mockImplementationOnce(() => {})
-        .mockImplementationOnce(() => {
-          throw new Error("transport is not initialized");
-        });
-
-      await server.route({
-        data: {
-          command: "jsonrpcNotifyBatch",
-          payload: [notifications],
-          requestId: "notification-batch-partial",
-        },
-      });
-
-      expect(acpTransport.receive.mock.calls).toEqual(
-        notifications.slice(0, 2).map((notification) => [notification]),
-      );
-      expect(send).toHaveBeenCalledWith("jsonrpcNotifyBatch", {
-        requestId: "notification-batch-partial",
-        response: {
-          applied: 1,
-          error: "transport is not initialized",
-        },
-      });
+      expect(handleAuthenticateUpdate).toHaveBeenCalledExactlyOnceWith(params, "test");
     });
   });
 });

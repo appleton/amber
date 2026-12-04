@@ -20,6 +20,7 @@
   }
 
   interface DesktopFileTreeChangedPayload {
+    resync?: boolean;
     changes: DesktopFileTreeChange[];
   }
 
@@ -510,7 +511,7 @@
       const payload = (event as CustomEvent<DesktopFileTreeChangedPayload>).detail;
       if (!fileTreeChangeAffectsRoot(payload, rootPath)) return;
 
-      if (!applyFileTreeChanges(payload)) {
+      if (payload?.resync || !applyFileTreeChanges(payload)) {
         void reloadTree();
       }
       // Reconcile the optimistic watcher-derived statuses with real git

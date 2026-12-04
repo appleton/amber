@@ -124,10 +124,7 @@ export class DesktopRuntime {
       this.#pendingConversationCwd(),
   );
   #currentACPWorkspaceFolders = $derived.by(() =>
-    acpWorkspaceFolders(
-      this.#appStateSnapshot,
-      resolveDesktopWorkspaceRoot(this.#currentConversationCwd, this.#core.acpProjectRepo.projects),
-    ),
+    acpWorkspaceFolders(this.#appStateSnapshot, this.terminalWorktreePath),
   );
   // Desktop project gating: don't auto-create a session until projects have loaded once
   // (#shouldWaitForInitialProject). Once they have, a user with no projects lands directly in a
@@ -389,9 +386,11 @@ export class DesktopRuntime {
       }
     });
 
-    // Focus on selection, without waiting for history. A late history result
+    // DesktopSplitsPane owns focus for desktop layouts. For the standalone
+    // chat, focus on selection without waiting for history. A late result
     // must never steal focus from the search box, another pane or settings.
     $effect(() => {
+      if (this.#isDesktop) return;
       const conversationId = this.#core.activeConversationId;
       if (!conversationId || this.#lastFocusedConversationId === conversationId) return;
       this.#lastFocusedConversationId = conversationId;
@@ -536,8 +535,11 @@ export class DesktopRuntime {
     );
   }
   get terminalWorktreePath() {
+    const session = this.#activeSession;
+    const cwd = this.#appStateSnapshot.environment.isRemote && session?.cwd;
+    if (cwd && session?.isChat) return cwd;
     return resolveDesktopWorkspaceRoot(
-      this.#currentConversationCwd,
+      cwd || this.#currentConversationCwd,
       this.#core.acpProjectRepo.projects,
     );
   }
@@ -550,13 +552,24 @@ export class DesktopRuntime {
   };
 
   handleNewConversation = async (cwd = this.#newConversationDefaultCwd()) => {
+    if (this.#isRemoteChat(cwd)) return await this.handleNewChat();
     return await this.#createNewConversation(cwd);
   };
+
+  #isRemoteChat(cwd: string) {
+    const projects = this.#core.acpProjectRepo.projects;
+    const root = resolveDesktopWorkspaceRoot(cwd, projects);
+    return (
+      this.#appStateSnapshot.environment.isRemote &&
+      !projects.some((project) => project.path === root)
+    );
+  }
 
   // Seeds an ephemeral chat for the no-projects launch. Unlike handleNewChat it does not persist
   // the pending conversation, so an untouched draft never clutters the sidebar (matching the
   // project-scoped bootstrap); the first prompt persists it like any other conversation.
   async #bootstrapLaunchChat() {
+    if (this.#core.acpAgentServers.state.status !== "success") return;
     if (this.#isNavigationLoading) {
       return;
     }
@@ -611,6 +624,8 @@ export class DesktopRuntime {
     if (
       activeSession?.sessionId === null &&
       (activeSession.events?.length ?? 0) === 0 &&
+      (!this.#appStateSnapshot.environment.isRemote ||
+        Boolean(activeSession.isChat) === Boolean(options.isChat)) &&
       cwd === (activeSession.cwd ?? "")
     ) {
       activeSession.requestPromptFocus();
@@ -669,6 +684,7 @@ export class DesktopRuntime {
         cwd,
         agentServer,
         null,
+        ...(this.#isRemoteChat(cwd) ? [{ isChat: true }] : []),
       ).conversationId;
       this.#core.activeConversationId = replacementConversationId;
       this.#onNavigationChange?.();
@@ -735,6 +751,7 @@ export class DesktopRuntime {
   };
 
   handleOpenInIde = () => {
+    if (this.#appStateSnapshot.environment.isRemote) return;
     const path = this.#currentACPWorkspaceFolders[0]?.path ?? this.#currentConversationCwd;
     if (!path) return;
     const openerId = resolveDesktopOpenTargetOpenerId(

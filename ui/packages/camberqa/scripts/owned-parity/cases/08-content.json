@@ -1,0 +1,364 @@
+{
+  "id": "08-content",
+  "input": [
+    {
+      "action": "open"
+    },
+    {
+      "action": "prompt",
+      "text": "",
+      "content": [
+        {
+          "type": "image",
+          "mimeType": "image/png",
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCm0AAAAASUVORK5CYII="
+        }
+      ]
+    },
+    {
+      "action": "settle"
+    },
+    {
+      "action": "stored",
+      "content": [
+        {
+          "type": "image",
+          "mimeType": "image/png",
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCm0AAAAASUVORK5CYII="
+        }
+      ]
+    },
+    {
+      "action": "observe",
+      "emitted": [3]
+    },
+    {
+      "action": "prompt",
+      "text": "fixture rich content",
+      "content": [
+        {
+          "type": "text",
+          "text": "fixture rich content"
+        },
+        {
+          "type": "resource_link",
+          "name": "example.txt",
+          "uri": "file:///fixture/example.txt",
+          "mimeType": "text/plain"
+        },
+        {
+          "type": "resource_link",
+          "name": "reference",
+          "uri": "https://example.test/reference"
+        },
+        {
+          "type": "resource_link",
+          "name": "folder",
+          "uri": "file:///fixture/folder/"
+        },
+        {
+          "type": "resource",
+          "resource": {
+            "uri": "file:///fixture/symbol#start",
+            "mimeType": "text/plain",
+            "text": "func fixture() {}"
+          }
+        },
+        {
+          "type": "resource",
+          "resource": {
+            "uri": "file:///fixture/logo",
+            "mimeType": "application/octet-stream",
+            "blob": "cGFyaXR5"
+          }
+        }
+      ]
+    },
+    {
+      "action": "settle"
+    },
+    {
+      "action": "stored",
+      "content": [
+        {
+          "type": "text",
+          "text": "fixture rich content"
+        },
+        {
+          "type": "resource_link",
+          "name": "example.txt",
+          "uri": "file:///fixture/example.txt",
+          "mimeType": "text/plain"
+        },
+        {
+          "type": "resource_link",
+          "name": "reference",
+          "uri": "https://example.test/reference"
+        },
+        {
+          "type": "resource_link",
+          "name": "folder",
+          "uri": "file:///fixture/folder/"
+        },
+        {
+          "type": "resource",
+          "resource": {
+            "uri": "file:///fixture/symbol#start",
+            "mimeType": "text/plain",
+            "text": "func fixture() {}"
+          }
+        },
+        {
+          "type": "resource",
+          "resource": {
+            "uri": "file:///fixture/logo",
+            "mimeType": "application/octet-stream",
+            "blob": "cGFyaXR5"
+          }
+        }
+      ]
+    },
+    {
+      "action": "observe",
+      "emitted": [4]
+    },
+    {
+      "action": "call",
+      "driver": true,
+      "method": "open",
+      "params": {
+        "conversationId": "$conversationId",
+        "intent": "view"
+      },
+      "expect": {
+        "binding": {
+          "sessionId": "session-1"
+        }
+      }
+    }
+  ],
+  "expectedACP": [
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1
+      },
+      "reply": {
+        "protocolVersion": 1,
+        "agentInfo": {
+          "name": "owned-parity",
+          "version": "1"
+        },
+        "agentCapabilities": {
+          "loadSession": true,
+          "promptCapabilities": {
+            "image": true,
+            "audio": true,
+            "embeddedContext": true
+          },
+          "sessionCapabilities": {
+            "list": {}
+          },
+          "_meta": {}
+        },
+        "authMethods": []
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$workspace"
+      },
+      "reply": {
+        "sessionId": "session-1"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "session-1",
+        "prompt": {
+          "$prefix": [
+            {
+              "type": "image",
+              "mimeType": "image/png",
+              "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCm0AAAAASUVORK5CYII="
+            }
+          ]
+        }
+      },
+      "rememberPrompt": [
+        {
+          "type": "image",
+          "mimeType": "image/png",
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCm0AAAAASUVORK5CYII="
+        }
+      ],
+      "actions": [
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "image",
+              "mimeType": "image/png",
+              "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCm0AAAAASUVORK5CYII="
+            },
+            "messageId": "answer"
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Fixture image attached."
+            },
+            "messageId": "answer"
+          }
+        }
+      ],
+      "reply": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "session-1",
+        "prompt": {
+          "$prefix": [
+            {
+              "type": "text",
+              "text": "fixture rich content"
+            },
+            {
+              "type": "resource_link",
+              "name": "example.txt",
+              "uri": "file:///fixture/example.txt",
+              "mimeType": "text/plain"
+            },
+            {
+              "type": "resource_link",
+              "name": "reference",
+              "uri": "https://example.test/reference"
+            },
+            {
+              "type": "resource_link",
+              "name": "folder",
+              "uri": "file:///fixture/folder/"
+            },
+            {
+              "type": "resource",
+              "resource": {
+                "uri": "file:///fixture/symbol#start",
+                "mimeType": "text/plain",
+                "text": "func fixture() {}"
+              }
+            },
+            {
+              "type": "resource",
+              "resource": {
+                "uri": "file:///fixture/logo",
+                "mimeType": "application/octet-stream",
+                "blob": "cGFyaXR5"
+              }
+            }
+          ]
+        }
+      },
+      "rememberPrompt": [
+        {
+          "type": "text",
+          "text": "fixture rich content"
+        },
+        {
+          "type": "resource_link",
+          "name": "example.txt",
+          "uri": "file:///fixture/example.txt",
+          "mimeType": "text/plain"
+        },
+        {
+          "type": "resource_link",
+          "name": "reference",
+          "uri": "https://example.test/reference"
+        },
+        {
+          "type": "resource_link",
+          "name": "folder",
+          "uri": "file:///fixture/folder/"
+        },
+        {
+          "type": "resource",
+          "resource": {
+            "uri": "file:///fixture/symbol#start",
+            "mimeType": "text/plain",
+            "text": "func fixture() {}"
+          }
+        },
+        {
+          "type": "resource",
+          "resource": {
+            "uri": "file:///fixture/logo",
+            "mimeType": "application/octet-stream",
+            "blob": "cGFyaXR5"
+          }
+        }
+      ],
+      "actions": [
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "resource_link",
+              "name": "example.txt",
+              "uri": "file:///fixture/example.txt",
+              "mimeType": "text/plain"
+            },
+            "messageId": "rich"
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "resource",
+              "resource": {
+                "uri": "file:///fixture/symbol#start",
+                "mimeType": "text/plain",
+                "text": "func fixture() {}"
+              }
+            },
+            "messageId": "rich"
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "resource",
+              "resource": {
+                "uri": "file:///fixture/logo",
+                "mimeType": "application/octet-stream",
+                "blob": "cGFyaXR5"
+              }
+            },
+            "messageId": "rich"
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Fixture resource attached."
+            },
+            "messageId": "rich"
+          }
+        }
+      ],
+      "reply": {
+        "stopReason": "end_turn"
+      }
+    }
+  ]
+}

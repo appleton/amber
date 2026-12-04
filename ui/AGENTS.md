@@ -23,7 +23,9 @@ Prefer focused package commands over whole-workspace checks while iterating.
 - Do not edit generated files in `src/gen` directly; regenerate them.
 - Do not assert on CSS properties in tests. Prefer behavior, accessibility state,
   or semantic DOM state over exact declarations and inline-style values.
-- For ACP UI and state, start in `ui/packages/features/src/acp`.
+- For ACP views and event projection, start in `ui/packages/features/src/acp`.
+  The helper owns provider connections and the conversation log. See
+  [Helper-owned conversations](../docs/thick-helper/README.md).
 - For shared chat shell behavior, start in `ui/packages/assistant`.
 - For host-specific behavior, use the relevant app under `ui/apps`.
 - Keep app README files focused on running, building, packaging, and host quirks.

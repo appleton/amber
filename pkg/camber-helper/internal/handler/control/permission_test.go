@@ -60,7 +60,7 @@ func driftFixture(t *testing.T, metadata string) (*Service, *driftAgent) {
 	base.modes = driftModes
 	agent := &driftAgent{fakeAgent: base}
 	s.agent = agent
-	v, err := s.view(context.Background(), "parent", nil)
+	v, err := s.view(context.Background(), "parent")
 	require.NoError(t, err)
 	v.SessionID = "parent-session"
 	v.Metadata = json.RawMessage(metadata)
@@ -103,7 +103,7 @@ func childMode(t *testing.T, a *driftAgent) string {
 func TestConfigSetModeKeepsLegacyModeInSyncForSpawn(t *testing.T) {
 	s, agent := driftFixture(t, `{"sessionConfig":{"selections":{"model":"small","mode":"code"},"modeId":"code"}}`)
 	invoke(t, s, "chat.config.set", Args{ConversationID: "parent", Mode: "plan"})
-	parent, err := s.view(context.Background(), "parent", nil)
+	parent, err := s.view(context.Background(), "parent")
 	require.NoError(t, err)
 	saved, found, err := savedConfiguration(parent.Metadata)
 	require.NoError(t, err)
@@ -380,7 +380,7 @@ func TestSpawnParentArchivedDuringPreparation(t *testing.T) {
 	err := dispatchErr(s, "chat.spawn", Args{ParentID: "parent", Text: "task", RequestID: "late"})
 	require.ErrorContains(t, err, "was archived while the child was being prepared")
 	digest := sha256.Sum256([]byte("parent\x00late"))
-	child, err := s.view(context.Background(), "child-"+hex.EncodeToString(digest[:16]), nil)
+	child, err := s.view(context.Background(), "child-"+hex.EncodeToString(digest[:16]))
 	require.NoError(t, err)
 	assert.True(t, child.Archived)
 	assert.Equal(t, "failed", child.Status)

@@ -1,4 +1,4 @@
-import type { ClientSideConnection, SessionId, SessionInfoUpdate } from "@agentclientprotocol/sdk";
+import type { SessionInfoUpdate } from "@agentclientprotocol/sdk";
 
 export const CODEX_GOAL_CONTROL_METHOD = "_codex/session/goal_control";
 
@@ -153,19 +153,4 @@ export function parseClaudeGoalCommand(text: string): ACPClaudeGoalCommand | nul
   const argument = match?.[1]?.trim();
   if (!argument) return null;
   return argument === "clear" ? { action: "clear" } : { action: "set", objective: argument };
-}
-
-export interface ACPGoalControlRequest {
-  sessionId: SessionId;
-  action: "pause" | "clear";
-}
-
-export function controlCodexGoal(
-  conn: ClientSideConnection,
-  request: ACPGoalControlRequest,
-): Promise<Record<string, never>> {
-  return conn.request<Record<string, never>, ACPGoalControlRequest>(
-    CODEX_GOAL_CONTROL_METHOD,
-    request,
-  );
 }

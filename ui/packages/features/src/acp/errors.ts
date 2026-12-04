@@ -26,8 +26,12 @@ export function formatACPError(
   error: ACPRequestError,
   { prefix }: { prefix?: string } = {},
 ): string {
+  // Owned command rejections carry a machine reason alongside the provider diagnostic.
+  if ("code" in error && error.code === -32040 && error.message) {
+    return prefix ? `${prefix}: ${error.message}` : error.message;
+  }
   const detail = extractACPErrorDataMessage(error);
-  if (!detail) return formatError(error, { prefix });
+  if (!detail) return formatError(error, { prefix, truncateLength: Infinity });
   return prefix ? `${prefix}: ${detail}` : detail;
 }
 

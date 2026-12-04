@@ -21,6 +21,7 @@ export type AgentMessage = {
   content: ContentBlock[];
   _meta?: Record<string, unknown> | null;
 };
+export type AgentNotice = { eventKind: "agent_notice"; text: string; source: AgentMessage };
 export type AgentThought = {
   eventKind: "agent_thought";
   messageId: string | null;
@@ -89,6 +90,7 @@ export type SessionCompaction = {
 export type SessionEvent =
   | UserMessage
   | AgentMessage
+  | AgentNotice
   | AgentThought
   | ToolCall
   | ModeChange

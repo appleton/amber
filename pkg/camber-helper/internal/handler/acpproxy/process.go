@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -72,6 +73,7 @@ type process struct {
 	cmd           *exec.Cmd
 	conn          *acpsdk.ClientSideConnection
 	configuration *sessionConfigurationCache
+	ownedReplay   *ownedReplayTransport
 	initResp      *acpsdk.InitializeResponse
 	initReq       *acpsdk.InitializeRequest
 	session       acpsdk.SessionId
@@ -148,8 +150,12 @@ func (p *process) adoptSessionLocked(id acpsdk.SessionId, probe bool) {
 // resetLocked clears all runtime fields that are tied to one subprocess
 // instance and records the lifecycle state that should follow.
 func (p *process) resetLocked(state processState) {
+	if p.ownedReplay != nil && p.ownedReplay.generation.debug != nil {
+		p.ownedReplay.generation.Retire()
+	}
 	p.configuration.invalidate()
 	p.configuration = nil
+	p.ownedReplay = nil
 	p.cmd = nil
 	p.conn = nil
 	p.initResp = nil
@@ -187,6 +193,7 @@ func (p *process) initializeRequest() *acpsdk.InitializeRequest {
 }
 
 type startConfig struct {
+	standalone bool
 	serverName string
 	binary     string
 	extraArgs  []string
@@ -238,23 +245,23 @@ type HandlerConfig struct {
 
 func DefaultAgentServers() map[string]AgentServerConfig {
 	return map[string]AgentServerConfig{
-		DefaultAgentServerName: defaultAgentServerConfig(),
+		DefaultAgentServerName: {},
 	}
 }
 
 func NormalizeAgentServers(agentServers map[string]AgentServerConfig) map[string]AgentServerConfig {
 	normalized := DefaultAgentServers()
 	for name, cfg := range agentServers {
-		normalizedName := NormalizeAgentServerName(name)
-		if normalizedName == DefaultAgentServerName {
-			normalized[DefaultAgentServerName] = mergeDefaultAgentServerConfig(cfg)
-			continue
+		name = NormalizeAgentServerName(name)
+		if name == LocalAgentServerName && cfg.Type == "" {
+			cfg.Type = "local"
 		}
-		if normalizedName == LocalAgentServerName {
-			normalized[LocalAgentServerName] = mergeLocalAgentServerConfig(cfg)
-			continue
+		if name == LocalAgentServerName || name == DefaultAgentServerName {
+			if cfg.Command == "" || isLegacySelfCommand(cfg.Command) {
+				cfg.Command, cfg.Args = "", nil
+			}
 		}
-		normalized[normalizedName] = cfg
+		normalized[name] = cfg
 	}
 	return normalized
 }
@@ -264,47 +271,6 @@ func NormalizeAgentServerName(serverName string) string {
 		return DefaultAgentServerName
 	}
 	return serverName
-}
-
-func defaultAgentServerConfig() AgentServerConfig {
-	return AgentServerConfig{
-		Command: "",
-	}
-}
-
-func defaultLocalAgentServerConfig() AgentServerConfig {
-	return AgentServerConfig{
-		Type:    "local",
-		Command: "",
-	}
-}
-
-func mergeDefaultAgentServerConfig(cfg AgentServerConfig) AgentServerConfig {
-	merged := defaultAgentServerConfig()
-	merged.Type = cfg.Type
-	if cfg.Command != "" && !isLegacySelfCommand(cfg.Command) {
-		merged.Command = cfg.Command
-		merged.Args = cfg.Args
-	}
-	merged.Env = cfg.Env
-	merged.Binary = cfg.Binary
-	merged.DefaultConfigOptions = cfg.DefaultConfigOptions
-	return merged
-}
-
-func mergeLocalAgentServerConfig(cfg AgentServerConfig) AgentServerConfig {
-	merged := defaultLocalAgentServerConfig()
-	if cfg.Command != "" && !isLegacySelfCommand(cfg.Command) {
-		merged.Command = cfg.Command
-		merged.Args = cfg.Args
-	}
-	if cfg.Type != "" {
-		merged.Type = cfg.Type
-	}
-	merged.Env = cfg.Env
-	merged.Binary = cfg.Binary
-	merged.DefaultConfigOptions = cfg.DefaultConfigOptions
-	return merged
 }
 
 func isLegacySelfCommand(command string) bool {
@@ -365,7 +331,7 @@ func (p *process) startLocked(ctx context.Context, cfg startConfig, client *acpC
 	if err == nil || !errors.As(err, &handshakeErr) {
 		return err
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || !handshakeErr.brokenInstall {
 		return err
 	}
 	if clearErr := clearNpxCacheEntry(cfg); clearErr != nil {
@@ -402,43 +368,56 @@ func (p *process) spawnAndInitializeLocked(ctx context.Context, cfg startConfig,
 		return fmt.Errorf("acpproxy: stdin pipe: %w", err)
 	}
 
-	stdout, err := cmd.StdoutPipe()
+	// Wait closes pipes allocated by Cmd.StdoutPipe. The ACP reader owns
+	// this pipe so it can drain final frames written just before process exit.
+	stdout, childOut, err := os.Pipe()
 	if err != nil {
+		stdin.Close()
 		return fmt.Errorf("acpproxy: stdout pipe: %w", err)
 	}
 
+	cmd.Stdout = childOut
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
+		stdout.Close()
+		childOut.Close()
+		stdin.Close()
 		return fmt.Errorf("acpproxy: stderr pipe: %w", err)
 	}
 
-	if err := cmd.Start(); err != nil {
+	err = cmd.Start()
+	childOut.Close()
+	if err != nil {
+		stdout.Close()
 		return fmt.Errorf("acpproxy: start: %w", err)
 	}
 	slog.Info("acpproxy: subprocess started", "server", cfg.serverName, "pid", cmd.Process.Pid)
 
-	stderrTail := newLineTail(20)
+	// Preserve multi-line startup diagnostics while bounding output from a noisy agent.
+	stderrLog := &initializeStderr{limit: 256 << 10}
 	stderrDone := make(chan struct{})
 	go func() {
 		defer close(stderrDone)
-		scanStderr(cfg.serverName, stderr, stderrTail, func(err error) {
-			p.failActivePromptsFor(cmd, err)
+		scanStderr(cfg.serverName, stderr, stderrLog, func(err error) {
+			if stderrLog.finished() {
+				p.failActivePromptsFor(cmd, err)
+			}
 		})
 	}()
 
-	// Tee stdout to a sniffer that forwards auth progress notifications to the
-	// webview. The Go SDK only routes underscore-prefixed methods through
-	// extension handlers, so we intercept this non-standard method before it
-	// reaches the SDK.
-	sniffPipeR, sniffPipeW := io.Pipe()
-	teedStdout := io.TeeReader(stdout, sniffPipeW)
-	go scanForAuthUpdates(cfg.serverName, sniffPipeR, client.notify)
-
 	configuration := &sessionConfigurationCache{}
+	pipe := &processOutput{File: stdout}
+	input := bufio.NewReader(client.stdoutForACP(pipe))
+	var reader io.Reader = &compactionNotificationReader{input: input}
+	var writer io.Writer = compactionInitializeWriter{stdin}
+	if cfg.standalone {
+		writer = ownedPromptWriter{writer, client}
+		p.ownedReplay, reader, writer = client.agentReplayIO(configuration, input, writer)
+	}
 	conn := acpsdk.NewClientSideConnection(
-		&configurationClient{acpClient: client, configuration: configuration},
-		compactionInitializeWriter{stdin},
-		&compactionNotificationReader{input: bufio.NewReader(teedStdout)},
+		processClient(&configurationClient{acpClient: client, configuration: configuration}),
+		writer,
+		reader,
 	)
 
 	initCtx, cancelInitialize := context.WithTimeout(ctx, initializeHandshakeTimeout)
@@ -446,16 +425,24 @@ func (p *process) spawnAndInitializeLocked(ctx context.Context, cfg startConfig,
 
 	initResp, err := conn.Initialize(initCtx, initReq)
 	if err != nil {
+		if cfg.standalone {
+			configuration.invalidate()
+		}
 		stdin.Close()
+		stdout.Close()
 		_ = killProcessTree(cmd)
-		_ = cmd.Wait()
+		// Wait closes StderrPipe. Give its reader a chance to consume the final output first.
 		select {
 		case <-stderrDone:
 		case <-time.After(100 * time.Millisecond):
 		}
-		return initializeError(err, stderrTail.String())
+		if waitErr := cmd.Wait(); waitErr != nil && cmd.ProcessState.ExitCode() > 0 {
+			err = fmt.Errorf("%w (%s)", err, waitErr)
+		}
+		return initializeError(err, stderrLog.finish())
 	}
 
+	stderrLog.finish()
 	exited := make(chan struct{})
 	p.serverName = cfg.serverName
 	p.cmd = cmd
@@ -474,7 +461,7 @@ func (p *process) spawnAndInitializeLocked(ctx context.Context, cfg startConfig,
 	}
 	p.state = processState{kind: processStateRunning}
 
-	go p.watchExit(cfg.serverName, cmd, exited, cfg.onExit)
+	go p.watchExit(cfg.serverName, cmd, exited, pipe, conn.Done(), cfg.onExit)
 	go p.watchDisconnect(cfg.serverName, cmd, conn, cfg.onExit)
 
 	slog.Info("acpproxy: connected", "server", cfg.serverName, "protocol", initResp.ProtocolVersion)
@@ -501,11 +488,33 @@ func (p *process) watchDisconnect(serverName string, cmd *exec.Cmd, conn *acpsdk
 	}
 }
 
-func (p *process) watchExit(serverName string, cmd *exec.Cmd, exited chan struct{}, onExit func(serverName string, err error)) {
+// After child exit, bound each idle read from a pipe inherited by a
+// descendant. Time spent committing a frame is outside that read budget.
+type processOutput struct {
+	*os.File
+	exited atomic.Bool
+}
+
+func (r *processOutput) Read(buf []byte) (int, error) {
+	if r.exited.Load() {
+		if err := r.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+			return 0, err
+		}
+	}
+	return r.File.Read(buf)
+}
+
+func (p *process) watchExit(serverName string, cmd *exec.Cmd, exited chan struct{}, stdout *processOutput, drained <-chan struct{}, onExit func(serverName string, err error)) {
 	err := cmd.Wait()
 	// Announce the reap before the state check: stop has already cleared the
 	// state by the time it waits here, and it must still observe the exit.
 	close(exited)
+	stdout.exited.Store(true)
+	if err := stdout.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		stdout.Close()
+	}
+	<-drained
+	stdout.Close()
 	if !p.markExited(cmd) {
 		return
 	}
@@ -584,34 +593,35 @@ func (p *process) loadSessionLocked(ctx context.Context, req acpsdk.LoadSessionR
 	if err != nil {
 		return nil, preserveACPError("acpproxy: load session", err)
 	}
-	// No client sends the probe marker on load today, but the marker is
-	// documented as valid here too (configProbeMetaKey), so route this path
-	// through the same rule and the bug cannot come back.
 	p.adoptSessionLocked(req.SessionId, isConfigProbeSession(req.Meta))
 	p.configuration.capture(string(req.SessionId), resp.ConfigOptions, resp.Modes)
 	slog.Info("acpproxy: session loaded", "session_id", string(req.SessionId))
 	return &resp, nil
 }
 
-// resumeSessionLocked resumes an existing ACP session on an already-running
-// process without replaying its transcript. Must be called with p.mu held.
-func (p *process) resumeSessionLocked(ctx context.Context, req acpsdk.ResumeSessionRequest) (*acpsdk.ResumeSessionResponse, error) {
-	if !p.isRunningLocked() {
-		return nil, fmt.Errorf("acpproxy: not initialized; call initialize first")
+// A close reply from an old connection cannot discard a replacement's
+// configuration or make its open probe ID available for adoption.
+func (p *process) forgetClosedSession(conn *acpsdk.ClientSideConnection, session string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.conn != conn {
+		return
 	}
-
-	if !isConfigProbeSession(req.Meta) {
-		p.promptRuntimeErr = nil
+	p.configuration.closeSession(session)
+	if p.ownedReplay != nil {
+		p.ownedReplay.probeIDs.Delete(session)
+		g := p.ownedReplay.generation
+		if g != nil && session != "" {
+			if g.sanitizer != nil {
+				g.sanitizer.clearSession(p.serverName, session)
+			}
+			if g.debug != nil {
+				for _, direction := range []string{"incoming", "outgoing"} {
+					g.debug.sanitizer.clearSession(g.agent+"\x00"+g.id+"\x00"+direction, session)
+				}
+			}
+		}
 	}
-	resp, err := p.conn.ResumeSession(ctx, req)
-	if err != nil {
-		return nil, preserveACPError("acpproxy: resume session", err)
-	}
-	// See loadSessionLocked: same latent-probe path, kept consistent.
-	p.adoptSessionLocked(req.SessionId, isConfigProbeSession(req.Meta))
-	p.configuration.capture(string(req.SessionId), resp.ConfigOptions, resp.Modes)
-	slog.Info("acpproxy: session resumed", "session_id", string(req.SessionId))
-	return &resp, nil
 }
 
 // stop closes the subprocess's stdin and lets it exit on its own before
@@ -633,6 +643,10 @@ func (p *process) stop() error {
 		var closeErr error
 		if p.stdin != nil {
 			closeErr = p.stdin.Close()
+			// Cmd.Wait may have closed stdin while final output is draining.
+			if errors.Is(closeErr, os.ErrClosed) {
+				closeErr = nil
+			}
 		}
 		serverName, cmd, exited, onStop := p.serverName, p.cmd, p.exited, p.onStop
 		p.resetLocked(processState{})
@@ -711,13 +725,6 @@ func (p *process) supportsSessionClose() bool {
 	return caps.SessionCapabilities.Resume != nil || caps.LoadSession
 }
 
-// supportsLoadSession reports whether the connected agent advertises
-// session/load.
-func (p *process) supportsLoadSession() bool {
-	initResp, err := p.initializeResponse()
-	return err == nil && initResp.AgentCapabilities.LoadSession
-}
-
 // ConfigFn provides dynamic access to handler configuration.
 type ConfigFn func() HandlerConfig
 
@@ -761,6 +768,7 @@ func (p *process) ensureStarted(ctx context.Context, cfgFn ConfigFn, serverName 
 	}
 
 	startCfg := startConfig{
+		standalone: client != nil && client.handler != nil && client.handler.ownedFrame != nil,
 		serverName: serverName,
 		env:        serverCfg.Env,
 		onExit:     onExit,
@@ -780,6 +788,9 @@ func (p *process) ensureStarted(ctx context.Context, cfgFn ConfigFn, serverName 
 	}
 	startCfg.processDir = cfg.WorkingDir
 
+	if startCfg.standalone && initReq == nil {
+		initReq = p.initReq
+	}
 	return p.startLocked(ctx, startCfg, client, buildInitializeRequest(initReq))
 }
 
@@ -903,6 +914,9 @@ func buildProcessEnv(cfg startConfig) ([]string, error) {
 	// can leave HOME empty, which makes agents resolve ~/.poolside to "/.poolside"
 	// and fail on the read-only root filesystem.
 	env = ensureHomeEnv(env)
+	if cfg.standalone {
+		env = filterEnvKeys(env, "CAMBER_SERVE_TOKEN")
+	}
 
 	return env, nil
 }
@@ -1023,6 +1037,12 @@ func shouldUseCamberNPMCache(cfg startConfig) bool {
 }
 
 func camberNPMCacheDir() (string, error) {
+	if dir := os.Getenv("CAMBER_ACP_NPM_CACHE_DIR"); dir != "" {
+		if !filepath.IsAbs(dir) {
+			return "", fmt.Errorf("CAMBER_ACP_NPM_CACHE_DIR must be absolute")
+		}
+		return dir, nil
+	}
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
 		cacheDir = os.TempDir()
@@ -1177,39 +1197,50 @@ func mapHasAnyKey[V any](m map[string]V, keys ...string) bool {
 	return false
 }
 
-type lineTail struct {
-	mu    sync.Mutex
-	lines []string
-	limit int
+type initializeStderr struct {
+	mu      sync.Mutex
+	text    bytes.Buffer
+	limit   int
+	omitted bool
 }
 
-func newLineTail(limit int) *lineTail {
-	return &lineTail{limit: limit}
-}
-
-func (t *lineTail) Add(line string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	if t.limit <= 0 {
+func (s *initializeStderr) add(line string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.limit == 0 {
 		return
 	}
-	t.lines = append(t.lines, line)
-	if len(t.lines) > t.limit {
-		copy(t.lines, t.lines[len(t.lines)-t.limit:])
-		t.lines = t.lines[:t.limit]
+	remaining := s.limit - s.text.Len()
+	if len(line) >= remaining {
+		s.text.WriteString(line[:remaining])
+		s.omitted = true
+		return
 	}
+	s.text.WriteString(line)
+	s.text.WriteByte('\n')
 }
 
-func (t *lineTail) String() string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+func (s *initializeStderr) finished() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.limit == 0
+}
 
-	return strings.TrimSpace(strings.Join(t.lines, "\n"))
+func (s *initializeStderr) finish() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	text := strings.TrimSpace(s.text.String())
+	if s.omitted {
+		text += "\n[additional agent stderr omitted]"
+	}
+	s.limit = 0
+	s.text = bytes.Buffer{}
+	return text
 }
 
 type initializeHandshakeError struct {
-	err error
+	brokenInstall bool
+	err           error
 }
 
 func (e *initializeHandshakeError) Error() string { return e.err.Error() }
@@ -1220,7 +1251,16 @@ func initializeError(err error, stderrTail string) error {
 	if strings.TrimSpace(stderrTail) == "" {
 		return &initializeHandshakeError{err: fmt.Errorf("acpproxy: initialize: %w", err)}
 	}
-	return &initializeHandshakeError{err: fmt.Errorf("acpproxy: initialize: %w; subprocess stderr:\n%s", err, stderrTail)}
+	// npm integrity errors and Node loader diagnostics identify installation
+	// failures. An EOF or an agent's own configuration error does not.
+	broken := false
+	for _, marker := range []string{"MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND", "ERR_INVALID_PACKAGE_CONFIG", "EINTEGRITY", "TAR_BAD_ARCHIVE", "npm error syscall spawn"} {
+		if strings.Contains(stderrTail, marker) {
+			broken = true
+			break
+		}
+	}
+	return &initializeHandshakeError{brokenInstall: broken, err: fmt.Errorf("acpproxy: initialize: %w; subprocess stderr:\n%s", err, stderrTail)}
 }
 
 type mcpConnectorCredentialsError struct{}
@@ -1229,13 +1269,13 @@ func (*mcpConnectorCredentialsError) Error() string {
 	return "MCP connector credentials were rejected; reconnect the connector in Settings, then retry"
 }
 
-func scanStderr(serverName string, r io.Reader, tail *lineTail, reportRuntimeError func(error)) {
+func scanStderr(serverName string, r io.Reader, startup *initializeStderr, reportRuntimeError func(error)) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
-		if tail != nil {
-			tail.Add(line)
+		if startup != nil {
+			startup.add(line)
 		}
 		slog.Info("acpproxy: subprocess stderr", "server", serverName, "line", line)
 		if reportRuntimeError != nil {

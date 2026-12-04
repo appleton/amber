@@ -37,17 +37,16 @@ export function registerRpcServer({
       props.webviewRpcListener ?? window,
       props.rpcWebViewResponseHandler,
       appState,
-      repositories.elicitation,
-      repositories.acpConnectionPool,
       repositories.acpContextRepo,
       repositories.assistantTerminals,
-      repositories.acpRepo.publicAPI(),
+      repositories.acpRepo,
       () => repositories.acpRepo.getSessionByConversationId(getActiveConversationId()),
       theme,
       repositories.acpProjectRepo,
       repositories.acpConversationRepo,
       repositories.localInference,
       repositories.acpWorktreeRepo,
+      repositories.ownedEndpoint,
     );
 
     rpc.ready();

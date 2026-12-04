@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     fs::{self, OpenOptions},
+    future::Future,
     io::Write,
     path::{Path, PathBuf},
     sync::{
@@ -10,14 +11,20 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "conversation_mode.rs"]
+mod conversation_mode;
+
 use crate::file_watcher;
+use std::sync::Mutex;
+use tauri::WebviewWindow;
+
 use lsp_types::{
     notification::{Exit, Initialized, Notification},
     request::{Initialize, Request, Shutdown, WorkDoneProgressCreate, WorkspaceConfiguration},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{async_runtime, App, AppHandle, Emitter, Manager};
+use tauri::{async_runtime, App, AppHandle, Manager};
 use tauri_plugin_shell::{
     process::{Command, CommandChild, CommandEvent},
     ShellExt,
@@ -60,7 +67,7 @@ pub struct HelperJsonRpcError {
 }
 
 impl HelperJsonRpcError {
-    fn transport(message: impl Into<String>) -> Self {
+    pub(crate) fn transport(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             code: None,
@@ -68,7 +75,7 @@ impl HelperJsonRpcError {
         }
     }
 
-    fn method_not_found() -> Self {
+    pub(crate) fn method_not_found() -> Self {
         Self {
             message: "Method not found".to_string(),
             code: Some(-32601),
@@ -76,7 +83,7 @@ impl HelperJsonRpcError {
         }
     }
 
-    fn from_jsonrpc(error: &Value) -> Self {
+    pub(crate) fn from_jsonrpc(error: &Value) -> Self {
         Self {
             message: error
                 .get("message")
@@ -305,12 +312,53 @@ pub fn shutdown_from_run_event(app_handle: &AppHandle) {
 #[tauri::command]
 pub async fn helper_jsonrpc(
     app_handle: AppHandle,
+    window: WebviewWindow,
+    endpoint: Option<String>,
     method: String,
     params: Value,
 ) -> Result<Value, HelperJsonRpcError> {
+    if crate::remote::is_remote(window.label()) {
+        return crate::remote::request(&window, endpoint, method, params, false).await;
+    }
     let state = app_handle.state::<HelperState>().inner().clone();
     let helper = state.helper_when_ready().await?;
 
+    if method.starts_with("camber/primary/") {
+        if method == "camber/primary/detach" {
+            if let Some(id) = endpoint {
+                helper.detach_window(window.label(), &id).await?;
+                return Ok(Value::Null);
+            }
+        }
+        return Err(HelperJsonRpcError::method_not_found());
+    }
+    if method.starts_with("camber/conversation/") {
+        let id = endpoint.unwrap_or_default();
+        if !helper.windows.lock().unwrap().matches(window.label(), &id) {
+            return Err(HelperJsonRpcError::transport(
+                "Conversation window has expired",
+            ));
+        }
+        let reading = if method == "camber/conversation/readPayload" {
+            helper.windows.lock().unwrap().start_read(&id, &params)
+        } else {
+            Vec::new()
+        };
+        let result = helper
+            .send_request(
+                "camber/primary/request",
+                json!({"endpoint":id,"method":method,"params":params}),
+            )
+            .await;
+        let mut windows = helper.windows.lock().unwrap();
+        windows.finish_read(reading);
+        if result.is_ok() && method == "camber/conversation/unsubscribe" {
+            if let Some(subscription) = params["subscriptionId"].as_str() {
+                windows.stop(&id, subscription);
+            }
+        }
+        return result;
+    }
     let result = helper.send_request(&method, params).await?;
     if !file_watcher::sync_after_helper_result(&app_handle, &method, &result)
         && file_watcher::should_refresh_acp_nav_roots(&method, &result)
@@ -335,33 +383,122 @@ pub async fn helper_jsonrpc(
 #[tauri::command]
 pub async fn helper_jsonrpc_notify(
     app_handle: AppHandle,
+    window: WebviewWindow,
     method: String,
     params: Value,
 ) -> Result<(), HelperJsonRpcError> {
+    if crate::remote::is_remote(window.label()) {
+        return crate::remote::request(&window, None, method, params, true)
+            .await
+            .map(|_| ());
+    }
     let state = app_handle.state::<HelperState>().inner().clone();
     let helper = state.helper_when_ready().await?;
 
+    if method.starts_with("camber/primary/") || method.starts_with("camber/conversation/") {
+        return Err(HelperJsonRpcError::method_not_found());
+    }
     helper.send_notification(&method, params).await
 }
 
 #[tauri::command]
 pub async fn helper_jsonrpc_notification_batch_ack(
     app_handle: AppHandle,
+    window: WebviewWindow,
+    endpoint: Option<String>,
     id: u64,
     applied: Option<usize>,
 ) -> Result<(), HelperJsonRpcError> {
+    if crate::remote::is_remote(window.label()) {
+        return crate::remote::ack(&window, endpoint, id, applied).await;
+    }
     let state = app_handle.state::<HelperState>().inner().clone();
-    state.ack_notification_batch(id, applied).await;
+    if let Some(endpoint) = endpoint {
+        let helper = state.helper_started().await?;
+        helper
+            .windows
+            .lock()
+            .unwrap()
+            .ack(window.label(), &endpoint, id, applied.unwrap_or(0));
+    } else {
+        state.ack_notification_batch(id, applied).await;
+    }
     Ok(())
 }
 
 #[tauri::command]
-pub async fn helper_jsonrpc_notification_bridge_ready(app_handle: AppHandle) {
-    app_handle
-        .state::<HelperState>()
-        .inner()
-        .mark_notification_bridge_ready()
-        .await;
+pub async fn helper_jsonrpc_notification_bridge_ready(
+    app_handle: AppHandle,
+    endpoint: Option<String>,
+    channel: Option<tauri::ipc::JavaScriptChannelId>,
+    window: WebviewWindow,
+) -> Result<Value, HelperJsonRpcError> {
+    if crate::remote::is_remote(window.label()) {
+        return crate::remote::attach(window, endpoint, channel).await;
+    }
+    let state = app_handle.state::<HelperState>().inner().clone();
+    state.mark_notification_bridge_ready().await;
+    let helper = state.helper_when_ready().await?;
+    if let Some(channel) = channel {
+        let target = Arc::new(channel.channel_on(window.as_ref().clone()));
+        let id = endpoint.unwrap_or_default();
+        {
+            let mut windows = helper.windows.lock().unwrap();
+            if !windows.bind(window.label(), &id, target) {
+                return Err(HelperJsonRpcError::transport(
+                    "Conversation window has expired",
+                ));
+            }
+        }
+        let attach = helper
+            .send_request("camber/primary/attach", json!({"endpoint":id}))
+            .await;
+        if attach.is_err() || !helper.windows.lock().unwrap().matches(window.label(), &id) {
+            let _ = helper
+                .send_request("camber/primary/detach", json!({"endpoint":id}))
+                .await;
+            attach?;
+            return Err(HelperJsonRpcError::transport(
+                "Conversation window has expired",
+            ));
+        }
+        return Ok(json!({"endpoint":id,"capability":helper.conversation_capability.get()}));
+    }
+    let id = state
+        .next_notification_batch_id
+        .fetch_add(1, Ordering::Relaxed)
+        .to_string();
+    // Install before the await so a concurrent reload immediately fences this generation.
+    let label = window.label().to_owned();
+    let (old, first) = {
+        let mut windows = helper.windows.lock().unwrap();
+        let old = windows.replace(&label, id.clone());
+        let first = windows.watch(&label);
+        (old, first)
+    };
+    if first {
+        let weak = Arc::downgrade(&helper);
+        window.on_window_event(move |event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(helper) = weak.upgrade() {
+                    let old = helper.windows.lock().unwrap().destroy(&label);
+                    if let Some(old) = old {
+                        async_runtime::spawn(async move {
+                            let _ = helper
+                                .send_request("camber/primary/detach", json!({"endpoint":old}))
+                                .await;
+                        });
+                    }
+                }
+            }
+        });
+    }
+    if let Some(old) = old {
+        helper
+            .send_request("camber/primary/detach", json!({"endpoint":old}))
+            .await?;
+    }
+    Ok(json!({"endpoint":id,"capability":helper.conversation_capability.get()}))
 }
 
 pub(crate) async fn send_helper_notification(
@@ -824,10 +961,210 @@ fn read_helper_log_tail(app_handle: &AppHandle, lines: usize) -> Result<String, 
     Ok(all_lines[start..].join("\n"))
 }
 
+struct PendingRequest {
+    reply: async_runtime::Sender<Value>,
+    window_request: bool,
+}
+
+const BATCH_IDLE: Duration = Duration::from_secs(15);
+// A slow chunk or the final digest/parse gets a bounded grace period. Keep the
+// native absolute ceiling within the outer primary RPC timeout.
+const PAYLOAD_GRACE: Duration = Duration::from_secs(60);
+const BATCH_MAX: Duration = Duration::from_secs(10 * 60);
+
+struct BatchReads {
+    payloads: HashMap<(String, u64), (u64, u64)>,
+    in_flight: usize,
+    ceiling: tokio::time::Instant,
+    deadline: tokio::sync::watch::Sender<tokio::time::Instant>,
+}
+
+impl BatchReads {
+    fn new(events: &[Value]) -> Self {
+        let payloads = events
+            .iter()
+            .filter_map(|row| {
+                Some((
+                    (
+                        row["conversationId"].as_str()?.to_owned(),
+                        row["seq"].as_u64()?,
+                    ),
+                    (row.pointer("/data/payloadRef/size")?.as_u64()?, 0),
+                ))
+            })
+            .collect();
+        let now = tokio::time::Instant::now();
+        Self {
+            payloads,
+            in_flight: 0,
+            ceiling: now + BATCH_MAX,
+            deadline: tokio::sync::watch::channel(now + BATCH_IDLE).0,
+        }
+    }
+
+    fn start(&mut self, params: &Value) -> bool {
+        let (Some(id), Some(seq), Some(offset), Some(len)) = (
+            params["conversationId"].as_str(),
+            params["eventSeq"].as_u64(),
+            params["offset"].as_u64(),
+            params["length"].as_u64(),
+        ) else {
+            return false;
+        };
+        let Some((size, through)) = self.payloads.get_mut(&(id.to_owned(), seq)) else {
+            return false;
+        };
+        let end = offset.saturating_add(len).min(*size);
+        if end <= offset || end <= *through {
+            return false;
+        }
+        *through = end;
+        self.in_flight += 1;
+        self.deadline.send_replace(
+            self.ceiling
+                .min(tokio::time::Instant::now() + PAYLOAD_GRACE),
+        );
+        true
+    }
+
+    fn finish(&mut self) {
+        self.in_flight -= 1;
+        if self.in_flight == 0 {
+            let grace = if self
+                .payloads
+                .values()
+                .all(|(size, through)| size == through)
+            {
+                PAYLOAD_GRACE
+            } else {
+                BATCH_IDLE
+            };
+            self.deadline
+                .send_replace(self.ceiling.min(tokio::time::Instant::now() + grace));
+        }
+    }
+}
+
+async fn batch_applied(
+    mut rx: tokio::sync::oneshot::Receiver<usize>,
+    mut deadline: tokio::sync::watch::Receiver<tokio::time::Instant>,
+) -> Option<usize> {
+    loop {
+        let until = *deadline.borrow_and_update();
+        if until <= tokio::time::Instant::now() {
+            return rx.try_recv().ok();
+        }
+        tokio::select! {
+            biased;
+            ack = &mut rx => return ack.ok(),
+            changed = deadline.changed() => {
+                if changed.is_err() { return rx.try_recv().ok(); }
+            }
+            _ = tokio::time::sleep_until(until) => return None,
+        }
+    }
+}
+
+type WindowChannel = tauri::ipc::Channel<Value>;
+type PrimaryWindows = Arc<Mutex<conversation_mode::Windows<Arc<WindowChannel>>>>;
+
+// Reserve the slot on the stdout reader before spawning the acknowledgement
+// waiter, so a following Stop cannot overtake registration.
+fn deliver_primary(
+    windows: PrimaryWindows,
+    batch: u64,
+    mut envelope: Value,
+    expire: impl AsyncFnOnce(&str),
+) -> impl Future<Output = Result<Value, HelperJsonRpcError>> {
+    let params = envelope
+        .get_mut("params")
+        .map(Value::take)
+        .unwrap_or(Value::Null);
+    let method = envelope["method"].as_str().unwrap_or_default();
+    let endpoint = envelope["endpoint"].as_str().unwrap_or_default();
+    let valid = matches!(
+        method,
+        "camber/conversation/didAppend"
+            | "camber/primary/resync"
+            | "camber/conversation/debug/didChange"
+            | "camber/jsonrpc/notify"
+    );
+    let events = params["events"]
+        .as_array()
+        .filter(|_| method == "camber/conversation/didAppend");
+    let is_batch = events.is_some();
+    let last_seq = events
+        .and_then(|rows| rows.last())
+        .map(|r| r["seq"].clone());
+    let reads = events.map(|rows| BatchReads::new(rows));
+    let deadline = reads.as_ref().map(|r| r.deadline.subscribe());
+    let subscription = params["subscriptionId"].as_str();
+    let reset = subscription.filter(|_| method == "camber/primary/resync");
+    let pending = if valid {
+        let mut windows = windows.lock().unwrap();
+        if let Some(subscription) = reset {
+            windows.stop(endpoint, subscription);
+        }
+        windows.begin_delivery(
+            endpoint,
+            batch,
+            subscription.filter(|_| is_batch).map(str::to_owned),
+            reset.is_some(),
+            reads,
+        )
+    } else {
+        None
+    };
+    async move {
+        if !valid {
+            return Err(HelperJsonRpcError::method_not_found());
+        }
+        let endpoint = envelope["endpoint"].as_str().unwrap_or_default();
+        let Some((target, mut rx)) = pending else {
+            if !is_batch {
+                expire(endpoint).await;
+            }
+            return Err(HelperJsonRpcError::transport(
+                "Conversation window is retired or its delivery queue is full",
+            ));
+        };
+        let mut message = json!({"id":batch,"notifications":[{"method":envelope["method"]}]});
+        message["notifications"][0]["params"] = params;
+        let applied = if rx.try_recv() == Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+            && target.send(message).is_ok()
+        {
+            if let Some(deadline) = deadline {
+                batch_applied(rx, deadline).await
+            } else {
+                conversation_mode::applied(rx, Duration::from_secs(12)).await
+            }
+        } else {
+            None
+        };
+        windows.lock().unwrap().finish(batch);
+        if applied == Some(1) {
+            // The webview verifies appliedSeq before acknowledging this single notification.
+            return Ok(last_seq.map_or_else(|| json!({}), |seq| json!({"appliedSeq":seq})));
+        }
+        if is_batch {
+            Err(HelperJsonRpcError::transport(
+                "Conversation batch was not applied",
+            ))
+        } else {
+            expire(endpoint).await;
+            Err(HelperJsonRpcError::transport(
+                "Conversation delivery was not acknowledged",
+            ))
+        }
+    }
+}
+
 struct HelperProcess {
+    windows: PrimaryWindows,
+    conversation_capability: OnceLock<Value>,
     app_handle: AppHandle,
     child: async_runtime::Mutex<Option<CommandChild>>,
-    pending: async_runtime::Mutex<HashMap<u64, async_runtime::Sender<Value>>>,
+    pending: async_runtime::Mutex<HashMap<u64, PendingRequest>>,
     notification_bridge_ready: AtomicBool,
     notification_tx: async_runtime::Sender<HelperNotificationBridgeItem>,
     notifications_applied: AtomicU64,
@@ -847,6 +1184,8 @@ impl HelperProcess {
         let (notification_tx, notification_rx) =
             async_runtime::channel(HELPER_NOTIFICATION_QUEUE_CAPACITY);
         let helper = Arc::new(Self {
+            windows: Default::default(),
+            conversation_capability: OnceLock::new(),
             app_handle: app.clone(),
             child: async_runtime::Mutex::new(Some(child)),
             pending: async_runtime::Mutex::new(HashMap::new()),
@@ -867,58 +1206,92 @@ impl HelperProcess {
 
     async fn initialize(&self) -> Result<(), HelperJsonRpcError> {
         let app_version = self.app_handle.package_info().version.to_string();
-        self.send_request(
-            Initialize::METHOD,
-            json!({
-                "processId": std::process::id(),
-                "clientInfo": {
-                    "name": "Camber",
-                    "version": app_version.clone()
-                },
-                "capabilities": {
-                    "workspace": {
-                        "didChangeWatchedFiles": {
-                            "dynamicRegistration": true,
-                            "relativePatternSupport": true
-                        }
+        let params = json!({
+            "processId": std::process::id(),
+            "clientInfo": {
+                "name": "Camber",
+                "version": app_version.clone()
+            },
+            "capabilities": {
+                "workspace": {
+                    "didChangeWatchedFiles": {
+                        "dynamicRegistration": true,
+                        "relativePatternSupport": true
                     }
+                }
+            },
+            "initializationOptions": {
+                "agentServers": {},
+                // The desktop app registers the camber:// URL scheme and
+                // forwards camber://oauth/callback deep links back to the
+                // helper (camber/mcpOAuthCallback), so OAuth flows may use
+                // the deep-link redirect instead of the loopback server.
+                //
+                // Gated to release builds only. macOS Launch Services routes
+                // camber:// to a bundle by identifier and cannot address a
+                // specific dev instance; with several same-identity debug
+                // builds (camberqa worktrees) it delivers the callback to
+                // the wrong process, whose helper has no matching flow. Dev
+                // builds therefore fall back to the 127.0.0.1 loopback flow
+                // for connectors whose provider has a loopback redirect
+                // registered; deep-link-only connectors (Slack) can only
+                // sign in from a release build.
+                "clientCapabilities": {
+                    "mcpOAuthDeepLink": !cfg!(debug_assertions)
                 },
-                "initializationOptions": {
-                    "agentServers": {},
-                    // The desktop app registers the camber:// URL scheme and
-                    // forwards camber://oauth/callback deep links back to the
-                    // helper (camber/mcpOAuthCallback), so OAuth flows may use
-                    // the deep-link redirect instead of the loopback server.
-                    //
-                    // Gated to release builds only. macOS Launch Services routes
-                    // camber:// to a bundle by identifier and cannot address a
-                    // specific dev instance; with several same-identity debug
-                    // builds (camberqa worktrees) it delivers the callback to
-                    // the wrong process, whose helper has no matching flow. Dev
-                    // builds therefore fall back to the 127.0.0.1 loopback flow
-                    // for connectors whose provider has a loopback redirect
-                    // registered; deep-link-only connectors (Slack) can only
-                    // sign in from a release build.
-                    "clientCapabilities": {
-                        "mcpOAuthDeepLink": !cfg!(debug_assertions)
-                    },
-                    "assistantHost": "desktop",
-                    "assistantEnvironment": if cfg!(debug_assertions) {
-                        "development"
-                    } else {
-                        "production"
-                    }
-                },
-                "workspaceFolders": null
-            }),
-        )
-        .await?;
+                "assistantHost": "desktop",
+                "assistantEnvironment": if cfg!(debug_assertions) {
+                    "development"
+                } else {
+                    "production"
+                }
+            },
+            "workspaceFolders": null
+        });
+        let result = self.send_request(Initialize::METHOD, params).await?;
+        let cap = conversation_mode::capability(&result).ok_or_else(|| HelperJsonRpcError {
+            message: "The helper does not support owned conversation protocol v2".into(),
+            code: Some(-32040),
+            data: Some(json!({"reason":"UNSUPPORTED_VERSION"})),
+        })?;
+        let _ = self.conversation_capability.set(cap.clone());
         self.send_notification(Initialized::METHOD, json!({}))
             .await?;
         Ok(())
     }
 
+    async fn detach_window(&self, label: &str, id: &str) -> Result<(), HelperJsonRpcError> {
+        {
+            let mut windows = self.windows.lock().unwrap();
+            if !windows.matches(label, id) {
+                return Ok(());
+            }
+            windows.remove(label);
+        }
+        self.send_request("camber/primary/detach", json!({"endpoint":id}))
+            .await?;
+        Ok(())
+    }
+
+    async fn expire_window(&self, endpoint: &str) {
+        let target = self.windows.lock().unwrap().retire(endpoint);
+        if let Some(target) = target {
+            let _ = target.send(json!({"closed":true}));
+            let _ = self
+                .send_notification("camber/primary/detach", json!({"endpoint":endpoint}))
+                .await;
+        }
+    }
+
+    fn retire_windows(&self) {
+        let windows = self.windows.lock().unwrap().retire_all();
+        for channel in windows {
+            let _ = channel.send(json!({"closed":true}));
+        }
+    }
+
     async fn shutdown(&self) {
+        self.retire_windows();
         // Wait (bounded) for the shutdown response: the helper runs its
         // cleanup — including letting ACP agents exit gracefully so they can
         // flush session state (PE-2460) — before responding. Killing on a
@@ -938,7 +1311,16 @@ impl HelperProcess {
     async fn send_request(&self, method: &str, params: Value) -> Result<Value, HelperJsonRpcError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, mut rx) = async_runtime::channel(1);
-        self.pending.lock().await.insert(id, tx);
+        self.pending.lock().await.insert(
+            id,
+            PendingRequest {
+                reply: tx,
+                // The owned shell needs the negotiated capability before it can
+                // acknowledge startup notifications queued prior to initialize.
+                window_request: method.starts_with("camber/primary/")
+                    || method == Initialize::METHOD,
+            },
+        );
 
         if let Err(err) = self
             .write_message(json!({
@@ -1047,12 +1429,18 @@ impl HelperProcess {
             return;
         };
 
-        if !self.wait_for_prior_notifications().await {
+        let pending = self.pending.lock().await.remove(&id);
+        // Private streams already order each delivered row against its window's
+        // acknowledgement. In particular activation cannot depend on applying
+        // an unrelated legacy batch that is itself waiting for the RPC reply.
+        let independent = pending
+            .as_ref()
+            .is_some_and(|request| request.window_request);
+        if !independent && !self.wait_for_prior_notifications().await {
             return;
         }
-
-        if let Some(tx) = self.pending.lock().await.remove(&id) {
-            let _ = tx.send(message).await;
+        if let Some(request) = pending {
+            let _ = request.reply.send(message).await;
         }
     }
 
@@ -1077,7 +1465,7 @@ impl HelperProcess {
             // Forwarded requests share protocol ordering with notifications.
             // The notification bridge deliberately holds a batch briefly, so
             // emitting this request immediately could otherwise let it
-            // overtake an earlier session update on helper stdout.
+            // overtake an earlier nav update on helper stdout.
             if !self.wait_for_prior_notifications().await {
                 self.send_error_response(
                     id,
@@ -1087,7 +1475,8 @@ impl HelperProcess {
                 )
                 .await
             } else {
-                match self.app_handle.emit(
+                match crate::main_events::send(
+                    &self.app_handle,
                     HELPER_JSONRPC_REQUEST_EVENT,
                     HelperJsonRpcRequestEvent {
                         id,
@@ -1239,7 +1628,8 @@ async fn forward_helper_notifications(
                 .await
                 .insert(batch_id, ack_tx);
 
-            if let Err(err) = helper.app_handle.emit(
+            if let Err(err) = crate::main_events::send(
+                &helper.app_handle,
                 HELPER_JSONRPC_NOTIFICATION_BATCH_EVENT,
                 HelperJsonRpcNotificationBatchEvent {
                     id: batch_id,
@@ -1332,20 +1722,16 @@ fn notification_batch_has_capacity(count: usize, bytes: usize, next_bytes: usize
 // actions) that the webview answers with the app's own functions, e.g.
 // selecting a conversation or removing a project.
 fn should_forward_helper_request(method: &str) -> bool {
-    matches!(
-        method,
-        "camber/acp/elicitation/create" | "camber/jsonrpc/request"
-    ) || method.starts_with("camber/desktopApp/")
+    method.starts_with("camber/desktopApp/")
 }
 
-// Forward every camber/* notification to the TS host (host.ts), which owns
-// the routing decision via the shared helper-notification table in
-// @camber/rpc. A hand-maintained method list here silently dropped
-// notifications the webview needed (camber/acp/serverDidExit never reached
-// the desktop webview); prefix forwarding makes an unrouted notification a
-// visible console.debug in ONE place instead of an invisible gap in two.
+// Conversation appends and interactive login progress belong to a private window endpoint.
 fn should_forward_helper_notification(method: &str) -> bool {
     method.starts_with("camber/")
+        && !matches!(
+            method,
+            "camber/conversation/didAppend" | "camber/jsonrpc/notify"
+        )
 }
 
 async fn read_events(helper: Arc<HelperProcess>, mut rx: async_runtime::Receiver<CommandEvent>) {
@@ -1354,8 +1740,36 @@ async fn read_events(helper: Arc<HelperProcess>, mut rx: async_runtime::Receiver
         match event {
             CommandEvent::Stdout(bytes) => match framer.push(&bytes) {
                 Ok(messages) => {
-                    for message in messages {
-                        helper.handle_message(message).await;
+                    for mut message in messages {
+                        if message["method"] == "camber/primary/deliver" {
+                            if let Some(id) = message.get("id").cloned() {
+                                let helper = helper.clone();
+                                let batch = helper
+                                    .app_handle
+                                    .state::<HelperState>()
+                                    .next_notification_batch_id
+                                    .fetch_add(1, Ordering::Relaxed);
+                                let owner = helper.clone();
+                                let delivery = deliver_primary(
+                                    helper.windows.clone(),
+                                    batch,
+                                    message["params"].take(),
+                                    async move |endpoint| owner.expire_window(endpoint).await,
+                                );
+                                async_runtime::spawn(async move {
+                                    match delivery.await {
+                                        Ok(value) => {
+                                            let _ = helper.send_response(id, value).await;
+                                        }
+                                        Err(err) => {
+                                            let _ = helper.send_error_response(id, err).await;
+                                        }
+                                    }
+                                });
+                            }
+                        } else {
+                            helper.handle_message(message).await;
+                        }
                     }
                 }
                 Err(err) => {
@@ -1382,6 +1796,9 @@ async fn read_events(helper: Arc<HelperProcess>, mut rx: async_runtime::Receiver
             _ => {}
         }
     }
+    helper.retire_windows();
+    helper.child.lock().await.take();
+    helper.pending.lock().await.clear();
 }
 
 #[derive(Default)]
@@ -1673,9 +2090,11 @@ mod tests {
     }
 
     #[test]
-    fn forwards_every_camber_notification_and_nothing_else() {
-        // The TS host routes; this layer only guards against non-camber
-        // traffic reaching the webview event bus.
+    fn broadcasts_host_notifications_and_preserves_endpoint_isolation() {
+        assert!(!should_forward_helper_notification(
+            "camber/conversation/didAppend"
+        ));
+        assert!(!should_forward_helper_notification("camber/jsonrpc/notify"));
         assert!(should_forward_helper_notification(
             "camber/acp/serverDidExit"
         ));
@@ -1694,7 +2113,7 @@ mod tests {
         assert!(should_forward_helper_request(
             "camber/desktopApp/removeProject"
         ));
-        assert!(should_forward_helper_request("camber/jsonrpc/request"));
+        assert!(!should_forward_helper_request("camber/jsonrpc/request"));
         assert!(!should_forward_helper_request(
             "camber/app/archiveConversation"
         ));
@@ -1784,6 +2203,340 @@ mod tests {
 
             assert_eq!(rx.recv().await, Some(3));
         });
+    }
+
+    #[test]
+    fn owned_partial_batch_requires_replay_after_unapplied_row() {
+        async_runtime::block_on(async {
+            let mut windows = conversation_mode::Windows::default();
+            windows.replace("editor", "old".into());
+            assert!(windows.bind("editor", "old", "editor"));
+            for (id, prefix) in [(1, 1), (2, 0)] {
+                let (_, rx) = windows.begin("old", id).unwrap();
+                windows.ack("editor", "old", id, prefix);
+                assert_eq!(
+                    conversation_mode::applied(rx, Duration::ZERO).await,
+                    Some(prefix)
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn owned_reload_cancels_wait_and_rejects_foreign_ack() {
+        async_runtime::block_on(async {
+            let mut windows = conversation_mode::Windows::default();
+            windows.replace("editor", "old".into());
+            assert!(windows.bind("editor", "old", "editor"));
+            windows.replace("second", "other".into());
+            assert!(windows.bind("second", "other", "second"));
+            let (_, rx) = windows.begin("old", 7).unwrap();
+            windows.replace("editor", "new".into());
+            assert!(windows.bind("editor", "new", "editor"));
+            assert_eq!(
+                conversation_mode::applied(rx, Duration::from_secs(1)).await,
+                None
+            );
+            assert!(windows.begin("old", 8).is_none());
+            assert!(!windows.bind("editor", "old", "editor"));
+            let (label, mut rx) = windows.begin("new", 8).unwrap();
+            assert_eq!(label, "editor");
+            windows.ack("second", "new", 8, 1);
+            windows.ack("editor", "old", 8, 1);
+            assert_eq!(
+                rx.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+            );
+            windows.ack("editor", "new", 8, 1);
+            assert_eq!(
+                conversation_mode::applied(rx, Duration::ZERO).await,
+                Some(1)
+            );
+        });
+    }
+
+    #[test]
+    fn owned_stalled_window_bounds_pending_batches_and_recovers_after_reload() {
+        async_runtime::block_on(async {
+            let mut windows = conversation_mode::Windows::default();
+            windows.replace("editor", "old".into());
+            assert!(windows.bind("editor", "old", "editor"));
+            let mut waiting = Vec::new();
+            for id in 0..super::HELPER_NOTIFICATION_QUEUE_CAPACITY as u64 {
+                waiting.push(windows.begin("old", id).unwrap().1);
+            }
+            assert!(windows.begin("old", u64::MAX).is_none());
+            windows.replace("editor", "fresh".into());
+            for rx in waiting {
+                assert_eq!(conversation_mode::applied(rx, Duration::ZERO).await, None);
+            }
+            assert!(windows.bind("editor", "fresh", "editor"));
+            for id in 1..=2 {
+                let (_, rx) = windows.begin("fresh", id).unwrap();
+                windows.ack("editor", "fresh", id, 1);
+                assert_eq!(
+                    conversation_mode::applied(rx, Duration::ZERO).await,
+                    Some(1)
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn destroyed_window_label_can_register_a_new_watcher() {
+        let mut windows = conversation_mode::Windows::default();
+        windows.replace("editor", "old".into());
+        assert!(windows.watch("editor"));
+        assert!(windows.bind("editor", "old", "channel"));
+        windows.replace("editor", "reload".into());
+        assert!(!windows.watch("editor"));
+        assert_eq!(windows.destroy("editor").as_deref(), Some("reload"));
+        assert!(!windows.bind("editor", "reload", "stale"));
+        windows.replace("editor", "new".into());
+        assert!(windows.watch("editor"));
+    }
+
+    fn primary_fixture(
+        fail_emit: bool,
+    ) -> (PrimaryWindows, tokio::sync::mpsc::UnboundedReceiver<Value>) {
+        let windows: PrimaryWindows = Default::default();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let target = WindowChannel::new(move |payload| {
+            if fail_emit {
+                return Err(std::io::Error::other("window closed").into());
+            }
+            let tauri::ipc::InvokeResponseBody::Json(s) = payload else {
+                panic!("expected JSON")
+            };
+            tx.send(serde_json::from_str(&s).unwrap()).unwrap();
+            Ok(())
+        });
+        windows.lock().unwrap().replace("editor", "one".into());
+        assert!(windows
+            .lock()
+            .unwrap()
+            .bind("editor", "one", Arc::new(target)));
+        (windows, rx)
+    }
+
+    fn batch_envelope(subscription: &str) -> Value {
+        json!({"endpoint":"one","method":"camber/conversation/didAppend","params":{
+            "subscriptionId":subscription,"events":[{"conversationId":"chat","seq":2,"data":{"payloadRef":{"size":100}}}]}})
+    }
+
+    async fn keep_window(_: &str) {
+        panic!("batch failure expired the window");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn primary_delivery_releases_capacity_and_routes_scoped_resets() {
+        let (windows, mut messages) = primary_fixture(false);
+        let deliver =
+            |id, params| tokio::spawn(deliver_primary(windows.clone(), id, params, keep_window));
+        let mut jobs = Vec::new();
+        for id in 0..HELPER_NOTIFICATION_QUEUE_CAPACITY as u64 {
+            jobs.push(deliver(id, batch_envelope("old")));
+            assert_eq!(messages.recv().await.unwrap()["id"], id);
+        }
+        assert!(deliver(100, batch_envelope("overflow"))
+            .await
+            .unwrap()
+            .is_err());
+        let notice = deliver(
+            99,
+            json!({"endpoint":"one","method":"camber/jsonrpc/notify","params":{}}),
+        );
+        assert_eq!(messages.recv().await.unwrap()["id"], 99);
+        windows.lock().unwrap().ack("editor", "one", 99, 1);
+        assert!(notice.await.unwrap().is_ok());
+        let reset = deliver(
+            101,
+            json!({"endpoint":"one","method":"camber/primary/resync","params":{"subscriptionId":"overflow"}}),
+        );
+        assert_eq!(
+            messages.recv().await.unwrap()["notifications"][0]["params"]["subscriptionId"],
+            "overflow"
+        );
+        assert!(!reset.is_finished());
+        windows.lock().unwrap().ack("editor", "one", 101, 1);
+        assert_eq!(reset.await.unwrap().unwrap(), json!({}));
+
+        windows.lock().unwrap().stop("one", "old");
+        let fresh = deliver(102, batch_envelope("fresh"));
+        assert_eq!(messages.recv().await.unwrap()["id"], 102);
+        windows.lock().unwrap().ack("editor", "one", 102, 0);
+        assert!(fresh.await.unwrap().is_err());
+        for job in jobs {
+            assert!(job.await.unwrap().is_err());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn primary_delivery_renews_matching_advancing_reads_with_a_ceiling() {
+        let (windows, mut messages) = primary_fixture(false);
+        let deliver = |id| {
+            tokio::spawn(deliver_primary(
+                windows.clone(),
+                id,
+                batch_envelope("s"),
+                keep_window,
+            ))
+        };
+        let read = json!({"conversationId":"chat","eventSeq":2,"offset":0,"length":10});
+        let first = deliver(1);
+        messages.recv().await.unwrap();
+        assert!(windows
+            .lock()
+            .unwrap()
+            .start_read("other", &read)
+            .is_empty());
+        let mut other = read.clone();
+        other["subscriptionId"] = json!("another");
+        assert!(windows.lock().unwrap().start_read("one", &other).is_empty());
+        let mut other = read.clone();
+        other["conversationId"] = json!("other");
+        assert!(windows.lock().unwrap().start_read("one", &other).is_empty());
+        let ids = windows.lock().unwrap().start_read("one", &read);
+        assert_eq!(ids, vec![1]);
+        tokio::time::advance(BATCH_IDLE * 2).await;
+        assert!(!first.is_finished());
+        windows.lock().unwrap().finish_read(ids);
+        assert!(windows.lock().unwrap().start_read("one", &read).is_empty());
+        windows.lock().unwrap().ack("editor", "one", 1, 1);
+        assert_eq!(first.await.unwrap().unwrap(), json!({"appliedSeq":2}));
+
+        let finalizing = deliver(4);
+        messages.recv().await.unwrap();
+        let mut full_read = read.clone();
+        full_read["length"] = json!(100);
+        let ids = windows.lock().unwrap().start_read("one", &full_read);
+        windows.lock().unwrap().finish_read(ids);
+        tokio::time::advance(BATCH_IDLE * 2).await;
+        windows.lock().unwrap().ack("editor", "one", 4, 1);
+        assert_eq!(finalizing.await.unwrap().unwrap(), json!({"appliedSeq":2}));
+
+        let stalled = deliver(2);
+        messages.recv().await.unwrap();
+        assert_eq!(windows.lock().unwrap().start_read("one", &read), vec![2]);
+        for offset in 1..=20 {
+            tokio::time::advance(BATCH_MAX / 20).await;
+            let mut advancing = read.clone();
+            advancing["offset"] = json!(offset);
+            windows.lock().unwrap().start_read("one", &advancing);
+        }
+        assert!(stalled.await.unwrap().is_err());
+        let idle = deliver(3);
+        messages.recv().await.unwrap();
+        tokio::time::advance(BATCH_IDLE).await;
+        assert!(idle.await.unwrap().is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn scoped_resync_retires_only_its_subscription_before_ack() {
+        let (windows, mut messages) = primary_fixture(false);
+        for (id, subscription) in [(1, "stale"), (2, "live")] {
+            tokio::spawn(deliver_primary(
+                windows.clone(),
+                id,
+                batch_envelope(subscription),
+                keep_window,
+            ));
+            messages.recv().await.unwrap();
+        }
+        let reset = tokio::spawn(deliver_primary(
+            windows.clone(),
+            3,
+            json!({"endpoint":"one","method":"camber/primary/resync","params":{"subscriptionId":"stale"}}),
+            keep_window,
+        ));
+        messages.recv().await.unwrap();
+        let read = json!({"conversationId":"chat","eventSeq":2,"offset":0,"length":10});
+        assert_eq!(windows.lock().unwrap().start_read("one", &read), vec![2]);
+        windows.lock().unwrap().ack("editor", "one", 2, 1);
+        windows.lock().unwrap().ack("editor", "one", 3, 1);
+        assert!(reset.await.unwrap().is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn primary_delivery_cleans_up_on_retirement_and_send_failure() {
+        let (windows, mut messages) = primary_fixture(false);
+        let deliver = |id| {
+            tokio::spawn(deliver_primary(
+                windows.clone(),
+                id,
+                batch_envelope("s"),
+                keep_window,
+            ))
+        };
+        let retired = deliver(2);
+        messages.recv().await.unwrap();
+        windows.lock().unwrap().retire("one");
+        let read = json!({"conversationId":"chat","eventSeq":2,"offset":0,"length":10});
+        assert!(windows.lock().unwrap().start_read("one", &read).is_empty());
+        assert!(retired.await.unwrap().is_err());
+
+        let (closed, _) = primary_fixture(true);
+        assert!(
+            deliver_primary(closed.clone(), 3, batch_envelope("s"), keep_window)
+                .await
+                .is_err()
+        );
+        assert!(closed.lock().unwrap().start_read("one", &read).is_empty());
+        let reset = json!({"endpoint":"one","method":"camber/primary/resync","params":{"subscriptionId":"s"}});
+        let (windows, mut messages) = primary_fixture(false);
+        let expired = AtomicBool::new(false);
+        let delivery = deliver_primary(windows.clone(), 4, reset, async |endpoint| {
+            assert_eq!(endpoint, "one");
+            expired.store(true, Ordering::Relaxed);
+        });
+        assert!(delivery.await.is_err());
+        assert_eq!(messages.try_recv().unwrap()["id"], 4);
+        assert!(expired.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn owned_timeout_releases_only_the_stalled_delivery() {
+        async_runtime::block_on(async {
+            let mut windows = conversation_mode::Windows::default();
+            windows.replace("a", "one".into());
+            assert!(windows.bind("a", "one", "a"));
+            let (_, slow) = windows.begin("one", 1).unwrap();
+            let (_, fast) = windows.begin("one", 2).unwrap();
+            windows.ack("a", "one", 2, 1);
+            assert_eq!(
+                conversation_mode::applied(fast, Duration::ZERO).await,
+                Some(1)
+            );
+            assert_eq!(conversation_mode::applied(slow, Duration::ZERO).await, None);
+            windows.finish(1);
+            let (_, mut next) = windows.begin("one", 3).unwrap();
+            windows.ack("a", "one", 1, 1);
+            assert_eq!(
+                next.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+            );
+            windows.ack("a", "one", 3, 1);
+            assert_eq!(
+                conversation_mode::applied(next, Duration::ZERO).await,
+                Some(1)
+            );
+        });
+    }
+
+    #[test]
+    fn desktop_requires_the_owned_v2_profile() {
+        assert!(conversation_mode::capability(&json!({})).is_none());
+        let cap = json!({"storeId":"d57c4a53-ab38-4398-b347-e91082be5460","protocolVersion":2,"mode":"owned"});
+        let mut result = json!({"capabilities":{"experimental":{"conversation":cap}}});
+        assert_eq!(conversation_mode::capability(&result), Some(&cap));
+        result["capabilities"]["experimental"]["conversation"]["protocolVersion"] = json!(1);
+        assert!(conversation_mode::capability(&result).is_none());
+        let error =
+            json!({"code":-32040,"message":"Store changed","data":{"reason":"STALE_REVISION"}});
+        assert_eq!(
+            HelperJsonRpcError::from_jsonrpc(&error).to_jsonrpc_value(),
+            error
+        );
     }
 
     fn temp_log_dir(label: &str) -> PathBuf {

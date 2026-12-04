@@ -480,6 +480,9 @@
     updateContentAbortController?.abort();
     updateContentAbortController = new AbortController();
     const signal = updateContentAbortController.signal;
+    // File and command chips can change line wrapping after the HTML mounts.
+    const root = node;
+    root.toggleAttribute("data-markdown-pending", true);
 
     function throwIfAborted(signal: AbortSignal) {
       if (signal.aborted) throw new AbortedError();
@@ -559,6 +562,8 @@
     } catch (error) {
       if (error instanceof AbortedError) return;
       console.error("Error updating markdown content:", error);
+    } finally {
+      if (!signal.aborted) root.removeAttribute("data-markdown-pending");
     }
   }
 

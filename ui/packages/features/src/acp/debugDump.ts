@@ -1,5 +1,4 @@
 import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "./agentServers";
-import type { ACPSession } from "./features/Session.svelte";
 
 export const ACP_DEBUG_DUMP_LOADED_EVENT = "acp:debug-dump-loaded";
 
@@ -392,7 +391,7 @@ export class ACPDebugLog {
   }
 }
 
-function estimatedEntryBytes(entry: ACPDumpEntry): number {
+export function estimatedEntryBytes(entry: ACPDumpEntry): number {
   try {
     // JSON payloads dominate these objects. Account for UTF-16 storage plus a
     // conservative fixed allowance for object/array bookkeeping.
@@ -468,7 +467,9 @@ export interface ACPDebugAPI {
   restartServer(agentServer?: string): Promise<void>;
 }
 
-export function debugDumpLoadedDetail(session: ACPSession): ACPDebugDumpLoadedEventDetail {
+export function debugDumpLoadedDetail(
+  session: ACPDebugDumpLoadedEventDetail,
+): ACPDebugDumpLoadedEventDetail {
   return {
     agentServer: session.agentServer,
     conversationId: session.conversationId,

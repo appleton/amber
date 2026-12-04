@@ -1,7 +1,9 @@
 package acpproxy
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -169,4 +171,35 @@ func TestMaybeProbeClaudeAuthStatusResults(t *testing.T) {
 		assert.NoError(t, <-ch)
 		assert.False(t, p.claudeAuthVerified)
 	})
+}
+
+func TestVerifyServerClaudeLoginRequiresFreshStatus(t *testing.T) {
+	p := claudeProcessWithStatusOutput("echo fixture-malformed-status")
+	p.claudeAuthVerified = true
+	ctx := WithClaudeLoginVerification(t.Context())
+	result := (&Handler{}).maybeProbeClaudeAuthStatus(ctx, p, "claude", probeMeta())
+	require.NotNil(t, result)
+	err := <-result
+	require.ErrorContains(t, err, "could not verify the server login")
+	assert.NotContains(t, err.Error(), "fixture-malformed-status")
+}
+
+func TestLegacyCodexLoginUsesProviderPath(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "codex")
+	require.NoError(t, os.WriteFile(binary, []byte("#!/bin/sh\nexit 0\n"), 0700))
+	p := claudeProcessWithStatusOutput("")
+	p.initResp.AgentInfo.Name = "codex-acp"
+	p.cmd.Env = []string{"PATH=" + dir, "CODEX_HOME=" + dir}
+	p.cmd.Dir = dir
+	h := &Handler{procs: map[string]*process{"custom": p}}
+	cmd, err := h.LoginCommand("custom")
+	require.NoError(t, err)
+	assert.Equal(t, []string{binary, "login", "--device-auth"}, cmd.Args)
+	assert.Equal(t, dir, cmd.Dir)
+	assert.Contains(t, cmd.Env, "CODEX_HOME="+dir)
+	t.Setenv("PATH", t.TempDir())
+	require.NoError(t, os.Remove(binary))
+	_, err = h.LoginCommand("custom")
+	require.ErrorContains(t, err, "install the Codex CLI on the server")
 }

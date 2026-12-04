@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { ACPConversationStatusRepositoryWriter } from "@camber/features/acp";
   import { setElicitationContext } from "@camber/features/elicitation";
   import type { Snippet } from "svelte";
 
@@ -10,8 +9,7 @@
 
   let { children, pendingElicitationIds = [] }: Props = $props();
 
-  const conversationStatus = new ACPConversationStatusRepositoryWriter().publicAPI();
-  const elicitation = setElicitationContext(conversationStatus);
+  const elicitation = setElicitationContext();
   for (const id of pendingElicitationIds) {
     void elicitation.register({ elicitationId: id, mode: "form", message: "" });
   }

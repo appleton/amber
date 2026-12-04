@@ -5,8 +5,11 @@ import { tick } from "svelte";
 import { fromStore, get, writable } from "svelte/store";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACPError } from "../../errors";
+import { ownedSessionFixture } from "../../features/testSupport/ownedSession";
 import { appState } from "../../hostAdapter";
 import { initializeStatefulModule } from "../../hostRpc";
+import { markdownHost } from "../../markdownHost";
+import { forgetViewport, readViewport, saveViewport } from "../../owned/viewportPreview";
 import Harness from "./ChatPane.test.svelte";
 import { ScrollManager } from "./ScrollManager";
 
@@ -56,9 +59,9 @@ describe("AcpChatPane", () => {
     );
     HTMLElement.prototype.scrollTo = vi.fn();
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-      window.setTimeout(() => callback(performance.now()), 0);
-      return 0;
+      return window.setTimeout(() => callback(performance.now()), 0);
     });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
   });
 
   beforeEach(() => {
@@ -74,6 +77,7 @@ describe("AcpChatPane", () => {
       environment: {
         ...previousAppState.environment,
         assistantHost: "vscode",
+        isRemote: false,
         capabilities: {
           ...previousAppState.environment.capabilities,
           terminalPanel: false,
@@ -856,6 +860,71 @@ describe("AcpChatPane", () => {
     expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
   });
 
+  it.each([
+    { isRemote: false, status: "completed" },
+    { isRemote: true, status: "cancelled" },
+    { isRemote: true, status: "failed" },
+  ])(
+    "keeps Working mounted from submit through a $status turn (remote=$isRemote)",
+    async ({ isRemote, status }) => {
+      appState.update((state) => ({
+        ...state,
+        environment: { ...state.environment, assistantHost: "desktop", isRemote },
+      }));
+      const f = ownedSessionFixture();
+      f.append("sessionBound", f.binding);
+      f.message("previous", "Earlier prompt", "prior");
+      try {
+        const session = (await f.open())!;
+        render(Harness, {
+          props: {
+            sessionRepo: f.repo,
+            activeConversationId: "a",
+            conversationRepo: makeConversationRepo(),
+          },
+        });
+        const working = () => screen.queryByRole("status", { name: "Working..." });
+        await waitFor(() => expect(screen.getByText("Earlier prompt")).toBeVisible());
+        expect(working()).toBeNull();
+        // Acknowledge the command, but hold its log rows until after the optimistic render.
+        f.methods.sendBlocks.mockImplementationOnce(async ({ commandId }) => ({
+          commandId,
+          seq: session.stream.cursor + 2,
+        }));
+        const sent = f.scope.send("hello", undefined);
+        await tick();
+        const indicator = screen.getByRole("status", { name: "Working..." });
+        await vi.waitFor(() => expect(f.methods.sendBlocks).toHaveBeenCalledOnce());
+        const { commandId } = f.methods.sendBlocks.mock.calls[0]![0];
+        const applied = async (seq: number) => {
+          await session.stream.waitFor(() => session.stream.cursor >= seq);
+          await tick();
+          expect(working()).toBe(indicator);
+        };
+        await applied(f.append("turnStarted", { turnId: "turn" }));
+        await applied(f.message(commandId, "hello"));
+        await applied(
+          f.append("acp", {
+            method: "session/update",
+            params: {
+              sessionId: session.sessionId,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "reply" },
+              },
+            },
+          }),
+        );
+        f.append("turnEnded", { turnId: "turn", status });
+        await sent;
+        await tick();
+        expect(working()).toBeNull();
+      } finally {
+        f.repo.dispose();
+      }
+    },
+  );
+
   it("keeps the transcript visible while a first-send session is being created", async () => {
     const sessionRepo = makeSessionRepo({
       sessionId: null,
@@ -1437,6 +1506,17 @@ EOF
     );
   });
 
+  it("renders the full initialize stderr in the transcript after a command rejection", async () => {
+    const message = "acpproxy: initialize: " + "agent stderr ".repeat(60) + "CODEX_HOME is missing";
+    const sessionRepo = makeSessionRepo({
+      promptError: {
+        error: new ACPError({ code: -32040, message, data: { reason: "AGENT_REJECTED" } }),
+      },
+    });
+    render(Harness, { props: { sessionRepo, conversationRepo: makeConversationRepo() } });
+    expect(await screen.findByTestId("error-message")).toHaveTextContent(message);
+  });
+
   it("renders prompt errors below the transcript and retries the failed prompt", async () => {
     const sessionRepo = makeSessionRepo({
       isPrompting: false,
@@ -1568,6 +1648,472 @@ EOF
     scrollToBottom.mockRestore();
   });
 
+  it("paints a known worktree footer before the selected conversation publishes its history", async () => {
+    const state = get(appState);
+    appState.set({ ...state, environment: { ...state.environment, assistantHost: "desktop" } });
+    const repo = makeSessionRepo({ events: [], isPrompting: false });
+    try {
+      gitStatusMock.mockResolvedValue(gitStatus({ branch: "topic" }));
+      render(Harness, {
+        props: {
+          sessionRepo: repo,
+          conversationRepo: makeConversationRepo({
+            sessions: [{ id: repo.conversationId, cwd: "/workspace", sessionId: "bound" }],
+          }),
+        },
+      });
+
+      expect(await screen.findByTestId("desktop-git-changes-summary")).toHaveTextContent("topic");
+    } finally {
+      appState.set(state);
+    }
+  });
+
+  it("reveals late-mounted content while its file-exists request is still pending", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const check = stallFileCheck();
+    const repo = makeSessionRepo({
+      events: [
+        {
+          eventKind: "agent_message",
+          messageId: "file",
+          content: [{ type: "text", text: "Read `src/main.ts`" }],
+        },
+      ],
+      isPrompting: false,
+    });
+    Object.assign(repo.getSessionByConversationId(repo.conversationId), { appliedSeq: 10 });
+    const loaded = writable(false);
+    const state = fromStore(loaded);
+    const conversations = makeConversationRepo();
+    Object.defineProperty(conversations, "refreshState", {
+      get: () => ({ status: state.current ? "success" : "loading" }),
+    });
+    try {
+      const { container } = render(Harness, {
+        props: { sessionRepo: repo, conversationRepo: conversations },
+      });
+      expect(container.querySelector("[data-chat-transcript-content]")).toBeNull();
+      await new Promise(requestAnimationFrame);
+      loaded.set(true);
+      await waitFor(() => expect(check).toHaveBeenCalled());
+      await waitFor(
+        () => expect(container.querySelector(".markdown[data-markdown-pending]")).toBeVisible(),
+        { timeout: 2000 },
+      );
+    } finally {
+      check.mockRestore();
+    }
+  });
+
+  it("keeps the first row in place while the earlier-page spinner appears", async () => {
+    const repo = makeSessionRepo({ isPrompting: false });
+    const busy = writable(false);
+    const state = fromStore(busy);
+    Object.defineProperty(repo.getSessionByConversationId(repo.conversationId), "loadingOlder", {
+      get: () => state.current,
+    });
+    const { container } = render(Harness, {
+      props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+    });
+    const content = container.querySelector<HTMLElement>("[data-chat-transcript-content]")!;
+    const row = content.querySelector(".virtual-list__row")!;
+    const before = row.getBoundingClientRect().top;
+    busy.set(true);
+    await tick();
+    expect(content.querySelector(".spinner")).toBeVisible();
+    expect(row.getBoundingClientRect().top).toBe(before);
+    busy.set(false);
+    await tick();
+    expect(content.querySelector(".spinner")).toBeNull();
+    expect(row.getBoundingClientRect().top).toBe(before);
+  });
+  it("paces failed earlier-page reads during a wheel gesture", async () => {
+    const repo = makeSessionRepo();
+    const session = repo.getSessionByConversationId(repo.conversationId);
+    const loadOlder = vi.fn().mockRejectedValue(new Error("disconnected"));
+    Object.assign(session, { loadOlder, hasOlder: true, historyStart: 50, appliedSeq: 100 });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { container } = render(Harness, {
+        props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+      });
+      const host = container.querySelector("[data-chat-transcript-scroller]")!;
+      await fireEvent.wheel(host, { deltaY: -20 });
+      await tick();
+      await fireEvent.wheel(host, { deltaY: -20 });
+      expect(loadOlder).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+  it("windows around a bare scroll after the initial pinned reveal", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const events = Array.from({ length: 160 }, (_, i) => ({
+      eventKind: "user_message",
+      messageId: "m" + i,
+      content: [{ type: "text", text: "Row " + i }],
+    }));
+    const repo = makeSessionRepo({
+      events,
+      isPrompting: false,
+      sessionLoadState: { status: "success" },
+    });
+    Object.assign(repo.getSessionByConversationId(repo.conversationId), { appliedSeq: 10 });
+    const { container } = render(Harness, {
+      props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+    });
+    const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
+    Object.defineProperties(host, {
+      scrollHeight: { value: 32000, configurable: true },
+      clientHeight: { value: 500, configurable: true },
+    });
+    await waitFor(() => expect(host.querySelector('[data-vkey="event-159"]')).toBeVisible());
+    // Let the initial scroll-to-bottom and ResizeObserver delivery complete
+    // before moving the reader away from that pinned position.
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    host.scrollTop = 16000;
+    await fireEvent.scroll(host);
+    await waitFor(() => expect(host.querySelector('[data-vkey="event-80"]')).not.toBeNull());
+  });
+  it("captures the departure scroll when the destination already has a preview", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const repo = makeSessionRepo({ isPrompting: false, sessionLoadState: { status: "success" } });
+    const next = makeSessionRepo({
+      conversationId: "next",
+      events: [],
+      sessionLoadState: { status: "loading" },
+    });
+    const nextView = retainPreview(next);
+    const current = repo.getSessionByConversationId(repo.conversationId);
+    const identity = {
+      ...nextView,
+      conversation: repo.conversationId,
+      binding: JSON.stringify([current.agentServer, current.sessionId, "leg"]),
+    };
+    Object.assign(current, { appliedSeq: identity.seq, appliedAt: identity.at, appliedLeg: "leg" });
+    const revision = writable(1);
+    const overview = fromStore(revision);
+    repo.previewIdentity = (id: string) => {
+      void overview.current;
+      return { ...(id === identity.conversation ? identity : nextView) };
+    };
+    repo.getSessionByConversationId = (id: string) =>
+      id === identity.conversation ? current : next.getSessionByConversationId(id);
+    const { container, component } = render(Harness, {
+      props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+    });
+    const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
+    const row = await waitFor(() => {
+      const row = host.querySelector<HTMLElement>(".virtual-list__row");
+      expect(row).toBeVisible();
+      return row!;
+    });
+    host.getBoundingClientRect = () => new DOMRect(0, 0, 800, 500);
+    const measure = vi
+      .spyOn(row, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 800, 200));
+    await fireEvent.scroll(host);
+    await waitFor(() => expect(measure).toHaveBeenCalled());
+    measure.mockClear();
+    revision.set(2);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(measure).not.toHaveBeenCalled();
+    Object.defineProperty(host, "scrollTop", { configurable: true, writable: true, value: 123 });
+    await fireEvent.scroll(host);
+    component.selectConversation(next.conversationId);
+    await tick();
+    expect(container.querySelector("[data-viewport-preview]")).toHaveTextContent("Retained");
+    expect((await readViewport(identity))?.scrollTop).toBe(123);
+    forgetViewport(identity.store, identity.conversation);
+    forgetViewport(nextView.store, nextView.conversation);
+  });
+  it("restores Jump to bottom when switching between detached conversations", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const repo = makeSessionRepo({ sessionLoadState: { status: "success" }, isPrompting: false });
+    const next = makeSessionRepo({
+      conversationId: "detached-next",
+      sessionLoadState: { status: "success" },
+      isPrompting: false,
+    });
+    const view = retainPreview(next, false);
+    const first = repo.getSessionByConversationId(repo.conversationId);
+    const second = next.getSessionByConversationId(next.conversationId);
+    Object.assign(second, { appliedSeq: view.seq });
+    repo.getSessionByConversationId = (id: string) => (id === view.conversation ? second : first);
+    repo.previewIdentity = (id: string) => (id === view.conversation ? view : undefined);
+    try {
+      const { container, component } = render(Harness, {
+        props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+      });
+      const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
+      Object.defineProperties(host, {
+        scrollHeight: { value: 1200, configurable: true },
+        clientHeight: { value: 500, configurable: true },
+      });
+      host.scrollTo = (options?: ScrollToOptions | number) => {
+        if (typeof options === "object") host.scrollTop = Math.min(700, options.top ?? 0);
+      };
+      await waitFor(() => expect(host.querySelector(".virtual-list__row")).toBeTruthy());
+      host.scrollTop = 700;
+      await fireEvent.scroll(host);
+      await fireEvent.wheel(host, { deltaY: -100 });
+      host.scrollTop = 600;
+      await fireEvent.scroll(host);
+      expect(screen.getByLabelText("Jump to bottom")).toBeVisible();
+      component.selectConversation(view.conversation);
+      await tick();
+      expect(container.querySelector("[data-viewport-preview]")).toBeTruthy();
+      await waitFor(() => expect(container.querySelector("[data-viewport-preview]")).toBeNull(), {
+        timeout: 2500,
+      });
+      expect(screen.getByLabelText("Jump to bottom")).toBeVisible();
+    } finally {
+      forgetViewport(view.store, view.conversation);
+    }
+  });
+  it("restores an initially unmounted row in a windowed transcript", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const events = Array.from({ length: 160 }, (_, i) => ({
+      eventKind: "user_message",
+      messageId: "m" + i,
+      content: [{ type: "text", text: "Row " + i }],
+    }));
+    const repo = makeSessionRepo({
+      events,
+      isPrompting: false,
+      sessionLoadState: { status: "success" },
+    });
+    const view = retainPreview(repo, false, false, "event-80");
+    const seq = writable(0);
+    const cursor = fromStore(seq);
+    Object.defineProperty(repo.getSessionByConversationId(view.conversation), "appliedSeq", {
+      get: () => cursor.current,
+    });
+    try {
+      const { container } = render(Harness, {
+        props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+      });
+      const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
+      Object.defineProperties(host, {
+        scrollHeight: { value: 32000, configurable: true },
+        clientHeight: { value: 500, configurable: true },
+      });
+      await waitFor(() => expect(host.querySelector(".virtual-list--windowed")).not.toBeNull());
+      expect(host.querySelector('[data-vkey="event-80"]')).toBeNull();
+      seq.set(view.seq);
+      await waitFor(() => expect(host).toHaveProperty("inert", false), { timeout: 2500 });
+      expect(host.querySelector('[data-vkey="event-80"]')).toHaveTextContent("Row 80");
+    } finally {
+      forgetViewport(view.store, view.conversation);
+    }
+  });
+  it("keeps the loading indicator visible for an anchor-only revisit", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const repo = makeSessionRepo({ events: [], sessionLoadState: { status: "loading" } });
+    const view = retainPreview(repo, false, true);
+    try {
+      const { container } = render(Harness, {
+        props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+      });
+      expect(container.querySelector("[data-viewport-preview]")).toBeNull();
+      expect(screen.getByRole("status", { name: "Loading conversation" })).toBeVisible();
+    } finally {
+      forgetViewport(view.store, view.conversation);
+    }
+  });
+
+  it.each(["ahead", "failure"])(
+    "retires the retained preview when the session is %s",
+    async (transition) => {
+      appState.update((s) => ({
+        ...s,
+        environment: { ...s.environment, assistantHost: "desktop" },
+      }));
+      const repo = makeSessionRepo({
+        isPrompting: false,
+        ...(transition === "failure" && { events: [] }),
+      });
+      const view = retainPreview(repo, false);
+      const bottom = vi.spyOn(ScrollManager.prototype, "scrollToBottom");
+      const changed = writable(false);
+      const state = fromStore(changed);
+      Object.defineProperty(repo.getSessionByConversationId(view.conversation), "appliedSeq", {
+        get: () => (state.current && transition === "ahead" ? view.seq + 1 : 0),
+      });
+      Object.defineProperty(repo, "sessionLoadState", {
+        get: () =>
+          state.current
+            ? transition === "ahead"
+              ? { status: "success" }
+              : { status: "failure", error: new Error("Activation failed") }
+            : { status: "loading" },
+      });
+      try {
+        const { container } = render(Harness, {
+          props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+        });
+        const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
+        expect(host.previousElementSibling).toHaveTextContent("Retained");
+        expect(host).toHaveProperty("inert", true);
+        Object.defineProperties(host, {
+          scrollHeight: { value: 900, configurable: true },
+          clientHeight: { value: 400, configurable: true },
+        });
+        Object.defineProperty(host, "scrollTop", {
+          configurable: true,
+          writable: true,
+          value: 250,
+        });
+        await fireEvent.scroll(host);
+        await fireEvent.wheel(host, { deltaY: -120 });
+        host.scrollTop = 130;
+        await fireEvent.scroll(host);
+        bottom.mockClear();
+        changed.set(true);
+        await waitFor(() => expect(host).toHaveProperty("inert", false));
+        expect(container.querySelector("[data-viewport-preview]")).toBeNull();
+        if (transition === "failure") {
+          await fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+          expect(repo.retryAfterError).toHaveBeenCalledOnce();
+        } else {
+          await waitFor(() => expect(screen.getByText("hello")).toBeVisible());
+          expect(bottom).not.toHaveBeenCalled();
+        }
+      } finally {
+        bottom.mockRestore();
+        forgetViewport(view.store, view.conversation);
+      }
+    },
+  );
+
+  it("shows the oversized-turn excerpt while the initial replay is still loading", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const f = ownedSessionFixture();
+    f.port.turnPaging = f.port.boundedTail = true;
+    f.append("sessionBound", f.binding);
+    const check = stallFileCheck();
+    f.message("first", "Full transcript row `src/main.ts`");
+    f.message("last", "Tail excerpt");
+    const subscribe = f.methods.subscribeV2.getMockImplementation()!;
+    let deliverTail!: () => Promise<void>;
+    f.methods.subscribeV2.mockImplementationOnce(async (params) => {
+      const page = await subscribe(params);
+      const [binding, first, last] = page.events;
+      f.methods.readTurns = vi.fn(async () => ({ firstSeq: 1, throughSeq: 1, events: [binding!] }));
+      deliverTail = async () => {
+        for (const listener of f.listeners)
+          await listener({ subscriptionId: page.subscriptionId, events: [last!] });
+      };
+      return {
+        ...page,
+        firstSeq: 2,
+        previousCursor: "older",
+        boundary: [binding!],
+        events: [first!],
+        tailPreview: [last!],
+      };
+    });
+    try {
+      const opening = f.open();
+      render(Harness, {
+        props: {
+          sessionRepo: f.repo,
+          activeConversationId: "a",
+          conversationRepo: makeConversationRepo(),
+        },
+      });
+      expect(await screen.findByText("Tail excerpt")).toBeVisible();
+      expect(screen.queryByText("Full transcript row")).toBeNull();
+      const host = screen.getByText("Tail excerpt").closest("[data-chat-transcript-scroller]")!;
+      const loadOlder = vi.spyOn(f.repo.getSessionByConversationId("a")!, "loadOlder");
+      await fireEvent.wheel(host, { deltaY: -50 });
+      expect(loadOlder).not.toHaveBeenCalled();
+      expect(f.methods.readTurns).not.toHaveBeenCalled();
+      // Supply the visible excerpt geometry when the DOM runner has no layout.
+      if (!host.getBoundingClientRect().width) {
+        host.getBoundingClientRect = () => new DOMRect(0, 0, 800, 500);
+        host.querySelector(".virtual-list__row")!.getBoundingClientRect = () =>
+          new DOMRect(0, 300, 800, 200);
+      }
+      await deliverTail();
+      await opening;
+      await waitFor(() => expect(check).toHaveBeenCalled());
+      expect(host.previousElementSibling).toHaveAttribute("data-viewport-preview");
+      expect(host.previousElementSibling).toHaveTextContent("Tail excerpt");
+      await waitFor(() => expect(screen.getByText("Full transcript row")).toBeVisible(), {
+        timeout: 2000,
+      });
+    } finally {
+      check.mockRestore();
+      f.repo.dispose();
+    }
+  });
+
+  it.each([true, false])(
+    "reserves the review inset and completes the pinned handoff while git status is pending (repository %s)",
+    async (isRepo) => {
+      const state = get(appState);
+      appState.set({ ...state, environment: { ...state.environment, assistantHost: "desktop" } });
+      const repo = makeSessionRepo({ isPrompting: false });
+      const id = repo.conversationId;
+      const identity = retainPreview(repo);
+      const cursor = writable(0);
+      const applied = fromStore(cursor);
+      Object.defineProperty(repo.getSessionByConversationId(id), "appliedSeq", {
+        get: () => applied.current,
+      });
+      let resolveStatus!: (status: GitStatusOutput) => void;
+      gitStatusMock.mockReturnValue(
+        new Promise((resolve) => {
+          resolveStatus = resolve;
+        }),
+      );
+      try {
+        const { container } = render(Harness, {
+          props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+        });
+        const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
+        Object.defineProperties(host, {
+          scrollHeight: { configurable: true, value: 800 },
+          clientHeight: { configurable: true, value: 500 },
+        });
+        host.scrollTo = (options?: ScrollToOptions | number) => {
+          if (typeof options === "object")
+            host.scrollTop = Math.min(options.top ?? 0, host.scrollHeight - host.clientHeight);
+        };
+        await waitFor(() => expect(host.querySelector(".virtual-list__row")).not.toBeNull());
+        const slot = container.querySelector("[data-review-slot]");
+        expect(slot).toBeInTheDocument();
+        expect(container.querySelector("[data-viewport-preview]")).toHaveTextContent("Retained");
+        expect(host.previousElementSibling).toBe(
+          container.querySelector("[data-viewport-preview]"),
+        );
+        cursor.set(identity.seq);
+        expect(repo.previewIdentity).toHaveBeenCalledWith(id);
+        expect(gitStatusMock).toHaveBeenCalled();
+        await waitFor(() => expect(container.querySelector("[data-viewport-preview]")).toBeNull());
+        expect(host.scrollHeight - host.scrollTop).toBe(500);
+        expect(host).toBeVisible();
+        resolveStatus(gitStatus({ isRepo }));
+        await tick();
+        if (isRepo) {
+          const bar = await screen.findByTestId("desktop-git-changes-summary");
+          expect(vi.mocked(Element.prototype.animate).mock.contexts).not.toContain(bar);
+          expect(vi.mocked(Element.prototype.animate).mock.contexts).not.toContain(
+            bar.parentElement,
+          );
+        } else expect(screen.queryByTestId("desktop-git-changes-summary")).toBeNull();
+        expect(container.querySelector("[data-review-slot]")).toBe(slot);
+        expect(host.scrollHeight - host.scrollTop).toBe(500);
+      } finally {
+        forgetViewport(identity.store, id);
+        appState.set(state);
+      }
+    },
+  );
+
   it("tracks transcript overflow for top and bottom edge fades", async () => {
     const rendered = render(Harness, {
       props: {
@@ -1606,28 +2152,27 @@ EOF
     });
   });
 
-  it("defers transcript size reconciliation outside ResizeObserver delivery", () => {
-    const schedule = vi.spyOn(ScrollManager.prototype, "scheduleContentSizeReconciliation");
-    const reconcile = vi.spyOn(ScrollManager.prototype, "reconcileContentSize");
-
+  it("keeps the bottom edge stationary in the resize delivery that precedes paint", () => {
     const rendered = render(Harness, {
-      props: {
-        sessionRepo: makeSessionRepo(),
-        conversationRepo: makeConversationRepo(),
-      },
+      props: { sessionRepo: makeSessionRepo(), conversationRepo: makeConversationRepo() },
     });
-    expect(
-      rendered.container.querySelector<HTMLElement>("[data-chat-transcript-scroller]"),
-    ).not.toBeNull();
-
-    for (const callback of resizeObserverCallbacks) {
-      callback([], {} as ResizeObserver);
+    const host = rendered.container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
+    let height = 800;
+    Object.defineProperties(host, {
+      scrollHeight: { configurable: true, get: () => height },
+      clientHeight: { configurable: true, value: 500 },
+    });
+    host.scrollTo = (options: ScrollToOptions | number = {}, y: number = 0) => {
+      host.scrollTop = Math.min(
+        typeof options === "number" ? y : (options.top ?? 0),
+        host.scrollHeight - host.clientHeight,
+      );
+    };
+    // Initial publish, prepend, then a code block growing after its first layout.
+    for (height of [800, 3400, 3660]) {
+      for (const callback of resizeObserverCallbacks) callback([], {} as ResizeObserver);
+      expect(height - host.scrollTop).toBe(500);
     }
-
-    expect(schedule).toHaveBeenCalled();
-    expect(reconcile).not.toHaveBeenCalled();
-    schedule.mockRestore();
-    reconcile.mockRestore();
   });
 
   it("polls terminal auth while keeping the normal action label", async () => {
@@ -1808,6 +2353,90 @@ EOF
 
     expect(hostMessageSender).toHaveBeenCalledWith("openExternalURL", [authUri]);
     expect(sessionRepo.agents.authenticate).not.toHaveBeenCalled();
+  });
+
+  it.each(["camber-claude-account", "camber-codex-device"])(
+    "opens %s in an initiating-window login PTY and verifies completion",
+    async (id) => {
+      appState.update((s) => ({ ...s, environment: { ...s.environment, isRemote: true } }));
+      hostMessageSender.mockImplementation(async (method: string) =>
+        method === "createAssistantTerminal"
+          ? { id: "login-tab", worktreePath: "/workspace", createdAt: "now" }
+          : undefined,
+      );
+      const sessionRepo = makeSessionRepo({
+        agents: {
+          authRequiredForAgent: vi.fn(() => true),
+          authMethodsForAgent: vi.fn(() => [{ type: "terminal", id, name: "Provider sign-in" }]),
+        },
+      });
+      render(Harness, { props: { sessionRepo, conversationRepo: makeConversationRepo() } });
+      await fireEvent.click(screen.getByRole("button", { name: "Provider sign-in" }));
+      await waitFor(() =>
+        expect(hostMessageSender).toHaveBeenCalledWith("createAssistantTerminal", [
+          "/workspace",
+          "poolside",
+          undefined,
+          "agentLogin",
+          undefined,
+          undefined,
+          undefined,
+        ]),
+      );
+      await fireEvent.click(await screen.findByRole("button", { name: "I'm logged in" }));
+      expect(sessionRepo.agents.refreshCachedConfig).toHaveBeenCalledWith(
+        "poolside",
+        expect.any(String),
+        { fresh: true },
+      );
+      expect(screen.getByRole("button", { name: "I'm logged in" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Check login" })).toBeNull();
+      expect(sessionRepo.agents.authenticate).not.toHaveBeenCalled();
+    },
+  );
+  it("routes the raw ChatGPT method into device login and keeps the sign-in button on launch failure", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, isRemote: true } }));
+    hostMessageSender.mockImplementation(async (method: string) => {
+      if (method === "createAssistantTerminal") throw new Error("login executable unavailable");
+    });
+    const sessionRepo = makeSessionRepo({
+      sessionAgentServer: "codex-acp",
+      agents: {
+        defaultAgentServer: "codex-acp",
+        authRequiredForAgent: vi.fn(() => true),
+        authMethodsForAgent: vi.fn(() => [{ type: "agent", id: "chat-gpt", name: "ChatGPT" }]),
+      },
+    });
+    render(Harness, { props: { sessionRepo, conversationRepo: makeConversationRepo() } });
+    await fireEvent.click(screen.getByRole("button", { name: "ChatGPT" }));
+    await waitFor(() =>
+      expect(hostMessageSender).toHaveBeenCalledWith("showInfoMessage", [
+        "login executable unavailable",
+        expect.anything(),
+      ]),
+    );
+    expect(screen.getByRole("button", { name: "ChatGPT" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "I'm logged in" })).toBeNull();
+    expect(sessionRepo.agents.authenticate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the editor usable and disables remote submission while disconnected", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, isRemote: true } }));
+    render(Harness, {
+      props: {
+        sessionRepo: makeSessionRepo({ disconnected: true }),
+        conversationRepo: makeConversationRepo(),
+      },
+    });
+    expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveAttribute(
+      "contenteditable",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    expect(screen.getByTestId("prompt-interaction-container")).toHaveAttribute(
+      "title",
+      expect.stringMatching(/disconnected/i),
+    );
   });
 
   it("runs terminal auth through the configured agent command when available", async () => {
@@ -2201,6 +2830,53 @@ function gitStatus(overrides: Partial<GitStatusOutput> = {}): GitStatusOutput {
   };
 }
 
+function stallFileCheck() {
+  return vi
+    .spyOn(
+      markdownHost as Required<Pick<typeof markdownHost, "checkFileExists">>,
+      "checkFileExists",
+    )
+    .mockReturnValue(new Promise<boolean>(() => {}));
+}
+
+function retainPreview(
+  repo: ReturnType<typeof makeSessionRepo>,
+  bottom = true,
+  anchorOnly = false,
+  rowKey = "event-0",
+) {
+  const id = repo.conversationId;
+  const identity = {
+    store: "preview-handoff",
+    conversation: id,
+    seq: 8,
+    at: "head",
+    binding: "leg",
+  };
+  repo.previewIdentity = vi.fn(() => identity);
+  saveViewport({
+    ...identity,
+    width: 0,
+    height: 500,
+    bottom,
+    anchorOnly,
+    historyStart: 1,
+    scrollTop: 300,
+    scrollHeight: 800,
+    rows: [
+      {
+        key: rowKey,
+        top: 400,
+        left: 0,
+        width: 200,
+        height: 100,
+        html: '<div class="virtual-list__row">Retained</div>',
+      },
+    ],
+  });
+  return identity;
+}
+
 function makeSessionRepo(overrides: Record<string, any> = {}): any {
   const { agents: agentOverrides, ...repoOverrides } = overrides;
   const repo: any = {
@@ -2359,6 +3035,12 @@ function makeSessionRepo(overrides: Record<string, any> = {}): any {
     get isPromptActive() {
       return repo.isPrompting;
     },
+    get canEnqueuePrompt() {
+      return repo.isPrompting && !repo.isReadOnly;
+    },
+    get canSteerPrompt() {
+      return repo.isPrompting && !repo.isReadOnly && repo.agents.supportsSteering();
+    },
     get isSending() {
       return repo.isSending;
     },
@@ -2430,8 +3112,7 @@ function makeSessionRepo(overrides: Record<string, any> = {}): any {
     retryAfterError: () => repo.retryAfterError(),
     setConfigOption: (configId: string, value: string) => repo.setConfigOption(configId, value),
     togglePlanMode: () => repo.togglePlanMode(),
-    serialize: (operation: (generation: number) => Promise<string | null>) => operation(0),
-    sendCore: vi.fn().mockResolvedValue(null),
+    send: vi.fn().mockResolvedValue(null),
   };
 
   repo.getSessionByConversationId = vi.fn((conversationId: string | null | undefined) =>

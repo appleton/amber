@@ -5,14 +5,13 @@ import {
   desktopUpdate,
   NATIVE_MENU_SET_DEFAULT_EVENT,
   sidebarToasts,
-  type ACPDebugAPI,
   type DesktopWindowCorners,
   type NativeMenuSetDefaultPayload,
   type Notifier,
 } from "@camber/features/acp";
 import { InfoMessageType } from "@camber/rpc";
 import { getVersion } from "@tauri-apps/api/app";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { homeDir } from "@tauri-apps/api/path";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -24,7 +23,6 @@ import {
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import { mount } from "svelte";
-import { startCamberQABridge } from "./camberqaBridge";
 import {
   applyDesktopAccent,
   seedDesktopAccentFromCache,
@@ -39,6 +37,8 @@ import {
   type ResolvedDesktopTheme,
 } from "./desktopTheme";
 import { installExternalLinkHandler } from "./externalLinks";
+import { isRemoteWindow } from "./remote/binding";
+import { remoteDragDropSubscriber } from "./rpc/clientFileImports";
 import {
   acknowledgeHelperNotificationBatch,
   createWebviewResponseSender,
@@ -76,6 +76,7 @@ import {
   MCP_OAUTH_CALLBACK_DEEP_LINK,
   openDesktopChangelog,
   refreshDesktopOpenersCache,
+  retireBridge,
   setDesktopNavigationMenuEnabled,
   takePendingUpdateAnnouncement,
   TERMINAL_DID_CLOSE_EVENT,
@@ -307,9 +308,12 @@ async function watchDesktopWindowCorners(): Promise<void> {
 
 export async function start({ onShellInteractive, onInitialScreenSettled }: StartOptions = {}) {
   logStartupDiagnostic("start.begin");
-  const desktopInstance = camberqaDesktopInstance();
-  let acpDebugAPI: ACPDebugAPI | undefined;
-  startCamberQABridge(() => acpDebugAPI);
+  const isRemote = isRemoteWindow(getCurrentWindow().label);
+  const desktopInstance = isRemote ? undefined : camberqaDesktopInstance();
+  const onACPDebugReady =
+    import.meta.env.DEV && !isRemote
+      ? (await import("./camberqaBridge")).startCamberQABridge()
+      : undefined;
 
   const target = document.getElementById("app");
 
@@ -318,6 +322,30 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
   }
 
   const currentWindow = getCurrentWindow();
+  const shellWindow = getCurrentWebviewWindow();
+  if (isRemote) {
+    await shellWindow.listen<string>("camber:remote-connection-closed", ({ payload }) =>
+      retireBridge(payload),
+    );
+  }
+  if (isRemote)
+    window.addEventListener("camber:retain-workspace-watch", (event) => {
+      const { root, signal } = (event as CustomEvent<{ root: string; signal: AbortSignal }>).detail;
+      const release = DesktopHost.remoteWorkspace?.retain(root);
+      if (release) signal.addEventListener("abort", release, { once: true });
+    });
+  const localEvents = new EventTarget();
+  if (!isRemote) {
+    const channel = new Channel<{ event: string; payload: unknown }>(({ event, payload }) =>
+      localEvents.dispatchEvent(new CustomEvent(event, { detail: payload })),
+    );
+    await invoke("bind_main_events", { channel });
+  }
+  function listenLocal<T>(name: string, callback: (event: { payload: T }) => void) {
+    localEvents.addEventListener(name, (event) =>
+      callback({ payload: (event as CustomEvent<T>).detail }),
+    );
+  }
   const bootstrap = await loadDesktopBootstrap({
     readSettings: async () => {
       const settings = await getDesktopSettings({ boot: true });
@@ -325,7 +353,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       return settings;
     },
     readVersion: getVersion,
-    readHomeDirectory: homeDir,
+    readHomeDirectory: isRemote ? () => invoke<string>("remote_home_directory") : homeDir,
     prepareAppearance: async (settings) => {
       const theme = await applyDesktopTheme(settings.themePreference);
       applyDesktopFontPreferences(settings);
@@ -365,6 +393,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       notifyOnApproval: true,
     },
     environment: {
+      ...(isRemote ? { isRemote: true } : {}),
       assistantEnv: import.meta.env.DEV ? ("development" as const) : ("production" as const),
       assistantHost: "desktop",
       operatingSystem: "darwin",
@@ -400,6 +429,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     fileIconTheme: VSCODE_FILE_ICON_THEME,
     workspaces: [],
     homeDirectory,
+    ...(isRemote ? { defaultCwd: homeDirectory } : {}),
     keybindings: {},
     isHelperSupported: true,
     isEditorFocused: isWindowFocused,
@@ -429,8 +459,22 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     setDesktopFullscreen(await currentWindow.isFullscreen());
   }
 
+  let navigationAvailability: { back: boolean; forward: boolean } | undefined;
+  let navigationMenuUpdate = Promise.resolve();
+  function updateNavigationMenu() {
+    const availability = navigationAvailability;
+    if (!availability || !isWindowFocused) return;
+    navigationMenuUpdate = navigationMenuUpdate
+      .then(() => {
+        if (isWindowFocused)
+          return setDesktopNavigationMenuEnabled(availability.back, availability.forward);
+      })
+      .catch((error) => console.debug("Unable to update desktop navigation menu", error));
+  }
+
   void currentWindow.onFocusChanged(({ payload: focused }) => {
     isWindowFocused = focused;
+    if (focused) updateNavigationMenu();
     desktopHost.setWebviewFocus(focused);
   });
   void currentWindow.onResized(() => {
@@ -472,106 +516,103 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     window.dispatchEvent(
       new CustomEvent(DESKTOP_SETTINGS_CHANGED_EVENT, { detail: event.payload }),
     );
-    void desktopHost.updateHelperConfig();
+    if (!isRemote) void desktopHost.updateHelperConfig();
     void applyAndNotifyTheme(event.payload.themePreference);
   });
 
-  void listen(DESKTOP_OPEN_SETTINGS_PANEL_EVENT, () => {
+  void shellWindow.listen(DESKTOP_OPEN_SETTINGS_PANEL_EVENT, () => {
     void desktopHost.openSettings();
   });
 
-  void listen(DESKTOP_NEW_CONVERSATION_EVENT, () => {
+  void shellWindow.listen(DESKTOP_NEW_CONVERSATION_EVENT, () => {
     dispatchDesktopCommand(DESKTOP_NEW_CONVERSATION_EVENT);
   });
 
-  void listen(DESKTOP_NEW_PROJECT_EVENT, () => {
+  void shellWindow.listen(DESKTOP_NEW_PROJECT_EVENT, () => {
     dispatchDesktopCommand(DESKTOP_NEW_PROJECT_EVENT);
   });
 
-  void listen(DESKTOP_OPEN_IN_IDE_EVENT, () => {
+  void shellWindow.listen(DESKTOP_OPEN_IN_IDE_EVENT, () => {
     dispatchDesktopCommand(DESKTOP_OPEN_IN_IDE_EVENT);
   });
 
-  void listen<string[]>(DESKTOP_DEEP_LINK_EVENT, (event) => {
+  listenLocal<string[]>(DESKTOP_DEEP_LINK_EVENT, (event) => {
     dispatchDesktopCommand(DESKTOP_DEEP_LINK_EVENT, event.payload);
   });
 
-  void listen(DESKTOP_NEW_TAB_EVENT, () => {
+  void shellWindow.listen(DESKTOP_NEW_TAB_EVENT, () => {
     dispatchDesktopCommand(DESKTOP_OPEN_CONVERSATION_SEARCH_EVENT, { initialQuery: "+" });
   });
 
-  void listen(DESKTOP_CLOSE_TAB_EVENT, () => {
+  void shellWindow.listen(DESKTOP_CLOSE_TAB_EVENT, () => {
     if (!dispatchDesktopCommand(DESKTOP_CLOSE_TAB_EVENT)) {
       void currentWindow.close();
     }
   });
 
-  void listen(DESKTOP_REOPEN_CLOSED_TAB_EVENT, () => {
+  void shellWindow.listen(DESKTOP_REOPEN_CLOSED_TAB_EVENT, () => {
     dispatchDesktopCommand(DESKTOP_REOPEN_CLOSED_TAB_EVENT);
   });
 
-  void listen<DesktopOpenFileTabPayload>(DESKTOP_OPEN_FILE_TAB_EVENT, (event) => {
+  listenLocal<DesktopOpenFileTabPayload>(DESKTOP_OPEN_FILE_TAB_EVENT, (event) => {
     dispatchDesktopCommand(DESKTOP_OPEN_FILE_TAB_EVENT, event.payload);
   });
 
-  void listen(DESKTOP_SPLIT_RIGHT_EVENT, () => {
+  void shellWindow.listen(DESKTOP_SPLIT_RIGHT_EVENT, () => {
     dispatchDesktopCommand(DESKTOP_SPLIT_RIGHT_EVENT);
   });
 
-  void listen(DESKTOP_SPLIT_DOWN_EVENT, () => {
+  void shellWindow.listen(DESKTOP_SPLIT_DOWN_EVENT, () => {
     dispatchDesktopCommand(DESKTOP_SPLIT_DOWN_EVENT);
   });
 
-  void listen(DESKTOP_TOGGLE_LEFT_SIDEBAR_EVENT, () => {
+  void shellWindow.listen(DESKTOP_TOGGLE_LEFT_SIDEBAR_EVENT, () => {
     dispatchDesktopCommand(DESKTOP_TOGGLE_LEFT_SIDEBAR_EVENT);
   });
 
-  void listen(DESKTOP_TOGGLE_RIGHT_SIDEBAR_EVENT, () => {
+  void shellWindow.listen(DESKTOP_TOGGLE_RIGHT_SIDEBAR_EVENT, () => {
     dispatchDesktopCommand(DESKTOP_TOGGLE_RIGHT_SIDEBAR_EVENT);
   });
 
-  void listen(DESKTOP_TOGGLE_BOTTOM_PANEL_EVENT, () => {
+  void shellWindow.listen(DESKTOP_TOGGLE_BOTTOM_PANEL_EVENT, () => {
     dispatchDesktopCommand(DESKTOP_TOGGLE_BOTTOM_PANEL_EVENT);
   });
 
-  void listen(DESKTOP_SELECT_PREVIOUS_TAB_EVENT, () => {
+  void shellWindow.listen(DESKTOP_SELECT_PREVIOUS_TAB_EVENT, () => {
     dispatchDesktopCommand(DESKTOP_SELECT_PREVIOUS_TAB_EVENT);
   });
 
-  void listen(DESKTOP_SELECT_NEXT_TAB_EVENT, () => {
+  void shellWindow.listen(DESKTOP_SELECT_NEXT_TAB_EVENT, () => {
     dispatchDesktopCommand(DESKTOP_SELECT_NEXT_TAB_EVENT);
   });
 
-  void listen(DESKTOP_SAVE_LAYOUT_AS_DEFAULT_EVENT, () => {
+  void shellWindow.listen(DESKTOP_SAVE_LAYOUT_AS_DEFAULT_EVENT, () => {
     dispatchDesktopCommand(DESKTOP_SAVE_LAYOUT_AS_DEFAULT_EVENT);
   });
 
-  void listen(DESKTOP_NAVIGATE_BACK_EVENT, () => {
+  void shellWindow.listen(DESKTOP_NAVIGATE_BACK_EVENT, () => {
     dispatchDesktopCommand(DESKTOP_NAVIGATE_BACK_EVENT);
   });
 
-  void listen(DESKTOP_NAVIGATE_FORWARD_EVENT, () => {
+  void shellWindow.listen(DESKTOP_NAVIGATE_FORWARD_EVENT, () => {
     dispatchDesktopCommand(DESKTOP_NAVIGATE_FORWARD_EVENT);
   });
 
-  void listen(DESKTOP_CHECK_FOR_UPDATES_EVENT, () => {
-    void runManualUpdateCheck(desktopHost);
+  void shellWindow.listen(DESKTOP_CHECK_FOR_UPDATES_EVENT, () => {
+    if (!isRemote) void runManualUpdateCheck(desktopHost);
   });
 
   window.addEventListener(DESKTOP_CLOSE_WINDOW_EVENT, () => {
     void currentWindow.close();
   });
 
-  let navigationMenuUpdate = Promise.resolve();
   window.addEventListener(DESKTOP_NAVIGATION_AVAILABILITY_EVENT, (event) => {
     const detail = (event as CustomEvent<{ canGoBack?: boolean; canGoForward?: boolean }>).detail;
-    navigationMenuUpdate = navigationMenuUpdate
-      .then(() =>
-        setDesktopNavigationMenuEnabled(detail?.canGoBack === true, detail?.canGoForward === true),
-      )
-      .catch((error) => {
-        console.debug("Unable to update desktop navigation menu", error);
-      });
+    navigationAvailability = {
+      back: detail?.canGoBack === true,
+      forward: detail?.canGoForward === true,
+    };
+    updateNavigationMenu();
   });
 
   window.addEventListener(DESKTOP_DEEP_LINK_EVENT, (event) => {
@@ -598,7 +639,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     }
   });
 
-  void listen<HelperJsonRpcRequestEvent>(HELPER_JSONRPC_REQUEST_EVENT, (event) => {
+  listenLocal<HelperJsonRpcRequestEvent>(HELPER_JSONRPC_REQUEST_EVENT, (event) => {
     void desktopHost.handleHelperRequest(event.payload);
   });
 
@@ -630,27 +671,30 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     return result;
   };
 
-  void listen<HelperJsonRpcNotificationBatchEvent>(
-    HELPER_JSONRPC_NOTIFICATION_BATCH_EVENT,
-    (event) => {
-      void applyHelperNotificationBatch(event.payload)
-        .then((result) => {
-          if (result.error) {
-            console.error("Unable to apply full helper notification batch", result.error);
-          }
-          return acknowledgeHelperNotificationBatch(event.payload.id, result.applied);
-        })
-        .catch((error) => {
-          console.error("Unable to report helper notification batch result", error);
-        });
-    },
-  )
-    .then(() => markHelperNotificationBridgeReady())
-    .catch((error) => {
+  type Capability = Awaited<ReturnType<typeof markHelperNotificationBridgeReady>>;
+  const negotiatedCapability = new Promise<Capability>((resolve, reject) => {
+    listenLocal<HelperJsonRpcNotificationBatchEvent>(
+      HELPER_JSONRPC_NOTIFICATION_BATCH_EVENT,
+      (event) => {
+        void applyHelperNotificationBatch(event.payload)
+          .then((result) => {
+            if (result.error) {
+              console.error("Unable to apply full helper notification batch", result.error);
+            }
+            return acknowledgeHelperNotificationBatch(event.payload.id, result.applied);
+          })
+          .catch((error) => {
+            console.error("Unable to report helper notification batch result", error);
+          });
+      },
+    );
+    void markHelperNotificationBridgeReady(resolve).catch((error) => {
+      reject(error);
       console.error("Unable to initialize helper notification bridge", error);
     });
+  });
 
-  void listen<DesktopFileTreeChangedPayload>(DESKTOP_FILE_TREE_CHANGED_EVENT, (event) => {
+  listenLocal<DesktopFileTreeChangedPayload>(DESKTOP_FILE_TREE_CHANGED_EVENT, (event) => {
     window.dispatchEvent(
       new CustomEvent(DESKTOP_FILE_TREE_CHANGED_EVENT, { detail: event.payload }),
     );
@@ -668,28 +712,28 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     },
   );
 
-  void listen(TERMINAL_DID_OPEN_EVENT, (event) => {
+  listenLocal(TERMINAL_DID_OPEN_EVENT, (event) => {
     void sendWebviewCommand("assistantTerminalDidOpen", [event.payload]);
   });
 
-  void listen<TerminalUpdatePayload>(TERMINAL_DID_UPDATE_EVENT, (event) => {
+  listenLocal<TerminalUpdatePayload>(TERMINAL_DID_UPDATE_EVENT, (event) => {
     void sendWebviewCommand("assistantTerminalDidUpdate", [event.payload]);
   });
 
-  void listen<TerminalWritePayload>(TERMINAL_DID_WRITE_EVENT, (event) => {
+  listenLocal<TerminalWritePayload>(TERMINAL_DID_WRITE_EVENT, (event) => {
     void sendWebviewCommand("assistantTerminalDidWrite", [event.payload]);
   });
 
-  void listen<TerminalExitPayload>(TERMINAL_DID_EXIT_EVENT, (event) => {
+  listenLocal<TerminalExitPayload>(TERMINAL_DID_EXIT_EVENT, (event) => {
     void sendWebviewCommand("assistantTerminalDidExit", [event.payload]);
   });
 
-  void listen<TerminalClosePayload>(TERMINAL_DID_CLOSE_EVENT, (event) => {
+  listenLocal<TerminalClosePayload>(TERMINAL_DID_CLOSE_EVENT, (event) => {
     void sendWebviewCommand("assistantTerminalDidClose", [event.payload]);
   });
 
   const notificationCallbacks = new Map<number, () => void>();
-  void listen<number>(DESKTOP_NOTIFICATION_CLICK_EVENT, (event) => {
+  void shellWindow.listen<number>(DESKTOP_NOTIFICATION_CLICK_EVENT, (event) => {
     const callback = notificationCallbacks.get(event.payload);
     notificationCallbacks.delete(event.payload);
     void cancelDesktopNotification(event.payload);
@@ -721,24 +765,23 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     },
   };
 
-  await init();
+  const [, conversationCapability] = await Promise.all([init(), negotiatedCapability]);
   logStartupDiagnostic("start.mounting");
   let conversationsActive = false;
   let waitingToApply = false;
   mount(DesktopPanel, {
     target,
     props: {
+      conversationCapability,
       rpcHostRequestHandler,
       rpcWebViewResponseHandler,
       initialState,
       notifier,
       desktopFileViewerPanel: DesktopFileViewerPanel,
-      tauriDragDropSubscriber,
+      tauriDragDropSubscriber: isRemote ? remoteDragDropSubscriber : tauriDragDropSubscriber,
       onShellInteractive,
       onInitialScreenSettled,
-      onACPConnectionPoolReady: (pool) => {
-        acpDebugAPI = pool.debug;
-      },
+      onACPDebugReady,
       onACPAttentionCountChange: (count) => {
         if (count === lastAttentionBadgeCount) return;
         lastAttentionBadgeCount = count;
@@ -746,7 +789,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       },
       onConversationActivityChange: (active) => {
         conversationsActive = active;
-        if (!active) void finishWaitingUpdate();
+        if (!active && waitingToApply && !isRemote) void finishWaitingUpdate();
       },
     },
   });
@@ -802,34 +845,39 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       throw error;
     }
   };
-  updaterStatus.subscribe((status) => {
-    switch (status.kind) {
-      case "downloaded":
-        desktopUpdate.set({
-          available: true,
-          busy: false,
-          version: status.version,
-          notes: status.notes,
-          waitingForIdle: status.waitingForIdle,
-          apply: applyUpdate,
-        });
-        if (desktopSettings.autoInstallUpdates && !status.waitingForIdle && !import.meta.env.DEV) {
-          queueMicrotask(() => void applyUpdate());
-        }
-        break;
-      // The bundle on disk is already new; only this process is stale.
-      case "replaced":
-        desktopUpdate.set({ available: true, busy: false, apply: applyUpdate });
-        break;
-      default:
-        desktopUpdate.set({
-          available: false,
-          busy: status.kind === "checking" || status.kind === "downloading",
-          downloading: status.kind === "downloading",
-          progress: status.kind === "downloading" ? status.progress : undefined,
-        });
-    }
-  });
+  if (!isRemote)
+    updaterStatus.subscribe((status) => {
+      switch (status.kind) {
+        case "downloaded":
+          desktopUpdate.set({
+            available: true,
+            busy: false,
+            version: status.version,
+            notes: status.notes,
+            waitingForIdle: status.waitingForIdle,
+            apply: applyUpdate,
+          });
+          if (
+            desktopSettings.autoInstallUpdates &&
+            !status.waitingForIdle &&
+            !import.meta.env.DEV
+          ) {
+            queueMicrotask(() => void applyUpdate());
+          }
+          break;
+        // The bundle on disk is already new; only this process is stale.
+        case "replaced":
+          desktopUpdate.set({ available: true, busy: false, apply: applyUpdate });
+          break;
+        default:
+          desktopUpdate.set({
+            available: false,
+            busy: status.kind === "checking" || status.kind === "downloading",
+            downloading: status.kind === "downloading",
+            progress: status.kind === "downloading" ? status.progress : undefined,
+          });
+      }
+    });
   window.addEventListener(DESKTOP_UPDATE_STAGED_EVENT, (event) => {
     const version = (event as CustomEvent<{ version: string }>).detail.version;
     updaterStatus.set({ kind: "downloaded", version });
@@ -852,21 +900,22 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
   window.addEventListener(DESKTOP_BUNDLE_REPLACED_EVENT, () => {
     void refreshBundleReplacedStatus();
   });
-  startAutoUpdateLoop();
+  if (!isRemote) startAutoUpdateLoop();
 
   // Post-update toast: announce the freshly installed version once, linking to
   // the Changelog window. The host persists the announced version before
   // returning it, so a missed or dismissed toast never repeats.
-  takePendingUpdateAnnouncement()
-    .then((version) => {
-      if (!version) return;
-      sidebarToasts.addActionToast(
-        `Updated to ${version}`,
-        { label: "Changelog", onClick: () => void openDesktopChangelog() },
-        { timeoutMs: 15_000 },
-      );
-    })
-    .catch((error) => console.debug("post-update announcement failed", error));
+  if (!isRemote)
+    takePendingUpdateAnnouncement()
+      .then((version) => {
+        if (!version) return;
+        sidebarToasts.addActionToast(
+          `Updated to ${version}`,
+          { label: "Changelog", onClick: () => void openDesktopChangelog() },
+          { timeoutMs: 15_000 },
+        );
+      })
+      .catch((error) => console.debug("post-update announcement failed", error));
 
   if (import.meta.env.DEV) {
     // Dev-only helpers (tree-shaken from production) to preview the sidebar

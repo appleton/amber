@@ -18,7 +18,7 @@ import { extractErrorMessage } from "../errors";
 import type { AppStore } from "../hostAdapter";
 import { rpc } from "../hostRpc";
 import type { AcpAgentRegistryRepository } from "./AgentRegistryRepository.svelte";
-import type { ACPSessionRepositoryWriter } from "./SessionRepository.svelte";
+import type { PublicSessionRepository } from "./session/public";
 
 export type ACPAgentUpdateStage =
   | "downloading"
@@ -43,8 +43,8 @@ export interface ACPAgentUpdateProgress {
 
 export interface ACPAgentUpdateRepositoryOptions {
   appState: AppStore;
-  registryRepo: AcpAgentRegistryRepository;
-  sessionRepo: ACPSessionRepositoryWriter;
+  registryRepo: Pick<AcpAgentRegistryRepository, "agents">;
+  sessionRepo: Pick<PublicSessionRepository, "agents" | "hasActiveConversationsForAgent">;
 }
 
 export class ACPAgentUpdateRepository {

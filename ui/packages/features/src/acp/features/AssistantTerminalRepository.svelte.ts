@@ -6,7 +6,7 @@ import { TerminalOutputStream } from "./terminalOutputStream";
 type NoSetters<T> = { readonly [K in keyof T]: T[K] };
 
 export type AssistantTerminalRepository = NoSetters<AssistantTerminalRepositoryWriter>;
-export type AssistantTerminalCommandMode = "interactive" | "nonInteractive";
+export type AssistantTerminalCommandMode = "interactive" | "nonInteractive" | "agentLogin";
 export type AssistantTerminalPlacement = "tab" | "splitRight" | "bottomPanel" | "mainTab";
 export type AssistantTerminalOpener = (
   worktreePath: string,

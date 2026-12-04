@@ -76,45 +76,6 @@ func TestConversationHandoffPersistsCommittedSourceLeg(t *testing.T) {
 	assert.Empty(t, history.Legs)
 }
 
-func TestConversationHandoffAbortKeepsSourceBinding(t *testing.T) {
-	ctx := context.Background()
-	store := openTestStore(t)
-	require.NoError(t, store.UpsertConversation(ctx, methods.ACPNavConversation{
-		ID:            "conversation-1",
-		WorkspacePath: "/repo",
-		AgentServer:   "poolside",
-		SessionID:     "source-session",
-		Cwd:           "/repo",
-	}))
-	require.NoError(t, store.PrepareConversationHandoff(ctx, methods.ACPNavPrepareConversationHandoffParams{
-		HandoffID:         "handoff-abort",
-		ConversationID:    "conversation-1",
-		SourceAgentServer: "poolside",
-		SourceSessionID:   "source-session",
-		TargetAgentServer: "codex-acp",
-		Events:            json.RawMessage(`[]`),
-		Turns:             json.RawMessage(`[]`),
-		Plan:              json.RawMessage(`null`),
-	}))
-
-	require.NoError(t, store.AbortConversationHandoff(ctx, "handoff-abort"))
-	err := store.BindConversationSessionHandoff(
-		ctx,
-		"conversation-1",
-		"codex-acp",
-		"target-session",
-		"/repo",
-		"handoff-abort",
-	)
-	require.ErrorContains(t, err, "not found")
-
-	conversations, err := store.listConversations(ctx)
-	require.NoError(t, err)
-	require.Len(t, conversations, 1)
-	assert.Equal(t, "poolside", conversations[0].AgentServer)
-	assert.Equal(t, "source-session", conversations[0].SessionID)
-}
-
 func TestConversationHandoffRetriesAreIdempotent(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)

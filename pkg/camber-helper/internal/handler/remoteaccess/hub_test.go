@@ -57,14 +57,14 @@ func TestWrapNotifyFansOutFromPrimaryToRemotes(t *testing.T) {
 	defer unregister()
 
 	wrapped := hub.WrapNotify(PrimaryOrigin, primary.fn)
-	require.NoError(t, wrapped(context.Background(), "camber/jsonrpc/notify", "payload"))
+	require.NoError(t, wrapped(context.Background(), methods.ACPNavDidChangeMethod, "payload"))
 
 	// Origin (primary) is notified synchronously via the original func.
 	assert.Len(t, primary.wait(t, 1), 1)
 	// Remote receives the fan-out copy through its ordered queue.
 	got := remote.wait(t, 1)
 	require.Len(t, got, 1)
-	assert.Equal(t, "camber/jsonrpc/notify", got[0].method)
+	assert.Equal(t, methods.ACPNavDidChangeMethod, got[0].method)
 	assert.Equal(t, "payload", got[0].params)
 }
 
@@ -140,77 +140,6 @@ func TestQueueOverflowDropsClient(t *testing.T) {
 	}
 }
 
-func TestNotifyOthersSentinelSkipsOrigin(t *testing.T) {
-	hub := NewHub()
-
-	primary := newRecordedNotify(1)
-	hub.SetPrimary(primary.fn)
-
-	origin := newRecordedNotify(1)
-	unregisterOrigin := hub.RegisterRemote("remote:origin", origin.fn, nil)
-	defer unregisterOrigin()
-
-	other := newRecordedNotify(1)
-	unregisterOther := hub.RegisterRemote("remote:other", other.fn, nil)
-	defer unregisterOther()
-
-	wrapped := hub.WrapNotify("remote:origin", origin.fn)
-	require.NoError(t, wrapped(context.Background(), methods.NotifyOthersMethod, methods.NotifyOthersParams{
-		Method: "camber/jsonrpc/notify",
-		Params: "payload",
-	}))
-
-	// Primary and the other remote receive the unwrapped notification.
-	gotPrimary := primary.wait(t, 1)
-	require.Len(t, gotPrimary, 1)
-	assert.Equal(t, "camber/jsonrpc/notify", gotPrimary[0].method)
-	assert.Equal(t, "payload", gotPrimary[0].params)
-
-	gotOther := other.wait(t, 1)
-	require.Len(t, gotOther, 1)
-	assert.Equal(t, "camber/jsonrpc/notify", gotOther[0].method)
-
-	// The origin gets nothing at all — it already rendered locally.
-	time.Sleep(50 * time.Millisecond)
-	origin.mu.Lock()
-	assert.Empty(t, origin.calls, "origin must not receive the relayed notification")
-	origin.mu.Unlock()
-}
-
-func TestNotifyOthersSentinelFromPrimaryReachesRemotesOnly(t *testing.T) {
-	hub := NewHub()
-
-	primary := newRecordedNotify(1)
-	hub.SetPrimary(primary.fn)
-
-	remote := newRecordedNotify(1)
-	unregister := hub.RegisterRemote("remote:a", remote.fn, nil)
-	defer unregister()
-
-	wrapped := hub.WrapNotify(PrimaryOrigin, primary.fn)
-	require.NoError(t, wrapped(context.Background(), methods.NotifyOthersMethod, methods.NotifyOthersParams{
-		Method: "m",
-		Params: 1,
-	}))
-
-	got := remote.wait(t, 1)
-	require.Len(t, got, 1)
-	assert.Equal(t, "m", got[0].method)
-
-	time.Sleep(50 * time.Millisecond)
-	primary.mu.Lock()
-	assert.Empty(t, primary.calls, "primary origin must not receive its own relay")
-	primary.mu.Unlock()
-}
-
-func TestNotifyOthersSentinelRejectsWrongParams(t *testing.T) {
-	hub := NewHub()
-	wrapped := hub.WrapNotify(PrimaryOrigin, func(context.Context, string, any) error { return nil })
-	require.Error(t, wrapped(context.Background(), methods.NotifyOthersMethod, "not-a-relay"))
-}
-
-// NotifyAll is the approvals/didChange fan-out: every surface — primary AND
-// all remotes, with no origin exclusion — receives the pushed state.
 func TestNotifyAllReachesPrimaryAndEveryRemote(t *testing.T) {
 	hub := NewHub()
 
@@ -225,30 +154,11 @@ func TestNotifyAllReachesPrimaryAndEveryRemote(t *testing.T) {
 	unregisterB := hub.RegisterRemote("remote:b", remoteB.fn, nil)
 	defer unregisterB()
 
-	hub.NotifyAll(methods.ACPApprovalsDidChangeMethod, methods.ACPApprovalsDidChangeParams{})
+	hub.NotifyAll(methods.ConversationOverviewDidChangeMethod, methods.ConversationOverviewDidChange{})
 
 	for _, r := range []*recordedNotify{primary, remoteA, remoteB} {
 		got := r.wait(t, 1)
 		require.Len(t, got, 1)
-		assert.Equal(t, methods.ACPApprovalsDidChangeMethod, got[0].method)
+		assert.Equal(t, methods.ConversationOverviewDidChangeMethod, got[0].method)
 	}
-}
-
-func TestNotifyRemotesSkipsPrimary(t *testing.T) {
-	hub := NewHub()
-
-	primary := newRecordedNotify(1)
-	hub.SetPrimary(primary.fn)
-	remote := newRecordedNotify(1)
-	unregister := hub.RegisterRemote("remote:a", remote.fn, nil)
-	defer unregister()
-
-	hub.NotifyRemotes("camber/test", map[string]any{"enabled": true})
-
-	got := remote.wait(t, 1)
-	require.Len(t, got, 1)
-	assert.Equal(t, "camber/test", got[0].method)
-	primary.mu.Lock()
-	defer primary.mu.Unlock()
-	assert.Empty(t, primary.calls)
 }

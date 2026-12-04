@@ -1,10 +1,9 @@
 import type {
-  ACPElicitationOutput,
-  ACPElicitationParams,
   ACPNavDidChangeParams,
+  ConversationEventV2,
   LocalInferenceDidChangeParams,
 } from "@camber/helperapi/schemas";
-import type { Client, Error, Messages, Responses } from "./generics";
+import type { Messages } from "./generics";
 import type {
   ActiveFileContext,
   AssistantTerminalTab,
@@ -19,14 +18,19 @@ import type {
  * Assistant encodes all RPC methods that can be sent from an extension host to the webview based
  * assistant instance
  */
+export type ConversationAppend = { subscriptionId: string } & (
+  | { event: ConversationEventV2 }
+  | { events: ConversationEventV2[] }
+);
 export interface Assistant {
-  elicitation(params: ACPElicitationParams): Promise<ACPElicitationOutput>;
-  /**
-   * The helper's pending-approval set changed (permission prompts and
-   * elicitations are helper-owned state). Carries the COMPLETE set; the
-   * webview reconciles by (agentServer, sessionId, kind, id).
-   */
-  acpApprovalsDidChange(params: { pending: unknown[] }): void;
+  conversationDisconnected(): void;
+  conversationOverviewDidChange(params: { revision: number }): void;
+  conversationAgentDidChange(params: { agentServer: string; revision: number }): void;
+  conversationDebugDidChange(params: { captureId: string; revision: number }): void;
+  conversationDidAppend(
+    params: ConversationAppend,
+  ): Promise<{ appliedSeq: number } | undefined> | void;
+  conversationResyncRequired(params: { subscriptionId?: string }): void;
   /**
    * The user's MCP connector store changed — possibly on another surface or in
    * another app instance sharing it. The webview re-lists the store and
@@ -71,62 +75,23 @@ export interface Assistant {
   }): void;
   assistantTerminalDidExit(params: { terminalId: string; exitCode?: number }): void;
   assistantTerminalDidClose(params: { terminalId: string }): void;
-  jsonrpcNotify(params: any): void;
-  jsonrpcNotifyBatch(params: any[]): JSONRPCNotifyBatchResult;
-  jsonrpcRequest(params: any): Promise<any>;
+  jsonrpcNotify(params: unknown): void;
 }
-
-export interface JSONRPCNotifyBatchResult {
-  /** Number of messages applied in order before success or the first failure. */
-  applied: number;
-  error?: string;
-}
-
-/**
- * AssistantClient is the interface which should be implemented to respond to messages from the host
- * process to the assistant webview
- */
-export type AssistantClient = Client<Assistant>;
 
 type AssistantMessages = Messages<Assistant>;
 export type AssistantMessage = AssistantMessages[keyof AssistantMessages];
 
-type AssistantResponses = Responses<Assistant>;
-export type AssistantResponse = AssistantResponses[keyof AssistantResponses];
-
-export type AssistantError = Error<AssistantResponse>;
-
-export function isError(m: AssistantResponse | AssistantError): m is AssistantError {
-  return m.payload.hasOwnProperty("error");
-}
-
-// --- Helper notification routing ---
-//
-// Single mapping from a camber-helper JSON-RPC notification to the webview
-// command that delivers it. Every host that bridges the helper to the shared
-// webview (the desktop app's DesktopHost, the mobile remote's RemoteHost)
-// routes through this table, so adding a helper notification means adding ONE
-// entry here — not editing each host's hand-written switch, where a missing
-// case silently drops the notification on that surface only.
-//
-// Hosts keep their genuinely host-specific handling (the desktop opens
-// camber/mcpOAuthURL externally; the
-// mobile remote seq-gates camber/jsonrpc/notify and dedups terminal output)
-// as explicit cases BEFORE consulting the table. VS Code routes helper
-// notifications in its extension process instead (see acpChatPanels.ts).
 export const HELPER_NOTIFICATION_WEBVIEW_COMMANDS = {
-  "camber/jsonrpc/notify": "jsonrpcNotify",
+  "camber/conversation/overviewDidChange": "conversationOverviewDidChange",
+  "camber/conversation/agent/didChange": "conversationAgentDidChange",
+  "camber/conversation/debug/didChange": "conversationDebugDidChange",
+  "camber/conversation/didAppend": "conversationDidAppend",
+  "camber/primary/resync": "conversationResyncRequired",
   // Pushed nav state carries per-conversation liveStatus (working, waiting,
   // unread) — it is how a surface learns about turns started on OTHER
   // surfaces (e.g. a phone remote prompting while the desktop watches).
   "camber/acpNav/didChange": "acpNavDidChange",
   "camber/acp/serverDidExit": "acpAgentServerDidExit",
-  // Helper-owned pending approvals (permission prompts, elicitations) as a
-  // reconciled state push — how every surface renders and clears approval
-  // cards, including for conversations it does not have open.
-  "camber/acp/approvals/didChange": "acpApprovalsDidChange",
-  // The user MCP connector store changed (any surface or app instance sharing
-  // it) — the webview re-lists it and re-injects its live agent sessions.
   "camber/mcpServers/didChange": "mcpServersDidChange",
   // The agent server store changed (any surface, or a CLI action) — the
   // webview re-lists it so agent pickers and settings stay current.
@@ -134,7 +99,17 @@ export const HELPER_NOTIFICATION_WEBVIEW_COMMANDS = {
   "camber/localInference/didChange": "localInferenceDidChange",
 } as const satisfies Record<string, keyof Assistant>;
 
-export function webviewCommandForHelperNotification(method: string): keyof Assistant | undefined {
+export function webviewCommandForHelperNotification(
+  method: string,
+  params?: unknown,
+): keyof Assistant | undefined {
+  // Interactive authentication progress is endpoint-local and has no conversation stream.
+  if (method === "camber/jsonrpc/notify") {
+    const message = record(record(params)?.message);
+    return message?.method === "authenticate/update" || message?.method === "_authenticate/update"
+      ? "jsonrpcNotify"
+      : undefined;
+  }
   return (HELPER_NOTIFICATION_WEBVIEW_COMMANDS as Record<string, keyof Assistant>)[method];
 }
 
@@ -231,37 +206,14 @@ function rebuildACPTextChunk(chunk: ParsedACPTextChunk, text: string): unknown {
   };
 }
 
-/**
- * Coalesces only adjacent, gapless ACP text chunks that carry identical
- * routing/message metadata. The last envelope supplies the session sequence,
- * so the Desktop bridge advances to the same cursor while doing one webview
- * RPC round trip for a streaming burst. Images, tool updates, lifecycle
- * messages, sequence gaps, and metadata changes remain distinct and ordered.
- */
-export interface CoalescedACPNotificationBatch {
+/** Preserve message boundaries while grouping adjacent text chunks for the debug dump. */
+export function coalesceACPTextChunkNotificationBatch(notifications: readonly unknown[]): {
   notifications: unknown[];
-  /** Original notification count represented by each coalesced notification. */
-  sourceCounts: number[];
-}
-
-export function appliedSourceNotificationCount(
-  sourceCounts: readonly number[],
-  appliedMessages: number,
-): number {
-  return sourceCounts
-    .slice(0, Math.max(0, Math.min(appliedMessages, sourceCounts.length)))
-    .reduce((total, count) => total + count, 0);
-}
-
-export function coalesceACPTextChunkNotificationBatch(
-  notifications: readonly unknown[],
-): CoalescedACPNotificationBatch {
+} {
   const result: unknown[] = [];
-  const sourceCounts: number[] = [];
   let pending:
     | {
         chunk: ParsedACPTextChunk;
-        count: number;
         parts: string[];
         sequence: number | undefined;
         signature: string;
@@ -271,7 +223,6 @@ export function coalesceACPTextChunkNotificationBatch(
   const flush = () => {
     if (!pending) return;
     result.push(rebuildACPTextChunk(pending.chunk, pending.parts.join("")));
-    sourceCounts.push(pending.count);
     pending = undefined;
   };
 
@@ -280,7 +231,6 @@ export function coalesceACPTextChunkNotificationBatch(
     if (!chunk) {
       flush();
       result.push(notification);
-      sourceCounts.push(1);
       continue;
     }
 
@@ -290,7 +240,6 @@ export function coalesceACPTextChunkNotificationBatch(
       consecutive(pending.sequence, chunk.sequence)
     ) {
       pending.chunk = chunk;
-      pending.count += 1;
       pending.parts.push(chunk.text);
       pending.sequence = chunk.sequence;
       continue;
@@ -299,7 +248,6 @@ export function coalesceACPTextChunkNotificationBatch(
     flush();
     pending = {
       chunk,
-      count: 1,
       parts: [chunk.text],
       sequence: chunk.sequence,
       signature: chunk.signature,
@@ -307,5 +255,5 @@ export function coalesceACPTextChunkNotificationBatch(
   }
 
   flush();
-  return { notifications: result, sourceCounts };
+  return { notifications: result };
 }

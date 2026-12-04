@@ -1,7 +1,7 @@
-import type { ClientSideConnection } from "@agentclientprotocol/sdk";
 import { camberAcpNavList } from "@camber/helperapi";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_SERVER } from "../agentServers";
+import type { OwnedAgentServices } from "../owned/agentServices";
 import {
   AggregatedSessionListSource,
   emptyAggregatedSessionList,
@@ -42,60 +42,51 @@ beforeEach(() => {
   navListMock.mockResolvedValue(archivedNavState() as never);
 });
 
-function mockConnection(overrides: Partial<ClientSideConnection> = {}): ClientSideConnection {
-  return {
-    listSessions: vi.fn().mockResolvedValue({
-      sessions: [
-        {
-          sessionId: "s-native",
-          cwd: "/workspace",
-          title: "Native chat",
-          updatedAt: "2026-03-30T10:00:00Z",
-          _meta: {
-            "camber/source": "native_session",
-            "camber/read_only": false,
-          },
-        },
-        {
-          sessionId: "conversation:agentic",
-          cwd: "/workspace",
-          title: "Agentic conversation",
-          updatedAt: "2026-03-30T09:00:00Z",
-          _meta: {
-            "camber/source": "conversation",
-            "camber/read_only": true,
-            "camber/conversation_id": "agentic",
-            "camber/conversation_kind": "agentic",
-          },
-        },
-        {
-          sessionId: "conversation:legacy",
-          cwd: "/workspace",
-          title: "Legacy chat",
-          updatedAt: "2026-03-30T08:00:00Z",
-          _meta: {
-            "camber/source": "conversation",
-            "camber/read_only": true,
-            "camber/conversation_id": "legacy",
-            "camber/conversation_kind": "legacy",
-          },
-        },
-      ],
-    }),
-    ...overrides,
-  } as unknown as ClientSideConnection;
-}
-
-const listableCapabilities = {
-  agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } },
-} as never;
-
+type History = OwnedAgentServices["history"];
+const historyPage: Awaited<ReturnType<History>> = {
+  revision: 1,
+  complete: true,
+  sessions: [
+    {
+      sessionId: "s-native",
+      cwd: "/workspace",
+      title: "Native chat",
+      updatedAt: "2026-03-30T10:00:00Z",
+      _meta: {
+        "camber/source": "native_session",
+        "camber/read_only": false,
+      },
+    },
+    {
+      sessionId: "conversation:agentic",
+      cwd: "/workspace",
+      title: "Agentic conversation",
+      updatedAt: "2026-03-30T09:00:00Z",
+      _meta: {
+        "camber/source": "conversation",
+        "camber/read_only": true,
+        "camber/conversation_id": "agentic",
+        "camber/conversation_kind": "agentic",
+      },
+    },
+    {
+      sessionId: "conversation:legacy",
+      cwd: "/workspace",
+      title: "Legacy chat",
+      updatedAt: "2026-03-30T08:00:00Z",
+      _meta: {
+        "camber/source": "conversation",
+        "camber/read_only": true,
+        "camber/conversation_id": "legacy",
+        "camber/conversation_kind": "legacy",
+      },
+    },
+  ],
+};
 function defaultListSource() {
-  return new AggregatedSessionListSource(
-    () => [DEFAULT_AGENT_SERVER],
-    async () => mockConnection(),
-    () => listableCapabilities,
-  );
+  return new AggregatedSessionListSource(() => [DEFAULT_AGENT_SERVER], {
+    history: async () => historyPage,
+  });
 }
 
 function agentListWith(
@@ -138,37 +129,28 @@ describe("AggregatedSessionListSource", () => {
   });
 
   it("skips servers that do not advertise session/list", async () => {
-    const listable = mockConnection();
-    const unlistable = mockConnection();
-    const source = new AggregatedSessionListSource(
-      () => [DEFAULT_AGENT_SERVER, "echo"],
-      async (agentServer) => (agentServer === DEFAULT_AGENT_SERVER ? listable : unlistable),
-      (agentServer) =>
+    const source = new AggregatedSessionListSource(() => [DEFAULT_AGENT_SERVER, "echo"], {
+      history: async ({ agentServer }) =>
         agentServer === DEFAULT_AGENT_SERVER
-          ? listableCapabilities
-          : ({
-              agentCapabilities: { loadSession: false, sessionCapabilities: {} },
-            } as never),
-    );
+          ? historyPage
+          : { revision: 1, complete: false, sessions: [] },
+    });
 
     const { sessions, failures } = await source.list("/workspace");
 
     expect(sessions).toHaveLength(3);
     expect(sessions.every((session) => session.agentServer === DEFAULT_AGENT_SERVER)).toBe(true);
     expect(failures).toEqual([]);
-    expect(unlistable.listSessions).not.toHaveBeenCalled();
+    expect(sessions.some((s) => s.agentServer === "echo")).toBe(false);
   });
 
   it("keeps healthy servers' sessions when another server fails", async () => {
-    const healthy = mockConnection();
-    const broken = mockConnection({
-      listSessions: vi.fn().mockRejectedValue(new Error("not authenticated")),
-    } as Partial<ClientSideConnection>);
-    const source = new AggregatedSessionListSource(
-      () => [DEFAULT_AGENT_SERVER, "flaky"],
-      async (agentServer) => (agentServer === DEFAULT_AGENT_SERVER ? healthy : broken),
-      () => listableCapabilities,
-    );
+    const source = new AggregatedSessionListSource(() => [DEFAULT_AGENT_SERVER, "flaky"], {
+      history: async ({ agentServer }) => {
+        if (agentServer === "flaky") throw new Error("not authenticated");
+        return historyPage;
+      },
+    });
 
     const { sessions, failures, listedServers, completeServers } = await source.list("/workspace");
 
@@ -181,16 +163,11 @@ describe("AggregatedSessionListSource", () => {
   });
 
   it("records a failure when a server never responds", async () => {
-    const hung = {
-      listSessions: vi.fn().mockReturnValue(new Promise(() => {})),
-    } as unknown as ClientSideConnection;
     const source = new AggregatedSessionListSource(
       () => [DEFAULT_AGENT_SERVER],
-      async () => hung,
-      () => listableCapabilities,
+      { history: () => new Promise(() => {}) },
       { timeoutMs: 5 },
     );
-
     const { sessions, failures } = await source.list("/workspace");
 
     expect(sessions).toHaveLength(0);
@@ -199,113 +176,112 @@ describe("AggregatedSessionListSource", () => {
   });
 
   it("reuses the in-flight request for a hung server instead of spawning more", async () => {
-    let resolveHung!: (value: { sessions: unknown[] }) => void;
-    const listSessions = vi
-      .fn()
+    let resolveHung!: (value: Awaited<ReturnType<History>>) => void;
+    const history = vi
+      .fn<History>()
       .mockImplementation(() => new Promise((resolve) => (resolveHung = resolve)));
     const source = new AggregatedSessionListSource(
       () => [DEFAULT_AGENT_SERVER],
-      async () => ({ listSessions }) as unknown as ClientSideConnection,
-      () => listableCapabilities,
+      { history },
       { timeoutMs: 5 },
     );
 
     // Both refreshes time out, but the hung request is shared: no
-    // per-refresh amplification of pending listSessions calls.
+    // per-refresh amplification of pending history calls.
     await source.list("/workspace");
     await source.list("/workspace");
-    expect(listSessions).toHaveBeenCalledTimes(1);
+    expect(history).toHaveBeenCalledTimes(1);
 
     // Once the request settles, the dedupe entry clears and the next
     // refresh issues a fresh request.
-    resolveHung({ sessions: [] });
+    resolveHung({ revision: 1, complete: true, sessions: [] });
     await new Promise((resolve) => setTimeout(resolve, 0));
     await source.list("/workspace");
-    expect(listSessions).toHaveBeenCalledTimes(2);
+    expect(history).toHaveBeenCalledTimes(2);
   });
 
   it("follows nextCursor pagination to the end of the results", async () => {
-    const listSessions = vi
-      .fn()
+    const history = vi
+      .fn<History>()
       .mockResolvedValueOnce({
+        revision: 1,
+        complete: false,
         sessions: [{ sessionId: "s-1", cwd: "/workspace" }],
         nextCursor: "page-2",
       })
       .mockResolvedValueOnce({
+        revision: 1,
+        complete: true,
         sessions: [{ sessionId: "s-2", cwd: "/workspace" }],
       });
-    const source = new AggregatedSessionListSource(
-      () => [DEFAULT_AGENT_SERVER],
-      async () => ({ listSessions }) as unknown as ClientSideConnection,
-      () => listableCapabilities,
-    );
+    const source = new AggregatedSessionListSource(() => [DEFAULT_AGENT_SERVER], { history });
 
     const { sessions, completeServers } = await source.list("/workspace");
 
     expect(sessions.map((session) => session.sessionId)).toEqual(["s-1", "s-2"]);
-    expect(listSessions).toHaveBeenCalledTimes(2);
-    expect(listSessions).toHaveBeenLastCalledWith({ cwd: "/workspace", cursor: "page-2" });
+    expect(history).toHaveBeenCalledTimes(2);
+    expect(history).toHaveBeenLastCalledWith({
+      agentServer: DEFAULT_AGENT_SERVER,
+      cwd: "/workspace",
+      cursor: "page-2",
+    });
     expect(completeServers).toEqual([DEFAULT_AGENT_SERVER]);
   });
 
   it("stops paginating at the session cap and reports the list as incomplete", async () => {
-    const listSessions = vi.fn().mockResolvedValue({
+    const history = vi.fn<History>().mockResolvedValue({
+      revision: 1,
+      complete: false,
       sessions: [{ sessionId: "s-1", cwd: "/workspace" }],
       nextCursor: "more",
     });
     const source = new AggregatedSessionListSource(
       () => [DEFAULT_AGENT_SERVER],
-      async () => ({ listSessions }) as unknown as ClientSideConnection,
-      () => listableCapabilities,
+      { history },
       { maxSessionsPerServer: 1 },
     );
 
     const { sessions, completeServers } = await source.list("/workspace");
 
     expect(sessions).toHaveLength(1);
-    expect(listSessions).toHaveBeenCalledTimes(1);
+    expect(history).toHaveBeenCalledTimes(1);
     expect(completeServers).toEqual([]);
   });
 
-  it("stops paginating when a cursor arrives with an empty page", async () => {
-    const listSessions = vi.fn().mockResolvedValue({
-      sessions: [],
-      nextCursor: "always-more",
-    });
-    const source = new AggregatedSessionListSource(
-      () => [DEFAULT_AGENT_SERVER],
-      async () => ({ listSessions }) as unknown as ClientSideConnection,
-      () => listableCapabilities,
-    );
+  it("stops on the incomplete result of an empty provider page", async () => {
+    const history = vi
+      .fn<History>()
+      .mockResolvedValue({ revision: 1, complete: false, sessions: [] });
+    const source = new AggregatedSessionListSource(() => [DEFAULT_AGENT_SERVER], { history });
 
     const { sessions, completeServers } = await source.list("/workspace");
 
     expect(sessions).toHaveLength(0);
-    expect(listSessions).toHaveBeenCalledTimes(1);
+    expect(history).toHaveBeenCalledTimes(1);
     expect(completeServers).toEqual([]);
   });
 
   it("bounds pagination with a hard page cap even when pages keep progressing", async () => {
     let page = 0;
-    const listSessions = vi.fn().mockImplementation(async () => ({
+    const history = vi.fn<History>().mockImplementation(async () => ({
+      revision: 1,
+      complete: false,
       sessions: [{ sessionId: `s-${page}`, cwd: "/workspace" }],
       nextCursor: `page-${(page += 1)}`,
     }));
-    const source = new AggregatedSessionListSource(
-      () => [DEFAULT_AGENT_SERVER],
-      async () => ({ listSessions }) as unknown as ClientSideConnection,
-      () => listableCapabilities,
-    );
+    const source = new AggregatedSessionListSource(() => [DEFAULT_AGENT_SERVER], { history });
 
     const { sessions, completeServers } = await source.list("/workspace");
 
-    expect(listSessions).toHaveBeenCalledTimes(100);
+    expect(history).toHaveBeenCalledTimes(100);
     expect(sessions).toHaveLength(100);
     expect(completeServers).toEqual([]);
   });
 
   it("clamps a single oversized page to the session cap and reports it incomplete", async () => {
-    const listSessions = vi.fn().mockResolvedValue({
+    const history = vi.fn<History>().mockResolvedValue({
+      revision: 1,
+      complete: true,
       sessions: [
         { sessionId: "s-1", cwd: "/workspace" },
         { sessionId: "s-2", cwd: "/workspace" },
@@ -314,8 +290,7 @@ describe("AggregatedSessionListSource", () => {
     });
     const source = new AggregatedSessionListSource(
       () => [DEFAULT_AGENT_SERVER],
-      async () => ({ listSessions }) as unknown as ClientSideConnection,
-      () => listableCapabilities,
+      { history },
       { maxSessionsPerServer: 2 },
     );
 

@@ -178,25 +178,16 @@ func TestSessionConfigurationTracksLifecycleAndSettings(t *testing.T) {
 	proc.mu.Lock()
 	created, newErr := proc.newSessionLocked(ctx, acpsdk.NewSessionRequest{Cwd: "/tmp"})
 	_, loadErr := proc.loadSessionLocked(ctx, acpsdk.LoadSessionRequest{SessionId: "loaded", Cwd: "/tmp"})
-	_, resumeErr := proc.resumeSessionLocked(ctx, acpsdk.ResumeSessionRequest{SessionId: "resumed", Cwd: "/tmp"})
 	proc.mu.Unlock()
 	require.NoError(t, newErr)
 	require.NoError(t, loadErr)
-	require.NoError(t, resumeErr)
 	require.Equal(t, acpsdk.SessionId("created"), created.SessionId)
-	for _, session := range []string{"created", "loaded", "resumed"} {
+	for _, session := range []string{"created", "loaded"} {
 		gotOptions, gotModes, ok := h.SessionConfiguration(DefaultAgentServerName, session)
 		require.True(t, ok, session)
 		assert.JSONEq(t, string(options), string(gotOptions))
 		assert.JSONEq(t, string(modes), string(gotModes))
 	}
-	// This agent emits no configuration notifications. A control-origin setter
-	// must still publish the response's accepted values to open desktop clients.
-	sink := &fakeEventSink{}
-	h.SetSessionEvents(sink)
-	// A remote client's concurrent replay must not hide this live mutation
-	// from the primary desktop or other clients already watching the session.
-	h.loadScopes[promptSessionKey{agentServer: DefaultAgentServerName, sessionID: "created"}] = "remote:other/load"
 	ctx = methods.WithClientOrigin(ctx, "control")
 	_, err := h.SetMode(ctx, &methods.ACPSetModeParams{
 		ACPAgentServerParams:  methods.ACPAgentServerParams{AgentServer: DefaultAgentServerName},
@@ -214,25 +205,7 @@ func TestSessionConfigurationTracksLifecycleAndSettings(t *testing.T) {
 	gotOptions, _, ok := h.SessionConfiguration(DefaultAgentServerName, "created")
 	require.True(t, ok)
 	assert.Contains(t, string(gotOptions), `"currentValue":"luna"`)
-	published, _ := sink.snapshot()
-	require.Len(t, published, 2)
-	modeUpdate, ok := published[0].message["params"].(acpsdk.SessionNotification)
-	require.True(t, ok)
-	require.NotNil(t, modeUpdate.Update.CurrentModeUpdate)
-	assert.Equal(t, acpsdk.SessionId("created"), modeUpdate.SessionId)
-	assert.Equal(t, acpsdk.SessionModeId("plan"), modeUpdate.Update.CurrentModeUpdate.CurrentModeId)
-	configUpdate, ok := published[1].message["params"].(acpsdk.SessionNotification)
-	require.True(t, ok)
-	require.NotNil(t, configUpdate.Update.ConfigOptionUpdate)
-	assert.Equal(t, acpsdk.SessionId("created"), configUpdate.SessionId)
-	acceptedOptions, err := json.Marshal(configUpdate.Update.ConfigOptionUpdate.ConfigOptions)
-	require.NoError(t, err)
-	assert.JSONEq(t, string(gotOptions), string(acceptedOptions))
-	// The primary UI already consumes its own response and gets no redundant
-	// synthesized update. Agent-emitted updates retain their normal path.
-	require.NoError(t, h.publishControlConfiguration(context.Background(), DefaultAgentServerName, "created", configUpdate.Update, newGlspContext(nil, nil)))
-	published, _ = sink.snapshot()
-	assert.Len(t, published, 2)
+
 }
 
 func TestSessionConfigurationNotificationsAndRestartIsolation(t *testing.T) {

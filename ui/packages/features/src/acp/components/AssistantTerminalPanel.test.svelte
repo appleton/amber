@@ -8,16 +8,18 @@
   interface Props {
     repo: AssistantTerminalRepository;
     worktreePath: string;
+    focusOnOpen?: boolean;
     onClose?: () => void;
   }
 
-  let { repo, worktreePath, onClose = () => {} }: Props = $props();
+  let { repo, worktreePath, focusOnOpen, onClose = () => {} }: Props = $props();
 
   _setAssistantTerminalContextForTests(repo);
 </script>
 
 <AssistantTerminalPanel
   {worktreePath}
+  {focusOnOpen}
   width={400}
   resizing={false}
   {onClose}

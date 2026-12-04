@@ -53,9 +53,6 @@ func (s *Server) SetDeepLinkOAuthCapable(capable func() bool) {
 }
 
 func (s *Server) changed() {
-	// Refresh the watcher's fingerprint first so our own store write does not
-	// re-fire through the external-change poller.
-	s.rememberStamp()
 	if s.notifyChanged != nil {
 		s.notifyChanged()
 	}
@@ -83,7 +80,7 @@ func (s *Server) Upsert(_ context.Context, params *methods.MCPServersUpsertParam
 	if err := validateEntry(params.Server); err != nil {
 		return nil, err
 	}
-	if err := s.store.Upsert(params.Server); err != nil {
+	if err := s.writeStore(func() error { return s.store.Upsert(params.Server) }); err != nil {
 		return nil, pkgerrors.Wrap(err, "upsert MCP server")
 	}
 	s.changed()
@@ -101,7 +98,7 @@ func (s *Server) Delete(ctx context.Context, params *methods.MCPServersDeletePar
 			slog.Warn("mcpservers: delete OAuth secrets", "name", entry.Name, "error", delErr)
 		}
 	}
-	if err := s.store.Delete(params.Name); err != nil {
+	if err := s.writeStore(func() error { return s.store.Delete(params.Name) }); err != nil {
 		return nil, pkgerrors.Wrap(err, "delete MCP server")
 	}
 	s.changed()
@@ -109,7 +106,7 @@ func (s *Server) Delete(ctx context.Context, params *methods.MCPServersDeletePar
 }
 
 func (s *Server) SetEnabled(_ context.Context, params *methods.MCPServersSetEnabledParams, _ *glsp.Context) (*methods.MCPServersSetEnabledOutput, error) {
-	if err := s.store.SetEnabled(params.Name, params.Enabled); err != nil {
+	if err := s.writeStore(func() error { return s.store.SetEnabled(params.Name, params.Enabled) }); err != nil {
 		return nil, pkgerrors.Wrap(err, "set MCP server enabled")
 	}
 	s.changed()

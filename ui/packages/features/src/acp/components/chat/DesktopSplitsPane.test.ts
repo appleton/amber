@@ -1,6 +1,8 @@
 import { camberGitStatus } from "@camber/helperapi";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { get } from "svelte/store";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { appState } from "../../hostAdapter";
 import { initializeStatefulModule } from "../../hostRpc";
 import type { SessionEvent } from "../../types";
 import { DesktopSplitsCache } from "./desktopSplitsCache";
@@ -58,6 +60,41 @@ describe("DesktopSplitsPane subagent tabs", () => {
     });
   });
 
+  it("opens remote Files at the bound working directory when session info reports root", async () => {
+    const previous = get(appState);
+    try {
+      appState.set({ ...previous, environment: { ...previous.environment, isRemote: true } });
+      const sender = vi.fn(async () => ({ entries: [], deferredDirectories: [], gitStatus: [] }));
+      initializeStatefulModule(sender);
+      const view = render(Harness, {
+        props: { events: [], splitsCache: new DesktopSplitsCache() },
+      });
+      await view.rerender({ showFiles: true });
+      await waitFor(() =>
+        expect(sender).toHaveBeenCalledWith(
+          "listDirectoryTree",
+          expect.arrayContaining(["/workspace"]),
+        ),
+      );
+    } finally {
+      appState.set(previous);
+    }
+  });
+
+  it("keeps the standard chat tab label when a remote conversation title changes", async () => {
+    const previous = get(appState);
+    try {
+      appState.set({ ...previous, environment: { ...previous.environment, isRemote: true } });
+      const splitsCache = new DesktopSplitsCache();
+      const view = render(Harness, { props: { events: [], splitsCache } });
+      expect(await screen.findByRole("tab", { name: "Chatting with Claude" })).toBeInTheDocument();
+      await view.rerender({ title: "Review the build" });
+      expect(await screen.findByRole("tab", { name: "Chatting with Claude" })).toBeInTheDocument();
+    } finally {
+      appState.set(previous);
+    }
+  });
+
   it("restores the chat tab's visible state when reselected after a subagent tab", async () => {
     const splitsCache = new DesktopSplitsCache();
     render(Harness, { props: { events: claudeEvents("in_progress"), splitsCache } });
@@ -77,6 +114,30 @@ describe("DesktopSplitsPane subagent tabs", () => {
     await waitFor(() =>
       expect(screen.getByTestId("chat-mark-read")).toHaveAttribute("data-mark-read", "true"),
     );
+  });
+
+  it("returns keyboard focus to the file viewer after switching conversations", async () => {
+    const previous = get(appState);
+    try {
+      appState.set({ ...previous, isEditorFocused: true });
+      const view = render(Harness, {
+        props: { events: [], splitsCache: new DesktopSplitsCache() },
+      });
+      window.dispatchEvent(
+        new CustomEvent("camber:desktop-open-file-tab", {
+          detail: { path: "/workspace/main.ts" },
+        }),
+      );
+      const viewer = await screen.findByText("/workspace/main.ts");
+      viewer.focus();
+      expect(viewer).toHaveFocus();
+      await view.rerender({ layoutKey: "another-conversation" });
+      await waitFor(() => expect(screen.queryByText("/workspace/main.ts")).toBeNull());
+      await view.rerender({ layoutKey: "conversation-test" });
+      await waitFor(() => expect(screen.getByText("/workspace/main.ts")).toHaveFocus());
+    } finally {
+      appState.set(previous);
+    }
   });
 
   it("creates, deduplicates, updates, closes, and reopens a Claude transcript tab", async () => {

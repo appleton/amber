@@ -29,6 +29,11 @@ codegen-units = 1
 strip = "debuginfo"
 
 [dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json"] }
+tokio-tungstenite = { version = "0.29", features = ["native-tls"] }
+futures-util = { version = "0.3", features = ["sink"] }
+native-tls = "0.2"
+uuid = { version = "1", features = ["v4", "serde"] }
 base64 = "0.22.1"
 # Already in the dependency tree via serde_with; used to timestamp
 # per-session helper log file names (see helper.rs).
@@ -60,7 +65,8 @@ tauri-plugin-window-state = "2"
 # Already in the dependency tree via Tauri; used for bounding helper round-trips
 # (see settings.rs file_opener_from_db) so reads/writes never block the UI, and
 # for awaiting native menu results from the main thread (see native_menu.rs).
-tokio = { version = "1", features = ["sync", "time"] }
+tokio = { version = "1", features = ["sync", "time", "macros", "net"] }
+x509-parser = "0.18"
 
 [target.'cfg(unix)'.dependencies]
 # Polls the assistant-terminal PTY termios so the clear-screen Ctrl+L is only
@@ -84,6 +90,7 @@ tauri-plugin-updater = { version = "2", default-features = false, features = [
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Used by src/desktop_notification.rs to send clickable, cancellable native notifications.
+security-framework = "3"
 mac-notification-sys = "0.6"
 # Used by src/dock.rs to set a per-worktree dock icon + dock-hover name at
 # runtime when launched under camberqa (see CAMBERQA_DOCK_ICON_COLOR / _APP_NAME),
@@ -165,3 +172,7 @@ objc2-foundation = { version = "0.3", features = [
   "std",
 ] }
 block2 = "0.6"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+tempfile = "3"

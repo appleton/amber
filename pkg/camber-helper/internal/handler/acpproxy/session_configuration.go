@@ -6,9 +6,6 @@ import (
 	"sync"
 
 	acpsdk "github.com/coder/acp-go-sdk"
-	"github.com/tliron/glsp"
-
-	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
 // SessionConfiguration returns the last configuration witnessed on this live
@@ -42,34 +39,6 @@ func (h *Handler) InvalidateSessionConfiguration(agentServer, sessionID string) 
 	cache.closeSession(sessionID)
 }
 
-// UI callers apply setter responses themselves. Control callers have no local
-// selector to update, and ACP does not require agents to also emit a session
-// update, so fan out the accepted state through the shared update path. These
-// full-state assignments remain idempotent if the agent emits its own update.
-func (h *Handler) publishControlConfiguration(ctx context.Context, agentServer string, sessionID acpsdk.SessionId, update acpsdk.SessionUpdate, gCtx *glsp.Context) error {
-	if methods.ClientOriginFromContext(ctx) != "control" {
-		return nil
-	}
-	_, client := h.processFor(normalizeServerName(agentServer), gCtx)
-	notification := acpsdk.SessionNotification{SessionId: sessionID, Update: update}
-	client.asyncNotifications.enqueue(func(ctx context.Context, method string, params any) {
-		if h.events != nil {
-			// This is a live accepted mutation, never transcript replay. A
-			// concurrent load must not scope it away from existing clients.
-			client.publishSessionEvent(h.events, string(sessionID), "", false,
-				map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
-		} else {
-			client.notify(ctx, method, params)
-		}
-	}, acpsdk.ClientMethodSessionUpdate, notification)
-	// Publish before the setter response so the native helper bridge's usual
-	// notification barrier orders the desktop selectors ahead of CLI success.
-	if err := client.waitForSessionUpdates(ctx); err != nil {
-		return preserveACPError("acpproxy: control configuration notifications", err)
-	}
-	return nil
-}
-
 // Each connection owns a separate observer, so late notifications from a
 // stopping subprocess cannot populate the replacement subprocess's cache.
 type configurationClient struct {
@@ -91,9 +60,11 @@ type sessionConfiguration struct {
 // This mutex is independent of process.mu: agents can emit updates while a
 // session/new or session/load call holds the process lock awaiting its response.
 type sessionConfigurationCache struct {
-	mu       sync.Mutex
-	invalid  bool
-	sessions map[string]sessionConfiguration
+	authProgress  func(json.RawMessage)
+	probeCommands ownedProbeCommands
+	mu            sync.Mutex
+	invalid       bool
+	sessions      map[string]sessionConfiguration
 }
 
 func (p *process) configurationForConn(conn *acpsdk.ClientSideConnection) *sessionConfigurationCache {
@@ -145,6 +116,7 @@ func (c *sessionConfigurationCache) invalidate() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.invalid = true
+	c.probeCommands.retire()
 	c.sessions = nil
 }
 
@@ -229,3 +201,11 @@ func (c *sessionConfigurationCache) observe(sessionID string, update acpsdk.Sess
 		c.setModeLocked(sessionID, update.CurrentModeUpdate.CurrentModeId)
 	}
 }
+
+// WithOwnedAuthProgress scopes ephemeral login instructions to the single
+// authorized operation that started authenticate on this process generation.
+func WithOwnedAuthProgress(ctx context.Context, publish func(json.RawMessage)) context.Context {
+	return context.WithValue(ctx, ownedAuthProgressKey{}, publish)
+}
+
+type ownedAuthProgressKey struct{}

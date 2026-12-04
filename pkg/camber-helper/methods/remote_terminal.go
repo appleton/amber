@@ -35,7 +35,8 @@ type RemoteTerminalTab struct {
 type RemoteTerminalCreateParams struct {
 	// Cwd is the directory the shell starts in; it is also recorded as the
 	// tab's worktree path.
-	Cwd string `json:"cwd"`
+	Cwd          string `json:"cwd"`
+	WorktreePath string `json:"worktreePath,omitempty"`
 	// Command, when non-empty, runs via the user's shell (`shell -lc command`)
 	// instead of starting an interactive shell. Used for worktree
 	// setup/teardown scripts.

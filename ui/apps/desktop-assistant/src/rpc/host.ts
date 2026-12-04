@@ -18,6 +18,7 @@ import type {
   UpsertSecretParams,
 } from "@camber/helperapi/schemas";
 import { getUnknownErrorMessage } from "@camber/lib/errors";
+import { negotiateSubscription } from "@camber/remote-client";
 import {
   INFO_MESSAGE_EVENT,
   InfoMessageType,
@@ -27,12 +28,7 @@ import {
   type OpenAcpChatOptions,
   type SaveTextFileOptions,
 } from "@camber/rpc";
-import {
-  appliedSourceNotificationCount,
-  coalesceACPTextChunkNotificationBatch,
-  webviewCommandForHelperNotification,
-  type JSONRPCNotifyBatchResult,
-} from "@camber/rpc/assistant";
+import { webviewCommandForHelperNotification } from "@camber/rpc/assistant";
 import { getVersion } from "@tauri-apps/api/app";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { LogicalPosition } from "@tauri-apps/api/dpi";
@@ -42,12 +38,26 @@ import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
 
 import { logStartupDiagnostic } from "../startupDiagnostics";
+import { clipboardFiles } from "./clientFileImports";
+import { CompositeHost, RemoteActionUnavailable } from "./compositeHost";
 
 const WEBVIEW_RESPONSE_EVENT = "camber:desktop:webview-response";
 // Notification handlers are synchronous in the webview. If no response comes
 // back promptly, the webview was reloaded or the bridge message was lost; fail
 // before the native 30-second ACK timeout so it can retry the batch safely.
 const HELPER_NOTIFICATION_WEBVIEW_TIMEOUT_MS = 10_000;
+// Native delivery owns the renewable idle deadline. Retire the matching webview
+// listener when that subscription stops or its bridge generation goes away.
+const deliveries = new Map<string, AbortController>();
+function retireDeliveries(subscriptionId?: string) {
+  for (const [id, call] of deliveries) {
+    if (subscriptionId === undefined || subscriptionId === id) {
+      deliveries.delete(id);
+      call.abort();
+    }
+  }
+}
+
 // The helper waits 15s for camber/desktopApp/* answers; fail first with a reason.
 const DESKTOP_APP_REQUEST_TIMEOUT_MS = 10_000;
 export const DESKTOP_SETTINGS_CHANGED_EVENT = "camber:desktop-settings-changed";
@@ -91,7 +101,7 @@ const DESKTOP_SYSTEM_CONTEXT_MENU_CLOSE_DELAY_MS = 30_000;
 
 let activeDesktopSystemContextMenu: { menu: Menu; dismiss: () => Promise<void> } | undefined;
 
-type AssistantTerminalCommandMode = "interactive" | "nonInteractive";
+type AssistantTerminalCommandMode = "interactive" | "nonInteractive" | "agentLogin";
 export const TERMINAL_DID_OPEN_EVENT = "camber:assistant-terminal-did-open";
 export const TERMINAL_DID_UPDATE_EVENT = "camber:assistant-terminal-did-update";
 export const TERMINAL_DID_WRITE_EVENT = "camber:assistant-terminal-did-write";
@@ -320,6 +330,43 @@ export interface HelperJsonRpcNotificationBatchEvent {
   notifications: HelperJsonRpcNotificationEvent[];
 }
 
+interface PrimaryConversationBridge {
+  endpoint: string;
+  capability: {
+    batchDelivery?: boolean;
+    turnPaging?: boolean;
+    packedTail?: boolean;
+    pagedHistory?: boolean;
+    deferSettledTools?: boolean;
+    boundedTail?: boolean;
+    protocolVersion: 2;
+    storeId: string;
+    mode: "owned";
+  };
+}
+
+// Module state belongs to this document and is discarded on webview reload.
+let primaryBridge: PrimaryConversationBridge | null = null;
+let bridgeStartupError: unknown;
+let bindingEndpoint: string | undefined;
+let bridgeRetired = false;
+let reconnect: Promise<PrimaryConversationBridge["capability"]> | undefined;
+let negotiatedStoreId: string | undefined;
+let documentRetired = false;
+let reconnectTimer: number | undefined;
+let signalConnection: (
+  command: "conversationDisconnected" | "conversationResyncRequired",
+  isCurrent: () => boolean,
+) => void;
+let finishBridgeSetup!: () => void;
+const bridgeSetup = new Promise<void>((resolve) => {
+  finishBridgeSetup = resolve;
+});
+let applyPrivateBatch: (
+  batch: HelperJsonRpcNotificationBatchEvent,
+  isCurrent: () => boolean,
+) => Promise<HelperNotificationBatchApplyResult>;
+
 type WebviewResponsePayload = {
   requestId: string;
   response?: unknown;
@@ -328,7 +375,14 @@ type WebviewResponsePayload = {
 
 export type WebviewResponseSender = (command: string, payload: WebviewResponsePayload) => void;
 
+// One native binding per document, including helpers imported directly by the file viewer.
+
 export class DesktopHost {
+  private static current?: DesktopHost;
+  static get remoteWorkspace() {
+    return DesktopHost.current?.composite;
+  }
+  private readonly composite?: CompositeHost;
   private fileIconDefinitionResolver?: (iconName: string) => Promise<string | undefined>;
   private readonly webviewReady: Promise<void>;
   private resolveReady!: () => void;
@@ -342,12 +396,39 @@ export class DesktopHost {
       requestId: string;
     }) => void,
   ) {
+    if (initialState.environment.isRemote === true) {
+      this.composite = new CompositeHost(this, {
+        homeDirectory: String(initialState.homeDirectory || ""),
+        request: helperJsonRpc,
+        notify: helperJsonRpcNotify,
+        capability: () => this.getConversationCapability(),
+        emit: (command, args) =>
+          void this.callWebview(command, args).catch((error) => this.reportError(error)),
+        clipboardFiles,
+      });
+    }
+    DesktopHost.current = this;
+    signalConnection = (command, isCurrent) => {
+      if (command === "conversationResyncRequired" && isCurrent()) {
+        void this.composite?.reattach().catch((error) => this.reportError(error));
+      }
+      const payload = command === "conversationDisconnected" ? [] : [{}];
+      void this.callWebview(
+        command,
+        payload,
+        HELPER_NOTIFICATION_WEBVIEW_TIMEOUT_MS,
+        isCurrent,
+      ).catch(() => {});
+    };
+    applyPrivateBatch = (batch, isCurrent) =>
+      this.handleHelperNotifications(batch.notifications, isCurrent);
     this.webviewReady = new Promise((resolve) => {
       this.resolveReady = resolve;
     });
   }
 
   async handleHostRequest(method: string, args: unknown[]): Promise<unknown> {
+    if (this.composite) return this.composite.handleHostRequest(method, args);
     const handler = (this as unknown as Record<string, unknown>)[method];
     if (typeof handler !== "function") return undefined;
     return await handler.apply(this, args);
@@ -362,60 +443,20 @@ export class DesktopHost {
     }
   }
 
-  async handleHelperNotification({
-    method,
-    params,
-  }: HelperJsonRpcNotificationEvent): Promise<void> {
-    const result = await this.handleHelperNotifications([{ method, params }]);
-    if (result.error) throw new Error(result.error);
-  }
-
   async handleHelperNotifications(
     notifications: readonly HelperJsonRpcNotificationEvent[],
+    isCurrent?: () => boolean,
   ): Promise<HelperNotificationBatchApplyResult> {
     let applied = 0;
-    let acpNotifications: unknown[] = [];
-    const flushACPNotifications = async (): Promise<string | undefined> => {
-      if (acpNotifications.length === 0) return undefined;
-      const batch = coalesceACPTextChunkNotificationBatch(acpNotifications);
-      acpNotifications = [];
-      let result: JSONRPCNotifyBatchResult;
-      try {
-        result = (await this.callWebview(
-          "jsonrpcNotifyBatch",
-          [batch.notifications],
-          HELPER_NOTIFICATION_WEBVIEW_TIMEOUT_MS,
-        )) as JSONRPCNotifyBatchResult;
-      } catch (error) {
-        return getUnknownErrorMessage(error);
-      }
-
-      const appliedMessages = Number.isInteger(result?.applied)
-        ? Math.max(0, Math.min(result.applied, batch.notifications.length))
-        : 0;
-      applied += appliedSourceNotificationCount(batch.sourceCounts, appliedMessages);
-      if (appliedMessages < batch.notifications.length) {
-        return result?.error ?? "Webview stopped before applying the full ACP notification batch";
-      }
-      return undefined;
-    };
-
     for (const { method, params } of notifications) {
-      if (method === "camber/jsonrpc/notify") {
-        acpNotifications.push(params);
-        continue;
-      }
-      const flushError = await flushACPNotifications();
-      if (flushError) return { applied, error: flushError };
       try {
-        await this.dispatchHelperNotification(method, params);
+        await this.dispatchHelperNotification(method, params, isCurrent);
         applied += 1;
       } catch (error) {
         return { applied, error: getUnknownErrorMessage(error) };
       }
     }
-    const flushError = await flushACPNotifications();
-    return flushError ? { applied, error: flushError } : { applied };
+    return { applied };
   }
 
   async jsonrpc(methodName: string, params: object): Promise<unknown> {
@@ -591,6 +632,8 @@ export class DesktopHost {
   }
 
   async saveTextFile(options: SaveTextFileOptions): Promise<string | undefined> {
+    if (this.composite)
+      return (await invoke<string | null>("save_remote_text_export", { options })) ?? undefined;
     if (!(await this.nativeFilePanelIsSafe())) return undefined;
     const path = await save({
       title: options.title,
@@ -617,7 +660,7 @@ export class DesktopHost {
 
   ready(): void {
     this.resolveReady();
-    this.queueHelperConfigUpdate();
+    if (!this.composite) this.queueHelperConfigUpdate();
   }
 
   reportError(error: unknown): void {
@@ -713,7 +756,7 @@ export class DesktopHost {
   }
 
   async showDesktopFileTreeContextMenu(request: DesktopFileTreeContextMenuRequest): Promise<void> {
-    await showDesktopFileTreeContextMenu(request);
+    return await showDesktopFileTreeContextMenu(request);
   }
 
   async showDesktopContextMenu(request: DesktopContextMenuRequest): Promise<string | null> {
@@ -894,6 +937,13 @@ export class DesktopHost {
     await writeImageDataToPasteboard(data);
   }
 
+  async getConversationCapability() {
+    await ensureConversationBridge(true);
+    if (bridgeStartupError) throw bridgeStartupError;
+    if (!primaryBridge) throw new Error("Conversation endpoint is unavailable");
+    return primaryBridge.capability;
+  }
+
   async getConfiguration() {
     return this.initialState.userSettings;
   }
@@ -907,6 +957,7 @@ export class DesktopHost {
   }
 
   async updateHelperConfig(): Promise<void> {
+    if (this.composite) throw new RemoteActionUnavailable("updateHelperConfig");
     // ACP-chat-only: the legacy auth/apiUrl/completion-model fields were removed
     // from the helper's RuntimeSettings, so we no longer send them.
     await helperJsonRpcNotify("workspace/didChangeConfiguration", {
@@ -928,10 +979,6 @@ export class DesktopHost {
 
   private async dispatchHelperRequest(method: string, params: unknown): Promise<unknown> {
     switch (method) {
-      case "camber/acp/elicitation/create":
-        return await this.callWebview("elicitation", [params]);
-      case "camber/jsonrpc/request":
-        return await this.callWebview("jsonrpcRequest", [params]);
       // camber CLI control actions that need this window's own state; each
       // runs the same app function its UI uses.
       case "camber/desktopApp/openConversation": {
@@ -955,13 +1002,74 @@ export class DesktopHost {
     }
   }
 
-  private async dispatchHelperNotification(method: string, params: unknown): Promise<void> {
+  private async dispatchHelperNotification(
+    method: string,
+    params: unknown,
+    isCurrent?: () => boolean,
+  ): Promise<void> {
     // Desktop-specific handling first; everything that forwards into the
     // webview as-is routes through the shared table so a new helper
     // notification needs one entry there instead of a case per host.
+    if (this.composite) {
+      if (isCurrent && !isCurrent()) return;
+      if (this.composite.terminals.notification(method, params)) return;
+      if (method === "camber/workspaceFiles/didChange") {
+        window.dispatchEvent(new CustomEvent(DESKTOP_FILE_TREE_CHANGED_EVENT, { detail: params }));
+        return;
+      }
+    }
     switch (method) {
+      case "camber/conversation/didAppend":
+      case "camber/primary/resync":
+        if (isCurrent) {
+          const isBatch =
+            method === "camber/conversation/didAppend" &&
+            params !== null &&
+            typeof params === "object" &&
+            "events" in params;
+          const subscriptionId =
+            params &&
+            typeof params === "object" &&
+            "subscriptionId" in params &&
+            typeof params.subscriptionId === "string"
+              ? params.subscriptionId
+              : undefined;
+          if (method === "camber/primary/resync" || subscriptionId)
+            retireDeliveries(subscriptionId);
+          const delivery = isBatch && subscriptionId ? new AbortController() : undefined;
+          if (delivery && subscriptionId) deliveries.set(subscriptionId, delivery);
+          let ack: unknown;
+          try {
+            ack = await this.callWebview(
+              method === "camber/primary/resync"
+                ? "conversationResyncRequired"
+                : "conversationDidAppend",
+              [params],
+              HELPER_NOTIFICATION_WEBVIEW_TIMEOUT_MS,
+              isCurrent,
+              delivery?.signal,
+            );
+          } finally {
+            if (subscriptionId && deliveries.get(subscriptionId) === delivery)
+              deliveries.delete(subscriptionId);
+          }
+          if (isBatch) {
+            const events = params.events;
+            if (
+              !Array.isArray(events) ||
+              !events.length ||
+              !ack ||
+              typeof ack !== "object" ||
+              !("appliedSeq" in ack) ||
+              ack.appliedSeq !== events.at(-1)?.seq
+            )
+              throw new Error("Conversation batch was not applied");
+          }
+          return;
+        }
+        return; // Owned stream traffic belongs to the private endpoint.
       case "camber/mcpOAuthURL":
-        this.openExternalURL(helperAuthURL(params));
+        if (!this.composite) this.openExternalURL(helperAuthURL(params));
         return;
       case "camber/acpNav/agentServersDidChange":
         // Agent servers now change through helper operations (Settings >
@@ -970,18 +1078,20 @@ export class DesktopHost {
         void this.refreshCachedAgentServers();
         break;
     }
-    const command = webviewCommandForHelperNotification(method);
+    const command = webviewCommandForHelperNotification(method, params);
     if (!command) {
       console.debug("desktop host: unhandled helper notification", method);
       return;
     }
-    await this.callWebview(command, [params], HELPER_NOTIFICATION_WEBVIEW_TIMEOUT_MS);
+    await this.callWebview(command, [params], HELPER_NOTIFICATION_WEBVIEW_TIMEOUT_MS, isCurrent);
   }
 
   private async callWebview(
     command: string,
     payload: unknown[],
     timeoutMs?: number,
+    isCurrent?: () => boolean,
+    signal?: AbortSignal,
   ): Promise<unknown> {
     if (timeoutMs === undefined) {
       await this.webviewReady;
@@ -998,10 +1108,16 @@ export class DesktopHost {
       });
     }
 
+    if (isCurrent && !isCurrent()) throw new Error("Conversation window has expired");
     return await new Promise((resolve, reject) => {
       const requestId = crypto.randomUUID();
       let timeoutId: number | undefined;
+      const abort = () => {
+        cleanup();
+        reject(new Error("Conversation delivery retired"));
+      };
       const cleanup = () => {
+        signal?.removeEventListener("abort", abort);
         window.removeEventListener(WEBVIEW_RESPONSE_EVENT, listener);
         if (timeoutId !== undefined) window.clearTimeout(timeoutId);
       };
@@ -1026,7 +1142,13 @@ export class DesktopHost {
       };
 
       window.addEventListener(WEBVIEW_RESPONSE_EVENT, listener);
-      if (timeoutMs !== undefined) {
+      if (signal) {
+        signal.addEventListener("abort", abort, { once: true });
+        if (signal.aborted) {
+          abort();
+          return;
+        }
+      } else if (timeoutMs !== undefined) {
         timeoutId = window.setTimeout(() => {
           cleanup();
           reject(new Error(`Timed out waiting for webview command ${command}`));
@@ -1054,6 +1176,31 @@ export function createWebviewResponseSender(): WebviewResponseSender {
 
 async function helperJsonRpc(method: string, params: object): Promise<unknown> {
   try {
+    if (method.startsWith("camber/conversation/")) {
+      // A fresh state read can discover a closed channel before the shell
+      // receives its resync notification. Reattach before issuing that read.
+      await ensureConversationBridge(
+        method === "camber/conversation/subscribeV2" ||
+          method === "camber/conversation/agent/state",
+      );
+      if (bridgeStartupError) throw bridgeStartupError;
+      if (!primaryBridge) throw new Error("Conversation endpoint is unavailable");
+      const bridge = primaryBridge;
+      if (
+        method === "camber/conversation/unsubscribe" &&
+        "subscriptionId" in params &&
+        typeof params.subscriptionId === "string"
+      )
+        retireDeliveries(params.subscriptionId);
+      return await invoke("helper_jsonrpc", {
+        method,
+        params:
+          method === "camber/conversation/subscribeV2"
+            ? negotiateSubscription(params, bridge.capability)
+            : params,
+        endpoint: bridge.endpoint,
+      });
+    }
     return await invoke("helper_jsonrpc", { method, params });
   } catch (error) {
     throw toHelperJsonRpcError(error);
@@ -1075,8 +1222,144 @@ export async function acknowledgeHelperNotificationBatch(
   await invoke("helper_jsonrpc_notification_batch_ack", { id, applied });
 }
 
-export async function markHelperNotificationBridgeReady(): Promise<void> {
-  await invoke("helper_jsonrpc_notification_bridge_ready");
+async function ensureConversationBridge(canReconnect: boolean): Promise<void> {
+  await bridgeSetup;
+  if (documentRetired) throw new Error("Conversation window has expired");
+  if (bridgeRetired && canReconnect) {
+    // Reattach the endpoint once. Leave in-flight command outcomes with the caller.
+    reconnect ??= markHelperNotificationBridgeReady().finally(() => {
+      reconnect = undefined;
+    });
+    await reconnect;
+  }
+}
+
+function scheduleBridgeReconnect(): void {
+  if (documentRetired || !bridgeRetired || reconnectTimer !== undefined) return;
+  // An instance with no open conversation still watches overview and agent state.
+  reconnectTimer = window.setTimeout(() => {
+    reconnectTimer = undefined;
+    void ensureConversationBridge(true).catch(scheduleBridgeReconnect);
+  }, 1000);
+}
+
+export function retireBridge(endpoint: string): void {
+  if (documentRetired || (primaryBridge?.endpoint !== endpoint && bindingEndpoint !== endpoint))
+    return;
+  bindingEndpoint = undefined;
+  bridgeRetired = true;
+  bridgeStartupError = { message: "Conversation helper disconnected" };
+  primaryBridge = null;
+  retireDeliveries();
+  signalConnection("conversationDisconnected", () => bridgeRetired && !documentRetired);
+  scheduleBridgeReconnect();
+}
+
+function closeConversationDocument(): void {
+  documentRetired = true;
+  window.clearTimeout(reconnectTimer);
+  const bridge = primaryBridge;
+  primaryBridge = null;
+  retireDeliveries();
+  if (bridge) detachEndpoint(bridge);
+}
+
+function detachEndpoint(bridge: PrimaryConversationBridge): void {
+  void invoke("helper_jsonrpc", {
+    method: "camber/primary/detach",
+    params: {},
+    endpoint: bridge.endpoint,
+  }).catch(() => {});
+}
+
+export async function markHelperNotificationBridgeReady(
+  onNegotiated?: (capability: PrimaryConversationBridge["capability"]) => void,
+): Promise<PrimaryConversationBridge["capability"]> {
+  try {
+    const negotiated = await invoke<PrimaryConversationBridge | null>(
+      "helper_jsonrpc_notification_bridge_ready",
+    );
+    if (!negotiated) throw new Error("Owned conversation transport is unavailable");
+    if (negotiatedStoreId && negotiatedStoreId !== negotiated.capability.storeId) {
+      closeConversationDocument();
+      window.location.reload();
+      throw new Error("Conversation store changed");
+    }
+    // Mount the selected shell now. Its conversation calls await bridgeSetup,
+    // while native attach can wait behind a broadcast destined for this shell.
+    bindingEndpoint = negotiated.endpoint;
+    negotiatedStoreId = negotiated.capability.storeId;
+    onNegotiated?.(negotiated.capability);
+    let closed = false;
+    const binding: { bridge?: PrimaryConversationBridge } = {};
+    window.addEventListener("pagehide", closeConversationDocument, { once: true });
+    // Tauri binds this channel to the actual invoking webview. Its callback
+    // and the native endpoint both belong to this document generation.
+    const pending: HelperJsonRpcNotificationBatchEvent[] = [];
+    function applyBatch(batch: HelperJsonRpcNotificationBatchEvent) {
+      const current = binding.bridge;
+      if (!current || primaryBridge !== current) return;
+      void applyPrivateBatch(batch, () => primaryBridge === current)
+        .then(
+          (result) => result.applied,
+          () => 0,
+        )
+        .then((applied) =>
+          invoke("helper_jsonrpc_notification_batch_ack", {
+            id: batch.id,
+            endpoint: current.endpoint,
+            applied,
+          }),
+        )
+        .catch((error) => console.warn("Unable to acknowledge conversation delivery", error));
+    }
+    const channel = new Channel<HelperJsonRpcNotificationBatchEvent | { closed: true }>(
+      (payload) => {
+        const bridge = binding.bridge;
+        if ("closed" in payload) {
+          closed = true;
+          if (bridge) retireBridge(bridge.endpoint);
+        } else if (!bridge) {
+          // Independent subscriptions can arrive before the bind response.
+          pending.push(payload);
+        } else {
+          applyBatch(payload);
+        }
+      },
+    );
+    const bridge = await invoke<PrimaryConversationBridge>(
+      "helper_jsonrpc_notification_bridge_ready",
+      { channel, endpoint: negotiated.endpoint },
+    );
+    binding.bridge = bridge;
+    if (documentRetired) {
+      detachEndpoint(bridge);
+      throw new Error("Conversation window has expired");
+    }
+    if (closed || bindingEndpoint !== negotiated.endpoint) {
+      bridgeRetired = true;
+      throw new Error("Conversation helper disconnected during attach");
+    }
+    bindingEndpoint = undefined;
+    const reattached = bridgeRetired;
+    bridgeRetired = false;
+    bridgeStartupError = undefined;
+    primaryBridge = bridge;
+    negotiatedStoreId = bridge.capability.storeId;
+    for (const batch of pending.splice(0)) applyBatch(batch);
+    if (reattached) signalConnection("conversationResyncRequired", () => primaryBridge === bridge);
+    return bridge.capability;
+  } catch (error) {
+    if (bindingEndpoint || bridgeRetired) {
+      bindingEndpoint = undefined;
+      bridgeRetired = true;
+      scheduleBridgeReconnect();
+    }
+    bridgeStartupError = toHelperJsonRpcError(error);
+    throw bridgeStartupError;
+  } finally {
+    finishBridgeSetup();
+  }
 }
 
 async function helperJsonRpcRespond(
@@ -1217,10 +1500,22 @@ export async function openPathWithOpener(
   line?: number,
   column?: number,
 ): Promise<void> {
+  if (DesktopHost.remoteWorkspace) {
+    await DesktopHost.remoteWorkspace.handleHostRequest("openPathWithOpener", [
+      path,
+      openerId,
+      line,
+      column,
+    ]);
+    return;
+  }
   await invoke("open_path_with_opener", { path, openerId, line, column });
 }
 
 export async function openAssistantConfigWithOpener(openerId: string): Promise<void> {
+  if (DesktopHost.remoteWorkspace) {
+    throw new RemoteActionUnavailable("openAssistantConfigWithOpener");
+  }
   await invoke("open_assistant_config_with_opener", { openerId });
 }
 
@@ -1304,6 +1599,7 @@ async function showDesktopSystemContextMenu(
  * icon cannot be encoded.
  */
 export async function fileIconDataUri(path: string): Promise<string | undefined> {
+  if (DesktopHost.remoteWorkspace) throw new RemoteActionUnavailable("fileIconDataUri");
   const base64 = await invoke<string | null>("file_icon_png", { path });
   return base64 ? `data:image/png;base64,${base64}` : undefined;
 }
@@ -1336,7 +1632,11 @@ export async function showDesktopFileTreeContextMenu(
   const pasteboardHasFiles = desktopFileTreeContextMenuNeedsPasteboard(request)
     ? await fileUrlPasteboardHasFiles()
     : false;
-  const fileTreeSpec = buildDesktopFileTreeContextMenuSpec(request, pasteboardHasFiles);
+  const fileTreeSpec = buildDesktopFileTreeContextMenuSpec(
+    request,
+    pasteboardHasFiles,
+    Boolean(DesktopHost.remoteWorkspace),
+  );
   const genericItems = fileTreeSpecToGenericSpec(fileTreeSpec);
 
   const selected = await showDesktopContextMenu({
@@ -1362,6 +1662,10 @@ export async function fileUrlPasteboardHasFiles(): Promise<boolean> {
 }
 
 export async function revealPathInFinder(path: string): Promise<void> {
+  if (DesktopHost.remoteWorkspace) {
+    await DesktopHost.remoteWorkspace.handleHostRequest("revealPathInFinder", [path]);
+    return;
+  }
   await invoke("reveal_path_in_finder", { path });
 }
 
@@ -1369,10 +1673,17 @@ export async function writeFileUrlToPasteboard(
   path: string,
   operation: DesktopFilePasteboardOperation,
 ): Promise<void> {
+  if (DesktopHost.remoteWorkspace) {
+    throw new RemoteActionUnavailable("writeFileUrlToPasteboard");
+  }
   await invoke("write_file_url_to_pasteboard", { path, operation });
 }
 
 export async function writeImageToPasteboard(path: string): Promise<void> {
+  if (DesktopHost.remoteWorkspace) {
+    await DesktopHost.remoteWorkspace.handleHostRequest("writeImageToPasteboard", [path]);
+    return;
+  }
   await invoke("write_image_to_pasteboard", { path });
 }
 
@@ -1392,12 +1703,20 @@ export async function writeToClipboard(text: string): Promise<void> {
 }
 
 export async function trashPath(path: string): Promise<void> {
+  if (DesktopHost.remoteWorkspace) {
+    await DesktopHost.remoteWorkspace.handleHostRequest("trashPath", [path]);
+    return;
+  }
   await invoke("trash_path", { path });
 }
 
 export async function pasteFilesIntoDirectory(
   destination: string,
 ): Promise<DesktopFilePasteResult> {
+  if (DesktopHost.remoteWorkspace)
+    return (await DesktopHost.remoteWorkspace.handleHostRequest("pasteFilesIntoDirectory", [
+      destination,
+    ])) as DesktopFilePasteResult;
   return await invoke("paste_files_into_directory", { destination });
 }
 
@@ -1405,6 +1724,11 @@ export async function listDirectoryTree(
   path: string,
   includeGitIgnored = false,
 ): Promise<DesktopFileTree> {
+  if (DesktopHost.remoteWorkspace)
+    return (await DesktopHost.remoteWorkspace.handleHostRequest("listDirectoryTree", [
+      path,
+      includeGitIgnored,
+    ])) as DesktopFileTree;
   return await invoke("list_directory_tree", { path, includeGitIgnored });
 }
 
@@ -1413,14 +1737,38 @@ export async function listDirectorySubtree(
   relativePath: string,
   includeGitIgnored = false,
 ): Promise<DesktopFileTree> {
+  if (DesktopHost.remoteWorkspace)
+    return (await DesktopHost.remoteWorkspace.handleHostRequest("listDirectorySubtree", [
+      rootPath,
+      relativePath,
+      includeGitIgnored,
+    ])) as DesktopFileTree;
   return await invoke("list_directory_subtree", { rootPath, relativePath, includeGitIgnored });
 }
 
-export async function readTextFile(path: string): Promise<DesktopTextFile> {
+export async function readTextFile(path: string, root?: string): Promise<DesktopTextFile> {
+  if (DesktopHost.remoteWorkspace) {
+    const file = (await DesktopHost.remoteWorkspace.handleHostRequest("getFileContents", [
+      path,
+      root,
+    ])) as {
+      path: string;
+      content: string;
+    };
+    return { path: file.path, contents: file.content };
+  }
   return await invoke("read_text_file", { path });
 }
 
-export async function getImageFileData(path: string): Promise<ImageFileData | undefined> {
+export async function getImageFileData(
+  path: string,
+  root?: string,
+): Promise<ImageFileData | undefined> {
+  if (DesktopHost.remoteWorkspace)
+    return (await DesktopHost.remoteWorkspace.handleHostRequest("getImageFileData", [
+      path,
+      root,
+    ])) as ImageFileData;
   return await invokeGetImageFileData(path);
 }
 

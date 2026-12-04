@@ -2,10 +2,7 @@ package methods
 
 import acpsdk "github.com/coder/acp-go-sdk"
 
-const (
-	ACPCodexGoalControlExtensionMethod = "_codex/session/goal_control"
-	ACPCodexGoalControlMethod          = acpMethodPrefix + ACPCodexGoalControlExtensionMethod
-)
+const ACPCodexGoalControlExtensionMethod = "_codex/session/goal_control"
 
 type ACPCodexGoalControlAction string
 

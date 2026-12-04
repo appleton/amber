@@ -81,7 +81,7 @@ func TestChatDeleteRequiresConfirmationAndSupport(t *testing.T) {
 	out, err := dispatchRaw(s, "", "chat.delete", map[string]any{"conversationId": "parent", "confirm": true}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, true, out["deleted"])
-	_, err = s.view(context.Background(), "parent", nil)
+	_, err = s.view(context.Background(), "parent")
 	require.Error(t, err)
 	assert.Equal(t, []string{"parent-session"}, agent.deletedSessions())
 	assert.Equal(t, []string{"parent-session"}, agent.cancelledTurns(), "a control delete always cancels a running turn first")
@@ -325,7 +325,7 @@ func desktopContext(call func(method string, params any)) *glsp.Context {
 
 func mustView(t *testing.T, s *Service, id string) View {
 	t.Helper()
-	v, err := s.view(context.Background(), id, nil)
+	v, err := s.view(context.Background(), id)
 	require.NoError(t, err)
 	return v
 }
@@ -338,4 +338,11 @@ func dispatchRaw(s *Service, token, command string, args map[string]any, g *glsp
 	}
 	var out map[string]any
 	return out, json.Unmarshal(result, &out)
+}
+
+func TestExpiredProofCannotChangeToolsOrProjects(t *testing.T) {
+	s, _ := tokenFixture(t, "", true)
+	ctx := context.WithValue(t.Context(), ownedCallerProofKey{}, func() bool { return false })
+	require.ErrorContains(t, s.requireBypassCaller(ctx, "parent", "changing tools"), "PERMISSION_ESCALATION")
+	require.ErrorContains(t, s.checkProjectChange(ctx, "parent", "changing projects"), "PERMISSION_ESCALATION")
 }

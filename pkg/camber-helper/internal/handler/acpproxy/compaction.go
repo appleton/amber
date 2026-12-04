@@ -3,11 +3,12 @@ package acpproxy
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 
+	"github.com/appleton/camber/pkg/acp"
 	acpsdk "github.com/coder/acp-go-sdk"
 )
 
@@ -161,8 +162,115 @@ func (c *acpClient) enqueueStandardCompaction(params json.RawMessage) error {
 		}
 		c.handler.observeOutputForCallerTokens(c.agentServer, notification.SessionID, streamKind, streamText, params, false)
 	}
-	c.asyncNotifications.enqueue(func(ctx context.Context, method string, payload any) {
-		c.routeSessionEvent(ctx, method, notification.SessionID, payload)
-	}, acpsdk.ClientMethodSessionUpdate, params)
+	c.asyncNotifications.enqueue(c.notify, acpsdk.ClientMethodSessionUpdate, params)
 	return nil
+}
+
+// Standalone adapters can report authentication progress on stdout. V2
+// delivers ephemeral auth progress from its generation-scoped reader.
+func (c *acpClient) stdoutForACP(stdout io.Reader) io.Reader {
+	if c.approvalStore().InteractionsEnabled() {
+		return stdout
+	}
+	reader, writer := io.Pipe()
+	go scanForAuthUpdates(c.agentServer, reader, c.notify)
+	return io.TeeReader(stdout, writer)
+}
+
+// agentReplayIO installs the v2 extension policy before replay staging and
+// before the SDK rewrites standard compaction. Both storage routes consume the
+// same raw frame, without injecting a session ID into legacy pool compaction.
+func (c *acpClient) agentReplayIO(cache *sessionConfigurationCache, input *bufio.Reader, writer io.Writer) (*ownedReplayTransport, io.Reader, io.Writer) {
+	h, agent := c.handler, c.agentServer
+	t, reader, out := h.ownedReplayIO(agent, cache, input, writer)
+	if !h.approvals.InteractionsEnabled() {
+		return t, reader, out
+	}
+	forward := reader.accept
+	reader.accept = func(frame []byte) (bool, error) {
+		var msg struct {
+			JSONRPC, Method string
+			ID              json.RawMessage
+			Params          struct{ SessionID string }
+		}
+		if json.Unmarshal(frame, &msg) != nil || msg.JSONRPC != "2.0" || msg.ID != nil {
+			return forward(frame)
+		}
+		switch msg.Method {
+		case authenticateUpdateMethod, acp.ExtensionMethodShowMessage, "elicitation/complete":
+			g := t.generation
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			cache.mu.Lock()
+			defer cache.mu.Unlock()
+			if !g.currentLocked() {
+				return false, errors.New("owned agent generation has exited")
+			}
+			if msg.Method == authenticateUpdateMethod {
+				if cache.authProgress != nil {
+					var message struct{ Params json.RawMessage }
+					if json.Unmarshal(frame, &message) == nil && len(message.Params) > 0 {
+						cache.authProgress(message.Params)
+					}
+					return false, nil
+				}
+				var notification struct{ Params map[string]any }
+				if json.Unmarshal(frame, &notification) == nil {
+					if notification.Params == nil {
+						notification.Params = map[string]any{}
+					}
+					c.asyncNotifications.enqueue(c.notify, msg.Method, notification.Params)
+				}
+				return false, nil
+			}
+			// The SDK handles host notices and URL completion live.
+			return true, nil
+		case acp.ExtensionMethodElicitation, "elicitation/create", "session/request_permission":
+			// Malformed notification in place of a request has no waiter.
+			return false, nil
+		case acp.ExtensionMethodCompactionUpdate:
+			if msg.Params.SessionID != "" {
+				return forward(frame)
+			}
+			session := h.uniquePromptSession(agent)
+			if session == "" || t.active.Load() != 0 {
+				return false, nil
+			}
+			g := t.generation
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			cache.mu.Lock()
+			defer cache.mu.Unlock()
+			if !g.currentLocked() || g.seeding || g.owners[session] == "" {
+				return false, nil
+			}
+			var route ownedEnvelope
+			route.Method = msg.Method
+			route.Params.SessionID = session
+			if h.observeOwnedNotification(agent, &route, frame) {
+				return false, nil
+			}
+			return false, g.capture(h, agent, session, msg.Method, frame)
+		default:
+			return forward(frame)
+		}
+	}
+	observeOwnedProbeReader(t, reader)
+	return t, reader, out
+}
+
+func (h *Handler) uniquePromptSession(agent string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var session string
+	for k := range h.promptsInFlight {
+		if k.agentServer != agent {
+			continue
+		}
+		if session != "" {
+			return ""
+		}
+		session = k.sessionID
+	}
+	return session
 }

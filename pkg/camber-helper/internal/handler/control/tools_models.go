@@ -2,7 +2,6 @@ package control
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 
 	pkgerrors "github.com/pkg/errors"
@@ -20,25 +19,18 @@ func init() {
 	model := objectSchema(map[string]any{"modelId": map[string]any{"type": "string", "description": "Model id (see models list or models search)"}}, "modelId")
 	registerAction("models.list", RegisteredAction{
 		Summary: "List local models (catalog, installed and downloading) and the local runtime's state.",
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, _ string, g *glsp.Context) (any, error) {
-			if err := decodeActionArgs(raw, &struct{}{}); err != nil {
-				return nil, err
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, _ struct{}, _ string, g *glsp.Context) (any, error) {
 			return s.localModelState(ctx, func(t LocalInferenceTools) (methods.LocalInferenceState, error) {
 				return t.GetState(ctx, &methods.LocalInferenceGetStateParams{}, g)
 			})
-		},
+		}),
 	})
 	registerAction("models.search", RegisteredAction{
 		Summary:     "Search Hugging Face for installable local models.",
 		InputSchema: objectSchema(map[string]any{"query": map[string]any{"type": "string"}}, "query"),
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, _ string, g *glsp.Context) (any, error) {
-			var a struct {
-				Query string `json:"query"`
-			}
-			if err := decodeActionArgs(raw, &a); err != nil {
-				return nil, err
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, a struct {
+			Query string `json:"query"`
+		}, _ string, g *glsp.Context) (any, error) {
 			if strings.TrimSpace(a.Query) == "" {
 				return nil, pkgerrors.Errorf("query is required")
 			}
@@ -55,7 +47,7 @@ func init() {
 				models = append(models, summarizeLocalModel(m))
 			}
 			return map[string]any{"models": models}, nil
-		},
+		}),
 	})
 	modelActions := map[string]struct {
 		summary string
@@ -78,32 +70,25 @@ func init() {
 		registerAction(name, RegisteredAction{
 			Summary:     action.summary,
 			InputSchema: model,
-			Run: func(ctx context.Context, s *Service, raw json.RawMessage, _ string, g *glsp.Context) (any, error) {
-				var a struct {
-					ModelID string `json:"modelId"`
-				}
-				if err := decodeActionArgs(raw, &a); err != nil {
-					return nil, err
-				}
+			Run: withArgs(func(s *Service, ctx context.Context, a struct {
+				ModelID string `json:"modelId"`
+			}, _ string, g *glsp.Context) (any, error) {
 				if strings.TrimSpace(a.ModelID) == "" {
 					return nil, pkgerrors.Errorf("modelId is required")
 				}
 				return s.localModelState(ctx, func(t LocalInferenceTools) (methods.LocalInferenceState, error) {
 					return action.run(ctx, t, a.ModelID, g)
 				})
-			},
+			}),
 		})
 	}
 	registerAction("models.unload", RegisteredAction{
 		Summary: "Release the model resident in the local runtime's memory.",
-		Run: func(ctx context.Context, s *Service, raw json.RawMessage, _ string, g *glsp.Context) (any, error) {
-			if err := decodeActionArgs(raw, &struct{}{}); err != nil {
-				return nil, err
-			}
+		Run: withArgs(func(s *Service, ctx context.Context, _ struct{}, _ string, g *glsp.Context) (any, error) {
 			return s.localModelState(ctx, func(t LocalInferenceTools) (methods.LocalInferenceState, error) {
 				return t.UnloadModel(ctx, &methods.LocalInferenceUnloadModelParams{}, g)
 			})
-		},
+		}),
 	})
 }
 

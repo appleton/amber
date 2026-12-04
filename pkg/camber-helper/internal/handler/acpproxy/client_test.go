@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
@@ -901,4 +902,56 @@ func TestWriteTextFile(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "nested", string(got))
 	})
+}
+
+func TestOwnedInteractionSDKConnection(t *testing.T) {
+	h := NewHandler(nil, nil, nil)
+	store := approvals.NewStore()
+	h.SetApprovals(store)
+	var next int64
+	store.SetOwnedHooks(func(_ methods.ACPApproval, _ approvals.OwnedRequest) (approvals.OwnedRequest, error) {
+		next++
+		return approvals.OwnedRequest{ConversationID: "chat", Seq: next}, nil
+	}, func(approvals.OwnedRequest) error { return nil })
+	resolved := make(chan approvals.OwnedRequest, 1)
+	store.EnableInteractions([]byte("test-key"), func(r approvals.OwnedRequest) error { resolved <- r; return nil })
+	c := &configurationClient{acpClient: &acpClient{handler: h, agentServer: "agent"}, configuration: &sessionConfigurationCache{}}
+	client := processClient(c).(*ownedInteractionClient)
+	h.promptsInFlight[promptSessionKey{"agent", "session"}] = &activeTurn{}
+	result := make(chan error, 1)
+	go func() {
+		value, err := client.HandleExtensionMethod(t.Context(), acphelpers.ExtensionMethodElicitation, json.RawMessage(`{"mode":"form","elicitationId":"pool","message":"question","requestedSchema":{"type":"object"}}`))
+		if err == nil {
+			assert.Equal(t, methods.ElicitationActionDecline, value.(methods.ACPElicitationOutput).Action)
+		}
+		result <- err
+	}()
+	pending := func() approvals.LiveApproval {
+		t.Helper()
+		var cards []approvals.LiveApproval
+		require.Eventually(t, func() bool { cards = store.PendingOwned("chat"); return len(cards) == 1 }, time.Second, time.Millisecond)
+		return cards[0]
+	}
+	form := pending()
+	assert.Equal(t, "session", form.Approval.SessionID)
+	answer := methods.ACPApprovalsRespondParams{AgentServer: "agent", SessionID: "session", Kind: "elicitation", ID: "pool", Action: "decline"}
+	response, err := store.RespondOwned(answer, approvals.OwnedRequest{ConversationID: "chat", Seq: form.RequestSeq}, func() error { return nil })
+	require.NoError(t, err)
+	require.Equal(t, methods.ACPApprovalOutcomeAccepted, response.Outcome)
+	require.NoError(t, <-result)
+	go func() {
+		value, err := client.UnstableCreateElicitation(t.Context(), acpsdk.UnstableCreateElicitationRequest{Url: &acpsdk.UnstableCreateElicitationUrl{Mode: "url", SessionId: "session", ElicitationId: "link", Url: "https://example.test/", Message: "Sign in"}})
+		if err == nil {
+			assert.NotNil(t, value.Accept)
+		}
+		result <- err
+	}()
+	url := pending()
+	complete := acpsdk.UnstableCompleteElicitationNotification{ElicitationId: "link"}
+	other := processClient(c).(*ownedInteractionClient)
+	require.NoError(t, other.UnstableCompleteElicitation(t.Context(), complete))
+	require.Len(t, store.PendingOwned("chat"), 1)
+	require.NoError(t, client.UnstableCompleteElicitation(t.Context(), complete))
+	assert.Equal(t, url.RequestSeq, (<-resolved).Seq)
+	require.NoError(t, <-result)
 }

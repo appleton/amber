@@ -1,0 +1,160 @@
+{
+  "id": "10-context",
+  "input": [
+    {
+      "action": "call",
+      "method": "camber/acpNav/upsertProject",
+      "params": {
+        "path": "$workspace",
+        "name": "fixture-workspace",
+        "isWorktree": false
+      }
+    },
+    {
+      "action": "call",
+      "method": "camber/acpNav/setProjectSettings",
+      "params": {
+        "path": "$workspace",
+        "userPrompt": "Fixture project instructions"
+      }
+    },
+    {
+      "action": "open"
+    },
+    {
+      "action": "prompt",
+      "text": "fixture workspace context",
+      "content": [
+        {
+          "type": "text",
+          "text": "fixture workspace context"
+        },
+        {
+          "type": "text",
+          "text": "<camber-system-instructions>\n<project-instructions>\nFixture project instructions\n</project-instructions>\n</camber-system-instructions>"
+        }
+      ],
+      "owned": {
+        "newSessionMeta": {
+          "claudeCode": {
+            "options": {
+              "promptSuggestions": true
+            }
+          }
+        },
+        "sandboxDefinitionId": "fixture-sandbox"
+      }
+    },
+    {
+      "action": "settle"
+    },
+    {
+      "action": "observe",
+      "emitted": [3]
+    },
+    {
+      "action": "stored",
+      "content": [
+        {
+          "type": "text",
+          "text": "fixture workspace context"
+        },
+        {
+          "type": "text",
+          "text": "<camber-system-instructions>\n<project-instructions>\nFixture project instructions\n</project-instructions>\n</camber-system-instructions>"
+        }
+      ]
+    }
+  ],
+  "expectedACP": [
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1
+      },
+      "reply": {
+        "protocolVersion": 1,
+        "agentInfo": {
+          "name": "owned-parity",
+          "version": "1"
+        },
+        "agentCapabilities": {
+          "loadSession": true,
+          "promptCapabilities": {
+            "image": true,
+            "audio": true,
+            "embeddedContext": true
+          },
+          "sessionCapabilities": {
+            "list": {}
+          },
+          "_meta": {}
+        },
+        "authMethods": []
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$workspace",
+        "_meta": {
+          "sandbox_definition_id": "fixture-sandbox",
+          "claudeCode": {
+            "options": {
+              "promptSuggestions": true
+            }
+          }
+        }
+      },
+      "reply": {
+        "sessionId": "session-1"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "session-1",
+        "prompt": [
+          {
+            "type": "text",
+            "text": "fixture workspace context"
+          },
+          {
+            "type": "text",
+            "text": "<camber-system-instructions>\n<project-instructions>\nFixture project instructions\n</project-instructions>\n</camber-system-instructions>"
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "camber://host-context.md",
+              "text": {
+                "$containsOnce": "Camber CLI origin (the conversation running this agent"
+              }
+            }
+          }
+        ]
+      },
+      "rememberPrompt": [
+        {
+          "type": "text",
+          "text": "fixture workspace context"
+        }
+      ],
+      "actions": [
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Fixture context received."
+            },
+            "messageId": "answer"
+          }
+        }
+      ],
+      "reply": {
+        "stopReason": "end_turn"
+      }
+    }
+  ]
+}

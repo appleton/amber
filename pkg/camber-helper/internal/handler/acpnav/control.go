@@ -31,7 +31,13 @@ func (s *Server) ControlConversation(ctx context.Context, id string) (methods.AC
 	if len(state.Conversations) != 1 {
 		return methods.ACPNavConversation{}, pkgerrors.Errorf("conversation %q does not exist", id)
 	}
-	return state.Conversations[0], nil
+	c := state.Conversations[0]
+	if status, enabled, err := s.OwnedConversationLiveStatus(ctx, id); err != nil {
+		return c, err
+	} else if enabled {
+		c.LiveStatus = status
+	}
+	return c, nil
 }
 
 // ReadControlState loads durable orchestration state separately from UI-owned
