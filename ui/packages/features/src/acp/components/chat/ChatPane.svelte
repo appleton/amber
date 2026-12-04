@@ -2539,7 +2539,10 @@
 
   .desktop-transcript-scroller {
     --desktop-transcript-overflow-fade-height: 28px;
-    --desktop-transcript-overflow-mask-top: #000;
+    /* The top fade is always on (also while a switch restores the scroll
+       position) and stops just short of fully transparent so a hint of the
+       content stays visible beneath the header. */
+    --desktop-transcript-overflow-mask-top: rgb(0 0 0 / 0.12);
     --desktop-transcript-overflow-mask-bottom: #000;
     /* Transcript content that pins while it scrolls (open tool folds — see
        ToolCallGroup) stops below the top fade rather than inside it, where the
@@ -2565,10 +2568,6 @@
     );
     -webkit-mask-mode: alpha;
     mask-mode: alpha;
-  }
-
-  .desktop-transcript-scroller[data-overflow-top="true"] {
-    --desktop-transcript-overflow-mask-top: transparent;
   }
 
   /* A trackpad gesture can stay latched to this scroller at the tail.

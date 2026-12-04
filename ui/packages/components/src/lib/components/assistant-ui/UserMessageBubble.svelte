@@ -165,18 +165,20 @@
 <style lang="postcss">
   @reference "#tailwind.css";
 
-  .nubbin-bottom {
+  /* Retained transcripts can contain scope classes from an earlier build.
+     Address the bubble by its stable classes so its first paint matches live rows. */
+  :global(.user-bubble .nubbin-bottom) {
     bottom: -3px;
     transform: translate(-1px, -1px) scaleY(-1);
   }
 
-  .bubble-content {
+  :global(.user-bubble .bubble-content) {
     @apply relative overflow-hidden;
     overflow-wrap: break-word;
     transition: max-height 0.3s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
-  .bubble-content-truncated {
+  :global(.user-bubble .bubble-content-truncated) {
     max-height: calc(4.2lh + 8px);
   }
 
@@ -186,14 +188,14 @@
      --side-mask is a no-op until .codeblock-cut narrows the fade to the
      rounded side strips — it is a variable so the enqueued variant can
      intersect it with its own alpha ramp. */
-  .fade-overlay,
-  .collapse-overlay {
+  :global(.user-bubble .fade-overlay),
+  :global(.user-bubble .collapse-overlay) {
     @apply pointer-events-none absolute inset-x-0 bottom-0 rounded-b-[18px] transition-opacity duration-300;
     --side-mask: linear-gradient(#000, #000);
     height: 2lh;
   }
 
-  .collapse-overlay {
+  :global(.user-bubble .collapse-overlay) {
     @apply opacity-0;
   }
 
@@ -201,11 +203,11 @@
      edge, mask the blue fade to the rounded side strips, and overlay a
      theme-aware fade scoped to the code block region. JS sets .codeblock-cut
      only when the code block actually intersects the cut. */
-  .codeblock-cut {
+  :global(.user-bubble .codeblock-cut) {
     @apply rounded-b-[18px] pb-0;
   }
 
-  .codeblock-cut .fade-overlay {
+  :global(.user-bubble .codeblock-cut .fade-overlay) {
     --side-mask: linear-gradient(
       to right,
       black 0 12px,
@@ -216,7 +218,7 @@
     mask-image: var(--side-mask);
   }
 
-  .codeblock-cut::after {
+  :global(.user-bubble .codeblock-cut::after) {
     content: "";
     @apply pointer-events-none absolute right-3 bottom-0 left-3;
     height: 1.5lh;
@@ -227,21 +229,21 @@
     );
   }
 
-  .bubble-content.expanded {
+  :global(.user-bubble .bubble-content.expanded) {
     max-height: fit-content;
   }
 
-  .user-bubble:hover .fade-overlay {
+  :global(.prompt .user-bubble:hover .fade-overlay) {
     @apply opacity-50;
   }
 
-  .user-bubble:hover .collapse-overlay {
+  :global(.prompt .user-bubble:hover .collapse-overlay) {
     @apply opacity-50;
   }
 
   /* --psx-bubble-background is opaque, so the brand bubble can fade to it
      directly and back that with a solid strip for the last 8px. */
-  .user-bubble.variant-default :is(.fade-overlay, .collapse-overlay) {
+  :global(.prompt .user-bubble.variant-default :is(.fade-overlay, .collapse-overlay)) {
     @apply border-b-8 border-b-psx-bubble-background bg-gradient-to-b from-transparent to-psx-bubble-background;
   }
 
@@ -253,7 +255,7 @@
      stopped at the content box, leaving a seam where the nubbin met it.
      Paint the same composite the bubble uses and ramp its alpha with a mask
      instead — opaque for the last 8px, matching the brand bubble's strip. */
-  .user-bubble.variant-enqueued :is(.fade-overlay, .collapse-overlay) {
+  :global(.prompt .user-bubble.variant-enqueued :is(.fade-overlay, .collapse-overlay)) {
     --alpha-ramp: linear-gradient(to bottom, transparent, #000 calc(100% - 8px));
     background:
       linear-gradient(var(--psx-chrome-hover), var(--psx-chrome-hover)),
@@ -264,7 +266,7 @@
     mask-composite: intersect;
   }
 
-  .user-bubble.variant-steer :is(.fade-overlay, .collapse-overlay) {
+  :global(.prompt .user-bubble.variant-steer :is(.fade-overlay, .collapse-overlay)) {
     --alpha-ramp: linear-gradient(to bottom, transparent, #000 calc(100% - 8px));
     background:
       linear-gradient(
@@ -278,7 +280,7 @@
     mask-composite: intersect;
   }
 
-  .user-bubble.variant-default {
+  :global(.prompt .user-bubble.variant-default) {
     @apply text-psx-bubble-foreground;
     /* Tailwind doesn't support `background` shorthand */
     /* (this variable can be a gradient or a single color) */
@@ -292,7 +294,7 @@
     );
   }
 
-  .user-bubble.variant-enqueued {
+  :global(.prompt .user-bubble.variant-enqueued) {
     @apply text-psx-foreground-primary;
     /* --psx-chrome-hover is typically translucent, and the nubbin is a second
        paint of the same colour whose mask overlaps the bubble's rounded corner
@@ -307,7 +309,7 @@
     --psx-user-chip-fg: var(--psx-foreground-primary);
   }
 
-  .user-bubble.variant-steer {
+  :global(.prompt .user-bubble.variant-steer) {
     @apply text-psx-foreground-primary;
     background:
       linear-gradient(
@@ -318,7 +320,7 @@
     --psx-user-chip-fg: var(--psx-foreground-primary);
   }
 
-  .nubbin-enqueued {
+  :global(.user-bubble .nubbin-enqueued) {
     /* Same opaque composite as .variant-enqueued so the overlap at the corner
        is invisible. */
     background:
@@ -326,7 +328,7 @@
       var(--psx-editor-background);
   }
 
-  .nubbin-steer {
+  :global(.user-bubble .nubbin-steer) {
     background:
       linear-gradient(
         color-mix(in srgb, var(--psx-focus) 10%, transparent),
