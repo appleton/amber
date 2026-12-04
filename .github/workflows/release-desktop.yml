@@ -209,20 +209,20 @@ jobs:
         shell: bash
         run: git merge-base --is-ancestor HEAD origin/main
 
-      - name: Validate CrabNebula destination
+      - name: Validate desktop updater configuration
         if: steps.gate.outputs.proceed == 'true' && steps.gate.outputs.can_sign == 'true'
         shell: bash
         env:
           CN_APP_SLUG: ${{ vars.CN_APP_SLUG }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           [[ "${CN_APP_SLUG}" =~ ^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$ ]] || {
             echo "CN_APP_SLUG must be a lowercase org/app slug." >&2
             exit 1
           }
-          stable_endpoint=$(node -p "require('./${TAURI_CONFIG_PATH}').plugins.updater.endpoints[0]")
-          [[ "${stable_endpoint}" == *"/update/${CN_APP_SLUG}/"* ]] || {
-            echo "CN_APP_SLUG does not match the updater endpoint in ${TAURI_CONFIG_PATH}" >&2
+          [[ -n "${TAURI_UPDATER_PUBLIC_KEY}" ]] || {
+            echo "TAURI_UPDATER_PUBLIC_KEY must contain the Tauri updater public key." >&2
             exit 1
           }
 
@@ -604,9 +604,25 @@ jobs:
           APPLE_API_ISSUER: ${{ vars.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ vars.APPLE_API_KEY }}
           APPLE_SIGNING_IDENTITY: Developer ID Application
+          CN_APP_SLUG: ${{ needs.plan.outputs.destination }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm -F @camber/desktop-assistant tauri build --runner cargo --target aarch64-apple-darwin
+        run: |
+          set -euo pipefail
+          updater_config=$(node -e '
+            const endpoint = "https://cdn.crabnebula.app/update/" + process.env.CN_APP_SLUG +
+              "/{{target}}-{{arch}}/{{current_version}}";
+            process.stdout.write(JSON.stringify({
+              bundle: { createUpdaterArtifacts: true },
+              plugins: { updater: {
+                endpoints: [endpoint],
+                pubkey: process.env.TAURI_UPDATER_PUBLIC_KEY.trim()
+              } }
+            }));
+          ')
+          pnpm -F @camber/desktop-assistant tauri build --runner cargo \
+            --target aarch64-apple-darwin --config "${updater_config}"
 
       - name: Verify notarized app and notarize disk image
         if: needs.plan.outputs.can_sign == 'true'
@@ -619,6 +635,7 @@ jobs:
           app=$(find "${BUNDLE_DIR}/macos" -maxdepth 1 -name '*.app' -print -quit)
           dmg=$(find "${BUNDLE_DIR}/dmg" -maxdepth 1 -name '*.dmg' -print -quit)
           [[ -n "${app}" && -n "${dmg}" ]]
+          [[ -s "${app}.tar.gz" && -s "${app}.tar.gz.sig" ]]
 
           codesign --verify --deep --strict --verbose=2 "${app}"
           xcrun stapler validate "${app}"

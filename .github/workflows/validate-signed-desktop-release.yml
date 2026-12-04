@@ -1,4 +1,5 @@
 name: Validate · Signed Desktop release
+run-name: Signed Desktop validation (${{ inputs.bootstrap_version || inputs.release }})
 
 on:
   workflow_dispatch:
