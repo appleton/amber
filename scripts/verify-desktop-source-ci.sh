@@ -5,22 +5,24 @@ set -euo pipefail
 sha="${1:?usage: verify-desktop-source-ci.sh <release-sha>}"
 repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY must be set}"
 
+# A pending or cancelled duplicate does not supersede a completed result.
 runs=$(gh api --method GET "repos/${repo}/actions/workflows/desktop-rust-ci.yml/runs" \
   -f branch=main -f head_sha="$sha" -F per_page=100)
 run=$(jq -c --arg sha "$sha" --arg repo "$repo" '
   .workflow_runs
   | map(select(.head_sha == $sha and .head_branch == "main" and
       .head_repository.full_name == $repo and
-      (.event == "push" or .event == "workflow_dispatch")))
+      (.event == "push" or .event == "workflow_dispatch") and
+      .status == "completed" and .conclusion != "cancelled"))
   | max_by(.run_number) // empty
 ' <<<"$runs")
 if [[ -z "$run" ]]; then
-  echo "No desktop source CI run on main for $sha. Wait for CI or dispatch Desktop source CI on main, then retry the release." >&2
+  echo "No completed, non-cancelled desktop source CI run on main for $sha. Wait for CI or dispatch Desktop source CI on main, then retry the release." >&2
   exit 1
 fi
 
 run_url=$(jq -r '.html_url' <<<"$run")
-if ! jq -e '.status == "completed" and .conclusion == "success"' <<<"$run" >/dev/null; then
+if ! jq -e '.conclusion == "success"' <<<"$run" >/dev/null; then
   echo "Desktop source CI must finish successfully for $sha before release: $run_url" >&2
   exit 1
 fi
