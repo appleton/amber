@@ -28,6 +28,7 @@ permissions:
   # Reusable workflows cannot request more permission than their caller. The
   # called workflow contains publish jobs with contents: write, although the
   # hard-coded dry_run input prevents those jobs from running here.
+  actions: read
   contents: write
   packages: read
 
