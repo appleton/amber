@@ -196,6 +196,7 @@ describe("ACPChatSessionScopeWriter", () => {
       completedTool("read-1"),
       completedTool("read-2"),
       completedTool("read-3"),
+      completedTool("read-4"),
     ];
     const chatSession = {
       ...mockSession("conversation:1", () => {}),
@@ -229,6 +230,33 @@ describe("ACPChatSessionScopeWriter", () => {
 
     expect(projectScope.toolActivity).toBe("detailed");
     expect(projectScope.timelineItems.some((item) => item.kind === "event_group")).toBe(false);
+  });
+
+  it("keeps the compact tool tail live for a turn started on another surface", () => {
+    const session = {
+      ...mockSession("conversation:1", () => {}),
+      isRemoteWorking: true,
+      activeTurnStartIndex: 1,
+      events: [
+        { eventKind: "user_message", messageId: "prompt", content: [] },
+        ...["a", "b", "c", "d"].map(completedTool),
+      ] satisfies SessionEvent[],
+      turns: [],
+    };
+    const scope = new ACPChatSessionScopeWriter(
+      mockRepo(session),
+      () => "conversation:1",
+      undefined,
+      undefined,
+      () => "compact",
+    );
+    expect(scope.timelineItems).toMatchObject([
+      { index: 0 },
+      { kind: "event_group", live: true, events: [{ index: 1 }] },
+      { event: { toolCallId: "b" } },
+      { event: { toolCallId: "c" } },
+      { event: { toolCallId: "d" } },
+    ]);
   });
 
   // PE-2460: the history-unavailable notice replaces the transcript area, so

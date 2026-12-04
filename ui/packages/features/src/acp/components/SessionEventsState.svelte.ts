@@ -88,12 +88,9 @@ export function isInsideToolCallGroup(): boolean {
  * whatever their kind, errors included — into one collapsed group, so only
  * agent messages and the tools still running break the transcript up (a
  * markdown reply renders in full and a fresh group starts beneath it), and
- * keeps the same two-slot tail
- * as "compact" so the bottom of the transcript does not jump; "compact" folds
- * the turn (finished tools, errors included, and interim messages) into one
- * growing summary line above a constant two-slot tail: the last two tool
- * calls, with any trailing activity (thought, "think" step, or the streaming
- * reply) taking the second slot. The user-facing setting stores this mode
+ * keeps a two-row tail. "compact" folds finished tools and interim messages
+ * into a summary above the three most recent real tool calls. The user-facing
+ * setting stores this mode
  * string directly (VS Code `camber.toolActivity`, desktop
  * `toolActivity`), so future modes are new values, not a settings
  * migration. Finished turns summarize regardless of the mode — except
@@ -151,7 +148,7 @@ type CurrentGroup = GroupMode & {
 };
 
 /**
- * The live turn's two-slot tail, shared by "grouped" and "compact": the rows at
+ * The live turn's tail, shared by "grouped" and "compact": the rows at
  * the bottom of the transcript that never fold, so the transcript does not
  * collapse and re-expand under the reader on every step.
  */
@@ -445,7 +442,7 @@ export class SessionEventsState {
       // "grouped" mode agent messages stay outside the fold and split the tool
       // runs, in "compact" mode the turn stays one fold with the interim
       // messages absorbed (see `grouped`), and in "detailed" mode nothing
-      // folds at all. Once the interrupt settles, the automatic two-slot tail
+      // folds at all. Once the interrupt settles, the automatic tail
       // joins the fold: it was only kept out to stabilize the live transcript.
       // A tool the user explicitly expanded still pins the fold boundary, so
       // it and its successors remain visible. The final reply was cut off, so
@@ -526,13 +523,8 @@ export class SessionEventsState {
   }
 
   /**
-   * The live turn's tail: the two rows that never fold. Normally the last two
-   * tool calls; when anything visibly trails the newest one (a thought, a
-   * "think" step, or the reply being written) it takes the second slot, so the
-   * tail stays exactly two rows: [last-1, last] ⇄ [last, thinking…]. The
-   * boundary only ever advances, so a folded tool never pops back out — without
-   * this the bottom row collapses the instant a tool completes, then re-expands
-   * as the next thought or call arrives.
+   * Compact advances the boundary only when a new real tool arrives. Grouped
+   * keeps two rows, allowing trailing activity to take the second slot.
    */
   private liveTailFor(
     events: SessionEvent[],
@@ -561,11 +553,9 @@ export class SessionEventsState {
       if (!isBlankAgentMessage(events[i]) && !isSteerMessage(events[i])) seenVisible = true;
     }
     const lastRealToolIndex = realToolIndices[realToolIndices.length - 1] ?? -1;
-    // Anything visibly trailing the newest real call takes the second slot, so
-    // only one real call stays out; otherwise the last two do.
     const trailingActivity =
       lastRealToolIndex === -1 ? seenVisible : visibleAfter[lastRealToolIndex - start];
-    const keepReals = trailingActivity ? 1 : 2;
+    const keepReals = mode === "compact" ? 3 : trailingActivity ? 1 : 2;
     const foldBoundary =
       realToolIndices.length >= keepReals
         ? realToolIndices[realToolIndices.length - keepReals]
@@ -604,7 +594,7 @@ export class SessionEventsState {
   /**
    * Whether a live-turn tool has left the tail and may fold. A "think" step
    * folds once anything visible follows it; real calls fold once they leave the
-   * two-slot tail.
+   * visible tail.
    */
   private foldsBehindTail(event: ToolCall, index: number, tail: LiveTail): boolean {
     // A pinned tool never folds: the user expanded it standalone and is
@@ -619,7 +609,7 @@ export class SessionEventsState {
 
   /**
    * Each interrupted turn's settled fold boundary and trailing-visibility map.
-   * The live two-slot tail is an automatic layout-stability affordance, so once
+   * The live tail is an automatic layout-stability affordance, so once
    * the interrupt settles every finished tool becomes foldable. Explicitly
    * expanded tools still clamp the boundary: the earliest pin and every tool
    * after it remain visible (PE-2401, PE-2402). `visibleAfter` keeps trailing
@@ -662,7 +652,7 @@ export class SessionEventsState {
 
   /**
    * Membership and shared group items for "compact" mode: each live span
-   * between steer prompts folds into a summary line above the two-slot tail.
+   * between steer prompts folds into a summary line above the visible tools.
    * Unlike "grouped" it absorbs interim messages and allows single-tool folds;
    * steer prompts remain visible chronological boundaries between the spans.
    */
@@ -719,7 +709,7 @@ export class SessionEventsState {
       indices.add(i);
     }
     // Unlike other groups, even a single folded tool renders as the line:
-    // the constant two-slot tail matters more than the group-size nicety.
+    // the stable tail matters more than the group-size nicety.
     if (items.length === 0) return;
     // The group id anchors on the first folded tool so it survives messages
     // joining the fold below.

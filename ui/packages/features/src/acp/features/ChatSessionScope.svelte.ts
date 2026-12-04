@@ -54,10 +54,10 @@ export class ACPChatSessionScopeWriter {
       get activeTurnStartIndex() {
         return scope.useSubagentTranscriptTabs
           ? scope.subagents.topLevelActiveTurnStartIndex
-          : scope.localActiveTurnStartIndex;
+          : scope.timelineActiveTurnStartIndex;
       },
       get isPrompting() {
-        return scope.isPrompting;
+        return scope.isPrompting || scope.remoteCompactTurn;
       },
       get toolActivity() {
         return scope.toolActivity;
@@ -70,7 +70,7 @@ export class ACPChatSessionScopeWriter {
   private readonly subagentState = $derived.by(() => {
     const codexTurnActive = this.isPrompting || this.isSending || this.isRemoteWorking;
     return buildSubagentTranscriptIndex(this.events, this.turns, {
-      activeTurnStartIndex: this.localActiveTurnStartIndex,
+      activeTurnStartIndex: this.timelineActiveTurnStartIndex,
       codexTurnActive,
       codexActiveTurnStartIndex: codexTurnActive ? this.codexActiveTurnStartIndex : undefined,
     });
@@ -187,9 +187,14 @@ export class ACPChatSessionScopeWriter {
         (!this.isSending && this.activeConversationSummary?.liveStatus?.working),
     );
   }
-  private get localActiveTurnStartIndex(): number | null {
+  private get remoteCompactTurn() {
+    return this.toolActivity === "compact" && this.session?.isRemoteWorking === true;
+  }
+  private get timelineActiveTurnStartIndex(): number | null {
     const session = this.session;
-    return session?.isPrompting ? session.activeTurnStartIndex : null;
+    return session && (session.isPrompting || this.remoteCompactTurn)
+      ? session.activeTurnStartIndex
+      : null;
   }
   private get codexActiveTurnStartIndex(): number {
     if (this.isPrompting) {

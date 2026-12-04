@@ -5,6 +5,59 @@ import SessionEventsRendererHarness from "./SessionEventsRenderer.test.svelte";
 import type { GroupedItem } from "./SessionEventsState.svelte";
 
 describe("SessionEventsRenderer", () => {
+  it("advances the compact fold and its three visible tools in one render", async () => {
+    const transcript = new TurnMaterializer();
+    transcript.startTurn();
+    const { container, rerender } = render(SessionEventsRendererHarness, {
+      props: { events: [], toolActivity: "compact", isPrompting: true },
+    });
+    const snapshot = () => ({
+      tools: screen.queryAllByText(/^inspect-\d+$/).map((node) => node.textContent),
+      fold: screen.queryByText(/^Ran \d+ commands?$/)?.textContent,
+    });
+    const renders: ReturnType<typeof snapshot>[] = [];
+    const observer = new MutationObserver(() => renders.push(snapshot()));
+    observer.observe(container, { childList: true, subtree: true, characterData: true });
+    const titles: string[] = [];
+    async function publish() {
+      renders.length = 0;
+      await rerender({ events: [...transcript.events] });
+      const folded = Math.max(0, titles.length - 3);
+      const expected = {
+        tools: titles.slice(-3),
+        fold: folded ? `Ran ${folded} command${folded === 1 ? "" : "s"}` : undefined,
+      };
+      for (const state of [...renders, snapshot()]) expect(state).toEqual(expected);
+    }
+    try {
+      for (let i = 1; i <= 6; i++) {
+        const title = `inspect-${i}`;
+        titles.push(title);
+        transcript.apply({
+          sessionUpdate: "tool_call",
+          toolCallId: title,
+          title,
+          kind: "execute",
+          status: "in_progress",
+        });
+        await publish();
+        transcript.apply({
+          sessionUpdate: "tool_call_update",
+          toolCallId: title,
+          status: "completed",
+        });
+        await publish();
+        transcript.apply({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Choosing the next file" },
+        });
+        await publish();
+      }
+    } finally {
+      observer.disconnect();
+    }
+  });
+
   it.each([
     { toolActivity: "detailed", isPrompting: false },
     { toolActivity: "grouped", isPrompting: false },
@@ -27,7 +80,7 @@ describe("SessionEventsRenderer", () => {
       expect(screen.getByText("Initial summary")).toBeVisible();
 
       for (const summary of ["First follow-up", "Second follow-up"]) {
-        for (const step of [1, 2, 3]) {
+        for (const step of [1, 2, 3, 4]) {
           transcript.apply({
             sessionUpdate: "tool_call",
             toolCallId: `${summary}-${step}`,
@@ -44,7 +97,7 @@ describe("SessionEventsRenderer", () => {
       }
 
       const folds = screen.getAllByRole("button", {
-        name: isPrompting ? /^Read [23] files$/ : "3 steps",
+        name: isPrompting ? /^Read (?:1 file|4 files)$/ : "4 steps",
       });
       const initial = screen.getByText("Initial summary");
       const first = screen.getByText("First follow-up");
