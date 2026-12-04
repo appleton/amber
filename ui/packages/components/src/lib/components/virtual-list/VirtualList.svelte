@@ -801,13 +801,12 @@
   const firstIndex = $derived(windowed ? win.start : 0);
   const mountedItems = $derived(windowed ? items.slice(firstIndex, win.end + 1) : items);
 
-  // Observe a row on mount (and take an immediate measurement so the first paint
-  // has a real height), then capture a final measurement and unobserve on
-  // destroy. Measure-before-unmount keeps spacer heights exact, so unmounting a
-  // row never shifts the scroll position.
+  // Wait until all rows have replaced the top spacer before reading layout.
+  // Measuring a partially mounted window can clamp scrollTop above the tail
+  // even when the completed list has exactly the same height.
   function measureRow(el: HTMLElement) {
     getRowObserver().observe(el);
-    measureEntry(el);
+    void tick().then(() => measureEntry(el));
     return () => {
       if (el.isConnected && el.offsetHeight > 0) {
         const k = el.dataset["vkey"];

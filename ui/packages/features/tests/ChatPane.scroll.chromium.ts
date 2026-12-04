@@ -12,6 +12,18 @@ import { initializeStatefulModule } from "../src/acp/hostRpc";
 
 afterEach(cleanup);
 
+async function wheelTranscript(host: HTMLElement, deltaY: number) {
+  const r = host.getBoundingClientRect();
+  const iframe = window.frameElement?.getBoundingClientRect();
+  await cdp().send("Input.dispatchMouseEvent", {
+    type: "mouseWheel",
+    x: r.left + 50 + (iframe?.left ?? 0),
+    y: r.top + 100 + (iframe?.top ?? 0),
+    deltaX: 0,
+    deltaY,
+  });
+}
+
 it.each([60, 120])(
   "keeps the reading row fixed during and after wheel input in a %i-row stream",
   async (count) => {
@@ -62,17 +74,7 @@ it.each([60, 120])(
           scrollTop.set!.call(host, value);
         },
       });
-      const wheel = async (deltaY: number) => {
-        const r = host.getBoundingClientRect();
-        const iframe = window.frameElement?.getBoundingClientRect();
-        await cdp().send("Input.dispatchMouseEvent", {
-          type: "mouseWheel",
-          x: r.left + 50 + (iframe?.left ?? 0),
-          y: r.top + 100 + (iframe?.top ?? 0),
-          deltaX: 0,
-          deltaY,
-        });
-      };
+      const wheel = (deltaY: number) => wheelTranscript(host, deltaY);
       // The review overlay reserves space with padding on the transcript.
       // A padding-only resize must finish the pin before the next wheel notch.
       const content = host.querySelector<HTMLElement>("[data-chat-transcript-content]")!;
@@ -207,3 +209,112 @@ it("holds the paragraph inside a tall reading row when an earlier image grows", 
     host.remove();
   }
 });
+
+it.each([
+  { count: 1, source: "local" },
+  { count: 30, source: "local" },
+  { count: 90, source: "local" },
+  { count: 90, source: "observed" },
+])(
+  "holds the bottom through a $source prompt with $count previous messages",
+  async ({ count, source }) => {
+    initializeStatefulModule(vi.fn().mockResolvedValue(undefined));
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const f = ownedSessionFixture();
+    f.append("sessionBound", f.binding);
+    for (let i = 0; i < count; i++) f.message("history-" + i, "History " + i, "prior-" + i);
+    const session = (await f.open())!;
+    const conversations = Object.assign(new ACPConversationRepositoryWriter(), { projects: [] });
+    conversations.refreshState = { status: "success", value: [] };
+    const { container, getByText, getByRole, unmount } = render(Harness, {
+      props: {
+        sessionRepo: f.repo,
+        conversationRepo: conversations.publicAPI(),
+        activeConversationId: "a",
+      },
+    });
+    try {
+      const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
+      host.style.cssText = "height:400px;flex:none;overflow:auto;width:700px";
+      // At this height, publishing the user row after turnStarted brings a
+      // previously virtualized history row into the window.
+      if (source === "observed") host.style.height = "380px";
+      // Exercise WebKit's layout clamp without Chromium compensating for it
+      // through its own scroll anchoring.
+      host.style.overflowAnchor = "none";
+      const frame = () => new Promise(requestAnimationFrame);
+      f.methods.sendBlocks.mockImplementationOnce(async ({ commandId }) => ({
+        commandId,
+        seq: session.stream.cursor + 2,
+      }));
+      await waitFor(() => expect(getByText("History " + (count - 1))).toBeVisible());
+      await frame();
+      await frame();
+      const applied = (seq: number) => session.stream.waitFor(() => session.stream.cursor >= seq);
+      let sent: Promise<unknown> | undefined;
+      if (source === "local") {
+        sent = f.scope.send("Current prompt", undefined);
+      } else {
+        await applied(f.append("turnStarted", { turnId: "turn" }));
+        await frame();
+        await frame();
+        await applied(f.message("observed", "Current prompt"));
+      }
+      const prompt = () => getByText("Current prompt");
+      const indicator = await waitFor(() => getByRole("status", { name: "Working..." }));
+      let wheelCount = 0;
+      host.addEventListener("wheel", () => wheelCount++);
+      const check = async (phase: string) => {
+        await frame();
+        await frame();
+        const before = prompt().getBoundingClientRect().top;
+        const initialWheels = wheelCount;
+        for (const deltaY of [40, 120]) {
+          await wheelTranscript(host, deltaY);
+          for (let i = 0; i < 5; i++) {
+            await frame();
+            expect(prompt().getBoundingClientRect().top, phase).toBe(before);
+            expect(
+              Math.abs(host.scrollHeight - host.clientHeight - host.scrollTop),
+              phase,
+            ).toBeLessThan(2);
+          }
+        }
+        expect(wheelCount - initialWheels, phase).toBe(2);
+      };
+      if (source === "local") {
+        await check("submitted");
+        await applied(f.append("turnStarted", { turnId: "turn" }));
+        await check("turn started");
+        const { commandId } = f.methods.sendBlocks.mock.calls[0]![0];
+        await applied(f.message(commandId, "Current prompt"));
+      }
+      expect(getByRole("status", { name: "Working..." })).toBe(indicator);
+      await check("acknowledged");
+      const update = (update: unknown) =>
+        applied(
+          f.append("acp", {
+            method: "session/update",
+            params: { sessionId: session.sessionId, update },
+          }),
+        );
+      for (const text of ["First reply", " and more"]) {
+        await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+        await check(text);
+      }
+      await update({
+        sessionUpdate: "tool_call",
+        toolCallId: "tool",
+        title: "Progress",
+        status: "in_progress",
+      });
+      await check("tool call");
+      await applied(f.append("turnEnded", { turnId: "turn", status: "completed" }));
+      await sent;
+      await check("finished");
+    } finally {
+      unmount();
+      f.repo.dispose();
+    }
+  },
+);
