@@ -68,8 +68,14 @@ jobs:
         uses: ./.github/actions/ui-setup
 
       - name: ${{ matrix.name }}
-        run: pnpm ${{ matrix.script }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && "$CHECK_NAME" == Typecheck ]]; then
+            pnpm check:types --filter='!@camber/desktop-assistant'
+          else
+            pnpm ${{ matrix.script }}
+          fi
         env:
+          CHECK_NAME: ${{ matrix.name }}
           NODE_OPTIONS: "--max-old-space-size=8192"
           SKIP_DESKTOP_TAURI_BUILD: ${{ matrix.name == 'Build' && '1' || '' }}
 

@@ -1,6 +1,6 @@
 name: Publish · Desktop
 
-# Product-only workflow; callers prepare the shared helper runtime first.
+# Product-only workflow; dry-run callers prepare temporary helper artifacts.
 on:
   workflow_call:
     inputs:
@@ -34,7 +34,7 @@ on:
         default: false
         type: boolean
       helper_version:
-        description: "Exact helper version built by the product release coordinator"
+        description: "Exact helper version for a dry run or an assertion about the live helper tag"
         required: false
         type: string
       helper_tag:
@@ -79,9 +79,13 @@ env:
 
 jobs:
   plan:
-    name: Plan
+    name: Plan and prepare desktop web assets
     if: github.repository == 'appleton/camber' && vars.CAMBER_RELEASES_ENABLED == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      packages: read
     outputs:
       needs_release: ${{ steps.plan.outputs.needs_release || 'false' }}
       action: ${{ steps.plan.outputs.action }}
@@ -93,6 +97,8 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       changelog_tag: ${{ steps.plan.outputs.changelog_tag }}
       artifact_name: ${{ steps.plan.outputs.artifact_name }}
+      helper_version: ${{ steps.runtime.outputs.version }}
+      web_artifact_id: ${{ steps.web_artifact.outputs.artifact-id }}
       destination: ${{ steps.plan.outputs.destination }}
       tag_annotation_base64: ${{ steps.plan.outputs.tag_annotation_base64 }}
     steps:
@@ -300,8 +306,9 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Validate prepared runtime inputs
+      - name: Resolve helper runtime version
         if: steps.plan.outputs.needs_release == 'true'
+        id: runtime
         shell: bash
         env:
           DRY_RUN: ${{ steps.gate.outputs.dry_run }}
@@ -309,14 +316,24 @@ jobs:
           HELPER_VERSION: ${{ inputs.helper_version }}
         run: |
           set -euo pipefail
-          [[ -n "${HELPER_VERSION}" ]] || {
-            echo "The caller must provide helper_version from its prepared runtime." >&2
-            exit 1
-          }
-          if [[ "${DRY_RUN}" != "true" && -z "${HELPER_TAG}" ]]; then
-            echo "Live publication requires the caller's immutable helper_tag." >&2
-            exit 1
+          if [[ "${DRY_RUN}" == "true" ]]; then
+            [[ -n "${HELPER_VERSION}" ]] || {
+              echo "A dry run requires helper_version from its temporary runtime." >&2
+              exit 1
+            }
+          else
+            [[ "${HELPER_TAG}" =~ ^helper/v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+              echo "Live publication requires an immutable helper/vM.m.p tag." >&2
+              exit 1
+            }
+            tag_version="${HELPER_TAG#helper/v}"
+            [[ -z "${HELPER_VERSION}" || "${HELPER_VERSION}" == "${tag_version}" ]] || {
+              echo "helper_version must agree with helper_tag." >&2
+              exit 1
+            }
+            HELPER_VERSION="${tag_version}"
           fi
+          echo "version=${HELPER_VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Require the dispatch-time main tip for a new live release
         if: >-
@@ -333,6 +350,65 @@ jobs:
             echo "A new live release must use the main commit that started this workflow (${DISPATCH_SHA})." >&2
             exit 1
           }
+
+      - name: Require passing desktop source checks for the release commit
+        if: >-
+          steps.plan.outputs.needs_release == 'true' &&
+          steps.gate.outputs.dry_run != 'true' &&
+          steps.plan.outputs.action == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.plan.outputs.release_sha }}
+        run: bash scripts/verify-desktop-source-ci.sh "$RELEASE_SHA"
+
+      # A resumed release may belong to an earlier mainline commit.
+      - name: Checkout planned source for a resumed release
+        if: steps.plan.outputs.needs_release == 'true' && steps.plan.outputs.release_sha != github.sha
+        id: checkout_resume
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ steps.plan.outputs.release_sha }}
+          fetch-depth: 0
+
+      - name: Setup UI for resumed source
+        if: steps.checkout_resume.outcome == 'success'
+        uses: ./.github/actions/ui-setup
+
+      - name: Build and check desktop web assets
+        if: steps.plan.outputs.needs_release == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          RELEASE_SHA: ${{ steps.plan.outputs.release_sha }}
+        run: |
+          set -euo pipefail
+          # The frontend embeds the stamped changelog at build time.
+          pnpm -s -F @camber/release-helper find-version render-changelog desktop \
+            --head "${RELEASE_SHA}" --version "${VERSION}"
+          pnpm turbo build:web -F @camber/desktop-assistant
+          test -s ui/apps/desktop-assistant/dist/index.html
+          test -s ui/apps/desktop-assistant/dist-isolation/index.html
+
+      # Dry runs may use branches without mainline CI. Resumes may predate
+      # the exact-commit gate, so both still validate their source locally.
+      - name: Type-check desktop source for validation or recovery
+        if: >-
+          steps.plan.outputs.needs_release == 'true' &&
+          (steps.gate.outputs.dry_run == 'true' || steps.plan.outputs.action == 'resume')
+        run: pnpm -F @camber/desktop-assistant check:types
+
+      - name: Upload checked desktop web assets
+        if: steps.plan.outputs.needs_release == 'true'
+        id: web_artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: desktop-web-${{ steps.plan.outputs.version }}-${{ github.run_attempt }}
+          path: |
+            ui/apps/desktop-assistant/dist/
+            ui/apps/desktop-assistant/dist-isolation/
+          if-no-files-found: error
+          retention-days: 14
 
   build:
     name: Build and validate macOS arm64
@@ -548,14 +624,6 @@ jobs:
           node -e "const fs=require('fs');const p=process.env.TAURI_CONFIG_PATH;const c=JSON.parse(fs.readFileSync(p,'utf8'));c.version=process.env.VERSION;fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n')"
           [[ "$(node -p "require('./'+process.env.TAURI_CONFIG_PATH).version")" == "${VERSION}" ]]
 
-      # Before the web build: the app bundles CHANGELOG.md via a ?raw import.
-      - name: Stamp changelog
-        shell: bash
-        run: |
-          set -euo pipefail
-          pnpm -s -F @camber/release-helper find-version render-changelog desktop \
-            --head "${RELEASE_SHA}" --version "${VERSION}"
-
       - name: Setup Go for the bundled CLI
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
@@ -564,16 +632,18 @@ jobs:
       - name: Download bundled binaries
         env:
           CAMBER_RUNTIME_ARTIFACT_DIR: ${{ runner.temp }}/release-runtime
-          CAMBER_RUNTIME_VERSION: ${{ inputs.helper_version }}
+          CAMBER_RUNTIME_VERSION: ${{ needs.plan.outputs.helper_version }}
         run: pnpm -F @camber/desktop-assistant download:binaries aarch64-apple-darwin
 
-      - name: Build workspace dependencies
-        run: pnpm turbo build:web -F @camber/desktop-assistant
+      - name: Download checked desktop web assets
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          artifact-ids: ${{ needs.plan.outputs.web_artifact_id || '0' }}
+          path: ui/apps/desktop-assistant
 
-      - name: Test release source
-        run: |
-          pnpm -F @camber/desktop-assistant check:types
-          cargo test --manifest-path ui/apps/desktop-assistant/src-tauri/Cargo.toml
+      - name: Test native desktop source for validation or recovery
+        if: needs.plan.outputs.dry_run == 'true' || needs.plan.outputs.action == 'resume'
+        run: cargo test --manifest-path ui/apps/desktop-assistant/src-tauri/Cargo.toml
 
       - name: Import Developer ID certificate
         if: needs.plan.outputs.can_sign == 'true'
@@ -614,6 +684,7 @@ jobs:
             const endpoint = "https://cdn.crabnebula.app/update/" + process.env.CN_APP_SLUG +
               "/{{target}}-{{arch}}/{{current_version}}";
             process.stdout.write(JSON.stringify({
+              build: { beforeBuildCommand: null },
               bundle: { createUpdaterArtifacts: true },
               plugins: { updater: {
                 endpoints: [endpoint],
@@ -658,7 +729,7 @@ jobs:
           pnpm -F @camber/desktop-assistant tauri build
           --runner cargo
           --target aarch64-apple-darwin
-          --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          --config '{"build":{"beforeBuildCommand":null},"bundle":{"createUpdaterArtifacts":false}}'
 
       - name: Verify packaged numeric version
         shell: bash
@@ -698,7 +769,12 @@ jobs:
           name: ${{ needs.plan.outputs.artifact_name }}
           path: |
             release-artifacts
-            ${{ env.BUNDLE_DIR }}
+            ${{ env.BUNDLE_DIR }}/dmg/*.dmg
+            ${{ env.BUNDLE_DIR }}/macos/*.app.tar.gz
+            ${{ env.BUNDLE_DIR }}/macos/*.app.tar.gz.sig
+            ${{ needs.plan.outputs.dry_run == 'true' && format('{0}/macos/*.app', env.BUNDLE_DIR) || '' }}
+          compression-level: ${{ needs.plan.outputs.dry_run == 'true' && 6 || 0 }}
+          if-no-files-found: error
           retention-days: 14
 
       - name: Cleanup App Store Connect key
@@ -716,7 +792,7 @@ jobs:
       needs.plan.result == 'success' &&
       needs.plan.outputs.dry_run != 'true' &&
       needs.build.result == 'success'
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     environment: desktop-${{ needs.plan.outputs.channel }}-release
     permissions:
       contents: write
@@ -734,13 +810,6 @@ jobs:
         with:
           name: ${{ needs.plan.outputs.artifact_name }}
           path: .
-
-      - name: Stamp exact version for CrabNebula framework discovery
-        shell: bash
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-        run: |
-          node -e "const fs=require('fs');const p=process.env.TAURI_CONFIG_PATH;const c=JSON.parse(fs.readFileSync(p,'utf8'));c.version=process.env.VERSION;fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n')"
 
       - name: Setup pinned CrabNebula CLI
         id: cn

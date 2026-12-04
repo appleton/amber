@@ -25,9 +25,14 @@ configured before using the signed helper release workflow.
 
 ## Desktop application
 
-After publishing a helper release, use **Release · Desktop** with its immutable
-helper tag. The first desktop release needs an exact version and explicit
-lineage creation. The workflow verifies all runtime assets before packaging.
+Use **Release · Desktop** with a published immutable helper tag. Reuse the
+helper tag when the bundled runtime is unchanged. The first desktop release
+needs an exact version and explicit lineage creation.
+
+For a new release, wait for **Desktop source CI** to pass on the exact commit
+being released from `main`. The release reuses its Rust test and desktop
+typecheck results, then verifies the bundled runtime and the signed artifacts.
+Dry runs and recovery of an existing release run the source checks directly.
 
 Desktop publication stays gated by `CAMBER_RELEASES_ENABLED`, signing secrets,
 and the configured distribution destination. This project currently supports
