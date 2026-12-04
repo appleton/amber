@@ -238,7 +238,9 @@
   // connected surface (isRemoteWorking, e.g. the phone prompting this
   // conversation while the desktop watches).
   let isTurnActive = $derived(chatSession.isPrompting || chatSession.isRemoteWorking);
-  let showWorkingIndicator = $derived(isTurnActive && !hasPendingPermissionRequests);
+  // The optimistic prompt is visible before the helper publishes its turn.
+  let mountWorkingIndicator = $derived(chatSession.isSending || isTurnActive);
+  let showWorkingIndicator = $derived(mountWorkingIndicator && !hasPendingPermissionRequests);
   let streamingIndicatorIconUrl = $derived.by(() => {
     const server = chatSession.sessionAgentServer ?? chatSession.activeAgentServer;
     return server ? agentIconUrl(registry, server) : undefined;
@@ -1944,7 +1946,7 @@
                   <div class="flex h-7 items-center">
                     <StreamingIndicator label={chatSession.setupStatus} />
                   </div>
-                {:else if isTurnActive}
+                {:else if mountWorkingIndicator}
                   <!-- Stay mounted for the whole turn so the shimmer never restarts.
                          While a permission request is pending we collapse the row to
                          height 0 instead of unmounting, then reveal the still-running

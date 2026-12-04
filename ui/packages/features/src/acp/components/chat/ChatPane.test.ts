@@ -860,6 +860,71 @@ describe("AcpChatPane", () => {
     expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
   });
 
+  it.each([
+    { isRemote: false, status: "completed" },
+    { isRemote: true, status: "cancelled" },
+    { isRemote: true, status: "failed" },
+  ])(
+    "keeps Working mounted from submit through a $status turn (remote=$isRemote)",
+    async ({ isRemote, status }) => {
+      appState.update((state) => ({
+        ...state,
+        environment: { ...state.environment, assistantHost: "desktop", isRemote },
+      }));
+      const f = ownedSessionFixture();
+      f.append("sessionBound", f.binding);
+      f.message("previous", "Earlier prompt", "prior");
+      try {
+        const session = (await f.open())!;
+        render(Harness, {
+          props: {
+            sessionRepo: f.repo,
+            activeConversationId: "a",
+            conversationRepo: makeConversationRepo(),
+          },
+        });
+        const working = () => screen.queryByRole("status", { name: "Working..." });
+        await waitFor(() => expect(screen.getByText("Earlier prompt")).toBeVisible());
+        expect(working()).toBeNull();
+        // Acknowledge the command, but hold its log rows until after the optimistic render.
+        f.methods.sendBlocks.mockImplementationOnce(async ({ commandId }) => ({
+          commandId,
+          seq: session.stream.cursor + 2,
+        }));
+        const sent = f.scope.send("hello", undefined);
+        await tick();
+        const indicator = screen.getByRole("status", { name: "Working..." });
+        await vi.waitFor(() => expect(f.methods.sendBlocks).toHaveBeenCalledOnce());
+        const { commandId } = f.methods.sendBlocks.mock.calls[0]![0];
+        const applied = async (seq: number) => {
+          await session.stream.waitFor(() => session.stream.cursor >= seq);
+          await tick();
+          expect(working()).toBe(indicator);
+        };
+        await applied(f.append("turnStarted", { turnId: "turn" }));
+        await applied(f.message(commandId, "hello"));
+        await applied(
+          f.append("acp", {
+            method: "session/update",
+            params: {
+              sessionId: session.sessionId,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "reply" },
+              },
+            },
+          }),
+        );
+        f.append("turnEnded", { turnId: "turn", status });
+        await sent;
+        await tick();
+        expect(working()).toBeNull();
+      } finally {
+        f.repo.dispose();
+      }
+    },
+  );
+
   it("keeps the transcript visible while a first-send session is being created", async () => {
     const sessionRepo = makeSessionRepo({
       sessionId: null,
