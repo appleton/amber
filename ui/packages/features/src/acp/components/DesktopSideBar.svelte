@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ScrollFadeGlass } from "@camber/components";
   import { Badge } from "@camber/components/badge";
   import Icon from "@camber/components/icon";
   import { formatError } from "@camber/lib/errors";
@@ -2382,6 +2383,7 @@
             {/each}
           </div>
         </div>
+        <ScrollFadeGlass top={hasSidebarTopOverflow} bottom={hasSidebarBottomOverflow} />
       </div>
 
       {#if sidebarSectionReorderMotion.preview}
@@ -2563,22 +2565,21 @@
     margin-right: -4px;
     padding-right: 8px;
 
-    --desktop-sidebar-overflow-fade-height: 20px;
     --desktop-sidebar-overflow-mask-top: #000;
     --desktop-sidebar-overflow-mask-bottom: #000;
 
     -webkit-mask-image: linear-gradient(
       to bottom,
       var(--desktop-sidebar-overflow-mask-top) 0,
-      #000 var(--desktop-sidebar-overflow-fade-height),
-      #000 calc(100% - var(--desktop-sidebar-overflow-fade-height)),
+      #000 var(--scroll-fade-height),
+      #000 calc(100% - var(--scroll-fade-height)),
       var(--desktop-sidebar-overflow-mask-bottom) 100%
     );
     mask-image: linear-gradient(
       to bottom,
       var(--desktop-sidebar-overflow-mask-top) 0,
-      #000 var(--desktop-sidebar-overflow-fade-height),
-      #000 calc(100% - var(--desktop-sidebar-overflow-fade-height)),
+      #000 var(--scroll-fade-height),
+      #000 calc(100% - var(--scroll-fade-height)),
       var(--desktop-sidebar-overflow-mask-bottom) 100%
     );
     -webkit-mask-mode: alpha;
@@ -2586,6 +2587,7 @@
   }
 
   .desktop-sidebar-scroll-frame {
+    --scroll-fade-height: 20px;
     position: relative;
   }
 
@@ -2594,7 +2596,7 @@
     position: absolute;
     right: 0;
     left: 0;
-    z-index: 1;
+    z-index: 2;
     content: "";
     opacity: 0;
     pointer-events: none;

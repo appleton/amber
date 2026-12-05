@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ScrollFadeGlass } from "@camber/components";
   import Icon, { type IconName } from "@camber/components/icon";
   import type { Snippet } from "svelte";
   import { desktopPanelCorners } from "../../desktopPanelCorners";
@@ -22,10 +23,18 @@
     // reserves room for the macOS traffic lights while the sidebar is
     // collapsed, mirroring the chat tab bar's spacer.
     sidebarCollapsed?: boolean;
+    fadeOverflow?: boolean;
     children?: Snippet;
   }
 
-  let { title, rootLabel = "Settings", breadcrumbs, sidebarCollapsed, children }: Props = $props();
+  let {
+    title,
+    rootLabel = "Settings",
+    breadcrumbs,
+    sidebarCollapsed,
+    fadeOverflow = true,
+    children,
+  }: Props = $props();
   let headerBreadcrumbs = $derived(breadcrumbs ?? [{ label: title }]);
   let hasPaneTopOverflow = $state(false);
   let hasPaneBottomOverflow = $state(false);
@@ -136,14 +145,19 @@
         {/each}
       </div>
     </div>
-    <div
-      use:observePaneOverflow
-      class="desktop-settings-pane"
-      data-overflow-top={hasPaneTopOverflow}
-      data-overflow-bottom={hasPaneBottomOverflow}
-      onscroll={(event) => updatePaneOverflow(event.currentTarget)}
-    >
-      {@render children?.()}
+    <div class="desktop-settings-pane-frame">
+      <div
+        use:observePaneOverflow
+        class="desktop-settings-pane"
+        data-overflow-top={hasPaneTopOverflow}
+        data-overflow-bottom={hasPaneBottomOverflow}
+        onscroll={(event) => updatePaneOverflow(event.currentTarget)}
+      >
+        {@render children?.()}
+      </div>
+      {#if fadeOverflow}
+        <ScrollFadeGlass top={hasPaneTopOverflow} bottom={hasPaneBottomOverflow} />
+      {/if}
     </div>
   </div>
 </section>
@@ -196,7 +210,7 @@
   }
 
   .desktop-settings-frame,
-  .desktop-settings-pane {
+  .desktop-settings-pane-frame {
     border-radius: var(--desktop-main-panel-radius, 10px);
     border-bottom-right-radius: var(
       --desktop-settings-bottom-right-radius,
@@ -274,31 +288,38 @@
     min-width: 0;
   }
 
+  .desktop-settings-pane-frame {
+    --scroll-fade-height: 28px;
+    position: relative;
+    flex: 1 1 0;
+    min-height: 0;
+    margin-inline: calc(var(--desktop-splits-shadow-gutter) * -1);
+    overflow: clip;
+  }
+
   .desktop-settings-pane {
-    --desktop-settings-overflow-fade-height: 28px;
     --desktop-settings-overflow-mask-top: #000;
     --desktop-settings-overflow-mask-bottom: #000;
 
     box-sizing: border-box;
     min-width: 0;
+    height: 100%;
     min-height: 0;
-    flex: 1 1 0;
-    margin-inline: calc(var(--desktop-splits-shadow-gutter) * -1);
     padding-inline: var(--desktop-splits-shadow-gutter);
     overflow-x: hidden;
     overflow-y: auto;
     -webkit-mask-image: linear-gradient(
       to bottom,
       var(--desktop-settings-overflow-mask-top) 0,
-      #000 var(--desktop-settings-overflow-fade-height),
-      #000 calc(100% - var(--desktop-settings-overflow-fade-height)),
+      #000 var(--scroll-fade-height),
+      #000 calc(100% - var(--scroll-fade-height)),
       var(--desktop-settings-overflow-mask-bottom) 100%
     );
     mask-image: linear-gradient(
       to bottom,
       var(--desktop-settings-overflow-mask-top) 0,
-      #000 var(--desktop-settings-overflow-fade-height),
-      #000 calc(100% - var(--desktop-settings-overflow-fade-height)),
+      #000 var(--scroll-fade-height),
+      #000 calc(100% - var(--scroll-fade-height)),
       var(--desktop-settings-overflow-mask-bottom) 100%
     );
     -webkit-mask-mode: alpha;
