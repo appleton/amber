@@ -3,6 +3,7 @@ package acpnav
 import (
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,6 +14,24 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 	"github.com/appleton/camber/pkg/common/userconfig"
 )
+
+func TestProjectWebPRejectsAnAnimationFrameOutsideTheCanvas(t *testing.T) {
+	// A one-pixel lossy WebP chunk, wrapped as one frame on a one-pixel canvas.
+	pixels, err := base64.StdEncoding.DecodeString("VlA4IDIAAADQAQCdASoBAAEAAUAmJaACdLoB+AADsAD+6SIf+8+fufP3Pn/Rn/+U/fI4/kcf/KBAAA==")
+	require.NoError(t, err)
+	data := []byte("RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00ANIM\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00ANMF")
+	data = binary.LittleEndian.AppendUint32(data, uint32(16+len(pixels)))
+	frameStart := len(data)
+	data = append(data, make([]byte, 16)...)
+	data = append(data, pixels...)
+	binary.LittleEndian.PutUint32(data[4:8], uint32(len(data)-8))
+	_, err = projectIconFromBytes("animated.webp", data)
+	require.NoError(t, err)
+
+	data[frameStart] = 1 // Encoded x = 1 places the frame at pixel x = 2.
+	_, err = projectIconFromBytes("animated.webp", data)
+	assert.Error(t, err)
+}
 
 func TestProjectIconSelection(t *testing.T) {
 	ctx := context.Background()

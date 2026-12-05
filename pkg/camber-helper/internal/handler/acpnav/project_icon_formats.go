@@ -3,6 +3,7 @@ package acpnav
 import (
 	"bytes"
 	"encoding/binary"
+	"image"
 	"image/png"
 	"io"
 
@@ -106,6 +107,7 @@ func validProjectWebP(data []byte) bool {
 		return false
 	}
 	animated := len(data) >= 30 && string(data[12:16]) == "VP8X" && data[20]&0x02 != 0
+	var canvas image.Point
 	frames := 0
 	for {
 		chunk, length, contents, err := file.Next()
@@ -118,12 +120,16 @@ func validProjectWebP(data []byte) bool {
 		switch string(chunk[:]) {
 		case "VP8X":
 			var header [10]byte
-			if _, err := io.ReadFull(contents, header[:]); err != nil || length != 10 || !validWebPSize(header[4:]) {
+			if _, err := io.ReadFull(contents, header[:]); err != nil || length != 10 {
+				return false
+			}
+			canvas = webPSize(header[4:])
+			if canvas.X > 2048 || canvas.Y > 2048 {
 				return false
 			}
 		case "ANMF":
 			frame, err := io.ReadAll(contents)
-			if err != nil || !animated || !validAnimatedWebPFrame(frame) {
+			if err != nil || !animated || !validAnimatedWebPFrame(frame, canvas) {
 				return false
 			}
 			frames++
@@ -135,9 +141,15 @@ func validProjectWebP(data []byte) bool {
 	return decodeProjectWebP(data)
 }
 
-func validAnimatedWebPFrame(frame []byte) bool {
+func validAnimatedWebPFrame(frame []byte, canvas image.Point) bool {
 	const frameHeaderSize = 16
-	if len(frame) < frameHeaderSize+8 || !validWebPSize(frame[6:12]) {
+	if len(frame) < frameHeaderSize+8 {
+		return false
+	}
+	// Animation offsets encode half the pixel coordinates.
+	origin := image.Pt(2*webPUint24(frame[:3]), 2*webPUint24(frame[3:6]))
+	end := origin.Add(webPSize(frame[6:12]))
+	if end.X > canvas.X || end.Y > canvas.Y {
 		return false
 	}
 	// Wrap the frame's image chunks as a standalone WebP for the same decoder.
@@ -152,12 +164,14 @@ func validAnimatedWebPFrame(frame []byte) bool {
 	return decodeProjectWebP(append(still, payload...))
 }
 
-func validWebPSize(size []byte) bool {
+func webPSize(size []byte) image.Point {
 	// A WebP extended header encodes width minus one and height minus one
 	// as separate little-endian 24-bit fields.
-	width := uint32(size[0]) | uint32(size[1])<<8 | uint32(size[2])<<16
-	height := uint32(size[3]) | uint32(size[4])<<8 | uint32(size[5])<<16
-	return width < 2048 && height < 2048
+	return image.Pt(webPUint24(size[:3])+1, webPUint24(size[3:])+1)
+}
+
+func webPUint24(data []byte) int {
+	return int(data[0]) | int(data[1])<<8 | int(data[2])<<16
 }
 
 func decodeProjectWebP(data []byte) bool {
