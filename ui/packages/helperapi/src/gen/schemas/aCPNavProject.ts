@@ -13,6 +13,7 @@ export interface ACPNavProject {
   createdAt: string;
   displayOrder: number;
   icon?: ACPNavProjectIcon;
+  iconRevision?: number;
   isWorktree: boolean;
   name: string;
   nickname?: string;

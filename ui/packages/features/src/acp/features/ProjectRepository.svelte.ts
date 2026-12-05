@@ -152,10 +152,10 @@ export class ACPProjectRepositoryWriter {
   }
 
   async setProjectIcon(path: string, iconPath: string, iconData?: string): Promise<void> {
-    const { icon } = await camberAcpNavSetProjectIcon({ path, iconPath, iconData });
+    const { icon, iconRevision } = await camberAcpNavSetProjectIcon({ path, iconPath, iconData });
     this.applyProjects(
       this.serverProjects.map((project) =>
-        project.path === path ? { ...project, icon } : project,
+        project.path === path ? { ...project, icon, iconRevision } : project,
       ),
     );
   }
@@ -276,8 +276,15 @@ export class ACPProjectRepositoryWriter {
   // already-merged data.
   private applyProjects(projects: ACPNavProject[]): void {
     const renamed = this.renamedWorktreePaths(this.serverProjects, projects);
-    this.serverProjects = projects;
-    const merged = this.mergeTransientWorktrees(projects);
+    const previous = new Map(this.serverProjects.map((project) => [project.path, project]));
+    this.serverProjects = projects.map((project) => {
+      const current = previous.get(project.path);
+      if (current && (current.iconRevision ?? 0) > (project.iconRevision ?? 0)) {
+        return { ...project, icon: current.icon, iconRevision: current.iconRevision };
+      }
+      return project;
+    });
+    const merged = this.mergeTransientWorktrees(this.serverProjects);
     this.lastLoadedProjects = merged;
     this.refreshState = success(merged);
     this.emitState();

@@ -635,22 +635,15 @@ export class DesktopHost {
     projectPath: string,
   ): Promise<{ name: string; data: string } | undefined> {
     if (!(await this.nativeFilePanelIsSafe())) return undefined;
-    const selected = await open({
-      title: "Choose Project Icon",
-      defaultPath: this.composite ? undefined : projectPath,
-      filters: [
-        { name: "Images", extensions: ["png", "svg", "ico", "jpg", "jpeg", "gif", "webp"] },
-      ],
+    const file = await invoke<{ path: string; data: string } | null>("select_project_icon_file", {
+      projectPath: this.composite ? undefined : projectPath,
     });
-    if (typeof selected !== "string") return undefined;
-
-    const file = await invokeGetImageFileData(selected, 2 * 1024 * 1024);
-    if (!file) throw new Error("Choose a supported image file.");
+    if (!file) return undefined;
     const prefix = projectPath.replace(/\/+$/, "") + "/";
     const name =
-      !this.composite && selected.startsWith(prefix)
-        ? selected.slice(prefix.length)
-        : projectFolderName(selected);
+      !this.composite && file.path.startsWith(prefix)
+        ? file.path.slice(prefix.length)
+        : projectFolderName(file.path);
     return { name, data: file.data };
   }
 
@@ -1811,11 +1804,8 @@ async function invokeOpenFile(path: string, line?: number, column?: number): Pro
   await invoke("open_file", { path, line, column });
 }
 
-async function invokeGetImageFileData(
-  path: string,
-  maxBytes?: number,
-): Promise<ImageFileData | undefined> {
-  return (await invoke("get_image_file_data", { path, maxBytes })) ?? undefined;
+async function invokeGetImageFileData(path: string): Promise<ImageFileData | undefined> {
+  return (await invoke("get_image_file_data", { path })) ?? undefined;
 }
 
 // Reads one required string field of a camber/desktopApp/* request.

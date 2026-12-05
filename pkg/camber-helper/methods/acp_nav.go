@@ -53,6 +53,7 @@ type ACPNavProject struct {
 	TeardownScript string             `json:"teardownScript,omitempty"`
 	UserPrompt     string             `json:"userPrompt,omitempty"`
 	Icon           *ACPNavProjectIcon `json:"icon,omitempty"`
+	IconRevision   int64              `json:"iconRevision,omitempty"`
 }
 
 type ACPNavProjectIcon struct {
@@ -75,7 +76,8 @@ type ACPNavSetProjectIconParams struct {
 }
 
 type ACPNavProjectIconState struct {
-	Icon *ACPNavProjectIcon `json:"icon,omitempty"`
+	Icon         *ACPNavProjectIcon `json:"icon,omitempty"`
+	IconRevision int64              `json:"iconRevision"`
 }
 
 type ACPNavConversation struct {

@@ -185,6 +185,7 @@ pub fn run() {
             let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
                 main_events::bind_main_events,
                 remote::export::save_remote_text_export,
+                remote::imports::select_project_icon_file,
                 remote::imports::read_clipboard_file_contents,
                 remote::imports::take_dropped_file_contents,
                 remote::list_remote_servers,

@@ -71,6 +71,7 @@ export interface ACPNavProject {
   teardownScript?: string;
   userPrompt?: string;
   icon?: ACPNavProjectIcon;
+  iconRevision?: number;
 }
 
 export function worktreeBusyLabel(kind: WorktreeBusyKind): string {

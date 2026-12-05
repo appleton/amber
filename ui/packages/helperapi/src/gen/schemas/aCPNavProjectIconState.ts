@@ -10,4 +10,5 @@ export interface ACPNavProjectIconState {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   icon?: ACPNavProjectIcon;
+  iconRevision: number;
 }

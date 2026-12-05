@@ -5,6 +5,7 @@
   import { getACPProjectRepo } from "../../features/ProjectRepository.svelte";
   import { rpc } from "../../hostRpc";
   import ProjectIcon from "../ui/ProjectIcon.svelte";
+  import { dangerPillButtonClass, primaryPillButtonClass } from "./pillButtonStyles";
 
   let { projectPath }: { projectPath: string } = $props();
   const projects = getACPProjectRepo();
@@ -81,24 +82,22 @@
       {/if}
     </div>
     <div class="flex shrink-0 items-center gap-2">
-      {#if selected}
-        <button
-          type="button"
-          class="text-psx-link outline-hidden focus-visible:outline-psx-focus min-h-7 rounded-sm text-[12px]/[16px] underline-offset-2 hover:underline focus-visible:outline-2 disabled:opacity-50"
-          disabled={saving}
-          onclick={() => changeIcon("")}
-        >
-          Clear icon
-        </button>
-      {/if}
       <button
         type="button"
-        class={actionClass}
+        class={dangerPillButtonClass}
+        disabled={saving || !selected}
+        onclick={() => changeIcon("")}
+      >
+        Clear icon
+      </button>
+      <button
+        type="button"
+        class={primaryPillButtonClass}
         bind:this={browseButton}
         disabled={saving}
         onclick={() => changeIcon()}
       >
-        Choose File…
+        Change icon
       </button>
     </div>
   </div>
@@ -112,7 +111,8 @@
         aria-label="Suggested icons"
       >
         {#each showAll ? suggestions : suggestions.slice(0, 4) as suggestion (suggestion.path)}
-          {@const isSelected = selected?.path === suggestion.path}
+          {@const isSelected =
+            selected?.path === suggestion.path && selected.dataUrl === suggestion.dataUrl}
           <button
             type="button"
             class={[rowClass, isSelected && "bg-psx-menu-hover-background"]}

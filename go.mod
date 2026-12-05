@@ -49,6 +49,7 @@ require (
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/sahilm/fuzzy v0.1.1
 	github.com/zalando/go-keyring v0.2.6
+	golang.org/x/image v0.41.0
 	honnef.co/go/tools v0.7.0
 )
 

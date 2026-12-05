@@ -80,13 +80,31 @@ func TestProjectIconSelection(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, state.Projects, 1)
 	assert.Equal(t, uploaded.Icon, state.Projects[0].Icon)
+	assert.Greater(t, uploaded.IconRevision, saved.IconRevision)
 
-	_, err = server.SetProjectIcon(ctx, &methods.ACPNavSetProjectIconParams{Path: project}, nil)
+	for name, data := range map[string]string{
+		"truncated.ico":  "\x00\x00\x01\x00\x01\x00",
+		"truncated.webp": "RIFF\x0c\x00\x00\x00WEBPVP8 \x01\x00\x00\x00",
+	} {
+		encoded := base64.StdEncoding.EncodeToString([]byte(data))
+		_, err := server.SetProjectIcon(ctx, &methods.ACPNavSetProjectIconParams{
+			Path: project, IconPath: name, IconData: &encoded,
+		}, nil)
+		assert.Error(t, err, "%s must not replace a working icon", name)
+	}
+	state, err = reopened.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, state.Projects, 1)
+	assert.Equal(t, uploaded.Icon, state.Projects[0].Icon)
+
+	cleared, err := server.SetProjectIcon(ctx, &methods.ACPNavSetProjectIconParams{Path: project}, nil)
 	require.NoError(t, err)
 	state, err = reopened.List(ctx)
 	require.NoError(t, err)
 	require.Len(t, state.Projects, 1)
 	assert.Nil(t, state.Projects[0].Icon)
+	assert.Equal(t, cleared.IconRevision, state.Projects[0].IconRevision)
+	assert.Greater(t, cleared.IconRevision, uploaded.IconRevision)
 }
 
 func TestCreateChatCreatesSessionDirectoryInCamberState(t *testing.T) {

@@ -54,13 +54,48 @@ it("chooses a suggested icon or imports an image through the native picker", asy
 
   await fireEvent.click(await screen.findByRole("button", { name: "app/favicon.ico" }));
   expect(setProjectIcon).toHaveBeenCalledWith(PROJECT_PATH, "app/favicon.ico", undefined);
-  await fireEvent.click(screen.getByRole("button", { name: "Choose File…" }));
+  expect(screen.getByRole("button", { name: "Clear icon" })).toBeDisabled();
+  await fireEvent.click(screen.getByRole("button", { name: "Change icon" }));
   expect(nativePicker).toHaveBeenCalledWith("selectProjectIconFile", [PROJECT_PATH]);
   expect(setProjectIcon).toHaveBeenCalledWith(PROJECT_PATH, "mark.png", "selected-image");
 
   nativePicker.mockResolvedValue(undefined);
-  await fireEvent.click(screen.getByRole("button", { name: "Choose File…" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Change icon" }));
   expect(setProjectIcon).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a same-named suggestion unselected when an imported icon differs", async () => {
+  const { repo, listProjectIcons, setProjectIcon } = makeProjectsRepo();
+  const path = "logo.png";
+  listProjectIcons.mockResolvedValue({
+    icons: [{ path, dataUrl: "data:image/png;base64,AA==" }],
+  });
+  render(Harness, {
+    projects: {
+      ...repo,
+      projects: [
+        {
+          path: PROJECT_PATH,
+          name: "Project",
+          isWorktree: false,
+          collapsed: false,
+          displayOrder: 0,
+          createdAt: "",
+          updatedAt: "",
+          icon: { path, dataUrl: "data:image/png;base64,AQ==" },
+        },
+      ],
+    },
+  });
+
+  expect(await screen.findByRole("button", { name: path })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  const clear = screen.getByRole("button", { name: "Clear icon" });
+  expect(clear).toBeEnabled();
+  await fireEvent.click(clear);
+  expect(setProjectIcon).toHaveBeenCalledWith(PROJECT_PATH, "", undefined);
 });
 
 async function flushTimersAndMicrotasks(ms: number) {

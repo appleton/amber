@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 	"github.com/tliron/glsp"
@@ -70,24 +71,23 @@ func (s *Server) SetProjectIcon(ctx context.Context, req *methods.ACPNavSetProje
 			return methods.ACPNavProjectIconState{}, err
 		}
 	}
-	result, err := s.store.db.ExecContext(ctx, `
-UPDATE projects SET icon_path = ?, icon_data_url = ? WHERE path = ? AND is_worktree = 0
-`, icon.Path, icon.DataURL, project)
+	state := methods.ACPNavProjectIconState{}
+	err = s.store.db.QueryRowContext(ctx, `
+UPDATE projects SET icon_path = ?, icon_data_url = ?, icon_revision = MAX(icon_revision + 1, ?)
+WHERE path = ? AND is_worktree = 0
+RETURNING icon_revision
+`, icon.Path, icon.DataURL, time.Now().UnixMicro(), project).Scan(&state.IconRevision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return methods.ACPNavProjectIconState{}, fmt.Errorf("project not found: %s", project)
+	}
 	if err != nil {
 		return methods.ACPNavProjectIconState{}, fmt.Errorf("saving project icon: %w", err)
 	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return methods.ACPNavProjectIconState{}, err
-	}
-	if count == 0 {
-		return methods.ACPNavProjectIconState{}, fmt.Errorf("project not found: %s", project)
+	if icon.Path != "" {
+		state.Icon = &icon
 	}
 	s.NotifyDidChange(ctx, gCtx)
-	if icon.Path == "" {
-		return methods.ACPNavProjectIconState{}, nil
-	}
-	return methods.ACPNavProjectIconState{Icon: &icon}, nil
+	return state, nil
 }
 
 func (s *Server) iconProjectPath(ctx context.Context, project string) (string, error) {
@@ -252,8 +252,14 @@ func projectIconFromBytes(relative string, data []byte) (methods.ACPNavProjectIc
 		}
 		data = thumbnail
 		mime = "image/png"
-	case "image/x-icon", "image/webp":
-		// Keep these in their native formats for the webview image decoder.
+	case "image/x-icon":
+		if len(data) > maxIconDataBytes || !validProjectICO(data) {
+			return methods.ACPNavProjectIcon{}, errors.New("choose a valid ICO icon under 64 KB")
+		}
+	case "image/webp":
+		if len(data) > maxIconDataBytes || !validProjectWebP(data) {
+			return methods.ACPNavProjectIcon{}, errors.New("choose a valid WebP icon under 64 KB")
+		}
 	default:
 		var svg struct{ XMLName xml.Name }
 		if !strings.EqualFold(path.Ext(relative), ".svg") || len(data) > maxIconDataBytes ||
