@@ -23,8 +23,11 @@ import type {
   ACPNavInstallAgentServerParams,
   ACPNavListAgentServersParams,
   ACPNavListParams,
+  ACPNavListProjectIconsParams,
   ACPNavPrepareWorktreeParams,
   ACPNavProject,
+  ACPNavProjectIconState,
+  ACPNavProjectIconsState,
   ACPNavProjectSettingsState,
   ACPNavReleasePreparedWorktreeOutput,
   ACPNavReleasePreparedWorktreeParams,
@@ -35,6 +38,7 @@ import type {
   ACPNavReorderWorktreesParams,
   ACPNavSetAgentServersParams,
   ACPNavSetProjectCollapsedParams,
+  ACPNavSetProjectIconParams,
   ACPNavSetProjectSettingsParams,
   ACPNavState,
   ACPNavUpsertProjectParams,
@@ -280,6 +284,17 @@ export const camberAcpNavListAgentServers = async (
   );
 };
 /**
+ * discovers suggested icons in a project directory
+ */
+export const camberAcpNavListProjectIcons = async (
+  aCPNavListProjectIconsParams: NonReadonly<ACPNavListProjectIconsParams>,
+): Promise<ACPNavProjectIconsState> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/acpNav/listProjectIcons"),
+    aCPNavListProjectIconsParams,
+  );
+};
+/**
  * reserves a name for the next ACP worktree without touching the filesystem or database
  */
 export const camberAcpNavPrepareWorktree = async (
@@ -376,6 +391,17 @@ export const camberAcpNavSetProjectCollapsed = async (
   return await runtime.jsonrpcCall(
     toJsonrpcMethod("/camber/acpNav/setProjectCollapsed"),
     aCPNavSetProjectCollapsedParams,
+  );
+};
+/**
+ * updates the locally persisted icon for a project
+ */
+export const camberAcpNavSetProjectIcon = async (
+  aCPNavSetProjectIconParams: NonReadonly<ACPNavSetProjectIconParams>,
+): Promise<ACPNavProjectIconState> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/acpNav/setProjectIcon"),
+    aCPNavSetProjectIconParams,
   );
 };
 /**

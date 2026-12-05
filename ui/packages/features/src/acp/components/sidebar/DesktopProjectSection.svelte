@@ -28,6 +28,7 @@
   import { fly } from "svelte/transition";
   import { rowExitAnimation } from "./rowExitAnimation.svelte";
   import { rowExitDurationMs } from "./rowExitTransition";
+  import ProjectIcon from "../ui/ProjectIcon.svelte";
 
   interface Props {
     project: ACPNavProject;
@@ -194,11 +195,7 @@
         ]}
         aria-hidden="true"
       >
-        {#if projectCollapsed}
-          <Icon name="folder-closed" size={14} />
-        {:else}
-          <Icon name="folder-open" size={14} />
-        {/if}
+        <ProjectIcon dataUrl={project.icon?.dataUrl} expanded={!projectCollapsed} />
       </span>
     {/snippet}
     {#if sidebar.isRenamingWorkspace("project", project.path)}

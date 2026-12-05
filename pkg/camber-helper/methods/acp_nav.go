@@ -14,6 +14,8 @@ const (
 	ACPNavReorderWorktreesMethod        = acpNavMethodPrefix + "reorderWorktrees"
 	ACPNavGetProjectSettingsMethod      = acpNavMethodPrefix + "getProjectSettings"
 	ACPNavSetProjectSettingsMethod      = acpNavMethodPrefix + "setProjectSettings"
+	ACPNavListProjectIconsMethod        = acpNavMethodPrefix + "listProjectIcons"
+	ACPNavSetProjectIconMethod          = acpNavMethodPrefix + "setProjectIcon"
 	ACPNavPrepareWorktreeMethod         = acpNavMethodPrefix + "prepareWorktree"
 	ACPNavReleasePreparedWorktreeMethod = acpNavMethodPrefix + "releasePreparedWorktree"
 	ACPNavCreateWorktreeMethod          = acpNavMethodPrefix + "createWorktree"
@@ -38,18 +40,44 @@ const (
 )
 
 type ACPNavProject struct {
-	Path           string  `json:"path"`
-	Name           string  `json:"name"`
-	Nickname       string  `json:"nickname,omitempty"`
-	IsWorktree     bool    `json:"isWorktree"`
-	ParentPath     *string `json:"parentPath,omitempty"`
-	Collapsed      bool    `json:"collapsed"`
-	DisplayOrder   int     `json:"displayOrder"`
-	CreatedAt      string  `json:"createdAt"`
-	UpdatedAt      string  `json:"updatedAt"`
-	SetupScript    string  `json:"setupScript,omitempty"`
-	TeardownScript string  `json:"teardownScript,omitempty"`
-	UserPrompt     string  `json:"userPrompt,omitempty"`
+	Path           string             `json:"path"`
+	Name           string             `json:"name"`
+	Nickname       string             `json:"nickname,omitempty"`
+	IsWorktree     bool               `json:"isWorktree"`
+	ParentPath     *string            `json:"parentPath,omitempty"`
+	Collapsed      bool               `json:"collapsed"`
+	DisplayOrder   int                `json:"displayOrder"`
+	CreatedAt      string             `json:"createdAt"`
+	UpdatedAt      string             `json:"updatedAt"`
+	SetupScript    string             `json:"setupScript,omitempty"`
+	TeardownScript string             `json:"teardownScript,omitempty"`
+	UserPrompt     string             `json:"userPrompt,omitempty"`
+	Icon           *ACPNavProjectIcon `json:"icon,omitempty"`
+	IconRevision   int64              `json:"iconRevision,omitempty"`
+}
+
+type ACPNavProjectIcon struct {
+	Path    string `json:"path"`
+	DataURL string `json:"dataUrl"`
+}
+
+type ACPNavListProjectIconsParams struct {
+	Path string `json:"path"`
+}
+
+type ACPNavProjectIconsState struct {
+	Icons []ACPNavProjectIcon `json:"icons,omitempty"`
+}
+
+type ACPNavSetProjectIconParams struct {
+	Path     string  `json:"path"`
+	IconPath string  `json:"iconPath"`           // Project-relative path or uploaded filename. Empty restores the folder icon.
+	IconData *string `json:"iconData,omitempty"` // Base64 data when importing from the desktop picker.
+}
+
+type ACPNavProjectIconState struct {
+	Icon         *ACPNavProjectIcon `json:"icon,omitempty"`
+	IconRevision int64              `json:"iconRevision"`
 }
 
 type ACPNavConversation struct {

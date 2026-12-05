@@ -2,15 +2,129 @@ package acpnav
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 	"github.com/appleton/camber/pkg/common/userconfig"
 )
+
+func TestProjectWebPRejectsAnAnimationFrameOutsideTheCanvas(t *testing.T) {
+	// A one-pixel lossy WebP chunk, wrapped as one frame on a one-pixel canvas.
+	pixels, err := base64.StdEncoding.DecodeString("VlA4IDIAAADQAQCdASoBAAEAAUAmJaACdLoB+AADsAD+6SIf+8+fufP3Pn/Rn/+U/fI4/kcf/KBAAA==")
+	require.NoError(t, err)
+	data := []byte("RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00ANIM\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00ANMF")
+	data = binary.LittleEndian.AppendUint32(data, uint32(16+len(pixels)))
+	frameStart := len(data)
+	data = append(data, make([]byte, 16)...)
+	data = append(data, pixels...)
+	binary.LittleEndian.PutUint32(data[4:8], uint32(len(data)-8))
+	_, err = projectIconFromBytes("animated.webp", data)
+	require.NoError(t, err)
+
+	data[frameStart] = 1 // Encoded x = 1 places the frame at pixel x = 2.
+	_, err = projectIconFromBytes("animated.webp", data)
+	assert.Error(t, err)
+}
+
+func TestProjectIconSelection(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "nav.db")
+	store, err := Open(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	server := NewServer()
+	server.SetStore(store)
+	project := t.TempDir()
+	_, err = server.UpsertProject(ctx, &methods.ACPNavUpsertProjectParams{Path: project, Name: "Project"}, nil)
+	require.NoError(t, err)
+
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle r="6" cx="8" cy="8"/></svg>`
+	for _, relative := range []string{"apps/web/app/icon.svg", "brand/mark.svg", "node_modules/pkg/favicon.svg"} {
+		file := filepath.Join(project, relative)
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
+		require.NoError(t, os.WriteFile(file, []byte(svg), 0o600))
+	}
+	external := filepath.Join(t.TempDir(), "logo.svg")
+	require.NoError(t, os.WriteFile(external, []byte(svg), 0o600))
+	require.NoError(t, os.Symlink(external, filepath.Join(project, "logo.svg")))
+
+	result, err := server.ListProjectIcons(ctx, &methods.ACPNavListProjectIconsParams{Path: project}, nil)
+	require.NoError(t, err)
+	require.Len(t, result.Icons, 1)
+	assert.Equal(t, "apps/web/app/icon.svg", result.Icons[0].Path)
+	assert.Contains(t, result.Icons[0].DataURL, "data:image/svg+xml;base64,")
+
+	for _, path := range []string{external, "../logo.svg", "logo.svg"} {
+		_, err := server.SetProjectIcon(ctx, &methods.ACPNavSetProjectIconParams{Path: project, IconPath: path}, nil)
+		require.Error(t, err, "%s must stay inside the project", path)
+	}
+	saved, err := server.SetProjectIcon(ctx, &methods.ACPNavSetProjectIconParams{Path: project, IconPath: "brand/mark.svg"}, nil)
+	require.NoError(t, err)
+	require.NotNil(t, saved.Icon)
+	require.NoError(t, os.Remove(filepath.Join(project, "brand", "mark.svg")))
+	require.NoError(t, store.Close())
+
+	reopened, err := Open(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	server.SetStore(reopened)
+	state, err := reopened.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, state.Projects, 1)
+	assert.Equal(t, saved.Icon, state.Projects[0].Icon)
+
+	encoded := base64.StdEncoding.EncodeToString([]byte(svg))
+	uploaded, err := server.SetProjectIcon(ctx, &methods.ACPNavSetProjectIconParams{
+		Path: project, IconPath: "imported.svg", IconData: &encoded,
+	}, nil)
+	require.NoError(t, err)
+	require.NotNil(t, uploaded.Icon)
+	assert.Equal(t, "imported.svg", uploaded.Icon.Path)
+	assert.Equal(t, saved.Icon.DataURL, uploaded.Icon.DataURL)
+	_, err = os.Stat(filepath.Join(project, "imported.svg"))
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	invalid := "invalid base64"
+	_, err = server.SetProjectIcon(ctx, &methods.ACPNavSetProjectIconParams{
+		Path: project, IconPath: "imported.svg", IconData: &invalid,
+	}, nil)
+	require.Error(t, err)
+	state, err = reopened.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, state.Projects, 1)
+	assert.Equal(t, uploaded.Icon, state.Projects[0].Icon)
+	assert.Greater(t, uploaded.IconRevision, saved.IconRevision)
+
+	for name, data := range map[string]string{
+		"truncated.ico":  "\x00\x00\x01\x00\x01\x00",
+		"truncated.webp": "RIFF\x0c\x00\x00\x00WEBPVP8 \x01\x00\x00\x00",
+	} {
+		encoded := base64.StdEncoding.EncodeToString([]byte(data))
+		_, err := server.SetProjectIcon(ctx, &methods.ACPNavSetProjectIconParams{
+			Path: project, IconPath: name, IconData: &encoded,
+		}, nil)
+		assert.Error(t, err, "%s must not replace a working icon", name)
+	}
+	state, err = reopened.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, state.Projects, 1)
+	assert.Equal(t, uploaded.Icon, state.Projects[0].Icon)
+
+	cleared, err := server.SetProjectIcon(ctx, &methods.ACPNavSetProjectIconParams{Path: project}, nil)
+	require.NoError(t, err)
+	state, err = reopened.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, state.Projects, 1)
+	assert.Nil(t, state.Projects[0].Icon)
+	assert.Equal(t, cleared.IconRevision, state.Projects[0].IconRevision)
+	assert.Greater(t, cleared.IconRevision, uploaded.IconRevision)
+}
 
 func TestCreateChatCreatesSessionDirectoryInCamberState(t *testing.T) {
 	setTestStateHome(t)

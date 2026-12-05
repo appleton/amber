@@ -1,0 +1,1 @@
+ALTER TABLE projects ADD COLUMN icon_revision INTEGER NOT NULL DEFAULT 0;

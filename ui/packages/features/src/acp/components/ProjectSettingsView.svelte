@@ -7,6 +7,7 @@
   import { removeProjectFromApp } from "../features/removeProject";
   import type { ACPNavProjectSettings } from "../navTypes";
   import DesktopSettingsPanelFrame from "./settings/DesktopSettingsPanelFrame.svelte";
+  import ProjectIconSettings from "./settings/ProjectIconSettings.svelte";
   import ConfirmationDialog from "./ui/ConfirmationDialog.svelte";
   import SettingsSection from "./settings/SettingsSection.svelte";
   import { SETTINGS_NAV_ITEMS } from "./settings/settingsSections";
@@ -218,6 +219,15 @@
     </SettingsSection>
 
     <SettingsSection
+      title="Project Icon"
+      subtitle="Choose the icon shown next to this project in the sidebar."
+    >
+      <div class="px-3 pb-3 pt-3">
+        {@render projectIconControl()}
+      </div>
+    </SettingsSection>
+
+    <SettingsSection
       title="Project Guidelines for Agent"
       subtitle="Your personal instructions and preferences for agents working in this project. Use AGENTS.md for shared guidance checked into the repository."
     >
@@ -273,6 +283,16 @@
         </p>
       </div>
       {@render projectNameInputControl()}
+    </section>
+
+    <section class="border-psx-border border-t py-3">
+      <div class="mb-2">
+        <h3 class="text-psx-foreground-primary text-[13px]/[18px] font-medium">Project Icon</h3>
+        <p class="text-psx-foreground-secondary text-[12px]/[17px]">
+          Choose the icon shown next to this project in the sidebar.
+        </p>
+      </div>
+      {@render projectIconControl()}
     </section>
 
     <section class="border-psx-border border-t py-3">
@@ -334,6 +354,12 @@
       {@render removeProjectButton()}
     </section>
   </div>
+{/snippet}
+
+{#snippet projectIconControl()}
+  {#key projectPath}
+    <ProjectIconSettings {projectPath} />
+  {/key}
 {/snippet}
 
 {#snippet projectNameInputControl()}

@@ -587,17 +587,17 @@ func (s *Store) upsertProjectTx(ctx context.Context, db dbExecutor, p methods.AC
 	// within their parent. display_order is preserved on conflict so existing
 	// rows keep their persisted order.
 	_, err := db.ExecContext(ctx, `
-INSERT INTO projects(path, name, is_worktree, parent_path, collapsed, display_order, created_at, updated_at)
+INSERT INTO projects(path, name, is_worktree, parent_path, collapsed, display_order, created_at, updated_at, icon_revision)
 VALUES (?, ?, ?, ?, 0, CASE
   WHEN ? = 0 THEN (SELECT COALESCE(MAX(display_order), -1) + 1 FROM projects WHERE is_worktree = 0)
   ELSE (SELECT COALESCE(MIN(display_order), 0) - 1 FROM projects WHERE is_worktree = 1 AND parent_path = ?)
-END, ?, ?)
+END, ?, ?, ?)
 ON CONFLICT(path) DO UPDATE SET
   name = excluded.name,
   is_worktree = excluded.is_worktree,
   parent_path = excluded.parent_path,
   updated_at = excluded.updated_at
-`, p.Path, p.Name, boolInt(p.IsWorktree), p.ParentPath, boolInt(p.IsWorktree), p.ParentPath, now, now)
+`, p.Path, p.Name, boolInt(p.IsWorktree), p.ParentPath, boolInt(p.IsWorktree), p.ParentPath, now, now, time.Now().UnixMicro())
 	if err != nil {
 		return fmt.Errorf("upserting project: %w", err)
 	}
@@ -2059,7 +2059,7 @@ func (s *Store) listProjects(ctx context.Context) ([]methods.ACPNavProject, erro
 	// display_order (ascending). created_at DESC is a stable tiebreak so freshly
 	// inserted rows that briefly share an order still render newest-first.
 	rows, err := s.db.QueryContext(ctx, `
-SELECT path, name, nickname, is_worktree, parent_path, collapsed, display_order, created_at, updated_at, setup_script, teardown_script, user_prompt
+SELECT path, name, nickname, is_worktree, parent_path, collapsed, display_order, created_at, updated_at, setup_script, teardown_script, user_prompt, icon_path, icon_data_url, icon_revision
 FROM projects
 ORDER BY
   is_worktree ASC,
@@ -2076,6 +2076,7 @@ ORDER BY
 	var projects []methods.ACPNavProject
 	for rows.Next() {
 		var p methods.ACPNavProject
+		var icon methods.ACPNavProjectIcon
 		var isWorktree, collapsed int
 		var parent sql.NullString
 		if err := rows.Scan(
@@ -2091,11 +2092,17 @@ ORDER BY
 			&p.SetupScript,
 			&p.TeardownScript,
 			&p.UserPrompt,
+			&icon.Path,
+			&icon.DataURL,
+			&p.IconRevision,
 		); err != nil {
 			return nil, fmt.Errorf("scanning project: %w", err)
 		}
 		p.IsWorktree = isWorktree != 0
 		p.Collapsed = collapsed != 0
+		if icon.DataURL != "" {
+			p.Icon = &icon
+		}
 		if parent.Valid {
 			p.ParentPath = &parent.String
 		}

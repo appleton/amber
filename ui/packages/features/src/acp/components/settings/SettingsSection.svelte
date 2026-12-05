@@ -3,6 +3,7 @@
 
   interface Props {
     title: string;
+    titleIcon?: Snippet;
     /** Small pill rendered after the title, e.g. "Experimental". */
     pill?: string;
     subtitle?: string | Snippet;
@@ -13,6 +14,7 @@
 
   let {
     title,
+    titleIcon,
     pill,
     subtitle,
     subtitleClass = "",
@@ -24,6 +26,11 @@
 <section class={["settings-section", className]}>
   <header class="settings-section-header">
     <div class="flex items-center gap-1.5">
+      {#if titleIcon}
+        <span class="text-psx-foreground-secondary inline-flex shrink-0" aria-hidden="true">
+          {@render titleIcon()}
+        </span>
+      {/if}
       <h2 class="settings-section-title">{title}</h2>
       {#if pill}
         <span
