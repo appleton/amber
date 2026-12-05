@@ -9,18 +9,6 @@ on:
         default: preview
         type: choice
         options: [preview, stable-patch, stable-minor, stable-major]
-      helper_tag:
-        description: Published immutable helper tag (helper/vM.m.p)
-        required: true
-        type: string
-      version:
-        description: Exact desktop version (required for first release)
-        required: false
-        type: string
-      create_lineage:
-        description: Bootstrap the desktop release lineage
-        default: false
-        type: boolean
 
 permissions:
   actions: read
@@ -33,7 +21,4 @@ jobs:
     with:
       release: ${{ inputs.release }}
       sync_versions: false
-      helper_tag: ${{ inputs.helper_tag }}
-      version: ${{ inputs.version }}
-      create_lineage: ${{ inputs.create_lineage }}
     secrets: inherit

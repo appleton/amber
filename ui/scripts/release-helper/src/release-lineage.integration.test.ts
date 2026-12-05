@@ -349,6 +349,60 @@ describe("managed release lineages", () => {
     });
   });
 
+  it.each([
+    { channel: "nightly", bump: "patch", version: "1.1.0" },
+    { channel: "stable", bump: "patch", version: "1.0.1" },
+    { channel: "stable", bump: "minor", version: "1.2.0" },
+    { channel: "stable", bump: "major", version: "2.0.0" },
+  ])(
+    "plans the first $channel/$bump release without an exact version",
+    ({ channel, bump, version }) => {
+      const args = [
+        "--channel",
+        channel,
+        "--bump",
+        bump,
+        "--tag-prefix",
+        "desktop",
+        "--create-lineage",
+        "--baseline-version",
+        "1.0.0",
+      ];
+      const first = plan(repo, ...args);
+      expect(first).toMatchObject({
+        action: "release",
+        version,
+        tag: `desktop/v${version}`,
+        latestTag: null,
+        changelogTag: null,
+      });
+
+      git(repo, "tag", "--annotate", first.tag, "--message", first.tagAnnotation);
+      expect(plan(repo, ...args)).toMatchObject({ action: "resume", version });
+    },
+  );
+
+  it("bumps legacy history when automatically initializing the managed lineage", () => {
+    git(repo, "tag", "desktop/v1.3.1");
+    expect(
+      plan(
+        repo,
+        "--channel",
+        "nightly",
+        "--tag-prefix",
+        "desktop",
+        "--create-lineage",
+        "--baseline-version",
+        "1.0.0",
+      ),
+    ).toMatchObject({
+      action: "release",
+      version: "1.3.2",
+      latestTag: "desktop/v1.3.1",
+      changelogTag: "desktop/v1.3.1",
+    });
+  });
+
   it(
     "uses the newest cross-channel release as the scheduled change baseline",
     { timeout: 20_000 },
