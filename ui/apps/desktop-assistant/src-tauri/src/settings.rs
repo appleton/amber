@@ -2,7 +2,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     env,
     fs::{self, OpenOptions},
-    io::{ErrorKind, Write},
+    io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::OnceLock,
@@ -726,13 +726,28 @@ pub fn list_directory_subtree(
 }
 
 #[tauri::command]
-pub fn get_image_file_data(path: String) -> Result<Option<ImageFileData>, String> {
+pub fn get_image_file_data(
+    path: String,
+    max_bytes: Option<u32>,
+) -> Result<Option<ImageFileData>, String> {
     let mime_type = match image_mime_type(&path) {
         Some(mime_type) => mime_type,
         None => return Ok(None),
     };
     let file_path = validate_existing_file_path(&path)?;
-    let bytes = fs::read(&file_path).map_err(|err| err.to_string())?;
+    let bytes = if let Some(max_bytes) = max_bytes {
+        let file = fs::File::open(&file_path).map_err(|err| err.to_string())?;
+        let mut bytes = Vec::new();
+        file.take(u64::from(max_bytes) + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|err| err.to_string())?;
+        if bytes.len() > max_bytes as usize {
+            return Err("Choose an icon smaller than 2 MB.".to_string());
+        }
+        bytes
+    } else {
+        fs::read(&file_path).map_err(|err| err.to_string())?
+    };
 
     Ok(Some(ImageFileData {
         data: STANDARD.encode(bytes),
@@ -2655,6 +2670,7 @@ pub(crate) fn image_mime_type(path: &str) -> Option<&'static str> {
     {
         Some("bmp") => Some("image/bmp"),
         Some("gif") => Some("image/gif"),
+        Some("ico") => Some("image/x-icon"),
         Some("jpeg") | Some("jpg") => Some("image/jpeg"),
         Some("png") => Some("image/png"),
         Some("svg") => Some("image/svg+xml"),

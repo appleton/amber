@@ -128,7 +128,7 @@ func TestOwnedUpgrade(t *testing.T) {
 			}
 			off, err := Open(ctx, path)
 			require.NoError(t, err)
-			assert.Equal(t, 20260716120000, storageCount(t, off, "SELECT version FROM acp_nav_migrations"))
+			assert.Equal(t, 20260717120000, storageCount(t, off, "SELECT version FROM acp_nav_migrations"))
 			reopenedID, err := off.OwnedStoreID(ctx)
 			require.NoError(t, err)
 			assert.Equal(t, id, reopenedID)

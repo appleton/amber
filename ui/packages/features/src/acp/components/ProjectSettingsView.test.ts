@@ -1,6 +1,8 @@
+import type { ACPNavProjectIconsState } from "@camber/helperapi/schemas";
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ACPProjectRepository } from "../features/ProjectRepository.svelte";
+import { initializeStatefulModule } from "../hostRpc";
 import type { ACPNavProjectSettings } from "../navTypes";
 import Harness from "./ProjectSettingsView.test.svelte";
 
@@ -22,17 +24,44 @@ function makeProjectsRepo(initial: Partial<ACPNavProjectSettings> = {}) {
     teardownScript: settings.teardownScript.trim(),
     userPrompt: settings.userPrompt.trim(),
   }));
+  const listProjectIcons = vi.fn(async (_path: string): Promise<ACPNavProjectIconsState> => ({}));
+  const setProjectIcon = vi.fn(async (_path: string, _iconPath: string, _iconData?: string) => {});
   return {
     repo: {
+      projects: [],
       getProjectSettings,
       setProjectSettings,
+      listProjectIcons,
+      setProjectIcon,
       renameProject: vi.fn(async () => {}),
       removeProject: vi.fn(async () => {}),
     } as unknown as ACPProjectRepository,
     getProjectSettings,
     setProjectSettings,
+    listProjectIcons,
+    setProjectIcon,
   };
 }
+
+it("chooses a suggested icon or imports an image through the native picker", async () => {
+  const { repo, listProjectIcons, setProjectIcon } = makeProjectsRepo();
+  listProjectIcons.mockResolvedValue({
+    icons: [{ path: "app/favicon.ico", dataUrl: "data:image/x-icon;base64,AA==" }],
+  });
+  const nativePicker = vi.fn().mockResolvedValue({ name: "mark.png", data: "selected-image" });
+  initializeStatefulModule(nativePicker);
+  render(Harness, { projects: repo });
+
+  await fireEvent.click(await screen.findByRole("button", { name: "app/favicon.ico" }));
+  expect(setProjectIcon).toHaveBeenCalledWith(PROJECT_PATH, "app/favicon.ico", undefined);
+  await fireEvent.click(screen.getByRole("button", { name: "Choose File…" }));
+  expect(nativePicker).toHaveBeenCalledWith("selectProjectIconFile", [PROJECT_PATH]);
+  expect(setProjectIcon).toHaveBeenCalledWith(PROJECT_PATH, "mark.png", "selected-image");
+
+  nativePicker.mockResolvedValue(undefined);
+  await fireEvent.click(screen.getByRole("button", { name: "Choose File…" }));
+  expect(setProjectIcon).toHaveBeenCalledTimes(2);
+});
 
 async function flushTimersAndMicrotasks(ms: number) {
   await vi.advanceTimersByTimeAsync(ms);

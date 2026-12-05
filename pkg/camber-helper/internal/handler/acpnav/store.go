@@ -2059,7 +2059,7 @@ func (s *Store) listProjects(ctx context.Context) ([]methods.ACPNavProject, erro
 	// display_order (ascending). created_at DESC is a stable tiebreak so freshly
 	// inserted rows that briefly share an order still render newest-first.
 	rows, err := s.db.QueryContext(ctx, `
-SELECT path, name, nickname, is_worktree, parent_path, collapsed, display_order, created_at, updated_at, setup_script, teardown_script, user_prompt
+SELECT path, name, nickname, is_worktree, parent_path, collapsed, display_order, created_at, updated_at, setup_script, teardown_script, user_prompt, icon_path, icon_data_url
 FROM projects
 ORDER BY
   is_worktree ASC,
@@ -2076,6 +2076,7 @@ ORDER BY
 	var projects []methods.ACPNavProject
 	for rows.Next() {
 		var p methods.ACPNavProject
+		var icon methods.ACPNavProjectIcon
 		var isWorktree, collapsed int
 		var parent sql.NullString
 		if err := rows.Scan(
@@ -2091,11 +2092,16 @@ ORDER BY
 			&p.SetupScript,
 			&p.TeardownScript,
 			&p.UserPrompt,
+			&icon.Path,
+			&icon.DataURL,
 		); err != nil {
 			return nil, fmt.Errorf("scanning project: %w", err)
 		}
 		p.IsWorktree = isWorktree != 0
 		p.Collapsed = collapsed != 0
+		if icon.DataURL != "" {
+			p.Icon = &icon
+		}
 		if parent.Valid {
 			p.ParentPath = &parent.String
 		}

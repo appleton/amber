@@ -42,6 +42,7 @@ export const desktopRoutes = {
   mcpOAuthCallback: "helper",
   openSettings: "presentation",
   selectProjectFolder: "workspace",
+  selectProjectIconFile: "presentation",
   saveTextFile: "presentation",
   getDesktopSettings: "presentation",
   getDesktopAppVersion: "presentation",

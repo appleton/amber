@@ -1,11 +1,13 @@
 import {
   camberAcpNavGetProjectSettings,
   camberAcpNavList,
+  camberAcpNavListProjectIcons,
   camberAcpNavRemoveProject,
   camberAcpNavRenameProject,
   camberAcpNavReorderProjects,
   camberAcpNavReorderWorktrees,
   camberAcpNavSetProjectCollapsed,
+  camberAcpNavSetProjectIcon,
   camberAcpNavSetProjectSettings,
   camberAcpNavUpsertProject,
 } from "@camber/helperapi";
@@ -143,6 +145,19 @@ export class ACPProjectRepositoryWriter {
   async getProjectSettings(path: string): Promise<ACPNavProjectSettings | undefined> {
     if (!path) return undefined;
     return (await camberAcpNavGetProjectSettings({ path })).settings;
+  }
+
+  async listProjectIcons(path: string) {
+    return camberAcpNavListProjectIcons({ path });
+  }
+
+  async setProjectIcon(path: string, iconPath: string, iconData?: string): Promise<void> {
+    const { icon } = await camberAcpNavSetProjectIcon({ path, iconPath, iconData });
+    this.applyProjects(
+      this.serverProjects.map((project) =>
+        project.path === path ? { ...project, icon } : project,
+      ),
+    );
   }
 
   async setProjectSettings(

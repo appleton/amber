@@ -7,6 +7,7 @@
   import { appState } from "../../hostAdapter";
   import { shortenHomeDirectoryInText } from "../../shared/paths";
   import ProjectSettingsView from "../ProjectSettingsView.svelte";
+  import ProjectIcon from "../ui/ProjectIcon.svelte";
   import DesktopSettingsPanelFrame from "./DesktopSettingsPanelFrame.svelte";
   import SettingsSection from "./SettingsSection.svelte";
   import { SETTINGS_NAV_ITEMS } from "./settingsSections";
@@ -60,8 +61,12 @@
       </SettingsSection>
     {:else}
       {#each rootProjects as project (project.path)}
+        {#snippet projectTitleIcon()}
+          <ProjectIcon dataUrl={project.icon?.dataUrl} />
+        {/snippet}
         <SettingsSection
           title={project.name}
+          titleIcon={project.icon ? projectTitleIcon : undefined}
           subtitle={shortenHomeDirectoryInText(project.path, $appState.homeDirectory)}
           subtitleClass="font-mono"
         >
