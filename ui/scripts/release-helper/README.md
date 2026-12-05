@@ -9,8 +9,10 @@ pnpm -F @camber/release-helper find-version plan-helper --ref HEAD
 pnpm -F @camber/release-helper test:unit
 ```
 
-The first desktop release requires an exact version, destination, tag prefix and
-explicit `--create-lineage`. Published tags are immutable; retries verify source
-SHA and metadata. Preview versions have odd minor numbers; stable versions have
-even minor numbers. Helper releases increment independently under `helper/v*`.
+The desktop workflow supplies the destination, tag prefix and `--create-lineage`
+when planning the first release. It uses `--baseline-version 1.0.0` when there
+are no desktop tags. The CLI also accepts an exact `--version`. Published tags
+are immutable and retries verify source SHA and metadata. Preview versions have
+odd minor numbers, and stable versions have even minor numbers. Helper releases
+increment independently under `helper/v*`.
 See the root `RELEASING.md` for build and publication requirements.

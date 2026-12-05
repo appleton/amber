@@ -25,9 +25,11 @@ configured before using the signed helper release workflow.
 
 ## Desktop application
 
-Use **Release · Desktop** with a published immutable helper tag. Reuse the
-helper tag when the bundled runtime is unchanged. The first desktop release
-needs an exact version and explicit lineage creation.
+Use **Release · Desktop** and choose `preview`, `stable-patch`,
+`stable-minor`, or `stable-major`. The workflow selects the highest published
+`helper/v*` version and verifies its runtime assets before packaging.
+Desktop releases bump the latest desktop tag. With no tags, the workflow bumps
+`1.0.0` and creates the lineage.
 
 For a new release, wait for **Desktop source CI** to pass on the exact commit
 being released from `main`. The release reuses its Rust test and desktop
@@ -49,7 +51,7 @@ For development, `CAMBER_DESKTOP_LOCAL_HELPER=1` builds the helper locally;
 ## Helper-owned conversations
 
 Publish the protocol-v2 helper with its matched embedded mobile UI first.
-Package the desktop and bundled CLI against that exact helper tag. Run the
+The desktop workflow packages the app and CLI against the selected helper. Run the
 [headless release smoke](ui/packages/camberqa/README.md#headless-conversation-checks)
 against the bundled helper. Verify desktop and paired mobile with the matched
 runtime and rehearse upgrade on a copy of a populated navigation database.

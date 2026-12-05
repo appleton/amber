@@ -30,6 +30,7 @@ import {
 } from "./release-lineage.js";
 import {
   calculateVersionPlan,
+  isNumericReleaseVersion,
   validNumericVersions,
   versionMatchesChannel,
   type ReleaseBump,
@@ -339,6 +340,7 @@ function isOwnedPath(path: string, dirs: string[]): boolean {
 
 interface ReleasePlanOptions {
   version?: string;
+  baselineVersion?: string;
   syncVersions: boolean;
   scheduled: boolean;
   skipIfNoChanges: boolean;
@@ -497,7 +499,16 @@ function buildReleasePlan(
         scheduled: options.scheduled,
       })
     : false;
-  if (managedLineage && !lineageBound && !options.scheduled && !options.version) {
+  if (options.baselineVersion !== undefined && !isNumericReleaseVersion(options.baselineVersion)) {
+    throw new Error("--baseline-version must be a numeric major.minor.patch version");
+  }
+  if (
+    managedLineage &&
+    !lineageBound &&
+    !options.scheduled &&
+    !options.version &&
+    !options.baselineVersion
+  ) {
     throw new Error(`The first ${tagPrefix} release requires an exact --version`);
   }
   if (managedLineage && !lineageBound && options.scheduled) {
@@ -548,8 +559,12 @@ function buildReleasePlan(
           ),
       )
     : projectVersions;
+  // Automatic initialization can bump legacy tags, but can only resume a managed tag.
   const implicitRecoveryVersion =
-    options.version || options.scheduled || options.ignoreImplicitRecovery
+    options.version ||
+    options.scheduled ||
+    options.ignoreImplicitRecovery ||
+    (options.baselineVersion && !lineageBound)
       ? undefined
       : projectVersions.find((candidate) => {
           if (!versionMatchesChannel(candidate, channel)) return false;
@@ -566,7 +581,10 @@ function buildReleasePlan(
     exactVersion,
     exactVersionIsRecovery: exactVersionTagSha !== null,
     syncVersions,
-    productVersions: projectVersions,
+    productVersions:
+      projectVersions.length === 0 && options.baselineVersion
+        ? [options.baselineVersion]
+        : projectVersions,
     allProductVersions,
   });
   const version = versionPlan.version;
@@ -781,6 +799,7 @@ program
   .option("--ref <ref>", "Commit to release", "HEAD")
   .option("--bump <bump>", "Stable bump (patch|minor|major)", "patch")
   .option("--version <version>", "Exact bootstrap or recovery version")
+  .option("--baseline-version <version>", "Version to bump when there are no release tags")
   .option("--tag-prefix <prefix>", "Managed release tag prefix")
   .option("--create-lineage", "Create or explicitly adopt an unbound tag lineage", false)
   .option("--sync-versions", "Align against the highest version across all products", false)
