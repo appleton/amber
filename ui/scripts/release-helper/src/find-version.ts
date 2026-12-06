@@ -45,6 +45,7 @@ interface ProjectConfig {
 }
 
 interface ProjectsConfig {
+  helperRuntimePaths: string[];
   projects: ProjectConfig[];
 }
 
@@ -122,6 +123,12 @@ class VersionFinder {
 
   getProjects(): ProjectConfig[] {
     return this.projectsConfig.projects;
+  }
+
+  getHelperRuntimePaths(): string[] {
+    const paths = this.projectsConfig.helperRuntimePaths;
+    if (!paths?.length) throw new Error("Missing helper runtime paths in projects.yml");
+    return paths;
   }
 
   // Latest released version on a given channel (stable | nightly), used both to
@@ -721,22 +728,23 @@ function buildHelperReleasePlan(
   mainRef: string,
   allowDivergentRef: boolean,
 ): HelperReleasePlan {
-  const sourceSha = git(["rev-parse", "--verify", `${ref}^{commit}`]);
+  const sourceSha = git(["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]);
   git(["rev-parse", "--verify", `${mainRef}^{commit}`]);
   if (!allowDivergentRef && !isAncestor(sourceSha, mainRef)) {
     throw new Error(`Helper release source ${sourceSha} is not an ancestor of ${mainRef}`);
   }
 
+  const paths = versionFinder.getHelperRuntimePaths();
   const records = git(["tag", "-l", "helper/v*"])
     .split("\n")
     .filter(Boolean)
     .flatMap((tag) => {
-      const match = /^helper\/v(.+)$/u.exec(tag);
-      const version = match?.[1];
-      return version && semver.valid(version) ? [{ tag, version }] : [];
+      const version = versionFromReleaseTag("helper", tag);
+      const taggedSha = version && semver.valid(version) ? resolveTagSha(tag) : null;
+      return version && taggedSha ? [{ tag, version, sourceSha: taggedSha }] : [];
     })
     .sort((a, b) => semver.rcompare(a.version, b.version));
-  const matchingSource = records.filter(({ tag }) => resolveTagSha(tag) === sourceSha);
+  const matchingSource = records.filter((record) => record.sourceSha === sourceSha);
   if (matchingSource.length > 1) {
     throw new Error(
       `Helper source ${sourceSha} already has multiple version tags: ${matchingSource
@@ -745,19 +753,22 @@ function buildHelperReleasePlan(
     );
   }
 
-  const existing = matchingSource[0];
-  const previousTag = records[0]?.tag ?? null;
+  const previous = records.find((record) => isAncestor(record.sourceSha, sourceSha));
+  const unchanged =
+    previous && !git(["diff", "--name-only", previous.sourceSha, sourceSha, "--", ...paths]);
+  const existing = matchingSource[0] ?? (unchanged ? previous : undefined);
   const version = existing?.version ?? semver.inc(records[0]?.version ?? "0.0.0", "patch");
   if (!version) throw new Error("Could not calculate the next helper patch version");
   const tag = existing?.tag ?? `helper/v${version}`;
   const published = existing ? isPublishedGithubRelease(tag) : false;
   const action = existing ? (published ? "reuse" : "resume") : "release";
+  const helperSourceSha = existing?.sourceSha ?? sourceSha;
   const tagAnnotation = JSON.stringify({
     schema: 1,
     kind: "camber-helper-release",
     tag,
     version,
-    sourceSha,
+    sourceSha: helperSourceSha,
   });
 
   return {
@@ -765,10 +776,10 @@ function buildHelperReleasePlan(
     version,
     tag,
     tagAnnotation,
-    sourceSha,
+    sourceSha: helperSourceSha,
     previousTag: existing
       ? (records.find(({ version: candidate }) => semver.lt(candidate, version))?.tag ?? null)
-      : previousTag,
+      : (previous?.tag ?? null),
     published,
   };
 }

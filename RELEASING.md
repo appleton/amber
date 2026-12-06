@@ -26,8 +26,13 @@ configured before using the signed helper release workflow.
 ## Desktop application
 
 Use **Release · Desktop** and choose `preview`, `stable-patch`,
-`stable-minor`, or `stable-major`. The workflow selects the highest published
-`helper/v*` version and verifies its runtime assets before packaging.
+`stable-minor`, or `stable-major`. The workflow compares the release commit
+with the latest helper tag in its history using the runtime paths in
+`ui/scripts/release-helper/projects.yml`. Changed inputs, including the
+embedded mobile UI and sidecars, trigger a new helper patch release before
+desktop packaging. Matching inputs reuse the existing helper version.
+**Release · Helper** uses the same selection when run independently.
+
 Desktop releases bump the latest desktop tag. With no tags, the workflow bumps
 `1.0.0` and creates the lineage.
 

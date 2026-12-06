@@ -98,6 +98,32 @@ it("keeps a same-named suggestion unselected when an imported icon differs", asy
   expect(setProjectIcon).toHaveBeenCalledWith(PROJECT_PATH, "", undefined);
 });
 
+it("explains when the active helper predates project icons", async () => {
+  const { repo, listProjectIcons } = makeProjectsRepo();
+  listProjectIcons.mockRejectedValue({
+    code: -32601,
+    message: "method not supported: camber/acpNav/listProjectIcons",
+  });
+  render(Harness, { projects: repo });
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Update camber-helper to a version that supports project icons.",
+  );
+  expect(screen.getByRole("button", { name: "Change icon" })).toBeDisabled();
+});
+
+it("shows a structured save error and allows choosing another image", async () => {
+  const { repo, setProjectIcon } = makeProjectsRepo();
+  setProjectIcon.mockRejectedValueOnce({ code: -32603, message: "Invalid PNG image" });
+  initializeStatefulModule(vi.fn().mockResolvedValue({ name: "image.png", data: "invalid" }));
+  render(Harness, { projects: repo });
+
+  const changeIcon = screen.getByRole("button", { name: "Change icon" });
+  await fireEvent.click(changeIcon);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Invalid PNG image");
+  expect(changeIcon).toBeEnabled();
+});
+
 async function flushTimersAndMicrotasks(ms: number) {
   await vi.advanceTimersByTimeAsync(ms);
 }

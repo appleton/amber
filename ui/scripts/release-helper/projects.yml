@@ -1,3 +1,51 @@
+# Inputs shipped in the helper runtime, including the embedded mobile app and
+# the MLX and whisper sidecars. The desktop shell and bundled CLI build separately.
+helperRuntimePaths:
+  - cmd/camber-helper
+  - cmd/camber-mlx-sidecar
+  - pkg/acp
+  - pkg/camber-helper
+  - pkg/common
+  - pkg/git
+  - pkg/humautil
+  - pkg/workspace
+  - ui/apps/mobile-remote
+  - ui/packages/assistant
+  - ui/packages/components
+  - ui/packages/diff
+  - ui/packages/dnd
+  - ui/packages/features
+  - ui/packages/helperapi
+  - ui/packages/lib
+  - ui/packages/rpc
+  - ui/packages/remote-client
+  - ui/packages/splits
+  - ui/config/svelte
+  - ui/config/tailwind
+  - ui/config/tsconfig
+  - ui/config/vite
+  - .github/workflows/helper-build.yml
+  - .github/workflows/reusable-bazel-build.yml
+  - .github/actions/ui-setup
+  - scripts/workspace_status.sh
+  - bazel
+  - patches
+  - third_party
+  - .bazelignore
+  - .bazelrc
+  - .bazelversion
+  - BUILD.bazel
+  - MODULE.bazel
+  - MODULE.bazel.lock
+  - go.mod
+  - go.sum
+  - nogo_config.json
+  - package.json
+  - pnpm-lock.yaml
+  - pnpm-workspace.yaml
+  - turbo.json
+  - .tool-versions
+
 # Desktop release inputs.
 projects:
   - name: desktop

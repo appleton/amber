@@ -1,6 +1,7 @@
 name: Publish · Desktop
 
-# Product-only workflow; dry-run callers prepare temporary helper artifacts.
+# Live releases resolve the matching permanent helper runtime.
+# Dry-run callers prepare temporary helper artifacts.
 on:
   workflow_call:
     inputs:
@@ -34,11 +35,7 @@ on:
         default: false
         type: boolean
       helper_version:
-        description: "Exact helper version for a dry run or an assertion about the live helper tag"
-        required: false
-        type: string
-      helper_tag:
-        description: "Pin a published helper release instead of using the latest"
+        description: "Exact version of the temporary helper for a dry run"
         required: false
         type: string
       scheduled:
@@ -97,8 +94,6 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       changelog_tag: ${{ steps.plan.outputs.changelog_tag }}
       artifact_name: ${{ steps.plan.outputs.artifact_name }}
-      helper_tag: ${{ steps.runtime.outputs.tag }}
-      helper_version: ${{ steps.runtime.outputs.version }}
       web_artifact_id: ${{ steps.web_artifact.outputs.artifact-id }}
       destination: ${{ steps.plan.outputs.destination }}
       tag_annotation_base64: ${{ steps.plan.outputs.tag_annotation_base64 }}
@@ -309,40 +304,17 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Resolve helper runtime
-        if: steps.plan.outputs.needs_release == 'true'
-        id: runtime
+      - name: Require a temporary helper version for dry runs
+        if: steps.plan.outputs.needs_release == 'true' && steps.gate.outputs.dry_run == 'true'
         shell: bash
         env:
-          DRY_RUN: ${{ steps.gate.outputs.dry_run }}
-          GH_TOKEN: ${{ github.token }}
-          CAMBER_HELPER_REPOSITORY: ${{ github.repository }}
-          HELPER_TAG: ${{ inputs.helper_tag }}
           HELPER_VERSION: ${{ inputs.helper_version }}
         run: |
           set -euo pipefail
-          if [[ "${DRY_RUN}" == "true" ]]; then
-            [[ -n "${HELPER_VERSION}" ]] || {
-              echo "A dry run requires helper_version from its temporary runtime." >&2
-              exit 1
-            }
-          else
-            if [[ -z "${HELPER_TAG}" ]]; then
-              HELPER_TAG=$(bash scripts/resolve-helper-release.sh)
-            fi
-            [[ "${HELPER_TAG}" =~ ^helper/v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-              echo "Live publication requires an immutable helper/vM.m.p tag." >&2
-              exit 1
-            }
-            tag_version="${HELPER_TAG#helper/v}"
-            [[ -z "${HELPER_VERSION}" || "${HELPER_VERSION}" == "${tag_version}" ]] || {
-              echo "helper_version must agree with helper_tag." >&2
-              exit 1
-            }
-            HELPER_VERSION="${tag_version}"
-            echo "tag=${HELPER_TAG}" >> "$GITHUB_OUTPUT"
-          fi
-          echo "version=${HELPER_VERSION}" >> "$GITHUB_OUTPUT"
+          [[ -n "${HELPER_VERSION}" ]] || {
+            echo "A dry run requires helper_version from its temporary runtime." >&2
+            exit 1
+          }
 
       - name: Require the dispatch-time main tip for a new live release
         if: >-
@@ -419,10 +391,23 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  helper:
+    name: Resolve and publish the matching helper
+    needs: plan
+    if: needs.plan.outputs.needs_release == 'true' && needs.plan.outputs.dry_run != 'true'
+    uses: ./.github/workflows/release-helper-runtime.yml
+    with:
+      source_ref: ${{ needs.plan.outputs.release_sha }}
+    secrets: inherit
+
   build:
     name: Build and validate macOS arm64
-    needs: plan
-    if: needs.plan.outputs.needs_release == 'true'
+    needs: [plan, helper]
+    if: >-
+      !cancelled() &&
+      needs.plan.result == 'success' &&
+      needs.plan.outputs.needs_release == 'true' &&
+      (needs.plan.outputs.dry_run == 'true' || needs.helper.result == 'success')
     runs-on: macos-15
     environment:
       name: ${{ needs.plan.outputs.can_sign == 'true' && format('desktop-{0}-release', needs.plan.outputs.channel) || 'desktop-dry-run' }}
@@ -458,7 +443,7 @@ jobs:
         if: needs.plan.outputs.dry_run != 'true'
         shell: bash
         env:
-          HELPER_TAG: ${{ needs.plan.outputs.helper_tag }}
+          HELPER_TAG: ${{ needs.helper.outputs.tag }}
         run: bash scripts/download-helper-runtime.sh "${HELPER_TAG}" "$RUNNER_TEMP/release-runtime"
 
       - name: Validate CrabNebula credential
@@ -641,8 +626,13 @@ jobs:
       - name: Download bundled binaries
         env:
           CAMBER_RUNTIME_ARTIFACT_DIR: ${{ runner.temp }}/release-runtime
-          CAMBER_RUNTIME_VERSION: ${{ needs.plan.outputs.helper_version }}
+          CAMBER_RUNTIME_VERSION: ${{ needs.helper.outputs.version || inputs.helper_version }}
         run: pnpm -F @camber/desktop-assistant download:binaries aarch64-apple-darwin
+
+      - name: Verify the helper selected for desktop packaging
+        env:
+          CAMBER_HELPER_BIN: ui/apps/desktop-assistant/src-tauri/binaries/camber-helper-aarch64-apple-darwin
+        run: node ui/packages/camberqa/scripts/owned-parity/releaseSmoke.mjs
 
       - name: Download checked desktop web assets
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5

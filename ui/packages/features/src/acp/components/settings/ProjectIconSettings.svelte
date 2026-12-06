@@ -2,6 +2,7 @@
   import Icon from "@camber/components/icon";
   import type { ACPNavProjectIcon } from "@camber/helperapi/schemas";
   import { onMount, tick } from "svelte";
+  import { extractErrorMessage, isMethodNotFoundError } from "../../errors";
   import { getACPProjectRepo } from "../../features/ProjectRepository.svelte";
   import { rpc } from "../../hostRpc";
   import ProjectIcon from "../ui/ProjectIcon.svelte";
@@ -18,6 +19,7 @@
   let suggestions = $state<ACPNavProjectIcon[]>([]);
   let scanning = $state(true);
   let searchError = $state("");
+  let unsupported = $state(false);
   let saving = $state(false);
   let error = $state("");
   let browseButton = $state<HTMLButtonElement>();
@@ -32,14 +34,14 @@
       const result = await projects.listProjectIcons(projectPath);
       suggestions = result.icons ?? [];
     } catch (cause) {
-      searchError = cause instanceof Error ? cause.message : String(cause);
+      searchError = iconErrorMessage(cause, "Could not find suggested icons.");
     } finally {
       scanning = false;
     }
   }
 
   async function changeIcon(path?: string) {
-    if (saving) return;
+    if (saving || unsupported) return;
     error = "";
     saving = true;
     try {
@@ -49,7 +51,7 @@
           : { name: path, data: undefined };
       if (file) await projects.setProjectIcon(projectPath, file.name, file.data);
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : String(cause);
+      error = iconErrorMessage(cause, "Could not change the project icon.");
       return;
     } finally {
       saving = false;
@@ -58,6 +60,14 @@
       await tick();
       browseButton?.focus();
     }
+  }
+
+  function iconErrorMessage(cause: unknown, fallback: string) {
+    if (isMethodNotFoundError(cause)) {
+      unsupported = true;
+      return "Update camber-helper to a version that supports project icons.";
+    }
+    return extractErrorMessage(cause, fallback);
   }
 </script>
 
@@ -85,7 +95,7 @@
       <button
         type="button"
         class={dangerPillButtonClass}
-        disabled={saving || !selected}
+        disabled={saving || unsupported || !selected}
         onclick={() => changeIcon("")}
       >
         Clear icon
@@ -94,7 +104,7 @@
         type="button"
         class={primaryPillButtonClass}
         bind:this={browseButton}
-        disabled={saving}
+        disabled={saving || unsupported}
         onclick={() => changeIcon()}
       >
         Change icon
@@ -117,7 +127,7 @@
             type="button"
             class={[rowClass, isSelected && "bg-psx-menu-hover-background"]}
             aria-pressed={isSelected}
-            disabled={saving}
+            disabled={saving || unsupported}
             title={suggestion.path}
             onclick={() => changeIcon(suggestion.path)}
           >
