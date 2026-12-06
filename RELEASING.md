@@ -44,7 +44,7 @@ Dry runs and recovery of an existing release run the source checks directly.
 To recover a reserved desktop version after `main` has advanced, rerun its
 original release dispatch so the source commit matches the reservation.
 The prepared frontend artifact is retained for 14 days. If it has expired,
-choose **Re-run all jobs** so the planning job recreates it.
+choose **Re-run all jobs** to rebuild the web assets.
 
 Desktop publication stays gated by `CAMBER_RELEASES_ENABLED`, signing secrets,
 and the configured distribution destination. This project currently supports

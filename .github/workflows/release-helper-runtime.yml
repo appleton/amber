@@ -37,8 +37,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
 
-      - name: Setup UI
+      - name: Setup release planner
         uses: ./.github/actions/ui-setup
+        with:
+          pnpm_install_args: "--filter @camber/release-helper..."
 
       - name: Create helper release plan
         id: plan
