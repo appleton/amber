@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { ScrollFadeGlass } from "@camber/components";
   import Icon from "@camber/components/icon";
   import UserMCPServersSection from "./UserMCPServersSection.svelte";
   import DesktopSettingsPanelFrame from "./settings/DesktopSettingsPanelFrame.svelte";
@@ -53,27 +52,11 @@
   }
 </script>
 
-{#snippet connectorsList()}
-  <div class="connectors-scroll-frame">
-    <div
-      use:observeOverflow
-      class="connectors-panel-scroller"
-      data-overflow-top={hasTopOverflow}
-      data-overflow-bottom={hasBottomOverflow}
-      onscroll={(event) => updateOverflow(event.currentTarget)}
-    >
-      <UserMCPServersSection showHeading={false} />
-    </div>
-    <ScrollFadeGlass top={hasTopOverflow} bottom={hasBottomOverflow} />
-  </div>
-{/snippet}
-
 {#if desktopFrame}
   <DesktopSettingsPanelFrame
     title="Connectors"
     rootLabel="Connectors"
     breadcrumbs={[]}
-    fadeOverflow={false}
     {sidebarCollapsed}
   >
     <div class="settings-section-stack connectors-panel-stack">
@@ -82,7 +65,15 @@
         title="Connectors"
         subtitle="MCP servers available to your agents."
       >
-        {@render connectorsList()}
+        <div
+          use:observeOverflow
+          class="connectors-panel-scroller"
+          data-overflow-top={hasTopOverflow}
+          data-overflow-bottom={hasBottomOverflow}
+          onscroll={(event) => updateOverflow(event.currentTarget)}
+        >
+          <UserMCPServersSection showHeading={false} />
+        </div>
       </SettingsSection>
     </div>
   </DesktopSettingsPanelFrame>
@@ -110,7 +101,15 @@
         </button>
       {/if}
     </div>
-    {@render connectorsList()}
+    <div
+      use:observeOverflow
+      class="connectors-panel-scroller min-h-0 flex-1"
+      data-overflow-top={hasTopOverflow}
+      data-overflow-bottom={hasBottomOverflow}
+      onscroll={(event) => updateOverflow(event.currentTarget)}
+    >
+      <UserMCPServersSection showHeading={false} />
+    </div>
   </section>
 {/if}
 
@@ -119,10 +118,6 @@
     height: 100%;
     min-height: 0;
     padding-bottom: 0;
-  }
-
-  :global(.desktop-settings-pane-frame:has(.connectors-panel-stack)) {
-    overflow: visible;
   }
 
   :global(.desktop-settings-pane:has(.connectors-panel-stack)) {
@@ -148,15 +143,8 @@
     overflow: hidden;
   }
 
-  .connectors-scroll-frame {
-    --scroll-fade-height: 28px;
-    position: relative;
-    flex: 1 1 0;
-    height: 100%;
-    min-height: 0;
-  }
-
   .connectors-panel-scroller {
+    --connectors-overflow-fade-height: 28px;
     --connectors-overflow-mask-top: #000;
     --connectors-overflow-mask-bottom: #000;
 
@@ -171,15 +159,15 @@
     -webkit-mask-image: linear-gradient(
       to bottom,
       var(--connectors-overflow-mask-top) 0,
-      #000 var(--scroll-fade-height),
-      #000 calc(100% - var(--scroll-fade-height)),
+      #000 var(--connectors-overflow-fade-height),
+      #000 calc(100% - var(--connectors-overflow-fade-height)),
       var(--connectors-overflow-mask-bottom) 100%
     );
     mask-image: linear-gradient(
       to bottom,
       var(--connectors-overflow-mask-top) 0,
-      #000 var(--scroll-fade-height),
-      #000 calc(100% - var(--scroll-fade-height)),
+      #000 var(--connectors-overflow-fade-height),
+      #000 calc(100% - var(--connectors-overflow-fade-height)),
       var(--connectors-overflow-mask-bottom) 100%
     );
     -webkit-mask-mode: alpha;

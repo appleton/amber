@@ -1,5 +1,4 @@
 <script lang="ts">
-  import ScrollFadeGlass from "../scroll-fade/ScrollFadeGlass.svelte";
   import Icon from "../icon/Icon.svelte";
   import { ScrollManager } from "./ScrollManager.js";
   import { tick, type Snippet, untrack } from "svelte";
@@ -187,45 +186,42 @@
       {/if}
     </div>
   </div>
-  <div class="thinking-viewport relative">
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <div
-      class="thinking-container relative overflow-x-hidden overscroll-contain pl-[22px] wrap-anywhere [scrollbar-gutter:stable]"
-      class:h-0={displayMode === "Collapsed"}
-      class:h-[130px]={displayMode === "Preview"}
-      class:h-auto={displayMode === "Expanded"}
-      class:max-h-[300px]={displayMode === "Expanded"}
-      class:overflow-y-auto={displayMode === "Expanded"}
-      class:overflow-y-hidden={displayMode !== "Expanded"}
-      class:opacity-0={displayMode === "Collapsed"}
-      class:border-t-0={displayMode === "Collapsed"}
-      class:fade-out-top={showFadeTop}
-      class:fade-out-bottom={showFadeBottom && displayMode === "Preview"}
-      class:intro-fading={introPlaying}
-      class:cursor-pointer={displayMode === "Preview"}
-      bind:this={thinkingContainer}
-      onclick={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <div
+    class="thinking-container relative overflow-x-hidden overscroll-contain pl-[22px] wrap-anywhere [scrollbar-gutter:stable]"
+    class:h-0={displayMode === "Collapsed"}
+    class:h-[130px]={displayMode === "Preview"}
+    class:h-auto={displayMode === "Expanded"}
+    class:max-h-[300px]={displayMode === "Expanded"}
+    class:overflow-y-auto={displayMode === "Expanded"}
+    class:overflow-y-hidden={displayMode !== "Expanded"}
+    class:opacity-0={displayMode === "Collapsed"}
+    class:border-t-0={displayMode === "Collapsed"}
+    class:fade-out-top={showFadeTop}
+    class:fade-out-bottom={showFadeBottom && displayMode === "Preview"}
+    class:intro-fading={introPlaying}
+    class:cursor-pointer={displayMode === "Preview"}
+    bind:this={thinkingContainer}
+    onclick={(e) => {
+      e.preventDefault();
+      e.stopPropagation();
 
-        if (displayMode === "Preview") {
-          displayMode = "Expanded";
-        }
-      }}
-    >
-      {#if isExpanded}
-        <div
-          class="origin-top-left pt-2 text-sm opacity-90"
-          in:slide={{ duration: reducedMotion() ? 0 : 200, easing: cubicOut }}
-          out:fade={{ duration: reducedMotion() ? 0 : 100, easing: cubicOut }}
-          onintrostart={() => (introPlaying = true)}
-          onintroend={() => (introPlaying = false)}
-        >
-          {@render children?.()}
-        </div>
-      {/if}
-    </div>
-    <ScrollFadeGlass top={showFadeTop} bottom={showFadeBottom && displayMode === "Preview"} />
+      if (displayMode === "Preview") {
+        displayMode = "Expanded";
+      }
+    }}
+  >
+    {#if isExpanded}
+      <div
+        class="origin-top-left pt-2 text-sm opacity-90"
+        in:slide={{ duration: reducedMotion() ? 0 : 200, easing: cubicOut }}
+        out:fade={{ duration: reducedMotion() ? 0 : 100, easing: cubicOut }}
+        onintrostart={() => (introPlaying = true)}
+        onintroend={() => (introPlaying = false)}
+      >
+        {@render children?.()}
+      </div>
+    {/if}
   </div>
 </div>
 
@@ -255,10 +251,6 @@
     syntax: "<length>";
     inherits: false;
     initial-value: 0px;
-  }
-
-  .thinking-viewport {
-    --scroll-fade-height: 32px;
   }
 
   .thinking-container {
@@ -301,38 +293,28 @@
   }
 
   .fade-out-top {
-    mask-image: linear-gradient(to bottom, transparent, black var(--scroll-fade-height));
-    -webkit-mask-image: linear-gradient(to bottom, transparent, black var(--scroll-fade-height));
+    mask-image: linear-gradient(to bottom, transparent, black 32px);
+    -webkit-mask-image: linear-gradient(to bottom, transparent, black 32px);
   }
 
   .fade-out-bottom {
-    mask-image: linear-gradient(
-      to bottom,
-      black,
-      black calc(100% - var(--scroll-fade-height)),
-      transparent
-    );
-    -webkit-mask-image: linear-gradient(
-      to bottom,
-      black,
-      black calc(100% - var(--scroll-fade-height)),
-      transparent
-    );
+    mask-image: linear-gradient(to bottom, black, black calc(100% - 32px), transparent);
+    -webkit-mask-image: linear-gradient(to bottom, black, black calc(100% - 32px), transparent);
   }
 
   .fade-out-top.fade-out-bottom {
     mask-image: linear-gradient(
       to bottom,
       transparent,
-      black var(--scroll-fade-height),
-      black calc(100% - var(--scroll-fade-height)),
+      black 32px,
+      black calc(100% - 32px),
       transparent
     );
     -webkit-mask-image: linear-gradient(
       to bottom,
       transparent,
-      black var(--scroll-fade-height),
-      black calc(100% - var(--scroll-fade-height)),
+      black 32px,
+      black calc(100% - 32px),
       transparent
     );
   }
