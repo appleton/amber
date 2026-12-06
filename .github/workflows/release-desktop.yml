@@ -76,7 +76,7 @@ env:
 
 jobs:
   plan:
-    name: Plan and prepare desktop web assets
+    name: Plan desktop release
     if: github.repository == 'appleton/camber' && vars.CAMBER_RELEASES_ENABLED == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -94,7 +94,6 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       changelog_tag: ${{ steps.plan.outputs.changelog_tag }}
       artifact_name: ${{ steps.plan.outputs.artifact_name }}
-      web_artifact_id: ${{ steps.web_artifact.outputs.artifact-id }}
       destination: ${{ steps.plan.outputs.destination }}
       tag_annotation_base64: ${{ steps.plan.outputs.tag_annotation_base64 }}
     steps:
@@ -228,9 +227,11 @@ jobs:
             exit 1
           }
 
-      - name: Setup UI
+      - name: Setup release planner
         if: steps.gate.outputs.proceed == 'true'
         uses: ./.github/actions/ui-setup
+        with:
+          pnpm_install_args: "--filter @camber/release-helper..."
 
       - name: Create release plan
         if: steps.gate.outputs.proceed == 'true'
@@ -343,25 +344,30 @@ jobs:
           RELEASE_SHA: ${{ steps.plan.outputs.release_sha }}
         run: bash scripts/verify-desktop-source-ci.sh "$RELEASE_SHA"
 
-      # A resumed release may belong to an earlier mainline commit.
-      - name: Checkout planned source for a resumed release
-        if: steps.plan.outputs.needs_release == 'true' && steps.plan.outputs.release_sha != github.sha
-        id: checkout_resume
+  web:
+    name: Prepare desktop web assets
+    needs: plan
+    if: needs.plan.outputs.needs_release == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      artifact_id: ${{ steps.web_artifact.outputs.artifact-id }}
+    steps:
+      - name: Checkout planned source
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          ref: ${{ steps.plan.outputs.release_sha }}
+          ref: ${{ needs.plan.outputs.release_sha }}
           fetch-depth: 0
 
-      - name: Setup UI for resumed source
-        if: steps.checkout_resume.outcome == 'success'
+      - name: Setup UI
         uses: ./.github/actions/ui-setup
+        with:
+          pnpm_install_args: "--filter @camber/release-helper... --filter @camber/desktop-assistant..."
 
       - name: Build and check desktop web assets
-        if: steps.plan.outputs.needs_release == 'true'
         shell: bash
         env:
-          VERSION: ${{ steps.plan.outputs.version }}
-          RELEASE_SHA: ${{ steps.plan.outputs.release_sha }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          RELEASE_SHA: ${{ needs.plan.outputs.release_sha }}
         run: |
           set -euo pipefail
           # The frontend embeds the stamped changelog at build time.
@@ -374,17 +380,14 @@ jobs:
       # Dry runs may use branches without mainline CI. Resumes may predate
       # the exact-commit gate, so both still validate their source locally.
       - name: Type-check desktop source for validation or recovery
-        if: >-
-          steps.plan.outputs.needs_release == 'true' &&
-          (steps.gate.outputs.dry_run == 'true' || steps.plan.outputs.action == 'resume')
+        if: needs.plan.outputs.dry_run == 'true' || needs.plan.outputs.action == 'resume'
         run: pnpm -F @camber/desktop-assistant check:types
 
       - name: Upload checked desktop web assets
-        if: steps.plan.outputs.needs_release == 'true'
         id: web_artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: desktop-web-${{ steps.plan.outputs.version }}-${{ github.run_attempt }}
+          name: desktop-web-${{ needs.plan.outputs.version }}-${{ github.run_attempt }}
           path: |
             ui/apps/desktop-assistant/dist/
             ui/apps/desktop-assistant/dist-isolation/
@@ -402,11 +405,10 @@ jobs:
 
   build:
     name: Build and validate macOS arm64
-    needs: [plan, helper]
+    needs: [plan, web, helper]
     if: >-
       !cancelled() &&
-      needs.plan.result == 'success' &&
-      needs.plan.outputs.needs_release == 'true' &&
+      needs.web.result == 'success' &&
       (needs.plan.outputs.dry_run == 'true' || needs.helper.result == 'success')
     runs-on: macos-15
     environment:
@@ -637,7 +639,7 @@ jobs:
       - name: Download checked desktop web assets
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          artifact-ids: ${{ needs.plan.outputs.web_artifact_id || '0' }}
+          artifact-ids: ${{ needs.web.outputs.artifact_id || '0' }}
           path: ui/apps/desktop-assistant
 
       - name: Test native desktop source for validation or recovery
@@ -1239,7 +1241,7 @@ jobs:
 
   notify:
     name: Notify
-    needs: [plan, build, publish, finalize]
+    needs: [plan, web, helper, build, publish, finalize]
     if: >-
       always() &&
       github.repository == 'appleton/camber'
@@ -1250,16 +1252,19 @@ jobs:
         shell: bash
         env:
           PLAN: ${{ needs.plan.result }}
+          WEB: ${{ needs.web.result }}
+          HELPER: ${{ needs.helper.result }}
           BUILD: ${{ needs.build.result }}
           PUBLISH: ${{ needs.publish.result }}
           FINALIZE: ${{ needs.finalize.result }}
           NEEDS_RELEASE: ${{ needs.plan.outputs.needs_release }}
         run: |
           set -euo pipefail
-          if [[ "${PLAN}" == "failure" || "${BUILD}" == "failure" || "${PUBLISH}" == "failure" || "${FINALIZE}" == "failure" ]]; then
+          results=" ${PLAN} ${WEB} ${HELPER} ${BUILD} ${PUBLISH} ${FINALIZE} "
+          if [[ "${results}" == *" failure "* ]]; then
             status=failure
             notify=true
-          elif [[ "${PLAN}" == "cancelled" || "${BUILD}" == "cancelled" || "${PUBLISH}" == "cancelled" || "${FINALIZE}" == "cancelled" ]]; then
+          elif [[ "${results}" == *" cancelled "* ]]; then
             status=cancelled
             notify=true
           elif [[ "${NEEDS_RELEASE}" == "true" && "${FINALIZE}" == "success" ]]; then
