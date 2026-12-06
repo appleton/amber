@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,13 +23,14 @@ function git(repo: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
 }
 
-function plan(repo: string): HelperPlan {
-  const result = spawnSync(tsx, [script, "plan-helper", "--ref", "HEAD", "--main-ref", "HEAD"], {
+function plan(repo: string, { ref = "HEAD", published = false } = {}): HelperPlan {
+  const result = spawnSync(tsx, [script, "plan-helper", "--ref", ref, "--main-ref", "HEAD"], {
     cwd: repo,
     encoding: "utf8",
     env: {
       ...process.env,
       FORCE_COLOR: "0",
+      HELPER_RELEASE_PUBLISHED: String(published),
       PATH: `${resolve(repo, "bin")}:${process.env.PATH ?? ""}`,
     },
   });
@@ -37,6 +38,15 @@ function plan(repo: string): HelperPlan {
     throw new Error(result.stderr || `helper release planner exited ${result.status}`);
   }
   return JSON.parse(result.stdout);
+}
+
+function commitFile(repo: string, file: string, content: string): string {
+  const path = resolve(repo, file);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content);
+  git(repo, "add", ".");
+  git(repo, "commit", "-m", `Update ${file}`);
+  return git(repo, "rev-parse", "HEAD");
 }
 
 describe("helper release planning", () => {
@@ -56,17 +66,9 @@ test "\${HELPER_RELEASE_PUBLISHED:-}" = "true" && printf 'false\\n'
     git(repo, "config", "user.name", "Release Test");
     git(repo, "config", "user.email", "release-test@example.com");
     git(repo, "config", "commit.gpgsign", "false");
-    writeFileSync(
-      resolve(repo, "projects.yml"),
-      "projects:\n  - name: desktop\n    tag: desktop\n    dirs: [app]\n  - name: desktop\n    tag: desktop\n    dirs: [desktop]\n",
-    );
-    writeFileSync(resolve(repo, "file.txt"), "first");
-    git(repo, "add", ".");
-    git(repo, "commit", "-m", "first");
+    copyFileSync(resolve(dirname(script), "../projects.yml"), resolve(repo, "projects.yml"));
+    commitFile(repo, "pkg/camber-helper/icon.go", "first");
     git(repo, "tag", "helper/v0.0.9");
-    writeFileSync(resolve(repo, "file.txt"), "second");
-    git(repo, "add", ".");
-    git(repo, "commit", "-m", "second");
   });
 
   afterEach(() => {
@@ -74,6 +76,7 @@ test "\${HELPER_RELEASE_PUBLISHED:-}" = "true" && printf 'false\\n'
   });
 
   it("increments the independent helper patch lineage", () => {
+    commitFile(repo, "pkg/camber-helper/icon.go", "new helper code");
     expect(plan(repo)).toMatchObject({
       action: "release",
       version: "0.0.10",
@@ -84,31 +87,65 @@ test "\${HELPER_RELEASE_PUBLISHED:-}" = "true" && printf 'false\\n'
   });
 
   it("resumes an unpublished tag for the same source", () => {
+    commitFile(repo, "pkg/camber-helper/icon.go", "new helper code");
     const initial = plan(repo);
     git(repo, "tag", "--annotate", initial.tag, "--message", initial.tagAnnotation);
+    commitFile(repo, "ui/apps/desktop-assistant/view.ts", "new desktop code");
 
     expect(plan(repo)).toMatchObject({
       action: "resume",
       version: "0.0.10",
       tag: "helper/v0.0.10",
+      sourceSha: initial.sourceSha,
       published: false,
     });
   });
 
-  it("reuses a published release for the same source", () => {
-    const initial = plan(repo);
-    git(repo, "tag", "--annotate", initial.tag, "--message", initial.tagAnnotation);
+  it("reuses the published helper after desktop, CLI and documentation changes", () => {
+    const sourceSha = git(repo, "rev-parse", "HEAD");
+    commitFile(repo, "ui/apps/desktop-assistant/view.ts", "new desktop code");
+    commitFile(repo, "pkg/camber-cli/cli.go", "new CLI code");
+    commitFile(repo, "README.md", "new documentation");
 
-    process.env.HELPER_RELEASE_PUBLISHED = "true";
-    try {
-      expect(plan(repo)).toMatchObject({
-        action: "reuse",
-        version: "0.0.10",
-        tag: "helper/v0.0.10",
-        published: true,
-      });
-    } finally {
-      delete process.env.HELPER_RELEASE_PUBLISHED;
-    }
+    expect(plan(repo, { published: true })).toMatchObject({
+      action: "reuse",
+      version: "0.0.9",
+      tag: "helper/v0.0.9",
+      sourceSha,
+      published: true,
+    });
+  });
+
+  it.each([
+    "ui/apps/mobile-remote/main.ts",
+    "ui/packages/features/src/acp/hostRpc.ts",
+    "cmd/camber-mlx-sidecar/scripts/build.sh",
+    ".github/workflows/helper-build.yml",
+  ])("bumps the helper when %s changes", (path) => {
+    const sourceSha = commitFile(repo, path, "changed");
+    expect(plan(repo, { published: true })).toMatchObject({
+      action: "release",
+      version: "0.0.10",
+      sourceSha,
+    });
+  });
+
+  it("reuses a helper when the release trees have identical runtime inputs", () => {
+    commitFile(repo, "pkg/camber-helper/icon.go", "new helper code");
+    commitFile(repo, "pkg/camber-helper/icon.go", "first");
+    expect(plan(repo, { published: true })).toMatchObject({
+      action: "reuse",
+      version: "0.0.9",
+    });
+  });
+
+  it("keeps an older desktop retry on the helper from its source history", () => {
+    const ref = commitFile(repo, "ui/apps/desktop-assistant/view.ts", "original desktop code");
+    commitFile(repo, "pkg/camber-helper/icon.go", "new helper code");
+    git(repo, "tag", "helper/v0.0.10");
+    expect(plan(repo, { ref, published: true })).toMatchObject({
+      action: "reuse",
+      version: "0.0.9",
+    });
   });
 });

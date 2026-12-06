@@ -42,9 +42,26 @@ async function smoke(helper) {
       /invalid primary conversation envelope/,
       "stale phone raw ACP request must be refused",
     );
+    await checkProjectIcons(child);
   } finally {
     await child.close();
   }
+}
+
+async function checkProjectIcons(child) {
+  const project = { path: root, name: "Project icon smoke test" };
+  // A valid 1×1 PNG, sent as base64 just as the desktop file picker sends it.
+  const iconData =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaPgPAAIDAYAkYfWXAAAAAElFTkSuQmCC";
+  await child.call("camber/acpNav/upsertProject", project);
+  await child.call("camber/acpNav/listProjectIcons", { path: project.path });
+  const { icon } = await child.call("camber/acpNav/setProjectIcon", {
+    path: project.path,
+    iconPath: "image.png",
+    iconData,
+  });
+  assert.equal(icon.path, "image.png");
+  assert.match(icon.dataUrl, /^data:image\/png;base64,/);
 }
 
 try {
@@ -58,7 +75,9 @@ try {
     });
   }
   await smoke(helper);
-  console.log("Release smoke passed (conversation protocol v2; stale raw ACP refused).");
+  console.log(
+    "Release smoke passed (conversation protocol v2, stale raw ACP refused, project icon saved).",
+  );
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
