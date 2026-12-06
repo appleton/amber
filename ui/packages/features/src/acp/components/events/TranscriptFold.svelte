@@ -201,7 +201,7 @@
 <style>
   /*
    * Stops. The trigger halts at the host's offset — desktop fades the top of the
-   * transcript (--scroll-fade-height in ChatPane) and a
+   * transcript (--desktop-transcript-overflow-fade-height in ChatPane) and a
    * trigger pinned inside that fade would be half erased by it — and the rule
    * one trigger-height below, so it lands flush underneath.
    *

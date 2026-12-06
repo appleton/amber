@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { ScrollFadeGlass } from "@camber/components";
   import { appState, resolveSessionCwd } from "../../hostAdapter";
   import { toolActivityFrom } from "../SessionEventsState.svelte";
   import Prompt from "./Prompt.svelte";
@@ -1795,239 +1794,228 @@
             {@render reconnectNotice()}
           </div>
         {/if}
+        {#if paintedView}
+          {@const view = paintedView}
+          <div
+            data-viewport-preview
+            inert
+            aria-hidden="true"
+            class="bg-psx-editor-background pointer-events-none absolute inset-x-0 top-0 z-10 overflow-hidden"
+            style:height={(viewportHeight || view.height) + "px"}
+            {@attach (el) => {
+              paintViewport(el, view);
+            }}
+          ></div>
+        {/if}
+        {#if pendingAnchor?.anchorOnly && !(initialLoadError || shouldWaitForInitialProject || shouldWaitForLocalDraft || isBlockingSessionLoading)}
+          <div
+            class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-center"
+            style:height={viewportHeight + "px"}
+            role="status"
+            aria-label="Loading conversation"
+          >
+            <Spinner size={24} />
+          </div>
+        {/if}
         <div
           class={[
-            "relative flex min-h-0 flex-col",
-            shouldCenterComposer ? "mt-auto shrink-[100]" : "flex-1",
+            shouldCenterComposer
+              ? "mt-auto min-h-0 shrink-[100] overflow-y-auto"
+              : "flex-1 overflow-y-auto",
+            isDesktop && "desktop-transcript-scroller",
           ]}
-          data-chat-transcript-viewport
+          data-chat-transcript-scroller
+          bind:clientHeight={viewportHeight}
+          data-transcript-inert={transcriptInert ? "" : undefined}
+          inert={transcriptInert}
+          data-overflow-top={hasTranscriptTopOverflow}
+          data-overflow-bottom={hasTranscriptBottomOverflow}
+          onscroll={() => {
+            updateTranscriptOverflow();
+            if (scrollDetached) loadEarlierAtTop();
+          }}
+          {@attach scroller}
         >
-          {#if paintedView}
-            {@const view = paintedView}
+          {#if initialLoadError || shouldWaitForInitialProject || shouldWaitForLocalDraft || isBlockingSessionLoading}
             <div
-              data-viewport-preview
-              inert
-              aria-hidden="true"
-              class="bg-psx-editor-background pointer-events-none absolute inset-x-0 top-0 z-10 overflow-hidden"
-              style:height={(viewportHeight || view.height) + "px"}
-              {@attach (el) => {
-                paintViewport(el, view);
-              }}
-            ></div>
-          {/if}
-          <div
-            class={[
-              "min-h-0 flex-auto overflow-y-auto",
-              isDesktop && "desktop-transcript-scroller",
-            ]}
-            data-chat-transcript-scroller
-            bind:clientHeight={viewportHeight}
-            data-transcript-inert={transcriptInert ? "" : undefined}
-            inert={transcriptInert}
-            data-overflow-top={hasTranscriptTopOverflow}
-            data-overflow-bottom={hasTranscriptBottomOverflow}
-            onscroll={() => {
-              updateTranscriptOverflow();
-              if (scrollDetached) loadEarlierAtTop();
-            }}
-            {@attach scroller}
-          >
-            {#if initialLoadError || shouldWaitForInitialProject || shouldWaitForLocalDraft || isBlockingSessionLoading}
-              <div
-                class="text-psx-foreground-tertiary flex h-full w-full flex-col items-center justify-center gap-2 text-xs"
-                role="status"
-                aria-label={initialLoadError ? "Conversation unavailable" : "Loading conversation"}
-              >
-                {#if initialLoadError}
-                  <span>{initialLoadError}</span>
-                  <button
-                    type="button"
-                    class="text-psx-link cursor-pointer hover:underline"
-                    disabled={retryingInitialLoad}
-                    onclick={() => void retryInitialLoad()}>Try again</button
-                  >
-                {:else}
-                  <Spinner size={24} />
-                  <span>Loading conversation…</span>
-                {/if}
-              </div>
-            {:else if chatSession.events.length > 0 || (!readOnlyPreview && chatSession.pendingPermissionRequests.length > 0)}
-              <div
-                data-chat-transcript-content
-                bind:this={transcriptContent}
-                data-tail-excerpt={openingSession?.initialWindowPublished === false
-                  ? ""
-                  : undefined}
-                style:visibility={(preparingTranscript && !excerpt?.anchorOnly) ||
-                pendingAnchor?.anchorOnly
-                  ? "hidden"
-                  : undefined}
-                data-view-id={chatSession.conversationId}
-                class={[
-                  "relative mx-auto flex w-full flex-col gap-2.5",
-                  !scrollDetached &&
-                    acp.getSessionByConversationId(activeConversationId)?.fillingInitialWindow &&
-                    "min-h-full justify-end",
-                  isMobile ? "px-3 py-4" : "px-4 py-10",
-                ]}
-                style:max-width={CHAT_CONTENT_MAX_WIDTH}
-                style:padding-bottom={isDesktop && desktopConversationOverlaysInset > 0
-                  ? `calc(2.5rem + ${desktopConversationOverlaysInset}px + 0.625rem)`
-                  : undefined}
-                {@attach transcriptImageContextMenu}
-              >
-                {#if chatSession.loadingOlder}<div
-                    class="pointer-events-none absolute inset-x-0 top-1 flex justify-center"
-                  >
-                    <Spinner size={24} />
-                  </div>{/if}
-                <Boundary name="ACPSessionEvents">
-                  {#snippet failed(_error, _reset)}
-                    <div
-                      class="border-psx-border bg-psx-editor-background text-psx-foreground-secondary shadow-low dark:shadow-low-dark self-start rounded-lg border px-2.5 py-2 text-xs"
-                    >
-                      <span>The session transcript could not be rendered.</span>
-                    </div>
-                  {/snippet}
-
-                  <!-- Key by conversation so the renderer's expanded-thought pins
-                         (kept by index) reset per transcript and cannot bleed across
-                         conversations that reuse the same event indices. -->
-                  {#key chatSession.conversationId}
-                    <!-- Wait for the scroll container's element before rendering
-                           the transcript: without it the renderer can't window, so
-                           opening an already-populated long thread would render every
-                           row once before correcting on the next tick. `scrollEl` is
-                           set by the scroller attachment above and persists across
-                           conversation switches, so this only defers the very first
-                           mount by a frame.
-
-                           markReadWhenVisible: unmount the transcript while this
-                           pane is hidden behind another tab. Deriveds are lazy, so
-                           this also stops the grouping/timeline recomputation for
-                           the hidden pane, not just its DOM patching. Scroll
-                           position is saved/restored by the effects that track
-                           this flag (search hiddenScroll). -->
-                    {#if scrollEl && markReadWhenVisible && buildLive}
-                      <SessionEventsRenderer
-                        bind:this={renderer}
-                        events={chatSession.timelineEvents}
-                        items={chatSession.timelineItems}
-                        expansion={chatSession.timelineExpansion}
-                        turns={chatSession.timelineTurns}
-                        isPrompting={isTurnActive}
-                        toolActivity={chatSession.toolActivity}
-                        workspaceFolders={currentWorkspaceProjects}
-                        scrollElement={scrollEl}
-                        prependedEvents={chatSession.timelinePrependCount}
-                        followTail={isDesktop &&
-                          !scrollDetached &&
-                          pendingAnchor?.bottom !== false &&
-                          (presentedConversation !== activeConversationId ||
-                            !hasTranscriptBottomOverflow)}
-                        preserveScrollAnchor={scrollDetached}
-                      />
-                    {/if}
-                  {/key}
-                </Boundary>
-                {#if !readOnlyPreview}
-                  {#if chatSession.promptError}
-                    <AcpPromptError
-                      error={chatSession.promptError.error}
-                      isStreaming={chatSession.isPrompting}
-                      onRetry={() => void chatSession.retryLastPrompt()}
-                    />
-                  {:else if chatSession.error && !isDesktop}
-                    {@render reconnectNotice()}
-                  {/if}
-                  {#if chatSession.setupStatus}
-                    <div class="flex h-7 items-center">
-                      <StreamingIndicator label={chatSession.setupStatus} />
-                    </div>
-                  {:else if mountWorkingIndicator}
-                    <!-- Stay mounted for the whole turn so the shimmer never restarts.
-                           While a permission request is pending we collapse the row to
-                           height 0 instead of unmounting, then reveal the still-running
-                           animation once it resolves — toggling `showWorkingIndicator`
-                           only swaps a class, so the element (and its CSS animation) is
-                           never torn down. -->
-                    <div
-                      class={[
-                        "flex items-center gap-2 overflow-hidden",
-                        showWorkingIndicator ? "h-7" : "h-0",
-                      ]}
-                      aria-hidden={!showWorkingIndicator}
-                    >
-                      <StreamingIndicator
-                        iconUrl={streamingIndicatorIconUrl}
-                        tint={streamingIndicatorTint}
-                        label={streamingIndicatorLabel}
-                      />
-                    </div>
-                  {/if}
-                  {#each chatSession.pendingPermissionRequests as request (request.id)}
-                    <Boundary name={`ACPPermissionRequest:${request.id}`}>
-                      {@const toolCallContext = toolCallForPermission(request.toolCall.toolCallId)}
-                      {#snippet failed(_error, _reset)}
-                        <div
-                          class="border-psx-border bg-psx-editor-background text-psx-foreground-secondary shadow-high dark:shadow-high-dark isolate flex max-w-full shrink-0 flex-col overflow-hidden rounded-xl border p-3 text-xs"
-                        >
-                          <span>This permission request could not be rendered.</span>
-                        </div>
-                      {/snippet}
-
-                      <PermissionRequest {request} {toolCallContext} />
-                    </Boundary>
-                  {/each}
-                  <AssistantLiveRegion {isTurnActive} {hasPendingPermissionRequests} />
-                {/if}
-              </div>
-            {:else if chatSession.historyReloadPending}
-              <!-- A running conversation whose history reloads when its turn
-                   ends: its live updates render here as they arrive. -->
-              <div class="h-full w-full" data-testid="history-reload-pending"></div>
-            {:else if chatSession.historyUnavailable}
-              <div class="flex h-full w-full flex-col items-center justify-center">
-                <!-- canPrompt mirrors the composer's disabled conditions below:
-                       the notice must not promise "keep prompting here" over an
-                       inert editor. -->
-                <AcpHistoryUnavailableNotice
-                  onRetry={readOnlyPreview || chatSession.isSessionSetupPending
-                    ? undefined
-                    : () => void chatSession.retryHistoryUnavailable()}
-                  canPrompt={!readOnlyPreview &&
-                    !noAuthenticatedAgentAvailable &&
-                    !chatSession.isReadOnly &&
-                    !chatSession.isSessionSetupPending &&
-                    !hasPendingElicitation}
-                />
-              </div>
-            {:else}
-              <div class="flex h-full w-full flex-col items-center">
-                <ChatEmptyState
-                  showConversationControls={false}
-                  showLeadingControls={false}
-                  centeredLayout={shouldCenterComposer}
-                  showHeader={false}
-                  compact={isMobile}
-                  showGrid={!isDesktop}
-                  hero={isDesktop}
-                />
-              </div>
-            {/if}
-          </div>
-          {#if pendingAnchor?.anchorOnly && !(initialLoadError || shouldWaitForInitialProject || shouldWaitForLocalDraft || isBlockingSessionLoading)}
-            <div
-              class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-center"
-              style:height={viewportHeight + "px"}
+              class="text-psx-foreground-tertiary flex h-full w-full flex-col items-center justify-center gap-2 text-xs"
               role="status"
-              aria-label="Loading conversation"
+              aria-label={initialLoadError ? "Conversation unavailable" : "Loading conversation"}
             >
-              <Spinner size={24} />
+              {#if initialLoadError}
+                <span>{initialLoadError}</span>
+                <button
+                  type="button"
+                  class="text-psx-link cursor-pointer hover:underline"
+                  disabled={retryingInitialLoad}
+                  onclick={() => void retryInitialLoad()}>Try again</button
+                >
+              {:else}
+                <Spinner size={24} />
+                <span>Loading conversation…</span>
+              {/if}
             </div>
-          {/if}
-          {#if isDesktop && !paintedView}
-            <ScrollFadeGlass top bottom={hasTranscriptBottomOverflow} />
+          {:else if chatSession.events.length > 0 || (!readOnlyPreview && chatSession.pendingPermissionRequests.length > 0)}
+            <div
+              data-chat-transcript-content
+              bind:this={transcriptContent}
+              data-tail-excerpt={openingSession?.initialWindowPublished === false ? "" : undefined}
+              style:visibility={(preparingTranscript && !excerpt?.anchorOnly) ||
+              pendingAnchor?.anchorOnly
+                ? "hidden"
+                : undefined}
+              data-view-id={chatSession.conversationId}
+              class={[
+                "relative mx-auto flex w-full flex-col gap-2.5",
+                !scrollDetached &&
+                  acp.getSessionByConversationId(activeConversationId)?.fillingInitialWindow &&
+                  "min-h-full justify-end",
+                isMobile ? "px-3 py-4" : "px-4 py-10",
+              ]}
+              style:max-width={CHAT_CONTENT_MAX_WIDTH}
+              style:padding-bottom={isDesktop && desktopConversationOverlaysInset > 0
+                ? `calc(2.5rem + ${desktopConversationOverlaysInset}px + 0.625rem)`
+                : undefined}
+              {@attach transcriptImageContextMenu}
+            >
+              {#if chatSession.loadingOlder}<div
+                  class="pointer-events-none absolute inset-x-0 top-1 flex justify-center"
+                >
+                  <Spinner size={24} />
+                </div>{/if}
+              <Boundary name="ACPSessionEvents">
+                {#snippet failed(_error, _reset)}
+                  <div
+                    class="border-psx-border bg-psx-editor-background text-psx-foreground-secondary shadow-low dark:shadow-low-dark self-start rounded-lg border px-2.5 py-2 text-xs"
+                  >
+                    <span>The session transcript could not be rendered.</span>
+                  </div>
+                {/snippet}
+
+                <!-- Key by conversation so the renderer's expanded-thought pins
+                       (kept by index) reset per transcript and cannot bleed across
+                       conversations that reuse the same event indices. -->
+                {#key chatSession.conversationId}
+                  <!-- Wait for the scroll container's element before rendering
+                         the transcript: without it the renderer can't window, so
+                         opening an already-populated long thread would render every
+                         row once before correcting on the next tick. `scrollEl` is
+                         set by the scroller attachment above and persists across
+                         conversation switches, so this only defers the very first
+                         mount by a frame.
+
+                         markReadWhenVisible: unmount the transcript while this
+                         pane is hidden behind another tab. Deriveds are lazy, so
+                         this also stops the grouping/timeline recomputation for
+                         the hidden pane, not just its DOM patching. Scroll
+                         position is saved/restored by the effects that track
+                         this flag (search hiddenScroll). -->
+                  {#if scrollEl && markReadWhenVisible && buildLive}
+                    <SessionEventsRenderer
+                      bind:this={renderer}
+                      events={chatSession.timelineEvents}
+                      items={chatSession.timelineItems}
+                      expansion={chatSession.timelineExpansion}
+                      turns={chatSession.timelineTurns}
+                      isPrompting={isTurnActive}
+                      toolActivity={chatSession.toolActivity}
+                      workspaceFolders={currentWorkspaceProjects}
+                      scrollElement={scrollEl}
+                      prependedEvents={chatSession.timelinePrependCount}
+                      followTail={isDesktop &&
+                        !scrollDetached &&
+                        pendingAnchor?.bottom !== false &&
+                        (presentedConversation !== activeConversationId ||
+                          !hasTranscriptBottomOverflow)}
+                      preserveScrollAnchor={scrollDetached}
+                    />
+                  {/if}
+                {/key}
+              </Boundary>
+              {#if !readOnlyPreview}
+                {#if chatSession.promptError}
+                  <AcpPromptError
+                    error={chatSession.promptError.error}
+                    isStreaming={chatSession.isPrompting}
+                    onRetry={() => void chatSession.retryLastPrompt()}
+                  />
+                {:else if chatSession.error && !isDesktop}
+                  {@render reconnectNotice()}
+                {/if}
+                {#if chatSession.setupStatus}
+                  <div class="flex h-7 items-center">
+                    <StreamingIndicator label={chatSession.setupStatus} />
+                  </div>
+                {:else if mountWorkingIndicator}
+                  <!-- Stay mounted for the whole turn so the shimmer never restarts.
+                         While a permission request is pending we collapse the row to
+                         height 0 instead of unmounting, then reveal the still-running
+                         animation once it resolves — toggling `showWorkingIndicator`
+                         only swaps a class, so the element (and its CSS animation) is
+                         never torn down. -->
+                  <div
+                    class={[
+                      "flex items-center gap-2 overflow-hidden",
+                      showWorkingIndicator ? "h-7" : "h-0",
+                    ]}
+                    aria-hidden={!showWorkingIndicator}
+                  >
+                    <StreamingIndicator
+                      iconUrl={streamingIndicatorIconUrl}
+                      tint={streamingIndicatorTint}
+                      label={streamingIndicatorLabel}
+                    />
+                  </div>
+                {/if}
+                {#each chatSession.pendingPermissionRequests as request (request.id)}
+                  <Boundary name={`ACPPermissionRequest:${request.id}`}>
+                    {@const toolCallContext = toolCallForPermission(request.toolCall.toolCallId)}
+                    {#snippet failed(_error, _reset)}
+                      <div
+                        class="border-psx-border bg-psx-editor-background text-psx-foreground-secondary shadow-high dark:shadow-high-dark isolate flex max-w-full shrink-0 flex-col overflow-hidden rounded-xl border p-3 text-xs"
+                      >
+                        <span>This permission request could not be rendered.</span>
+                      </div>
+                    {/snippet}
+
+                    <PermissionRequest {request} {toolCallContext} />
+                  </Boundary>
+                {/each}
+                <AssistantLiveRegion {isTurnActive} {hasPendingPermissionRequests} />
+              {/if}
+            </div>
+          {:else if chatSession.historyReloadPending}
+            <!-- A running conversation whose history reloads when its turn
+                 ends: its live updates render here as they arrive. -->
+            <div class="h-full w-full" data-testid="history-reload-pending"></div>
+          {:else if chatSession.historyUnavailable}
+            <div class="flex h-full w-full flex-col items-center justify-center">
+              <!-- canPrompt mirrors the composer's disabled conditions below:
+                     the notice must not promise "keep prompting here" over an
+                     inert editor. -->
+              <AcpHistoryUnavailableNotice
+                onRetry={readOnlyPreview || chatSession.isSessionSetupPending
+                  ? undefined
+                  : () => void chatSession.retryHistoryUnavailable()}
+                canPrompt={!readOnlyPreview &&
+                  !noAuthenticatedAgentAvailable &&
+                  !chatSession.isReadOnly &&
+                  !chatSession.isSessionSetupPending &&
+                  !hasPendingElicitation}
+              />
+            </div>
+          {:else}
+            <div class="flex h-full w-full flex-col items-center">
+              <ChatEmptyState
+                showConversationControls={false}
+                showLeadingControls={false}
+                centeredLayout={shouldCenterComposer}
+                showHeader={false}
+                compact={isMobile}
+                showGrid={!isDesktop}
+                hero={isDesktop}
+              />
+            </div>
           {/if}
         </div>
 
@@ -2549,11 +2537,8 @@
     box-shadow: 0 0 16px -9px color-mix(in srgb, var(--psx-foreground-primary) 35%, transparent);
   }
 
-  [data-chat-transcript-viewport] {
-    --scroll-fade-height: 28px;
-  }
-
   .desktop-transcript-scroller {
+    --desktop-transcript-overflow-fade-height: 28px;
     /* The top fade is always on (also while a switch restores the scroll
        position) and stops just short of fully transparent so a hint of the
        content stays visible beneath the header. */
@@ -2563,22 +2548,22 @@
        ToolCallGroup) stops below the top fade rather than inside it, where the
        mask would erase part of it. Derived from the fade height so the two
        cannot drift apart. */
-    --acp-transcript-sticky-top: var(--scroll-fade-height);
+    --acp-transcript-sticky-top: var(--desktop-transcript-overflow-fade-height);
 
     position: relative;
     z-index: 0;
     -webkit-mask-image: linear-gradient(
       to bottom,
       var(--desktop-transcript-overflow-mask-top) 0,
-      #000 var(--scroll-fade-height),
-      #000 calc(100% - var(--scroll-fade-height)),
+      #000 var(--desktop-transcript-overflow-fade-height),
+      #000 calc(100% - var(--desktop-transcript-overflow-fade-height)),
       var(--desktop-transcript-overflow-mask-bottom) 100%
     );
     mask-image: linear-gradient(
       to bottom,
       var(--desktop-transcript-overflow-mask-top) 0,
-      #000 var(--scroll-fade-height),
-      #000 calc(100% - var(--scroll-fade-height)),
+      #000 var(--desktop-transcript-overflow-fade-height),
+      #000 calc(100% - var(--desktop-transcript-overflow-fade-height)),
       var(--desktop-transcript-overflow-mask-bottom) 100%
     );
     -webkit-mask-mode: alpha;
