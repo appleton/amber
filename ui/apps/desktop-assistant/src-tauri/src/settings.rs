@@ -115,12 +115,18 @@ pub struct DesktopSettings {
     code_font_family: String,
     #[serde(default = "default_code_font_size")]
     code_font_size: u16,
+    #[serde(default = "default_cursor_blink")]
+    editor_cursor_blink: bool,
+    #[serde(default)]
+    use_neovim: bool,
     #[serde(default = "default_terminal_font_family")]
     terminal_font_family: String,
     #[serde(default = "default_terminal_font_size")]
     terminal_font_size: u16,
     #[serde(default)]
     terminal_cursor_style: DesktopTerminalCursorStyle,
+    #[serde(default = "default_cursor_blink")]
+    terminal_cursor_blink: bool,
     #[serde(default)]
     tool_activity: DesktopToolActivity,
     #[serde(default)]
@@ -168,10 +174,13 @@ pub struct DesktopSettingsResponse {
     code_font_family: String,
     code_font_families: Vec<String>,
     code_font_size: u16,
+    editor_cursor_blink: bool,
+    use_neovim: bool,
     terminal_font_family: String,
     terminal_font_families: Vec<String>,
     terminal_font_size: u16,
     terminal_cursor_style: DesktopTerminalCursorStyle,
+    terminal_cursor_blink: bool,
     tool_activity: DesktopToolActivity,
     steer_with_enter: bool,
     window_vibrancy: bool,
@@ -296,9 +305,12 @@ impl Default for DesktopSettings {
             chat_font_size: DEFAULT_CHAT_FONT_SIZE,
             code_font_family: default_code_font_family(),
             code_font_size: DEFAULT_CODE_FONT_SIZE,
+            editor_cursor_blink: default_cursor_blink(),
+            use_neovim: false,
             terminal_font_family: default_terminal_font_family(),
             terminal_font_size: DEFAULT_TERMINAL_FONT_SIZE,
             terminal_cursor_style: DesktopTerminalCursorStyle::Block,
+            terminal_cursor_blink: default_cursor_blink(),
             tool_activity: DesktopToolActivity::Grouped,
             steer_with_enter: false,
             window_vibrancy: true,
@@ -432,6 +444,37 @@ pub async fn set_desktop_terminal_preferences(
         terminal_font_size,
         terminal_cursor_style,
     )?;
+    write_and_emit_settings(&app_handle, settings).await
+}
+
+#[tauri::command]
+pub async fn set_desktop_use_neovim(
+    app_handle: AppHandle,
+    use_neovim: bool,
+) -> Result<DesktopSettingsResponse, String> {
+    let mut settings = read_settings(&app_handle)?;
+    settings.use_neovim = use_neovim;
+    write_and_emit_settings(&app_handle, settings).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CursorBlinkTarget {
+    Editor,
+    Terminal,
+}
+
+#[tauri::command]
+pub async fn set_desktop_cursor_blink(
+    app_handle: AppHandle,
+    target: CursorBlinkTarget,
+    enabled: bool,
+) -> Result<DesktopSettingsResponse, String> {
+    let mut settings = read_settings(&app_handle)?;
+    match target {
+        CursorBlinkTarget::Editor => settings.editor_cursor_blink = enabled,
+        CursorBlinkTarget::Terminal => settings.terminal_cursor_blink = enabled,
+    }
     write_and_emit_settings(&app_handle, settings).await
 }
 
@@ -1831,10 +1874,13 @@ fn settings_response_with_openers(
         code_font_families: code_font_families_for_setting(&settings.code_font_family),
         code_font_family: settings.code_font_family,
         code_font_size: settings.code_font_size,
+        editor_cursor_blink: settings.editor_cursor_blink,
+        use_neovim: settings.use_neovim,
         terminal_font_families: code_font_families_for_setting(&settings.terminal_font_family),
         terminal_font_family: settings.terminal_font_family,
         terminal_font_size: settings.terminal_font_size,
         terminal_cursor_style: settings.terminal_cursor_style,
+        terminal_cursor_blink: settings.terminal_cursor_blink,
         tool_activity: settings.tool_activity,
         steer_with_enter: settings.steer_with_enter,
         window_vibrancy: settings.window_vibrancy,
@@ -1914,6 +1960,10 @@ fn default_terminal_font_family() -> String {
 
 fn default_terminal_font_size() -> u16 {
     DEFAULT_TERMINAL_FONT_SIZE
+}
+
+fn default_cursor_blink() -> bool {
+    true
 }
 
 fn default_window_vibrancy() -> bool {
@@ -3001,6 +3051,7 @@ mod tests {
 
         assert_eq!(settings.code_font_family, DEFAULT_CODE_FONT_FAMILY);
         assert_eq!(settings.code_font_size, DEFAULT_CODE_FONT_SIZE);
+        assert!(settings.editor_cursor_blink);
     }
 
     #[test]
@@ -3010,6 +3061,7 @@ mod tests {
         assert_eq!(settings.terminal_font_family, DEFAULT_TERMINAL_FONT_FAMILY);
         assert_eq!(settings.terminal_font_family, settings.code_font_family);
         assert_eq!(settings.terminal_font_size, DEFAULT_TERMINAL_FONT_SIZE);
+        assert!(settings.terminal_cursor_blink);
         assert_eq!(
             settings.terminal_cursor_style,
             DesktopTerminalCursorStyle::Block

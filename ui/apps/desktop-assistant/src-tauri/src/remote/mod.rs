@@ -508,6 +508,8 @@ pub fn allowed_command(cmd: &str) -> bool {
             | "set_desktop_theme_preference"
             | "set_desktop_chat_preferences"
             | "set_desktop_code_preferences"
+            | "set_desktop_use_neovim"
+            | "set_desktop_cursor_blink"
             | "set_desktop_terminal_preferences"
             | "set_desktop_tool_activity"
             | "set_desktop_steer_with_enter"

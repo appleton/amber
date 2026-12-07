@@ -85,6 +85,7 @@ use_repo(
     "com_github_hashicorp_golang_lru_v2",
     "com_github_mattn_go_sqlite3",
     "com_github_mitchellh_mapstructure",
+    "com_github_neovim_go_client",
     "com_github_pkg_errors",
     "com_github_sahilm_fuzzy",
     "com_github_samber_lo",

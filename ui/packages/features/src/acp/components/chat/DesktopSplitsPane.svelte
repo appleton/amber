@@ -302,7 +302,11 @@
       const targetEntry = splitsCache.entryForController(controller);
       if (targetEntry) {
         const edit = targetEntry.fileEdits?.get(tab.id);
-        if (edit && (edit.draft || edit.pendingSave) && !approvedFileCloses.has(tab.id)) {
+        if (
+          edit &&
+          (edit.draft || edit.pendingSave || (edit.neovimID && edit.confirmClose)) &&
+          !approvedFileCloses.has(tab.id)
+        ) {
           confirmFileTabClose(targetEntry, tab.id, edit);
           return false;
         }
@@ -361,6 +365,7 @@
         void deleteTerminal(descriptor.terminalId);
       }
       if (descriptor?.kind === "file") {
+        targetEntry.fileEdits?.get(tabId)?.closeBackend?.();
         targetEntry.fileEdits?.delete(tabId);
         removeDesktopFileViewOrder(tabId);
       }
@@ -2484,7 +2489,8 @@
     if (edit && (edit.pendingSave || pendingFileCloses.has(edit))) return false;
 
     // Keep a file's draft in the source tab until its destination exists.
-    if (!edit?.draft && !sourceCtrl.closeTab(tabId, sourcePaneId)) return false;
+    const preserveEdit = edit?.draft || edit?.neovimID;
+    if (!preserveEdit && !sourceCtrl.closeTab(tabId, sourcePaneId)) return false;
 
     // Make the target surface visible
     if (targetSurface === "rightSidebar") {
@@ -2506,9 +2512,10 @@
     );
 
     if (newTabId) {
-      if (edit?.draft) {
+      if (edit && preserveEdit) {
         targetEntry.fileEdits?.set(newTabId, edit);
-        targetCtrl.updateTab(newTabId, { isDirty: true });
+        targetEntry.fileEdits?.delete(tabId);
+        targetCtrl.updateTab(newTabId, { isDirty: Boolean(edit.draft) });
         closeApprovedFileTab(sourceCtrl, tabId);
       }
       targetCtrl.selectTab(newTabId);
@@ -3133,7 +3140,11 @@
     if (allDesktopTabIds(currentEntry).length <= 1) {
       const selected = controller.focusedPaneId && controller.selectedTab(controller.focusedPaneId);
       const edit = selected ? currentEntry.fileEdits?.get(selected.id) : undefined;
-      if (selected && edit && (edit.draft || edit.pendingSave)) {
+      if (
+        selected &&
+        edit &&
+        (edit.draft || edit.pendingSave || (edit.neovimID && edit.confirmClose))
+      ) {
         confirmFileTabClose(currentEntry, selected.id, edit, true);
       } else {
         requestDesktopWindowClose();
@@ -4396,6 +4407,10 @@
           editSession={fileEditSession(targetEntry, tabId)}
           onDirtyChange={(isDirty) =>
             controllerForTab(targetEntry, tabId)?.updateTab(tabId, { isDirty })}
+          onNeovimExit={() => {
+            const controller = controllerForTab(targetEntry, tabId);
+            if (controller) closeApprovedFileTab(controller, tabId);
+          }}
           onFileContextChange={(file) => handleDesktopFileContextChange(tabId, file)}
         />
       {:else}

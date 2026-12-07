@@ -1,0 +1,138 @@
+local channel, path = ...
+local buf = vim.api.nvim_get_current_buf()
+local uv = vim.uv or vim.loop
+local function identity()
+  local stat = uv.fs_stat(path)
+  return stat and { stat.dev, stat.ino, stat.size, stat.mtime.sec, stat.mtime.nsec }
+end
+local last_write = identity()
+if last_write and last_write[3] == 0 then
+  vim.bo[buf].endofline = false
+end
+
+local last_tick, last_eol, last_format
+local cursor_option, cursor_shapes, cursor_default
+local function cursor_style(mode)
+  local option = vim.o.guicursor
+  if option == "" then return "block" end
+  if option ~= cursor_option then
+    cursor_option, cursor_shapes, cursor_default = option, {}, "block"
+    for rule in option:lower():gmatch("[^,]+") do
+      local modes, styles = rule:match("^([^:]+):(.+)$")
+      for style in (styles or ""):gmatch("[^-]+") do
+        if style == "block" or style:match("^ver%d+$") or style:match("^hor%d+$") then
+          for target in modes:gmatch("[^-]+") do
+            if target == "a" then
+              cursor_shapes, cursor_default = {}, style
+            else
+              cursor_shapes[target] = style
+            end
+          end
+        end
+      end
+    end
+  end
+
+  local key = mode:sub(1, 1)
+  if key == "v" or key == "V" or key == "\22" or key == "s" or key == "S" or key == "\19" then
+    if vim.o.selection == "exclusive" and cursor_shapes.ve then return cursor_shapes.ve end
+    key = "v"
+  elseif key == "R" then
+    key = "r"
+  elseif mode:sub(1, 2) == "no" then
+    key = "o"
+  elseif mode:sub(1, 2) == "cr" then
+    key = "cr"
+  elseif key ~= "i" and key ~= "c" and key ~= "t" then
+    key = "n"
+  end
+  return cursor_shapes[key] or cursor_default
+end
+
+local function snapshot(full)
+  local win = vim.api.nvim_get_current_win()
+  if vim.api.nvim_win_get_buf(win) ~= buf then
+    return { error = "Neovim switched buffers. Return to the file in Neovim or reopen the tab." }
+  end
+  local cursor = vim.api.nvim_win_get_cursor(win)
+  local mode = vim.api.nvim_get_mode().mode
+  local tick, eol, format = vim.b[buf].changedtick, vim.bo[buf].endofline, vim.bo[buf].fileformat
+  local contents
+  if full or tick ~= last_tick or eol ~= last_eol or format ~= last_format then
+    local separator = ({ dos = "\r\n", mac = "\r" })[format] or "\n"
+    contents = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, true), separator)
+    if eol then contents = contents .. separator end
+    if vim.bo[buf].bomb then contents = "\239\187\191" .. contents end
+    last_tick, last_eol, last_format = tick, eol, format
+  end
+
+  local anchor
+  if mode == "v" or mode == "V" or mode == "\22" then
+    local pos = vim.fn.getpos("v")
+    anchor = { line = pos[2], byte = pos[3] - 1 }
+  end
+  return {
+    contents = contents,
+    modified = vim.bo[buf].modified,
+    number = vim.wo[win].number,
+    relative = vim.wo[win].relativenumber,
+    cursor = { line = cursor[1], byte = cursor[2] },
+    cursor_style = cursor_style(mode),
+    anchor = anchor,
+    mode = mode,
+    command_line = mode:sub(1, 1) == "c" and (vim.fn.getcmdtype() .. vim.fn.getcmdline()) or "",
+  }
+end
+
+local scheduled = false
+local function notify()
+  if scheduled then return end
+  scheduled = true
+  vim.schedule(function()
+    scheduled = false
+    vim.rpcnotify(channel, "camber_editor_state", snapshot())
+  end)
+end
+local group = vim.api.nvim_create_augroup("CamberEditor", { clear = true })
+vim.api.nvim_create_autocmd({
+  "CursorMoved", "CursorMovedI", "TextChanged", "TextChangedI", "TextChangedP",
+  "ModeChanged", "OptionSet", "WinEnter", "BufEnter", "CmdlineChanged", "CmdlineLeave",
+}, { group = group, callback = notify })
+vim.on_key(notify, vim.api.nvim_create_namespace("CamberEditor"))
+vim.api.nvim_create_autocmd("BufWritePre", {
+  group = group,
+  buffer = buf,
+  callback = function()
+    if not vim.deep_equal(last_write, identity()) then
+      error("This file changed on disk. Reopen it to load the latest version.", 0)
+    end
+  end,
+})
+vim.api.nvim_create_autocmd("BufWritePost", {
+  group = group,
+  buffer = buf,
+  callback = function()
+    last_write = identity()
+    notify()
+  end,
+})
+vim.api.nvim_create_autocmd("VimLeavePre", {
+  group = group,
+  callback = function()
+    -- A scheduled notification can be lost when the process exits immediately after :wq.
+    vim.rpcrequest(channel, "camber_editor_exit", snapshot(true))
+  end,
+})
+
+_G.camber_editor_save = function()
+  local ok, err = pcall(function()
+    if vim.api.nvim_get_current_buf() ~= buf then
+      error("Neovim is no longer editing this file.", 0)
+    end
+    vim.cmd.write()
+  end)
+  vim.rpcnotify(channel, "camber_editor_state", snapshot())
+  vim.rpcnotify(channel, "camber_editor_saved", ok and "" or tostring(err))
+end
+
+return snapshot()

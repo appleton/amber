@@ -217,6 +217,10 @@ function applyDesktopFontPreferences(settings: DesktopSettings): void {
     "--psx-terminal-cursor-style",
     settings.terminalCursorStyle,
   );
+  document.documentElement.style.setProperty(
+    "--psx-terminal-cursor-blink",
+    settings.terminalCursorBlink === false ? "off" : "on",
+  );
   // The code font preference drives the editor font variables, which
   // vscode.css forwards as --psx-font-mono / --psx-editor-font-size to every
   // code surface (diff view, chat code blocks). The file viewer receives the

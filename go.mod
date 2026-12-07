@@ -29,6 +29,7 @@ require (
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/mattn/go-sqlite3 v1.14.28
 	github.com/muesli/termenv v0.16.0 // indirect
+	github.com/neovim/go-client v1.2.1
 	github.com/pkg/errors v0.9.1
 	github.com/samber/lo v1.52.0
 	github.com/spf13/afero v1.15.0

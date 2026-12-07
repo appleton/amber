@@ -1,0 +1,105 @@
+package neovim
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/appleton/camber/pkg/camber-helper/methods"
+)
+
+func TestSessionEditsAndMirrorsWindowOptions(t *testing.T) {
+	if _, err := Executable(); err != nil {
+		t.Skip("nvim is not installed")
+	}
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	t.Setenv("XDG_DATA_HOME", root)
+	t.Setenv("XDG_CACHE_HOME", root)
+	t.Setenv("XDG_STATE_HOME", root)
+	t.Setenv("NVIM_APPNAME", "camber-test")
+	t.Setenv("VIMINIT", "")
+	t.Setenv("EXINIT", "")
+	config := filepath.Join(root, "camber-test")
+	require.NoError(t, os.Mkdir(config, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(config, "init.lua"), []byte(`
+vim.o.number = true
+vim.o.relativenumber = true
+vim.o.guicursor = "n-v:block,i:ver30,r:hor25"
+`), 0600))
+	path := filepath.Join(root, "example.txt")
+	require.NoError(t, os.WriteFile(path, []byte("first\nsecond\n"), 0600))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	manager := NewManager()
+	t.Cleanup(manager.CloseAll)
+	opened, err := manager.Open(ctx, methods.NeovimOpenParams{Path: path})
+	require.NoError(t, err)
+	require.NotNil(t, opened.State.Contents)
+	assert.Equal(t, "first\nsecond\n", *opened.State.Contents)
+	assert.True(t, opened.State.Number)
+	assert.True(t, opened.State.Relative)
+	assert.Equal(t, "block", opened.State.CursorStyle)
+
+	state := opened.State
+	wait := func(predicate func(methods.NeovimSnapshot) bool) {
+		t.Helper()
+		for !predicate(state) {
+			next, err := manager.Watch(ctx, methods.NeovimWatchParams{ID: opened.ID, Revision: state.Revision})
+			require.NoError(t, err)
+			require.NotNil(t, next)
+			state = *next
+		}
+	}
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "jI"}))
+	wait(func(s methods.NeovimSnapshot) bool { return s.Mode == "i" })
+	assert.Equal(t, "ver30", state.CursorStyle)
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "alpha <Esc>"}))
+	wait(func(s methods.NeovimSnapshot) bool {
+		return s.Modified && s.Mode == "n" && s.Contents != nil && *s.Contents == "first\nalpha second\n"
+	})
+	assert.Equal(t, 2, state.Cursor.Line)
+	assert.Equal(t, "block", state.CursorStyle)
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "R"}))
+	wait(func(s methods.NeovimSnapshot) bool { return s.Mode == "R" })
+	assert.Equal(t, "hor25", state.CursorStyle)
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "<Esc>"}))
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: ":set nonumber<CR>"}))
+	wait(func(s methods.NeovimSnapshot) bool { return !s.Number && s.Relative })
+
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "save"}))
+	wait(func(s methods.NeovimSnapshot) bool { return !s.Modified })
+	file, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "first\nalpha second\n", string(file))
+	require.NoError(t, os.WriteFile(path, []byte("external\n"), 0600))
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "dd"}))
+	wait(func(s methods.NeovimSnapshot) bool { return s.Modified })
+	require.ErrorContains(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "save"}), "changed on disk")
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: ":q!<CR>"}))
+	wait(func(s methods.NeovimSnapshot) bool { return s.Exited })
+	assert.Empty(t, state.Error)
+	file, err = os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "external\n", string(file))
+	manager.Close(opened.ID)
+
+	opened, err = manager.Open(ctx, methods.NeovimOpenParams{Path: path})
+	require.NoError(t, err)
+	state = opened.State
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "Iupdated <Esc>:wq<CR>"}))
+	wait(func(s methods.NeovimSnapshot) bool { return s.Exited })
+	assert.Empty(t, state.Error)
+	assert.False(t, state.Modified)
+	require.NotNil(t, state.Contents)
+	assert.Equal(t, "updated external\n", *state.Contents)
+	file, err = os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "updated external\n", string(file))
+}

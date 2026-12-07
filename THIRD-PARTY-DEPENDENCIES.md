@@ -3,9 +3,9 @@
 Generated from the patched Syft SBOM and evaluated by Grant against `grant.yaml`.
 
 - Grant result: `compliant`
-- SBOM package records: `1916`
-- Grant packages evaluated: `1712`
-- Allowed: `1712`
+- SBOM package records: `1917`
+- Grant packages evaluated: `1713`
+- Allowed: `1713`
 - Denied: `0`
 - Ignored: `0`
 - Unlicensed: `0`
@@ -63,6 +63,7 @@ The table preserves every unique ecosystem, package, and version record from the
 | go-module | github.com/mattn/go-sqlite3 | v1.14.28 | MIT |
 | go-module | github.com/mitchellh/mapstructure | v1.5.0 | MIT |
 | go-module | github.com/muesli/termenv | v0.16.0 | MIT |
+| go-module | github.com/neovim/go-client | v1.2.1 | Apache-2.0 |
 | go-module | github.com/onsi/gomega | v1.38.2 | MIT |
 | go-module | github.com/petermattis/goid | v0.0.0-20240813172612-4fcff4a6cae7 | Apache-2.0 |
 | go-module | github.com/pjbgf/sha1cd | v0.6.0 | Apache-2.0 |

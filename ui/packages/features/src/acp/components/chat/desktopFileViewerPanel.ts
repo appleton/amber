@@ -4,6 +4,8 @@ export interface DesktopFileEditSession {
   draft?: { original: string; contents: string };
   pendingSave?: Promise<boolean>;
   confirmClose?: () => Promise<boolean>;
+  neovimID?: string;
+  closeBackend?: () => void;
 }
 
 export interface DesktopFileViewerPanelProps {
@@ -17,5 +19,6 @@ export interface DesktopFileViewerPanelProps {
   initialCodeFontSize?: number;
   editSession: DesktopFileEditSession;
   onDirtyChange: (dirty: boolean) => void;
+  onNeovimExit: () => void;
   onFileContextChange?: (file: AttachedFile) => void;
 }

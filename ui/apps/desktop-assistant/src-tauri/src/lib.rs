@@ -220,6 +220,8 @@ pub fn run() {
                 settings::set_desktop_theme_preference,
                 settings::set_desktop_chat_preferences,
                 settings::set_desktop_code_preferences,
+                settings::set_desktop_use_neovim,
+                settings::set_desktop_cursor_blink,
                 settings::set_desktop_terminal_preferences,
                 settings::set_desktop_tool_activity,
                 settings::set_desktop_steer_with_enter,

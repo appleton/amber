@@ -114,10 +114,13 @@ export interface DesktopSettings {
   codeFontFamily: string;
   codeFontFamilies: string[];
   codeFontSize: number;
+  editorCursorBlink: boolean;
+  useNeovim?: boolean;
   terminalFontFamily: string;
   terminalFontFamilies: string[];
   terminalFontSize: number;
   terminalCursorStyle: DesktopTerminalCursorStyle;
+  terminalCursorBlink: boolean;
   toolActivity: DesktopToolActivity;
   steerWithEnter: boolean;
   windowVibrancy: boolean;
@@ -691,6 +694,17 @@ export class DesktopHost {
     codeFontSize: number,
   ): Promise<DesktopSettings> {
     return await setDesktopCodePreferences(codeFontFamily, codeFontSize);
+  }
+
+  async setDesktopUseNeovim(useNeovim: boolean): Promise<DesktopSettings> {
+    return await invoke("set_desktop_use_neovim", { useNeovim });
+  }
+
+  async setDesktopCursorBlink(
+    target: "editor" | "terminal",
+    enabled: boolean,
+  ): Promise<DesktopSettings> {
+    return await invoke("set_desktop_cursor_blink", { target, enabled });
   }
 
   async setDesktopTerminalPreferences(

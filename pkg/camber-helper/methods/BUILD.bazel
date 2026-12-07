@@ -21,6 +21,7 @@ go_library(
         "conversation_v2.go",
         "conversation_validation.go",
         "doc.go",
+        "editor.go",
         "elicitation.go",
         "environment.go",
         "error_codes.go",
