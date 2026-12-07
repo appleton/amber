@@ -1,4 +1,4 @@
-local channel, path = ...
+local channel, path, max_file_bytes = ...
 local buf = vim.api.nvim_get_current_buf()
 local uv = vim.uv or vim.loop
 local function identity()
@@ -11,7 +11,8 @@ if last_write and last_write[3] == 0 then
   vim.bo[buf].endofline = false
 end
 
-local last_tick, last_eol, last_format
+local last_tick, last_eol, last_format, last_clean_contents
+local saved_contents
 local last_errmsg = vim.v.errmsg
 local command_error, pending_write_error
 local error_sequence = 0
@@ -69,13 +70,18 @@ local function snapshot(full)
     command_error = { sequence = error_sequence, message = message }
   end
   local tick, eol, format = vim.b[buf].changedtick, vim.bo[buf].endofline, vim.bo[buf].fileformat
+  local modified = vim.bo[buf].modified
+  local clean_contents = not modified and saved_contents or nil
   local contents
-  if full or tick ~= last_tick or eol ~= last_eol or format ~= last_format then
-    local separator = ({ dos = "\r\n", mac = "\r" })[format] or "\n"
-    contents = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, true), separator)
-    if eol then contents = contents .. separator end
-    if vim.bo[buf].bomb then contents = "\239\187\191" .. contents end
-    last_tick, last_eol, last_format = tick, eol, format
+  if full or tick ~= last_tick or eol ~= last_eol or format ~= last_format or clean_contents ~= last_clean_contents then
+    contents = clean_contents
+    if not contents then
+      local separator = ({ dos = "\r\n", mac = "\r" })[format] or "\n"
+      contents = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, true), separator)
+      if eol then contents = contents .. separator end
+      if vim.bo[buf].bomb then contents = "\239\187\191" .. contents end
+    end
+    last_tick, last_eol, last_format, last_clean_contents = tick, eol, format, clean_contents
   end
 
   local anchor
@@ -85,7 +91,7 @@ local function snapshot(full)
   end
   return {
     contents = contents,
-    modified = vim.bo[buf].modified,
+    modified = modified,
     number = vim.wo[win].number,
     relative = vim.wo[win].relativenumber,
     cursor = { line = cursor[1], byte = cursor[2] },
@@ -128,8 +134,20 @@ vim.api.nvim_create_autocmd("BufWritePre", {
 vim.api.nvim_create_autocmd("BufWritePost", {
   group = group,
   buffer = buf,
-  callback = function()
+  callback = function(event)
+    local written = uv.fs_realpath(event.file)
+    if not written or written ~= uv.fs_realpath(path) then return end
     last_write = identity()
+    -- A clean buffer should mirror what Neovim wrote, including a final
+    -- newline added by 'fixendofline' without changing 'endofline'.
+    saved_contents = nil
+    if last_write and last_write[3] <= max_file_bytes then
+      local fd = uv.fs_open(path, "r", 0)
+      if fd then
+        saved_contents = uv.fs_read(fd, max_file_bytes + 1, 0)
+        uv.fs_close(fd)
+      end
+    end
     notify()
   end,
 })
@@ -141,15 +159,20 @@ vim.api.nvim_create_autocmd("VimLeavePre", {
   end,
 })
 
-_G.camber_editor_save = function()
-  local ok, err = pcall(function()
-    if vim.api.nvim_get_current_buf() ~= buf then
-      error("Neovim is no longer editing this file.", 0)
-    end
-    vim.cmd.write()
-  end)
+_G.camber_editor_command = function(action, deadline_ms)
+  local seconds, microseconds = uv.gettimeofday()
+  -- A deferred RPC can arrive after the user has already seen a timeout.
+  if seconds * 1000 + microseconds / 1000 >= deadline_ms then
+    return "The Neovim command timed out."
+  end
+  if vim.api.nvim_get_current_buf() ~= buf then
+    return "Neovim is no longer editing this file."
+  end
+  local command = ({ save = vim.cmd.write, undo = vim.cmd.undo, redo = vim.cmd.redo })[action]
+  if not command then return "Unknown Neovim command." end
+  local ok, err = pcall(command)
   vim.rpcnotify(channel, "camber_editor_state", snapshot())
-  vim.rpcnotify(channel, "camber_editor_saved", ok and "" or tostring(err))
+  return ok and "" or tostring(err)
 end
 
 return snapshot()

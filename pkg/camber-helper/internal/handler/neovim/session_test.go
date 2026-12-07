@@ -79,6 +79,34 @@ vim.o.guicursor = "n-v:block,i:ver30,r:hor25"
 	file, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "first\nalpha second\n", string(file))
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "undo"}))
+	wait(func(s methods.NeovimSnapshot) bool {
+		return s.Modified && s.Contents != nil && *s.Contents == "first\nsecond\n"
+	})
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "redo"}))
+	wait(func(s methods.NeovimSnapshot) bool { return !s.Modified })
+
+	// A pending character command must never consume a save or history action as keys.
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "f"}))
+	session, err := manager.get(opened.ID)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		mode, err := session.client.Mode()
+		return err == nil && mode.Blocking
+	}, time.Second, 10*time.Millisecond)
+	for _, action := range []string{"save", "undo", "redo"} {
+		require.ErrorContains(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: action}), "finish or cancel")
+	}
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "s"}))
+	require.Eventually(t, func() bool {
+		mode, err := session.client.Mode()
+		return err == nil && !mode.Blocking
+	}, time.Second, 10*time.Millisecond)
+	snapshot := session.snapshot(0)
+	assert.False(t, snapshot.Modified)
+	require.NotNil(t, snapshot.Contents)
+	assert.Equal(t, "first\nalpha second\n", *snapshot.Contents)
+
 	require.NoError(t, os.WriteFile(path, []byte("external\n"), 0600))
 	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "dd"}))
 	wait(func(s methods.NeovimSnapshot) bool { return s.Modified })
@@ -117,4 +145,25 @@ vim.o.guicursor = "n-v:block,i:ver30,r:hor25"
 	file, err = os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "updated external\n", string(file))
+	manager.Close(opened.ID)
+
+	// Both an empty file and a nonempty file without EOL get a separator on write.
+	for _, original := range []string{"", "hello"} {
+		require.NoError(t, os.WriteFile(path, []byte(original), 0600))
+		opened, err = manager.Open(ctx, methods.NeovimOpenParams{Path: path})
+		require.NoError(t, err)
+		state = opened.State
+		require.NotNil(t, state.Contents)
+		assert.Equal(t, original, *state.Contents)
+		require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "A!<Esc>"}))
+		wait(func(s methods.NeovimSnapshot) bool { return s.Mode == "n" && s.Modified })
+		require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "save"}))
+		wait(func(s methods.NeovimSnapshot) bool {
+			return !s.Modified && s.Contents != nil && *s.Contents == original+"!\n"
+		})
+		file, err = os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Equal(t, string(file), *state.Contents)
+		manager.Close(opened.ID)
+	}
 }

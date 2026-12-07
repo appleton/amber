@@ -443,6 +443,16 @@ pub async fn install_staged_desktop_update(
         },
     };
 
+    // Prompt before unlinking the running bundle. A cancelled restart leaves
+    // the verified update available for the next attempt.
+    let _exit = match crate::app_exit::confirm(&app_handle).await {
+        Ok(Some(exit)) => exit,
+        result => {
+            *slot = Some(staged);
+            return result.map(|_| ());
+        }
+    };
+
     // Unpacking the archive over /Applications is blocking filesystem work.
     let installed = async_runtime::spawn_blocking(move || {
         let result = staged.update.install(&bytes).map_err(|err| err.to_string());

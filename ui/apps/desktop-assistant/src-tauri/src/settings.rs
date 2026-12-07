@@ -806,26 +806,35 @@ fn write_existing_text_file(path: &str, original: &str, contents: &str) -> Resul
 
         if opened.nlink() == 1 {
             let directory = path.parent().ok_or("File has no parent directory.")?;
-            let mut temp =
-                tempfile::NamedTempFile::new_in(directory).map_err(|err| err.to_string())?;
-            // Copy permissions, ACLs, and extended attributes before writing the new data.
-            let copied = unsafe {
-                libc::fcopyfile(
-                    existing.as_raw_fd(),
-                    temp.as_raw_fd(),
-                    std::ptr::null_mut(),
-                    libc::COPYFILE_METADATA,
-                )
-            };
-            if copied == 0 {
-                temp.write_all(contents.as_bytes())
-                    .and_then(|()| temp.as_file().sync_all())
-                    .map_err(|err| err.to_string())?;
-                verify_original()?;
-                if fs::metadata(&path).map_err(|err| err.to_string())?.nlink() == 1 {
-                    temp.persist(&path).map_err(|err| err.to_string())?;
-                    return Ok(());
+            match tempfile::NamedTempFile::new_in(directory) {
+                Ok(mut temp) => {
+                    // Copy permissions, ACLs, and extended attributes before writing new data.
+                    let copied = unsafe {
+                        libc::fcopyfile(
+                            existing.as_raw_fd(),
+                            temp.as_raw_fd(),
+                            std::ptr::null_mut(),
+                            libc::COPYFILE_METADATA,
+                        )
+                    };
+                    if copied == 0 {
+                        temp.write_all(contents.as_bytes())
+                            .and_then(|()| temp.as_file().sync_all())
+                            .map_err(|err| err.to_string())?;
+                        verify_original()?;
+                        if fs::metadata(&path).map_err(|err| err.to_string())?.nlink() == 1 {
+                            match temp.persist(&path) {
+                                Ok(_) => return Ok(()),
+                                Err(error) if error.error.kind() == ErrorKind::PermissionDenied => {
+                                }
+                                Err(error) => return Err(error.to_string()),
+                            }
+                        }
+                    }
                 }
+                // The directory may prohibit creating a new file while the existing file is writable.
+                Err(error) if error.kind() == ErrorKind::PermissionDenied => {}
+                Err(error) => return Err(error.to_string()),
             }
             // Keep the original inode on filesystems where metadata cannot be copied.
         }
@@ -3039,6 +3048,23 @@ mod tests {
         write_existing_text_file(path.to_str().unwrap(), "before longer", "after").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "after");
         assert_eq!(fs::read_to_string(&link).unwrap(), "after");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn write_text_file_in_read_only_directory() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("example.txt");
+        fs::write(&path, "before").unwrap();
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o500)).unwrap();
+
+        let saved = write_existing_text_file(path.to_str().unwrap(), "before", "after");
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+
+        saved.unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "after");
     }
 
     #[cfg(target_os = "macos")]

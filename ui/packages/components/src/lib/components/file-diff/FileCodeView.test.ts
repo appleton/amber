@@ -171,4 +171,35 @@ describe("FileCodeView", () => {
       behavior: "instant",
     });
   });
+
+  it("forwards final composition text once even when WebKit also emits beforeinput", async () => {
+    const onPaste = vi.fn();
+    render(FileCodeView, {
+      props: {
+        content: "",
+        filename: "file.txt",
+        editing: true,
+        externalEditor: {
+          contents: "",
+          cursorLine: 1,
+          number: true,
+          relative: false,
+          selections: [],
+          onKeyDown: vi.fn(),
+          onPaste,
+          onPickCursor: vi.fn(),
+        },
+      },
+    });
+    await waitFor(() => expect(pierreMocks.setup).toHaveBeenCalled());
+    const [root] = pierreMocks.setup.mock.lastCall as [HTMLElement];
+    root.dispatchEvent(
+      new InputEvent("beforeinput", { inputType: "insertCompositionText", data: "e" }),
+    );
+    root.dispatchEvent(
+      new InputEvent("beforeinput", { inputType: "insertFromComposition", data: "é" }),
+    );
+    root.dispatchEvent(new CompositionEvent("compositionend", { data: "é" }));
+    expect(onPaste.mock.calls).toEqual([["é"]]);
+  });
 });

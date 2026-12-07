@@ -47,7 +47,7 @@ type NeovimWatchParams struct {
 
 type NeovimActionParams struct {
 	ID     string          `json:"id"`
-	Action string          `json:"action" enum:"input,paste,cursor,save"`
+	Action string          `json:"action" enum:"input,paste,cursor,save,undo,redo"`
 	Text   string          `json:"text,omitempty" maxLength:"5242880"`
 	Cursor *NeovimPosition `json:"cursor,omitempty"`
 }

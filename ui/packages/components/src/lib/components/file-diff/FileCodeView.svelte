@@ -452,8 +452,15 @@
       if (!externalEditor) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (event.data && event.inputType !== "insertCompositionText")
+      // Forward the composition's final text only from compositionend.
+      if (
+        event.data &&
+        !event.isComposing &&
+        event.inputType !== "insertCompositionText" &&
+        event.inputType !== "insertFromComposition"
+      ) {
         externalEditor.onPaste(event.data);
+      }
     };
     const paste = (event: ClipboardEvent) => {
       if (!externalEditor) return;

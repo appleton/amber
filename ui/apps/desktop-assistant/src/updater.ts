@@ -1,10 +1,10 @@
-import { relaunch } from "@tauri-apps/plugin-process";
 import { get, writable } from "svelte/store";
 
 import {
   checkAndStageDesktopUpdate,
   desktopBundleReplaced,
   installStagedDesktopUpdate,
+  restartDesktop,
   type DesktopUpdateInfo,
 } from "./rpc/host";
 
@@ -105,7 +105,7 @@ export async function applyDownloadedUpdate(): Promise<void> {
   // Nothing is ever staged in dev (the Rust command no-ops on unstamped local
   // builds), so the mocked pill below just restarts, as it always has.
   if (get(updaterStatus).kind === "replaced" || import.meta.env.DEV) {
-    await relaunch();
+    await restartDesktop();
     return;
   }
   await installStagedDesktopUpdate();

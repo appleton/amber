@@ -14,4 +14,6 @@ export const NeovimActionParamsAction = {
   paste: "paste",
   cursor: "cursor",
   save: "save",
+  undo: "undo",
+  redo: "redo",
 } as const;

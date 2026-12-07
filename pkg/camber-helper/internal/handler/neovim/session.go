@@ -23,6 +23,7 @@ import (
 )
 
 const maxFileBytes = 5 << 20
+const commandTimeout = 3 * time.Second
 
 //go:embed session.lua
 var bootstrap string
@@ -78,7 +79,7 @@ func (m *Manager) Open(ctx context.Context, params methods.NeovimOpenParams) (me
 
 	s := &session{
 		client: client, cancel: cancel, changed: make(chan struct{}),
-		done: make(chan struct{}), saved: make(chan string, 1),
+		done: make(chan struct{}),
 	}
 	go func() {
 		_ = client.Serve()
@@ -89,16 +90,12 @@ func (m *Manager) Open(ctx context.Context, params methods.NeovimOpenParams) (me
 		s.close()
 		return methods.NeovimOpenOutput{}, err
 	}
-	if err := client.RegisterHandler("camber_editor_saved", s.saveResult); err != nil {
-		s.close()
-		return methods.NeovimOpenOutput{}, err
-	}
 	if err := client.RegisterHandler("camber_editor_exit", s.prepareExit); err != nil {
 		s.close()
 		return methods.NeovimOpenOutput{}, err
 	}
 	var state methods.NeovimSnapshot
-	if err := client.ExecLua(bootstrap, &state, client.ChannelID(), params.Path); err != nil {
+	if err := client.ExecLua(bootstrap, &state, client.ChannelID(), params.Path, maxFileBytes); err != nil {
 		s.close()
 		return methods.NeovimOpenOutput{}, fmt.Errorf("start Neovim editor: %w", err)
 	}
@@ -195,34 +192,8 @@ func (m *Manager) Action(ctx context.Context, params methods.NeovimActionParams)
 		return runRPC(ctx, func() error {
 			return s.client.SetWindowCursor(0, [2]int{params.Cursor.Line, params.Cursor.Byte})
 		})
-	case "save":
-		if strings.HasPrefix(s.snapshot(0).Mode, "c") {
-			return errors.New("finish or cancel the Neovim command line before saving")
-		}
-		if s.saving {
-			select {
-			case <-s.saved:
-				s.saving = false
-			default:
-				return errors.New("neovim is still processing the previous save")
-			}
-		}
-		if _, err := s.client.Input("<Cmd>lua camber_editor_save()<CR>"); err != nil {
-			return err
-		}
-		s.saving = true
-		select {
-		case message := <-s.saved:
-			s.saving = false
-			if message != "" {
-				return errors.New(message)
-			}
-			return nil
-		case <-s.done:
-			return errors.New("neovim exited while saving")
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	case "save", "undo", "redo":
+		return s.command(ctx, params.Action)
 	default:
 		return errors.New("unknown editor action")
 	}
@@ -253,12 +224,10 @@ type session struct {
 	client  *nvim.Nvim
 	cancel  context.CancelFunc
 	done    chan struct{}
-	saved   chan string
 	reaped  sync.Once
 	waitErr error
 
 	actions   sync.Mutex
-	saving    bool
 	mu        sync.Mutex
 	state     methods.NeovimSnapshot
 	exitState *methods.NeovimSnapshot
@@ -302,11 +271,27 @@ func (s *session) finish(err error) {
 	s.updateLocked(state)
 }
 
-func (s *session) saveResult(message string) {
-	select {
-	case s.saved <- message:
-	default:
-	}
+func (s *session) command(ctx context.Context, action string) error {
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	return runRPC(ctx, func() error {
+		mode, err := s.client.Mode()
+		if err != nil {
+			return err
+		}
+		if mode.Blocking || strings.HasPrefix(mode.Mode, "c") {
+			return errors.New("finish or cancel the current Neovim command first")
+		}
+		var message string
+		if err := s.client.ExecLua("return camber_editor_command(...)", &message, action, deadline.UnixMilli()); err != nil {
+			return err
+		}
+		if message != "" {
+			return errors.New(message)
+		}
+		return nil
+	})
 }
 
 func (s *session) update(state methods.NeovimSnapshot) {

@@ -552,7 +552,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
 
   void shellWindow.listen(DESKTOP_CLOSE_TAB_EVENT, () => {
     if (!dispatchDesktopCommand(DESKTOP_CLOSE_TAB_EVENT)) {
-      void currentWindow.close();
+      void requestWindowClose();
     }
   });
 
@@ -608,22 +608,29 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     if (!isRemote) void runManualUpdateCheck(desktopHost);
   });
 
+  let fileEditDecision: Promise<boolean> | undefined;
+  function confirmFileEdits() {
+    if (fileEditDecision) return fileEditDecision;
+    let decision = Promise.resolve(true);
+    window.dispatchEvent(
+      new CustomEvent<DesktopConfirmWindowCloseDetail>(DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT, {
+        detail: {
+          confirm(confirmation) {
+            decision = confirmation;
+          },
+        },
+      }),
+    );
+    fileEditDecision = decision.finally(() => (fileEditDecision = undefined));
+    return fileEditDecision;
+  }
+
   let windowClosePending = false;
   async function requestWindowClose() {
     if (windowClosePending) return;
     windowClosePending = true;
     try {
-      let decision = Promise.resolve(true);
-      window.dispatchEvent(
-        new CustomEvent<DesktopConfirmWindowCloseDetail>(DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT, {
-          detail: {
-            confirm(confirmation) {
-              decision = confirmation;
-            },
-          },
-        }),
-      );
-      if (await decision) await invoke("complete_desktop_window_close");
+      if (await confirmFileEdits()) await invoke("complete_desktop_window_close");
     } catch (error) {
       console.error("Unable to close desktop window", error);
     } finally {
@@ -635,6 +642,14 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     event.preventDefault();
     void requestWindowClose();
   });
+  await shellWindow.listen<number>("camber:confirm-app-exit", async ({ payload: request }) => {
+    const allow = await confirmFileEdits().catch((error) => {
+      console.error("Unable to confirm editor changes before exiting", error);
+      return false;
+    });
+    await invoke("respond_to_desktop_exit", { request, allow });
+  });
+  await invoke("register_desktop_exit_handler");
 
   window.addEventListener(DESKTOP_NAVIGATION_AVAILABILITY_EVENT, (event) => {
     const detail = (event as CustomEvent<{ canGoBack?: boolean; canGoForward?: boolean }>).detail;
@@ -846,14 +861,15 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     try {
       await applyDownloadedUpdate();
     } catch (error) {
-      updaterStatus.update((status) =>
-        status.kind === "downloaded" ? { ...status, waitingForIdle: false } : status,
-      );
       desktopHost.showInfoMessage(
         "Couldn't install the update — the download is still available, so use the Update button to try again.",
         InfoMessageType.error,
       );
       console.error("failed to install update after conversations became idle", error);
+    } finally {
+      updaterStatus.update((status) =>
+        status.kind === "downloaded" ? { ...status, waitingForIdle: false } : status,
+      );
     }
   };
   const applyUpdate = async () => {

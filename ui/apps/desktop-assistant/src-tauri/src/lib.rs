@@ -1,3 +1,4 @@
+mod app_exit;
 mod app_icon;
 mod bundle_guard;
 mod control;
@@ -166,6 +167,7 @@ pub fn run() {
         .plugin(tauri_plugin_screenshots::init())
         .plugin(tauri_plugin_shell::init())
         .manage(file_watcher::FileWatcherState::default())
+        .manage(app_exit::AppExitState::default())
         .manage(main_events::MainEvents::default())
         .manage(remote::State::default())
         .manage(helper::HelperState::default())
@@ -208,6 +210,9 @@ pub fn run() {
                 native_dialog::show_confirm_dialog,
                 native_dialog::prompt_save_file,
                 window_state::complete_desktop_window_close,
+                app_exit::register_desktop_exit_handler,
+                app_exit::respond_to_desktop_exit,
+                app_exit::restart_desktop,
                 native_dialog::show_error_dialog,
                 native_menu::file_icon_png,
                 native_menu::show_native_menu,
@@ -306,14 +311,12 @@ pub fn run() {
     app.run(|app_handle, event| match event {
         tauri::RunEvent::Ready => {
             startup_timing::mark("native.appReady");
+            #[cfg(target_os = "macos")]
+            app_exit::install_quit_handler(app_handle);
             dock::set_dock_icon(app_handle);
             settings::apply_app_icon_tint_from_settings(app_handle);
         }
-        tauri::RunEvent::ExitRequested { .. } => {
-            use tauri::Manager;
-            app_handle.state::<control::ControlState>().shutdown();
-            helper::shutdown_from_run_event(app_handle);
-        }
+        tauri::RunEvent::ExitRequested { .. } => shutdown_on_exit(app_handle),
         // macOS open-URL events (e.g. camber:// deep links). Tauri v2 delivers
         // these via RunEvent::Opened when the app is already running or at launch.
         // We focus the main window and forward the URLs to the webview so the
@@ -350,4 +353,9 @@ pub fn run() {
         }
         _ => {}
     });
+}
+
+fn shutdown_on_exit(app: &tauri::AppHandle) {
+    app.state::<control::ControlState>().shutdown();
+    helper::shutdown_from_run_event(app);
 }

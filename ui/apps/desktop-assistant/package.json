@@ -31,7 +31,7 @@
     "icons:macos": "node scripts/compile-macos-icon.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test:unit": "node --test src/desktopBootstrap.test.ts && CAMBER_SKIP_STORYBOOK_VITE=1 vitest run --project unit src/remote/RemoteServers.test.ts"
+    "test:unit": "node --test src/desktopBootstrap.test.ts && CAMBER_SKIP_STORYBOOK_VITE=1 vitest run --project unit src/remote/RemoteServers.test.ts src/desktopNeovim.test.ts"
   },
   "lint-staged": {
     "*": [

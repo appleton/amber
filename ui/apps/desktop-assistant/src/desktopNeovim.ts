@@ -18,18 +18,26 @@ const specialKeys: Record<string, string> = {
   Insert: "Insert",
 };
 
-export function neovimKey(event: KeyboardEvent): string | undefined {
-  if (event.isComposing || event.key === "Process" || event.getModifierState("AltGraph")) return;
-  if (event.metaKey) {
-    if (!event.altKey && !event.ctrlKey && event.key.toLowerCase() === "z") {
-      return event.shiftKey ? "<Cmd>redo<CR>" : "<Cmd>undo<CR>";
-    }
-    return;
+export function neovimHistoryAction(event: KeyboardEvent): "undo" | "redo" | undefined {
+  if (event.metaKey && !event.altKey && !event.ctrlKey && event.key.toLowerCase() === "z") {
+    return event.shiftKey ? "redo" : "undo";
   }
+}
+
+export function neovimKey(
+  event: KeyboardEvent,
+  mac = navigator.platform.startsWith("Mac"),
+): string | undefined {
+  if (event.isComposing || event.key === "Process" || event.getModifierState("AltGraph")) return;
+  if (event.metaKey) return;
   const special =
     specialKeys[event.key] ?? (/^F(?:[1-9]|1[0-2])$/.test(event.key) ? event.key : undefined);
   if (!special && [...event.key].length !== 1) return;
-  if (!special && !event.ctrlKey && !event.altKey) return event.key === "<" ? "<LT>" : event.key;
+  // On macOS Option is a text modifier for printable keys, including common
+  // code characters on non-US layouts. Preserve Meta on non-text keys.
+  if (!special && !event.ctrlKey && (!event.altKey || mac)) {
+    return event.key === "<" ? "<LT>" : event.key;
+  }
   const modifiers = [
     event.ctrlKey && "C",
     event.altKey && "M",

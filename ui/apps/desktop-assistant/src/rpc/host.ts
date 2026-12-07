@@ -35,7 +35,6 @@ import { LogicalPosition } from "@tauri-apps/api/dpi";
 import { Menu, type MenuOptions } from "@tauri-apps/api/menu";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
-import { relaunch } from "@tauri-apps/plugin-process";
 
 import { logStartupDiagnostic } from "../startupDiagnostics";
 import { clipboardFiles } from "./clientFileImports";
@@ -615,7 +614,7 @@ export class DesktopHost {
         "Camber was updated on disk while it was running. Opening files or folders will quit this window until you restart.",
       confirmLabel: "Restart",
     });
-    if (restart) await relaunch();
+    if (restart) await restartDesktop();
     return false;
   }
 
@@ -1495,6 +1494,10 @@ export async function checkAndStageDesktopUpdate(): Promise<DesktopUpdateInfo | 
  */
 export async function installStagedDesktopUpdate(): Promise<void> {
   await invoke("install_staged_desktop_update");
+}
+
+export async function restartDesktop(): Promise<void> {
+  await invoke("restart_desktop");
 }
 
 /** True once the running .app has been replaced on disk (see bundle_guard.rs). */

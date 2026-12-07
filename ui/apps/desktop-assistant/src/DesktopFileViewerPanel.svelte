@@ -32,7 +32,12 @@
   import { onMount, tick, untrack } from "svelte";
 
   import { confirmInactiveDesktopFileClose } from "./desktopFileClose";
-  import { cursorToNeovim, neovimKey, neovimSelections } from "./desktopNeovim";
+  import {
+    cursorToNeovim,
+    neovimHistoryAction,
+    neovimKey,
+    neovimSelections,
+  } from "./desktopNeovim";
   import {
     DESKTOP_SETTINGS_CHANGED_EVENT,
     getDesktopSettings,
@@ -429,12 +434,15 @@
   }
 
   function handleNeovimKey(event: KeyboardEvent) {
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || event.isComposing) return;
+    const history = neovimHistoryAction(event);
     const keys = neovimKey(event);
-    if (!keys) return;
+    if (!history && !keys) return;
     event.preventDefault();
     event.stopPropagation();
-    void sendNeovimAction({ action: "input", text: keys }).catch(reportNeovimError);
+    void sendNeovimAction(history ? { action: history } : { action: "input", text: keys }).catch(
+      reportNeovimError,
+    );
   }
 
   function reportNeovimError(error: unknown) {
