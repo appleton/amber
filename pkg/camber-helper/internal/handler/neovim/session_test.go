@@ -40,13 +40,14 @@ vim.o.guicursor = "n-v:block,i:ver30,r:hor25"
 	defer cancel()
 	manager := NewManager()
 	t.Cleanup(manager.CloseAll)
-	opened, err := manager.Open(ctx, methods.NeovimOpenParams{Path: path})
+	opened, err := manager.Open(ctx, methods.NeovimOpenParams{Path: path, Line: 2})
 	require.NoError(t, err)
 	require.NotNil(t, opened.State.Contents)
 	assert.Equal(t, "first\nsecond\n", *opened.State.Contents)
 	assert.True(t, opened.State.Number)
 	assert.True(t, opened.State.Relative)
 	assert.Equal(t, "block", opened.State.CursorStyle)
+	assert.Equal(t, 2, opened.State.Cursor.Line)
 
 	state := opened.State
 	wait := func(predicate func(methods.NeovimSnapshot) bool) {
@@ -58,7 +59,7 @@ vim.o.guicursor = "n-v:block,i:ver30,r:hor25"
 			state = *next
 		}
 	}
-	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "jI"}))
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "I"}))
 	wait(func(s methods.NeovimSnapshot) bool { return s.Mode == "i" })
 	assert.Equal(t, "ver30", state.CursorStyle)
 	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "alpha <Esc>"}))

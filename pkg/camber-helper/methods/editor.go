@@ -32,6 +32,7 @@ type NeovimSnapshot struct {
 type NeovimOpenParams struct {
 	Path string `json:"path"`
 	Root string `json:"root,omitempty"`
+	Line int    `json:"line,omitempty" minimum:"1"`
 }
 
 type NeovimOpenOutput struct {

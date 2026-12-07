@@ -172,6 +172,34 @@ describe("FileCodeView", () => {
     });
   });
 
+  it("positions an external cursor on the first render before its editor attaches", async () => {
+    render(FileCodeView, {
+      props: {
+        content: "first\nsecond\nthird",
+        filename: "file.txt",
+        externalEditor: {
+          contents: "first\nsecond\nthird",
+          cursorLine: 3,
+          number: true,
+          relative: true,
+          selections: [],
+          onKeyDown: vi.fn(),
+          onPaste: vi.fn(),
+          onPickCursor: vi.fn(),
+        },
+      },
+    });
+    await waitFor(() => {
+      expect(pierreMocks.scrollTo).toHaveBeenCalledWith({
+        type: "line",
+        id: "file",
+        lineNumber: 3,
+        align: "nearest",
+        behavior: "instant",
+      });
+    });
+  });
+
   it("forwards final composition text once even when WebKit also emits beforeinput", async () => {
     const onPaste = vi.fn();
     render(FileCodeView, {

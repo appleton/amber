@@ -178,7 +178,6 @@
   let hasItems = false;
   let pendingLine: number | undefined;
   let pendingFocus = false;
-  let lastExternalCursor: { editor: typeof attachedEditor; line: number } | undefined;
   const lineEndingsByDocument = new WeakMap<TextDocument, MixedLineEndings | undefined>();
 
   // cacheKey ties into pierre's worker highlight cache (and line-split
@@ -225,6 +224,7 @@
   const hideLineNumbers = $derived(
     externalEditor !== undefined && !externalEditor.number && !externalEditor.relative,
   );
+  const externalCursorLine = $derived(externalEditor?.cursorLine);
   const normalizedFontSize = $derived(Math.min(24, Math.max(8, Math.round(fontSize))));
   const lineHeight = $derived(Math.round(normalizedFontSize * 1.6));
   const hatchPeriod = $derived.by(() => {
@@ -399,6 +399,19 @@
   });
 
   $effect(() => {
+    const cursorLine = externalCursorLine;
+    const instance = viewer;
+    if (!instance || cursorLine === undefined || !hasItems) return;
+    instance.scrollTo({
+      type: "line",
+      id: ITEM_ID,
+      lineNumber: cursorLine,
+      align: "nearest",
+      behavior: "instant",
+    });
+  });
+
+  $effect(() => {
     const external = externalEditor;
     const editor = attachedEditor;
     if (!external || !editor || !viewer) return;
@@ -429,16 +442,6 @@
       editor.applyEdits([{ range: { start, end }, newText: replacement }]);
     }
     editor.setSelections(external.selections);
-    if (lastExternalCursor?.editor !== editor || lastExternalCursor.line !== external.cursorLine) {
-      lastExternalCursor = { editor, line: external.cursorLine };
-      viewer.scrollTo({
-        type: "line",
-        id: ITEM_ID,
-        lineNumber: external.cursorLine,
-        align: "nearest",
-        behavior: "instant",
-      });
-    }
     for (const node of root?.querySelectorAll<HTMLElement>("diffs-container") ?? []) {
       updateRenderedLines(node, normalizedStartLine, gitDecorations, external);
     }

@@ -87,6 +87,7 @@
   let dirty = $state(false);
   let useNeovim = $state(false);
   let editorSettingsLoaded = $state(false);
+  let editorSettings: Promise<void> | undefined;
   let startingNeovim = $state(false);
   let neovim = $state.raw<NeovimSnapshot>();
   let neovimContents = $state("");
@@ -149,11 +150,6 @@
   };
 
   onMount(() => {
-    void getDesktopSettings()
-      .then(applyDesktopSettings)
-      .catch((error) => console.debug("Unable to load desktop editor settings", error))
-      .finally(() => (editorSettingsLoaded = true));
-
     const onSettingsChanged = (event: Event) => {
       applyDesktopSettings((event as CustomEvent<DesktopSettings>).detail);
     };
@@ -209,7 +205,9 @@
     const token = openToken;
     if (token === previousOpenToken) return;
     previousOpenToken = token;
-    void tick().then(jumpToLocation);
+    void tick().then(() => {
+      if (loadState === "ready") jumpToLocation();
+    });
   });
 
   $effect(() => {
@@ -241,6 +239,10 @@
     gitDecorations = emptyGitDecorations();
     hasGitChanges = false;
     onFileContextChange?.({ path: nextPath });
+    editorSettings ??= getDesktopSettings()
+      .then(applyDesktopSettings)
+      .catch((error) => console.debug("Unable to load desktop editor settings", error))
+      .finally(() => (editorSettingsLoaded = true));
 
     try {
       if (isPreviewableImagePath(nextPath)) {
@@ -257,7 +259,7 @@
 
       const session = editSession;
       await session.pendingSave;
-      const file = await readTextFile(nextPath, root);
+      const [file] = await Promise.all([readTextFile(nextPath, root), editorSettings]);
       if (version !== loadVersion) return;
 
       onFileContextChange?.({ path: nextPath, content: file.contents });
@@ -266,10 +268,19 @@
       codeContent = session.draft?.contents ?? file.contents;
       dirty = session.draft !== undefined;
       viewerMode = $appState.environment.isRemote && isMarkdownPath(nextPath) ? "markdown" : "text";
+
+      // Pick the backend before showing the buffer. The very first Neovim
+      // snapshot has the cursor and gutter options for the requested line.
+      const requestedLine = line;
+      if ((useNeovim && !dirty) || (dirty && session.neovimID)) {
+        await startNeovim(true);
+        if (version !== loadVersion) return;
+      }
       loadState = "ready";
       if (viewerMode === "text") {
         await tick();
-        jumpToLocation();
+        if (!neovim || line !== requestedLine) jumpToLocation();
+        else if (line) codeView?.focus();
       }
     } catch (error) {
       if (version !== loadVersion) return;
@@ -289,7 +300,7 @@
     onDirtyChange(dirty);
   }
 
-  async function startNeovim() {
+  async function startNeovim(initial = false) {
     const version = loadVersion;
     if (attemptedNeovimVersion === version || neovim) return;
     attemptedNeovimVersion = version;
@@ -299,7 +310,6 @@
     startingNeovim = true;
     try {
       let id = session.neovimID;
-      const reattaching = id !== undefined;
       let state: NeovimSnapshot | undefined;
       if (id) {
         ({ state } = await camberEditorWatch({ id, revision: 0, textVersion: 0 }));
@@ -308,7 +318,11 @@
           available: false,
         }));
         if (!available || version !== loadVersion || !useNeovim) return;
-        const opened = await camberEditorOpen({ path: target, root });
+        const opened = await camberEditorOpen({
+          path: target,
+          root,
+          line: line ? Math.max(1, Math.round(line)) : undefined,
+        });
         id = opened.id;
         if (version !== loadVersion || !useNeovim) {
           await camberEditorClose({ id });
@@ -325,15 +339,12 @@
       }
       if (!state || session.neovimID !== id || version !== loadVersion) return;
       viewerMode = "text";
+      if (initial) {
+        codeContent = state.contents ?? codeContent;
+        loadState = "ready";
+      }
       applyNeovimState(state);
       if (state.exited) return;
-      if (!reattaching && line && !state.modified) {
-        const lastLine = neovimLines.length;
-        void sendNeovimAction({
-          action: "cursor",
-          cursor: { line: Math.min(lastLine, Math.max(1, line)), byte: 0 },
-        }).catch(reportNeovimError);
-      }
       void watchNeovim(id, version);
     } catch (error) {
       if (version === loadVersion) {
@@ -751,26 +762,24 @@
   </div>
 
   <div class="desktop-file-viewer-body">
-    <div
-      class="desktop-file-viewer-editor"
-      class:desktop-file-viewer-editor--hidden={loadState !== "ready" || viewerMode !== "text"}
-    >
-      <FileCodeView
-        bind:this={codeView}
-        content={codeContent}
-        filename={path}
-        gitDecorations={dirty ? undefined : gitDecorations}
-        {editing}
-        {externalEditor}
-        onContentChange={neovim ? undefined : updateDraft}
-        onEditorError={(error) => (editError = getUnknownErrorMessage(error))}
-        wrap={wordWrapForPath(path)}
-        fontFamily={codeFontFamily}
-        fontSize={codeFontSize}
-        cursorBlink={editorCursorBlink}
-      />
-    </div>
-    {#if loadState === "ready" && viewerMode === "image"}
+    {#if loadState === "ready" && viewerMode === "text"}
+      <div class="desktop-file-viewer-editor">
+        <FileCodeView
+          bind:this={codeView}
+          content={codeContent}
+          filename={path}
+          gitDecorations={dirty ? undefined : gitDecorations}
+          {editing}
+          {externalEditor}
+          onContentChange={neovim ? undefined : updateDraft}
+          onEditorError={(error) => (editError = getUnknownErrorMessage(error))}
+          wrap={wordWrapForPath(path)}
+          fontFamily={codeFontFamily}
+          fontSize={codeFontSize}
+          cursorBlink={editorCursorBlink}
+        />
+      </div>
+    {:else if loadState === "ready" && viewerMode === "image"}
       <div class="desktop-file-viewer-image-frame">
         <img src={imageSrc} alt={displayPath} oncontextmenu={openImageContextMenu} />
       </div>
@@ -889,10 +898,6 @@
 
   .desktop-file-viewer-editor :global(.psx-file-code-view) {
     height: 100%;
-  }
-
-  .desktop-file-viewer-editor--hidden {
-    visibility: hidden;
   }
 
   .desktop-file-viewer-image-frame {

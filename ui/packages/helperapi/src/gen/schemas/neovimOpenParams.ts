@@ -8,6 +8,8 @@
 export interface NeovimOpenParams {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  /** @minimum 1 */
+  line?: number;
   path: string;
   root?: string;
 }

@@ -95,7 +95,7 @@ func (m *Manager) Open(ctx context.Context, params methods.NeovimOpenParams) (me
 		return methods.NeovimOpenOutput{}, err
 	}
 	var state methods.NeovimSnapshot
-	if err := client.ExecLua(bootstrap, &state, client.ChannelID(), params.Path, maxFileBytes); err != nil {
+	if err := client.ExecLua(bootstrap, &state, client.ChannelID(), params.Path, maxFileBytes, params.Line); err != nil {
 		s.close()
 		return methods.NeovimOpenOutput{}, fmt.Errorf("start Neovim editor: %w", err)
 	}

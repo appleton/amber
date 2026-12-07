@@ -1,5 +1,8 @@
-local channel, path, max_file_bytes = ...
+local channel, path, max_file_bytes, line = ...
 local buf = vim.api.nvim_get_current_buf()
+if line > 0 then
+  vim.api.nvim_win_set_cursor(0, { math.min(line, vim.api.nvim_buf_line_count(buf)), 0 })
+end
 local uv = vim.uv or vim.loop
 local function identity()
   local stat = uv.fs_stat(path)

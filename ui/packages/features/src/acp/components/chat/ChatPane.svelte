@@ -734,29 +734,60 @@
     return untrack(() => acp.claimVisibleConversation(conversationId));
   });
 
-  // While this pane is hidden (a terminal tab selected over it on desktop,
-  // the terminal sheet open on mobile), the transcript renderer is unmounted
-  // entirely — see the markReadWhenVisible gate around SessionEventsRenderer.
-  // Deriveds are lazy, so with no renderer reading timelineItems the whole
-  // grouping/timeline chain stops recomputing, and the hidden tab's DOM stops
-  // being patched on every flush (content-visibility: hidden suppresses
-  // layout/paint for keepAllAlive tabs, but not reactivity or DOM patching).
-  // The pane shell — prompt, drafts, permissions, plan — stays mounted.
-  //
-  // Scroll position is captured here in a pre-effect (runs before the DOM
-  // update that unmounts the renderer) and restored by the effect below once
-  // the renderer is back. A reader who was following the bottom is returned
-  // to the newest content; a detached reader gets their place back unless the
-  // conversation changed while hidden.
   let transcriptContent = $state<HTMLElement>();
   let renderer = $state<SessionEventsRenderer>();
   let preview = $state.raw<ViewportPreview>();
   let buildLive = $state(true);
   let pendingAnchor = $state.raw<ViewportPreview>();
+
+  function hasLiveDesktopTranscript(id: string | null) {
+    return (
+      isDesktop &&
+      !!id &&
+      !!renderer &&
+      transcriptContent?.dataset.viewId === id &&
+      !preparingTranscript &&
+      !preview &&
+      !pendingAnchor
+    );
+  }
+
+  function readTranscript() {
+    return {
+      events: chatSession.timelineEvents,
+      items: chatSession.timelineItems,
+      expansion: chatSession.timelineExpansion,
+      turns: chatSession.timelineTurns,
+      isPrompting: isTurnActive,
+      toolActivity: chatSession.toolActivity,
+      workspaceFolders: currentWorkspaceProjects,
+      prependedEvents: chatSession.timelinePrependCount,
+      followTail:
+        isDesktop &&
+        !scrollDetached &&
+        pendingAnchor?.bottom !== false &&
+        (presentedConversation !== activeConversationId || !hasTranscriptBottomOverflow),
+      preserveScrollAnchor: scrollDetached,
+    };
+  }
+
+  // Keep desktop virtual rows, their measurements, and their scroll container
+  // across tab switches. Freeze their inputs while the pane skips layout/paint.
+  let hiddenTranscript = $state.raw<ReturnType<typeof readTranscript>>();
+  const transcript = $derived(hiddenTranscript ?? readTranscript());
   $effect.pre(() => {
     const id = activeConversationId;
-    const identity =
-      isDesktop && markReadWhenVisible && id && untrack(() => acp.previewIdentity?.(id));
+    hiddenTranscript =
+      !markReadWhenVisible && untrack(() => hasLiveDesktopTranscript(id))
+        ? untrack(readTranscript)
+        : undefined;
+  });
+
+  $effect.pre(() => {
+    const id = activeConversationId;
+    const visible = markReadWhenVisible;
+    if (untrack(() => hasLiveDesktopTranscript(id))) return;
+    const identity = isDesktop && visible && id && untrack(() => acp.previewIdentity?.(id));
     const host = scrollEl;
     preview = undefined;
     pendingAnchor = undefined;
@@ -1038,6 +1069,7 @@
   let hiddenScroll: HiddenScroll | null = null;
   $effect.pre(() => {
     if (markReadWhenVisible) return;
+    if (untrack(() => hasLiveDesktopTranscript(activeConversationId))) return;
     const el = scrollEl;
     if (!el) return;
     hiddenScroll = {
@@ -1902,32 +1934,13 @@
                          row once before correcting on the next tick. `scrollEl` is
                          set by the scroller attachment above and persists across
                          conversation switches, so this only defers the very first
-                         mount by a frame.
-
-                         markReadWhenVisible: unmount the transcript while this
-                         pane is hidden behind another tab. Deriveds are lazy, so
-                         this also stops the grouping/timeline recomputation for
-                         the hidden pane, not just its DOM patching. Scroll
-                         position is saved/restored by the effects that track
-                         this flag (search hiddenScroll). -->
-                  {#if scrollEl && markReadWhenVisible && buildLive}
+                         mount by a frame. A hidden mobile transcript can still
+                         unmount and restore its scroll position when shown. -->
+                  {#if scrollEl && (markReadWhenVisible || hiddenTranscript) && buildLive}
                     <SessionEventsRenderer
                       bind:this={renderer}
-                      events={chatSession.timelineEvents}
-                      items={chatSession.timelineItems}
-                      expansion={chatSession.timelineExpansion}
-                      turns={chatSession.timelineTurns}
-                      isPrompting={isTurnActive}
-                      toolActivity={chatSession.toolActivity}
-                      workspaceFolders={currentWorkspaceProjects}
+                      {...transcript}
                       scrollElement={scrollEl}
-                      prependedEvents={chatSession.timelinePrependCount}
-                      followTail={isDesktop &&
-                        !scrollDetached &&
-                        pendingAnchor?.bottom !== false &&
-                        (presentedConversation !== activeConversationId ||
-                          !hasTranscriptBottomOverflow)}
-                      preserveScrollAnchor={scrollDetached}
                     />
                   {/if}
                 {/key}
