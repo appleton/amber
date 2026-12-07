@@ -1009,13 +1009,13 @@
               </span>
             {/if}
             <span class="splits-tab-title">{item.tab.title}</span>
-            <span class="splits-tab-spacer" aria-hidden="true"></span>
             {#if tabTrailing}
               <span class="splits-tab-trailing-slot">
                 {@render tabTrailing(item.tab)}
               </span>
             {/if}
-            {#if item.tab.isDirty}
+            {@const closable = canCloseTabs && item.tab.isClosable !== false}
+            {#if item.tab.isDirty && !closable}
               <span class="splits-dirty-indicator" aria-label="Modified"></span>
             {/if}
             {#if shortcutLabel}
@@ -1023,14 +1023,20 @@
                 {shortcutLabel}
               </span>
             {/if}
-            {#if canCloseTabs && item.tab.isClosable !== false}
+            {#if closable}
               <button
                 type="button"
-                aria-label={`Close ${item.tab.title}`}
+                aria-label={`Close ${item.tab.title}${item.tab.isDirty ? ", modified" : ""}`}
                 class="splits-close"
+                class:splits-close-dirty={item.tab.isDirty}
                 onclick={(event) => close(event, item.tab)}
               >
-                <Icon name="cross" size={12} />
+                {#if item.tab.isDirty}
+                  <span class="splits-dirty-indicator" aria-hidden="true"></span>
+                {/if}
+                <span class="splits-close-icon" aria-hidden="true"
+                  ><Icon name="cross" size={12} /></span
+                >
               </button>
             {/if}
           {/if}
@@ -1434,15 +1440,11 @@
 
   .splits-tab-title {
     min-width: 0;
+    margin-inline-end: auto;
     line-height: normal;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .splits-tab-spacer {
-    flex: 1 1 auto;
-    min-width: 4px;
   }
 
   .splits-dirty-indicator {
@@ -1491,11 +1493,17 @@
 
   .splits-tab:hover .splits-close,
   .splits-close:hover,
+  .splits-close-dirty,
   .splits-tab:focus-visible .splits-close {
     display: inline-flex;
   }
 
-  .splits-tab:hover .splits-dirty-indicator:has(+ .splits-close) {
+  .splits-close-icon {
+    display: inline-flex;
+  }
+
+  .splits-close-dirty:not(:hover, :focus-visible) .splits-close-icon,
+  .splits-close:is(:hover, :focus-visible) .splits-dirty-indicator {
     display: none;
   }
 
@@ -1510,17 +1518,15 @@
      on every frame of any ancestor animation (panel/sidebar slides, divider
      drags), which was the single largest remaining layout cost. */
   .splits-tab-narrow:has(.splits-tab-icon-slot) .splits-tab-title,
-  .splits-tab-narrow:has(.splits-tab-icon-slot) .splits-tab-spacer,
   .splits-tab-narrow:has(.splits-tab-icon-slot) .splits-tab-trailing-slot,
   .splits-tab-narrow:has(.splits-tab-icon-slot) .splits-dirty-indicator,
   .splits-tab-narrow:has(.splits-tab-icon-slot) .splits-tab-shortcut-hint,
+  .splits-tab-narrow:has(.splits-close-dirty) .splits-tab-icon-slot,
   .splits-tab-narrow:has(.splits-close):hover .splits-tab-title,
-  .splits-tab-narrow:has(.splits-close):hover .splits-tab-spacer,
   .splits-tab-narrow:has(.splits-close):hover .splits-tab-trailing-slot,
   .splits-tab-narrow:has(.splits-close):hover .splits-dirty-indicator,
   .splits-tab-narrow:has(.splits-close):hover .splits-tab-shortcut-hint,
   .splits-tab-narrow:has(.splits-close):focus-visible .splits-tab-title,
-  .splits-tab-narrow:has(.splits-close):focus-visible .splits-tab-spacer,
   .splits-tab-narrow:has(.splits-close):focus-visible .splits-tab-trailing-slot,
   .splits-tab-narrow:has(.splits-close):focus-visible .splits-dirty-indicator,
   .splits-tab-narrow:has(.splits-close):focus-visible .splits-tab-shortcut-hint {

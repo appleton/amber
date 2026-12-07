@@ -5,7 +5,7 @@ use std::{
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::OnceLock,
+    sync::{Mutex, OnceLock},
 };
 
 use crate::app_icon::AppIconTint;
@@ -537,7 +537,17 @@ pub fn check_file_exists(path: String) -> bool {
 }
 
 #[tauri::command]
-pub fn write_text_file(path: String, contents: String) -> Result<(), String> {
+pub fn write_text_file(
+    path: String,
+    contents: String,
+    original: Option<String>,
+) -> Result<(), String> {
+    // Serialize file saves across windows, including the compare and replacement.
+    static SAVE_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = SAVE_LOCK.lock().map_err(|err| err.to_string())?;
+    if let Some(original) = original {
+        return write_existing_text_file(&path, &original, &contents);
+    }
     let path = validate_file_path(&path)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| err.to_string())?;
@@ -685,7 +695,12 @@ fn open_file_path_with_opener(
 #[tauri::command]
 pub fn read_text_file(path: String) -> Result<DesktopTextFile, String> {
     let file_path = validate_existing_file_path(&path)?;
-    let metadata = fs::metadata(&file_path).map_err(|err| err.to_string())?;
+    let contents = read_text_file_contents(&file_path)?;
+    Ok(DesktopTextFile { path, contents })
+}
+
+fn read_text_file_contents(path: &Path) -> Result<String, String> {
+    let metadata = fs::metadata(path).map_err(|err| err.to_string())?;
     if metadata.len() > MAX_TEXT_FILE_BYTES {
         return Err(format!(
             "File is too large to open in Camber (max {} MiB).",
@@ -693,15 +708,50 @@ pub fn read_text_file(path: String) -> Result<DesktopTextFile, String> {
         ));
     }
 
-    let bytes = fs::read(&file_path).map_err(|err| err.to_string())?;
+    let bytes = fs::read(path).map_err(|err| err.to_string())?;
     if bytes[..bytes.len().min(BINARY_SNIFF_BYTES)].contains(&0) {
         return Err("Binary files cannot be opened in Camber.".to_string());
     }
 
-    let contents = String::from_utf8(bytes)
-        .map_err(|_| "Only UTF-8 text files can be opened in Camber.".to_string())?;
+    String::from_utf8(bytes)
+        .map_err(|_| "Only UTF-8 text files can be opened in Camber.".to_string())
+}
 
-    Ok(DesktopTextFile { path, contents })
+fn write_existing_text_file(path: &str, original: &str, contents: &str) -> Result<(), String> {
+    if contents.len() as u64 > MAX_TEXT_FILE_BYTES {
+        return Err(format!(
+            "File is too large to save in Camber (max {} MiB).",
+            MAX_TEXT_FILE_BYTES / 1024 / 1024
+        ));
+    }
+    if contents.as_bytes()[..contents.len().min(BINARY_SNIFF_BYTES)].contains(&0) {
+        return Err("Binary files cannot be saved in Camber.".to_string());
+    }
+
+    let path = validate_existing_file_path(path)?
+        .canonicalize()
+        .map_err(|err| err.to_string())?;
+    let directory = path.parent().ok_or("File has no parent directory.")?;
+    let existing = OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .map_err(|err| err.to_string())?;
+    let permissions = existing
+        .metadata()
+        .map_err(|err| err.to_string())?
+        .permissions();
+
+    let mut temp = tempfile::NamedTempFile::new_in(directory).map_err(|err| err.to_string())?;
+    temp.write_all(contents.as_bytes())
+        .map_err(|err| err.to_string())?;
+    temp.as_file()
+        .set_permissions(permissions)
+        .map_err(|err| err.to_string())?;
+    if read_text_file_contents(&path)? != original {
+        return Err("This file changed on disk. Reopen it to load the latest version.".to_string());
+    }
+    temp.persist(&path).map_err(|err| err.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -2850,6 +2900,29 @@ mod tests {
         assert_eq!(text_file.contents, "before");
 
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn write_text_file_rejects_stale_contents() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("example.txt");
+        let display_path = path.to_str().unwrap();
+        fs::write(&path, "before\r\n").unwrap();
+
+        write_text_file(
+            display_path.into(),
+            "after\r\n".into(),
+            Some("before\r\n".into()),
+        )
+        .unwrap();
+        let stale_save = write_text_file(
+            display_path.into(),
+            "stale".into(),
+            Some("before\r\n".into()),
+        );
+
+        assert!(stale_save.unwrap_err().contains("changed on disk"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "after\r\n");
     }
 
     #[test]

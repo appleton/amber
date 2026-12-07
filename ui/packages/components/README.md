@@ -6,7 +6,7 @@ Chat highlighting uses Shiki core, the app's CSS-variable theme, and lazy gramma
 
 Chat and Pierre workers use `?shared-worker`, provided by `@camber/vite-config`. Production emits them in the same Rollup graph as the window, sharing grammar/engine URLs without rewriting generated assets. Development uses Vite's standard module-worker path; restart the Vite server after changing the shared configuration. Keep these worker entries DOM-free: the build rejects CSS in their import closure. The build integration also guards Vite's preload helper for worker contexts and fails on an incompatible helper shape, so rerun its Node tests and production-worker browser checks when updating Vite.
 
-The pinned `@pierre/diffs` patch uses narrow Shiki imports and the same core constructor as Pierre's own worker. Its existing language/theme resolvers still supply grammars, registered app themes, and optional upstream themes. Modified dependency modules retain accurate final JS source maps by omitting their stale upstream map links. See the [B3 evidence](../../../docs/performance-audit/implementation.md#b3--shared-worker-assets-and-narrow-highlighter-imports) for all-host grammar, engine, fallback and UI checks.
+The pinned `@pierre/diffs` release uses Shiki core and loads grammars and engines on demand. The dependency patch resolves Shiki's CSS-variable color placeholders when Pierre retokenizes edited lines and maps macOS Option-Left and Option-Right to Pierre's word movement. See the [B3 evidence](../../../docs/performance-audit/implementation.md#b3--shared-worker-assets-and-narrow-highlighter-imports) for the original bundle measurements and highlighting checks.
 
 ## Adding a component
 

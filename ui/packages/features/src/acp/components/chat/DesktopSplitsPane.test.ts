@@ -140,6 +140,34 @@ describe("DesktopSplitsPane subagent tabs", () => {
     }
   });
 
+  it("waits for confirmation before closing a modified file tab", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    render(Harness, { props: { events: [], splitsCache } });
+    window.dispatchEvent(
+      new CustomEvent("camber:desktop-open-file-tab", {
+        detail: { path: "/workspace/main.ts" },
+      }),
+    );
+    await screen.findByText("/workspace/main.ts");
+    await fireEvent.click(screen.getByRole("button", { name: "Modify file" }));
+    const entry = splitsCache.get("conversation-test")!;
+    const tabId = entry.mainController.allTabIds.find(
+      (id) => entry.descriptors[id]?.kind === "file",
+    )!;
+    const edit = entry.fileEdits!.get(tabId)!;
+    edit.confirmClose = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+    const close = await screen.findByRole("button", { name: "Close main.ts, modified" });
+    await fireEvent.click(close);
+    await waitFor(() => expect(edit.confirmClose).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("/workspace/main.ts")).toBeInTheDocument();
+
+    await fireEvent.click(close);
+    await waitFor(() => expect(screen.queryByText("/workspace/main.ts")).toBeNull());
+    expect(edit.confirmClose).toHaveBeenCalledTimes(2);
+    expect(entry.lastClosedTab?.tab.isDirty).toBe(false);
+  });
+
   it("creates, deduplicates, updates, closes, and reopens a Claude transcript tab", async () => {
     const splitsCache = new DesktopSplitsCache();
     const view = render(Harness, {

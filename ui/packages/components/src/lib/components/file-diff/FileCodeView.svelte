@@ -25,6 +25,18 @@
       );
     }
   `;
+  const ACTIVE_LINE_CSS = `
+    [data-line][data-editor-active-line],
+    [data-column-number][data-editor-active-line] {
+      --diffs-line-bg: color-mix(in srgb, var(--diffs-bg) 96%, var(--diffs-mixer));
+    }
+    [data-line][data-editor-active-line] {
+      --diffs-editor-line-highlight-border: transparent;
+    }
+    [data-column-number][data-editor-active-line] {
+      --diffs-gap-style: 2px solid var(--diffs-line-bg);
+    }
+  `;
 
   function lineIsInRanges(line: number, ranges: GitDecorations["added"]): boolean {
     return ranges.some((range) => line >= range.start && line <= range.end);
@@ -83,6 +95,9 @@
     theme?: PierreTheme;
     fontFamily?: string;
     fontSize?: number;
+    editing?: boolean;
+    onContentChange?: (contents: string) => void;
+    onEditorError?: (error: unknown) => void;
     class?: string;
   }
 
@@ -95,11 +110,15 @@
     theme,
     fontFamily = "var(--psx-font-mono)",
     fontSize = 13,
+    editing = false,
+    onContentChange,
+    onEditorError,
     class: className = "",
   }: Props = $props();
 
   let root = $state<HTMLDivElement>();
   let viewer = $state.raw<PierreCodeView>();
+  let editorClass = $state.raw<typeof import("@pierre/diffs/edit").Editor>();
   let detectedTheme = $state<PierreTheme>(detectPierreTheme());
   let workerPoolFallback = $state(0);
   let version = 0;
@@ -141,6 +160,22 @@
   const hatchPeriod = $derived.by(() => {
     const verticalPhase = lineHeight / Math.SQRT2;
     return verticalPhase / Math.max(1, Math.round(verticalPhase / 4));
+  });
+
+  $effect(() => {
+    if (!editing || editorClass) return;
+    let live = true;
+    void import("@pierre/diffs/edit").then(
+      ({ Editor }) => {
+        if (live) editorClass = Editor;
+      },
+      (error) => {
+        if (live) onEditorError?.(error);
+      },
+    );
+    return () => {
+      live = false;
+    };
   });
 
   $effect(() => {
@@ -200,7 +235,10 @@
 
     const currentStartLine = normalizedStartLine;
     const currentDecorations = gitDecorations;
-    const options: CodeViewOptions<undefined> = {
+    const Editor = editorClass;
+    const edit = editing && Editor !== undefined;
+
+    const options: CodeViewOptions<undefined, undefined> = {
       theme: PIERRE_APP_THEMES[appliedTheme],
       themeType: appliedTheme,
       // Only reached when the worker pool is unavailable and highlighting
@@ -209,7 +247,7 @@
       disableFileHeader: true,
       diffIndicators: "bars",
       overflow: wrap ? "wrap" : "scroll",
-      unsafeCSS: GUTTER_MARKER_CSS,
+      unsafeCSS: edit ? GUTTER_MARKER_CSS + ACTIVE_LINE_CSS : GUTTER_MARKER_CSS,
       layout: { paddingTop: 0, paddingBottom: 12, gap: 0 },
       itemMetrics: {
         lineHeight,
@@ -220,6 +258,12 @@
       onPostRender(node, _file, phase) {
         if (phase !== "unmount") updateRenderedLines(node, currentStartLine, currentDecorations);
       },
+      createEditor: Editor
+        ? (type, options, key) => new Editor(type, { ...options, roundedSelection: false }, key)
+        : undefined,
+      onItemEditChange(event) {
+        onContentChange?.(event.file.contents);
+      },
     };
 
     instance.setOptions(options);
@@ -229,6 +273,7 @@
         type: "file",
         file: { name: filename, contents: content, cacheKey: fileCacheKey(filename, content) },
         version: ++version,
+        edit,
       },
     ]);
     hasItems = true;
@@ -262,7 +307,7 @@
   function focusRoot(): void {
     if (!root) return;
     pendingFocus = false;
-    root.focus({ preventScroll: true });
+    if (!root.contains(document.activeElement)) root.focus({ preventScroll: true });
   }
 </script>
 

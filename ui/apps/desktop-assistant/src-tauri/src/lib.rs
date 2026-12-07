@@ -205,6 +205,7 @@ pub fn run() {
                 helper::restart_helper_debug,
                 helper::show_helper_logs,
                 native_dialog::show_confirm_dialog,
+                native_dialog::prompt_save_file,
                 native_dialog::show_error_dialog,
                 native_menu::file_icon_png,
                 native_menu::show_native_menu,

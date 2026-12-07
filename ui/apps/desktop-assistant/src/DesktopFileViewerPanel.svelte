@@ -26,10 +26,12 @@
     getDesktopSettings,
     getImageFileData,
     openPathWithOpener,
+    promptSaveFile,
     readTextFile,
     revealPathInFinder,
     writeImageDataToPasteboard,
     writeImageToPasteboard,
+    writeTextFile,
     writeToClipboard,
     type DesktopFileOpener,
     type DesktopSettings,
@@ -43,6 +45,8 @@
     focusToken,
     initialCodeFontFamily,
     initialCodeFontSize,
+    editSession,
+    onDirtyChange,
     onFileContextChange,
   }: DesktopFileViewerPanelProps = $props();
 
@@ -57,9 +61,12 @@
   let viewerMode = $state<ViewerMode>("text");
   let errorMessage = $state("");
   let externalOpenError = $state("");
+  let editError = $state("");
   let imageSrc = $state("");
-  let markdownContent = $state("");
   let codeContent = $state("");
+  let dirty = $state(false);
+  let savedContent = "";
+  let panel = $state<HTMLDivElement>();
   let gitDecorations = $state<GitGutterDecorations>(emptyGitDecorations());
   let hasGitChanges = $state(false);
   let fileOpeners = $state<DesktopFileOpener[]>([]);
@@ -79,6 +86,9 @@
     return relative.replace(/\\/g, "/");
   });
   const canReviewDiff = $derived(hasGitChanges && gitRelativePath !== undefined);
+  const editing = $derived(
+    loadState === "ready" && viewerMode === "text" && !$appState.environment.isRemote,
+  );
   const imageContextMenuRpc: DesktopImageContextMenuRPC = {
     getImageFileData,
     openPathWithOpener,
@@ -104,6 +114,17 @@
     const nextPath = path;
     const root = cwd;
     untrack(() => void loadFile(nextPath, root));
+    return () => {
+      ++loadVersion;
+    };
+  });
+
+  $effect(() => {
+    const session = editSession;
+    session.confirmClose = confirmClose;
+    return () => {
+      if (session.confirmClose === confirmClose) delete session.confirmClose;
+    };
   });
 
   $effect(() => {
@@ -137,6 +158,7 @@
     loadState = "loading";
     errorMessage = "";
     externalOpenError = "";
+    editError = "";
     gitDecorations = emptyGitDecorations();
     hasGitChanges = false;
     onFileContextChange?.({ path: nextPath });
@@ -149,41 +171,106 @@
 
         codeContent = "";
         imageSrc = `data:${image.mimeType};base64,${image.data}`;
-        markdownContent = "";
         viewerMode = "image";
         loadState = "ready";
         return;
       }
 
+      const session = editSession;
+      await session.pendingSave;
       const file = await readTextFile(nextPath, root);
       if (version !== loadVersion) return;
 
       onFileContextChange?.({ path: nextPath, content: file.contents });
       imageSrc = "";
-      if (isMarkdownPath(nextPath)) {
-        codeContent = "";
-        markdownContent = file.contents;
-        viewerMode = "markdown";
-        loadState = "ready";
-        return;
-      }
-
-      markdownContent = "";
-      codeContent = file.contents;
-      viewerMode = "text";
+      savedContent = session.draft?.original ?? file.contents;
+      codeContent = session.draft?.contents ?? file.contents;
+      dirty = session.draft !== undefined;
+      viewerMode = $appState.environment.isRemote && isMarkdownPath(nextPath) ? "markdown" : "text";
       loadState = "ready";
-      await tick();
-      jumpToLocation();
+      if (viewerMode === "text") {
+        await tick();
+        jumpToLocation();
+      }
     } catch (error) {
       if (version !== loadVersion) return;
       codeContent = "";
       imageSrc = "";
-      markdownContent = "";
       gitDecorations = emptyGitDecorations();
       viewerMode = "text";
       loadState = "error";
       errorMessage = getUnknownErrorMessage(error);
     }
+  }
+
+  function updateDraft(contents: string) {
+    editSession.draft =
+      contents === savedContent ? undefined : { original: savedContent, contents };
+    dirty = editSession.draft !== undefined;
+    onDirtyChange(dirty);
+  }
+
+  async function confirmClose(): Promise<boolean> {
+    try {
+      await editSession.pendingSave;
+      if (!editSession.draft) return true;
+      const choice = await promptSaveFile(path.split(/[\\/]/).pop() || path);
+      if (choice === "save") return await saveFile();
+      return choice === "discard";
+    } catch (error) {
+      editError = getUnknownErrorMessage(error);
+      return false;
+    }
+  }
+
+  function saveFile(): Promise<boolean> {
+    const session = editSession;
+    if (session.pendingSave) return session.pendingSave;
+    if (!session.draft) return Promise.resolve(true);
+    const save = writeDraft(session.draft).finally(() => {
+      delete session.pendingSave;
+    });
+    session.pendingSave = save;
+    return save;
+  }
+
+  async function writeDraft({ original, contents }: NonNullable<typeof editSession.draft>) {
+    const version = loadVersion;
+    const target = path;
+    const session = editSession;
+    const notifyDirtyChange = onDirtyChange;
+    editError = "";
+    try {
+      await writeTextFile(target, original, contents);
+      const current = session.draft?.contents ?? original;
+      session.draft = current === contents ? undefined : { original: contents, contents: current };
+      notifyDirtyChange(session.draft !== undefined);
+      window.dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
+      if (version === loadVersion) {
+        savedContent = contents;
+        dirty = session.draft !== undefined;
+        onFileContextChange?.({ path: target, content: contents });
+      }
+      return session.draft === undefined;
+    } catch (error) {
+      if (version === loadVersion) editError = getUnknownErrorMessage(error);
+      return false;
+    }
+  }
+
+  function handleSaveShortcut(event: KeyboardEvent) {
+    if (
+      !editing ||
+      !(event.metaKey || event.ctrlKey) ||
+      event.altKey ||
+      event.shiftKey ||
+      event.key.toLowerCase() !== "s" ||
+      !(event.target instanceof Node) ||
+      !panel?.contains(event.target)
+    )
+      return;
+    event.preventDefault();
+    void saveFile();
   }
 
   async function refreshGitDecorations(): Promise<void> {
@@ -347,7 +434,9 @@
   }
 </script>
 
-<div class="desktop-file-viewer">
+<svelte:window onkeydown={handleSaveShortcut} />
+
+<div class="desktop-file-viewer" bind:this={panel}>
   <div class="desktop-file-viewer-toolbar">
     <div class="desktop-file-viewer-title" title={path}>
       <Icon type="file" name={path} fallback="file" size={16} aria-hidden="true" />
@@ -391,7 +480,10 @@
         bind:this={codeView}
         content={codeContent}
         filename={path}
-        {gitDecorations}
+        gitDecorations={dirty ? undefined : gitDecorations}
+        {editing}
+        onContentChange={updateDraft}
+        onEditorError={(error) => (editError = getUnknownErrorMessage(error))}
         wrap={wordWrapForPath(path)}
         fontFamily={codeFontFamily}
         fontSize={codeFontSize}
@@ -403,7 +495,7 @@
       </div>
     {:else if loadState === "ready" && viewerMode === "markdown"}
       <div class="desktop-file-viewer-markdown-frame">
-        <MarkdownBlock content={markdownContent} host={markdownHost} />
+        <MarkdownBlock content={codeContent} host={markdownHost} />
       </div>
     {/if}
     {#if loadState === "loading"}
@@ -415,6 +507,9 @@
     {/if}
   </div>
 
+  {#if editError}
+    <div class="desktop-file-viewer-error" role="alert">{editError}</div>
+  {/if}
   {#if externalOpenError}
     <div class="desktop-file-viewer-error">{externalOpenError}</div>
   {/if}

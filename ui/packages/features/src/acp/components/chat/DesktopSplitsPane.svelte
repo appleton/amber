@@ -49,7 +49,10 @@
   import DesktopDiffPanel from "./DesktopDiffPanel.svelte";
   import DesktopGithubControl from "./DesktopGithubControl.svelte";
   import DesktopGitHubPanel from "./DesktopGitHubPanel.svelte";
-  import type { DesktopFileViewerPanelProps } from "./desktopFileViewerPanel";
+  import type {
+    DesktopFileEditSession,
+    DesktopFileViewerPanelProps,
+  } from "./desktopFileViewerPanel";
   import DesktopOpenTargetControl from "./DesktopOpenTargetControl.svelte";
   import {
     DESKTOP_NEW_TAB_EVENT,
@@ -289,12 +292,20 @@
   const contextRepo = getContextRepoContext();
   const disposeVisibleTerminalOpener =
     assistantTerminals.setVisibleTerminalOpener(openExternalTerminal);
+  const approvedFileCloses = new Set<TabID>();
+  const pendingFileCloses = new WeakSet<DesktopFileEditSession>();
+  let fileCloseQueue = Promise.resolve();
   const delegate: SplitsDelegate<SplitsController> = {
     shouldCloseTab(controller, tab, paneId) {
       if (tab.isClosable === false) return false;
 
       const targetEntry = splitsCache.entryForController(controller);
       if (targetEntry) {
+        const edit = targetEntry.fileEdits?.get(tab.id);
+        if (edit && (edit.draft || edit.pendingSave) && !approvedFileCloses.has(tab.id)) {
+          confirmFileTabClose(targetEntry, tab.id, edit);
+          return false;
+        }
         targetEntry.pendingClosedTab = closedTabSnapshot(targetEntry, controller, tab, paneId);
       }
       return true;
@@ -350,6 +361,7 @@
         void deleteTerminal(descriptor.terminalId);
       }
       if (descriptor?.kind === "file") {
+        targetEntry.fileEdits?.delete(tabId);
         removeDesktopFileViewOrder(tabId);
       }
       if (descriptor?.kind === "subagent-chat") {
@@ -399,6 +411,48 @@
       reportDesktopNavigation(controller, paneId, selectedTab?.id);
     },
   };
+
+  function fileEditSession(targetEntry: DesktopSplitsEntry, tabId: TabID): DesktopFileEditSession {
+    const sessions = (targetEntry.fileEdits ??= new Map());
+    const existing = sessions.get(tabId);
+    if (existing) return existing;
+    const session: DesktopFileEditSession = {};
+    sessions.set(tabId, session);
+    return session;
+  }
+
+  function closeApprovedFileTab(controller: SplitsController, tabId: TabID): boolean {
+    approvedFileCloses.add(tabId);
+    try {
+      return controller.closeTab(tabId);
+    } finally {
+      approvedFileCloses.delete(tabId);
+    }
+  }
+
+  function confirmFileTabClose(
+    targetEntry: DesktopSplitsEntry,
+    tabId: TabID,
+    edit: DesktopFileEditSession,
+    closeWindow = false,
+  ) {
+    if (pendingFileCloses.has(edit)) return;
+    pendingFileCloses.add(edit);
+    fileCloseQueue = fileCloseQueue
+      .then(async () => {
+        if (!controllerForTab(targetEntry, tabId)) return;
+        if (!(await edit.confirmClose?.())) return;
+        const controller = controllerForTab(targetEntry, tabId);
+        if (!controller) return;
+        if (closeWindow && entry === targetEntry && allDesktopTabIds(targetEntry).length === 1) {
+          requestDesktopWindowClose();
+        } else {
+          closeApprovedFileTab(controller, tabId);
+        }
+      })
+      .catch((error) => console.error("Unable to close file tab", error))
+      .finally(() => pendingFileCloses.delete(edit));
+  }
 
   onDestroy(disposeVisibleTerminalOpener);
   onDestroy(() => {
@@ -1892,7 +1946,7 @@
           openToken: ++fileOpenToken,
         };
         setFileDescriptorForTab(targetEntry, tab.id, options);
-        controller.updateTab(tab.id, fileViewerTabOptions(descriptor.path));
+        controller.updateTab(tab.id, { ...fileViewerTabOptions(descriptor.path), isDirty: false });
         return;
       }
       case "diff":
@@ -2426,8 +2480,11 @@
     const snapshot = closedTabSnapshot(targetEntry, sourceCtrl, tab, sourcePaneId);
     if (!snapshot) return false;
 
-    // Close in source
-    sourceCtrl.closeTab(tabId, sourcePaneId);
+    const edit = targetEntry.fileEdits?.get(tabId);
+    if (edit && (edit.pendingSave || pendingFileCloses.has(edit))) return false;
+
+    // Keep a file's draft in the source tab until its destination exists.
+    if (!edit?.draft && !sourceCtrl.closeTab(tabId, sourcePaneId)) return false;
 
     // Make the target surface visible
     if (targetSurface === "rightSidebar") {
@@ -2449,6 +2506,11 @@
     );
 
     if (newTabId) {
+      if (edit?.draft) {
+        targetEntry.fileEdits?.set(newTabId, edit);
+        targetCtrl.updateTab(newTabId, { isDirty: true });
+        closeApprovedFileTab(sourceCtrl, tabId);
+      }
       targetCtrl.selectTab(newTabId);
       return true;
     }
@@ -3069,7 +3131,13 @@
     const controller = activeDesktopController(currentEntry);
 
     if (allDesktopTabIds(currentEntry).length <= 1) {
-      requestDesktopWindowClose();
+      const selected = controller.focusedPaneId && controller.selectedTab(controller.focusedPaneId);
+      const edit = selected ? currentEntry.fileEdits?.get(selected.id) : undefined;
+      if (selected && edit && (edit.draft || edit.pendingSave)) {
+        confirmFileTabClose(currentEntry, selected.id, edit, true);
+      } else {
+        requestDesktopWindowClose();
+      }
       return true;
     }
 
@@ -3546,7 +3614,7 @@
       tab: {
         title: tab.title,
         icon: tab.icon,
-        isDirty: tab.isDirty,
+        isDirty: descriptor.kind === "file" ? false : tab.isDirty,
         isClosable: tab.isClosable,
       },
       descriptor,
@@ -4313,7 +4381,8 @@
         openToken={request?.openToken ?? 0}
       />
     {:else if descriptor?.kind === "file"}
-      {#if desktopFileViewerPanel}
+      {#if desktopFileViewerPanel && entry}
+        {@const targetEntry = entry}
         {@const DesktopFileViewerPanel = desktopFileViewerPanel}
         <DesktopFileViewerPanel
           path={descriptor?.path ?? ""}
@@ -4324,6 +4393,9 @@
           {focusToken}
           initialCodeFontFamily={desktopCodeFontFamily}
           initialCodeFontSize={desktopCodeFontSize}
+          editSession={fileEditSession(targetEntry, tabId)}
+          onDirtyChange={(isDirty) =>
+            controllerForTab(targetEntry, tabId)?.updateTab(tabId, { isDirty })}
           onFileContextChange={(file) => handleDesktopFileContextChange(tabId, file)}
         />
       {:else}

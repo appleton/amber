@@ -154,9 +154,9 @@ overrides:
 packageExtensionsChecksum: sha256-y44oUC+EVtHHoZoo5jcUPRiHqt4MXHgCVnADyuVwkR0=
 
 patchedDependencies:
-  '@pierre/diffs@1.2.12':
-    hash: 9daf00a6f257428d2dcc85036e8b35b6a9ce5ccc1e49ffa9c2de9d595fc0c471
-    path: patches/@pierre__diffs@1.2.12.patch
+  '@pierre/diffs@1.7.2':
+    hash: 01860e865d7e5bb1521ed78b08d326c91f6a133d5d91fbd3d9a3c07ac4d292ca
+    path: patches/@pierre__diffs@1.7.2.patch
 
 importers:
 
@@ -815,8 +815,8 @@ importers:
         specifier: 'catalog:'
         version: 0.86.6(svelte@5.56.6(@typescript-eslint/types@8.56.0))
       '@pierre/diffs':
-        specifier: ^1.2.12
-        version: 1.2.12(patch_hash=9daf00a6f257428d2dcc85036e8b35b6a9ce5ccc1e49ffa9c2de9d595fc0c471)(@shikijs/themes@4.3.1)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
+        specifier: 1.7.2
+        version: 1.7.2(patch_hash=01860e865d7e5bb1521ed78b08d326c91f6a133d5d91fbd3d9a3c07ac4d292ca)(@shikijs/themes@4.3.1)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
       bits-ui:
         specifier: ^2.14.4
         version: 2.14.4(@internationalized/date@3.9.0)(@sveltejs/kit@2.47.3(@sveltejs/vite-plugin-svelte@6.2.1(svelte@5.56.6(@typescript-eslint/types@8.56.0))(vite@7.3.6(@types/node@24.3.0)(jiti@2.6.1)(lightningcss@1.30.2)(tsx@4.20.5)(yaml@2.9.0)))(svelte@5.56.6(@typescript-eslint/types@8.56.0))(vite@7.3.6(@types/node@24.3.0)(jiti@2.6.1)(lightningcss@1.30.2)(tsx@4.20.5)(yaml@2.9.0)))(svelte@5.56.6(@typescript-eslint/types@8.56.0))
@@ -2426,20 +2426,31 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@pierre/diffs@1.2.12':
-    resolution: {integrity: sha512-pY/gmgWL03WnagqCyCnBi3QtRXUv4hCIY6FYqd5b1ZGaoI6a4Bsji8j+yRl2RfzPh/8Hf19rCl1GE80G6a1cLQ==}
+  '@pierre/diffs@1.7.2':
+    resolution: {integrity: sha512-zMYTBWK4srIYKoKMTSwCVWxbgpJT8UXJ2v5ONTXBbzDSDYpOCpgqfoyQexDWo6FH9RDicZvkeZwIbiTrBBSJ2Q==}
     peerDependencies:
       react: ^18.3.1 || ^19.0.0
       react-dom: ^18.3.1 || ^19.0.0
+    peerDependenciesMeta:
+      react:
+        optional: true
+      react-dom:
+        optional: true
 
-  '@pierre/theme@1.1.0':
-    resolution: {integrity: sha512-GC2OWTAfTIIWWYhPCygwG8t2EtePQkRfON4MI2rwIkJylmiyqIttJID2dCL8sUD8cNdEvYkEyfEHHKMeCiDLoQ==}
+  '@pierre/highlights@0.6.0':
+    resolution: {integrity: sha512-5RhenEkZxlcsw2hrDaYlGyT6ERfQgHSvZxRg/ByZ11SVkoWuAwDMozL7HxUfUnOVyShD5WKMxqiakg8S/8Fi7A==}
+
+  '@pierre/patches@0.0.1':
+    resolution: {integrity: sha512-NycJQVQNuqmBdr7u1LsUcmkiIz1fRm9xhWZyRbm21oJYd0MVVCa45t9Lsuj5IKrTMBonxOuh4LMv+R3BpL4bmQ==}
+
+  '@pierre/theme@2.1.0':
+    resolution: {integrity: sha512-GIE3AD8eqUlZN2sFrMmp9gt+rNZsT+EhrdwB0KmLcwkqunrp2jU2j14SeAb64Ol/srWo4rHyNaWf20+bPzFbvg==}
     engines: {vscode: ^1.0.0}
 
-  '@pierre/theming@0.0.2':
-    resolution: {integrity: sha512-QM1M4stXfnzfaE8I8YbjXSApV8c+2dBsXJj8eYg9WTpBR/cTmCZIcfGnN4p13iRrYu2Br/R/OJfEL7uR8Qjctw==}
+  '@pierre/theming@1.0.2':
+    resolution: {integrity: sha512-RmXLLqtx31UGcR8kZyO5hGAQ1EXz6loT1Cu0BFAGsbnBboIxp2BlomkLfWyvdT4WZXnBGyu25onL1gKpFQuSUw==}
     peerDependencies:
-      '@pierre/theme': ^1.1.0
+      '@pierre/theme': ^1.1.0 || ^2.0.0
       '@shikijs/themes': ^3.0.0 || ^4.0.0
       react: ^18.3.1 || ^19.0.0
       react-dom: ^18.3.1 || ^19.0.0
@@ -2666,10 +2677,6 @@ packages:
 
   '@shikijs/themes@4.3.1':
     resolution: {integrity: sha512-dgpoJ4WqNi2yTmizQHBJ5zcX6j2lE6icN/0yt4l1kkf16jrY/pwPLoTb1ETsWMz0OBLf9ZNvwmxft+cH+N9qSA==}
-    engines: {node: '>=20'}
-
-  '@shikijs/transformers@4.3.1':
-    resolution: {integrity: sha512-z6ir0bGDgWcF2FduktEfPgIsdOtIlDiLAjFBgBzE42Q9xHbkkIXZtORHzlLVB71iZP9elEcqKg6keajvOUwE2A==}
     engines: {node: '>=20'}
 
   '@shikijs/types@3.12.0':
@@ -7541,25 +7548,31 @@ snapshots:
   '@oxc-resolver/binding-win32-x64-msvc@11.24.2':
     optional: true
 
-  '@pierre/diffs@1.2.12(patch_hash=9daf00a6f257428d2dcc85036e8b35b6a9ce5ccc1e49ffa9c2de9d595fc0c471)(@shikijs/themes@4.3.1)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)':
+  '@pierre/diffs@1.7.2(patch_hash=01860e865d7e5bb1521ed78b08d326c91f6a133d5d91fbd3d9a3c07ac4d292ca)(@shikijs/themes@4.3.1)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)':
     dependencies:
-      '@pierre/theme': 1.1.0
-      '@pierre/theming': 0.0.2(@pierre/theme@1.1.0)(@shikijs/themes@4.3.1)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)(shiki@4.3.1)
-      '@shikijs/transformers': 4.3.1
+      '@pierre/highlights': 0.6.0
+      '@pierre/patches': 0.0.1
+      '@pierre/theme': 2.1.0
+      '@pierre/theming': 1.0.2(@pierre/theme@2.1.0)(@shikijs/themes@4.3.1)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)(shiki@4.3.1)
       diff: 9.0.0
       hast-util-to-html: 9.0.5
       lru_map: 0.4.1
+      shiki: 4.3.1
+    optionalDependencies:
       react: 19.1.1
       react-dom: 19.1.1(react@19.1.1)
-      shiki: 4.3.1
     transitivePeerDependencies:
       - '@shikijs/themes'
 
-  '@pierre/theme@1.1.0': {}
+  '@pierre/highlights@0.6.0': {}
 
-  '@pierre/theming@0.0.2(@pierre/theme@1.1.0)(@shikijs/themes@4.3.1)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)(shiki@4.3.1)':
+  '@pierre/patches@0.0.1': {}
+
+  '@pierre/theme@2.1.0': {}
+
+  '@pierre/theming@1.0.2(@pierre/theme@2.1.0)(@shikijs/themes@4.3.1)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)(shiki@4.3.1)':
     optionalDependencies:
-      '@pierre/theme': 1.1.0
+      '@pierre/theme': 2.1.0
       '@shikijs/themes': 4.3.1
       react: 19.1.1
       react-dom: 19.1.1(react@19.1.1)
@@ -7744,11 +7757,6 @@ snapshots:
 
   '@shikijs/themes@4.3.1':
     dependencies:
-      '@shikijs/types': 4.3.1
-
-  '@shikijs/transformers@4.3.1':
-    dependencies:
-      '@shikijs/core': 4.3.1
       '@shikijs/types': 4.3.1
 
   '@shikijs/types@3.12.0':

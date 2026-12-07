@@ -1760,6 +1760,21 @@ export async function readTextFile(path: string, root?: string): Promise<Desktop
   return await invoke("read_text_file", { path });
 }
 
+export function promptSaveFile(filename: string): Promise<"save" | "discard" | "cancel"> {
+  return invoke("prompt_save_file", { filename });
+}
+
+export async function writeTextFile(
+  path: string,
+  original: string,
+  contents: string,
+): Promise<void> {
+  if (DesktopHost.remoteWorkspace) {
+    throw new RemoteActionUnavailable("writeTextFile");
+  }
+  await invokeWriteTextFile(path, contents, original);
+}
+
 export async function getImageFileData(
   path: string,
   root?: string,
@@ -1780,8 +1795,12 @@ async function invokeCheckFileExists(path: string): Promise<boolean> {
   return await invoke("check_file_exists", { path });
 }
 
-async function invokeWriteTextFile(path: string, contents: string): Promise<void> {
-  await invoke("write_text_file", { path, contents });
+async function invokeWriteTextFile(
+  path: string,
+  contents: string,
+  original?: string,
+): Promise<void> {
+  await invoke("write_text_file", { path, contents, original });
 }
 
 async function invokeOpenFile(path: string, line?: number, column?: number): Promise<void> {

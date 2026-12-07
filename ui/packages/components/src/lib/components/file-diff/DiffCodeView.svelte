@@ -183,7 +183,10 @@
         });
         if (fileDiff) fileDiff.cacheKey = cacheKey;
       }
-      fileDiff ??= parsePatchFiles(item.patch, cacheKey).flatMap((result) => result.files)[0];
+      fileDiff ??= parsePatchFiles(item.patch, {
+        cacheKeyPrefix: cacheKey,
+        throwOnError: true,
+      }).flatMap((result) => result.files)[0];
     } catch {
       fileDiff = undefined;
     }
@@ -245,10 +248,10 @@
     const headerCallback = renderHeader
       ? (((fileOrDiff: FileDiffMetadata | FileContents) =>
           "hunks" in fileOrDiff ? renderHeader(fileOrDiff) : undefined) as NonNullable<
-          CodeViewOptions<undefined>["renderCustomHeader"]
+          CodeViewOptions<undefined, undefined>["renderCustomHeader"]
         >)
       : undefined;
-    const options: CodeViewOptions<undefined> = {
+    const options: CodeViewOptions<undefined, undefined> = {
       theme: PIERRE_APP_THEMES[appliedTheme],
       themeType: appliedTheme,
       // Only reached when the worker pool is unavailable and highlighting

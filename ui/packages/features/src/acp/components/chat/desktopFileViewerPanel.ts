@@ -1,5 +1,11 @@
 import type { AttachedFile } from "@camber/rpc";
 
+export interface DesktopFileEditSession {
+  draft?: { original: string; contents: string };
+  pendingSave?: Promise<boolean>;
+  confirmClose?: () => Promise<boolean>;
+}
+
 export interface DesktopFileViewerPanelProps {
   path: string;
   cwd?: string;
@@ -9,5 +15,7 @@ export interface DesktopFileViewerPanelProps {
   focusToken: number;
   initialCodeFontFamily?: string;
   initialCodeFontSize?: number;
+  editSession: DesktopFileEditSession;
+  onDirtyChange: (dirty: boolean) => void;
   onFileContextChange?: (file: AttachedFile) => void;
 }

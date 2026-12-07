@@ -86,6 +86,7 @@ function registerAppTheme(type: PierreTheme): string {
   theme.colors = {
     "editor.foreground": theme.colors?.["editor.foreground"] ?? "",
     "editor.background": theme.colors?.["editor.background"] ?? "",
+    "editor.selectionBackground": "var(--psx-selection-background, Highlight)",
   };
   theme.type = type;
   registerCustomTheme(name, () => Promise.resolve(theme));
