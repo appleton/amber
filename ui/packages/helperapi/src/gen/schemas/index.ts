@@ -442,6 +442,7 @@ export * from "./mCPSettingsServerInputs";
 export * from "./neovimActionParams";
 export * from "./neovimActionParamsAction";
 export * from "./neovimCloseParams";
+export * from "./neovimCommandError";
 export * from "./neovimOpenOutput";
 export * from "./neovimOpenParams";
 export * from "./neovimPosition";

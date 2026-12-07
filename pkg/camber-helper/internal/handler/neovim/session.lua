@@ -6,11 +6,15 @@ local function identity()
   return stat and { stat.dev, stat.ino, stat.size, stat.mtime.sec, stat.mtime.nsec }
 end
 local last_write = identity()
+local write_conflict = "This file changed on disk. Reopen it to load the latest version."
 if last_write and last_write[3] == 0 then
   vim.bo[buf].endofline = false
 end
 
 local last_tick, last_eol, last_format
+local last_errmsg = vim.v.errmsg
+local command_error, pending_write_error
+local error_sequence = 0
 local cursor_option, cursor_shapes, cursor_default
 local function cursor_style(mode)
   local option = vim.o.guicursor
@@ -56,6 +60,14 @@ local function snapshot(full)
   end
   local cursor = vim.api.nvim_win_get_cursor(win)
   local mode = vim.api.nvim_get_mode().mode
+  local errmsg = vim.v.errmsg
+  local message = pending_write_error or (errmsg ~= last_errmsg and errmsg ~= "" and errmsg)
+  pending_write_error = nil
+  last_errmsg = errmsg
+  if message then
+    error_sequence = error_sequence + 1
+    command_error = { sequence = error_sequence, message = message }
+  end
   local tick, eol, format = vim.b[buf].changedtick, vim.bo[buf].endofline, vim.bo[buf].fileformat
   local contents
   if full or tick ~= last_tick or eol ~= last_eol or format ~= last_format then
@@ -81,6 +93,7 @@ local function snapshot(full)
     anchor = anchor,
     mode = mode,
     command_line = mode:sub(1, 1) == "c" and (vim.fn.getcmdtype() .. vim.fn.getcmdline()) or "",
+    command_error = command_error,
   }
 end
 
@@ -99,14 +112,18 @@ vim.api.nvim_create_autocmd({
   "ModeChanged", "OptionSet", "WinEnter", "BufEnter", "CmdlineChanged", "CmdlineLeave",
 }, { group = group, callback = notify })
 vim.on_key(notify, vim.api.nvim_create_namespace("CamberEditor"))
+_G.camber_editor_write_conflicted = function()
+  if vim.deep_equal(last_write, identity()) then return false end
+  pending_write_error = write_conflict
+  notify()
+  return true
+end
 vim.api.nvim_create_autocmd("BufWritePre", {
   group = group,
   buffer = buf,
-  callback = function()
-    if not vim.deep_equal(last_write, identity()) then
-      error("This file changed on disk. Reopen it to load the latest version.", 0)
-    end
-  end,
+  -- A Lua callback error is reported but does not stop the write. An Ex
+  -- exception aborts it before Neovim asks about overwriting the changed file.
+  command = "if v:lua.camber_editor_write_conflicted() | throw " .. vim.fn.string(write_conflict) .. " | endif",
 })
 vim.api.nvim_create_autocmd("BufWritePost", {
   group = group,

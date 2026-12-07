@@ -497,6 +497,8 @@ pub fn allowed_command(cmd: &str) -> bool {
             | "cancel_clickable_notification"
             | "send_clickable_notification"
             | "show_confirm_dialog"
+            | "prompt_save_file"
+            | "complete_desktop_window_close"
             | "show_error_dialog"
             | "show_native_menu"
             | "close_native_quota_popover"
@@ -544,5 +546,7 @@ mod command_tests {
         }
         assert!(super::allowed_command("helper_jsonrpc"));
         assert!(super::allowed_command("select_project_icon_file"));
+        assert!(super::allowed_command("prompt_save_file"));
+        assert!(super::allowed_command("complete_desktop_window_close"));
     }
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -81,6 +82,20 @@ vim.o.guicursor = "n-v:block,i:ver30,r:hor25"
 	require.NoError(t, os.WriteFile(path, []byte("external\n"), 0600))
 	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "dd"}))
 	wait(func(s methods.NeovimSnapshot) bool { return s.Modified })
+	for range 2 {
+		previous := 0
+		if state.CommandError != nil {
+			previous = state.CommandError.Sequence
+		}
+		require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: ":wq<CR>"}))
+		wait(func(s methods.NeovimSnapshot) bool {
+			return s.Mode == "n" && s.CommandError != nil && s.CommandError.Sequence > previous &&
+				strings.Contains(s.CommandError.Message, "changed on disk")
+		})
+		assert.Contains(t, state.CommandError.Message, "changed on disk")
+		assert.True(t, state.Modified)
+		assert.False(t, state.Exited)
+	}
 	require.ErrorContains(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "save"}), "changed on disk")
 	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: ":q!<CR>"}))
 	wait(func(s methods.NeovimSnapshot) bool { return s.Exited })

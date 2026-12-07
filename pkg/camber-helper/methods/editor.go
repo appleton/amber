@@ -5,22 +5,28 @@ type NeovimPosition struct {
 	Byte int `json:"byte" msgpack:"byte"`
 }
 
+type NeovimCommandError struct {
+	Sequence int    `json:"sequence" msgpack:"sequence"`
+	Message  string `json:"message" msgpack:"message"`
+}
+
 // NeovimSnapshot sends text only when the client has missed a document update.
 // Positions are Neovim's one-based lines and UTF-8 byte columns.
 type NeovimSnapshot struct {
-	Revision    int             `json:"revision"`
-	TextVersion int             `json:"textVersion"`
-	Contents    *string         `json:"contents,omitempty" msgpack:"contents"`
-	Modified    bool            `json:"modified" msgpack:"modified"`
-	Number      bool            `json:"number" msgpack:"number"`
-	Relative    bool            `json:"relative" msgpack:"relative"`
-	Cursor      NeovimPosition  `json:"cursor" msgpack:"cursor"`
-	CursorStyle string          `json:"cursorStyle,omitempty" msgpack:"cursor_style"`
-	Anchor      *NeovimPosition `json:"anchor,omitempty" msgpack:"anchor"`
-	Mode        string          `json:"mode" msgpack:"mode"`
-	Exited      bool            `json:"exited,omitempty"`
-	CommandLine string          `json:"commandLine,omitempty" msgpack:"command_line"`
-	Error       string          `json:"error,omitempty" msgpack:"error"`
+	Revision     int                 `json:"revision"`
+	TextVersion  int                 `json:"textVersion"`
+	Contents     *string             `json:"contents,omitempty" msgpack:"contents"`
+	Modified     bool                `json:"modified" msgpack:"modified"`
+	Number       bool                `json:"number" msgpack:"number"`
+	Relative     bool                `json:"relative" msgpack:"relative"`
+	Cursor       NeovimPosition      `json:"cursor" msgpack:"cursor"`
+	CursorStyle  string              `json:"cursorStyle,omitempty" msgpack:"cursor_style"`
+	Anchor       *NeovimPosition     `json:"anchor,omitempty" msgpack:"anchor"`
+	Mode         string              `json:"mode" msgpack:"mode"`
+	Exited       bool                `json:"exited,omitempty"`
+	CommandLine  string              `json:"commandLine,omitempty" msgpack:"command_line"`
+	CommandError *NeovimCommandError `json:"commandError,omitempty" msgpack:"command_error"`
+	Error        string              `json:"error,omitempty" msgpack:"error"`
 }
 
 type NeovimOpenParams struct {

@@ -119,11 +119,12 @@
 
 <script lang="ts">
   import { CodeView as PierreCodeView, type CodeViewOptions } from "@pierre/diffs";
-  import type { Editor } from "@pierre/diffs/edit";
+  import type { Editor, TextDocument } from "@pierre/diffs/edit";
   import { untrack } from "svelte";
   import { preferredShikiHighlighter } from "../../utils/shikiEngine.js";
   import { createCacheNamespace } from "./cacheNamespace.js";
   import { getDiffWorkerPool } from "./diffWorkerPool.js";
+  import { MixedLineEndings } from "./mixedLineEndings.js";
   import type { GitGutterDecorations } from "./types.js";
   import {
     detectPierreTheme,
@@ -178,6 +179,7 @@
   let pendingLine: number | undefined;
   let pendingFocus = false;
   let lastExternalCursor: { editor: typeof attachedEditor; line: number } | undefined;
+  const lineEndingsByDocument = new WeakMap<TextDocument, MixedLineEndings | undefined>();
 
   // cacheKey ties into pierre's worker highlight cache (and line-split
   // cache), so option-only re-renders — theme flips, git decorations,
@@ -360,7 +362,20 @@
             )
         : undefined,
       onItemEditChange(event) {
-        onContentChange?.(event.file.contents);
+        if (!onContentChange) return;
+        const document = event.editor.getEditState()?.document;
+        if (document && !lineEndingsByDocument.has(document)) {
+          lineEndingsByDocument.set(
+            document,
+            MixedLineEndings.create(content, document.version - 1),
+          );
+        }
+        const lineEndings = document && lineEndingsByDocument.get(document);
+        onContentChange(
+          lineEndings && document
+            ? lineEndings.restore(event.file.contents, event.changes, document)
+            : event.file.contents,
+        );
       },
       onItemEditComplete() {
         attachedEditor = undefined;

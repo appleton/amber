@@ -1519,16 +1519,14 @@
      drags), which was the single largest remaining layout cost. */
   .splits-tab-narrow:has(.splits-tab-icon-slot) .splits-tab-title,
   .splits-tab-narrow:has(.splits-tab-icon-slot) .splits-tab-trailing-slot,
-  .splits-tab-narrow:has(.splits-tab-icon-slot) .splits-dirty-indicator,
+  .splits-tab-narrow:has(.splits-tab-icon-slot) > .splits-dirty-indicator,
   .splits-tab-narrow:has(.splits-tab-icon-slot) .splits-tab-shortcut-hint,
   .splits-tab-narrow:has(.splits-close-dirty) .splits-tab-icon-slot,
   .splits-tab-narrow:has(.splits-close):hover .splits-tab-title,
   .splits-tab-narrow:has(.splits-close):hover .splits-tab-trailing-slot,
-  .splits-tab-narrow:has(.splits-close):hover .splits-dirty-indicator,
   .splits-tab-narrow:has(.splits-close):hover .splits-tab-shortcut-hint,
   .splits-tab-narrow:has(.splits-close):focus-visible .splits-tab-title,
   .splits-tab-narrow:has(.splits-close):focus-visible .splits-tab-trailing-slot,
-  .splits-tab-narrow:has(.splits-close):focus-visible .splits-dirty-indicator,
   .splits-tab-narrow:has(.splits-close):focus-visible .splits-tab-shortcut-hint {
     display: none;
   }

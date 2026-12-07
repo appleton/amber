@@ -2,9 +2,11 @@ import { DesktopPanel, init } from "@camber/assistant";
 import {
   applyDesktopWindowCorners,
   appState,
+  DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT,
   desktopUpdate,
   NATIVE_MENU_SET_DEFAULT_EVENT,
   sidebarToasts,
+  type DesktopConfirmWindowCloseDetail,
   type DesktopWindowCorners,
   type NativeMenuSetDefaultPayload,
   type Notifier,
@@ -606,8 +608,32 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     if (!isRemote) void runManualUpdateCheck(desktopHost);
   });
 
-  window.addEventListener(DESKTOP_CLOSE_WINDOW_EVENT, () => {
-    void currentWindow.close();
+  let windowClosePending = false;
+  async function requestWindowClose() {
+    if (windowClosePending) return;
+    windowClosePending = true;
+    try {
+      let decision = Promise.resolve(true);
+      window.dispatchEvent(
+        new CustomEvent<DesktopConfirmWindowCloseDetail>(DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT, {
+          detail: {
+            confirm(confirmation) {
+              decision = confirmation;
+            },
+          },
+        }),
+      );
+      if (await decision) await invoke("complete_desktop_window_close");
+    } catch (error) {
+      console.error("Unable to close desktop window", error);
+    } finally {
+      windowClosePending = false;
+    }
+  }
+  window.addEventListener(DESKTOP_CLOSE_WINDOW_EVENT, () => void requestWindowClose());
+  await currentWindow.onCloseRequested((event) => {
+    event.preventDefault();
+    void requestWindowClose();
   });
 
   window.addEventListener(DESKTOP_NAVIGATION_AVAILABILITY_EVENT, (event) => {

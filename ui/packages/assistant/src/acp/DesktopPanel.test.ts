@@ -1,9 +1,10 @@
 import { setThemeContext } from "@camber/components/providers";
 import {
+  appState as acpAppState,
   ACPConversationRepositoryWriter,
   ACPLocalHistoryRepositoryWriter,
   ACPProjectRepositoryWriter,
-  appState as acpAppState,
+  DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT,
   initializeACPHostRpc,
   setACPAgentRegistryContext,
   setACPConnectionPoolContext,
@@ -18,19 +19,22 @@ import {
   setNotificationContext,
   type ACPConversationSummary,
   type ACPNavProject,
+  type DesktopConfirmWindowCloseDetail,
+  type DesktopFileViewerPanelProps,
 } from "@camber/features/acp";
 import { setContextRepoContext } from "@camber/features/context";
 import { setElicitationContext } from "@camber/features/elicitation";
 import { initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
 import { success } from "@camber/lib/async-state";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
-import { tick } from "svelte";
+import { tick, type Component } from "svelte";
 import { get } from "svelte/store";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   writeStoredDefaultDesktopLayout,
   type PersistedDesktopLayout,
 } from "../../../features/src/acp/components/chat/desktopLayoutPersistence";
+import FileEditorMock from "../../../features/src/acp/components/chat/DesktopSplitsPane.file.mock.svelte";
 import { _setACPAgentServersContextForTests } from "../../../features/src/acp/features/AgentServersRepository.svelte";
 import { _setACPAgentUpdateContextForTests } from "../../../features/src/acp/features/AgentUpdateRepository.svelte";
 import { _setACPConversationContextForTests } from "../../../features/src/acp/features/ConversationRepository.svelte";
@@ -148,6 +152,43 @@ describe("DesktopPanel integration", () => {
     await tick();
     expect(repositories.acpRepo.createSession).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
+  });
+
+  it("checks the draft of an inactive file when the window is closed from Settings", async () => {
+    await renderDesktopPanel({
+      repositories: new TestRepositories({
+        projects: [project("/tmp/project-a")],
+        conversations: [conversationSummary("review", "/tmp/project-a", "Review")],
+      }),
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp/project-a" }),
+      desktopFileViewerPanel: FileEditorMock,
+    });
+    await fireEvent.click(await screen.findByText("Review"));
+    await waitFor(() =>
+      expect(screen.getByTestId("prompt-session-key")).toHaveTextContent("review"),
+    );
+    window.dispatchEvent(
+      new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/tmp/draft.txt" } }),
+    );
+    await fireEvent.click(await screen.findByRole("button", { name: "Modify file" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.queryByRole("button", { name: "Modify file" })).toBeNull();
+
+    const prompt = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+      for (const choice of [false, true]) {
+        const confirm = vi.fn();
+        window.dispatchEvent(
+          new CustomEvent<DesktopConfirmWindowCloseDetail>(DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT, {
+            detail: { confirm },
+          }),
+        );
+        await expect(confirm.mock.calls[0][0]).resolves.toBe(choice);
+      }
+      expect(prompt).toHaveBeenCalledTimes(2);
+    } finally {
+      prompt.mockRestore();
+    }
   });
 
   it("keeps the new draft selected when an older sidebar history load completes", async () => {
@@ -3749,11 +3790,13 @@ async function renderDesktopPanel({
   initialState,
   onShellInteractive,
   onInitialScreenSettled,
+  desktopFileViewerPanel,
 }: {
   repositories: TestRepositories;
   initialState: ReturnType<typeof state>;
   onShellInteractive?: () => void;
   onInitialScreenSettled?: () => void;
+  desktopFileViewerPanel?: Component<DesktopFileViewerPanelProps>;
 }) {
   const { default: DesktopPanel } = await import("./DesktopPanel.svelte");
   return render(DesktopPanel, {
@@ -3761,6 +3804,7 @@ async function renderDesktopPanel({
       initialState,
       onShellInteractive,
       onInitialScreenSettled,
+      desktopFileViewerPanel,
       repositories: () => repositories.provide(),
       skipCoreEffects: true,
       rpcHostRequestHandler: hostMessageSender,

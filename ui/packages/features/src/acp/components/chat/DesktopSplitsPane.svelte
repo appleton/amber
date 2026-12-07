@@ -439,7 +439,6 @@
     targetEntry: DesktopSplitsEntry,
     tabId: TabID,
     edit: DesktopFileEditSession,
-    closeWindow = false,
   ) {
     if (pendingFileCloses.has(edit)) return;
     pendingFileCloses.add(edit);
@@ -449,11 +448,7 @@
         if (!(await edit.confirmClose?.())) return;
         const controller = controllerForTab(targetEntry, tabId);
         if (!controller) return;
-        if (closeWindow && entry === targetEntry && allDesktopTabIds(targetEntry).length === 1) {
-          requestDesktopWindowClose();
-        } else {
-          closeApprovedFileTab(controller, tabId);
-        }
+        closeApprovedFileTab(controller, tabId);
       })
       .catch((error) => console.error("Unable to close file tab", error))
       .finally(() => pendingFileCloses.delete(edit));
@@ -3138,17 +3133,7 @@
     const controller = activeDesktopController(currentEntry);
 
     if (allDesktopTabIds(currentEntry).length <= 1) {
-      const selected = controller.focusedPaneId && controller.selectedTab(controller.focusedPaneId);
-      const edit = selected ? currentEntry.fileEdits?.get(selected.id) : undefined;
-      if (
-        selected &&
-        edit &&
-        (edit.draft || edit.pendingSave || (edit.neovimID && edit.confirmClose))
-      ) {
-        confirmFileTabClose(currentEntry, selected.id, edit, true);
-      } else {
-        requestDesktopWindowClose();
-      }
+      requestDesktopWindowClose();
       return true;
     }
 

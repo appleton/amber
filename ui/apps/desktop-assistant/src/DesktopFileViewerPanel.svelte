@@ -31,6 +31,7 @@
   import { getUnknownErrorMessage } from "@camber/lib/errors";
   import { onMount, tick, untrack } from "svelte";
 
+  import { confirmInactiveDesktopFileClose } from "./desktopFileClose";
   import { cursorToNeovim, neovimKey, neovimSelections } from "./desktopNeovim";
   import {
     DESKTOP_SETTINGS_CHANGED_EVENT,
@@ -86,7 +87,6 @@
   let neovimContents = $state("");
   const neovimLines = $derived(neovimContents.split(/\r\n|\r|\n/));
   let attemptedNeovimVersion = 0;
-  let editorActions = Promise.resolve();
   let savedContent = "";
   let panel = $state<HTMLDivElement>();
   let gitDecorations = $state<GitGutterDecorations>(emptyGitDecorations());
@@ -173,9 +173,17 @@
 
   $effect(() => {
     const session = editSession;
+    const target = path;
+    const setDirty = untrack(() => onDirtyChange);
     session.confirmClose = confirmClose;
     return () => {
-      if (session.confirmClose === confirmClose) delete session.confirmClose;
+      if (session.confirmClose !== confirmClose) return;
+      session.confirmClose = confirmInactiveDesktopFileClose.bind(
+        undefined,
+        target,
+        session,
+        setDirty,
+      );
     };
   });
 
@@ -375,6 +383,7 @@
     if (state.contents !== undefined) neovimContents = state.contents;
     const wasDirty = dirty;
     const hadError = neovim?.error;
+    const previousCommandError = neovim?.commandError?.sequence;
     neovim = state;
     editSession.draft = state.modified
       ? { original: savedContent, contents: neovimContents }
@@ -391,6 +400,13 @@
       if (state.error) reportNeovimError(state.error);
       else neovimError = undefined;
     }
+    if (
+      !state.error &&
+      state.commandError &&
+      state.commandError.sequence !== previousCommandError
+    ) {
+      reportNeovimError(state.commandError.message);
+    }
     if (state.exited) {
       if (state.error) {
         stopNeovim();
@@ -402,12 +418,13 @@
   }
 
   function sendNeovimAction(action: Omit<NeovimActionParams, "id">): Promise<void> {
-    const id = editSession.neovimID;
+    const session = editSession;
+    const id = session.neovimID;
     if (!id) return Promise.resolve();
-    const pending = editorActions.then(async () => {
-      if (editSession.neovimID === id) await camberEditorAction({ id, ...action });
+    const pending = (session.pendingInput ?? Promise.resolve()).then(async () => {
+      if (session.neovimID === id) await camberEditorAction({ id, ...action });
     });
-    editorActions = pending.catch(() => {});
+    session.pendingInput = pending.catch(() => {});
     return pending;
   }
 
@@ -428,7 +445,7 @@
     try {
       await editSession.pendingSave;
       if (neovim && editSession.neovimID) {
-        await editorActions;
+        await editSession.pendingInput;
         const { state } = await camberEditorWatch({
           id: editSession.neovimID,
           revision: 0,

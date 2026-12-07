@@ -4,10 +4,12 @@
  * camber helper
  * OpenAPI spec version: 0.1.0
  */
+import type { NeovimCommandError } from "./neovimCommandError";
 import type { NeovimPosition } from "./neovimPosition";
 
 export interface NeovimSnapshot {
   anchor?: NeovimPosition;
+  commandError?: NeovimCommandError;
   commandLine?: string;
   contents?: string;
   cursor: NeovimPosition;

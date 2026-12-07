@@ -12,6 +12,7 @@
 <button
   onclick={() => {
     editSession.draft = { original: "original", contents: "edited" };
+    editSession.confirmClose = async () => window.confirm("Close modified file?");
     onDirtyChange(true);
   }}>Modify file</button
 >

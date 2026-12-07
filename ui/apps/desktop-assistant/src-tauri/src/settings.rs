@@ -2,7 +2,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     env,
     fs::{self, OpenOptions},
-    io::{ErrorKind, Write},
+    io::{ErrorKind, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Mutex, OnceLock},
@@ -774,27 +774,81 @@ fn write_existing_text_file(path: &str, original: &str, contents: &str) -> Resul
     let path = validate_existing_file_path(path)?
         .canonicalize()
         .map_err(|err| err.to_string())?;
-    let directory = path.parent().ok_or("File has no parent directory.")?;
-    let existing = OpenOptions::new()
+    let mut existing = OpenOptions::new()
         .write(true)
         .open(&path)
         .map_err(|err| err.to_string())?;
-    let permissions = existing
-        .metadata()
-        .map_err(|err| err.to_string())?
-        .permissions();
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    #[cfg(unix)]
+    let opened = existing.metadata().map_err(|err| err.to_string())?;
+    let verify_original = || {
+        #[cfg(unix)]
+        {
+            let current = fs::metadata(&path).map_err(|err| err.to_string())?;
+            if (current.dev(), current.ino()) != (opened.dev(), opened.ino()) {
+                return Err(
+                    "This file changed on disk. Reopen it to load the latest version.".to_string(),
+                );
+            }
+        }
+        if read_text_file_contents(&path)? != original {
+            return Err(
+                "This file changed on disk. Reopen it to load the latest version.".to_string(),
+            );
+        }
+        Ok(())
+    };
 
-    let mut temp = tempfile::NamedTempFile::new_in(directory).map_err(|err| err.to_string())?;
-    temp.write_all(contents.as_bytes())
-        .map_err(|err| err.to_string())?;
-    temp.as_file()
-        .set_permissions(permissions)
-        .map_err(|err| err.to_string())?;
-    if read_text_file_contents(&path)? != original {
-        return Err("This file changed on disk. Reopen it to load the latest version.".to_string());
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+
+        if opened.nlink() == 1 {
+            let directory = path.parent().ok_or("File has no parent directory.")?;
+            let mut temp =
+                tempfile::NamedTempFile::new_in(directory).map_err(|err| err.to_string())?;
+            // Copy permissions, ACLs, and extended attributes before writing the new data.
+            let copied = unsafe {
+                libc::fcopyfile(
+                    existing.as_raw_fd(),
+                    temp.as_raw_fd(),
+                    std::ptr::null_mut(),
+                    libc::COPYFILE_METADATA,
+                )
+            };
+            if copied == 0 {
+                temp.write_all(contents.as_bytes())
+                    .and_then(|()| temp.as_file().sync_all())
+                    .map_err(|err| err.to_string())?;
+                verify_original()?;
+                if fs::metadata(&path).map_err(|err| err.to_string())?.nlink() == 1 {
+                    temp.persist(&path).map_err(|err| err.to_string())?;
+                    return Ok(());
+                }
+            }
+            // Keep the original inode on filesystems where metadata cannot be copied.
+        }
     }
-    temp.persist(&path).map_err(|err| err.to_string())?;
+
+    // A replacement would disconnect other hard links from this inode.
+    verify_original()?;
+    if let Err(error) = rewrite_text_file(&mut existing, contents) {
+        return match rewrite_text_file(&mut existing, original) {
+            Ok(()) => Err(error.to_string()),
+            Err(restore) => Err(format!(
+                "{error}. Could not restore the original file: {restore}"
+            )),
+        };
+    }
     Ok(())
+}
+
+fn rewrite_text_file(file: &mut fs::File, contents: &str) -> std::io::Result<()> {
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(contents.as_bytes())?;
+    file.set_len(contents.len() as u64)?;
+    file.sync_all()
 }
 
 #[tauri::command]
@@ -2973,6 +3027,61 @@ mod tests {
 
         assert!(stale_save.unwrap_err().contains("changed on disk"));
         assert_eq!(fs::read_to_string(&path).unwrap(), "after\r\n");
+    }
+
+    #[test]
+    fn write_text_file_preserves_hard_links() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("original.txt");
+        let link = directory.path().join("link.txt");
+        fs::write(&path, "before longer").unwrap();
+        fs::hard_link(&path, &link).unwrap();
+        write_existing_text_file(path.to_str().unwrap(), "before longer", "after").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "after");
+        assert_eq!(fs::read_to_string(&link).unwrap(), "after");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn write_text_file_preserves_extended_attributes() {
+        use std::os::fd::AsRawFd;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("example.txt");
+        fs::write(&path, "before").unwrap();
+        let file = fs::File::open(&path).unwrap();
+        let name = c"com.apple.camber-save-test";
+        let value = b"preserved";
+        assert_eq!(
+            unsafe {
+                libc::fsetxattr(
+                    file.as_raw_fd(),
+                    name.as_ptr(),
+                    value.as_ptr().cast(),
+                    value.len(),
+                    0,
+                    0,
+                )
+            },
+            0
+        );
+
+        write_existing_text_file(path.to_str().unwrap(), "before", "after").unwrap();
+        let saved = fs::File::open(&path).unwrap();
+        let mut attribute = [0; 9];
+        let length = unsafe {
+            libc::fgetxattr(
+                saved.as_raw_fd(),
+                name.as_ptr(),
+                attribute.as_mut_ptr().cast(),
+                attribute.len(),
+                0,
+                0,
+            )
+        };
+        assert_eq!(length, value.len() as isize);
+        assert_eq!(&attribute, value);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "after");
     }
 
     #[test]
