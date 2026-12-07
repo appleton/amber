@@ -3,9 +3,9 @@
 Generated from the patched Syft SBOM and evaluated by Grant against `grant.yaml`.
 
 - Grant result: `compliant`
-- SBOM package records: `1917`
-- Grant packages evaluated: `1713`
-- Allowed: `1713`
+- SBOM package records: `1918`
+- Grant packages evaluated: `1714`
+- Allowed: `1714`
 - Denied: `0`
 - Ignored: `0`
 - Unlicensed: `0`
@@ -93,6 +93,7 @@ The table preserves every unique ecosystem, package, and version record from the
 | go-module | go.yaml.in/yaml/v3 | v3.0.4 | Apache-2.0, MIT |
 | go-module | golang.org/x/crypto | v0.52.0 | BSD-3-Clause |
 | go-module | golang.org/x/exp/typeparams | v0.0.0-20240314144324-c7f7c6466f7f | BSD-3-Clause |
+| go-module | golang.org/x/image | v0.41.0 | BSD-3-Clause |
 | go-module | golang.org/x/mod | v0.35.0 | BSD-3-Clause |
 | go-module | golang.org/x/net | v0.55.0 | BSD-3-Clause |
 | go-module | golang.org/x/oauth2 | v0.34.0 | BSD-3-Clause |

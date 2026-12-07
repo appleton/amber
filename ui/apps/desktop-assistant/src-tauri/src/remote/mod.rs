@@ -490,6 +490,7 @@ pub fn allowed_command(cmd: &str) -> bool {
             | "helper_jsonrpc_notification_batch_ack"
             | "helper_jsonrpc_notification_bridge_ready"
             | "save_remote_text_export"
+            | "select_project_icon_file"
             | "read_clipboard_file_contents"
             | "take_dropped_file_contents"
             | "remote_home_directory"
@@ -537,9 +538,11 @@ mod command_tests {
             "remove_remote_server",
             "install_staged_desktop_update",
             "bind_main_events",
+            "get_image_file_data",
         ] {
             assert!(!super::allowed_command(cmd));
         }
         assert!(super::allowed_command("helper_jsonrpc"));
+        assert!(super::allowed_command("select_project_icon_file"));
     }
 }

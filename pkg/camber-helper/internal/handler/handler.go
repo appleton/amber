@@ -492,6 +492,16 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 	}, handler.acpNavHandler.SetProjectSettings)
 
 	registerExtensionMethod(handler, JSONRPCOperation{
+		Method:      methods.ACPNavListProjectIconsMethod,
+		Description: "discovers suggested icons in a project directory",
+	}, handler.acpNavHandler.ListProjectIcons)
+
+	registerExtensionMethod(handler, JSONRPCOperation{
+		Method:      methods.ACPNavSetProjectIconMethod,
+		Description: "updates the locally persisted icon for a project",
+	}, handler.acpNavHandler.SetProjectIcon)
+
+	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.ACPNavPrepareWorktreeMethod,
 		Description: "reserves a name for the next ACP worktree without touching the filesystem or database",
 	}, handler.acpNavHandler.PrepareWorktree)

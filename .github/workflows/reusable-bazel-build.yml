@@ -41,9 +41,48 @@ on:
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
+  MOBILE_WEBUI_DIST: pkg/camber-helper/internal/handler/remoteaccess/webui/dist
 
 jobs:
+  mobile-web:
+    name: Build embedded mobile UI
+    if: inputs.embed_mobile_webui
+    runs-on: ubuntu-latest
+    outputs:
+      artifact_id: ${{ steps.mobile_artifact.outputs.artifact-id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@85e6279cec87321a52edac9c87bce653a07cf6c2 # v4.2.2
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Setup pnpm
+        uses: ./.github/actions/ui-setup
+        with:
+          pnpm_install_args: "--filter @camber/mobile-remote..."
+
+      - name: Build and compress mobile UI
+        shell: bash
+        env:
+          NODE_OPTIONS: "--max-old-space-size=4096"
+        run: |
+          set -euo pipefail
+          pnpm --filter @camber/mobile-remote embed
+          test -s "${MOBILE_WEBUI_DIST}/index.html.gz"
+
+      - name: Upload embedded mobile UI
+        id: mobile_artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: helper-mobile-webui-${{ github.run_attempt }}
+          path: ${{ env.MOBILE_WEBUI_DIST }}/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
   build:
+    needs: mobile-web
+    if: ${{ !cancelled() && (!inputs.embed_mobile_webui || needs.mobile-web.result == 'success') }}
     strategy:
       matrix:
         include:
@@ -78,26 +117,17 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install bazelisk
 
-      # The helper serves the mobile-remote UI from a bundle embedded at Go
-      # compile time (pkg/camber-helper/internal/handler/remoteaccess/webui,
-      # //go:embed via a glob'd embedsrcs). Only placeholders are committed, so
-      # a release build must produce the bundle and copy it in BEFORE Bazel
-      # compiles the binary — otherwise released helpers serve the "no mobile
-      # UI bundle" fallback page to paired phones.
-      - name: Setup pnpm for mobile UI embed
+      # Bazel embeds the shared bundle at compile time.
+      - name: Download embedded mobile UI
         if: inputs.embed_mobile_webui
-        uses: ./.github/actions/ui-setup
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          pnpm_install_args: "--filter @camber/mobile-remote..."
+          artifact-ids: ${{ needs.mobile-web.outputs.artifact_id || '0' }}
+          path: ${{ env.MOBILE_WEBUI_DIST }}
 
-      - name: Embed mobile-remote UI bundle
+      - name: Verify embedded mobile UI
         if: inputs.embed_mobile_webui
-        shell: bash
-        env:
-          # The mobile-remote vite build (~6k modules) exceeds Node's default
-          # ~2GB heap on the macos-latest runner.
-          NODE_OPTIONS: "--max-old-space-size=4096"
-        run: pnpm --filter @camber/mobile-remote embed
+        run: test -s "${MOBILE_WEBUI_DIST}/index.html.gz"
 
       - name: Compute version tag
         id: version

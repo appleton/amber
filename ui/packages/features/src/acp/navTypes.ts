@@ -1,3 +1,4 @@
+import type { ACPNavProjectIcon } from "@camber/helperapi/schemas";
 import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "./agentServers";
 import { isRenderedSubAgent } from "./conversationDescendants";
 import {
@@ -69,6 +70,8 @@ export interface ACPNavProject {
   setupScript?: string;
   teardownScript?: string;
   userPrompt?: string;
+  icon?: ACPNavProjectIcon;
+  iconRevision?: number;
 }
 
 export function worktreeBusyLabel(kind: WorktreeBusyKind): string {

@@ -90,8 +90,8 @@ jobs:
         uses: ./.github/actions/sign-darwin-binary
         with:
           BINARY_PATH: dist/camber-mlx-sidecar-darwin-arm64
-          ASC_ISSUER_ID: "e628afce-10f7-40a3-82aa-94b7dea7a697"
-          ASC_KEY_ID: "Y96B9U9WSZ"
+          ASC_ISSUER_ID: ${{ vars.APPLE_API_ISSUER }}
+          ASC_KEY_ID: ${{ vars.APPLE_API_KEY }}
           MACOS_DEVID_P12_B64: ${{ secrets.MACOS_DEVID_P12_B64 }}
           MACOS_DEVID_P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
           ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}
@@ -159,8 +159,8 @@ jobs:
         uses: ./.github/actions/sign-darwin-binary
         with:
           BINARY_PATH: dist/camber-whisper-server-darwin-arm64
-          ASC_ISSUER_ID: "e628afce-10f7-40a3-82aa-94b7dea7a697"
-          ASC_KEY_ID: "Y96B9U9WSZ"
+          ASC_ISSUER_ID: ${{ vars.APPLE_API_ISSUER }}
+          ASC_KEY_ID: ${{ vars.APPLE_API_KEY }}
           MACOS_DEVID_P12_B64: ${{ secrets.MACOS_DEVID_P12_B64 }}
           MACOS_DEVID_P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
           ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}

@@ -4,6 +4,7 @@
  * camber helper
  * OpenAPI spec version: 0.1.0
  */
+import type { ACPNavProjectIcon } from "./aCPNavProjectIcon";
 
 export interface ACPNavProject {
   /** A URL to the JSON Schema for this object. */
@@ -11,6 +12,8 @@ export interface ACPNavProject {
   collapsed: boolean;
   createdAt: string;
   displayOrder: number;
+  icon?: ACPNavProjectIcon;
+  iconRevision?: number;
   isWorktree: boolean;
   name: string;
   nickname?: string;

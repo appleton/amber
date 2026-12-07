@@ -3,7 +3,7 @@ import { CompositeHost, desktopRoutes, RemoteActionUnavailable } from "./composi
 import type { DesktopHost } from "./host";
 
 const localMethods =
-  `getFileIconDefinition openExternalURL showInfoMessage openSettings saveTextFile
+  `getFileIconDefinition openExternalURL showInfoMessage openSettings selectProjectIconFile saveTextFile
  getDesktopSettings getDesktopAppVersion openDesktopChangelog ready reportError reportEvent setColorTheme
  setDesktopThemePreference setDesktopChatPreferences setDesktopCodePreferences setDesktopUseNeovim setDesktopCursorBlink setDesktopTerminalPreferences setDesktopToolActivity
  setDesktopSteerWithEnter setDesktopWindowVibrancy setDesktopAppIconTint setDesktopUpdateChannel setDesktopAutoInstallUpdates

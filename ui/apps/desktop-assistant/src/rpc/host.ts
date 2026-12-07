@@ -634,6 +634,22 @@ export class DesktopHost {
     };
   }
 
+  async selectProjectIconFile(
+    projectPath: string,
+  ): Promise<{ name: string; data: string } | undefined> {
+    if (!(await this.nativeFilePanelIsSafe())) return undefined;
+    const file = await invoke<{ path: string; data: string } | null>("select_project_icon_file", {
+      projectPath: this.composite ? undefined : projectPath,
+    });
+    if (!file) return undefined;
+    const prefix = projectPath.replace(/\/+$/, "") + "/";
+    const name =
+      !this.composite && file.path.startsWith(prefix)
+        ? file.path.slice(prefix.length)
+        : projectFolderName(file.path);
+    return { name, data: file.data };
+  }
+
   async saveTextFile(options: SaveTextFileOptions): Promise<string | undefined> {
     if (this.composite)
       return (await invoke<string | null>("save_remote_text_export", { options })) ?? undefined;

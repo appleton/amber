@@ -1,0 +1,2 @@
+ALTER TABLE projects ADD COLUMN icon_path TEXT NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN icon_data_url TEXT NOT NULL DEFAULT '';

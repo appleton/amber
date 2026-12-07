@@ -30,7 +30,7 @@ func TestStandaloneNavigationSchema(t *testing.T) {
 			}
 			var version int64
 			require.NoError(t, s.store.db.QueryRowContext(ctx, "SELECT version FROM acp_nav_migrations").Scan(&version))
-			assert.EqualValues(t, 20260716120000, version, "last shared navigation migration")
+			assert.EqualValues(t, 20260717130000, version, "last shared navigation migration")
 			var count int
 			require.NoError(t, s.store.db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type='table'
 				AND name IN ('owned_conversations','conversation_events','conversation_receipts')`).Scan(&count))
