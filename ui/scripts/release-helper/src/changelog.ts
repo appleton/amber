@@ -9,11 +9,9 @@ import { execFileSync } from "child_process";
  *
  * The default markdown is written for end users and is shared by the GitHub
  * release notes, the CrabNebula release notes, and the stamped product
- * `CHANGELOG.md`: no commit hashes, authors, repository links, or
- * ticket/pull-request references (the repository and tracker are private, so
- * `(#123)` and `PE-1234` mean nothing externally), a noise filter for commits
- * that only touch docs or lockfiles, and Improvements/Fixes grouping. The
- * Slack variant stays internal-facing with authors and pull-request links.
+ * `CHANGELOG.md`. It includes pull-request links, filters out commits that
+ * only touch docs or lockfiles, and groups entries into Improvements and Fixes.
+ * The Slack variant also includes authors and a compare link.
  * Paths are scoped to an app's owning dirs (from `projects.yml`) so
  * shared-package changes appear in every app that bundles them, while another
  * app's commits are excluded.
@@ -42,6 +40,8 @@ export interface CommitEntry {
   authorName: string;
   /** The raw commit subject line. */
   subject: string;
+  /** Pull request recorded by GitHub in a squash or merge commit subject. */
+  pullRequestNumber: string | null;
   /** Conventional-commit type (lowercased), or null if the subject isn't conventional. */
   type: string | null;
   /** Conventional-commit scope, or null. */
@@ -86,6 +86,8 @@ const CONVENTIONAL_RE = /^(\w+)(?:\(([^)]+)\))?(!)?:\s+(.*)$/;
 
 /** Squash-merge pull-request numbers, anywhere in the subject: `… (#568)`. */
 const PULL_REQUEST_REF_RE = /\s*\(#\d+\)/gu;
+const SQUASH_PULL_REQUEST_RE = /\s+\(#(\d+)\)$/u;
+const MERGE_PULL_REQUEST_RE = /^Merge pull request #(\d+) from /u;
 
 /**
  * A tracker key: an uppercase team prefix and an issue number, `PE-2474`. The
@@ -105,10 +107,8 @@ const TICKET_ASIDE_RE = new RegExp(String.raw`\s*\(${TICKET_KEY}(?:\s*,\s*${TICK
 const TICKET_SUFFIX_RE = new RegExp(String.raw`\s+${TICKET_KEY}\s*$`, "u");
 
 /**
- * Drop references that mean nothing to an end user: pull-request numbers and
- * Linear ticket keys. Both the repository and the tracker are private, so
- * `(#568)` and `PE-2474` are noise in user-facing copy (the Slack variant
- * keeps them — it reads `subject`, not `description`).
+ * Strip inline PR and Linear references from the description. The renderer adds
+ * a separate link for the originating PR.
  *
  * Asides must fill their parentheses entirely, so prose like `(build/plan)` or
  * `(PE-2329 follow-up)` survives intact — leaving a stray key is better than
@@ -148,9 +148,9 @@ function classify(
 
 /**
  * Parse `git log` records produced with
- * `--pretty=format:%x1e%H%x1f%an%x1f%s --name-only` into structured commits.
- * Records are separated by \x1e; each record's first line is the header and
- * every following non-empty line is a changed path.
+ * `--pretty=format:%x1e%H%x1f%an%x1f%s%n%b%x1d --name-only` into structured commits.
+ * Records are separated by \x1e. Each starts with a header and commit body,
+ * followed by \x1d and the changed paths.
  */
 export function parseGitLog(raw: string): CommitEntry[] {
   return raw
@@ -158,16 +158,23 @@ export function parseGitLog(raw: string): CommitEntry[] {
     .map((record) => record.trim())
     .filter(Boolean)
     .map((record) => {
-      const [header = "", ...rest] = record.split(/\r?\n/u);
+      const [message, paths = ""] = record.split("\x1d");
+      const [header = "", ...body] = message.split(/\r?\n/u);
       const [sha = "", authorName, ...subjectParts] = header.split("\x1f");
       const subject = subjectParts.join("\x1f").trim() || sha.slice(0, 12);
+      const merge = subject.match(MERGE_PULL_REQUEST_RE);
+      const title = merge ? body.find((line) => line.trim())?.trim() || subject : subject;
       return {
         sha,
         shortSha: sha.slice(0, 12),
         authorName: authorName?.trim() || "Unknown author",
         subject,
-        files: rest.map((line) => line.trim()).filter(Boolean),
-        ...classify(subject),
+        pullRequestNumber: merge?.[1] ?? subject.match(SQUASH_PULL_REQUEST_RE)?.[1] ?? null,
+        files: paths
+          .split(/\r?\n/u)
+          .map((line) => line.trim())
+          .filter(Boolean),
+        ...classify(title),
       };
     });
 }
@@ -198,16 +205,18 @@ function isFix(commit: CommitEntry): boolean {
   return FIX_VERB_RE.test(commit.description);
 }
 
-function userBullet(commit: CommitEntry): string {
+function userBullet(commit: CommitEntry, repository: string): string {
   const breaking = commit.breaking ? " **(breaking)**" : "";
-  return `- ${commit.description}${breaking}`;
+  const number = commit.pullRequestNumber;
+  const link = number ? ` [(PR #${number})](${pullRequestUrl(repository, number)})` : "";
+  return `- ${commit.description}${breaking}${link}`;
 }
 
 /**
  * Render the grouped user-facing body (`### Improvements` / `### Fixes`) for
  * one release range, without any version heading.
  */
-export function renderUserBody(commits: CommitEntry[]): string {
+export function renderUserBody(commits: CommitEntry[], repository: string): string {
   const userFacing = filterUserFacing(commits);
   if (userFacing.length === 0) {
     return NO_CHANGES_LINE;
@@ -215,11 +224,12 @@ export function renderUserBody(commits: CommitEntry[]): string {
   const improvements = userFacing.filter((commit) => !isFix(commit));
   const fixes = userFacing.filter(isFix);
   const lines: string[] = [];
+  const bullet = (commit: CommitEntry) => userBullet(commit, repository);
   if (improvements.length > 0) {
-    lines.push("### Improvements", "", ...improvements.map(userBullet), "");
+    lines.push("### Improvements", "", ...improvements.map(bullet), "");
   }
   if (fixes.length > 0) {
-    lines.push("### Fixes", "", ...fixes.map(userBullet), "");
+    lines.push("### Fixes", "", ...fixes.map(bullet), "");
   }
   return lines.join("\n").trim();
 }
@@ -237,17 +247,8 @@ function compareUrl(repository: string, prevTag: string, headSha: string): strin
   return `https://github.com/${repository}/compare/${prevTag}...${headSha}`;
 }
 
-function pullRequestDetails(
-  repository: string,
-  subject: string,
-): { subject: string; link: string | null } {
-  const match = subject.match(/\s+\(#(\d+)\)$/u);
-  if (!match?.index) return { subject, link: null };
-  const number = match[1];
-  return {
-    subject: subject.slice(0, match.index),
-    link: `<https://github.com/${repository}/pull/${number}|#${number}>`,
-  };
+function pullRequestUrl(repository: string, number: string): string {
+  return `https://github.com/${repository}/pull/${number}`;
 }
 
 /** `desktop/v1.2.0` -> `1.2.0` for user-facing copy; unknown shapes pass through. */
@@ -268,15 +269,20 @@ export function groupCommits(commits: CommitEntry[], options: ChangelogOptions):
   }
 
   // --- User-facing markdown ---------------------------------------------------
-  const release = [`## Changes since ${displayVersion(prevTag)}`, "", renderUserBody(commits)]
+  const release = [
+    `## Changes since ${displayVersion(prevTag)}`,
+    "",
+    renderUserBody(commits, repository),
+  ]
     .join("\n")
     .concat("\n");
 
   // --- Slack mrkdwn variant, internal: authors + PR links, flat + truncated ---
   const slackLines = commits.slice(-SLACK_CHANGELOG_COMMIT_LIMIT).map((commit) => {
-    const pullRequest = pullRequestDetails(repository, commit.subject);
-    const link = pullRequest.link ? ` (${pullRequest.link})` : "";
-    return `• ${escapeSlackText(pullRequest.subject)}${link} — ${escapeSlackText(commit.authorName)}`;
+    const number = commit.pullRequestNumber;
+    const subject = commit.subject.replace(SQUASH_PULL_REQUEST_RE, "");
+    const link = number ? ` <${pullRequestUrl(repository, number)}|(PR #${number})>` : "";
+    return `• ${escapeSlackText(subject)}${link} — ${escapeSlackText(commit.authorName)}`;
   });
   const remaining = commits.length - slackLines.length;
   const prefix = remaining > 0 ? `…and ${remaining} more · ` : "";
@@ -315,7 +321,7 @@ export function collectCommits(params: {
     "--first-parent",
     "--reverse",
     "--max-count=200",
-    "--pretty=format:%x1e%H%x1f%an%x1f%s",
+    "--pretty=format:%x1e%H%x1f%an%x1f%s%n%b%x1d",
     "--name-only",
     range,
   ];
@@ -348,9 +354,10 @@ export function collectUserBody(params: {
   dirs: string[];
   prevTag: string | null;
   headSha: string;
+  repository: string;
 }): string {
   if (!params.prevTag) {
     return INITIAL_RELEASE_LINE;
   }
-  return renderUserBody(collectCommits(params));
+  return renderUserBody(collectCommits(params), params.repository);
 }
