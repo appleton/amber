@@ -77,6 +77,7 @@
 
   let codeView = $state<ReturnType<typeof FileCodeView>>();
   let loadState = $state<LoadState>("idle");
+  let textRendered = $state(false);
   let viewerMode = $state<ViewerMode>("text");
   let errorMessage = $state("");
   let externalOpenError = $state("");
@@ -115,6 +116,11 @@
     return relative.replace(/\\/g, "/");
   });
   const canReviewDiff = $derived(hasGitChanges && gitRelativePath !== undefined);
+  const loadingFile = $derived(
+    loadState === "idle" ||
+      loadState === "loading" ||
+      (loadState === "ready" && viewerMode === "text" && !textRendered),
+  );
   const editing = $derived(
     loadState === "ready" &&
       viewerMode === "text" &&
@@ -232,6 +238,7 @@
   async function loadFile(nextPath: string, root?: string) {
     const version = ++loadVersion;
     loadState = "loading";
+    textRendered = false;
     errorMessage = "";
     externalOpenError = "";
     editError = "";
@@ -361,7 +368,10 @@
     codeContent = neovimContents;
     neovim = undefined;
     attemptedNeovimVersion = 0;
-    if ($appState.environment.isRemote && isMarkdownPath(path)) viewerMode = "markdown";
+    if ($appState.environment.isRemote && isMarkdownPath(path)) {
+      textRendered = false;
+      viewerMode = "markdown";
+    }
   }
 
   async function watchNeovim(id: string, version: number) {
@@ -761,7 +771,7 @@
     </Tooltip>
   </div>
 
-  <div class="desktop-file-viewer-body">
+  <div class="desktop-file-viewer-body" aria-busy={loadingFile}>
     {#if loadState === "ready" && viewerMode === "text"}
       <div class="desktop-file-viewer-editor">
         <FileCodeView
@@ -771,6 +781,7 @@
           gitDecorations={dirty ? undefined : gitDecorations}
           {editing}
           {externalEditor}
+          onInitialRender={() => (textRendered = true)}
           onContentChange={neovim ? undefined : updateDraft}
           onEditorError={(error) => (editError = getUnknownErrorMessage(error))}
           wrap={wordWrapForPath(path)}
@@ -788,7 +799,7 @@
         <MarkdownBlock content={codeContent} host={markdownHost} />
       </div>
     {/if}
-    {#if loadState === "loading"}
+    {#if loadingFile}
       <div class="desktop-file-viewer-message">Loading file...</div>
     {:else if loadState === "error"}
       <div class="desktop-file-viewer-message desktop-file-viewer-message--error">

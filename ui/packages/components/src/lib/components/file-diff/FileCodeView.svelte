@@ -145,6 +145,7 @@
     cursorBlink?: boolean;
     editing?: boolean;
     externalEditor?: ExternalFileEditor;
+    onInitialRender?: () => void;
     onContentChange?: (contents: string) => void;
     onEditorError?: (error: unknown) => void;
     class?: string;
@@ -162,6 +163,7 @@
     cursorBlink = true,
     editing = false,
     externalEditor,
+    onInitialRender,
     onContentChange,
     onEditorError,
     class: className = "",
@@ -176,6 +178,7 @@
   let workerPoolFallback = $state(0);
   let version = 0;
   let hasItems = false;
+  let initialRenderReported = false;
   let pendingLine: number | undefined;
   let pendingFocus = false;
   const lineEndingsByDocument = new WeakMap<TextDocument, MixedLineEndings | undefined>();
@@ -345,6 +348,10 @@
             currentDecorations,
             untrack(() => externalEditor),
           );
+          if (!initialRenderReported && node.shadowRoot?.querySelector("[data-line]")) {
+            initialRenderReported = true;
+            untrack(() => onInitialRender?.());
+          }
         }
       },
       createEditor: Editor
@@ -550,6 +557,7 @@
 <div
   bind:this={root}
   class={`psx-file-code-view ${className}`}
+  class:psx-file-code-view-editing={editing}
   style:--diffs-font-family={resolvedFontFamily}
   style:--diffs-font-size={`${normalizedFontSize}px`}
   style:--diffs-line-height={`${lineHeight}px`}
@@ -566,5 +574,10 @@
     overflow: auto;
     background: var(--diffs-background);
     color: var(--psx-foreground-primary);
+  }
+
+  .psx-file-code-view-editing:focus {
+    /* The scroller receives focus before Pierre can focus its editable content. */
+    outline: none;
   }
 </style>

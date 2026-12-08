@@ -9,6 +9,7 @@ const pierreMocks = vi.hoisted(() => ({
   setItems: vi.fn(),
   setup: vi.fn(),
   renderedHost: undefined as HTMLElement | undefined,
+  showRows: true,
 }));
 
 vi.mock("@pierre/diffs", async (importOriginal) => {
@@ -42,6 +43,7 @@ vi.mock("@pierre/diffs", async (importOriginal) => {
             <div data-column-number="3" data-line-index="2">
               <span data-line-number-content>3</span>
             </div>
+            ${pierreMocks.showRows ? "<div data-line>Code row</div>" : ""}
           </div>
         `;
         pierreMocks.renderedHost = host;
@@ -62,6 +64,7 @@ vi.mock("@pierre/diffs", async (importOriginal) => {
 beforeEach(() => {
   vi.clearAllMocks();
   pierreMocks.renderedHost = undefined;
+  pierreMocks.showRows = true;
 });
 
 describe("FileCodeView", () => {
@@ -92,6 +95,22 @@ describe("FileCodeView", () => {
       pierreMocks.renderedHost?.shadowRoot?.querySelector<HTMLElement>("[data-column-number]")
         ?.dataset.lineType,
     ).toBe("context");
+  });
+
+  it("reports readiness once after the first code rows render", async () => {
+    pierreMocks.showRows = false;
+    const onInitialRender = vi.fn();
+    const { rerender } = render(FileCodeView, {
+      props: { content: "first", filename: "answer.ts", onInitialRender },
+    });
+    await waitFor(() => expect(pierreMocks.setItems).toHaveBeenCalled());
+    expect(onInitialRender).not.toHaveBeenCalled();
+
+    pierreMocks.showRows = true;
+    await rerender({ content: "first\nsecond" });
+    await waitFor(() => expect(onInitialRender).toHaveBeenCalledOnce());
+    await rerender({ content: "first\nsecond\nthird" });
+    expect(onInitialRender).toHaveBeenCalledOnce();
   });
 
   it("keeps the worker cache key across option-only re-renders and advances it on content changes", async () => {
