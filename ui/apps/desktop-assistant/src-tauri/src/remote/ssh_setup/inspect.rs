@@ -39,6 +39,8 @@ pub(super) struct Inspection {
     pub mac_version: String,
     pub model: String,
     pub tailscale: bool,
+    /// Whether `tailscale status` reached the tailscaled daemon.
+    pub tailscaled: bool,
     pub tailscale_status: TailscaleStatus,
     pub agents: Vec<String>,
 }
@@ -119,7 +121,11 @@ impl Inspection {
                     "Install Tailscale",
                     "Run these commands on the server, then check again.",
                 )
-                .command("curl -fsSL https://tailscale.com/install.sh | sh\nsudo tailscale up"),
+                .command(
+                    "curl -fsSL https://tailscale.com/install.sh | sh\n\
+                     sudo systemctl enable --now tailscaled\n\
+                     sudo tailscale up",
+                ),
                 Platform::Mac => Fix::new(
                     "Install Tailscale",
                     "Install and sign in to Tailscale on the server, then check again.",
@@ -128,6 +134,30 @@ impl Inspection {
             };
             return Err(StepResult::blocked(
                 "Tailscale is required on the server",
+                fix,
+            ));
+        }
+        if !self.tailscaled {
+            // `tailscale up` needs the daemon, so starting it comes first.
+            let fix = match platform {
+                Platform::Linux if self.systemd => Fix::new(
+                    "Start Tailscale",
+                    "Tailscale is installed but its background service is not running. Run these commands on the server, then check again.",
+                )
+                .command("sudo systemctl enable --now tailscaled\nsudo tailscale up"),
+                Platform::Linux => Fix::new(
+                    "Start Tailscale",
+                    "Tailscale is installed but tailscaled is not running, and this server has no systemd to manage it. Start tailscaled with your init system, or run these commands on the server, then check again.",
+                )
+                .command("sudo sh -c 'nohup tailscaled >/var/log/tailscaled.log 2>&1 &'\nsudo tailscale up"),
+                Platform::Mac => Fix::new(
+                    "Open Tailscale",
+                    "Tailscale is installed but not running. Open the Tailscale app on the server and sign in, then check again.",
+                )
+                .command("open -a Tailscale"),
+            };
+            return Err(StepResult::blocked(
+                "Tailscale is not running on the server",
                 fix,
             ));
         }
@@ -260,6 +290,7 @@ pub(super) fn parse(stdout: &str) -> Result<Inspection, String> {
             "model" => out.model = value.into(),
             "tailscale" => out.tailscale = value == "yes",
             "tailscale_status" => {
+                out.tailscaled = !value.trim().is_empty();
                 out.tailscale_status = serde_json::from_str(value).unwrap_or_default();
             }
             "agent" => out.agents.push(value.into()),
@@ -434,6 +465,42 @@ mod tests {
         assert_eq!(
             login.fix.unwrap().url.as_deref(),
             Some("https://login.tailscale.com/a/test")
+        );
+        for (systemd, command) in [
+            (
+                "yes",
+                "sudo systemctl enable --now tailscaled\nsudo tailscale up",
+            ),
+            (
+                "no",
+                "sudo sh -c 'nohup tailscaled >/var/log/tailscaled.log 2>&1 &'\nsudo tailscale up",
+            ),
+        ] {
+            let stopped = fixture(
+                "Linux",
+                "x86_64",
+                &[
+                    ("libc", "glibc 2.36"),
+                    ("systemd", systemd),
+                    ("tailscale", "yes"),
+                    ("tailscale_status", ""),
+                ],
+            )
+            .prerequisites()
+            .unwrap_err();
+            assert_eq!(stopped.message, "Tailscale is not running on the server");
+            assert_eq!(stopped.fix.unwrap().command.as_deref(), Some(command));
+        }
+        let stopped_mac = fixture(
+            "Darwin",
+            "arm64",
+            &[("tailscale", "yes"), ("tailscale_status", "")],
+        )
+        .prerequisites()
+        .unwrap_err();
+        assert_eq!(
+            stopped_mac.fix.unwrap().command.as_deref(),
+            Some("open -a Tailscale")
         );
         let no_dns = fixture(
             "Linux",
