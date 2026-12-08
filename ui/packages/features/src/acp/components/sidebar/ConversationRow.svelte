@@ -84,7 +84,9 @@
   {#if renaming}
     <!-- py compensates for the input's border box so the row keeps its height. -->
     <div class="flex min-w-0 flex-1 items-center gap-2 py-[5px] text-left">
-      {@render agentIconSlot()}
+      {#if !desktop}
+        {@render agentIconSlot()}
+      {/if}
       <RenamableLabel
         value={title}
         ariaLabel={`Rename ${title}`}
@@ -105,7 +107,9 @@
       }}
       oncontextmenu={(event) => onContextMenu?.(event)}
     >
-      {@render agentIconSlot()}
+      {#if !desktop}
+        {@render agentIconSlot()}
+      {/if}
       <span
         class={[
           "flex min-w-0 flex-1 items-center gap-1",

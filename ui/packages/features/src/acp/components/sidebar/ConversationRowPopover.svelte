@@ -94,6 +94,7 @@
   function previewTarget(): SidebarConversationPreviewTarget | null {
     if (!rowElement) return null;
     return {
+      kind: "conversation",
       key: reviewKey,
       anchor: rowElement,
       session,
