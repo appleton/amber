@@ -65,7 +65,6 @@ jobs:
     secrets: inherit
 
   mlx-sidecar:
-    name: Build macOS CLI and MLX sidecar
     if: github.event_name != 'pull_request' || inputs.ref != '' || inputs.tag != '' || inputs.version != ''
     runs-on: macos-latest
     steps:
@@ -117,62 +116,57 @@ jobs:
             dist/camber-mlx-sidecar-darwin-arm64.checksum
           retention-days: 7
 
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+  macos-cli:
+    name: Build macOS ${{ matrix.arch }} CLI
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    env:
+      GOARCH: ${{ matrix.arch }}
+      BINARY: camber-cli-darwin-${{ matrix.arch }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
 
       - name: Build macOS CLI
-        shell: bash
-        run: |
-          set -euo pipefail
-          for arch in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags '-s -w' \
-              -o "dist/camber-cli-darwin-$arch" ./cmd/camber
-          done
+        env:
+          CGO_ENABLED: "0"
+          GOOS: darwin
+        run: go build -trimpath -ldflags '-s -w' -o "dist/$BINARY" ./cmd/camber
 
-      # The sidecar signing step already imported the Developer ID certificate
-      # in this job. Sign both CLI binaries with it and notarize them together.
       - name: Sign and notarize macOS CLI
         if: inputs.sign
-        shell: bash
-        env:
+        uses: ./.github/actions/sign-darwin-binary
+        with:
+          BINARY_PATH: dist/${{ env.BINARY }}
           ASC_ISSUER_ID: ${{ vars.APPLE_API_ISSUER }}
           ASC_KEY_ID: ${{ vars.APPLE_API_KEY }}
+          MACOS_DEVID_P12_B64: ${{ secrets.MACOS_DEVID_P12_B64 }}
+          MACOS_DEVID_P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
           ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}
-        run: |
-          set -euo pipefail
-          notary_dir=$(mktemp -d)
-          trap 'rm -rf "$notary_dir"' EXIT
-          mkdir "$notary_dir/binaries"
-          for arch in amd64 arm64; do
-            binary="dist/camber-cli-darwin-$arch"
-            codesign --force --timestamp --options runtime --sign 'Developer ID Application' "$binary"
-            codesign --verify --strict --verbose=2 "$binary"
-            cp "$binary" "$notary_dir/binaries/"
-          done
-          ditto -c -k --keepParent "$notary_dir/binaries" "$notary_dir/camber-cli.zip"
-          printf '%s' "$ASC_KEY_P8_B64" | base64 --decode > "$notary_dir/AuthKey.p8"
-          xcrun notarytool submit "$notary_dir/camber-cli.zip" --key "$notary_dir/AuthKey.p8" \
-            --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait
 
       - name: Package macOS CLI
         shell: bash
         run: |
           set -euo pipefail
           cd dist
-          for arch in amd64 arm64; do
-            binary="camber-cli-darwin-$arch"
-            tar -czf "$binary.tar.gz" "$binary"
-            shasum -a 256 "$binary.tar.gz" > "$binary.checksum"
-          done
+          tar -czf "$BINARY.tar.gz" "$BINARY"
+          shasum -a 256 "$BINARY.tar.gz" > "$BINARY.checksum"
 
-      - name: Upload macOS CLI artifacts
+      - name: Upload macOS CLI artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: artifact-camber-cli-darwin
+          name: artifact-${{ env.BINARY }}
           path: |
-            dist/camber-cli-darwin-*.tar.gz
-            dist/camber-cli-darwin-*.checksum
+            dist/${{ env.BINARY }}.tar.gz
+            dist/${{ env.BINARY }}.checksum
           if-no-files-found: error
           retention-days: 7
 

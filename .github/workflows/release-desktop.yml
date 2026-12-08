@@ -446,12 +446,22 @@ jobs:
           path: ${{ runner.temp }}/release-runtime
           merge-multiple: true
 
+      # Recovery can build a source commit whose verifier predates the release assets.
+      - name: Checkout helper release tooling
+        if: needs.plan.outputs.dry_run != 'true'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: release-tools
+          sparse-checkout: scripts
+          persist-credentials: false
+
       - name: Download canonical release runtime
         if: needs.plan.outputs.dry_run != 'true'
         shell: bash
         env:
           HELPER_TAG: ${{ needs.helper.outputs.tag }}
-        run: bash scripts/download-helper-runtime.sh "${HELPER_TAG}" "$RUNNER_TEMP/release-runtime"
+        run: bash release-tools/scripts/download-helper-runtime.sh "${HELPER_TAG}" "$RUNNER_TEMP/release-runtime"
 
       - name: Validate CrabNebula credential
         if: needs.plan.outputs.dry_run != 'true'
