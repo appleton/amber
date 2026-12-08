@@ -170,11 +170,14 @@ describe("DesktopPanel integration", () => {
     window.dispatchEvent(
       new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/tmp/draft.txt" } }),
     );
+    await fireEvent.click(await screen.findByRole("button", { name: "Start Neovim" }));
     await fireEvent.click(await screen.findByRole("button", { name: "Modify file" }));
     await fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.queryByRole("button", { name: "Modify file" })).toBeNull();
 
     const prompt = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const editorClosed = vi.fn();
+    window.addEventListener("mock-editor-closed", editorClosed);
     try {
       for (const choice of [false, true]) {
         const confirm = vi.fn();
@@ -183,11 +186,16 @@ describe("DesktopPanel integration", () => {
             detail: { confirm },
           }),
         );
-        await expect(confirm.mock.calls[0][0]).resolves.toBe(choice);
+        const [[decision, releaseEditors]] = confirm.mock.calls;
+        await expect(decision).resolves.toBe(choice);
+        expect(editorClosed).not.toHaveBeenCalled();
+        if (choice) await releaseEditors();
       }
       expect(prompt).toHaveBeenCalledTimes(2);
+      expect(editorClosed).toHaveBeenCalledOnce();
     } finally {
       prompt.mockRestore();
+      window.removeEventListener("mock-editor-closed", editorClosed);
     }
   });
 

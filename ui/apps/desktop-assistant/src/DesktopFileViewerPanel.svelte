@@ -60,6 +60,7 @@
     line,
     openToken,
     focusToken,
+    active = true,
     initialCodeFontFamily,
     initialCodeFontSize,
     editSession,
@@ -74,10 +75,12 @@
   const DEFAULT_CODE_FONT_FAMILY = "Menlo";
   const DEFAULT_CODE_FONT_SIZE = 13;
   const NEOVIM_ERROR_DURATION_MS = 4000;
+  const FILE_RENDER_TIMEOUT_MS = 10_000;
 
   let codeView = $state<ReturnType<typeof FileCodeView>>();
   let loadState = $state<LoadState>("idle");
   let textRendered = $state(false);
+  let renderError = $state("");
   let viewerMode = $state<ViewerMode>("text");
   let errorMessage = $state("");
   let externalOpenError = $state("");
@@ -119,7 +122,7 @@
   const loadingFile = $derived(
     loadState === "idle" ||
       loadState === "loading" ||
-      (loadState === "ready" && viewerMode === "text" && !textRendered),
+      (loadState === "ready" && viewerMode === "text" && !textRendered && !renderError),
   );
   const editing = $derived(
     loadState === "ready" &&
@@ -170,6 +173,17 @@
   });
 
   $effect(() => {
+    if (!active || loadState !== "ready" || viewerMode !== "text" || textRendered || renderError) {
+      return;
+    }
+    const timer = setTimeout(
+      () => (renderError = "The file view did not render."),
+      FILE_RENDER_TIMEOUT_MS,
+    );
+    return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
     const nextPath = path;
     const root = cwd;
     untrack(() => void loadFile(nextPath, root));
@@ -202,7 +216,7 @@
       untrack(() => {
         attemptedNeovimVersion = 0;
         if (neovim) stopNeovim();
-        else editSession.closeBackend?.();
+        else void editSession.closeBackend?.();
       });
     }
   });
@@ -218,9 +232,10 @@
 
   $effect(() => {
     const token = focusToken;
-    if (!token || token === previousFocusToken) return;
+    const view = codeView;
+    if (!active || !view || !textRendered || !token || token === previousFocusToken) return;
     previousFocusToken = token;
-    void tick().then(() => codeView?.focus());
+    untrack(() => view.focus());
   });
 
   $effect(() => {
@@ -239,6 +254,7 @@
     const version = ++loadVersion;
     loadState = "loading";
     textRendered = false;
+    renderError = "";
     errorMessage = "";
     externalOpenError = "";
     editError = "";
@@ -307,7 +323,15 @@
     onDirtyChange(dirty);
   }
 
-  async function startNeovim(initial = false) {
+  function startNeovim(initial = false): Promise<void> | undefined {
+    const session = editSession;
+    if (session.closingWindow) return;
+    if (session.pendingBackend) return session.pendingBackend;
+    session.pendingBackend = openNeovim(initial).finally(() => delete session.pendingBackend);
+    return session.pendingBackend;
+  }
+
+  async function openNeovim(initial: boolean) {
     const version = loadVersion;
     if (attemptedNeovimVersion === version || neovim) return;
     attemptedNeovimVersion = version;
@@ -324,23 +348,23 @@
         const { available } = await camberEditorNeovimStatus({}).catch(() => ({
           available: false,
         }));
-        if (!available || version !== loadVersion || !useNeovim) return;
+        if (!available || version !== loadVersion || !useNeovim || session.closingWindow) return;
         const opened = await camberEditorOpen({
           path: target,
           root,
           line: line ? Math.max(1, Math.round(line)) : undefined,
         });
         id = opened.id;
-        if (version !== loadVersion || !useNeovim) {
+        if (version !== loadVersion || !useNeovim || session.closingWindow) {
           await camberEditorClose({ id });
           return;
         }
         session.neovimID = id;
-        session.closeBackend = () => {
+        session.closeBackend = async () => {
           if (session.neovimID !== opened.id) return;
           delete session.neovimID;
           delete session.closeBackend;
-          void camberEditorClose({ id: opened.id }).catch(() => {});
+          await camberEditorClose({ id: opened.id }).catch(() => {});
         };
         state = opened.state;
       }
@@ -355,7 +379,7 @@
       void watchNeovim(id, version);
     } catch (error) {
       if (version === loadVersion) {
-        session.closeBackend?.();
+        void session.closeBackend?.();
         reportNeovimError(error);
       }
     } finally {
@@ -364,12 +388,13 @@
   }
 
   function stopNeovim() {
-    editSession.closeBackend?.();
+    void editSession.closeBackend?.();
     codeContent = neovimContents;
     neovim = undefined;
     attemptedNeovimVersion = 0;
     if ($appState.environment.isRemote && isMarkdownPath(path)) {
       textRendered = false;
+      renderError = "";
       viewerMode = "markdown";
     }
   }
@@ -781,7 +806,10 @@
           gitDecorations={dirty ? undefined : gitDecorations}
           {editing}
           {externalEditor}
-          onInitialRender={() => (textRendered = true)}
+          onInitialRender={(error) => {
+            textRendered = !error;
+            renderError = error?.message ?? "";
+          }}
           onContentChange={neovim ? undefined : updateDraft}
           onEditorError={(error) => (editError = getUnknownErrorMessage(error))}
           wrap={wordWrapForPath(path)}
@@ -800,7 +828,16 @@
       </div>
     {/if}
     {#if loadingFile}
-      <div class="desktop-file-viewer-message">Loading file...</div>
+      <div class="desktop-file-viewer-message desktop-file-viewer-message--render">
+        Loading file...
+      </div>
+    {:else if renderError}
+      <div
+        class="desktop-file-viewer-message desktop-file-viewer-message--render desktop-file-viewer-message--error"
+        role="alert"
+      >
+        {renderError}
+      </div>
     {:else if loadState === "error"}
       <div class="desktop-file-viewer-message desktop-file-viewer-message--error">
         {errorMessage || "Unable to open file."}
@@ -950,6 +987,11 @@
 
   .desktop-file-viewer-message--error {
     color: var(--psx-error-foreground);
+  }
+
+  .desktop-file-viewer-message--render {
+    background: var(--psx-editor-background);
+    pointer-events: none;
   }
 
   .desktop-file-viewer-error {

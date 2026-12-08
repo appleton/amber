@@ -16,3 +16,14 @@
     onDirtyChange(true);
   }}>Modify file</button
 >
+<button
+  type="button"
+  onclick={() => {
+    editSession.neovimID = path;
+    editSession.closeBackend = async () => {
+      delete editSession.neovimID;
+      delete editSession.closeBackend;
+      window.dispatchEvent(new Event("mock-editor-closed"));
+    };
+  }}>Start Neovim</button
+>

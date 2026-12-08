@@ -608,20 +608,29 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     if (!isRemote) void runManualUpdateCheck(desktopHost);
   });
 
-  let fileEditDecision: Promise<boolean> | undefined;
+  let fileEditDecision:
+    | Promise<{
+        allow: boolean;
+        releaseEditors?: () => Promise<void>;
+      }>
+    | undefined;
   function confirmFileEdits() {
     if (fileEditDecision) return fileEditDecision;
     let decision = Promise.resolve(true);
+    let releaseEditors: (() => Promise<void>) | undefined;
     window.dispatchEvent(
       new CustomEvent<DesktopConfirmWindowCloseDetail>(DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT, {
         detail: {
-          confirm(confirmation) {
+          confirm(confirmation, release) {
             decision = confirmation;
+            releaseEditors = release;
           },
         },
       }),
     );
-    fileEditDecision = decision.finally(() => (fileEditDecision = undefined));
+    fileEditDecision = decision
+      .then((allow) => ({ allow, releaseEditors }))
+      .finally(() => (fileEditDecision = undefined));
     return fileEditDecision;
   }
 
@@ -630,7 +639,21 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     if (windowClosePending) return;
     windowClosePending = true;
     try {
-      if (await confirmFileEdits()) await invoke("complete_desktop_window_close");
+      const { allow, releaseEditors } = await confirmFileEdits();
+      if (!allow) return;
+      if (releaseEditors) {
+        // Let outstanding helper requests finish without hanging close on a disconnected host.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            releaseEditors(),
+            new Promise<void>((resolve) => (timer = setTimeout(resolve, 5000))),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      await invoke("complete_desktop_window_close");
     } catch (error) {
       console.error("Unable to close desktop window", error);
     } finally {
@@ -643,10 +666,12 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     void requestWindowClose();
   });
   await shellWindow.listen<number>("camber:confirm-app-exit", async ({ payload: request }) => {
-    const allow = await confirmFileEdits().catch((error) => {
-      console.error("Unable to confirm editor changes before exiting", error);
-      return false;
-    });
+    const allow = await confirmFileEdits()
+      .then(({ allow }) => allow)
+      .catch((error) => {
+        console.error("Unable to confirm editor changes before exiting", error);
+        return false;
+      });
     await invoke("respond_to_desktop_exit", { request, allow });
   });
   await invoke("register_desktop_exit_handler");

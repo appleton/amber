@@ -365,7 +365,7 @@
         void deleteTerminal(descriptor.terminalId);
       }
       if (descriptor?.kind === "file") {
-        targetEntry.fileEdits?.get(tabId)?.closeBackend?.();
+        void targetEntry.fileEdits?.get(tabId)?.closeBackend?.();
         targetEntry.fileEdits?.delete(tabId);
         removeDesktopFileViewOrder(tabId);
       }
@@ -4387,6 +4387,10 @@
           column={descriptor?.column}
           openToken={descriptor?.openToken ?? 0}
           {focusToken}
+          active={isSelected &&
+            (surface === "main" ||
+              (surface === "rightSidebar" && rightSidebarVisible) ||
+              (surface === "bottomPanel" && bottomPanelVisible))}
           initialCodeFontFamily={desktopCodeFontFamily}
           initialCodeFontSize={desktopCodeFontSize}
           editSession={fileEditSession(targetEntry, tabId)}

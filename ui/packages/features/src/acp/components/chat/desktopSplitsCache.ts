@@ -250,7 +250,7 @@ export class DesktopSplitsCache {
     this.entriesByController.delete(entry.rightSidebarController);
     this.entriesByController.delete(entry.bottomPanelController);
     entry.disposed = true;
-    for (const editor of entry.fileEdits?.values() ?? []) editor.closeBackend?.();
+    for (const editor of entry.fileEdits?.values() ?? []) void editor.closeBackend?.();
     entry.dispose();
     this.onEvictEntry?.(entry, reason);
   }

@@ -145,7 +145,7 @@
     cursorBlink?: boolean;
     editing?: boolean;
     externalEditor?: ExternalFileEditor;
-    onInitialRender?: () => void;
+    onInitialRender?: (error?: Error) => void;
     onContentChange?: (contents: string) => void;
     onEditorError?: (error: unknown) => void;
     class?: string;
@@ -173,7 +173,9 @@
   let viewer = $state.raw<PierreCodeView>();
   let editorClass = $state.raw<typeof import("@pierre/diffs/edit").Editor>();
   let attachedEditor =
-    $state.raw<Pick<Editor, "applyEdits" | "getText" | "getViewState" | "setSelections">>();
+    $state.raw<
+      Pick<Editor, "applyEdits" | "focus" | "getText" | "getViewState" | "setSelections">
+    >();
   let detectedTheme = $state<PierreTheme>(detectPierreTheme());
   let workerPoolFallback = $state(0);
   let version = 0;
@@ -181,6 +183,7 @@
   let initialRenderReported = false;
   let pendingLine: number | undefined;
   let pendingFocus = false;
+  let pendingEditableFocus = false;
   const lineEndingsByDocument = new WeakMap<TextDocument, MixedLineEndings | undefined>();
 
   // cacheKey ties into pierre's worker highlight cache (and line-split
@@ -348,9 +351,15 @@
             currentDecorations,
             untrack(() => externalEditor),
           );
-          if (!initialRenderReported && node.shadowRoot?.querySelector("[data-line]")) {
-            initialRenderReported = true;
-            untrack(() => onInitialRender?.());
+          const onRender = untrack(() => onInitialRender);
+          if (onRender && !initialRenderReported && node.shadowRoot) {
+            const error = node.shadowRoot.querySelector("[data-error-message]");
+            if (error) {
+              untrack(() => onRender(new Error(error.textContent || "Unable to render file.")));
+            } else if (node.shadowRoot.querySelector("[data-line]")) {
+              initialRenderReported = true;
+              untrack(() => onRender());
+            }
           }
         }
       },
@@ -402,7 +411,14 @@
     ]);
     hasItems = true;
     scrollToPendingLine(instance);
-    if (pendingFocus) focusRoot();
+    if (pendingFocus) untrack(focusView);
+  });
+
+  $effect(() => {
+    const editor = attachedEditor;
+    if (!editor || !pendingEditableFocus) return;
+    pendingEditableFocus = false;
+    if (root === document.activeElement) editor.focus({ preventScroll: true });
   });
 
   $effect(() => {
@@ -531,7 +547,7 @@
 
   export function focus(): void {
     pendingFocus = true;
-    focusRoot();
+    focusView();
   }
 
   function scrollToPendingLine(instance: PierreCodeView): void {
@@ -547,10 +563,16 @@
     pendingLine = undefined;
   }
 
-  function focusRoot(): void {
+  function focusView(): void {
     if (!root) return;
     pendingFocus = false;
-    if (!root.contains(document.activeElement)) root.focus({ preventScroll: true });
+    if (document.activeElement !== root && root.contains(document.activeElement)) return;
+    pendingEditableFocus = editing && !attachedEditor;
+    if (editing && attachedEditor) {
+      attachedEditor.focus({ preventScroll: true });
+      return;
+    }
+    root.focus({ preventScroll: true });
   }
 </script>
 

@@ -10,6 +10,7 @@ const pierreMocks = vi.hoisted(() => ({
   setup: vi.fn(),
   renderedHost: undefined as HTMLElement | undefined,
   showRows: true,
+  renderError: false,
 }));
 
 vi.mock("@pierre/diffs", async (importOriginal) => {
@@ -46,6 +47,9 @@ vi.mock("@pierre/diffs", async (importOriginal) => {
             ${pierreMocks.showRows ? "<div data-line>Code row</div>" : ""}
           </div>
         `;
+        if (pierreMocks.renderError) {
+          shadow.innerHTML = "<div data-error-message>Unable to render sample</div>";
+        }
         pierreMocks.renderedHost = host;
         this.options?.onPostRender?.(host, undefined, "mount", undefined);
       }
@@ -65,6 +69,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   pierreMocks.renderedHost = undefined;
   pierreMocks.showRows = true;
+  pierreMocks.renderError = false;
 });
 
 describe("FileCodeView", () => {
@@ -111,6 +116,21 @@ describe("FileCodeView", () => {
     await waitFor(() => expect(onInitialRender).toHaveBeenCalledOnce());
     await rerender({ content: "first\nsecond\nthird" });
     expect(onInitialRender).toHaveBeenCalledOnce();
+  });
+
+  it("reports an initial render error and a subsequent recovery", async () => {
+    pierreMocks.renderError = true;
+    const onInitialRender = vi.fn();
+    const { rerender } = render(FileCodeView, {
+      props: { content: "first", filename: "answer.ts", onInitialRender },
+    });
+    await waitFor(() =>
+      expect(onInitialRender).toHaveBeenCalledWith(new Error("Unable to render sample")),
+    );
+
+    pierreMocks.renderError = false;
+    await rerender({ content: "first\nsecond" });
+    await waitFor(() => expect(onInitialRender).toHaveBeenLastCalledWith());
   });
 
   it("keeps the worker cache key across option-only re-renders and advances it on content changes", async () => {

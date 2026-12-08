@@ -242,18 +242,35 @@
 
   function handleDesktopConfirmWindowClose(event: Event) {
     if (!desktop.isDesktop) return;
-    (event as CustomEvent<DesktopConfirmWindowCloseDetail>).detail.confirm(confirmFileEdits());
+    (event as CustomEvent<DesktopConfirmWindowCloseDetail>).detail.confirm(
+      confirmFileEdits(),
+      releaseFileEditors,
+    );
+  }
+
+  function fileEditSessions() {
+    return desktopSplitsCache
+      .keys()
+      .flatMap((key) => [...(desktopSplitsCache.get(key)?.fileEdits?.values() ?? [])]);
   }
 
   async function confirmFileEdits(): Promise<boolean> {
-    for (const key of desktopSplitsCache.keys()) {
-      for (const edit of desktopSplitsCache.get(key)?.fileEdits?.values() ?? []) {
-        if ((edit.draft || edit.pendingSave || edit.neovimID) && !(await edit.confirmClose?.())) {
-          return false;
-        }
+    for (const edit of fileEditSessions()) {
+      if ((edit.draft || edit.pendingSave || edit.neovimID) && !(await edit.confirmClose?.())) {
+        return false;
       }
     }
     return true;
+  }
+
+  async function releaseFileEditors() {
+    await Promise.allSettled(
+      fileEditSessions().map(async (edit) => {
+        edit.closingWindow = true;
+        await edit.pendingBackend?.catch(() => {});
+        await edit.closeBackend?.();
+      }),
+    );
   }
 
   function handleNewConversationEvent(event: Event) {
