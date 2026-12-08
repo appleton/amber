@@ -173,6 +173,10 @@
     return item.nickname || item.name;
   }
 
+  function worktreePreviewKey(path: string): string {
+    return `worktree:${path}`;
+  }
+
   function githubTooltipAnchorId(path: string): string {
     const bytes = githubTooltipIdEncoder.encode(path);
     const encodedPath = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -402,7 +406,6 @@
                 searchQuery.trim() !== "" || isSessionGroupExpanded(worktree.path)}
               {@const githubWorktreeStatus = github.worktreeStatusFor(worktree.path)}
               {@const githubStatus = githubWorktreeStatus?.status}
-              {@const githubHasPR = Boolean(githubStatus && githubStatus.state !== "none")}
               {@const githubDot =
                 worktreeBusy === undefined
                   ? githubDotColorClass(github.categoryFor(worktree.path))
@@ -436,7 +439,26 @@
                     ]}
                     oncontextmenu={sidebar.isRenamingWorkspace("worktree", worktree.path)
                       ? undefined
-                      : (event) => onWorktreeContextMenu(worktree, event)}
+                      : (event) => {
+                          sidebar.closeConversationPreview();
+                          onWorktreeContextMenu(worktree, event);
+                        }}
+                    onpointerenter={(event) =>
+                      sidebar.openConversationPreview(
+                        {
+                          kind: "worktree",
+                          key: worktreePreviewKey(worktree.path),
+                          anchor: event.currentTarget,
+                          path: worktree.path,
+                          name: worktreeName,
+                          desktop: true,
+                        },
+                        event,
+                      )}
+                    onpointerleave={() =>
+                      sidebar.leaveConversationPreview(worktreePreviewKey(worktree.path))}
+                    onpointerdown={() =>
+                      sidebar.cancelConversationPreviewOpen(worktreePreviewKey(worktree.path))}
                     role="presentation"
                   >
                     {#if sidebar.isRenamingWorkspace("worktree", worktree.path)}
@@ -485,7 +507,7 @@
                             onToggleProjectCollapsed(worktree);
                           }
                         }}
-                        title={worktreeBusyTooltip ?? (githubHasPR ? undefined : worktree.path)}
+                        title={worktreeBusyTooltip}
                       >
                         <span
                           id={`${githubTooltipId}-trigger`}

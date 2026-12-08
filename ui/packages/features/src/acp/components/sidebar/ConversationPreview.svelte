@@ -3,6 +3,7 @@
   import type { Attachment } from "svelte/attachments";
   import ConversationRowPopoverContent from "./ConversationRowPopoverContent.svelte";
   import { getAcpSidebarController } from "./SidebarController.svelte";
+  import WorktreePreviewContent from "./WorktreePreviewContent.svelte";
 
   const sidebar = getAcpSidebarController();
   const target = $derived(sidebar.conversationPreviewTarget);
@@ -121,7 +122,7 @@
     data-testid="conversation-preview"
     role="dialog"
     tabindex="-1"
-    aria-label="Conversation details"
+    aria-label={target.kind === "worktree" ? "Worktree details" : "Conversation details"}
     onpointerenter={() => sidebar.enterConversationPreview()}
     onpointerleave={() => sidebar.leaveOpenConversationPreview()}
     class={[
@@ -134,15 +135,19 @@
     style:left={`${left}px`}
     style:top={`${top}px`}
   >
-    <ConversationRowPopoverContent
-      session={target.session}
-      agentName={target.agentName}
-      iconUrl={target.iconUrl}
-      iconSize={target.iconSize}
-      iconClass={target.desktop
-        ? sidebar.agentIconColorClass(sidebar.getSessionAgentServer(target.session))
-        : target.iconClass}
-      desktop={target.desktop}
-    />
+    {#if target.kind === "worktree"}
+      <WorktreePreviewContent path={target.path} name={target.name} />
+    {:else}
+      <ConversationRowPopoverContent
+        session={target.session}
+        agentName={target.agentName}
+        iconUrl={target.iconUrl}
+        iconSize={target.iconSize}
+        iconClass={target.desktop
+          ? sidebar.agentIconColorClass(sidebar.getSessionAgentServer(target.session))
+          : target.iconClass}
+        desktop={target.desktop}
+      />
+    {/if}
   </div>
 {/if}
