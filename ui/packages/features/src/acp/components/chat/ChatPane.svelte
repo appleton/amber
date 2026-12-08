@@ -544,6 +544,7 @@
     !isBlockingSessionLoading &&
       chatSession.events.length === 0 &&
       chatSession.pendingPermissionRequests.length === 0 &&
+      !chatSession.compacting &&
       !chatSession.historyUnavailable &&
       !chatSession.historyReloadPending,
   );
@@ -1887,7 +1888,7 @@
                 <span>Loading conversation…</span>
               {/if}
             </div>
-          {:else if chatSession.events.length > 0 || (!readOnlyPreview && chatSession.pendingPermissionRequests.length > 0)}
+          {:else if chatSession.events.length > 0 || (!readOnlyPreview && (chatSession.compacting || chatSession.pendingPermissionRequests.length > 0))}
             <div
               data-chat-transcript-content
               bind:this={transcriptContent}
@@ -1980,6 +1981,7 @@
                     />
                   </div>
                 {/if}
+                <CompactionBanner />
                 {#each chatSession.pendingPermissionRequests as request (request.id)}
                   <Boundary name={`ACPPermissionRequest:${request.id}`}>
                     {@const toolCallContext = toolCallForPermission(request.toolCall.toolCallId)}
@@ -2259,7 +2261,6 @@
                   {/if}
                 </div>
               {/if}
-              <CompactionBanner />
               <ElicitationPrompt
                 sessionId={chatSession.sessionId}
                 agentServer={chatSession.sessionAgentServer}
