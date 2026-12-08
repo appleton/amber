@@ -26,6 +26,7 @@
   import ReorderMotionItem from "./ReorderMotionItem.svelte";
   import { cubicIn } from "svelte/easing";
   import { fly } from "svelte/transition";
+  import type { Attachment } from "svelte/attachments";
   import { rowExitAnimation } from "./rowExitAnimation.svelte";
   import { rowExitDurationMs } from "./rowExitTransition";
   import ProjectIcon from "../ui/ProjectIcon.svelte";
@@ -177,6 +178,16 @@
     return `${kind}:${path}`;
   }
 
+  // Closes the header's hover card as soon as the header leaves the DOM (a
+  // removed project, a deleted worktree) instead of after its exit animation.
+  function workspacePreviewAnchor(kind: "project" | "worktree", path: string): Attachment {
+    return (element) => () =>
+      sidebar.unmountConversationPreviewRow(
+        workspacePreviewKey(kind, path),
+        element as HTMLElement,
+      );
+  }
+
   function githubTooltipAnchorId(path: string): string {
     const bytes = githubTooltipIdEncoder.encode(path);
     const encodedPath = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -206,8 +217,8 @@
       )}
     onpointerleave={() =>
       sidebar.leaveConversationPreview(workspacePreviewKey("project", project.path))}
-    onpointerdown={() =>
-      sidebar.cancelConversationPreviewOpen(workspacePreviewKey("project", project.path))}
+    onpointerdown={() => sidebar.closeConversationPreview()}
+    {@attach workspacePreviewAnchor("project", project.path)}
   >
     {#snippet projectIcon()}
       <span
@@ -479,10 +490,8 @@
                       sidebar.leaveConversationPreview(
                         workspacePreviewKey("worktree", worktree.path),
                       )}
-                    onpointerdown={() =>
-                      sidebar.cancelConversationPreviewOpen(
-                        workspacePreviewKey("worktree", worktree.path),
-                      )}
+                    onpointerdown={() => sidebar.closeConversationPreview()}
+                    {@attach workspacePreviewAnchor("worktree", worktree.path)}
                     role="presentation"
                   >
                     {#if sidebar.isRenamingWorkspace("worktree", worktree.path)}

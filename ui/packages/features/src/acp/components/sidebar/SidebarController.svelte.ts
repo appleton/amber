@@ -114,7 +114,9 @@ export class AcpSidebarController {
   constructor(private options: AcpSidebarControllerOptions) {}
 
   openConversationPreview(target: SidebarPreviewTarget, event: PointerEvent): void {
-    if (event.pointerType !== "mouse" || this.renameTarget) return;
+    // A held button means a drag (rows are reorder handles): crossing other
+    // rows mid-drag must not open or retarget their cards.
+    if (event.pointerType !== "mouse" || event.buttons !== 0 || this.renameTarget) return;
     this.conversationPreview.rowEntered(target, { x: event.clientX, y: event.clientY });
   }
 

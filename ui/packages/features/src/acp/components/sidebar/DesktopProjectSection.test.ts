@@ -124,6 +124,62 @@ describe("DesktopProjectSection", () => {
     expect(onRemoveWorktree).toHaveBeenCalledWith("/repo/worktrees/feature");
   });
 
+  it("opens project and worktree hover cards and closes them on press", async () => {
+    sidebar.openConversationPreview.mockClear();
+    sidebar.closeConversationPreview.mockClear();
+
+    render(DesktopProjectSection, {
+      props: {
+        project,
+        projectSessions: [],
+        worktrees: [worktree],
+        searchQuery: "",
+        sessionVisibleLimit: 5,
+        projectContentVisible: true,
+        projectCollapsed: false,
+        projectSessionsExpanded: true,
+        canOpenWorkspace: false,
+        isCurrentWorkspace: () => false,
+        sessionsFor: () => [],
+        isSessionGroupExpanded: () => true,
+        onToggleProjectCollapsed: vi.fn(),
+        onToggleSessionsExpanded: vi.fn(),
+        onAddWorktree: vi.fn(),
+        onOpenWorkspace: vi.fn(),
+        onRemoveWorktree: vi.fn(),
+        onArchiveSession: vi.fn(),
+        onArchiveSessionNow: vi.fn(),
+        onProjectContextMenu: vi.fn(),
+        onWorktreeContextMenu: vi.fn(),
+        onSessionContextMenu: vi.fn(),
+        onReorderWorktrees: vi.fn(),
+        onWorktreeDragActiveChange: vi.fn(),
+      },
+    });
+
+    const projectHeader = screen.getByRole("button", { name: "Collapse Repo" }).parentElement!;
+    const worktreeHeader = screen.getByRole("button", { name: /^feature/ }).parentElement!;
+
+    await fireEvent.pointerEnter(projectHeader);
+    await fireEvent.pointerEnter(worktreeHeader);
+
+    expect(sidebar.openConversationPreview).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ kind: "project", path: "/repo", name: "Repo" }),
+      expect.anything(),
+    );
+    expect(sidebar.openConversationPreview).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ kind: "worktree", path: worktree.path, name: "feature" }),
+      expect.anything(),
+    );
+
+    // Pressing a header (a click, a menu button, or the start of a drag)
+    // dismisses the card rather than leaving it beside a menu or drag.
+    await fireEvent.pointerDown(worktreeHeader);
+    expect(sidebar.closeConversationPreview).toHaveBeenCalled();
+  });
+
   // The removed row is still on screen while it flies out, so the empty state
   // must not appear underneath it.
   it("holds back the empty state until the exit animation finishes", async () => {
