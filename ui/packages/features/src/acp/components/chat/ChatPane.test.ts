@@ -152,6 +152,41 @@ describe("AcpChatPane", () => {
     expect(rendered.container.querySelector("[data-user-message]")).toBeInTheDocument();
   });
 
+  it("keeps a live desktop transcript mounted when switching to another tab and back", async () => {
+    const previous = get(appState);
+    appState.update((state) => ({
+      ...state,
+      environment: { ...state.environment, assistantHost: "desktop" },
+    }));
+    try {
+      const rendered = render(Harness, {
+        props: {
+          sessionRepo: makeSessionRepo({
+            events: [
+              {
+                eventKind: "user_message",
+                messageId: null,
+                content: [{ type: "text", text: "Retain this row" }],
+              },
+            ],
+          }),
+          conversationRepo: makeConversationRepo(),
+        },
+      });
+      const row = rendered.container.querySelector("[data-user-message]");
+      expect(row).toBeInTheDocument();
+
+      await rendered.rerender({ markReadWhenVisible: false });
+      expect(rendered.container.querySelector("[data-user-message]")).toBe(row);
+
+      await rendered.rerender({ markReadWhenVisible: true });
+      expect(rendered.container.querySelector("[data-user-message]")).toBe(row);
+      expect(rendered.container.querySelector("[data-viewport-preview]")).toBeNull();
+    } finally {
+      appState.set(previous);
+    }
+  });
+
   it("renders and clears an enqueued prompt above the prompt", async () => {
     const sessionRepo = makeSessionRepo({
       queuedPrompts: [

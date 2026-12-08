@@ -9,6 +9,8 @@ const pierreMocks = vi.hoisted(() => ({
   setItems: vi.fn(),
   setup: vi.fn(),
   renderedHost: undefined as HTMLElement | undefined,
+  showRows: true,
+  renderError: false,
 }));
 
 vi.mock("@pierre/diffs", async (importOriginal) => {
@@ -42,8 +44,12 @@ vi.mock("@pierre/diffs", async (importOriginal) => {
             <div data-column-number="3" data-line-index="2">
               <span data-line-number-content>3</span>
             </div>
+            ${pierreMocks.showRows ? "<div data-line>Code row</div>" : ""}
           </div>
         `;
+        if (pierreMocks.renderError) {
+          shadow.innerHTML = "<div data-error-message>Unable to render sample</div>";
+        }
         pierreMocks.renderedHost = host;
         this.options?.onPostRender?.(host, undefined, "mount", undefined);
       }
@@ -62,6 +68,8 @@ vi.mock("@pierre/diffs", async (importOriginal) => {
 beforeEach(() => {
   vi.clearAllMocks();
   pierreMocks.renderedHost = undefined;
+  pierreMocks.showRows = true;
+  pierreMocks.renderError = false;
 });
 
 describe("FileCodeView", () => {
@@ -92,6 +100,37 @@ describe("FileCodeView", () => {
       pierreMocks.renderedHost?.shadowRoot?.querySelector<HTMLElement>("[data-column-number]")
         ?.dataset.lineType,
     ).toBe("context");
+  });
+
+  it("reports readiness once after the first code rows render", async () => {
+    pierreMocks.showRows = false;
+    const onInitialRender = vi.fn();
+    const { rerender } = render(FileCodeView, {
+      props: { content: "first", filename: "answer.ts", onInitialRender },
+    });
+    await waitFor(() => expect(pierreMocks.setItems).toHaveBeenCalled());
+    expect(onInitialRender).not.toHaveBeenCalled();
+
+    pierreMocks.showRows = true;
+    await rerender({ content: "first\nsecond" });
+    await waitFor(() => expect(onInitialRender).toHaveBeenCalledOnce());
+    await rerender({ content: "first\nsecond\nthird" });
+    expect(onInitialRender).toHaveBeenCalledOnce();
+  });
+
+  it("reports an initial render error and a subsequent recovery", async () => {
+    pierreMocks.renderError = true;
+    const onInitialRender = vi.fn();
+    const { rerender } = render(FileCodeView, {
+      props: { content: "first", filename: "answer.ts", onInitialRender },
+    });
+    await waitFor(() =>
+      expect(onInitialRender).toHaveBeenCalledWith(new Error("Unable to render sample")),
+    );
+
+    pierreMocks.renderError = false;
+    await rerender({ content: "first\nsecond" });
+    await waitFor(() => expect(onInitialRender).toHaveBeenLastCalledWith());
   });
 
   it("keeps the worker cache key across option-only re-renders and advances it on content changes", async () => {
@@ -170,5 +209,64 @@ describe("FileCodeView", () => {
       align: "center",
       behavior: "instant",
     });
+  });
+
+  it("positions an external cursor on the first render before its editor attaches", async () => {
+    render(FileCodeView, {
+      props: {
+        content: "first\nsecond\nthird",
+        filename: "file.txt",
+        externalEditor: {
+          contents: "first\nsecond\nthird",
+          cursorLine: 3,
+          number: true,
+          relative: true,
+          selections: [],
+          onKeyDown: vi.fn(),
+          onPaste: vi.fn(),
+          onPickCursor: vi.fn(),
+        },
+      },
+    });
+    await waitFor(() => {
+      expect(pierreMocks.scrollTo).toHaveBeenCalledWith({
+        type: "line",
+        id: "file",
+        lineNumber: 3,
+        align: "nearest",
+        behavior: "instant",
+      });
+    });
+  });
+
+  it("forwards final composition text once even when WebKit also emits beforeinput", async () => {
+    const onPaste = vi.fn();
+    render(FileCodeView, {
+      props: {
+        content: "",
+        filename: "file.txt",
+        editing: true,
+        externalEditor: {
+          contents: "",
+          cursorLine: 1,
+          number: true,
+          relative: false,
+          selections: [],
+          onKeyDown: vi.fn(),
+          onPaste,
+          onPickCursor: vi.fn(),
+        },
+      },
+    });
+    await waitFor(() => expect(pierreMocks.setup).toHaveBeenCalled());
+    const [root] = pierreMocks.setup.mock.lastCall as [HTMLElement];
+    root.dispatchEvent(
+      new InputEvent("beforeinput", { inputType: "insertCompositionText", data: "e" }),
+    );
+    root.dispatchEvent(
+      new InputEvent("beforeinput", { inputType: "insertFromComposition", data: "é" }),
+    );
+    root.dispatchEvent(new CompositionEvent("compositionend", { data: "é" }));
+    expect(onPaste.mock.calls).toEqual([["é"]]);
   });
 });

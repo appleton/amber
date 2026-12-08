@@ -2,9 +2,11 @@ import { DesktopPanel, init } from "@camber/assistant";
 import {
   applyDesktopWindowCorners,
   appState,
+  DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT,
   desktopUpdate,
   NATIVE_MENU_SET_DEFAULT_EVENT,
   sidebarToasts,
+  type DesktopConfirmWindowCloseDetail,
   type DesktopWindowCorners,
   type NativeMenuSetDefaultPayload,
   type Notifier,
@@ -216,6 +218,10 @@ function applyDesktopFontPreferences(settings: DesktopSettings): void {
   document.documentElement.style.setProperty(
     "--psx-terminal-cursor-style",
     settings.terminalCursorStyle,
+  );
+  document.documentElement.style.setProperty(
+    "--psx-terminal-cursor-blink",
+    settings.terminalCursorBlink === false ? "off" : "on",
   );
   // The code font preference drives the editor font variables, which
   // vscode.css forwards as --psx-font-mono / --psx-editor-font-size to every
@@ -546,7 +552,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
 
   void shellWindow.listen(DESKTOP_CLOSE_TAB_EVENT, () => {
     if (!dispatchDesktopCommand(DESKTOP_CLOSE_TAB_EVENT)) {
-      void currentWindow.close();
+      void requestWindowClose();
     }
   });
 
@@ -602,9 +608,73 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     if (!isRemote) void runManualUpdateCheck(desktopHost);
   });
 
-  window.addEventListener(DESKTOP_CLOSE_WINDOW_EVENT, () => {
-    void currentWindow.close();
+  let fileEditDecision:
+    | Promise<{
+        allow: boolean;
+        releaseEditors?: () => Promise<void>;
+      }>
+    | undefined;
+  function confirmFileEdits() {
+    if (fileEditDecision) return fileEditDecision;
+    let decision = Promise.resolve(true);
+    let releaseEditors: (() => Promise<void>) | undefined;
+    window.dispatchEvent(
+      new CustomEvent<DesktopConfirmWindowCloseDetail>(DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT, {
+        detail: {
+          confirm(confirmation, release) {
+            decision = confirmation;
+            releaseEditors = release;
+          },
+        },
+      }),
+    );
+    fileEditDecision = decision
+      .then((allow) => ({ allow, releaseEditors }))
+      .finally(() => (fileEditDecision = undefined));
+    return fileEditDecision;
+  }
+
+  let windowClosePending = false;
+  async function requestWindowClose() {
+    if (windowClosePending) return;
+    windowClosePending = true;
+    try {
+      const { allow, releaseEditors } = await confirmFileEdits();
+      if (!allow) return;
+      if (releaseEditors) {
+        // Let outstanding helper requests finish without hanging close on a disconnected host.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            releaseEditors(),
+            new Promise<void>((resolve) => (timer = setTimeout(resolve, 5000))),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      await invoke("complete_desktop_window_close");
+    } catch (error) {
+      console.error("Unable to close desktop window", error);
+    } finally {
+      windowClosePending = false;
+    }
+  }
+  window.addEventListener(DESKTOP_CLOSE_WINDOW_EVENT, () => void requestWindowClose());
+  await currentWindow.onCloseRequested((event) => {
+    event.preventDefault();
+    void requestWindowClose();
   });
+  await shellWindow.listen<number>("camber:confirm-app-exit", async ({ payload: request }) => {
+    const allow = await confirmFileEdits()
+      .then(({ allow }) => allow)
+      .catch((error) => {
+        console.error("Unable to confirm editor changes before exiting", error);
+        return false;
+      });
+    await invoke("respond_to_desktop_exit", { request, allow });
+  });
+  await invoke("register_desktop_exit_handler");
 
   window.addEventListener(DESKTOP_NAVIGATION_AVAILABILITY_EVENT, (event) => {
     const detail = (event as CustomEvent<{ canGoBack?: boolean; canGoForward?: boolean }>).detail;
@@ -816,14 +886,15 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     try {
       await applyDownloadedUpdate();
     } catch (error) {
-      updaterStatus.update((status) =>
-        status.kind === "downloaded" ? { ...status, waitingForIdle: false } : status,
-      );
       desktopHost.showInfoMessage(
         "Couldn't install the update — the download is still available, so use the Update button to try again.",
         InfoMessageType.error,
       );
       console.error("failed to install update after conversations became idle", error);
+    } finally {
+      updaterStatus.update((status) =>
+        status.kind === "downloaded" ? { ...status, waitingForIdle: false } : status,
+      );
     }
   };
   const applyUpdate = async () => {

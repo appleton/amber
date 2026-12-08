@@ -86,6 +86,59 @@ pub async fn show_error_dialog(
     }
 }
 
+#[tauri::command]
+pub async fn prompt_save_file(
+    app: tauri::AppHandle,
+    filename: String,
+) -> Result<&'static str, String> {
+    let title = format!("Do you want to save the changes you made to {filename}?");
+    let description = "Your changes will be lost if you don’t save them.";
+    #[cfg(target_os = "macos")]
+    {
+        run_alert_on_main_thread(app, move || unsafe {
+            let alert = new_alert(&title, description);
+            for label in ["Save", "Don’t Save", "Cancel"] {
+                let _: Retained<AnyObject> =
+                    msg_send![&*alert, addButtonWithTitle: &*NSString::from_str(label)];
+            }
+            let response: isize = msg_send![&*alert, runModal];
+            Ok(if response == NS_ALERT_FIRST_BUTTON_RETURN {
+                "save"
+            } else if response == NS_ALERT_FIRST_BUTTON_RETURN + 1 {
+                "discard"
+            } else {
+                "cancel"
+            })
+        })
+        .await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use tauri_plugin_dialog::{
+            DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.dialog()
+            .message(description)
+            .title(title)
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::YesNoCancelCustom(
+                "Save".into(),
+                "Don’t Save".into(),
+                "Cancel".into(),
+            ))
+            .show_with_result(move |result| {
+                let choice = match result {
+                    MessageDialogResult::Custom(label) if label == "Save" => "save",
+                    MessageDialogResult::Custom(label) if label == "Don’t Save" => "discard",
+                    _ => "cancel",
+                };
+                let _ = tx.send(choice);
+            });
+        rx.await.map_err(|error| error.to_string())
+    }
+}
+
 #[cfg(target_os = "macos")]
 use objc2::rc::Retained;
 #[cfg(target_os = "macos")]

@@ -1,0 +1,52 @@
+diff --git a/dist/editor/platform.js b/dist/editor/platform.js
+--- a/dist/editor/platform.js
++++ b/dist/editor/platform.js
+@@ -5,6 +5,10 @@
+ }
+ function isMoveCursorShortcut(e) {
+ 	const isMac = isMacLike();
++	if (isMac && e.altKey && !e.ctrlKey && !e.metaKey) {
++		if (e.key === "ArrowLeft") return "wordLeft";
++		if (e.key === "ArrowRight") return "wordRight";
++	}
+ 	if (isMac && e.ctrlKey && !e.altKey && !e.metaKey) switch (e.key) {
+ 		case "a": return "start";
+ 		case "e": return "end";
+@@ -28,5 +32,3 @@
+ }
+ //#endregion
+ export { isLinux, isMacLike, isMoveCursorShortcut, isPrimaryModifier, isSafari, resetPlatformDetection };
+-
+-//# sourceMappingURL=platform.js.map
+\ No newline at end of file
+diff --git a/dist/highlighter/shiki-editor.js b/dist/highlighter/shiki-editor.js
+--- a/dist/highlighter/shiki-editor.js
++++ b/dist/highlighter/shiki-editor.js
+@@ -1,5 +1,6 @@
+ import { debounce } from "../editor/utils.js";
+ import { lineChangesOf, moveLineEntries } from "../utils/lineChanges.js";
++import { applyColorReplacements } from "shiki/core";
+ import { EncodedTokenMetadata, INITIAL } from "shiki/textmate";
+ //#region src/highlighter/shiki-editor.ts
+ const TOKENIZE_TIME_LIMIT = 0;
+@@ -299,8 +300,11 @@
+ 	#ensureActiveTheme() {
+ 		if (this.#themeName === "") return;
+ 		this.backend?.getTheme(this.#themeName);
+-		const { colorMap } = this.#highlighter.setTheme(this.#themeName);
+-		this.#colorMap = colorMap;
++		const { theme, colorMap } = this.#highlighter.setTheme(this.#themeName);
++		// Match Shiki's normal token rendering for CSS-variable themes.
++		this.#colorMap = theme.colorReplacements == null
++			? colorMap
++			: colorMap.map((color) => applyColorReplacements(color, theme.colorReplacements));
+ 	}
+ 	#ensureGrammar() {
+ 		if (this.#grammar == null && !isGrammarlessLanguage(this.#textDocument.languageId) && this.#highlighter.getLoadedLanguages().includes(this.#textDocument.languageId)) this.#grammar = this.#highlighter.getLanguage(this.#textDocument.languageId);
+@@ -392,5 +396,3 @@
+ }
+ //#endregion
+ export { ShikiEditorTokenizer };
+-
+-//# sourceMappingURL=shiki-editor.js.map
+\ No newline at end of file

@@ -3,9 +3,9 @@
 Generated from the patched Syft SBOM and evaluated by Grant against `grant.yaml`.
 
 - Grant result: `compliant`
-- SBOM package records: `1916`
-- Grant packages evaluated: `1712`
-- Allowed: `1712`
+- SBOM package records: `1918`
+- Grant packages evaluated: `1714`
+- Allowed: `1714`
 - Denied: `0`
 - Ignored: `0`
 - Unlicensed: `0`
@@ -63,6 +63,7 @@ The table preserves every unique ecosystem, package, and version record from the
 | go-module | github.com/mattn/go-sqlite3 | v1.14.28 | MIT |
 | go-module | github.com/mitchellh/mapstructure | v1.5.0 | MIT |
 | go-module | github.com/muesli/termenv | v0.16.0 | MIT |
+| go-module | github.com/neovim/go-client | v1.2.1 | Apache-2.0 |
 | go-module | github.com/onsi/gomega | v1.38.2 | MIT |
 | go-module | github.com/petermattis/goid | v0.0.0-20240813172612-4fcff4a6cae7 | Apache-2.0 |
 | go-module | github.com/pjbgf/sha1cd | v0.6.0 | Apache-2.0 |
@@ -299,9 +300,11 @@ The table preserves every unique ecosystem, package, and version record from the
 | npm | @oxc-resolver/binding-wasm32-wasi | 11.24.2 | MIT |
 | npm | @oxc-resolver/binding-win32-arm64-msvc | 11.24.2 | MIT |
 | npm | @oxc-resolver/binding-win32-x64-msvc | 11.24.2 | MIT |
-| npm | @pierre/diffs | 1.2.12 | Apache-2.0 |
-| npm | @pierre/theme | 1.1.0 | MIT |
-| npm | @pierre/theming | 0.0.2 | Apache-2.0 |
+| npm | @pierre/diffs | 1.7.2 | Apache-2.0 |
+| npm | @pierre/highlights | 0.6.0 | Apache-2.0 |
+| npm | @pierre/patches | 0.0.1 | Apache-2.0 |
+| npm | @pierre/theme | 2.1.0 | Apache-2.0 |
+| npm | @pierre/theming | 1.0.2 | Apache-2.0 |
 | npm | @pierre/trees | 1.0.0-beta.4 | Apache-2.0 |
 | npm | @pkgjs/parseargs | 0.11.0 | MIT |
 | npm | @pkgr/core | 0.2.9 | MIT |
@@ -347,7 +350,6 @@ The table preserves every unique ecosystem, package, and version record from the
 | npm | @shikijs/primitive | 4.3.1 | MIT |
 | npm | @shikijs/themes | 3.12.0 | MIT |
 | npm | @shikijs/themes | 4.3.1 | MIT |
-| npm | @shikijs/transformers | 4.3.1 | MIT |
 | npm | @shikijs/types | 3.12.0 | MIT |
 | npm | @shikijs/types | 4.3.1 | MIT |
 | npm | @shikijs/vscode-textmate | 10.0.2 | MIT |

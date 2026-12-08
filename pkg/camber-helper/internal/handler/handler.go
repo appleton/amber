@@ -655,6 +655,7 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 		setupRemoteAccess(handler, dataHome)
 	}
 	setupRemoteTerminal(handler)
+	setupEditor(handler)
 	setupVoiceInput(handler)
 
 	return handler

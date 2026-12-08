@@ -54,6 +54,8 @@ export const desktopRoutes = {
   setDesktopThemePreference: "presentation",
   setDesktopChatPreferences: "presentation",
   setDesktopCodePreferences: "presentation",
+  setDesktopUseNeovim: "presentation",
+  setDesktopCursorBlink: "presentation",
   setDesktopTerminalPreferences: "presentation",
   setDesktopToolActivity: "presentation",
   setDesktopSteerWithEnter: "presentation",

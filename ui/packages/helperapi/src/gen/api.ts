@@ -135,6 +135,13 @@ import type {
   MCPServersUpsertOutput,
   MCPServersUpsertParams,
   MCPSettingsResponse,
+  NeovimActionParams,
+  NeovimCloseParams,
+  NeovimOpenOutput,
+  NeovimOpenParams,
+  NeovimStatusOutput,
+  NeovimWatchOutput,
+  NeovimWatchParams,
   RemoteTerminalCreateOutput,
   RemoteTerminalCreateParams,
   SearchFilesOutput,
@@ -157,6 +164,7 @@ import type {
   WorkspaceWatchOutput,
   WorkspaceWatchParams,
   WorkspaceWriteParams,
+  WrapJSONRPCBodyStructBody,
 } from "./schemas";
 
 // https://stackoverflow.com/questions/49579094/typescript-conditional-types-filter-out-readonly-properties-pick-only-requir/49579497#49579497
@@ -793,6 +801,49 @@ export const camberDeleteSecret = async (
   deleteSecretParams: NonReadonly<DeleteSecretParams>,
 ): Promise<DeleteSecretOutput> => {
   return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/deleteSecret"), deleteSecretParams);
+};
+/**
+ * Send input or save a Neovim file
+ */
+export const camberEditorAction = async (
+  neovimActionParams: NonReadonly<NeovimActionParams>,
+): Promise<WrapJSONRPCBodyStructBody> => {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/editor/action"), neovimActionParams);
+};
+/**
+ * Close a helper-owned Neovim buffer
+ */
+export const camberEditorClose = async (
+  neovimCloseParams: NonReadonly<NeovimCloseParams>,
+): Promise<WrapJSONRPCBodyStructBody> => {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/editor/close"), neovimCloseParams);
+};
+/**
+ * Check whether the workspace host has Neovim
+ */
+export const camberEditorNeovimStatus = async (
+  wrapJSONRPCBodyStructBody: NonReadonly<WrapJSONRPCBodyStructBody>,
+): Promise<NeovimStatusOutput> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/editor/neovimStatus"),
+    wrapJSONRPCBodyStructBody,
+  );
+};
+/**
+ * Open a helper-owned Neovim buffer
+ */
+export const camberEditorOpen = async (
+  neovimOpenParams: NonReadonly<NeovimOpenParams>,
+): Promise<NeovimOpenOutput> => {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/editor/open"), neovimOpenParams);
+};
+/**
+ * Wait for the next Neovim buffer or view change
+ */
+export const camberEditorWatch = async (
+  neovimWatchParams: NonReadonly<NeovimWatchParams>,
+): Promise<NeovimWatchOutput> => {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/editor/watch"), neovimWatchParams);
 };
 /**
  * Get a single camber secret

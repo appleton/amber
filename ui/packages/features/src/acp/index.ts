@@ -45,7 +45,11 @@ export {
   type DesktopFileTreeContextMenuRequest,
   type DesktopFileTreeContextMenuSpecItem,
 } from "./components/chat/desktopFilesTreeContextMenu";
-export type { DesktopFileViewerPanelProps } from "./components/chat/desktopFileViewerPanel";
+export {
+  DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT,
+  type DesktopConfirmWindowCloseDetail,
+  type DesktopFileViewerPanelProps,
+} from "./components/chat/desktopFileViewerPanel";
 export {
   buildDesktopImageContextMenuItems,
   performDesktopImageContextMenuAction,

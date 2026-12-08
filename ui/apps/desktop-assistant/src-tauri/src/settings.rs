@@ -2,10 +2,10 @@ use std::{
     collections::{BTreeMap, HashSet},
     env,
     fs::{self, OpenOptions},
-    io::{ErrorKind, Write},
+    io::{ErrorKind, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::OnceLock,
+    sync::{Mutex, OnceLock},
 };
 
 use crate::app_icon::AppIconTint;
@@ -115,12 +115,18 @@ pub struct DesktopSettings {
     code_font_family: String,
     #[serde(default = "default_code_font_size")]
     code_font_size: u16,
+    #[serde(default = "default_cursor_blink")]
+    editor_cursor_blink: bool,
+    #[serde(default)]
+    use_neovim: bool,
     #[serde(default = "default_terminal_font_family")]
     terminal_font_family: String,
     #[serde(default = "default_terminal_font_size")]
     terminal_font_size: u16,
     #[serde(default)]
     terminal_cursor_style: DesktopTerminalCursorStyle,
+    #[serde(default = "default_cursor_blink")]
+    terminal_cursor_blink: bool,
     #[serde(default)]
     tool_activity: DesktopToolActivity,
     #[serde(default)]
@@ -168,10 +174,13 @@ pub struct DesktopSettingsResponse {
     code_font_family: String,
     code_font_families: Vec<String>,
     code_font_size: u16,
+    editor_cursor_blink: bool,
+    use_neovim: bool,
     terminal_font_family: String,
     terminal_font_families: Vec<String>,
     terminal_font_size: u16,
     terminal_cursor_style: DesktopTerminalCursorStyle,
+    terminal_cursor_blink: bool,
     tool_activity: DesktopToolActivity,
     steer_with_enter: bool,
     window_vibrancy: bool,
@@ -296,9 +305,12 @@ impl Default for DesktopSettings {
             chat_font_size: DEFAULT_CHAT_FONT_SIZE,
             code_font_family: default_code_font_family(),
             code_font_size: DEFAULT_CODE_FONT_SIZE,
+            editor_cursor_blink: default_cursor_blink(),
+            use_neovim: false,
             terminal_font_family: default_terminal_font_family(),
             terminal_font_size: DEFAULT_TERMINAL_FONT_SIZE,
             terminal_cursor_style: DesktopTerminalCursorStyle::Block,
+            terminal_cursor_blink: default_cursor_blink(),
             tool_activity: DesktopToolActivity::Grouped,
             steer_with_enter: false,
             window_vibrancy: true,
@@ -436,6 +448,37 @@ pub async fn set_desktop_terminal_preferences(
 }
 
 #[tauri::command]
+pub async fn set_desktop_use_neovim(
+    app_handle: AppHandle,
+    use_neovim: bool,
+) -> Result<DesktopSettingsResponse, String> {
+    let mut settings = read_settings(&app_handle)?;
+    settings.use_neovim = use_neovim;
+    write_and_emit_settings(&app_handle, settings).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CursorBlinkTarget {
+    Editor,
+    Terminal,
+}
+
+#[tauri::command]
+pub async fn set_desktop_cursor_blink(
+    app_handle: AppHandle,
+    target: CursorBlinkTarget,
+    enabled: bool,
+) -> Result<DesktopSettingsResponse, String> {
+    let mut settings = read_settings(&app_handle)?;
+    match target {
+        CursorBlinkTarget::Editor => settings.editor_cursor_blink = enabled,
+        CursorBlinkTarget::Terminal => settings.terminal_cursor_blink = enabled,
+    }
+    write_and_emit_settings(&app_handle, settings).await
+}
+
+#[tauri::command]
 pub async fn set_desktop_tool_activity(
     app_handle: AppHandle,
     tool_activity: DesktopToolActivity,
@@ -537,7 +580,17 @@ pub fn check_file_exists(path: String) -> bool {
 }
 
 #[tauri::command]
-pub fn write_text_file(path: String, contents: String) -> Result<(), String> {
+pub fn write_text_file(
+    path: String,
+    contents: String,
+    original: Option<String>,
+) -> Result<(), String> {
+    // Serialize file saves across windows, including the compare and replacement.
+    static SAVE_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = SAVE_LOCK.lock().map_err(|err| err.to_string())?;
+    if let Some(original) = original {
+        return write_existing_text_file(&path, &original, &contents);
+    }
     let path = validate_file_path(&path)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| err.to_string())?;
@@ -685,7 +738,12 @@ fn open_file_path_with_opener(
 #[tauri::command]
 pub fn read_text_file(path: String) -> Result<DesktopTextFile, String> {
     let file_path = validate_existing_file_path(&path)?;
-    let metadata = fs::metadata(&file_path).map_err(|err| err.to_string())?;
+    let contents = read_text_file_contents(&file_path)?;
+    Ok(DesktopTextFile { path, contents })
+}
+
+fn read_text_file_contents(path: &Path) -> Result<String, String> {
+    let metadata = fs::metadata(path).map_err(|err| err.to_string())?;
     if metadata.len() > MAX_TEXT_FILE_BYTES {
         return Err(format!(
             "File is too large to open in Camber (max {} MiB).",
@@ -693,15 +751,113 @@ pub fn read_text_file(path: String) -> Result<DesktopTextFile, String> {
         ));
     }
 
-    let bytes = fs::read(&file_path).map_err(|err| err.to_string())?;
+    let bytes = fs::read(path).map_err(|err| err.to_string())?;
     if bytes[..bytes.len().min(BINARY_SNIFF_BYTES)].contains(&0) {
         return Err("Binary files cannot be opened in Camber.".to_string());
     }
 
-    let contents = String::from_utf8(bytes)
-        .map_err(|_| "Only UTF-8 text files can be opened in Camber.".to_string())?;
+    String::from_utf8(bytes)
+        .map_err(|_| "Only UTF-8 text files can be opened in Camber.".to_string())
+}
 
-    Ok(DesktopTextFile { path, contents })
+fn write_existing_text_file(path: &str, original: &str, contents: &str) -> Result<(), String> {
+    if contents.len() as u64 > MAX_TEXT_FILE_BYTES {
+        return Err(format!(
+            "File is too large to save in Camber (max {} MiB).",
+            MAX_TEXT_FILE_BYTES / 1024 / 1024
+        ));
+    }
+    if contents.as_bytes()[..contents.len().min(BINARY_SNIFF_BYTES)].contains(&0) {
+        return Err("Binary files cannot be saved in Camber.".to_string());
+    }
+
+    let path = validate_existing_file_path(path)?
+        .canonicalize()
+        .map_err(|err| err.to_string())?;
+    let mut existing = OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .map_err(|err| err.to_string())?;
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    #[cfg(unix)]
+    let opened = existing.metadata().map_err(|err| err.to_string())?;
+    let verify_original = || {
+        #[cfg(unix)]
+        {
+            let current = fs::metadata(&path).map_err(|err| err.to_string())?;
+            if (current.dev(), current.ino()) != (opened.dev(), opened.ino()) {
+                return Err(
+                    "This file changed on disk. Reopen it to load the latest version.".to_string(),
+                );
+            }
+        }
+        if read_text_file_contents(&path)? != original {
+            return Err(
+                "This file changed on disk. Reopen it to load the latest version.".to_string(),
+            );
+        }
+        Ok(())
+    };
+
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+
+        if opened.nlink() == 1 {
+            let directory = path.parent().ok_or("File has no parent directory.")?;
+            match tempfile::NamedTempFile::new_in(directory) {
+                Ok(mut temp) => {
+                    // Copy permissions, ACLs, and extended attributes before writing new data.
+                    let copied = unsafe {
+                        libc::fcopyfile(
+                            existing.as_raw_fd(),
+                            temp.as_raw_fd(),
+                            std::ptr::null_mut(),
+                            libc::COPYFILE_METADATA,
+                        )
+                    };
+                    if copied == 0 {
+                        temp.write_all(contents.as_bytes())
+                            .and_then(|()| temp.as_file().sync_all())
+                            .map_err(|err| err.to_string())?;
+                        verify_original()?;
+                        if fs::metadata(&path).map_err(|err| err.to_string())?.nlink() == 1 {
+                            match temp.persist(&path) {
+                                Ok(_) => return Ok(()),
+                                Err(error) if error.error.kind() == ErrorKind::PermissionDenied => {
+                                }
+                                Err(error) => return Err(error.to_string()),
+                            }
+                        }
+                    }
+                }
+                // The directory may prohibit creating a new file while the existing file is writable.
+                Err(error) if error.kind() == ErrorKind::PermissionDenied => {}
+                Err(error) => return Err(error.to_string()),
+            }
+            // Keep the original inode on filesystems where metadata cannot be copied.
+        }
+    }
+
+    // A replacement would disconnect other hard links from this inode.
+    verify_original()?;
+    if let Err(error) = rewrite_text_file(&mut existing, contents) {
+        return match rewrite_text_file(&mut existing, original) {
+            Ok(()) => Err(error.to_string()),
+            Err(restore) => Err(format!(
+                "{error}. Could not restore the original file: {restore}"
+            )),
+        };
+    }
+    Ok(())
+}
+
+fn rewrite_text_file(file: &mut fs::File, contents: &str) -> std::io::Result<()> {
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(contents.as_bytes())?;
+    file.set_len(contents.len() as u64)?;
+    file.sync_all()
 }
 
 #[tauri::command]
@@ -1781,10 +1937,13 @@ fn settings_response_with_openers(
         code_font_families: code_font_families_for_setting(&settings.code_font_family),
         code_font_family: settings.code_font_family,
         code_font_size: settings.code_font_size,
+        editor_cursor_blink: settings.editor_cursor_blink,
+        use_neovim: settings.use_neovim,
         terminal_font_families: code_font_families_for_setting(&settings.terminal_font_family),
         terminal_font_family: settings.terminal_font_family,
         terminal_font_size: settings.terminal_font_size,
         terminal_cursor_style: settings.terminal_cursor_style,
+        terminal_cursor_blink: settings.terminal_cursor_blink,
         tool_activity: settings.tool_activity,
         steer_with_enter: settings.steer_with_enter,
         window_vibrancy: settings.window_vibrancy,
@@ -1864,6 +2023,10 @@ fn default_terminal_font_family() -> String {
 
 fn default_terminal_font_size() -> u16 {
     DEFAULT_TERMINAL_FONT_SIZE
+}
+
+fn default_cursor_blink() -> bool {
+    true
 }
 
 fn default_window_vibrancy() -> bool {
@@ -2853,6 +3016,101 @@ mod tests {
     }
 
     #[test]
+    fn write_text_file_rejects_stale_contents() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("example.txt");
+        let display_path = path.to_str().unwrap();
+        fs::write(&path, "before\r\n").unwrap();
+
+        write_text_file(
+            display_path.into(),
+            "after\r\n".into(),
+            Some("before\r\n".into()),
+        )
+        .unwrap();
+        let stale_save = write_text_file(
+            display_path.into(),
+            "stale".into(),
+            Some("before\r\n".into()),
+        );
+
+        assert!(stale_save.unwrap_err().contains("changed on disk"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "after\r\n");
+    }
+
+    #[test]
+    fn write_text_file_preserves_hard_links() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("original.txt");
+        let link = directory.path().join("link.txt");
+        fs::write(&path, "before longer").unwrap();
+        fs::hard_link(&path, &link).unwrap();
+        write_existing_text_file(path.to_str().unwrap(), "before longer", "after").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "after");
+        assert_eq!(fs::read_to_string(&link).unwrap(), "after");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn write_text_file_in_read_only_directory() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("example.txt");
+        fs::write(&path, "before").unwrap();
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o500)).unwrap();
+
+        let saved = write_existing_text_file(path.to_str().unwrap(), "before", "after");
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+
+        saved.unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "after");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn write_text_file_preserves_extended_attributes() {
+        use std::os::fd::AsRawFd;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("example.txt");
+        fs::write(&path, "before").unwrap();
+        let file = fs::File::open(&path).unwrap();
+        let name = c"com.apple.camber-save-test";
+        let value = b"preserved";
+        assert_eq!(
+            unsafe {
+                libc::fsetxattr(
+                    file.as_raw_fd(),
+                    name.as_ptr(),
+                    value.as_ptr().cast(),
+                    value.len(),
+                    0,
+                    0,
+                )
+            },
+            0
+        );
+
+        write_existing_text_file(path.to_str().unwrap(), "before", "after").unwrap();
+        let saved = fs::File::open(&path).unwrap();
+        let mut attribute = [0; 9];
+        let length = unsafe {
+            libc::fgetxattr(
+                saved.as_raw_fd(),
+                name.as_ptr(),
+                attribute.as_mut_ptr().cast(),
+                attribute.len(),
+                0,
+                0,
+            )
+        };
+        assert_eq!(length, value.len() as isize);
+        assert_eq!(&attribute, value);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "after");
+    }
+
+    #[test]
     fn text_file_command_rejects_binary_file() {
         let path = std::env::temp_dir().join(format!(
             "camber-text-file-command-{}.bin",
@@ -2928,6 +3186,7 @@ mod tests {
 
         assert_eq!(settings.code_font_family, DEFAULT_CODE_FONT_FAMILY);
         assert_eq!(settings.code_font_size, DEFAULT_CODE_FONT_SIZE);
+        assert!(settings.editor_cursor_blink);
     }
 
     #[test]
@@ -2937,6 +3196,7 @@ mod tests {
         assert_eq!(settings.terminal_font_family, DEFAULT_TERMINAL_FONT_FAMILY);
         assert_eq!(settings.terminal_font_family, settings.code_font_family);
         assert_eq!(settings.terminal_font_size, DEFAULT_TERMINAL_FONT_SIZE);
+        assert!(settings.terminal_cursor_blink);
         assert_eq!(
             settings.terminal_cursor_style,
             DesktopTerminalCursorStyle::Block

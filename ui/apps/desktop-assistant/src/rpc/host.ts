@@ -35,7 +35,6 @@ import { LogicalPosition } from "@tauri-apps/api/dpi";
 import { Menu, type MenuOptions } from "@tauri-apps/api/menu";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
-import { relaunch } from "@tauri-apps/plugin-process";
 
 import { logStartupDiagnostic } from "../startupDiagnostics";
 import { clipboardFiles } from "./clientFileImports";
@@ -114,10 +113,13 @@ export interface DesktopSettings {
   codeFontFamily: string;
   codeFontFamilies: string[];
   codeFontSize: number;
+  editorCursorBlink: boolean;
+  useNeovim?: boolean;
   terminalFontFamily: string;
   terminalFontFamilies: string[];
   terminalFontSize: number;
   terminalCursorStyle: DesktopTerminalCursorStyle;
+  terminalCursorBlink: boolean;
   toolActivity: DesktopToolActivity;
   steerWithEnter: boolean;
   windowVibrancy: boolean;
@@ -612,7 +614,7 @@ export class DesktopHost {
         "Camber was updated on disk while it was running. Opening files or folders will quit this window until you restart.",
       confirmLabel: "Restart",
     });
-    if (restart) await relaunch();
+    if (restart) await restartDesktop();
     return false;
   }
 
@@ -707,6 +709,17 @@ export class DesktopHost {
     codeFontSize: number,
   ): Promise<DesktopSettings> {
     return await setDesktopCodePreferences(codeFontFamily, codeFontSize);
+  }
+
+  async setDesktopUseNeovim(useNeovim: boolean): Promise<DesktopSettings> {
+    return await invoke("set_desktop_use_neovim", { useNeovim });
+  }
+
+  async setDesktopCursorBlink(
+    target: "editor" | "terminal",
+    enabled: boolean,
+  ): Promise<DesktopSettings> {
+    return await invoke("set_desktop_cursor_blink", { target, enabled });
   }
 
   async setDesktopTerminalPreferences(
@@ -1483,6 +1496,10 @@ export async function installStagedDesktopUpdate(): Promise<void> {
   await invoke("install_staged_desktop_update");
 }
 
+export async function restartDesktop(): Promise<void> {
+  await invoke("restart_desktop");
+}
+
 /** True once the running .app has been replaced on disk (see bundle_guard.rs). */
 export async function desktopBundleReplaced(): Promise<boolean> {
   return await invoke("desktop_bundle_replaced");
@@ -1776,6 +1793,21 @@ export async function readTextFile(path: string, root?: string): Promise<Desktop
   return await invoke("read_text_file", { path });
 }
 
+export function promptSaveFile(filename: string): Promise<"save" | "discard" | "cancel"> {
+  return invoke("prompt_save_file", { filename });
+}
+
+export async function writeTextFile(
+  path: string,
+  original: string,
+  contents: string,
+): Promise<void> {
+  if (DesktopHost.remoteWorkspace) {
+    throw new RemoteActionUnavailable("writeTextFile");
+  }
+  await invokeWriteTextFile(path, contents, original);
+}
+
 export async function getImageFileData(
   path: string,
   root?: string,
@@ -1796,8 +1828,12 @@ async function invokeCheckFileExists(path: string): Promise<boolean> {
   return await invoke("check_file_exists", { path });
 }
 
-async function invokeWriteTextFile(path: string, contents: string): Promise<void> {
-  await invoke("write_text_file", { path, contents });
+async function invokeWriteTextFile(
+  path: string,
+  contents: string,
+  original?: string,
+): Promise<void> {
+  await invoke("write_text_file", { path, contents, original });
 }
 
 async function invokeOpenFile(path: string, line?: number, column?: number): Promise<void> {

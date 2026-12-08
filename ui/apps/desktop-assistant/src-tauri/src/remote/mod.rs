@@ -497,6 +497,10 @@ pub fn allowed_command(cmd: &str) -> bool {
             | "cancel_clickable_notification"
             | "send_clickable_notification"
             | "show_confirm_dialog"
+            | "prompt_save_file"
+            | "complete_desktop_window_close"
+            | "register_desktop_exit_handler"
+            | "respond_to_desktop_exit"
             | "show_error_dialog"
             | "show_native_menu"
             | "close_native_quota_popover"
@@ -509,6 +513,8 @@ pub fn allowed_command(cmd: &str) -> bool {
             | "set_desktop_theme_preference"
             | "set_desktop_chat_preferences"
             | "set_desktop_code_preferences"
+            | "set_desktop_use_neovim"
+            | "set_desktop_cursor_blink"
             | "set_desktop_terminal_preferences"
             | "set_desktop_tool_activity"
             | "set_desktop_steer_with_enter"
@@ -535,6 +541,7 @@ mod command_tests {
             "helper_logs",
             "remove_remote_server",
             "install_staged_desktop_update",
+            "restart_desktop",
             "bind_main_events",
             "get_image_file_data",
         ] {
@@ -542,5 +549,9 @@ mod command_tests {
         }
         assert!(super::allowed_command("helper_jsonrpc"));
         assert!(super::allowed_command("select_project_icon_file"));
+        assert!(super::allowed_command("prompt_save_file"));
+        assert!(super::allowed_command("complete_desktop_window_close"));
+        assert!(super::allowed_command("register_desktop_exit_handler"));
+        assert!(super::allowed_command("respond_to_desktop_exit"));
     }
 }

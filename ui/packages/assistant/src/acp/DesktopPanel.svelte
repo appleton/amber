@@ -3,6 +3,7 @@
     AcpChatPane,
     AcpConnectorsView,
     AcpDesktopSplitsPane,
+    DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT,
     DESKTOP_SPLITS_CACHE_LIMIT,
     DESKTOP_SETTINGS_SECTIONS,
     DesktopProjectSettingsView,
@@ -15,6 +16,7 @@
     ProjectSettingsView,
     terminalIdsForDesktopSplitsEntry,
     type DesktopSettingsSection,
+    type DesktopConfirmWindowCloseDetail,
     type DesktopSplitNavigationLocation,
     type DesktopSplitNavigationRequest,
     type DesktopSplitsEntry,
@@ -212,6 +214,7 @@
   }
 
   $effect(() => {
+    window.addEventListener(DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT, handleDesktopConfirmWindowClose);
     window.addEventListener(DESKTOP_NEW_CONVERSATION_EVENT, handleNewConversationEvent);
     window.addEventListener(DESKTOP_NEW_PROJECT_EVENT, handleNewProjectEvent);
     window.addEventListener(DESKTOP_OPEN_IN_IDE_EVENT, handleOpenInIdeEvent);
@@ -222,6 +225,10 @@
     window.addEventListener(DESKTOP_NAVIGATE_FORWARD_EVENT, handleNavigateForward);
 
     return () => {
+      window.removeEventListener(
+        DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT,
+        handleDesktopConfirmWindowClose,
+      );
       window.removeEventListener(DESKTOP_NEW_CONVERSATION_EVENT, handleNewConversationEvent);
       window.removeEventListener(DESKTOP_NEW_PROJECT_EVENT, handleNewProjectEvent);
       window.removeEventListener(DESKTOP_OPEN_IN_IDE_EVENT, handleOpenInIdeEvent);
@@ -232,6 +239,39 @@
       window.removeEventListener(DESKTOP_NAVIGATE_FORWARD_EVENT, handleNavigateForward);
     };
   });
+
+  function handleDesktopConfirmWindowClose(event: Event) {
+    if (!desktop.isDesktop) return;
+    (event as CustomEvent<DesktopConfirmWindowCloseDetail>).detail.confirm(
+      confirmFileEdits(),
+      releaseFileEditors,
+    );
+  }
+
+  function fileEditSessions() {
+    return desktopSplitsCache
+      .keys()
+      .flatMap((key) => [...(desktopSplitsCache.get(key)?.fileEdits?.values() ?? [])]);
+  }
+
+  async function confirmFileEdits(): Promise<boolean> {
+    for (const edit of fileEditSessions()) {
+      if ((edit.draft || edit.pendingSave || edit.neovimID) && !(await edit.confirmClose?.())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async function releaseFileEditors() {
+    await Promise.allSettled(
+      fileEditSessions().map(async (edit) => {
+        edit.closingWindow = true;
+        await edit.pendingBackend?.catch(() => {});
+        await edit.closeBackend?.();
+      }),
+    );
+  }
 
   function handleNewConversationEvent(event: Event) {
     if (!desktop.isDesktop) return;

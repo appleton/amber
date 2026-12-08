@@ -29,10 +29,12 @@ function desktopSettings(updateChannel: UpdateChannel) {
     codeFontFamily: "Menlo",
     codeFontFamilies: ["Menlo"],
     codeFontSize: 13,
+    editorCursorBlink: true,
     terminalFontFamily: "Menlo",
     terminalFontFamilies: ["Menlo"],
     terminalFontSize: 12,
     terminalCursorStyle: "block",
+    terminalCursorBlink: true,
     toolActivity: "grouped",
     steerWithEnter: false,
     windowVibrancy: true,
@@ -48,6 +50,40 @@ afterEach(() => {
 });
 
 describe("DesktopPreferencesSection", () => {
+  it("saves editor and terminal cursor blink independently", async () => {
+    let settings = desktopSettings("stable");
+    const writes: unknown[][] = [];
+    initializeStatefulModule(async (method, args) => {
+      if (method === "getDesktopSettings") return settings;
+      if (method === "setDesktopCursorBlink") {
+        const [target, enabled] = args;
+        writes.push(args);
+        const key = target === "editor" ? "editorCursorBlink" : "terminalCursorBlink";
+        settings = { ...settings, [key]: enabled };
+        return settings;
+      }
+      throw new Error(`Unexpected desktop RPC: ${method}`);
+    });
+
+    render(DesktopPreferencesSection);
+    const editor = await screen.findByRole("switch", { name: "Editor cursor blink" });
+    const terminal = screen.getByRole("switch", { name: "Terminal cursor blink" });
+    expect(editor).toBeChecked();
+    expect(terminal).toBeChecked();
+
+    await waitFor(() => expect(editor).toBeEnabled());
+    await fireEvent.click(editor);
+    await waitFor(() => expect(editor).not.toBeChecked());
+    expect(terminal).toBeChecked();
+
+    await fireEvent.click(terminal);
+    await waitFor(() => expect(terminal).not.toBeChecked());
+    expect(writes).toEqual([
+      ["editor", false],
+      ["terminal", false],
+    ]);
+  });
+
   it("persists the Steer with Enter preference", async () => {
     let settings = desktopSettings("stable");
     const writes: boolean[] = [];
