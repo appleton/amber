@@ -3,6 +3,7 @@ mod client;
 pub mod export;
 pub mod imports;
 mod profiles;
+pub(crate) mod ssh_setup;
 
 use crate::helper::HelperJsonRpcError as Error;
 use bridge::{Bridge, Command};
@@ -11,6 +12,7 @@ use profiles::Profile;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
+    future::Future,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -82,28 +84,80 @@ pub async fn enroll_remote_server(
     code: String,
     ca_pem: Option<String>,
 ) -> Result<Profile, String> {
-    let name = profiles::validate_name(&name)?;
-    let client = ClientOrigin::new(&url, ca_pem.as_deref())?;
-    let token = client.enroll(code.trim(), &device_name()).await?;
     let profile = Profile {
         id: Uuid::new_v4(),
-        name: name.into(),
+        name,
         url,
         ca_pem,
         store_id: None,
         last_connected: None,
         icon: None,
         color: None,
+        ssh_target: None,
     };
-    profiles::save(&profile, &token)?;
-    if let Err(e) = profiles::update(&app, |profiles| {
-        profiles.push(profile.clone());
+    enroll_profile(&app, profile, async { Ok(code) })
+        .await
+        .map(|(profile, _)| profile)
+}
+
+// Delay requesting a one-use code until we know an SSH setup needs one.
+async fn enroll_profile(
+    app: &AppHandle,
+    mut profile: Profile,
+    code: impl Future<Output = Result<String, String>>,
+) -> Result<(Profile, bool), String> {
+    profile.name = profiles::validate_name(&profile.name)?.to_owned();
+    let client = ClientOrigin::new(&profile.url, profile.ca_pem.as_deref())?;
+    let registry = app.state::<State>();
+    let _lock = registry.lifecycle.lock().await;
+    let mut previous_token = None;
+    if profile.ssh_target.is_some() {
+        if let Some(existing) = profiles::list(app)?
+            .into_iter()
+            .find(|existing| same_origin(&existing.url, &profile.url))
+        {
+            previous_token = profiles::get(&existing).ok();
+            profile.id = existing.id;
+            // The Keychain account includes the stored literal URL.
+            profile.url = existing.url;
+            profile.store_id = existing.store_id;
+            profile.last_connected = existing.last_connected;
+            profile.color = existing.color;
+        }
+    }
+    let already_paired = match &previous_token {
+        Some(token) => client.session(token).await.is_ok(),
+        None => false,
+    };
+    if !already_paired {
+        let code = code.await?;
+        let token = client.enroll(code.trim(), &device_name()).await?;
+        profiles::save(&profile, &token)?;
+    }
+    if let Err(error) = profiles::update(app, |profiles| {
+        if let Some(existing) = profiles.iter_mut().find(|p| p.id == profile.id) {
+            *existing = profile.clone();
+        } else {
+            profiles.push(profile.clone());
+        }
         Ok(())
     }) {
-        profiles::remove(&profile)?;
-        return Err(e);
+        if !already_paired {
+            match previous_token {
+                Some(token) => profiles::save(&profile, &token)?,
+                None => profiles::remove(&profile)?,
+            }
+        }
+        return Err(error);
     }
-    Ok(profile)
+    Ok((profile, already_paired))
+}
+
+fn same_origin(left: &str, right: &str) -> bool {
+    match (reqwest::Url::parse(left), reqwest::Url::parse(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
 }
 /// Saves the user-editable parts of a host: its display name and appearance.
 /// The URL and credentials are fixed at enrolment.
@@ -569,6 +623,9 @@ mod command_tests {
             "helper_logs",
             "remove_remote_server",
             "update_remote_server",
+            "list_ssh_hosts",
+            "start_remote_host_setup",
+            "cancel_remote_host_setup",
             "install_staged_desktop_update",
             "restart_desktop",
             "bind_main_events",
@@ -582,5 +639,17 @@ mod command_tests {
         assert!(super::allowed_command("complete_desktop_window_close"));
         assert!(super::allowed_command("register_desktop_exit_handler"));
         assert!(super::allowed_command("respond_to_desktop_exit"));
+    }
+
+    #[test]
+    fn setup_can_reuse_a_manually_enrolled_origin() {
+        assert!(super::same_origin(
+            "https://HOST.tailnet.ts.net:8737/",
+            "https://host.tailnet.ts.net:8737",
+        ));
+        assert!(!super::same_origin(
+            "https://host.tailnet.ts.net",
+            "https://host.tailnet.ts.net:8737",
+        ));
     }
 }

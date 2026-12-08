@@ -66,7 +66,8 @@ tauri-plugin-window-state = "2"
 # Already in the dependency tree via Tauri; used for bounding helper round-trips
 # (see settings.rs file_opener_from_db) so reads/writes never block the UI, and
 # for awaiting native menu results from the main thread (see native_menu.rs).
-tokio = { version = "1", features = ["sync", "time", "macros", "net"] }
+# SSH setup also uses asynchronously streamed subprocess I/O.
+tokio = { version = "1", features = ["sync", "time", "macros", "net", "process", "io-util", "fs"] }
 x509-parser = "0.18"
 
 [target.'cfg(unix)'.dependencies]

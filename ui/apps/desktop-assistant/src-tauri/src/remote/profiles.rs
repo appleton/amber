@@ -18,6 +18,8 @@ pub struct Profile {
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_target: Option<String>,
 }
 
 /// Icon ids the Hosts panel offers; anything else is rejected so the settings
@@ -146,6 +148,7 @@ mod tests {
         .unwrap();
         assert_eq!(profiles[0].icon, None);
         assert_eq!(profiles[0].color, None);
+        assert_eq!(profiles[0].ssh_target, None);
     }
 
     #[test]

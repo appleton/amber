@@ -170,6 +170,7 @@ pub fn run() {
         .manage(app_exit::AppExitState::default())
         .manage(main_events::MainEvents::default())
         .manage(remote::State::default())
+        .manage(remote::ssh_setup::SetupState::default())
         .manage(helper::HelperState::default())
         .manage(control::ControlState::default())
         .manage(terminal::TerminalState::default())
@@ -192,6 +193,9 @@ pub fn run() {
                 remote::imports::take_dropped_file_contents,
                 remote::list_remote_servers,
                 remote::enroll_remote_server,
+                remote::ssh_setup::list_ssh_hosts,
+                remote::ssh_setup::start_remote_host_setup,
+                remote::ssh_setup::cancel_remote_host_setup,
                 remote::open_remote_server,
                 remote::remove_remote_server,
                 remote::update_remote_server,

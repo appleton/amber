@@ -10,6 +10,7 @@
   import HostAppIcon from "./HostAppIcon.svelte";
   import HostDialog from "./HostDialog.svelte";
   import HostSettingsForm from "./HostSettingsForm.svelte";
+  import HostSetupWizard from "./HostSetupWizard.svelte";
   import {
     hostSettings,
     type RemoteHost,
@@ -53,6 +54,24 @@
   const editingHost = $derived(hosts.find((host) => host.id === editingHostId));
 
   let adding = $state(false);
+  let addMode = $state<"ssh" | "code">("code");
+  let setupProgress = $state(false);
+  let setupWizard = $state<HostSetupWizard>();
+  const modeId = $props.id();
+  const addModes = [
+    {
+      mode: "ssh",
+      icon: "terminal",
+      label: "Set up over SSH",
+      description: "Install and pair Camber on a machine you can SSH into",
+    },
+    {
+      mode: "code",
+      icon: "key",
+      label: "Pair with a code",
+      description: "The host already runs Camber",
+    },
+  ] as const;
   let enrolling = $state(false);
   let enrolError = $state("");
   let name = $state("");
@@ -149,11 +168,14 @@
   }
 
   function openAdding() {
+    addMode = api.setup ? "ssh" : "code";
+    setupProgress = false;
     enrolError = "";
     adding = true;
   }
 
   function resetEnrolment() {
+    setupWizard?.stop();
     adding = false;
     name = "";
     url = "";
@@ -278,6 +300,53 @@
 
 {#if adding}
   <HostDialog title="Add Remote Host" onClose={resetEnrolment}>
+    {#if api.setup && !setupProgress}
+      <fieldset aria-label="Setup method" class="grid grid-cols-2 gap-2 px-3 pt-3">
+        {#each addModes as { mode, icon, label, description } (mode)}
+          <label
+            class={[
+              "focus-within:outline-psx-focus flex min-w-0 cursor-default items-start gap-2 rounded-lg border px-2.5 py-2.5 text-left focus-within:outline-2",
+              addMode === mode
+                ? "border-psx-focus bg-psx-chrome-hover"
+                : "border-psx-border bg-psx-panel hover:bg-psx-chrome-hover",
+            ]}
+          >
+            <input
+              type="radio"
+              class="sr-only"
+              name={modeId}
+              value={mode}
+              bind:group={addMode}
+              aria-labelledby="{modeId}-{mode}-label"
+              aria-describedby="{modeId}-{mode}-description"
+              disabled={enrolling}
+            />
+            <Icon name={icon} size={16} class="text-psx-icon self-start" aria-hidden="true" />
+            <span class="flex min-w-0 flex-col gap-0.5">
+              <span id="{modeId}-{mode}-label" class={sectionTitleClass}>{label}</span>
+              <span
+                id="{modeId}-{mode}-description"
+                class="text-psx-foreground-secondary text-[12px]/[16px]">{description}</span
+              >
+            </span>
+          </label>
+        {/each}
+      </fieldset>
+    {/if}
+    {#if api.setup && addMode === "ssh"}
+      <HostSetupWizard
+        bind:this={setupWizard}
+        setup={api.setup}
+        bind:progress={setupProgress}
+        onClose={resetEnrolment}
+        onReady={reload}
+        onOpen={(host) => api.open(host.id)}
+      />
+    {:else}
+      {@render pairForm()}
+    {/if}
+  </HostDialog>
+  {#snippet pairForm()}
     <form
       class="flex min-w-0 flex-col gap-4 px-3 py-3"
       aria-label="Add remote host"
@@ -290,6 +359,7 @@
         <label for="remote-host-url" class={sectionTitleClass}> Server URL </label>
         <input
           id="remote-host-url"
+          data-initial-focus
           bind:value={url}
           type="url"
           required
@@ -360,7 +430,7 @@
         </div>
       </div>
     </form>
-  </HostDialog>
+  {/snippet}
 {/if}
 
 <style lang="postcss">

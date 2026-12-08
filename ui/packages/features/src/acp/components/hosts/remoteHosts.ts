@@ -11,6 +11,7 @@ export interface RemoteHost {
   icon?: HostIconId;
   /** `#rrggbb`; absent means HOST_DEFAULT_COLOR. */
   color?: string;
+  sshTarget?: string;
 }
 
 export interface RemoteHostEnrolment {
@@ -28,6 +29,49 @@ export interface RemoteHostSettings {
   color: string;
 }
 
+export type RemoteHostSetupStepId =
+  | "connect"
+  | "inspect"
+  | "prerequisites"
+  | "install"
+  | "profile"
+  | "agents"
+  | "service"
+  | "health"
+  | "pair";
+
+export type RemoteHostSetupStepStatus = "running" | "done" | "skipped" | "failed" | "blocked";
+
+export interface RemoteHostSetupFix {
+  title: string;
+  text: string;
+  command?: string;
+  url?: string;
+}
+
+export type RemoteHostSetupEvent =
+  | {
+      setupId: string;
+      kind: "step";
+      step: RemoteHostSetupStepId;
+      status: RemoteHostSetupStepStatus;
+      message?: string;
+      detail?: string;
+      fix?: RemoteHostSetupFix;
+    }
+  | { setupId: string; kind: "finished"; host: RemoteHost }
+  | { setupId: string; kind: "error"; message: string }
+  | { setupId: string; kind: "cancelled" };
+
+export interface RemoteHostSetupApi {
+  listSshHosts(): Promise<string[]>;
+  /** Resolves with the setup id once started; progress arrives via subscribe. */
+  start(sshTarget: string, name?: string): Promise<string>;
+  cancel(setupId: string): Promise<void>;
+  /** Returns an unsubscribe function. */
+  subscribe(listener: (event: RemoteHostSetupEvent) => void): () => void;
+}
+
 export interface RemoteHostsApi {
   list(): Promise<RemoteHost[]>;
   /** Opens a window connected to the host. */
@@ -36,6 +80,7 @@ export interface RemoteHostsApi {
   forget(id: string): Promise<void>;
   enroll(enrolment: RemoteHostEnrolment): Promise<RemoteHost>;
   update(id: string, settings: RemoteHostSettings): Promise<RemoteHost>;
+  setup?: RemoteHostSetupApi;
 }
 
 // Keep in sync with ICONS in the desktop app's src-tauri/src/remote/profiles.rs,

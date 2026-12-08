@@ -33,7 +33,9 @@
 
   onMount(() => {
     void tick().then(() => {
-      const first = dialog?.querySelector<HTMLElement>("input, select, button:not([data-close])");
+      const first =
+        dialog?.querySelector<HTMLElement>("[data-initial-focus]") ??
+        dialog?.querySelector<HTMLElement>("input, select, button:not([data-close])");
       (first ?? dialog)?.focus();
     });
   });

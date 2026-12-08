@@ -1,0 +1,624 @@
+use super::{
+    inspect::{self, Inspection, Platform},
+    manifest::{install_plan, InstallPlan, Manifest},
+    ssh::{self, shell_quote, Output, Ssh},
+    Events, Fix, Profile, StepResult,
+};
+use std::{path::PathBuf, time::Duration};
+use tauri::{path::BaseDirectory, AppHandle, Manager};
+use tokio::{io, process::Command, time};
+use uuid::Uuid;
+
+const MANIFEST_NAME: &str = "remote-helper-runtime.json";
+const SYSTEMD_UNIT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../../packaging/remote-helper/camber-helper.service"
+));
+const LAUNCH_AGENT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../../packaging/remote-helper/com.camber.helper-daemon.plist"
+));
+const HELPER_COMMAND: &str =
+    r#"exec "$HOME/.local/bin/camber-helper" daemon "$1" --state-dir "$2""#;
+const UPLOAD: &str = r#"
+set -eu
+umask 077
+bin="$HOME/.local/bin"
+mkdir -p "$bin"
+tmp=$(mktemp "$bin/.camber-upload.XXXXXXXX")
+trap 'rm -f "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+cat > "$tmp"
+test -s "$tmp"
+digest=$(shasum -a 256 "$tmp")
+test "${digest%% *}" = "$2"
+chmod 0755 "$tmp"
+if [ "$1" = camber-helper ]; then
+    : > "$bin/.camber-helper-restart-required"
+fi
+mv -f "$tmp" "$bin/$1"
+"#;
+const CHECK_SIDECARS: &str = r#"
+set -eu
+helper=$(shasum -a 256 "$HOME/.local/bin/camber-helper")
+cli=$(shasum -a 256 "$HOME/.local/bin/camber")
+test "${helper%% *}" = "$1" && test "${cli%% *}" = "$2"
+"#;
+
+type ResultStep<T> = Result<(T, StepResult), StepResult>;
+
+pub(super) async fn setup(
+    events: &Events<'_>,
+    ssh: &Ssh,
+    name: Option<String>,
+) -> Result<Profile, (&'static str, StepResult)> {
+    events.step("connect", connect(ssh)).await?;
+    let inspection = events.step("inspect", inspect(ssh)).await?;
+    let (platform, fqdn) = events
+        .step("prerequisites", async {
+            Ok((
+                inspection.prerequisites()?,
+                StepResult::done("Server prerequisites met"),
+            ))
+        })
+        .await?;
+    events
+        .step("install", install(events.app, ssh, &inspection, platform))
+        .await?;
+    let state_dir = inspection.state_dir(platform);
+    events.step("profile", profile(ssh, &state_dir)).await?;
+    events
+        .step("agents", async { Ok(((), agents(&inspection))) })
+        .await?;
+    events
+        .step("service", service(ssh, &inspection, platform))
+        .await?;
+    let origin = format!("https://{fqdn}:8737");
+    events
+        .step("health", health(ssh, &state_dir, &origin, platform))
+        .await?;
+    events
+        .step(
+            "pair",
+            pair(
+                events.app,
+                ssh,
+                &inspection,
+                platform,
+                &state_dir,
+                origin,
+                name,
+            ),
+        )
+        .await
+}
+
+async fn connect(ssh: &Ssh) -> ResultStep<()> {
+    let output = ssh.connect().await.map_err(StepResult::failed)?;
+    if !output.success {
+        return Err(connection_failure(ssh.target(), &output));
+    }
+    Ok(((), StepResult::done("Connected using SSH")))
+}
+
+fn connection_failure(target: &str, output: &Output) -> StepResult {
+    let stderr = output.stderr.to_ascii_lowercase();
+    let quoted = shell_quote(target);
+    if stderr.contains("remote host identification has changed") {
+        return StepResult::blocked("The server’s SSH host key changed", Fix::new(
+            "Verify the new SSH host key",
+            "Confirm the host key with the server administrator and update your Terminal SSH trust before trying again.",
+        ).command(format!("ssh {quoted}"))).with_detail(output.detail());
+    }
+    if stderr.contains("host key verification failed")
+        || stderr.contains("no host key is known")
+        || stderr.contains("no matching host key fingerprint found")
+    {
+        return StepResult::blocked("This server’s SSH host key is not trusted yet", Fix::new(
+            "Trust the server’s SSH host key",
+            "Run this in Terminal once and verify and accept the server’s host key. Then check again.",
+        ).command(format!("ssh {quoted}"))).with_detail(output.detail());
+    }
+    if stderr.contains("permission denied")
+        || stderr.contains("authentication failed")
+        || stderr.contains("no supported authentication methods")
+        || stderr.contains("too many authentication failures")
+    {
+        return StepResult::blocked("SSH key authentication did not succeed", Fix::new(
+            "Set up SSH key authentication",
+            "Add your SSH key to the server from Terminal. If the key has a passphrase, load it into ssh-agent, then check again.",
+        ).command(format!("ssh-copy-id {quoted}"))).with_detail(output.detail());
+    }
+    StepResult::failed("Could not connect to the server over SSH").with_detail(output.detail())
+}
+
+async fn inspect(ssh: &Ssh) -> ResultStep<Inspection> {
+    let output = ssh
+        .script(inspect::SCRIPT, &[], 30)
+        .await
+        .map_err(StepResult::failed)?;
+    if !output.success || output.truncated {
+        return Err(
+            StepResult::failed("Could not inspect the SSH server").with_detail(output.stderr)
+        );
+    }
+    let inspection = inspect::parse(&output.stdout).map_err(StepResult::failed)?;
+    let summary = inspection.summary();
+    Ok((inspection, StepResult::done(summary)))
+}
+
+async fn install(
+    app: &AppHandle,
+    ssh: &Ssh,
+    host: &Inspection,
+    platform: Platform,
+) -> ResultStep<()> {
+    let resource = app
+        .path()
+        .resolve(MANIFEST_NAME, BaseDirectory::Resource)
+        .ok();
+    let manifest = match resource {
+        Some(path) => Manifest::read(&path).map_err(StepResult::failed)?,
+        None => Manifest::default(),
+    };
+    let arch = host
+        .architecture()
+        .ok_or_else(|| StepResult::failed("Unknown server CPU architecture"))?;
+    let client_arch = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Some("arm64"),
+        ("macos", "x86_64") => Some("amd64"),
+        _ => None,
+    };
+    let status = match install_plan(
+        &manifest,
+        platform,
+        arch,
+        client_arch,
+        host.helper_version.as_deref(),
+        host.cli,
+    ) {
+        InstallPlan::AlreadyInstalled(version) => {
+            StepResult::skipped(format!("Already installed (v{version})"))
+        }
+        InstallPlan::CopySidecars => copy_sidecars(ssh, host, manifest.version.as_deref()).await?,
+        InstallPlan::Download { helper, cli } => {
+            if !host.curl {
+                let fix = match platform {
+                    Platform::Linux => Fix::new("Install curl", "Install curl with the server’s package manager, then check again."),
+                    Platform::Mac => Fix::new("Install curl", "Restore /usr/bin/curl or install curl on the server’s PATH, then check again."),
+                };
+                return Err(StepResult::blocked(
+                    "curl is required to download Camber",
+                    fix,
+                ));
+            }
+            let output = ssh
+                .script(
+                    include_str!("install.sh"),
+                    &[
+                        platform.asset_os(),
+                        &helper.url,
+                        &helper.sha256,
+                        &helper.binary,
+                        &cli.url,
+                        &cli.sha256,
+                        &cli.binary,
+                    ],
+                    180,
+                )
+                .await
+                .map_err(StepResult::failed)?;
+            if !output.success {
+                return Err(StepResult::failed(
+                    "Could not download, verify, or install the Camber binaries",
+                )
+                .with_detail(output.detail()));
+            }
+            StepResult::done(format!(
+                "Installed Camber helper and CLI (v{})",
+                manifest.version.as_deref().unwrap_or_default()
+            ))
+        }
+        InstallPlan::MissingAssets => {
+            return Err(StepResult::failed(format!(
+            "This build of Camber can't install on {}-{arch}. Install manually using SERVER.md.",
+            platform.asset_os(),
+        ))
+            .with_fix(
+                Fix::new(
+                    "Install Camber manually",
+                    "Follow the server installation guide to install the helper and CLI.",
+                )
+                .url("https://github.com/appleton/camber/blob/main/docs/remote-helper/SERVER.md"),
+            ))
+        }
+    };
+    Ok(((), status))
+}
+
+async fn copy_sidecars(
+    ssh: &Ssh,
+    host: &Inspection,
+    version: Option<&str>,
+) -> Result<StepResult, StepResult> {
+    let helper = sidecar("camber-helper")?;
+    let cli = sidecar("camber")?;
+    let (helper_hash, cli_hash) = tokio::try_join!(checksum(&helper), checksum(&cli))?;
+    // Some development builds have no published version. Compare the actual
+    // bundled bytes so retries on those builds can skip the transfer too.
+    if host.cli
+        && ssh
+            .script(CHECK_SIDECARS, &[&helper_hash, &cli_hash], 20)
+            .await
+            .map_err(StepResult::failed)?
+            .success
+    {
+        return Ok(StepResult::skipped(
+            "Bundled Camber binaries are already installed",
+        ));
+    }
+    for (name, file, hash) in [
+        ("camber", cli, cli_hash),
+        ("camber-helper", helper, helper_hash),
+    ] {
+        let output = ssh
+            .upload(UPLOAD, &[name, &hash], &file)
+            .await
+            .map_err(StepResult::failed)?;
+        if !output.success {
+            return Err(
+                StepResult::failed(format!("Could not copy the bundled {name} binary"))
+                    .with_detail(output.detail()),
+            );
+        }
+    }
+    Ok(StepResult::done(match version {
+        Some(version) => format!("Copied bundled Camber helper and CLI (v{version})"),
+        None => "Copied bundled Camber helper and CLI".into(),
+    }))
+}
+
+fn sidecar(name: &str) -> Result<PathBuf, StepResult> {
+    let usable = |path: &PathBuf| {
+        path.metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+    };
+    let bundled = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|directory| directory.join(name)));
+    let source = bundled.filter(usable).or_else(|| {
+        if cfg!(all(debug_assertions, target_os = "macos")) {
+            let target = match std::env::consts::ARCH {
+                "aarch64" => "aarch64-apple-darwin",
+                "x86_64" => "x86_64-apple-darwin",
+                _ => return None,
+            };
+            let binary = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("binaries")
+                .join(format!("{name}-{target}"));
+            Some(binary).filter(usable)
+        } else {
+            None
+        }
+    });
+    source.ok_or_else(|| {
+        StepResult::failed(format!("This build is missing the bundled {name} sidecar"))
+    })
+}
+
+async fn checksum(file: &std::path::Path) -> Result<String, StepResult> {
+    let mut command = Command::new("/usr/bin/shasum");
+    command.args(["-a", "256"]).arg(file);
+    let output = ssh::run(command, io::empty(), Duration::from_secs(15))
+        .await
+        .map_err(StepResult::failed)?;
+    output
+        .stdout
+        .split_whitespace()
+        .next()
+        .filter(|hash| {
+            output.success && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+        .map(str::to_owned)
+        .ok_or_else(|| StepResult::failed("Could not verify the bundled sidecar checksum"))
+}
+
+async fn profile(ssh: &Ssh, state_dir: &str) -> ResultStep<()> {
+    let script = r#"
+set -eu
+if [ -f "$1/assistant.json" ]; then
+    printf 'CAMBER_PROFILE_SKIPPED\n'
+else
+    exec "$HOME/.local/bin/camber-helper" daemon init --state-dir "$1"
+fi
+"#;
+    let output = ssh
+        .script(script, &[state_dir], 25)
+        .await
+        .map_err(StepResult::failed)?;
+    if !output.success {
+        return Err(
+            StepResult::failed("Could not initialise the daemon profile")
+                .with_detail(output.detail()),
+        );
+    }
+    let result = if output
+        .stdout
+        .lines()
+        .any(|line| line == "CAMBER_PROFILE_SKIPPED")
+    {
+        StepResult::skipped("Daemon profile already initialised")
+    } else {
+        StepResult::done("Initialised the daemon profile")
+    };
+    Ok(((), result))
+}
+
+fn agents(host: &Inspection) -> StepResult {
+    if host.agents.is_empty() {
+        return StepResult::done("No agent CLIs detected on the server’s PATH")
+            .with_fix(Fix::new("Install an agent on the server", "You can pair now. To start conversations, install a registry agent or configure an ACP agent on the server.")
+                .url("https://github.com/appleton/camber/blob/main/docs/remote-helper/SERVER.md#profile-and-agents"));
+    }
+    StepResult::done(format!("Found {}", host.agents.join(", ")))
+}
+
+async fn service(ssh: &Ssh, host: &Inspection, platform: Platform) -> ResultStep<()> {
+    let fix = service_fix(platform);
+    let output = match platform {
+        Platform::Linux => {
+            if !host.systemd {
+                return Err(StepResult::failed("The systemd user manager is unavailable on the server").with_fix(
+                    Fix::new("Restore the systemd user session", "Log in as the server account through a systemd-managed session or ask the administrator to enable lingering. Run this on the server to check the user manager.")
+                        .command("systemctl --user show-environment")
+                ));
+            }
+            let config = if host.config_home.starts_with('/') {
+                host.config_home.clone()
+            } else {
+                format!("{}/.config", host.home)
+            };
+            ssh.script(include_str!("linux-service.sh"), &[&format!("{config}/systemd/user"), SYSTEMD_UNIT], 45).await
+        }
+        Platform::Mac => ssh.script(include_str!("mac-service.sh"), &[LAUNCH_AGENT], 45).await,
+    }.map_err(|error| StepResult::failed(error).with_fix(fix))?;
+    if !output.success {
+        return Err(
+            StepResult::failed("Could not start the Camber daemon service")
+                .with_detail(output.detail())
+                .with_fix(service_fix(platform)),
+        );
+    }
+    let result = if platform == Platform::Linux && host.linger == Some(false) {
+        StepResult::done("Camber daemon service is running")
+            .with_fix(Fix::new("Keep the service running after logout", "Enable lingering on the server so the user service continues running when you sign out.")
+                .command("sudo loginctl enable-linger \"$USER\""))
+    } else if output
+        .stdout
+        .lines()
+        .any(|line| line == "CAMBER_SERVICE_SKIPPED")
+    {
+        StepResult::skipped("Camber daemon service is already running")
+    } else {
+        StepResult::done("Camber daemon service is running")
+    };
+    Ok(((), result))
+}
+
+fn service_fix(platform: Platform) -> Fix {
+    match platform {
+        Platform::Linux => Fix::new("Inspect the daemon logs", "Run this on the server and check for startup errors.")
+            .command("journalctl --user -u camber-helper.service -n 50"),
+        Platform::Mac => Fix::new("Check the LaunchAgent in an Aqua session", "Sign in to the server’s macOS desktop as the SSH user, then check the LaunchAgent in Terminal.")
+            .command("launchctl print \"gui/$(id -u)/com.camber.helper-daemon\""),
+    }
+}
+
+async fn health(ssh: &Ssh, state_dir: &str, origin: &str, platform: Platform) -> ResultStep<()> {
+    // The service manager can return before the daemon obtains a certificate
+    // and starts serving operator requests on its Unix socket.
+    let deadline = time::Instant::now() + Duration::from_secs(20);
+    let doctor = loop {
+        let output = ssh
+            .script(HELPER_COMMAND, &["doctor", state_dir], 20)
+            .await
+            .map_err(|error| StepResult::failed(error).with_fix(service_fix(platform)))?;
+        if output.success {
+            break output.detail();
+        }
+        if time::Instant::now() >= deadline || !output.stderr.contains("connect:") {
+            return Err(StepResult::failed("The daemon health check failed")
+                .with_detail(output.detail())
+                .with_fix(service_fix(platform)));
+        }
+        time::sleep(Duration::from_millis(750)).await;
+    };
+
+    let client = reqwest::Client::builder()
+        .tls_backend_native()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(3))
+        .build()
+        .map_err(|_| StepResult::failed("Could not initialise the HTTPS health check"))?;
+    let endpoint = format!("{origin}/api/me");
+    let healthy = time::timeout(Duration::from_secs(20), async {
+        loop {
+            if client
+                .get(&endpoint)
+                .send()
+                .await
+                .is_ok_and(|response| response.status() == reqwest::StatusCode::UNAUTHORIZED)
+            {
+                return;
+            }
+            time::sleep(Duration::from_secs(1)).await;
+        }
+    })
+    .await
+    .is_ok();
+    if !healthy {
+        return Err(StepResult::failed("This Mac could not verify the server over Tailscale")
+            .with_detail(doctor)
+            .with_fix(Fix::new("Check tailnet access from this Mac", "Make sure both machines are on the same tailnet, the server can obtain a Tailscale HTTPS certificate, and tailnet policy allows this Mac to reach port 8737.")
+                .command(format!("curl -i {}", shell_quote(&endpoint)))));
+    }
+    Ok((
+        (),
+        StepResult::done("Verified the daemon over Tailscale HTTPS"),
+    ))
+}
+
+async fn pair(
+    app: &AppHandle,
+    ssh: &Ssh,
+    host: &Inspection,
+    platform: Platform,
+    state_dir: &str,
+    origin: String,
+    name: Option<String>,
+) -> ResultStep<Profile> {
+    let profile = Profile {
+        id: Uuid::new_v4(),
+        name: name.unwrap_or_else(|| {
+            if super::profiles::validate_name(&host.hostname).is_ok() {
+                host.hostname.clone()
+            } else {
+                origin
+                    .trim_start_matches("https://")
+                    .split('.')
+                    .next()
+                    .unwrap_or("Camber Server")
+                    .into()
+            }
+        }),
+        url: origin,
+        ca_pem: None,
+        store_id: None,
+        last_connected: None,
+        icon: Some(host.icon(platform).into()),
+        color: None,
+        ssh_target: Some(ssh.target().into()),
+    };
+    let (profile, already_paired) = super::super::enroll_profile(app, profile, async {
+        let output = ssh.script(HELPER_COMMAND, &["code", state_dir], 20).await?;
+        if !output.success || output.truncated {
+            return Err("The daemon could not generate an enrolment code".into());
+        }
+        parse_code(&output.stdout).map(str::to_owned)
+    })
+    .await
+    .map_err(StepResult::failed)?;
+    let result = if already_paired {
+        StepResult::skipped("This Mac is already paired with the server")
+    } else {
+        StepResult::done("Paired this Mac with the server")
+    };
+    Ok((profile, result))
+}
+
+fn parse_code(stdout: &str) -> Result<&str, String> {
+    let mut candidates = stdout.lines().map(str::trim).filter(|line| {
+        line.len() == 8
+            && line
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || (b'2'..=b'7').contains(&b))
+    });
+    match (candidates.next(), candidates.next()) {
+        (Some(code), None) => Ok(code),
+        _ => Err("The daemon did not return a valid enrolment code".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_single_base32_code_line_without_echoing_it_in_errors() {
+        assert_eq!(parse_code("banner\n  AB2CD567\r\n").unwrap(), "AB2CD567");
+        assert!(parse_code("banner\nAB2CD567\nABCDEFGH\n").is_err());
+        assert!(parse_code("AB0CD567").is_err());
+        assert!(parse_code("AB2CD567 trailing text").is_err());
+        assert!(parse_code("prefix").is_err());
+    }
+
+    #[test]
+    fn distinguishes_common_ssh_blockers() {
+        let failure = |stderr: &str| {
+            connection_failure(
+                "build",
+                &Output {
+                    success: false,
+                    stdout: String::new(),
+                    stderr: stderr.into(),
+                    truncated: false,
+                },
+            )
+        };
+        let auth = failure("build: Permission denied (publickey,password).");
+        assert!(matches!(auth.status, super::super::Status::Blocked));
+        assert_eq!(
+            auth.fix.unwrap().command.as_deref(),
+            Some("ssh-copy-id 'build'")
+        );
+        let key =
+            failure("No ED25519 host key is known for build\r\nHost key verification failed.");
+        assert_eq!(key.fix.unwrap().command.as_deref(), Some("ssh 'build'"));
+        assert!(matches!(
+            failure("Operation timed out").status,
+            super::super::Status::Failed
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn service_retries_a_pending_restart_then_skips_when_current() {
+        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/bin");
+        let unit_dir = home.path().join("test config/systemd/user");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&unit_dir).unwrap();
+        fs::write(unit_dir.join("camber-helper.service"), SYSTEMD_UNIT).unwrap();
+        let marker = bin.join(".camber-helper-restart-required");
+        fs::write(&marker, "").unwrap();
+        let systemctl = bin.join("systemctl");
+        fs::write(
+            &systemctl,
+            r#"#!/bin/sh
+case "$2" in
+    is-enabled|is-active|daemon-reload) exit 0 ;;
+    restart)
+        printf 'restart\n'
+        [ "$FAIL_RESTART" = no ]
+        ;;
+    show) printf 'no\n' ;;
+    *) exit 2 ;;
+esac
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&systemctl, fs::Permissions::from_mode(0o755)).unwrap();
+        let run = |fail| {
+            Command::new("/bin/sh")
+                .args(["-c", include_str!("linux-service.sh"), "sh"])
+                .arg(&unit_dir)
+                .arg(SYSTEMD_UNIT)
+                .env("HOME", home.path())
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .env("FAIL_RESTART", fail)
+                .output()
+                .unwrap()
+        };
+        assert!(!run("yes").status.success());
+        assert!(marker.exists());
+        let restart = run("no");
+        assert!(restart.status.success());
+        assert_eq!(restart.stdout, b"restart\n");
+        assert!(!marker.exists());
+        let skip = run("no");
+        assert!(skip.status.success());
+        assert_eq!(skip.stdout, b"CAMBER_SERVICE_SKIPPED\n");
+    }
+}

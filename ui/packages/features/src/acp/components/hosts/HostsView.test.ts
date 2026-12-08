@@ -1,7 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import HostsView from "./HostsView.svelte";
-import type { RemoteHost, RemoteHostsApi } from "./remoteHosts";
+import type {
+  RemoteHost,
+  RemoteHostsApi,
+  RemoteHostSetupApi,
+  RemoteHostSetupEvent,
+} from "./remoteHosts";
 
 const saved: RemoteHost = { id: "profile", name: "Build Mac", url: "https://build.test:8737" };
 
@@ -13,6 +18,21 @@ function fakeApi(hosts: RemoteHost[] = [saved]) {
     enroll: vi.fn(async () => saved),
     update: vi.fn(async (id: string, settings) => ({ ...saved, id, ...settings })),
   } satisfies RemoteHostsApi;
+}
+
+function fakeSetup() {
+  let listener: ((event: RemoteHostSetupEvent) => void) | undefined;
+  const unsubscribe = vi.fn(() => (listener = undefined));
+  const setup = {
+    listSshHosts: vi.fn(async () => ["build-mac", "server-dev"]),
+    start: vi.fn(async (_target: string, _name?: string) => "first"),
+    cancel: vi.fn(async (_id: string) => {}),
+    subscribe: vi.fn((receive: (event: RemoteHostSetupEvent) => void) => {
+      listener = receive;
+      return unsubscribe;
+    }),
+  } satisfies RemoteHostSetupApi;
+  return { setup, emit: (event: RemoteHostSetupEvent) => listener?.(event), unsubscribe };
 }
 
 // Each host is one card in the grid, named for editing that host.
@@ -232,8 +252,14 @@ describe("HostsView", () => {
     expect(screen.getByRole("dialog", { name: saved.name })).toBeTruthy();
   });
 
-  async function fillEnrolment() {
+  async function addHost() {
     await fireEvent.click(await screen.findByRole("button", { name: "Add Remote Host…" }));
+  }
+
+  async function fillEnrolment() {
+    await addHost();
+    const pairMode = screen.queryByRole("radio", { name: "Pair with a code" });
+    if (pairMode) await fireEvent.click(pairMode);
     await fireEvent.input(screen.getByLabelText("Server URL"), { target: { value: saved.url } });
     await fireEvent.input(screen.getByLabelText("Server name"), { target: { value: saved.name } });
     await fireEvent.input(screen.getByLabelText("One-time code"), {
@@ -261,7 +287,7 @@ describe("HostsView", () => {
 
   it("enrols, then opens the new host and closes the dialog", async () => {
     const api = fakeApi([]);
-    render(HostsView, { api });
+    render(HostsView, { api: { ...api, setup: fakeSetup().setup } });
     await fillEnrolment();
     api.list.mockResolvedValue([saved]);
     await fireEvent.submit(screen.getByRole("form", { name: "Add remote host" }));
@@ -269,5 +295,188 @@ describe("HostsView", () => {
     await waitFor(() => expect(api.open).toHaveBeenCalledWith(saved.id));
     expect(hostRow(saved.name)).toBeTruthy();
     expect(screen.queryByRole("form", { name: "Add remote host" })).toBeNull();
+  });
+
+  describe("SSH setup", () => {
+    async function startWizard(name = "") {
+      await addHost();
+      await fireEvent.input(screen.getByLabelText("SSH host"), {
+        target: { value: "  user@host " },
+      });
+      await fireEvent.input(screen.getByLabelText("Name"), { target: { value: name } });
+      await fireEvent.click(screen.getByRole("button", { name: "Set Up" }));
+    }
+
+    it("defaults to SSH setup and switches to the existing pair form", async () => {
+      const { setup } = fakeSetup();
+      render(HostsView, { api: { ...fakeApi(), setup } });
+      await addHost();
+      const ssh = screen.getByRole("radio", { name: "Set up over SSH" });
+      const pair = screen.getByRole("radio", { name: "Pair with a code" });
+      expect(ssh).toBeChecked();
+      expect(screen.getByLabelText("SSH host")).toBeTruthy();
+      expect(screen.queryByLabelText("Server URL")).toBeNull();
+      await fireEvent.click(pair);
+      expect(pair).toBeChecked();
+      expect(screen.getByLabelText("Server URL")).toBeTruthy();
+      expect(screen.getByLabelText("One-time code")).toBeTruthy();
+      expect(screen.queryByLabelText("SSH host")).toBeNull();
+      await fireEvent.click(ssh);
+      expect(screen.getByLabelText("SSH host")).toBeTruthy();
+    });
+
+    it("shows only the pairing form when setup is unavailable", async () => {
+      render(HostsView, { api: fakeApi() });
+      await addHost();
+      expect(screen.queryByRole("group", { name: "Setup method" })).toBeNull();
+      expect(screen.queryByLabelText("SSH host")).toBeNull();
+      expect(screen.getByLabelText("Server URL")).toBeTruthy();
+    });
+
+    it("attaches the SSH config suggestions to the free-form host input", async () => {
+      const { setup } = fakeSetup();
+      render(HostsView, { api: { ...fakeApi(), setup } });
+      await addHost();
+      const input = screen.getByLabelText<HTMLInputElement>("SSH host");
+      await waitFor(() =>
+        expect(Array.from(input.list?.options ?? [], (option) => option.value)).toEqual([
+          "build-mac",
+          "server-dev",
+        ]),
+      );
+      expect(setup.listSshHosts).toHaveBeenCalledOnce();
+    });
+
+    it("starts with the trimmed target and name and shows only matching step updates", async () => {
+      const { setup, emit } = fakeSetup();
+      render(HostsView, { api: { ...fakeApi(), setup } });
+      await startWizard(" Build machine ");
+      expect(setup.start).toHaveBeenCalledExactlyOnceWith("user@host", "Build machine");
+
+      const rows = within(screen.getByRole("list", { name: "Setup steps" })).getAllByRole(
+        "listitem",
+      );
+      expect(rows).toHaveLength(9);
+      const connect = within(rows[0]);
+      expect(connect.getByText("Connect over SSH")).toBeTruthy();
+      expect(connect.getByText("Pending")).toBeTruthy();
+      emit({
+        setupId: "first",
+        kind: "step",
+        step: "connect",
+        status: "running",
+        message: "Connecting…",
+      });
+      expect(await connect.findByText("Running")).toBeTruthy();
+      expect(connect.getByText("Connecting…")).toBeTruthy();
+      emit({
+        setupId: "elsewhere",
+        kind: "step",
+        step: "connect",
+        status: "failed",
+        message: "Unrelated",
+      });
+      emit({
+        setupId: "first",
+        kind: "step",
+        step: "connect",
+        status: "done",
+        message: "Connected",
+        detail: "Welcome to the server",
+      });
+      expect(await connect.findByText("Connected")).toBeTruthy();
+      expect(connect.getByText("Done")).toBeTruthy();
+      expect(screen.queryByText("Unrelated")).toBeNull();
+      expect(connect.queryByText("Connecting…")).toBeNull();
+      const disclosure = connect.getByText("Details").closest("details");
+      expect(disclosure).not.toHaveAttribute("open");
+      expect(disclosure).toHaveTextContent("Welcome to the server");
+    });
+
+    it("shows a blocked step's fix, copies its command, and checks again with fresh steps", async () => {
+      const { setup, emit, unsubscribe } = fakeSetup();
+      const writeText = vi.fn(async () => {});
+      vi.stubGlobal("navigator", Object.create(navigator, { clipboard: { value: { writeText } } }));
+      setup.start.mockResolvedValueOnce("first").mockResolvedValueOnce("retry");
+      render(HostsView, { api: { ...fakeApi(), setup } });
+      await startWizard("Build machine");
+      emit({
+        setupId: "first",
+        kind: "step",
+        step: "prerequisites",
+        status: "blocked",
+        message: "Sign in to Tailscale to continue.",
+        fix: {
+          title: "Connect to your tailnet",
+          text: "Run this on the host.",
+          command: "sudo tailscale up",
+          url: "https://tailscale.com/",
+        },
+      });
+      expect(await screen.findByText("Blocked")).toBeTruthy();
+      expect(unsubscribe).toHaveBeenCalledOnce();
+      expect(screen.getByText("Connect to your tailnet")).toBeTruthy();
+      expect(screen.getByText("sudo tailscale up")).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Open link" })).toHaveAttribute(
+        "href",
+        "https://tailscale.com/",
+      );
+      await fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+      expect(writeText).toHaveBeenCalledWith("sudo tailscale up");
+      expect(await screen.findByText("Copied")).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Check Again" }));
+      expect(setup.start).toHaveBeenNthCalledWith(2, "user@host", "Build machine");
+      expect(setup.cancel).not.toHaveBeenCalled();
+      expect(screen.queryByText("Blocked")).toBeNull();
+      expect(screen.queryByText("sudo tailscale up")).toBeNull();
+      expect(screen.getAllByText("Pending")).toHaveLength(9);
+    });
+
+    it.each(["Open", "Done"])(
+      "refreshes the hosts list when setup finishes and closes with %s",
+      async (action) => {
+        const { setup, emit, unsubscribe } = fakeSetup();
+        const api = fakeApi([]);
+        render(HostsView, { api: { ...api, setup } });
+        await startWizard();
+        api.list.mockResolvedValue([saved]);
+        emit({ setupId: "first", kind: "finished", host: saved });
+        expect(await screen.findByRole("heading", { name: "Build Mac is ready" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Open" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+        await fireEvent.click(screen.getByRole("button", { name: action }));
+        await waitFor(() =>
+          expect(screen.queryByRole("dialog", { name: "Add Remote Host" })).toBeNull(),
+        );
+        expect(hostRow(saved.name)).toBeTruthy();
+        expect(unsubscribe).toHaveBeenCalledOnce();
+        expect(setup.cancel).not.toHaveBeenCalled();
+        if (action === "Open") expect(api.open).toHaveBeenCalledExactlyOnceWith(saved.id);
+        else expect(api.open).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["Close", "Cancel", "Escape"])("cancels a running attempt on %s", async (action) => {
+      const { setup, unsubscribe } = fakeSetup();
+      render(HostsView, { api: { ...fakeApi(), setup } });
+      await startWizard();
+      if (action === "Escape") await fireEvent.keyDown(window, { key: "Escape" });
+      else await fireEvent.click(screen.getByRole("button", { name: action }));
+      await waitFor(() => expect(setup.cancel).toHaveBeenCalledExactlyOnceWith("first"));
+      expect(unsubscribe).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("dialog", { name: "Add Remote Host" })).toBeNull();
+    });
+
+    it("shows the setup error and retries without an optional name", async () => {
+      const { setup, emit } = fakeSetup();
+      render(HostsView, { api: { ...fakeApi(), setup } });
+      await startWizard("  ");
+      emit({ setupId: "first", kind: "error", message: "SSH connection dropped" });
+      expect(await screen.findByRole("alert")).toHaveTextContent("SSH connection dropped");
+      await fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+      expect(setup.start).toHaveBeenNthCalledWith(1, "user@host", undefined);
+      expect(setup.start).toHaveBeenNthCalledWith(2, "user@host", undefined);
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
   });
 });
