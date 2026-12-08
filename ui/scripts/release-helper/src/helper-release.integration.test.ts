@@ -101,10 +101,9 @@ test "\${HELPER_RELEASE_PUBLISHED:-}" = "true" && printf 'false\\n'
     });
   });
 
-  it("reuses the published helper after desktop, CLI and documentation changes", () => {
+  it("reuses the published helper after desktop and documentation changes", () => {
     const sourceSha = git(repo, "rev-parse", "HEAD");
     commitFile(repo, "ui/apps/desktop-assistant/view.ts", "new desktop code");
-    commitFile(repo, "pkg/camber-cli/cli.go", "new CLI code");
     commitFile(repo, "README.md", "new documentation");
 
     expect(plan(repo, { published: true })).toMatchObject({
@@ -119,7 +118,10 @@ test "\${HELPER_RELEASE_PUBLISHED:-}" = "true" && printf 'false\\n'
   it.each([
     "ui/apps/mobile-remote/main.ts",
     "ui/packages/features/src/acp/hostRpc.ts",
+    "cmd/camber/main.go",
     "cmd/camber-mlx-sidecar/scripts/build.sh",
+    "pkg/camber-cli/cli.go",
+    "scripts/build-linux-helper-runtime.sh",
     ".github/workflows/helper-build.yml",
   ])("bumps the helper when %s changes", (path) => {
     const sourceSha = commitFile(repo, path, "changed");

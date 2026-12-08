@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the complete development helper runtime from a clean source commit.
+# Build the macOS assets for a development helper runtime from a clean source commit.
 # Developer ID signing/notarization is performed separately for public distribution.
 set -euo pipefail
 version="${1:?usage: build-macos-helper-runtime.sh <M.m.p> <output-directory>}"
@@ -24,6 +24,12 @@ for arch in arm64 amd64; do
     -o "$build_dir/$name" ./cmd/camber-helper
   codesign --force --sign - "$build_dir/$name"
   tar -C "$build_dir" -czf "$output/$name.tar.gz" "$name"
+
+  name="camber-cli-darwin-$arch"
+  CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags '-s -w' \
+    -o "$build_dir/$name" ./cmd/camber
+  codesign --force --sign - "$build_dir/$name"
+  tar -C "$build_dir" -czf "$output/$name.tar.gz" "$name"
 done
 cmd/camber-mlx-sidecar/scripts/build.sh "$build_dir/mlx"
 cp "$build_dir/mlx/camber-mlx-sidecar" "$build_dir/mlx/camber-mlx-sidecar-darwin-arm64"
@@ -45,5 +51,5 @@ tar -C "$build_dir" -czf "$output/camber-whisper-server-darwin-arm64.tar.gz" cam
 for archive in "$output"/*.tar.gz; do
   (cd "$output" && shasum -a 256 "$(basename "$archive")") > "${archive%.tar.gz}.checksum"
 done
-bash scripts/verify-helper-runtime.sh "$output"
-echo "Built helper/v$version from $source_sha (ad-hoc signed; not notarized)"
+bash scripts/verify-helper-runtime.sh "$output" macos
+echo "Built macOS assets for helper/v$version from $source_sha (ad-hoc signed)"
