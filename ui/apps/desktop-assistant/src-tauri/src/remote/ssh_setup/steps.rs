@@ -368,20 +368,26 @@ async fn service(ssh: &Ssh, host: &Inspection, platform: Platform) -> ResultStep
     let output = match platform {
         Platform::Linux => {
             if !host.systemd {
-                return Err(StepResult::failed("The systemd user manager is unavailable on the server").with_fix(
-                    Fix::new("Restore the systemd user session", "Log in as the server account through a systemd-managed session or ask the administrator to enable lingering. Run this on the server to check the user manager.")
-                        .command("systemctl --user show-environment")
-                ));
+                return background_service(ssh, host, platform).await;
             }
             let config = if host.config_home.starts_with('/') {
                 host.config_home.clone()
             } else {
                 format!("{}/.config", host.home)
             };
-            ssh.script(include_str!("linux-service.sh"), &[&format!("{config}/systemd/user"), SYSTEMD_UNIT], 45).await
+            ssh.script(
+                include_str!("linux-service.sh"),
+                &[&format!("{config}/systemd/user"), SYSTEMD_UNIT],
+                45,
+            )
+            .await
         }
-        Platform::Mac => ssh.script(include_str!("mac-service.sh"), &[LAUNCH_AGENT], 45).await,
-    }.map_err(|error| StepResult::failed(error).with_fix(fix))?;
+        Platform::Mac => {
+            ssh.script(include_str!("mac-service.sh"), &[LAUNCH_AGENT], 45)
+                .await
+        }
+    }
+    .map_err(|error| StepResult::failed(error).with_fix(fix))?;
     if !output.success {
         return Err(
             StepResult::failed("Could not start the Camber daemon service")
@@ -403,6 +409,49 @@ async fn service(ssh: &Ssh, host: &Inspection, platform: Platform) -> ResultStep
         StepResult::done("Camber daemon service is running")
     };
     Ok(((), result))
+}
+
+/// Without a systemd user manager (containers, microVMs and other inits), the
+/// daemon runs as a detached process that Check Again restarts after a reboot.
+async fn background_service(ssh: &Ssh, host: &Inspection, platform: Platform) -> ResultStep<()> {
+    let state_dir = host.state_dir(platform);
+    let output = ssh
+        .script(include_str!("background-service.sh"), &[&state_dir], 45)
+        .await
+        .map_err(|error| StepResult::failed(error).with_fix(background_log_fix()))?;
+    if !output.success {
+        return Err(StepResult::failed("Could not start the Camber daemon")
+            .with_detail(output.detail())
+            .with_fix(background_log_fix()));
+    }
+    let note = Fix::new(
+        "Start Camber again after a restart",
+        "This server has no systemd user service, so Camber runs as a background process. If the server restarts, set it up from Camber again or run this on the server.",
+    )
+    .command(format!(
+        "nohup ~/.local/bin/camber-helper daemon --state-dir {} >/dev/null 2>&1 &",
+        shell_quote(&state_dir)
+    ));
+    let result = if output
+        .stdout
+        .lines()
+        .any(|line| line == "CAMBER_SERVICE_SKIPPED")
+    {
+        StepResult::skipped("Camber daemon is already running in the background")
+    } else {
+        StepResult::done("Camber daemon is running in the background")
+    };
+    Ok(((), result.with_fix(note)))
+}
+
+fn background_log_fix() -> Fix {
+    Fix::new(
+        "Inspect the daemon log",
+        "Run this on the server and check for startup errors.",
+    )
+    .command(
+        "tail -n 50 \"${XDG_STATE_HOME:-$HOME/.local/state}/camber-helper-service/daemon.log\"",
+    )
 }
 
 fn service_fix(platform: Platform) -> Fix {

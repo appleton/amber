@@ -37,6 +37,8 @@ case "$os" in
         else
             field state_home "${XDG_STATE_HOME:-}"
         fi
+        # The system service manager, which runs tailscaled.
+        [ ! -d /run/systemd/system ] || field init_systemd yes
         field linger "$(loginctl show-user "$(id -un)" -p Linger 2>/dev/null || :)"
         ;;
     Darwin)

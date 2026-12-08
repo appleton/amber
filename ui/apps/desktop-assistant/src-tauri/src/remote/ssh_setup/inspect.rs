@@ -32,7 +32,10 @@ pub(super) struct Inspection {
     pub nixos: bool,
     pub musl: bool,
     pub glibc: Option<(u32, u32)>,
+    /// A systemd user manager is available for the daemon's service.
     pub systemd: bool,
+    /// systemd is the system's init, so it can manage tailscaled.
+    pub init_systemd: bool,
     pub linger: Option<bool>,
     pub state_home: String,
     pub config_home: String,
@@ -64,7 +67,20 @@ struct TailscaleNode {
     tailscale_ips: Option<Vec<std::net::IpAddr>>,
 }
 
+/// `--operator` lets the server account run `tailscale cert` for the daemon.
+const TAILSCALE_UP: &str = "sudo tailscale up --operator=\"$USER\"";
+
 impl Inspection {
+    /// Starts tailscaled through systemd when it is the init system, otherwise
+    /// as a detached root process, which does not survive a reboot.
+    fn start_tailscaled(&self) -> &'static str {
+        if self.init_systemd {
+            "sudo systemctl enable --now tailscaled"
+        } else {
+            "sudo sh -c 'nohup tailscaled >/var/log/tailscaled.log 2>&1 &'"
+        }
+    }
+
     pub fn architecture(&self) -> Option<&'static str> {
         match self.arch.as_str() {
             "x86_64" | "amd64" => Some("amd64"),
@@ -119,13 +135,12 @@ impl Inspection {
             let fix = match platform {
                 Platform::Linux => Fix::new(
                     "Install Tailscale",
-                    "Run these commands on the server, then check again.",
+                    "Run these commands on the server and sign in with the link it prints, then check again.",
                 )
-                .command(
-                    "curl -fsSL https://tailscale.com/install.sh | sh\n\
-                     sudo systemctl enable --now tailscaled\n\
-                     sudo tailscale up",
-                ),
+                .command(format!(
+                    "curl -fsSL https://tailscale.com/install.sh | sh\n{}\n{TAILSCALE_UP}",
+                    self.start_tailscaled()
+                )),
                 Platform::Mac => Fix::new(
                     "Install Tailscale",
                     "Install and sign in to Tailscale on the server, then check again.",
@@ -140,16 +155,16 @@ impl Inspection {
         if !self.tailscaled {
             // `tailscale up` needs the daemon, so starting it comes first.
             let fix = match platform {
-                Platform::Linux if self.systemd => Fix::new(
+                Platform::Linux if self.init_systemd => Fix::new(
                     "Start Tailscale",
-                    "Tailscale is installed but its background service is not running. Run these commands on the server, then check again.",
+                    "Tailscale is installed but its background service is not running. Run these commands on the server and sign in with the link it prints, then check again.",
                 )
-                .command("sudo systemctl enable --now tailscaled\nsudo tailscale up"),
+                .command(format!("{}\n{TAILSCALE_UP}", self.start_tailscaled())),
                 Platform::Linux => Fix::new(
                     "Start Tailscale",
-                    "Tailscale is installed but tailscaled is not running, and this server has no systemd to manage it. Start tailscaled with your init system, or run these commands on the server, then check again.",
+                    "Tailscale is installed but tailscaled is not running, and this server has no systemd to start it. Run these commands on the server and sign in with the link it prints, then check again.",
                 )
-                .command("sudo sh -c 'nohup tailscaled >/var/log/tailscaled.log 2>&1 &'\nsudo tailscale up"),
+                .command(format!("{}\n{TAILSCALE_UP}", self.start_tailscaled())),
                 Platform::Mac => Fix::new(
                     "Open Tailscale",
                     "Tailscale is installed but not running. Open the Tailscale app on the server and sign in, then check again.",
@@ -175,7 +190,7 @@ impl Inspection {
             }) {
                 fix = fix.url(&status.auth_url);
             } else {
-                fix = fix.command("sudo tailscale up");
+                fix = fix.command(TAILSCALE_UP);
             }
             return Err(StepResult::blocked(
                 "Tailscale is not connected on the server",
@@ -277,6 +292,7 @@ pub(super) fn parse(stdout: &str) -> Result<Inspection, String> {
                 }
             }
             "systemd" => out.systemd = value == "yes",
+            "init_systemd" => out.init_systemd = value == "yes",
             "linger" => {
                 out.linger = match value.trim() {
                     "Linger=yes" => Some(true),
@@ -469,11 +485,11 @@ mod tests {
         for (systemd, command) in [
             (
                 "yes",
-                "sudo systemctl enable --now tailscaled\nsudo tailscale up",
+                "sudo systemctl enable --now tailscaled\nsudo tailscale up --operator=\"$USER\"",
             ),
             (
                 "no",
-                "sudo sh -c 'nohup tailscaled >/var/log/tailscaled.log 2>&1 &'\nsudo tailscale up",
+                "sudo sh -c 'nohup tailscaled >/var/log/tailscaled.log 2>&1 &'\nsudo tailscale up --operator=\"$USER\"",
             ),
         ] {
             let stopped = fixture(
@@ -481,7 +497,7 @@ mod tests {
                 "x86_64",
                 &[
                     ("libc", "glibc 2.36"),
-                    ("systemd", systemd),
+                    ("init_systemd", systemd),
                     ("tailscale", "yes"),
                     ("tailscale_status", ""),
                 ],
