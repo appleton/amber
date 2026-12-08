@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modalBackdrop, modalPanel } from "@camber/components";
   import { Button } from "@camber/components/button";
   import Icon from "@camber/components/icon";
   import { onMount, tick } from "svelte";
@@ -53,12 +54,15 @@
 <!-- Fixed and portaled to <body> by the caller: the preview modals the whole
      app window, not just the settings panel that opened it. Stacks under the
      delete confirmation (z-[110]), which can open on top of the preview. -->
-<div
-  class="fixed inset-0 z-[100] flex items-center justify-center bg-black/40"
-  data-tauri-drag-region="false"
->
+<div class="fixed inset-0 z-[100] flex items-center justify-center" data-tauri-drag-region="false">
   <div
-    class="border-psx-border bg-psx-editor-background text-psx-foreground-primary shadow-overlay dark:shadow-overlay-dark flex h-[80%] w-[75%] min-w-0 flex-col overflow-hidden rounded-xl border"
+    class="absolute inset-0 bg-black/40"
+    aria-hidden="true"
+    transition:modalBackdrop|global
+  ></div>
+  <div
+    transition:modalPanel|global
+    class="border-psx-border bg-psx-editor-background text-psx-foreground-primary shadow-overlay dark:shadow-overlay-dark relative flex h-[80%] w-[75%] min-w-0 flex-col overflow-hidden rounded-xl border"
     role="dialog"
     aria-modal="true"
     aria-labelledby={titleId}

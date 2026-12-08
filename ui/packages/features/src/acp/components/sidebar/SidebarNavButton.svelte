@@ -2,10 +2,13 @@
   import Icon, { type IconName } from "@camber/components/icon";
   import Kbd from "@camber/components/kbd";
   import BadgedIcon from "../BadgedIcon.svelte";
+  import SystemSymbol from "../ui/SystemSymbol.svelte";
   import { suppressContextMenu } from "./contextMenuHelpers";
 
   interface Props {
     icon: IconName;
+    /** SF Symbol drawn by macOS in place of `icon`, which stays as the fallback. */
+    systemSymbol?: string;
     badge?: IconName;
     /** Small connection blob overlaid on the icon (green connected / red not). */
     statusDot?: "connected" | "disconnected";
@@ -24,6 +27,7 @@
 
   let {
     icon,
+    systemSymbol,
     badge,
     statusDot,
     label,
@@ -65,6 +69,8 @@
   <span class="relative inline-flex size-4 shrink-0 items-center justify-center" aria-hidden="true">
     {#if badge}
       <BadgedIcon {icon} {badge} size={14} />
+    {:else if systemSymbol}
+      <SystemSymbol name={systemSymbol} fallback={icon} size={14} />
     {:else}
       <Icon name={icon} size={14} />
     {/if}

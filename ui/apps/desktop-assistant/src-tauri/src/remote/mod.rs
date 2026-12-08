@@ -82,10 +82,7 @@ pub async fn enroll_remote_server(
     code: String,
     ca_pem: Option<String>,
 ) -> Result<Profile, String> {
-    let name = name.trim();
-    if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
-        return Err("Enter a server name of up to 128 bytes".into());
-    }
+    let name = profiles::validate_name(&name)?;
     let client = ClientOrigin::new(&url, ca_pem.as_deref())?;
     let token = client.enroll(code.trim(), &device_name()).await?;
     let profile = Profile {
@@ -95,6 +92,8 @@ pub async fn enroll_remote_server(
         ca_pem,
         store_id: None,
         last_connected: None,
+        icon: None,
+        color: None,
     };
     profiles::save(&profile, &token)?;
     if let Err(e) = profiles::update(&app, |profiles| {
@@ -105,6 +104,35 @@ pub async fn enroll_remote_server(
         return Err(e);
     }
     Ok(profile)
+}
+/// Saves the user-editable parts of a host: its display name and appearance.
+/// The URL and credentials are fixed at enrolment.
+#[tauri::command]
+pub async fn update_remote_server(
+    app: AppHandle,
+    id: Uuid,
+    name: String,
+    icon: Option<String>,
+    color: Option<String>,
+) -> Result<Profile, String> {
+    let name = profiles::validate_name(&name)?.to_owned();
+    let icon = profiles::validate_icon(icon)?;
+    let color = profiles::validate_color(color)?;
+    let registry = app.state::<State>();
+    let _lock = registry.lifecycle.lock().await;
+    let mut updated = None;
+    profiles::update(&app, |profiles| {
+        let profile = profiles
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or("Unknown server")?;
+        profile.name = name;
+        profile.icon = icon;
+        profile.color = color;
+        updated = Some(profile.clone());
+        Ok(())
+    })?;
+    updated.ok_or_else(|| "Unknown server".into())
 }
 #[tauri::command]
 pub async fn remove_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> {
@@ -540,6 +568,7 @@ mod command_tests {
             "future_command",
             "helper_logs",
             "remove_remote_server",
+            "update_remote_server",
             "install_staged_desktop_update",
             "restart_desktop",
             "bind_main_events",

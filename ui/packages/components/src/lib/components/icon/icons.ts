@@ -21,6 +21,7 @@ import Chevron from "./glyphs/chevron.svelte";
 import Clear from "./glyphs/clear.svelte";
 import Clock from "./glyphs/clock.svelte";
 import CloseCircle from "./glyphs/close-circle.svelte";
+import Cloud from "./glyphs/cloud.svelte";
 import Code from "./glyphs/code.svelte";
 import CollapseAll from "./glyphs/collapse-all.svelte";
 import CollapseBoth from "./glyphs/collapse-both.svelte";
@@ -36,6 +37,7 @@ import Dark from "./glyphs/dark.svelte";
 import Debug from "./glyphs/debug.svelte";
 import Delete from "./glyphs/delete.svelte";
 import Demo from "./glyphs/demo.svelte";
+import Desktop from "./glyphs/desktop.svelte";
 import Diff from "./glyphs/diff.svelte";
 import Discard from "./glyphs/discard.svelte";
 import Dot from "./glyphs/dot.svelte";
@@ -65,16 +67,20 @@ import GitBranch from "./glyphs/git-branch.svelte";
 import GitCommit from "./glyphs/git-commit.svelte";
 import GitMessage from "./glyphs/git-message.svelte";
 import GitHub from "./glyphs/github.svelte";
+import Globe from "./glyphs/globe.svelte";
 import History from "./glyphs/history.svelte";
 import IDE from "./glyphs/ide.svelte";
 import Info from "./glyphs/info.svelte";
 import Key from "./glyphs/key.svelte";
 import Keyboard from "./glyphs/keyboard.svelte";
 import Lab from "./glyphs/lab.svelte";
+import Laptop from "./glyphs/laptop.svelte";
 import Leg from "./glyphs/leg.svelte";
 import Light from "./glyphs/light.svelte";
 import Link from "./glyphs/link.svelte";
 import LoadConfig from "./glyphs/load-config.svelte";
+import MacMini from "./glyphs/mac-mini.svelte";
+import MacStudio from "./glyphs/mac-studio.svelte";
 import MCPAlert from "./glyphs/mcp-alert.svelte";
 import MCPReady from "./glyphs/mcp-ready.svelte";
 import MCP from "./glyphs/mcp.svelte";
@@ -105,6 +111,7 @@ import Run from "./glyphs/run.svelte";
 import Sandbox from "./glyphs/sandbox.svelte";
 import Search from "./glyphs/search.svelte";
 import Send from "./glyphs/send.svelte";
+import Server from "./glyphs/server.svelte";
 import Shield from "./glyphs/shield.svelte";
 import SidebarHide from "./glyphs/sidebar-hide.svelte";
 import SidebarLeftClosed from "./glyphs/sidebar-left-closed.svelte";
@@ -213,6 +220,13 @@ export const iconMap: Record<IconName, Component> = {
   "folder-plus": FolderPlus,
   gear: Gear,
   "git-branch": GitBranch,
+  globe: Globe,
+  server: Server,
+  cloud: Cloud,
+  laptop: Laptop,
+  "mac-mini": MacMini,
+  "mac-studio": MacStudio,
+  desktop: Desktop,
   "git-commit": GitCommit,
   "git-message": GitMessage,
   github: GitHub,
@@ -366,6 +380,13 @@ export const iconVariantSupport: Record<
   "folder-plus": { weight: true },
   gear: { weight: true },
   "git-branch": { weight: true },
+  globe: { weight: true },
+  server: { weight: true },
+  cloud: { weight: true },
+  laptop: { weight: true },
+  "mac-mini": { weight: true },
+  "mac-studio": { weight: true },
+  desktop: { weight: true },
   "git-commit": { weight: true },
   "git-message": { weight: true },
   github: {},

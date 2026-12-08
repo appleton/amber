@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modalBackdrop, modalPanel } from "@camber/components";
   import { onMount, tick } from "svelte";
 
   interface Props {
@@ -43,9 +44,15 @@
   }}
 />
 
-<div class="fixed inset-0 z-[110] flex items-center justify-center bg-black/40 px-4">
+<div class="fixed inset-0 z-[110] flex items-center justify-center px-4">
+  <div
+    class="absolute inset-0 bg-black/40"
+    aria-hidden="true"
+    transition:modalBackdrop|global
+  ></div>
   <form
-    class="bg-psx-panel text-psx-foreground-primary shadow-overlay dark:shadow-overlay-dark w-full max-w-[360px] rounded-lg p-4"
+    transition:modalPanel|global
+    class="bg-psx-panel text-psx-foreground-primary shadow-overlay dark:shadow-overlay-dark relative w-full max-w-[360px] rounded-lg p-4"
     onsubmit={(event) => {
       event.preventDefault();
       void submit();

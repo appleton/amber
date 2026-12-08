@@ -100,6 +100,13 @@ export { default as AcpConnectorsView } from "./components/ConnectorsView.svelte
 export { default as DesktopSettingsView } from "./components/DesktopSettingsView.svelte";
 export { default as DesktopSideBar } from "./components/DesktopSideBar.svelte";
 export { default as AcpHandoffConfirmationProvider } from "./components/HandoffConfirmationProvider.svelte";
+export { default as AcpHostsView } from "./components/hosts/HostsView.svelte";
+export type {
+  RemoteHost,
+  RemoteHostEnrolment,
+  RemoteHostSettings,
+  RemoteHostsApi,
+} from "./components/hosts/remoteHosts";
 export { default as IDESideBar } from "./components/IDESideBar.svelte";
 export { default as MobileConversationActions } from "./components/MobileConversationActions.svelte";
 export { default as MobileSideBar } from "./components/MobileSideBar.svelte";

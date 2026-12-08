@@ -819,6 +819,10 @@ export class DesktopHost {
     return await fileIconDataUri(path);
   }
 
+  async systemSymbolDataUri(name: string): Promise<string | undefined> {
+    return await systemSymbolDataUri(name);
+  }
+
   // Native OS counterparts of the webview ConfirmationDialog, advertised via
   // the `nativeConfirmDialog` capability. The webview cannot keep a native
   // dialog open while an action runs, so failures report through
@@ -1624,6 +1628,15 @@ async function showDesktopSystemContextMenu(
 export async function fileIconDataUri(path: string): Promise<string | undefined> {
   if (DesktopHost.remoteWorkspace) throw new RemoteActionUnavailable("fileIconDataUri");
   const base64 = await invoke<string | null>("file_icon_png", { path });
+  return base64 ? `data:image/png;base64,${base64}` : undefined;
+}
+
+/**
+ * An SF Symbol rendered natively as a black-on-transparent PNG data URI, for
+ * use as an alpha mask. `undefined` off macOS or when the symbol is unknown.
+ */
+export async function systemSymbolDataUri(name: string): Promise<string | undefined> {
+  const base64 = await invoke<string | null>("system_symbol_png", { name });
   return base64 ? `data:image/png;base64,${base64}` : undefined;
 }
 

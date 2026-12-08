@@ -18,6 +18,23 @@
   let busy = $state(false);
   let error = $state("");
 
+  // Matches the shared modal exit (modalPanel in @camber/components): the
+  // dialog fades and lifts, then closes.
+  const CLOSE_MS = 160;
+  let closing = $state(false);
+  function closeAnimated() {
+    if (closing) return;
+    if (matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      dialog.close();
+      return;
+    }
+    closing = true;
+    setTimeout(() => {
+      dialog.close();
+      closing = false;
+    }, CLOSE_MS);
+  }
+
   async function perform(action: () => Promise<void>) {
     if (busy) return;
     busy = true;
@@ -35,7 +52,7 @@
   }
   async function open(id: string) {
     await invoke("open_remote_server", { id });
-    dialog.close();
+    closeAnimated();
   }
   async function forget(id: string) {
     await invoke("remove_remote_server", { id });
@@ -56,8 +73,11 @@
 
 <dialog
   bind:this={dialog}
+  class:closing
   oncancel={(event) => {
-    if (busy) event.preventDefault();
+    // Escape: play the exit animation rather than vanishing.
+    event.preventDefault();
+    if (!busy) closeAnimated();
   }}
   {onclose}
   aria-labelledby="remote-server-title"
@@ -107,8 +127,7 @@
     </details>
     {#if error}<p role="alert">{error}</p>{/if}
     <footer>
-      <Button type="button" appearance="ghost" disabled={busy} onclick={() => dialog.close()}
-        >Close</Button
+      <Button type="button" appearance="ghost" disabled={busy} onclick={closeAnimated}>Close</Button
       >
       <Button type="submit" disabled={busy}>Connect</Button>
     </footer>
@@ -129,6 +148,49 @@
   }
   dialog::backdrop {
     background: #0006;
+  }
+  /* Enter and leave like the shared modal transitions (modalPanel and
+     modalBackdrop in @camber/components): fade in while settling down 12px,
+     then reverse, faster. */
+  dialog[open] {
+    animation: remote-servers-in 220ms cubic-bezier(0.33, 1, 0.68, 1);
+  }
+  dialog[open]::backdrop {
+    animation: remote-servers-fade-in 220ms cubic-bezier(0.33, 1, 0.68, 1);
+  }
+  dialog.closing {
+    animation: remote-servers-out 160ms cubic-bezier(0.32, 0, 0.67, 0) forwards;
+  }
+  dialog.closing::backdrop {
+    animation: remote-servers-fade-out 160ms cubic-bezier(0.32, 0, 0.67, 0) forwards;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    dialog[open],
+    dialog.closing {
+      animation-name: remote-servers-fade-in;
+    }
+  }
+  @keyframes remote-servers-in {
+    from {
+      opacity: 0;
+      transform: translateY(-12px);
+    }
+  }
+  @keyframes remote-servers-out {
+    to {
+      opacity: 0;
+      transform: translateY(-12px);
+    }
+  }
+  @keyframes remote-servers-fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes remote-servers-fade-out {
+    to {
+      opacity: 0;
+    }
   }
   h2 {
     font-size: 1.1rem;

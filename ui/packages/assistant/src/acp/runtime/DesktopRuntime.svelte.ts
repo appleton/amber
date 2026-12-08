@@ -172,6 +172,7 @@ export class DesktopRuntime {
   showModels = () => this.#showView(this.#viewState.showModels);
   showVoice = () => this.#showView(this.#viewState.showVoice);
   showConnectors = () => this.#showView(this.#viewState.showConnectors);
+  showHosts = () => this.#showView(this.#viewState.showHosts);
   showGithub = () => this.#showView(this.#viewState.showGithub);
   showAgents = () => this.#showView(this.#viewState.showAgents);
   showArchived = () => this.#showView(this.#viewState.showArchived);

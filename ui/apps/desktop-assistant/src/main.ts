@@ -40,6 +40,7 @@ import {
 } from "./desktopTheme";
 import { installExternalLinkHandler } from "./externalLinks";
 import { isRemoteWindow } from "./remote/binding";
+import { tauriRemoteHostsApi } from "./remote/remoteHostsApi";
 import { remoteDragDropSubscriber } from "./rpc/clientFileImports";
 import {
   acknowledgeHelperNotificationBatch,
@@ -849,6 +850,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       notifier,
       desktopFileViewerPanel: DesktopFileViewerPanel,
       tauriDragDropSubscriber: isRemote ? remoteDragDropSubscriber : tauriDragDropSubscriber,
+      remoteHosts: isRemote ? undefined : tauriRemoteHostsApi,
       onShellInteractive,
       onInitialScreenSettled,
       onACPDebugReady,
