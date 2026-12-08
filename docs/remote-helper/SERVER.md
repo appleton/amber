@@ -8,6 +8,50 @@ use the same helper, its local control socket, and its configured agents.
 
 ## Install
 
+### Install a release on Linux
+
+Release binaries support amd64 (`x86_64`) and arm64 (`aarch64`) Linux with
+glibc 2.31 or newer. Musl-based systems such as Alpine and systems with a
+nonstandard glibc loader such as NixOS are unsupported.
+
+Choose an exact release tag that has Linux assets and download both archives
+and their checksums into an empty directory. Replace `helper/vX.Y.Z` with the
+tag and change `amd64` to `arm64` for an arm64 host.
+
+```sh
+tag=helper/vX.Y.Z
+arch=amd64
+gh release download "$tag" -R appleton/camber \
+  -p "camber-helper-linux-$arch.tar.gz" -p "camber-helper-linux-$arch.checksum" \
+  -p "camber-cli-linux-$arch.tar.gz" -p "camber-cli-linux-$arch.checksum"
+```
+
+To download the same files over HTTPS using `curl`, set `tag` and `arch` as above.
+
+```sh
+base_url="https://github.com/appleton/camber/releases/download/$tag"
+for binary in camber-helper camber-cli; do
+  curl -fLO "$base_url/$binary-linux-$arch.tar.gz" || exit 1
+  curl -fLO "$base_url/$binary-linux-$arch.checksum" || exit 1
+done
+```
+
+Verify the SHA-256 checksums and GitHub build provenance before installing.
+
+```sh
+helper="camber-helper-linux-$arch"
+cli="camber-cli-linux-$arch"
+sha256sum -c "$helper.checksum" "$cli.checksum" &&
+  gh attestation verify "$helper.tar.gz" -R appleton/camber &&
+  gh attestation verify "$cli.tar.gz" -R appleton/camber &&
+  tar -xzf "$helper.tar.gz" && tar -xzf "$cli.tar.gz" &&
+  mkdir -p "$HOME/.local/bin" &&
+  install -m 0755 "$helper" "$HOME/.local/bin/camber-helper" &&
+  install -m 0755 "$cli" "$HOME/.local/bin/camber"
+```
+
+### Build from source
+
 Use the repository's pinned Go toolchain, a native C compiler and SQLite FTS5 on
 Linux or macOS. These commands build the helper and the CLI that agents use to
 create subagents. The helper embeds the SQLite driver. Run them at the repository
@@ -28,6 +72,8 @@ scp "/Applications/Camber.app/Contents/MacOS/camber-helper" "/Applications/Cambe
 ```
 
 Modern scp uses SFTP. Quote the whole remote argument in your local shell if it contains spaces, for example `'server:Library/Application Support/Camber Helper Daemon/assistant.json'`. SFTP takes the path literally, including any backslashes.
+
+### Prepare the service account
 
 Put both binaries, Git, and the agent runtimes on the service's PATH. Provision
 Tailscale on both machines, enable MagicDNS and HTTPS certificates for the

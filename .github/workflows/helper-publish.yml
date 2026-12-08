@@ -35,11 +35,15 @@ jobs:
     name: Publish permanent helper release
     if: github.repository == 'appleton/camber' && vars.CAMBER_RELEASES_ENABLED == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
-      - name: Checkout helper source
+      - name: Checkout release tooling
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          ref: ${{ inputs.source_sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Download built runtime
@@ -55,11 +59,13 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/download-helper-runtime.sh "${{ inputs.tag }}" helper-release
+          TAG: ${{ inputs.tag }}
+        run: bash scripts/download-helper-runtime.sh "$TAG" helper-release
 
       - name: Verify complete runtime
+        if: inputs.action != 'reuse'
         shell: bash
-        run: bash scripts/verify-helper-runtime.sh helper-release
+        run: bash scripts/verify-helper-runtime.sh helper-release release
 
       - name: Create or verify immutable helper tag
         shell: bash
@@ -104,9 +110,11 @@ jobs:
             git push origin "refs/tags/${TAG}"
           fi
 
-      - name: Create or verify permanent GitHub release
+      - name: Prepare draft or verify permanent GitHub release
+        id: release
         shell: bash
         env:
+          ACTION: ${{ inputs.action }}
           GH_TOKEN: ${{ secrets.RELEASE_GIT_TOKEN || github.token }}
           RELEASE_GIT_TOKEN: ${{ secrets.RELEASE_GIT_TOKEN }}
           SOURCE_SHA: ${{ inputs.source_sha }}
@@ -129,8 +137,16 @@ jobs:
               echo "Reusing permanent helper release ${TAG}."
               exit 0
             fi
+            [[ "${ACTION}" != reuse ]] || {
+              echo "Expected ${TAG} to be a published helper release." >&2
+              exit 1
+            }
             echo "Resuming helper draft ${TAG}."
           else
+            [[ "${ACTION}" != reuse ]] || {
+              echo "Could not verify published helper release ${TAG}." >&2
+              exit 1
+            }
             [[ -n "${RELEASE_GIT_TOKEN}" ]] || {
               echo "Publishing ${TAG} requires RELEASE_GIT_TOKEN." >&2
               exit 1
@@ -159,4 +175,19 @@ jobs:
             exit 1
           }
           jq -e '.isDraft == true' "$RUNNER_TEMP/helper-release.json" >/dev/null
+          echo 'publish=true' >> "$GITHUB_OUTPUT"
+
+      - name: Attest release archives
+        if: steps.release.outputs.publish == 'true' && inputs.action != 'reuse'
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with:
+          subject-path: helper-release/*.tar.gz
+
+      - name: Publish attested release
+        if: steps.release.outputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_GIT_TOKEN || github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
           gh release edit "${TAG}" --draft=false --latest=false

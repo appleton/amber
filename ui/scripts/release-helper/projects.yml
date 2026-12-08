@@ -1,9 +1,11 @@
-# Inputs shipped in the helper runtime, including the embedded mobile app and
-# the MLX and whisper sidecars. The desktop shell and bundled CLI build separately.
+# Inputs shipped in the helper runtime, including the CLI, embedded mobile app,
+# and MLX and whisper sidecars.
 helperRuntimePaths:
+  - cmd/camber
   - cmd/camber-helper
   - cmd/camber-mlx-sidecar
   - pkg/acp
+  - pkg/camber-cli
   - pkg/camber-helper
   - pkg/common
   - pkg/git
@@ -27,6 +29,7 @@ helperRuntimePaths:
   - .github/workflows/helper-build.yml
   - .github/workflows/reusable-bazel-build.yml
   - .github/actions/ui-setup
+  - scripts/build-linux-helper-runtime.sh
   - scripts/workspace_status.sh
   - bazel
   - patches

@@ -398,6 +398,11 @@ jobs:
     name: Resolve and publish the matching helper
     needs: plan
     if: needs.plan.outputs.needs_release == 'true' && needs.plan.outputs.dry_run != 'true'
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/release-helper-runtime.yml
     with:
       source_ref: ${{ needs.plan.outputs.release_sha }}

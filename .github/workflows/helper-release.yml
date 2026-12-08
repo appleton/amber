@@ -19,6 +19,11 @@ concurrency:
 
 jobs:
   release:
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/release-helper-runtime.yml
     with:
       source_ref: ${{ inputs.source_ref }}

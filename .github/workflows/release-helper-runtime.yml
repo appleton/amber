@@ -86,6 +86,10 @@ jobs:
   publish:
     name: Publish permanent helper release
     needs: [plan, build]
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     if: >-
       !cancelled() &&
       needs.plan.result == 'success' &&

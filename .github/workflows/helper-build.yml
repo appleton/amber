@@ -1,4 +1,4 @@
-# Builds camber-helper cross-platform using Bazel + Zig cross-compilation.
+# Builds the helper runtime and CLI for macOS and Linux.
 # Can be triggered directly for testing or called from helper and product releases.
 #
 # To trigger a test build without tagging a release, run:
@@ -11,7 +11,10 @@ on:
       - "pkg/**"
       - "cmd/**"
       - "ui/packages/camberqa/scripts/owned-parity/cases/**"
+      - "scripts/build-linux-helper-runtime.sh"
+      - "scripts/check-glibc-baseline.sh"
       - "scripts/test-helper-linux.sh"
+      - ".tool-versions"
       - "go.mod"
       - "go.sum"
       - ".github/workflows/helper-build.yml"
@@ -62,6 +65,7 @@ jobs:
     secrets: inherit
 
   mlx-sidecar:
+    name: Build macOS CLI and MLX sidecar
     if: github.event_name != 'pull_request' || inputs.ref != '' || inputs.tag != '' || inputs.version != ''
     runs-on: macos-latest
     steps:
@@ -111,6 +115,65 @@ jobs:
           path: |
             dist/camber-mlx-sidecar-darwin-arm64.tar.gz
             dist/camber-mlx-sidecar-darwin-arm64.checksum
+          retention-days: 7
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+
+      - name: Build macOS CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags '-s -w' \
+              -o "dist/camber-cli-darwin-$arch" ./cmd/camber
+          done
+
+      # The sidecar signing step already imported the Developer ID certificate
+      # in this job. Sign both CLI binaries with it and notarize them together.
+      - name: Sign and notarize macOS CLI
+        if: inputs.sign
+        shell: bash
+        env:
+          ASC_ISSUER_ID: ${{ vars.APPLE_API_ISSUER }}
+          ASC_KEY_ID: ${{ vars.APPLE_API_KEY }}
+          ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}
+        run: |
+          set -euo pipefail
+          notary_dir=$(mktemp -d)
+          trap 'rm -rf "$notary_dir"' EXIT
+          mkdir "$notary_dir/binaries"
+          for arch in amd64 arm64; do
+            binary="dist/camber-cli-darwin-$arch"
+            codesign --force --timestamp --options runtime --sign 'Developer ID Application' "$binary"
+            codesign --verify --strict --verbose=2 "$binary"
+            cp "$binary" "$notary_dir/binaries/"
+          done
+          ditto -c -k --keepParent "$notary_dir/binaries" "$notary_dir/camber-cli.zip"
+          printf '%s' "$ASC_KEY_P8_B64" | base64 --decode > "$notary_dir/AuthKey.p8"
+          xcrun notarytool submit "$notary_dir/camber-cli.zip" --key "$notary_dir/AuthKey.p8" \
+            --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait
+
+      - name: Package macOS CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          for arch in amd64 arm64; do
+            binary="camber-cli-darwin-$arch"
+            tar -czf "$binary.tar.gz" "$binary"
+            shasum -a 256 "$binary.tar.gz" > "$binary.checksum"
+          done
+
+      - name: Upload macOS CLI artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: artifact-camber-cli-darwin
+          path: |
+            dist/camber-cli-darwin-*.tar.gz
+            dist/camber-cli-darwin-*.checksum
+          if-no-files-found: error
           retention-days: 7
 
   whisper-server:
@@ -227,3 +290,63 @@ jobs:
           node-version-file: .tool-versions
       - name: Build and test Linux helper and CLI
         run: scripts/test-helper-linux.sh
+
+  linux-runtime:
+    name: Build Linux ${{ matrix.arch }} runtime
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout helper source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      # Release plans can build a source commit older than these build scripts.
+      - name: Checkout Linux build scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: release-tools
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: ./.github/actions/ui-setup
+        with:
+          pnpm_install_args: "--filter @camber/mobile-remote..."
+
+      - name: Embed mobile UI
+        env:
+          NODE_OPTIONS: "--max-old-space-size=4096"
+        run: pnpm --filter @camber/mobile-remote embed
+
+      - name: Build helper and CLI on Bullseye
+        env:
+          ARCH: ${{ matrix.arch }}
+          TAG: ${{ inputs.tag || '0.0.0' }}
+          VERSION: ${{ inputs.version }}
+        run: bash release-tools/scripts/build-linux-helper-runtime.sh "${VERSION:-${TAG#helper/v}}" "$ARCH" dist
+
+      - name: Verify ELF architecture, glibc symbols, and startup on Ubuntu and Bullseye
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash release-tools/scripts/test-helper-linux.sh --runtime "$ARCH" dist
+
+      - name: Upload Linux runtime artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: artifact-camber-runtime-linux-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.checksum
+          if-no-files-found: error
+          retention-days: 7

@@ -19,4 +19,4 @@ gh release download "${tag}" \
   --dir "${destination}" \
   --clobber
 
-bash "$(dirname "${BASH_SOURCE[0]}")/verify-helper-runtime.sh" "${destination}"
+bash "$(dirname "${BASH_SOURCE[0]}")/verify-helper-runtime.sh" "${destination}" published
