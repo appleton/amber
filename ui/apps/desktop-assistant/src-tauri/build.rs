@@ -23,6 +23,19 @@ fn ensure_debug_sidecar_placeholder() {
     write_debug_sidecar_placeholder(&binary_dir, &format!("amber-whisper-server-{target}"));
     write_debug_resource_placeholder(&binary_dir, "default.metallib");
     write_debug_resource_placeholder(&binary_dir, "mlx.metallib");
+    write_debug_placeholder_contents(
+        &binary_dir,
+        "remote-helper-runtime.json",
+        "{\"schemaVersion\":1,\"repository\":\"appleton/camber\",\"tag\":null,\"version\":null,\"assets\":{}}\n",
+    );
+}
+
+/// Writes `contents` unless the file exists, so a generated build output is kept.
+fn write_debug_placeholder_contents(binary_dir: &std::path::Path, file_name: &str, contents: &str) {
+    let path = binary_dir.join(file_name);
+    if !path.exists() {
+        std::fs::write(&path, contents).expect("failed to create debug resource placeholder");
+    }
 }
 
 fn write_debug_sidecar_placeholder(binary_dir: &std::path::Path, file_name: &str) {

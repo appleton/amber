@@ -48,12 +48,16 @@ with its stamped version and web assets before signing. A cache miss builds
 from source.
 
 `download:binaries` installs the highest published `helper/v*` runtime on a
-fresh checkout and then reuses its local `.version` stamps without a GitHub API
-call. Run `pnpm -F @camber/desktop-assistant download:binaries:refresh` to
+fresh checkout and then reuses its local `.version` stamps to select the same
+release. Run `pnpm -F @camber/desktop-assistant download:binaries:refresh` to
 check for a newer runtime, or set
 `CAMBER_HELPER_VERSION=helper/vM.m.p` to install an exact release. Older
 helper releases use Camber asset names and are installed under the Amber
 sidecar names.
+The script also writes `src-tauri/binaries/remote-helper-runtime.json`, which
+Tauri bundles as a resource. It records the selected release's helper and CLI
+archive hashes from GitHub or `CAMBER_RUNTIME_ARTIFACT_DIR`. Local helper builds
+write an empty asset list.
 
 The desktop bundle uses the Amber macOS `icon.icns` in `src-tauri/icons`.
 `icon-source.png` is the matching 1024 px macOS export, including Apple's
