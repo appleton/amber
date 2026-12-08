@@ -42,7 +42,7 @@ export interface ConversationRowState {
 }
 
 export interface SidebarConversationPreviewTarget extends ConversationPreviewAnchorTarget {
-  kind?: "conversation";
+  kind: "conversation";
   session: ACPConversationSummary;
   agentName: string;
   iconUrl?: string;
@@ -51,17 +51,18 @@ export interface SidebarConversationPreviewTarget extends ConversationPreviewAnc
   desktop: boolean;
 }
 
-/** Hover card for a worktree header: name, branch and working-tree diff stats. */
-export interface SidebarWorktreePreviewTarget extends ConversationPreviewAnchorTarget {
-  kind: "worktree";
+/** Hover card for a project or worktree header: name, diff stats, branch and path. */
+export interface SidebarWorkspacePreviewTarget extends ConversationPreviewAnchorTarget {
+  kind: "project" | "worktree";
   path: string;
   name: string;
+  iconDataUrl?: string;
   desktop: boolean;
 }
 
-// Conversations and worktrees share one coordinator, so moving the pointer
+// Conversations, projects and worktrees share one coordinator, so moving the pointer
 // between rows retargets the open card instead of stacking two.
-export type SidebarPreviewTarget = SidebarConversationPreviewTarget | SidebarWorktreePreviewTarget;
+export type SidebarPreviewTarget = SidebarConversationPreviewTarget | SidebarWorkspacePreviewTarget;
 
 // The sidebar row currently renaming inline (Finder-style). Worktrees are
 // projects in the nav model, but the kind is kept distinct so only the row the

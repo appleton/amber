@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import WorktreePreviewContent from "./WorktreePreviewContent.svelte";
+import WorkspacePreviewContent from "./WorkspacePreviewContent.svelte";
 
 const helperapi = vi.hoisted(() => ({
   camberGitStatus: vi.fn(),
@@ -31,7 +31,7 @@ function gitStatus(overrides: Record<string, unknown> = {}) {
   };
 }
 
-describe("WorktreePreviewContent", () => {
+describe("WorkspacePreviewContent", () => {
   afterEach(() => {
     helperapi.camberGitStatus.mockReset();
     github.branchFor.mockReset();
@@ -41,9 +41,10 @@ describe("WorktreePreviewContent", () => {
   it("shows the worktree name, branch and diff stats", async () => {
     helperapi.camberGitStatus.mockResolvedValue(gitStatus({ additions: 12, deletions: 3 }));
 
-    render(WorktreePreviewContent, { props: { path, name: "sidebar" } });
+    render(WorkspacePreviewContent, { props: { kind: "worktree", path, name: "sidebar" } });
 
     expect(screen.getByText("sidebar")).toBeInTheDocument();
+    expect(screen.getByTitle(path)).toBeInTheDocument();
     expect(await screen.findByText("aa/sidebar")).toBeInTheDocument();
     expect(await screen.findByText("additions", { exact: false })).toBeInTheDocument();
     expect(screen.getByText("deletions", { exact: false })).toBeInTheDocument();
@@ -53,7 +54,7 @@ describe("WorktreePreviewContent", () => {
   it("says there are no changes for a clean worktree", async () => {
     helperapi.camberGitStatus.mockResolvedValue(gitStatus());
 
-    render(WorktreePreviewContent, { props: { path, name: "sidebar" } });
+    render(WorkspacePreviewContent, { props: { kind: "worktree", path, name: "sidebar" } });
 
     expect(await screen.findByText("No changes")).toBeInTheDocument();
   });
@@ -62,9 +63,22 @@ describe("WorktreePreviewContent", () => {
     helperapi.camberGitStatus.mockRejectedValue(new Error("helper unavailable"));
     github.branchFor.mockReturnValue("aa/cached");
 
-    render(WorktreePreviewContent, { props: { path, name: "sidebar" } });
+    render(WorkspacePreviewContent, { props: { kind: "worktree", path, name: "sidebar" } });
 
     expect(screen.getByText("aa/cached")).toBeInTheDocument();
     expect(screen.queryByText("No changes")).not.toBeInTheDocument();
+  });
+
+  it("shows a project's directory with its current branch", async () => {
+    helperapi.camberGitStatus.mockResolvedValue(gitStatus({ branch: "main", additions: 4 }));
+
+    render(WorkspacePreviewContent, {
+      props: { kind: "project", path: "/repo", name: "camber" },
+    });
+
+    expect(screen.getByText("camber")).toBeInTheDocument();
+    expect(await screen.findByText("main")).toBeInTheDocument();
+    expect(screen.getByTitle("/repo")).toBeInTheDocument();
+    expect(helperapi.camberGitStatus).toHaveBeenCalledWith({ path: "/repo" });
   });
 });

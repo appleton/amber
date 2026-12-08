@@ -173,8 +173,8 @@
     return item.nickname || item.name;
   }
 
-  function worktreePreviewKey(path: string): string {
-    return `worktree:${path}`;
+  function workspacePreviewKey(kind: "project" | "worktree", path: string): string {
+    return `${kind}:${path}`;
   }
 
   function githubTooltipAnchorId(path: string): string {
@@ -190,6 +190,24 @@
       "group/projhead flex items-center rounded-[8px] pl-2 pt-1",
       projectContentVisible ? "pb-0" : "hover:bg-psx-menu-hover-background pb-1",
     ]}
+    role="presentation"
+    onpointerenter={(event) =>
+      sidebar.openConversationPreview(
+        {
+          kind: "project",
+          key: workspacePreviewKey("project", project.path),
+          anchor: event.currentTarget,
+          path: project.path,
+          name: projectName,
+          iconDataUrl: project.icon?.dataUrl,
+          desktop: true,
+        },
+        event,
+      )}
+    onpointerleave={() =>
+      sidebar.leaveConversationPreview(workspacePreviewKey("project", project.path))}
+    onpointerdown={() =>
+      sidebar.cancelConversationPreviewOpen(workspacePreviewKey("project", project.path))}
   >
     {#snippet projectIcon()}
       <span
@@ -224,8 +242,10 @@
         aria-label={projectCollapsed ? `Expand ${projectName}` : `Collapse ${projectName}`}
         aria-expanded={projectContentVisible}
         onclick={() => onToggleProjectCollapsed(project)}
-        oncontextmenu={(event) => onProjectContextMenu(project, event)}
-        title={project.path}
+        oncontextmenu={(event) => {
+          sidebar.closeConversationPreview();
+          onProjectContextMenu(project, event);
+        }}
       >
         {@render projectIcon()}
         <span class="min-w-0 truncate text-[13px]/[16px]">{projectName}</span>
@@ -447,7 +467,7 @@
                       sidebar.openConversationPreview(
                         {
                           kind: "worktree",
-                          key: worktreePreviewKey(worktree.path),
+                          key: workspacePreviewKey("worktree", worktree.path),
                           anchor: event.currentTarget,
                           path: worktree.path,
                           name: worktreeName,
@@ -456,9 +476,13 @@
                         event,
                       )}
                     onpointerleave={() =>
-                      sidebar.leaveConversationPreview(worktreePreviewKey(worktree.path))}
+                      sidebar.leaveConversationPreview(
+                        workspacePreviewKey("worktree", worktree.path),
+                      )}
                     onpointerdown={() =>
-                      sidebar.cancelConversationPreviewOpen(worktreePreviewKey(worktree.path))}
+                      sidebar.cancelConversationPreviewOpen(
+                        workspacePreviewKey("worktree", worktree.path),
+                      )}
                     role="presentation"
                   >
                     {#if sidebar.isRenamingWorkspace("worktree", worktree.path)}
