@@ -43,10 +43,6 @@ on:
         required: false
         default: false
         type: boolean
-      trigger:
-        description: "Original Actions event for release notifications"
-        required: false
-        type: string
     secrets:
       ASC_KEY_P8_B64:
         required: false
@@ -57,8 +53,6 @@ on:
       MACOS_DEVID_P12_PASSWORD:
         required: false
       RELEASE_GIT_TOKEN:
-        required: false
-      SLACK_BOT_TOKEN:
         required: false
       TAURI_SIGNING_PRIVATE_KEY:
         required: false
@@ -416,6 +410,10 @@ jobs:
       needs.web.result == 'success' &&
       (needs.plan.outputs.dry_run == 'true' || needs.helper.result == 'success')
     runs-on: macos-15
+    permissions:
+      actions: read
+      contents: read
+      packages: read
     environment:
       name: ${{ needs.plan.outputs.can_sign == 'true' && format('desktop-{0}-release', needs.plan.outputs.channel) || 'desktop-dry-run' }}
     outputs:
@@ -447,8 +445,8 @@ jobs:
           merge-multiple: true
 
       # Recovery can build a source commit whose verifier predates the release assets.
-      - name: Checkout helper release tooling
-        if: needs.plan.outputs.dry_run != 'true'
+      - name: Checkout release tooling
+        if: needs.plan.outputs.can_sign == 'true'
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           ref: ${{ github.sha }}
@@ -628,6 +626,22 @@ jobs:
         with:
           targets: aarch64-apple-darwin
 
+      - name: Identify compatible Rust dependencies
+        if: needs.plan.outputs.can_sign == 'true'
+        id: rust_cache
+        continue-on-error: true
+        working-directory: ui/apps/desktop-assistant/src-tauri
+        run: bash "$GITHUB_WORKSPACE/release-tools/scripts/desktop-release-rust-cache.sh" name
+
+      - name: Restore Rust dependencies from a trusted release
+        if: steps.rust_cache.outputs.name != ''
+        id: rust_restore
+        continue-on-error: true
+        working-directory: ui/apps/desktop-assistant/src-tauri
+        env:
+          CACHE_NAME: ${{ steps.rust_cache.outputs.name }}
+        run: bash "$GITHUB_WORKSPACE/release-tools/scripts/desktop-release-rust-cache.sh" restore
+
       - name: Stamp numeric app version
         shell: bash
         run: |
@@ -685,10 +699,7 @@ jobs:
           echo "${ASC_KEY_P8_B64}" | base64 --decode > "${key_path}"
           echo "APPLE_API_KEY_PATH=${key_path}" >> "$GITHUB_ENV"
 
-      # `--runner cargo` overrides the mbx runner from tauri.conf.json: mbx is
-      # not installed here on purpose. Per https://mr-boxington.jdx.dev/github-action,
-      # release artifacts must not be built from a shared build cache, and
-      # without one mbx buys nothing on an ephemeral runner.
+      # Cargo reuses release dependency intermediates from the verified producer.
       - name: Build signed and notarized app
         if: needs.plan.outputs.can_sign == 'true'
         env:
@@ -780,7 +791,6 @@ jobs:
             echo
             echo "Release source: ${TAG}@${RELEASE_SHA}"
           } > release-artifacts/crabnebula-notes.txt
-          pnpm -s -F @camber/release-helper find-version "${args[@]}" --slack > release-artifacts/slack.txt
           find "${BUNDLE_DIR}" -type f \( -name '*.dmg' -o -name '*.tar.gz' \) -print0 \
             | xargs -0 shasum -a 256 > release-artifacts/checksums.txt
 
@@ -795,6 +805,24 @@ jobs:
             ${{ env.BUNDLE_DIR }}/macos/*.app.tar.gz.sig
             ${{ needs.plan.outputs.dry_run == 'true' && format('{0}/macos/*.app', env.BUNDLE_DIR) || '' }}
           compression-level: ${{ needs.plan.outputs.dry_run == 'true' && 6 || 0 }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Pack compiled Rust dependencies
+        if: needs.plan.outputs.dry_run != 'true' && steps.rust_cache.outputs.name != '' && steps.rust_restore.outputs.hit != 'true'
+        id: rust_pack
+        continue-on-error: true
+        working-directory: ui/apps/desktop-assistant/src-tauri
+        run: bash "$GITHUB_WORKSPACE/release-tools/scripts/desktop-release-rust-cache.sh" pack
+
+      - name: Save Rust dependencies for future releases
+        if: steps.rust_pack.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.rust_cache.outputs.name }}
+          path: ${{ runner.temp }}/rust-dependencies.tar.zst
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
@@ -1258,67 +1286,3 @@ jobs:
           fi
           gh release delete-asset "${TAG}" "${PINNED_ASSET}" --yes || \
             echo "Warning: published release still contains internal pinned artifact ${PINNED_ASSET}."
-
-  notify:
-    name: Notify
-    needs: [plan, web, helper, build, publish, finalize]
-    if: >-
-      always() &&
-      (github.repository == 'appleton/amber' || github.repository == 'appleton/camber')
-    runs-on: ubuntu-latest
-    steps:
-      - name: Determine terminal outcome
-        id: outcome
-        shell: bash
-        env:
-          PLAN: ${{ needs.plan.result }}
-          WEB: ${{ needs.web.result }}
-          HELPER: ${{ needs.helper.result }}
-          BUILD: ${{ needs.build.result }}
-          PUBLISH: ${{ needs.publish.result }}
-          FINALIZE: ${{ needs.finalize.result }}
-          NEEDS_RELEASE: ${{ needs.plan.outputs.needs_release }}
-        run: |
-          set -euo pipefail
-          results=" ${PLAN} ${WEB} ${HELPER} ${BUILD} ${PUBLISH} ${FINALIZE} "
-          if [[ "${results}" == *" failure "* ]]; then
-            status=failure
-            notify=true
-          elif [[ "${results}" == *" cancelled "* ]]; then
-            status=cancelled
-            notify=true
-          elif [[ "${NEEDS_RELEASE}" == "true" && "${FINALIZE}" == "success" ]]; then
-            status=success
-            notify=true
-          else
-            status=success
-            notify=false
-          fi
-          echo "status=${status}" >> "$GITHUB_OUTPUT"
-          echo "notify=${notify}" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout notification action
-        if: steps.outcome.outputs.notify == 'true'
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-
-      - name: Download changelog
-        if: steps.outcome.outputs.notify == 'true' && needs.build.result == 'success'
-        continue-on-error: true
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
-        with:
-          name: ${{ needs.plan.outputs.artifact_name }}
-          path: .
-
-      - name: Post terminal outcome
-        if: steps.outcome.outputs.notify == 'true'
-        uses: ./.github/actions/notify-release-slack
-        with:
-          bot-token: ${{ secrets.SLACK_BOT_TOKEN }}
-          channel-id: ${{ vars.SLACK_RELEASE_CHANNEL_ID }}
-          status: ${{ steps.outcome.outputs.status }}
-          app: Desktop
-          tag: ${{ needs.plan.outputs.tag }}
-          changelog-file: release-artifacts/slack.txt
-          channel: ${{ needs.plan.outputs.channel }}
-          run-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          trigger: ${{ inputs.trigger || github.event_name }}
