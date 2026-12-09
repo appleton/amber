@@ -75,7 +75,10 @@ pub(super) async fn setup(
         .await?;
     let origin = format!("https://{fqdn}:8737");
     events
-        .step("health", health(ssh, &state_dir, &origin, platform))
+        .step(
+            "health",
+            health(ssh, &inspection, &state_dir, &origin, platform),
+        )
         .await?;
     events
         .step(
@@ -492,22 +495,37 @@ fn service_fix(platform: Platform) -> Fix {
     }
 }
 
-async fn health(ssh: &Ssh, state_dir: &str, origin: &str, platform: Platform) -> ResultStep<()> {
-    // The service manager can return before the daemon obtains a certificate
-    // and starts serving operator requests on its Unix socket.
-    let deadline = time::Instant::now() + Duration::from_secs(20);
+async fn health(
+    ssh: &Ssh,
+    host: &Inspection,
+    state_dir: &str,
+    origin: &str,
+    platform: Platform,
+) -> ResultStep<()> {
+    let log_fix = || {
+        if platform == Platform::Linux && !host.systemd {
+            background_log_fix()
+        } else {
+            service_fix(platform)
+        }
+    };
+    // The service manager can return before the daemon starts serving operator
+    // requests on its Unix socket, and on first start the daemon spends tens of
+    // seconds obtaining its Tailscale HTTPS certificate, during which doctor
+    // requests time out.
+    let deadline = time::Instant::now() + HEALTH_STARTUP_TIMEOUT;
     let doctor = loop {
         let output = ssh
             .script(HELPER_COMMAND, &["doctor", state_dir], 20)
             .await
-            .map_err(|error| StepResult::failed(error).with_fix(service_fix(platform)))?;
+            .map_err(|error| StepResult::failed(error).with_fix(log_fix()))?;
         if output.success {
             break output.detail();
         }
-        if time::Instant::now() >= deadline || !output.stderr.contains("connect:") {
+        if time::Instant::now() >= deadline || !daemon_starting(&output.stderr) {
             return Err(StepResult::failed("The daemon health check failed")
                 .with_detail(output.detail())
-                .with_fix(service_fix(platform)));
+                .with_fix(log_fix()));
         }
         time::sleep(Duration::from_millis(750)).await;
     };
@@ -519,7 +537,7 @@ async fn health(ssh: &Ssh, state_dir: &str, origin: &str, platform: Platform) ->
         .build()
         .map_err(|_| StepResult::failed("Could not initialise the HTTPS health check"))?;
     let endpoint = format!("{origin}/api/me");
-    let healthy = time::timeout(Duration::from_secs(20), async {
+    let healthy = time::timeout(Duration::from_secs(30), async {
         loop {
             if client
                 .get(&endpoint)
@@ -544,6 +562,21 @@ async fn health(ssh: &Ssh, state_dir: &str, origin: &str, platform: Platform) ->
         (),
         StepResult::done("Verified the daemon over Tailscale HTTPS"),
     ))
+}
+
+/// How long the health step waits for a freshly started daemon.
+const HEALTH_STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Doctor failures that mean the daemon is still starting: its operator socket
+/// is not listening yet, or it is busy obtaining its certificate.
+fn daemon_starting(stderr: &str) -> bool {
+    [
+        "connect:",
+        "context deadline exceeded",
+        "Client.Timeout exceeded",
+    ]
+    .iter()
+    .any(|needle| stderr.contains(needle))
 }
 
 async fn pair(
@@ -610,6 +643,17 @@ fn parse_code(stdout: &str) -> Result<&str, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn health_retries_doctor_while_the_daemon_starts() {
+        assert!(daemon_starting(
+            "Error: Get \"http://operator/doctor\": dial unix /x/control/operator.sock: connect: no such file or directory"
+        ));
+        assert!(daemon_starting(
+            "Error: Get \"http://operator/doctor\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)"
+        ));
+        assert!(!daemon_starting("Error: profile is not initialised"));
+    }
 
     #[test]
     fn finds_the_single_base32_code_line_without_echoing_it_in_errors() {
