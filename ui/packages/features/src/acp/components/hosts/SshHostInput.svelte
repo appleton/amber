@@ -91,49 +91,48 @@
 </script>
 
 <div class="relative">
-  <input
-    {id}
-    bind:this={input}
-    bind:value
-    role="combobox"
-    aria-autocomplete="list"
-    aria-expanded={expanded}
-    aria-controls={listId}
-    aria-activedescendant={expanded && active >= 0 ? `${listId}-${active}` : undefined}
-    aria-describedby={describedBy}
-    placeholder="user@hostname"
-    required
-    spellcheck="false"
-    autocorrect="off"
-    autocapitalize="off"
-    autocomplete="off"
-    data-initial-focus
-    class={[inputClass, "font-mono", suggestions.length > 0 && "pr-9"]}
-    onfocus={() => (open = true)}
-    onclick={() => (open = true)}
-    oninput={() => {
-      open = true;
-      showAll = false;
-      active = -1;
-    }}
-    onblur={close}
-    {onkeydown}
-  />
-  {#if suggestions.length > 0}
-    <!-- Mouse-only shortcut: keyboard users open the list with the arrow keys. -->
-    <button
-      type="button"
-      tabindex="-1"
-      aria-label="Show SSH config hosts"
-      aria-controls={listId}
+  <div class="flex min-w-0 items-stretch gap-2">
+    <input
+      {id}
+      bind:this={input}
+      bind:value
+      role="combobox"
+      aria-autocomplete="list"
       aria-expanded={expanded}
-      class="text-psx-icon hover:bg-psx-menu-hover-background absolute inset-y-1 right-1 flex w-7 cursor-default items-center justify-center rounded-[4px]"
-      onmousedown={(event) => event.preventDefault()}
-      onclick={toggle}
-    >
-      <Icon name="chevron" size={14} aria-hidden="true" />
-    </button>
-  {/if}
+      aria-controls={listId}
+      aria-activedescendant={expanded && active >= 0 ? `${listId}-${active}` : undefined}
+      aria-describedby={describedBy}
+      placeholder="user@hostname"
+      required
+      spellcheck="false"
+      autocorrect="off"
+      autocapitalize="off"
+      autocomplete="off"
+      data-initial-focus
+      class={[inputClass, "min-w-0 flex-1 font-mono"]}
+      oninput={() => {
+        open = true;
+        showAll = false;
+        active = -1;
+      }}
+      onblur={close}
+      {onkeydown}
+    />
+    {#if suggestions.length > 0}
+      <!-- Focus stays in the field so the arrow keys move through the list. -->
+      <button
+        type="button"
+        aria-controls={listId}
+        aria-expanded={expanded}
+        class="border-psx-border bg-psx-panel text-psx-foreground-primary hover:bg-psx-chrome-hover outline-hidden focus-visible:outline-psx-focus flex shrink-0 cursor-default items-center gap-1.5 whitespace-nowrap rounded-[6px] border pl-3 pr-2 text-[13px]/[18px] focus-visible:outline-2"
+        onmousedown={(event) => event.preventDefault()}
+        onclick={toggle}
+      >
+        Auto Fill from SSH Config
+        <Icon name="chevron" size={14} class="text-psx-icon" aria-hidden="true" />
+      </button>
+    {/if}
+  </div>
   <ul
     id={listId}
     role="listbox"

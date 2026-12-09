@@ -390,7 +390,9 @@ describe("HostsView", () => {
       render(HostsView, { api: { ...fakeApi(), setup } });
       await addHost();
       const input = screen.getByRole("combobox", { name: "SSH host" });
-      await fireEvent.focus(input);
+      await fireEvent.click(
+        await screen.findByRole("button", { name: "Auto Fill from SSH Config" }),
+      );
       const list = screen.getByRole("listbox", { name: "SSH config hosts", hidden: true });
       const options = await within(list).findAllByRole("option");
       expect(options.map((option) => option.textContent?.replace(/\s+/g, " ").trim())).toEqual([
@@ -414,11 +416,23 @@ describe("HostsView", () => {
       render(HostsView, { api: fakeApi() });
       await addHost();
       const input = screen.getByRole("combobox", { name: "SSH host" });
-      await fireEvent.focus(input);
+      await fireEvent.click(
+        await screen.findByRole("button", { name: "Auto Fill from SSH Config" }),
+      );
       await screen.findByRole("listbox", { name: "SSH config hosts" });
       await fireEvent.keyDown(input, { key: "Escape" });
       expect(input).toHaveAttribute("aria-expanded", "false");
       expect(screen.getByRole("dialog", { name: "Add Remote Host" })).toBeTruthy();
+    });
+
+    it("keeps the SSH config list closed when the field is clicked", async () => {
+      render(HostsView, { api: fakeApi() });
+      await addHost();
+      await screen.findByRole("button", { name: "Auto Fill from SSH Config" });
+      const input = screen.getByRole("combobox", { name: "SSH host" });
+      await fireEvent.focus(input);
+      await fireEvent.click(input);
+      expect(input).toHaveAttribute("aria-expanded", "false");
     });
 
     it("lists every SSH config host from the dropdown button and fills the field", async () => {
@@ -427,7 +441,9 @@ describe("HostsView", () => {
       const input = screen.getByRole("combobox", { name: "SSH host" });
       await fireEvent.input(input, { target: { value: "build" } });
       await fireEvent.blur(input);
-      await fireEvent.click(await screen.findByRole("button", { name: "Show SSH config hosts" }));
+      await fireEvent.click(
+        await screen.findByRole("button", { name: "Auto Fill from SSH Config" }),
+      );
       const list = screen.getByRole("listbox", { name: "SSH config hosts" });
       expect(within(list).getAllByRole("option")).toHaveLength(2);
       await fireEvent.click(within(list).getByRole("option", { name: /^server-dev/ }));
@@ -439,7 +455,9 @@ describe("HostsView", () => {
       render(HostsView, { api: fakeApi() });
       await addHost();
       const input = screen.getByRole("combobox", { name: "SSH host" });
-      await fireEvent.focus(input);
+      await fireEvent.click(
+        await screen.findByRole("button", { name: "Auto Fill from SSH Config" }),
+      );
       await fireEvent.click(
         await within(await screen.findByRole("listbox")).findByRole("option", {
           name: /^build-mac/,
