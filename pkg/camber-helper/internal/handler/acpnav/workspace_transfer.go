@@ -28,7 +28,10 @@ import (
 )
 
 const bundleChunk = 192 << 10
-const maxBundle = 256 << 20
+
+// Share the staging budget across all incoming and outgoing bundles in this store.
+const maxBundle int64 = 2 << 30
+const transferDiskReserve = 64 << 20
 const maxPendingBundles = 8
 const transferTimeout = 3 * time.Minute
 
@@ -198,7 +201,7 @@ func (s *Store) ExportWorkspace(ctx context.Context, p methods.ACPNavExportWorks
 				}
 			}
 			file := filepath.Join(dir, "out.bundle")
-			out.Size, err = writeGitBundle(ctx, file, gitEnv, args)
+			out.Size, err = s.writeGitBundle(ctx, file, gitEnv, args)
 			if err != nil {
 				return out, err
 			}
@@ -220,12 +223,21 @@ func (s *Store) ExportWorkspace(ctx context.Context, p methods.ACPNavExportWorks
 
 // Stream stdout so pack generation stops at the disk limit even when the
 // object database compresses poorly. No bundle is loaded into helper memory.
-func writeGitBundle(ctx context.Context, path string, env, args []string) (int64, error) {
+func (s *Store) writeGitBundle(ctx context.Context, path string, env, args []string) (size int64, err error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		return 0, err
 	}
-	defer f.Close()
+	defer func() {
+		f.Close()
+		if err != nil {
+			_ = os.Remove(path)
+		}
+	}()
+	space, err := s.bundleSpace()
+	if err != nil {
+		return 0, err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
@@ -237,20 +249,55 @@ func writeGitBundle(ctx context.Context, path string, env, args []string) (int64
 	if err = cmd.Start(); err != nil {
 		return 0, err
 	}
-	n, err := io.Copy(f, io.LimitReader(pipe, maxBundle+1))
-	if err != nil || n > maxBundle {
+	n, err := io.Copy(f, io.LimitReader(pipe, space+1))
+	if err != nil || n > space {
 		cancel()
 		pipe.Close()
 		_ = cmd.Wait()
 		if err != nil {
 			return 0, err
 		}
-		return 0, errors.New("bundle exceeds 256 MiB limit")
+		return 0, bundleSpaceError(space)
 	}
 	if err = cmd.Wait(); err != nil {
 		return 0, fmt.Errorf("creating workspace bundle: %w", err)
 	}
 	return n, f.Sync()
+}
+
+// Called under the transfer lock. Count logical file lengths so sparse files
+// and interrupted uploads consume the same quota as completed bundles.
+func (s *Store) bundleSpace() (int64, error) {
+	parent := filepath.Join(s.transferRoot, "pending")
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return 0, err
+	}
+	remaining := maxBundle
+	for _, entry := range entries {
+		for _, name := range []string{"in.bundle", "out.bundle"} {
+			info, err := os.Stat(filepath.Join(parent, entry.Name(), name))
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return 0, err
+			}
+			remaining -= info.Size()
+			if remaining <= 0 {
+				return 0, nil
+			}
+		}
+	}
+	free, err := ownedAvailableBytes(parent)
+	if err != nil || free <= transferDiskReserve {
+		return 0, err
+	}
+	return int64(min(uint64(remaining), free-transferDiskReserve)), nil
+}
+
+func bundleSpaceError(available int64) error {
+	return fmt.Errorf("insufficient workspace transfer space (%d MiB available). Pending bundles share 2 GiB and require 64 MiB of free disk space", available>>20)
 }
 
 func checkBundleHead(file, commit string) error {
@@ -380,6 +427,13 @@ func (s *Store) WriteWorkspaceBundle(ctx context.Context, p methods.ACPNavWriteW
 			}
 		}
 		if end > info.Size() {
+			space, err := s.bundleSpace()
+			if err != nil {
+				return out, err
+			}
+			if end-info.Size() > space {
+				return out, bundleSpaceError(space)
+			}
 			if _, err = f.WriteAt(chunk[overlap:], p.Offset+overlap); err != nil {
 				return out, err
 			}

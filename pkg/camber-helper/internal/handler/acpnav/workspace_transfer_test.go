@@ -444,6 +444,32 @@ func TestWorkspaceTransferRejectsInvalidChunks(t *testing.T) {
 	require.NoError(t, write(uuid.NewString(), 0, "YQ=="))
 }
 
+func TestWorkspaceBundlesShareStagingSpace(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "nav.db"))
+	require.NoError(t, err)
+	defer store.Close()
+	id := uuid.NewString()
+	write := func(id string, offset int64) error {
+		_, err := store.WriteWorkspaceBundle(ctx, methods.ACPNavWriteWorkspaceBundleParams{RequestID: id, Offset: offset, Data: "YQ=="})
+		return err
+	}
+	require.NoError(t, write(id, 0))
+	file := filepath.Join(store.transferRoot, "pending", id, "in.bundle")
+	const oldLimit = 256 << 20
+	require.NoError(t, os.Truncate(file, oldLimit))
+	require.NoError(t, write(id, oldLimit))
+
+	other := uuid.NewString()
+	require.NoError(t, write(other, 0))
+	require.NoError(t, os.Truncate(file, maxBundle-1))
+	require.ErrorContains(t, write(other, 1), "insufficient workspace transfer space")
+	require.NoError(t, write(other, 0), "replaying a chunk needs no additional space")
+	_, err = store.ReleaseWorkspaceBundle(ctx, methods.ACPNavReleaseWorkspaceBundleParams{RequestID: id})
+	require.NoError(t, err)
+	require.NoError(t, write(other, 1))
+}
+
 func TestWorkspaceIndependentClones(t *testing.T) {
 	isolationEnv(t)
 	ctx := t.Context()
