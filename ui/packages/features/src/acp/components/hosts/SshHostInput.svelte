@@ -3,7 +3,7 @@
   import { tick } from "svelte";
   import { sshHostAddress, sshHostKey, type SshHostSuggestion } from "./remoteHosts";
 
-  // A free-form SSH destination plus an "Auto Fill from SSH Config" link that
+  // A free-form SSH destination plus an "Autofill" link beside it that
   // lists every ~/.ssh/config alias with the user, host and key OpenSSH
   // resolves it to. The list opens only from the link, never from typing.
   interface Props {
@@ -81,35 +81,36 @@
   }
 </script>
 
-<input
-  {id}
-  bind:this={input}
-  bind:value
-  aria-describedby={describedBy}
-  placeholder="user@hostname"
-  required
-  spellcheck="false"
-  autocorrect="off"
-  autocapitalize="off"
-  autocomplete="off"
-  data-initial-focus
-  class={[inputClass, "font-mono"]}
-/>
-{#if suggestions.length > 0}
-  <div class="relative">
+<div class="relative flex min-w-0 items-center gap-3">
+  <input
+    {id}
+    bind:this={input}
+    bind:value
+    aria-describedby={describedBy}
+    placeholder="user@hostname"
+    required
+    spellcheck="false"
+    autocorrect="off"
+    autocapitalize="off"
+    autocomplete="off"
+    data-initial-focus
+    class={[inputClass, "min-w-0 flex-1 font-mono"]}
+  />
+  {#if suggestions.length > 0}
     <button
       type="button"
       aria-haspopup="listbox"
+      title="Fill in a host from your SSH config"
       aria-controls={listId}
       aria-expanded={open}
-      class="text-psx-foreground-secondary hover:text-psx-foreground-primary outline-hidden focus-visible:outline-psx-focus -mx-0.5 flex cursor-default items-center gap-0.5 rounded-[4px] px-0.5 text-[12px]/[16px] focus-visible:outline-2"
+      class="text-psx-foreground-secondary hover:text-psx-foreground-primary outline-hidden focus-visible:outline-psx-focus -mx-0.5 flex shrink-0 cursor-default items-center gap-0.5 rounded-[4px] px-0.5 text-[12px]/[16px] focus-visible:outline-2"
       onmousedown={(event) => {
         // Let the click toggle the list instead of the list's blur closing it first.
         if (open) event.preventDefault();
       }}
       onclick={toggle}
     >
-      Auto Fill from SSH Config
+      Autofill
       <Icon name="chevron" size={12} aria-hidden="true" />
     </button>
     <ul
@@ -162,5 +163,5 @@
         </li>
       {/each}
     </ul>
-  </div>
-{/if}
+  {/if}
+</div>

@@ -386,9 +386,7 @@ describe("HostsView", () => {
     });
 
     async function openSshConfig() {
-      await fireEvent.click(
-        await screen.findByRole("button", { name: "Auto Fill from SSH Config" }),
-      );
+      await fireEvent.click(await screen.findByRole("button", { name: "Autofill" }));
       return screen.getByRole("listbox", { name: "SSH config hosts" });
     }
 
@@ -408,7 +406,7 @@ describe("HostsView", () => {
     it("never opens or filters the SSH config list from the field", async () => {
       render(HostsView, { api: fakeApi() });
       await addHost();
-      const toggle = await screen.findByRole("button", { name: "Auto Fill from SSH Config" });
+      const toggle = await screen.findByRole("button", { name: "Autofill" });
       const input = screen.getByLabelText("SSH host");
       expect(input).not.toHaveRole("combobox");
       await fireEvent.focus(input);
@@ -430,7 +428,7 @@ describe("HostsView", () => {
       const input = screen.getByLabelText("SSH host");
       expect(input).toHaveValue("server-dev");
       expect(input).toHaveFocus();
-      expect(screen.getByRole("button", { name: "Auto Fill from SSH Config" })).toHaveAttribute(
+      expect(screen.getByRole("button", { name: "Autofill" })).toHaveAttribute(
         "aria-expanded",
         "false",
       );
@@ -444,7 +442,7 @@ describe("HostsView", () => {
       await addHost();
       const list = await openSshConfig();
       await fireEvent.keyDown(list, { key: "Escape" });
-      expect(screen.getByRole("button", { name: "Auto Fill from SSH Config" })).toHaveAttribute(
+      expect(screen.getByRole("button", { name: "Autofill" })).toHaveAttribute(
         "aria-expanded",
         "false",
       );
