@@ -39,7 +39,7 @@ func (s *Service) createWorktree(ctx context.Context, a Args, g *glsp.Context) (
 	if err != nil {
 		return p, err
 	}
-	if err = runWorktreeScript(ctx, p.Path, settings.Settings.SetupScript); err != nil {
+	if err = remoteterminal.RunWorktreeScript(ctx, p.Path, settings.Settings.SetupScript); err != nil {
 		return p, err
 	}
 	return p, nil
@@ -56,38 +56,6 @@ func (s *Service) checkCreatedWorktree(ctx context.Context, path string, g *glsp
 		}
 	}
 	return ownedError("BUSY", "Worktree was removed before setup")
-}
-
-// runWorktreeScript uses the same login shell, environment, PTY, bounded
-// output and process cleanup as the helper's existing worktree terminal path.
-func runWorktreeScript(ctx context.Context, path, script string) error {
-	if strings.TrimSpace(script) == "" {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	manager := remoteterminal.NewManager(func(string, string, any) {})
-	defer manager.Close()
-	tab, err := manager.Create("control", methods.RemoteTerminalCreateParams{Cwd: path, Command: script})
-	if err != nil {
-		return err
-	}
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		result := manager.Attach("control", []methods.RemoteTerminalAttachSession{{TerminalID: tab.ID}})
-		if len(result) > 0 && result[0].ExitCode != nil {
-			if *result[0].ExitCode != 0 {
-				return pkgerrors.Errorf("worktree script failed in %s (exit %d): %s", path, *result[0].ExitCode, strings.TrimSpace(result[0].Data))
-			}
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return pkgerrors.WithStack(ctx.Err())
-		case <-ticker.C:
-		}
-	}
 }
 
 func (d *OwnedSessions) removeWorktree(ctx context.Context, a Args, g *glsp.Context) (any, error) {
@@ -111,7 +79,7 @@ func (d *OwnedSessions) removeWorktree(ctx context.Context, a Args, g *glsp.Cont
 		if err != nil {
 			return methods.ACPNavState{}, err
 		}
-		if err = runWorktreeScript(ctx, path, settings.Settings.TeardownScript); err != nil {
+		if err = remoteterminal.RunWorktreeScript(ctx, path, settings.Settings.TeardownScript); err != nil {
 			return methods.ACPNavState{}, err
 		}
 		return s.nav.RemoveWorktreeSafely(ctx, path, g)

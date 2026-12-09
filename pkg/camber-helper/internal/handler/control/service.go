@@ -22,6 +22,7 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteaccess"
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteterminal"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
@@ -627,7 +628,7 @@ func (d *OwnedSessions) create(ctx context.Context, a Args, caller string, mode 
 		}
 		settings, settingsErr := s.nav.GetProjectSettings(ctx, &methods.ACPNavGetProjectSettingsParams{Path: a.ProjectPath}, g)
 		if settingsErr == nil {
-			settingsErr = runWorktreeScript(ctx, v.Cwd, settings.Settings.SetupScript)
+			settingsErr = remoteterminal.RunWorktreeScript(ctx, v.Cwd, settings.Settings.SetupScript)
 		}
 		if settingsErr != nil {
 			return nil, s.abandonSpawn(ctx, &v, settingsErr, false, g)

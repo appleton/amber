@@ -98,6 +98,11 @@ func OpenOwnedPeer(ctx context.Context, path string) (*Store, error) {
 	if err := checkOwnedVersion(ctx, s.db); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
+	// The elected writer may still be an older binary. Install additive
+	// navigation migrations before this peer serves the new project queries.
+	if err := s.migrateNavigation(ctx); err != nil {
+		return nil, errors.Join(err, s.Close())
+	}
 	return s, nil
 }
 

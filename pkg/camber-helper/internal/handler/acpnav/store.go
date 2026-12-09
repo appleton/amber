@@ -43,10 +43,11 @@ const ideWorkspacePath = "IDE"
 var migrationsFS embed.FS
 
 type Store struct {
-	db         *sql.DB
-	snapshots  *sql.DB
-	worktreeMu sync.Mutex
-	repoLocks  sync.Map
+	transferRoot string
+	db           *sql.DB
+	snapshots    *sql.DB
+	worktreeMu   sync.Mutex
+	repoLocks    sync.Map
 	// runGit runs git with args. A non-nil env replaces any git config
 	// overrides inherited from the helper's environment and is appended to
 	// it (see runGitCommand).
@@ -108,12 +109,7 @@ func openNavDB(ctx context.Context, uri string) (*Store, error) {
 	}
 
 	migrationRegion := trace.StartRegion(ctx, "acpnav.migrations")
-	_, migrationErr := dbmigrate.Migrate(dbmigrate.Config{
-		DB:              db,
-		MigrationsFS:    migrationsFS,
-		MigrationsDir:   "migrations",
-		MigrationsTable: migrationsTable,
-	})
+	migrationErr := store.migrateNavigation(ctx)
 	migrationRegion.End()
 	if migrationErr != nil {
 		_ = store.Close()
@@ -131,6 +127,22 @@ func openNavDB(ctx context.Context, uri string) (*Store, error) {
 	return store, nil
 }
 
+// Serialize schema checks across desktop helpers, including peers of a writer
+// from an older release. SQLite locks individual migration statements, while
+// the migration runner also needs its version check and application serialized.
+func (s *Store) migrateNavigation(ctx context.Context) error {
+	dir, err := os.Open(filepath.Dir(s.transferRoot))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err = lockFileContext(ctx, dir); err != nil {
+		return err
+	}
+	_, err = dbmigrate.Migrate(dbmigrate.Config{DB: s.db, MigrationsFS: migrationsFS, MigrationsDir: "migrations", MigrationsTable: migrationsTable})
+	return err
+}
+
 // go-sqlite3 configures BEGIN per connection and ignores TxOptions.ReadOnly.
 func openNavStore(uri string) (*Store, error) {
 	db, err := sql.Open("sqlite3", uri+"&_txlock=immediate")
@@ -141,7 +153,11 @@ func openNavStore(uri string) (*Store, error) {
 	if err != nil {
 		return nil, stderrors.Join(err, db.Close())
 	}
-	return &Store{db: db, snapshots: snapshots, preparedWorktrees: map[string]struct{}{}, runGit: runGitCommand}, nil
+	u, err := url.Parse(uri)
+	if err != nil {
+		return nil, err
+	}
+	return &Store{transferRoot: u.Path + ".federation", db: db, snapshots: snapshots, preparedWorktrees: map[string]struct{}{}, runGit: runGitCommand}, nil
 }
 
 // runGitCommand runs git. With a nil env git inherits the helper's
@@ -566,10 +582,15 @@ func (s *Store) UpsertProject(ctx context.Context, p methods.ACPNavUpsertProject
 	if err := s.upsertProjectTx(ctx, tx, p, now); err != nil {
 		return methods.ACPNavProject{}, err
 	}
+	var projectID, workspaceID string
+	if err := tx.QueryRowContext(ctx, "SELECT project_id, workspace_id FROM nav_workspace_ids WHERE path=?", p.Path).Scan(&projectID, &workspaceID); err != nil {
+		return methods.ACPNavProject{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return methods.ACPNavProject{}, fmt.Errorf("committing project upsert: %w", err)
 	}
 	return methods.ACPNavProject{
+		ProjectID: projectID, WorkspaceID: workspaceID,
 		Path:         p.Path,
 		Name:         p.Name,
 		IsWorktree:   p.IsWorktree,
@@ -2137,8 +2158,8 @@ func (s *Store) listProjects(ctx context.Context) ([]methods.ACPNavProject, erro
 	// display_order (ascending). created_at DESC is a stable tiebreak so freshly
 	// inserted rows that briefly share an order still render newest-first.
 	rows, err := s.db.QueryContext(ctx, `
-SELECT path, name, nickname, is_worktree, parent_path, collapsed, display_order, created_at, updated_at, setup_script, teardown_script, user_prompt, icon_path, icon_data_url, icon_revision
-FROM projects
+SELECT ids.project_id, ids.workspace_id, path, name, nickname, is_worktree, parent_path, collapsed, display_order, created_at, updated_at, setup_script, teardown_script, user_prompt, icon_path, icon_data_url, icon_revision
+FROM projects JOIN nav_workspace_ids ids USING(path)
 ORDER BY
   is_worktree ASC,
   display_order ASC,
@@ -2158,6 +2179,7 @@ ORDER BY
 		var isWorktree, collapsed int
 		var parent sql.NullString
 		if err := rows.Scan(
+			&p.ProjectID, &p.WorkspaceID,
 			&p.Path,
 			&p.Name,
 			&p.Nickname,

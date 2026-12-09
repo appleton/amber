@@ -40,6 +40,8 @@ const (
 )
 
 type ACPNavProject struct {
+	ProjectID      string             `json:"projectId,omitempty"`
+	WorkspaceID    string             `json:"workspaceId,omitempty"`
 	Path           string             `json:"path"`
 	Name           string             `json:"name"`
 	Nickname       string             `json:"nickname,omitempty"`
@@ -416,4 +418,77 @@ type ACPNavDidChangeParams struct {
 
 func (p ACPNavDidChangeParams) MethodName() string {
 	return ACPNavDidChangeMethod
+}
+
+const ACPNavWorkspaceRevisionMethod = acpNavMethodPrefix + "workspaceRevision"
+
+type ACPNavWorkspaceRevisionParams struct {
+	WorkspaceID string `json:"workspaceId"`
+}
+type ACPNavWorkspaceRevisionOutput struct {
+	Branch string `json:"branch,omitempty"`
+	Commit string `json:"commit"`
+}
+
+const ACPNavWorkspaceBundleBaseMethod = acpNavMethodPrefix + "workspaceBundleBase"
+
+type ACPNavWorkspaceBundleBaseParams struct {
+	ProjectID string `json:"projectId"`
+}
+type ACPNavWorkspaceBundleBaseOutput struct {
+	Commit string `json:"commit,omitempty"`
+}
+
+const ACPNavExportWorkspaceMethod = acpNavMethodPrefix + "exportWorkspace"
+
+type ACPNavExportWorkspaceParams struct {
+	RequestID      string `json:"requestId"`
+	WorkspaceID    string `json:"workspaceId"`
+	BaseCommit     string `json:"baseCommit,omitempty"`
+	ExpectedCommit string `json:"expectedCommit,omitempty"`
+}
+type ACPNavExportWorkspaceOutput struct {
+	ProjectID   string `json:"projectId"`
+	Commit      string `json:"commit"`
+	ProjectName string `json:"projectName"`
+	Size        int64  `json:"size"`
+}
+
+const ACPNavReadWorkspaceBundleMethod = acpNavMethodPrefix + "readWorkspaceBundle"
+
+type ACPNavReadWorkspaceBundleParams struct {
+	RequestID string `json:"requestId"`
+	Offset    int64  `json:"offset"`
+}
+type ACPNavReadWorkspaceBundleOutput struct {
+	Data string `json:"data"`
+}
+
+const ACPNavWriteWorkspaceBundleMethod = acpNavMethodPrefix + "writeWorkspaceBundle"
+
+type ACPNavWriteWorkspaceBundleParams struct {
+	RequestID string `json:"requestId"`
+	Offset    int64  `json:"offset"`
+	Data      string `json:"data"`
+}
+type ACPNavWriteWorkspaceBundleOutput struct {
+	NextOffset int64 `json:"nextOffset"`
+}
+
+const ACPNavImportWorkspaceMethod = acpNavMethodPrefix + "importWorkspace"
+
+type ACPNavImportWorkspaceParams struct {
+	RequestID   string `json:"requestId"`
+	ProjectID   string `json:"projectId"`
+	Commit      string `json:"commit"`
+	ProjectName string `json:"projectName"`
+	Size        int64  `json:"size"`
+}
+
+const ACPNavReleaseWorkspaceBundleMethod = acpNavMethodPrefix + "releaseWorkspaceBundle"
+
+type ACPNavReleaseWorkspaceBundleParams struct {
+	RequestID string `json:"requestId"`
+}
+type ACPNavReleaseWorkspaceBundleOutput struct {
 }

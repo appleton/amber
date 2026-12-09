@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/tliron/glsp"
 
@@ -781,4 +782,60 @@ func (s *Server) DeleteConversation(ctx context.Context, req *methods.ACPNavDele
 		return methods.ACPNavState{}, err
 	}
 	return s.store.List(ctx)
+}
+
+func (s *Server) WorkspaceRevision(ctx context.Context, req *methods.ACPNavWorkspaceRevisionParams, gCtx *glsp.Context) (methods.ACPNavWorkspaceRevisionOutput, error) {
+	if s.store == nil {
+		return methods.ACPNavWorkspaceRevisionOutput{}, sql.ErrConnDone
+	}
+	return s.store.WorkspaceRevision(ctx, *req)
+}
+
+func (s *Server) WorkspaceBundleBase(ctx context.Context, req *methods.ACPNavWorkspaceBundleBaseParams, gCtx *glsp.Context) (methods.ACPNavWorkspaceBundleBaseOutput, error) {
+	if s.store == nil {
+		return methods.ACPNavWorkspaceBundleBaseOutput{}, sql.ErrConnDone
+	}
+	return s.store.WorkspaceBundleBase(ctx, *req)
+}
+
+func (s *Server) ExportWorkspace(ctx context.Context, req *methods.ACPNavExportWorkspaceParams, gCtx *glsp.Context) (methods.ACPNavExportWorkspaceOutput, error) {
+	if s.store == nil {
+		return methods.ACPNavExportWorkspaceOutput{}, sql.ErrConnDone
+	}
+	return s.store.ExportWorkspace(ctx, *req)
+}
+
+func (s *Server) ReadWorkspaceBundle(ctx context.Context, req *methods.ACPNavReadWorkspaceBundleParams, gCtx *glsp.Context) (methods.ACPNavReadWorkspaceBundleOutput, error) {
+	if s.store == nil {
+		return methods.ACPNavReadWorkspaceBundleOutput{}, sql.ErrConnDone
+	}
+	return s.store.ReadWorkspaceBundle(ctx, *req)
+}
+
+func (s *Server) WriteWorkspaceBundle(ctx context.Context, req *methods.ACPNavWriteWorkspaceBundleParams, gCtx *glsp.Context) (methods.ACPNavWriteWorkspaceBundleOutput, error) {
+	if s.store == nil {
+		return methods.ACPNavWriteWorkspaceBundleOutput{}, sql.ErrConnDone
+	}
+	return s.store.WriteWorkspaceBundle(ctx, *req)
+}
+
+func (s *Server) ImportWorkspace(ctx context.Context, req *methods.ACPNavImportWorkspaceParams, gCtx *glsp.Context) (methods.ACPNavProject, error) {
+	if s.store == nil {
+		return methods.ACPNavProject{}, sql.ErrConnDone
+	}
+	project, err := s.store.ImportWorkspace(ctx, *req)
+	if project.Path != "" {
+		s.notifyProjectsChanged()
+		notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		s.NotifyDidChange(notifyCtx, gCtx)
+	}
+	return project, err
+}
+
+func (s *Server) ReleaseWorkspaceBundle(ctx context.Context, req *methods.ACPNavReleaseWorkspaceBundleParams, gCtx *glsp.Context) (methods.ACPNavReleaseWorkspaceBundleOutput, error) {
+	if s.store == nil {
+		return methods.ACPNavReleaseWorkspaceBundleOutput{}, sql.ErrConnDone
+	}
+	return s.store.ReleaseWorkspaceBundle(ctx, *req)
 }

@@ -475,6 +475,19 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 		Description: "releases a name previously reserved by prepareWorktree",
 	}, handler.acpNavHandler.ReleasePreparedWorktree)
 
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavWorkspaceRevisionMethod, Description: "reads the branch and committed HEAD of a registered checkout"}, handler.acpNavHandler.WorkspaceRevision)
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavWorkspaceBundleBaseMethod, Description: "finds an available transfer base commit"}, handler.acpNavHandler.WorkspaceBundleBase)
+
+	registerExtensionMethodNoDeadline(handler, JSONRPCOperation{Method: methods.ACPNavExportWorkspaceMethod, Description: "exports the committed HEAD of a registered checkout"}, handler.acpNavHandler.ExportWorkspace)
+
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavReadWorkspaceBundleMethod, Description: "reads a chunk from a workspace bundle"}, handler.acpNavHandler.ReadWorkspaceBundle)
+
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavWriteWorkspaceBundleMethod, Description: "stores a chunk of an incoming workspace bundle"}, handler.acpNavHandler.WriteWorkspaceBundle)
+
+	registerExtensionMethodNoDeadline(handler, JSONRPCOperation{Method: methods.ACPNavImportWorkspaceMethod, Description: "creates a worktree from the transferred commit"}, handler.acpNavHandler.ImportWorkspace)
+
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavReleaseWorkspaceBundleMethod, Description: "releases temporary transfer data"}, handler.acpNavHandler.ReleaseWorkspaceBundle)
+
 	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.ACPNavCreateWorktreeMethod,
 		Description: "creates a git worktree for an ACP project and stores it locally",
