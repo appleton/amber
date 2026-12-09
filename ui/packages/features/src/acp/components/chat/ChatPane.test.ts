@@ -1816,45 +1816,43 @@ EOF
     await waitFor(() => expect(host.querySelector('[data-vkey="event-80"]')).not.toBeNull());
   });
   it("keeps following the tail when a pin's scroll event lands after more growth", async () => {
-    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
-    const events = Array.from({ length: 160 }, (_, i) => ({
-      eventKind: "user_message",
-      messageId: "m" + i,
-      content: [{ type: "text", text: "Row " + i }],
-    }));
-    const repo = makeSessionRepo({
-      events,
-      isPrompting: false,
-      sessionLoadState: { status: "success" },
-    });
-    Object.assign(repo.getSessionByConversationId(repo.conversationId), { appliedSeq: 10 });
-    const { container } = render(Harness, {
-      props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
-    });
-    const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
-    let scrollHeight = 32000;
-    Object.defineProperties(host, {
-      scrollHeight: { get: () => scrollHeight, configurable: true },
-      clientHeight: { value: 500, configurable: true },
-    });
-    await waitFor(() => expect(host.querySelector('[data-vkey="event-159"]')).toBeVisible());
-    await new Promise(requestAnimationFrame);
-    await new Promise(requestAnimationFrame);
-    host.scrollTop = 31500;
-    await fireEvent.scroll(host);
-    // The tail-anchored window reaches one row further up than a window
-    // computed from this scrollTop would.
-    await waitFor(() => expect(host.querySelector('[data-vkey="event-145"]')).not.toBeNull());
+    // Pinned at the bottom, the tail-anchored window reaches one row (event-145)
+    // further up than a window computed from scrollTop would.
+    const { host, setScrollHeight } = await renderPinnedLongTranscript();
 
     // A pin moved scrollTop down, but more rows grew the tail before its
     // scroll event arrived, so the event lands short of the new bottom.
-    scrollHeight = 32300;
+    setScrollHeight(32300);
     host.scrollTop = 31600;
     await fireEvent.scroll(host);
     await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);
     await tick();
     expect(host.querySelector('[data-vkey="event-145"]')).not.toBeNull();
+  });
+  it("returns to the tail window when a resize reaches the bottom without a scroll event", async () => {
+    const { host, setScrollHeight } = await renderPinnedLongTranscript();
+    host.scrollTop = 16000;
+    await fireEvent.scroll(host);
+    await waitFor(() => expect(host.querySelector('[data-vkey="event-145"]')).toBeNull());
+
+    // A pin puts the reader back at the (grown) bottom; no scroll event lands
+    // there, only the resize. A window computed from this scrollTop would
+    // start one row below the tail window, so event-145 tells them apart.
+    setScrollHeight(32100);
+    host.scrollTop = 31600;
+    for (const callback of resizeObserverCallbacks) callback([], {} as ResizeObserver);
+    await waitFor(() => expect(host.querySelector('[data-vkey="event-145"]')).not.toBeNull());
+  });
+  it("windows around the reader when a resize finds them past the overscan", async () => {
+    const { host } = await renderPinnedLongTranscript();
+    expect(host.querySelector('[data-vkey="event-130"]')).toBeNull();
+
+    // A pin paused by wheel intent over a nested scroller: the gap grows past
+    // the overscan, and no scroll event reports it.
+    host.scrollTop = 28000;
+    for (const callback of resizeObserverCallbacks) callback([], {} as ResizeObserver);
+    await waitFor(() => expect(host.querySelector('[data-vkey="event-130"]')).not.toBeNull());
   });
   it("captures the departure scroll when the destination already has a preview", async () => {
     appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
@@ -2954,6 +2952,42 @@ function retainPreview(
     ],
   });
   return identity;
+}
+
+/** A 160-row desktop transcript, revealed and pinned at its bottom (31500). */
+async function renderPinnedLongTranscript(): Promise<{
+  host: HTMLElement;
+  setScrollHeight: (value: number) => void;
+}> {
+  appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+  const events = Array.from({ length: 160 }, (_, i) => ({
+    eventKind: "user_message",
+    messageId: "m" + i,
+    content: [{ type: "text", text: "Row " + i }],
+  }));
+  const repo = makeSessionRepo({
+    events,
+    isPrompting: false,
+    sessionLoadState: { status: "success" },
+  });
+  Object.assign(repo.getSessionByConversationId(repo.conversationId), { appliedSeq: 10 });
+  const { container } = render(Harness, {
+    props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+  });
+  const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
+  let scrollHeight = 32000;
+  Object.defineProperties(host, {
+    scrollHeight: { get: () => scrollHeight, configurable: true },
+    clientHeight: { value: 500, configurable: true },
+  });
+  await waitFor(() => expect(host.querySelector('[data-vkey="event-159"]')).toBeVisible());
+  await new Promise(requestAnimationFrame);
+  await new Promise(requestAnimationFrame);
+  // jsdom's scrollTo does not move scrollTop; land the pin as a browser would.
+  host.scrollTop = 31500;
+  await fireEvent.scroll(host);
+  await waitFor(() => expect(host.querySelector('[data-vkey="event-145"]')).not.toBeNull());
+  return { host, setScrollHeight: (value) => (scrollHeight = value) };
 }
 
 function makeSessionRepo(overrides: Record<string, any> = {}): any {

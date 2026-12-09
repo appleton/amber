@@ -27,6 +27,7 @@
     type ViewportPreview,
   } from "../../owned/viewportPreview";
   import { ScrollManager } from "./ScrollManager";
+  import { OVERSCAN_PX } from "./threadVirtualization";
   import { cubicInOut } from "svelte/easing";
   import { slide } from "svelte/transition";
   import { Boundary } from "@camber/components/boundary";
@@ -1262,6 +1263,11 @@
       // A pin, or content shrinking up to the reader, can reach the bottom
       // without a scroll event at the bottom. Clear the flag in this frame.
       if (transcriptAtBottom(el)) transcriptLeftBottom = false;
+      // A pin paused by wheel intent over a nested scroller moves nothing, so
+      // no scroll event reports the gap. Past the overscan, a tail-anchored
+      // window would unmount the rows the reader is looking at.
+      else if (el.scrollHeight - el.scrollTop - el.clientHeight > OVERSCAN_PX)
+        transcriptLeftBottom = true;
       scheduleOverflowUpdate();
     });
     resizeObserver.observe(el);
