@@ -6,7 +6,6 @@
   import DesktopSettingsPanelFrame from "../settings/DesktopSettingsPanelFrame.svelte";
   import SettingsSection from "../settings/SettingsSection.svelte";
   import { catalogCardClass } from "../settings/catalogCardStyles";
-  import { primaryPillButtonClass, secondaryPillButtonClass } from "../settings/pillButtonStyles";
   import ConfirmationDialog from "../ui/ConfirmationDialog.svelte";
   import HostAppIcon from "./HostAppIcon.svelte";
   import HostDialog from "./HostDialog.svelte";
@@ -56,36 +55,10 @@
   const editingHost = $derived(hosts.find((host) => host.id === editingHostId));
 
   let adding = $state(false);
-  let addMode = $state<"ssh" | "code">("code");
-  let setupProgress = $state(false);
   let setupWizard = $state<HostSetupWizard>();
   // The SSH target whose running setup the user is being asked to stop.
   let confirmStopTarget = $state<string>();
-  const modeId = $props.id();
-  const addModes = [
-    {
-      mode: "ssh",
-      icon: "terminal",
-      label: "Set up over SSH",
-      description: "Install and pair Amber on a machine you can SSH into",
-    },
-    {
-      mode: "code",
-      icon: "key",
-      label: "Pair with a code",
-      description: "The host already runs Amber",
-    },
-  ] as const;
-  let enrolling = $state(false);
-  let enrolError = $state("");
-  let name = $state("");
-  let url = $state("");
-  let code = $state("");
-  let certificates = $state<FileList>();
 
-  const inputClass =
-    "border-psx-border bg-psx-input-background text-psx-foreground-primary outline-hidden placeholder:text-psx-foreground-tertiary focus:border-psx-focus w-full max-w-3xl rounded-[6px] border px-3 py-2 text-[13px]/[19px]";
-  const sectionTitleClass = "text-psx-foreground-primary text-[13px]/[18px] font-medium";
   // Grid cards share the Connectors catalog's blue hover.
   const cardClass = `${catalogCardClass} outline-hidden focus-visible:outline-psx-focus flex min-h-[58px] w-full min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 text-left focus-visible:outline-2`;
 
@@ -172,9 +145,6 @@
   }
 
   function openAdding() {
-    addMode = api.setup ? "ssh" : "code";
-    setupProgress = false;
-    enrolError = "";
     adding = true;
   }
 
@@ -182,35 +152,13 @@
   function requestCloseAdding() {
     const running = setupWizard?.runningTarget();
     if (running) confirmStopTarget = running;
-    else resetEnrolment();
+    else closeAdding();
   }
 
-  function resetEnrolment() {
+  function closeAdding() {
     confirmStopTarget = undefined;
     setupWizard?.stop();
     adding = false;
-    name = "";
-    url = "";
-    code = "";
-    certificates = undefined;
-    enrolError = "";
-  }
-
-  async function enroll() {
-    if (enrolling) return;
-    enrolling = true;
-    enrolError = "";
-    try {
-      const caPem = await certificates?.item(0)?.text();
-      const host = await api.enroll({ name, url, code, caPem });
-      resetEnrolment();
-      await reload();
-      await api.open(host.id);
-    } catch (cause) {
-      enrolError = extractErrorMessage(cause, "Could not add the host.");
-    } finally {
-      enrolling = false;
-    }
   }
 
   onMount(() => {
@@ -312,51 +260,13 @@
 
 {#if adding}
   <HostDialog title="Add Remote Host" dismissOnBackdrop={false} onClose={requestCloseAdding}>
-    {#if api.setup && !setupProgress}
-      <fieldset aria-label="Setup method" class="grid grid-cols-2 gap-2 px-3 pt-3">
-        {#each addModes as { mode, icon, label, description } (mode)}
-          <label
-            class={[
-              "focus-within:outline-psx-focus flex min-w-0 cursor-default items-start gap-2 rounded-lg border px-2.5 py-2.5 text-left focus-within:outline-2",
-              addMode === mode
-                ? "border-psx-focus bg-psx-chrome-hover"
-                : "border-psx-border bg-psx-panel hover:bg-psx-chrome-hover",
-            ]}
-          >
-            <input
-              type="radio"
-              class="sr-only"
-              name={modeId}
-              value={mode}
-              bind:group={addMode}
-              aria-labelledby="{modeId}-{mode}-label"
-              aria-describedby="{modeId}-{mode}-description"
-              disabled={enrolling}
-            />
-            <Icon name={icon} size={16} class="text-psx-icon self-start" aria-hidden="true" />
-            <span class="flex min-w-0 flex-col gap-0.5">
-              <span id="{modeId}-{mode}-label" class={sectionTitleClass}>{label}</span>
-              <span
-                id="{modeId}-{mode}-description"
-                class="text-psx-foreground-secondary text-[12px]/[16px]">{description}</span
-              >
-            </span>
-          </label>
-        {/each}
-      </fieldset>
-    {/if}
-    {#if api.setup && addMode === "ssh"}
-      <HostSetupWizard
-        bind:this={setupWizard}
-        setup={api.setup}
-        bind:progress={setupProgress}
-        onClose={requestCloseAdding}
-        onReady={reload}
-        onOpen={(host) => api.open(host.id)}
-      />
-    {:else}
-      {@render pairForm()}
-    {/if}
+    <HostSetupWizard
+      bind:this={setupWizard}
+      setup={api.setup}
+      onClose={requestCloseAdding}
+      onReady={reload}
+      onOpen={(host) => api.open(host.id)}
+    />
   </HostDialog>
   {#if confirmStopTarget}
     <ConfirmationDialog
@@ -366,94 +276,9 @@
       detail={confirmStopTarget}
       confirmLabel="Stop Setup"
       onCancel={() => (confirmStopTarget = undefined)}
-      onConfirm={resetEnrolment}
+      onConfirm={closeAdding}
     />
   {/if}
-  {#snippet pairForm()}
-    <form
-      class="flex min-w-0 flex-col gap-4 px-3 py-3"
-      aria-label="Add remote host"
-      onsubmit={(event) => {
-        event.preventDefault();
-        void enroll();
-      }}
-    >
-      <div class="flex flex-col gap-1.5">
-        <label for="remote-host-url" class={sectionTitleClass}> Server URL </label>
-        <input
-          id="remote-host-url"
-          data-initial-focus
-          bind:value={url}
-          type="url"
-          required
-          placeholder="https://machine.tailnet.ts.net:8737"
-          spellcheck="false"
-          autocapitalize="off"
-          disabled={enrolling}
-          class={[inputClass, "font-mono"]}
-        />
-      </div>
-      <div class="flex flex-col gap-1.5">
-        <label for="remote-host-name" class={sectionTitleClass}> Server name </label>
-        <input
-          id="remote-host-name"
-          bind:value={name}
-          required
-          maxlength="128"
-          disabled={enrolling}
-          class={inputClass}
-        />
-      </div>
-      <div class="flex flex-col gap-1.5">
-        <label for="remote-host-code" class={sectionTitleClass}> One-time code </label>
-        <input
-          id="remote-host-code"
-          bind:value={code}
-          type="password"
-          required
-          autocomplete="one-time-code"
-          disabled={enrolling}
-          class={[inputClass, "font-mono"]}
-        />
-      </div>
-      <div class="flex flex-col gap-1.5">
-        <details class="text-[13px]/[18px]">
-          <summary class="text-psx-foreground-secondary"> Private certificate authority </summary>
-          <label for="remote-host-ca" class={["mb-1 mt-2 block", sectionTitleClass]}>
-            Trusted CA certificate (PEM)
-          </label>
-          <input
-            id="remote-host-ca"
-            type="file"
-            accept=".crt,.pem"
-            bind:files={certificates}
-            disabled={enrolling}
-            class="text-psx-foreground-secondary text-[13px]/[18px]"
-          />
-        </details>
-      </div>
-      <div class="flex flex-col gap-1.5">
-        <div class="flex flex-wrap items-center justify-end gap-2">
-          {#if enrolError}
-            <p class="text-psx-error-foreground mr-auto text-[12px]/[16px]" role="alert">
-              {enrolError}
-            </p>
-          {/if}
-          <button
-            type="button"
-            class={secondaryPillButtonClass}
-            disabled={enrolling}
-            onclick={resetEnrolment}
-          >
-            Cancel
-          </button>
-          <button type="submit" class={primaryPillButtonClass} disabled={enrolling}>
-            Connect
-          </button>
-        </div>
-      </div>
-    </form>
-  {/snippet}
 {/if}
 
 <style lang="postcss">

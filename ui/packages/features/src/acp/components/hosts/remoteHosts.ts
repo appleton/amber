@@ -17,14 +17,6 @@ export interface RemoteHost {
   sshTarget?: string;
 }
 
-export interface RemoteHostEnrolment {
-  name: string;
-  url: string;
-  code: string;
-  /** PEM of a private certificate authority that signed the host's certificate. */
-  caPem?: string;
-}
-
 /** The user-editable parts of a host. URL and credentials are fixed at enrolment. */
 export interface RemoteHostSettings {
   name: string;
@@ -85,9 +77,8 @@ export interface RemoteHostsApi {
   open(id: string): Promise<void>;
   /** Removes the saved profile and its device credential. */
   forget(id: string): Promise<void>;
-  enroll(enrolment: RemoteHostEnrolment): Promise<RemoteHost>;
   update(id: string, settings: RemoteHostSettings): Promise<RemoteHost>;
-  setup?: RemoteHostSetupApi;
+  setup: RemoteHostSetupApi;
 }
 
 // Keep in sync with ICONS in the desktop app's src-tauri/src/remote/profiles.rs,

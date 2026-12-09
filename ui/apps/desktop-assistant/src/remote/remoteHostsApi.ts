@@ -11,8 +11,6 @@ export const tauriRemoteHostsApi: RemoteHostsApi = {
   list: () => invoke<RemoteHost[]>("list_remote_servers"),
   open: (id) => invoke("open_remote_server", { id }),
   forget: (id) => invoke("remove_remote_server", { id }),
-  enroll: ({ name, url, code, caPem }) =>
-    invoke<RemoteHost>("enroll_remote_server", { name, url, code, caPem }),
   update: (id, { name, icon, color }) =>
     invoke<RemoteHost>("update_remote_server", { id, name, icon, color }),
   setup: {

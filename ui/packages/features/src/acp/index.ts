@@ -103,7 +103,6 @@ export { default as AcpHandoffConfirmationProvider } from "./components/HandoffC
 export { default as AcpHostsView } from "./components/hosts/HostsView.svelte";
 export type {
   RemoteHost,
-  RemoteHostEnrolment,
   RemoteHostSettings,
   RemoteHostSetupApi,
   RemoteHostSetupEvent,

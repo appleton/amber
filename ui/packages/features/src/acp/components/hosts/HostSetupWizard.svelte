@@ -19,13 +19,14 @@
 
   interface Props {
     setup: RemoteHostSetupApi;
-    progress: boolean;
     onClose: () => void;
     onReady: () => void;
     onOpen: (host: RemoteHost) => Promise<void>;
   }
 
-  let { setup, progress = $bindable(), onClose, onReady, onOpen }: Props = $props();
+  let { setup, onClose, onReady, onOpen }: Props = $props();
+  // Whether an attempt has started; the form gives way to the step list.
+  let progress = $state(false);
   const steps = [
     ["connect", "Connect over SSH"],
     ["inspect", "Check the system"],
@@ -84,7 +85,6 @@
   let target = $state("");
   let name = $state("");
   let transport = $state<RemoteHostTransport>("tailscale");
-  let targetInput = $state<HTMLInputElement>();
   let heading = $state<HTMLElement>();
   let phase = $state<"running" | "fix" | "error" | "finished">("running");
   let updates = $state<Partial<Record<RemoteHostSetupStepId, StepEvent>>>({});
@@ -155,12 +155,6 @@
     void tick().then(() => heading?.focus());
   }
 
-  function back() {
-    progress = false;
-    announcement = "";
-    void tick().then(() => targetInput?.focus());
-  }
-
   /** The SSH target while a setup attempt is running, so closing can confirm first. */
   export function runningTarget(): string | undefined {
     return progress && phase === "running" ? target.trim() : undefined;
@@ -223,7 +217,6 @@
       <label for="{fieldId}-target" class={labelClass}>SSH host</label>
       <input
         id="{fieldId}-target"
-        bind:this={targetInput}
         bind:value={target}
         list="{fieldId}-hosts"
         aria-describedby="{fieldId}-hint"
@@ -424,15 +417,6 @@
       <p class="text-psx-error-foreground break-words text-[12px]/[16px]" role="alert">{error}</p>
     {/if}
     <div class="flex flex-wrap justify-end gap-2">
-      {#if phase !== "running"}
-        <button
-          type="button"
-          class={[secondaryPillButtonClass, "mr-auto cursor-default"]}
-          onclick={back}
-        >
-          Back
-        </button>
-      {/if}
       <button type="button" class={[secondaryPillButtonClass, "cursor-default"]} onclick={onClose}>
         Cancel
       </button>
