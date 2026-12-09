@@ -416,6 +416,10 @@ jobs:
       needs.web.result == 'success' &&
       (needs.plan.outputs.dry_run == 'true' || needs.helper.result == 'success')
     runs-on: macos-15
+    permissions:
+      actions: read
+      contents: read
+      packages: read
     environment:
       name: ${{ needs.plan.outputs.can_sign == 'true' && format('desktop-{0}-release', needs.plan.outputs.channel) || 'desktop-dry-run' }}
     outputs:
@@ -447,8 +451,8 @@ jobs:
           merge-multiple: true
 
       # Recovery can build a source commit whose verifier predates the release assets.
-      - name: Checkout helper release tooling
-        if: needs.plan.outputs.dry_run != 'true'
+      - name: Checkout release tooling
+        if: needs.plan.outputs.can_sign == 'true'
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           ref: ${{ github.sha }}
@@ -628,6 +632,22 @@ jobs:
         with:
           targets: aarch64-apple-darwin
 
+      - name: Identify compatible Rust dependencies
+        if: needs.plan.outputs.can_sign == 'true'
+        id: rust_cache
+        continue-on-error: true
+        working-directory: ui/apps/desktop-assistant/src-tauri
+        run: bash "$GITHUB_WORKSPACE/release-tools/scripts/desktop-release-rust-cache.sh" name
+
+      - name: Restore Rust dependencies from a trusted release
+        if: steps.rust_cache.outputs.name != ''
+        id: rust_restore
+        continue-on-error: true
+        working-directory: ui/apps/desktop-assistant/src-tauri
+        env:
+          CACHE_NAME: ${{ steps.rust_cache.outputs.name }}
+        run: bash "$GITHUB_WORKSPACE/release-tools/scripts/desktop-release-rust-cache.sh" restore
+
       - name: Stamp numeric app version
         shell: bash
         run: |
@@ -685,10 +705,7 @@ jobs:
           echo "${ASC_KEY_P8_B64}" | base64 --decode > "${key_path}"
           echo "APPLE_API_KEY_PATH=${key_path}" >> "$GITHUB_ENV"
 
-      # `--runner cargo` overrides the mbx runner from tauri.conf.json: mbx is
-      # not installed here on purpose. Per https://mr-boxington.jdx.dev/github-action,
-      # release artifacts must not be built from a shared build cache, and
-      # without one mbx buys nothing on an ephemeral runner.
+      # Cargo reuses release dependency intermediates from the verified producer.
       - name: Build signed and notarized app
         if: needs.plan.outputs.can_sign == 'true'
         env:
@@ -795,6 +812,24 @@ jobs:
             ${{ env.BUNDLE_DIR }}/macos/*.app.tar.gz.sig
             ${{ needs.plan.outputs.dry_run == 'true' && format('{0}/macos/*.app', env.BUNDLE_DIR) || '' }}
           compression-level: ${{ needs.plan.outputs.dry_run == 'true' && 6 || 0 }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Pack compiled Rust dependencies
+        if: needs.plan.outputs.dry_run != 'true' && steps.rust_cache.outputs.name != '' && steps.rust_restore.outputs.hit != 'true'
+        id: rust_pack
+        continue-on-error: true
+        working-directory: ui/apps/desktop-assistant/src-tauri
+        run: bash "$GITHUB_WORKSPACE/release-tools/scripts/desktop-release-rust-cache.sh" pack
+
+      - name: Save Rust dependencies for future releases
+        if: steps.rust_pack.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.rust_cache.outputs.name }}
+          path: ${{ runner.temp }}/rust-dependencies.tar.zst
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 

@@ -41,9 +41,11 @@ To build without it, pass the runner explicitly:
 pnpm -F @camber/desktop-assistant tauri build --runner cargo
 ```
 
-CI release builds do this on purpose — published artifacts must not come out
-of a shared cache. Direct `cargo` commands against `src-tauri/Cargo.toml`
-still work; they just skip the cache unless you prefix them with `mbx`.
+Signed CI builds use Cargo directly. They can restore compiled dependencies
+from a successful mainline desktop release with a matching Cargo manifest,
+lockfile, toolchain and runner image. Each release rebuilds the desktop crate
+with its stamped version and web assets before signing. A cache miss builds
+from source.
 
 `download:binaries` installs the highest published `helper/v*` runtime on a
 fresh checkout and then reuses its local `.version` stamps without a GitHub API
