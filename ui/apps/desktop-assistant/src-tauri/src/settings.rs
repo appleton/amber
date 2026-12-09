@@ -101,7 +101,7 @@ static CODE_FONT_FAMILIES: OnceLock<Vec<String>> = OnceLock::new();
 // falling back to the default, so the UI is never gated on helper readiness.
 const FILE_OPENER_HELPER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 // The user's preferred file opener is no longer stored here; it lives in the
-// ACP database owned by camber-helper (see resolve_file_opener_id). A legacy
+// ACP database owned by amber-helper (see resolve_file_opener_id). A legacy
 // `fileOpenerId` key may still exist in older settings.json files and is
 // migrated on first read, then ignored.
 #[derive(Debug, Clone, Deserialize, Serialize)]

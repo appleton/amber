@@ -96,7 +96,7 @@ enum CLIError: Error, LocalizedError {
 
 enum UsageText {
     static let text = """
-    Usage: camber-mlx-sidecar --host 127.0.0.1 --port 12345 --models-dir ~/MLXModels [--default-model <owner>/<name>] --api-key TOKEN
+    Usage: amber-mlx-sidecar --host 127.0.0.1 --port 12345 --models-dir ~/MLXModels [--default-model <owner>/<name>] --api-key TOKEN
 
     Serves a local OpenAI-compatible MLX/vMLX endpoint for Amber ACP standalone mode.
     """
@@ -108,7 +108,7 @@ func startStdinLifetimeMonitorIfRequested() {
     }
     Thread.detachNewThread {
         _ = FileHandle.standardInput.readDataToEndOfFile()
-        fputs("camber-mlx-sidecar: stdin closed; exiting\n", stderr)
+        fputs("amber-mlx-sidecar: stdin closed; exiting\n", stderr)
         fflush(stderr)
         exit(0)
     }
@@ -141,6 +141,6 @@ do {
     print(UsageText.text)
     exit(0)
 } catch {
-    fputs("camber-mlx-sidecar: \(error.localizedDescription)\n", stderr)
+    fputs("amber-mlx-sidecar: \(error.localizedDescription)\n", stderr)
     exit(1)
 }

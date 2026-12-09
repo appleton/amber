@@ -54,10 +54,10 @@ func (h *CamberHandler) workspaceFolderPaths() []string {
 	return workspacePaths
 }
 
-// skillRoots lists the shared ~/.agents root (where `camber skill setup`
+// skillRoots lists the shared ~/.agents root (where `amber skill setup`
 // installs by default) and Claude-compatible roots alongside camber ones because the
 // assistant ships Claude agents whose skills live under `.claude`. Within each
-// level the Claude root comes first so a camber skill wins a name collision,
+// level the Claude root comes first so a amber skill wins a name collision,
 // and user roots come before workspace roots so workspace skills win overall.
 func skillRoots(homeDir, configDir string, workspacePaths []string) []skillRoot {
 	roots := make([]skillRoot, 0, 3*len(workspacePaths)+4)

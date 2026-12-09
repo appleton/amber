@@ -30,8 +30,8 @@ use tauri_plugin_shell::{
     ShellExt,
 };
 
-const HELPER_SIDECAR: &str = "camber-helper";
-const MLX_SIDECAR: &str = "camber-mlx-sidecar";
+const HELPER_SIDECAR: &str = "amber-helper";
+const MLX_SIDECAR: &str = "amber-mlx-sidecar";
 const MLX_SIDECAR_ENV: &str = "CAMBER_MLX_SIDECAR";
 const MLX_SIDECAR_DISABLE_DEV_BUILD_ENV: &str = "CAMBER_MLX_SIDECAR_DISABLE_DEV_BUILD";
 const REPO_ROOT_FROM_CARGO_MANIFEST_DIR: usize = 4;
@@ -223,7 +223,7 @@ impl HelperState {
                 let mut inner = self.inner.lock().await;
                 if inner.ready {
                     return inner.helper.clone().ok_or_else(|| {
-                        HelperJsonRpcError::transport("camber-helper is not running")
+                        HelperJsonRpcError::transport("amber-helper is not running")
                     });
                 }
                 if let Some(error) = &inner.startup_error {
@@ -240,7 +240,7 @@ impl HelperState {
                 Some(Err(error)) => return Err(error),
                 None => {
                     return Err(HelperJsonRpcError::transport(
-                        "camber-helper readiness wait failed",
+                        "amber-helper readiness wait failed",
                     ))
                 }
             }
@@ -256,9 +256,7 @@ impl HelperState {
             return Err(error.clone());
         }
 
-        Err(HelperJsonRpcError::transport(
-            "camber-helper is not running",
-        ))
+        Err(HelperJsonRpcError::transport("amber-helper is not running"))
     }
 
     async fn mark_notification_bridge_ready(&self) {
@@ -299,7 +297,7 @@ pub fn start_on_setup(app: &mut App) {
     async_runtime::spawn(async move {
         crate::startup_timing::mark("native.helperSpawnBegin");
         if let Err(err) = start_helper(&app_handle, state).await {
-            eprintln!("failed to start camber-helper: {err}");
+            eprintln!("failed to start amber-helper: {err}");
         }
     });
 }
@@ -526,7 +524,7 @@ pub(crate) async fn send_helper_request(
 #[tauri::command]
 pub async fn restart_helper(app_handle: AppHandle) -> Result<(), HelperJsonRpcError> {
     let state = app_handle.state::<HelperState>().inner().clone();
-    append_helper_log(&app_handle, "\n--- restarting camber-helper ---\n");
+    append_helper_log(&app_handle, "\n--- restarting amber-helper ---\n");
     state.shutdown().await;
     start_helper_with_options(&app_handle, state, None).await
 }
@@ -540,7 +538,7 @@ pub async fn restart_helper_debug(
     let state = app_handle.state::<HelperState>().inner().clone();
     append_helper_log(
         &app_handle,
-        &format!("\n--- restarting camber-helper under Delve on port {port} ---\n"),
+        &format!("\n--- restarting amber-helper under Delve on port {port} ---\n"),
     );
     state.shutdown().await;
     start_helper_with_options(
@@ -594,7 +592,7 @@ pub fn open_helper_logs(app_handle: &AppHandle) -> Result<(), String> {
         fs::create_dir_all(parent).map_err(|err| err.to_string())?;
     }
     if !path.exists() {
-        fs::write(&path, "camber-helper log is empty.\n").map_err(|err| err.to_string())?;
+        fs::write(&path, "amber-helper log is empty.\n").map_err(|err| err.to_string())?;
     }
     tauri_plugin_opener::open_path(path, None::<&str>).map_err(|err| err.to_string())
 }
@@ -634,14 +632,14 @@ async fn start_helper_with_options(
         Ok(helper) => {
             state.set_starting(helper.clone()).await;
             if let Err(err) = helper.initialize().await {
-                let message = format!("failed to initialize camber-helper: {err}");
+                let message = format!("failed to initialize amber-helper: {err}");
                 eprintln!("{message}");
                 append_helper_log(app_handle, &format!("{message}\n"));
                 state.mark_error(err.clone()).await;
                 helper.shutdown().await;
                 Err(err)
             } else {
-                append_helper_log(app_handle, "--- camber-helper started ---\n");
+                append_helper_log(app_handle, "--- amber-helper started ---\n");
                 state.mark_ready().await;
                 crate::startup_timing::mark("native.helperReady");
                 Ok(())
@@ -650,7 +648,7 @@ async fn start_helper_with_options(
         Err(err) => {
             append_helper_log(
                 app_handle,
-                &format!("failed to start camber-helper: {err}\n"),
+                &format!("failed to start amber-helper: {err}\n"),
             );
             state
                 .mark_error(HelperJsonRpcError::transport(err.clone()))
@@ -691,7 +689,7 @@ impl HelperCommandSpec {
 
         Self {
             program: "go".to_string(),
-            args: ["run", "-tags=fts5", "./cmd/camber-helper/..."]
+            args: ["run", "-tags=fts5", "./cmd/amber-helper/..."]
                 .into_iter()
                 .map(str::to_string)
                 .collect(),
@@ -791,8 +789,8 @@ impl HelperCommandSpec {
                 "--api-version=2".to_string(),
                 "--accept-multiclient".to_string(),
                 "--build-flags=-tags=fts5".to_string(),
-                format!("--log-dest=/tmp/camber-helper-dlv-{}.log", debug.port),
-                "./cmd/camber-helper".to_string(),
+                format!("--log-dest=/tmp/amber-helper-dlv-{}.log", debug.port),
+                "./cmd/amber-helper".to_string(),
                 "--".to_string(),
                 "--stdin".to_string(),
             ]
@@ -918,7 +916,7 @@ fn prune_helper_session_logs(dir: &Path, keep: usize) {
     for path in &sessions[..excess] {
         if let Err(err) = fs::remove_file(path) {
             eprintln!(
-                "failed to remove old camber-helper log {}: {err}",
+                "failed to remove old amber-helper log {}: {err}",
                 path.display()
             );
         }
@@ -927,22 +925,22 @@ fn prune_helper_session_logs(dir: &Path, keep: usize) {
 
 fn append_helper_log(app_handle: &AppHandle, message: &str) {
     let Ok(path) = helper_log_path(app_handle) else {
-        eprintln!("failed to resolve camber-helper log path");
+        eprintln!("failed to resolve amber-helper log path");
         return;
     };
     if let Some(parent) = path.parent() {
         if let Err(err) = fs::create_dir_all(parent) {
-            eprintln!("failed to create camber-helper log directory: {err}");
+            eprintln!("failed to create amber-helper log directory: {err}");
             return;
         }
     }
     match OpenOptions::new().create(true).append(true).open(&path) {
         Ok(mut file) => {
             if let Err(err) = file.write_all(message.as_bytes()) {
-                eprintln!("failed to write camber-helper log: {err}");
+                eprintln!("failed to write amber-helper log: {err}");
             }
         }
-        Err(err) => eprintln!("failed to open camber-helper log: {err}"),
+        Err(err) => eprintln!("failed to open amber-helper log: {err}"),
     }
 }
 
@@ -1337,7 +1335,7 @@ impl HelperProcess {
 
         let message = rx.recv().await.ok_or_else(|| {
             HelperJsonRpcError::transport(format!(
-                "camber-helper closed before responding to {method}"
+                "amber-helper closed before responding to {method}"
             ))
         })?;
         if let Some(error) = message.get("error") {
@@ -1399,7 +1397,7 @@ impl HelperProcess {
         let mut child = self.child.lock().await;
         let child = child
             .as_mut()
-            .ok_or_else(|| HelperJsonRpcError::transport("camber-helper is not running"))?;
+            .ok_or_else(|| HelperJsonRpcError::transport("amber-helper is not running"))?;
         child
             .write(&frame)
             .map_err(|err| HelperJsonRpcError::transport(err.to_string()))
@@ -1502,7 +1500,7 @@ impl HelperProcess {
         };
 
         if let Err(err) = response_result {
-            eprintln!("failed to respond to camber-helper request {method}: {err}");
+            eprintln!("failed to respond to amber-helper request {method}: {err}");
         }
     }
 
@@ -1525,7 +1523,7 @@ impl HelperProcess {
                 .await
                 .is_err()
             {
-                eprintln!("failed to queue camber-helper notification {method}");
+                eprintln!("failed to queue amber-helper notification {method}");
             } else {
                 self.notifications_enqueued.fetch_add(1, Ordering::Release);
             }
@@ -1638,7 +1636,7 @@ async fn forward_helper_notifications(
             ) {
                 state.notification_acks.lock().await.remove(&batch_id);
                 eprintln!(
-                    "failed to forward camber-helper notification batch {batch_id}; retrying: {err}"
+                    "failed to forward amber-helper notification batch {batch_id}; retrying: {err}"
                 );
                 tokio::time::sleep(HELPER_NOTIFICATION_RETRY_DELAY).await;
                 continue;
@@ -1657,7 +1655,7 @@ async fn forward_helper_notifications(
                         break;
                     }
                     eprintln!(
-                        "camber-helper notification batch {batch_id} applied {applied}/{notification_count}; retrying the remaining {} notifications",
+                        "amber-helper notification batch {batch_id} applied {applied}/{notification_count}; retrying the remaining {} notifications",
                         notifications.len()
                     );
                     // The payload changes after a partial result, so use a new
@@ -1668,7 +1666,7 @@ async fn forward_helper_notifications(
                 Ok(None) | Err(_) => {
                     state.notification_acks.lock().await.remove(&batch_id);
                     eprintln!(
-                        "camber-helper notification batch {batch_id} was not acknowledged ({notification_count} notifications, {bytes} bytes); retrying"
+                        "amber-helper notification batch {batch_id} was not acknowledged ({notification_count} notifications, {bytes} bytes); retrying"
                     );
                     tokio::time::sleep(HELPER_NOTIFICATION_RETRY_DELAY).await;
                 }
@@ -1773,22 +1771,22 @@ async fn read_events(helper: Arc<HelperProcess>, mut rx: async_runtime::Receiver
                     }
                 }
                 Err(err) => {
-                    eprintln!("failed to parse camber-helper LSP message: {err}");
+                    eprintln!("failed to parse amber-helper LSP message: {err}");
                     framer.clear();
                 }
             },
             CommandEvent::Stderr(bytes) => {
-                let message = format!("camber-helper: {}", String::from_utf8_lossy(&bytes));
+                let message = format!("amber-helper: {}", String::from_utf8_lossy(&bytes));
                 eprint!("{message}");
                 append_helper_log(&helper.app_handle, &message);
             }
             CommandEvent::Error(err) => {
-                let message = format!("camber-helper process error: {err}\n");
+                let message = format!("amber-helper process error: {err}\n");
                 eprint!("{message}");
                 append_helper_log(&helper.app_handle, &message);
             }
             CommandEvent::Terminated(payload) => {
-                let message = format!("camber-helper terminated: {payload:?}\n");
+                let message = format!("amber-helper terminated: {payload:?}\n");
                 eprint!("{message}");
                 append_helper_log(&helper.app_handle, &message);
                 break;
@@ -1925,7 +1923,7 @@ mod tests {
         assert_eq!(spec.program, "go");
         assert_eq!(
             spec.args,
-            vec!["run", "-tags=fts5", "./cmd/camber-helper/..."]
+            vec!["run", "-tags=fts5", "./cmd/amber-helper/..."]
         );
         assert_eq!(spec.cwd, Some(PathBuf::from("/repo")));
         assert!(!spec.sidecar);
@@ -1976,7 +1974,7 @@ mod tests {
         let manifest_dir = Path::new("/repo/ui/apps/desktop-assistant/src-tauri");
         let sidecar = manifest_dir
             .join("binaries")
-            .join("camber-mlx-sidecar-aarch64-apple-darwin");
+            .join("amber-mlx-sidecar-aarch64-apple-darwin");
 
         let env = HelperCommandSpec::local_inference_dev_env_with(
             manifest_dir,
@@ -2009,7 +2007,7 @@ mod tests {
             Some("aarch64-apple-darwin"),
             |name| {
                 if name == MLX_SIDECAR_ENV {
-                    Some("/custom/camber-mlx-sidecar".to_string())
+                    Some("/custom/amber-mlx-sidecar".to_string())
                 } else {
                     None
                 }
@@ -2048,8 +2046,8 @@ mod tests {
                 "--api-version=2",
                 "--accept-multiclient",
                 "--build-flags=-tags=fts5",
-                "--log-dest=/tmp/camber-helper-dlv-21375.log",
-                "./cmd/camber-helper",
+                "--log-dest=/tmp/amber-helper-dlv-21375.log",
+                "./cmd/amber-helper",
                 "--",
                 "--stdin"
             ]
@@ -2075,7 +2073,7 @@ mod tests {
     fn production_command_uses_sidecar() {
         let spec = HelperCommandSpec::production();
 
-        assert_eq!(spec.program, "camber-helper");
+        assert_eq!(spec.program, "amber-helper");
         assert!(spec.args.is_empty());
         assert_eq!(spec.cwd, None);
         assert!(spec.sidecar);
@@ -2541,7 +2539,7 @@ mod tests {
 
     fn temp_log_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "camber-helper-log-prune-{label}-{}-{}",
+            "amber-helper-log-prune-{label}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

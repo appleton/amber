@@ -7,7 +7,7 @@ CA. Verify the certificate chain and hostname on every connection. A native
 transport may omit Origin. Browser Origin must match the server. Keep the cookie
 jar private to the profile and send credentials only to the enrolled origin.
 
-1. On the server run `camber-helper daemon code`. Within five minutes POST
+1. On the server run `amber-helper daemon code`. Within five minutes POST
    `/api/enroll` with JSON `{"code":"…","deviceName":"Andy's Mac"}`.
    HTTP 200 returns `{"deviceId":"…","deviceToken":"…"}`. Save the token in
    the viewing Mac's credential store. Each code works once. New issuance
@@ -42,7 +42,7 @@ require valid credentials (401). Ticket fetch during store unavailability
 returns 503. An incompatible upgrade returns 426. RPC errors retain code,
 message and structured data.reason where supplied. Unknown or forbidden
 methods return -32601 and malformed params return -32602. Device revocation
-through `camber-helper daemon revoke DEVICE_ID` invalidates the credential,
+through `amber-helper daemon revoke DEVICE_ID` invalidates the credential,
 sessions and outstanding tickets and closes live sockets.
 
 GET or HEAD `/api/file?path=<percent-encoded-absolute-server-path>` uses the

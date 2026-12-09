@@ -46,7 +46,7 @@ describe("ConversationRowPopoverContent", () => {
   });
 
   it("breaks long edited file names", async () => {
-    const fileName = "camber-whisper-server-aarch64-apple-darwin";
+    const fileName = "amber-whisper-server-aarch64-apple-darwin";
 
     render(ConversationRowPopoverContent, {
       props: {

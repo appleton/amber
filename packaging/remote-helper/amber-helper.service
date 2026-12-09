@@ -3,7 +3,7 @@ Description=Amber headless conversation helper
 After=network-online.target
 
 [Service]
-ExecStart=%h/.local/bin/camber-helper daemon
+ExecStart=%h/.local/bin/amber-helper daemon
 Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
 UMask=0077
 Restart=on-failure

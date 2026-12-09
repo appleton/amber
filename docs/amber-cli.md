@@ -26,7 +26,7 @@ amber instances list --json
 For a source build, from the repository root run:
 
 ```sh
-go build -o "$PWD/amber" ./cmd/camber
+go build -o "$PWD/amber" ./cmd/amber
 ./amber status --json
 ```
 
@@ -34,10 +34,6 @@ The desktop development build also compiles a host CLI when it downloads its
 bundled binaries. You can build just that executable with
 `pnpm -F @camber/desktop-assistant build:cli`; it appears under
 `ui/apps/desktop-assistant/src-tauri/binaries/amber` on the host platform.
-
-The bundle also includes the legacy `camber` executable for existing scripts
-and agent skills. Install that command from `Amber.app/Contents/MacOS/camber`
-if you use those integrations.
 
 ## Agent skill
 
@@ -52,8 +48,11 @@ amber skill show
 
 Use `--agent shared` for `.agents/skills`, `--agent claude` for
 `.claude/skills`, or `--scope project` to install under the current project.
-`amber skill setup --directory PATH` selects an exact skill directory. Setup
-will not replace an existing user-owned skill file.
+The skill is installed as `amber/SKILL.md` in the selected skills directory.
+If you installed the previous CLI-managed skill, remove it with
+`amber skill remove --directory PATH`, where `PATH` is the previous skill directory.
+`amber skill setup --directory PATH` selects an exact skill directory and preserves
+existing user-owned skill files.
 
 ## Sandboxed agents
 

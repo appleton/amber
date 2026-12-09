@@ -10,7 +10,7 @@ import (
 // logLevel is shared across the process to allow dynamic log level changes
 var logLevel = new(slog.LevelVar)
 
-// Init initializes the default slog logger for camber-helper.
+// Init initializes the default slog logger for amber-helper.
 func Init() {
 	handler := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
 		Level: logLevel,

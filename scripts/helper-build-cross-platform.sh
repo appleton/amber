@@ -240,10 +240,10 @@ EOF
 show_usage() {
     echo "Usage: $0 [OPTIONS] <tool> <platform|all>"
     echo ""
-    echo "Build camber-helper for different platforms"
+    echo "Build amber-helper for different platforms"
     echo ""
     echo "Tools:"
-    echo "  camber-helper"
+    echo "  amber-helper"
     echo ""
     echo "Platforms:"
     for platform in "${ALL_PLATFORMS[@]}"; do
@@ -256,9 +256,9 @@ show_usage() {
     echo "  --help       - Show this help message"
     echo ""
     echo "Examples:"
-    echo "  $0 camber-helper darwin/arm64"
-    echo "  $0 camber-helper all"
-    echo "  $0 --clean camber-helper darwin/arm64"
+    echo "  $0 amber-helper darwin/arm64"
+    echo "  $0 amber-helper all"
+    echo "  $0 --clean amber-helper darwin/arm64"
     echo ""
     echo "Environment variables:"
     echo "  TAG          - Version tag (default: dev-TIMESTAMP)"
@@ -281,7 +281,7 @@ while [[ $# -gt 0 ]]; do
             show_usage
             exit 0
             ;;
-        camber-helper)
+        amber-helper)
             if [[ -n "$TOOL" ]]; then
                 echo "Error: Tool already specified as '$TOOL'" >&2
                 echo "Cannot specify multiple tools in one invocation" >&2

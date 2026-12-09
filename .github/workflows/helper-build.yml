@@ -54,8 +54,8 @@ jobs:
     if: github.event_name != 'pull_request' || inputs.ref != '' || inputs.tag != '' || inputs.version != ''
     uses: ./.github/workflows/reusable-bazel-build.yml
     with:
-      bazel_target: //cmd/camber-helper:camber-helper
-      binary_name: camber-helper
+      bazel_target: //cmd/amber-helper:amber-helper
+      binary_name: amber-helper
       tag: ${{ inputs.tag || github.ref_name }}
       version: ${{ inputs.version }}
       tag_prefix: helper/
@@ -84,15 +84,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmd/camber-mlx-sidecar/scripts/build.sh dist >/dev/null
-          mv dist/camber-mlx-sidecar dist/camber-mlx-sidecar-darwin-arm64
-          chmod u+w dist/camber-mlx-sidecar-darwin-arm64
+          cmd/amber-mlx-sidecar/scripts/build.sh dist >/dev/null
+          mv dist/amber-mlx-sidecar dist/amber-mlx-sidecar-darwin-arm64
+          chmod u+w dist/amber-mlx-sidecar-darwin-arm64
 
       - name: Sign macOS sidecar
         if: inputs.sign
         uses: ./.github/actions/sign-darwin-binary
         with:
-          BINARY_PATH: dist/camber-mlx-sidecar-darwin-arm64
+          BINARY_PATH: dist/amber-mlx-sidecar-darwin-arm64
           ASC_ISSUER_ID: ${{ vars.APPLE_API_ISSUER }}
           ASC_KEY_ID: ${{ vars.APPLE_API_KEY }}
           MACOS_DEVID_P12_B64: ${{ secrets.MACOS_DEVID_P12_B64 }}
@@ -104,16 +104,16 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          tar -czf camber-mlx-sidecar-darwin-arm64.tar.gz camber-mlx-sidecar-darwin-arm64 default.metallib mlx.metallib
-          shasum -a 256 camber-mlx-sidecar-darwin-arm64.tar.gz > camber-mlx-sidecar-darwin-arm64.checksum
+          tar -czf amber-mlx-sidecar-darwin-arm64.tar.gz amber-mlx-sidecar-darwin-arm64 default.metallib mlx.metallib
+          shasum -a 256 amber-mlx-sidecar-darwin-arm64.tar.gz > amber-mlx-sidecar-darwin-arm64.checksum
 
       - name: Upload MLX sidecar artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: artifact-camber-mlx-sidecar-darwin-arm64
+          name: artifact-amber-mlx-sidecar-darwin-arm64
           path: |
-            dist/camber-mlx-sidecar-darwin-arm64.tar.gz
-            dist/camber-mlx-sidecar-darwin-arm64.checksum
+            dist/amber-mlx-sidecar-darwin-arm64.tar.gz
+            dist/amber-mlx-sidecar-darwin-arm64.checksum
           retention-days: 7
 
   macos-cli:
@@ -124,7 +124,7 @@ jobs:
         arch: [amd64, arm64]
     env:
       GOARCH: ${{ matrix.arch }}
-      BINARY: camber-cli-darwin-${{ matrix.arch }}
+      BINARY: amber-cli-darwin-${{ matrix.arch }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -139,7 +139,7 @@ jobs:
         env:
           CGO_ENABLED: "0"
           GOOS: darwin
-        run: go build -trimpath -ldflags '-s -w' -o "dist/$BINARY" ./cmd/camber
+        run: go build -trimpath -ldflags '-s -w' -o "dist/$BINARY" ./cmd/amber
 
       - name: Sign and notarize macOS CLI
         if: inputs.sign
@@ -208,14 +208,14 @@ jobs:
             -DWHISPER_BUILD_EXAMPLES=ON
           cmake --build whisper.cpp/build --config Release -j 4 --target whisper-server
           mkdir -p dist
-          cp whisper.cpp/build/bin/whisper-server dist/camber-whisper-server-darwin-arm64
-          chmod u+w dist/camber-whisper-server-darwin-arm64
+          cp whisper.cpp/build/bin/whisper-server dist/amber-whisper-server-darwin-arm64
+          chmod u+w dist/amber-whisper-server-darwin-arm64
 
       - name: Sign macOS whisper-server
         if: inputs.sign
         uses: ./.github/actions/sign-darwin-binary
         with:
-          BINARY_PATH: dist/camber-whisper-server-darwin-arm64
+          BINARY_PATH: dist/amber-whisper-server-darwin-arm64
           ASC_ISSUER_ID: ${{ vars.APPLE_API_ISSUER }}
           ASC_KEY_ID: ${{ vars.APPLE_API_KEY }}
           MACOS_DEVID_P12_B64: ${{ secrets.MACOS_DEVID_P12_B64 }}
@@ -227,16 +227,16 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          tar -czf camber-whisper-server-darwin-arm64.tar.gz camber-whisper-server-darwin-arm64
-          shasum -a 256 camber-whisper-server-darwin-arm64.tar.gz > camber-whisper-server-darwin-arm64.checksum
+          tar -czf amber-whisper-server-darwin-arm64.tar.gz amber-whisper-server-darwin-arm64
+          shasum -a 256 amber-whisper-server-darwin-arm64.tar.gz > amber-whisper-server-darwin-arm64.checksum
 
       - name: Upload whisper-server artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: artifact-camber-whisper-server-darwin-arm64
+          name: artifact-amber-whisper-server-darwin-arm64
           path: |
-            dist/camber-whisper-server-darwin-arm64.tar.gz
-            dist/camber-whisper-server-darwin-arm64.checksum
+            dist/amber-whisper-server-darwin-arm64.tar.gz
+            dist/amber-whisper-server-darwin-arm64.checksum
           retention-days: 7
 
   process-tests:
@@ -260,8 +260,8 @@ jobs:
           CAMBER_FIXTURE_HELPER_TEST: "1"
         run: |
           node --test ui/packages/camberqa/scripts/owned-parity/cases/suite.test.mjs
-          export CAMBER_HELPER_BIN="$RUNNER_TEMP/camber-helper"
-          go build -tags=fts5 -o "$CAMBER_HELPER_BIN" ./cmd/camber-helper
+          export CAMBER_HELPER_BIN="$RUNNER_TEMP/amber-helper"
+          go build -tags=fts5 -o "$CAMBER_HELPER_BIN" ./cmd/amber-helper
           go test -tags=fts5,integration -count=1 ./pkg/camber-helper/internal/handler/... ./pkg/camber-cli -run '^Test(Owned|DesktopUpgrade|InitializeAlwaysElectsConversationWriter|PairedRejectsIncompatibleConversationVersion|Standalone(V1Exchange|RejectsExplicitDesktopSource)|AttachEndToEnd)'
           go test -tags=fts5 -count=1 -v ./pkg/camber-helper/internal/handler/ownedwriter ./pkg/camber-cli/testdata/owned-agent
 
@@ -338,7 +338,7 @@ jobs:
       - name: Upload Linux runtime artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: artifact-camber-runtime-linux-${{ matrix.arch }}
+          name: artifact-amber-runtime-linux-${{ matrix.arch }}
           path: |
             dist/*.tar.gz
             dist/*.checksum

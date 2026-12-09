@@ -1410,7 +1410,7 @@ async function helperLogs(args: string[]): Promise<string> {
 
 async function restartHelper(): Promise<string> {
   await invoke("restart_helper");
-  return "camber-helper restarted";
+  return "amber-helper restarted";
 }
 
 async function camberqaDebugGo(args: string[]): Promise<string> {
@@ -1420,7 +1420,7 @@ async function camberqaDebugGo(args: string[]): Promise<string> {
     throw new Error("Usage: debug go [--port PORT]");
   }
   await invoke("restart_helper_debug", { port, dlvBinary });
-  return `camber-helper restarted under Delve on port ${port}`;
+  return `amber-helper restarted under Delve on port ${port}`;
 }
 
 async function restartACPServer(args: string[]): Promise<string> {

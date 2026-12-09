@@ -11,7 +11,7 @@ import (
 
 func TestInstallLinkPreservesExistingFilesAndLinks(t *testing.T) {
 	directory := t.TempDir()
-	executable := filepath.Join(directory, "desktop-camber")
+	executable := filepath.Join(directory, "desktop-amber")
 	require.NoError(t, os.WriteFile(executable, []byte("binary"), 0755))
 	targetDirectory := filepath.Join(directory, "bin")
 	path, err := installLink(targetDirectory, executable, "amber")
@@ -37,14 +37,17 @@ func TestInstallLinkPreservesExistingFilesAndLinks(t *testing.T) {
 	assert.Equal(t, "user binary", string(content))
 }
 func TestSkillInstallRemoveAndOwnership(t *testing.T) {
-	directory := filepath.Join(t.TempDir(), "camber")
+	project := t.TempDir()
+	t.Chdir(project)
+	directory := filepath.Join(project, ".agents", "skills", "amber")
 	f := &fakeCaller{}
-	output, err := execute(t, f, "skill", "setup", "--directory", directory, "--json")
+	output, err := execute(t, f, "skill", "setup", "--scope", "project", "--json")
 	require.NoError(t, err)
 	assert.Contains(t, output, `"owned":true`)
 	content, err := os.ReadFile(filepath.Join(directory, "SKILL.md"))
 	require.NoError(t, err)
-	assert.Contains(t, string(content), "camber skill show")
+	assert.Contains(t, string(content), "name: amber")
+	assert.Contains(t, string(content), "amber skill show")
 	assert.Contains(t, string(content), "CAMBER_CALLER_TOKEN")
 	_, err = execute(t, f, "skill", "status", "--directory", directory)
 	require.NoError(t, err)
@@ -61,4 +64,16 @@ func TestSkillInstallRemoveAndOwnership(t *testing.T) {
 		require.ErrorContains(t, err, "user-owned")
 	}
 	assert.Empty(t, f.calls)
+}
+
+func TestSkillRemoveRecognizesLegacyCLIInstallation(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, "SKILL.md")
+	require.NoError(t, os.WriteFile(path, []byte(legacySkillMarker), 0644))
+
+	_, err := execute(t, &fakeCaller{}, "skill", "remove", "--directory", directory)
+
+	require.NoError(t, err)
+	_, err = os.Stat(path)
+	assert.ErrorIs(t, err, os.ErrNotExist)
 }

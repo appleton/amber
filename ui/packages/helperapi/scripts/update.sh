@@ -8,7 +8,7 @@ main() {
   local schema_url="http://${addr}/openapi.yaml"
 
   # go runs the server as a subprocess of itself, so kill the server via lsof
-  HELPER_OPENAPI_ADDR="${addr}" go run -tags=fts5 ../../../cmd/camber-helper openapi &
+  HELPER_OPENAPI_ADDR="${addr}" go run -tags=fts5 ../../../cmd/amber-helper openapi &
   trap "cleanup" EXIT SIGINT SIGTERM
 
   while ! curl --fail --silent --output /dev/null "${schema_url}"; do

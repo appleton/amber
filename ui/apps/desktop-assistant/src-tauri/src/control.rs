@@ -33,14 +33,14 @@ impl ControlState {
                 .unwrap_or_default();
             if let Ok(executable) = std::env::current_exe() {
                 if let Some(parent) = executable.parent() {
-                    if parent.join("camber").is_file() {
+                    if parent.join("amber").is_file() {
                         search_paths.push(parent.to_path_buf());
                     }
                 }
             }
             if cfg!(debug_assertions) {
                 let binaries = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries");
-                if binaries.join("camber").is_file() {
+                if binaries.join("amber").is_file() {
                     search_paths.push(binaries);
                 }
             }
@@ -125,10 +125,7 @@ mod unix {
                             .state::<crate::helper::HelperState>()
                             .control_readiness()
                             .await;
-                        if matches!(
-                            method,
-                            "camber/control/handshake" | "camber/control/status"
-                        ) {
+                        if matches!(method, "camber/control/handshake" | "camber/control/status") {
                             let mut status = identity.clone();
                             status["helperReady"] = json!(helper_ready);
                             status["notificationBridgeReady"] = json!(bridge_ready);

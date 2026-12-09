@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Materialize the canonical assets for a published helper/v* release.
+# Materialize the canonical Amber or legacy Camber assets for a published helper/v* release.
 
 set -euo pipefail
 

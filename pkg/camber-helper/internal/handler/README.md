@@ -1,1 +1,1 @@
-See 'adding methods' in the camber-helper/README.md.
+See [Adding methods](../../README.md#adding-methods) in the helper package README.

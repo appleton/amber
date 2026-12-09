@@ -67,7 +67,7 @@ func TestDefaultDirectoryUsesControlOverride(t *testing.T) {
 	t.Setenv("CAMBER_CONTROL_DIR", filepath.Join(t.TempDir(), "control"))
 	directory, err := DefaultDirectory()
 	if runtime.GOOS == "windows" {
-		require.ErrorContains(t, err, "not supported on windows")
+		require.ErrorContains(t, err, "not supported on Windows")
 		return
 	}
 	require.NoError(t, err)
@@ -77,7 +77,7 @@ func TestDefaultDirectoryUsesControlOverride(t *testing.T) {
 func TestControlPlatformSupportIsExplicit(t *testing.T) {
 	assert.NoError(t, controlPlatformError("darwin"))
 	assert.NoError(t, controlPlatformError("linux"))
-	require.ErrorContains(t, controlPlatformError("windows"), "not supported on windows")
+	require.ErrorContains(t, controlPlatformError("windows"), "not supported on Windows")
 }
 
 func TestDefaultDirectoryUsesNativeLocation(t *testing.T) {
@@ -88,7 +88,7 @@ func TestDefaultDirectoryUsesNativeLocation(t *testing.T) {
 
 	directory, err := DefaultDirectory()
 	if runtime.GOOS == "windows" {
-		require.ErrorContains(t, err, "not supported on windows")
+		require.ErrorContains(t, err, "not supported on Windows")
 		return
 	}
 	require.NoError(t, err)

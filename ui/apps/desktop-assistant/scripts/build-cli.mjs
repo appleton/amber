@@ -27,13 +27,13 @@ export function buildCLI(targetTriple) {
 
   const binaryDir = join(appDir, "src-tauri", "binaries");
   const extension = goos === "windows" ? ".exe" : "";
-  const installedPath = join(binaryDir, `camber-${target}${extension}`);
+  const installedPath = join(binaryDir, `amber-${target}${extension}`);
   const temporaryPath = `${installedPath}.${process.pid}.tmp`;
   mkdirSync(binaryDir, { recursive: true });
   try {
     execFileSync(
       process.env.CAMBER_GO_BINARY || "go",
-      ["build", "-trimpath", "-ldflags=-s -w", "-o", temporaryPath, "./cmd/camber"],
+      ["build", "-trimpath", "-ldflags=-s -w", "-o", temporaryPath, "./cmd/amber"],
       {
         cwd: join(appDir, "..", "..", ".."),
         env: { ...process.env, GOOS: goos, GOARCH: goarch, CGO_ENABLED: "0" },
@@ -41,19 +41,15 @@ export function buildCLI(targetTriple) {
       },
     );
     renameSync(temporaryPath, installedPath);
-    const amberPath = join(binaryDir, `amber-${target}${extension}`);
-    copyFileSync(installedPath, amberPath);
     // The unsuffixed name lets agents launched by a development desktop find
     // the same CLI on PATH. Cross-built binaries must not replace the host CLI.
     const hostOS = process.platform === "win32" ? "windows" : process.platform;
     const hostArch = process.arch === "x64" ? "amd64" : process.arch;
     if (goos === hostOS && goarch === hostArch) {
-      for (const name of ["amber", "camber"]) {
-        const devPath = join(binaryDir, `${name}${extension}`);
-        rmSync(devPath, { force: true });
-        copyFileSync(installedPath, devPath);
-        if (process.platform !== "win32") chmodSync(devPath, 0o755);
-      }
+      const devPath = join(binaryDir, `amber${extension}`);
+      rmSync(devPath, { force: true });
+      copyFileSync(installedPath, devPath);
+      if (process.platform !== "win32") chmodSync(devPath, 0o755);
     }
   } finally {
     rmSync(temporaryPath, { force: true });

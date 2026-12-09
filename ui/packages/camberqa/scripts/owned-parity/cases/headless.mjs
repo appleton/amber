@@ -21,7 +21,7 @@ async function runHeadless(ids) {
     return path;
   };
   const fixture = build("CAMBER_OWNED_AGENT_BIN", "agent", "./pkg/camber-cli/testdata/owned-agent");
-  const binary = build("CAMBER_HELPER_BIN", "helper", "./cmd/camber-helper");
+  const binary = build("CAMBER_HELPER_BIN", "helper", "./cmd/amber-helper");
   for (const id of ids) {
     try {
       await runFixture(root, binary, fixture, readCase(id));

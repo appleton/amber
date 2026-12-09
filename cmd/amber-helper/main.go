@@ -17,7 +17,7 @@ func main() {
 	logging.Init()
 	rootCmd := rootCommand()
 
-	slog.Info("camber-helper", slog.String("version", version.Human()), "pid", os.Getpid())
+	slog.Info("amber-helper", slog.String("version", version.Human()), "pid", os.Getpid())
 
 	if cmd, err := rootCmd.ExecuteC(); err != nil {
 		if cmd.Name() == "serve" || cmd.Name() == "daemon" || (cmd.Parent() != nil && cmd.Parent().Name() == "daemon") {

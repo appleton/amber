@@ -2,7 +2,7 @@
 
 # Resolve the highest published version in the independent helper/v* lineage.
 # Set CAMBER_HELPER_VERSION to pin an exact release for a reproducible local
-# build or to test a specific helper.
+# build or to test a specific helper. Legacy and Amber asset names share this lineage.
 
 set -euo pipefail
 

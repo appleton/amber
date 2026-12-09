@@ -1,9 +1,9 @@
 # Inputs shipped in the helper runtime, including the CLI, embedded mobile app,
 # and MLX and whisper sidecars.
 helperRuntimePaths:
-  - cmd/camber
-  - cmd/camber-helper
-  - cmd/camber-mlx-sidecar
+  - cmd/amber
+  - cmd/amber-helper
+  - cmd/amber-mlx-sidecar
   - pkg/acp
   - pkg/camber-cli
   - pkg/camber-helper
@@ -54,9 +54,9 @@ projects:
   - name: desktop
     tag: desktop
     dirs:
-      - cmd/camber
-      - cmd/camber-helper
-      - cmd/camber-mlx-sidecar
+      - cmd/amber
+      - cmd/amber-helper
+      - cmd/amber-mlx-sidecar
       - pkg
       - ui/apps/desktop-assistant
       - ui/apps/mobile-remote

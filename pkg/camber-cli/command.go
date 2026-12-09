@@ -38,7 +38,7 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 	var callerToken string
 	var jsonOutput bool
 	var timeout time.Duration
-	root := &cobra.Command{Use: "camber", Short: "Control a running Amber desktop", SilenceUsage: true, SilenceErrors: true}
+	root := &cobra.Command{Use: "amber", Short: "Control a running Amber desktop", SilenceUsage: true, SilenceErrors: true}
 	root.PersistentFlags().StringVar(&instanceID, "instance", os.Getenv("CAMBER_INSTANCE_ID"), "Desktop instance ID (otherwise use inherited context or the unique running instance)")
 	// No flag default: --help must never print the token. CAMBER_CALLER_TOKEN
 	// is read at dispatch time instead.
@@ -242,7 +242,7 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 	subagent := add(chat, "subagent [PARENT]", "Create a sub-agent that works in the parent's workspace, nested under and archived with the parent", "chat.subagent", cobra.MaximumNArgs(1), func(cmd *cobra.Command, args []string) (map[string]any, error) {
 		for _, name := range []string{"workspace", "worktree", "project", "new-worktree"} {
 			if cmd.Flags().Changed(name) {
-				return nil, fmt.Errorf("chat subagent always runs in the parent's workspace and does not accept --%s; use camber chat new (--workspace PATH, or --project PATH [--new-worktree NAME]) to start a separate conversation elsewhere", name)
+				return nil, fmt.Errorf("chat subagent always runs in the parent's workspace and does not accept --%s; use amber chat new (--workspace PATH, or --project PATH [--new-worktree NAME]) to start a separate conversation elsewhere", name)
 			}
 		}
 		parent := os.Getenv("CAMBER_CONVERSATION_ID")

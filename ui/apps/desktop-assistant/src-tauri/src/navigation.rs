@@ -78,13 +78,13 @@ pub fn open_changelog(app_handle: AppHandle) -> Result<(), String> {
 }
 
 pub fn is_third_party_licenses_deep_link(url: &Url) -> bool {
-    matches!(url.scheme(), "amber" | "camber")
+    url.scheme() == "amber"
         && url.host_str() == Some(THIRD_PARTY_LICENSES_DEEP_LINK_HOST)
         && matches!(url.path(), "" | "/")
 }
 
 pub fn is_changelog_deep_link(url: &Url) -> bool {
-    matches!(url.scheme(), "amber" | "camber")
+    url.scheme() == "amber"
         && url.host_str() == Some(CHANGELOG_DEEP_LINK_HOST)
         && matches!(url.path(), "" | "/")
 }
@@ -360,17 +360,17 @@ mod tests {
         assert!(is_changelog_deep_link(
             &Url::parse("amber://changelog").unwrap(),
         ));
-        assert!(is_changelog_deep_link(
+        assert!(!is_changelog_deep_link(
             &Url::parse("camber://changelog").unwrap(),
         ));
         assert!(is_changelog_deep_link(
-            &Url::parse("camber://changelog/").unwrap(),
+            &Url::parse("amber://changelog/").unwrap(),
         ));
         assert!(!is_changelog_deep_link(
-            &Url::parse("camber://third-party-licenses").unwrap(),
+            &Url::parse("amber://third-party-licenses").unwrap(),
         ));
         assert!(!is_changelog_deep_link(
-            &Url::parse("camber://changelog/extra").unwrap(),
+            &Url::parse("amber://changelog/extra").unwrap(),
         ));
         assert!(!is_changelog_deep_link(
             &Url::parse("https://github.com/appleton/amber/changelog").unwrap(),
@@ -382,11 +382,11 @@ mod tests {
         assert!(is_third_party_licenses_deep_link(
             &Url::parse("amber://third-party-licenses").unwrap(),
         ));
-        assert!(is_third_party_licenses_deep_link(
+        assert!(!is_third_party_licenses_deep_link(
             &Url::parse("camber://third-party-licenses").unwrap(),
         ));
         assert!(is_third_party_licenses_deep_link(
-            &Url::parse("camber://third-party-licenses/").unwrap(),
+            &Url::parse("amber://third-party-licenses/").unwrap(),
         ));
         assert!(!is_third_party_licenses_deep_link(
             &Url::parse("camber://oauth/callback").unwrap(),

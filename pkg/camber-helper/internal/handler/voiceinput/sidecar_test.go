@@ -20,8 +20,8 @@ func writeExecutable(t *testing.T, dir, name string) string {
 
 func TestWhisperServerInDirPrefersPlainName(t *testing.T) {
 	dir := t.TempDir()
-	writeExecutable(t, dir, "camber-whisper-server-darwin-arm64")
-	want := writeExecutable(t, dir, "camber-whisper-server")
+	writeExecutable(t, dir, "amber-whisper-server-darwin-arm64")
+	want := writeExecutable(t, dir, "amber-whisper-server")
 
 	got, ok := whisperServerInDir(dir)
 	require.True(t, ok)
@@ -33,7 +33,7 @@ func TestWhisperServerInDirFindsCurrentTargetSuffix(t *testing.T) {
 	require.NotEmpty(t, suffix)
 
 	dir := t.TempDir()
-	want := writeExecutable(t, dir, "camber-whisper-server-"+suffix)
+	want := writeExecutable(t, dir, "amber-whisper-server-"+suffix)
 
 	got, ok := whisperServerInDir(dir)
 	require.True(t, ok)
@@ -44,7 +44,7 @@ func TestWhisperServerInDirFindsAnySuffixedSibling(t *testing.T) {
 	// Desktop dev runs the helper from src-tauri/binaries, where externalBin
 	// names carry Rust target triples rather than helper release suffixes.
 	dir := t.TempDir()
-	want := writeExecutable(t, dir, "camber-whisper-server-aarch64-apple-darwin")
+	want := writeExecutable(t, dir, "amber-whisper-server-aarch64-apple-darwin")
 
 	got, ok := whisperServerInDir(dir)
 	require.True(t, ok)
@@ -58,10 +58,10 @@ func TestWhisperServerInDirSkipsPlaceholdersAndMetadata(t *testing.T) {
 	dir := t.TempDir()
 	// Empty executable: the placeholder copy-helper.mjs installs on
 	// unsupported targets.
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "camber-whisper-server"), nil, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "amber-whisper-server"), nil, 0o755))
 	// Non-executable metadata written next to desktop dev binaries.
 	require.NoError(t, os.WriteFile(
-		filepath.Join(dir, "camber-whisper-server-aarch64-apple-darwin.version"),
+		filepath.Join(dir, "amber-whisper-server-aarch64-apple-darwin.version"),
 		[]byte("local\n"), 0o644))
 
 	_, ok := whisperServerInDir(dir)
@@ -72,7 +72,7 @@ func TestWhisperServerInDirSkipsMetadataByName(t *testing.T) {
 	// The name filter must reject metadata regardless of file mode: Windows
 	// has no executable bit, and a *.version file can carry one elsewhere.
 	dir := t.TempDir()
-	writeExecutable(t, dir, "camber-whisper-server-aarch64-apple-darwin.version")
+	writeExecutable(t, dir, "amber-whisper-server-aarch64-apple-darwin.version")
 
 	_, ok := whisperServerInDir(dir)
 	assert.False(t, ok)
@@ -90,7 +90,7 @@ func TestWhisperServerPathWalksToCheckoutBinaries(t *testing.T) {
 	root := t.TempDir()
 	binaries := filepath.Join(root, "ui", "apps", "desktop-assistant", "src-tauri", "binaries")
 	require.NoError(t, os.MkdirAll(binaries, 0o755))
-	want := writeExecutable(t, binaries, "camber-whisper-server-aarch64-apple-darwin")
+	want := writeExecutable(t, binaries, "amber-whisper-server-aarch64-apple-darwin")
 
 	nested := filepath.Join(root, "pkg", "camber-helper")
 	require.NoError(t, os.MkdirAll(nested, 0o755))

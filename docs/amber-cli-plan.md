@@ -12,7 +12,7 @@ Deliver a usable CLI that lets any desktop conversation delegate work to ordinar
 
 Milestone 1 includes:
 
-- A native `camber` executable and a production local desktop endpoint, with instance discovery, identity validation, explicit targeting, status, action discovery, and a tiny skill that delegates to `camber skill show`.
+- A native `amber` executable and a production local desktop endpoint, with instance discovery, identity validation, explicit targeting, status, action discovery, and a tiny skill that delegates to `amber skill show`.
 - Agent listing and configuration discovery through `agents config options AGENT`, plus effective conversation configuration through `chat config list CHAT`. Expose the agent's actual option IDs, allowed values, categories, and current values. Session-dependent options must be discovered through an initialized session rather than guessed.
 - `chat config set` for a single value or a configuration object. Validate the requested options and values, report unsupported options, and return effective values. Reject changes while a turn is active unless the agent explicitly supports them.
 - `chat spawn PARENT` with explicit task text, optional agent/model/effort/configuration overrides, and an existing or newly created worktree. Ordering is create session, discover options, validate and apply configuration, verify effective values, then submit the prompt. A configuration failure must not start the task.
@@ -42,7 +42,7 @@ Local macOS probes against Codex **0.160.1** and codex-acp **2.2.2** found:
 | Probe | Result |
 | --- | --- |
 | Normal sandbox, network access disabled | Desktop socket connection denied |
-| `codex sandbox --allow-unix-socket CANONICAL_SOCKET_PATH`, network access disabled | `camber status --json` succeeds |
+| `codex sandbox --allow-unix-socket CANONICAL_SOCKET_PATH`, network access disabled | `amber status --json` succeeds |
 | `features.network_proxy` with an exact `unix_sockets` allow entry | Accepted, but connection still denied |
 | Same feature with `enabled=true`, through app-server `command/exec` and a real ephemeral Codex turn | Connection still denied |
 | Named permissions profile extending `:workspace`, with networking disabled and an exact socket allow entry, in a real ephemeral turn | Connection still denied |
@@ -103,19 +103,19 @@ Camberqa remains the UI testing and development tool. Reuse its test scenarios a
 
 The installed Rex app's embedded skill stub delegates to `rex __internal skill`. Its public `rex skill show` prints the guide, and its help describes setup, status, and removal. Client actions are discoverable through `rex -C CLIENT actions`, including argument schemas.
 
-Camber should use the same separation: a stable entrypoint in the skill, a versioned guide from the executable, and live capabilities from the app. Use a public `camber skill show` entrypoint so the bootstrap contract is easy to support.
+Camber should use the same separation: a stable entrypoint in the skill, a versioned guide from the executable, and live capabilities from the app. Use a public `amber skill show` entrypoint so the bootstrap contract is easy to support.
 
 Proposed complete `SKILL.md`:
 
 ```markdown
 ---
-name: camber
-description: Use the camber CLI to control the Camber desktop app, including conversations, projects, terminals, layout, and settings.
+name: amber
+description: Use the amber CLI to control the Amber desktop app, including conversations, projects, terminals, layout, and settings.
 ---
 
-Run `camber skill show` and follow the guide it prints.
-Use `camber <command> --help` for task-specific details.
-If the guide cannot load, run `camber status --json` and `camber --help`.
+Run `amber skill show` and follow the guide it prints.
+Use `amber <command> --help` for task-specific details.
+If the guide cannot load, run `amber status --json` and `amber --help`.
 ```
 
 Keep command catalogs, examples, targeting rules, recovery instructions, and policy details out of this file. Ship the stub when the CLI entrypoint works; do not install a skill that points to an unavailable command.
@@ -138,7 +138,7 @@ flowchart LR
     Discovery --> CLI
 ```
 
-Use a small native Go executable under `cmd/camber/`, reusing the repository's Go tooling and release practices. Its responsibilities are target selection, transport, argument handling, output formatting, and discovery. Keep application behavior in existing domain owners.
+Use a small native Go executable under `cmd/amber/`, reusing the repository's Go tooling and release practices. Its responsibilities are target selection, transport, argument handling, output formatting, and discovery. Keep application behavior in existing domain owners.
 
 Add a production local endpoint in the Tauri host. On macOS use a Unix-domain socket in a user-owned runtime directory, with restrictive directory/socket permissions and peer identity checks. Publish per-instance discovery metadata containing instance identity, process start identity, build/version, protocol version, and endpoint location. Validate the live handshake instead of trusting a PID or stale discovery file. A future Windows adapter can use named pipes.
 
@@ -152,12 +152,12 @@ Do not start a second helper or manipulate the app's databases directly. Audit e
 
 Define the wire protocol and JSON Schemas once, with generated TypeScript/Go/Rust bindings or validation artifacts as needed. Keep UI command definitions beside their domain handlers, assembling one discoverable manifest. Reuse existing helper schemas rather than manually copying them. Native commands must also contribute to this manifest.
 
-The CLI can offer ergonomic commands such as `camber chat send`. Every supported action must also be callable through a generic schema-driven command, allowing a compatible older CLI to invoke newly added app actions:
+The CLI can offer ergonomic commands such as `amber chat send`. Every supported action must also be callable through a generic schema-driven command, allowing a compatible older CLI to invoke newly added app actions:
 
 ```sh
-camber actions list --json
-camber actions describe chat.send --json
-camber do chat.send --input @request.json --json
+amber actions list --json
+amber actions describe chat.send --json
+amber do chat.send --input @request.json --json
 ```
 
 These interfaces expose registered application actions, not arbitrary JavaScript evaluation or unrestricted helper RPC.
@@ -168,13 +168,13 @@ Each action definition includes a stable name, summary, input/output schemas, ex
 
 Generate command help and discovery from these definitions. Keep short workflow guides beside the relevant actions and validate their examples against the schemas. New feature work is incomplete until its actions and guidance are registered.
 
-`camber skill show` should return a compact orientation: identify the instance, inspect the target, discover the relevant commands, execute, and verify. Offer topic-specific guides such as `camber skill show chat` and `camber skill show layout`.
+`amber skill show` should return a compact orientation: identify the instance, inspect the target, discover the relevant commands, execute, and verify. Offer topic-specific guides such as `amber skill show chat` and `amber skill show layout`.
 
 When connected, use the selected app's guide and manifest. With no selected app, return bootstrap guidance and instance discovery instructions. Offline help must identify itself as bundled guidance. Negotiate protocol versions independently of app/CLI release versions; report incompatibility before mutations. “Always up to date” means the documentation reflects the installed, selected app, including its availability constraints.
 
 **Targeting and agent ergonomics**
 
-Expose `camber instances list`, `camber status`, and `camber context`, with JSON output. All commands accept explicit instance and applicable window/resource IDs.
+Expose `amber instances list`, `amber status`, and `amber context`, with JSON output. All commands accept explicit instance and applicable window/resource IDs.
 
 Target selection is: explicit flags, inherited Camber origin context, then a unique eligible instance. Ambiguous targeting returns candidate IDs and an actionable error. Never choose an arbitrary instance or let window focus silently redirect a mutation.
 
@@ -216,20 +216,20 @@ Discovery, installation, and application lifecycle:
 ```text
 camber help [command...]
 camber version
-camber status
-camber context
-camber instances list
-camber instances inspect <instance>
-camber actions list [--available]
-camber actions describe <action>
-camber do <action> --input <@file|->
+amber status
+amber context
+amber instances list
+amber instances inspect <instance>
+amber actions list [--available]
+amber actions describe <action>
+amber do <action> --input <@file|->
 camber completion <shell>
-camber cli install [--directory PATH]
-camber cli uninstall
-camber skill show [topic]
-camber skill setup [--agent AGENT] [--project] [--dry-run]
-camber skill status
-camber skill remove [--agent AGENT] [--project] [--dry-run]
+amber cli install [--directory PATH]
+amber cli uninstall
+amber skill show [topic]
+amber skill setup [--agent AGENT] [--project] [--dry-run]
+amber skill status
+amber skill remove [--agent AGENT] [--project] [--dry-run]
 camber app launch
 camber app focus
 camber app inspect
@@ -249,83 +249,83 @@ camber diagnostics helper restart
 Projects and worktrees:
 
 ```text
-camber projects list
-camber projects inspect <project>
-camber projects add <path>
-camber projects open <project>
-camber projects close <project>
-camber projects remove <project>
-camber projects rename <project> <name>
-camber projects reorder <project> --before <project>
-camber projects settings get <project> [key]
-camber projects settings set <project> <key> --value-json VALUE
-camber projects settings reset <project> [key]
-camber projects open-in <project> --opener <opener>
-camber worktrees list [--project PROJECT]
-camber worktrees inspect <worktree>
-camber worktrees create --project PROJECT [--branch BRANCH] [--name NAME]
-camber worktrees open <worktree>
-camber worktrees remove <worktree>
-camber worktrees settings get <worktree> [key]
-camber worktrees settings set <worktree> <key> --value-json VALUE
-camber worktrees setup <worktree>
-camber worktrees teardown <worktree>
+amber projects list
+amber projects inspect <project>
+amber projects add <path>
+amber projects open <project>
+amber projects close <project>
+amber projects remove <project>
+amber projects rename <project> <name>
+amber projects reorder <project> --before <project>
+amber projects settings get <project> [key]
+amber projects settings set <project> <key> --value-json VALUE
+amber projects settings reset <project> [key]
+amber projects open-in <project> --opener <opener>
+amber worktrees list [--project PROJECT]
+amber worktrees inspect <worktree>
+amber worktrees create --project PROJECT [--branch BRANCH] [--name NAME]
+amber worktrees open <worktree>
+amber worktrees remove <worktree>
+amber worktrees settings get <worktree> [key]
+amber worktrees settings set <worktree> <key> --value-json VALUE
+amber worktrees setup <worktree>
+amber worktrees teardown <worktree>
 camber openers list
 ```
 
 Conversation lifecycle, input, output, and pending interactions:
 
 ```text
-camber chat list [--project PROJECT] [--archived]
-camber chat search <query>
-camber chat inspect <chat>
-camber chat create [--project PROJECT|--worktree WORKTREE] [--agent AGENT]
-camber chat spawn <parent> --text <TEXT|@file|-> [--agent AGENT] [--model MODEL] [--effort EFFORT] [--config JSON] [--worktree WORKTREE|--new-worktree NAME]
-camber chat children <parent>
-camber chat open <chat>
-camber chat close <chat>
-camber chat rename <chat> <title>
-camber chat archive <chat>
-camber chat restore <chat>
-camber chat delete <chat>
-camber chat fork <chat> [--message MESSAGE]
-camber chat read-state set <chat> --unread <true|false>
-camber chat export <chat> --format <json|markdown> --output PATH
-camber chat agent set <chat> <agent>
-camber chat model set <chat> <model>
-camber chat mode set <chat> <mode>
-camber chat config list <chat>
-camber chat config set <chat> <key> --value-json VALUE
-camber chat config set <chat> --input <JSON|@file|->
-camber chat draft get <chat>
-camber chat draft set <chat> --text <TEXT|@file|->
-camber chat draft clear <chat>
-camber chat attachments list <chat>
-camber chat attachments add <chat> --file PATH
-camber chat attachments remove <chat> <attachment>
-camber chat context list <chat>
-camber chat context add <chat> --input <@file|->
-camber chat context remove <chat> <context-item>
-camber chat commands list <chat>
-camber chat commands invoke <chat> <agent-command> [--input <@file|->]
-camber chat send <chat> --text <TEXT|@file|-> [--follow|--wait]
-camber chat steer <chat> --turn TURN --text <TEXT|@file|->
-camber chat stop <chat> --turn TURN
-camber chat retry <chat> --turn TURN
-camber chat queue list <chat>
-camber chat queue add <chat> --text <TEXT|@file|->
-camber chat queue edit <chat> <entry> --text <TEXT|@file|->
-camber chat queue remove <chat> <entry>
-camber chat queue reorder <chat> <entry> --before <entry>
-camber chat turns list <chat>
-camber chat turns inspect <chat> <turn>
-camber chat messages list <chat> [--turn TURN]
-camber chat messages inspect <chat> <message>
-camber chat messages copy <chat> <message>
-camber chat output <chat> [--turn TURN] [--format text|json]
-camber chat watch <chat> [--turn TURN] [--after CURSOR|--from start|now]
-camber chat poll <chat> [--turn TURN] [--after CURSOR] [--wait-for DURATION]
-camber chat snapshot <chat> [--turn TURN]
+amber chat list [--project PROJECT] [--archived]
+amber chat search <query>
+amber chat inspect <chat>
+amber chat create [--project PROJECT|--worktree WORKTREE] [--agent AGENT]
+amber chat spawn <parent> --text <TEXT|@file|-> [--agent AGENT] [--model MODEL] [--effort EFFORT] [--config JSON] [--worktree WORKTREE|--new-worktree NAME]
+amber chat children <parent>
+amber chat open <chat>
+amber chat close <chat>
+amber chat rename <chat> <title>
+amber chat archive <chat>
+amber chat restore <chat>
+amber chat delete <chat>
+amber chat fork <chat> [--message MESSAGE]
+amber chat read-state set <chat> --unread <true|false>
+amber chat export <chat> --format <json|markdown> --output PATH
+amber chat agent set <chat> <agent>
+amber chat model set <chat> <model>
+amber chat mode set <chat> <mode>
+amber chat config list <chat>
+amber chat config set <chat> <key> --value-json VALUE
+amber chat config set <chat> --input <JSON|@file|->
+amber chat draft get <chat>
+amber chat draft set <chat> --text <TEXT|@file|->
+amber chat draft clear <chat>
+amber chat attachments list <chat>
+amber chat attachments add <chat> --file PATH
+amber chat attachments remove <chat> <attachment>
+amber chat context list <chat>
+amber chat context add <chat> --input <@file|->
+amber chat context remove <chat> <context-item>
+amber chat commands list <chat>
+amber chat commands invoke <chat> <agent-command> [--input <@file|->]
+amber chat send <chat> --text <TEXT|@file|-> [--follow|--wait]
+amber chat steer <chat> --turn TURN --text <TEXT|@file|->
+amber chat stop <chat> --turn TURN
+amber chat retry <chat> --turn TURN
+amber chat queue list <chat>
+amber chat queue add <chat> --text <TEXT|@file|->
+amber chat queue edit <chat> <entry> --text <TEXT|@file|->
+amber chat queue remove <chat> <entry>
+amber chat queue reorder <chat> <entry> --before <entry>
+amber chat turns list <chat>
+amber chat turns inspect <chat> <turn>
+amber chat messages list <chat> [--turn TURN]
+amber chat messages inspect <chat> <message>
+amber chat messages copy <chat> <message>
+amber chat output <chat> [--turn TURN] [--format text|json]
+amber chat watch <chat> [--turn TURN] [--after CURSOR|--from start|now]
+amber chat poll <chat> [--turn TURN] [--after CURSOR] [--wait-for DURATION]
+amber chat snapshot <chat> [--turn TURN]
 camber interactions list [--chat CHAT] [--turn TURN]
 camber interactions inspect <request>
 camber interactions respond <request> --input <@file|->
@@ -367,13 +367,13 @@ camber panels list
 camber panels inspect <panel>
 camber panels set <panel> --visible <true|false>
 camber panels resize <panel> --size NUMBER
-camber layout inspect
-camber layout save <name>
-camber layout list
-camber layout apply <name>
-camber layout delete <name>
-camber layout default set <name>
-camber layout reset
+amber layout inspect
+amber layout save <name>
+amber layout list
+amber layout apply <name>
+amber layout delete <name>
+amber layout default set <name>
+amber layout reset
 ```
 
 Files, diffs, and Git:
@@ -456,22 +456,22 @@ camber settings reset [key]
 camber shortcuts list
 camber shortcuts set <action> --chord CHORD
 camber shortcuts reset [action]
-camber agents list
-camber agents inspect <agent>
-camber agents config options <agent> [--project PROJECT]
-camber agents add --input <@file|->
-camber agents configure <agent> --input <@file|->
-camber agents remove <agent>
-camber agents default set <agent>
-camber agents install <agent>
-camber agents update <agent>
-camber agents uninstall <agent>
-camber agents restart <agent>
-camber agents auth methods <agent>
-camber agents auth start <agent> --method METHOD
-camber agents auth status <agent>
-camber agents auth cancel <operation>
-camber agents auth logout <agent>
+amber agents list
+amber agents inspect <agent>
+amber agents config options <agent> [--project PROJECT]
+amber agents add --input <@file|->
+amber agents configure <agent> --input <@file|->
+amber agents remove <agent>
+amber agents default set <agent>
+amber agents install <agent>
+amber agents update <agent>
+amber agents uninstall <agent>
+amber agents restart <agent>
+amber agents auth methods <agent>
+amber agents auth start <agent> --method METHOD
+amber agents auth status <agent>
+amber agents auth cancel <operation>
+amber agents auth logout <agent>
 camber models list [--agent AGENT]
 camber models inspect <model>
 camber models install <model>
@@ -485,17 +485,17 @@ camber voice models select <model>
 camber voice recording start --chat CHAT
 camber voice recording stop <recording>
 camber voice recording cancel <recording>
-camber connectors list [--chat CHAT]
-camber connectors inspect <connector> [--chat CHAT]
-camber connectors add --input <@file|->
-camber connectors configure <connector> --input <@file|->
-camber connectors remove <connector>
-camber connectors set <connector> --enabled <true|false> [--chat CHAT]
-camber connectors auth start <connector> [--chat CHAT]
-camber connectors auth status <connector> [--chat CHAT]
-camber connectors auth cancel <operation>
-camber connectors auth logout <connector> [--chat CHAT]
-camber connectors inputs set <connector> <key> --value-stdin
+amber connectors list [--chat CHAT]
+amber connectors inspect <connector> [--chat CHAT]
+amber connectors add --input <@file|->
+amber connectors configure <connector> --input <@file|->
+amber connectors remove <connector>
+amber connectors set <connector> --enabled <true|false> [--chat CHAT]
+amber connectors auth start <connector> [--chat CHAT]
+amber connectors auth status <connector> [--chat CHAT]
+amber connectors auth cancel <operation>
+amber connectors auth logout <connector> [--chat CHAT]
+amber connectors inputs set <connector> <key> --value-stdin
 camber secrets list
 camber secrets set <name> --value-stdin
 camber secrets remove <name>
@@ -538,25 +538,25 @@ Proposed usage, with placeholders replaced by returned IDs:
 
 ```sh
 # Submit and stream this turn immediately.
-camber chat send CHAT --text @prompt.txt --follow --json
+amber chat send CHAT --text @prompt.txt --follow --json
 
 # Submit once, saving the turn identity and initial cursor.
-camber chat send CHAT --text @prompt.txt \
+amber chat send CHAT --text @prompt.txt \
   --idempotency-key REQUEST_KEY --json
 
 # Attach later and replay everything after the returned cursor, then follow live.
-camber chat watch CHAT --turn TURN --after CURSOR --json
+amber chat watch CHAT --turn TURN --after CURSOR --json
 
 # Poll once for new output; repeat with nextCursor.
-camber chat poll CHAT --turn TURN --after CURSOR --json
+amber chat poll CHAT --turn TURN --after CURSOR --json
 
 # Long-poll until output/state changes or 30 seconds elapse.
-camber chat poll CHAT --turn TURN --after CURSOR \
+amber chat poll CHAT --turn TURN --after CURSOR \
   --wait-for 30s --timeout 35s --json
 
 # Read assembled output, or obtain a consistent snapshot for resynchronization.
-camber chat output CHAT --turn TURN --format text
-camber chat snapshot CHAT --turn TURN --json
+amber chat output CHAT --turn TURN --format text
+amber chat snapshot CHAT --turn TURN --json
 ```
 
 `chat watch --json` and `chat send --follow --json` emit one JSON object per line, flushing each record promptly. The send stream starts with a `submission.accepted` record containing the returned IDs and initial cursor; subsequent records are the same records available through watch/poll. Plain-text streaming prints assistant-visible response text incrementally, with status and diagnostics on stderr.
@@ -640,12 +640,12 @@ Phases 2–3 produce an early useful CLI. The full request is complete only afte
 
 | Proposed location or existing seam | Responsibility |
 | --- | --- |
-| `cmd/camber/`, `pkg/camber-cli/` | Native CLI, transport client, target discovery, output, skill installation |
+| `cmd/amber/`, `pkg/camber-cli/` | Native CLI, transport client, target discovery, output, skill installation |
 | `ui/packages/desktop-control/` | Shared protocol/schema artifacts, command metadata, guide assembly and compatibility fixtures |
 | `ui/apps/desktop-assistant/src-tauri/src/control/` | Local endpoint, instance identity, native command routing, webview bridge |
 | `ui/apps/desktop-assistant/src/control/` | Live desktop adapter and command registration |
 | Existing assistant/features/runtime modules | Extracted domain actions called by UI and CLI |
-| `.camber/skills/camber/SKILL.md` | Canonical tiny skill stub, shipped after bootstrap is functional |
+| `.camber/skills/amber/SKILL.md` | Canonical tiny skill stub, shipped after bootstrap is functional |
 
 Confirm package boundaries during the vertical slice. Avoid introducing a second application state store in the CLI or control package.
 

@@ -1,9 +1,8 @@
 # Amber identity and compatibility
 
 Amber is the macOS desktop app. Amber Remote is its mobile web companion.
-The desktop bundle is `Amber.app` and includes the `amber` CLI alongside the
-`camber` alias. The app opens its changelog and license notices through
-`amber://` links and also accepts their existing `camber://` links.
+The desktop bundle is `Amber.app` and includes the `amber` CLI. The app opens
+its changelog and license notices through `amber://` links.
 
 ## Rename the GitHub repository
 
@@ -29,7 +28,7 @@ while the repository is still named `camber`, set
   preferences. OAuth clients with a registered `camber://oauth/callback` and
   existing `camber://` context resources keep those addresses.
 - The Go module path `github.com/appleton/camber`, private package scope
-  `@camber`, `camber-helper`, `camberqa`, and `CAMBER_*` environment variables
+  `@camber`, `pkg/camber-helper`, `camberqa`, and `CAMBER_*` environment variables
   are stable developer and runtime interfaces.
 - Original Poolside copyright notices, LICENSE, NOTICE, and origin attribution.
 - The upstream `poolside` ACP registry entry, `pool` executable, upstream model

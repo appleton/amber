@@ -1584,8 +1584,8 @@ func TestMatchesDownloadFilePattern(t *testing.T) {
 
 func TestFirstExecutablePathSkipsPlaceholders(t *testing.T) {
 	dir := t.TempDir()
-	placeholder := filepath.Join(dir, "camber-mlx-sidecar")
-	realBinary := filepath.Join(dir, "camber-mlx-sidecar-aarch64-apple-darwin")
+	placeholder := filepath.Join(dir, "amber-mlx-sidecar")
+	realBinary := filepath.Join(dir, "amber-mlx-sidecar-aarch64-apple-darwin")
 	require.NoError(t, os.WriteFile(placeholder, nil, 0o755))
 	require.NoError(t, os.WriteFile(realBinary, []byte("binary"), 0o755))
 
@@ -1598,11 +1598,11 @@ func TestDevelopmentSidecarCandidatesFindSwiftPMProduct(t *testing.T) {
 	sidecar := filepath.Join(
 		root,
 		"cmd",
-		"camber-mlx-sidecar",
+		"amber-mlx-sidecar",
 		".build",
 		"arm64-apple-macosx",
 		"release",
-		"camber-mlx-sidecar",
+		"amber-mlx-sidecar",
 	)
 	require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
 	require.NoError(t, os.MkdirAll(cwd, 0o755))
@@ -1621,7 +1621,7 @@ func TestDevelopmentDesktopSidecarCandidatesFindDownloadedBinary(t *testing.T) {
 		"desktop-assistant",
 		"src-tauri",
 		"binaries",
-		"camber-mlx-sidecar-aarch64-apple-darwin",
+		"amber-mlx-sidecar-aarch64-apple-darwin",
 	)
 	require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
 	require.NoError(t, os.MkdirAll(cwd, 0o755))
@@ -1633,7 +1633,7 @@ func TestDevelopmentDesktopSidecarCandidatesFindDownloadedBinary(t *testing.T) {
 func TestDevelopmentSidecarLauncherCandidatesFindDevRunScript(t *testing.T) {
 	root := t.TempDir()
 	cwd := filepath.Join(root, "ui", "apps", "vscode-assistant")
-	devRun := filepath.Join(root, "cmd", "camber-mlx-sidecar", sidecarDevRunScript)
+	devRun := filepath.Join(root, "cmd", "amber-mlx-sidecar", sidecarDevRunScript)
 	require.NoError(t, os.MkdirAll(filepath.Dir(devRun), 0o755))
 	require.NoError(t, os.MkdirAll(cwd, 0o755))
 	require.NoError(t, os.WriteFile(devRun, []byte("#!/usr/bin/env bash\n"), 0o755))
@@ -1644,7 +1644,7 @@ func TestDevelopmentSidecarLauncherCandidatesFindDevRunScript(t *testing.T) {
 func TestSidecarExecutablePathSkipsDevelopmentBuildWhenDisabled(t *testing.T) {
 	root := t.TempDir()
 	cwd := filepath.Join(root, "ui", "apps", "desktop-assistant")
-	devRun := filepath.Join(root, "cmd", "camber-mlx-sidecar", sidecarDevRunScript)
+	devRun := filepath.Join(root, "cmd", "amber-mlx-sidecar", sidecarDevRunScript)
 	require.NoError(t, os.MkdirAll(filepath.Dir(devRun), 0o755))
 	require.NoError(t, os.MkdirAll(cwd, 0o755))
 	require.NoError(t, os.WriteFile(devRun, []byte("#!/usr/bin/env bash\n"), 0o755))
@@ -1659,14 +1659,14 @@ func TestSidecarExecutablePathSkipsDevelopmentBuildWhenDisabled(t *testing.T) {
 }
 
 func TestSwiftBuildProductInfo(t *testing.T) {
-	packageDir := filepath.Join(t.TempDir(), "cmd", "camber-mlx-sidecar")
+	packageDir := filepath.Join(t.TempDir(), "cmd", "amber-mlx-sidecar")
 
 	parsedPackageDir, triple, configuration, ok := swiftBuildProductInfo(filepath.Join(
 		packageDir,
 		".build",
 		"arm64-apple-macosx",
 		"release",
-		"camber-mlx-sidecar",
+		"amber-mlx-sidecar",
 	))
 	require.True(t, ok)
 	require.Equal(t, packageDir, parsedPackageDir)
@@ -1677,7 +1677,7 @@ func TestSwiftBuildProductInfo(t *testing.T) {
 		packageDir,
 		".build",
 		"debug",
-		"camber-mlx-sidecar",
+		"amber-mlx-sidecar",
 	))
 	require.True(t, ok)
 	require.Equal(t, packageDir, parsedPackageDir)
@@ -1934,7 +1934,7 @@ func TestSidecarRespawnsAfterUnexpectedExit(t *testing.T) {
 		t.Skip("local MLX sidecar requires Apple Silicon")
 	}
 	binary, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "..",
-		"cmd", "camber-mlx-sidecar", ".build", "dev-run", "camber-mlx-sidecar"))
+		"cmd", "amber-mlx-sidecar", ".build", "dev-run", "amber-mlx-sidecar"))
 	require.NoError(t, err)
 	if !executableFileExists(binary) {
 		t.Skipf("dev sidecar binary not built at %s", binary)

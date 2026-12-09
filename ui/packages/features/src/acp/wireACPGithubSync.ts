@@ -5,7 +5,7 @@ interface GithubRefresher {
 }
 
 // Renaming a worktree also renames its git branch, whatever the source (local
-// UI, a deferred rename after creation, or the `camber worktrees rename` CLI
+// UI, a deferred rename after creation, or the `amber worktrees rename` CLI
 // arriving via acpNav didChange). Force-refresh so the cached branch is not
 // served until the next poll. Returns an unsubscribe function.
 export function wireACPGithubSync({

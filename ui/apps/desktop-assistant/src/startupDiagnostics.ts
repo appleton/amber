@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 // Startup diagnostics for debugging launches that never leave the startup
 // frame. Captures webview errors and a periodic snapshot of the initial-screen
-// gate, appending everything to the current camber-helper session log (via
+// gate, appending everything to the current amber-helper session log (via
 // the record_startup_diagnostic command) so one log file tells the whole
 // story, interleaved with helper activity.
 //

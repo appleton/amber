@@ -1,13 +1,13 @@
 ---
 name: camber-helper
-description: Development workflow for the camber-helper project (pkg/camber-helper). Use when working on, debugging, running, or profiling the camber-helper binary. Triggers on requests like "run the helper", "debug the helper", "start camber-helper", "profile the helper", "pprof the helper", "attach dlv to helper".
+description: Development workflow for the amber-helper project (pkg/camber-helper). Use when working on, debugging, running, or profiling the amber-helper binary. Triggers on requests like "run the helper", "debug the helper", "start amber-helper", "profile the helper", "pprof the helper", "attach dlv to helper".
 ---
 
-# camber-helper Development
+# amber-helper Development
 
 ## Project layout
 
-- Entry point: `cmd/camber-helper/main.go`
+- Entry point: `cmd/amber-helper/main.go`
 - Core packages: `pkg/camber-helper/`
 - Server wiring: `pkg/camber-helper/server/server.go`
 - Handler (RPC methods, pprof, initialization): `pkg/camber-helper/internal/handler/`
@@ -25,8 +25,8 @@ CGO_ENABLED=1 CGO_CPPFLAGS="-w" dlv debug \
   --api-version=2 \
   --accept-multiclient \
   --build-flags='-tags=fts5' \
-  --log-dest=/tmp/camber-helper-dlv.log \
-  ./cmd/camber-helper -- --stdin
+  --log-dest=/tmp/amber-helper-dlv.log \
+  ./cmd/amber-helper -- --stdin
 ```
 
 Key flags:
@@ -52,13 +52,13 @@ go install github.com/go-delve/delve/cmd/dlv@latest
 ### Running without the debugger
 
 ```bash
-CGO_ENABLED=1 go run -tags=fts5 ./cmd/camber-helper/... --stdin
+CGO_ENABLED=1 go run -tags=fts5 ./cmd/amber-helper/... --stdin
 ```
 
 Or listen on a TCP port instead of stdio (`--stdin=false` is required because `--stdin` defaults to true):
 
 ```bash
-CGO_ENABLED=1 go run -tags=fts5 ./cmd/camber-helper/... --stdin=false --port 9999
+CGO_ENABLED=1 go run -tags=fts5 ./cmd/amber-helper/... --stdin=false --port 9999
 ```
 
 ## Sending JSON-RPC requests
@@ -83,7 +83,7 @@ Example — start the helper and relay:
 
 ```bash
 # Terminal 1 (background): start the helper
-CGO_ENABLED=1 go run -tags=fts5 ./cmd/camber-helper/... --stdin=false --port 9999
+CGO_ENABLED=1 go run -tags=fts5 ./cmd/amber-helper/... --stdin=false --port 9999
 
 # Terminal 2 (interactive background): start the relay
 bash .camber/skills/camber-helper/scripts/lsp-send.sh 127.0.0.1 9999

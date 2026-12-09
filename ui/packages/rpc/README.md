@@ -1,7 +1,7 @@
 # `@camber/rpc`
 
 The contract between three worlds: the editor extension (host), the Svelte
-assistant (webview), and `camber-helper` (local daemon). Types live here
+assistant (webview), and `amber-helper` (local daemon). Types live here
 so all three agree on the wire.
 
 ```
@@ -9,7 +9,7 @@ host  ◀──────  webview RPC  ──────▶  webview (Svelte
   │
   │ JSON-RPC over stdio (LSP base protocol)
   ▼
-camber-helper
+amber-helper
 ```
 
 The helper API is generated from the helper's OpenAPI surface — to refresh

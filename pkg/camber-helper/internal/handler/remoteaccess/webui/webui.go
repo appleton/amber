@@ -1,4 +1,4 @@
-// Package webui embeds the built mobile-remote UI bundle so camber-helper can
+// Package webui embeds the built mobile-remote UI bundle so amber-helper can
 // serve it directly (a phone has no dev server to proxy through).
 //
 // The real bundle is produced by `ui/apps/mobile-remote` and copied into

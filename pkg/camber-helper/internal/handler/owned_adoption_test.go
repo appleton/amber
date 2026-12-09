@@ -158,7 +158,7 @@ func TestOwnedAdoption(t *testing.T) {
 	for name, file := range map[string]string{"CAMBER_ASSISTANT_CONFIG_PATH": "assistant.json", "CAMBER_ACP_NAV_DB_PATH": "nav.db", "CAMBER_REMOTE_ACCESS_STATE": "remote.json", "CAMBER_LOCAL_INFERENCE_MODELS_DIR": "models", "CAMBER_SHELL_ENV_CACHE_PATH": "shell.json"} {
 		t.Setenv(name, filepath.Join(root, file))
 	}
-	t.Setenv("CAMBER_HELPER_BIN", fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/camber-helper"))
+	t.Setenv("CAMBER_HELPER_BIN", fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/amber-helper"))
 	agent := fixtureBinary(t, ctx, root, "CAMBER_OWNED_AGENT_BIN", "agent", "../../../camber-cli/testdata/owned-agent")
 	path := os.Getenv("CAMBER_ACP_NAV_DB_PATH")
 	store, err := acpnav.Open(ctx, path)
@@ -423,7 +423,7 @@ func TestDesktopCopyUpgradeWithMainHelper(t *testing.T) {
 	for key, path := range map[string]string{"CAMBER_ACP_NAV_DB_PATH": source, "CAMBER_ASSISTANT_CONFIG_PATH": filepath.Join(root, "assistant.json"), "CAMBER_REMOTE_ACCESS_STATE": filepath.Join(root, "remote.json"), "CAMBER_SHELL_ENV_CACHE_PATH": filepath.Join(root, "shell.json")} {
 		t.Setenv(key, path)
 	}
-	candidate := fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/camber-helper")
+	candidate := fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/amber-helper")
 	agent := fixtureBinary(t, ctx, root, "CAMBER_OWNED_AGENT_BIN", "agent", "../../../camber-cli/testdata/owned-agent")
 	cfg, err := json.Marshal(transportObject{"agent_servers": transportObject{"fixture": transportObject{"type": "custom", "command": agent, "args": []string{"--history-dir", root, "--counter", filepath.Join(root, "calls")}}}})
 	require.NoError(t, err)

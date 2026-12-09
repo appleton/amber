@@ -65,10 +65,9 @@
     "category": "DeveloperTool",
     "externalBin": [
       "binaries/amber",
-      "binaries/camber",
-      "binaries/camber-helper",
-      "binaries/camber-mlx-sidecar",
-      "binaries/camber-whisper-server"
+      "binaries/amber-helper",
+      "binaries/amber-mlx-sidecar",
+      "binaries/amber-whisper-server"
     ],
     "resources": {
       "../../../../LICENSE": "LICENSE",

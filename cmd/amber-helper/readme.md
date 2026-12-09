@@ -1,4 +1,4 @@
-# `camber-helper` — the binary
+# `amber-helper` — the binary
 
 This directory holds the `main` for the helper daemon. The interesting code,
 JSON-RPC handlers, ACP proxy, and developer docs live one floor up at
@@ -12,10 +12,10 @@ log. See [Helper-owned conversations](../../docs/thick-helper/README.md).
 
 ```sh
 # Build the binary
-bazelisk build //cmd/camber-helper
+bazelisk build //cmd/amber-helper
 
 # See available CLI subcommands
-camber-helper --help
+amber-helper --help
 ```
 
 Assistant client code lives under [`../../ui/apps/`](../../ui/apps/).

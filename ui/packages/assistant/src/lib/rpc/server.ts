@@ -165,7 +165,7 @@ export class WebviewRPCServer implements Assistant {
     );
   };
 
-  // Answers the helper's camber/desktopApp/removeProject (from `camber projects
+  // Answers the helper's camber/desktopApp/removeProject (from `amber projects
   // remove`) with the same function the sidebar and project settings use.
   removeProject = async (path: string): Promise<void> => {
     if (!this.acpProjectRepo || !this.acpConversationRepo || !this.acpWorktreeRepo) {

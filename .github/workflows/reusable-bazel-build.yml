@@ -4,11 +4,11 @@ on:
   workflow_call:
     inputs:
       bazel_target:
-        description: "Base Bazel target (e.g. //cmd/camber-helper:camber-helper). Cross targets are derived by appending _{goos}_{goarch}."
+        description: "Base Bazel target (e.g. //cmd/amber-helper:amber-helper). Cross targets are derived by appending _{goos}_{goarch}."
         type: string
         required: true
       binary_name:
-        description: "Output binary name (e.g. camber-helper). Used for renaming and packaging."
+        description: "Output binary name (e.g. amber-helper). Used for renaming and packaging."
         type: string
         required: true
       tag:
@@ -34,7 +34,7 @@ on:
         required: false
         default: false
       embed_mobile_webui:
-        description: "Build the mobile-remote UI bundle and copy it into the helper's webui embed dir before the Bazel build (camber-helper only)"
+        description: "Build the mobile-remote UI bundle and copy it into the helper's webui embed dir before the Bazel build (amber-helper only)"
         type: boolean
         required: false
         default: false

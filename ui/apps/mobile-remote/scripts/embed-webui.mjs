@@ -71,7 +71,7 @@ function compressTree(dir) {
 }
 
 console.log("embedded. Rebuild the helper to bake it in:");
-console.log("  go build ./cmd/camber-helper");
+console.log("  go build ./cmd/amber-helper");
 console.log("  # or, for the desktop app:");
 console.log(
   "  CAMBER_DESKTOP_LOCAL_HELPER=1 pnpm --dir ui/apps/desktop-assistant download:binaries",

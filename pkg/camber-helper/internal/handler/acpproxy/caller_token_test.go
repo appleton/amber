@@ -68,8 +68,8 @@ func TestCallerTokenInToolCall(t *testing.T) {
 	own := h.callerTokenForSession("chat-a", promptSessionKey{agentServer: "agent", sessionID: "s-a"})
 	foreign := h.callerTokenForSession("chat-b", promptSessionKey{agentServer: "agent", sessionID: "s-b"})
 
-	h.observeCallerTokenLeak("agent", "s-a", acpsdk.StartToolCall("call-1", "camber chat spawn --caller-token "+own,
-		acpsdk.WithStartRawInput(map[string]any{"command": "camber chat spawn --caller-token " + own})))
+	h.observeCallerTokenLeak("agent", "s-a", acpsdk.StartToolCall("call-1", "amber chat spawn --caller-token "+own,
+		acpsdk.WithStartRawInput(map[string]any{"command": "amber chat spawn --caller-token " + own})))
 	_, ok := h.ResolveCallerToken(own)
 	assert.True(t, ok, "the session's own token on the CLI is legitimate use")
 

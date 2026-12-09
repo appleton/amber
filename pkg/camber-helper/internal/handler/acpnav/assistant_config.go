@@ -134,8 +134,9 @@ func (s *AssistantConfigAgentServerStore) SetAgentServers(_ context.Context, age
 	// placeholders even while those agents are unavailable.
 	for name, previous := range cfg.AgentServers {
 		name = normalizeAgentServerName(name)
-		if !(name == defaultAgentServerName && implicitPoolsideConfig(previous)) &&
-			!(name == methods.LocalAgentServerName && previous.Command == "" && len(previous.Binary) == 0) {
+		isImplicitPoolside := name == defaultAgentServerName && implicitPoolsideConfig(previous)
+		isLocalPlaceholder := name == methods.LocalAgentServerName && previous.Command == "" && len(previous.Binary) == 0
+		if !isImplicitPoolside && !isLocalPlaceholder {
 			continue
 		}
 		if next, ok := normalized[name]; ok {

@@ -1,16 +1,16 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library")
 
 go_library(
-    name = "camber_lib",
+    name = "amber_lib",
     srcs = ["main.go"],
-    importpath = "github.com/appleton/camber/cmd/camber",
+    importpath = "github.com/appleton/camber/cmd/amber",
     visibility = ["//visibility:private"],
     deps = ["//pkg/camber-cli"],
 )
 
 go_binary(
-    name = "camber",
-    embed = [":camber_lib"],
+    name = "amber",
+    embed = [":amber_lib"],
     gc_linkopts = [
         "-s",
         "-w",

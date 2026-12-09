@@ -107,7 +107,7 @@ it("explains when the active helper predates project icons", async () => {
   render(Harness, { projects: repo });
 
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Update camber-helper to a version that supports project icons.",
+    "Update amber-helper to a version that supports project icons.",
   );
   expect(screen.getByRole("button", { name: "Change icon" })).toBeDisabled();
 });

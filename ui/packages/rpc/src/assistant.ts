@@ -47,7 +47,7 @@ export interface Assistant {
   setContext(context: ActiveFileContext): void;
   setCurrentConversation(id: string): void;
   /**
-   * Remove a project as the desktop sidebar does (`camber projects remove`,
+   * Remove a project as the desktop sidebar does (`amber projects remove`,
    * through the helper's camber/desktopApp/removeProject request).
    */
   removeProject(path: string): Promise<void>;

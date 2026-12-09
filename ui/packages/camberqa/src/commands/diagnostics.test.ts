@@ -10,8 +10,8 @@ import {
 describe("parsePprofURLFromLogs", () => {
   test("finds the latest helper pprof address", () => {
     const logs = [
-      'camber-helper: level=INFO msg="pprof listening on" addr=127.0.0.1:49601',
-      'camber-helper: level=INFO msg="pprof listening on" addr=127.0.0.1:49602',
+      'amber-helper: level=INFO msg="pprof listening on" addr=127.0.0.1:49601',
+      'amber-helper: level=INFO msg="pprof listening on" addr=127.0.0.1:49602',
     ].join("\n");
 
     expect(parsePprofURLFromLogs(logs)).toBe("http://127.0.0.1:49602");

@@ -40,16 +40,16 @@ export PATH="/usr/local/go/bin:$PATH" GOTOOLCHAIN=local
 export CGO_ENABLED=1 GOOS=linux GOARCH="$arch"
 go version
 
-helper="camber-helper-linux-$arch"
-cli="camber-cli-linux-$arch"
+helper="amber-helper-linux-$arch"
+cli="amber-cli-linux-$arch"
 build_dir=$(mktemp -d)
 version_package=github.com/appleton/camber/pkg/common/version
 go build -buildvcs=false -tags=fts5 -trimpath \
   -ldflags "-s -w -X $version_package.Tag=$version -X $version_package.Commit=$source_sha -X $version_package.BuildTime=$build_time" \
-  -o "$build_dir/$helper" ./cmd/camber-helper
+  -o "$build_dir/$helper" ./cmd/amber-helper
 # Match the desktop CLI's build flags and tags. Linux release binaries use
 # external linking to depend on the same glibc baseline as the helper.
-go build -buildvcs=false -trimpath -ldflags '-s -w -linkmode=external' -o "$build_dir/$cli" ./cmd/camber
+go build -buildvcs=false -trimpath -ldflags '-s -w -linkmode=external' -o "$build_dir/$cli" ./cmd/amber
 
 cd /out
 for binary in "$helper" "$cli"; do

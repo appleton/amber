@@ -299,8 +299,8 @@ func TestDaemonPairedConversation(t *testing.T) {
 	root, err := os.MkdirTemp("/tmp", "camber-daemon-test-")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	helper := fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/camber-helper")
-	cli := fixtureBinary(t, ctx, root, "CAMBER_CLI_BIN", "camber", "../../../../cmd/camber")
+	helper := fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/amber-helper")
+	cli := fixtureBinary(t, ctx, root, "CAMBER_CLI_BIN", "camber", "../../../../cmd/amber")
 	agent := fixtureBinary(t, ctx, root, "CAMBER_OWNED_AGENT_BIN", "agent", "../../../camber-cli/testdata/owned-agent")
 	for key, sub := range map[string]string{"HOME": "home", "XDG_CACHE_HOME": "cache", "XDG_CONFIG_HOME": "config", "XDG_STATE_HOME": "state", "XDG_DATA_HOME": "data", "CAMBER_ACP_NAV_DB_PATH": "unused.db", "CAMBER_CONTROL_DIR": "control", "CAMBER_ASSISTANT_CONFIG_PATH": "unused.json", "CAMBER_REMOTE_ACCESS_STATE": "unused-remote.json"} {
 		t.Setenv(key, filepath.Join(root, sub))

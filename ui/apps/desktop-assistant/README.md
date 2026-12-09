@@ -49,7 +49,9 @@ still work; they just skip the cache unless you prefix them with `mbx`.
 fresh checkout and then reuses its local `.version` stamps without a GitHub API
 call. Run `pnpm -F @camber/desktop-assistant download:binaries:refresh` to
 check for a newer runtime, or set
-`CAMBER_HELPER_VERSION=helper/vM.m.p` to install an exact release.
+`CAMBER_HELPER_VERSION=helper/vM.m.p` to install an exact release. Older
+helper releases use Camber asset names and are installed under the Amber
+sidecar names.
 
 The desktop bundle uses the Amber macOS `icon.icns` in `src-tauri/icons`.
 `icon-source.png` is the matching 1024 px macOS export, including Apple's
@@ -59,7 +61,7 @@ padding. To regenerate the Tauri sizes from it, run:
 pnpm -F @camber/desktop-assistant tauri icon src-tauri/icons/icon-source.png
 ```
 
-The desktop bundles the `amber` CLI and its `camber` alias beside its app executable. For standalone
+The desktop bundles the `amber` CLI beside its app executable. For standalone
 installation, source builds, agent skill setup, and orchestration examples, see
 the [Amber CLI guide](../../../docs/amber-cli.md).
 The internal desktop executable is named `amber-desktop` so it can coexist

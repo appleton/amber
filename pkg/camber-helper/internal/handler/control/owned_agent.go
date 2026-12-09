@@ -158,7 +158,7 @@ func (d *OwnedSettings) RefreshConfig(ctx context.Context, p methods.Conversatio
 	select {
 	case <-ctx.Done():
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return OwnedAgentSnapshot{}, fmt.Errorf("timed out waiting for %s to report its configuration. Check the agent command with camber-helper daemon doctor and retry: %w", name, ctx.Err())
+			return OwnedAgentSnapshot{}, fmt.Errorf("timed out waiting for %s to report its configuration. Check the agent command with amber-helper daemon doctor and retry: %w", name, ctx.Err())
 		}
 		return OwnedAgentSnapshot{}, ctx.Err()
 	case r := <-ch:

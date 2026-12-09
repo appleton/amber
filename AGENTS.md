@@ -3,7 +3,7 @@
 Map, not encyclopedia. Small by design - follow the paths.
 
 This repository contains Amber: the macOS desktop client and its mobile remote companion,
-shared assistant UI packages, ACP support, and `camber-helper`.
+shared assistant UI packages, ACP support, and `amber-helper`.
 
 Scoped `AGENTS.md` files override this file for their subtree. Read the scoped
 file before editing a domain you have not touched before. `CLAUDE.md` files are
@@ -25,14 +25,14 @@ ACP client. Desktop, phone and CLI consume its conversation state.
 
 | Area | Where |
 | --- | --- |
-| Helper entry point | `cmd/camber-helper/readme.md` |
+| Helper entry point | `cmd/amber-helper/readme.md` |
 | Helper implementation and JSON-RPC handlers | `pkg/camber-helper/README.md` |
 | ACP types and extensions | `pkg/acp/README.md` |
 | Conversation ownership, delivery and upgrade | `docs/thick-helper/README.md` |
 | Event log and navigation store | `pkg/camber-helper/internal/handler/acpnav/` |
 | Writer election and forwarding | `pkg/camber-helper/internal/handler/ownedwriter/` |
 | Helper-owned provider connections | `pkg/camber-helper/internal/handler/acpproxy/` |
-| `camber` control CLI | `docs/amber-cli.md`, `cmd/camber/`, `pkg/camber-cli/` |
+| `amber` control CLI | `docs/amber-cli.md`, `cmd/amber/`, `pkg/camber-cli/` |
 | Helper control dispatcher (CLI actions) | `pkg/camber-helper/internal/handler/control/` |
 | UI workspace | `ui/README.md`, `ui/AGENTS.md` |
 | Desktop assistant | `ui/apps/desktop-assistant/README.md` |

@@ -206,7 +206,7 @@ async fn flush_pending_changes(
     )
     .await
     {
-        eprintln!("failed to send watched file changes to camber-helper: {err}");
+        eprintln!("failed to send watched file changes to amber-helper: {err}");
     }
 }
 

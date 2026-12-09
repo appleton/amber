@@ -5,27 +5,31 @@ The mobile remote UI is embedded in the helper.
 
 ## Helper runtime
 
-New `helper/vM.m.p` releases contain helper and `camber` CLI archives for
+New `helper/vM.m.p` releases contain `amber-helper-<os>-<arch>` and
+`amber-cli-<os>-<arch>` archives for
 macOS and Linux on amd64 and arm64, plus the Apple Silicon MLX and whisper
-sidecars. Each `<binary>.tar.gz` has a `<binary>.checksum` file containing a
+sidecars (`amber-mlx-sidecar-darwin-arm64` and
+`amber-whisper-server-darwin-arm64`). The helper and CLI archives each contain
+one regular file named for the corresponding archive stem. Each `<binary>.tar.gz` has a `<binary>.checksum` file containing a
 single `sha256sum` line for the archive. CI verifies the complete set and
 attests each archive before publishing. Linux binaries require glibc 2.31 or
 newer and CI tests that they start on Debian Bullseye and Ubuntu 24.04.
 
 Use `scripts/verify-helper-runtime.sh <directory> release` to check a complete
 release before publication. The default `published` mode also accepts the
-four archive and checksum pairs from older macOS-only releases for reuse.
+four macOS-only or ten macOS/Linux `camber-*` archive and checksum pairs
+from older releases for reuse.
 
 Build the macOS development assets from a clean committed tree on Apple Silicon.
 
 ```sh
-scripts/build-macos-helper-runtime.sh 0.0.430 /tmp/camber-runtime
+scripts/build-macos-helper-runtime.sh 0.0.430 /tmp/amber-runtime
 ```
 
 The script builds and ad-hoc signs both macOS architectures of the helper and
 CLI, stamps the helper with the source commit, version and build time, embeds
 the mobile UI, and builds pinned sidecars. To verify those assets separately,
-run `scripts/verify-helper-runtime.sh /tmp/camber-runtime macos`.
+run `scripts/verify-helper-runtime.sh /tmp/amber-runtime macos`.
 
 The initial personal-fork release is a development runtime. It is not Developer
 ID signed or notarized; its release notes record that explicitly. Do not describe

@@ -26,10 +26,10 @@ run_dir="$package_dir/.build/dev-run"
 
 cd "$run_dir"
 if [[ $# -gt 0 ]]; then
-  exec "$run_dir/camber-mlx-sidecar" "$@"
+  exec "$run_dir/amber-mlx-sidecar" "$@"
 fi
 
-exec "$run_dir/camber-mlx-sidecar" \
+exec "$run_dir/amber-mlx-sidecar" \
   --host "$host" \
   --port "$port" \
   --models-dir "$models_dir" \

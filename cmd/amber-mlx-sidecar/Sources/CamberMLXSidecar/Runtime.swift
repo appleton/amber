@@ -98,7 +98,7 @@ actor LocalRuntime {
         // unified memory to return to the OS.
         Memory.clearCache()
         FileHandle.standardError.write(
-            Data("camber-mlx-sidecar: unloaded \(unloaded) (\(reason))\n".utf8))
+            Data("amber-mlx-sidecar: unloaded \(unloaded) (\(reason))\n".utf8))
         return true
     }
 
