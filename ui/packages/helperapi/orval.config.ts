@@ -18,6 +18,8 @@ const hostOwnedPaths = new Set([
   "/camber/acpNav/getFileOpener",
   "/camber/acpNav/getKeybindings",
   "/camber/acpNav/importWorkspace",
+  "/camber/acpNav/prepareGitDestination",
+  "/camber/acpNav/prepareGitSource",
   "/camber/acpNav/readWorkspaceBundle",
   "/camber/acpNav/releaseWorkspaceBundle",
   "/camber/acpNav/setFileOpener",

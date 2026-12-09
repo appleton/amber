@@ -495,3 +495,32 @@ type ACPNavReleaseWorkspaceBundleParams struct {
 }
 type ACPNavReleaseWorkspaceBundleOutput struct {
 }
+
+const ACPNavPrepareGitSourceMethod = acpNavMethodPrefix + "prepareGitSource"
+const ACPNavPrepareGitDestinationMethod = acpNavMethodPrefix + "prepareGitDestination"
+
+type ACPNavPrepareGitSourceParams struct {
+	RequestID      string `json:"requestId"`
+	WorkspaceID    string `json:"workspaceId"`
+	ExpectedCommit string `json:"expectedCommit,omitempty"`
+}
+
+type ACPNavPrepareGitSourceOutput struct {
+	StreamToken string `json:"streamToken"`
+	LocalPort   int    `json:"localPort"`
+	ProjectID   string `json:"projectId"`
+	ProjectName string `json:"projectName"`
+	Commit      string `json:"commit"`
+}
+
+type ACPNavPrepareGitDestinationParams struct {
+	RequestID   string `json:"requestId"`
+	ProjectID   string `json:"projectId"`
+	ProjectName string `json:"projectName"`
+	Commit      string `json:"commit"`
+}
+
+type ACPNavPrepareGitDestinationOutput struct {
+	StreamToken string `json:"streamToken"`
+	LocalPort   int    `json:"localPort"`
+}

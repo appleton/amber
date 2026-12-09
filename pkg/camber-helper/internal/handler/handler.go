@@ -476,6 +476,8 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 	}, handler.acpNavHandler.ReleasePreparedWorktree)
 
 	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavWorkspaceRevisionMethod, Description: "reads the branch and committed HEAD of a registered checkout"}, handler.acpNavHandler.WorkspaceRevision)
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavPrepareGitSourceMethod, Description: "prepares a main checkout to serve a pinned Git revision"}, handler.acpNavHandler.PrepareGitSource)
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavPrepareGitDestinationMethod, Description: "prepares a project to fetch a Git revision and create a worktree"}, handler.acpNavHandler.PrepareGitDestination)
 	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavWorkspaceBundleBaseMethod, Description: "finds an available transfer base commit"}, handler.acpNavHandler.WorkspaceBundleBase)
 
 	registerExtensionMethodNoDeadline(handler, JSONRPCOperation{Method: methods.ACPNavExportWorkspaceMethod, Description: "exports the committed HEAD of a registered checkout"}, handler.acpNavHandler.ExportWorkspace)

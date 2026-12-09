@@ -47,9 +47,13 @@ func canonicalUUID(value string) bool {
 // concurrent pack/checkout work and serializes quota checks, chunk writes and
 // crash recovery without holding a navigation database write transaction.
 func transferCall[T any](ctx context.Context, s *Store, f func(context.Context) (T, error)) (T, error) {
-	var zero T
 	ctx, cancel := context.WithTimeout(ctx, transferTimeout)
 	defer cancel()
+	return withTransferLock(ctx, s, f)
+}
+
+func withTransferLock[T any](ctx context.Context, s *Store, f func(context.Context) (T, error)) (T, error) {
+	var zero T
 	if err := os.MkdirAll(s.transferRoot, 0700); err != nil {
 		return zero, err
 	}
@@ -464,8 +468,17 @@ func (s *Store) ReleaseWorkspaceBundle(ctx context.Context, p methods.ACPNavRele
 func (s *Store) ImportWorkspace(ctx context.Context, p methods.ACPNavImportWorkspaceParams) (methods.ACPNavProject, error) {
 	ctx, cancel := context.WithTimeout(ctx, transferTimeout)
 	defer cancel()
+	file := filepath.Join(s.transferRoot, "pending", p.RequestID, "in.bundle")
+	return s.importWorkspace(ctx, p, uint64(maxBundle), func(ctx context.Context, repo string) error {
+		return s.receiveCommit(ctx, repo, file, p.Commit, p.Size > 0)
+	})
+}
+
+type receiveWorkspaceCommit func(context.Context, string) error
+
+func (s *Store) importWorkspace(ctx context.Context, p methods.ACPNavImportWorkspaceParams, checkoutCap uint64, receive receiveWorkspaceCommit) (methods.ACPNavProject, error) {
 	var setupScript string
-	project, err := transferCall(ctx, s, func(ctx context.Context) (methods.ACPNavProject, error) {
+	project, err := withTransferLock(ctx, s, func(ctx context.Context) (methods.ACPNavProject, error) {
 		var out methods.ACPNavProject
 		if !canonicalUUID(p.RequestID) || !canonicalUUID(p.ProjectID) || !commitID.MatchString(p.Commit) || len(p.ProjectName) > 1024 || p.Size < 0 || p.Size > maxBundle {
 			return out, errors.New("invalid import metadata")
@@ -532,10 +545,7 @@ WHERE imports.request_id = ?
 		// working directory by rename; a failed unpack never becomes navigable.
 		if newRoot {
 			if _, err = os.Stat(repo); errors.Is(err, os.ErrNotExist) {
-				if p.Size == 0 {
-					return out, errors.New("destination has no base repository")
-				}
-				if err = s.createTransferRoot(ctx, repo, file, p.Commit); err != nil {
+				if err = s.createTransferRoot(ctx, repo, p.Commit, checkoutCap, receive); err != nil {
 					return out, err
 				}
 			} else if err != nil {
@@ -548,8 +558,12 @@ WHERE imports.request_id = ?
 		if err = s.requireCheckoutRoot(ctx, repo); err != nil {
 			return out, err
 		}
-		if err = s.receiveCommit(ctx, repo, file, p.Commit, p.Size > 0); err != nil {
-			return out, err
+		// An initializing checkout already received the objects. A root left by
+		// a prior attempt can also resume without receiving the stream twice.
+		if !s.hasTransferCommit(ctx, repo, p.Commit) {
+			if err = receive(ctx, repo); err != nil {
+				return out, err
+			}
 		}
 
 		// Keep path and branch components independent of remote display names.
@@ -560,7 +574,7 @@ WHERE imports.request_id = ?
 		name := "Imported " + p.Commit[:8]
 		dirname := "transfer-" + p.RequestID
 		path := filepath.Join(cleanPath(dir), dirname)
-		if err = s.transferWorktree(ctx, repo, path, worktreeBranch(defaultWorktreeBranchPrefix, dirname), p.Commit); err != nil {
+		if err = s.transferWorktree(ctx, repo, path, worktreeBranch(defaultWorktreeBranchPrefix, dirname), p.Commit, checkoutCap); err != nil {
 			return out, err
 		}
 
@@ -656,7 +670,7 @@ func (s *Store) requireCheckoutRoot(ctx context.Context, path string) error {
 	return nil
 }
 
-func (s *Store) createTransferRoot(ctx context.Context, repo, file, commit string) error {
+func (s *Store) createTransferRoot(ctx context.Context, repo, commit string, checkoutCap uint64, receive receiveWorkspaceCommit) error {
 	parent := filepath.Dir(repo)
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return err
@@ -677,25 +691,26 @@ func (s *Store) createTransferRoot(ctx context.Context, repo, file, commit strin
 	if _, err := s.runGit(ctx, env, "init", "--quiet", "--initial-branch=main", "--object-format="+format, tmp); err != nil {
 		return err
 	}
-	if err := s.receiveCommit(ctx, tmp, file, commit, true); err != nil {
+	if err := receive(ctx, tmp); err != nil {
 		return err
 	}
 	if _, err := s.runGit(ctx, env, "-C", tmp, "update-ref", "HEAD", commit); err != nil {
 		return err
 	}
-	if err := s.populateTransferCheckout(ctx, tmp); err != nil {
+	if err := s.populateTransferCheckout(ctx, tmp, checkoutCap); err != nil {
 		return err
 	}
 	return os.Rename(tmp, repo)
 }
 
+func (s *Store) hasTransferCommit(ctx context.Context, repo, commit string) bool {
+	out, err := s.runGit(ctx, transferGitEnv(), "-C", repo, "rev-parse", "--verify", commit+"^{commit}")
+	return err == nil && strings.TrimSpace(string(out)) == commit
+}
+
 func (s *Store) receiveCommit(ctx context.Context, repo, file, commit string, hasBundle bool) error {
 	env := transferGitEnv()
-	verify := func() bool {
-		out, err := s.runGit(ctx, env, "-C", repo, "rev-parse", "--verify", commit+"^{commit}")
-		return err == nil && strings.TrimSpace(string(out)) == commit
-	}
-	if verify() {
+	if s.hasTransferCommit(ctx, repo, commit) {
 		return nil
 	}
 	if !hasBundle {
@@ -709,13 +724,13 @@ func (s *Store) receiveCommit(ctx context.Context, repo, file, commit string, ha
 	if out, err := s.runGit(ctx, env, "-C", repo, "-c", "transfer.fsckObjects=true", "bundle", "unbundle", file, "HEAD"); err != nil {
 		return fmt.Errorf("unpacking workspace bundle: %w: %.1024s", err, out)
 	}
-	if !verify() {
+	if !s.hasTransferCommit(ctx, repo, commit) {
 		return errors.New("bundle does not contain requested commit")
 	}
 	return nil
 }
 
-func (s *Store) transferWorktree(ctx context.Context, repo, path, branch, commit string) error {
+func (s *Store) transferWorktree(ctx context.Context, repo, path, branch, commit string, checkoutCap uint64) error {
 	env := transferGitEnv()
 	if _, err := os.Lstat(path); err == nil {
 		// Recovery after publishing the checkout but before committing its receipt.
@@ -751,7 +766,7 @@ func (s *Store) transferWorktree(ctx context.Context, repo, path, branch, commit
 			_ = s.removeStagedTransfer(cleanup, repo, tmp, branch, commit)
 		}
 	}()
-	if err := s.populateTransferCheckout(ctx, tmp); err != nil {
+	if err := s.populateTransferCheckout(ctx, tmp, checkoutCap); err != nil {
 		return err
 	}
 	if out, err := s.runGit(ctx, env, "-C", repo, "worktree", "move", tmp, path); err != nil {
@@ -806,8 +821,8 @@ func (s *Store) verifyTransferWorktree(ctx context.Context, repo, path, branch, 
 // Transfers carry committed Git blobs. Suppress LFS downloads and checkout
 // hooks; repository-defined content filters have the same checks as isolated
 // worktree creation.
-func (s *Store) populateTransferCheckout(ctx context.Context, path string) error {
-	if err := checkTransferTree(ctx, path); err != nil {
+func (s *Store) populateTransferCheckout(ctx context.Context, path string, checkoutCap uint64) error {
+	if err := checkTransferTree(ctx, path, checkoutCap); err != nil {
 		return err
 	}
 	cfg, err := s.inspectRepoGitConfig(ctx, path)
@@ -829,7 +844,7 @@ func (s *Store) populateTransferCheckout(ctx context.Context, path string) error
 
 // Bound the expanded tree before Git writes any working files. Counting tree
 // entries also covers repositories dominated by small files or directories.
-func checkTransferTree(ctx context.Context, path string) error {
+func checkTransferTree(ctx context.Context, path string, checkoutCap uint64) error {
 	available, err := ownedAvailableBytes(path)
 	if err != nil {
 		return err
@@ -838,7 +853,12 @@ func checkTransferTree(ctx context.Context, path string) error {
 	if available < reserve {
 		return errors.New("insufficient disk space for imported checkout")
 	}
-	limit := min(available-reserve, uint64(2<<30))
+	limit := available - reserve
+	// Bundle imports retain their historical checkout and entry limits.
+	// Native transfers budget against the checkout filesystem.
+	if checkoutCap != 0 {
+		limit = min(limit, checkoutCap)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "-C", path, "ls-tree", "-rt", "--format=%(objectsize)", "HEAD")
@@ -860,7 +880,7 @@ func checkTransferTree(ctx context.Context, path string) error {
 	scan := bufio.NewScanner(pipe)
 	var used uint64
 	for count := 0; scan.Scan(); count++ {
-		if count >= 200_000 {
+		if checkoutCap != 0 && count >= 200_000 {
 			return errors.New("imported checkout exceeds entry limit")
 		}
 		if scan.Text() == "-" {
@@ -871,7 +891,7 @@ func checkTransferTree(ctx context.Context, path string) error {
 			return err
 		}
 		if n > limit-used {
-			return errors.New("imported checkout exceeds available space or 2 GiB limit")
+			return errors.New("imported checkout exceeds available checkout space")
 		}
 		used += n
 	}
@@ -882,5 +902,8 @@ func checkTransferTree(ctx context.Context, path string) error {
 }
 
 func transferGitEnv(overrides ...gitConfigEntry) []string {
-	return append(isolatedGitEnv(overrides...), "GIT_NO_REPLACE_OBJECTS=1")
+	// The shared checkout path only materializes committed objects. Keep
+	// user/system filters, init templates and remote transports out of it.
+	return append(isolatedGitEnv(overrides...), "GIT_NO_REPLACE_OBJECTS=1",
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TEMPLATE_DIR=", "GIT_ALLOW_PROTOCOL=")
 }
