@@ -3,30 +3,41 @@ mod client;
 pub mod export;
 pub mod imports;
 mod profiles;
+pub(crate) mod ssh_setup;
+mod tunnel;
 
 use crate::helper::HelperJsonRpcError as Error;
 use bridge::{Bridge, Command};
 use client::ClientOrigin;
-use profiles::Profile;
+use profiles::{Profile, Transport};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
+    future::Future,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
+use tunnel::{Tunnel, Tunnels};
 use uuid::Uuid;
 
 pub const MENU_ID: &str = "camber-open-remote-server";
+/// Sent to the main window by File > Open Remote Server…; it shows the Hosts page.
+pub const OPEN_HOSTS_EVENT: &str = "camber:desktop-open-hosts";
 pub fn is_remote(label: &str) -> bool {
     label.starts_with("remote-")
 }
 
 #[derive(Default)]
 pub struct State {
-    windows: Mutex<HashMap<String, Arc<AsyncMutex<Window>>>>,
+    windows: Mutex<HashMap<String, RegisteredWindow>>,
     lifecycle: AsyncMutex<()>,
+    tunnels: Tunnels,
+}
+struct RegisteredWindow {
+    state: Arc<AsyncMutex<Window>>,
+    _tunnel: Option<Arc<Tunnel>>,
 }
 struct Window {
     profile: Profile,
@@ -46,8 +57,39 @@ fn bound(window: &WebviewWindow) -> Result<Arc<AsyncMutex<Window>>, String> {
         .lock()
         .unwrap()
         .get(window.label())
-        .cloned()
+        .map(|entry| entry.state.clone())
         .ok_or_else(|| "Remote window has expired".into())
+}
+
+impl State {
+    async fn connection(
+        &self,
+        profile: &Profile,
+    ) -> Result<(ClientOrigin, Option<Arc<Tunnel>>), String> {
+        if profile.transport == Transport::Ssh {
+            let target = profile
+                .ssh_target
+                .as_deref()
+                .ok_or("SSH tunnel profile is missing its SSH host")?;
+            let ca = profile
+                .ca_pem
+                .as_deref()
+                .ok_or("SSH tunnel profile is missing its private CA")?;
+            let tunnel = self.tunnels.acquire(profile.id, target)?;
+            let route = tunnel.route();
+            let client = ClientOrigin::tunneled(&profile.url, ca, route.clone())?;
+            route.address().await?;
+            return Ok((client, Some(tunnel)));
+        }
+        Ok((
+            ClientOrigin::new(&profile.url, profile.ca_pem.as_deref())?,
+            None,
+        ))
+    }
+
+    pub fn shutdown(&self) {
+        self.tunnels.shutdown();
+    }
 }
 
 #[tauri::command]
@@ -82,29 +124,118 @@ pub async fn enroll_remote_server(
     code: String,
     ca_pem: Option<String>,
 ) -> Result<Profile, String> {
-    let name = name.trim();
-    if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
-        return Err("Enter a server name of up to 128 bytes".into());
-    }
-    let client = ClientOrigin::new(&url, ca_pem.as_deref())?;
-    let token = client.enroll(code.trim(), &device_name()).await?;
     let profile = Profile {
         id: Uuid::new_v4(),
-        name: name.into(),
+        name,
         url,
+        transport: Transport::Tailscale,
         ca_pem,
         store_id: None,
         last_connected: None,
+        icon: None,
+        color: None,
+        ssh_target: None,
     };
-    profiles::save(&profile, &token)?;
-    if let Err(e) = profiles::update(&app, |profiles| {
-        profiles.push(profile.clone());
+    enroll_profile(&app, profile, async { Ok(code) })
+        .await
+        .map(|(profile, _)| profile)
+}
+
+// Delay requesting a one-use code until we know an SSH setup needs one.
+async fn enroll_profile(
+    app: &AppHandle,
+    mut profile: Profile,
+    code: impl Future<Output = Result<String, String>>,
+) -> Result<(Profile, bool), String> {
+    profile.name = profiles::validate_name(&profile.name)?.to_owned();
+    let registry = app.state::<State>();
+    let _lock = registry.lifecycle.lock().await;
+    let mut previous_token = None;
+    if profile.ssh_target.is_some() {
+        if let Some(existing) = profiles::list(app)?
+            .into_iter()
+            .find(|existing| same_setup(existing, &profile))
+        {
+            previous_token = profiles::get(&existing).ok();
+            profile.id = existing.id;
+            // The Keychain account includes the stored literal URL.
+            profile.url = existing.url;
+            profile.store_id = existing.store_id;
+            profile.last_connected = existing.last_connected;
+            profile.color = existing.color;
+        }
+    }
+    let (client, _tunnel) = registry.connection(&profile).await?;
+    let already_paired = match &previous_token {
+        Some(token) => client.session(token).await.is_ok(),
+        None => false,
+    };
+    if !already_paired {
+        let code = code.await?;
+        let token = client.enroll(code.trim(), &device_name()).await?;
+        profiles::save(&profile, &token)?;
+    }
+    if let Err(error) = profiles::update(app, |profiles| {
+        if let Some(existing) = profiles.iter_mut().find(|p| p.id == profile.id) {
+            *existing = profile.clone();
+        } else {
+            profiles.push(profile.clone());
+        }
         Ok(())
     }) {
-        profiles::remove(&profile)?;
-        return Err(e);
+        if !already_paired {
+            match previous_token {
+                Some(token) => profiles::save(&profile, &token)?,
+                None => profiles::remove(&profile)?,
+            }
+        }
+        return Err(error);
     }
-    Ok(profile)
+    Ok((profile, already_paired))
+}
+
+fn same_setup(existing: &Profile, profile: &Profile) -> bool {
+    existing.transport == profile.transport
+        && match profile.transport {
+            Transport::Ssh => existing.ssh_target == profile.ssh_target,
+            Transport::Tailscale => same_origin(&existing.url, &profile.url),
+        }
+}
+
+fn same_origin(left: &str, right: &str) -> bool {
+    match (reqwest::Url::parse(left), reqwest::Url::parse(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+/// Saves the user-editable parts of a host: its display name and appearance.
+/// The URL and credentials are fixed at enrolment.
+#[tauri::command]
+pub async fn update_remote_server(
+    app: AppHandle,
+    id: Uuid,
+    name: String,
+    icon: Option<String>,
+    color: Option<String>,
+) -> Result<Profile, String> {
+    let name = profiles::validate_name(&name)?.to_owned();
+    let icon = profiles::validate_icon(icon)?;
+    let color = profiles::validate_color(color)?;
+    let registry = app.state::<State>();
+    let _lock = registry.lifecycle.lock().await;
+    let mut updated = None;
+    profiles::update(&app, |profiles| {
+        let profile = profiles
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or("Unknown server")?;
+        profile.name = name;
+        profile.icon = icon;
+        profile.color = color;
+        updated = Some(profile.clone());
+        Ok(())
+    })?;
+    updated.ok_or_else(|| "Unknown server".into())
 }
 #[tauri::command]
 pub async fn remove_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> {
@@ -219,7 +350,10 @@ pub async fn open_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> 
         .into_iter()
         .find(|p| p.id == id)
         .ok_or("Unknown remote server")?;
-    let client = ClientOrigin::new(&profile.url, profile.ca_pem.as_deref())?;
+    let (client, tunnel) = registry.connection(&profile).await?;
+    if tunnel.is_some() {
+        client.check_unauthenticated().await?;
+    }
     let title = format!("Amber — {} (connecting)", profile.name);
     let mut config = app
         .config()
@@ -261,11 +395,13 @@ pub async fn open_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> 
         revoked: false,
         store_change_pending: false,
     }));
-    registry
-        .windows
-        .lock()
-        .unwrap()
-        .insert(label.clone(), state);
+    registry.windows.lock().unwrap().insert(
+        label.clone(),
+        RegisteredWindow {
+            state,
+            _tunnel: tunnel,
+        },
+    );
     let win = builder.build().map_err(|e| {
         app.state::<State>().windows.lock().unwrap().remove(&label);
         e.to_string()
@@ -539,7 +675,14 @@ mod command_tests {
         for cmd in [
             "future_command",
             "helper_logs",
+            "list_remote_servers",
+            "enroll_remote_server",
+            "open_remote_server",
             "remove_remote_server",
+            "update_remote_server",
+            "list_ssh_hosts",
+            "start_remote_host_setup",
+            "cancel_remote_host_setup",
             "install_staged_desktop_update",
             "restart_desktop",
             "bind_main_events",
@@ -553,5 +696,42 @@ mod command_tests {
         assert!(super::allowed_command("complete_desktop_window_close"));
         assert!(super::allowed_command("register_desktop_exit_handler"));
         assert!(super::allowed_command("respond_to_desktop_exit"));
+    }
+
+    #[test]
+    fn setup_can_reuse_a_manually_enrolled_origin() {
+        assert!(super::same_origin(
+            "https://HOST.tailnet.ts.net:8737/",
+            "https://host.tailnet.ts.net:8737",
+        ));
+        assert!(!super::same_origin(
+            "https://host.tailnet.ts.net",
+            "https://host.tailnet.ts.net:8737",
+        ));
+    }
+
+    #[test]
+    fn tunnel_enrolment_matches_target_and_transport_instead_of_shared_origin() {
+        use super::{same_setup, tunnel::LOOPBACK_ORIGIN, Profile, Transport};
+        let host = Profile {
+            id: uuid::Uuid::new_v4(),
+            name: "Test".into(),
+            url: LOOPBACK_ORIGIN.into(),
+            transport: Transport::Ssh,
+            ca_pem: None,
+            store_id: None,
+            last_connected: None,
+            icon: None,
+            color: None,
+            ssh_target: Some("build".into()),
+        };
+        let mut existing = host.clone();
+        assert!(same_setup(&existing, &host));
+        existing.ssh_target = Some("other".into());
+        assert!(!same_setup(&existing, &host));
+        existing.ssh_target = host.ssh_target.clone();
+        existing.transport = Transport::Tailscale;
+        assert!(!same_setup(&existing, &host));
+        assert!(!same_setup(&host, &existing));
     }
 }

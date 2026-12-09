@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modalBackdrop, modalPanel } from "@camber/components";
   import { Spinner } from "@camber/components/spinner";
   import { onMount, tick } from "svelte";
   import type { Attachment } from "svelte/attachments";
@@ -114,12 +115,15 @@
 />
 
 {#if !useNative}
-  <div
-    {@attach portalToBody}
-    class="fixed inset-0 z-[110] flex items-center justify-center bg-black/40 px-4"
-  >
+  <div {@attach portalToBody} class="fixed inset-0 z-[110] flex items-center justify-center px-4">
     <div
-      class="bg-psx-panel text-psx-foreground-primary shadow-overlay dark:shadow-overlay-dark w-full max-w-[380px] rounded-lg p-4"
+      class="absolute inset-0 bg-black/40"
+      aria-hidden="true"
+      transition:modalBackdrop|global
+    ></div>
+    <div
+      transition:modalPanel|global
+      class="bg-psx-panel text-psx-foreground-primary shadow-overlay dark:shadow-overlay-dark relative w-full max-w-[380px] rounded-lg p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby={dialogTitleId}

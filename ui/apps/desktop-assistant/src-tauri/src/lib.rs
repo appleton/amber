@@ -70,7 +70,7 @@ pub fn run() {
                     if let Some(main) = app.get_webview_window("main") {
                         let _ = main.unminimize();
                         let _ = main.set_focus();
-                        let _ = app.emit_to("main", "camber:open-remote-server", ());
+                        let _ = app.emit_to("main", remote::OPEN_HOSTS_EVENT, ());
                     }
                 } else if event.id() == settings::OPEN_SETTINGS_MENU_ID {
                     if let Err(err) = emit_command(settings::OPEN_SETTINGS_PANEL_EVENT) {
@@ -170,6 +170,7 @@ pub fn run() {
         .manage(app_exit::AppExitState::default())
         .manage(main_events::MainEvents::default())
         .manage(remote::State::default())
+        .manage(remote::ssh_setup::SetupState::default())
         .manage(helper::HelperState::default())
         .manage(control::ControlState::default())
         .manage(terminal::TerminalState::default())
@@ -192,8 +193,12 @@ pub fn run() {
                 remote::imports::take_dropped_file_contents,
                 remote::list_remote_servers,
                 remote::enroll_remote_server,
+                remote::ssh_setup::list_ssh_hosts,
+                remote::ssh_setup::start_remote_host_setup,
+                remote::ssh_setup::cancel_remote_host_setup,
                 remote::open_remote_server,
                 remote::remove_remote_server,
+                remote::update_remote_server,
                 remote::remote_home_directory,
                 desktop_notification::cancel_clickable_notification,
                 desktop_notification::send_clickable_notification,
@@ -215,6 +220,7 @@ pub fn run() {
                 app_exit::restart_desktop,
                 native_dialog::show_error_dialog,
                 native_menu::file_icon_png,
+                native_menu::system_symbol_png,
                 native_menu::show_native_menu,
                 native_quota_popover::close_native_quota_popover,
                 native_quota_popover::show_native_quota_popover,
@@ -352,6 +358,7 @@ pub fn run() {
 }
 
 fn shutdown_on_exit(app: &tauri::AppHandle) {
+    app.state::<remote::State>().shutdown();
     app.state::<control::ControlState>().shutdown();
     helper::shutdown_from_run_event(app);
 }

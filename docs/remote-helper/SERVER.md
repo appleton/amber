@@ -219,7 +219,7 @@ client exchange and reconnect sequence see [the transport contract](CONTRACT.md)
 
 ## Connect from the desktop
 
-On a viewing Mac running macOS 14 or later, choose **File → Open Remote Server…**. Enter the full HTTPS origin including the port, a label and a fresh operator code. For the loopback test, expand **Private certificate authority** and select the profile’s public CA PEM. Click **Connect**. The new window uses that server for projects, terminals, agents and conversations. Use **Open** in the same dialog to open a second window with the saved profile. **Forget** closes that profile’s windows and removes its device credential from the Mac’s Keychain. Use the server’s revoke command to invalidate a credential on a lost Mac.
+On a viewing Mac running macOS 14 or later, open **Hosts** in the sidebar (or choose **File → Open Remote Server…**, which opens the same page). **Add Remote Host…** sets a server up over SSH: it installs or reuses the helper, starts the daemon, checks it and pairs this Mac, so a server you installed by hand is detected and paired the same way. Choose **Tailscale** for the default Tailscale mode or **SSH tunnel** for loopback mode reached through an SSH port forward. **Connect** on a host's card opens a window on it; the window uses that server for projects, terminals, agents and conversations, and **Connect** again opens another. Click a card to rename it, change its icon, or **Delete Host…**, which closes that host's windows and removes its device credential from the Mac's Keychain. Use the server's revoke command to invalidate a credential on a lost Mac.
 
 The Files tab starts at the conversation's server working directory. It follows relative and absolute symlinks whose targets resolve inside the selected tree. Writes require a regular file at the final path component. Open the target as a separate server project if needed.
 
@@ -237,6 +237,11 @@ Let active turns finish before stopping the old daemon. On Linux run
 `~/Library/LaunchAgents/com.camber.helper-daemon.plist`. Install the new binary
 and service or LaunchAgent using the instructions above. Use the same service
 account and state directory to retain conversations, configuration, and pairings.
+
+Setting a host up again from the desktop's Hosts page does this for you. It
+stops the old service or background daemon, installs `amber-helper` and
+`amber`, and starts the new service on the same state directory. It leaves the
+old binaries in `~/.local/bin`.
 
 ## Upgrade and uninstall
 

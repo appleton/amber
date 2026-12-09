@@ -112,6 +112,7 @@
       | "models"
       | "voice"
       | "connectors"
+      | "hosts"
       | "github"
       | "archived"
       | "remote"
@@ -132,6 +133,8 @@
     onShowModels?: () => void;
     onShowVoice?: () => void;
     onShowConnectors?: () => void;
+    /** Opens the remote Hosts panel; omitted on hosts that cannot enrol remote hosts. */
+    onShowHosts?: () => void;
     onShowGithub?: () => void;
     onShowAgents?: () => void;
     onShowArchived?: () => void;
@@ -203,6 +206,7 @@
     onShowModels,
     onShowVoice,
     onShowConnectors,
+    onShowHosts,
     onShowGithub,
     onShowAgents,
     onShowArchived,
@@ -1984,6 +1988,16 @@
             void handleNewSession();
           }}
         />
+
+        {#if onShowHosts}
+          <SidebarNavButton
+            icon="globe"
+            systemSymbol="globe"
+            label="Hosts"
+            selected={currentView === "hosts"}
+            onclick={() => onShowHosts()}
+          />
+        {/if}
 
         {#if connectedRemoteDevices > 0}
           <SidebarNavButton

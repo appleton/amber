@@ -74,6 +74,7 @@ export const desktopRoutes = {
   closeDesktopQuotaPopover: "presentation",
   showDesktopSystemContextMenu: "presentation",
   fileIconDataUri: "unavailable",
+  systemSymbolDataUri: "unavailable",
   showNativeConfirmDialog: "presentation",
   showNativeErrorDialog: "presentation",
   fileUrlPasteboardHasFiles: "presentation",

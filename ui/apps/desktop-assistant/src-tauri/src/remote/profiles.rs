@@ -3,15 +3,74 @@ use std::{fs, io::ErrorKind, sync::Mutex};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Transport {
+    #[default]
+    Tailscale,
+    Ssh,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
     pub id: Uuid,
     pub name: String,
     pub url: String,
+    #[serde(default)]
+    pub transport: Transport,
     pub ca_pem: Option<String>,
     pub store_id: Option<String>,
     pub last_connected: Option<String>,
+    /// Appearance chosen in the Hosts panel. Absent on profiles saved before
+    /// hosts could be customised; the UI falls back to its defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_target: Option<String>,
+}
+
+/// Icon ids the Hosts panel offers; anything else is rejected so the settings
+/// file only ever holds values the UI can render.
+pub const ICONS: &[&str] = &[
+    "globe",
+    "server",
+    "cloud",
+    "laptop",
+    "mac-mini",
+    "mac-studio",
+    "desktop",
+];
+
+pub fn validate_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+        return Err("Enter a server name of up to 128 bytes".into());
+    }
+    Ok(name)
+}
+
+pub fn validate_icon(icon: Option<String>) -> Result<Option<String>, String> {
+    match icon {
+        Some(icon) if !ICONS.contains(&icon.as_str()) => Err("Unknown host icon".into()),
+        icon => Ok(icon),
+    }
+}
+
+/// Colours are stored as `#rrggbb`.
+pub fn validate_color(color: Option<String>) -> Result<Option<String>, String> {
+    match color {
+        Some(color)
+            if color.len() != 7
+                || !color.starts_with('#')
+                || !color[1..].chars().all(|c| c.is_ascii_hexdigit()) =>
+        {
+            Err("Host colour must be a #rrggbb value".into())
+        }
+        color => Ok(color.map(|c| c.to_ascii_lowercase())),
+    }
 }
 
 static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
@@ -86,3 +145,39 @@ mod credential {
     }
 }
 pub use credential::{get, remove, save};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profiles_saved_before_appearance_fields_still_load() {
+        let profiles: Vec<Profile> = serde_json::from_str(
+            r#"[{"id":"6f1c1f5e-8d1b-4c1a-9a43-2f1f1e0f3a10","name":"Build","url":"https://build.test","caPem":null,"storeId":null,"lastConnected":null}]"#,
+        )
+        .unwrap();
+        assert_eq!(profiles[0].icon, None);
+        assert_eq!(profiles[0].color, None);
+        assert_eq!(profiles[0].ssh_target, None);
+        assert_eq!(profiles[0].transport, Transport::Tailscale);
+    }
+
+    #[test]
+    fn validates_appearance() {
+        assert_eq!(validate_name("  Build Mac  ").unwrap(), "Build Mac");
+        assert!(validate_name("   ").is_err());
+        assert!(validate_name("a\nb").is_err());
+        assert_eq!(
+            validate_icon(Some("mac-studio".into())).unwrap().as_deref(),
+            Some("mac-studio")
+        );
+        assert!(validate_icon(Some("rocket".into())).is_err());
+        assert_eq!(validate_icon(None).unwrap(), None);
+        assert_eq!(
+            validate_color(Some("#0A84FF".into())).unwrap().as_deref(),
+            Some("#0a84ff")
+        );
+        assert!(validate_color(Some("blue".into())).is_err());
+        assert!(validate_color(Some("#0a84fg".into())).is_err());
+    }
+}

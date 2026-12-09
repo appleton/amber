@@ -7,11 +7,12 @@ export type DesktopView =
   | "models"
   | "voice"
   | "connectors"
+  | "hosts"
   | "github"
   | "archived"
   | "remote"
   | "project-settings";
-export type SettingsView = Exclude<DesktopView, "chat" | "project-settings">;
+export type SettingsView = Exclude<DesktopView, "chat" | "project-settings" | "hosts">;
 
 const SETTINGS_VIEWS: readonly SettingsView[] = [
   "agents",
@@ -76,6 +77,10 @@ export class DesktopViewState {
     this.#sidebarCollapsed = false;
     this.#view = "connectors";
   };
+  showHosts = () => {
+    this.#sidebarCollapsed = false;
+    this.#view = "hosts";
+  };
   showGithub = () => {
     this.#sidebarCollapsed = false;
     this.#view = "github";
@@ -116,8 +121,8 @@ export class DesktopViewState {
   };
 
   // Views whose navigation lives in the sidebar cannot collapse it. Connectors
-  // is deliberately absent: it is a standalone destination (AcpConnectorsView),
-  // not a settings section, and collapses like chat.
+  // and Hosts are deliberately absent: they are standalone destinations
+  // (AcpConnectorsView, AcpHostsView), not settings sections, and collapse like chat.
   #requiresSidebar(): boolean {
     return (
       this.#view === "settings" ||

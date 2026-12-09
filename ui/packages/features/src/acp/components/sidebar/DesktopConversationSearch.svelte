@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modalBackdrop, modalPanel } from "@camber/components";
   import Icon from "@camber/components/icon";
   import type { IconName } from "@camber/components/icon";
   import Kbd from "@camber/components/kbd";
@@ -667,6 +668,7 @@
   <button
     type="button"
     class="desktop-conversation-search-overlay"
+    transition:modalBackdrop|global
     aria-label="Close conversation search"
     tabindex="-1"
     onclick={closeSearch}
@@ -674,6 +676,7 @@
 
   <div
     class="desktop-conversation-search-dialog"
+    transition:modalPanel|global
     role="dialog"
     aria-modal="true"
     aria-label="Search conversations"

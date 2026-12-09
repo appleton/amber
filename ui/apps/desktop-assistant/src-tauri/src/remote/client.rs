@@ -1,12 +1,14 @@
 //! Native clients never follow redirects. Credentials and the optional trust
 //! anchor belong to a single immutable origin for the lifetime of a window.
+use super::tunnel::{Route, LOOPBACK_ORIGIN};
 use native_tls::TlsConnector;
-use reqwest::{header, Client, RequestBuilder, Response, Url};
+use reqwest::{header, Client, Method, RequestBuilder, Response, Url};
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio_tungstenite::{
-    connect_async_tls_with_config, Connector, MaybeTlsStream, WebSocketStream,
+    client_async_tls_with_config, connect_async_tls_with_config, Connector, MaybeTlsStream,
+    WebSocketStream,
 };
 
 // workspacefiles.MaxFileBytes of text can expand to six JSON bytes per input
@@ -18,9 +20,21 @@ pub(super) struct ClientOrigin {
     url: Url,
     http: Client,
     tls: TlsConnector,
+    tunnel: Option<Route>,
 }
 impl ClientOrigin {
     pub fn new(address: &str, ca: Option<&str>) -> Result<Self, String> {
+        Self::build(address, ca, None)
+    }
+
+    pub fn tunneled(address: &str, ca: &str, route: Route) -> Result<Self, String> {
+        if address != LOOPBACK_ORIGIN {
+            return Err("Invalid SSH tunnel origin".into());
+        }
+        Self::build(address, Some(ca), Some(route))
+    }
+
+    fn build(address: &str, ca: Option<&str>, tunnel: Option<Route>) -> Result<Self, String> {
         let url = Url::parse(address).map_err(|_| "Enter a valid HTTPS origin")?;
         if url.scheme() != "https"
             || url.host().is_none()
@@ -37,6 +51,9 @@ impl ClientOrigin {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(15));
         let mut tls = TlsConnector::builder();
+        if tunnel.is_some() {
+            http = http.no_proxy();
+        }
         if let Some(ca) = ca {
             let pem_bytes = ca.trim().as_bytes();
             if !pem_bytes.starts_with(b"-----BEGIN CERTIFICATE-----") {
@@ -68,6 +85,7 @@ impl ClientOrigin {
             url,
             http: http.build().map_err(|_| "HTTPS initialization failed")?,
             tls: tls.build().map_err(|_| "TLS initialization failed")?,
+            tunnel,
         })
     }
     fn route(&self, path: &str) -> Url {
@@ -75,10 +93,41 @@ impl ClientOrigin {
         url.set_path(path);
         url
     }
+    async fn request(&self, method: Method, path: &str) -> Result<RequestBuilder, String> {
+        let mut url = self.route(path);
+        if let Some(tunnel) = &self.tunnel {
+            // The IP and verified TLS identity stay the same. Reqwest dials
+            // the forwarded port while HTTP carries the server's authority.
+            url.set_port(Some(tunnel.address().await?.port()))
+                .expect("HTTPS port");
+            let authority = self.url.authority();
+            return Ok(self
+                .http
+                .request(method, url)
+                .header(header::HOST, authority));
+        }
+        Ok(self.http.request(method, url))
+    }
+
+    pub async fn check_unauthenticated(&self) -> Result<(), String> {
+        let response = self.request(Method::GET, "/api/me").await?
+            .timeout(Duration::from_secs(3))
+            .send()
+            .await
+            .map_err(|_| "Could not verify the daemon over the SSH tunnel. Check that the SSH server permits port forwarding and the Amber daemon is running.")?;
+        if response.status() != reqwest::StatusCode::UNAUTHORIZED {
+            return Err(format!(
+                "The SSH tunnel health check returned HTTP {}",
+                response.status().as_u16()
+            ));
+        }
+        Ok(())
+    }
+
     pub async fn enroll(&self, code: &str, name: &str) -> Result<String, String> {
         let result = body(
-            self.http
-                .post(self.route("/api/enroll"))
+            self.request(Method::POST, "/api/enroll")
+                .await?
                 .json(&json!({"code":code,"deviceName":name})),
         )
         .await?;
@@ -86,8 +135,8 @@ impl ClientOrigin {
     }
     pub async fn session(&self, token: &str) -> Result<String, String> {
         let response = send(
-            self.http
-                .post(self.route("/api/session"))
+            self.request(Method::POST, "/api/session")
+                .await?
                 .json(&json!({"deviceToken":token})),
         )
         .await?;
@@ -104,16 +153,16 @@ impl ClientOrigin {
     }
     pub async fn me(&self, cookie: &str) -> Result<Value, String> {
         body(
-            self.http
-                .get(self.route("/api/me"))
+            self.request(Method::GET, "/api/me")
+                .await?
                 .header(header::COOKIE, cookie),
         )
         .await
     }
     pub async fn connect(&self, cookie: &str) -> Result<(Socket, Value), String> {
         let ticket = body(
-            self.http
-                .get(self.route("/api/ws-ticket"))
+            self.request(Method::GET, "/api/ws-ticket")
+                .await?
                 .header(header::COOKIE, cookie),
         )
         .await?;
@@ -132,19 +181,25 @@ impl ClientOrigin {
         url.query_pairs_mut()
             .append_pair("ticket", &string(&ticket, "ticket")?)
             .append_pair("conversationProtocol", "2");
-        let (ws, _) = tokio::time::timeout(
-            Duration::from_secs(15),
-            connect_async_tls_with_config(
-                url.as_str(),
-                Some(
-                    tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
-                        .max_message_size(Some(MAX_MESSAGE_BYTES))
-                        .max_frame_size(Some(MAX_MESSAGE_BYTES)),
-                ),
-                true,
-                Some(Connector::NativeTls(self.tls.clone())),
-            ),
-        )
+        let config = Some(
+            tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+                .max_message_size(Some(MAX_MESSAGE_BYTES))
+                .max_frame_size(Some(MAX_MESSAGE_BYTES)),
+        );
+        let connector = Some(Connector::NativeTls(self.tls.clone()));
+        let address = match &self.tunnel {
+            Some(tunnel) => Some(tunnel.address().await?),
+            None => None,
+        };
+        let (ws, _) = tokio::time::timeout(Duration::from_secs(15), async {
+            if let Some(address) = address {
+                let stream = TcpStream::connect(address).await?;
+                stream.set_nodelay(true)?;
+                client_async_tls_with_config(url.as_str(), stream, config, connector).await
+            } else {
+                connect_async_tls_with_config(url.as_str(), config, true, connector).await
+            }
+        })
         .await
         .map_err(|_| "WebSocket connection timed out")?
         .map_err(|_| "Secure WebSocket upgrade failed")?;
@@ -224,6 +279,15 @@ mod tests {
 
     #[tokio::test]
     async fn enroll_session_and_upgrade_with_profile_ca() {
+        verify_client(false).await;
+    }
+
+    #[tokio::test]
+    async fn enroll_session_and_upgrade_through_tunnel_with_stable_origin() {
+        verify_client(true).await;
+    }
+
+    async fn verify_client(tunneled: bool) {
         let dir = tempfile::tempdir().unwrap();
         let mut peer = Peer(
             Command::new("python3")
@@ -232,6 +296,7 @@ mod tests {
                     "/src/remote/tests/tls_peer.py"
                 ))
                 .arg(dir.path())
+                .arg(if tunneled { "127.0.0.1:18737" } else { "" })
                 .stdout(Stdio::piped())
                 .spawn()
                 .unwrap(),
@@ -243,14 +308,7 @@ mod tests {
             .unwrap();
         let url = format!("https://127.0.0.1:{port}");
         let ca = fs::read_to_string(dir.path().join("ca.pem")).unwrap();
-        assert!(ClientOrigin::new(&url, Some(&ca.repeat(2))).is_err());
-        let leaf = fs::read_to_string(dir.path().join("tls.pem")).unwrap();
-        assert!(ClientOrigin::new(&url, Some(&leaf)).is_err());
-        let client = ClientOrigin::new(&url, Some(&ca)).unwrap();
-        assert_eq!(
-            client.enroll("oversize", "Desktop").await.unwrap_err(),
-            "Server response too large"
-        );
+        let (route, _sender) = Route::ready(format!("127.0.0.1:{port}").parse().unwrap());
         assert!(ClientOrigin::new(&url, None)
             .unwrap()
             .enroll("fixture", "Desktop")
@@ -259,6 +317,22 @@ mod tests {
         let wrong_host =
             ClientOrigin::new(&format!("https://localhost:{port}"), Some(&ca)).unwrap();
         assert!(wrong_host.session("fake-device").await.is_err());
+        let client = if tunneled {
+            assert!(ClientOrigin::tunneled(&url, &ca, route.clone()).is_err());
+            assert!(ClientOrigin::tunneled(LOOPBACK_ORIGIN, "invalid", route.clone()).is_err());
+            let client = ClientOrigin::tunneled(LOOPBACK_ORIGIN, &ca, route).unwrap();
+            client.check_unauthenticated().await.unwrap();
+            client
+        } else {
+            assert!(ClientOrigin::new(&url, Some(&ca.repeat(2))).is_err());
+            let leaf = fs::read_to_string(dir.path().join("tls.pem")).unwrap();
+            assert!(ClientOrigin::new(&url, Some(&leaf)).is_err());
+            ClientOrigin::new(&url, Some(&ca)).unwrap()
+        };
+        assert_eq!(
+            client.enroll("oversize", "Desktop").await.unwrap_err(),
+            "Server response too large"
+        );
         assert_eq!(
             client.enroll("redirect", "Desktop").await.unwrap_err(),
             "Server returned HTTP 307"

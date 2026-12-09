@@ -366,6 +366,104 @@ fn file_icon_png_on_main_thread(path: &str) -> Option<String> {
     Some(STANDARD.encode(data.to_vec()))
 }
 
+/// An SF Symbol rendered by AppKit as base64 PNG bytes: black on transparent,
+/// aspect-fit and centred in a [`SYSTEM_SYMBOL_PIXELS`] square. The webview
+/// uses only its alpha (as a CSS mask, or a native menu `{ url }` icon), so it
+/// takes whatever colour surrounds it. Rendering through the OS, rather than
+/// shipping the symbol artwork, keeps the app within the SF Symbols licence.
+/// `None` for unknown symbols, on macOS versions without the symbol, and
+/// always off macOS — callers fall back to the product icon.
+#[tauri::command]
+pub async fn system_symbol_png(app: tauri::AppHandle, name: String) -> Option<String> {
+    system_symbol_png_impl(app, name).await
+}
+
+/// Pixel edge of the PNG `system_symbol_png` returns: sharp up to a 32px
+/// display box on retina screens.
+#[cfg(target_os = "macos")]
+const SYSTEM_SYMBOL_PIXELS: usize = 64;
+
+#[cfg(target_os = "macos")]
+async fn system_symbol_png_impl(app: tauri::AppHandle, name: String) -> Option<String> {
+    // Symbol names are short dotted identifiers; refuse anything else before
+    // it reaches AppKit.
+    if name.is_empty()
+        || name.len() > 64
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
+    {
+        return None;
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(system_symbol_png_on_main_thread(&name));
+    })
+    .ok()?;
+    rx.await.ok().flatten()
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn system_symbol_png_impl(_app: tauri::AppHandle, _name: String) -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn system_symbol_png_on_main_thread(name: &str) -> Option<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    let base = system_symbol_image(name)?;
+    // Render the vector at a generous point size so the bitmap is drawn from
+    // the outline rather than upscaled.
+    let config = unsafe {
+        objc2_app_kit::NSImageSymbolConfiguration::configurationWithPointSize_weight(
+            48.0,
+            objc2_app_kit::NSFontWeightRegular,
+        )
+    };
+    let symbol = base.imageWithSymbolConfiguration(&config).unwrap_or(base);
+    let natural = symbol.size();
+    if natural.width <= 0.0 || natural.height <= 0.0 {
+        return None;
+    }
+    let side = SYSTEM_SYMBOL_PIXELS as f64;
+    let scale = side / natural.width.max(natural.height);
+    let (width, height) = (natural.width * scale, natural.height * scale);
+    let rep = unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(),
+            std::ptr::null_mut(),
+            SYSTEM_SYMBOL_PIXELS as isize,
+            SYSTEM_SYMBOL_PIXELS as isize,
+            8,
+            4,
+            true,
+            false,
+            NSDeviceRGBColorSpace,
+            0,
+            0,
+        )
+    }?;
+    rep.setSize(NSSize::new(side, side));
+    NSGraphicsContext::saveGraphicsState_class();
+    NSGraphicsContext::setCurrentContext(
+        NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep).as_deref(),
+    );
+    symbol.drawInRect_fromRect_operation_fraction(
+        NSRect::new(
+            NSPoint::new((side - width) / 2.0, (side - height) / 2.0),
+            NSSize::new(width, height),
+        ),
+        NSRect::ZERO,
+        NSCompositingOperation::SourceOver,
+        1.0,
+    );
+    NSGraphicsContext::restoreGraphicsState_class();
+    // SAFETY: PNG encoding needs no properties; an empty dictionary is valid.
+    let data = unsafe {
+        rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+    }?;
+    Some(STANDARD.encode(data.to_vec()))
+}
+
 #[cfg(target_os = "macos")]
 fn present_menu_on_main_thread(
     window: &WebviewWindow,

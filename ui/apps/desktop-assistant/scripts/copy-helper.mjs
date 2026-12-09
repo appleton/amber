@@ -14,6 +14,7 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCLI } from "./build-cli.mjs";
+import { buildRemoteHelperManifest } from "./remote-helper-manifest.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const appDir = join(scriptDir, "..");
@@ -29,23 +30,31 @@ if (runtimeArtifactDir && !existsSync(runtimeArtifactDir)) {
 const { refresh, targetInput } = parseArguments(process.argv.slice(2));
 const targetTriple = targetTripleFromInput(targetInput);
 const target = helperTarget(targetTriple);
+const localHelper = process.env.CAMBER_DESKTOP_LOCAL_HELPER === "1";
 const needsPublishedRuntime =
-  process.env.CAMBER_DESKTOP_LOCAL_HELPER !== "1" ||
-  supportsMLXSidecar(targetTriple) ||
-  supportsWhisperServer(targetTriple);
+  !localHelper || supportsMLXSidecar(targetTriple) || supportsWhisperServer(targetTriple);
 const explicitHelperVersion = process.env.CAMBER_HELPER_VERSION;
 const cachedHelperVersion =
   runtimeArtifactDir || explicitHelperVersion || refresh || !needsPublishedRuntime
     ? undefined
     : findCachedHelperVersion();
 const helperVersion = runtimeArtifactDir
-  ? undefined
+  ? explicitHelperVersion
   : (cachedHelperVersion ?? (needsPublishedRuntime ? resolveHelperVersion() : undefined));
 const runtimeVersion = process.env.CAMBER_RUNTIME_VERSION ?? helperVersion ?? "source/unknown";
 let githubReleaseAssets;
 const downloadRuntimeAsset = runtimeArtifactDir
   ? copyReleaseRuntimeArtifact
   : downloadGitHubReleaseAsset;
+
+// Desktop release dry runs stage temporary Actions artifacts with version 0.0.0.
+const temporaryRuntime = runtimeArtifactDir && runtimeVersion === "0.0.0";
+const remoteHelperManifest = await buildRemoteHelperManifest({
+  repository: helperRepository,
+  tag: localHelper || temporaryRuntime ? undefined : normalizeHelperVersion(runtimeVersion),
+  artifactDir: runtimeArtifactDir,
+  token: process.env.GH_TOKEN || process.env.GITHUB_TOKEN,
+});
 
 mkdirSync(binaryDir, { recursive: true });
 buildCLI(targetTriple);
@@ -56,7 +65,7 @@ if (cachedHelperVersion) {
   );
 }
 
-if (process.env.CAMBER_DESKTOP_LOCAL_HELPER === "1") {
+if (localHelper) {
   installLocalBazelBinary({
     binary: "amber-helper",
     label: "//cmd/amber-helper:amber-helper",
@@ -82,6 +91,15 @@ if (process.env.CAMBER_DESKTOP_LOCAL_MLX_SIDECAR === "1") {
 // cached or highest permanent helper release; product releases use the
 // canonical assets published for the current release SHA.
 await installReleaseWhisperServer({ target, targetTriple });
+
+const manifestPath = join(binaryDir, "remote-helper-runtime.json");
+const temporaryManifestPath = `${manifestPath}.${process.pid}.tmp`;
+try {
+  writeFileSync(temporaryManifestPath, `${JSON.stringify(remoteHelperManifest, null, 2)}\n`);
+  renameSync(temporaryManifestPath, manifestPath);
+} finally {
+  rmSync(temporaryManifestPath, { force: true });
+}
 
 async function installBinary({
   binary,
@@ -375,7 +393,7 @@ function findCachedHelperVersion() {
       ? [`amber-whisper-server-${targetTriple}${target.extension}`]
       : []),
   ];
-  if (process.env.CAMBER_DESKTOP_LOCAL_HELPER === "1") {
+  if (localHelper) {
     installedNames.shift();
   }
 

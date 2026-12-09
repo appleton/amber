@@ -40,6 +40,7 @@ import {
 } from "./desktopTheme";
 import { installExternalLinkHandler } from "./externalLinks";
 import { isRemoteWindow } from "./remote/binding";
+import { tauriRemoteHostsApi } from "./remote/remoteHostsApi";
 import { remoteDragDropSubscriber } from "./rpc/clientFileImports";
 import {
   acknowledgeHelperNotificationBatch,
@@ -58,6 +59,7 @@ import {
   DESKTOP_NEW_TAB_EVENT,
   DESKTOP_OPEN_CONVERSATION_SEARCH_EVENT,
   DESKTOP_OPEN_FILE_TAB_EVENT,
+  DESKTOP_OPEN_HOSTS_EVENT,
   DESKTOP_OPEN_IN_IDE_EVENT,
   DESKTOP_OPEN_SETTINGS_PANEL_EVENT,
   DESKTOP_REOPEN_CLOSED_TAB_EVENT,
@@ -538,6 +540,10 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     dispatchDesktopCommand(DESKTOP_NEW_PROJECT_EVENT);
   });
 
+  void shellWindow.listen(DESKTOP_OPEN_HOSTS_EVENT, () => {
+    dispatchDesktopCommand(DESKTOP_OPEN_HOSTS_EVENT);
+  });
+
   void shellWindow.listen(DESKTOP_OPEN_IN_IDE_EVENT, () => {
     dispatchDesktopCommand(DESKTOP_OPEN_IN_IDE_EVENT);
   });
@@ -849,6 +855,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       notifier,
       desktopFileViewerPanel: DesktopFileViewerPanel,
       tauriDragDropSubscriber: isRemote ? remoteDragDropSubscriber : tauriDragDropSubscriber,
+      remoteHosts: isRemote ? undefined : tauriRemoteHostsApi,
       onShellInteractive,
       onInitialScreenSettled,
       onACPDebugReady,

@@ -2,6 +2,7 @@
   import {
     AcpChatPane,
     AcpConnectorsView,
+    AcpHostsView,
     AcpDesktopSplitsPane,
     DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT,
     DESKTOP_SPLITS_CACHE_LIMIT,
@@ -22,6 +23,7 @@
     type DesktopSplitsEntry,
     type DesktopFileViewerPanelProps,
     type DesktopNewTabAvailability,
+    type RemoteHostsApi,
   } from "@camber/features/acp";
   import { onDestroy, onMount, type Component } from "svelte";
 
@@ -40,6 +42,8 @@
   interface Props extends TargetProps {
     desktopFileViewerPanel?: Component<DesktopFileViewerPanelProps>;
     tauriDragDropSubscriber?: TauriDragDropSubscriber;
+    /** Remote host enrolment; only the local desktop window provides it. */
+    remoteHosts?: RemoteHostsApi;
     /** Chrome and navigation handlers are mounted; agent/history work may still be pending. */
     onShellInteractive?: () => void;
     onInitialScreenSettled?: () => void;
@@ -48,6 +52,7 @@
 
   const DESKTOP_NEW_CONVERSATION_EVENT = "camber:desktop-new-conversation";
   const DESKTOP_NEW_PROJECT_EVENT = "camber:desktop-new-project";
+  const DESKTOP_OPEN_HOSTS_EVENT = "camber:desktop-open-hosts";
   const DESKTOP_OPEN_IN_IDE_EVENT = "camber:desktop-open-in-ide";
   const DESKTOP_TOGGLE_LEFT_SIDEBAR_EVENT = "camber:desktop-toggle-left-sidebar";
   const DESKTOP_TOGGLE_RIGHT_SIDEBAR_EVENT = "camber:desktop-toggle-right-sidebar";
@@ -59,6 +64,7 @@
   let {
     desktopFileViewerPanel,
     tauriDragDropSubscriber,
+    remoteHosts,
     onShellInteractive,
     onInitialScreenSettled,
     onConversationActivityChange,
@@ -217,6 +223,7 @@
     window.addEventListener(DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT, handleDesktopConfirmWindowClose);
     window.addEventListener(DESKTOP_NEW_CONVERSATION_EVENT, handleNewConversationEvent);
     window.addEventListener(DESKTOP_NEW_PROJECT_EVENT, handleNewProjectEvent);
+    window.addEventListener(DESKTOP_OPEN_HOSTS_EVENT, handleOpenHostsEvent);
     window.addEventListener(DESKTOP_OPEN_IN_IDE_EVENT, handleOpenInIdeEvent);
     window.addEventListener(DESKTOP_TOGGLE_LEFT_SIDEBAR_EVENT, handleToggleLeftSidebarEvent);
     window.addEventListener(DESKTOP_TOGGLE_RIGHT_SIDEBAR_EVENT, handleToggleRightSidebarEvent);
@@ -231,6 +238,7 @@
       );
       window.removeEventListener(DESKTOP_NEW_CONVERSATION_EVENT, handleNewConversationEvent);
       window.removeEventListener(DESKTOP_NEW_PROJECT_EVENT, handleNewProjectEvent);
+      window.removeEventListener(DESKTOP_OPEN_HOSTS_EVENT, handleOpenHostsEvent);
       window.removeEventListener(DESKTOP_OPEN_IN_IDE_EVENT, handleOpenInIdeEvent);
       window.removeEventListener(DESKTOP_TOGGLE_LEFT_SIDEBAR_EVENT, handleToggleLeftSidebarEvent);
       window.removeEventListener(DESKTOP_TOGGLE_RIGHT_SIDEBAR_EVENT, handleToggleRightSidebarEvent);
@@ -282,6 +290,13 @@
   function handleNewProjectEvent(event: Event) {
     if (!desktop.isDesktop) return;
     void desktop.handleAddProject();
+    event.preventDefault();
+  }
+
+  // File > Open Remote Server… shows the Hosts page.
+  function handleOpenHostsEvent(event: Event) {
+    if (!desktop.isDesktop || !remoteHosts) return;
+    desktop.showHosts();
     event.preventDefault();
   }
 
@@ -460,6 +475,7 @@
             desktop.view === "models" ||
             desktop.view === "voice" ||
             desktop.view === "connectors" ||
+            desktop.view === "hosts" ||
             desktop.view === "github" ||
             desktop.view === "archived" ||
             desktop.view === "remote" ||
@@ -477,6 +493,7 @@
           onShowModels={desktop.showModels}
           onShowVoice={desktop.showVoice}
           onShowConnectors={desktop.showConnectors}
+          onShowHosts={remoteHosts ? desktop.showHosts : undefined}
           onShowGithub={desktop.showGithub}
           onShowAgents={desktop.showAgents}
           onShowArchived={desktop.showArchived}
@@ -520,6 +537,8 @@
           sidebarCollapsed={desktop.sidebarCollapsed}
           onDone={desktop.showChat}
         />
+      {:else if desktop.view === "hosts" && desktop.isDesktop && remoteHosts}
+        <AcpHostsView api={remoteHosts} sidebarCollapsed={desktop.sidebarCollapsed} />
       {:else if desktop.view === "project-settings" && desktop.isDesktop}
         <DesktopProjectSettingsView projectPath={desktop.projectSettingsPath} />
       {:else if desktop.view === "project-settings" && desktop.projectSettingsPath}
