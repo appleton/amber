@@ -10,9 +10,9 @@
 
   const terminalMethod: ACPAuthMethod = {
     type: "terminal",
-    id: "camber-login",
-    name: "Log in to Amber",
-    description: "Authenticate with the Amber CLI.",
+    id: "poolside-login",
+    name: "Log in to Poolside",
+    description: "Authenticate with the Poolside CLI.",
     command: "pool",
     args: ["login"],
   };
@@ -31,7 +31,13 @@
     parameters: { layout: "fullscreen" },
     args: {
       agentServer: DEFAULT_AGENT_SERVER,
-      agent: null,
+      agent: {
+        id: DEFAULT_AGENT_SERVER,
+        name: "Poolside",
+        version: "1.0.0",
+        description: "Poolside's coding agent",
+        distribution: {},
+      },
       methods: [terminalMethod],
       inProgress: false,
       pendingTerminalAuthMethodId: null,
@@ -91,7 +97,7 @@
   }}
   play={async ({ canvas }) => {
     const heading = canvas.getByRole("heading", {
-      name: "Amber requires authentication before it can start a session.",
+      name: "Poolside requires authentication before it can start a session.",
     });
     const action = canvas.getByRole("button", { name: agentMethod.name });
     const headingRect = heading.getBoundingClientRect();
