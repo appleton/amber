@@ -219,7 +219,7 @@ const CHANGELOG_PATHS: Record<string, string> = {
   desktop: "ui/apps/desktop-assistant/CHANGELOG.md",
 };
 
-const DEFAULT_CHANGELOG_REPOSITORY = process.env.GITHUB_REPOSITORY || "appleton/camber";
+const DEFAULT_CHANGELOG_REPOSITORY = process.env.GITHUB_REPOSITORY || "appleton/amber";
 
 /**
  * Regenerate a product CHANGELOG.md from its release tag lineage: a top

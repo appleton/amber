@@ -1,6 +1,6 @@
 # Remote helpers
 
-A Camber desktop window uses one helper for its entire lifetime. Its local sidecar communicates over stdio. A remote window uses an enrolled Linux or macOS daemon over HTTPS and a ticket-authenticated WebSocket. Each remote window has its own authenticated connection. The viewing Mac retains its shortcuts, menus, clipboard, notifications and window geometry. Remote windows require macOS 14 or newer for profile-specific WebKit storage.
+A Amber desktop window uses one helper for its entire lifetime. Its local sidecar communicates over stdio. A remote window uses an enrolled Linux or macOS daemon over HTTPS and a ticket-authenticated WebSocket. Each remote window has its own authenticated connection. The viewing Mac retains its shortcuts, menus, clipboard, notifications and window geometry. Remote windows require macOS 14 or newer for profile-specific WebKit storage.
 
 The helper is the only ACP client. It launches providers, owns approvals and queues, and appends events to a per-conversation SQLite log. On reconnect, the viewer negotiates protocol v2 and resumes after its last applied sequence in the same store. A changed store requires a fresh binding. Handoffs and subagents use the originating daemon’s agents and workspaces. [Conversation storage and recovery](../thick-helper/README.md)
 

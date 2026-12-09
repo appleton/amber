@@ -1,5 +1,5 @@
 [Unit]
-Description=Camber headless conversation helper
+Description=Amber headless conversation helper
 After=network-online.target
 
 [Service]

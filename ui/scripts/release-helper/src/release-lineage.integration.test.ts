@@ -27,7 +27,7 @@ interface Plan {
 const script = resolve(dirname(fileURLToPath(import.meta.url)), "find-version.ts");
 const tsx = resolve(dirname(fileURLToPath(import.meta.url)), "../node_modules/.bin/tsx");
 const destination = "appleton.assistant-release-test";
-const displayName = "Camber Assistant Release Test";
+const displayName = "Amber Release Test";
 
 function git(repo: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();

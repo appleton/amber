@@ -12,7 +12,7 @@ import (
 )
 
 const skillMarker = "<!-- Installed by camber skill setup. -->"
-const skillStub = "---\nname: camber\ndescription: Control the running Camber desktop, including agent configuration, conversations, projects, and worktrees.\n---\n\n" + skillMarker + "\n\nRun `camber skill show` and follow the guide it prints.\nUse `camber <command> --help` for task-specific details.\nUse `chat subagent` for a sub-task of your own work in your workspace (nested under and archived with you), and `chat new` for a separate piece of work, such as one in its own worktree, that the user manages independently.\nSet `CAMBER_CALLER_TOKEN` to the `callerToken` from your Camber host context in the environment of each individual invocation of `chat subagent`, `chat new`, `chat config set`, `chat send` and `chat steer`; permission-bypass modes, and prompting a conversation in one, require it. Keep it private.\nIf the guide cannot load, run `camber status --json` and `camber --help`.\n"
+const skillStub = "---\nname: camber\ndescription: Control the running Amber desktop, including agent configuration, conversations, projects, and worktrees.\n---\n\n" + skillMarker + "\n\nRun `camber skill show` and follow the guide it prints.\nUse `camber <command> --help` for task-specific details.\nUse `chat subagent` for a sub-task of your own work in your workspace (nested under and archived with you), and `chat new` for a separate piece of work, such as one in its own worktree, that the user manages independently.\nSet `CAMBER_CALLER_TOKEN` to the `callerToken` from your Amber host context in the environment of each individual invocation of `chat subagent`, `chat new`, `chat config set`, `chat send` and `chat steer`; permission-bypass modes, and prompting a conversation in one, require it. Keep it private.\nIf the guide cannot load, run `camber status --json` and `camber --help`.\n"
 
 func addInstallCommands(root, skill *cobra.Command, emit func(*cobra.Command, json.RawMessage) error) {
 	cli := &cobra.Command{Use: "cli", Short: "Manage the native command entrypoint"}
@@ -30,17 +30,17 @@ func addInstallCommands(root, skill *cobra.Command, emit func(*cobra.Command, js
 		if err != nil {
 			return err
 		}
-		path, err := installLink(directory, executable)
+		path, err := installLink(directory, executable, cmd.Root().Name())
 		if err != nil {
 			return err
 		}
 		data, _ := json.Marshal(map[string]any{"path": path, "executable": executable})
 		return emit(cmd, data)
 	}}
-	install.Flags().String("directory", "", "Directory on PATH in which to install the camber link")
+	install.Flags().String("directory", "", "Directory on PATH in which to install the command link")
 	cli.AddCommand(install)
 	for _, action := range []string{"setup", "status", "remove"} {
-		command := &cobra.Command{Use: action, Short: action + " the tiny Camber agent skill", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		command := &cobra.Command{Use: action, Short: action + " the tiny Amber agent skill", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
 			directory, err := skillDirectory(cmd)
 			if err != nil {
 				return err
@@ -63,7 +63,8 @@ func addInstallCommands(root, skill *cobra.Command, emit func(*cobra.Command, js
 				if err = os.MkdirAll(directory, 0755); err != nil {
 					return err
 				}
-				if err = os.WriteFile(path, []byte(skillStub), 0644); err != nil {
+				content := strings.ReplaceAll(skillStub, "`camber ", "`"+cmd.Root().Name()+" ")
+				if err = os.WriteFile(path, []byte(content), 0644); err != nil {
 					return err
 				}
 				installed = true
@@ -101,7 +102,7 @@ func addInstallCommands(root, skill *cobra.Command, emit func(*cobra.Command, js
 	}
 }
 
-func installLink(directory, executable string) (string, error) {
+func installLink(directory, executable, name string) (string, error) {
 	executable, err := filepath.EvalSymlinks(executable)
 	if err != nil {
 		return "", err
@@ -110,7 +111,7 @@ func installLink(directory, executable string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(absolute, "camber")
+	path := filepath.Join(absolute, name)
 	if path == executable {
 		return path, nil
 	}
@@ -120,7 +121,7 @@ func installLink(directory, executable string) (string, error) {
 		}
 		target, err := filepath.EvalSymlinks(path)
 		if err != nil {
-			return "", fmt.Errorf("existing camber link cannot be verified: %w", err)
+			return "", fmt.Errorf("existing %s link cannot be verified: %w", name, err)
 		}
 		if target != executable {
 			return "", fmt.Errorf("refusing to replace a link to a different executable: %s", path)

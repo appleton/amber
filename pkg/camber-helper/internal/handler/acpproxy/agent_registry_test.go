@@ -50,7 +50,7 @@ func TestFetchRegistryAgentServerConfig(t *testing.T) {
 	}, cfg)
 }
 
-func TestDefaultCamberAgentServerConfigRefreshesRegistry(t *testing.T) {
+func TestRegistryAgentServerConfigRefreshesRegistry(t *testing.T) {
 	isolateRegistryConfigCache(t)
 	var requestCount int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -76,9 +76,9 @@ func TestDefaultCamberAgentServerConfigRefreshesRegistry(t *testing.T) {
 	t.Cleanup(server.Close)
 	useRegistryURL(t, server.URL)
 
-	first, err := defaultCamberAgentServerConfig(context.Background())
+	first, err := RegistryAgentServerConfig(context.Background(), "poolside")
 	require.NoError(t, err)
-	second, err := defaultCamberAgentServerConfig(context.Background())
+	second, err := RegistryAgentServerConfig(context.Background(), "poolside")
 	require.NoError(t, err)
 
 	assert.Equal(t, "https://example.com/pool-v1.tar.gz", first.Binary["darwin-aarch64"].Archive)

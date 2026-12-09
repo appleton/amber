@@ -10,15 +10,19 @@ export function resolveAgentServers(agentServers?: ACPAgentServers | null): ACPA
   const configuredCamber = input[DEFAULT_AGENT_SERVER] ?? input[LEGACY_DEFAULT_AGENT_SERVER];
   const shouldUseConfiguredCamber =
     configuredCamber?.command && !LEGACY_SELF_PLACEHOLDERS.has(configuredCamber.command);
-  const resolved: ACPAgentServers = {
-    [DEFAULT_AGENT_SERVER]: shouldUseConfiguredCamber
+  const resolved: ACPAgentServers = {};
+  if (
+    configuredCamber &&
+    (shouldUseConfiguredCamber || configuredCamber.type === "registry" || configuredCamber.binary)
+  ) {
+    resolved[DEFAULT_AGENT_SERVER] = shouldUseConfiguredCamber
       ? configuredCamber
       : {
           ...configuredCamber,
           command: "",
           args: undefined,
-        },
-  };
+        };
+  }
 
   if (input[LOCAL_AGENT_SERVER]) {
     resolved[LOCAL_AGENT_SERVER] = {

@@ -2,10 +2,10 @@
   "name": "@camber/mobile-remote",
   "version": "0.1.0",
   "private": true,
-  "description": "Mobile remote-control web UI for the Camber desktop assistant, served by camber-helper over Tailscale.",
+  "description": "Mobile remote-control web UI for Amber, served by camber-helper over Tailscale.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/appleton/camber"
+    "url": "https://github.com/appleton/amber"
   },
   "author": {
     "name": "Andy Appleton",

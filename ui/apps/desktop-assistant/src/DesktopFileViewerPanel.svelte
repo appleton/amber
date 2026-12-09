@@ -271,7 +271,7 @@
       if (isPreviewableImagePath(nextPath)) {
         const image = await getImageFileData(nextPath, root);
         if (version !== loadVersion) return;
-        if (!image) throw new Error("Image files of this type cannot be opened in Camber.");
+        if (!image) throw new Error("Image files of this type cannot be opened in Amber.");
 
         codeContent = "";
         imageSrc = `data:${image.mimeType};base64,${image.data}`;

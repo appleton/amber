@@ -33,7 +33,7 @@ permissions:
 jobs:
   publish:
     name: Publish permanent helper release
-    if: github.repository == 'appleton/camber' && vars.CAMBER_RELEASES_ENABLED == 'true'
+    if: (github.repository == 'appleton/amber' || github.repository == 'appleton/camber') && vars.CAMBER_RELEASES_ENABLED == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -164,7 +164,7 @@ jobs:
             gh release create "${TAG}" \
               --verify-tag \
               --draft \
-              --title "camber-helper ${VERSION}" \
+              --title "Amber helper ${VERSION}" \
               --notes-file "$RUNNER_TEMP/helper-notes.md"
           fi
 

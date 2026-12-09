@@ -53,6 +53,10 @@ func DiagnosticCommand(name string, cfg AgentServerConfig) string {
 }
 
 func PrepareRegistryBinary(ctx context.Context, serverName string, binaries map[string]AgentServerBinaryDistribution) (string, []string, map[string]string, error) {
+	return registryBinaryCommand(ctx, serverName, binaries, true)
+}
+
+func registryBinaryCommand(ctx context.Context, serverName string, binaries map[string]AgentServerBinaryDistribution, download bool) (string, []string, map[string]string, error) {
 	target, err := acpregistry.BinaryTarget(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return "", nil, nil, err
@@ -70,7 +74,7 @@ func PrepareRegistryBinary(ctx context.Context, serverName string, binaries map[
 		return "", nil, nil, err
 	}
 	if _, err := os.Stat(root); err != nil {
-		if !os.IsNotExist(err) {
+		if !download || !os.IsNotExist(err) {
 			return "", nil, nil, err
 		}
 		if err := downloadAndExtractRegistryBinary(ctx, binary.Archive, binary.SHA256, root); err != nil {

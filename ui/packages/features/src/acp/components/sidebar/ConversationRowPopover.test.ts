@@ -52,7 +52,7 @@ describe("ConversationRowPopover", () => {
     render(ConversationRowPopover, {
       props: {
         session,
-        agentName: "Camber",
+        agentName: "Amber",
         onOpen: vi.fn(),
         onContextMenu,
       },
@@ -70,7 +70,7 @@ describe("ConversationRowPopover", () => {
     render(ConversationRowPopover, {
       props: {
         session,
-        agentName: "Camber",
+        agentName: "Amber",
         onOpen: vi.fn(),
         onArchive,
       },
@@ -89,7 +89,7 @@ describe("ConversationRowPopover", () => {
     render(ConversationRowPopover, {
       props: {
         session,
-        agentName: "Camber",
+        agentName: "Amber",
         onOpen: vi.fn(),
         onArchive: vi.fn(),
       },
@@ -108,7 +108,7 @@ describe("ConversationRowPopover", () => {
     render(ConversationRowPopover, {
       props: {
         session,
-        agentName: "Camber",
+        agentName: "Amber",
         onOpen: vi.fn(),
       },
     });

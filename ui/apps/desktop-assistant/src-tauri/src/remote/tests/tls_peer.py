@@ -15,7 +15,7 @@ def openssl(*args):
 
 (root / "ca.cnf").write_text("[req]\ndistinguished_name=dn\nx509_extensions=ca\n[dn]\n[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n")
 openssl("req", "-config", "ca.cnf", "-new", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "1",
-        "-subj", "/CN=Camber R3 fixture CA", "-keyout", "ca.key", "-out", "ca.pem")
+        "-subj", "/CN=Amber R3 fixture CA", "-keyout", "ca.key", "-out", "ca.pem")
 openssl("req", "-new", "-nodes", "-newkey", "rsa:2048", "-subj", "/CN=localhost",
         "-keyout", "tls.key", "-out", "tls.csr")
 (root / "ext").write_text("subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE")

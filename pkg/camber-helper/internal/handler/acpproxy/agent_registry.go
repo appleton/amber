@@ -55,10 +55,6 @@ func (e *AgentInstallError) Unwrap() error {
 	return e.Err
 }
 
-func defaultCamberAgentServerConfig(ctx context.Context) (AgentServerConfig, error) {
-	return RegistryAgentServerConfig(ctx, DefaultAgentServerName)
-}
-
 // RegistryAgentServerConfig resolves an agent's config from the ACP registry.
 // Every call fetches so config stays fresh; the last successful resolution is
 // persisted and used as a fallback when the fetch fails (e.g. offline), so an

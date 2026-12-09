@@ -313,7 +313,7 @@ func (s *Service) signInMCPServer(ctx context.Context, name, caller string, g *g
 		return nil, pkgerrors.Errorf("connector %q does not use OAuth sign-in", name)
 	}
 	if g == nil || g.Notify == nil {
-		return nil, pkgerrors.Errorf("sign in to %q from the Camber desktop app: this request has no desktop connection to open the browser", name)
+		return nil, pkgerrors.Errorf("sign in to %q from the Amber desktop app: this request has no desktop connection to open the browser", name)
 	}
 	if _, err = tools.Authenticate(ctx, &methods.MCPServersAuthenticateParams{Name: name}, g); err != nil {
 		return nil, err

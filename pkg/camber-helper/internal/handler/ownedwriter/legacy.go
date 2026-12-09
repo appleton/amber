@@ -68,7 +68,7 @@ func (w *Writer) refuseLegacyFollowers() func() {
 		listener.Close()
 		return nil
 	}
-	message := fmt.Sprintf("A newer Camber is running with conversation store %s; quit the older Camber and restart it using the same build.", w.path)
+	message := fmt.Sprintf("A newer Amber is running with conversation store %s; quit the older Amber and restart it using the same build.", w.path)
 	var warned sync.Once
 	server := &http.Server{ReadTimeout: time.Second, WriteTimeout: time.Second, Handler: http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
 		warned.Do(func() { slog.Warn(message) })

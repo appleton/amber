@@ -210,7 +210,7 @@ func TestSessionUpdatePersistsGeneratedTitle(t *testing.T) {
 
 // Agents that flatten history on session/load (codex-acp, claude-code-acp)
 // replay a title derived from the flattened first prompt, gluing injected
-// Camber context onto the user's text. The sanitized remainder is persisted;
+// Amber context onto the user's text. The sanitized remainder is persisted;
 // a title that was nothing but injected context must not clobber the stored
 // title at all.
 func TestSessionUpdateSanitizesFlattenedReplayTitle(t *testing.T) {

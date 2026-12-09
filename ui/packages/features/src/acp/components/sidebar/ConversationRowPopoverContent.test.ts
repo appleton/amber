@@ -58,7 +58,7 @@ describe("ConversationRowPopoverContent", () => {
             edited: [{ fileName, filePath: `src/${fileName}` }],
           },
         },
-        agentName: "Camber",
+        agentName: "Amber",
       },
     });
 
@@ -78,7 +78,7 @@ describe("ConversationRowPopoverContent", () => {
             edited: [],
           },
         },
-        agentName: "Camber",
+        agentName: "Amber",
       },
     });
 
@@ -97,7 +97,7 @@ describe("ConversationRowPopoverContent", () => {
     } as never);
 
     render(ConversationRowPopoverContent, {
-      props: { session, agentName: "Camber" },
+      props: { session, agentName: "Amber" },
     });
 
     expect(getPromptContext).not.toHaveBeenCalled();

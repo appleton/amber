@@ -77,7 +77,7 @@ env:
 jobs:
   plan:
     name: Plan desktop release
-    if: github.repository == 'appleton/camber' && vars.CAMBER_RELEASES_ENABLED == 'true'
+    if: (github.repository == 'appleton/amber' || github.repository == 'appleton/camber') && vars.CAMBER_RELEASES_ENABLED == 'true'
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -1259,7 +1259,7 @@ jobs:
     needs: [plan, web, helper, build, publish, finalize]
     if: >-
       always() &&
-      github.repository == 'appleton/camber'
+      (github.repository == 'appleton/amber' || github.repository == 'appleton/camber')
     runs-on: ubuntu-latest
     steps:
       - name: Determine terminal outcome

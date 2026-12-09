@@ -33,7 +33,7 @@ impl Bridge {
         let closed_endpoint = endpoint.clone();
         let actor = tauri::async_runtime::spawn(async move {
             let channel = run(ws, rx, Duration::from_secs(12)).await;
-            let _ = window.set_title(&format!("Camber — {name} (disconnected)"));
+            let _ = window.set_title(&format!("Amber — {name} (disconnected)"));
             let _ = window.emit_to(
                 window.label(),
                 "camber:remote-connection-closed",

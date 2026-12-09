@@ -1,7 +1,7 @@
 /**
- * Camber domain-specific commands.
+ * Amber domain-specific commands.
  *
- * Always target the Camber sidebar regardless of the current panel selection
+ * Always target the Amber sidebar regardless of the current panel selection
  * (set via selectPanel). Use `getCamberRawFrame` / `getCamberWebviewFrame`
  * for that — never the panel-aware `getRawFrame` / `getWebviewFrame`. Commands
  * that interact with VS Code chrome (command palette, quick-input) use `page`.

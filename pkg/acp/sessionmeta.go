@@ -23,7 +23,7 @@ func DecodeSessionConversationID(meta any) string {
 	return v
 }
 
-// DecodeSessionHandoffID extracts the prepared Camber handoff id from a
+// DecodeSessionHandoffID extracts the prepared Amber handoff id from a
 // session/new request. The helper uses it to commit the frozen source leg in
 // the same transaction that rebinds the conversation to the target session.
 func DecodeSessionHandoffID(meta any) string {

@@ -948,7 +948,7 @@
     const url = agentPickerIconUrl(registry, agentServer);
     // Same masked-URL icon RegistryAgentIcon renders, with its fallback glyph
     // and the same brand tint the DOM rows apply through agentPickerIconProps
-    // (Camber's vibrant, Claude's orange); untinted agents keep the default
+    // (Amber's vibrant, Claude's orange); untinted agents keep the default
     // glyph color, as in the DOM. The local agent's badge overlay (the
     // computer glyph sitting in the roundel's notch) composites in too.
     if (!url) return "sparkles";

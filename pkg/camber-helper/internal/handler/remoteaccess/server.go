@@ -1298,7 +1298,7 @@ func staticHandler(staticDir string) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, "<!doctype html><title>Camber Remote</title><p>Remote access is running, but no mobile UI bundle is built into this helper. Build it with <code>pnpm -F @camber/mobile-remote embed</code> and rebuild the helper.</p>")
+		fmt.Fprint(w, "<!doctype html><title>Amber Remote</title><p>Remote access is running, but no mobile UI bundle is built into this helper. Build it with <code>pnpm -F @camber/mobile-remote embed</code> and rebuild the helper.</p>")
 	})
 }
 

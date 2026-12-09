@@ -1,5 +1,5 @@
 import { createContext } from "svelte";
-import { DEFAULT_AGENT_SERVER, LOCAL_AGENT_SERVER } from "../../agentServers";
+import { DEFAULT_AGENT_SERVER } from "../../agentServers";
 import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
 import { getACPConversationRepo } from "../../features/ConversationRepository.svelte";
 import { supportsSessionDelete } from "../../features/HistoryRepository.svelte";
@@ -11,7 +11,11 @@ import { agentServerIconUrl } from "../../localAgentIcon";
 import { isACPChatConversation, type ACPConversationSummary } from "../../navTypes";
 import { matchesViewport, presentSidebarViewport } from "../../owned/viewportPreview";
 import type { ACPResolvedSessionInfo } from "../../sessionInfo";
-import { agentPickerIconProps, agentPickerIconUrl } from "../chat/menus/config/agentConfig";
+import {
+  agentName,
+  agentPickerIconProps,
+  agentPickerIconUrl,
+} from "../chat/menus/config/agentConfig";
 import {
   ConversationPreviewCoordinator,
   type ConversationPreviewAnchorTarget,
@@ -200,17 +204,11 @@ export class AcpSidebarController {
   }
 
   getAgentName(agentServer: string): string {
-    if (agentServer === DEFAULT_AGENT_SERVER) {
-      return "Camber";
-    }
-    if (agentServer === LOCAL_AGENT_SERVER) {
-      return "Camber Local";
-    }
-    return this.registry.getAgent(agentServer)?.name ?? agentServer;
+    return agentName(this.registry, agentServer);
   }
 
   // Brand tint for an agent's roundel in the row hover preview, reusing the
-  // agent-picker palette (Camber / Camber Local purple, Claude orange).
+  // agent-picker palette (Amber Local purple, Claude orange).
   // Agents without a brand colour fall back to the neutral icon token.
   agentIconColorClass(agentServer: string): string {
     return agentPickerIconProps(this.registry, agentServer).class || "text-psx-icon";

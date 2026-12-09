@@ -382,16 +382,30 @@ describe("DesktopPanel integration", () => {
       );
       expect(await screen.findByRole("button", { name: "Submit" })).toBeInTheDocument();
       expect(screen.queryByText("Get Started")).toBeNull();
-      // With only the built-in Camber agent configured, the set-up-agent nudge shows.
-      expect(screen.getByRole("button", { name: "Set up another agent" })).toBeInTheDocument();
+      // With one configured agent, the set-up-agent action is still available.
+      expect(screen.getByRole("button", { name: /set up another agent/i })).toBeInTheDocument();
       // Draft chat is not persisted to the sidebar until the first message is sent.
       expect(repositories.acpConversationRepo.createPendingConversation).not.toHaveBeenCalled();
     },
   );
 
+  it("offers agent setup without opening a draft when no agents are configured", async () => {
+    const repositories = new TestRepositories();
+    repositories.acpRepo.agents.agentServerNames = [];
+
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp" }),
+    });
+
+    expect(await screen.findByRole("button", { name: "Set up an agent" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Submit" })).toBeNull();
+    expect(repositories.acpRepo.createSession).not.toHaveBeenCalled();
+  });
+
   it("hides the set-up-agent action once more than one extra agent is configured", async () => {
     const repositories = new TestRepositories();
-    // Two agents beyond the built-in Camber and Camber local agents.
+    // Several agents are already configured.
     repositories.acpRepo.agents.agentServerNames = ["poolside", "local", "claude-acp", "codex-acp"];
 
     await renderDesktopPanel({
@@ -401,7 +415,7 @@ describe("DesktopPanel integration", () => {
 
     // The launch chat still offers opening a project, but no longer nudges to set up an agent.
     expect(await screen.findByText("add a new project to work with files")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Set up another agent" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /set up another agent/i })).toBeNull();
   });
 
   it("adds a project from the sidebar when there are none", async () => {
@@ -1190,9 +1204,7 @@ describe("DesktopPanel integration", () => {
     const option = within(dialog).getByRole("option", { name: /^Conversation result/ });
     expect(within(option).getByText("Conversation result")).toBeInTheDocument();
     expect(within(option).getByText("Project Alpha")).toBeInTheDocument();
-    expect(option.querySelector(".desktop-conversation-row-agent-icon")).toHaveClass(
-      "text-psx-vibrant",
-    );
+    expect(option.querySelector(".desktop-conversation-row-agent-icon")).toBeInTheDocument();
   });
 
   it("orders the blank command search by last changed", async () => {
@@ -1263,7 +1275,7 @@ describe("DesktopPanel integration", () => {
     const handoffTitle = `continuecamber://handoff/source-session.md
 <context ref="camber://handoff/source-session.md">
 <camber-handoff>
-# Camber ACP Session Handoff
+# Amber ACP Session Handoff
 
 This is a semantic handoff between agents.
 
@@ -1290,7 +1302,7 @@ Workspace: \`/tmp/project-a\`
       name: /^Fix ACP event capture end-to-end streaming/,
     });
     expect(option).not.toHaveTextContent("camber://handoff");
-    expect(option).not.toHaveTextContent("Camber ACP Session Handoff");
+    expect(option).not.toHaveTextContent("Amber ACP Session Handoff");
 
     await fireEvent.input(input, { target: { value: "semantic handoff" } });
     expect(within(dialog).queryByRole("option")).toBeNull();
@@ -1960,7 +1972,7 @@ Workspace: \`/tmp/project-a\`
       historyConversationButton("Archived conversation").querySelector(
         ".desktop-conversation-row-agent-icon",
       ),
-    ).toHaveClass("text-psx-vibrant");
+    ).toBeInTheDocument();
     expect(
       historyConversationButton("Archived conversation").closest(".desktop-conversation-connector"),
     ).toHaveClass("before:left-[9px]");
@@ -3580,7 +3592,7 @@ Workspace: \`/tmp/project-a\`
       expect(restoredFilesTab).toHaveAttribute("aria-selected", "true");
 
       navigationAvailability.mockClear();
-      const chatTab = screen.getByRole("tab", { name: "Chatting with Camber" });
+      const chatTab = screen.getByRole("tab", { name: "Chatting with poolside" });
       await fireEvent.click(chatTab);
       await waitFor(() => expect(chatTab).toHaveAttribute("aria-selected", "true"));
       await waitFor(() => expect(navigationAvailability).toHaveBeenCalled());
@@ -4272,7 +4284,7 @@ function defaultLayoutWithSidebarTerminal(): PersistedDesktopLayout {
   return {
     version: 1,
     surfaces: {
-      main: { version: 1, rootNode: pane("pane-main", "tab-chat", "Chatting with Camber") },
+      main: { version: 1, rootNode: pane("pane-main", "tab-chat", "Chatting with poolside") },
       rightSidebar: { version: 1, rootNode: pane("pane-sidebar", "tab-terminal", "Terminal") },
       bottomPanel: {
         version: 1,

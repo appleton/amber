@@ -35,7 +35,7 @@
 />
 
 <Story
-  name="Fetch (Camber)"
+  name="Fetch (Amber)"
   args={{
     event: {
       eventKind: "tool_call",
@@ -85,7 +85,7 @@
   child's final message when it finishes.
 -->
 <Story
-  name="Subagent (Camber, running)"
+  name="Subagent (Amber, running)"
   args={{
     event: {
       eventKind: "tool_call",
@@ -103,7 +103,7 @@
 />
 
 <Story
-  name="Subagent (Camber, completed)"
+  name="Subagent (Amber, completed)"
   args={{
     event: {
       eventKind: "tool_call",

@@ -72,7 +72,7 @@ export class DesktopTarget {
       ? undefined
       : (opts.color ?? process.env.CAMBERQA_DESKTOP_COLOR ?? slotColor(slot));
     const titleSuffix = slot ? `s${slot} ${worktreeId}` : worktreeId;
-    const title = `Camber ${titleSuffix}`;
+    const title = `Amber ${titleSuffix}`;
     const identSuffix = crypto
       .createHash("sha256")
       .update(`${repoRoot}:${slot ?? 0}:${worktreeId}`)

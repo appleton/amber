@@ -284,7 +284,7 @@ function camberqaDesktopInstance(): DesktopInstanceInfo | undefined {
     )
     .join(" - ");
   if (titleLabel) {
-    document.title = `Camber - ${titleLabel}`;
+    document.title = `Amber - ${titleLabel}`;
   }
 
   return {

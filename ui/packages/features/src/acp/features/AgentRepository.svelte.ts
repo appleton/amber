@@ -231,7 +231,7 @@ export class ACPAgentRepository {
   initializeResponses = $state.raw<Record<string, InitializeResponse>>({});
 
   // Configured agents.
-  agentServerNames = $state<string[]>([DEFAULT_AGENT_SERVER]);
+  agentServerNames = $state<string[]>([]);
   defaultAgentServer = $state(DEFAULT_AGENT_SERVER);
   // Whether the default agent is pinned: pinned defaults are deliberate, so
   // the last-used auto-follow (recording sites) must leave them alone.

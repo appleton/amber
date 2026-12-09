@@ -209,13 +209,13 @@ func (c *acpClient) persistSessionTitle(ctx context.Context, notif acpsdk.Sessio
 	}
 }
 
-// injectedTitlePatterns strip the same Camber-specific context markers that
+// injectedTitlePatterns strip the same Amber-specific context markers that
 // stripInjectedContextFromText removes from replayed user messages (see
 // ui/packages/features/src/acp/features/session/hostContext.ts). Agents that
 // flatten history into plain text on session/load may derive a replayed title
 // from that flattened first message, gluing injected context (handoff or
 // host-context resources) onto the user's text either before or after it.
-// Each pattern is anchored to a Camber-specific marker so it cannot match
+// Each pattern is anchored to an Amber-specific marker so it cannot match
 // genuine user text, and each tolerates a missing closing tag (truncated
 // histories).
 var injectedTitlePatterns = []*regexp.Regexp{

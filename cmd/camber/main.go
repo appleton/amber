@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	cambercli "github.com/appleton/camber/pkg/camber-cli"
@@ -16,6 +17,9 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	command := cambercli.NewCommand()
+	if name := filepath.Base(os.Args[0]); name == "amber" || name == "amber.exe" {
+		command.Use = "amber"
+	}
 	if err := command.ExecuteContext(ctx); err != nil {
 		asJSON, _ := command.PersistentFlags().GetBool("json")
 		if asJSON {

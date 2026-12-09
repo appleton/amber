@@ -2,7 +2,7 @@
   import Icon from "@camber/components/icon";
   import { ZigZagError } from "@camber/components/zigzag-error";
   import { appState } from "../../hostAdapter";
-  import Button from "../ui/CamberButton.svelte";
+  import Button from "../ui/AmberButton.svelte";
   import { formatACPError, formatACPErrorSummary, type ACPRequestError } from "../../errors";
 
   interface Props {

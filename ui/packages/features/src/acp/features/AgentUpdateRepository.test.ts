@@ -73,9 +73,9 @@ function createRepo(
 function camberAgent(version: string): ACPRegistryAgent {
   return {
     id: "poolside",
-    name: "Camber",
+    name: "Poolside",
     version,
-    description: "Camber ACP agent",
+    description: "Poolside ACP agent",
     distribution: {
       binary: {
         "darwin-aarch64": {
@@ -133,7 +133,7 @@ describe("ACPAgentUpdateRepository", () => {
     vi.clearAllMocks();
   });
 
-  it("detects registry updates for the bundled Camber agent", () => {
+  it("detects registry updates for the Poolside agent", () => {
     const { repo } = createRepo(camberConfig("1.0.4"));
 
     repo.refresh();
@@ -238,7 +238,7 @@ describe("ACPAgentUpdateRepository", () => {
     expect(sessionRepo.agents.restart).not.toHaveBeenCalled();
   });
 
-  it("does not prompt install for the bundled Camber agent when nothing is configured", () => {
+  it("does not prompt install for the Poolside agent when nothing is configured", () => {
     const { repo } = createRepo({});
 
     repo.refresh();
@@ -246,7 +246,7 @@ describe("ACPAgentUpdateRepository", () => {
     expect(repo.hasUpdate("poolside")).toBe(false);
   });
 
-  it("does not prompt install for the bundled Camber agent when only default config options are set", () => {
+  it("does not prompt install for the Poolside agent when only default config options are set", () => {
     const { repo } = createRepo({
       poolside: {
         command: "",
@@ -522,7 +522,7 @@ describe("ACPAgentUpdateRepository", () => {
       get(appStore).userSettings.acpAgentServers?.poolside?.binary?.["darwin-aarch64"]?.archive ??
         "",
     ).toContain("/v1.0.5/");
-    expect(sessionRepo.agents.restart).toHaveBeenCalledWith("poolside");
+    expect(sessionRepo.agents.restart).not.toHaveBeenCalled();
     expect(sessionRepo.agents.refreshCachedConfig).toHaveBeenCalledWith("poolside");
     expect(repo.hasUpdate("poolside")).toBe(false);
   });

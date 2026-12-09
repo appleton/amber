@@ -10,7 +10,7 @@ import {
 } from "./agentServers";
 
 describe("resolveAgentServers", () => {
-  it("adds the default Camber registry server to custom config", () => {
+  it("lists only configured agents", () => {
     const servers = resolveAgentServers({
       echo: {
         command: "node",
@@ -18,10 +18,7 @@ describe("resolveAgentServers", () => {
       },
     });
 
-    expect(servers[DEFAULT_AGENT_SERVER]).toEqual({
-      command: "",
-      args: undefined,
-    });
+    expect(servers).not.toHaveProperty(DEFAULT_AGENT_SERVER);
     expect(servers).not.toHaveProperty(LOCAL_AGENT_SERVER);
     expect(servers.echo).toEqual({
       command: "node",
@@ -29,7 +26,7 @@ describe("resolveAgentServers", () => {
     });
   });
 
-  it("preserves configured Camber entries", () => {
+  it("preserves configured Amber entries", () => {
     const servers = resolveAgentServers({
       [DEFAULT_AGENT_SERVER]: {
         command: "pool",
@@ -49,7 +46,7 @@ describe("resolveAgentServers", () => {
     expect(Object.keys(servers)).toEqual([DEFAULT_AGENT_SERVER, "echo"]);
   });
 
-  it("replaces legacy self placeholders for Camber entries", () => {
+  it("ignores legacy self placeholders", () => {
     for (const command of ["{{SELF}}", "{{$SELF}}"]) {
       const servers = resolveAgentServers({
         [DEFAULT_AGENT_SERVER]: {
@@ -59,15 +56,11 @@ describe("resolveAgentServers", () => {
         },
       });
 
-      expect(servers[DEFAULT_AGENT_SERVER]).toEqual({
-        command: "",
-        args: undefined,
-        default_config_options: { mode: "plan" },
-      });
+      expect(servers).not.toHaveProperty(DEFAULT_AGENT_SERVER);
     }
   });
 
-  it("treats legacy default as an alias for Camber", () => {
+  it("treats legacy default as an alias for Amber", () => {
     const servers = resolveAgentServers({
       [LEGACY_DEFAULT_AGENT_SERVER]: {
         command: "pool",

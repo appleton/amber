@@ -2,9 +2,9 @@
 name: camberqa
 version: 0.2.0
 description: |
-  🧵 Interact with Camber desktop app webviews via Playwright.
+  🧵 Interact with Amber desktop app webviews via Playwright.
   Snapshot the accessibility tree, click elements, fill inputs, send chat
-  messages, and take screenshots. Use for QA testing Camber app surfaces.
+  messages, and take screenshots. Use for QA testing Amber app surfaces.
   Also manages long-running services (storybook, etc.) — list, restart, and inspect logs.
 allowed-tools:
   - Bash
@@ -14,7 +14,7 @@ allowed-tools:
 
 # 🧵 CamberQA: App QA + Process Manager
 
-Interacts with Camber desktop app webviews via Playwright. The user starts
+Interacts with Amber desktop app webviews via Playwright. The user starts
 a target with `camberqa desktop up`; commands then execute in ~100ms.
 
 Also includes a **process manager** for long-running services. Any command wrapped with
@@ -88,7 +88,7 @@ camberqa screenshot -o /tmp/camberqa.png
 | `desktop up [--id <id>] [--fast] [--api-url URL] [--color HEX] [--worktree-name NAME]` | Start the desktop target for this worktree |
 | `desktop down [--all]` | Stop that target's services for this worktree (`--all` stops both); the slot is released once nothing is left running |
 | `status` | Is the selected target running? Webview ready? |
-| `focusCamber` | Open the Camber sidebar |
+| `focusCamber` | Open the Amber sidebar |
 | `quit` | Shut down server |
 
 ### Snapshot
@@ -130,12 +130,12 @@ Go diagnostics target `camber-helper`; Rust diagnostics target the desktop Tauri
 shell.
 
 ### Panels
-The Camber sidebar is the default panel. The "Review Changes" diff view (opened
+The Amber sidebar is the default panel. The "Review Changes" diff view (opened
 via the **Review** button on the sandbox-changes banner when the agent edits
 files in the disk-access-limited sandbox) is a separate webview panel. Generic
 commands (snapshot, screenshot, click, fill, hover, scroll, screenshotElement,
 text, html, js, component) operate on the **currently selected panel**;
-Camber-specific commands always target the sidebar.
+Amber-specific commands always target the sidebar.
 
 | Command | Description |
 |---------|-------------|
@@ -147,10 +147,10 @@ Camber-specific commands always target the sidebar.
 # Capture the diff view that opens when the agent edits a file
 camberqa listPanels
 camberqa selectPanel "Review Changes" -- snapshot -- screenshot --webview -o /tmp/diff.png
-camberqa selectPanel "Camber" -- sendMessage "next prompt"
+camberqa selectPanel "Amber" -- sendMessage "next prompt"
 ```
 
-### Camber
+### Amber
 | Command | Description |
 |---------|-------------|
 | `sendMessage "text"` | Type and send a chat message |

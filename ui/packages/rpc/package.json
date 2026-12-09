@@ -4,7 +4,7 @@
   "private": true,
   "description": "Inter process communication protocol for camber assistants",
   "repository": {
-    "url": "https://github.com/appleton/camber"
+    "url": "https://github.com/appleton/amber"
   },
   "type": "module",
   "imports": {

@@ -3,8 +3,8 @@
 #
 # To trigger a test build without tagging a release, run:
 #
-#   gh workflow run camber-helper-build --ref <YOUR_BRANCH> -f 'tag=0.0.1-build.1'
-name: camber-helper-build
+#   gh workflow run helper-build.yml --ref <YOUR_BRANCH> -f 'tag=0.0.1-build.1'
+name: Amber helper build
 on:
   pull_request:
     paths:

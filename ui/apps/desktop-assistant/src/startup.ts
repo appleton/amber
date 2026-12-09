@@ -145,7 +145,7 @@ void import("./main")
   .then(() => logStartupDiagnostic("startup.revealed"))
   .catch((error) => {
     logStartupDiagnostic("startup.failed", { error });
-    console.error("Unable to start Camber", error);
+    console.error("Unable to start Amber", error);
     if (revealed) return;
     clearWatchdog();
     // Startup failures are often transient (helper still spawning, an IPC

@@ -7,17 +7,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpregistry"
 )
 
 func TestBuildInitializeRequest(t *testing.T) {
@@ -831,7 +836,7 @@ func TestPromptCleanupDoesNotDeleteReplacementProcessCancel(t *testing.T) {
 }
 
 func TestNormalizeAgentServers(t *testing.T) {
-	t.Run("adds default Camber registry server to custom config", func(t *testing.T) {
+	t.Run("does not add a default registry server to custom config", func(t *testing.T) {
 		servers := NormalizeAgentServers(map[string]AgentServerConfig{
 			"echo": {
 				Command: "node",
@@ -839,9 +844,7 @@ func TestNormalizeAgentServers(t *testing.T) {
 			},
 		})
 
-		assert.Equal(t, AgentServerConfig{
-			Command: "",
-		}, servers[DefaultAgentServerName])
+		assert.NotContains(t, servers, DefaultAgentServerName)
 		assert.NotContains(t, servers, LocalAgentServerName)
 		assert.NotContains(t, servers, LegacyDefaultAgentServerName)
 		assert.Equal(t, AgentServerConfig{
@@ -858,7 +861,7 @@ func TestNormalizeAgentServers(t *testing.T) {
 		assert.Equal(t, AgentServerConfig{Type: "local"}, servers[LocalAgentServerName])
 	})
 
-	t.Run("preserves configured Camber entries", func(t *testing.T) {
+	t.Run("preserves configured Amber entries", func(t *testing.T) {
 		servers := NormalizeAgentServers(map[string]AgentServerConfig{
 			DefaultAgentServerName: {
 				Command: "pool",
@@ -872,7 +875,7 @@ func TestNormalizeAgentServers(t *testing.T) {
 		}, servers[DefaultAgentServerName])
 	})
 
-	t.Run("replaces legacy self placeholders for Camber entries", func(t *testing.T) {
+	t.Run("replaces legacy self placeholders for Amber entries", func(t *testing.T) {
 		for _, command := range []string{"{{SELF}}", "{{$SELF}}"} {
 			servers := NormalizeAgentServers(map[string]AgentServerConfig{
 				DefaultAgentServerName: {
@@ -889,7 +892,7 @@ func TestNormalizeAgentServers(t *testing.T) {
 		}
 	})
 
-	t.Run("treats legacy default as Camber alias", func(t *testing.T) {
+	t.Run("treats legacy default as Amber alias", func(t *testing.T) {
 		servers := NormalizeAgentServers(map[string]AgentServerConfig{
 			LegacyDefaultAgentServerName: {
 				Command: "pool",
@@ -902,6 +905,36 @@ func TestNormalizeAgentServers(t *testing.T) {
 		assert.Contains(t, servers, DefaultAgentServerName)
 		assert.NotContains(t, servers, LegacyDefaultAgentServerName)
 	})
+}
+
+func TestPoolsideAndLocalDoNotDownloadAtLaunch(t *testing.T) {
+	isolateRegistryConfigCache(t)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		requests.Add(1)
+		http.NotFound(w, req)
+	}))
+	t.Cleanup(server.Close)
+
+	target, err := acpregistry.BinaryTarget(runtime.GOOS, runtime.GOARCH)
+	require.NoError(t, err)
+	cfg := HandlerConfig{AgentServers: map[string]AgentServerConfig{
+		DefaultAgentServerName: {
+			Type: "registry",
+			Binary: map[string]AgentServerBinaryDistribution{
+				target: {Archive: server.URL + "/pool.tar.gz", Cmd: "./pool"},
+			},
+		},
+		LocalAgentServerName: {Type: "local"},
+	}}
+	for _, serverName := range []string{DefaultAgentServerName, LocalAgentServerName} {
+		t.Run(serverName, func(t *testing.T) {
+			var agent process
+			err := agent.ensureStarted(t.Context(), func() HandlerConfig { return cfg }, serverName, nil, nil, nil)
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+	}
+	assert.Zero(t, requests.Load())
 }
 
 func TestBuildProcessEnv(t *testing.T) {

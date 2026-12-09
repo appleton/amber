@@ -1,6 +1,6 @@
-# Releasing Camber
+# Releasing Amber
 
-Camber ships a macOS desktop application and a versioned helper runtime.
+Amber ships a macOS desktop application and a versioned helper runtime.
 The mobile remote UI is embedded in the helper.
 
 ## Helper runtime

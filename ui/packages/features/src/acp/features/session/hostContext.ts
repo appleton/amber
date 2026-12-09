@@ -28,15 +28,15 @@ type HostContextBlock = Extract<ContentBlock, { type: "resource" }> & {
 function hostContextText(options: HostContextOptions = {}): string {
   const assistantVersion = options.assistantVersion?.trim();
   const userPrompt = options.userPrompt?.trim();
-  const versionText = assistantVersion ? `\nCamber Assistant version: ${assistantVersion}\n` : "\n";
+  const versionText = assistantVersion ? `\nAmber version: ${assistantVersion}\n` : "\n";
   const userPromptText = userPrompt
     ? `\n<${PROJECT_INSTRUCTIONS_TAG}>\n${userPrompt}\n</${PROJECT_INSTRUCTIONS_TAG}>\n`
     : "";
 
   return `<${SYSTEM_INSTRUCTIONS_TAG}>
-# Camber Host Context
+# Amber Host Context
 
-You are running within Camber Assistant via the Agent Client Protocol (ACP). Camber Assistant is a GUI application for working with agents.
+You are running within Amber via the Agent Client Protocol (ACP). Amber is a GUI application for working with agents.
 ${versionText}${userPromptText}</${SYSTEM_INSTRUCTIONS_TAG}>`;
 }
 
@@ -68,7 +68,7 @@ export function withoutHostContextBlocks(blocks: ContentBlock[]): ContentBlock[]
 // Agents that do not preserve structured content blocks re-serialize the whole
 // prompt as one text block when replaying history on session/load, so the host
 // context resource comes back glued to the user's message. Each pattern below
-// is anchored to a Camber-specific marker so it cannot match genuine user
+// is anchored to an Amber-specific marker so it cannot match genuine user
 // text, and each tolerates a missing closing tag (truncated histories).
 const INJECTED_CONTEXT_PATTERNS: RegExp[] = [
   // Cross-agent handoff resources use a session-specific URI.

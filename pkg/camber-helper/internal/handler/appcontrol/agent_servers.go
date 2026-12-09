@@ -55,7 +55,7 @@ const registryAgentServerType = "registry"
 // also moves the default). Without Pinned the write is the last-used follow:
 // it is skipped (Applied false) while the store's default is pinned, so a
 // window with a stale pin mirror cannot move a pinned default. The default
-// must be a configured agent or the built-in Poolside agent.
+// must be a configured agent.
 func (a *AgentServers) SetDefaultAgentServer(ctx context.Context, params *methods.AppSetDefaultAgentServerParams, g *glsp.Context) (methods.AppAgentServersOutput, error) {
 	name := strings.TrimSpace(params.AgentServer)
 	if name != "" {
@@ -72,7 +72,7 @@ func (a *AgentServers) SetDefaultAgentServer(ctx context.Context, params *method
 			return false, nil
 		}
 		if name != "" {
-			if _, exists := set.AgentServers[name]; !exists && name != acpproxy.DefaultAgentServerName {
+			if _, exists := set.AgentServers[name]; !exists {
 				return false, pkgerrors.Errorf("agent %q is not configured", name)
 			}
 			set.DefaultAgentServer = &name
@@ -90,8 +90,7 @@ func (a *AgentServers) SetDefaultAgentServer(ctx context.Context, params *method
 // Pinned false releases the pin, keeping the stored value unless ClearValue.
 // Without Pinned the write is the last-used follow: Value becomes the default
 // unless the option is pinned in the store (Applied false). An agent that is
-// not configured is left alone (Applied false); the built-in Poolside agent
-// always counts as configured.
+// not configured is left alone (Applied false).
 //
 // No permission check happens here: the desktop pins whatever the user
 // starred. The camber CLI guards permission-bypass values itself.
@@ -114,7 +113,7 @@ func (a *AgentServers) SetAgentDefaultConfigOption(ctx context.Context, params *
 	name := acpproxy.NormalizeAgentServerName(strings.TrimSpace(params.AgentServer))
 	return a.edit(ctx, g, func(_ methods.ACPNavAgentServersState, set *methods.ACPNavSetAgentServersParams) (bool, error) {
 		cfg, exists := set.AgentServers[name]
-		if !exists && name != acpproxy.DefaultAgentServerName {
+		if !exists {
 			return false, nil
 		}
 		storedPinned := slices.Contains(cfg.PinnedConfigOptions, optionID)

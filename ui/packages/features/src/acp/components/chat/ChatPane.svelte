@@ -59,11 +59,7 @@
     acpWorkspaceProjectFolders,
     acpWorkspaceFolders,
   } from "../../workspaceScope";
-  import {
-    DEFAULT_AGENT_SERVER,
-    LOCAL_AGENT_SERVER,
-    resolveAgentServers,
-  } from "../../agentServers";
+  import { LOCAL_AGENT_SERVER, resolveAgentServers } from "../../agentServers";
   import { getLocalInferenceRepo } from "../../features/LocalInferenceRepository.svelte";
   import { currentModelConfigValue } from "../../localInferenceModelOptions";
   import {
@@ -501,14 +497,14 @@
   let claudeSetupIconUrl = $derived(agentIconUrl(registry, "claude-acp"));
   let codexSetupIconUrl = $derived(agentIconUrl(registry, "codex-acp"));
   // Stop nudging users who have already set agents up: hide the "set up another agent"
-  // action once more than one agent beyond the built-in Camber and Camber local
-  // agents is configured.
+  // action once more than one registry or custom agent is configured.
   let configuredExtraAgentCount = $derived(
-    acp.agents.agentServerNames.filter(
-      (name) => name !== DEFAULT_AGENT_SERVER && name !== LOCAL_AGENT_SERVER,
-    ).length,
+    acp.agents.agentServerNames.filter((name) => name !== LOCAL_AGENT_SERVER).length,
   );
   let showSetupAgentAction = $derived(configuredExtraAgentCount <= 1);
+  let noConfiguredAgents = $derived(
+    agentServers.state.status === "success" && acp.agents.agentServerNames.length === 0,
+  );
   // A pending conversation submits through its selected agent. Until that agent
   // is authenticated there is no usable conversation target, so the composer
   // itself is disabled (read-only editor, blocked submit) and the
@@ -528,6 +524,7 @@
     isDesktop &&
       activeConversationId == null &&
       chatSession.conversationId == null &&
+      !noConfiguredAgents &&
       !noAuthenticatedAgentAvailable &&
       agentServers.state.status !== "failure" &&
       !chatSession.error,
@@ -575,12 +572,7 @@
   let composerFontSize = $derived(isDesktop ? "15px" : "14px");
   let lastScrolledConversationId = $state<string | null>(null);
 
-  // Desktop new-conversation hero grid: painted at the pane level (the empty
-  // state's own grid would be clipped by the transcript scroller), with its
-  // radial fade centred on the parasol. The parasol's position depends on the
-  // centered stack's layout, so measure the logo stage and track resizes.
   let conversationAreaEl = $state<HTMLElement>();
-  let heroGridCenter = $state<{ x: number; y: number } | null>(null);
 
   // The conversation area is the pane's definite, shrinkable height. The
   // composer (and the elicitation form inside it) is shrink-0 / auto-height, so
@@ -599,35 +591,6 @@
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(area);
-    return () => observer.disconnect();
-  });
-
-  $effect(() => {
-    const area = conversationAreaEl;
-    if (!isDesktop || !shouldCenterComposer || shouldWaitForInitialProject || !area) {
-      heroGridCenter = null;
-      return;
-    }
-    const measure = () => {
-      const stage = area.querySelector("[data-empty-state-logo]");
-      if (!stage) {
-        heroGridCenter = null;
-        return;
-      }
-      // The hero stage renders the parasol centred in itself, so the grid's
-      // fade centre is simply the stage centre.
-      const stageRect = stage.getBoundingClientRect();
-      const areaRect = area.getBoundingClientRect();
-      heroGridCenter = {
-        x: stageRect.left + stageRect.width / 2 - areaRect.left,
-        y: stageRect.top + stageRect.height / 2 - areaRect.top,
-      };
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(area);
-    const stage = area.querySelector("[data-empty-state-logo]");
-    if (stage) observer.observe(stage);
     return () => observer.disconnect();
   });
 
@@ -1800,17 +1763,6 @@
         ? `${conversationAreaHeight}px`
         : undefined}
     >
-      {#if heroGridCenter}
-        <!-- Pane-wide hero grid: painted here rather than inside ChatEmptyState
-               because the empty state lives in the transcript scroller, which
-               clips anything reaching above the stage. -->
-        <div
-          aria-hidden="true"
-          class="desktop-hero-grid"
-          style:--hero-grid-x={`${heroGridCenter.x}px`}
-          style:--hero-grid-y={`${heroGridCenter.y}px`}
-        ></div>
-      {/if}
       <!-- For a fresh draft, the transcript's top auto margin and the composer's
              bottom auto margin split the free pane height around the complete stack.
              When the stack outgrows a short pane, the empty-state scroller's
@@ -2027,7 +1979,6 @@
                 centeredLayout={shouldCenterComposer}
                 showHeader={false}
                 compact={isMobile}
-                showGrid={!isDesktop}
                 hero={isDesktop}
               />
             </div>
@@ -2060,7 +2011,18 @@
               <!-- The header stays visible while the selected agent awaits
                      login: the composer is inert then, but the agent picker is
                      how the user reaches an agent they CAN use. -->
-              {#if isDesktop}
+              {#if noConfiguredAgents && isMobile}
+                <p class="text-psx-foreground-secondary text-center">
+                  Set up an agent in Amber on your Mac to start a conversation.
+                </p>
+              {:else if noConfiguredAgents && !showLaunchChatActions}
+                <AcpSetupAgentDropzone
+                  label="Set up an agent"
+                  claudeIconUrl={claudeSetupIconUrl}
+                  codexIconUrl={codexSetupIconUrl}
+                  onSetup={onShowAgentSettings}
+                />
+              {:else if isDesktop && !noConfiguredAgents}
                 <div
                   class="mx-auto flex w-fit min-w-0 max-w-full flex-row flex-wrap items-center justify-center gap-[3px] py-2"
                   data-testid="empty-state-container"
@@ -2085,7 +2047,7 @@
                     <AcpPromptConfigControls emptyStateDesktop placement="bottom" />
                   </div>
                 </div>
-              {:else}
+              {:else if !noConfiguredAgents}
                 <div
                   class="mx-auto flex w-fit min-w-0 max-w-full flex-row flex-wrap items-center justify-center gap-[3px]"
                   data-testid="empty-state-container"
@@ -2123,6 +2085,7 @@
                   {#if showSetupAgentAction}
                     <div class="flex min-w-0 flex-1">
                       <AcpSetupAgentDropzone
+                        label={noConfiguredAgents ? "Set up an agent" : undefined}
                         claudeIconUrl={claudeSetupIconUrl}
                         codexIconUrl={codexSetupIconUrl}
                         onSetup={() => onShowAgentSettings()}
@@ -2161,7 +2124,7 @@
                 <Icon name="chevron" size={isMobile ? 18 : 14} aria-hidden="true" />
               </button>
             {/if}
-            {#if !readOnlyPreview}
+            {#if !readOnlyPreview && !noConfiguredAgents}
               {#if acp.agents.authRequiredForAgent(chatSession.activeAgentServer)}
                 <AcpAuthRequiredPanel
                   agentServer={chatSession.activeAgentServer}
@@ -2294,7 +2257,7 @@
                 {/if}
               </div>
             {/if}
-            {#if !readOnlyPreview}
+            {#if !readOnlyPreview && !noConfiguredAgents}
               <AcpPlanModeBanner />
               {#key promptDraftKey}
                 <!-- Deliberately not inert/aria-disabled as a whole: this
@@ -2452,69 +2415,6 @@
     background: var(--psx-editor-background);
   }
 
-  /*
-   * Desktop new-conversation hero grid. Spans the whole conversation area (so
-   * it can reach the top of the page), with the fade centred on the parasol
-   * via the measured --hero-grid-x/y. Two co-centred elliptical ramps are
-   * multiplied together (mask-composite: intersect) for a smooth bell-shaped
-   * falloff, and the linear layer bounds it vertically: soft at the pane top,
-   * easing out below the parasol before it reaches the composer.
-   */
-  .desktop-hero-grid {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    /* line color themed per light/dark via --psx-grid-line-color */
-    background-image:
-      linear-gradient(to right, var(--psx-grid-line-color) 1px, transparent 1px),
-      linear-gradient(to bottom, var(--psx-grid-line-color) 1px, transparent 1px);
-    background-size: 15px 15px;
-    /* half-cell shift so a cell centre, not a line crossing, sits under the parasol */
-    background-position: calc(var(--hero-grid-x) - 7.5px) calc(var(--hero-grid-y) - 7.5px);
-    --hero-fade-x: min(560px, 46%);
-    --hero-fade-y: min(600px, 78%);
-    mask-image:
-      radial-gradient(
-        ellipse var(--hero-fade-x) var(--hero-fade-y) at var(--hero-grid-x) var(--hero-grid-y),
-        black,
-        transparent 100%
-      ),
-      radial-gradient(
-        ellipse var(--hero-fade-x) var(--hero-fade-y) at var(--hero-grid-x) var(--hero-grid-y),
-        black 30%,
-        rgb(0 0 0 / 55%) 65%,
-        transparent 100%
-      ),
-      linear-gradient(
-        to bottom,
-        transparent 0,
-        black 24px,
-        black calc(var(--hero-grid-y) + 140px),
-        transparent calc(var(--hero-grid-y) + 320px)
-      );
-    mask-composite: intersect;
-    -webkit-mask-image:
-      radial-gradient(
-        ellipse var(--hero-fade-x) var(--hero-fade-y) at var(--hero-grid-x) var(--hero-grid-y),
-        black,
-        transparent 100%
-      ),
-      radial-gradient(
-        ellipse var(--hero-fade-x) var(--hero-fade-y) at var(--hero-grid-x) var(--hero-grid-y),
-        black 30%,
-        rgb(0 0 0 / 55%) 65%,
-        transparent 100%
-      ),
-      linear-gradient(
-        to bottom,
-        transparent 0,
-        black 24px,
-        black calc(var(--hero-grid-y) + 140px),
-        transparent calc(var(--hero-grid-y) + 320px)
-      );
-    -webkit-mask-composite: source-in;
-  }
-
   .desktop-main-panel {
     position: relative;
     z-index: 10;
@@ -2549,6 +2449,15 @@
     border: var(--psx-hairline, 1px) solid color-mix(in srgb, var(--psx-border) 80%, transparent);
     background: var(--psx-editor-background);
     box-shadow: 0 0 16px -9px color-mix(in srgb, var(--psx-foreground-primary) 35%, transparent);
+  }
+
+  /* Reserve the original stage height for layout. Let the artwork paint below
+     it, behind the composer, without a transcript scrollbar or edge fade. */
+  .desktop-transcript-scroller:has(:global([data-centered-layout="true"] [data-empty-state-logo])) {
+    height: calc(clamp(12rem, 80dvh - 12rem, 32rem) + 0.75rem);
+    overflow: visible;
+    -webkit-mask-image: none;
+    mask-image: none;
   }
 
   .desktop-transcript-scroller {

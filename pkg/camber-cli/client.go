@@ -1,4 +1,4 @@
-// Package cambercli implements the native client for a running Camber desktop.
+// Package cambercli implements the native client for a running Amber desktop.
 package cambercli
 
 import (
@@ -145,13 +145,13 @@ func (c *Client) Select(ctx context.Context) (Instance, error) {
 		return instances[0], nil
 	}
 	if len(instances) == 0 {
-		return Instance{}, errors.New("no running Camber desktop found; start the desktop app and run camber instances list --json")
+		return Instance{}, errors.New("no running Amber desktop found; start the desktop app and run camber instances list --json")
 	}
 	ids := make([]string, len(instances))
 	for i, instance := range instances {
 		ids[i] = instance.InstanceID
 	}
-	return Instance{}, fmt.Errorf("multiple Camber desktops are running (%s); select one with --instance ID", strings.Join(ids, ", "))
+	return Instance{}, fmt.Errorf("multiple Amber desktops are running (%s); select one with --instance ID", strings.Join(ids, ", "))
 }
 
 func (c *Client) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
@@ -195,7 +195,7 @@ func (c *Client) request(ctx context.Context, instance Instance, method string, 
 	defer cancel()
 	connection, err := (&net.Dialer{}).DialContext(requestCtx, "unix", instance.SocketPath)
 	if err != nil {
-		return nil, fmt.Errorf("connect to Camber: %w", err)
+		return nil, fmt.Errorf("connect to Amber: %w", err)
 	}
 	defer connection.Close()
 	if deadline, ok := requestCtx.Deadline(); ok {

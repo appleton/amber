@@ -3,7 +3,7 @@
   "version": "2.3.53",
   "private": true,
   "repository": {
-    "url": "https://github.com/appleton/camber"
+    "url": "https://github.com/appleton/amber"
   },
   "sideEffects": [
     "**/*.css"

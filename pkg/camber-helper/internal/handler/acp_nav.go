@@ -3,6 +3,8 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/tliron/glsp"
@@ -40,19 +42,20 @@ func (h *CamberHandler) ACPNavListAgentServers(ctx context.Context, req *methods
 }
 
 func (h *CamberHandler) agentServersForHost(state methods.ACPNavAgentServersState) methods.ACPNavAgentServersState {
-	if h.config != nil && h.config.AssistantHost == "desktop" {
-		return state
+	if h.config == nil || h.config.AssistantHost != "desktop" {
+		state.AgentServers = maps.Clone(state.AgentServers)
+		delete(state.AgentServers, methods.LocalAgentServerName)
 	}
 
-	agentServers := make(methods.ACPAgentServers, len(state.AgentServers))
-	for name, cfg := range state.AgentServers {
-		if name != methods.LocalAgentServerName {
-			agentServers[name] = cfg
+	if _, configured := state.AgentServers[state.DefaultAgentServer]; !configured {
+		state.DefaultAgentServer = ""
+		state.DefaultAgentServerPinned = false
+		for _, name := range slices.Sorted(maps.Keys(state.AgentServers)) {
+			state.DefaultAgentServer = name
+			if name != methods.LocalAgentServerName {
+				break
+			}
 		}
-	}
-	state.AgentServers = agentServers
-	if state.DefaultAgentServer == methods.LocalAgentServerName {
-		state.DefaultAgentServer = acpproxy.DefaultAgentServerName
 	}
 	return state
 }

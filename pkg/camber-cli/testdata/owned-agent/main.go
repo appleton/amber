@@ -288,7 +288,7 @@ func (f *fixture) open(ctx context.Context, req request) {
 			code, _ := req.Params.Meta["claudeCode"].(map[string]any)
 			options, _ := code["options"].(map[string]any)
 			instructions, _ := options["appendSystemPrompt"].(string)
-			if !strings.Contains(instructions, "Camber Assistant version: ") || !strings.Contains(instructions, "<project-instructions>\nFixture project instructions\n</project-instructions>") || req.Params.Meta["useHostContext"] != nil {
+			if !strings.Contains(instructions, "Amber version: ") || !strings.Contains(instructions, "<project-instructions>\nFixture project instructions\n</project-instructions>") || req.Params.Meta["useHostContext"] != nil {
 				f.fail(req, -32602, "missing helper-derived command context")
 				return
 			}

@@ -311,7 +311,7 @@
       <div class="border-psx-border mt-3 flex items-center justify-between gap-3 border-t pt-3">
         <div class="min-w-0">
           <div class={titleClass}>Keep open on startup</div>
-          <p class={subClass}>Turn remote access back on when Camber Assistant starts.</p>
+          <p class={subClass}>Turn remote access back on when Amber starts.</p>
         </div>
         <Switch
           checked={autoStartChecked}

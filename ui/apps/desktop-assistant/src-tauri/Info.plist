@@ -2,12 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIconName</key>
-  <string>icon</string>
   <key>UIDesignRequiresCompatibility</key>
   <false/>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Camber uses the microphone to transcribe your voice into the prompt.</string>
+  <string>Amber uses the microphone to transcribe your voice into the prompt.</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
@@ -15,6 +13,7 @@
       <string>io.github.appleton.camber</string>
       <key>CFBundleURLSchemes</key>
       <array>
+        <string>amber</string>
         <string>camber</string>
       </array>
       <key>CFBundleTypeRole</key>

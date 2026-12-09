@@ -2,7 +2,7 @@
  * CamberQA server — persistent VS Code + Playwright daemon.
  *
  * Started by the user via `pnpm start`. Launches its own Vite dev server,
- * then launches VS Code with the Camber extension. Exposes commands over HTTP.
+ * then launches VS Code with the Amber extension. Exposes commands over HTTP.
  *
  * MUST run under Node.js (not Bun) — Playwright's Electron IPC requires it.
  */
@@ -280,7 +280,7 @@ async function handleCommand(
       result = lines.join("\n");
     } else if (command === "focusCamber") {
       await target.focusWebview();
-      result = "Camber sidebar opened.";
+      result = "Amber sidebar opened.";
     } else if (command === "quit") {
       result = "Shutting down...";
       setTimeout(() => shutdown(), 100);

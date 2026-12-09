@@ -2,7 +2,7 @@
   import * as Prompt from "@camber/components/prompt";
   import { Spinner } from "@camber/components/spinner";
   import { getSecretsContext } from "../../../../secrets";
-  import Button from "../../../components/ui/CamberButton.svelte";
+  import Button from "../../../components/ui/AmberButton.svelte";
   import { getSecretsMenuState } from "./secretsMenuState.svelte";
 
   const menuState = getSecretsMenuState();

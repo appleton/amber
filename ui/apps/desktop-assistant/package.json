@@ -2,10 +2,10 @@
   "name": "@camber/desktop-assistant",
   "version": "0.0.0",
   "private": true,
-  "description": "The Camber desktop assistant shell.",
+  "description": "Desktop shell for Amber.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/appleton/camber"
+    "url": "https://github.com/appleton/amber"
   },
   "license": "Apache-2.0",
   "author": {
@@ -19,16 +19,15 @@
     "build:frontend": "node --max-old-space-size=8192 ./node_modules/vite/bin/vite.js build",
     "build:isolation": "node scripts/build-isolation.mjs",
     "build:web": "pnpm build:frontend && node --test src/releaseBundle.test.mjs && pnpm build:isolation",
-    "check:format": "prettier . --check --cache --ignore-path .gitignore --ignore-path ../../.gitignore --ignore-path .prettierignore",
+    "check:format": "prettier . --check --cache --ignore-path .gitignore --ignore-path ../../.gitignore",
     "check:lint": "eslint --no-error-on-unmatched-pattern './src/**/*.{js,mjs,cjs,ts,tsx,svelte}' './isolation/**/*.{js,mjs,cjs,ts,tsx,svelte}'",
     "check:types": "svelte-check --tsconfig tsconfig.check.json --fail-on-warnings --compiler-warnings \"state_referenced_locally:ignore,a11y_no_static_element_interactions:ignore\"",
     "dev": "pnpm download:binaries && tauri dev",
     "dev:web": "pnpm build:isolation && vite --host 127.0.0.1",
     "download:binaries": "node scripts/copy-helper.mjs",
     "download:binaries:refresh": "node scripts/copy-helper.mjs --refresh",
-    "fix:format": "prettier . --write --cache --ignore-path .gitignore --ignore-path ../../.gitignore --ignore-path .prettierignore --list-different",
+    "fix:format": "prettier . --write --cache --ignore-path .gitignore --ignore-path ../../.gitignore --list-different",
     "fix:lint": "eslint --no-error-on-unmatched-pattern './src/**/*.{js,mjs,cjs,ts,tsx,svelte}' './isolation/**/*.{js,mjs,cjs,ts,tsx,svelte}' --fix",
-    "icons:macos": "node scripts/compile-macos-icon.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
     "test:unit": "node --test src/desktopBootstrap.test.ts && CAMBER_SKIP_STORYBOOK_VITE=1 vitest run --project unit src/remote/RemoteServers.test.ts src/desktopNeovim.test.ts"

@@ -17,7 +17,7 @@ func catalog() []methods.LocalInferenceModel {
 			Family:        "Laguna",
 			Quantization:  "NVFP4",
 			ParameterSize: "33B / 3B active",
-			Description:   "Camber Laguna XS 2.1 33B/3B-active coding MoE, NVFP4 quantized.",
+			Description:   "Amber Laguna XS 2.1 33B/3B-active coding MoE, NVFP4 quantized.",
 			ContextWindow: 262144,
 			Recommended:   true,
 			Default:       true,

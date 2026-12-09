@@ -43,7 +43,7 @@ export type DebugRPCWindowRequest = {
  *
  * This is intentionally separate from the host/webview RPC channel: some
  * automation targets, currently CamberQA's VS Code target, can evaluate code
- * inside the Camber webview frame but cannot call the app's internal Svelte
+ * inside the Amber webview frame but cannot call the app's internal Svelte
  * contexts directly. The current caller is CamberQA, which invokes
  * `requestDebugRPCInWindow` through Playwright's raw frame evaluation.
  */

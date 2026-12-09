@@ -1,107 +1,130 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { LogoColorOverrides, LogoLayoutOptions, LogoSceneControls } from "./Logo3D.js";
+  import { detectColorScheme } from "../../utils/detectColorScheme.js";
+  import darkAmberUrl from "./amber-dark.webp?url";
+  import type { loadAmberScene } from "./amberScene.js";
+  import amberUrl from "./amber.webp?url";
+  import { attachLogoDrag } from "./logoTilt.js";
 
-  interface Props {
-    /** Multiplies the model's base render size (default 1). */
-    modelScale?: number;
-    /** Center the model vertically in the canvas instead of anchoring it near the bottom. */
-    centerModel?: boolean;
-  }
-
-  let { modelScale = 1, centerModel = false }: Props = $props();
-
-  let container: HTMLDivElement;
-  let sceneControls: LogoSceneControls | null = null;
-  let themeObserver: MutationObserver | null = null;
-  let disposed = false;
-
-  // Convert CSS color string to hex number for Three.js
-  function cssColorToHex(cssColor: string): number {
-    // Handle rgb(r, g, b) or rgba(r, g, b, a)
-    const rgbMatch = cssColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-    if (rgbMatch) {
-      const r = parseInt(rgbMatch[1], 10);
-      const g = parseInt(rgbMatch[2], 10);
-      const b = parseInt(rgbMatch[3], 10);
-      return (r << 16) | (g << 8) | b;
-    }
-
-    // Handle #hex (3, 4, 6, or 8 digits)
-    const hexMatch = cssColor.match(/^#([0-9a-f]{3,8})$/i);
-    if (hexMatch) {
-      let hex = hexMatch[1];
-      if (hex.length === 3) {
-        hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
-      }
-      return parseInt(hex.slice(0, 6), 16);
-    }
-
-    return 0xffffff; // fallback
-  }
-
-  // Read current theme colors from CSS variables
-  function getThemeColors(): LogoColorOverrides {
-    const styles = getComputedStyle(container);
-    const outlineColor = styles.getPropertyValue("--psx-brand").trim();
-    const backgroundColor = styles.getPropertyValue("--psx-editor-background").trim();
-
-    const overrides: LogoColorOverrides = {};
-    if (outlineColor) {
-      overrides.outlineColor = cssColorToHex(outlineColor);
-    }
-    if (backgroundColor) {
-      overrides.backgroundColor = cssColorToHex(backgroundColor);
-    }
-    return overrides;
-  }
+  let { modelScale = 1 }: { modelScale?: number } = $props();
+  let canvas: HTMLCanvasElement;
+  let handle: HTMLDivElement;
+  let dark = $state(typeof document !== "undefined" && detectColorScheme() === "dark");
+  let ready = $state(false);
+  let unavailable = $state(false);
 
   onMount(() => {
-    disposed = false;
+    const controller = new AbortController();
+    let scene: Awaited<ReturnType<typeof loadAmberScene>>;
+    function syncTheme() {
+      dark = detectColorScheme() === "dark";
+      scene?.setDark(dark);
+    }
+    const themeObserver = new MutationObserver(syncTheme);
+    for (const element of [document.documentElement, document.body]) {
+      themeObserver.observe(element, { attributes: true, attributeFilter: ["class", "style"] });
+    }
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    media?.addEventListener("change", syncTheme);
+    syncTheme();
+    let pendingPitch = 0;
+    let pendingYaw = 0;
+    const detach = attachLogoDrag(handle, (pitch, yaw) => {
+      if (scene) scene.rotate(pitch, yaw);
+      else {
+        pendingPitch += pitch;
+        pendingYaw += yaw;
+      }
+    });
 
-    void import("./Logo3D.js")
-      .then(({ initLogoScene }) => {
-        if (disposed || !container) return;
+    function dispose() {
+      scene = undefined;
+      controller.abort();
+      detach();
+      ready = false;
+      unavailable = true;
+    }
 
-        // Initialize scene with current theme colors. WebGL is unavailable in some
-        // environments (e.g. remote-browser sessions with no GPU context), where
-        // initLogoScene throws "Error creating WebGL context.". The logo is purely
-        // decorative, so swallow the failure and render nothing rather than letting
-        // the throw tear down the surrounding empty state (which holds the chat input).
-        try {
-          const colorOverrides = getThemeColors();
-          const layout: LogoLayoutOptions = { scale: modelScale, anchorCenter: centerModel };
-          sceneControls = initLogoScene(container, colorOverrides, layout);
-        } catch (error) {
-          console.warn("Could not initialize interactive logo scene:", error);
-          return;
+    async function activate(event: PointerEvent) {
+      if (event.button !== 0) return;
+      handle.removeEventListener("pointerdown", activate);
+      try {
+        const { loadAmberScene } = await import("./amberScene.js");
+        if (controller.signal.aborted) return;
+        scene = await loadAmberScene(canvas, controller.signal, dark);
+        if (scene && !controller.signal.aborted) {
+          scene.setDark(dark);
+          scene.rotate(pendingPitch, pendingYaw);
+          ready = true;
         }
+      } catch {
+        dispose();
+      }
+    }
 
-        // Watch for theme changes (VS Code changes body class)
-        themeObserver = new MutationObserver(() => {
-          if (sceneControls) {
-            const newColors = getThemeColors();
-            sceneControls.updateColors(newColors);
-          }
-        });
-
-        themeObserver.observe(document.body, {
-          attributes: true,
-          attributeFilter: ["class"],
-        });
-      })
-      .catch((error) => {
-        if (!disposed) console.warn("Could not load interactive logo renderer:", error);
-      });
-
+    const options = { signal: controller.signal };
+    handle.addEventListener("pointerdown", activate, options);
+    canvas.addEventListener("webglcontextlost", dispose, options);
     return () => {
-      disposed = true;
-      themeObserver?.disconnect();
-      themeObserver = null;
-      sceneControls?.dispose();
-      sceneControls = null;
+      themeObserver.disconnect();
+      media?.removeEventListener("change", syncTheme);
+      dispose();
     };
   });
 </script>
 
-<div bind:this={container} class="absolute inset-0 left-1.5 flex items-center justify-center"></div>
+<div class="logo-stage" style:--stage-width={`${116 * 1.7 * modelScale}px`}>
+  <div class="artwork" aria-hidden="true">
+    {#if !ready}
+      <img src={dark ? darkAmberUrl : amberUrl} alt="" draggable="false" />
+    {/if}
+    <canvas bind:this={canvas} class:ready></canvas>
+    <div class="drag-handle" class:unavailable bind:this={handle}></div>
+  </div>
+</div>
+
+<style>
+  .logo-stage {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    container-type: size;
+    pointer-events: none;
+  }
+  .artwork {
+    position: relative;
+    width: min(var(--stage-width), 89cqh, 95cqw);
+    /* Reserve the lower eighth of the scene width for the reflected corners. */
+    aspect-ratio: 1.7 / 1.5625;
+  }
+  img,
+  canvas {
+    position: absolute;
+    inset: auto 0 0;
+    width: 100%;
+    aspect-ratio: 1.7 / 1.9;
+    height: auto;
+  }
+  canvas {
+    visibility: hidden;
+  }
+  canvas.ready {
+    visibility: visible;
+  }
+  .drag-handle {
+    position: absolute;
+    inset: -12% 22% 47%;
+    pointer-events: auto;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+  .drag-handle.unavailable {
+    pointer-events: none;
+  }
+  .drag-handle:active {
+    cursor: grabbing;
+  }
+</style>

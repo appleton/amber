@@ -243,14 +243,8 @@ type HandlerConfig struct {
 	MCPServerInjector MCPServerInjector
 }
 
-func DefaultAgentServers() map[string]AgentServerConfig {
-	return map[string]AgentServerConfig{
-		DefaultAgentServerName: {},
-	}
-}
-
 func NormalizeAgentServers(agentServers map[string]AgentServerConfig) map[string]AgentServerConfig {
-	normalized := DefaultAgentServers()
+	normalized := make(map[string]AgentServerConfig, len(agentServers))
 	for name, cfg := range agentServers {
 		name = NormalizeAgentServerName(name)
 		if name == LocalAgentServerName && cfg.Type == "" {
@@ -746,27 +740,6 @@ func (p *process) ensureStarted(ctx context.Context, cfgFn ConfigFn, serverName 
 	if !ok {
 		return fmt.Errorf("acpproxy: unknown agent server %q", serverName)
 	}
-	if shouldResolveBundledCamberBinary(serverName, serverCfg) {
-		resolved, err := defaultCamberAgentServerConfig(ctx)
-		if err != nil {
-			return err
-		}
-		resolved.Type = serverCfg.Type
-		resolved.DefaultConfigOptions = serverCfg.DefaultConfigOptions
-		resolved.Env = mergeStringMaps(resolved.Env, serverCfg.Env)
-		serverCfg = resolved
-	}
-	if cfg.AgentServerEnvProvider != nil {
-		env, err := cfg.AgentServerEnvProvider(ctx, serverName)
-		if err != nil {
-			return fmt.Errorf("acpproxy: agent server %q environment: %w", serverName, err)
-		}
-		serverCfg.Env = mergeStringMaps(serverCfg.Env, env)
-	}
-	if serverCfg.Command == "" && len(serverCfg.Binary) == 0 {
-		return fmt.Errorf("acpproxy: agent server %q command is required", serverName)
-	}
-
 	startCfg := startConfig{
 		standalone: client != nil && client.handler != nil && client.handler.ownedFrame != nil,
 		serverName: serverName,
@@ -774,17 +747,35 @@ func (p *process) ensureStarted(ctx context.Context, cfgFn ConfigFn, serverName 
 		onExit:     onExit,
 	}
 
-	if len(serverCfg.Binary) > 0 {
-		binary, args, env, err := PrepareRegistryBinary(ctx, serverName, serverCfg.Binary)
+	switch {
+	case serverName == LocalAgentServerName && serverCfg.Command == "" && len(serverCfg.Binary) == 0:
+		binary, args, env, err := registryBinaryCommand(ctx, DefaultAgentServerName, agentServers[DefaultAgentServerName].Binary, false)
+		if err != nil {
+			return fmt.Errorf("Amber Local requires the Poolside agent from the ACP registry: %w", err)
+		}
+		startCfg.binary, startCfg.extraArgs = binary, args
+		startCfg.env = mergeStringMaps(env, startCfg.env)
+	case len(serverCfg.Binary) > 0:
+		// Poolside is installed by the registry action before it can be launched.
+		binary, args, env, err := registryBinaryCommand(ctx, serverName, serverCfg.Binary, serverName != DefaultAgentServerName)
 		if err != nil {
 			return err
 		}
 		startCfg.binary = binary
 		startCfg.extraArgs = args
 		startCfg.env = mergeStringMaps(startCfg.env, env)
-	} else {
+	case serverCfg.Command != "":
 		startCfg.binary = serverCfg.Command
 		startCfg.extraArgs = append([]string{}, serverCfg.Args...)
+	default:
+		return fmt.Errorf("acpproxy: agent server %q command is required", serverName)
+	}
+	if cfg.AgentServerEnvProvider != nil {
+		env, err := cfg.AgentServerEnvProvider(ctx, serverName)
+		if err != nil {
+			return fmt.Errorf("acpproxy: agent server %q environment: %w", serverName, err)
+		}
+		startCfg.env = mergeStringMaps(startCfg.env, env)
 	}
 	startCfg.processDir = cfg.WorkingDir
 
@@ -792,13 +783,6 @@ func (p *process) ensureStarted(ctx context.Context, cfgFn ConfigFn, serverName 
 		initReq = p.initReq
 	}
 	return p.startLocked(ctx, startCfg, client, buildInitializeRequest(initReq))
-}
-
-func shouldResolveBundledCamberBinary(serverName string, cfg AgentServerConfig) bool {
-	if cfg.Type == "registry" || cfg.Command != "" || len(cfg.Binary) > 0 {
-		return false
-	}
-	return serverName == DefaultAgentServerName || serverName == LocalAgentServerName
 }
 
 // waitForRestartBackoffLocked keeps repeated starts from thrashing after a

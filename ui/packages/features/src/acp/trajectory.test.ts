@@ -327,14 +327,14 @@ describe("trajectory row model", () => {
     const rows = buildTrajectoryRows(
       [
         request("initialize", { clientInfo: { name: "camber-desktop", version: "0.3.12" } }),
-        response("initialize", { agentInfo: { title: "Camber", version: "1.0.7" } }),
+        response("initialize", { agentInfo: { title: "Amber", version: "1.0.7" } }),
         request("session/load", { sessionId: "s1", cwd: "/repo" }, 2),
       ],
       { collapse: false },
     );
     expect(rows[0].title).toBe("Initialize");
     expect(rows[0].summary).toBe("client camber-desktop v0.3.12");
-    expect(rows[1].summary).toBe("agent Camber v1.0.7");
+    expect(rows[1].summary).toBe("agent Amber v1.0.7");
     expect(rows[2].title).toBe("Load session");
     expect(rows[2].summary).toBe("/repo");
     rows.forEach((r) => expect(r.summary).not.toContain("{"));

@@ -23,7 +23,7 @@ export const ACP_DEFAULT_MODE_ID = "default";
 /**
  * Category agents use for the option that says how the agent works
  * (build vs plan) as opposed to what it is allowed to do without asking —
- * Codex publishes it as `collaboration_mode`, Camber as `agent_mode`. It is
+ * Codex publishes it as `collaboration_mode`, Amber as `agent_mode`. It is
  * not part of the SDK's category union yet, so it travels as a plain string
  * and is matched by category rather than by id.
  */
@@ -32,7 +32,7 @@ export const ACP_COLLABORATION_MODE_CATEGORY = "collaboration_mode";
 /**
  * How a collaboration option should be surfaced.
  *
- * - `plan-toggle`: two values, one of them plan (Camber's build/plan, Codex's
+ * - `plan-toggle`: two values, one of them plan (Amber's build/plan, Codex's
  *   default/plan). It reduces to on/off, so it rides on `/plan` and the plan
  *   chip rather than costing a picker in the promptbox footer.
  * - `picker`: an agent offering modes a two-way toggle could not reach, so the

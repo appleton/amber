@@ -218,7 +218,7 @@ func desktopRequest(ctx context.Context, g *glsp.Context, method string, params 
 			return noDesktopError(method)
 		}
 		if ctx.Err() != nil {
-			return pkgerrors.Errorf("the Camber desktop window did not answer %s within %s; make sure a desktop window is open", method, desktopRequestTimeout)
+			return pkgerrors.Errorf("the Amber desktop window did not answer %s within %s; make sure a desktop window is open", method, desktopRequestTimeout)
 		}
 		return pkgerrors.Wrapf(err, "desktop window failed %s", method)
 	}
@@ -226,7 +226,7 @@ func desktopRequest(ctx context.Context, g *glsp.Context, method string, params 
 }
 
 func noDesktopError(method string) error {
-	return pkgerrors.Errorf("no Camber desktop window is attached to handle %s; open the Camber desktop app and retry", method)
+	return pkgerrors.Errorf("no Amber desktop window is attached to handle %s; open the Amber desktop app and retry", method)
 }
 
 // controlConversationKey is the control-state id of a conversation's record

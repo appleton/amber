@@ -233,7 +233,7 @@ pub fn run() {
                 settings::set_desktop_tool_activity,
                 settings::set_desktop_steer_with_enter,
                 settings::set_desktop_window_vibrancy,
-                settings::set_desktop_app_icon_tint,
+                settings::set_desktop_app_icon_variant,
                 settings::set_desktop_update_channel,
                 settings::set_desktop_auto_install_updates,
                 system_accent::get_system_accent_colors,
@@ -293,11 +293,8 @@ pub fn run() {
             settings::sync_theme_menu_items_from_settings(app.handle());
             system_accent::observe_system_accent_changes(app.handle());
 
-            // Apply the per-worktree dock icon tint for camberqa launches.
-            // Re-applied on RunEvent::Ready below so it survives the platform's
-            // own icon setup during launch.
-            dock::set_dock_icon(app.handle());
-            settings::apply_app_icon_tint_from_settings(app.handle());
+            // Re-apply on RunEvent::Ready after the platform sets up its icon.
+            settings::apply_app_icon_variant_from_settings(app.handle());
 
             control::start_on_setup(app);
             helper::start_on_setup(app);
@@ -306,15 +303,14 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while running Camber");
+        .expect("error while running Amber");
 
     app.run(|app_handle, event| match event {
         tauri::RunEvent::Ready => {
             startup_timing::mark("native.appReady");
             #[cfg(target_os = "macos")]
             app_exit::install_quit_handler(app_handle);
-            dock::set_dock_icon(app_handle);
-            settings::apply_app_icon_tint_from_settings(app_handle);
+            settings::apply_app_icon_variant_from_settings(app_handle);
         }
         tauri::RunEvent::ExitRequested { .. } => shutdown_on_exit(app_handle),
         // macOS open-URL events (e.g. camber:// deep links). Tauri v2 delivers

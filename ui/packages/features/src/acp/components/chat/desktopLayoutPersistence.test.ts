@@ -398,7 +398,7 @@ function createEntry(key: string): DesktopSplitsEntry {
   const bottomPanelController = emptyController();
   const chatTabId = mainController.allTabIds[0] as TabID;
   mainController.updateTab(chatTabId, {
-    title: "Chatting with Camber",
+    title: "Chatting with Amber",
     icon: "agent",
     isClosable: false,
   });

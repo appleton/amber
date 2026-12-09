@@ -85,7 +85,7 @@ describe("ACPAgentRepository", () => {
       "@camber/helperapi"
     );
     const initialAgentServers = {
-      poolside: { default_config_options: { approvalMode: "agent" } },
+      poolside: { command: "pool", default_config_options: { approvalMode: "agent" } },
     };
     appState.update((state) => ({
       ...state,
@@ -114,7 +114,7 @@ describe("ACPAgentRepository", () => {
     await vi.waitFor(() => expect(camberAcpNavSetAgentServers).toHaveBeenCalledOnce());
 
     const savedAgentServers = {
-      poolside: { default_config_options: { approvalMode: "read-only" } },
+      poolside: { command: "pool", default_config_options: { approvalMode: "read-only" } },
     };
     save({ agentServers: savedAgentServers });
 
@@ -131,7 +131,7 @@ describe("ACPAgentRepository", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const initialAgentServers = {
-        poolside: { default_config_options: { approvalMode: "agent" } },
+        poolside: { command: "pool", default_config_options: { approvalMode: "agent" } },
       };
       appState.update((state) => ({
         ...state,
@@ -162,8 +162,8 @@ describe("ACPAgentRepository", () => {
     // Stateful store double: each list read reflects the previous write, as
     // the helper's does. The persist queue serializes list-then-set round
     // trips, so no write can read a state missing an earlier write's key.
-    let stored: Record<string, { default_config_options?: Record<string, string> }> = {
-      poolside: {},
+    let stored: ACPAgentServers = {
+      poolside: { command: "pool" },
     };
     vi.mocked(camberAcpNavListAgentServers).mockImplementation(async () => ({
       agentServers: stored,
@@ -193,7 +193,7 @@ describe("ACPAgentRepository", () => {
   // persist in flight together would each list a state missing the other's
   // change, and whichever set landed second would drop the first on disk.
   interface InterleaveStore {
-    stored: Record<string, { default_config_options?: Record<string, string> }>;
+    stored: ACPAgentServers;
     storedDefault: string | undefined;
     releases: (() => void)[];
   }
@@ -203,7 +203,7 @@ describe("ACPAgentRepository", () => {
       "@camber/helperapi"
     );
     const store: InterleaveStore = {
-      stored: { poolside: {}, "claude-acp": {} },
+      stored: { poolside: { command: "pool" }, "claude-acp": {} },
       storedDefault: undefined,
       releases: [],
     };
@@ -342,7 +342,7 @@ describe("ACPAgentRepository", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       vi.mocked(camberAcpNavListAgentServers).mockResolvedValue({
-        agentServers: { poolside: {} },
+        agentServers: { poolside: { command: "pool" } },
       });
       vi.mocked(camberAcpNavSetAgentServers)
         .mockRejectedValueOnce(new Error("save failed"))
@@ -370,10 +370,7 @@ describe("ACPAgentRepository", () => {
   // ---- pinned defaults -----------------------------------------------------
 
   interface PinnedStore {
-    stored: Record<
-      string,
-      { default_config_options?: Record<string, string>; pinned_config_options?: string[] }
-    >;
+    stored: ACPAgentServers;
     storedDefault: string | undefined;
     storedPinned: boolean;
   }
@@ -407,7 +404,7 @@ describe("ACPAgentRepository", () => {
   it("pins a config option: one queued write carries the default value and the pin", async () => {
     const { camberAcpNavSetAgentServers } = await import("@camber/helperapi");
     const store = await mockPinnedStore({
-      poolside: { default_config_options: { model: "haiku" } },
+      poolside: { command: "pool", default_config_options: { model: "haiku" } },
     });
     const repo = new ACPAgentRepository();
     repo.configureAgentServers(["poolside"], "poolside");
@@ -429,6 +426,7 @@ describe("ACPAgentRepository", () => {
   it("unpins a config option: membership goes, the default value stays", async () => {
     const store = await mockPinnedStore({
       poolside: {
+        command: "pool",
         default_config_options: { model: "opus", effort: "high" },
         pinned_config_options: ["model", "effort"],
       },
@@ -470,6 +468,7 @@ describe("ACPAgentRepository", () => {
     // clearValue for options the follow won't manage.
     const store = await mockPinnedStore({
       poolside: {
+        command: "pool",
         default_config_options: { permission_mode: "bypass", model: "opus" },
         pinned_config_options: ["permission_mode"],
       },
@@ -514,6 +513,7 @@ describe("ACPAgentRepository", () => {
   it("drops an emptied defaults map when clearValue removes the last stored value", async () => {
     const store = await mockPinnedStore({
       poolside: {
+        command: "pool",
         default_config_options: { permission_mode: "bypass" },
         pinned_config_options: ["permission_mode"],
       },
@@ -533,7 +533,7 @@ describe("ACPAgentRepository", () => {
       "@camber/helperapi"
     );
     vi.mocked(camberAcpNavListAgentServers).mockResolvedValue({
-      agentServers: { poolside: {} },
+      agentServers: { poolside: { command: "pool" } },
     });
     vi.mocked(camberAcpNavSetAgentServers).mockRejectedValue(new Error("save failed"));
     const repo = new ACPAgentRepository();
@@ -550,7 +550,11 @@ describe("ACPAgentRepository", () => {
   it("skips the last-used follow for a pinned key, read fresh from the store at dequeue", async () => {
     const { camberAcpNavSetAgentServers } = await import("@camber/helperapi");
     const store = await mockPinnedStore({
-      poolside: { default_config_options: { model: "opus" }, pinned_config_options: ["model"] },
+      poolside: {
+        command: "pool",
+        default_config_options: { model: "opus" },
+        pinned_config_options: ["model"],
+      },
     });
     // The in-memory mirror is seeded from a STALE snapshot that predates the
     // pin: only the fresh list read inside the queued job can see it, which
@@ -559,7 +563,9 @@ describe("ACPAgentRepository", () => {
       ...state,
       userSettings: {
         ...state.userSettings,
-        acpAgentServers: { poolside: { default_config_options: { model: "opus" } } },
+        acpAgentServers: {
+          poolside: { command: "pool", default_config_options: { model: "opus" } },
+        },
       },
     }));
     const repo = new ACPAgentRepository();
@@ -587,7 +593,7 @@ describe("ACPAgentRepository", () => {
 
   it("sends pin and unpin through the helper's shared config-option operation", async () => {
     const { camberAppSetAgentDefaultConfigOption } = await import("@camber/helperapi");
-    await mockPinnedStore({ poolside: {} });
+    await mockPinnedStore({ poolside: { command: "pool" } });
     const repo = new ACPAgentRepository();
     repo.configureAgentServers(["poolside"], "poolside");
 
@@ -604,7 +610,7 @@ describe("ACPAgentRepository", () => {
 
   it("restores the pin mirrors when the helper skips a write for an agent no longer configured", async () => {
     const { camberAcpNavSetAgentServers } = await import("@camber/helperapi");
-    await mockPinnedStore({ poolside: {} });
+    await mockPinnedStore({ poolside: { command: "pool" } });
     const repo = new ACPAgentRepository();
     repo.configureAgentServers(["poolside", "gone-acp"], "poolside");
 
@@ -622,7 +628,11 @@ describe("ACPAgentRepository", () => {
     // The helper merged the install into the store's freshest state, so the
     // defaults and pins written there survive, not a stale panel snapshot.
     const written: ACPAgentServers = {
-      poolside: { default_config_options: { model: "opus" }, pinned_config_options: ["model"] },
+      poolside: {
+        command: "pool",
+        default_config_options: { model: "opus" },
+        pinned_config_options: ["model"],
+      },
       "codex-acp": { type: "registry", command: "codex" },
     };
     vi.mocked(camberAppInstallAgentServer).mockResolvedValue({
@@ -649,7 +659,9 @@ describe("ACPAgentRepository", () => {
   it("removes through the helper's shared operation and returns what it archived", async () => {
     const { camberAppRemoveAgentServer } = await import("@camber/helperapi");
     const removed = {
-      state: { agentServers: { poolside: { default_config_options: { model: "opus" } } } },
+      state: {
+        agentServers: { poolside: { command: "pool", default_config_options: { model: "opus" } } },
+      },
       archived: [{ conversationId: "c1", agentServer: "codex-acp", sessionId: "s1" }],
     };
     vi.mocked(camberAppRemoveAgentServer).mockResolvedValue(removed);
@@ -662,7 +674,7 @@ describe("ACPAgentRepository", () => {
   });
 
   it("pins and unpins the default agent through the queue with the store's pin param", async () => {
-    const store = await mockPinnedStore({ poolside: {}, "claude-acp": {} });
+    const store = await mockPinnedStore({ poolside: { command: "pool" }, "claude-acp": {} });
     const repo = new ACPAgentRepository();
     repo.configureAgentServers(["poolside", "claude-acp"], "poolside");
 
@@ -700,7 +712,7 @@ describe("ACPAgentRepository", () => {
   });
 
   it("reports when queued agent-server writes have settled, failed ones included", async () => {
-    const store = await mockPinnedStore({ poolside: {}, "claude-acp": {} });
+    const store = await mockPinnedStore({ poolside: { command: "pool" }, "claude-acp": {} });
     const repo = new ACPAgentRepository();
     repo.configureAgentServers(["poolside", "claude-acp"], "poolside");
 
@@ -723,7 +735,7 @@ describe("ACPAgentRepository", () => {
 
   it("skips a queued last-used agent write when the store's pin was set behind the mirror's back", async () => {
     const { camberAcpNavSetAgentServers } = await import("@camber/helperapi");
-    const store = await mockPinnedStore({ poolside: {}, "claude-acp": {} });
+    const store = await mockPinnedStore({ poolside: { command: "pool" }, "claude-acp": {} });
     // Another window pinned claude-acp; this repository's mirror never saw
     // it, so the caller-side gate (rememberLastUsedAgent) cannot help.
     store.storedDefault = "claude-acp";
@@ -757,7 +769,7 @@ describe("ACPAgentRepository", () => {
       "@camber/helperapi"
     );
     vi.mocked(camberAcpNavListAgentServers).mockResolvedValue({
-      agentServers: { poolside: {}, "claude-acp": {} },
+      agentServers: { poolside: { command: "pool" }, "claude-acp": {} },
     });
     vi.mocked(camberAcpNavSetAgentServers).mockRejectedValue(new Error("save failed"));
     const repo = new ACPAgentRepository();

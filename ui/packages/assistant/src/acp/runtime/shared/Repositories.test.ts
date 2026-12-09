@@ -8,17 +8,6 @@ it("mounts owned contexts, routes cold overview revisions and retires their list
   const sender = vi.fn(async (_method: string, args: unknown[]) => {
     if (args[0] === "camber/conversation/overview")
       return { revision, pending: [], summaries: [], agentStates: [] };
-    if (args[0] === "camber/conversation/agent/state")
-      return {
-        agentServer: "poolside",
-        revision: 1,
-        readiness: "idle",
-        capabilities: {},
-        availableCommands: [],
-        options: [],
-        modes: null,
-        authMethods: [],
-      };
     throw new Error("unexpected request " + args[0]);
   });
   const debugReady = vi.fn();
@@ -53,7 +42,6 @@ it("mounts owned contexts, routes cold overview revisions and retires their list
   await Promise.resolve();
   expect(sender.mock.calls.map(([, args]) => args[0])).toEqual([
     "camber/conversation/overview",
-    "camber/conversation/agent/state",
     "camber/conversation/overview",
     "camber/conversation/overview",
   ]);

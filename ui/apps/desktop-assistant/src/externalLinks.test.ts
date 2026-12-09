@@ -27,7 +27,7 @@ describe("desktop external links", () => {
   }
 
   it.each([
-    "https://github.com/appleton/camber/docs",
+    "https://github.com/appleton/amber/docs",
     "http://example.com/",
     "mailto:hello@example.com",
   ])("opens an external link through the explicit host callback: %s", (href) => {
@@ -38,18 +38,16 @@ describe("desktop external links", () => {
 
   it("supports middle-click without handling right-clicks", () => {
     cleanup = installExternalLinkHandler(openExternal);
-    expect(click("https://github.com/appleton/camber/", "auxclick", 1).defaultPrevented).toBe(true);
-    expect(click("https://github.com/appleton/camber/", "auxclick", 2).defaultPrevented).toBe(
-      false,
-    );
+    expect(click("https://github.com/appleton/amber/", "auxclick", 1).defaultPrevented).toBe(true);
+    expect(click("https://github.com/appleton/amber/", "auxclick", 2).defaultPrevented).toBe(false);
     expect(openExternal).toHaveBeenCalledTimes(1);
   });
 
   it("uses the native open command by default in secondary document windows", () => {
     cleanup = installExternalLinkHandler();
-    expect(click("https://github.com/appleton/camber/").defaultPrevented).toBe(true);
+    expect(click("https://github.com/appleton/amber/").defaultPrevented).toBe(true);
     expect(invoke).toHaveBeenCalledExactlyOnceWith("open_external_url", {
-      url: "https://github.com/appleton/camber/",
+      url: "https://github.com/appleton/amber/",
     });
   });
 
@@ -81,7 +79,7 @@ describe("desktop external links", () => {
     document.addEventListener("click", prevent, { capture: true });
     cleanup = installExternalLinkHandler(openExternal);
     try {
-      click("https://github.com/appleton/camber/");
+      click("https://github.com/appleton/amber/");
       expect(openExternal).not.toHaveBeenCalled();
     } finally {
       document.removeEventListener("click", prevent, { capture: true });

@@ -1,7 +1,7 @@
-# Camber Helper
+# Amber Helper
 
-Camber Helper is a daemon process started by the desktop app
-to provide common functionality to Camber Assistant clients. This directory
+Amber Helper is a daemon process started by the desktop app
+to provide common functionality to Amber clients. This directory
 holds packages either implementing or relating to Helper. Helper client
 implementors should use this README, `methods/`, and the generated helper API
 bindings in `../../ui/packages/helperapi`.
@@ -60,12 +60,12 @@ launch, host transport and the client's subsequent navigation reads.
 
 Desktop releases consume an immutable `helper/vM.m.p` runtime published in
 this fork. Publish and verify the helper assets before packaging the desktop
-app; see [Releasing Camber](../../RELEASING.md) for the build and release steps.
+app; see [Releasing Amber](../../RELEASING.md) for the build and release steps.
 
 Fresh local binary installs resolve the highest published `helper/v*` version;
 set `CAMBER_HELPER_VERSION=helper/vM.m.p` to reproduce an exact one. Cached
 desktop binary installs remain offline-safe and can be explicitly refreshed.
-Local binary downloads use `appleton/camber`, including when working in a
+Local binary downloads use `appleton/amber`, including when working in a
 fork. Set `CAMBER_HELPER_REPOSITORY=owner/repo` to resolve and download a
 runtime from another repository. Desktop development can opt into a local
 helper build with `CAMBER_DESKTOP_LOCAL_HELPER=1`.
@@ -238,7 +238,7 @@ Native builds require the Xcode Command Line Tools and `CGO_ENABLED=1`.
 ## Profiling
 
 For debugging memory and CPU issues, pprof profiles are exposed on a `127.0.0.1`
-port. Check the Camber Helper output for the exact port — because multiple
+port. Check the Amber Helper output for the exact port — because multiple
 helpers can run at once, it varies.
 
 ## DB forward-version compatibility

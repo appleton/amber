@@ -57,7 +57,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # PRs use their base repository until the migration destination has
           # releases; pushes and manual runs use the public canonical runtime.
-          CAMBER_HELPER_REPOSITORY: ${{ github.event.pull_request.base.repo.full_name || 'appleton/camber' }}
+          CAMBER_HELPER_REPOSITORY: ${{ github.event.pull_request.base.repo.full_name || github.repository }}
         run: pnpm -F @camber/desktop-assistant download:binaries aarch64-apple-darwin
 
       # tauri-build embeds the isolation app (dist-isolation) at compile time,

@@ -29,7 +29,7 @@ const sidebar = vi.hoisted(() => ({
   closeConversationPreview: vi.fn(),
   rowState: vi.fn(() => ({
     selected: false,
-    agentName: "Camber",
+    agentName: "Amber",
     iconUrl: undefined,
     iconClass: "",
     titleClass: "",

@@ -230,9 +230,9 @@
   {:else if !state.repoSupported}
     <div class="github-panel-centered github-panel-message">
       <Icon name="git-branch" size={20} class="text-psx-foreground-tertiary" />
-      <p>Camber couldn’t detect a supported GitHub remote.</p>
+      <p>Amber couldn’t detect a supported GitHub remote.</p>
       <p class="github-panel-hint">
-        Camber checks the resolved URL of the <code>origin</code> remote. Its hostname must be
+        Amber checks the resolved URL of the <code>origin</code> remote. Its hostname must be
         <code>github.com</code> or a recognizable GitHub Enterprise hostname. Git URL aliases,
         including <code>url.*.insteadOf</code>, must resolve to one of those hostnames. Check it
         with <code>git remote get-url origin</code>.

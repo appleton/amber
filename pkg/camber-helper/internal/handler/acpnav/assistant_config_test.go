@@ -113,7 +113,8 @@ func TestAssistantConfigAgentServerStoreLocalAgentConfigOptionsRoundTrip(t *test
 
 	require.NoError(t, store.SetAgentServers(ctx, methods.ACPAgentServers{
 		methods.LocalAgentServerName: {
-			Type: "local",
+			Type:    "local",
+			Command: "local-acp",
 			DefaultConfigOptions: map[string]string{
 				"model": "malibu-local",
 			},
@@ -445,44 +446,21 @@ func TestAssistantConfigAgentServerStoreRepairsInstalledRegistryBinary(t *testin
 	agentServers, err := store.ListAgentServers(ctx)
 	require.NoError(t, err)
 	require.Equal(t, resolved, agentServers["poolside"])
+	assert.Equal(t, "local", agentServers["local"].Type)
 }
 
-func TestAssistantConfigAgentServerStoreRepairsImplicitCamberRegistryBinary(t *testing.T) {
+func TestAssistantConfigAgentServerStoreDoesNotBootstrapPoolside(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
-	t.Setenv("HOME", filepath.Join(dir, "home"))
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
-	path := filepath.Join(dir, "poolside", "assistant.json")
+	path := filepath.Join(t.TempDir(), "assistant.json")
 	store := NewAssistantConfigAgentServerStore(path)
 
-	target, err := acpregistry.BinaryTarget(runtime.GOOS, runtime.GOARCH)
-	require.NoError(t, err)
-	archive := "https://example.com/poolside-binary.tgz"
-	resolved := methods.ACPAgentServerConfig{
-		Type: "registry",
-		Binary: map[string]methods.ACPAgentServerBinaryDistribution{
-			target: {
-				Archive: archive,
-				Cmd:     "./camber-acp",
-				Args:    []string{"serve"},
-			},
-		},
-	}
-	root, err := acpregistry.BinaryInstallRoot("poolside", archive, "")
-	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(root, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "camber-acp"), []byte("#!/bin/sh\n"), 0o755))
-
-	require.NoError(t, store.SetAgentServers(ctx, methods.ACPAgentServers{"claude": {Command: "npx"}}, nil, nil))
-	require.NoError(t, store.RepairInstalledRegistryAgentServers(ctx, func(_ context.Context, name string) (methods.ACPAgentServerConfig, error) {
-		require.Equal(t, "poolside", name)
-		return resolved, nil
+	require.NoError(t, store.RepairInstalledRegistryAgentServers(ctx, func(context.Context, string) (methods.ACPAgentServerConfig, error) {
+		require.FailNow(t, "startup should not resolve an unconfigured registry agent")
+		return methods.ACPAgentServerConfig{}, nil
 	}))
-
-	data, err := os.ReadFile(assistantRegistryInstallsPath(path))
+	agentServers, err := store.ListAgentServers(ctx)
 	require.NoError(t, err)
-	require.Contains(t, string(data), `"poolside"`)
-	require.Contains(t, string(data), `"archive": "https://example.com/poolside-binary.tgz"`)
+	assert.Empty(t, agentServers)
 }
 
 func TestAssistantConfigAgentServerStoreDoesNotRepairCustomCamber(t *testing.T) {
@@ -573,13 +551,7 @@ func TestAssistantConfigAgentServerStoreMigratesFromDB(t *testing.T) {
 	agentServers, err := store.ListAgentServers(ctx)
 	require.NoError(t, err)
 	require.Equal(t, methods.ACPAgentServerConfig{Type: "custom", Command: "npx"}, agentServers["claude"])
-	require.Equal(t, methods.ACPAgentServerConfig{
-		Type:    "custom",
-		Command: "{{SELF}}",
-		DefaultConfigOptions: map[string]string{
-			"mode": "auto",
-		},
-	}, agentServers["poolside"])
+	require.NotContains(t, agentServers, "poolside")
 	gotDefault, err := store.GetDefaultAgentServer(ctx)
 	require.NoError(t, err)
 	require.Equal(t, "claude", gotDefault)

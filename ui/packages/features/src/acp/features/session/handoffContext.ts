@@ -51,7 +51,7 @@ export function handoffResourceUri(sourceSessionId: string): string {
 
 export function handoffContextText(source: ACPHandoffSource, targetAgentServer: string): string {
   const sections = [
-    `# Camber ACP Session Handoff`,
+    `# Amber ACP Session Handoff`,
     [
       `This is a semantic handoff from ACP agent \`${source.agentServer}\` (session \`${source.sessionId}\`) to \`${targetAgentServer}\`.`,
       `The repository and the user's original requests are authoritative. Treat the prior agent's work as historical context to verify.`,

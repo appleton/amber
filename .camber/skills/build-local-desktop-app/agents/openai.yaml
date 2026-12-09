@@ -1,4 +1,4 @@
 interface:
   display_name: "Build Local Desktop App"
-  short_description: "Build and install a local Camber desktop app"
-  default_prompt: "Use $build-local-desktop-app to build the current Camber desktop app with a fresh local helper and place it on my Desktop."
+  short_description: "Build and install a local Amber desktop app"
+  default_prompt: "Use $build-local-desktop-app to build the current Amber desktop app with a fresh local helper and place it on my Desktop."

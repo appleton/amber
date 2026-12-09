@@ -566,9 +566,9 @@ func (e *ownedNewRejection) Unwrap() error { return e.error }
 
 // Keep the command metadata identical to the resource used for ordinary first prompts.
 func ownedHostContext(version, project string) string {
-	text := "<camber-system-instructions>\n# Camber Host Context\n\nYou are running within Camber Assistant via the Agent Client Protocol (ACP). Camber Assistant is a GUI application for working with agents.\n\n"
+	text := "<camber-system-instructions>\n# Amber Host Context\n\nYou are running within Amber via the Agent Client Protocol (ACP). Amber is a GUI application for working with agents.\n\n"
 	if version = strings.TrimSpace(version); version != "" {
-		text += "Camber Assistant version: " + version + "\n"
+		text += "Amber version: " + version + "\n"
 	}
 	if project = strings.TrimSpace(project); project != "" {
 		text += "\n<project-instructions>\n" + project + "\n</project-instructions>\n"

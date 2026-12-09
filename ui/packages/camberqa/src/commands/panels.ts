@@ -1,11 +1,11 @@
 /**
  * Panel commands — discover and switch between webview panels.
  *
- * The Camber sidebar is one panel; editor-area webview panels (e.g. the
+ * The Amber sidebar is one panel; editor-area webview panels (e.g. the
  * "Review Changes" diff view shown when the agent edits files in the
  * disk-access-limited sandbox) are also addressable. Generic commands
  * (snapshot, screenshot, click, fill, etc.) operate on the currently
- * selected panel; Camber-specific commands always target the sidebar.
+ * selected panel; Amber-specific commands always target the sidebar.
  */
 
 import type { CamberQATarget } from "../targets/types.js";

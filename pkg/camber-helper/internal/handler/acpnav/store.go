@@ -2193,10 +2193,7 @@ func normalizeAgentServers(agentServers methods.ACPAgentServers) (methods.ACPAge
 	for name, cfg := range agentServers {
 		name = normalizeAgentServerName(name)
 		cfg.Command = strings.TrimSpace(cfg.Command)
-		// The built-in camber agent may have no command; acpproxy
-		// resolves it at process start. Its entry still needs to be
-		// storable so per-agent settings (e.g. default config options)
-		// persist.
+		// Older databases stored Poolside settings without a runtime command.
 		if cfg.Command == "" && len(cfg.Binary) == 0 && name != defaultAgentServerName {
 			return nil, fmt.Errorf("agent server %q command is required", name)
 		}

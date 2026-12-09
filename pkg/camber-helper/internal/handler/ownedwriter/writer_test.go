@@ -222,7 +222,7 @@ func TestLiveLegacyWriterRequiresRestart(t *testing.T) {
 	defer server.Close()
 	started := time.Now()
 	_, err = Open(path, func(string) (Dispatch, func(), error) { return nil, nil, errors.New("unexpected election") })
-	require.ErrorContains(t, err, "older Camber")
+	require.ErrorContains(t, err, "older Amber")
 	require.ErrorContains(t, err, path)
 	require.Less(t, time.Since(started), 2*time.Second)
 }

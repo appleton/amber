@@ -2,7 +2,7 @@
   "name": "@camber/release-helper",
   "version": "1.0.0",
   "private": true,
-  "description": "CLI tool for release version management in the Camber Assistant repo",
+  "description": "CLI tool for release version management in the Amber repo",
   "type": "module",
   "scripts": {
     "check:format": "prettier . --check --cache --ignore-path ../../.gitignore",

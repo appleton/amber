@@ -7,12 +7,7 @@ import {
   sameAgentServerConfig,
   type ACPRegistryAgent,
 } from "../agentRegistry";
-import {
-  DEFAULT_AGENT_SERVER,
-  LEGACY_DEFAULT_AGENT_SERVER,
-  normalizeAgentServerName,
-  resolveAgentServers,
-} from "../agentServers";
+import { normalizeAgentServerName, resolveAgentServers } from "../agentServers";
 import { isOlderStableVersion, versionFromConfig } from "../agentVersions";
 import { extractErrorMessage } from "../errors";
 import type { AppStore } from "../hostAdapter";
@@ -60,7 +55,7 @@ export class ACPAgentUpdateRepository {
     const configured = get(this.options.appState).userSettings.acpAgentServers ?? {};
     const resolved = resolveAgentServers(configured);
     const nextUpdates = this.options.registryRepo.agents.flatMap((agent) =>
-      this.updateForAgent(agent, configured, resolved),
+      this.updateForAgent(agent, resolved),
     );
     for (const retry of this.restartRetries.values()) {
       const runningVersion = this.runningVersionFor(retry.agentServer);
@@ -158,10 +153,8 @@ export class ACPAgentUpdateRepository {
         ...configured,
         [normalized]: {
           ...update.nextConfig,
-          default_config_options: (normalized === DEFAULT_AGENT_SERVER
-            ? resolved[normalized]
-            : configured[normalized]
-          )?.default_config_options,
+          default_config_options: resolved[normalized]?.default_config_options,
+          pinned_config_options: resolved[normalized]?.pinned_config_options,
         },
       };
 
@@ -176,9 +169,6 @@ export class ACPAgentUpdateRepository {
       }));
       this.refresh();
 
-      if (normalized === DEFAULT_AGENT_SERVER) {
-        await this.options.sessionRepo.agents.restart(DEFAULT_AGENT_SERVER);
-      }
       await this.options.sessionRepo.agents.refreshCachedConfig(normalized);
       this.refresh();
     } catch (error) {
@@ -194,30 +184,12 @@ export class ACPAgentUpdateRepository {
     }
   }
 
-  private updateForAgent(
-    agent: ACPRegistryAgent,
-    configured: ACPAgentServers,
-    resolved: ACPAgentServers,
-  ): ACPAgentUpdate[] {
+  private updateForAgent(agent: ACPRegistryAgent, resolved: ACPAgentServers): ACPAgentUpdate[] {
     const nextConfig = agentServerConfigFromRegistryAgent(agent);
     if (!nextConfig) return [];
 
     const agentServer = normalizeAgentServerName(agent.id);
-    if (agentServer === DEFAULT_AGENT_SERVER) {
-      if (resolved[DEFAULT_AGENT_SERVER]?.command) return [];
-      const currentConfig =
-        resolved[DEFAULT_AGENT_SERVER] ??
-        configured[DEFAULT_AGENT_SERVER] ??
-        configured[LEGACY_DEFAULT_AGENT_SERVER];
-      // Without a registry opt-in or a local install, the helper launches the
-      // bundled Camber agent automatically — nothing to install or update.
-      if (currentConfig?.type !== "registry" && !hasRunnableAgentServerConfig(currentConfig)) {
-        return [];
-      }
-      return this.updateForConfig(agent, agentServer, currentConfig, nextConfig);
-    }
-
-    const configuredConfig = configured[agentServer];
+    const configuredConfig = resolved[agentServer];
     if (!configuredConfig) return [];
     if (configuredConfig.type !== "registry") {
       // Older Assistant releases stored registry-installed npm agents without
@@ -236,8 +208,7 @@ export class ACPAgentUpdateRepository {
       ];
     }
 
-    const currentConfig = resolved[agentServer] ?? configuredConfig;
-    return this.updateForConfig(agent, agentServer, currentConfig, nextConfig);
+    return this.updateForConfig(agent, agentServer, configuredConfig, nextConfig);
   }
 
   private updateForConfig(

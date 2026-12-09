@@ -182,6 +182,7 @@ function createRuntime({
     },
     acpRepo: {
       agents: {
+        agentServerNames: ["poolside"],
         isConfigCacheLoadingFor: vi.fn().mockReturnValue(isConfigCacheLoadingFor),
         authRequiredForAgent: vi.fn().mockReturnValue(authRequiredForAgent),
         nonSessionErrorFor: vi.fn().mockReturnValue(nonSessionError),

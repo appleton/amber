@@ -613,7 +613,7 @@
           settingsOpen.set(false);
           onShowAgents();
         })}
-        {@render settingsMenuItem("gear", "Extension Settings", "Camber extension options", () => {
+        {@render settingsMenuItem("gear", "Extension Settings", "Amber extension options", () => {
           settingsOpen.set(false);
           rpc.openSettings();
         })}

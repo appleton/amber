@@ -22,7 +22,6 @@
     type ACPRegistryAgent,
   } from "../agentRegistry";
   import {
-    DEFAULT_AGENT_SERVER,
     LEGACY_DEFAULT_AGENT_SERVER,
     LOCAL_AGENT_SERVER,
     resolveAgentServers,
@@ -42,7 +41,7 @@
 
   const ACP_PROTOCOL_URL = "https://agentclientprotocol.com";
   const CUSTOM_AGENT_CONFIGURATION_URL =
-    "https://github.com/appleton/camber/blob/main/docs/getting-started.md";
+    "https://github.com/appleton/amber/blob/main/docs/getting-started.md";
 
   const registry = getACPAgentRegistryRepo();
   const agentUpdates = getACPAgentUpdateRepo();
@@ -83,7 +82,6 @@
     Object.keys(configuredAgentServers)
       .filter(
         (name) =>
-          name !== DEFAULT_AGENT_SERVER &&
           name !== LEGACY_DEFAULT_AGENT_SERVER &&
           name !== LOCAL_AGENT_SERVER &&
           !registry.getAgent(name),
@@ -91,14 +89,11 @@
       .sort((left, right) => left.localeCompare(right)),
   );
   let configurableRegistryAgents = $derived(
-    registry.agents.filter(
-      (agent) =>
-        agent.id !== DEFAULT_AGENT_SERVER && agentServerConfigFromRegistryAgent(agent) != null,
-    ),
+    registry.agents.filter((agent) => agentServerConfigFromRegistryAgent(agent) != null),
   );
-  let testedAgents = $derived(
+  let popularAgents = $derived(
     sortRegistrySectionAgents(
-      configurableRegistryAgents.filter((agent) => registryAgentCategory(agent) === "tested"),
+      configurableRegistryAgents.filter((agent) => registryAgentCategory(agent) === "popular"),
     ),
   );
   let thirdPartyAgents = $derived(
@@ -106,12 +101,6 @@
       configurableRegistryAgents.filter((agent) => registryAgentCategory(agent) === "third-party"),
     ),
   );
-  let bundledCamberAgent = $derived(registry.getAgent(DEFAULT_AGENT_SERVER));
-  let camberProgress = $derived(agentUpdates.progressFor(DEFAULT_AGENT_SERVER));
-  let camberReleaseUrl = $derived(
-    bundledCamberAgent ? registryAgentReleaseUrl(bundledCamberAgent) : undefined,
-  );
-  let camberUpdate = $derived(agentUpdates.updateFor(DEFAULT_AGENT_SERVER));
   let isDesktop = $derived($appState.environment.assistantHost === "desktop");
   let isBusy = $derived(busyAgentId != null || agentUpdates.busyAgentServer != null);
   let visibleSaveError = $derived(saveError ?? agentUpdates.error);
@@ -281,19 +270,7 @@
     if (update?.kind === "restart") {
       return agentUpdates.restartBlockedFor(agentId) ? "Restart when idle" : "Restart agent";
     }
-    if (agentId === DEFAULT_AGENT_SERVER) {
-      return update?.kind === "install" ? "Install Poolside Agent" : "Update Poolside Agent";
-    }
     return update?.kind === "install" ? "Install" : "Update";
-  }
-
-  async function updateCamberAgent(): Promise<void> {
-    saveError = null;
-    try {
-      await agentUpdates.update(DEFAULT_AGENT_SERVER);
-    } catch (error) {
-      saveError = errorMessage(error, "Failed to update the Poolside agent");
-    }
   }
 
   async function updateAgent(agent: ACPRegistryAgent): Promise<void> {
@@ -442,162 +419,6 @@
   </p>
 {/snippet}
 
-<SettingsSection title="Upstream agent" subtitle="The original Poolside agent integration.">
-  <div class="agent-catalog px-3 pb-4 pt-3">
-    <div class="agent-catalog-grid">
-      <article class={`${catalogCardClass} flex min-w-0 cursor-default flex-col rounded-xl p-4`}>
-        <div class="flex min-w-0 items-center gap-2">
-          <span
-            class="border-psx-border bg-psx-panel inline-grid size-8 shrink-0 place-items-center rounded-[9px] border dark:border-black/10 dark:bg-white"
-            aria-hidden="true"
-          >
-            <RegistryAgentIcon
-              iconUrl={bundledCamberAgent ? registryIconUrl(bundledCamberAgent) : undefined}
-              fallback="lab"
-              size={20}
-              class="text-psx-vibrant shrink-0"
-            />
-          </span>
-          <h3 class="text-psx-foreground-primary truncate text-[13px]/[18px] font-medium">
-            Poolside Agent
-          </h3>
-          {#if bundledCamberAgent}
-            {#if camberReleaseUrl}
-              <button
-                type="button"
-                class="bg-psx-chrome text-psx-foreground-secondary hover:text-psx-foreground-primary outline-hidden focus-visible:outline-psx-focus shrink-0 cursor-pointer rounded-full px-1.5 py-0.5 text-xs underline-offset-2 hover:underline focus-visible:outline-2"
-                aria-label="View Poolside Agent releases"
-                onclick={() => openReleaseUrl(bundledCamberAgent)}
-              >
-                {agentCurrentVersionLabel(bundledCamberAgent)}
-              </button>
-            {:else}
-              <span
-                class="bg-psx-chrome text-psx-foreground-secondary shrink-0 rounded-full px-1.5 py-0.5 text-xs"
-              >
-                {agentCurrentVersionLabel(bundledCamberAgent)}
-              </span>
-            {/if}
-            {#if agentNextVersionLabel(bundledCamberAgent)}
-              <span class="text-psx-foreground-secondary shrink-0 text-xs">→</span>
-              <span class="text-psx-vibrant shrink-0 text-sm">
-                {agentNextVersionLabel(bundledCamberAgent)}
-              </span>
-            {/if}
-            <span
-              class="bg-psx-chrome text-psx-foreground-secondary shrink-0 rounded-full px-1.5 py-0.5 text-xs"
-            >
-              {registryAgentDistributionLabel(bundledCamberAgent)}
-            </span>
-          {/if}
-        </div>
-        <p class="text-psx-foreground-secondary leading-4.5 mt-2 text-sm">
-          Camber Assistant uses this local ACP agent to talk with Poolside models and unlock
-          agent-specific features such as secret management. The agent is installed and updated
-          separately from the desktop app and separately from any <code>pool</code> CLI on this machine.
-        </p>
-        {@render likelyRequirements(["Poolside account, OpenRouter, or local model endpoint"])}
-        {#if camberUpdate}
-          <div
-            class="bg-psx-chrome-hover/40 text-psx-foreground-secondary mt-3 rounded-lg px-3 py-2 text-[13px]/[18px]"
-          >
-            {#if camberUpdate.kind === "install"}
-              The Poolside agent is configured but the local agent package is not installed yet.
-              Install it to use agent chats on this machine.
-            {:else if camberUpdate.kind === "restart"}
-              The updated Poolside agent is installed. Restart the agent after its running
-              conversations finish to use it.
-            {:else}
-              A newer Poolside agent is available. Updating here updates the agent used for chats,
-              not the Camber Assistant desktop app.
-            {/if}
-          </div>
-        {/if}
-        {#if camberProgress}
-          <div class="mt-3">
-            <div class="bg-psx-chrome h-1.5 overflow-hidden rounded-full">
-              <div
-                class="bg-psx-vibrant h-full rounded-full transition-all duration-300 ease-out"
-                style:width={camberProgress.width}
-              ></div>
-            </div>
-            <div class="text-psx-foreground-secondary mt-1 text-[13px]/[18px]">
-              {camberProgress.label}
-            </div>
-          </div>
-        {/if}
-        {#if bundledCamberAgent && camberUpdate}
-          <div class="mt-auto flex items-center justify-end gap-2 pt-3">
-            {#if bundledCamberAgent && camberUpdate?.kind !== "install"}
-              <button
-                type="button"
-                disabled={isBusy ||
-                  (camberUpdate.kind === "restart" &&
-                    agentUpdates.restartBlockedFor(DEFAULT_AGENT_SERVER))}
-                onclick={updateCamberAgent}
-                class={updatePillButtonClass}
-              >
-                {agentUpdateLabel(DEFAULT_AGENT_SERVER)}
-              </button>
-            {/if}
-            {#if bundledCamberAgent && camberUpdate?.kind === "install"}
-              <button
-                type="button"
-                disabled={isBusy}
-                onclick={updateCamberAgent}
-                class={primaryPillButtonClass}
-              >
-                {agentUpdateLabel(DEFAULT_AGENT_SERVER)}
-              </button>
-            {/if}
-          </div>
-        {/if}
-      </article>
-
-      {#if isDesktop}
-        <article class={`${catalogCardClass} flex min-w-0 cursor-default flex-col rounded-xl p-4`}>
-          <div class="flex min-w-0 items-center gap-2">
-            <span
-              class="border-psx-border bg-psx-panel inline-grid size-8 shrink-0 place-items-center rounded-[9px] border dark:border-black/10 dark:bg-white"
-              aria-hidden="true"
-            >
-              <RegistryAgentIcon
-                iconUrl={LOCAL_AGENT_ROUNDEL_ICON_URL}
-                overlayIconUrl={LOCAL_AGENT_SYSTEM_ICON_URL}
-                overlayClass="text-psx-icon dark:text-neutral-500"
-                fallback="lab"
-                size={20}
-                class="text-psx-vibrant shrink-0"
-              />
-            </span>
-            <h3 class="text-psx-foreground-primary truncate text-[13px]/[18px] font-medium">
-              Camber Local
-            </h3>
-            <span
-              class="bg-psx-info-foreground/10 text-psx-info-foreground shrink-0 rounded-full px-1.5 py-0.5 text-xs"
-            >
-              on-device
-            </span>
-            <span
-              class="bg-psx-chrome text-psx-foreground-secondary shrink-0 rounded-full px-1.5 py-0.5 text-xs"
-            >
-              local
-            </span>
-          </div>
-          <p class="text-psx-foreground-secondary leading-4.5 mt-2 text-sm">
-            Runs local, on-device models configured in On-Device Models. Use this when you want the
-            model runtime to stay on this machine instead of using Poolside cloud models.
-          </p>
-          {@render likelyRequirements([
-            "downloaded on-device model",
-            "sufficient disk space and memory",
-          ])}
-        </article>
-      {/if}
-    </div>
-  </div>
-</SettingsSection>
-
 {#if isLoading(registry.state)}
   <SettingsSection title="ACP Agents" subtitle="Registry agents made by other publishers.">
     <div class="text-psx-foreground-secondary px-3 py-10 text-center text-[13px]/[18px]">
@@ -611,14 +432,11 @@
     </div>
   </SettingsSection>
 {:else}
-  {#if testedAgents.length > 0}
-    <SettingsSection
-      title="Tested by Camber"
-      subtitle="Third-party agent harnesses tested by Camber."
-    >
+  {#if popularAgents.length > 0}
+    <SettingsSection title="Most popular">
       <div class="agent-catalog px-3 pb-4 pt-3">
         <div class="agent-catalog-grid">
-          {#each testedAgents as agent (agent.id)}
+          {#each popularAgents as agent (agent.id)}
             {@render registryAgentCard(agent)}
           {/each}
         </div>
@@ -629,7 +447,7 @@
   {#snippet acpSubtitle()}
     Community and vendor {@render acpTerm()} agents from the public registry.
   {/snippet}
-  <SettingsSection title="Other Third-Party Agents" subtitle={acpSubtitle}>
+  <SettingsSection title="More agents" subtitle={acpSubtitle}>
     <div class="agent-catalog flex flex-col gap-3 px-3 pb-4 pt-3">
       <div class="agent-catalog-controls">
         <SearchField
@@ -796,6 +614,53 @@
     {/if}
   </article>
 {/snippet}
+
+{#if isDesktop}
+  <SettingsSection title="On-device agent">
+    <div class="agent-catalog px-3 pb-4 pt-3">
+      <div class="agent-catalog-grid">
+        <article class={`${catalogCardClass} flex min-w-0 cursor-default flex-col rounded-xl p-4`}>
+          <div class="flex min-w-0 items-center gap-2">
+            <span
+              class="border-psx-border bg-psx-panel inline-grid size-8 shrink-0 place-items-center rounded-[9px] border dark:border-black/10 dark:bg-white"
+              aria-hidden="true"
+            >
+              <RegistryAgentIcon
+                iconUrl={LOCAL_AGENT_ROUNDEL_ICON_URL}
+                overlayIconUrl={LOCAL_AGENT_SYSTEM_ICON_URL}
+                overlayClass="text-psx-icon dark:text-neutral-500"
+                fallback="lab"
+                size={20}
+                class="text-psx-vibrant shrink-0"
+              />
+            </span>
+            <h3 class="text-psx-foreground-primary truncate text-[13px]/[18px] font-medium">
+              Amber Local
+            </h3>
+            <span
+              class="bg-psx-info-foreground/10 text-psx-info-foreground shrink-0 rounded-full px-1.5 py-0.5 text-xs"
+            >
+              on-device
+            </span>
+            <span
+              class="bg-psx-chrome text-psx-foreground-secondary shrink-0 rounded-full px-1.5 py-0.5 text-xs"
+            >
+              local
+            </span>
+          </div>
+          <p class="text-psx-foreground-secondary leading-4.5 mt-2 text-sm">
+            Runs models configured in On-Device Models on this machine. Install the Poolside agent
+            from the ACP registry to use Amber Local.
+          </p>
+          {@render likelyRequirements([
+            "downloaded on-device model",
+            "sufficient disk space and memory",
+          ])}
+        </article>
+      </div>
+    </div>
+  </SettingsSection>
+{/if}
 
 {#snippet customSubtitle()}
   Custom {@render acpTerm()} agents are managed in

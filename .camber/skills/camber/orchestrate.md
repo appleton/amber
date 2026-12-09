@@ -1,11 +1,11 @@
-# Orchestrating work with Camber
+# Orchestrating work with Amber
 
 You are the coordinator. Workers do the edits; you plan, brief, verify and commit. Use `--help` for exact flags.
 
 ## Plan
 
 - Split the work into packages with disjoint file ownership. Name an integrator package last that owns shared files (registrations, generated code, build files).
-- Run every package as a Camber conversation, not as your own native subagent, so each can use a different agent and model.
+- Run every package as an Amber conversation, not as your own native subagent, so each can use a different agent and model.
 - Pick the cheapest capable agent per package (`camber agents list`, `camber agents config options AGENT --workspace PATH`): a strong model for hard or cross-cutting work, cheaper ones for docs and mechanical changes. Check usage before launching and keep allowance for yourself.
 - Work in a worktree off a branch, not the user's checkout.
 

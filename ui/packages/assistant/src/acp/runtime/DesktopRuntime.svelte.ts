@@ -570,6 +570,7 @@ export class DesktopRuntime {
   // project-scoped bootstrap); the first prompt persists it like any other conversation.
   async #bootstrapLaunchChat() {
     if (this.#core.acpAgentServers.state.status !== "success") return;
+    if (!this.#core.acpRepo.agents.agentServerNames.length) return;
     if (this.#isNavigationLoading) {
       return;
     }
@@ -616,6 +617,7 @@ export class DesktopRuntime {
       await this.#core.acpAgentServers.refresh();
       if (!isCurrent()) return null;
     }
+    if (!this.#core.acpRepo.agents.agentServerNames.length) return null;
     const agentServer = this.#core.acpRepo.agents.defaultAgentServer;
     const { cwd: protocolCwd } = resolveConversationWorkspaceScope(this.#appStateSnapshot, cwd);
     cwd = protocolCwd;
@@ -672,7 +674,8 @@ export class DesktopRuntime {
       if (
         this.#viewState.view !== "chat" ||
         this.#shouldWaitForInitialProject ||
-        this.#shouldOpenProject
+        this.#shouldOpenProject ||
+        !this.#core.acpRepo.agents.agentServerNames.length
       ) {
         this.#onNavigationChange?.();
         return null;

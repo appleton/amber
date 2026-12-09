@@ -482,7 +482,7 @@ describe("TurnMaterializer", () => {
     });
   });
 
-  it("drops Camber host context user chunks replayed as resource blocks", () => {
+  it("drops Amber host context user chunks replayed as resource blocks", () => {
     const m = new TurnMaterializer();
     const context = hostContextBlock({
       assistantVersion: "4.3.8",
@@ -503,7 +503,7 @@ describe("TurnMaterializer", () => {
     });
   });
 
-  it("drops Camber host context user chunks replayed as resource links", () => {
+  it("drops Amber host context user chunks replayed as resource links", () => {
     const m = new TurnMaterializer();
     m.apply(textChunk("user_message_chunk", "hello"));
     m.apply({
@@ -620,9 +620,9 @@ describe("TurnMaterializer", () => {
         [
           `raw prefix ${USER_MESSAGE_START_BOUNDARY}What is 2 plus 2?${USER_MESSAGE_END_BOUNDARY}camber://host-context.md`,
           '<context ref="camber://host-context.md">',
-          "# Camber Host Context",
+          "# Amber Host Context",
           "",
-          "You are running within Camber Assistant via the Agent Client Protocol (ACP).",
+          "You are running within Amber via the Agent Client Protocol (ACP).",
           "",
           "## Project Guidelines for Agent",
           "",

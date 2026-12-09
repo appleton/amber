@@ -237,7 +237,7 @@ describe("SessionEventsRenderer", () => {
       },
     });
 
-    expect(screen.getByText("Camber")).toBeInTheDocument();
+    expect(screen.getByText("poolside")).toBeInTheDocument();
     expect(screen.getByText("codex-acp")).toBeInTheDocument();
     expect(screen.getByText("Session handed off")).toBeInTheDocument();
     expect(container.querySelectorAll("[data-handoff-agent]")).toHaveLength(2);

@@ -21,9 +21,9 @@ export interface ACPRegistryAgent {
   distribution: ACPRegistryDistribution;
 }
 
-export type ACPRegistryAgentCategory = "tested" | "third-party";
+export type ACPRegistryAgentCategory = "popular" | "third-party";
 
-export const TESTED_REGISTRY_AGENT_IDS = new Set(["claude-acp", "codex-acp"]);
+export const POPULAR_REGISTRY_AGENT_IDS = new Set(["claude-acp", "codex-acp"]);
 
 export interface ACPRegistryDistribution {
   binary?: Record<string, ACPRegistryBinaryDistribution>;
@@ -89,7 +89,7 @@ export function agentServerConfigFromRegistryAgent(
 export function registryAgentCategory(
   agent: Pick<ACPRegistryAgent, "id">,
 ): ACPRegistryAgentCategory {
-  return TESTED_REGISTRY_AGENT_IDS.has(agent.id) ? "tested" : "third-party";
+  return POPULAR_REGISTRY_AGENT_IDS.has(agent.id) ? "popular" : "third-party";
 }
 
 export function registryAgentDistributionLabel(

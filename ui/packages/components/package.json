@@ -56,6 +56,10 @@
       "development": "./src/lib/components/icon/index.ts",
       "default": "./dist/components/icon/index.js"
     },
+    "./icon/camber-mark": {
+      "development": "./src/lib/components/icon/amberMark.ts",
+      "default": "./dist/components/icon/amberMark.js"
+    },
     "./interactive-logo": {
       "development": "./src/lib/components/interactive-logo/index.ts",
       "default": "./dist/components/interactive-logo/index.js"

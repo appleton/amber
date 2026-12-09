@@ -1,11 +1,11 @@
-# Working on Camber Assistant with coding agents
+# Working on Amber with coding agents
 
-Camber Assistant is largely built _with_ coding agents such as Claude, Codex,
+Amber is largely built _with_ coding agents such as Claude, Codex,
 and pool. This guide walks through the tooling we rely on so your agents can
 use the same workflow.
 
 The headline tool is **camberqa**: a Playwright-driven CLI that lets an
-agent drive a real Camber webview, click buttons, fill inputs, send
+agent drive a real Amber webview, click buttons, fill inputs, send
 chat messages, snapshot the accessibility tree, take screenshots, and
 verify behavior end-to-end. Combined with git worktrees, it lets you run
 **multiple agents in parallel** against multiple instances of the
@@ -19,7 +19,7 @@ and inspect the result. CamberQA gives agents that feedback loop:
 - A snapshot of the accessibility tree, with stable `@e1`, `@e2`
   identifiers an agent can click on.
 - A real screenshot in `/tmp/foo.png` an agent can inspect.
-- One-shot Camber-specific commands like `sendMessage`,
+- One-shot Amber-specific commands like `sendMessage`,
   `waitForMessageCount`, `getLastResponse`, `approveAction`, so an
   agent can drive a full conversation.
 - A process manager that lets the agent restart a crashed dev server
@@ -169,7 +169,7 @@ For isolated conversation checks, see the
 
 ## Parallel worktrees and the desktop app
 
-Create worktrees from inside the desktop app, and Camber Assistant spawns a
+Create worktrees from inside the desktop app, and Amber spawns a
 dedicated instance of itself for each one. Each instance claims a slot, gets a
 distinct title-bar color, and gets its own dev port and camberqa port. You do
 not pick colors by hand, manage slots, or keep a terminal open for each
@@ -193,7 +193,7 @@ camberqa desktop down
 ```
 
 That's it. The app handles the rest: each new worktree comes up with its
-own colored Camber Assistant window, ready for an agent to drive with
+own colored Amber window, ready for an agent to drive with
 commands such as `camberqa snapshot` and `camberqa sendMessage`. When the
 worktree is torn down, its desktop instance and camberqa server are cleaned up.
 
