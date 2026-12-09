@@ -385,85 +385,78 @@ describe("HostsView", () => {
       expect(api.update).not.toHaveBeenCalled();
     });
 
-    it("suggests SSH config hosts with the user, host and key each resolves to", async () => {
-      const { setup } = fakeSetup();
-      render(HostsView, { api: { ...fakeApi(), setup } });
-      await addHost();
-      const input = screen.getByRole("combobox", { name: "SSH host" });
+    async function openSshConfig() {
       await fireEvent.click(
         await screen.findByRole("button", { name: "Auto Fill from SSH Config" }),
       );
-      const list = screen.getByRole("listbox", { name: "SSH config hosts", hidden: true });
-      const options = await within(list).findAllByRole("option");
+      return screen.getByRole("listbox", { name: "SSH config hosts" });
+    }
+
+    it("lists SSH config hosts with the user, host and key each resolves to", async () => {
+      const { setup } = fakeSetup();
+      render(HostsView, { api: { ...fakeApi(), setup } });
+      await addHost();
+      const list = await openSshConfig();
+      const options = within(list).getAllByRole("option");
       expect(options.map((option) => option.textContent?.replace(/\s+/g, " ").trim())).toEqual([
         "build-mac andy@build.example · ~/.ssh/build_ed25519",
         "server-dev dev@10.0.0.5:2222 · SSH agent · via bastion",
       ]);
       expect(setup.listSshHosts).toHaveBeenCalledOnce();
+    });
 
-      await fireEvent.input(input, { target: { value: "10.0" } });
-      expect(within(list).getAllByRole("option")).toHaveLength(1);
+    it("never opens or filters the SSH config list from the field", async () => {
+      render(HostsView, { api: fakeApi() });
+      await addHost();
+      const toggle = await screen.findByRole("button", { name: "Auto Fill from SSH Config" });
+      const input = screen.getByLabelText("SSH host");
+      expect(input).not.toHaveRole("combobox");
+      await fireEvent.focus(input);
+      await fireEvent.click(input);
+      await fireEvent.input(input, { target: { value: "build" } });
       await fireEvent.keyDown(input, { key: "ArrowDown" });
-      await fireEvent.keyDown(input, { key: "Enter" });
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      const list = await openSshConfig();
+      expect(within(list).getAllByRole("option")).toHaveLength(2);
+    });
+
+    it("fills the field from the list with the keyboard", async () => {
+      render(HostsView, { api: fakeApi() });
+      await addHost();
+      const list = await openSshConfig();
+      expect(list).toHaveFocus();
+      await fireEvent.keyDown(list, { key: "ArrowDown" });
+      await fireEvent.keyDown(list, { key: "Enter" });
+      const input = screen.getByLabelText("SSH host");
       expect(input).toHaveValue("server-dev");
-      expect(input).toHaveAttribute("aria-expanded", "false");
+      expect(input).toHaveFocus();
+      expect(screen.getByRole("button", { name: "Auto Fill from SSH Config" })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
       expect(screen.getByText(/Connects as/).textContent?.replace(/\s+/g, " ")).toContain(
         "Connects as dev@10.0.0.5:2222 with your SSH agent's keys.",
       );
     });
 
-    it("closes the suggestions on Escape without closing the dialog", async () => {
+    it("closes the SSH config list on Escape without closing the dialog", async () => {
       render(HostsView, { api: fakeApi() });
       await addHost();
-      const input = screen.getByRole("combobox", { name: "SSH host" });
-      await fireEvent.click(
-        await screen.findByRole("button", { name: "Auto Fill from SSH Config" }),
+      const list = await openSshConfig();
+      await fireEvent.keyDown(list, { key: "Escape" });
+      expect(screen.getByRole("button", { name: "Auto Fill from SSH Config" })).toHaveAttribute(
+        "aria-expanded",
+        "false",
       );
-      await screen.findByRole("listbox", { name: "SSH config hosts" });
-      await fireEvent.keyDown(input, { key: "Escape" });
-      expect(input).toHaveAttribute("aria-expanded", "false");
       expect(screen.getByRole("dialog", { name: "Add Remote Host" })).toBeTruthy();
     });
 
-    it("keeps the SSH config list closed when the field is clicked", async () => {
+    it("fills the field from the list with the mouse", async () => {
       render(HostsView, { api: fakeApi() });
       await addHost();
-      await screen.findByRole("button", { name: "Auto Fill from SSH Config" });
-      const input = screen.getByRole("combobox", { name: "SSH host" });
-      await fireEvent.focus(input);
-      await fireEvent.click(input);
-      expect(input).toHaveAttribute("aria-expanded", "false");
-    });
-
-    it("lists every SSH config host from the dropdown button and fills the field", async () => {
-      render(HostsView, { api: fakeApi() });
-      await addHost();
-      const input = screen.getByRole("combobox", { name: "SSH host" });
-      await fireEvent.input(input, { target: { value: "build" } });
-      await fireEvent.blur(input);
-      await fireEvent.click(
-        await screen.findByRole("button", { name: "Auto Fill from SSH Config" }),
-      );
-      const list = screen.getByRole("listbox", { name: "SSH config hosts" });
-      expect(within(list).getAllByRole("option")).toHaveLength(2);
-      await fireEvent.click(within(list).getByRole("option", { name: /^server-dev/ }));
-      expect(input).toHaveValue("server-dev");
-      expect(input).toHaveAttribute("aria-expanded", "false");
-    });
-
-    it("picks a suggestion with the mouse", async () => {
-      render(HostsView, { api: fakeApi() });
-      await addHost();
-      const input = screen.getByRole("combobox", { name: "SSH host" });
-      await fireEvent.click(
-        await screen.findByRole("button", { name: "Auto Fill from SSH Config" }),
-      );
-      await fireEvent.click(
-        await within(await screen.findByRole("listbox")).findByRole("option", {
-          name: /^build-mac/,
-        }),
-      );
-      expect(input).toHaveValue("build-mac");
+      const list = await openSshConfig();
+      await fireEvent.click(within(list).getByRole("option", { name: /^build-mac/ }));
+      expect(screen.getByLabelText("SSH host")).toHaveValue("build-mac");
     });
 
     it("starts with the trimmed target and name and shows only matching step updates", async () => {
