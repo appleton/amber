@@ -153,14 +153,7 @@ async fn install(
     host: &Inspection,
     platform: Platform,
 ) -> ResultStep<()> {
-    let resource = app
-        .path()
-        .resolve(MANIFEST_NAME, BaseDirectory::Resource)
-        .ok();
-    let manifest = match resource {
-        Some(path) => Manifest::read(&path).map_err(StepResult::failed)?,
-        None => Manifest::default(),
-    };
+    let manifest = bundled_manifest(app)?;
     let arch = host
         .architecture()
         .ok_or_else(|| StepResult::failed("Unknown server CPU architecture"))?;
@@ -220,20 +213,56 @@ async fn install(
             ))
         }
         InstallPlan::MissingAssets => {
-            return Err(StepResult::failed(format!(
-                "This build of Amber can't install on {}-{arch}. Install manually using SERVER.md.",
-                platform.asset_os(),
-            ))
-            .with_fix(
+            let message = if manifest.version.is_none() {
+                "This build of Amber doesn't include a helper release to download. Install manually using SERVER.md.".to_owned()
+            } else {
+                format!(
+                    "This build of Amber can't install on {}-{arch}. Install manually using SERVER.md.",
+                    platform.asset_os(),
+                )
+            };
+            return Err(StepResult::failed(message).with_fix(
                 Fix::new(
                     "Install Amber manually",
                     "Follow the server installation guide to install the helper and CLI.",
                 )
                 .url("https://github.com/appleton/amber/blob/main/docs/remote-helper/SERVER.md"),
-            ))
+            ));
         }
     };
     Ok(((), status))
+}
+
+/// The helper release manifest bundled with the app. Dev builds run from
+/// Cargo's target directory, where Tauri does not copy resources, so they also
+/// read the copy that `download:binaries` writes into `src-tauri/binaries`.
+fn bundled_manifest(app: &AppHandle) -> Result<Manifest, StepResult> {
+    let mut paths: Vec<PathBuf> = app
+        .path()
+        .resolve(MANIFEST_NAME, BaseDirectory::Resource)
+        .ok()
+        .into_iter()
+        .collect();
+    if cfg!(debug_assertions) {
+        paths.push(
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/binaries")).join(MANIFEST_NAME),
+        );
+    }
+    for path in &paths {
+        if let Some(manifest) = Manifest::read(path).map_err(StepResult::failed)? {
+            return Ok(manifest);
+        }
+    }
+    Err(StepResult::failed(
+        "This build of Amber is missing its helper release manifest, so it can't check downloads. Install manually using SERVER.md.",
+    )
+    .with_fix(
+        Fix::new(
+            "Install Amber manually",
+            "Follow the server installation guide to install the helper and CLI.",
+        )
+        .url("https://github.com/appleton/amber/blob/main/docs/remote-helper/SERVER.md"),
+    ))
 }
 
 async fn copy_sidecars(

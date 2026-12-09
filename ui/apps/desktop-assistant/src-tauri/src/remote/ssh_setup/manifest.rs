@@ -21,10 +21,11 @@ pub(super) struct Asset {
 }
 
 impl Manifest {
-    pub fn read(path: &Path) -> Result<Self, String> {
+    /// `None` when the file does not exist.
+    pub fn read(path: &Path) -> Result<Option<Self>, String> {
         match fs::read(path) {
-            Ok(contents) => Self::parse(&contents),
-            Err(err) if err.kind() == ErrorKind::NotFound => Ok(Self::default()),
+            Ok(contents) => Self::parse(&contents).map(Some),
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
             Err(_) => Err("Could not read the bundled remote helper manifest".into()),
         }
     }
@@ -154,8 +155,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(Manifest::read(&dir.path().join("absent"))
             .unwrap()
-            .assets
-            .is_empty());
+            .is_none());
     }
 
     #[test]
