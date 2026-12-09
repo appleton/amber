@@ -71,7 +71,11 @@
   import { getConversationActions } from "../../conversationActions.svelte";
   import { isSkillCommand } from "./menus/command/serverCommands";
 
+  import type { FirstPromptSubmission } from "../hosts/firstPromptRouter";
+  import { extractErrorMessage } from "../../errors";
+
   interface Props extends ComponentProps<typeof Prompt.Root> {
+    onRouteFirstSubmit?: (submission: FirstPromptSubmission) => Promise<void>;
     onConfigureAgents?: () => void;
     onInterrupt?: () => void;
     onNewConversation?: () => void | Promise<void>;
@@ -90,6 +94,7 @@
   }
 
   let {
+    onRouteFirstSubmit,
     onConfigureAgents,
     onInterrupt,
     onNewConversation,
@@ -130,9 +135,13 @@
     chatSession.sessionAgentServer ?? chatSession.activeAgentServer ?? DEFAULT_AGENT_SERVER,
   );
   const currentAgentName = $derived(getAgentName(registry, currentAgentServer));
+  let routing = $state(false);
+  let routeError = $state<{ key: typeof draftKey; message: string }>();
+  const resolvedDisabled = $derived(disabled || routing);
   const resolvedSubmitDisabled = $derived(
     Boolean(
-      submitDisabled ||
+      routing ||
+        submitDisabled ||
         chatSession.isSessionSetupPending ||
         (isTurnActive && !chatSession.canEnqueuePrompt),
     ),
@@ -264,15 +273,59 @@
     await chatSession.send(value, undefined, newSessionMeta, activeSessionCwd, content);
   }
 
-  const submit: Prompt.PromptProps["onSubmit"] = async (value) => {
+  function submitValue(value: string, sendNow: boolean) {
+    if (routing || resolvedSubmitDisabled) return false;
     if (handleTypedLocalCommand(value)) return;
-    await sendPrompt(value, { sendNow: steerWithEnter });
-  };
+    if (onRouteFirstSubmit) {
+      if (chatSession.hasSession || isTurnActive) {
+        routeError = {
+          key: draftKey,
+          message: "The draft changed before the prompt could be sent.",
+        };
+        return false;
+      }
+      const key = draftKey;
+      const editor = prompt;
+      const id = chatSession.pendingConversationId;
+      const attachments = pastedAttachments;
+      const submission = {
+        text: value,
+        content: promptContent(value, { supportsEmbeddedContext: true, supportsImages: true }),
+        agentServer: currentAgentServer,
+        config: Object.fromEntries(
+          chatSession.configOptions.map((option) => [option.id, option.currentValue]),
+        ),
+        mode: chatSession.draftModeId,
+      };
+      routing = true;
+      routeError = undefined;
+      const route = onRouteFirstSubmit;
+      void (async () => {
+        try {
+          await route(submission);
+          if (key) draftPrompts.delete(key);
+          if (pendingDraftSidebarPreview?.conversationId === id) clearDraftSidebarPreview();
+          if (id) conversations.setDraftTitle(id, "");
+          if (prompt === editor && key === draftKey && id === chatSession.pendingConversationId) {
+            clearDraftSidebarPreview();
+            editor.clear();
+            contextRepo.reset();
+            attachments?.clear();
+            onSubmit?.(value);
+          }
+        } catch (error) {
+          routeError = { key, message: extractErrorMessage(error, "Could not send the prompt.") };
+        } finally {
+          routing = false;
+        }
+      })();
+      return false;
+    }
+    void sendPrompt(value, { sendNow });
+  }
 
-  const submitNow: Prompt.PromptProps["onSubmitNow"] = async (value) => {
-    if (handleTypedLocalCommand(value)) return;
-    await sendPrompt(value, { sendNow: !steerWithEnter });
-  };
+  const submit = (value: string) => submitValue(value, steerWithEnter);
+  const submitNow = (value: string) => submitValue(value, !steerWithEnter);
 
   function openPromptSubmitContextMenu(event: MouseEvent): void {
     if (!supportsNativePromptSubmitContextMenu($appState.environment)) return;
@@ -458,12 +511,15 @@
     )?.menus?.push(value);
   }
 
-  function promptContent(value: string): ContentBlock[] {
+  function promptContent(
+    value: string,
+    options = chatSession.promptContentOptions,
+  ): ContentBlock[] {
     return buildACPPromptContent(
       value,
       pastedAttachments?.contentBlocks() ?? [],
-      contextRepo.asPromptContentBlocks(chatSession.promptContentOptions.supportsEmbeddedContext),
-      chatSession.promptContentOptions,
+      contextRepo.asPromptContentBlocks(options.supportsEmbeddedContext),
+      options,
     );
   }
 
@@ -602,7 +658,7 @@
 
   function handleDraftPromptChange(value: string): void {
     promptValue = value;
-    if (value) {
+    if (value && !onRouteFirstSubmit) {
       // Surface a draft in the sidebar as soon as the user starts composing, so
       // it can be left and returned to (no send required).
       chatSession.ensureDraftPersisted();
@@ -647,18 +703,24 @@
 <Prompt.Root
   onInterrupt={isTurnActive ? onInterrupt : undefined}
   value={draftPrompt}
-  suggestion={isTurnActive || disabled ? null : chatSession.promptSuggestion?.text}
+  suggestion={isTurnActive || resolvedDisabled ? null : chatSession.promptSuggestion?.text}
   onSuggestionAccepted={() => chatSession.clearPromptSuggestion()}
   onValueChange={handleDraftPromptChange}
   onSubmit={submit}
   onSubmitNow={submitNow}
   submitDisabled={resolvedSubmitDisabled}
-  {disabled}
+  disabled={resolvedDisabled}
   bind:this={prompt}
   {...rest}
 >
-  <DesktopFilePromptChipInserter enabled={desktopFilePromptChipTarget} />
-  <PastedAttachments bind:this={pastedAttachments} enabled={desktopFilePromptChipTarget} />
+  <DesktopFilePromptChipInserter enabled={desktopFilePromptChipTarget && !routing} />
+  <PastedAttachments
+    bind:this={pastedAttachments}
+    enabled={desktopFilePromptChipTarget && !routing}
+  />
+  {#if routeError && routeError.key === draftKey}
+    <p role="alert" class="text-psx-error-foreground">{routeError.message}</p>
+  {/if}
   {@render promptBanners?.()}
   <ConfigValueMenus {onConfigureAgents} />
 
@@ -793,7 +855,7 @@
                 />
               {/key}
             {/if}
-            <SpeechButton {disabled} />
+            <SpeechButton disabled={resolvedDisabled} />
             {#if isTurnActive}
               {#if chatSession.canEnqueuePrompt && hasPromptContent}
                 <ActivePromptSubmit

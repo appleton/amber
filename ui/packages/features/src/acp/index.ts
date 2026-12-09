@@ -100,8 +100,12 @@ export { default as AcpConnectorsView } from "./components/ConnectorsView.svelte
 export { default as DesktopSettingsView } from "./components/DesktopSettingsView.svelte";
 export { default as DesktopSideBar } from "./components/DesktopSideBar.svelte";
 export { default as AcpHandoffConfirmationProvider } from "./components/HandoffConfirmationProvider.svelte";
-export { default as FederatedNewConversation } from "./components/hosts/FederatedNewConversation.svelte";
-export { LOCAL_WORKSPACE_HOST, type HostedWorkspace } from "./components/hosts/federatedProjects";
+export { default as FederatedConversationPickers } from "./components/hosts/FederatedConversationPickers.svelte";
+export {
+  LOCAL_WORKSPACE_HOST,
+  type FederatedConversationTarget,
+  type HostedWorkspace,
+} from "./components/hosts/federatedProjects";
 export { FederatedWorkspaces } from "./components/hosts/FederatedWorkspaces.svelte";
 export { default as AcpHostsView } from "./components/hosts/HostsView.svelte";
 export type {
@@ -360,3 +364,8 @@ export {
   IN_APP_FILE_OPENER_ID,
   isInAppFileOpenerId,
 } from "./components/sidebar/desktopConversationSearchFileOpen";
+export {
+  RejectedFirstPrompt,
+  createFirstPromptRouter,
+  type FirstPromptSubmission,
+} from "./components/hosts/firstPromptRouter";

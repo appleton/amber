@@ -16,7 +16,7 @@ mod conversation_mode;
 
 use crate::file_watcher;
 use std::sync::Mutex;
-use tauri::WebviewWindow;
+use tauri::Webview;
 
 use lsp_types::{
     notification::{Exit, Initialized, Notification},
@@ -301,7 +301,7 @@ pub fn start_on_setup(app: &mut App) {
 #[tauri::command]
 pub async fn helper_jsonrpc(
     app_handle: AppHandle,
-    window: WebviewWindow,
+    window: Webview,
     endpoint: Option<String>,
     method: String,
     params: Value,
@@ -372,7 +372,7 @@ pub async fn helper_jsonrpc(
 #[tauri::command]
 pub async fn helper_jsonrpc_notify(
     app_handle: AppHandle,
-    window: WebviewWindow,
+    window: Webview,
     method: String,
     params: Value,
 ) -> Result<(), HelperJsonRpcError> {
@@ -393,7 +393,7 @@ pub async fn helper_jsonrpc_notify(
 #[tauri::command]
 pub async fn helper_jsonrpc_notification_batch_ack(
     app_handle: AppHandle,
-    window: WebviewWindow,
+    window: Webview,
     endpoint: Option<String>,
     id: u64,
     applied: Option<usize>,
@@ -420,7 +420,7 @@ pub async fn helper_jsonrpc_notification_bridge_ready(
     app_handle: AppHandle,
     endpoint: Option<String>,
     channel: Option<tauri::ipc::JavaScriptChannelId>,
-    window: WebviewWindow,
+    window: Webview,
 ) -> Result<Value, HelperJsonRpcError> {
     if crate::remote::is_remote(window.label()) {
         return crate::remote::attach(window, endpoint, channel).await;
@@ -429,7 +429,7 @@ pub async fn helper_jsonrpc_notification_bridge_ready(
     state.mark_notification_bridge_ready().await;
     let helper = state.helper_when_ready().await?;
     if let Some(channel) = channel {
-        let target = Arc::new(channel.channel_on(window.as_ref().clone()));
+        let target = Arc::new(channel.channel_on(window.clone()));
         let id = endpoint.unwrap_or_default();
         {
             let mut windows = helper.windows.lock().unwrap();
@@ -467,7 +467,7 @@ pub async fn helper_jsonrpc_notification_bridge_ready(
     };
     if first {
         let weak = Arc::downgrade(&helper);
-        window.on_window_event(move |event| {
+        window.window().on_window_event(move |event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 if let Some(helper) = weak.upgrade() {
                     let old = helper.windows.lock().unwrap().destroy(&label);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { FederatedComposer } from "../hosts/FederatedWorkspaces.svelte";
   import Icon, { type IconName } from "@camber/components/icon";
   import { getUnknownErrorMessage } from "@camber/lib/errors";
   import { basename } from "@camber/lib/path";
@@ -161,7 +162,7 @@
     onBottomPanelVisibleChange?: (visible: boolean) => void;
     onBottomPanelResizeStart?: (event: MouseEvent) => void;
     onBottomPanelHeightChange?: (height: number) => void;
-    onChooseConversationWorkspace?: () => void;
+    workspaceComposer?: FederatedComposer;
     onNewConversation: (cwd?: string) => string | null | void | Promise<string | null | void>;
     onAddProject: () => Promise<void> | void;
     onShowAgentSettings: () => void;
@@ -266,7 +267,7 @@
     onBottomPanelResizeStart,
     onBottomPanelHeightChange,
     onNewConversation,
-    onChooseConversationWorkspace,
+    workspaceComposer,
     onAddProject,
     onShowAgentSettings,
     desktopFileViewerPanel,
@@ -4334,7 +4335,7 @@
         markReadWhenVisible={isSelected}
         onActiveConversationIdChange={handleChatActiveConversationIdChange}
         {onNewConversation}
-        {onChooseConversationWorkspace}
+        {workspaceComposer}
         {onAddProject}
         {onShowAgentSettings}
       />

@@ -6,7 +6,7 @@ use std::{
     collections::{HashMap, VecDeque},
     time::Duration,
 };
-use tauri::{ipc::Channel, Emitter, WebviewWindow};
+use tauri::{ipc::Channel, Emitter, Webview};
 use tokio::{
     sync::{mpsc, oneshot},
     time::{sleep_until, timeout, Instant},
@@ -27,13 +27,12 @@ pub struct Bridge {
     actor: tauri::async_runtime::JoinHandle<()>,
 }
 impl Bridge {
-    pub fn start(window: WebviewWindow, name: String, ws: Socket, capability: Value) -> Self {
+    pub fn start(window: Webview, ws: Socket, capability: Value) -> Self {
         let (sender, rx) = mpsc::channel(128);
         let endpoint = Uuid::new_v4().to_string();
         let closed_endpoint = endpoint.clone();
         let actor = tauri::async_runtime::spawn(async move {
             let channel = run(ws, rx, Duration::from_secs(12), false).await;
-            let _ = window.set_title(&format!("Amber — {name} (disconnected)"));
             let _ = window.emit_to(
                 window.label(),
                 "camber:remote-connection-closed",

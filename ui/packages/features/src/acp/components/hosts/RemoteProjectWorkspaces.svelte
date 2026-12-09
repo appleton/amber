@@ -8,11 +8,12 @@
 
   interface Props {
     workspaces: HostedWorkspace[];
+    activeRemote?: { hostId: string; conversationId: string };
     onNewConversation: (workspace: HostedWorkspace) => void;
     onOpenConversation: (workspace: HostedWorkspace, conversationId: string) => Promise<void>;
   }
 
-  let { workspaces, onNewConversation, onOpenConversation }: Props = $props();
+  let { workspaces, activeRemote, onNewConversation, onOpenConversation }: Props = $props();
   let opening = $state(false);
   let error = $state<{ key: string; message: string }>();
 
@@ -72,7 +73,7 @@
           session={navToConversationSummary(conversation)}
           compact
           remote
-          class="hover:bg-psx-menu-hover-background rounded-[6px] [&_button]:cursor-default"
+          class={`hover:bg-psx-menu-hover-background rounded-[6px] [&_button]:cursor-default ${activeRemote?.hostId === host.id && activeRemote.conversationId === conversation.id ? "bg-psx-menu-hover-background" : ""}`}
           disabled={!host.online || opening}
           selectTitle={`Open on ${host.name}`}
           onSelect={() => openConversation(workspace, conversation.id)}

@@ -30,7 +30,6 @@
     setup: RemoteHostSetupApi;
     onClose: () => void;
     onReady: () => void;
-    onOpen: (host: RemoteHost) => Promise<void>;
     /** Saves the chosen icon and colour once setup has created the host. */
     onCustomise: (id: string, settings: RemoteHostSettings) => Promise<RemoteHost>;
     /** Bindable so the dialog header can preview the icon. */
@@ -42,7 +41,6 @@
     setup,
     onClose,
     onReady,
-    onOpen,
     onCustomise,
     icon = $bindable(HOST_DEFAULT_ICON),
     color = $bindable(HOST_DEFAULT_COLOR),
@@ -113,7 +111,6 @@
   let announcement = $state("");
   let error = $state("");
   let host = $state<RemoteHost>();
-  let opening = $state(false);
   let copyFeedback = $state<{ command: string; text: string }>();
   let attempt: HostSetupAttempt | undefined;
   // The config alias the field names, to confirm what it resolves to.
@@ -224,19 +221,6 @@
       if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.href;
     } catch {
       // Ignore malformed links.
-    }
-  }
-
-  async function openHost(readyHost: RemoteHost) {
-    opening = true;
-    error = "";
-    try {
-      await onOpen(readyHost);
-      if (!closed) onClose();
-    } catch (cause) {
-      error = extractErrorMessage(cause, "Could not open the host.");
-    } finally {
-      opening = false;
     }
   }
 </script>
@@ -355,22 +339,9 @@
     {#if error}
       <p class="text-psx-error-foreground break-words text-[12px]/[16px]" role="alert">{error}</p>
     {/if}
-    <div class="flex justify-end gap-2">
-      <button
-        type="button"
-        class={[secondaryPillButtonClass, "cursor-default"]}
-        disabled={opening}
-        onclick={onClose}
-      >
+    <div class="flex justify-end">
+      <button type="button" class={[primaryPillButtonClass, "cursor-default"]} onclick={onClose}>
         Done
-      </button>
-      <button
-        type="button"
-        class={[primaryPillButtonClass, "cursor-default"]}
-        disabled={opening}
-        onclick={() => host && openHost(host)}
-      >
-        Open
       </button>
     </div>
   </div>

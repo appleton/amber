@@ -121,7 +121,7 @@ fn route_close_shortcut<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<
     }
 
     let main_ns_window = app_handle
-        .get_webview_window(MAIN_WINDOW_LABEL)
+        .get_window(MAIN_WINDOW_LABEL)
         .and_then(|window| window.ns_window().ok());
     if main_ns_window == Some(key_window.cast()) {
         return app_handle.emit_to(
@@ -129,20 +129,6 @@ fn route_close_shortcut<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<
             crate::settings::CLOSE_TAB_EVENT,
             (),
         );
-    }
-
-    for window in app_handle
-        .webview_windows()
-        .into_values()
-        .filter(|w| crate::remote::is_remote(w.label()))
-    {
-        if window.ns_window().ok() == Some(key_window.cast()) {
-            return app_handle.emit_to(
-                tauri::EventTarget::webview_window(window.label()),
-                crate::settings::CLOSE_TAB_EVENT,
-                (),
-            );
-        }
     }
 
     // A secondary webview window (whose delegate routes this through the
@@ -156,7 +142,7 @@ fn route_close_shortcut<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<
 #[cfg(not(target_os = "macos"))]
 fn route_close_shortcut<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<()> {
     let focused = app_handle
-        .webview_windows()
+        .windows()
         .into_values()
         .find(|window| window.is_focused().unwrap_or(false));
     match focused {
@@ -258,11 +244,7 @@ pub(crate) fn vibrancy_effects_config() -> tauri::utils::config::WindowEffectsCo
 pub fn apply_window_vibrancy(app_handle: &tauri::AppHandle, enabled: bool) {
     use tauri::Manager;
 
-    for window in app_handle
-        .webview_windows()
-        .into_values()
-        .filter(|w| w.label() == MAIN_WINDOW_LABEL || crate::remote::is_remote(w.label()))
-    {
+    if let Some(window) = app_handle.get_window(MAIN_WINDOW_LABEL) {
         if let Err(err) = window.set_effects(enabled.then(vibrancy_effects_config)) {
             eprintln!("failed to update window vibrancy: {err}");
         }

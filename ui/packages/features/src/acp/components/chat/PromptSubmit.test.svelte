@@ -1,8 +1,8 @@
 <script lang="ts">
   interface Props {
     onValueChange?: (value: string) => void;
-    onSubmit?: (value: string) => void;
-    onSubmitNow?: (value: string) => void;
+    onSubmit?: (value: string) => unknown;
+    onSubmitNow?: (value: string) => unknown;
   }
 
   let { onValueChange, onSubmit, onSubmitNow }: Props = $props();
@@ -21,7 +21,11 @@
   };
 
   function submit(callback = onSubmit): void {
-    callback?.(value);
+    if (callback?.(value) === false) return;
+    clear();
+  }
+
+  export function clear() {
     value = "";
     onValueChange?.("");
   }

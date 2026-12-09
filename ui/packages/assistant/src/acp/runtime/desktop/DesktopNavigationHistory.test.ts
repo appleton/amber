@@ -74,6 +74,21 @@ describe("DesktopNavigationHistory", () => {
     expect(history.forward()).toEqual(second);
   });
 
+  it("distinguishes remote chats with identical paths and conversation IDs across hosts", () => {
+    const local = entry("chat");
+    const build = {
+      ...local,
+      remote: { hostId: "build", workspacePath: "/repo", conversationId: "c1" },
+    };
+    const laptop = { ...build, remote: { ...build.remote, hostId: "laptop" } };
+    const history = new DesktopNavigationHistory(local);
+    history.record(build);
+    history.record(laptop);
+    expect(history.back()).toEqual(build);
+    expect(history.back()).toEqual(local);
+    expect(history.forward()).toEqual(build);
+  });
+
   it("drops the forward branch after new navigation", () => {
     const history = new DesktopNavigationHistory(entry("chat", "conversation-a"));
     history.record(entry("chat", "conversation-b"));

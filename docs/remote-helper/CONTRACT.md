@@ -1,7 +1,8 @@
 # Remote helper desktop contract
 
-Bind a window and its credential store to one HTTPS origin. The default origin is
-`https://<machine>.<tailnet>.ts.net:8737`. Tests use
+The desktop uses one window for conversations across local and enrolled remote
+helpers. Bind each enrolled connection and its credentials to one HTTPS origin.
+The default origin is `https://<machine>.<tailnet>.ts.net:8737`. Tests use
 `https://127.0.0.1:<port>` and explicitly trust the server profile's private
 CA. Verify the certificate chain and hostname on every connection. A native
 transport may omit Origin. Browser Origin must match the server. Keep the cookie
@@ -70,14 +71,26 @@ Authenticated paired v2 sockets expose `camber/workspaceFiles/{list,exists,read,
 
 A remote terminal’s create request accepts a cwd and optional worktreePath. Attach takes terminal IDs and exclusive byte cursors. It returns retained data, an absolute end offset and a truncation flag. Disconnect releases subscriptions and leaves the PTY running until it exits, is deleted, or the daemon stops.
 
-For daemon Claude and Codex sign-in, an `authenticationRequired` snapshot can advertise the terminal method `camber-claude-account` or `camber-codex-device`. The initiating window calls `camber/remoteTerminal/createLogin` with `agentServer`, `cwd` and optional worktree and terminal dimensions, and receives the ordinary `{tab}` result. The daemon resolves the CLI and credential environment from the initialized agent. Display `didWrite` output, open its HTTP(S) link on the viewer, and send pasted input with `write`. A fresh `agent/refreshConfig` verifies completion. Display `error.message` for login guidance when `error.data.serverLogin` is true. Login PTYs are private to their creating socket and close on disconnect.
+For daemon Claude and Codex sign-in, an `authenticationRequired` snapshot can advertise the terminal method `camber-claude-account` or `camber-codex-device`. The desktop calls the owning helper’s `camber/remoteTerminal/createLogin` with `agentServer`, `cwd` and optional worktree and terminal dimensions, and receives the ordinary `{tab}` result. The daemon resolves the CLI and credential environment from the initialized agent. Display `didWrite` output, open its HTTP(S) link on the viewer, and send pasted input with `write`. A fresh `agent/refreshConfig` verifies completion. Display `error.message` for login guidance when `error.data.serverLogin` is true. Login PTYs are private to their creating socket and close on disconnect.
 
 ## Project transfers
 
-The local desktop uses a separate enrolled connection to list projects and transfer Git data while a conversation window stays bound to its own helper. `camber/acpNav/list` returns a stable `workspaceId` for each checkout and a `projectId` shared by that project's checkouts. Treat each absolute path as belonging to the helper that supplied it. Helpers predating these identifiers can still supply a navigation listing.
+The desktop automatically polls each enrolled helper on startup, on window
+focus, and at regular intervals. The Hosts view uses the catalog’s online state.
+A failed poll marks the host offline and preserves its last successful listing.
+`camber/acpNav/list` returns a stable `workspaceId` for each checkout and a
+`projectId` shared by that project's checkouts. Treat each absolute path as
+belonging to the helper that supplied it. Helpers predating these identifiers
+can still supply a navigation listing.
+
+The inline project and host pickers set the target for the first prompt.
+If the destination already has the selected checkout, route the conversation
+directly to its owning helper. When transferring a project, always export the
+committed HEAD of its main checkout. Use the main checkout’s workspace ID even
+when the source conversation was started in a linked worktree.
 
 For each transfer, allocate a UUID and use it as `requestId` on both helpers. Calls below use the `camber/acpNav/` namespace.
 
-1. Read the selected checkout’s branch and commit with `workspaceRevision`, then pass the displayed commit as `expectedCommit` on export. Call `workspaceBundleBase` on the destination with the destination project ID. Pass its optional commit to `exportWorkspace` on the source with the source workspace ID and request ID. The response identifies the project, exact commit, display name, and bundle size in bytes.
+1. Use the source project’s main checkout as the export source. If a caller previews a revision with `workspaceRevision`, pass the displayed commit as `expectedCommit` on export. Call `workspaceBundleBase` on the destination with the destination project ID. Pass its optional commit to `exportWorkspace` on the source with the source main checkout’s workspace ID and request ID. The response identifies the project, exact commit, display name, and bundle size in bytes.
 2. Starting at offset zero, relay the base64 data from `readWorkspaceBundle` on the source to `writeWorkspaceBundle` on the destination. Use the acknowledged byte offset for the next read. A zero-size export skips this step.
 3. Call `importWorkspace` on the destination with the request ID, project ID, commit, project name, and size. It returns the new navigation worktree. Retry an interrupted transfer with the same request ID to recover the original checkout. After success, call `releaseWorkspaceBundle` on both helpers to release temporary data.

@@ -4,7 +4,7 @@ import type { DesktopFileTree, DesktopHost } from "./host";
 export class RemoteActionUnavailable extends Error {
   readonly code = "UNAVAILABLE";
   constructor(method: string) {
-    super(`${method} is unavailable in a remote window`);
+    super(`${method} is unavailable in a remote pane`);
   }
 }
 
@@ -46,24 +46,24 @@ export const desktopRoutes = {
   saveTextFile: "presentation",
   getDesktopSettings: "presentation",
   getDesktopAppVersion: "presentation",
-  openDesktopChangelog: "presentation",
+  openDesktopChangelog: "unavailable",
   ready: "presentation",
   reportError: "presentation",
   reportEvent: "presentation",
   setColorTheme: "presentation",
-  setDesktopThemePreference: "presentation",
-  setDesktopChatPreferences: "presentation",
-  setDesktopCodePreferences: "presentation",
-  setDesktopUseNeovim: "presentation",
-  setDesktopCursorBlink: "presentation",
-  setDesktopTerminalPreferences: "presentation",
-  setDesktopToolActivity: "presentation",
-  setDesktopSteerWithEnter: "presentation",
-  setDesktopWindowVibrancy: "presentation",
-  setDesktopAppIconVariant: "presentation",
-  setDesktopUpdateChannel: "presentation",
-  switchDesktopToStable: "presentation",
-  setDesktopFileOpener: "presentation",
+  setDesktopThemePreference: "unavailable",
+  setDesktopChatPreferences: "unavailable",
+  setDesktopCodePreferences: "unavailable",
+  setDesktopUseNeovim: "unavailable",
+  setDesktopCursorBlink: "unavailable",
+  setDesktopTerminalPreferences: "unavailable",
+  setDesktopToolActivity: "unavailable",
+  setDesktopSteerWithEnter: "unavailable",
+  setDesktopWindowVibrancy: "unavailable",
+  setDesktopAppIconVariant: "unavailable",
+  setDesktopUpdateChannel: "unavailable",
+  switchDesktopToStable: "unavailable",
+  setDesktopFileOpener: "unavailable",
   openPathWithOpener: "workspace",
   openAssistantConfigWithOpener: "unavailable",
   showDesktopFileTreeContextMenu: "presentation",

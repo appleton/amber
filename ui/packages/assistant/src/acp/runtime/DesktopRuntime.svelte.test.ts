@@ -70,6 +70,50 @@ describe("DesktopRuntime", () => {
     expect(new DesktopRuntime(core).terminalWorktreePath).toBe("/home/service");
   });
 
+  it.each(["local pull", "remote surface"] as const)(
+    "submits the %s to its selected agent and exact checkout before navigating",
+    async (scenario) => {
+      const path = "/selected/worktrees/feature";
+      const id = "conversation:58d70181-2e65-4913-9c2f-c40bb779601d";
+      const content = [
+        { type: "text" as const, text: "first" },
+        { type: "image" as const, mimeType: "image/png", data: "AA==" },
+      ];
+      const firstPrompt = {
+        text: "first",
+        content,
+        config: { fast: true },
+        mode: "plan",
+        agentServer: "another",
+      };
+      const remote = scenario === "remote surface";
+      appState.update((s) => ({ ...s, environment: { ...s.environment, isRemote: remote } }));
+      const core = createCore({ projects: remote ? [project(path)] : [] });
+      core.acpRepo.agents.agentServerNames.push("another");
+      core.acpProjectRepo.refresh.mockImplementation(async () => {
+        core.acpProjectRepo.projects.push(project(path));
+      });
+      const runtime = new DesktopRuntime(core);
+      if (remote)
+        await runtime.openWorkspaceTarget({ workspacePath: path, conversationId: id, firstPrompt });
+      else await runtime.submitWorkspacePrompt(path, firstPrompt, id);
+      expect(core.acpProjectRepo.refresh).toHaveBeenCalledTimes(remote ? 0 : 1);
+      expect(core.acpRepo.createSession).toHaveBeenCalledWith(path, "another", id);
+      expect(core.acpRepo.getSessionByConversationId(id)?.send).toHaveBeenCalledWith(
+        "first",
+        undefined,
+        undefined,
+        path,
+        content,
+        {
+          commandId: id.slice("conversation:".length),
+          draftConfig: { selections: { fast: true }, modeId: "plan" },
+        },
+      );
+      expect(core.activeConversationId).toBe(id);
+    },
+  );
+
   it("opens a draft conversation and surfaces it in the sidebar immediately", async () => {
     const core = createCore({ projects: [project("/repo")] });
     const runtime = new DesktopRuntime(core);
@@ -580,6 +624,7 @@ type Session = {
   loadState: { status: "idle" | "loading" | "success" | "failure"; error?: unknown };
   events: unknown[];
   isSending: boolean;
+  send: ReturnType<typeof vi.fn>;
 };
 
 function createCore({
@@ -620,6 +665,7 @@ function createCore({
     acpProjectRepo: {
       projects,
       refreshState: projectRefreshState,
+      refresh: vi.fn().mockResolvedValue(undefined),
       upsertProject: vi.fn().mockResolvedValue(undefined),
     },
     acpRepo: {
@@ -656,6 +702,7 @@ function createCore({
             loadState: { status: "idle" },
             events: [],
             isSending: false,
+            send: vi.fn().mockResolvedValue(conversationId),
           };
           sessions.set(conversationId, session);
           return session;

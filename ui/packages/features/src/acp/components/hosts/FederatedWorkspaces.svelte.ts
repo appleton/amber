@@ -1,9 +1,12 @@
+import { SvelteMap } from "svelte/reactivity";
 import type { ACPNavProject } from "../../navTypes";
 import {
   groupFederatedProjects,
+  type FederatedConversationTarget,
   type HostedWorkspace,
   type RemoteWorkspaceCatalog,
 } from "./federatedProjects";
+import { createFirstPromptRouter, type FirstPromptSubmission } from "./firstPromptRouter";
 import {
   canLinkClones,
   PROJECT_LINKS_KEY,
@@ -16,7 +19,33 @@ import { readWorkspaceCache, saveWorkspaceCache } from "./workspaceCatalogCache"
 
 const REFRESH_INTERVAL_MS = 30_000;
 
+export interface FederatedComposer {
+  federation: FederatedWorkspaces;
+  submitLocal: (
+    path: string,
+    submission: FirstPromptSubmission,
+    conversationId: string,
+  ) => Promise<void>;
+}
+
 export class FederatedWorkspaces {
+  readonly draftTargets = new SvelteMap<string, FederatedConversationTarget>();
+  private readonly draftRouters = new Map<string, ReturnType<typeof createFirstPromptRouter>>();
+
+  async submitDraft(
+    id: string,
+    submission: FirstPromptSubmission,
+    submitLocal: FederatedComposer["submitLocal"],
+  ) {
+    const target = this.draftTargets.get(id);
+    if (!target) throw new Error("Choose a workspace for this conversation.");
+    const route = this.draftRouters.get(id) ?? createFirstPromptRouter();
+    this.draftRouters.set(id, route);
+    await route(target, submission, this, submitLocal);
+    this.draftRouters.delete(id);
+    if (target.hostId !== "local") void this.refreshCatalog(target.hostId, { force: true });
+  }
+
   catalogs = $state.raw<RemoteWorkspaceCatalog[]>([]);
   private links = $state.raw<ProjectLink[]>(readProjectLinks());
   get projectLinks(): readonly ProjectLink[] {

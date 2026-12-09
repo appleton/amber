@@ -18,30 +18,56 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, LogicalPosition, LogicalSize, Manager, Webview, WebviewBuilder, WebviewUrl,
+};
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 use tunnel::{Tunnel, Tunnels};
 use uuid::Uuid;
 
-pub const MENU_ID: &str = "camber-open-remote-server";
-/// Sent to the main window by File > Open Remote Server…; it shows the Hosts page.
+pub const MENU_ID: &str = "camber-manage-hosts";
+/// Sent to the main window by File > Manage Hosts…; it shows the Hosts page.
 pub const OPEN_HOSTS_EVENT: &str = "camber:desktop-open-hosts";
 pub fn is_remote(label: &str) -> bool {
     label.starts_with("remote-")
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn pane_origin(view: &Webview) -> Result<LogicalPosition<f64>, String> {
+    if !is_remote(view.label()) {
+        return Ok(LogicalPosition::new(0.0, 0.0));
+    }
+    let scale = view.window().scale_factor().map_err(|e| e.to_string())?;
+    Ok(view
+        .position()
+        .map_err(|e| e.to_string())?
+        .to_logical(scale))
+}
+
 #[derive(Default)]
 pub struct State {
-    windows: Mutex<HashMap<String, RegisteredWindow>>,
+    panes: Mutex<HashMap<String, RegisteredPane>>,
     lifecycle: AsyncMutex<()>,
+    pane_lifecycle: AsyncMutex<()>,
     tunnels: Tunnels,
     projects: project::Connections,
 }
-struct RegisteredWindow {
-    state: Arc<AsyncMutex<Window>>,
+struct RegisteredPane {
+    state: Arc<AsyncMutex<RemotePane>>,
+    acknowledgement: Option<tauri::ipc::Channel<Option<String>>>,
     _tunnel: Option<Arc<Tunnel>>,
 }
-struct Window {
+impl Drop for RegisteredPane {
+    fn drop(&mut self) {
+        if let Some(ack) = self.acknowledgement.take() {
+            let _ = ack.send(Some(
+                "The remote pane closed before accepting the request".into(),
+            ));
+        }
+    }
+}
+
+struct RemotePane {
     profile: Profile,
     client: ClientOrigin,
     cookie: Option<String>,
@@ -53,24 +79,53 @@ struct Window {
     target: Option<WorkspaceTarget>,
 }
 
-fn bound(window: &WebviewWindow) -> Result<Arc<AsyncMutex<Window>>, String> {
+fn bound(window: &Webview) -> Result<Arc<AsyncMutex<RemotePane>>, String> {
     window.state::<State>().bound(window.label())
 }
 
 impl State {
-    fn bound(&self, label: &str) -> Result<Arc<AsyncMutex<Window>>, String> {
-        self.windows
+    fn bound(&self, label: &str) -> Result<Arc<AsyncMutex<RemotePane>>, String> {
+        self.panes
             .lock()
             .unwrap()
             .get(label)
             .map(|entry| entry.state.clone())
-            .ok_or_else(|| "Remote window has expired".into())
+            .ok_or_else(|| "Remote conversation pane has expired".into())
     }
 
     async fn take_target(&self, label: &str) -> Result<Option<WorkspaceTarget>, String> {
         let window = self.bound(label)?;
         let mut state = window.lock().await;
-        Ok(state.target.take())
+        let target = state.target.take();
+        if target.is_none() {
+            // A reload after delivery must never replay a first prompt. End the
+            // outstanding parent request if the previous document lost its ACK.
+            if let Some(ack) = self
+                .panes
+                .lock()
+                .unwrap()
+                .get_mut(label)
+                .and_then(|entry| entry.acknowledgement.take())
+            {
+                let _ = ack.send(Some(
+                    "The remote pane reloaded before acknowledging the request".into(),
+                ));
+            }
+        }
+        Ok(target)
+    }
+
+    // A main-document reload loses its JS controller. Retire children before
+    // binding a fresh controller so they cannot cover the restored local pane.
+    pub async fn close_panes(&self, main: &Webview) -> Result<(), String> {
+        let _guard = self.pane_lifecycle.lock().await;
+        for view in main.window().webviews() {
+            if is_remote(view.label()) {
+                view.close().map_err(|e| e.to_string())?;
+            }
+        }
+        self.retire_panes();
+        Ok(())
     }
 
     async fn connection(
@@ -96,6 +151,10 @@ impl State {
             ClientOrigin::new(&profile.url, profile.ca_pem.as_deref())?,
             None,
         ))
+    }
+
+    pub fn retire_panes(&self) {
+        self.panes.lock().unwrap().clear();
     }
 
     pub fn shutdown(&self) {
@@ -265,17 +324,17 @@ pub async fn remove_remote_server(app: AppHandle, id: Uuid) -> Result<(), String
     registry.projects.forget(id);
     let prefix = format!("remote-{id}-");
     registry
-        .windows
+        .panes
         .lock()
         .unwrap()
         .retain(|label, _| !label.starts_with(&prefix));
     let mut result = Ok(());
     for window in app
-        .webview_windows()
+        .webviews()
         .into_values()
         .filter(|w| w.label().starts_with(&prefix))
     {
-        if let Err(e) = window.destroy() {
+        if let Err(e) = window.close() {
             result = Err(e.to_string());
         }
     }
@@ -353,6 +412,8 @@ pub struct WorkspaceTarget {
     conversation_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     new_chat: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_prompt: Option<Value>,
 }
 
 impl WorkspaceTarget {
@@ -361,6 +422,9 @@ impl WorkspaceTarget {
             || self.workspace_path.contains('\0')
         {
             return Err("Expected an absolute workspace path on the remote host".into());
+        }
+        if self.first_prompt.is_some() && self.conversation_id.is_none() {
+            return Err("Remote first prompts require a conversation ID".into());
         }
         if let Some(id) = &self.conversation_id {
             if id.is_empty() || self.new_chat == Some(true) {
@@ -373,33 +437,55 @@ impl WorkspaceTarget {
 
 #[tauri::command]
 pub async fn take_remote_workspace_target(
-    window: WebviewWindow,
+    window: Webview,
 ) -> Result<Option<WorkspaceTarget>, String> {
     window.state::<State>().take_target(window.label()).await
 }
 
+#[derive(serde::Deserialize)]
+pub struct PaneBounds {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl PaneBounds {
+    fn rect(&self) -> tauri::Rect {
+        tauri::Rect {
+            position: LogicalPosition::new(self.x, self.y).into(),
+            size: LogicalSize::new(self.width, self.height).into(),
+        }
+    }
+}
+
+fn require_main(view: &Webview) -> Result<(), String> {
+    if view.label() != "main" {
+        return Err("Only the main view can manage remote panes".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
-pub async fn open_remote_server(
-    app: AppHandle,
+pub async fn open_remote_pane(
+    window: Webview,
     id: Uuid,
-    target: Option<WorkspaceTarget>,
+    pane_id: Uuid,
+    target: WorkspaceTarget,
+    acknowledgement: tauri::ipc::Channel<Option<String>>,
+    bounds: PaneBounds,
 ) -> Result<(), String> {
-    if let Some(target) = &target {
-        target.validate()?;
-    }
-    #[cfg(target_os = "macos")]
-    if !objc2::available!(macos = 14.0) {
-        return Err("Remote windows require macOS 14 for separate website data stores".into());
-    }
+    require_main(&window)?;
+    target.validate()?;
+    let app = window.app_handle();
     let registry = app.state::<State>();
-    let _lock = registry.lifecycle.lock().await;
-    // Stable ordinal per profile lets the window-state plugin restore geometry
-    // without conflating two simultaneously open windows for the same server.
-    let label = (1..)
-        .map(|n| format!("remote-{id}-{n}"))
-        .find(|label| !registry.windows.lock().unwrap().contains_key(label))
-        .expect("unbounded window ordinal");
-    let profile = profiles::list(&app)?
+    let _pane_guard = registry.pane_lifecycle.lock().await;
+    let _guard = registry.lifecycle.lock().await;
+    let label = format!("remote-{id}-{pane_id}");
+    if registry.panes.lock().unwrap().contains_key(&label) {
+        return Err("Remote pane is already open".into());
+    }
+    let profile = profiles::list(app)?
         .into_iter()
         .find(|p| p.id == id)
         .ok_or("Unknown remote server")?;
@@ -407,71 +493,89 @@ pub async fn open_remote_server(
     if tunnel.is_some() {
         client.check_unauthenticated().await?;
     }
-    let title = format!("Amber — {} (connecting)", profile.name);
-    let mut config = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|w| w.label == "main")
-        .ok_or("Missing window configuration")?
-        .clone();
-    config.label = label.clone();
-    config.title = title;
-    config.hidden_title = false;
-    config.title_bar_style = tauri::TitleBarStyle::Visible;
-
     let dev_url = app.config().build.dev_url.clone();
-    #[cfg(target_os = "macos")]
-    {
-        config.transparent = true;
-        if crate::settings::read_settings(&app)
-            .map(|s| s.window_vibrancy())
-            .unwrap_or(true)
-        {
-            config.window_effects = Some(crate::navigation::vibrancy_effects_config());
-        }
-    }
-    let builder = WebviewWindowBuilder::from_config(&app, &config)
-        .map_err(|e| e.to_string())?
-        .data_store_identifier(*id.as_bytes())
+    let builder = WebviewBuilder::new(&label, WebviewUrl::App("index.html".into()))
         .on_navigation(move |url| crate::navigation::is_allowed_navigation(url, dev_url.as_ref()))
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
+    #[cfg(target_os = "macos")]
+    let builder = if objc2::available!(macos = 14.0) {
+        builder.data_store_identifier(*id.as_bytes())
+    } else {
+        builder.incognito(true)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.data_directory(
+        app.path()
+            .app_local_data_dir()
+            .map_err(|e| e.to_string())?
+            .join("remote-stores")
+            .join(id.to_string()),
+    );
     let drops = imports::DropSelection::default();
-    let state = Arc::new(AsyncMutex::new(Window::new(
-        profile,
-        client,
-        drops.clone(),
-        target,
-    )));
-    registry.windows.lock().unwrap().insert(
+    let state = RemotePane::new(profile, client, drops.clone(), Some(target));
+    registry.panes.lock().unwrap().insert(
         label.clone(),
-        RegisteredWindow {
-            state,
+        RegisteredPane {
+            state: Arc::new(AsyncMutex::new(state)),
             _tunnel: tunnel,
+            acknowledgement: Some(acknowledgement),
         },
     );
-    let win = builder.build().map_err(|e| {
-        app.state::<State>().windows.lock().unwrap().remove(&label);
-        e.to_string()
-    })?;
-    imports::watch(&win, drops);
-    crate::window_state::save_on_bounds_changes(&win);
-    let event_app = app.clone();
-    win.on_window_event(move |event| {
-        if matches!(event, WindowEvent::Destroyed) {
-            event_app
-                .state::<State>()
-                .windows
-                .lock()
-                .unwrap()
-                .remove(&label);
-        }
-    });
+    let rect = bounds.rect();
+    let child = window
+        .window()
+        .add_child(builder, rect.position, rect.size)
+        .map_err(|e| {
+            registry.panes.lock().unwrap().remove(&label);
+            e.to_string()
+        })?;
+    imports::watch(&child, drops);
+    let _ = child.set_focus();
     Ok(())
 }
 
-impl Window {
+#[tauri::command]
+pub fn ack_remote_workspace_target(window: Webview, error: Option<String>) -> Result<(), String> {
+    let registry = window.state::<State>();
+    let mut entries = registry.panes.lock().unwrap();
+    let ack = entries
+        .get_mut(window.label())
+        .and_then(|e| e.acknowledgement.take())
+        .ok_or("Remote target expired")?;
+    ack.send(error).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn close_remote_pane(window: Webview, id: Uuid, pane_id: Uuid) -> Result<(), String> {
+    require_main(&window)?;
+    let registry = window.state::<State>();
+    let _guard = registry.lifecycle.lock().await;
+    let label = format!("remote-{id}-{pane_id}");
+    if let Some(child) = window.app_handle().get_webview(&label) {
+        child.close().map_err(|e| e.to_string())?;
+    }
+    registry.panes.lock().unwrap().remove(&label);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_remote_pane_bounds(
+    window: Webview,
+    id: Uuid,
+    pane_id: Uuid,
+    bounds: PaneBounds,
+) -> Result<(), String> {
+    require_main(&window)?;
+    if let Some(child) = window
+        .app_handle()
+        .get_webview(&format!("remote-{id}-{pane_id}"))
+    {
+        child.set_bounds(bounds.rect()).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+impl RemotePane {
     fn new(
         profile: Profile,
         client: ClientOrigin,
@@ -522,38 +626,26 @@ impl Window {
     }
 }
 #[tauri::command]
-pub async fn remote_home_directory(window: WebviewWindow) -> Result<String, String> {
+pub async fn remote_home_directory(window: Webview) -> Result<String, String> {
     let state = bound(&window)?;
     let mut state = state.lock().await;
-    let home = async {
-        let cookie = state.cookie().await?;
-        let me = match state.client.me(&cookie).await {
-            Err(e) if e == "Server returned HTTP 401" => {
-                state.cookie = None;
-                let cookie = state.cookie().await?;
-                state.client.me(&cookie).await?
-            }
-            result => result?,
-        };
-        me["homeDirectory"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| "Server home directory unavailable".to_owned())
-    }
-    .await;
-    if home.is_err() {
-        let status = if state.revoked {
-            "enrol again"
-        } else {
-            "disconnected"
-        };
-        let _ = window.set_title(&format!("Amber — {} ({status})", state.profile.name));
-    }
-    home
+    let cookie = state.cookie().await?;
+    let me = match state.client.me(&cookie).await {
+        Err(e) if e == "Server returned HTTP 401" => {
+            state.cookie = None;
+            let cookie = state.cookie().await?;
+            state.client.me(&cookie).await?
+        }
+        result => result?,
+    };
+    me["homeDirectory"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "Server home directory unavailable".to_owned())
 }
 
 pub async fn attach(
-    window: WebviewWindow,
+    window: Webview,
     endpoint: Option<String>,
     channel: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<Value, Error> {
@@ -568,10 +660,7 @@ pub async fn attach(
         let (ready, rx) = oneshot::channel();
         bridge
             .sender
-            .send(Command::Bind(
-                channel.channel_on(window.as_ref().clone()),
-                ready,
-            ))
+            .send(Command::Bind(channel.channel_on(window.clone()), ready))
             .await
             .map_err(|_| expired())?;
         rx.await.map_err(|_| expired())?;
@@ -586,15 +675,8 @@ pub async fn attach(
     if state.failures > 0 {
         tokio::time::sleep(Duration::from_millis(500u64 << state.failures.min(5))).await;
     }
-    let name = state.profile.name.clone();
     let (ws, cap) = state.connect().await.map_err(|e| {
         state.failures = state.failures.saturating_add(1);
-        let status = if state.revoked {
-            "enrol again"
-        } else {
-            "disconnected"
-        };
-        let _ = window.set_title(&format!("Amber — {name} ({status})"));
         Error::transport(e)
     })?;
     profiles::update(window.app_handle(), |profiles| {
@@ -616,19 +698,22 @@ pub async fn attach(
         .is_some_and(|id| cap["storeId"] != id);
     if state.store_change_pending {
         state.target = None;
+        let _ = ack_remote_workspace_target(
+            window.clone(),
+            Some("Remote conversation store changed".into()),
+        );
     }
     state.failures = 0;
-    let _ = window.set_title(&format!("Amber — {name} (connected)"));
-    let bridge = Bridge::start(window, name, ws, cap);
+    let bridge = Bridge::start(window, ws, cap);
     let result = bridge.descriptor();
     state.bridge = Some(bridge);
     Ok(result)
 }
 fn expired() -> Error {
-    Error::transport("Remote conversation window has expired")
+    Error::transport("Remote conversation pane has expired")
 }
 pub async fn ack(
-    window: &WebviewWindow,
+    window: &Webview,
     endpoint: Option<String>,
     id: u64,
     applied: Option<usize>,
@@ -647,23 +732,13 @@ pub async fn ack(
         .map_err(|_| expired())
 }
 pub async fn request(
-    window: &WebviewWindow,
+    window: &Webview,
     endpoint: Option<String>,
     method: String,
     params: Value,
     notify: bool,
 ) -> Result<Value, Error> {
     let state = bound(window).map_err(Error::transport)?;
-    if !notify
-        && matches!(
-            method.as_str(),
-            "camber/acpNav/getKeybindings" | "camber/acpNav/setKeybindings"
-        )
-    {
-        // The desktop shortcut editor persists viewer preferences in the local
-        // sidecar's settings repository. These methods accept no filesystem paths.
-        return crate::helper::send_helper_request(window.app_handle(), &method, params).await;
-    }
     let sender = {
         let mut state = state.lock().await;
         if state.store_change_pending {
@@ -702,34 +777,17 @@ pub fn allowed_command(cmd: &str) -> bool {
             | "take_dropped_file_contents"
             | "remote_home_directory"
             | "take_remote_workspace_target"
+            | "ack_remote_workspace_target"
             | "cancel_clickable_notification"
             | "send_clickable_notification"
             | "show_confirm_dialog"
             | "prompt_save_file"
-            | "complete_desktop_window_close"
-            | "register_desktop_exit_handler"
-            | "respond_to_desktop_exit"
             | "show_error_dialog"
             | "show_native_menu"
             | "close_native_quota_popover"
             | "show_native_quota_popover"
             | "update_native_quota_popover"
-            | "open_changelog"
-            | "open_third_party_licenses"
             | "get_desktop_settings"
-            | "refresh_desktop_openers_cache"
-            | "set_desktop_theme_preference"
-            | "set_desktop_chat_preferences"
-            | "set_desktop_code_preferences"
-            | "set_desktop_use_neovim"
-            | "set_desktop_cursor_blink"
-            | "set_desktop_terminal_preferences"
-            | "set_desktop_tool_activity"
-            | "set_desktop_steer_with_enter"
-            | "set_desktop_window_vibrancy"
-            | "set_desktop_app_icon_variant"
-            | "set_desktop_file_opener"
-            | "set_navigation_menu_enabled"
             | "get_system_accent_colors"
             | "get_desktop_window_corners"
             | "desktop_bundle_replaced"
@@ -750,7 +808,9 @@ mod command_tests {
             "helper_logs",
             "list_remote_servers",
             "enroll_remote_server",
-            "open_remote_server",
+            "open_remote_pane",
+            "close_remote_pane",
+            "set_remote_pane_bounds",
             "remove_remote_server",
             "update_remote_server",
             "list_ssh_hosts",
@@ -767,13 +827,36 @@ mod command_tests {
         assert!(super::allowed_command("helper_jsonrpc"));
         assert!(super::allowed_command("select_project_icon_file"));
         assert!(super::allowed_command("prompt_save_file"));
-        assert!(super::allowed_command("complete_desktop_window_close"));
-        assert!(super::allowed_command("register_desktop_exit_handler"));
-        assert!(super::allowed_command("respond_to_desktop_exit"));
+        assert!(!super::allowed_command("complete_desktop_window_close"));
+        assert!(!super::allowed_command("register_desktop_exit_handler"));
+        assert!(!super::allowed_command("respond_to_desktop_exit"));
+    }
+
+    #[test]
+    fn local_permissions_are_scoped_to_the_main_webview() {
+        let local: serde_json::Value =
+            serde_json::from_str(include_str!("../../capabilities/default.json")).unwrap();
+        let remote: serde_json::Value =
+            serde_json::from_str(include_str!("../../capabilities/remote.json")).unwrap();
+        assert!(local.get("windows").is_none());
+        assert_eq!(local["webviews"], serde_json::json!(["main"]));
+        assert!(remote.get("windows").is_none());
+        assert_eq!(remote["webviews"], serde_json::json!(["remote-*"]));
+        for permission in remote["permissions"].as_array().unwrap() {
+            assert!(!matches!(
+                permission.as_str(),
+                Some(
+                    "core:default"
+                        | "dialog:allow-open"
+                        | "screenshots:default"
+                        | "process:default"
+                )
+            ));
+        }
     }
 
     #[tokio::test]
-    async fn launch_targets_are_one_time_and_bound_to_individual_windows() {
+    async fn launch_targets_are_one_time_and_bound_to_individual_webviews() {
         use super::*;
         let registry = State::default();
         let profile: Profile = serde_json::from_value(json!({
@@ -783,7 +866,7 @@ mod command_tests {
         for (label, target) in [
             (
                 "remote-test-1",
-                json!({"workspacePath":"/test/one","conversationId":"chat"}),
+                json!({"workspacePath":"/test/one","conversationId":"chat","firstPrompt":{"text":"hello","content":[]}}),
             ),
             (
                 "remote-test-2",
@@ -791,17 +874,18 @@ mod command_tests {
             ),
             ("remote-test-3", Value::Null),
         ] {
-            let window = Window::new(
+            let window = RemotePane::new(
                 profile.clone(),
                 ClientOrigin::new(&profile.url, None).unwrap(),
                 imports::DropSelection::default(),
                 serde_json::from_value(target).unwrap(),
             );
-            registry.windows.lock().unwrap().insert(
+            registry.panes.lock().unwrap().insert(
                 label.into(),
-                RegisteredWindow {
+                RegisteredPane {
                     state: Arc::new(AsyncMutex::new(window)),
                     _tunnel: None,
+                    acknowledgement: None,
                 },
             );
         }
@@ -818,7 +902,7 @@ mod command_tests {
             ),
             (
                 "remote-test-1",
-                json!({"workspacePath":"/test/one","conversationId":"chat"}),
+                json!({"workspacePath":"/test/one","conversationId":"chat","firstPrompt":{"text":"hello","content":[]}}),
             ),
         ] {
             let target = registry.take_target(label).await.unwrap().unwrap();

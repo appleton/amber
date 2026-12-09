@@ -30,7 +30,6 @@ const snapshot: ACPNavState = {
 function fixture() {
   const profiles = {
     list: vi.fn(async () => [first, second]),
-    open: vi.fn(),
     forget: vi.fn(),
     update: vi.fn(),
     setup: { listSshHosts: vi.fn(), start: vi.fn(), cancel: vi.fn(), subscribe: vi.fn() },

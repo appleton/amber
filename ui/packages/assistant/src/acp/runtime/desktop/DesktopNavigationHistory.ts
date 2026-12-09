@@ -6,6 +6,7 @@ export interface DesktopNavigationEntry {
   projectSettingsPath: string | null;
   conversationId: string | null;
   split?: DesktopSplitNavigationLocation;
+  remote?: { hostId: string; workspacePath: string; conversationId: string };
 }
 
 export class DesktopNavigationHistory {
@@ -62,7 +63,10 @@ function sameDestination(left: DesktopNavigationEntry, right: DesktopNavigationE
   return (
     left.view === right.view &&
     left.projectSettingsPath === right.projectSettingsPath &&
-    left.conversationId === right.conversationId
+    left.conversationId === right.conversationId &&
+    left.remote?.hostId === right.remote?.hostId &&
+    left.remote?.workspacePath === right.remote?.workspacePath &&
+    left.remote?.conversationId === right.remote?.conversationId
   );
 }
 

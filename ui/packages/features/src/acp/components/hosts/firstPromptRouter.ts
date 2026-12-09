@@ -1,0 +1,139 @@
+import type { ContentBlock } from "@agentclientprotocol/sdk";
+import { newConversationID } from "../../navTypes";
+import { isRecord } from "../../owned/wire";
+import type { FederatedWorkspaces } from "./FederatedWorkspaces.svelte";
+import { LOCAL_WORKSPACE_HOST, type FederatedConversationTarget } from "./federatedProjects";
+
+export interface FirstPromptSubmission {
+  text: string;
+  content: ContentBlock[];
+  agentServer: string;
+  config: Record<string, string | boolean>;
+  mode?: string;
+  /** A replacement command after the helper definitively rejected the previous one. */
+  commandId?: string;
+}
+
+/** A helper decision can be retried with a fresh command. A transport error must reuse its ID. */
+export class RejectedFirstPrompt extends Error {
+  constructor(
+    readonly commandId: string,
+    message: string,
+  ) {
+    super(message);
+  }
+
+  // The host-bound pane acknowledgement carries one optional error string.
+  serialize() {
+    return JSON.stringify({ rejectedFirstPrompt: this.commandId, message: this.message });
+  }
+
+  static fromAcknowledgement(error: unknown, commandId: string) {
+    if (error instanceof RejectedFirstPrompt) return error.commandId === commandId ? error : null;
+    if (!(error instanceof Error) || !error.message.startsWith("{")) return null;
+    try {
+      const reply = JSON.parse(error.message);
+      if (
+        isRecord(reply) &&
+        reply.rejectedFirstPrompt === commandId &&
+        typeof reply.message === "string"
+      ) {
+        return new RejectedFirstPrompt(commandId, reply.message);
+      }
+    } catch {
+      // Connection and navigation failures can carry arbitrary native error text.
+    }
+    return null;
+  }
+}
+
+type Attempt = { conversationId: string; requestId: string; path?: string; commandId?: string };
+
+/** Keep one router per source draft so retries address the same import and helper command. */
+export function createFirstPromptRouter() {
+  const attempts = new Map<string, Attempt>();
+  let sending = false;
+  return async (
+    { hostId, workspace }: FederatedConversationTarget,
+    submission: FirstPromptSubmission,
+    federation: Pick<FederatedWorkspaces, "projects" | "api" | "catalogs">,
+    submitLocal: (
+      path: string,
+      prompt: FirstPromptSubmission,
+      conversationId: string,
+    ) => Promise<void>,
+  ) => {
+    if (sending) throw new Error("This prompt is already being sent.");
+    sending = true;
+    try {
+      if (
+        hostId !== LOCAL_WORKSPACE_HOST &&
+        !federation.catalogs.some(({ host, online }) => host.id === hostId && online)
+      ) {
+        throw new Error("The selected host is offline.");
+      }
+      const { project, host } = workspace;
+      const key = JSON.stringify([hostId, workspace.key, project.workspaceId, project.projectId]);
+      const attempt = attempts.get(key) ?? {
+        conversationId: newConversationID(),
+        requestId: crypto.randomUUID(),
+      };
+      attempts.set(key, attempt);
+      if (!attempt.path) {
+        const current = federation.projects
+          .flatMap((group) => group.workspaces)
+          .find(
+            (item) =>
+              item.key === workspace.key &&
+              item.project.workspaceId === project.workspaceId &&
+              item.project.projectId === project.projectId,
+          );
+        if (
+          !current ||
+          !current.host.online ||
+          current.project.busy ||
+          current.project.deleteRequested
+        ) {
+          throw new Error("The selected workspace is unavailable.");
+        }
+        if (host.id !== hostId) {
+          if (current.project.isWorktree || !project.workspaceId || !project.projectId) {
+            throw new Error("Choose the main checkout to transfer this project.");
+          }
+          const imported = await federation.api.transfer({
+            sourceHostId: host.id,
+            sourcePath: project.path,
+            sourceWorkspaceId: project.workspaceId,
+            destinationHostId: hostId,
+            requestId: attempt.requestId,
+          });
+          if (!imported.workspacePath?.trim())
+            throw new Error("The import returned no workspace path.");
+          attempt.path = imported.workspacePath;
+        }
+      }
+      const workspacePath = attempt.path ?? project.path;
+      const firstPrompt = attempt.commandId
+        ? { ...submission, commandId: attempt.commandId }
+        : submission;
+      try {
+        if (hostId === LOCAL_WORKSPACE_HOST)
+          await submitLocal(workspacePath, firstPrompt, attempt.conversationId);
+        else
+          await federation.api.open(hostId, {
+            workspacePath,
+            firstPrompt,
+            conversationId: attempt.conversationId,
+          });
+      } catch (error) {
+        const commandId = attempt.commandId ?? attempt.conversationId.replace(/^conversation:/, "");
+        const rejected = RejectedFirstPrompt.fromAcknowledgement(error, commandId);
+        if (!rejected) throw error;
+        attempt.commandId = crypto.randomUUID();
+        throw rejected;
+      }
+    } finally {
+      sending = false;
+    }
+  };
+}

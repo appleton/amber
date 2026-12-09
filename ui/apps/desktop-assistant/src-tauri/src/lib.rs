@@ -59,16 +59,10 @@ pub fn run() {
             .plugin(window_state::plugin())
             .menu(settings::build_menu)
             .on_menu_event(|app, event| {
-                let emit_command = |event| {
-                    let target = app
-                        .webview_windows()
-                        .into_values()
-                        .find(|w| w.is_focused().unwrap_or(false) && remote::is_remote(w.label()));
-                    let label = target.as_ref().map(|w| w.label()).unwrap_or("main");
-                    app.emit_to(tauri::EventTarget::webview_window(label), event, ())
-                };
+                let emit_command =
+                    |event| app.emit_to(tauri::EventTarget::webview_window("main"), event, ());
                 if event.id() == remote::MENU_ID {
-                    if let Some(main) = app.get_webview_window("main") {
+                    if let Some(main) = app.get_window("main") {
                         let _ = main.unminimize();
                         let _ = main.set_focus();
                         let _ = app.emit_to("main", remote::OPEN_HOSTS_EVENT, ());
@@ -197,7 +191,10 @@ pub fn run() {
                 remote::ssh_setup::list_ssh_hosts,
                 remote::ssh_setup::start_remote_host_setup,
                 remote::ssh_setup::cancel_remote_host_setup,
-                remote::open_remote_server,
+                remote::open_remote_pane,
+                remote::set_remote_pane_bounds,
+                remote::close_remote_pane,
+                remote::ack_remote_workspace_target,
                 remote::project::project_host_call,
                 remote::take_remote_workspace_target,
                 remote::remove_remote_server,
@@ -322,6 +319,13 @@ pub fn run() {
             app_exit::install_quit_handler(app_handle);
             settings::apply_app_icon_variant_from_settings(app_handle);
         }
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Destroyed,
+            ..
+        } if label == "main" => {
+            app_handle.state::<remote::State>().retire_panes();
+        }
         tauri::RunEvent::ExitRequested { code, api, .. } => {
             app_exit::on_exit_requested(app_handle, code, api);
         }
@@ -348,7 +352,7 @@ pub fn run() {
             }
 
             if !forwarded_urls.is_empty() {
-                if let Some(window) = app_handle.get_webview_window("main") {
+                if let Some(window) = app_handle.get_window("main") {
                     let _ = window.unminimize();
                     let _ = window.set_focus();
                 }

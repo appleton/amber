@@ -919,6 +919,48 @@ describe("goals and suggestions", () => {
 });
 
 describe("first prompt and terminal events", () => {
+  it("acknowledges a routed draft on admission with the selected config and workspace", async () => {
+    const f = ownedSessionFixture();
+    f.methods.sendBlocks.mockImplementation(async (params) => {
+      f.append("sessionBound", f.binding);
+      f.append("turnStarted", { turnId: "turn" });
+      const seq = f.append("userMessage", {
+        turnId: "turn",
+        commandId: params.commandId,
+        messageId: params.commandId,
+        dispatch: "start",
+        text: params.text,
+        content: params.content,
+      });
+      return { commandId: params.commandId, seq };
+    });
+    const draft = f.repo.createSession("/imported", "codex", "a");
+    const content = [
+      textBlock("first"),
+      { type: "image" as const, data: "AA==", mimeType: "image/png" },
+    ];
+    const routed = {
+      commandId: "stable-command",
+      draftConfig: { selections: { fast: true, model: "large" }, modeId: "plan" },
+    };
+    try {
+      await expect(
+        draft.send("first", undefined, undefined, "/imported", content, routed),
+      ).resolves.toBe("a");
+      expect(f.methods.sendBlocks).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "first", content, cwd: "/imported", ...routed }),
+      );
+      expect(draft.isPrompting).toBe(true);
+      // A new surface can retry after the helper accepted the prompt but the ACK was lost.
+      await expect(
+        draft.send("first", undefined, undefined, "/imported", content, routed),
+      ).resolves.toBe("a");
+      expect(f.methods.sendBlocks).toHaveBeenCalledOnce();
+    } finally {
+      f.repo.dispose();
+    }
+  });
+
   it.each(["completed", "cancelled", "failed"] as const)(
     "announces binding once and emits completion only for a completed turn (%s)",
     async (status) => {

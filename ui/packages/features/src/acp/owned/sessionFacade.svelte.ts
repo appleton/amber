@@ -7,8 +7,10 @@ import type {
   ConversationUpdateQueueDispatchPolicy,
 } from "@camber/helperapi/schemas";
 import { failure, loading, success, waiting } from "@camber/lib/async-state";
+import { isEqual } from "lodash";
 import { SvelteMap } from "svelte/reactivity";
 import { handoffSnapshotEvent } from "../codexNotice";
+import { RejectedFirstPrompt } from "../components/hosts/firstPromptRouter";
 import { ACPError, normalizeACPError } from "../errors";
 import {
   applyDefaultConfigOptions,
@@ -762,18 +764,22 @@ export class OwnedChatSession implements PublicSession {
     newSessionMeta?: Record<string, unknown>,
     cwd = "",
     content = textPromptContent(text),
+    routed?: Parameters<PublicSession["send"]>[5],
   ): Promise<string | null> {
     if (this.closed || this.localDebug || this.model.readOnly || this.stream.error) return null;
     const draft = !this.sessionId;
     const displayContent = withoutHostContextBlocks(content);
     const failed = this.promptError;
-    const merging = this.mergeFailedPrompt && failed && !this.model.interrupted && !this.uncertain;
+    const merging =
+      !routed && this.mergeFailedPrompt && failed && !this.model.interrupted && !this.uncertain;
     this.mergeFailedPrompt = false;
     if (merging) {
       text = failed.prompt ? failed.prompt + "\n\n" + text : text;
       content = [...(failed.content ?? []), ...content];
     }
-    const cmd = this.command();
+    const cmd = routed
+      ? { conversationId: this.conversationId, commandId: routed.commandId }
+      : this.command();
     this.echoes = [
       ...(merging ? this.echoes : []),
       { eventKind: "user_message", messageId: cmd.commandId, content: displayContent },
@@ -787,6 +793,22 @@ export class OwnedChatSession implements PublicSession {
       this.model.promptSuggestion = null;
       try {
         await this.writable();
+        // A disconnected pane may have closed after admission but before its acknowledgement.
+        const prior =
+          routed &&
+          this.model.events.find(
+            (event): event is UserMessage =>
+              event.eventKind === "user_message" && event.messageId === cmd.commandId,
+          );
+        if (prior) {
+          this.echoes = this.echoes.filter((echo) => echo.messageId !== cmd.commandId);
+          if (!isEqual(withoutHostContextBlocks(prior.content), displayContent)) {
+            throw new Error(
+              "The original prompt was accepted. Open the destination conversation to send your edits.",
+            );
+          }
+          return this.conversationId;
+        }
         const first = draft
           ? await firstPrompt(
               this.services.agents,
@@ -821,14 +843,19 @@ export class OwnedChatSession implements PublicSession {
                 },
               }
             : {}),
+          ...(routed && { draftConfig: routed.draftConfig }),
         };
         this.setup = false;
         submitted = true;
-        await this.sendPrepared(args, first.content, true);
+        await this.sendPrepared(args, first.content, !routed);
         this.failedDraft = null;
         this.mergeFailedPrompt = !!this.model.promptError && !this.model.interrupted;
-        return draft ? this.sessionId : null;
+        return routed ? this.conversationId : draft ? this.sessionId : null;
       } catch (error) {
+        if (routed && ownedErrorReason(error) === "AGENT_REJECTED") {
+          this.echoes = this.echoes.filter((echo) => echo.messageId !== cmd.commandId);
+          throw new RejectedFirstPrompt(cmd.commandId, normalizeACPError(error).message);
+        }
         if (isAuthRequiredError(normalizeACPError(error))) {
           this.services.agents.markAuthRequired(this.agentServer);
           this.model.promptError = null;

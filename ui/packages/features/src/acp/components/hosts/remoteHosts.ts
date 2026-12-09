@@ -97,6 +97,7 @@ export interface RemoteHostSetupApi {
 }
 
 export interface RemoteWorkspaceTarget {
+  firstPrompt?: import("./firstPromptRouter").FirstPromptSubmission;
   workspacePath: string;
   conversationId?: string;
   newChat?: boolean;
@@ -123,8 +124,6 @@ export interface RemoteWorkspacesApi {
 export interface RemoteHostsApi {
   workspaces?: RemoteWorkspacesApi;
   list(): Promise<RemoteHost[]>;
-  /** Opens a window connected to the host. */
-  open(id: string): Promise<void>;
   /** Removes the saved profile and its device credential. */
   forget(id: string): Promise<void>;
   update(id: string, settings: RemoteHostSettings): Promise<RemoteHost>;

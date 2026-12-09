@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, Webview};
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use uuid::Uuid;
 
@@ -65,7 +65,7 @@ fn authorize(label: &str, method: &str) -> Result<(), Error> {
 
 #[tauri::command]
 pub async fn project_host_call(
-    window: WebviewWindow,
+    window: Webview,
     host_id: String,
     method: String,
     params: Value,
@@ -76,7 +76,7 @@ pub async fn project_host_call(
         return send_helper_request(app, &method, params).await;
     }
     let id = Uuid::parse_str(&host_id).map_err(|_| Error::transport("Invalid remote host ID"))?;
-    let sender = project_sender(app, id).await?;
+    let sender = project_sender(app, id, method == "camber/acpNav/list").await?;
     tokio::time::timeout(
         Duration::from_secs(210),
         bridge::call(sender, method, params, false),
@@ -85,7 +85,11 @@ pub async fn project_host_call(
     .map_err(|_| Error::transport("Project request timed out; outcome unknown"))?
 }
 
-async fn project_sender(app: &AppHandle, id: Uuid) -> Result<mpsc::Sender<bridge::Command>, Error> {
+async fn project_sender(
+    app: &AppHandle,
+    id: Uuid,
+    background: bool,
+) -> Result<mpsc::Sender<bridge::Command>, Error> {
     let registry = app.state::<State>();
     let slot = {
         let _lock = registry.lifecycle.lock().await;
@@ -103,11 +107,16 @@ async fn project_sender(app: &AppHandle, id: Uuid) -> Result<mpsc::Sender<bridge
         }
     }
     *cached = None;
+    let token = if background {
+        profiles::get_noninteractive(&profile)?
+    } else {
+        profiles::get(&profile)?
+    };
     let (client, tunnel) = registry.connection(&profile).await?;
     if tunnel.is_some() {
         client.check_unauthenticated().await?;
     }
-    let cookie = client.session(&profiles::get(&profile)?).await?;
+    let cookie = client.session(&token).await?;
     let (ws, capability) = client.connect(&cookie).await?;
     let store = capability["storeId"]
         .as_str()

@@ -136,8 +136,8 @@
     federation?: {
       projects: FederatedProject[];
       projectLinks?: FederatedWorkspaces;
-      requestNewConversation: (path?: string) => boolean;
       chooseWorkspace: (workspace: HostedWorkspace) => void;
+      activeRemote?: { hostId: string; conversationId: string };
       openConversation: (workspace: HostedWorkspace, conversationId: string) => Promise<void>;
     };
     onNewChat?: () => string | null | void | Promise<string | null | void>;
@@ -854,10 +854,6 @@
   async function handleNewSession(cwd?: string, event?: Event): Promise<string | null> {
     projectsSectionCollapsed = false;
     return await sidebar.newConversation(cwd, event);
-  }
-
-  function requestNewSession(cwd?: string, event?: Event) {
-    if (!federation?.requestNewConversation(cwd)) return handleNewSession(cwd, event);
   }
 
   function remoteWorkspacesFor(project: FederatedProject) {
@@ -1655,7 +1651,7 @@
         accelerator: nativeMenuAccelerator("newConversation"),
         disabled: sidebar.isLoading,
         callback: async () => {
-          await requestNewSession(project.path);
+          await handleNewSession(project.path);
         },
       },
       {
@@ -1771,7 +1767,7 @@
         accelerator: nativeMenuAccelerator("newConversation"),
         disabled: sidebar.isLoading || blocked,
         callback: async () => {
-          await requestNewSession(worktree.path);
+          await handleNewSession(worktree.path);
         },
       },
     ];
@@ -1970,7 +1966,7 @@
     onToggleProjectCollapsed={toggleProjectCollapsed}
     onToggleSessionsExpanded={toggleSessionsExpanded}
     onAddWorktree={handleAddWorktree}
-    onNewConversation={requestNewSession}
+    onNewConversation={handleNewSession}
     remoteWorkspaces={remoteRows}
     {projectLinkControl}
     {nestedCheckout}
@@ -2065,7 +2061,7 @@
             : undefined}
           disabled={isLoading}
           onclick={() => {
-            void requestNewSession();
+            void handleNewSession();
           }}
         />
 
@@ -2410,6 +2406,7 @@
                                 {#if federation}
                                   <RemoteProjectWorkspaces
                                     workspaces={remoteWorkspaces}
+                                    activeRemote={federation.activeRemote}
                                     onNewConversation={federation.chooseWorkspace}
                                     onOpenConversation={federation.openConversation}
                                   />
@@ -2523,6 +2520,7 @@
                               {/if}
                               <RemoteProjectWorkspaces
                                 workspaces={group.workspaces}
+                                activeRemote={federation.activeRemote}
                                 onNewConversation={federation.chooseWorkspace}
                                 onOpenConversation={federation.openConversation}
                               />

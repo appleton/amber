@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { FederatedComposer } from "../hosts/FederatedWorkspaces.svelte";
   import { appState, resolveSessionCwd } from "../../hostAdapter";
   import { toolActivityFrom } from "../SessionEventsState.svelte";
   import Prompt from "./Prompt.svelte";
@@ -37,6 +38,7 @@
   import { getKeybindingService } from "../../../keybindings";
   import AcpAuthRequiredPanel from "../AuthRequiredPanel.svelte";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
+  import FederatedConversationPickers from "../hosts/FederatedConversationPickers.svelte";
   import AcpEmptyStateProjectSelector from "./EmptyStateProjectSelector.svelte";
   import AcpAddProjectDropzone from "./AddProjectDropzone.svelte";
   import AcpSetupAgentDropzone from "./SetupAgentDropzone.svelte";
@@ -91,7 +93,7 @@
   interface Props {
     /** Affordances the host surface supplies around the pane; see ChatPaneChrome. */
     chrome?: ChatPaneChrome;
-    onChooseConversationWorkspace?: () => void;
+    workspaceComposer?: FederatedComposer;
     onNewConversation: (cwd?: string) => string | null | void | Promise<string | null | void>;
     onAddProject: () => Promise<void> | void;
     onShowAgentSettings: () => void;
@@ -112,7 +114,7 @@
   let {
     chrome,
     onNewConversation,
-    onChooseConversationWorkspace,
+    workspaceComposer,
     onAddProject,
     onShowAgentSettings,
     editorSurface = false,
@@ -476,6 +478,14 @@
   );
   let promptDraftKey = $derived(
     chatSession.conversationId ?? activeConversationId ?? `new:${currentConversationCwd}`,
+  );
+  let workspaceUnavailableFor = $state<string | null>(null);
+  const draftId = $derived(chatSession.pendingConversationId);
+  const workspaceTarget = $derived(
+    draftId ? workspaceComposer?.federation.draftTargets.get(draftId) : undefined,
+  );
+  const showWorkspacePickers = $derived(
+    !!workspaceComposer && !!draftId && chatSession.canChangeAgent,
   );
   // A conversation whose history the agent could not restore is empty but is
   // not new: it keeps the ordinary conversation layout, with the notice in
@@ -1274,7 +1284,9 @@
   let remoteDisconnected = $derived(Boolean($appState.environment.isRemote && acp.disconnected));
 
   function onSubmit() {
-    if (isNewConversation) centerNewConversationComposer = false;
+    // A routed submission opens its conversation on the destination. The
+    // source pane still holds an empty draft when the user comes back.
+    if (isNewConversation && !workspaceTarget) centerNewConversationComposer = false;
     scrollManager?.scrollToBottom();
   }
 
@@ -2039,11 +2051,31 @@
                   data-testid="empty-state-container"
                 >
                   <span class="text-psx-foreground-secondary shrink-0 text-xl leading-tight">
-                    {showHeaderProjectSelector
+                    {showHeaderProjectSelector && !showWorkspacePickers
                       ? "Start a new conversation in"
                       : "Start a new conversation"}
                   </span>
-                  {#if showHeaderProjectSelector}
+                  {#if showWorkspacePickers && workspaceComposer && draftId}
+                    {#key draftId}
+                      {@const id = draftId}
+                      {@const federation = workspaceComposer.federation}
+                      <FederatedConversationPickers
+                        {federation}
+                        cwd={chatSession.pendingSessionCwd ?? ""}
+                        isChat={chatSession.isChat}
+                        initialTarget={federation.draftTargets.get(id)}
+                        {onAddProject}
+                        onLocalProject={(path) => chatSession.selectPendingProject(path)}
+                        onLocalChat={() => chatSession.selectPendingChat()}
+                        onPendingTarget={(target) => {
+                          if (target) federation.draftTargets.set(id, target);
+                          else federation.draftTargets.delete(id);
+                        }}
+                        onUnavailable={(unavailable) =>
+                          (workspaceUnavailableFor = unavailable ? id : null)}
+                      />
+                    {/key}
+                  {:else if showHeaderProjectSelector}
                     <div class="flex min-w-0 translate-y-px">
                       <AcpEmptyStateProjectSelector
                         emptyStateDesktop
@@ -2087,16 +2119,6 @@
                     <AcpPromptConfigControls underlineLabel placement="bottom" />
                   </div>
                 </div>
-              {/if}
-              {#if onChooseConversationWorkspace}
-                <button
-                  type="button"
-                  class="text-psx-foreground-secondary hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus mx-auto flex cursor-default items-center gap-1.5 rounded-md px-2 py-1 text-sm focus-visible:outline-2"
-                  onclick={onChooseConversationWorkspace}
-                >
-                  <Icon name="globe" size={14} />
-                  Choose workspace and host…
-                </button>
               {/if}
               {#if showLaunchChatActions}
                 <div class="mx-auto flex w-full max-w-lg flex-row items-stretch gap-3">
@@ -2312,6 +2334,14 @@
                     draftKey={promptDraftKey}
                     showConfigControls={!shouldCenterComposer}
                     {onSubmit}
+                    onRouteFirstSubmit={workspaceTarget && draftId && workspaceComposer
+                      ? (submission) =>
+                          workspaceComposer!.federation.submitDraft(
+                            draftId!,
+                            submission,
+                            workspaceComposer!.submitLocal,
+                          )
+                      : undefined}
                     {onInterrupt}
                     onNewConversation={editorSurface
                       ? () => {
@@ -2320,7 +2350,8 @@
                       : undefined}
                     onConfigureAgents={onShowAgentSettings}
                     disabled={noAuthenticatedAgentAvailable || chatSession.isReadOnly}
-                    submitDisabled={remoteDisconnected ||
+                    submitDisabled={(!!draftId && workspaceUnavailableFor === draftId) ||
+                      remoteDisconnected ||
                       isSessionSetupPending ||
                       hasPendingElicitation ||
                       noAuthenticatedAgentAvailable ||

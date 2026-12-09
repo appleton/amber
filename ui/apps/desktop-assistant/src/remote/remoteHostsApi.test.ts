@@ -125,6 +125,40 @@ describe("host project transfers", () => {
     ]);
   });
 
+  it.each([
+    ["local", "remote"],
+    ["remote", "local"],
+  ])(
+    "imports a missing project from %s on %s with a full bundle",
+    async (sourceHostId, destinationHostId) => {
+      const rpc = vi.mocked(invoke);
+      rpc
+        .mockResolvedValueOnce({ projects: [checkout] })
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(descriptor)
+        .mockResolvedValueOnce({ data: "YWJj" })
+        .mockResolvedValueOnce({ nextOffset: 3 })
+        .mockResolvedValueOnce({ path: "/new/checkout" });
+      await expect(
+        workspaces.transfer({
+          sourceHostId,
+          destinationHostId,
+          sourcePath: checkout.path,
+          requestId,
+        }),
+      ).resolves.toEqual({ workspacePath: "/new/checkout" });
+      expect(rpc.mock.calls[2][1]).toMatchObject({
+        hostId: sourceHostId,
+        params: { baseCommit: undefined },
+      });
+      expect(rpc.mock.calls[5][1]).toMatchObject({
+        hostId: destinationHostId,
+        method: "camber/acpNav/importWorkspace",
+        params: { ...descriptor, requestId },
+      });
+    },
+  );
+
   it("stops before copying when the exported commit differs from the preview", async () => {
     vi.mocked(invoke)
       .mockResolvedValueOnce({ projects: [checkout] })

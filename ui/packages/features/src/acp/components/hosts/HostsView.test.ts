@@ -18,7 +18,6 @@ const saved: RemoteHost = {
 function fakeApi(hosts: RemoteHost[] = [saved]) {
   return {
     list: vi.fn(async () => hosts),
-    open: vi.fn(async () => {}),
     forget: vi.fn(async () => {}),
     update: vi.fn(async (id: string, settings) => ({ ...saved, id, ...settings })),
     setup: fakeSetup().setup,
@@ -93,26 +92,34 @@ describe("HostsView", () => {
     expect(
       within(screen.getByRole("list", { name: "Remote hosts" })).getAllByRole("listitem"),
     ).toHaveLength(2);
-    // Open/Forget live behind the panel now, not on it.
-    expect(screen.queryByRole("button", { name: /^Open/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Connect/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Forget/ })).toBeNull();
   });
 
-  it("connects to a host from its card", async () => {
-    const api = fakeApi();
-    render(HostsView, { api });
-    await fireEvent.click(await screen.findByRole("button", { name: `Connect to ${saved.name}` }));
-    expect(api.open).toHaveBeenCalledExactlyOnceWith(saved.id);
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
+  it("updates enrolled host status as the background catalog changes", async () => {
+    const other = { ...saved, id: "other", name: "Other Mac" };
+    const { rerender } = render(HostsView, { api: fakeApi([saved, other]), catalogs: [] });
+    const firstRow = (await screen.findByRole("button", { name: "Edit Build Mac" })).closest("li")!;
+    const secondRow = screen.getByRole("button", { name: "Edit Other Mac" }).closest("li")!;
+    expect(within(firstRow).getByText("Checking…")).toBeTruthy();
 
-  it("shows a failed connection on the host's card", async () => {
-    const api = fakeApi();
-    api.open.mockRejectedValueOnce("SSH tunnel could not start");
-    render(HostsView, { api });
-    await fireEvent.click(await screen.findByRole("button", { name: `Connect to ${saved.name}` }));
-    expect(await screen.findByText("SSH tunnel could not start")).toBeTruthy();
-    expect(screen.getByRole("button", { name: `Connect to ${saved.name}` })).toBeEnabled();
+    await rerender({
+      catalogs: [
+        { host: other, online: true },
+        { host: saved, online: false },
+      ],
+    });
+    expect(within(firstRow).getByText("Offline")).toBeTruthy();
+    expect(within(secondRow).getByText("Online")).toBeTruthy();
+
+    await rerender({
+      catalogs: [
+        { host: saved, online: true },
+        { host: other, online: false },
+      ],
+    });
+    expect(within(firstRow).getByText("Online")).toBeTruthy();
+    expect(within(secondRow).getByText("Offline")).toBeTruthy();
   });
 
   it("shows an empty state when no hosts are enrolled", async () => {
@@ -540,29 +547,25 @@ describe("HostsView", () => {
       expect(screen.getAllByText("Pending")).toHaveLength(9);
     });
 
-    it.each(["Open", "Done"])(
-      "refreshes the hosts list when setup finishes and closes with %s",
-      async (action) => {
-        const { setup, emit, unsubscribe } = fakeSetup();
-        const api = fakeApi([]);
-        render(HostsView, { api: { ...api, setup } });
-        await startWizard();
-        api.list.mockResolvedValue([saved]);
-        emit({ setupId: "first", kind: "finished", host: saved });
-        expect(await screen.findByRole("heading", { name: "Build Mac is ready" })).toBeTruthy();
-        expect(screen.getByRole("button", { name: "Open" })).toBeTruthy();
-        expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
-        await fireEvent.click(screen.getByRole("button", { name: action }));
-        await waitFor(() =>
-          expect(screen.queryByRole("dialog", { name: "Add Remote Host" })).toBeNull(),
-        );
-        expect(hostRow(saved.name)).toBeTruthy();
-        expect(unsubscribe).toHaveBeenCalledOnce();
-        expect(setup.cancel).not.toHaveBeenCalled();
-        if (action === "Open") expect(api.open).toHaveBeenCalledExactlyOnceWith(saved.id);
-        else expect(api.open).not.toHaveBeenCalled();
-      },
-    );
+    it("refreshes the hosts and background catalog when setup finishes", async () => {
+      const { setup, emit, unsubscribe } = fakeSetup();
+      const api = fakeApi([]);
+      const onProfilesChange = vi.fn();
+      render(HostsView, { api: { ...api, setup }, onProfilesChange });
+      await startWizard();
+      api.list.mockResolvedValue([saved]);
+      emit({ setupId: "first", kind: "finished", host: saved });
+      expect(await screen.findByRole("heading", { name: "Build Mac is ready" })).toBeTruthy();
+      expect(onProfilesChange).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
+      await fireEvent.click(screen.getByRole("button", { name: "Done" }));
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Add Remote Host" })).toBeNull(),
+      );
+      expect(hostRow(saved.name)).toBeTruthy();
+      expect(unsubscribe).toHaveBeenCalledOnce();
+      expect(setup.cancel).not.toHaveBeenCalled();
+    });
 
     async function requestClose(action: string) {
       if (action === "Escape") await fireEvent.keyDown(window, { key: "Escape" });

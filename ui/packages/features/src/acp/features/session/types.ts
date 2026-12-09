@@ -96,6 +96,10 @@ export type ACPSessionSendArgs = [
   newSessionMeta?: Record<string, unknown>,
   cwd?: string,
   content?: ContentBlock[],
+  routed?: {
+    commandId: string;
+    draftConfig: import("@camber/helperapi/schemas").ConversationDraftConfig;
+  },
 ];
 
 export interface ACPSessionLoadState {

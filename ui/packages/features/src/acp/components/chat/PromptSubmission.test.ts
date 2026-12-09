@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => {
     canChangeAgent: false,
     canEnqueuePrompt: false,
     canSteerPrompt: false,
-    configOptions: [],
+    configOptions: [] as { id: string; currentValue: string | boolean }[],
     conversationId: "conversation-1",
     ensureDraftPersisted: vi.fn(),
     isChat: false,
@@ -37,7 +37,9 @@ const mocks = vi.hoisted(() => {
     chatSession,
     context: {
       activeFiles: [],
-      asPromptContentBlocks: vi.fn(() => []),
+      asPromptContentBlocks: vi.fn<() => import("@agentclientprotocol/sdk").ContentBlock[]>(
+        () => [],
+      ),
       reset: vi.fn(),
     },
     conversations: {
@@ -79,6 +81,7 @@ describe("ACP Prompt submission", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     vi.clearAllMocks();
     mocks.chatSession.activeAgentServer = "poolside";
+    mocks.chatSession.configOptions = [];
     mocks.chatSession.isChat = false;
     mocks.chatSession.canEnqueuePrompt = false;
     mocks.chatSession.canSteerPrompt = false;
@@ -152,6 +155,47 @@ describe("ACP Prompt submission", () => {
       "conversation-1",
       false,
     );
+  });
+
+  it("retains a routed draft through failure and suppresses concurrent local and remote sends", async () => {
+    mocks.chatSession.configOptions = [{ id: "fast", currentValue: true }];
+    const context = {
+      type: "resource" as const,
+      resource: { uri: "file:///source.ts", text: "const source = 1" },
+    };
+    mocks.context.asPromptContentBlocks.mockReturnValueOnce([context]);
+    let fail!: (reason: Error) => void;
+    const route = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_, reject) => {
+            fail = reject;
+          }),
+      )
+      .mockResolvedValue(undefined);
+    render(Prompt, { props: { draftKey: "route-retry", onRouteFirstSubmit: route } });
+    const input = screen.getByTestId("prompt-input");
+    await fireEvent.input(input, { target: { value: "Keep my draft" } });
+    const submit = screen.getByRole("button", { name: "Submit" });
+    await fireEvent.click(submit);
+    await fireEvent.click(submit);
+    expect(route).toHaveBeenCalledExactlyOnceWith({
+      text: "Keep my draft",
+      agentServer: "poolside",
+      config: { fast: true },
+      content: [{ type: "text", text: "Keep my draft" }, context],
+      mode: undefined,
+    });
+    fail(new Error("Remote host unavailable"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(input).toHaveValue("Keep my draft");
+    expect(mocks.context.reset).not.toHaveBeenCalled();
+    await fireEvent.click(submit);
+    expect(route).toHaveBeenCalledTimes(2);
+    expect(input).toHaveValue("");
+    expect(mocks.context.reset).toHaveBeenCalledOnce();
+    expect(mocks.chatSession.send).not.toHaveBeenCalled();
   });
 
   it("enables native prompt suggestions for an aliased Claude agent", async () => {

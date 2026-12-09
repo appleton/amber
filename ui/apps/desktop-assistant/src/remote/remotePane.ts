@@ -1,0 +1,107 @@
+import type { RemoteWorkspaceTarget } from "@camber/features/acp";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { tick } from "svelte";
+import { setRemoteWorkspaceOpener } from "./workspacePromptSurface";
+
+export async function takeRemoteWorkspaceTarget() {
+  const target = await invoke<RemoteWorkspaceTarget | null>("take_remote_workspace_target");
+  if (!target) return null;
+  return {
+    ...target,
+    acknowledge: (error?: string) => invoke<void>("ack_remote_workspace_target", { error }),
+  };
+}
+
+export function installRemotePane() {
+  let closeCurrent: (() => void) | undefined;
+  let pending = Promise.resolve();
+  // Order creation and destruction even if the user changes selection while
+  // SSH is still connecting. Acceptance runs independently of this queue.
+  function enqueue(operation: () => Promise<void>) {
+    const result = pending.then(operation);
+    pending = result.catch(() => {});
+    return result;
+  }
+
+  const hide = () => closeCurrent?.();
+  window.addEventListener("camber:hide-remote-pane", hide);
+  const unregister = setRemoteWorkspaceOpener(async (id, target) => {
+    closeCurrent?.();
+    const address = { id, paneId: crypto.randomUUID() };
+    let stopObserving = () => {};
+    let closed = false;
+    let fail!: (reason: Error) => void;
+    const acknowledgement = new Channel<string | null>();
+    const accepted = new Promise<void>((resolve, reject) => {
+      fail = reject;
+      acknowledgement.onmessage = (error) =>
+        error === null ? resolve() : reject(new Error(error));
+    });
+    // Navigation can cancel during the Svelte mount tick.
+    void accepted.catch(() => {});
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      closeCurrent = undefined;
+      stopObserving();
+      fail(new Error("The remote conversation pane closed."));
+      void enqueue(() => invoke("close_remote_pane", address)).catch(console.error);
+    };
+    closeCurrent = close;
+    try {
+      window.dispatchEvent(
+        new CustomEvent("camber:show-remote-pane", { detail: { hostId: id, target } }),
+      );
+      await tick();
+      if (closed) throw new Error("Remote navigation cancelled.");
+      const pane = document.querySelector<HTMLElement>("[data-remote-conversation-pane]");
+      if (!pane) throw new Error("The remote conversation pane is unavailable.");
+      const measure = () => {
+        const { x, y, width, height } = pane.getBoundingClientRect();
+        return { x, y, width, height };
+      };
+      let bounds = measure();
+      const resize = new ResizeObserver(() => {
+        if (closed) return;
+        const next = measure();
+        if (
+          next.x === bounds.x &&
+          next.y === bounds.y &&
+          next.width === bounds.width &&
+          next.height === bounds.height
+        )
+          return;
+        bounds = next;
+        void enqueue(async () => {
+          if (!closed) await invoke("set_remote_pane_bounds", { ...address, bounds });
+        }).catch((error) => {
+          if (!closed) window.dispatchEvent(new Event("camber:hide-remote-pane"));
+          console.error(error);
+        });
+      });
+      resize.observe(pane);
+      resize.observe(document.documentElement);
+      const removal = new MutationObserver(() => {
+        if (!pane.isConnected) close();
+      });
+      removal.observe(document.body, { childList: true, subtree: true });
+      stopObserving = () => {
+        resize.disconnect();
+        removal.disconnect();
+      };
+      const created = enqueue(async () => {
+        if (!closed)
+          await invoke("open_remote_pane", { ...address, target, bounds, acknowledgement });
+      });
+      await Promise.all([created, accepted]);
+    } catch (error) {
+      if (!closed) window.dispatchEvent(new Event("camber:hide-remote-pane"));
+      throw error instanceof Error ? error : new Error(String(error));
+    }
+  });
+  return () => {
+    unregister();
+    hide();
+    window.removeEventListener("camber:hide-remote-pane", hide);
+  };
+}

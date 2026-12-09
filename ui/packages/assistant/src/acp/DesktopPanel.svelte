@@ -10,9 +10,8 @@
     DesktopProjectSettingsView,
     DesktopSettingsView,
     DesktopSideBar,
-    FederatedNewConversation,
     FederatedWorkspaces,
-    LOCAL_WORKSPACE_HOST,
+    newConversationID,
     type HostedWorkspace,
     DesktopSplitsCache,
     getCurrentAssistantTerminalRepo,
@@ -28,6 +27,8 @@
     type DesktopFileViewerPanelProps,
     type DesktopNewTabAvailability,
     type RemoteHostsApi,
+    type RemoteWorkspaceTarget,
+    extractErrorMessage,
   } from "@camber/features/acp";
   import { onDestroy, onMount, untrack, type Component } from "svelte";
 
@@ -78,13 +79,16 @@
     ...runtimeProps
   }: Props = $props();
 
+  let remotePane = $state<DesktopNavigationEntry["remote"]>();
   const core = new CoreRuntime({ target: "desktop", ...runtimeProps });
   core.initialize();
   $effect(() => onConversationActivityChange?.(core.acpRepo.hasActiveConversations));
   const desktop = new DesktopRuntime(core, {
     tauriDragDropSubscriber,
-    onNavigationChange: scheduleDesktopNavigationRecord,
-    onNewConversationShortcut: newConversationFromChrome,
+    onNavigationChange: () => {
+      remotePane = undefined;
+      scheduleDesktopNavigationRecord();
+    },
     takeInitialWorkspaceTarget: untrack(() => takeInitialWorkspaceTarget),
   });
   desktop.initialize();
@@ -99,32 +103,11 @@
   );
   $effect(() => federation?.start());
 
-  const canChooseWorkspace = $derived(
-    !!federation?.catalogs.length && federation.projects.length > 0,
-  );
-  let workspaceChoice = $state<{ projectKey?: string; workspaceKey?: string }>();
-
-  function requestNewConversation(path?: string): boolean {
-    if (!federation || !canChooseWorkspace) return false;
-    const cwd = path ?? desktop.activeSession?.cwd;
-    const group = federation.projects.find(({ workspaces }) =>
-      workspaces.some(
-        ({ host, project }) => host.id === LOCAL_WORKSPACE_HOST && project.path === cwd,
-      ),
-    );
-    const workspace = group?.workspaces.find(
-      ({ host, project }) => host.id === LOCAL_WORKSPACE_HOST && project.path === cwd,
-    );
-    if (path && !workspace) return false;
-    workspaceChoice = { projectKey: path ? group?.key : undefined, workspaceKey: workspace?.key };
-    return true;
-  }
-
-  function chooseWorkspace(workspace: HostedWorkspace) {
-    const project = federation?.projects.find(({ workspaces }) =>
-      workspaces.some(({ key }) => key === workspace.key),
-    );
-    if (project) workspaceChoice = { projectKey: project.key, workspaceKey: workspace.key };
+  async function chooseWorkspace(workspace: HostedWorkspace) {
+    if (!federation) return;
+    const id = newConversationID();
+    federation.draftTargets.set(id, { hostId: workspace.host.id, workspace });
+    if (!(await desktop.createHostedDraft(id))) federation.draftTargets.delete(id);
   }
 
   async function openRemoteConversation(workspace: HostedWorkspace, conversationId: string) {
@@ -134,20 +117,24 @@
     });
   }
 
-  function newConversationFromChrome() {
-    if (!requestNewConversation()) void desktop.handleNewConversation();
+  function showRemotePane(event: Event) {
+    if (!federation) return;
+    const { hostId, target } = (
+      event as CustomEvent<{ hostId: string; target: RemoteWorkspaceTarget }>
+    ).detail;
+    if (!target?.conversationId) return;
+    desktop.showChat();
+    remotePane = {
+      hostId,
+      workspacePath: target.workspacePath,
+      conversationId: target.conversationId,
+    };
+    scheduleDesktopNavigationRecord();
   }
 
-  async function openLocalWorkspace(path: string, imported: boolean) {
-    const projectRepo = core.acpProjectRepo;
-    if (imported) await projectRepo.refresh({ showLoading: false });
-    const workspace = projectRepo.projects.find((project) => project.path === path);
-    if (workspace?.collapsed) {
-      // Keep the newly created draft visible, even when opened from the composer.
-      await projectRepo.setProjectCollapsed(path, false).catch(() => {});
-    }
-    const conversationId = await desktop.handleNewConversation(path);
-    if (!conversationId) throw new Error("Could not start a conversation on This Mac.");
+  function hideRemotePane() {
+    remotePane = undefined;
+    scheduleDesktopNavigationRecord();
   }
 
   // Optional startup-diagnostics hooks installed by the desktop host (see
@@ -201,7 +188,8 @@
       view: desktop.view,
       projectSettingsPath: desktop.projectSettingsPath,
       conversationId: desktop.activeConversationId,
-      split,
+      split: remotePane ? undefined : split,
+      remote: remotePane,
     };
   }
 
@@ -233,7 +221,18 @@
 
   function applyDesktopNavigation(entry: DesktopNavigationEntry | undefined) {
     if (!entry) return;
+    remotePane = undefined;
     desktop.restoreNavigation(entry);
+    if (entry.remote && federation) {
+      const { hostId, workspacePath, conversationId } = entry.remote;
+      void federation.api.open(hostId, { workspacePath, conversationId }).catch((error) => {
+        desktop.workspaceTargetError = extractErrorMessage(
+          error,
+          "Could not open the remote conversation.",
+        );
+      });
+      return;
+    }
     activeSplitNavigation = entry.split;
     splitNavigationRequest = entry.split
       ? { location: entry.split, token: ++splitNavigationRequestToken }
@@ -291,6 +290,8 @@
   }
 
   $effect(() => {
+    window.addEventListener("camber:show-remote-pane", showRemotePane);
+    window.addEventListener("camber:hide-remote-pane", hideRemotePane);
     window.addEventListener(DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT, handleDesktopConfirmWindowClose);
     window.addEventListener(DESKTOP_NEW_CONVERSATION_EVENT, handleNewConversationEvent);
     window.addEventListener(DESKTOP_NEW_PROJECT_EVENT, handleNewProjectEvent);
@@ -303,6 +304,8 @@
     window.addEventListener(DESKTOP_NAVIGATE_FORWARD_EVENT, handleNavigateForward);
 
     return () => {
+      window.removeEventListener("camber:show-remote-pane", showRemotePane);
+      window.removeEventListener("camber:hide-remote-pane", hideRemotePane);
       window.removeEventListener(
         DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT,
         handleDesktopConfirmWindowClose,
@@ -354,7 +357,7 @@
 
   function handleNewConversationEvent(event: Event) {
     if (!desktop.isDesktop) return;
-    newConversationFromChrome();
+    void desktop.handleNewConversation();
     event.preventDefault();
   }
 
@@ -501,23 +504,6 @@
 <svelte:window onmousemove={handleResizeMouseMove} onmouseup={handleResizeMouseUp} />
 
 <RuntimeProviders runtime={core}>
-  {#if federation && workspaceChoice}
-    <FederatedNewConversation
-      projects={federation.projects.filter(
-        (project) => !workspaceChoice?.projectKey || project.key === workspaceChoice.projectKey,
-      )}
-      remoteHosts={federation.catalogs.map(({ host, online }) => ({
-        id: host.id,
-        name: host.name,
-        online,
-      }))}
-      api={federation.api}
-      preferredWorkspace={workspaceChoice.workspaceKey}
-      onOpenLocal={openLocalWorkspace}
-      onTransferred={(id) => void federation?.refreshCatalog(id, { force: true })}
-      onClose={() => (workspaceChoice = undefined)}
-    />
-  {/if}
   <!--
     NOTE: the `desktop.isDesktop` (assistantHost === "desktop") branches below are surprising in a
     file named DesktopPanel. This panel is meant for Desktop only, but the Visual Studio extension
@@ -545,7 +531,7 @@
       class={["flex h-screen min-w-0", desktop.isDesktop ? "desktop-app-surface bg-psx-panel" : ""]}
     >
       <!-- VS borrows this panel: desktop sidebar chrome vs the IDE sidebar (temporary; see note above) -->
-      {#if desktop.isDesktop}
+      {#if desktop.isDesktop && !takeInitialWorkspaceTarget}
         <DesktopSideBar
           collapsed={desktop.sidebarCollapsed}
           currentView={desktop.view}
@@ -575,8 +561,8 @@
           federation={federation && {
             projects: federation.projects,
             projectLinks: federation,
-            requestNewConversation,
             chooseWorkspace,
+            activeRemote: remotePane,
             openConversation: openRemoteConversation,
           }}
           onShowSettings={desktop.showSettings}
@@ -590,12 +576,12 @@
           onShowRemote={desktop.showRemote}
           onShowProjectSettings={desktop.showProjectSettings}
           onShowChat={desktop.showChat}
-          activeConversationId={desktop.activeConversationId}
+          activeConversationId={remotePane ? null : desktop.activeConversationId}
           activeSession={desktop.activeSession}
           newTabAvailability={desktopNewTabAvailability}
           onActiveConversationIdChange={desktop.handleActiveConversationIdChange}
         />
-      {:else}
+      {:else if !desktop.isDesktop}
         <IDESideBar
           collapsed={desktop.sidebarCollapsed}
           showCollapsedActions={desktop.isBlockingSessionLoading}
@@ -629,6 +615,7 @@
       {:else if desktop.view === "hosts" && desktop.isDesktop && remoteHosts}
         <AcpHostsView
           api={remoteHosts}
+          catalogs={federation?.catalogs}
           sidebarCollapsed={desktop.sidebarCollapsed}
           onProfilesChange={federation?.profilesChanged}
         />
@@ -646,45 +633,64 @@
           />
         </div>
       {:else if desktop.isDesktop}
-        <AcpDesktopSplitsPane
-          layoutKey={desktop.desktopChatLayoutKey}
-          splitsCache={desktopSplitsCache}
-          terminalWorktreePath={desktop.terminalWorktreePath}
-          sidebarCollapsed={desktop.sidebarCollapsed}
-          desktopSidebarWidth={desktop.desktopSidebarWidth}
-          rightSidebarVisible={desktop.desktopRightSidebarVisible}
-          rightSidebarWidth={desktop.desktopRightSidebarWidth}
-          rightSidebarMinWidth={desktop.DESKTOP_RIGHT_SIDEBAR_MIN_WIDTH}
-          rightSidebarMaxWidth={desktop.DESKTOP_RIGHT_SIDEBAR_MAX_WIDTH}
-          rightSidebarResizing={desktop.desktopRightSidebarResizing}
-          bottomPanelVisible={desktop.desktopBottomPanelVisible}
-          bottomPanelHeight={desktop.desktopBottomPanelHeight}
-          bottomPanelMinHeight={desktop.DESKTOP_BOTTOM_PANEL_MIN_HEIGHT}
-          bottomPanelMaxHeight={desktop.DESKTOP_BOTTOM_PANEL_MAX_HEIGHT}
-          bottomPanelResizing={desktop.desktopBottomPanelResizing}
-          {desktopFileViewerPanel}
-          activeConversationId={desktop.activeConversationId}
-          onActiveConversationIdChange={desktop.handleActiveConversationIdChange}
-          onNewTabAvailabilityChange={handleDesktopNewTabAvailabilityChange}
-          navigationRequest={splitNavigationRequest}
-          onNavigationChange={handleSplitNavigationChange}
-          onExpandSidebar={desktop.expandSidebar}
-          onRightSidebarVisibleChange={desktop.setDesktopRightSidebarVisible}
-          onRightSidebarResizeStart={desktop.startDesktopRightSidebarResize}
-          onRightSidebarWidthChange={desktop.setDesktopRightSidebarWidth}
-          onBottomPanelVisibleChange={desktop.setDesktopBottomPanelVisible}
-          onBottomPanelResizeStart={desktop.startDesktopBottomPanelResize}
-          onBottomPanelHeightChange={desktop.setDesktopBottomPanelHeight}
-          onNewConversation={desktop.handleNewConversation}
-          onChooseConversationWorkspace={canChooseWorkspace ? requestNewConversation : undefined}
-          onAddProject={desktop.handleAddProject}
-          onShowAgentSettings={desktop.showAgents}
-        >
-          {#snippet promptBanners()}
-            <AssistantConfigErrorBanner />
-            <ACPAgentUpdateBanner />
-          {/snippet}
-        </AcpDesktopSplitsPane>
+        <div class="relative flex min-w-0 flex-1">
+          {#if remotePane}
+            <div
+              data-remote-conversation-pane
+              role="region"
+              aria-label="Remote conversation"
+              class="absolute inset-0 z-10 bg-psx-panel"
+            ></div>
+          {/if}
+          <div
+            class="flex min-w-0 flex-1"
+            inert={!!remotePane}
+            aria-hidden={remotePane ? "true" : undefined}
+          >
+            <AcpDesktopSplitsPane
+              layoutKey={desktop.desktopChatLayoutKey}
+              splitsCache={desktopSplitsCache}
+              terminalWorktreePath={desktop.terminalWorktreePath}
+              sidebarCollapsed={desktop.sidebarCollapsed}
+              desktopSidebarWidth={desktop.desktopSidebarWidth}
+              rightSidebarVisible={desktop.desktopRightSidebarVisible}
+              rightSidebarWidth={desktop.desktopRightSidebarWidth}
+              rightSidebarMinWidth={desktop.DESKTOP_RIGHT_SIDEBAR_MIN_WIDTH}
+              rightSidebarMaxWidth={desktop.DESKTOP_RIGHT_SIDEBAR_MAX_WIDTH}
+              rightSidebarResizing={desktop.desktopRightSidebarResizing}
+              bottomPanelVisible={desktop.desktopBottomPanelVisible}
+              bottomPanelHeight={desktop.desktopBottomPanelHeight}
+              bottomPanelMinHeight={desktop.DESKTOP_BOTTOM_PANEL_MIN_HEIGHT}
+              bottomPanelMaxHeight={desktop.DESKTOP_BOTTOM_PANEL_MAX_HEIGHT}
+              bottomPanelResizing={desktop.desktopBottomPanelResizing}
+              {desktopFileViewerPanel}
+              activeConversationId={desktop.activeConversationId}
+              onActiveConversationIdChange={desktop.handleActiveConversationIdChange}
+              onNewTabAvailabilityChange={handleDesktopNewTabAvailabilityChange}
+              navigationRequest={splitNavigationRequest}
+              onNavigationChange={handleSplitNavigationChange}
+              onExpandSidebar={desktop.expandSidebar}
+              onRightSidebarVisibleChange={desktop.setDesktopRightSidebarVisible}
+              onRightSidebarResizeStart={desktop.startDesktopRightSidebarResize}
+              onRightSidebarWidthChange={desktop.setDesktopRightSidebarWidth}
+              onBottomPanelVisibleChange={desktop.setDesktopBottomPanelVisible}
+              onBottomPanelResizeStart={desktop.startDesktopBottomPanelResize}
+              onBottomPanelHeightChange={desktop.setDesktopBottomPanelHeight}
+              onNewConversation={desktop.handleNewConversation}
+              workspaceComposer={federation && {
+                federation,
+                submitLocal: desktop.submitWorkspacePrompt,
+              }}
+              onAddProject={desktop.handleAddProject}
+              onShowAgentSettings={desktop.showAgents}
+            >
+              {#snippet promptBanners()}
+                <AssistantConfigErrorBanner />
+                <ACPAgentUpdateBanner />
+              {/snippet}
+            </AcpDesktopSplitsPane>
+          </div>
+        </div>
       {:else}
         <AcpChatPane
           chrome={{

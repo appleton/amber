@@ -1,6 +1,8 @@
 import type { RemoteHostsApi } from "@camber/features/acp";
 import { invoke } from "@tauri-apps/api/core";
 
+import { openRemoteWorkspace } from "./workspacePromptSurface";
+
 type WorkspaceApi = NonNullable<RemoteHostsApi["workspaces"]>;
 type Catalog = Awaited<ReturnType<WorkspaceApi["list"]>>;
 
@@ -25,9 +27,7 @@ export const projectWorkspaces: WorkspaceApi = {
   revision(hostId, workspaceId) {
     return call(hostId, "workspaceRevision", { workspaceId });
   },
-  open(hostId, target) {
-    return invoke("open_remote_server", { id: hostId, target });
-  },
+  open: openRemoteWorkspace,
   async transfer({
     sourceHostId,
     sourcePath,
@@ -47,6 +47,10 @@ export const projectWorkspaces: WorkspaceApi = {
         "Refresh the project list and check that the source helper supports workspace transfers.",
       );
     }
+
+    if (source.isWorktree) throw new Error("Choose the main checkout to transfer this project.");
+    if (source.busy || source.deleteRequested)
+      throw new Error("The source workspace is unavailable.");
 
     const { commit: baseCommit } = await call<{ commit?: string }>(
       destinationHostId,

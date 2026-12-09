@@ -120,10 +120,9 @@ describe("DesktopPanel integration", () => {
     window.localStorage.clear();
   });
 
-  it("groups linked projects, opens a remote chat on its host and reuses an explicitly linked destination for a transferred draft on This Mac", async () => {
+  it("groups linked projects and opens host-aware drafts directly in the conversation view", async () => {
     const localPath = "/tmp/main/repo";
     const remotePath = localPath;
-    const importedPath = "/tmp/transfers/repo";
     const repositories = new TestRepositories({
       projects: [project(localPath, { projectId: "shared-project" })],
     });
@@ -132,7 +131,6 @@ describe("DesktopPanel integration", () => {
         { id: "build", name: "Build Mac", transport: "ssh" as const, url: "https://build.test" },
         { id: "other", name: "Other Mac", transport: "ssh" as const, url: "https://other.test" },
       ]),
-      open: vi.fn(),
       forget: vi.fn(),
       update: vi.fn(),
       setup: { listSshHosts: vi.fn(), start: vi.fn(), cancel: vi.fn(), subscribe: vi.fn() },
@@ -157,13 +155,7 @@ describe("DesktopPanel integration", () => {
             },
           ],
         })),
-        revision: vi
-          .fn()
-          .mockResolvedValue({ branch: "feature/topic", commit: "abcdef12".repeat(5) }),
-        transfer: vi
-          .fn()
-          .mockRejectedValueOnce(new Error("Transfer interrupted"))
-          .mockResolvedValue({ workspacePath: importedPath }),
+        transfer: vi.fn(),
         open: vi.fn().mockResolvedValue(undefined),
       },
     } satisfies RemoteHostsApi;
@@ -188,11 +180,7 @@ describe("DesktopPanel integration", () => {
     expect(screen.queryByRole("dialog", { name: "New conversation" })).toBeNull();
 
     await fireEvent.click(linkedProject.getByRole("button", { name: "New conversation in repo" }));
-    const localDialog = within(await screen.findByRole("dialog", { name: "New conversation" }));
-    expect(localDialog.getByRole("combobox", { name: "Source workspace" })).toHaveDisplayValue(
-      `repo · This Mac · ${localPath}`,
-    );
-    await fireEvent.click(localDialog.getByRole("button", { name: "Start Conversation" }));
+    expect(screen.queryByRole("dialog", { name: "New conversation" })).toBeNull();
     await waitFor(() =>
       expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(localPath, "poolside", null),
     );
@@ -210,6 +198,21 @@ describe("DesktopPanel integration", () => {
       workspacePath: remotePath,
       conversationId: "same-chat-id",
     });
+
+    window.dispatchEvent(
+      new CustomEvent("camber:show-remote-pane", {
+        detail: {
+          hostId: "build",
+          target: { workspacePath: remotePath, conversationId: "same-chat-id" },
+        },
+      }),
+    );
+    expect(await screen.findByRole("region", { name: "Remote conversation" })).toBeInTheDocument();
+    expect(remoteChat).toBeVisible();
+    await fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Remote conversation" })).toBeNull(),
+    );
 
     await fireEvent.click(
       linkedProject.getByRole("button", { name: "Manage clone links for repo" }),
@@ -232,43 +235,12 @@ describe("DesktopPanel integration", () => {
     await fireEvent.click(
       linkedProject.getByRole("button", { name: "New conversation in repo on Other Mac" }),
     );
-    const dialog = within(await screen.findByRole("dialog", { name: "New conversation" }));
-    expect(dialog.getByRole("combobox", { name: "Source workspace" })).toHaveDisplayValue(
-      `repo · Other Mac · ${remotePath}`,
-    );
-    await fireEvent.change(dialog.getByRole("combobox", { name: "Destination" }), {
-      target: { value: "local" },
-    });
-    expect(await dialog.findByText(/feature\/topic/)).toHaveTextContent("feature/topic · abcdef12");
-    expect(remoteHosts.workspaces.revision).toHaveBeenCalledWith("other", "other-workspace");
-    expect(dialog.getByText(/committed Git HEAD/)).toBeInTheDocument();
-    const transfer = dialog.getByRole("button", { name: "Transfer and Start" });
-    await waitFor(() => expect(transfer).toBeEnabled());
-    await fireEvent.click(transfer);
-    expect(await dialog.findByRole("alert")).toHaveTextContent("Transfer interrupted");
-    await fireEvent.click(transfer);
-
-    await waitFor(() =>
-      expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
-        importedPath,
-        "poolside",
-        null,
-      ),
-    );
-    expect(remoteHosts.workspaces.transfer).toHaveBeenCalledTimes(2);
-    const [first, second] = remoteHosts.workspaces.transfer.mock.calls;
-    expect(first).toEqual([
-      {
-        sourceHostId: "other",
-        sourcePath: remotePath,
-        sourceWorkspaceId: "other-workspace",
-        expectedCommit: "abcdef12".repeat(5),
-        destinationHostId: "local",
-        destinationProjectId: "shared-project",
-        requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
-      },
-    ]);
-    expect(second).toEqual(first);
+    expect(screen.queryByRole("dialog", { name: "New conversation" })).toBeNull();
+    const hostPicker = await screen.findByRole("combobox", { name: "Host" });
+    await waitFor(() => expect(hostPicker).toHaveDisplayValue("Other Mac"));
+    await fireEvent.change(hostPicker, { target: { value: "local" } });
+    expect(hostPicker).toHaveDisplayValue("This Mac");
+    expect(remoteHosts.workspaces.transfer).not.toHaveBeenCalled();
     await fireEvent.click(
       linkedProject.getByRole("button", { name: "Manage clone links for repo" }),
     );
@@ -437,7 +409,6 @@ describe("DesktopPanel integration", () => {
       list: vi.fn(async () => [
         { id: "remote", name: "Build Mac", transport: "ssh" as const, url: "https://build.test" },
       ]),
-      open: vi.fn(),
       forget: vi.fn(),
       update: vi.fn(),
       setup: { listSshHosts: vi.fn(), start: vi.fn(), cancel: vi.fn(), subscribe: vi.fn() },
@@ -474,11 +445,7 @@ describe("DesktopPanel integration", () => {
     );
 
     await fireEvent.click(second.getByRole("button", { name: "New conversation in topic" }));
-    const picker = within(await screen.findByRole("dialog", { name: "New conversation" }));
-    expect(picker.getByRole("combobox", { name: "Source workspace" })).toHaveDisplayValue(
-      `topic · This Mac · ${worktreePath}`,
-    );
-    await fireEvent.click(picker.getByRole("button", { name: "Start Conversation" }));
+    expect(screen.queryByRole("dialog", { name: "New conversation" })).toBeNull();
     await waitFor(() =>
       expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
         worktreePath,

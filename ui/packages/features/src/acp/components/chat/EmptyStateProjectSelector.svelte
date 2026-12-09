@@ -2,7 +2,6 @@
   import { createDropdownMenu, melt } from "@melt-ui/svelte";
   import Icon from "@camber/components/icon";
   import { Badge } from "@camber/components/badge";
-  import { createACPChatWorkingDirectory } from "../../chatWorkspaces";
   import { appState } from "../../hostAdapter";
   import { getACPProjectRepo } from "../../features/ProjectRepository.svelte";
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
@@ -88,27 +87,12 @@
       void selectChat();
       return;
     }
-    if (path !== currentCwd) {
-      chatSession.createSession(
-        path,
-        chatSession.selectedAgentServer,
-        chatSession.pendingConversationId,
-        { isChat: false },
-      );
-    }
+    chatSession.selectPendingProject(path);
     $open = false;
   }
 
   async function selectChat(): Promise<void> {
-    const conversationId = chatSession.pendingConversationId;
-    if (!conversationId || chatSession.isChat) {
-      $open = false;
-      return;
-    }
-    const cwd = await createACPChatWorkingDirectory(conversationId);
-    chatSession.createSession(cwd, chatSession.selectedAgentServer, conversationId, {
-      isChat: true,
-    });
+    await chatSession.selectPendingChat();
     $open = false;
   }
 

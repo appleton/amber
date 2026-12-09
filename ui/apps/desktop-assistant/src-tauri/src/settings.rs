@@ -1025,7 +1025,7 @@ fn prepend_navigation_menu_items<R: Runtime>(
 
 #[tauri::command]
 pub fn set_navigation_menu_enabled(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     back_enabled: bool,
     forward_enabled: bool,
 ) -> Result<(), String> {
@@ -1068,7 +1068,7 @@ fn insert_file_menu<R: Runtime>(app_handle: &AppHandle<R>, menu: &Menu<R>) -> ta
     let remote = MenuItem::with_id(
         app_handle,
         crate::remote::MENU_ID,
-        "Open Remote Server…",
+        "Manage Hosts…",
         true,
         None::<&str>,
     )?;

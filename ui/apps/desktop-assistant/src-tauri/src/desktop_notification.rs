@@ -99,7 +99,7 @@ impl DesktopNotificationDelegate {
 
 #[tauri::command]
 pub async fn send_clickable_notification(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     app: tauri::AppHandle,
     id: u32,
     title: String,
@@ -109,10 +109,7 @@ pub async fn send_clickable_notification(
 }
 
 #[tauri::command]
-pub async fn cancel_clickable_notification(
-    window: tauri::WebviewWindow,
-    id: u32,
-) -> Result<(), String> {
+pub async fn cancel_clickable_notification(window: tauri::Webview, id: u32) -> Result<(), String> {
     cancel_clickable_notification_impl(window.label().into(), id).await
 }
 
@@ -304,7 +301,8 @@ fn notification_id_from_identifier(identifier: &str) -> Option<(&str, u32)> {
 
 #[cfg(target_os = "macos")]
 fn focus_desktop_app(app: &tauri::AppHandle, label: &str) {
-    if let Some(window) = app.get_webview_window(label) {
+    if let Some(view) = app.get_webview(label) {
+        let window = view.window();
         if let Err(err) = window.show() {
             eprintln!("failed to show desktop window from notification: {err}");
         }

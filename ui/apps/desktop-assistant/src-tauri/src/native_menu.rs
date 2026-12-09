@@ -25,7 +25,7 @@ use std::cell::{Cell, RefCell};
 use serde::Deserialize;
 #[cfg(target_os = "macos")]
 use serde::Serialize;
-use tauri::WebviewWindow;
+use tauri::Webview;
 
 #[cfg(target_os = "macos")]
 use objc2::rc::Retained;
@@ -59,7 +59,7 @@ use tauri::{Emitter, Manager};
 /// when an action item was picked, `None` when the menu was dismissed.
 #[tauri::command]
 pub async fn show_native_menu(
-    window: WebviewWindow,
+    window: Webview,
     mut request: NativeMenuRequest,
 ) -> Result<Option<String>, String> {
     if crate::remote::is_remote(window.label()) {
@@ -267,7 +267,7 @@ struct WireIcon {
 
 #[cfg(target_os = "macos")]
 async fn show_native_menu_impl(
-    window: WebviewWindow,
+    window: Webview,
     request: NativeMenuRequest,
 ) -> Result<Option<String>, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -287,7 +287,7 @@ async fn show_native_menu_impl(
 
 #[cfg(not(target_os = "macos"))]
 async fn show_native_menu_impl(
-    _window: WebviewWindow,
+    _window: Webview,
     _request: NativeMenuRequest,
 ) -> Result<Option<String>, String> {
     Err("native menus are only supported on macOS".to_string())
@@ -466,17 +466,15 @@ fn system_symbol_png_on_main_thread(name: &str) -> Option<String> {
 
 #[cfg(target_os = "macos")]
 fn present_menu_on_main_thread(
-    window: &WebviewWindow,
+    window: &Webview,
     request: NativeMenuRequest,
 ) -> Result<Option<String>, String> {
     let mtm = MainThreadMarker::new()
         .ok_or_else(|| "native menus must be presented on the main thread".to_string())?;
 
-    // The same view tauri's Menu::popup hands to muda: the window content
-    // view, which the webview fills (overlay titlebar, full-size content
-    // view), so the webview's top-left origin is the view's top-left corner
-    // and CSS pixels equal AppKit points.
-    let view = window.ns_view().map_err(|err| err.to_string())? as *const NSView;
+    // Menu coordinates are relative to the calling webview. AppKit anchors
+    // below use the parent content view, including for an inline remote pane.
+    let view = window.window().ns_view().map_err(|err| err.to_string())? as *const NSView;
     // SAFETY: ns_view() returns the window's content view, valid while
     // `window` is alive; menu presentation happens on its main thread.
     let view =
@@ -497,8 +495,9 @@ fn present_menu_on_main_thread(
     // The view is not flipped: convert the webview's top-left-origin y to
     // AppKit's bottom-left origin, mirroring muda's Menu::popup conversion.
     let bounds = view.bounds();
-    let mut x = bounds.origin.x + request.position.x;
-    let y = bounds.origin.y + bounds.size.height - request.position.y;
+    let origin = crate::remote::pane_origin(window)?;
+    let mut x = bounds.origin.x + origin.x + request.position.x;
+    let y = bounds.origin.y + bounds.size.height - origin.y - request.position.y;
     if request.align == Some(MenuAlign::End) {
         x -= menu.size().width;
     }
@@ -2358,7 +2357,7 @@ struct MenuActionHandlerIvars {
     rows: RefCell<Vec<RowEntry>>,
     /// The star subset; a star button's tag indexes this list.
     star_rows: RefCell<Vec<StarRow>>,
-    window: WebviewWindow,
+    window: Webview,
     token: Option<String>,
 }
 
@@ -2425,7 +2424,7 @@ define_class!(
             // this click.
             let window = &self.ivars().window;
             let _ = window.emit_to(
-                window.label(),
+                tauri::EventTarget::webview(window.label()),
                 NATIVE_MENU_SET_DEFAULT_EVENT,
                 NativeMenuSetDefault {
                     token: self.ivars().token.clone(),
@@ -2480,7 +2479,7 @@ define_class!(
 
 #[cfg(target_os = "macos")]
 impl MenuActionHandler {
-    fn new(mtm: MainThreadMarker, window: WebviewWindow, token: Option<String>) -> Retained<Self> {
+    fn new(mtm: MainThreadMarker, window: Webview, token: Option<String>) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(MenuActionHandlerIvars {
             selection: RefCell::new(None),
             rows: RefCell::new(Vec::new()),

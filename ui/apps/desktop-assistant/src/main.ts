@@ -16,6 +16,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { homeDir } from "@tauri-apps/api/path";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -40,8 +41,9 @@ import {
   type ResolvedDesktopTheme,
 } from "./desktopTheme";
 import { installExternalLinkHandler } from "./externalLinks";
-import { isRemoteWindow } from "./remote/binding";
+import { isRemoteWebview } from "./remote/binding";
 import { tauriRemoteHostsApi } from "./remote/remoteHostsApi";
+import { installRemotePane, takeRemoteWorkspaceTarget } from "./remote/remotePane";
 import { remoteDragDropSubscriber } from "./rpc/clientFileImports";
 import {
   acknowledgeHelperNotificationBatch,
@@ -113,12 +115,7 @@ import { currentZoomLevel, installDesktopZoom } from "./zoom";
 
 const HELPER_JSONRPC_REQUEST_EVENT = "camber:helper-jsonrpc-request";
 const HELPER_JSONRPC_NOTIFICATION_BATCH_EVENT = "camber:helper-jsonrpc-notification-batch";
-// Star-row clicks in an open native menu. native_menu.rs emits this with
-// `emit_to`, targeted at the window that opened the menu, and
-// presentNativeMenu matches payloads to its own request by `token`. Reception
-// still goes through `currentWindow.listen`: Tauri's global `listen` observes
-// every window's targeted emissions too, so only the window-scoped listener
-// keeps another window's clicks out of this webview.
+// Native menu star clicks target the webview that owns the menu.
 const NATIVE_MENU_SET_DEFAULT_TAURI_EVENT = "native-menu:set-default";
 const DESKTOP_NOTIFICATION_CLICK_EVENT = "camber:desktop-notification-click";
 const CLICKABLE_NOTIFICATIONS_UNSUPPORTED = "CLICKABLE_NOTIFICATIONS_UNSUPPORTED";
@@ -320,7 +317,7 @@ async function watchDesktopWindowCorners(): Promise<void> {
 
 export async function start({ onShellInteractive, onInitialScreenSettled }: StartOptions = {}) {
   logStartupDiagnostic("start.begin");
-  const isRemote = isRemoteWindow(getCurrentWindow().label);
+  const isRemote = isRemoteWebview(getCurrentWebview().label);
   const desktopInstance = isRemote ? undefined : camberqaDesktopInstance();
   const onACPDebugReady =
     import.meta.env.DEV && !isRemote
@@ -336,7 +333,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
   const currentWindow = getCurrentWindow();
   const shellWindow = getCurrentWebviewWindow();
   if (isRemote) {
-    await shellWindow.listen<string>("camber:remote-connection-closed", ({ payload }) =>
+    await getCurrentWebview().listen<string>("camber:remote-connection-closed", ({ payload }) =>
       retireBridge(payload),
     );
   }
@@ -352,6 +349,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       localEvents.dispatchEvent(new CustomEvent(event, { detail: payload })),
     );
     await invoke("bind_main_events", { channel });
+    installRemotePane();
   }
   function listenLocal<T>(name: string, callback: (event: { payload: T }) => void) {
     localEvents.addEventListener(name, (event) =>
@@ -367,7 +365,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     readVersion: getVersion,
     readHomeDirectory: isRemote ? () => invoke<string>("remote_home_directory") : homeDir,
     prepareAppearance: async (settings) => {
-      const theme = await applyDesktopTheme(settings.themePreference);
+      const theme = await applyDesktopTheme(settings.themePreference, !isRemote);
       applyDesktopFontPreferences(settings);
       applyDesktopWindowVibrancy(settings);
       logStartupDiagnostic("start.themeApplied");
@@ -475,7 +473,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
   let navigationMenuUpdate = Promise.resolve();
   function updateNavigationMenu() {
     const availability = navigationAvailability;
-    if (!availability || !isWindowFocused) return;
+    if (isRemote || !availability || !isWindowFocused) return;
     navigationMenuUpdate = navigationMenuUpdate
       .then(() => {
         if (isWindowFocused)
@@ -670,21 +668,23 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       windowClosePending = false;
     }
   }
-  window.addEventListener(DESKTOP_CLOSE_WINDOW_EVENT, () => void requestWindowClose());
-  await currentWindow.onCloseRequested((event) => {
-    event.preventDefault();
-    void requestWindowClose();
-  });
-  await shellWindow.listen<number>("camber:confirm-app-exit", async ({ payload: request }) => {
-    const allow = await confirmFileEdits()
-      .then(({ allow }) => allow)
-      .catch((error) => {
-        console.error("Unable to confirm editor changes before exiting", error);
-        return false;
-      });
-    await invoke("respond_to_desktop_exit", { request, allow });
-  });
-  await invoke("register_desktop_exit_handler");
+  if (!isRemote) {
+    window.addEventListener(DESKTOP_CLOSE_WINDOW_EVENT, () => void requestWindowClose());
+    await currentWindow.onCloseRequested((event) => {
+      event.preventDefault();
+      void requestWindowClose();
+    });
+    await shellWindow.listen<number>("camber:confirm-app-exit", async ({ payload: request }) => {
+      const allow = await confirmFileEdits()
+        .then(({ allow }) => allow)
+        .catch((error) => {
+          console.error("Unable to confirm editor changes before exiting", error);
+          return false;
+        });
+      await invoke("respond_to_desktop_exit", { request, allow });
+    });
+    await invoke("register_desktop_exit_handler");
+  }
 
   window.addEventListener(DESKTOP_NAVIGATION_AVAILABILITY_EVENT, (event) => {
     const detail = (event as CustomEvent<{ canGoBack?: boolean; canGoForward?: boolean }>).detail;
@@ -783,7 +783,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
   // Scoped to this window: the native menu emits star clicks to the window
   // that opened it (`emit_to`), and presentNativeMenu matches them to its own
   // request by token.
-  void currentWindow.listen<NativeMenuSetDefaultPayload>(
+  void getCurrentWebview().listen<NativeMenuSetDefaultPayload>(
     NATIVE_MENU_SET_DEFAULT_TAURI_EVENT,
     (event) => {
       window.dispatchEvent(
@@ -816,7 +816,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
   void shellWindow.listen<number>(DESKTOP_NOTIFICATION_CLICK_EVENT, (event) => {
     const callback = notificationCallbacks.get(event.payload);
     notificationCallbacks.delete(event.payload);
-    void cancelDesktopNotification(event.payload);
+    void cancelDesktopNotification(event.payload, isRemote);
     callback?.();
   });
 
@@ -840,7 +840,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       }
       return () => {
         notificationCallbacks.delete(id);
-        void cancelDesktopNotification(id);
+        void cancelDesktopNotification(id, isRemote);
       };
     },
   };
@@ -860,14 +860,12 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       desktopFileViewerPanel: DesktopFileViewerPanel,
       tauriDragDropSubscriber: isRemote ? remoteDragDropSubscriber : tauriDragDropSubscriber,
       remoteHosts: isRemote ? undefined : tauriRemoteHostsApi,
-      takeInitialWorkspaceTarget: isRemote
-        ? () => invoke("take_remote_workspace_target")
-        : undefined,
+      takeInitialWorkspaceTarget: isRemote ? takeRemoteWorkspaceTarget : undefined,
       onShellInteractive,
       onInitialScreenSettled,
       onACPDebugReady,
       onACPAttentionCountChange: (count) => {
-        if (count === lastAttentionBadgeCount) return;
+        if (isRemote || count === lastAttentionBadgeCount) return;
         lastAttentionBadgeCount = count;
         void updateAttentionBadge(count);
       },
@@ -880,9 +878,10 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
 
   logStartupDiagnostic("start.mounted");
 
-  void refreshDesktopOpenersCache().catch((error) => {
-    console.debug("Unable to refresh desktop openers cache", error);
-  });
+  if (!isRemote)
+    void refreshDesktopOpenersCache().catch((error) => {
+      console.debug("Unable to refresh desktop openers cache", error);
+    });
 
   const applyUpdate = async () => {
     const status = get(updaterStatus);
@@ -1071,6 +1070,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     (theme) => {
       notifyTheme(theme);
     },
+    !isRemote,
   );
 
   watchDesktopAccent();
@@ -1080,7 +1080,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
   logStartupDiagnostic("start.completed");
 
   async function applyAndNotifyTheme(themePreference: DesktopSettings["themePreference"]) {
-    const theme = await applyDesktopTheme(themePreference);
+    const theme = await applyDesktopTheme(themePreference, !isRemote);
     notifyTheme(theme);
   }
 
@@ -1108,7 +1108,7 @@ function isClickableNotificationsUnsupported(error: unknown): boolean {
   return false;
 }
 
-async function cancelDesktopNotification(id: number): Promise<void> {
+async function cancelDesktopNotification(id: number, isRemote: boolean): Promise<void> {
   try {
     await invoke("cancel_clickable_notification", { id });
   } catch (error) {
@@ -1117,6 +1117,7 @@ async function cancelDesktopNotification(id: number): Promise<void> {
     }
   }
 
+  if (isRemote) return;
   try {
     await removeActive([{ id }]);
   } catch {

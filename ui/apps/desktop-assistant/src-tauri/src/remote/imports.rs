@@ -8,7 +8,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-use tauri::{DragDropEvent, Manager, WebviewEvent, WebviewWindow, WindowEvent};
+use tauri::{DragDropEvent, Manager, Webview, WebviewEvent};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Serialize)]
@@ -20,13 +20,7 @@ pub struct ImportedFile {
 }
 
 pub(super) type DropSelection = Arc<Mutex<Vec<PathBuf>>>;
-pub(super) fn watch(window: &WebviewWindow, selection: DropSelection) {
-    let window_selection = selection.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-            *window_selection.lock().unwrap() = paths.clone();
-        }
-    });
+pub(super) fn watch(window: &Webview, selection: DropSelection) {
     window.on_webview_event(move |event| {
         if let WebviewEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
             *selection.lock().unwrap() = paths.clone();
@@ -34,12 +28,37 @@ pub(super) fn watch(window: &WebviewWindow, selection: DropSelection) {
     });
 }
 
+pub(crate) async fn has_paste_focus(view: &Webview) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::NSView;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        view.with_webview(move |native| {
+            // WKWebView is an NSView, borrowed here on the AppKit main thread.
+            let view = unsafe { &*native.inner().cast::<NSView>() };
+            let focused = view.window().is_some_and(|win| {
+                win.isKeyWindow()
+                    && win
+                        .firstResponder()
+                        .and_then(|r| r.downcast::<NSView>().ok())
+                        .is_some_and(|responder| responder.isDescendantOf(view))
+            });
+            let _ = tx.send(focused);
+        })
+        .map_err(|e| e.to_string())?;
+        rx.await.map_err(|_| "The remote pane closed".into())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = view;
+        Ok(false)
+    }
+}
+
 #[tauri::command]
-pub async fn read_clipboard_file_contents(
-    window: WebviewWindow,
-) -> Result<Vec<ImportedFile>, String> {
+pub async fn read_clipboard_file_contents(window: Webview) -> Result<Vec<ImportedFile>, String> {
     super::bound(&window)?;
-    if !window.is_focused().unwrap_or(false) {
+    if !has_paste_focus(&window).await? {
         return Err("Focus this window to paste files".into());
     }
     let app = window.app_handle().clone();
@@ -50,9 +69,7 @@ pub async fn read_clipboard_file_contents(
     .map_err(|_| "File import interrupted")?
 }
 #[tauri::command]
-pub async fn take_dropped_file_contents(
-    window: WebviewWindow,
-) -> Result<Vec<ImportedFile>, String> {
+pub async fn take_dropped_file_contents(window: Webview) -> Result<Vec<ImportedFile>, String> {
     let state = super::bound(&window)?;
     let selection = state.lock().await.drops.clone();
     let paths = std::mem::take(&mut *selection.lock().unwrap());
@@ -138,7 +155,7 @@ pub struct ProjectIconFile {
 
 #[tauri::command]
 pub async fn select_project_icon_file(
-    window: WebviewWindow,
+    window: Webview,
     project_path: Option<PathBuf>,
 ) -> Result<Option<ProjectIconFile>, String> {
     let remote = super::is_remote(window.label());
@@ -152,7 +169,7 @@ pub async fn select_project_icon_file(
     let mut dialog = window
         .dialog()
         .file()
-        .set_parent(&window)
+        .set_parent(&window.window())
         .set_title("Choose Project Icon")
         .add_filter(
             "Images",

@@ -28,6 +28,11 @@ export interface HostedWorkspace {
   conversations: ACPNavConversation[];
 }
 
+export interface FederatedConversationTarget {
+  hostId: string;
+  workspace: HostedWorkspace;
+}
+
 export interface FederatedProject {
   key: string;
   project: ACPNavProject;
