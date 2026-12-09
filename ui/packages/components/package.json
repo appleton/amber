@@ -170,6 +170,7 @@
     "shiki": "^4.3.1",
     "svelte-copy": "^2.0.0",
     "svelte-time": "^2.0.2",
+    "three": "^0.173.0",
     "type-fest": "catalog:",
     "uuid": "^9.0.1"
   },
@@ -190,6 +191,7 @@
     "@testing-library/user-event": "^14.6.1",
     "@types/html-escaper": "^3.0.2",
     "@types/lodash": "catalog:",
+    "@types/three": "^0.173.0",
     "@types/uuid": "^9.0.8",
     "@vitest/browser": "catalog:",
     "@vitest/coverage-v8": "catalog:",

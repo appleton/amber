@@ -24,27 +24,7 @@ export type PierreTheme = "light" | "dark";
 export const DIFF_SURFACE_BACKGROUND =
   "rgb(from var(--psx-editor-background, light-dark(#ffffff, #1b1f23)) r g b / 1)";
 
-/** Detects the color scheme published by the app's webview hosts. */
-export function detectPierreTheme(): PierreTheme {
-  const root = document.documentElement;
-  const body = document.body;
-  if (root.classList.contains("vscode-light") || body?.classList.contains("vscode-light")) {
-    return "light";
-  }
-  if (
-    root.classList.contains("vscode-dark") ||
-    root.classList.contains("dark") ||
-    body?.classList.contains("vscode-dark") ||
-    body?.classList.contains("dark")
-  ) {
-    return "dark";
-  }
-
-  const colorScheme = getComputedStyle(root).colorScheme;
-  if (colorScheme.includes("dark")) return "dark";
-  if (colorScheme.includes("light")) return "light";
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
+export { detectColorScheme as detectPierreTheme } from "../../utils/detectColorScheme.js";
 
 /**
  * Registers Shiki CSS-variable themes backed by the app's existing syntax and

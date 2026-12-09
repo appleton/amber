@@ -1,0 +1,8 @@
+# Rebuilt by export.py
+exports/
+exports-empty/
+contact-sheet.png
+handoff/Amber-icon.zip
+# Working comparisons from the design rounds
+progress-*.png
+__pycache__/

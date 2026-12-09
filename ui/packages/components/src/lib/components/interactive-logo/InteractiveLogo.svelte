@@ -1,32 +1,86 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import amberUrl from "./amber.png?url";
-  import { attachViewportLogoTilt } from "./logoTilt.js";
+  import { detectColorScheme } from "../../utils/detectColorScheme.js";
+  import darkAmberUrl from "./amber-dark.webp?url";
+  import type { loadAmberScene } from "./amberScene.js";
+  import amberUrl from "./amber.webp?url";
+  import { attachLogoDrag } from "./logoTilt.js";
 
-  interface Props {
-    /** Multiplies the logo's base render size. */
-    modelScale?: number;
-    /** Center the logo vertically instead of anchoring it near the bottom. */
-    centerModel?: boolean;
-  }
-
-  let { modelScale = 1, centerModel = false }: Props = $props();
-  let image: HTMLImageElement;
+  let { modelScale = 1 }: { modelScale?: number } = $props();
+  let canvas: HTMLCanvasElement;
+  let handle: HTMLDivElement;
+  let dark = $state(typeof document !== "undefined" && detectColorScheme() === "dark");
+  let ready = $state(false);
+  let unavailable = $state(false);
 
   onMount(() => {
-    const motion = window.matchMedia?.(
-      "(prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine)",
-    );
-    return attachViewportLogoTilt((rotationX, rotationY) => {
-      if (!motion?.matches) return;
-      image.style.setProperty("--tilt-x", `${-rotationX / 2}rad`);
-      image.style.setProperty("--tilt-y", `${rotationY / 2}rad`);
+    const controller = new AbortController();
+    let scene: Awaited<ReturnType<typeof loadAmberScene>>;
+    function syncTheme() {
+      dark = detectColorScheme() === "dark";
+      scene?.setDark(dark);
+    }
+    const themeObserver = new MutationObserver(syncTheme);
+    for (const element of [document.documentElement, document.body]) {
+      themeObserver.observe(element, { attributes: true, attributeFilter: ["class", "style"] });
+    }
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    media?.addEventListener("change", syncTheme);
+    syncTheme();
+    let pendingPitch = 0;
+    let pendingYaw = 0;
+    const detach = attachLogoDrag(handle, (pitch, yaw) => {
+      if (scene) scene.rotate(pitch, yaw);
+      else {
+        pendingPitch += pitch;
+        pendingYaw += yaw;
+      }
     });
+
+    function dispose() {
+      scene = undefined;
+      controller.abort();
+      detach();
+      ready = false;
+      unavailable = true;
+    }
+
+    async function activate(event: PointerEvent) {
+      if (event.button !== 0) return;
+      handle.removeEventListener("pointerdown", activate);
+      try {
+        const { loadAmberScene } = await import("./amberScene.js");
+        if (controller.signal.aborted) return;
+        scene = await loadAmberScene(canvas, controller.signal, dark);
+        if (scene && !controller.signal.aborted) {
+          scene.setDark(dark);
+          scene.rotate(pendingPitch, pendingYaw);
+          ready = true;
+        }
+      } catch {
+        dispose();
+      }
+    }
+
+    const options = { signal: controller.signal };
+    handle.addEventListener("pointerdown", activate, options);
+    canvas.addEventListener("webglcontextlost", dispose, options);
+    return () => {
+      themeObserver.disconnect();
+      media?.removeEventListener("change", syncTheme);
+      dispose();
+    };
   });
 </script>
 
-<div class="logo-stage" class:centered={centerModel} style:--logo-size={`${116 * modelScale}px`}>
-  <img bind:this={image} src={amberUrl} alt="" width="384" height="384" draggable="false" />
+<div class="logo-stage" style:--stage-width={`${116 * 1.7 * modelScale}px`}>
+  <div class="artwork" aria-hidden="true">
+    {#if !ready}
+      <img src={dark ? darkAmberUrl : amberUrl} alt="" draggable="false" />
+    {/if}
+    <canvas bind:this={canvas} class:ready></canvas>
+    <div class="drag-handle" class:unavailable bind:this={handle}></div>
+  </div>
 </div>
 
 <style>
@@ -37,28 +91,40 @@
     align-items: flex-end;
     justify-content: center;
     container-type: size;
-    perspective: 550px;
     pointer-events: none;
   }
-
-  img {
-    width: min(var(--logo-size), 60cqh, 80cqw);
+  .artwork {
+    position: relative;
+    width: min(var(--stage-width), 89cqh, 95cqw);
+    /* Reserve the lower eighth of the scene width for the reflected corners. */
+    aspect-ratio: 1.7 / 1.5625;
+  }
+  img,
+  canvas {
+    position: absolute;
+    inset: auto 0 0;
+    width: 100%;
+    aspect-ratio: 1.7 / 1.9;
     height: auto;
-    margin-bottom: min(48px, 20cqh);
   }
-
-  .centered {
-    align-items: center;
+  canvas {
+    visibility: hidden;
   }
-
-  .centered img {
-    margin-bottom: 0;
+  canvas.ready {
+    visibility: visible;
   }
-
-  @media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
-    img {
-      transform: rotateX(var(--tilt-x, 0rad)) rotateY(var(--tilt-y, 0rad));
-      transition: transform 160ms ease-out;
-    }
+  .drag-handle {
+    position: absolute;
+    inset: -12% 22% 47%;
+    pointer-events: auto;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+  .drag-handle.unavailable {
+    pointer-events: none;
+  }
+  .drag-handle:active {
+    cursor: grabbing;
   }
 </style>

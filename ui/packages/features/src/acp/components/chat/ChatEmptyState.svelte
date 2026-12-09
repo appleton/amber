@@ -15,9 +15,6 @@
     title?: string;
     /** Phone-sized layout: smaller logo, tighter spacing. */
     compact?: boolean;
-    /** Hidden on desktop, which paints its own pane-wide grid backdrop behind this component. */
-    showGrid?: boolean;
-    /** Desktop hero treatment: taller stage with the logo centred in it and rendered larger. */
     hero?: boolean;
   }
 
@@ -31,7 +28,6 @@
     centeredLayout = false,
     title = "Starting a new conversation...",
     compact = false,
-    showGrid = true,
     hero = false,
   }: Props = $props();
 
@@ -46,22 +42,15 @@
     }
   }
 
-  // mb-8 mirrors the composer's gap below the "Start a new conversation"
-  // header so the header gets equal breathing room on both sides. It lives at
-  // the bottom of the scrolled-away side, so a squeezed pane reclaims it
-  // before cropping the logo itself. The hero stage is taller so the
-  // (centred) logo sits in the middle of the pane-wide grid rather than
-  // hugging the header.
-  const centeredStageClass = $derived(
-    hero
-      ? "mb-8 h-[min(44dvh,26rem)] min-h-48 shrink-0"
-      : "mb-8 h-[min(32dvh,18rem)] min-h-40 shrink-0",
-  );
+  const fillDesktopStage = $derived(hero && centeredLayout && !compact);
 </script>
 
 <div
   data-centered-layout={centeredLayout}
-  class={["@container relative flex w-full flex-col", centeredLayout ? "shrink-0" : "h-full"]}
+  class={[
+    "@container relative flex w-full flex-col",
+    centeredLayout && !fillDesktopStage ? "shrink-0" : "h-full",
+  ]}
 >
   <div
     data-empty-state-logo
@@ -72,28 +61,13 @@
           ? "h-44 shrink-0"
           : "mt-4 h-44 shrink-0"
         : centeredLayout
-          ? centeredStageClass
+          ? fillDesktopStage
+            ? "mb-3 min-h-0 flex-1 translate-y-[min(2.125rem,7.5%)]"
+            : "mb-8 h-[min(32dvh,18rem)] min-h-40 shrink-0"
           : "mt-11 h-2/5",
     ]}
   >
-    {#if showGrid}
-      <div
-        aria-hidden="true"
-        class={["grid-background absolute inset-0", compact || centeredLayout ? "" : "-top-11"]}
-      ></div>
-    {/if}
-    <div
-      class={[
-        "absolute inset-0 flex h-full items-center justify-center",
-        compact || centeredLayout ? "" : "-top-11",
-      ]}
-    >
-      {#if hero}
-        <InteractiveLogo centerModel modelScale={1.4} />
-      {:else}
-        <InteractiveLogo />
-      {/if}
-    </div>
+    <InteractiveLogo modelScale={hero ? 1.4 : 1} />
   </div>
   {#if showHeader}
     <div
@@ -147,39 +121,3 @@
     </div>
   {/if}
 </div>
-
-<style lang="postcss">
-  @reference "#tailwind.css";
-
-  .grid-background {
-    --fade-start: 75%;
-    /* line color themed per light/dark via --psx-grid-line-color */
-    background-image:
-      linear-gradient(to right, var(--psx-grid-line-color) 1px, transparent 1px),
-      linear-gradient(to bottom, var(--psx-grid-line-color) 1px, transparent 1px);
-    background-size: 15px 15px;
-    background-position: center;
-
-    mask-image: linear-gradient(
-      to bottom,
-      transparent 0%,
-      black 5%,
-      black var(--fade-start),
-      transparent 100%
-    );
-    -webkit-mask-image: linear-gradient(
-      to bottom,
-      transparent 0%,
-      black 5%,
-      black var(--fade-start),
-      transparent 100%
-    );
-  }
-
-  :global(body.vscode-high-contrast) .grid-background,
-  :global(body.vscode-high-contrast-light) .grid-background {
-    background-image: none;
-    mask-image: none;
-    -webkit-mask-image: none;
-  }
-</style>

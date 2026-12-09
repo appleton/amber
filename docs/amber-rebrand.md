@@ -72,9 +72,19 @@ binaries speak the previous helper protocol and are not compatible.
 
 ## App artwork
 
-The [original icon exports](../design/amber/Amber-icon/) and
-[Blender projects](../design/amber/Blender/) live under `design/amber`, outside
-the desktop and mobile bundles.
+The [design handoff](../design/amber/README.md) includes the Blender builder,
+scenes, render masters, references and delivery ZIP. Follow the
+[artwork instructions](../design/amber/AGENTS.md) when revising the icon.
+The [extracted platform icons](../design/amber/Amber-icon/) are ready to ship.
+The [web hero exporter](../design/amber/blender/export_web_hero.py) builds
+the interactive GLB from `Amber-hero.blend`. The portable model contains the
+resin, rounded chevron, air pockets, studio camera, and glTF transmission, IOR,
+and volume materials. Light it with an environment when using a stock glTF viewer.
+For the empty state's exact appearance, use `InteractiveLogo`. Its Three.js
+shader uses the shape and density fields embedded in the GLB to trace refraction
+and one internal bounce under fixed studio lights. The first press loads Three.js and the model. The scene then draws
+on resize, drag, coast and theme changes. Each studio lighting setup has a matching
+transparent resting image, `amber.webp` or `amber-dark.webp`.
 
 Amber uses the chevron artwork for the macOS app icon, desktop webview favicons,
 the mobile remote browser and Home Screen icons, and the new-conversation empty
