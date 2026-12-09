@@ -13,7 +13,10 @@
   import HostSettingsForm from "./HostSettingsForm.svelte";
   import HostSetupWizard from "./HostSetupWizard.svelte";
   import {
+    HOST_DEFAULT_COLOR,
+    HOST_DEFAULT_ICON,
     hostConnectionLabel,
+    type HostIconId,
     hostSettings,
     type RemoteHost,
     type RemoteHostSettings,
@@ -60,6 +63,9 @@
   let connectingHostId = $state<string>();
   let connectError = $state<{ id: string; message: string }>();
   let setupWizard = $state<HostSetupWizard>();
+  // The new host's look, chosen in the wizard and previewed in the dialog header.
+  let addingIcon = $state<HostIconId>(HOST_DEFAULT_ICON);
+  let addingColor = $state(HOST_DEFAULT_COLOR);
   // The SSH target whose running setup the user is being asked to stop.
   let confirmStopTarget = $state<string>();
 
@@ -170,6 +176,8 @@
   }
 
   function openAdding() {
+    addingIcon = HOST_DEFAULT_ICON;
+    addingColor = HOST_DEFAULT_COLOR;
     adding = true;
   }
 
@@ -303,8 +311,14 @@
 
 {#if adding}
   <HostDialog title="Add Remote Host" dismissOnBackdrop={false} onClose={requestCloseAdding}>
+    {#snippet icon()}
+      <HostAppIcon icon={addingIcon} color={addingColor} size={22} />
+    {/snippet}
     <HostSetupWizard
       bind:this={setupWizard}
+      bind:icon={addingIcon}
+      bind:color={addingColor}
+      onCustomise={(id, settings) => api.update(id, settings)}
       setup={api.setup}
       onClose={requestCloseAdding}
       onReady={reload}

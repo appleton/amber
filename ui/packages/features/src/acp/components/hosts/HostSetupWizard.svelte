@@ -6,10 +6,16 @@
   import { extractErrorMessage } from "../../errors";
   import { primaryPillButtonClass, secondaryPillButtonClass } from "../settings/pillButtonStyles";
   import HostAppIcon from "./HostAppIcon.svelte";
+  import HostColorPicker from "./HostColorPicker.svelte";
+  import HostIconPicker from "./HostIconPicker.svelte";
   import { startHostSetup, type HostSetupAttempt } from "./hostSetup";
   import {
+    HOST_DEFAULT_COLOR,
+    HOST_DEFAULT_ICON,
     hostConnectionLabel,
+    type HostIconId,
     type RemoteHost,
+    type RemoteHostSettings,
     type RemoteHostSetupApi,
     type RemoteHostSetupEvent,
     type RemoteHostSetupStepId,
@@ -22,9 +28,22 @@
     onClose: () => void;
     onReady: () => void;
     onOpen: (host: RemoteHost) => Promise<void>;
+    /** Saves the chosen icon and colour once setup has created the host. */
+    onCustomise: (id: string, settings: RemoteHostSettings) => Promise<RemoteHost>;
+    /** Bindable so the dialog header can preview the icon. */
+    icon?: HostIconId;
+    color?: string;
   }
 
-  let { setup, onClose, onReady, onOpen }: Props = $props();
+  let {
+    setup,
+    onClose,
+    onReady,
+    onOpen,
+    onCustomise,
+    icon = $bindable(HOST_DEFAULT_ICON),
+    color = $bindable(HOST_DEFAULT_COLOR),
+  }: Props = $props();
   // Whether an attempt has started; the form gives way to the step list.
   let progress = $state(false);
   const steps = [
@@ -116,11 +135,7 @@
         break;
       }
       case "finished":
-        phase = "finished";
-        host = event.host;
-        announcement = `${host.name} is ready`;
-        onReady();
-        void tick().then(() => heading?.focus());
+        void finish(event.host);
         break;
       case "error":
         error = event.message;
@@ -152,6 +167,25 @@
         phase = "error";
       },
     );
+    void tick().then(() => heading?.focus());
+  }
+
+  // Setup creates the host with the default look; apply the chosen icon and
+  // colour before showing it as ready.
+  async function finish(created: RemoteHost) {
+    let ready = created;
+    if (icon !== HOST_DEFAULT_ICON || color !== HOST_DEFAULT_COLOR) {
+      try {
+        ready = await onCustomise(created.id, { name: created.name, icon, color });
+      } catch (cause) {
+        error = extractErrorMessage(cause, "Could not save the host's icon.");
+      }
+    }
+    if (closed) return;
+    phase = "finished";
+    host = ready;
+    announcement = `${ready.name} is ready`;
+    onReady();
     void tick().then(() => heading?.focus());
   }
 
@@ -238,6 +272,23 @@
         Uses your SSH keys and ~/.ssh/config.
       </p>
     </div>
+    <div class="flex flex-col gap-1.5">
+      <label for="{fieldId}-name" class={labelClass}>Name</label>
+      <input
+        id="{fieldId}-name"
+        bind:value={name}
+        placeholder="Defaults to the host name"
+        maxlength="128"
+        class={inputClass}
+      />
+    </div>
+    <div class="flex flex-col gap-1.5">
+      <span class={labelClass}>Icon</span>
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <HostIconPicker bind:value={icon} {color} />
+        <HostColorPicker bind:value={color} />
+      </div>
+    </div>
     <fieldset class="min-w-0">
       <legend class={[labelClass, "mb-1.5"]}>Connection</legend>
       <div class="grid grid-cols-2 gap-2">
@@ -271,16 +322,6 @@
         {/each}
       </div>
     </fieldset>
-    <div class="flex flex-col gap-1.5">
-      <label for="{fieldId}-name" class={labelClass}>Name</label>
-      <input
-        id="{fieldId}-name"
-        bind:value={name}
-        placeholder="Defaults to the host name"
-        maxlength="128"
-        class={inputClass}
-      />
-    </div>
     <div class="flex justify-end gap-2">
       <button type="button" class={[secondaryPillButtonClass, "cursor-default"]} onclick={onClose}>
         Cancel

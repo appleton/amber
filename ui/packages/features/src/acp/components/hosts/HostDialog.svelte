@@ -17,10 +17,12 @@
      * otherwise cancel it.
      */
     dismissOnBackdrop?: boolean;
+    /** Drawn before the title, e.g. the host's app icon. */
+    icon?: Snippet;
     children: Snippet;
   }
 
-  let { title, onClose, dismissOnBackdrop = true, children }: Props = $props();
+  let { title, onClose, dismissOnBackdrop = true, icon, children }: Props = $props();
 
   const titleId = $props.id();
   let dialog = $state<HTMLDivElement>();
@@ -78,6 +80,9 @@
       <header
         class="border-psx-border bg-psx-panel flex h-11 shrink-0 items-center gap-3 border-b pl-4 pr-2"
       >
+        {#if icon}
+          <span class="-mr-1 flex shrink-0">{@render icon()}</span>
+        {/if}
         <h2 id={titleId} class="min-w-0 flex-1 truncate text-sm font-medium">{title}</h2>
         <button
           type="button"

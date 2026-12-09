@@ -333,6 +333,40 @@ describe("HostsView", () => {
       expect(await screen.findByText("build-mac via SSH")).toBeTruthy();
     });
 
+    it("previews the chosen icon in the dialog header and saves it once setup finishes", async () => {
+      const { setup, emit } = fakeSetup();
+      const api = fakeApi([]);
+      render(HostsView, { api: { ...api, setup } });
+      await addHost();
+      const dialog = screen.getByRole("dialog", { name: "Add Remote Host" });
+      const headerIcon = () => dialog.querySelector("header [data-icon]");
+      expect(headerIcon()?.getAttribute("data-icon")).toBe("globe");
+      await fireEvent.change(within(dialog).getByLabelText("Host icon"), {
+        target: { value: "server" },
+      });
+      await fireEvent.click(within(dialog).getByRole("radio", { name: "Pink" }));
+      expect(headerIcon()?.getAttribute("data-icon")).toBe("server");
+      await fireEvent.input(screen.getByLabelText("SSH host"), { target: { value: "build-mac" } });
+      await fireEvent.click(screen.getByRole("button", { name: "Set Up" }));
+      emit({ setupId: "first", kind: "finished", host: saved });
+      await screen.findByRole("heading", { name: "Build Mac is ready" });
+      expect(api.update).toHaveBeenCalledExactlyOnceWith(saved.id, {
+        name: saved.name,
+        icon: "server",
+        color: "#ff375f",
+      });
+    });
+
+    it("leaves a host with the default icon untouched", async () => {
+      const { setup, emit } = fakeSetup();
+      const api = fakeApi([]);
+      render(HostsView, { api: { ...api, setup } });
+      await startWizard();
+      emit({ setupId: "first", kind: "finished", host: saved });
+      await screen.findByRole("heading", { name: "Build Mac is ready" });
+      expect(api.update).not.toHaveBeenCalled();
+    });
+
     it("attaches the SSH config suggestions to the free-form host input", async () => {
       const { setup } = fakeSetup();
       render(HostsView, { api: { ...fakeApi(), setup } });
