@@ -66,7 +66,8 @@ describe("HostsView", () => {
 
   it("lists each host as a card, then the Add Remote Host… card", async () => {
     render(HostsView, { api: fakeApi() });
-    const row = await screen.findByRole("button", { name: `Edit ${saved.name}` });
+    const edit = await screen.findByRole("button", { name: `Edit ${saved.name}` });
+    const row = edit.closest("li")!;
     expect(row.textContent).toContain(saved.name);
     expect(row.textContent).toContain(saved.url);
     const add = screen.getByRole("button", { name: "Add Remote Host…" });

@@ -6,7 +6,7 @@
   import DesktopSettingsPanelFrame from "../settings/DesktopSettingsPanelFrame.svelte";
   import SettingsSection from "../settings/SettingsSection.svelte";
   import { catalogCardClass } from "../settings/catalogCardStyles";
-  import { secondaryPillButtonClass } from "../settings/pillButtonStyles";
+  import { secondaryPillButtonClass, successPillButtonClass } from "../settings/pillButtonStyles";
   import ConfirmationDialog from "../ui/ConfirmationDialog.svelte";
   import HostAppIcon from "./HostAppIcon.svelte";
   import HostDialog from "./HostDialog.svelte";
@@ -21,9 +21,9 @@
   } from "./remoteHosts";
 
   // Hosts is a standalone desktop destination laid out like Connectors: one
-  // full-height panel with a grid of host cards, each opening its settings in
-  // a dialog and a Connect button that opens a window on it, then a card that
-  // sets up a new host over SSH. File > Open Remote Server… opens this page.
+  // full-height panel listing one host per row, each with Edit (its settings
+  // in a dialog) and Connect (a window on it), then a row that sets up a new
+  // host over SSH. File > Open Remote Server… opens this page.
   interface Props {
     api: RemoteHostsApi;
     // Drives the panel frame's traffic-light spacer while the sidebar is collapsed.
@@ -64,7 +64,12 @@
   let confirmStopTarget = $state<string>();
 
   // Grid cards share the Connectors catalog's blue hover.
-  const cardClass = `${catalogCardClass} outline-hidden focus-visible:outline-psx-focus flex min-h-[58px] w-full min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 text-left focus-visible:outline-2`;
+  const rowLayoutClass =
+    "flex min-h-[58px] w-full min-w-0 items-center gap-3 rounded-xl px-3 py-2.5";
+  // Host rows are static; only the add row is a button, with the Connectors
+  // catalog's blue hover.
+  const hostRowClass = `${rowLayoutClass} border-psx-border border`;
+  const addRowClass = `${catalogCardClass} ${rowLayoutClass} outline-hidden focus-visible:outline-psx-focus text-left focus-visible:outline-2`;
 
   async function reload() {
     try {
@@ -215,44 +220,44 @@
           <p class="text-psx-foreground-secondary px-3 text-[13px]/[18px]">No remote hosts yet.</p>
         {/if}
 
-        <ul class="hosts-grid" aria-label="Remote hosts">
+        <ul class="hosts-list" aria-label="Remote hosts">
           {#each hosts as host (host.id)}
             {@const failed = connectError?.id === host.id ? connectError.message : undefined}
-            <li class="relative flex min-w-0">
+            <li class={hostRowClass}>
+              <HostAppIcon
+                icon={hostSettings(host).icon}
+                color={hostSettings(host).color}
+                size={32}
+              />
+              <span class="flex min-w-0 flex-1 flex-col">
+                <span class="text-psx-foreground-primary truncate text-[13px]/[18px] font-medium">
+                  {host.name}
+                </span>
+                {#if failed}
+                  <span
+                    class="text-psx-error-foreground mt-0.5 truncate text-[12px]/[16px]"
+                    title={failed}>{failed}</span
+                  >
+                {:else}
+                  <span
+                    class="text-psx-foreground-secondary mt-0.5 truncate font-mono text-[12px]/[16px]"
+                  >
+                    {hostConnectionLabel(host)}
+                  </span>
+                {/if}
+              </span>
               <button
                 type="button"
-                class={[cardClass, "pr-28"]}
+                class={secondaryPillButtonClass}
                 aria-label="Edit {host.name}"
                 aria-haspopup="dialog"
                 onclick={() => (editingHostId = host.id)}
               >
-                <HostAppIcon
-                  icon={hostSettings(host).icon}
-                  color={hostSettings(host).color}
-                  size={32}
-                />
-                <span class="flex min-w-0 flex-1 flex-col">
-                  <span class="text-psx-foreground-primary truncate text-[13px]/[18px] font-medium">
-                    {host.name}
-                  </span>
-                  {#if failed}
-                    <span
-                      class="text-psx-error-foreground mt-0.5 truncate text-[12px]/[16px]"
-                      title={failed}>{failed}</span
-                    >
-                  {:else}
-                    <span
-                      class="text-psx-foreground-secondary mt-0.5 truncate font-mono text-[12px]/[16px]"
-                    >
-                      {hostConnectionLabel(host)}
-                    </span>
-                  {/if}
-                </span>
+                Edit
               </button>
-              <!-- A sibling of the card's edit button, since buttons cannot nest. -->
               <button
                 type="button"
-                class={[secondaryPillButtonClass, "absolute right-3 top-1/2 -translate-y-1/2"]}
+                class={successPillButtonClass}
                 aria-label="Connect to {host.name}"
                 disabled={connectingHostId !== undefined}
                 onclick={() => void connect(host)}
@@ -262,7 +267,7 @@
             </li>
           {/each}
           <li class="flex min-w-0">
-            <button type="button" class={cardClass} aria-haspopup="dialog" onclick={openAdding}>
+            <button type="button" class={addRowClass} aria-haspopup="dialog" onclick={openAdding}>
               <span
                 class="border-psx-border text-psx-foreground-secondary flex size-8 shrink-0 items-center justify-center rounded-lg border bg-white dark:bg-white/10"
                 aria-hidden="true"
@@ -357,22 +362,21 @@
     cursor: default;
   }
 
-  /* Two columns of cards, like the Connectors catalog, down to one when the
-     panel is too narrow for two readable URLs. */
-  .hosts-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* One centred column, two thirds of the panel wide (never narrower than
+     420px, so names and buttons still fit when the window is small). */
+  .hosts-panel-scroller > :global(*) {
+    align-self: center;
+    width: min(100%, max(66.667%, 420px));
+  }
+
+  /* One host per row. */
+  .hosts-list {
+    display: flex;
+    flex-direction: column;
     gap: 8px;
   }
 
-  @container (max-width: 36rem) {
-    .hosts-grid {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-
   .hosts-panel-scroller {
-    container-type: inline-size;
     box-sizing: border-box;
     height: 100%;
     min-height: 0;
