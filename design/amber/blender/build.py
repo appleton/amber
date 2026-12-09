@@ -46,6 +46,7 @@ p.add_argument("--optics", action="store_true", help="smoke and bloom off, to ju
 p.add_argument("--blend", default=str(ROOT / "blender" / "Amber.blend"), help="where to save the scene")
 p.add_argument("--no-save", action="store_true", help="skip saving the scene")
 args = p.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
+default_icon = not args.hero and args.inclusion == "chevron"
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -153,7 +154,7 @@ GLOW_EDGE = 0.0       # strength of the glow just inside the walls
 GLOW_WISP = 0.0       # strength of the glowing filaments through the body
 SMOKE_MIN, SMOKE_MAX = 0.0, 3.5  # scattering density: clear resin to the dense ridges
 WALL_LIGHT = 1.60      # scale on the wall and under lights
-ABSORB = 6.0          # mean absorption density
+ABSORB = 5.2 if default_icon else 6.0  # mean absorption density
 # Amber is a long-pass filter: it takes out blue below about 450 nm and lets
 # green through gradually, so thin resin reads honey gold and only long paths
 # go orange to cognac. "orange" is the earlier, more saturated look.
@@ -365,8 +366,8 @@ def _m(op, a=None, b=None, v1=None, v0=None):
     return n
 
 
-# Filaments: ridged noise, (1 - |2n - 1|)^7, on domain-warped coordinates
-# stretched 3:1 along one flow direction. Thin ridges, crisp folds.
+# Filaments: ridged noise on domain-warped coordinates stretched along one
+# flow direction. The default icon keeps broader folds with fewer fine curls.
 flow = rn.new("ShaderNodeMapping")
 flow.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(FLOW_ANGLE))
 flow.inputs["Scale"].default_value = (1.0, 1.3, 1.0)
@@ -382,13 +383,13 @@ rl.new(flow.outputs[0], warped.inputs[4])
 rl.new(warp.outputs["Color"], warped.inputs[5])
 ridge_n = rn.new("ShaderNodeTexNoise")
 ridge_n.inputs["Scale"].default_value = 2.4
-ridge_n.inputs["Detail"].default_value = 5.0
+ridge_n.inputs["Detail"].default_value = 3.0 if default_icon else 5.0
 ridge_n.inputs["Roughness"].default_value = 0.55
 rl.new(warped.outputs[1], ridge_n.inputs["Vector"])
 r1 = _m("MULTIPLY_ADD", ridge_n.outputs["Fac"])
 r1.inputs[1].default_value, r1.inputs[2].default_value = 2.0, -1.0
 ridge_a = _m("POWER", _m("SUBTRACT", None, _m("ABSOLUTE", r1.outputs[0]).outputs[0], v0=1.0).outputs[0], v1=24.0)
-# A finer octave, half weight: small curls riding on the big folds.
+# A finer octave: small curls riding on the big folds.
 ridge_f = rn.new("ShaderNodeTexNoise")
 ridge_f.inputs["Scale"].default_value = 2.2 * ridge_n.inputs["Scale"].default_value
 ridge_f.inputs["Detail"].default_value = 4.0
@@ -397,7 +398,8 @@ rl.new(warped.outputs[1], ridge_f.inputs["Vector"])
 r2 = _m("MULTIPLY_ADD", ridge_f.outputs["Fac"])
 r2.inputs[1].default_value, r2.inputs[2].default_value = 2.0, -1.0
 ridge_b = _m("POWER", _m("SUBTRACT", None, _m("ABSOLUTE", r2.outputs[0]).outputs[0], v0=1.0).outputs[0], v1=16.0)
-ridge = _m("ADD", ridge_a.outputs[0], _m("MULTIPLY", ridge_b.outputs[0], v1=0.5).outputs[0])
+fine_ridge_weight = 0.18 if default_icon else 0.5
+ridge = _m("ADD", ridge_a.outputs[0], _m("MULTIPLY", ridge_b.outputs[0], v1=fine_ridge_weight).outputs[0])
 
 # Scatter: near-neutral albedo, forward-leaning, dense only in the ridges.
 scat = rn.new("ShaderNodeVolumeScatter")
@@ -432,8 +434,8 @@ rl.new(edist.outputs[0], skin.inputs["Value"])
 _dens = _m("MULTIPLY", _m("MULTIPLY", sd.outputs["Result"], smask.outputs[0]).outputs[0], wall_smoke.outputs[0])
 rl.new(_m("MULTIPLY", _dens.outputs[0], skin.outputs["Result"]).outputs[0], scat.inputs["Density"])
 
-# Absorption: the colour. Varies 0.5-1.6x through the body, thinner where the
-# smoke is, so the ridges read lit against deeper resin.
+# Absorption varies through the body and thins where the smoke is, so the
+# ridges read lit against deeper resin.
 absn = rn.new("ShaderNodeVolumeAbsorption")
 absn.inputs["Color"].default_value = (*ABSORB_COLOR, 1)
 cloud = rn.new("ShaderNodeTexNoise")
@@ -442,7 +444,9 @@ cloud.inputs["Detail"].default_value = 3.0
 rl.new(tc_.outputs["Object"], cloud.inputs["Vector"])
 cm = rn.new("ShaderNodeMapRange")
 cm.inputs["From Min"].default_value, cm.inputs["From Max"].default_value = 0.38, 0.62
-cm.inputs["To Min"].default_value, cm.inputs["To Max"].default_value = 0.35 * ABSORB, 1.5 * ABSORB
+absorption_min, absorption_max = (0.62, 1.22) if default_icon else (0.35, 1.5)
+cm.inputs["To Min"].default_value = absorption_min * ABSORB
+cm.inputs["To Max"].default_value = absorption_max * ABSORB
 rl.new(cloud.outputs["Fac"], cm.inputs["Value"])
 anti = _m("MULTIPLY", cm.outputs["Result"], _m("SUBTRACT", None, _m("MULTIPLY", ridge.outputs[0], v1=0.5).outputs[0], v0=1.0).outputs[0])
 # Thinner near the walls (gold), deeper in the core (red-brown).
@@ -452,7 +456,7 @@ vol = rn.new("ShaderNodeAddShader")
 rl.new(absn.outputs[0], vol.inputs[0])
 rl.new(scat.outputs[0], vol.inputs[1])
 rl.new(vol.outputs[0], rn["Material Output"].inputs["Volume"])
-resin.cycles.volume_step_rate = 0.25
+resin.cycles.volume_step_rate = 0.75 if default_icon else 0.25
 slab.data.materials.append(resin)
 
 # --- the inclusion -------------------------------------------------------------
@@ -936,7 +940,8 @@ for i in range(2):
 
 # --- the light under the resin --------------------------------------------------
 # A flat, even light table: the resin's own thickness makes the gradient.
-table_mat, table_em = emission("Light table", PAL["table"], 1.25)
+table_color = (1.0, 0.77, 0.32) if default_icon and args.palette == "honey" else PAL["table"]
+table_mat, table_em = emission("Light table", table_color, 1.25)
 bpy.ops.mesh.primitive_plane_add(size=4.0, location=(0, 0, -0.62))
 table = bpy.context.object
 table.name = "Light table"
@@ -972,7 +977,8 @@ for gx, gy, gr, gain in [(0.02, 0.02, 1.0, 0.6), (-0.55, 0.55, 0.5, 0.25)]:
         glow_sum = add
 base = tn.new("ShaderNodeMath")
 base.operation = "ADD"
-base.inputs[1].default_value = 0.45
+base.name = base.label = "Backlight floor"
+base.inputs[1].default_value = 7.6 if default_icon else 0.45
 tl.new(glow_sum.outputs[0], base.inputs[0])
 table_gain = tn.new("ShaderNodeMath")
 table_gain.name = table_gain.label = "Glow gain"  # variants.py sets it by this name
@@ -1202,10 +1208,11 @@ softbox("Rim", (3.6, -2.6, 0.9), (0.25, 5.0), 14.0, (1.0, 0.78, 0.45))
 # Hairline strips along the top and right: a thin specular line round the shoulder.
 softbox("Edge strip top", (0.0, 3.6, 0.9), (5.0, 0.35), 8.0, (1.0, 0.80, 0.45))
 softbox("Edge strip right", (3.6, 0.0, 0.9), (5.0, 0.35), 8.0, (1.0, 0.80, 0.45))
-# Warm lights just off each wall, uneven: they light the smoke inside, so the
-# walls glow gold (little resin crossed) and the core goes red (a lot).
-for x, y, energy, along_x in [(-1.6, 0.0, 1700, False), (1.6, 0.0, 75, False),
-                              (0.0, -1.6, 15, True), (0.0, 1.6, 55, True)]:
+# Warm lights just off each wall illuminate the smoke. Fill from three sides
+# lifts the darker resin while the left wall stays the key.
+left, right, bottom, top = (1150, 520, 260, 300) if default_icon else (1700, 75, 15, 55)
+for x, y, energy, along_x in [(-1.6, 0.0, left, False), (1.6, 0.0, right, False),
+                              (0.0, -1.6, bottom, True), (0.0, 1.6, top, True)]:
     energy *= WALL_LIGHT
     lo = area("Wall light", (x, y, 0.0), energy, PAL["wall"], 0.9 if not along_x else 2.2,
               2.2 if not along_x else 0.9, glossy=False)
