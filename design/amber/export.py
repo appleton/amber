@@ -39,8 +39,50 @@ def catalog(platform,items):
     contents(path,images=images)
 def appearance(value):
     return {'appearances':[{'appearance':'luminosity','value':value}]}
-def ico(src,dst,sizes):
+def ico(src,dst,sizes,small,tmp):
     mag(src,'-define','icon:auto-resize='+','.join(map(str,sizes)),dst)
+    if not small:
+        return
+    frames = []
+    for i, size in enumerate(sizes):
+        if size in small:
+            frame = tmp / f'ico-{size}.png'
+            png(small[size], size, frame)
+            frames.append(frame)
+        else:
+            frames.append(f'{dst}[{i}]')
+    mag(*frames, dst)
+
+
+def small_foregrounds(src, tmp):
+    """Even out the bright glass rim where it occupies a whole output pixel."""
+    canvas = tmp / 'small-body.png'
+    alpha = tmp / 'small-alpha.png'
+    mask = tmp / 'small-face.png'
+    png(src, 128, canvas)
+    mag(canvas, '-alpha', 'extract', alpha)
+    # Leave the face and original silhouette in place. Fade the specular rim
+    # toward a single amber tone over a wider band at 16 pixels.
+    small = {}
+    for size, radius, blur, color in (
+        (16, 17, 2.8, '#cb7e1e'),
+        (32, 11, 2.5, '#d68a24'),
+    ):
+        mag(alpha, '-threshold', '50%', '-virtual-pixel', 'black', '-morphology',
+            'Erode', f'Disk:{radius}', '-blur', f'0x{blur}', mask)
+        small[size] = tmp / f'small-{size}.png'
+        mag('-size', '128x128', f'xc:{color}', '(', canvas, '-alpha', 'off', ')',
+            mask, '-compose', 'Over', '-composite', alpha, '-compose', 'CopyAlpha',
+            '-composite', small[size])
+    return small
+
+
+def mac_icon(src, shadow, dst):
+    mag('-size', '1024x1024', 'xc:none', '-colorspace', 'sRGB', shadow, '-composite',
+        '(', src, '-resize', '824x824', '-background', 'none', '-gravity', 'center',
+        '-extent', '1024x1024', ')', '-composite', 'PNG32:' + str(dst))
+
+
 def sheet(groups):
     # Native thumbnails sit beneath labeled previews; large assets share a scale.
     cols=6
@@ -59,6 +101,7 @@ def sheet(groups):
 
 with TemporaryDirectory(dir=ROOT) as tmp:
     tmp=Path(tmp)
+    small = small_foregrounds(fg, tmp) if opts.set == 'AppIcon' else {}
     mac=tmp/'mac.png'
     mask=tmp/'mask.png'
     # The block is already the icon shape: put it on Apple's 824 grid and drop
@@ -66,15 +109,20 @@ with TemporaryDirectory(dir=ROOT) as tmp:
     mag(fg,'-resize','824x824','-background','none','-gravity','center','-extent','1024x1024',tmp/'body.png')
     mag(tmp/'body.png','-alpha','extract','-background','white','-alpha','shape',mask)
     mag(mask,'-background','black','-shadow','40x14+0+12','+repage','-background','none','-gravity','center','-extent','1024x1024',tmp/'shadow.png')
-    mag('-size','1024x1024','xc:none','-colorspace','sRGB',tmp/'shadow.png','-composite',tmp/'body.png','-composite','PNG32:'+str(mac))
+    mac_icon(fg, tmp/'shadow.png', mac)
+    small_mac = {}
+    for size, src in small.items():
+        small_mac[size] = tmp / f'mac-{size}.png'
+        mac_icon(src, tmp/'shadow.png', small_mac[size])
     icons=tmp/'Amber.iconset'
     icons.mkdir()
     items=[]
     for n in [16,32,128,256,512]:
         for scale in [1,2]:
             name=f'icon_{n}x{n}'+('@2x' if scale==2 else '')+'.png'
-            png(mac,n*scale,icons/name)
-            items.append((mac,name,n*scale,dict(idiom='mac',size=f'{n}x{n}',scale=f'{scale}x')))
+            src = small_mac.get(n*scale, mac)
+            png(src,n*scale,icons/name)
+            items.append((src,name,n*scale,dict(idiom='mac',size=f'{n}x{n}',scale=f'{scale}x')))
     catalog('macOS',items)
     import struct
     chunks=[]
@@ -117,14 +165,14 @@ with TemporaryDirectory(dir=ROOT) as tmp:
     xml=folder('Android/res/mipmap-anydpi-v26')
     (xml/f'ic_launcher{sfx}.xml').write_text(f'<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@drawable/background{sfx}"/>\n    <foreground android:drawable="@drawable/foreground{sfx}"/>\n    <monochrome android:drawable="@drawable/monochrome{sfx}"/>\n</adaptive-icon>\n')
     png(tile,512,android/'play-store.png')
-    ico(fg,folder('Windows')/'Amber.ico',[256,128,64,48,32,24,16])
+    ico(fg,folder('Windows')/'Amber.ico',[256,128,64,48,32,24,16],small,tmp)
     web=folder('Web')
-    ico(fg,web/'favicon.ico',[48,32,16])
+    ico(fg,web/'favicon.ico',[48,32,16],small,tmp)
     webitems=[]
     for name,n in [('favicon-16',16),('favicon-32',32),('apple-touch-icon',180),('pwa-192',192),('pwa-512',512),('maskable-512',512)]:
         path=web/(name+'.png')
         if name.startswith('maskable') or name=='apple-touch-icon': png(tile,n,path)
-        else: png(fg,n,path)
+        else: png(small.get(n,fg),n,path)
         webitems.append((path,name,min(n,72)))
     (web/'site.webmanifest').write_text(json.dumps({'name':'Amber','icons':[dict(src=name+'.png',sizes=f'{n}x{n}',type='image/png',purpose=purpose) for name,n,purpose in [('pwa-192',192,'any'),('pwa-512',512,'any'),('maskable-512',512,'maskable')]]},indent=2)+'\n')
-    sheet([('Amber  /  masters',[(s,label,72) for s,label in [(tile,'Default'),(dark,'Dark'),(fg,'Foreground'),(gray,'Tinted')]]),('Native pixel check',[(tile,f'{n} px',n) for n in (16,32,64)]),('macOS',[(icons/name,name[5:-4],min(n,72)) for _,name,n,_ in items]),('iOS, watchOS and visionOS',[(s,label,72) for s,label in [(tile,'iOS · 1024'),(opaque,'Tinted · 1024'),(dark,'Dark · 1024'),(tile,'Watch · 1024'),(back,'Vision · back'),(fg,'Vision · front')]]),('Android adaptive layers',densities+[(mono,'Monochrome',72),(back,'Background',72),(android/'play-store.png','Play · 512',72)]),('Windows ICO',[(tile,f'{n} px',min(72,n)) for n in (16,24,32,48,64,128,256)]),('Web',webitems)])
+    sheet([('Amber  /  masters',[(s,label,72) for s,label in [(tile,'Default'),(dark,'Dark'),(fg,'Foreground'),(gray,'Tinted')]]),('Native pixel check',[(small.get(n,tile),f'{n} px',n) for n in (16,32,64)]),('macOS',[(icons/name,name[5:-4],min(n,72)) for _,name,n,_ in items]),('iOS, watchOS and visionOS',[(s,label,72) for s,label in [(tile,'iOS · 1024'),(opaque,'Tinted · 1024'),(dark,'Dark · 1024'),(tile,'Watch · 1024'),(back,'Vision · back'),(fg,'Vision · front')]]),('Android adaptive layers',densities+[(mono,'Monochrome',72),(back,'Background',72),(android/'play-store.png','Play · 512',72)]),('Windows ICO',[(small.get(n,tile),f'{n} px',min(72,n)) for n in (16,24,32,48,64,128,256)]),('Web',webitems)])

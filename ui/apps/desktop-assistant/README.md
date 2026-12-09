@@ -60,12 +60,20 @@ archive hashes from GitHub or `CAMBER_RUNTIME_ARTIFACT_DIR`. Local helper builds
 write an empty asset list.
 
 The desktop bundle uses the Amber macOS `icon.icns` in `src-tauri/icons`.
-`icon-source.png` is the matching 1024 px macOS export, including Apple's
-padding. To regenerate the Tauri sizes from it, run:
+Regenerate the platform assets with the [Amber icon exporter](../../../design/amber/README.md#build),
+then use the following files from `design/amber/exports`. The exporter grades
+the rim at 16 and 32 physical pixels before building the macOS icon.
 
-```sh
-pnpm -F @camber/desktop-assistant tauri icon src-tauri/icons/icon-source.png
-```
+| Export                                         | Desktop path                      |
+| ---------------------------------------------- | --------------------------------- |
+| `macOS/Amber.icns`                             | `src-tauri/icons/icon.icns`       |
+| `macOS/AppIcon.appiconset/icon_32x32.png`      | `src-tauri/icons/32x32.png`       |
+| `macOS/AppIcon.appiconset/icon_32x32@2x.png`   | `src-tauri/icons/64x64.png`       |
+| `macOS/AppIcon.appiconset/icon_128x128.png`    | `src-tauri/icons/128x128.png`     |
+| `macOS/AppIcon.appiconset/icon_128x128@2x.png` | `src-tauri/icons/128x128@2x.png`  |
+| `macOS/AppIcon.appiconset/icon_512x512.png`    | `src-tauri/icons/icon.png`        |
+| `macOS/AppIcon.appiconset/icon_512x512@2x.png` | `src-tauri/icons/icon-source.png` |
+| `Web/favicon-32.png`                           | `public/icon.png`                 |
 
 The desktop bundles the `amber` CLI beside its app executable. For standalone
 installation, source builds, agent skill setup, and orchestration examples, see

@@ -97,6 +97,12 @@ is:
 `--palette orange` brings back the earlier, more saturated colour; the
 default is `honey`.
 
+## Small icons
+
+The default icon’s macOS, Windows and web exports soften the bright glass
+rim at 16 and 32 physical pixels. The shape and chevron use the same
+artwork across sizes. See the [native-size comparison](handoff/Amber-small-rim-comparison.png).
+
 ## Swap the inclusion
 
 Pass a text glyph, a filled SVG path, or a front-facing OBJ or GLB. Model
@@ -147,9 +153,10 @@ but for its reflections.
   green through gradually, so thin resin reads honey gold and long paths go
   orange to cognac. The resin absorbs that way and scatters gold in thin
   ridges of smoke. The walls carry less absorption, so they stay gold.
-- A strong light outside the left wall is the key, and the other walls get a
-  quarter of its strength. That makes a honey-gold left side and copper depths
-  at the lower right.
+- The left wall is the key. Fill from the other walls and a warm light under
+  the resin give the main icon a more even honey-gold face. Its broader swirls
+  and soft changes in absorption give the light depth. See the
+  [comparison with the New Conversation hero](handoff/Amber-resin-comparison.png).
 - A warm surround, seen only through the resin and in its reflections, gives
   the rolled edge a polished rim. Noise around the perimeter breaks the rim
   into a few flares with dark gaps.

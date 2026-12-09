@@ -75,7 +75,8 @@ binaries speak the previous helper protocol and are not compatible.
 The [design handoff](../design/amber/README.md) includes the Blender builder,
 scenes, render masters, references and delivery ZIP. Follow the
 [artwork instructions](../design/amber/AGENTS.md) when revising the icon.
-The [extracted platform icons](../design/amber/Amber-icon/) are ready to ship.
+The [original rebrand exports](../design/amber/Amber-icon/) record the launch
+artwork. The design handoff has the export commands for the current masters.
 The [web hero exporter](../design/amber/blender/export_web_hero.py) builds
 the interactive GLB from `Amber-hero.blend`. The portable model contains the
 resin, rounded chevron, air pockets, studio camera, and glTF transmission, IOR,
