@@ -39,13 +39,20 @@ describe("AcpChatPane", () => {
   let resizeObserverCallbacks: ResizeObserverCallback[] = [];
 
   beforeAll(() => {
-    Element.prototype.animate = vi.fn().mockImplementation(() => ({
-      cancel: vi.fn(),
-      finish: vi.fn(),
-      pause: vi.fn(),
-      play: vi.fn(),
-      reverse: vi.fn(),
-    }));
+    // Finish each animation on the next tick so Svelte outros (such as the
+    // modal fade) complete and remove their nodes, as they would in a browser.
+    Element.prototype.animate = vi.fn().mockImplementation(() => {
+      const animation = {
+        onfinish: null as (() => void) | null,
+        cancel: vi.fn(),
+        finish: vi.fn(),
+        pause: vi.fn(),
+        play: vi.fn(),
+        reverse: vi.fn(),
+      };
+      window.setTimeout(() => animation.onfinish?.(), 0);
+      return animation;
+    });
     vi.stubGlobal(
       "ResizeObserver",
       vi.fn().mockImplementation((callback: ResizeObserverCallback) => {
@@ -2814,7 +2821,9 @@ EOF
     expect(handoffSession).not.toHaveBeenCalled();
 
     await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("dialog", { name: "Hand off to codex-acp?" })).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Hand off to codex-acp?" })).toBeNull(),
+    );
 
     await fireEvent.click(picker);
     await fireEvent.click(
@@ -2830,7 +2839,9 @@ EOF
     dialog = screen.getByRole("dialog", { name: "Hand off to codex-acp?" });
     await fireEvent.click(within(dialog).getByRole("button", { name: "Hand Off" }));
 
-    expect(screen.queryByRole("dialog", { name: "Hand off to codex-acp?" })).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Hand off to codex-acp?" })).toBeNull(),
+    );
     expect(handoffSession).toHaveBeenCalledWith("conversation-current", "codex-acp");
 
     rejectHandoff({ message: "target agent unavailable" });
