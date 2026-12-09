@@ -7,8 +7,9 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio_tungstenite::{
-    client_async_tls_with_config, connect_async_tls_with_config, Connector, MaybeTlsStream,
-    WebSocketStream,
+    client_async_tls_with_config, connect_async_tls_with_config,
+    tungstenite::{client::IntoClientRequest, http::Request, protocol::WebSocketConfig},
+    Connector, MaybeTlsStream, WebSocketStream,
 };
 
 // workspacefiles.MaxFileBytes of text can expand to six JSON bytes per input
@@ -160,6 +161,38 @@ impl ClientOrigin {
         .await
     }
     pub async fn connect(&self, cookie: &str) -> Result<(Socket, Value), String> {
+        let (ticket, capability) = self.ws_ticket(cookie).await?;
+        let mut url = self.websocket_url("/api/ws", &ticket);
+        url.query_pairs_mut()
+            .append_pair("conversationProtocol", "2");
+        let request = url
+            .as_str()
+            .into_client_request()
+            .map_err(|_| "Invalid WebSocket request")?;
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(MAX_MESSAGE_BYTES))
+            .max_frame_size(Some(MAX_MESSAGE_BYTES));
+        Ok((self.upgrade(request, config).await?, capability))
+    }
+
+    pub(super) async fn connect_git(
+        &self,
+        cookie: &str,
+        store: &str,
+        stream_token: &str,
+    ) -> Result<Socket, String> {
+        // Authorize the ticket for the actual stream upgrade, including when
+        // the daemon was replaced after the prepare RPC.
+        let (ticket, capability) = self.ws_ticket(cookie).await?;
+        if capability["storeId"] != store {
+            return Err("Remote store changed. Open the host to reconnect.".into());
+        }
+        let url = self.websocket_url(GIT_STREAM_PATH, &ticket);
+        let request = git_request(&url, stream_token)?;
+        self.upgrade(request, git_config()).await
+    }
+
+    async fn ws_ticket(&self, cookie: &str) -> Result<(String, Value), String> {
         let ticket = body(
             self.request(Method::GET, "/api/ws-ticket")
                 .await?
@@ -176,16 +209,21 @@ impl ClientOrigin {
         {
             return Err("Server requires a different conversation protocol".into());
         }
-        let mut url = self.route("/api/ws");
+        Ok((string(&ticket, "ticket")?, capability))
+    }
+
+    fn websocket_url(&self, path: &str, ticket: &str) -> Url {
+        let mut url = self.route(path);
         url.set_scheme("wss").expect("special scheme");
-        url.query_pairs_mut()
-            .append_pair("ticket", &string(&ticket, "ticket")?)
-            .append_pair("conversationProtocol", "2");
-        let config = Some(
-            tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
-                .max_message_size(Some(MAX_MESSAGE_BYTES))
-                .max_frame_size(Some(MAX_MESSAGE_BYTES)),
-        );
+        url.query_pairs_mut().append_pair("ticket", ticket);
+        url
+    }
+
+    async fn upgrade(
+        &self,
+        request: Request<()>,
+        config: WebSocketConfig,
+    ) -> Result<Socket, String> {
         let connector = Some(Connector::NativeTls(self.tls.clone()));
         let address = match &self.tunnel {
             Some(tunnel) => Some(tunnel.address().await?),
@@ -195,16 +233,54 @@ impl ClientOrigin {
             if let Some(address) = address {
                 let stream = TcpStream::connect(address).await?;
                 stream.set_nodelay(true)?;
-                client_async_tls_with_config(url.as_str(), stream, config, connector).await
+                client_async_tls_with_config(request, stream, Some(config), connector).await
             } else {
-                connect_async_tls_with_config(url.as_str(), config, true, connector).await
+                connect_async_tls_with_config(request, Some(config), true, connector).await
             }
         })
         .await
         .map_err(|_| "WebSocket connection timed out")?
         .map_err(|_| "Secure WebSocket upgrade failed")?;
-        Ok((ws, capability))
+        Ok(ws)
     }
+}
+
+const GIT_STREAM_PATH: &str = "/api/workspace-git";
+pub(super) const GIT_FRAME_LIMIT: usize = 64 << 10;
+
+pub(super) async fn connect_local_git(port: u16, stream_token: &str) -> Result<Socket, String> {
+    if port == 0 {
+        return Err("Invalid local Git stream port".into());
+    }
+    let url =
+        Url::parse(&format!("ws://127.0.0.1:{port}{GIT_STREAM_PATH}")).expect("IPv4 loopback URL");
+    let request = git_request(&url, stream_token)?;
+    let (ws, _) = tokio::time::timeout(
+        Duration::from_secs(15),
+        connect_async_tls_with_config(request, Some(git_config()), true, None),
+    )
+    .await
+    .map_err(|_| "Local Git stream connection timed out")?
+    .map_err(|_| "Local Git stream upgrade failed")?;
+    Ok(ws)
+}
+
+fn git_request(url: &Url, stream_token: &str) -> Result<Request<()>, String> {
+    let mut request = url
+        .as_str()
+        .into_client_request()
+        .map_err(|_| "Invalid Git stream request")?;
+    let mut header =
+        header::HeaderValue::from_str(stream_token).map_err(|_| "Invalid Git stream token")?;
+    header.set_sensitive(true);
+    request.headers_mut().insert("x-amber-stream", header);
+    Ok(request)
+}
+
+fn git_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(GIT_FRAME_LIMIT))
+        .max_frame_size(Some(GIT_FRAME_LIMIT))
 }
 fn string(value: &Value, field: &str) -> Result<String, String> {
     value[field]
@@ -372,5 +448,20 @@ mod tests {
                 assert_eq!(data["result"]["exists"], true);
             }
         }
+        drop(socket);
+        let other_store = "04a38d63-c06b-45dd-af4c-beac227751e6";
+        assert_eq!(
+            client
+                .connect_git(&cookie, other_store, "wrong-stream")
+                .await
+                .unwrap_err(),
+            "Remote store changed. Open the host to reconnect."
+        );
+        let mut git = client
+            .connect_git(&cookie, cap["storeId"].as_str().unwrap(), "fixture-stream")
+            .await
+            .unwrap();
+        assert_eq!(git.get_config().max_frame_size, Some(GIT_FRAME_LIMIT));
+        assert_eq!(git.next().await.unwrap().unwrap().into_data(), b"git"[..]);
     }
 }

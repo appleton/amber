@@ -1,6 +1,7 @@
 mod bridge;
 mod client;
 pub mod export;
+pub(crate) mod git_transfer;
 pub mod imports;
 mod profiles;
 pub(crate) mod project;
@@ -805,6 +806,7 @@ mod command_tests {
         for cmd in [
             "future_command",
             "project_host_call",
+            "transfer_git_workspace",
             "helper_logs",
             "list_remote_servers",
             "enroll_remote_server",

@@ -311,6 +311,9 @@ pub async fn helper_jsonrpc(
     method: String,
     params: Value,
 ) -> Result<Value, HelperJsonRpcError> {
+    if crate::remote::git_transfer::is_prepare_method(&method) {
+        return Err(HelperJsonRpcError::method_not_found());
+    }
     if crate::remote::is_remote(window.label()) {
         return crate::remote::request(&window, endpoint, method, params, false).await;
     }
@@ -381,6 +384,9 @@ pub async fn helper_jsonrpc_notify(
     method: String,
     params: Value,
 ) -> Result<(), HelperJsonRpcError> {
+    if crate::remote::git_transfer::is_prepare_method(&method) {
+        return Err(HelperJsonRpcError::method_not_found());
+    }
     if crate::remote::is_remote(window.label()) {
         return crate::remote::request(&window, None, method, params, true)
             .await

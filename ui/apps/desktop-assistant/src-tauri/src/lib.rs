@@ -196,6 +196,7 @@ pub fn run() {
                 remote::close_remote_pane,
                 remote::ack_remote_workspace_target,
                 remote::project::project_host_call,
+                remote::git_transfer::transfer_git_workspace,
                 remote::take_remote_workspace_target,
                 remote::remove_remote_server,
                 remote::update_remote_server,

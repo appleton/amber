@@ -89,8 +89,12 @@ directly to its owning helper. When transferring a project, always export the
 committed HEAD of its main checkout. Use the main checkout’s workspace ID even
 when the source conversation was started in a linked worktree.
 
-For each transfer, allocate a UUID and use it as `requestId` on both helpers. Calls below use the `camber/acpNav/` namespace.
+The desktop allocates one UUID per transfer and keeps it across retries. Both helpers must support the following `camber/acpNav/` methods.
 
-1. Use the source project’s main checkout as the export source. If a caller previews a revision with `workspaceRevision`, pass the displayed commit as `expectedCommit` on export. Call `workspaceBundleBase` on the destination with the destination project ID. Pass its optional commit to `exportWorkspace` on the source with the source main checkout’s workspace ID and request ID. The response identifies the project, exact commit, display name, and bundle size in bytes.
-2. Starting at offset zero, relay the base64 data from `readWorkspaceBundle` on the source to `writeWorkspaceBundle` on the destination. When both the base and export responses advertise `maxChunkBytes`, pass the smaller maximum as `maxBytes` on reads. Omit it for older helpers to use 192 KiB chunks. Use the acknowledged byte offset for the next read. A zero-size export skips this step.
-3. Call `importWorkspace` on the destination with the request ID, project ID, commit, project name, and size. It returns the new navigation worktree. Retry an interrupted transfer with the same request ID to recover the original checkout. After success, call `releaseWorkspaceBundle` on both helpers to release temporary data.
+1. Call `prepareGitSource` on the source with `requestId`, `workspaceId` and optionally the previewed `expectedCommit`. The response identifies the project, display name and exact commit to fetch.
+2. Call `prepareGitDestination` with the same `requestId`, destination `projectId`, `projectName` and `commit`. Use the linked destination project ID when the user has linked independent clones.
+3. Each preparation returns a short-lived, single-use `streamToken` and a `localPort`. The native desktop connects to `/api/workspace-git` with the token in the `X-Amber-Stream` header. For the local helper it uses IPv4 loopback and the returned port. For an enrolled helper it uses the profile’s TLS origin and a fresh authenticated WebSocket ticket, including when the connection runs through an SSH tunnel.
+4. Relay binary messages in both directions with backpressure. An empty binary message ends the sender’s Git data. Each helper sends its own final text message containing either `result` or `error`. The desktop consumes these locally and returns the destination worktree path after both helpers succeed.
+5. On interruption, prepare new streams using the original request ID. A completed import returns its existing worktree. Git negotiates against the objects available at the destination.
+
+Older desktop clients can still use the bundle RPCs with helpers that support them.
