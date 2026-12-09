@@ -31,8 +31,7 @@ const { refresh, targetInput } = parseArguments(process.argv.slice(2));
 const targetTriple = targetTripleFromInput(targetInput);
 const target = helperTarget(targetTriple);
 const localHelper = process.env.CAMBER_DESKTOP_LOCAL_HELPER === "1";
-const needsPublishedRuntime =
-  !localHelper || supportsMLXSidecar(targetTriple) || supportsWhisperServer(targetTriple);
+const needsPublishedRuntime = !localHelper || supportsWhisperServer(targetTriple);
 const explicitHelperVersion = process.env.CAMBER_HELPER_VERSION;
 const cachedHelperVersion =
   runtimeArtifactDir || explicitHelperVersion || refresh || !needsPublishedRuntime
@@ -80,13 +79,6 @@ if (localHelper) {
     installedName: `amber-helper-${targetTriple}${target.extension}`,
   });
 }
-// Keep the Swift/MLX build explicit: normal desktop dev and camberqa launches
-// should consume the prebuilt release sidecar.
-if (process.env.CAMBER_DESKTOP_LOCAL_MLX_SIDECAR === "1") {
-  installLocalMLXSidecar({ target, targetTriple });
-} else {
-  await installReleaseMLXSidecar({ target, targetTriple });
-}
 // whisper.cpp is not built from this repo. Local development takes it from the
 // cached or highest permanent helper release; product releases use the
 // canonical assets published for the current release SHA.
@@ -101,22 +93,16 @@ try {
   rmSync(temporaryManifestPath, { force: true });
 }
 
-async function installBinary({
-  binary,
-  version,
-  download,
-  archiveName,
-  installedName,
-  requiredSiblings = [],
-}) {
+async function installBinary({ binary, version, download, archiveName, installedName }) {
   const installedPath = join(binaryDir, installedName);
   const versionPath = `${installedPath}.version`;
 
+  // A debug build.rs placeholder is an empty file, so only a non-empty binary
+  // counts as installed even when its version stamp matches.
   if (
-    existsSync(installedPath) &&
+    fileExistsAndIsNonEmpty(installedPath) &&
     existsSync(versionPath) &&
-    helperVersionsMatch(readFileSync(versionPath, "utf8").trim(), version) &&
-    requiredSiblings.every((name) => fileExistsAndIsNonEmpty(join(binaryDir, name)))
+    helperVersionsMatch(readFileSync(versionPath, "utf8").trim(), version)
   ) {
     console.log(`${installedName} is already present for ${version}`);
     return;
@@ -130,16 +116,11 @@ async function installBinary({
 
     await download({ version, archiveName: releaseArchive, archivePath });
     execFileSync("tar", ["-xzf", archivePath, "-C", stagingDir], { stdio: "inherit" });
-    for (const path of [extractedPath, ...requiredSiblings.map((name) => join(stagingDir, name))]) {
-      if (!fileExistsAndIsNonEmpty(path)) {
-        throw new Error(`Expected ${path} after extracting ${releaseArchive}`);
-      }
-    }
 
-    execFileSync("chmod", ["+x", extractedPath], { stdio: "inherit" });
-    for (const name of requiredSiblings) {
-      renameSync(join(stagingDir, name), join(binaryDir, name));
+    if (!fileExistsAndIsNonEmpty(extractedPath)) {
+      throw new Error(`Expected ${extractedPath} after extracting ${releaseArchive}`);
     }
+    execFileSync("chmod", ["+x", extractedPath], { stdio: "inherit" });
     renameSync(extractedPath, installedPath);
     writeFileSync(versionPath, `${version}\n`);
   } finally {
@@ -214,73 +195,6 @@ function warnIfMobileWebUIMissing() {
   );
 }
 
-async function installReleaseMLXSidecar({ target, targetTriple }) {
-  const installedName = `amber-mlx-sidecar-${targetTriple}${target.extension}`;
-  if (!supportsMLXSidecar(targetTriple)) {
-    installPlaceholderBinary({
-      installedName,
-      version: "unsupported",
-      reason: `MLX sidecar is not supported on ${targetTriple}`,
-    });
-    return;
-  }
-
-  try {
-    await installBinary({
-      binary: "amber-mlx-sidecar",
-      version: runtimeVersion,
-      download: downloadRuntimeAsset,
-      archiveName: `amber-mlx-sidecar-${target.platform}-${target.arch}.tar.gz`,
-      installedName,
-      requiredSiblings: ["default.metallib", "mlx.metallib"],
-    });
-  } catch (error) {
-    if (runtimeArtifactDir) throw error;
-    console.warn(`Unable to install amber-mlx-sidecar from ${runtimeVersion}: ${error.message}`);
-    installPlaceholderBinary({
-      installedName,
-      version: `missing:${runtimeVersion}`,
-      reason: `amber-mlx-sidecar is not present in ${runtimeVersion}`,
-    });
-  }
-}
-
-function installLocalMLXSidecar({ targetTriple }) {
-  const target = helperTarget(targetTriple);
-  const installedName = `amber-mlx-sidecar-${targetTriple}${target.extension}`;
-  if (!supportsMLXSidecar(targetTriple)) {
-    installPlaceholderBinary({
-      installedName,
-      version: "unsupported",
-      reason: `MLX sidecar is not supported on ${targetTriple}`,
-    });
-    return;
-  }
-
-  const packagePath = join(repoRoot, "cmd", "amber-mlx-sidecar");
-  console.log("Building local amber-mlx-sidecar from cmd/amber-mlx-sidecar");
-  // build.sh shares a SwiftPM scratch path across worktrees, serializes
-  // concurrent builds, and installs the binary and metallibs into binaryDir
-  // while it still holds the build lock (so a rebuild from another worktree
-  // cannot mutate them mid-copy).
-  execFileSync(join(packagePath, "scripts", "build.sh"), [binaryDir], {
-    cwd: repoRoot,
-    stdio: ["ignore", "ignore", "inherit"],
-  });
-
-  const builtPath = join(binaryDir, "amber-mlx-sidecar");
-  if (!existsSync(builtPath)) {
-    throw new Error(`Expected ${builtPath} after Swift build`);
-  }
-
-  const installedPath = join(binaryDir, installedName);
-  rmSync(installedPath, { force: true });
-  renameSync(builtPath, installedPath);
-  execFileSync("chmod", ["+x", installedPath], { stdio: "inherit" });
-  writeFileSync(`${installedPath}.version`, "local\n");
-  console.log(`Installed amber-mlx-sidecar as ${installedName} from local Swift build`);
-}
-
 async function installReleaseWhisperServer({ target, targetTriple }) {
   const installedName = `amber-whisper-server-${targetTriple}${target.extension}`;
   if (!supportsWhisperServer(targetTriple)) {
@@ -317,10 +231,6 @@ function installPlaceholderBinary({ installedName, version, reason }) {
   execFileSync("chmod", ["+x", installedPath], { stdio: "inherit" });
   writeFileSync(`${installedPath}.version`, `${version}\n`);
   console.log(`Installed placeholder ${installedName}: ${reason}`);
-}
-
-function supportsMLXSidecar(triple) {
-  return triple === "aarch64-apple-darwin";
 }
 
 // Whisper-server release assets are only built for Apple Silicon today; other
@@ -386,9 +296,6 @@ function resolveHelperVersion() {
 function findCachedHelperVersion() {
   const installedNames = [
     `amber-helper-${targetTriple}${target.extension}`,
-    ...(supportsMLXSidecar(targetTriple)
-      ? [`amber-mlx-sidecar-${targetTriple}${target.extension}`]
-      : []),
     ...(supportsWhisperServer(targetTriple)
       ? [`amber-whisper-server-${targetTriple}${target.extension}`]
       : []),
@@ -406,13 +313,6 @@ function findCachedHelperVersion() {
   });
 
   if (versions.length !== installedNames.length || new Set(versions).size !== 1) {
-    return undefined;
-  }
-  if (
-    supportsMLXSidecar(targetTriple) &&
-    (!fileExistsAndIsNonEmpty(join(binaryDir, "default.metallib")) ||
-      !fileExistsAndIsNonEmpty(join(binaryDir, "mlx.metallib")))
-  ) {
     return undefined;
   }
   return versions[0];

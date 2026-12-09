@@ -845,20 +845,12 @@ func TestNormalizeAgentServers(t *testing.T) {
 		})
 
 		assert.NotContains(t, servers, DefaultAgentServerName)
-		assert.NotContains(t, servers, LocalAgentServerName)
+		assert.NotContains(t, servers, "local")
 		assert.NotContains(t, servers, LegacyDefaultAgentServerName)
 		assert.Equal(t, AgentServerConfig{
 			Command: "node",
 			Args:    []string{"echo-acp.mjs"},
 		}, servers["echo"])
-	})
-
-	t.Run("preserves explicitly configured local server", func(t *testing.T) {
-		servers := NormalizeAgentServers(map[string]AgentServerConfig{
-			LocalAgentServerName: {Type: "local"},
-		})
-
-		assert.Equal(t, AgentServerConfig{Type: "local"}, servers[LocalAgentServerName])
 	})
 
 	t.Run("preserves configured Amber entries", func(t *testing.T) {
@@ -907,7 +899,7 @@ func TestNormalizeAgentServers(t *testing.T) {
 	})
 }
 
-func TestPoolsideAndLocalDoNotDownloadAtLaunch(t *testing.T) {
+func TestPoolsideDoesNotDownloadAtLaunch(t *testing.T) {
 	isolateRegistryConfigCache(t)
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -925,15 +917,10 @@ func TestPoolsideAndLocalDoNotDownloadAtLaunch(t *testing.T) {
 				target: {Archive: server.URL + "/pool.tar.gz", Cmd: "./pool"},
 			},
 		},
-		LocalAgentServerName: {Type: "local"},
 	}}
-	for _, serverName := range []string{DefaultAgentServerName, LocalAgentServerName} {
-		t.Run(serverName, func(t *testing.T) {
-			var agent process
-			err := agent.ensureStarted(t.Context(), func() HandlerConfig { return cfg }, serverName, nil, nil, nil)
-			require.ErrorIs(t, err, os.ErrNotExist)
-		})
-	}
+	var agent process
+	err = agent.ensureStarted(t.Context(), func() HandlerConfig { return cfg }, DefaultAgentServerName, nil, nil, nil)
+	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.Zero(t, requests.Load())
 }
 

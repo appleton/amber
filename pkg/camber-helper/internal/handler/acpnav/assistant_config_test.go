@@ -106,34 +106,86 @@ func TestAssistantConfigAgentServerStorePinnedConfigOptionsRoundTrip(t *testing.
 	assert.Contains(t, string(data), `"pinned_config_options"`)
 }
 
-func TestAssistantConfigAgentServerStoreLocalAgentConfigOptionsRoundTrip(t *testing.T) {
+func TestAssistantConfigAgentServerStoreDropsRetiredLocalAgent(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "poolside", "assistant.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(`{"default_agent_server":"local","agent_servers":{"local":{"type":"local","default_config_options":{"model":"x"}},"claude":{"command":"npx"}}}`), 0o644))
 	store := NewAssistantConfigAgentServerStore(path)
-
-	require.NoError(t, store.SetAgentServers(ctx, methods.ACPAgentServers{
-		methods.LocalAgentServerName: {
-			Type:    "local",
-			Command: "local-acp",
-			DefaultConfigOptions: map[string]string{
-				"model": "malibu-local",
-			},
-			PinnedConfigOptions: []string{"model"},
-		},
-	}, nil, nil))
 
 	agentServers, err := store.ListAgentServers(ctx)
 	require.NoError(t, err)
-	local, ok := agentServers[methods.LocalAgentServerName]
-	require.True(t, ok)
-	assert.Equal(t, "local", local.Type)
-	assert.Equal(t, map[string]string{"model": "malibu-local"}, local.DefaultConfigOptions)
-	assert.Equal(t, []string{"model"}, local.PinnedConfigOptions)
-
-	data, err := os.ReadFile(path)
+	assert.NotContains(t, agentServers, "local")
+	assert.Equal(t, "npx", agentServers["claude"].Command)
+	defaultServer, err := store.GetDefaultAgentServer(ctx)
 	require.NoError(t, err)
-	assert.Contains(t, string(data), `"default_config_options"`)
-	assert.Contains(t, string(data), `"pinned_config_options"`)
+	assert.Equal(t, "poolside", defaultServer)
+
+	// Writing a stale entry back is ignored rather than rejected.
+	require.NoError(t, store.SetAgentServers(ctx, methods.ACPAgentServers{
+		"local":  {Type: "local"},
+		"claude": {Command: "npx"},
+	}, nil, nil))
+	require.NoError(t, store.SetAgentServers(ctx, methods.ACPAgentServers{
+		"local":  {},
+		"claude": {Command: "npx"},
+	}, nil, nil))
+}
+
+func TestAssistantConfigAgentServerStoreRetiredLocalAgentVariants(t *testing.T) {
+	tests := []struct {
+		name        string
+		config      string
+		wantLocal   bool
+		wantDefault string
+		wantPinned  bool
+	}{
+		{
+			name:        "untyped entry without command",
+			config:      `{"default_agent_server":"local","agent_servers":{"local":{}}}`,
+			wantDefault: "poolside",
+		},
+		{
+			name:        "default without an entry",
+			config:      `{"default_agent_server":"local"}`,
+			wantDefault: "poolside",
+		},
+		{
+			name:        "pinned default is unpinned",
+			config:      `{"default_agent_server":"local","default_agent_server_pinned":true,"agent_servers":{"local":{"type":"local"}}}`,
+			wantDefault: "poolside",
+		},
+		{
+			name:        "custom agent named local is kept",
+			config:      `{"default_agent_server":"local","default_agent_server_pinned":true,"agent_servers":{"local":{"command":"my-agent"}}}`,
+			wantLocal:   true,
+			wantDefault: "local",
+			wantPinned:  true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			path := filepath.Join(t.TempDir(), "poolside", "assistant.json")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+			require.NoError(t, os.WriteFile(path, []byte(tt.config), 0o644))
+			store := NewAssistantConfigAgentServerStore(path)
+
+			agentServers, err := store.ListAgentServers(ctx)
+			require.NoError(t, err)
+			local, ok := agentServers["local"]
+			assert.Equal(t, tt.wantLocal, ok)
+			if tt.wantLocal {
+				assert.Equal(t, "my-agent", local.Command)
+			}
+			defaultServer, err := store.GetDefaultAgentServer(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantDefault, defaultServer)
+			pinned, err := store.GetDefaultAgentServerPinned(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantPinned, pinned)
+		})
+	}
 }
 
 func TestAssistantConfigAgentServerStoreDefaultAgentServerPinnedRoundTrip(t *testing.T) {
@@ -446,7 +498,7 @@ func TestAssistantConfigAgentServerStoreRepairsInstalledRegistryBinary(t *testin
 	agentServers, err := store.ListAgentServers(ctx)
 	require.NoError(t, err)
 	require.Equal(t, resolved, agentServers["poolside"])
-	assert.Equal(t, "local", agentServers["local"].Type)
+	assert.NotContains(t, agentServers, "local")
 }
 
 func TestAssistantConfigAgentServerStoreDoesNotBootstrapPoolside(t *testing.T) {

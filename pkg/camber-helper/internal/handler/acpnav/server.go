@@ -29,7 +29,6 @@ type Server struct {
 	ownedWatchers         map[string]map[chan struct{}]struct{}
 	store                 *Store
 	agentServerStore      AgentServerStore
-	stateFilter           func(methods.ACPNavState) methods.ACPNavState
 	mu                    sync.Mutex
 	liveStatuses          map[string]methods.ACPNavConversationLiveStatus
 	archivedSessionCloser ArchivedSessionCloser
@@ -121,10 +120,6 @@ func chatStorageName(sessionID string) string {
 
 func (s *Server) SetAgentServerStore(store AgentServerStore) {
 	s.agentServerStore = store
-}
-
-func (s *Server) SetStateFilter(filter func(methods.ACPNavState) methods.ACPNavState) {
-	s.stateFilter = filter
 }
 
 func (s *Server) HasStore() bool {
@@ -695,9 +690,6 @@ func (s *Server) listWithLiveStatus(ctx context.Context) (methods.ACPNavState, e
 		if err := s.ownedNavStatuses(ctx, state); err != nil {
 			return methods.ACPNavState{}, err
 		}
-	}
-	if s.stateFilter != nil {
-		state = s.stateFilter(state)
 	}
 	return state, nil
 }

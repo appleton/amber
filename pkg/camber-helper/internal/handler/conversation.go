@@ -282,9 +282,7 @@ func (h *CamberHandler) handleDesktopConversation(ctx context.Context, m *deskto
 		// in that case, retaining the revision fence on every returned page.
 		// A continuation is pinned to its original revision and cannot restart.
 		for attempt := 0; ; attempt++ {
-			overview, err := h.acpNavHandler.OwnedOverview(ctx, p.Cursor, func(_, agent string) bool {
-				return h.agentVisibleToHost(agent)
-			})
+			overview, err := h.acpNavHandler.OwnedOverview(ctx, p.Cursor, nil)
 			if err != nil {
 				return true, nil, conversationReadError(err)
 			}
@@ -511,9 +509,6 @@ func (h *CamberHandler) commandSource(ctx context.Context, method string, params
 			return ownedwriter.Source{}, primaryInvalid()
 		}
 		agent := acpproxy.NormalizeAgentServerName(p.AgentServer)
-		if !h.agentVisibleToHost(agent) {
-			return ownedwriter.Source{}, conversationError(methods.ConversationReasonForbidden)
-		}
 		return h.globalSource(ctx, endpoint, principal, instance, agent), nil
 	}
 	c, err := h.acpNavHandler.ControlConversation(ctx, id)
@@ -568,9 +563,6 @@ func (h *CamberHandler) commandSource(ctx context.Context, method string, params
 	identities := make(map[string]acpproxy.AgentServerConfig, len(agents))
 	for _, agent := range agents {
 		agent = acpproxy.NormalizeAgentServerName(agent)
-		if !h.agentVisibleToHost(agent) {
-			return ownedwriter.Source{}, conversationError(methods.ConversationReasonForbidden)
-		}
 		identities[agent] = configs[agent]
 	}
 	raw, err := json.Marshal(identities)

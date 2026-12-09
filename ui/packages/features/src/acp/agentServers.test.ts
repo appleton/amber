@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_AGENT_SERVER,
   LEGACY_DEFAULT_AGENT_SERVER,
-  LOCAL_AGENT_SERVER,
   agentServerNames,
   normalizeAgentServerName,
   resolveAgentServers,
@@ -19,11 +18,22 @@ describe("resolveAgentServers", () => {
     });
 
     expect(servers).not.toHaveProperty(DEFAULT_AGENT_SERVER);
-    expect(servers).not.toHaveProperty(LOCAL_AGENT_SERVER);
+    expect(servers).not.toHaveProperty("local");
     expect(servers.echo).toEqual({
       command: "node",
       args: ["echo-acp.mjs"],
     });
+  });
+
+  it("drops the retired local agent but keeps a custom agent named local", () => {
+    expect(resolveAgentServers({ local: { type: "local" } as never })).not.toHaveProperty("local");
+    expect(resolveAgentServers({ local: {} })).not.toHaveProperty("local");
+    expect(resolveAgentServers({ local: { command: "my-agent" } }).local).toEqual({
+      command: "my-agent",
+    });
+    expect(resolveAgentServers({ local: { type: "registry", binary: {} } })).toHaveProperty(
+      "local",
+    );
   });
 
   it("preserves configured Amber entries", () => {
@@ -73,17 +83,5 @@ describe("resolveAgentServers", () => {
     expect(agentServerNames({ [LEGACY_DEFAULT_AGENT_SERVER]: { command: "pool" } })).toEqual([
       DEFAULT_AGENT_SERVER,
     ]);
-  });
-
-  it("preserves the Desktop-managed local agent when the helper advertises it", () => {
-    const servers = resolveAgentServers({
-      [LOCAL_AGENT_SERVER]: { type: "local" },
-    });
-
-    expect(servers[LOCAL_AGENT_SERVER]).toEqual({
-      type: "local",
-      command: "",
-      args: undefined,
-    });
   });
 });

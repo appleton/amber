@@ -150,16 +150,12 @@ func TestOwnedSidecarTransport(t *testing.T) {
 	require.NoError(t, err)
 	nav := acpnav.NewServer()
 	nav.SetStore(store)
-	for i, id := range []string{"demo", "unrelated", "local-only"} {
+	for i, id := range []string{"demo", "unrelated"} {
 		sid := fmt.Sprintf("session-%d", i+1)
 		history, err := json.Marshal(transportObject{"cwd": root, "updates": []any{}})
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(root, sid+".json"), history, 0600))
-		agent := "owned-fixture"
-		if id == "local-only" {
-			agent = methods.LocalAgentServerName
-		}
-		require.NoError(t, nav.CreateOwnedSeed(ctx, methods.ACPNavConversation{ID: id, AgentServer: agent, SessionID: sid, WorkspacePath: root, Cwd: root}, sid, nil))
+		require.NoError(t, nav.CreateOwnedSeed(ctx, methods.ACPNavConversation{ID: id, AgentServer: "owned-fixture", SessionID: sid, WorkspacePath: root, Cwd: root}, sid, nil))
 	}
 	require.NoError(t, store.Close())
 	p, init, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop"})
@@ -200,11 +196,11 @@ func TestOwnedSidecarTransport(t *testing.T) {
 	require.Equal(t, init, peerInit)
 	require.NoError(t, follower.conn.Call(ctx, "camber/primary/attach", transportObject{"endpoint": "window-a"}, nil))
 	var wire *rpc.Error
-	refusal := follower.conn.Call(ctx, "camber/primary/request", transportObject{"endpoint": "window-a", "method": methods.ConversationSubscribeV2Method, "params": transportObject{"storeId": storeID, "conversationId": "local-only", "batchDelivery": true, "subscriptionId": sub, "afterSeq": 0}}, nil)
+	refusal := follower.conn.Call(ctx, "camber/primary/request", transportObject{"endpoint": "window-a", "method": methods.ConversationSubscribeV2Method, "params": transportObject{"storeId": storeID, "conversationId": "missing", "batchDelivery": true, "subscriptionId": sub, "afterSeq": 0}}, nil)
 	require.ErrorAs(t, refusal, &wire)
 	require.EqualValues(t, -32040, wire.Code)
 	require.JSONEq(t, `{"reason":"NOT_FOUND"}`, string(*wire.Data))
-	pageParams := methods.ConversationReadTurns{StoreID: storeID, ConversationID: "local-only", Turns: 1}
+	pageParams := methods.ConversationReadTurns{StoreID: storeID, ConversationID: "missing", Turns: 1}
 	refusal = follower.conn.Call(ctx, "camber/primary/request", transportObject{"endpoint": "window-a", "method": methods.ConversationReadTurnsMethod, "params": pageParams}, nil)
 	require.ErrorAs(t, refusal, &wire)
 	require.JSONEq(t, `{"reason":"NOT_FOUND"}`, string(*wire.Data))

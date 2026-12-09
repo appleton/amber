@@ -40,13 +40,6 @@ type PendingWebviewCall = {
 
 export type { WsRpcStatus as ConnectionStatus };
 
-// Helper notifications whose surfaces the mobile shell deliberately does not
-// render. They still fan out to this client (the hub broadcasts everything),
-// but forwarding them would only feed webview stores nothing reads. Remove an
-// entry when mobile grows that surface; notifications NOT listed here forward
-// by default via the shared table.
-const UNRENDERED_ON_MOBILE = new Set(["camber/localInference/didChange"]);
-
 export interface RemoteHostCallbacks {
   onConversationStoreChanged?: () => void;
   onStatusChange?: (status: WsRpcStatus) => void;
@@ -522,7 +515,6 @@ export class RemoteHost {
         return;
     }
     if (this.#terminals.notification(method, params)) return;
-    if (UNRENDERED_ON_MOBILE.has(method)) return;
     const command = webviewCommandForHelperNotification(method, params);
     if (!command) {
       console.debug("remoteHost: unhandled helper notification", method);

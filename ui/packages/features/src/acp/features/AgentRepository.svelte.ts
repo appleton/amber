@@ -18,7 +18,6 @@ import type {
   AppRemoveAgentServerOutput,
   AppSetAgentDefaultConfigOptionParams,
   ConversationAgentOperationResult,
-  LocalInferenceState,
 } from "@camber/helperapi/schemas";
 import type { ACPAgentServerConfig, ACPAgentServers } from "@camber/rpc";
 import { get } from "svelte/store";
@@ -34,7 +33,6 @@ import { parseAuthMethods, type ACPAuthMethod } from "../authMethods";
 import { normalizeACPError, type ACPSessionRepositoryError } from "../errors";
 import { appState } from "../hostAdapter";
 import type { HelperAPIClient } from "../hostRpc";
-import { mergeLocalInferenceModelConfigOptions } from "../localInferenceModelOptions";
 import {
   ownedAgentServices,
   type OwnedAgentServices,
@@ -75,8 +73,6 @@ export interface ACPConfigCacheEntry {
 
 // A cache entry's payload, detached from Svelte proxies and without the
 // identity fields the store owns.
-type ACPConfigCacheSnapshot = Omit<ACPConfigCacheEntry, "agentServer" | "cachedAt">;
-
 export interface ACPAgentServerConfigurationChange {
   changed: boolean;
   removedAgentServers: Set<string>;
@@ -444,33 +440,6 @@ export class ACPAgentRepository {
       (!this.configCacheByAgentServer[agentServer] ||
         (this.windowBinding.isRemote() && !this.isConnectedTo(agentServer)))
     );
-  }
-
-  async upsertLocalInferenceModelConfigOptions(
-    agentServer: string,
-    state: LocalInferenceState,
-  ): Promise<ACPConfigCacheEntry | null> {
-    agentServer = normalizeAgentServerName(agentServer);
-    const cached = this.configCacheByAgentServer[agentServer];
-    const configOptions = mergeLocalInferenceModelConfigOptions(cached?.configOptions ?? [], state);
-    if (!cached && configOptions.length === 0) return null;
-    const live = this.getInitializeResponse(agentServer);
-    const entry = {
-      agentServer,
-      ...snapshotConfigCacheValue({
-        configOptions,
-        availableCommands: cached?.availableCommands ?? [],
-        modes: cached?.modes ?? null,
-        promptCapabilities:
-          cached?.promptCapabilities === undefined
-            ? (live?.agentCapabilities?.promptCapabilities ?? null)
-            : cached.promptCapabilities,
-        agentInfo: live?.agentInfo ?? cached?.agentInfo ?? null,
-      }),
-      cachedAt: new Date().toISOString(),
-    };
-    this.configCacheByAgentServer = { ...this.configCacheByAgentServer, [agentServer]: entry };
-    return entry;
   }
 
   authRequiredForAgent(agentServer: string): boolean {
@@ -1171,20 +1140,6 @@ function isConfigCacheStale(entry: ACPConfigCacheEntry): boolean {
   const cachedAt = Date.parse(entry.cachedAt);
   if (Number.isNaN(cachedAt)) return true;
   return Date.now() - cachedAt > 7 * 24 * 60 * 60 * 1000;
-}
-
-function snapshotConfigCacheValue(value: ACPConfigCacheSnapshot): ACPConfigCacheSnapshot {
-  return {
-    configOptions: $state.snapshot(value.configOptions) as SessionConfigOption[],
-    availableCommands: $state.snapshot(value.availableCommands) as AvailableCommand[],
-    modes: value.modes === null ? null : ($state.snapshot(value.modes) as SessionModeState),
-    promptCapabilities:
-      value.promptCapabilities === null
-        ? null
-        : ($state.snapshot(value.promptCapabilities) as PromptCapabilities),
-    agentInfo:
-      value.agentInfo === null ? null : ($state.snapshot(value.agentInfo) as Implementation),
-  };
 }
 
 function checkAgentOperation(requestId: string, result: ConversationAgentOperationResult) {
