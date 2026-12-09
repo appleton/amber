@@ -310,10 +310,10 @@
   let hasTranscriptTopOverflow = $state(false);
   let hasTranscriptBottomOverflow = $state(false);
   /**
-   * The viewport moved off the bottom without auto-scroll detaching (a
-   * programmatic or otherwise intent-less scroll). Only scroll movement sets
-   * it: content growing under a pinned reader leaves scrollTop alone, and a
-   * shrink clamp lands exactly on the bottom, so neither can flip it.
+   * The viewport moved up off the bottom without auto-scroll detaching (a
+   * programmatic or otherwise intent-less scroll). Only upward scroll
+   * movement sets it: content growing under a pinned reader leaves scrollTop
+   * alone, and pins only move it down, so neither can flip it.
    */
   let transcriptLeftBottom = $state(false);
   let lastTranscriptScrollTop = 0;
@@ -1177,10 +1177,16 @@
   function trackTranscriptLeftBottom(element = scrollEl): void {
     if (!element) return;
     const top = element.scrollTop;
-    const moved = Math.abs(top - lastTranscriptScrollTop) >= 0.5;
+    // Upward only: a pin moves scrollTop down, and its scroll event can land
+    // after more rows have grown the distance again.
+    const movedUp = top < lastTranscriptScrollTop - 0.5;
     lastTranscriptScrollTop = top;
-    if (element.scrollHeight - top - element.clientHeight <= 1) transcriptLeftBottom = false;
-    else if (moved) transcriptLeftBottom = true;
+    if (transcriptAtBottom(element)) transcriptLeftBottom = false;
+    else if (movedUp) transcriptLeftBottom = true;
+  }
+
+  function transcriptAtBottom(element: HTMLElement): boolean {
+    return element.scrollHeight - element.scrollTop - element.clientHeight <= 1;
   }
 
   let olderRequest: { session: typeof openingSession; request: Promise<void> } | undefined;
@@ -1253,6 +1259,9 @@
       // Resize delivery precedes paint. Updating only the scroll offset here
       // keeps late markdown and image layout pinned in that same paint.
       manager.reconcileContentSize();
+      // A pin, or content shrinking up to the reader, can reach the bottom
+      // without a scroll event at the bottom. Clear the flag in this frame.
+      if (transcriptAtBottom(el)) transcriptLeftBottom = false;
       scheduleOverflowUpdate();
     });
     resizeObserver.observe(el);
