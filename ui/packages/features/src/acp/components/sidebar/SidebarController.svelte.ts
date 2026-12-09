@@ -208,7 +208,7 @@ export class AcpSidebarController {
   }
 
   // Brand tint for an agent's roundel in the row hover preview, reusing the
-  // agent-picker palette (Amber Local purple, Claude orange).
+  // agent-picker palette.
   // Agents without a brand colour fall back to the neutral icon token.
   agentIconColorClass(agentServer: string): string {
     return agentPickerIconProps(this.registry, agentServer).class || "text-psx-icon";
@@ -217,8 +217,6 @@ export class AcpSidebarController {
   agentPickerIconAppearance(agentServer: string): {
     iconUrl?: string;
     class: string;
-    overlayIconUrl?: string;
-    overlayClass?: string;
   } {
     return {
       iconUrl: agentPickerIconUrl(this.registry, agentServer),

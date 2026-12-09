@@ -61,9 +61,6 @@ func (h *Handler) OwnedLoadSession(ctx context.Context, p OwnedLoadParams, gCtx 
 	if h.isClosed() {
 		return nil, errors.Join(errors.New("ACP proxy closed"), proc.stop())
 	}
-	if err := h.preflightAgentServerForSession(ctx, gCtx, agent, proc); err != nil {
-		return nil, err
-	}
 	proc.mu.Lock()
 	t, conn := proc.ownedReplay, proc.conn
 	if t == nil || conn == nil || proc.initResp == nil {

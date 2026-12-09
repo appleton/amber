@@ -21,13 +21,8 @@
     registryIconUrl,
     type ACPRegistryAgent,
   } from "../agentRegistry";
-  import {
-    LEGACY_DEFAULT_AGENT_SERVER,
-    LOCAL_AGENT_SERVER,
-    resolveAgentServers,
-  } from "../agentServers";
+  import { resolveAgentServers } from "../agentServers";
   import { versionFromConfig } from "../agentVersions";
-  import { LOCAL_AGENT_ROUNDEL_ICON_URL, LOCAL_AGENT_SYSTEM_ICON_URL } from "../localAgentIcon";
   import { agentPickerIconProps } from "./chat/menus/config/agentConfig";
   import RegistryAgentIcon from "./RegistryAgentIcon.svelte";
   import Icon from "@camber/components/icon";
@@ -79,13 +74,8 @@
   let resolvedAgentServers = $derived(resolveAgentServers(visibleAgentServers));
   let configuredRegistryIds = $derived(new Set(Object.keys(resolvedAgentServers)));
   let customAgentServerNames = $derived(
-    Object.keys(configuredAgentServers)
-      .filter(
-        (name) =>
-          name !== LEGACY_DEFAULT_AGENT_SERVER &&
-          name !== LOCAL_AGENT_SERVER &&
-          !registry.getAgent(name),
-      )
+    Object.keys(resolvedAgentServers)
+      .filter((name) => !registry.getAgent(name))
       .sort((left, right) => left.localeCompare(right)),
   );
   let configurableRegistryAgents = $derived(
@@ -101,7 +91,6 @@
       configurableRegistryAgents.filter((agent) => registryAgentCategory(agent) === "third-party"),
     ),
   );
-  let isDesktop = $derived($appState.environment.assistantHost === "desktop");
   let isBusy = $derived(busyAgentId != null || agentUpdates.busyAgentServer != null);
   let visibleSaveError = $derived(saveError ?? agentUpdates.error);
 
@@ -614,53 +603,6 @@
     {/if}
   </article>
 {/snippet}
-
-{#if isDesktop}
-  <SettingsSection title="On-device agent">
-    <div class="agent-catalog px-3 pb-4 pt-3">
-      <div class="agent-catalog-grid">
-        <article class={`${catalogCardClass} flex min-w-0 cursor-default flex-col rounded-xl p-4`}>
-          <div class="flex min-w-0 items-center gap-2">
-            <span
-              class="border-psx-border bg-psx-panel inline-grid size-8 shrink-0 place-items-center rounded-[9px] border dark:border-black/10 dark:bg-white"
-              aria-hidden="true"
-            >
-              <RegistryAgentIcon
-                iconUrl={LOCAL_AGENT_ROUNDEL_ICON_URL}
-                overlayIconUrl={LOCAL_AGENT_SYSTEM_ICON_URL}
-                overlayClass="text-psx-icon dark:text-neutral-500"
-                fallback="lab"
-                size={20}
-                class="text-psx-vibrant shrink-0"
-              />
-            </span>
-            <h3 class="text-psx-foreground-primary truncate text-[13px]/[18px] font-medium">
-              Amber Local
-            </h3>
-            <span
-              class="bg-psx-info-foreground/10 text-psx-info-foreground shrink-0 rounded-full px-1.5 py-0.5 text-xs"
-            >
-              on-device
-            </span>
-            <span
-              class="bg-psx-chrome text-psx-foreground-secondary shrink-0 rounded-full px-1.5 py-0.5 text-xs"
-            >
-              local
-            </span>
-          </div>
-          <p class="text-psx-foreground-secondary leading-4.5 mt-2 text-sm">
-            Runs models configured in On-Device Models on this machine. Install the Poolside agent
-            from the ACP registry to use Amber Local.
-          </p>
-          {@render likelyRequirements([
-            "downloaded on-device model",
-            "sufficient disk space and memory",
-          ])}
-        </article>
-      </div>
-    </div>
-  </SettingsSection>
-{/if}
 
 {#snippet customSubtitle()}
   Custom {@render acpTerm()} agents are managed in

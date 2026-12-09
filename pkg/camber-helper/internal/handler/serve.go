@@ -366,18 +366,17 @@ func serveDaemon(ctx context.Context, opts ServeOptions) error {
 	}
 	// All provider processes inherit these paths from their owning daemon.
 	for name, path := range map[string]string{
-		"CAMBER_SECRET_STORE_DIR":           filepath.Join(dir, "secrets"),
-		"CAMBER_ACP_NPM_CACHE_DIR":          filepath.Join(dir, "npm-cache"),
-		"CAMBER_INSTANCE_ID":                uuid.NewString(),
-		"CAMBER_SKIP_LOGIN_SHELL":           "1",
-		navPathOverride:                     filepath.Join(dir, "nav.db"),
-		"CAMBER_ASSISTANT_CONFIG_PATH":      config,
-		"CAMBER_CONTROL_DIR":                filepath.Join(dir, "control"),
-		"CAMBER_REMOTE_ACCESS_STATE":        filepath.Join(dir, "remote-access.json"),
-		"CAMBER_ACP_AGENTS_DIR":             filepath.Join(dir, "agents"),
-		"CAMBER_SHELL_ENV_CACHE_PATH":       filepath.Join(dir, "shell.json"),
-		"CAMBER_LOCAL_INFERENCE_MODELS_DIR": filepath.Join(dir, "models"),
-		"CAMBER_VOICE_INPUT_MODELS_DIR":     filepath.Join(dir, "speech-models"),
+		"CAMBER_SECRET_STORE_DIR":       filepath.Join(dir, "secrets"),
+		"CAMBER_ACP_NPM_CACHE_DIR":      filepath.Join(dir, "npm-cache"),
+		"CAMBER_INSTANCE_ID":            uuid.NewString(),
+		"CAMBER_SKIP_LOGIN_SHELL":       "1",
+		navPathOverride:                 filepath.Join(dir, "nav.db"),
+		"CAMBER_ASSISTANT_CONFIG_PATH":  config,
+		"CAMBER_CONTROL_DIR":            filepath.Join(dir, "control"),
+		"CAMBER_REMOTE_ACCESS_STATE":    filepath.Join(dir, "remote-access.json"),
+		"CAMBER_ACP_AGENTS_DIR":         filepath.Join(dir, "agents"),
+		"CAMBER_SHELL_ENV_CACHE_PATH":   filepath.Join(dir, "shell.json"),
+		"CAMBER_VOICE_INPUT_MODELS_DIR": filepath.Join(dir, "speech-models"),
 	} {
 		if err := os.Setenv(name, path); err != nil {
 			return err

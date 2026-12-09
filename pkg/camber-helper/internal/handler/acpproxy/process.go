@@ -31,7 +31,6 @@ import (
 
 const (
 	DefaultAgentServerName       = "poolside"
-	LocalAgentServerName         = methods.LocalAgentServerName
 	LegacyDefaultAgentServerName = "default"
 	npmConfigCacheEnvKey         = "npm_config_cache"
 	npmConfigCacheEnvKeyUpper    = "NPM_CONFIG_CACHE"
@@ -226,17 +225,9 @@ type AgentServerBinaryDistribution struct {
 // means no injection.
 type MCPServerInjector func(ctx context.Context, agentServer string, caps acpsdk.McpCapabilities) (servers []acpsdk.McpServer, unavailable []methods.MCPServerStatus)
 
-// AgentServerReadinessProvider is called before session boundaries for agent
-// servers with helper-owned runtime dependencies. Returning false tells the
-// proxy to restart the ACP subprocess so fresh runtime environment can be
-// injected before session/new or session/load.
-type AgentServerReadinessProvider func(context.Context, string) (bool, error)
-
 type HandlerConfig struct {
-	WorkingDir             string
-	AgentServers           map[string]AgentServerConfig
-	AgentServerEnvProvider func(context.Context, string) (map[string]string, error)
-	AgentServerReady       AgentServerReadinessProvider
+	WorkingDir   string
+	AgentServers map[string]AgentServerConfig
 	// MCPServerInjector is optional. When set, it is called for every session/new,
 	// session/load, and session/resume (except config-probe sessions) to inject
 	// user MCP servers.
@@ -247,10 +238,7 @@ func NormalizeAgentServers(agentServers map[string]AgentServerConfig) map[string
 	normalized := make(map[string]AgentServerConfig, len(agentServers))
 	for name, cfg := range agentServers {
 		name = NormalizeAgentServerName(name)
-		if name == LocalAgentServerName && cfg.Type == "" {
-			cfg.Type = "local"
-		}
-		if name == LocalAgentServerName || name == DefaultAgentServerName {
+		if name == DefaultAgentServerName {
 			if cfg.Command == "" || isLegacySelfCommand(cfg.Command) {
 				cfg.Command, cfg.Args = "", nil
 			}
@@ -748,13 +736,6 @@ func (p *process) ensureStarted(ctx context.Context, cfgFn ConfigFn, serverName 
 	}
 
 	switch {
-	case serverName == LocalAgentServerName && serverCfg.Command == "" && len(serverCfg.Binary) == 0:
-		binary, args, env, err := registryBinaryCommand(ctx, DefaultAgentServerName, agentServers[DefaultAgentServerName].Binary, false)
-		if err != nil {
-			return fmt.Errorf("the Poolside agent from the ACP registry is required for Amber Local: %w", err)
-		}
-		startCfg.binary, startCfg.extraArgs = binary, args
-		startCfg.env = mergeStringMaps(env, startCfg.env)
 	case len(serverCfg.Binary) > 0:
 		// Poolside is installed by the registry action before it can be launched.
 		binary, args, env, err := registryBinaryCommand(ctx, serverName, serverCfg.Binary, serverName != DefaultAgentServerName)
@@ -769,13 +750,6 @@ func (p *process) ensureStarted(ctx context.Context, cfgFn ConfigFn, serverName 
 		startCfg.extraArgs = append([]string{}, serverCfg.Args...)
 	default:
 		return fmt.Errorf("acpproxy: agent server %q command is required", serverName)
-	}
-	if cfg.AgentServerEnvProvider != nil {
-		env, err := cfg.AgentServerEnvProvider(ctx, serverName)
-		if err != nil {
-			return fmt.Errorf("acpproxy: agent server %q environment: %w", serverName, err)
-		}
-		startCfg.env = mergeStringMaps(startCfg.env, env)
 	}
 	startCfg.processDir = cfg.WorkingDir
 

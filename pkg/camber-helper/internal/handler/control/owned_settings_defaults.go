@@ -78,18 +78,6 @@ func (d *OwnedSessions) agentDefaults(ctx context.Context, name string) (map[str
 	return servers.AgentServers[name].DefaultConfigOptions, err
 }
 
-func (d *OwnedSessions) optionsWithLocalModels(ctx context.Context, name string, options []acpsdk.SessionConfigOption) ([]acpsdk.SessionConfigOption, error) {
-	local := d.s.currentTools().LocalInference
-	if name != "local" || local == nil {
-		return options, nil
-	}
-	state, err := local.GetState(ctx, &methods.LocalInferenceGetStateParams{}, d.s.owned.g)
-	if err != nil {
-		return nil, err
-	}
-	return ownedLocalOptions(options, state), nil
-}
-
 func ownedDraftOptions(options []acpsdk.SessionConfigOption, defaults map[string]string, explicit map[string]any) []methods.ConversationConfigOption {
 	target := draftPlanTarget(options)
 	out := make([]methods.ConversationConfigOption, 0, len(options))
@@ -165,52 +153,6 @@ func normalizedIdentity(s string) string {
 }
 func isPlanName(s string) bool { s = normalizedIdentity(s); return s == "plan" || s == "planmode" }
 
-func ownedLocalOptions(options []acpsdk.SessionConfigOption, state methods.LocalInferenceState) []acpsdk.SessionConfigOption {
-	if state.Runtime.Status == methods.LocalInferenceRuntimeExternal {
-		return options
-	}
-	choices := acpsdk.SessionConfigSelectOptionsUngrouped{}
-	available := map[string]bool{}
-	fallback := ""
-	for _, m := range state.Catalog {
-		if !m.Downloaded || m.Disabled || available[m.ID] {
-			continue
-		}
-		available[m.ID] = true
-		choices = append(choices, acpsdk.SessionConfigSelectOption{Value: acpsdk.SessionConfigValueId(m.ID), Name: m.ID, Description: &m.ID})
-		if m.Default && fallback == "" {
-			fallback = m.ID
-		}
-	}
-	if len(choices) > 0 && fallback == "" {
-		fallback = string(choices[0].Value)
-	}
-	if available[state.Runtime.DefaultModelID] {
-		fallback = state.Runtime.DefaultModelID
-	}
-	out := append([]acpsdk.SessionConfigOption{}, options...)
-	index := len(out)
-	for i, opt := range options {
-		if s := opt.Select; s != nil && (s.Id == "model" || s.Category != nil && *s.Category == "model") {
-			index = i
-			if available[string(s.CurrentValue)] {
-				fallback = string(s.CurrentValue)
-			}
-			break
-		}
-	}
-	if len(choices) == 0 {
-		return append(out[:index], out[min(index+1, len(out)):]...)
-	}
-	category := acpsdk.SessionConfigOptionCategory("model")
-	model := acpsdk.SessionConfigOption{Select: &acpsdk.SessionConfigOptionSelect{Id: "model", Type: "select", Name: "Model", Category: &category, CurrentValue: acpsdk.SessionConfigValueId(fallback), Options: acpsdk.SessionConfigSelectOptions{Ungrouped: &choices}}}
-	if index == len(out) {
-		return append(out, model)
-	}
-	out[index] = model
-	return out
-}
-
 type ownedChoice struct {
 	Name, Value string
 	Options     []json.RawMessage
@@ -231,16 +173,12 @@ func ownedSelectEntries(raw []json.RawMessage) []ownedChoice {
 	return out
 }
 
-// prepareDraftConfig computes the desired selections against the installed catalog,
-// keeping the actual reported current value for the subsequent ACP setter.
-func (d *OwnedSessions) prepareDraftConfig(ctx context.Context, target *View, resp *methods.ACPNewSessionOutput, defaults map[string]string, selections Args) error {
-	options, err := d.optionsWithLocalModels(ctx, target.AgentServer, resp.ConfigOptions)
-	if err != nil {
-		return err
-	}
-	draft := ownedDraftOptions(options, defaults, selections.Config)
+// prepareDraftConfig computes the desired selections from the agent's reported options.
+func (d *OwnedSessions) prepareDraftConfig(target *View, resp *methods.ACPNewSessionOutput, defaults map[string]string, selections Args) error {
+	draft := ownedDraftOptions(resp.ConfigOptions, defaults, selections.Config)
 	modes := ownedDraftModes(resp.Modes, draft, selections.Mode)
 	desired := *target
+	var err error
 	desired.ConfigOptions, err = json.Marshal(draft)
 	if err != nil {
 		return err
@@ -254,27 +192,6 @@ func (d *OwnedSessions) prepareDraftConfig(ctx context.Context, target *View, re
 	}
 	if modes == nil {
 		desired.Modes = nil
-	}
-	if target.AgentServer == "local" {
-		// Widen the live schema to the catalog while keeping the provider's
-		// actual current value for restoreOwnedConfig's skip-unchanged check.
-		for i, opt := range options {
-			if opt.Select == nil || opt.Select.Id != "model" {
-				continue
-			}
-			for _, reported := range resp.ConfigOptions {
-				if reported.Select != nil && (reported.Select.Id == "model" || reported.Select.Category != nil && *reported.Select.Category == "model") {
-					model := *opt.Select
-					model.CurrentValue = reported.Select.CurrentValue
-					options[i].Select = &model
-					break
-				}
-			}
-		}
-		target.ConfigOptions, err = json.Marshal(options)
-		if err != nil {
-			return err
-		}
 	}
 	desired.Metadata = nil
 	if err = setOwnedSeedConfig(&desired); err != nil {

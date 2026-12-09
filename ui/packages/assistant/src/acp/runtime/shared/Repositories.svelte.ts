@@ -5,7 +5,6 @@ import {
   createAssistantTerminalCommandRunner,
   createOwnedConnectionPoolHandle,
   isClaudeAgent,
-  LocalInferenceAgentSync,
   onACPAgentServersDidChange,
   ownedAgentServices,
   OwnedDebug,
@@ -28,7 +27,6 @@ import {
   setACPSetupScriptOutputContext,
   setACPWorktreeContext,
   setAssistantTerminalContext,
-  setLocalInferenceContext,
   setNotificationContext,
   terminalPlacementForWorktreeSetupSurface,
   wireACPGithubSync,
@@ -79,8 +77,6 @@ export class Repositories {
   readonly acpConnectionPool: ACPConnectionPoolHandle;
   readonly acpAgentServers: ReturnType<typeof setACPAgentServersContext>;
   readonly acpAgentUpdates: ReturnType<typeof setACPAgentUpdateContext>;
-  readonly localInference = setLocalInferenceContext();
-  readonly localInferenceAgentSync: LocalInferenceAgentSync | undefined;
   readonly secrets: ReturnType<typeof setSecretsContext>;
   readonly acpWorktreeRepo: ReturnType<typeof setACPWorktreeContext>;
 
@@ -236,10 +232,6 @@ export class Repositories {
         void this.acpAgentServers.handleDidChange();
       }),
     );
-    if (get(appState).environment.assistantHost === "desktop") {
-      this.localInferenceAgentSync = new LocalInferenceAgentSync(this.localInference, this.acpRepo);
-      onDestroy(() => this.localInferenceAgentSync?.dispose());
-    }
   }
 
   // Install the helper debug bridge for the lifetime of this surface.

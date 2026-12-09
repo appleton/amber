@@ -1616,11 +1616,6 @@ it("keeps a changed live model authoritative across a catalog refresh, a config 
     await s.stream.waitFor(() => s.stream.cursor >= seq);
   };
   const record = vi.spyOn(f.repo.agents, "recordUserConfigSelection");
-  await f.repo.agents.upsertLocalInferenceModelConfigOptions("codex", {
-    catalog: [{ id: "new", name: "New", repoId: "new", provider: "fixture", downloaded: true }],
-    modelsDirectory: "/models",
-    runtime: { supported: true, status: "running", agentServer: "codex", defaultModelId: "new" },
-  });
   f.repo.applyCachedConfigToLocalSessionsForAgent("codex");
   expect(s.configOptions[0]?.currentValue).toBe(id);
   await current([opt("new", ["new"])]);

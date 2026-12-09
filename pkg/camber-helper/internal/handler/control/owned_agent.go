@@ -355,10 +355,6 @@ func (d *OwnedSettings) probeConfig(ctx context.Context, name string, requestedC
 			}
 		}
 	}
-	options, err := d.optionsWithLocalModels(ctx, name, reply.ConfigOptions)
-	if err != nil {
-		return err
-	}
 	defaults, err := d.agentDefaults(ctx, name)
 	if err != nil {
 		return err
@@ -370,7 +366,7 @@ func (d *OwnedSettings) probeConfig(ctx context.Context, name string, requestedC
 	for key := range defaults {
 		delete(picks, key)
 	}
-	state.Options = ownedDraftOptions(options, defaults, picks)
+	state.Options = ownedDraftOptions(reply.ConfigOptions, defaults, picks)
 	state.Modes = ownedDraftModes(reply.Modes, state.Options, "")
 	return nil
 }

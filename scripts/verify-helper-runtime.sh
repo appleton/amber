@@ -36,7 +36,6 @@ esac
 expected=(
   "$prefix-helper-darwin-amd64"
   "$prefix-helper-darwin-arm64"
-  "$prefix-mlx-sidecar-darwin-arm64"
   "$prefix-whisper-server-darwin-arm64"
 )
 if [[ "$layout" != legacy ]]; then
@@ -51,6 +50,16 @@ if command -v sha256sum >/dev/null 2>&1; then
   hash=(sha256sum)
 else
   hash=(shasum -a 256)
+fi
+
+# Helper releases published before local inference was removed also carry the
+# MLX sidecar. Desktop releases may still pin those immutable tags, so accept
+# that pair when both files are present and verify it like the others.
+legacy_mlx="$prefix-mlx-sidecar-darwin-arm64"
+if [[ "$mode" == published || "$mode" == legacy ]]; then
+  if [[ -e "$legacy_mlx.tar.gz" || -e "$legacy_mlx.checksum" ]]; then
+    expected+=("$legacy_mlx")
+  fi
 fi
 
 for asset in "${expected[@]}"; do

@@ -64,58 +64,6 @@ jobs:
       embed_mobile_webui: true
     secrets: inherit
 
-  mlx-sidecar:
-    if: github.event_name != 'pull_request' || inputs.ref != '' || inputs.tag != '' || inputs.version != ''
-    runs-on: macos-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@85e6279cec87321a52edac9c87bce653a07cf6c2 # v4.2.2
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          fetch-depth: 0
-
-      - name: Verify Apple Silicon runner
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(uname -m)" = "arm64"
-
-      - name: Build MLX sidecar
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmd/amber-mlx-sidecar/scripts/build.sh dist >/dev/null
-          mv dist/amber-mlx-sidecar dist/amber-mlx-sidecar-darwin-arm64
-          chmod u+w dist/amber-mlx-sidecar-darwin-arm64
-
-      - name: Sign macOS sidecar
-        if: inputs.sign
-        uses: ./.github/actions/sign-darwin-binary
-        with:
-          BINARY_PATH: dist/amber-mlx-sidecar-darwin-arm64
-          ASC_ISSUER_ID: ${{ vars.APPLE_API_ISSUER }}
-          ASC_KEY_ID: ${{ vars.APPLE_API_KEY }}
-          MACOS_DEVID_P12_B64: ${{ secrets.MACOS_DEVID_P12_B64 }}
-          MACOS_DEVID_P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
-          ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}
-
-      - name: Package MLX sidecar
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd dist
-          tar -czf amber-mlx-sidecar-darwin-arm64.tar.gz amber-mlx-sidecar-darwin-arm64 default.metallib mlx.metallib
-          shasum -a 256 amber-mlx-sidecar-darwin-arm64.tar.gz > amber-mlx-sidecar-darwin-arm64.checksum
-
-      - name: Upload MLX sidecar artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: artifact-amber-mlx-sidecar-darwin-arm64
-          path: |
-            dist/amber-mlx-sidecar-darwin-arm64.tar.gz
-            dist/amber-mlx-sidecar-darwin-arm64.checksum
-          retention-days: 7
-
   macos-cli:
     name: Build macOS ${{ matrix.arch }} CLI
     runs-on: macos-latest
