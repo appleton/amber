@@ -1,3 +1,5 @@
+![Amber hero image](./design/amber/renders/hero/hero.png)
+
 # Amber
 
 **An AI coding assistant for macOS.**
