@@ -36,7 +36,7 @@ camberqa --desktop debug rust
 camberqa --desktop profile rust cpu [--seconds N] [-o PATH] [--format pprof|svg]
 ```
 
-- Go commands target `camber-helper`. `debug go` restarts the desktop helper
+- Go commands target `amber-helper`. `debug go` restarts the desktop helper
   under headless Delve and prints a `dlv connect` command. `profile go` reads
   the helper pprof address from helper logs and writes profiles under
   `/tmp/camberqa-profiles` by default.

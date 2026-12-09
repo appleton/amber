@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds camber-mlx-sidecar and prepares its Metal libraries.
+# Builds amber-mlx-sidecar and prepares its Metal libraries.
 #
 # Usage: build.sh [install-dir]
 #
@@ -64,10 +64,10 @@ while ! mkdir "$lock_dir" 2>/dev/null; do
     fi
   fi
   if [[ -n "$lock_timeout" && "$lock_waited" -ge "$lock_timeout" ]]; then
-    echo "camber-mlx-sidecar build lock at $lock_dir is held by pid ${lock_pid:-unknown}; gave up after ${lock_waited}s (retry once the other build finishes)" >&2
+    echo "amber-mlx-sidecar build lock at $lock_dir is held by pid ${lock_pid:-unknown}; gave up after ${lock_waited}s (retry once the other build finishes)" >&2
     exit 1
   fi
-  echo "Waiting for camber-mlx-sidecar build in another checkout (pid ${lock_pid:-unknown})..." >&2
+  echo "Waiting for amber-mlx-sidecar build in another checkout (pid ${lock_pid:-unknown})..." >&2
   sleep 5
   lock_waited=$((lock_waited + 5))
 done
@@ -94,7 +94,7 @@ bin_path="$(
 )"
 
 if [[ -z "$bin_path" ]]; then
-  echo "Could not resolve SwiftPM binary output path for camber-mlx-sidecar" >&2
+  echo "Could not resolve SwiftPM binary output path for amber-mlx-sidecar" >&2
   exit 1
 fi
 
@@ -105,9 +105,9 @@ fi
 # the ad-hoc signature swift build applies on arm64, so re-sign; release
 # pipelines re-sign properly afterwards anyway.
 if [[ "$configuration" == "release" ]]; then
-  chmod u+w "$bin_path/camber-mlx-sidecar"
-  strip -Sx "$bin_path/camber-mlx-sidecar" 1>&2
-  codesign -f -s - "$bin_path/camber-mlx-sidecar" 1>&2
+  chmod u+w "$bin_path/amber-mlx-sidecar"
+  strip -Sx "$bin_path/amber-mlx-sidecar" 1>&2
+  codesign -f -s - "$bin_path/amber-mlx-sidecar" 1>&2
 fi
 
 vmlx_checkout="$scratch_dir/checkouts/vmlx-swift"
@@ -146,7 +146,7 @@ fi
 # Rename into place so a concurrent reader never sees a partially written
 # file, and so replacing a running binary keeps its old inode alive.
 mkdir -p "$install_dir"
-for name in camber-mlx-sidecar default.metallib mlx.metallib; do
+for name in amber-mlx-sidecar default.metallib mlx.metallib; do
   cp -f "$bin_path/$name" "$install_dir/$name.tmp.$$"
   mv -f "$install_dir/$name.tmp.$$" "$install_dir/$name"
 done

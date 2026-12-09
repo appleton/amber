@@ -1,10 +1,10 @@
 # Helper-owned conversations
 
-`camber-helper` is Amber's ACP client. It runs provider processes and owns
+`amber-helper` is Amber's ACP client. It runs provider processes and owns
 conversation state, prompt dispatch and settlement, queues, approvals and
-session restore. The desktop webview, paired phone and `camber chat` send
+session restore. The desktop webview, paired phone and `amber chat` send
 commands and read the same conversation state. Closing a view does not stop
-a turn. The private `camber-helper serve` profile used by `camber attach`
+a turn. The private `amber-helper serve` profile used by `amber attach`
 has a separate store and retains its v1 transport. Desktop and paired mobile
 use conversation protocol v2.
 
@@ -115,8 +115,8 @@ export GOCACHE=/tmp/camber-gocache
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false
 camber_test_dir=$(mktemp -d /tmp/camber-process-tests.XXXXXX)
 trap 'rm -rf "$camber_test_dir"' EXIT
-export CAMBER_HELPER_BIN="$camber_test_dir/camber-helper"
-go build -tags=fts5 -o "$CAMBER_HELPER_BIN" ./cmd/camber-helper
+export CAMBER_HELPER_BIN="$camber_test_dir/amber-helper"
+go build -tags=fts5 -o "$CAMBER_HELPER_BIN" ./cmd/amber-helper
 go test -tags=fts5,integration -count=1 ./pkg/camber-helper/internal/handler/... ./pkg/camber-cli \
   -run '^Test(Owned|DesktopUpgrade|InitializeAlwaysElectsConversationWriter|PairedRejectsIncompatibleConversationVersion|Standalone(V1Exchange|RejectsExplicitDesktopSource)|AttachEndToEnd)'
 CAMBER_FIXTURE_HELPER_TEST=1 go test -tags=fts5 -count=1 -v ./pkg/camber-helper/internal/handler/ownedwriter ./pkg/camber-cli/testdata/owned-agent

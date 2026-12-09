@@ -95,14 +95,14 @@ pnpm -F @camber/desktop-assistant dev
 ```
 
 This launches the Tauri shell with hot reload on the Svelte side and starts a
-local `camber-helper`.
+local `amber-helper`.
 
 ### Build and test the helper
 
 To build the helper service, run:
 
 ```sh
-bazelisk build //cmd/camber-helper
+bazelisk build //cmd/amber-helper
 ```
 
 To test the helper service, run:
@@ -112,7 +112,7 @@ bazelisk test //pkg/camber-helper/...
 ```
 
 For more details, see the
-[camber-helper README](./pkg/camber-helper/README.md).
+[amber-helper README](./pkg/camber-helper/README.md).
 
 ### Run tests
 

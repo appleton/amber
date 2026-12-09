@@ -266,19 +266,19 @@ func whisperServerPath() (string, bool) {
 }
 
 // whisperServerInDir finds a bundled whisper-server in dir. The desktop app
-// bundles it as a plain camber-whisper-server sibling; IDE dists keep
-// target-suffixed names (e.g. camber-whisper-server-darwin-arm64), so the
+// bundles it as a plain amber-whisper-server sibling; IDE dists keep
+// target-suffixed names (e.g. amber-whisper-server-darwin-arm64), so the
 // current target's suffix is preferred before any remaining match.
 func whisperServerInDir(dir string) (string, bool) {
-	names := []string{"camber-whisper-server", "whisper-server"}
+	names := []string{"amber-whisper-server", "whisper-server"}
 	if triple := currentHelperTargetSuffix(); triple != "" {
-		names = append(names, "camber-whisper-server-"+triple)
+		names = append(names, "amber-whisper-server-"+triple)
 	}
 	candidates := make([]string, 0, len(names))
 	for _, name := range names {
 		candidates = append(candidates, filepath.Join(dir, name+executableExtension()))
 	}
-	if matches, err := filepath.Glob(filepath.Join(dir, "camber-whisper-server-*")); err == nil {
+	if matches, err := filepath.Glob(filepath.Join(dir, "amber-whisper-server-*")); err == nil {
 		for _, match := range matches {
 			if isExecutableName(filepath.Base(match)) {
 				candidates = append(candidates, match)

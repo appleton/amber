@@ -121,12 +121,12 @@ camberqa screenshot -o /tmp/camberqa.png
 ### Debug / Profile
 | Command | Description |
 |---------|-------------|
-| `debug go [--port PORT]` | Restart the desktop `camber-helper` under headless Delve and print `dlv connect` attach guidance. |
+| `debug go [--port PORT]` | Restart the desktop `amber-helper` under headless Delve and print `dlv connect` attach guidance. |
 | `profile go <cpu\|heap\|goroutine\|trace> [--seconds N] [-o PATH]` | Capture helper pprof output. Defaults to `/tmp/camberqa-profiles`. |
 | `debug rust` | Print the desktop Tauri shell PID, executable path, and LLDB attach commands. Requires a desktop target. |
 | `profile rust cpu [--seconds N] [-o PATH] [--format pprof\|svg]` | Report Rust profiling availability. The pprof bridge currently fails fast as unavailable while it is being stabilized. Requires a desktop target. |
 
-Go diagnostics target `camber-helper`; Rust diagnostics target the desktop Tauri
+Go diagnostics target `amber-helper`; Rust diagnostics target the desktop Tauri
 shell.
 
 ### Panels
@@ -172,7 +172,7 @@ camberqa selectPanel "Amber" -- sendMessage "next prompt"
 | `selectConversation "title"` or `selectConversation --index N` | Switch conversation by case-insensitive title substring or by global index from `listConversations`. Errors on zero or ambiguous matches. |
 | `getCurrentConversation` | Title (and agent name) of the currently selected sidebar row, or "(no conversation is currently selected)". |
 | `restartACPServer "agent-server"` | Restart one ACP agent subprocess by configured server name, e.g. `codex-acp` or `poolside`. |
-| `restartHelper` | Restart camber-helper |
+| `restartHelper` | Restart amber-helper |
 | `helperLogs [lines]` | Get last N lines of helper logs (default 500) |
 | `selectCommand "name"` | Execute a slash command from menu |
 | `getConfigs` | List each session config option (Mode, Model, etc.) with its current value |

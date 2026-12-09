@@ -6,7 +6,7 @@
 //! launch provides all of them. That asymmetry makes features work in dev and
 //! silently break in the released bundle. Capturing the login shell's
 //! environment once at startup and folding it into the process closes the gap
-//! for this process and for everything it spawns, including camber-helper.
+//! for this process and for everything it spawns, including amber-helper.
 
 use std::{
     env,
@@ -49,7 +49,7 @@ pub fn apply_user_shell_env() {
     // launchd replays the $SHELL recorded when the login session started, so
     // a `chsh` since then (zsh → fish, say) leaves every GUI launch with a
     // stale value. Repair it before anything inherits it — terminals,
-    // camber-helper, and the keep-alive `exec "$SHELL"` hand-off all
+    // amber-helper, and the keep-alive `exec "$SHELL"` hand-off all
     // consult it. Unlike the capture below, this is independent of how the
     // app was launched: a customized GUI PATH does not make $SHELL fresh.
     if env::var("SHELL").ok().as_deref() != Some(shell.as_str()) {

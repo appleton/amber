@@ -65,7 +65,7 @@
   function iconErrorMessage(cause: unknown, fallback: string) {
     if (isMethodNotFoundError(cause)) {
       unsupported = true;
-      return "Update camber-helper to a version that supports project icons.";
+      return "Update amber-helper to a version that supports project icons.";
     }
     return extractErrorMessage(cause, fallback);
   }

@@ -3,6 +3,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -41,6 +42,7 @@ const helperVersion = runtimeArtifactDir
   ? undefined
   : (cachedHelperVersion ?? (needsPublishedRuntime ? resolveHelperVersion() : undefined));
 const runtimeVersion = process.env.CAMBER_RUNTIME_VERSION ?? helperVersion ?? "source/unknown";
+let githubReleaseAssets;
 const downloadRuntimeAsset = runtimeArtifactDir
   ? copyReleaseRuntimeArtifact
   : downloadGitHubReleaseAsset;
@@ -56,18 +58,17 @@ if (cachedHelperVersion) {
 
 if (process.env.CAMBER_DESKTOP_LOCAL_HELPER === "1") {
   installLocalBazelBinary({
-    binary: "camber-helper",
-    label: "//cmd/camber-helper:camber-helper",
-    installedName: `camber-helper-${targetTriple}${target.extension}`,
+    binary: "amber-helper",
+    label: "//cmd/amber-helper:amber-helper",
+    installedName: `amber-helper-${targetTriple}${target.extension}`,
   });
 } else {
   await installBinary({
-    binary: "camber-helper",
+    binary: "amber-helper",
     version: runtimeVersion,
     download: downloadRuntimeAsset,
-    archiveName: `camber-helper-${target.platform}-${target.arch}.tar.gz`,
-    extractedName: `camber-helper-${target.platform}-${target.arch}${target.extension}`,
-    installedName: `camber-helper-${targetTriple}${target.extension}`,
+    archiveName: `amber-helper-${target.platform}-${target.arch}.tar.gz`,
+    installedName: `amber-helper-${targetTriple}${target.extension}`,
   });
 }
 // Keep the Swift/MLX build explicit: normal desktop dev and camberqa launches
@@ -87,7 +88,6 @@ async function installBinary({
   version,
   download,
   archiveName,
-  extractedName,
   installedName,
   requiredSiblings = [],
 }) {
@@ -104,30 +104,29 @@ async function installBinary({
     return;
   }
 
-  const archivePath = join(binaryDir, archiveName);
-  const extractedPath = join(binaryDir, extractedName);
+  const releaseArchive = resolveRuntimeArchive(version, archiveName);
+  const stagingDir = mkdtempSync(join(binaryDir, ".runtime-"));
+  try {
+    const archivePath = join(stagingDir, releaseArchive);
+    const extractedPath = join(stagingDir, releaseArchive.replace(/\.tar\.gz$/u, target.extension));
 
-  await download({ version, archiveName, archivePath });
-  execFileSync("tar", ["-xzf", archivePath, "-C", binaryDir], { stdio: "inherit" });
-
-  if (!existsSync(extractedPath)) {
-    throw new Error(`Expected ${extractedPath} after extracting ${archiveName}`);
-  }
-  for (const name of requiredSiblings) {
-    if (!fileExistsAndIsNonEmpty(join(binaryDir, name))) {
-      throw new Error(`Expected ${name} after extracting ${archiveName}`);
+    await download({ version, archiveName: releaseArchive, archivePath });
+    execFileSync("tar", ["-xzf", archivePath, "-C", stagingDir], { stdio: "inherit" });
+    for (const path of [extractedPath, ...requiredSiblings.map((name) => join(stagingDir, name))]) {
+      if (!fileExistsAndIsNonEmpty(path)) {
+        throw new Error(`Expected ${path} after extracting ${releaseArchive}`);
+      }
     }
-  }
 
-  if (extractedPath !== installedPath) {
-    rmSync(installedPath, { force: true });
+    execFileSync("chmod", ["+x", extractedPath], { stdio: "inherit" });
+    for (const name of requiredSiblings) {
+      renameSync(join(stagingDir, name), join(binaryDir, name));
+    }
     renameSync(extractedPath, installedPath);
+    writeFileSync(versionPath, `${version}\n`);
+  } finally {
+    rmSync(stagingDir, { force: true, recursive: true });
   }
-  rmSync(archivePath, { force: true });
-
-  execFileSync("chmod", ["+x", installedPath], { stdio: "inherit" });
-
-  writeFileSync(versionPath, `${version}\n`);
   console.log(`Installed ${binary} as ${installedName} from ${version}`);
 }
 
@@ -198,7 +197,7 @@ function warnIfMobileWebUIMissing() {
 }
 
 async function installReleaseMLXSidecar({ target, targetTriple }) {
-  const installedName = `camber-mlx-sidecar-${targetTriple}${target.extension}`;
+  const installedName = `amber-mlx-sidecar-${targetTriple}${target.extension}`;
   if (!supportsMLXSidecar(targetTriple)) {
     installPlaceholderBinary({
       installedName,
@@ -210,28 +209,27 @@ async function installReleaseMLXSidecar({ target, targetTriple }) {
 
   try {
     await installBinary({
-      binary: "camber-mlx-sidecar",
+      binary: "amber-mlx-sidecar",
       version: runtimeVersion,
       download: downloadRuntimeAsset,
-      archiveName: `camber-mlx-sidecar-${target.platform}-${target.arch}.tar.gz`,
-      extractedName: `camber-mlx-sidecar-${target.platform}-${target.arch}${target.extension}`,
+      archiveName: `amber-mlx-sidecar-${target.platform}-${target.arch}.tar.gz`,
       installedName,
       requiredSiblings: ["default.metallib", "mlx.metallib"],
     });
   } catch (error) {
     if (runtimeArtifactDir) throw error;
-    console.warn(`Unable to install camber-mlx-sidecar from ${runtimeVersion}: ${error.message}`);
+    console.warn(`Unable to install amber-mlx-sidecar from ${runtimeVersion}: ${error.message}`);
     installPlaceholderBinary({
       installedName,
       version: `missing:${runtimeVersion}`,
-      reason: `camber-mlx-sidecar is not present in ${runtimeVersion}`,
+      reason: `amber-mlx-sidecar is not present in ${runtimeVersion}`,
     });
   }
 }
 
 function installLocalMLXSidecar({ targetTriple }) {
   const target = helperTarget(targetTriple);
-  const installedName = `camber-mlx-sidecar-${targetTriple}${target.extension}`;
+  const installedName = `amber-mlx-sidecar-${targetTriple}${target.extension}`;
   if (!supportsMLXSidecar(targetTriple)) {
     installPlaceholderBinary({
       installedName,
@@ -241,8 +239,8 @@ function installLocalMLXSidecar({ targetTriple }) {
     return;
   }
 
-  const packagePath = join(repoRoot, "cmd", "camber-mlx-sidecar");
-  console.log("Building local camber-mlx-sidecar from cmd/camber-mlx-sidecar");
+  const packagePath = join(repoRoot, "cmd", "amber-mlx-sidecar");
+  console.log("Building local amber-mlx-sidecar from cmd/amber-mlx-sidecar");
   // build.sh shares a SwiftPM scratch path across worktrees, serializes
   // concurrent builds, and installs the binary and metallibs into binaryDir
   // while it still holds the build lock (so a rebuild from another worktree
@@ -252,7 +250,7 @@ function installLocalMLXSidecar({ targetTriple }) {
     stdio: ["ignore", "ignore", "inherit"],
   });
 
-  const builtPath = join(binaryDir, "camber-mlx-sidecar");
+  const builtPath = join(binaryDir, "amber-mlx-sidecar");
   if (!existsSync(builtPath)) {
     throw new Error(`Expected ${builtPath} after Swift build`);
   }
@@ -262,11 +260,11 @@ function installLocalMLXSidecar({ targetTriple }) {
   renameSync(builtPath, installedPath);
   execFileSync("chmod", ["+x", installedPath], { stdio: "inherit" });
   writeFileSync(`${installedPath}.version`, "local\n");
-  console.log(`Installed camber-mlx-sidecar as ${installedName} from local Swift build`);
+  console.log(`Installed amber-mlx-sidecar as ${installedName} from local Swift build`);
 }
 
 async function installReleaseWhisperServer({ target, targetTriple }) {
-  const installedName = `camber-whisper-server-${targetTriple}${target.extension}`;
+  const installedName = `amber-whisper-server-${targetTriple}${target.extension}`;
   if (!supportsWhisperServer(targetTriple)) {
     installPlaceholderBinary({
       installedName,
@@ -278,22 +276,19 @@ async function installReleaseWhisperServer({ target, targetTriple }) {
 
   try {
     await installBinary({
-      binary: "camber-whisper-server",
+      binary: "amber-whisper-server",
       version: runtimeVersion,
       download: downloadRuntimeAsset,
-      archiveName: `camber-whisper-server-${target.platform}-${target.arch}.tar.gz`,
-      extractedName: `camber-whisper-server-${target.platform}-${target.arch}${target.extension}`,
+      archiveName: `amber-whisper-server-${target.platform}-${target.arch}.tar.gz`,
       installedName,
     });
   } catch (error) {
     if (runtimeArtifactDir) throw error;
-    console.warn(
-      `Unable to install camber-whisper-server from ${runtimeVersion}: ${error.message}`,
-    );
+    console.warn(`Unable to install amber-whisper-server from ${runtimeVersion}: ${error.message}`);
     installPlaceholderBinary({
       installedName,
       version: `missing:${runtimeVersion}`,
-      reason: `camber-whisper-server is not present in ${runtimeVersion}`,
+      reason: `amber-whisper-server is not present in ${runtimeVersion}`,
     });
   }
 }
@@ -316,7 +311,31 @@ function supportsWhisperServer(triple) {
   return triple === "aarch64-apple-darwin";
 }
 
-function downloadGitHubReleaseAsset({ version, archiveName }) {
+// Desktop release builds can reuse a verified runtime from an older tag.
+function resolveRuntimeArchive(version, archiveName) {
+  const legacyName = archiveName.replace(/^amber-/u, "camber-");
+  if (runtimeArtifactDir) {
+    return !existsSync(join(runtimeArtifactDir, archiveName)) &&
+      existsSync(join(runtimeArtifactDir, legacyName))
+      ? legacyName
+      : archiveName;
+  }
+
+  githubReleaseAssets ??= new Set(
+    JSON.parse(
+      execFileSync(
+        "gh",
+        ["release", "view", version, "--repo", helperRepository, "--json", "assets"],
+        { cwd: repoRoot, encoding: "utf8" },
+      ),
+    ).assets.map(({ name }) => name),
+  );
+  return !githubReleaseAssets.has(archiveName) && githubReleaseAssets.has(legacyName)
+    ? legacyName
+    : archiveName;
+}
+
+function downloadGitHubReleaseAsset({ version, archiveName, archivePath }) {
   execFileSync(
     "gh",
     [
@@ -328,8 +347,8 @@ function downloadGitHubReleaseAsset({ version, archiveName }) {
       "--pattern",
       archiveName,
       "--clobber",
-      "--dir",
-      binaryDir,
+      "--output",
+      archivePath,
     ],
     {
       cwd: repoRoot,
@@ -348,12 +367,12 @@ function resolveHelperVersion() {
 
 function findCachedHelperVersion() {
   const installedNames = [
-    `camber-helper-${targetTriple}${target.extension}`,
+    `amber-helper-${targetTriple}${target.extension}`,
     ...(supportsMLXSidecar(targetTriple)
-      ? [`camber-mlx-sidecar-${targetTriple}${target.extension}`]
+      ? [`amber-mlx-sidecar-${targetTriple}${target.extension}`]
       : []),
     ...(supportsWhisperServer(targetTriple)
-      ? [`camber-whisper-server-${targetTriple}${target.extension}`]
+      ? [`amber-whisper-server-${targetTriple}${target.extension}`]
       : []),
   ];
   if (process.env.CAMBER_DESKTOP_LOCAL_HELPER === "1") {

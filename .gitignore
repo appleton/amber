@@ -81,7 +81,7 @@ cleanup-codex/
 tmp/
 fb/
 
-camber-helper-*
+amber-helper-*
 
 /.release-env
 

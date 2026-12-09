@@ -1,4 +1,4 @@
-// Desktop override store backed by the ACP nav database (owned by camber-helper).
+// Desktop override store backed by the ACP nav database (owned by amber-helper).
 //
 // The KeybindingService reads overrides synchronously, but the ACP DB is reached
 // over async JSON-RPC. So this store keeps an in-memory mirror: `hydrate()` loads

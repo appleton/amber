@@ -6,11 +6,11 @@ holds packages either implementing or relating to Helper. Helper client
 implementors should use this README, `methods/`, and the generated helper API
 bindings in `../../ui/packages/helperapi`.
 
-Communication between the desktop app and camber-helper happens over
+Communication between the desktop app and amber-helper happens over
 [JSON-RPC](https://www.jsonrpc.org) and implements the [base
 protocol](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#base-protocol)
 defined by LSP. While some LSP features may be implemented, the methods supported by
-camber-helper are a superset of the LSP base protocol. We namespace our
+amber-helper are a superset of the LSP base protocol. We namespace our
 methods with `camber/` to avoid collisions.
 
 e.g.
@@ -73,7 +73,7 @@ helper build with `CAMBER_DESKTOP_LOCAL_HELPER=1`.
 ## Adding methods
 
 For LSP types, use the gopls types we have vendored. For JSONRPC methods not in LSP,
-add types to the methods/ package. Use huma godoc comments, as then the `camber-helper openapi`
+add types to the methods/ package. Use huma godoc comments, as then the `amber-helper openapi`
 command will allow clients to auto-generate types for their language (although Helper is not an HTTP
 API, huma was a convenient library which we already use).
 

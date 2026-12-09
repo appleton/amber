@@ -29,7 +29,7 @@ while the repository is still named `camber`, set
   preferences. OAuth clients with a registered `camber://oauth/callback` and
   existing `camber://` context resources keep those addresses.
 - The Go module path `github.com/appleton/camber`, private package scope
-  `@camber`, `camber-helper`, `camberqa`, and `CAMBER_*` environment variables
+  `@camber`, `pkg/camber-helper`, `camberqa`, and `CAMBER_*` environment variables
   are stable developer and runtime interfaces.
 - Original Poolside copyright notices, LICENSE, NOTICE, and origin attribution.
 - The upstream `poolside` ACP registry entry, `pool` executable, upstream model

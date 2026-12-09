@@ -5,7 +5,7 @@ on:
   pull_request:
     types: [ opened, reopened, synchronize ]
     paths:
-      - 'cmd/camber-helper/**'
+      - 'cmd/amber-helper/**'
       - 'pkg/camber-helper/**'
       - '.github/workflows/product-binaries-smoke-test.yml'
 
@@ -36,8 +36,8 @@ jobs:
       - name: Build binaries
         run: |
           set -euo pipefail
-          go build -tags=fts5 -o "camber-helper" ./cmd/camber-helper
-          echo "HELPER_BIN=$PWD/camber-helper" >> "$GITHUB_ENV"
+          go build -tags=fts5 -o "amber-helper" ./cmd/amber-helper
+          echo "HELPER_BIN=$PWD/amber-helper" >> "$GITHUB_ENV"
 
       # the simplest of smoke tests fow now: does it start without crashing
       - name: Run helper smoke test

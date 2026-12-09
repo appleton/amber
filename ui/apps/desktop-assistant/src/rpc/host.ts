@@ -907,7 +907,7 @@ export class DesktopHost {
   async openAcpChat(opts?: OpenAcpChatOptions): Promise<void> {
     await this.focusWindow();
     // Desktop is a single window, so "open" means selecting the conversation
-    // in place (e.g. a clicked notification, or `camber chat open` through
+    // in place (e.g. a clicked notification, or `amber chat open` through
     // camber/desktopApp/openConversation), not revealing a per-session panel.
     if (opts?.conversationId) {
       void this.callWebview("setCurrentConversation", [opts.conversationId]);
@@ -990,7 +990,7 @@ export class DesktopHost {
 
   private queueHelperConfigUpdate(): void {
     void this.updateHelperConfig().catch((error) => {
-      console.debug("Unable to update camber-helper configuration", error);
+      console.debug("Unable to update amber-helper configuration", error);
     });
   }
 

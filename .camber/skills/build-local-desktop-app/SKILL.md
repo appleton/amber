@@ -1,12 +1,12 @@
 ---
 name: build-local-desktop-app
-description: Build and install a local macOS Amber desktop app from the current assistant repository, with the UI rebuilt and a freshly Bazel-built camber-helper embedded. Use when asked for a fresh or current local desktop build, an Amber.app bundle, or a build copied to the user's Desktop.
+description: Build and install a local macOS Amber desktop app from the current assistant repository, with the UI rebuilt and a freshly Bazel-built amber-helper embedded. Use when asked for a fresh or current local desktop build, an Amber.app bundle, or a build copied to the user's Desktop.
 ---
 
 # Build Local Desktop App
 
 Build the current checkout into an Apple Silicon macOS `Amber.app`, embed a
-local `camber-helper`, validate the bundle, and copy it to the Desktop. Treat
+local `amber-helper`, validate the bundle, and copy it to the Desktop. Treat
 the result as an ad-hoc-signed development build, not a notarized release.
 
 ## 1. Inspect the checkout
@@ -52,7 +52,7 @@ Make the previous generated helper writable before the installer replaces it:
 
 ```sh
 chmod u+w \
-  ui/apps/desktop-assistant/src-tauri/binaries/camber-helper-aarch64-apple-darwin \
+  ui/apps/desktop-assistant/src-tauri/binaries/amber-helper-aarch64-apple-darwin \
   2>/dev/null || true
 ```
 
@@ -66,8 +66,8 @@ env CAMBER_DESKTOP_LOCAL_HELPER=1 \
 Run this command with filesystem escalation when Bazel uses its existing output
 base under `/var/tmp`. It:
 
-1. Bazel-builds `//cmd/camber-helper:camber-helper` from the checkout.
-2. Copies it to Tauri as `camber-helper-aarch64-apple-darwin`.
+1. Bazel-builds `//cmd/amber-helper:amber-helper` from the checkout.
+2. Copies it to Tauri as `amber-helper-aarch64-apple-darwin`.
 3. Downloads the pinned MLX and Whisper release sidecars if needed.
 
 Then compile and bundle the desktop app:
@@ -84,13 +84,13 @@ is read-only. Make it writable and rerun the full build:
 
 ```sh
 chmod u+w \
-  ui/apps/desktop-assistant/src-tauri/binaries/camber-helper-aarch64-apple-darwin
+  ui/apps/desktop-assistant/src-tauri/binaries/amber-helper-aarch64-apple-darwin
 ```
 
 Do not edit source files to work around this generated-file permission issue.
 If escalation for the installer is unavailable, build only Bazel with
 escalation, copy
-`bazel-bin/cmd/camber-helper/camber-helper_/camber-helper` over the Tauri
+`bazel-bin/cmd/amber-helper/amber-helper_/amber-helper` over the Tauri
 helper binary, and run `tauri build` as above.
 
 ## 4. Handle post-app bundle failures
@@ -124,8 +124,8 @@ Set paths for the build products:
 
 ```sh
 APP='ui/apps/desktop-assistant/src-tauri/target/release/bundle/macos/Amber.app'
-HELPER='ui/apps/desktop-assistant/src-tauri/binaries/camber-helper-aarch64-apple-darwin'
-BUNDLED_HELPER="$APP/Contents/MacOS/camber-helper"
+HELPER='ui/apps/desktop-assistant/src-tauri/binaries/amber-helper-aarch64-apple-darwin'
+BUNDLED_HELPER="$APP/Contents/MacOS/amber-helper"
 ```
 
 Require the local and bundled helper hashes to match before changing any code
@@ -152,9 +152,9 @@ and ad-hoc sign only those that fail:
 
 ```sh
 for BIN in \
-  "$APP/Contents/MacOS/camber-helper" \
-  "$APP/Contents/MacOS/camber-mlx-sidecar" \
-  "$APP/Contents/MacOS/camber-whisper-server"
+  "$APP/Contents/MacOS/amber-helper" \
+  "$APP/Contents/MacOS/amber-mlx-sidecar" \
+  "$APP/Contents/MacOS/amber-whisper-server"
 do
   codesign --verify --strict "$BIN" || codesign --force --sign - "$BIN"
 done

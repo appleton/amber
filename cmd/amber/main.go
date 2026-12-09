@@ -17,8 +17,8 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	command := cambercli.NewCommand()
-	if name := filepath.Base(os.Args[0]); name == "amber" || name == "amber.exe" {
-		command.Use = "amber"
+	if name := filepath.Base(os.Args[0]); name == "camber" || name == "camber.exe" {
+		command.Use = "camber"
 	}
 	if err := command.ExecuteContext(ctx); err != nil {
 		asJSON, _ := command.PersistentFlags().GetBool("json")

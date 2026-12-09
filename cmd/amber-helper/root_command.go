@@ -14,7 +14,7 @@ import (
 
 func rootCommand() *cobra.Command {
 	var rootCmd = &cobra.Command{
-		Use:   "camber-helper",
+		Use:   "amber-helper",
 		Short: "Runs camber Helper",
 	}
 

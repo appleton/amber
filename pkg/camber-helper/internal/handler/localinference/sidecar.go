@@ -573,7 +573,7 @@ func sidecarExecutablePath() (sidecarExecutable, bool) {
 			}
 		}
 	}
-	if path, err := exec.LookPath("camber-mlx-sidecar"); err == nil && executableFileExists(path) {
+	if path, err := exec.LookPath("amber-mlx-sidecar"); err == nil && executableFileExists(path) {
 		return sidecarBinaryExecutable(path), true
 	}
 	return sidecarExecutable{}, false
@@ -597,11 +597,11 @@ func sidecarBinaryExecutable(path string) sidecarExecutable {
 }
 
 func siblingSidecarCandidates(dir string) []string {
-	candidates := []string{filepath.Join(dir, "camber-mlx-sidecar")}
+	candidates := []string{filepath.Join(dir, "amber-mlx-sidecar")}
 	if triple := currentTargetTriple(); triple != "" {
-		candidates = append(candidates, filepath.Join(dir, "camber-mlx-sidecar-"+triple))
+		candidates = append(candidates, filepath.Join(dir, "amber-mlx-sidecar-"+triple))
 	}
-	if matches, err := filepath.Glob(filepath.Join(dir, "camber-mlx-sidecar-*")); err == nil {
+	if matches, err := filepath.Glob(filepath.Join(dir, "amber-mlx-sidecar-*")); err == nil {
 		candidates = append(candidates, matches...)
 	}
 	return candidates
@@ -619,10 +619,10 @@ func developmentDesktopSidecarCandidates(start string) []string {
 func developmentSidecarLauncherCandidates(start string) []string {
 	var candidates []string
 	for _, dir := range ancestorDirs(start) {
-		if filepath.Base(dir) == "camber-mlx-sidecar" {
+		if filepath.Base(dir) == "amber-mlx-sidecar" {
 			candidates = append(candidates, filepath.Join(dir, sidecarDevRunScript))
 		}
-		candidates = append(candidates, filepath.Join(dir, "cmd", "camber-mlx-sidecar", sidecarDevRunScript))
+		candidates = append(candidates, filepath.Join(dir, "cmd", "amber-mlx-sidecar", sidecarDevRunScript))
 	}
 	return dedupeStrings(candidates)
 }
@@ -630,10 +630,10 @@ func developmentSidecarLauncherCandidates(start string) []string {
 func developmentSidecarCandidates(start string) []string {
 	var candidates []string
 	for _, dir := range ancestorDirs(start) {
-		if filepath.Base(dir) == "camber-mlx-sidecar" {
+		if filepath.Base(dir) == "amber-mlx-sidecar" {
 			candidates = append(candidates, swiftBuildProductCandidates(dir)...)
 		}
-		candidates = append(candidates, swiftBuildProductCandidates(filepath.Join(dir, "cmd", "camber-mlx-sidecar"))...)
+		candidates = append(candidates, swiftBuildProductCandidates(filepath.Join(dir, "cmd", "amber-mlx-sidecar"))...)
 	}
 	return dedupeStrings(candidates)
 }
@@ -641,11 +641,11 @@ func developmentSidecarCandidates(start string) []string {
 func swiftBuildProductCandidates(packageDir string) []string {
 	buildDir := filepath.Join(packageDir, ".build")
 	candidates := []string{
-		filepath.Join(buildDir, "release", "camber-mlx-sidecar"),
-		filepath.Join(buildDir, "debug", "camber-mlx-sidecar"),
+		filepath.Join(buildDir, "release", "amber-mlx-sidecar"),
+		filepath.Join(buildDir, "debug", "amber-mlx-sidecar"),
 	}
 	for _, configuration := range []string{"release", "debug"} {
-		if matches, err := filepath.Glob(filepath.Join(buildDir, "*", configuration, "camber-mlx-sidecar")); err == nil {
+		if matches, err := filepath.Glob(filepath.Join(buildDir, "*", configuration, "amber-mlx-sidecar")); err == nil {
 			candidates = append(candidates, matches...)
 		}
 	}

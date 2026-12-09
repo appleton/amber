@@ -5,7 +5,7 @@ let package = Package(
     name: "CamberMLXSidecar",
     platforms: [.macOS("14.0")],
     products: [
-        .executable(name: "camber-mlx-sidecar", targets: ["CamberMLXSidecar"])
+        .executable(name: "amber-mlx-sidecar", targets: ["CamberMLXSidecar"])
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.88.0"),

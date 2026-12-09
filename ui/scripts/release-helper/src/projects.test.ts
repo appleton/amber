@@ -39,7 +39,7 @@ describe("release project ownership", () => {
     expect(dirsFor(product)).toEqual(
       expect.arrayContaining([
         appDirs[product],
-        "cmd/camber-helper",
+        "cmd/amber-helper",
         "pkg",
         "ui/apps/mobile-remote",
         "ui/packages/assistant",
@@ -77,7 +77,7 @@ describe("release project ownership", () => {
   });
 
   it("assigns the Desktop-only MLX sidecar only to Desktop", () => {
-    expect(dirsFor("desktop")).toContain("cmd/camber-mlx-sidecar");
+    expect(dirsFor("desktop")).toContain("cmd/amber-mlx-sidecar");
   });
 
   it.each(products)("does not treat %s release automation as product code", (product) => {

@@ -3,9 +3,9 @@
 build: ## Build executables
 	$(BAZEL_BUILD) //...
 
-build-target: ## Build a specific target. Usage: make build-target TARGET=//cmd/camber-helper:camber-helper
+build-target: ## Build a specific target. Usage: make build-target TARGET=//cmd/amber-helper:amber-helper
 	@if [ -z "$(TARGET)" ]; then \
-	  echo 'usage: make build-target TARGET=//cmd/camber-helper:camber-helper'; \
+	  echo 'usage: make build-target TARGET=//cmd/amber-helper:amber-helper'; \
 	  exit 1; \
 	fi
 	$(BAZEL_BUILD) $(TARGET)

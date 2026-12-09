@@ -4,7 +4,7 @@ Amber does not send usage metrics or error reports to a reporting
 service. Errors and diagnostic events stay on the machine, in a place the user
 can inspect when troubleshooting:
 
-- **Helper** (`camber-helper`): structured `slog` records on stderr, which
+- **Helper** (`amber-helper`): structured `slog` records on stderr, which
   each host captures into its own log below.
 - **Desktop app**: the helper session log under the app's log directory
   (`camber-helper-<timestamp>.log`, opened by the "Show logs" action).

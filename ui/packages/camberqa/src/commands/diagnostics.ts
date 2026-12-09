@@ -194,7 +194,7 @@ async function handleDebugGo(args: string[], target: CamberQATarget): Promise<st
   );
   await target.runBridgeCommand("camberqaDebugGo", [String(port), dlvBinary]);
   return [
-    `camber-helper restarted under Delve on 127.0.0.1:${port}.`,
+    `amber-helper restarted under Delve on 127.0.0.1:${port}.`,
     "",
     "Attach:",
     `  dlv connect 127.0.0.1:${port}`,

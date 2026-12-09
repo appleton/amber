@@ -118,8 +118,8 @@ test "\${HELPER_RELEASE_PUBLISHED:-}" = "true" && printf 'false\\n'
   it.each([
     "ui/apps/mobile-remote/main.ts",
     "ui/packages/features/src/acp/hostRpc.ts",
-    "cmd/camber/main.go",
-    "cmd/camber-mlx-sidecar/scripts/build.sh",
+    "cmd/amber/main.go",
+    "cmd/amber-mlx-sidecar/scripts/build.sh",
     "pkg/camber-cli/cli.go",
     "scripts/build-linux-helper-runtime.sh",
     ".github/workflows/helper-build.yml",

@@ -1,6 +1,6 @@
 # `@camber/helperapi`
 
-Generated TypeScript bindings for the `camber-helper` JSON-RPC API.
+Generated TypeScript bindings for the `amber-helper` JSON-RPC API.
 
 The helper is not an HTTP API, but it exposes OpenAPI-shaped method and schema
 metadata so clients can generate typed bindings.

@@ -15,32 +15,37 @@ cd "${runtime_dir}"
 
 shopt -s nullglob dotglob
 all_files=(*)
-# Reuse accepts the exact legacy four pairs or the exact current ten pairs.
-# Publication always selects release mode, including when resuming a draft.
-if [[ "${mode}" == published ]]; then
-  mode=legacy
-  current_assets=(camber-helper-linux-* camber-cli-*)
-  if (( ${#current_assets[@]} > 0 )); then
-    mode=release
-  fi
-fi
-
-expected=(
-  camber-helper-darwin-amd64
-  camber-helper-darwin-arm64
-  camber-mlx-sidecar-darwin-arm64
-  camber-whisper-server-darwin-arm64
-)
-case "${mode}" in
-  legacy) ;;
-  macos|release)
-    expected+=(camber-cli-darwin-amd64 camber-cli-darwin-arm64)
-    if [[ "${mode}" == release ]]; then
-      expected+=(camber-helper-linux-amd64 camber-helper-linux-arm64 camber-cli-linux-amd64 camber-cli-linux-arm64)
+prefix=amber
+layout=full
+case "$mode" in
+  published|legacy)
+    amber_assets=(amber-*)
+    if [[ "$mode" == legacy || "${#amber_assets[@]}" -eq 0 ]]; then
+      prefix=camber
+      linux_or_cli=(camber-helper-linux-* camber-cli-*)
+      if [[ "${#linux_or_cli[@]}" -eq 0 ]]; then
+        layout=legacy
+      fi
     fi
     ;;
+  release) ;;
+  macos) layout=macos ;;
   *) echo "Invalid helper runtime verification mode: ${mode}" >&2; exit 1 ;;
 esac
+
+expected=(
+  "$prefix-helper-darwin-amd64"
+  "$prefix-helper-darwin-arm64"
+  "$prefix-mlx-sidecar-darwin-arm64"
+  "$prefix-whisper-server-darwin-arm64"
+)
+if [[ "$layout" != legacy ]]; then
+  expected+=("$prefix-cli-darwin-amd64" "$prefix-cli-darwin-arm64")
+fi
+if [[ "$layout" == full ]]; then
+  expected+=("$prefix-helper-linux-amd64" "$prefix-helper-linux-arm64"
+             "$prefix-cli-linux-amd64" "$prefix-cli-linux-arm64")
+fi
 
 if command -v sha256sum >/dev/null 2>&1; then
   hash=(sha256sum)
@@ -61,7 +66,7 @@ for asset in "${expected[@]}"; do
     echo "Invalid checksum for ${archive}: ${checksum}" >&2
     exit 1
   fi
-  if [[ "${mode}" != legacy && ( "${asset}" == camber-helper-* || "${asset}" == camber-cli-* ) ]]; then
+  if [[ "$layout" != legacy && ( "$asset" == "$prefix-helper-"* || "$asset" == "$prefix-cli-"* ) ]]; then
     members=$(tar -tzf "${archive}")
     listing=$(tar -tvzf "${archive}")
     [[ "${members}" == "${asset}" && "${listing}" == -* ]] || {

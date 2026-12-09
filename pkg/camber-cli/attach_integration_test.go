@@ -29,7 +29,7 @@ import (
 
 func TestAttachEndToEnd(t *testing.T) {
 	helper := os.Getenv("CAMBER_HELPER_BIN")
-	require.NotEmpty(t, helper, "set CAMBER_HELPER_BIN to a built camber-helper")
+	require.NotEmpty(t, helper, "set CAMBER_HELPER_BIN to a built amber-helper")
 	helper, err := filepath.Abs(helper)
 	require.NoError(t, err)
 	fixture := filepath.Join(t.TempDir(), "owned-agent")

@@ -26,7 +26,7 @@ amber instances list --json
 For a source build, from the repository root run:
 
 ```sh
-go build -o "$PWD/amber" ./cmd/camber
+go build -o "$PWD/amber" ./cmd/amber
 ./amber status --json
 ```
 

@@ -1,7 +1,7 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_cross_binary", "go_library")
 
 go_library(
-    name = "camber-helper_lib",
+    name = "amber-helper_lib",
     srcs = [
         "daemon.go",
         "main.go",
@@ -10,7 +10,7 @@ go_library(
         "serve.go",
         "tail.go",
     ],
-    importpath = "github.com/appleton/camber/cmd/camber-helper",
+    importpath = "github.com/appleton/camber/cmd/amber-helper",
     visibility = ["//visibility:private"],
     deps = [
         "//pkg/common/version",
@@ -25,8 +25,8 @@ go_library(
 )
 
 go_binary(
-    name = "camber-helper",
-    embed = [":camber-helper_lib"],
+    name = "amber-helper",
+    embed = [":amber-helper_lib"],
     gc_linkopts = [
         "-s",
         "-w",
@@ -38,15 +38,15 @@ go_binary(
 # Linux uses the Zig toolchain (hermetic_cc_toolchain).
 # Darwin is built natively on macOS runners.
 go_cross_binary(
-    name = "camber-helper_linux_amd64",
+    name = "amber-helper_linux_amd64",
     platform = "//bazel/platforms:linux_amd64_musl",
     tags = ["manual"],
-    target = ":camber-helper",
+    target = ":amber-helper",
 )
 
 go_cross_binary(
-    name = "camber-helper_linux_arm64",
+    name = "amber-helper_linux_arm64",
     platform = "//bazel/platforms:linux_arm64_musl",
     tags = ["manual"],
-    target = ":camber-helper",
+    target = ":amber-helper",
 )

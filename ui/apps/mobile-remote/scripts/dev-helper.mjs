@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Dev/E2E driver for the mobile remote surface: builds and spawns
-// camber-helper, initializes it against a workspace, enables remote access,
+// amber-helper, initializes it against a workspace, enables remote access,
 // and prints a pairing code. The mobile UI (vite dev server or the built
 // bundle served by the helper itself) can then connect.
 //
@@ -34,9 +34,9 @@ const workspace = path.resolve(process.argv[2] ?? repoRoot);
 
 let helperBin = process.env.CAMBER_HELPER_BIN;
 if (!helperBin) {
-  helperBin = path.join(os.tmpdir(), "camber-helper-mobile-dev");
-  console.log("building camber-helper (go build)…");
-  execFileSync("go", ["build", "-o", helperBin, "./cmd/camber-helper"], {
+  helperBin = path.join(os.tmpdir(), "amber-helper-mobile-dev");
+  console.log("building amber-helper (go build)…");
+  execFileSync("go", ["build", "-o", helperBin, "./cmd/amber-helper"], {
     cwd: repoRoot,
     stdio: "inherit",
   });

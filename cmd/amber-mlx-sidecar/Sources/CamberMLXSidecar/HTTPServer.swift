@@ -33,7 +33,7 @@ final class SidecarHTTPServer {
             .childChannelOption(ChannelOptions.socketOption(.tcp_nodelay), value: 1)
 
         let channel = try await bootstrap.bind(host: host, port: port).get()
-        fputs("camber-mlx-sidecar listening on http://\(host):\(port)\n", stderr)
+        fputs("amber-mlx-sidecar listening on http://\(host):\(port)\n", stderr)
         try await channel.closeFuture.get()
         try await group.shutdownGracefully()
     }

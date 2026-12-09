@@ -31,7 +31,7 @@ func TestOwnedActions(t *testing.T) {
 	for key, file := range map[string]string{"CAMBER_ASSISTANT_CONFIG_PATH": "assistant.json", "CAMBER_ACP_NAV_DB_PATH": "nav.db", "CAMBER_REMOTE_ACCESS_STATE": "remote.json", "CAMBER_LOCAL_INFERENCE_MODELS_DIR": "models", "CAMBER_SHELL_ENV_CACHE_PATH": "shell.json"} {
 		t.Setenv(key, filepath.Join(root, file))
 	}
-	t.Setenv("CAMBER_HELPER_BIN", fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/camber-helper"))
+	t.Setenv("CAMBER_HELPER_BIN", fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/amber-helper"))
 	agent := fixtureBinary(t, ctx, root, "CAMBER_OWNED_AGENT_BIN", "agent", "../../../camber-cli/testdata/owned-agent")
 	counter := filepath.Join(root, "calls")
 	cfg, err := json.Marshal(transportObject{"agent_servers": transportObject{"fixture": transportObject{"type": "custom", "command": agent, "args": []string{"--counter", counter, "--history-dir", root, "--gate-dir", root}}}})
@@ -371,7 +371,7 @@ func TestOwnedActions(t *testing.T) {
 // unchanged. The production CLI performs discovery, cursor handling and output.
 func actionsCLI(t *testing.T, ctx context.Context, root string, peer *transportProbe) func(...string) []byte {
 	t.Helper()
-	bin := fixtureBinary(t, ctx, root, "CAMBER_CLI_BIN", "camber", "../../../../cmd/camber")
+	bin := fixtureBinary(t, ctx, root, "CAMBER_CLI_BIN", "camber", "../../../../cmd/amber")
 	dir, err := os.MkdirTemp("/tmp", "camber-4f-")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
@@ -435,7 +435,7 @@ func TestOwnedShellActions(t *testing.T) {
 	for key, file := range map[string]string{"CAMBER_ASSISTANT_CONFIG_PATH": "assistant.json", "CAMBER_ACP_NAV_DB_PATH": "nav.db", "CAMBER_REMOTE_ACCESS_STATE": "remote.json", "CAMBER_LOCAL_INFERENCE_MODELS_DIR": "models", "CAMBER_SHELL_ENV_CACHE_PATH": "shell.json"} {
 		t.Setenv(key, filepath.Join(root, file))
 	}
-	t.Setenv("CAMBER_HELPER_BIN", fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/camber-helper"))
+	t.Setenv("CAMBER_HELPER_BIN", fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/amber-helper"))
 	agent := fixtureBinary(t, ctx, root, "CAMBER_OWNED_AGENT_BIN", "agent", "../../../camber-cli/testdata/owned-agent")
 	counter := filepath.Join(root, "calls")
 	cfg, err := json.Marshal(transportObject{"agent_servers": transportObject{"fixture": transportObject{"type": "custom", "command": agent, "args": []string{"--counter", counter, "--history-dir", root, "--gate-dir", root}}}})
@@ -533,7 +533,7 @@ func TestOwnedWorktreeRemoval(t *testing.T) {
 	for key, file := range map[string]string{"CAMBER_ASSISTANT_CONFIG_PATH": "assistant.json", "CAMBER_ACP_NAV_DB_PATH": "nav.db", "CAMBER_REMOTE_ACCESS_STATE": "remote.json", "CAMBER_LOCAL_INFERENCE_MODELS_DIR": "models", "CAMBER_SHELL_ENV_CACHE_PATH": "shell.json"} {
 		t.Setenv(key, filepath.Join(root, file))
 	}
-	t.Setenv("CAMBER_HELPER_BIN", fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/camber-helper"))
+	t.Setenv("CAMBER_HELPER_BIN", fixtureBinary(t, ctx, root, "CAMBER_HELPER_BIN", "helper", "../../../../cmd/amber-helper"))
 	agent := fixtureBinary(t, ctx, root, "CAMBER_OWNED_AGENT_BIN", "agent", "../../../camber-cli/testdata/owned-agent")
 	counter := filepath.Join(root, "calls")
 	config, err := json.Marshal(transportObject{"agent_servers": transportObject{"fixture": transportObject{"type": "custom", "command": agent, "args": []string{"--counter", counter, "--history-dir", root, "--gate-dir", root}}}})

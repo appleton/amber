@@ -1,7 +1,7 @@
 # @camber/mobile-remote
 
 Mobile remote-control PWA for Amber, served by
-camber-helper over Tailscale (see
+amber-helper over Tailscale (see
 `pkg/camber-helper/internal/handler/remoteaccess/`).
 
 The app is deliberately thin. It renders no chat UI of its own:
@@ -38,7 +38,7 @@ acpNav sidebar DB via `camber/acpNav/*` methods. Do not add new mobile-app
 
 ## Running
 
-- `pnpm dev:helper` — builds and spawns camber-helper with remote access
+- `pnpm dev:helper` — builds and spawns amber-helper with remote access
   enabled against this app's dev server, prints a pairing URL.
 - `pnpm dev` — the Vite dev server alone (the helper proxies to it when
   `CAMBER_REMOTE_DEV_SERVER` is set).

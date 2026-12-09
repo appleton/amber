@@ -136,7 +136,7 @@ actor CamberEngine {
 
             let suffix = Array(promptTokens[slot.tokens.count...])
             FileHandle.standardError.write(Data(
-                "camber-mlx-sidecar: engine slot reused=\(slot.tokens.count) prefill=\(suffix.count) prompt=\(promptTokens.count)\n"
+                "amber-mlx-sidecar: engine slot reused=\(slot.tokens.count) prefill=\(suffix.count) prompt=\(promptTokens.count)\n"
                     .utf8))
             let suffixTokens = MLXArray(suffix.map(Int32.init)).expandedDimensions(axis: 0)
             let suffixInput = LMInput(text: .init(tokens: suffixTokens))

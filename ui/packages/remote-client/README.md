@@ -1,6 +1,6 @@
 # @camber/remote-client
 
-Browser-side client for camber-helper's remote access WebSocket
+Browser-side client for amber-helper's remote access WebSocket
 (`pkg/camber-helper/internal/handler/remoteaccess`). The mobile remote app
 (`ui/apps/mobile-remote`) is a thin composition of this package plus pairing
 and theming UI; nothing in here renders anything.

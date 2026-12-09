@@ -67,9 +67,9 @@ async function checkProjectIcons(child) {
 try {
   writeFileSync(path("assistant.json"), JSON.stringify({ agent_servers: {} }), { mode: 0o600 });
   const binary = process.env.CAMBER_HELPER_BIN;
-  const helper = binary ? resolve(binary) : path("camber-helper");
+  const helper = binary ? resolve(binary) : path("amber-helper");
   if (!binary) {
-    execFileSync("go", ["build", "-tags=fts5", "-o", helper, "./cmd/camber-helper"], {
+    execFileSync("go", ["build", "-tags=fts5", "-o", helper, "./cmd/amber-helper"], {
       cwd: repo,
       stdio: "inherit",
     });
