@@ -8,6 +8,7 @@
   import HostAppIcon from "./HostAppIcon.svelte";
   import HostColorPicker from "./HostColorPicker.svelte";
   import HostIconPicker from "./HostIconPicker.svelte";
+  import SshHostInput from "./SshHostInput.svelte";
   import { startHostSetup, type HostSetupAttempt } from "./hostSetup";
   import {
     HOST_DEFAULT_COLOR,
@@ -21,6 +22,8 @@
     type RemoteHostSetupStepId,
     type RemoteHostSetupStepStatus,
     type RemoteHostTransport,
+    sshHostAddress,
+    type SshHostSuggestion,
   } from "./remoteHosts";
 
   interface Props {
@@ -100,7 +103,7 @@
     "border-psx-border bg-psx-input-background text-psx-foreground-primary outline-hidden placeholder:text-psx-foreground-tertiary focus:border-psx-focus w-full rounded-[6px] border px-3 py-2 text-[13px]/[19px]";
 
   type StepEvent = Extract<RemoteHostSetupEvent, { kind: "step" }>;
-  let suggestions = $state<string[]>([]);
+  let suggestions = $state<SshHostSuggestion[]>([]);
   let target = $state("");
   let name = $state("");
   let transport = $state<RemoteHostTransport>("tailscale");
@@ -113,12 +116,14 @@
   let opening = $state(false);
   let copyFeedback = $state<{ command: string; text: string }>();
   let attempt: HostSetupAttempt | undefined;
+  // The config alias the field names, to confirm what it resolves to.
+  const resolved = $derived(suggestions.find((host) => host.alias === target.trim()));
   let closed = false;
 
   onMount(() => {
     // The field stays usable with a manually entered target if suggestions fail.
     void setup.listSshHosts().then(
-      (hosts) => (suggestions = [...new Set(hosts)]),
+      (hosts) => (suggestions = hosts),
       () => {},
     );
   });
@@ -249,27 +254,24 @@
   >
     <div class="flex flex-col gap-1.5">
       <label for="{fieldId}-target" class={labelClass}>SSH host</label>
-      <input
+      <SshHostInput
         id="{fieldId}-target"
         bind:value={target}
-        list="{fieldId}-hosts"
-        aria-describedby="{fieldId}-hint"
-        placeholder="user@hostname"
-        required
-        spellcheck="false"
-        autocorrect="off"
-        autocapitalize="off"
-        autocomplete="off"
-        data-initial-focus
-        class={[inputClass, "font-mono"]}
+        {suggestions}
+        {inputClass}
+        describedBy="{fieldId}-hint"
       />
-      <datalist id="{fieldId}-hosts">
-        {#each suggestions as suggestion (suggestion)}
-          <option value={suggestion}></option>
-        {/each}
-      </datalist>
       <p id="{fieldId}-hint" class="text-psx-foreground-secondary text-[12px]/[16px]">
-        Uses your SSH keys and ~/.ssh/config.
+        {#if resolved}
+          Connects as <span class="font-mono">{sshHostAddress(resolved)}</span> with
+          {#if resolved.identityFiles.length}
+            <span class="font-mono">{resolved.identityFiles[0]}</span>.
+          {:else}
+            your SSH agent's keys.
+          {/if}
+        {:else}
+          Uses your SSH keys and ~/.ssh/config.
+        {/if}
       </p>
     </div>
     <div class="flex flex-col gap-1.5">

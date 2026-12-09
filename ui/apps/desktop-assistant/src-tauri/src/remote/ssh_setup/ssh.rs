@@ -7,7 +7,7 @@ use tokio::{
 };
 
 const OUTPUT_LIMIT: usize = 512 * 1024;
-const SSH: &str = "/usr/bin/ssh";
+pub(super) const SSH: &str = "/usr/bin/ssh";
 // SSH sessions can start with a minimal PATH. Include the common user tool
 // locations the helper's provider launcher also checks.
 const REMOTE_PATH: &str = r#"export PATH="$HOME/.local/bin:$PATH:$HOME/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.volta/bin:$HOME/.asdf/shims:$HOME/.local/share/mise/shims:$HOME/.npm-global/bin:$HOME/.bun/bin:$HOME/.cargo/bin""#;

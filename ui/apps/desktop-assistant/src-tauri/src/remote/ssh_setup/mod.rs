@@ -23,15 +23,23 @@ struct ActiveSetup {
 pub(crate) async fn list_ssh_hosts(
     app: AppHandle,
     webview: Webview,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<config::SshHost>, String> {
     require_local_webview(&webview)?;
     let Ok(home) = app.path().home_dir() else {
         return Ok(Vec::new());
     };
-    let hosts = tauri::async_runtime::spawn_blocking(move || config::aliases(&home))
-        .await
-        .unwrap_or_default();
-    Ok(hosts)
+    let aliases = {
+        let home = home.clone();
+        tauri::async_runtime::spawn_blocking(move || config::aliases(&home))
+            .await
+            .unwrap_or_default()
+    };
+    Ok(futures_util::future::join_all(
+        aliases
+            .into_iter()
+            .map(|alias| config::resolve(alias, &home)),
+    )
+    .await)
 }
 
 #[tauri::command]

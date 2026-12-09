@@ -1,4 +1,5 @@
 use super::ssh::validate_target;
+use serde::Serialize;
 use std::{
     collections::{BTreeSet, HashSet},
     fs,
@@ -21,6 +22,73 @@ pub(super) fn aliases(home: &Path) -> Vec<String> {
         return Vec::new();
     }
     hosts.into_iter().collect()
+}
+
+/// A `~/.ssh/config` alias and the connection OpenSSH resolves it to.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SshHost {
+    pub alias: String,
+    pub user: Option<String>,
+    pub hostname: Option<String>,
+    pub port: Option<u16>,
+    /// Configured identity files that exist, as written (`~/…`). Empty when
+    /// none exist, so OpenSSH relies on the agent.
+    pub identity_files: Vec<String>,
+    pub proxy_jump: Option<String>,
+}
+
+/// Resolves an alias with `ssh -G`, which applies the config without
+/// connecting. Falls back to the bare alias if that fails.
+pub(super) async fn resolve(alias: String, home: &Path) -> SshHost {
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        tokio::process::Command::new(super::ssh::SSH)
+            .args(["-G", "--", &alias])
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await;
+    match output {
+        Ok(Ok(output)) if output.status.success() => {
+            parse_effective(alias, &String::from_utf8_lossy(&output.stdout), home)
+        }
+        _ => SshHost {
+            alias,
+            ..SshHost::default()
+        },
+    }
+}
+
+fn parse_effective(alias: String, output: &str, home: &Path) -> SshHost {
+    let mut host = SshHost {
+        alias,
+        ..SshHost::default()
+    };
+    for line in output.lines() {
+        let Some((key, value)) = line.split_once(' ') else {
+            continue;
+        };
+        let value = value.trim();
+        match key {
+            "user" => host.user = Some(value.to_owned()),
+            "hostname" => host.hostname = Some(value.to_owned()),
+            "port" => host.port = value.parse().ok(),
+            "proxyjump" if value != "none" => host.proxy_jump = Some(value.to_owned()),
+            "identityfile" => {
+                let path = match value.strip_prefix("~/") {
+                    Some(relative) => home.join(relative),
+                    None => PathBuf::from(value),
+                };
+                if path.is_file() && !host.identity_files.iter().any(|file| file == value) {
+                    host.identity_files.push(value.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    host
 }
 
 fn read_config(
@@ -192,6 +260,30 @@ mod tests {
         assert_eq!(
             aliases(home.path()),
             ["aardvark", "alpha", "beta", "last", "nested", "zeta"]
+        );
+    }
+
+    #[test]
+    fn parses_effective_config_keeping_existing_identity_files() {
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir(home.path().join(".ssh")).unwrap();
+        fs::write(home.path().join(".ssh/id_ed25519"), "").unwrap();
+        let output = "user alpha\nhostname box.example\nport 2222\nproxyjump none\n\
+            identityfile ~/.ssh/id_rsa\nidentityfile ~/.ssh/id_ed25519\nidentityfile ~/.ssh/id_ed25519\n";
+        assert_eq!(
+            parse_effective("box".into(), output, home.path()),
+            SshHost {
+                alias: "box".into(),
+                user: Some("alpha".into()),
+                hostname: Some("box.example".into()),
+                port: Some(2222),
+                identity_files: vec!["~/.ssh/id_ed25519".into()],
+                proxy_jump: None,
+            }
+        );
+        assert_eq!(
+            parse_effective("j".into(), "proxyjump bastion\n", home.path()).proxy_jump,
+            Some("bastion".into())
         );
     }
 

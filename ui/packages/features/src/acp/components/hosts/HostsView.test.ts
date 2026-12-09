@@ -29,7 +29,23 @@ function fakeSetup() {
   let listener: ((event: RemoteHostSetupEvent) => void) | undefined;
   const unsubscribe = vi.fn(() => (listener = undefined));
   const setup = {
-    listSshHosts: vi.fn(async () => ["build-mac", "server-dev"]),
+    listSshHosts: vi.fn(async () => [
+      {
+        alias: "build-mac",
+        user: "andy",
+        hostname: "build.example",
+        port: 22,
+        identityFiles: ["~/.ssh/build_ed25519"],
+      },
+      {
+        alias: "server-dev",
+        user: "dev",
+        hostname: "10.0.0.5",
+        port: 2222,
+        identityFiles: [],
+        proxyJump: "bastion",
+      },
+    ]),
     start: vi.fn(async (_target: string, _name?: string) => "first"),
     cancel: vi.fn(async (_id: string) => {}),
     subscribe: vi.fn((receive: (event: RemoteHostSetupEvent) => void) => {
@@ -52,6 +68,8 @@ async function showSettings(name = saved.name) {
 
 describe("HostsView", () => {
   beforeEach(() => {
+    // jsdom has no layout, so it lacks scrollIntoView.
+    Element.prototype.scrollIntoView = vi.fn();
     vi.stubGlobal(
       "ResizeObserver",
       class {
@@ -367,18 +385,53 @@ describe("HostsView", () => {
       expect(api.update).not.toHaveBeenCalled();
     });
 
-    it("attaches the SSH config suggestions to the free-form host input", async () => {
+    it("suggests SSH config hosts with the user, host and key each resolves to", async () => {
       const { setup } = fakeSetup();
       render(HostsView, { api: { ...fakeApi(), setup } });
       await addHost();
-      const input = screen.getByLabelText<HTMLInputElement>("SSH host");
-      await waitFor(() =>
-        expect(Array.from(input.list?.options ?? [], (option) => option.value)).toEqual([
-          "build-mac",
-          "server-dev",
-        ]),
-      );
+      const input = screen.getByRole("combobox", { name: "SSH host" });
+      await fireEvent.focus(input);
+      const list = screen.getByRole("listbox", { name: "SSH config hosts", hidden: true });
+      const options = await within(list).findAllByRole("option");
+      expect(options.map((option) => option.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+        "build-mac andy@build.example · ~/.ssh/build_ed25519",
+        "server-dev dev@10.0.0.5:2222 · SSH agent · via bastion",
+      ]);
       expect(setup.listSshHosts).toHaveBeenCalledOnce();
+
+      await fireEvent.input(input, { target: { value: "10.0" } });
+      expect(within(list).getAllByRole("option")).toHaveLength(1);
+      await fireEvent.keyDown(input, { key: "ArrowDown" });
+      await fireEvent.keyDown(input, { key: "Enter" });
+      expect(input).toHaveValue("server-dev");
+      expect(input).toHaveAttribute("aria-expanded", "false");
+      expect(screen.getByText(/Connects as/).textContent?.replace(/\s+/g, " ")).toContain(
+        "Connects as dev@10.0.0.5:2222 with your SSH agent's keys.",
+      );
+    });
+
+    it("closes the suggestions on Escape without closing the dialog", async () => {
+      render(HostsView, { api: fakeApi() });
+      await addHost();
+      const input = screen.getByRole("combobox", { name: "SSH host" });
+      await fireEvent.focus(input);
+      await screen.findByRole("listbox", { name: "SSH config hosts" });
+      await fireEvent.keyDown(input, { key: "Escape" });
+      expect(input).toHaveAttribute("aria-expanded", "false");
+      expect(screen.getByRole("dialog", { name: "Add Remote Host" })).toBeTruthy();
+    });
+
+    it("picks a suggestion with the mouse", async () => {
+      render(HostsView, { api: fakeApi() });
+      await addHost();
+      const input = screen.getByRole("combobox", { name: "SSH host" });
+      await fireEvent.focus(input);
+      await fireEvent.click(
+        await within(await screen.findByRole("listbox")).findByRole("option", {
+          name: /^build-mac/,
+        }),
+      );
+      expect(input).toHaveValue("build-mac");
     });
 
     it("starts with the trimmed target and name and shows only matching step updates", async () => {

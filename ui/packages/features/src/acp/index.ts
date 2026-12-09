@@ -111,6 +111,7 @@ export type {
   RemoteHostSetupStepStatus,
   RemoteHostTransport,
   RemoteHostsApi,
+  SshHostSuggestion,
 } from "./components/hosts/remoteHosts";
 export { default as IDESideBar } from "./components/IDESideBar.svelte";
 export { default as MobileConversationActions } from "./components/MobileConversationActions.svelte";

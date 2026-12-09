@@ -1,4 +1,9 @@
-import type { RemoteHost, RemoteHostsApi, RemoteHostSetupEvent } from "@camber/features/acp";
+import type {
+  RemoteHost,
+  RemoteHostsApi,
+  RemoteHostSetupEvent,
+  SshHostSuggestion,
+} from "@camber/features/acp";
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 type SetupListener = (event: RemoteHostSetupEvent) => void;
@@ -13,7 +18,7 @@ export const tauriRemoteHostsApi: RemoteHostsApi = {
   update: (id, { name, icon, color }) =>
     invoke<RemoteHost>("update_remote_server", { id, name, icon, color }),
   setup: {
-    listSshHosts: () => invoke<string[]>("list_ssh_hosts"),
+    listSshHosts: () => invoke<SshHostSuggestion[]>("list_ssh_hosts"),
     start(sshTarget, name, transport) {
       // Progress streams over a channel bound to this webview only. It can
       // arrive before the setup ID; subscribers filter by setupId.

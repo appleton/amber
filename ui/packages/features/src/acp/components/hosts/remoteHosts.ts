@@ -58,8 +58,31 @@ export type RemoteHostSetupEvent =
   | { setupId: string; kind: "error"; message: string }
   | { setupId: string; kind: "cancelled" };
 
+/** A `~/.ssh/config` alias and the connection OpenSSH resolves it to. */
+export interface SshHostSuggestion {
+  alias: string;
+  user?: string;
+  hostname?: string;
+  port?: number;
+  /** Configured identity files that exist; empty means the SSH agent's keys. */
+  identityFiles: string[];
+  proxyJump?: string;
+}
+
+/** "user@hostname:port", omitting what OpenSSH could not resolve and port 22. */
+export function sshHostAddress(host: SshHostSuggestion): string {
+  const hostname = host.hostname ?? host.alias;
+  const port = host.port && host.port !== 22 ? `:${host.port}` : "";
+  return `${host.user ? `${host.user}@` : ""}${hostname}${port}`;
+}
+
+/** The key ssh will offer: the first configured file, or the agent's. */
+export function sshHostKey(host: SshHostSuggestion): string {
+  return host.identityFiles[0] ?? "SSH agent";
+}
+
 export interface RemoteHostSetupApi {
-  listSshHosts(): Promise<string[]>;
+  listSshHosts(): Promise<SshHostSuggestion[]>;
   /** Resolves with the setup id once started; progress arrives via subscribe. */
   start(
     sshTarget: string,
