@@ -358,6 +358,7 @@ pub fn run() {
 }
 
 fn shutdown_on_exit(app: &tauri::AppHandle) {
+    app.state::<remote::State>().shutdown();
     app.state::<control::ControlState>().shutdown();
     helper::shutdown_from_run_event(app);
 }

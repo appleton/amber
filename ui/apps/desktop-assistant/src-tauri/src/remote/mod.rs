@@ -4,11 +4,12 @@ pub mod export;
 pub mod imports;
 mod profiles;
 pub(crate) mod ssh_setup;
+mod tunnel;
 
 use crate::helper::HelperJsonRpcError as Error;
 use bridge::{Bridge, Command};
 use client::ClientOrigin;
-use profiles::Profile;
+use profiles::{Profile, Transport};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -18,6 +19,7 @@ use std::{
 };
 use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
+use tunnel::{Tunnel, Tunnels};
 use uuid::Uuid;
 
 pub const MENU_ID: &str = "camber-open-remote-server";
@@ -27,8 +29,13 @@ pub fn is_remote(label: &str) -> bool {
 
 #[derive(Default)]
 pub struct State {
-    windows: Mutex<HashMap<String, Arc<AsyncMutex<Window>>>>,
+    windows: Mutex<HashMap<String, RegisteredWindow>>,
     lifecycle: AsyncMutex<()>,
+    tunnels: Tunnels,
+}
+struct RegisteredWindow {
+    state: Arc<AsyncMutex<Window>>,
+    _tunnel: Option<Arc<Tunnel>>,
 }
 struct Window {
     profile: Profile,
@@ -48,8 +55,39 @@ fn bound(window: &WebviewWindow) -> Result<Arc<AsyncMutex<Window>>, String> {
         .lock()
         .unwrap()
         .get(window.label())
-        .cloned()
+        .map(|entry| entry.state.clone())
         .ok_or_else(|| "Remote window has expired".into())
+}
+
+impl State {
+    async fn connection(
+        &self,
+        profile: &Profile,
+    ) -> Result<(ClientOrigin, Option<Arc<Tunnel>>), String> {
+        if profile.transport == Transport::Ssh {
+            let target = profile
+                .ssh_target
+                .as_deref()
+                .ok_or("SSH tunnel profile is missing its SSH host")?;
+            let ca = profile
+                .ca_pem
+                .as_deref()
+                .ok_or("SSH tunnel profile is missing its private CA")?;
+            let tunnel = self.tunnels.acquire(profile.id, target)?;
+            let route = tunnel.route();
+            let client = ClientOrigin::tunneled(&profile.url, ca, route.clone())?;
+            route.address().await?;
+            return Ok((client, Some(tunnel)));
+        }
+        Ok((
+            ClientOrigin::new(&profile.url, profile.ca_pem.as_deref())?,
+            None,
+        ))
+    }
+
+    pub fn shutdown(&self) {
+        self.tunnels.shutdown();
+    }
 }
 
 #[tauri::command]
@@ -88,6 +126,7 @@ pub async fn enroll_remote_server(
         id: Uuid::new_v4(),
         name,
         url,
+        transport: Transport::Tailscale,
         ca_pem,
         store_id: None,
         last_connected: None,
@@ -107,14 +146,13 @@ async fn enroll_profile(
     code: impl Future<Output = Result<String, String>>,
 ) -> Result<(Profile, bool), String> {
     profile.name = profiles::validate_name(&profile.name)?.to_owned();
-    let client = ClientOrigin::new(&profile.url, profile.ca_pem.as_deref())?;
     let registry = app.state::<State>();
     let _lock = registry.lifecycle.lock().await;
     let mut previous_token = None;
     if profile.ssh_target.is_some() {
         if let Some(existing) = profiles::list(app)?
             .into_iter()
-            .find(|existing| same_origin(&existing.url, &profile.url))
+            .find(|existing| same_setup(existing, &profile))
         {
             previous_token = profiles::get(&existing).ok();
             profile.id = existing.id;
@@ -125,6 +163,7 @@ async fn enroll_profile(
             profile.color = existing.color;
         }
     }
+    let (client, _tunnel) = registry.connection(&profile).await?;
     let already_paired = match &previous_token {
         Some(token) => client.session(token).await.is_ok(),
         None => false,
@@ -151,6 +190,14 @@ async fn enroll_profile(
         return Err(error);
     }
     Ok((profile, already_paired))
+}
+
+fn same_setup(existing: &Profile, profile: &Profile) -> bool {
+    existing.transport == profile.transport
+        && match profile.transport {
+            Transport::Ssh => existing.ssh_target == profile.ssh_target,
+            Transport::Tailscale => same_origin(&existing.url, &profile.url),
+        }
 }
 
 fn same_origin(left: &str, right: &str) -> bool {
@@ -301,7 +348,10 @@ pub async fn open_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> 
         .into_iter()
         .find(|p| p.id == id)
         .ok_or("Unknown remote server")?;
-    let client = ClientOrigin::new(&profile.url, profile.ca_pem.as_deref())?;
+    let (client, tunnel) = registry.connection(&profile).await?;
+    if tunnel.is_some() {
+        client.check_unauthenticated().await?;
+    }
     let title = format!("Amber — {} (connecting)", profile.name);
     let mut config = app
         .config()
@@ -343,11 +393,13 @@ pub async fn open_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> 
         revoked: false,
         store_change_pending: false,
     }));
-    registry
-        .windows
-        .lock()
-        .unwrap()
-        .insert(label.clone(), state);
+    registry.windows.lock().unwrap().insert(
+        label.clone(),
+        RegisteredWindow {
+            state,
+            _tunnel: tunnel,
+        },
+    );
     let win = builder.build().map_err(|e| {
         app.state::<State>().windows.lock().unwrap().remove(&label);
         e.to_string()
@@ -621,6 +673,9 @@ mod command_tests {
         for cmd in [
             "future_command",
             "helper_logs",
+            "list_remote_servers",
+            "enroll_remote_server",
+            "open_remote_server",
             "remove_remote_server",
             "update_remote_server",
             "list_ssh_hosts",
@@ -651,5 +706,30 @@ mod command_tests {
             "https://host.tailnet.ts.net",
             "https://host.tailnet.ts.net:8737",
         ));
+    }
+
+    #[test]
+    fn tunnel_enrolment_matches_target_and_transport_instead_of_shared_origin() {
+        use super::{same_setup, tunnel::LOOPBACK_ORIGIN, Profile, Transport};
+        let host = Profile {
+            id: uuid::Uuid::new_v4(),
+            name: "Test".into(),
+            url: LOOPBACK_ORIGIN.into(),
+            transport: Transport::Ssh,
+            ca_pem: None,
+            store_id: None,
+            last_connected: None,
+            icon: None,
+            color: None,
+            ssh_target: Some("build".into()),
+        };
+        let mut existing = host.clone();
+        assert!(same_setup(&existing, &host));
+        existing.ssh_target = Some("other".into());
+        assert!(!same_setup(&existing, &host));
+        existing.ssh_target = host.ssh_target.clone();
+        existing.transport = Transport::Tailscale;
+        assert!(!same_setup(&existing, &host));
+        assert!(!same_setup(&host, &existing));
     }
 }

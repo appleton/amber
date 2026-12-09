@@ -3,12 +3,22 @@ use std::{fs, io::ErrorKind, sync::Mutex};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Transport {
+    #[default]
+    Tailscale,
+    Ssh,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
     pub id: Uuid,
     pub name: String,
     pub url: String,
+    #[serde(default)]
+    pub transport: Transport,
     pub ca_pem: Option<String>,
     pub store_id: Option<String>,
     pub last_connected: Option<String>,
@@ -149,6 +159,7 @@ mod tests {
         assert_eq!(profiles[0].icon, None);
         assert_eq!(profiles[0].color, None);
         assert_eq!(profiles[0].ssh_target, None);
+        assert_eq!(profiles[0].transport, Transport::Tailscale);
     }
 
     #[test]

@@ -11,8 +11,14 @@ tmp=$(mktemp "$dir/.camber-helper.XXXXXXXX")
 trap 'rm -f "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 printf '%s' "$1" > "$tmp"
+shift
 /usr/bin/plutil -replace ProgramArguments.0 -string "$HOME/.local/bin/camber-helper" "$tmp"
 /usr/bin/plutil -replace EnvironmentVariables.PATH -string "$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$tmp"
+index=2
+for arg do
+    /usr/bin/plutil -insert "ProgramArguments.$index" -string "$arg" "$tmp"
+    index=$((index + 1))
+done
 
 if ! cmp -s "$tmp" "$plist"; then
     chmod 0644 "$tmp"

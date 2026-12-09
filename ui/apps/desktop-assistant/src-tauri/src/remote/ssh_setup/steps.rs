@@ -2,8 +2,9 @@ use super::{
     inspect::{self, Inspection, Platform},
     manifest::{install_plan, InstallPlan, Manifest},
     ssh::{self, shell_quote, Output, Ssh},
-    Events, Fix, Profile, StepResult,
+    Events, Fix, Profile, StepResult, Transport,
 };
+use crate::remote::{tunnel, State};
 use std::{path::PathBuf, time::Duration};
 use tauri::{path::BaseDirectory, AppHandle, Manager};
 use tokio::{io, process::Command, time};
@@ -51,15 +52,20 @@ pub(super) async fn setup(
     events: &Events<'_>,
     ssh: &Ssh,
     name: Option<String>,
+    transport: Transport,
 ) -> Result<Profile, (&'static str, StepResult)> {
     events.step("connect", connect(ssh)).await?;
-    let inspection = events.step("inspect", inspect(ssh)).await?;
-    let (platform, fqdn) = events
+    let inspection = events.step("inspect", inspect(ssh, transport)).await?;
+    let (platform, origin) = events
         .step("prerequisites", async {
-            Ok((
-                inspection.prerequisites()?,
-                StepResult::done("Server prerequisites met"),
-            ))
+            let connection = match transport {
+                Transport::Tailscale => {
+                    let (platform, fqdn) = inspection.prerequisites()?;
+                    (platform, format!("https://{fqdn}:8737"))
+                }
+                Transport::Ssh => (inspection.platform()?, tunnel::LOOPBACK_ORIGIN.into()),
+            };
+            Ok((connection, StepResult::done("Server prerequisites met")))
         })
         .await?;
     events
@@ -71,28 +77,48 @@ pub(super) async fn setup(
         .step("agents", async { Ok(((), agents(&inspection))) })
         .await?;
     events
-        .step("service", service(ssh, &inspection, platform))
+        .step("service", service(ssh, &inspection, platform, transport))
         .await?;
-    let origin = format!("https://{fqdn}:8737");
+    let mut profile = Profile {
+        id: Uuid::new_v4(),
+        name: name.unwrap_or_else(|| {
+            if super::profiles::validate_name(&inspection.hostname).is_ok() {
+                inspection.hostname.clone()
+            } else if transport == Transport::Ssh {
+                ssh.target().into()
+            } else {
+                origin
+                    .trim_start_matches("https://")
+                    .split('.')
+                    .next()
+                    .unwrap_or("Amber Server")
+                    .into()
+            }
+        }),
+        url: origin,
+        transport,
+        ca_pem: None,
+        store_id: None,
+        last_connected: None,
+        icon: Some(inspection.icon(platform).into()),
+        color: None,
+        ssh_target: Some(ssh.target().into()),
+    };
     events
         .step(
             "health",
-            health(ssh, &inspection, &state_dir, &origin, platform),
-        )
-        .await?;
-    events
-        .step(
-            "pair",
-            pair(
+            health(
                 events.app,
                 ssh,
                 &inspection,
-                platform,
                 &state_dir,
-                origin,
-                name,
+                &mut profile,
+                platform,
             ),
         )
+        .await?;
+    events
+        .step("pair", pair(events.app, ssh, &state_dir, profile))
         .await
 }
 
@@ -135,9 +161,32 @@ fn connection_failure(target: &str, output: &Output) -> StepResult {
     StepResult::failed("Could not connect to the server over SSH").with_detail(output.detail())
 }
 
-async fn inspect(ssh: &Ssh) -> ResultStep<Inspection> {
+pub(in crate::remote) fn forward_failure(target: &str, stderr: String) -> String {
+    let output = Output {
+        success: false,
+        stdout: String::new(),
+        stderr,
+        truncated: false,
+    };
+    let message = connection_failure(target, &output).message;
+    match output
+        .stderr
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+    {
+        Some(detail) => format!("SSH tunnel to {target} closed. {message}. {detail}"),
+        None => format!("SSH tunnel to {target} closed. {message}."),
+    }
+}
+
+async fn inspect(ssh: &Ssh, transport: Transport) -> ResultStep<Inspection> {
+    let mode = match transport {
+        Transport::Tailscale => "tailscale",
+        Transport::Ssh => "ssh",
+    };
     let output = ssh
-        .script(inspect::SCRIPT, &[], 30)
+        .script(inspect::SCRIPT, &[mode], 30)
         .await
         .map_err(StepResult::failed)?;
     if !output.success || output.truncated {
@@ -395,12 +444,39 @@ fn agents(host: &Inspection) -> StepResult {
     StepResult::done(format!("Found {}", host.agents.join(", ")))
 }
 
-async fn service(ssh: &Ssh, host: &Inspection, platform: Platform) -> ResultStep<()> {
+fn daemon_args(transport: Transport) -> Vec<String> {
+    match transport {
+        Transport::Tailscale => Vec::new(),
+        Transport::Ssh => vec![
+            "--tailscale=false".into(),
+            "--listen".into(),
+            format!("127.0.0.1:{}", tunnel::LOOPBACK_PORT),
+        ],
+    }
+}
+
+fn systemd_unit(args: &[&str]) -> String {
+    const EXEC: &str = "ExecStart=%h/.local/bin/camber-helper daemon";
+    if args.is_empty() {
+        SYSTEMD_UNIT.into()
+    } else {
+        SYSTEMD_UNIT.replacen(EXEC, &format!("{EXEC} {}", args.join(" ")), 1)
+    }
+}
+
+async fn service(
+    ssh: &Ssh,
+    host: &Inspection,
+    platform: Platform,
+    transport: Transport,
+) -> ResultStep<()> {
     let fix = service_fix(platform);
+    let args = daemon_args(transport);
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
     let output = match platform {
         Platform::Linux => {
             if !host.systemd {
-                return background_service(ssh, host, platform).await;
+                return background_service(ssh, host, platform, &args).await;
             }
             let config = if host.config_home.starts_with('/') {
                 host.config_home.clone()
@@ -409,13 +485,15 @@ async fn service(ssh: &Ssh, host: &Inspection, platform: Platform) -> ResultStep
             };
             ssh.script(
                 include_str!("linux-service.sh"),
-                &[&format!("{config}/systemd/user"), SYSTEMD_UNIT],
+                &[&format!("{config}/systemd/user"), &systemd_unit(&args)],
                 45,
             )
             .await
         }
         Platform::Mac => {
-            ssh.script(include_str!("mac-service.sh"), &[LAUNCH_AGENT], 45)
+            let mut script_args = vec![LAUNCH_AGENT];
+            script_args.extend_from_slice(&args);
+            ssh.script(include_str!("mac-service.sh"), &script_args, 45)
                 .await
         }
     }
@@ -445,10 +523,17 @@ async fn service(ssh: &Ssh, host: &Inspection, platform: Platform) -> ResultStep
 
 /// Without a systemd user manager (containers, microVMs and other inits), the
 /// daemon runs as a detached process that Check Again restarts after a reboot.
-async fn background_service(ssh: &Ssh, host: &Inspection, platform: Platform) -> ResultStep<()> {
+async fn background_service(
+    ssh: &Ssh,
+    host: &Inspection,
+    platform: Platform,
+    args: &[&str],
+) -> ResultStep<()> {
     let state_dir = host.state_dir(platform);
+    let mut script_args = vec![state_dir.as_str()];
+    script_args.extend_from_slice(args);
     let output = ssh
-        .script(include_str!("background-service.sh"), &[&state_dir], 45)
+        .script(include_str!("background-service.sh"), &script_args, 45)
         .await
         .map_err(|error| StepResult::failed(error).with_fix(background_log_fix()))?;
     if !output.success {
@@ -461,8 +546,9 @@ async fn background_service(ssh: &Ssh, host: &Inspection, platform: Platform) ->
         "This server has no systemd user service, so Amber runs as a background process. If the server restarts, set it up from Amber again or run this on the server.",
     )
     .command(format!(
-        "nohup ~/.local/bin/camber-helper daemon --state-dir {} >/dev/null 2>&1 &",
-        shell_quote(&state_dir)
+        "nohup ~/.local/bin/camber-helper daemon --state-dir {}{} >/dev/null 2>&1 &",
+        shell_quote(&state_dir),
+        args.iter().map(|arg| format!(" {}", shell_quote(arg))).collect::<String>(),
     ));
     let result = if output
         .stdout
@@ -496,10 +582,11 @@ fn service_fix(platform: Platform) -> Fix {
 }
 
 async fn health(
+    app: &AppHandle,
     ssh: &Ssh,
     host: &Inspection,
     state_dir: &str,
-    origin: &str,
+    profile: &mut Profile,
     platform: Platform,
 ) -> ResultStep<()> {
     let log_fix = || {
@@ -530,13 +617,46 @@ async fn health(
         time::sleep(Duration::from_millis(750)).await;
     };
 
+    if profile.transport == Transport::Ssh {
+        let output = ssh
+            .script(r#"exec cat "$1/remote-access-ca.pem""#, &[state_dir], 10)
+            .await
+            .map_err(StepResult::failed)?;
+        if !output.success || output.truncated {
+            return Err(
+                StepResult::failed("Could not read the daemon’s private CA certificate")
+                    .with_detail(output.stderr)
+                    .with_fix(log_fix()),
+            );
+        }
+        profile.ca_pem = Some(output.stdout);
+        let (client, _tunnel) = app
+            .state::<State>()
+            .connection(profile)
+            .await
+            .map_err(StepResult::failed)?;
+        let deadline = time::Instant::now() + Duration::from_secs(30);
+        while let Err(error) = client.check_unauthenticated().await {
+            if time::Instant::now() >= deadline {
+                return Err(StepResult::failed(error)
+                    .with_detail(doctor)
+                    .with_fix(log_fix()));
+            }
+            time::sleep(Duration::from_secs(1)).await;
+        }
+        return Ok((
+            (),
+            StepResult::done("Verified the daemon over SSH and HTTPS"),
+        ));
+    }
+
     let client = reqwest::Client::builder()
         .tls_backend_native()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(3))
         .build()
         .map_err(|_| StepResult::failed("Could not initialise the HTTPS health check"))?;
-    let endpoint = format!("{origin}/api/me");
+    let endpoint = format!("{}/api/me", profile.url);
     let healthy = time::timeout(Duration::from_secs(30), async {
         loop {
             if client
@@ -582,34 +702,9 @@ fn daemon_starting(stderr: &str) -> bool {
 async fn pair(
     app: &AppHandle,
     ssh: &Ssh,
-    host: &Inspection,
-    platform: Platform,
     state_dir: &str,
-    origin: String,
-    name: Option<String>,
+    profile: Profile,
 ) -> ResultStep<Profile> {
-    let profile = Profile {
-        id: Uuid::new_v4(),
-        name: name.unwrap_or_else(|| {
-            if super::profiles::validate_name(&host.hostname).is_ok() {
-                host.hostname.clone()
-            } else {
-                origin
-                    .trim_start_matches("https://")
-                    .split('.')
-                    .next()
-                    .unwrap_or("Amber Server")
-                    .into()
-            }
-        }),
-        url: origin,
-        ca_pem: None,
-        store_id: None,
-        last_connected: None,
-        icon: Some(host.icon(platform).into()),
-        color: None,
-        ssh_target: Some(ssh.target().into()),
-    };
     let (profile, already_paired) = super::super::enroll_profile(app, profile, async {
         let output = ssh.script(HELPER_COMMAND, &["code", state_dir], 20).await?;
         if !output.success || output.truncated {
@@ -722,25 +817,37 @@ esac
         )
         .unwrap();
         fs::set_permissions(&systemctl, fs::Permissions::from_mode(0o755)).unwrap();
-        let run = |fail| {
+        let run = |fail, unit: &str| {
             Command::new("/bin/sh")
                 .args(["-c", include_str!("linux-service.sh"), "sh"])
                 .arg(&unit_dir)
-                .arg(SYSTEMD_UNIT)
+                .arg(unit)
                 .env("HOME", home.path())
                 .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
                 .env("FAIL_RESTART", fail)
                 .output()
                 .unwrap()
         };
-        assert!(!run("yes").status.success());
+        assert!(!run("yes", SYSTEMD_UNIT).status.success());
         assert!(marker.exists());
-        let restart = run("no");
+        let restart = run("no", SYSTEMD_UNIT);
         assert!(restart.status.success());
         assert_eq!(restart.stdout, b"restart\n");
         assert!(!marker.exists());
-        let skip = run("no");
+        let skip = run("no", SYSTEMD_UNIT);
         assert!(skip.status.success());
         assert_eq!(skip.stdout, b"CAMBER_SERVICE_SKIPPED\n");
+        let args = daemon_args(Transport::Ssh);
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        let loopback_unit = systemd_unit(&args);
+        assert!(loopback_unit.contains("daemon --tailscale=false --listen 127.0.0.1:18737\n"));
+        assert!(!run("yes", &loopback_unit).status.success());
+        assert!(marker.exists());
+        assert_eq!(run("no", &loopback_unit).stdout, b"restart\n");
+        assert_eq!(
+            run("no", &loopback_unit).stdout,
+            b"CAMBER_SERVICE_SKIPPED\n"
+        );
+        assert_eq!(run("no", SYSTEMD_UNIT).stdout, b"restart\n");
     }
 }

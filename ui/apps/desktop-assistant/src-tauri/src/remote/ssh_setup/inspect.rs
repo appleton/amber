@@ -89,7 +89,7 @@ impl Inspection {
         }
     }
 
-    pub fn prerequisites(&self) -> Result<(Platform, &str), StepResult> {
+    pub fn platform(&self) -> Result<Platform, StepResult> {
         let platform = match self.os.as_str() {
             "Linux" => Platform::Linux,
             "Darwin" => Platform::Mac,
@@ -130,7 +130,11 @@ impl Inspection {
                 }
             }
         }
+        Ok(platform)
+    }
 
+    pub fn prerequisites(&self) -> Result<(Platform, &str), StepResult> {
+        let platform = self.platform()?;
         if !self.tailscale {
             let fix = match platform {
                 Platform::Linux => Fix::new(

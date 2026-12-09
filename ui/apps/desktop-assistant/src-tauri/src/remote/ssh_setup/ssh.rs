@@ -12,7 +12,7 @@ const SSH: &str = "/usr/bin/ssh";
 // locations the helper's provider launcher also checks.
 const REMOTE_PATH: &str = r#"export PATH="$HOME/.local/bin:$PATH:$HOME/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.volta/bin:$HOME/.asdf/shims:$HOME/.local/share/mise/shims:$HOME/.npm-global/bin:$HOME/.bun/bin:$HOME/.cargo/bin""#;
 
-pub(super) fn validate_target(target: &str) -> Result<(), String> {
+pub(in crate::remote) fn validate_target(target: &str) -> Result<(), String> {
     let valid_part = |part: &str| {
         !part.is_empty()
             && !part.starts_with('-')
@@ -28,6 +28,38 @@ pub(super) fn validate_target(target: &str) -> Result<(), String> {
     valid
         .then_some(())
         .ok_or_else(|| "Enter a valid SSH host alias or user@host".into())
+}
+
+pub(in crate::remote) fn forward(target: &str, local_port: u16, remote_port: u16) -> Command {
+    let mut ssh = Command::new(SSH);
+    ssh.env("SSH_ASKPASS_REQUIRE", "never").args([
+        "-NT",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "ExitOnForwardFailure=yes",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ForkAfterAuthentication=no",
+        "-o",
+        "RemoteCommand=none",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "ClearAllForwardings=no",
+        "-L",
+        &format!("127.0.0.1:{local_port}:127.0.0.1:{remote_port}"),
+        "--",
+        target,
+    ]);
+    ssh
 }
 
 pub(super) fn shell_quote(value: &str) -> String {
@@ -205,7 +237,9 @@ pub(super) async fn run(
     })
 }
 
-async fn read_output(mut reader: impl AsyncRead + Unpin) -> io::Result<(String, bool)> {
+pub(in crate::remote) async fn read_output(
+    mut reader: impl AsyncRead + Unpin,
+) -> io::Result<(String, bool)> {
     let mut captured = Vec::new();
     let mut buffer = [0; 8192];
     let mut truncated = false;

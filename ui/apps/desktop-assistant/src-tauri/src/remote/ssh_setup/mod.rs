@@ -1,10 +1,10 @@
 mod config;
 mod inspect;
 mod manifest;
-mod ssh;
-mod steps;
+pub(super) mod ssh;
+pub(super) mod steps;
 
-use super::{is_remote, profiles, Profile};
+use super::{is_remote, profiles, Profile, Transport};
 use serde::Serialize;
 use std::{collections::HashMap, future::Future, sync::Mutex};
 use tauri::{ipc::Channel, AppHandle, Manager, State, Webview};
@@ -41,10 +41,12 @@ pub(crate) fn start_remote_host_setup(
     webview: Webview,
     ssh_target: String,
     name: Option<String>,
+    transport: Option<Transport>,
     on_event: Channel<Progress>,
 ) -> Result<String, String> {
     require_local_webview(&webview)?;
     ssh::validate_target(&ssh_target)?;
+    let transport = transport.unwrap_or_default();
     let name = name
         .as_deref()
         .map(profiles::validate_name)
@@ -76,7 +78,7 @@ pub(crate) fn start_remote_host_setup(
                 let result = tokio::select! {
                     biased;
                     _ = cancelled => Event::Cancelled,
-                    result = steps::setup(&events, &ssh, name) => match result {
+                    result = steps::setup(&events, &ssh, name, transport) => match result {
                         Ok(host) => Event::Finished { host },
                         Err((step, result)) => Event::Step { step, result },
                     },
@@ -304,6 +306,7 @@ mod tests {
             id,
             name: "Build".into(),
             url: "https://build.tailnet.ts.net:8737".into(),
+            transport: Transport::Tailscale,
             ca_pem: None,
             store_id: None,
             last_connected: None,
@@ -316,7 +319,7 @@ mod tests {
             json!({
                 "setupId":id,"kind":"finished","host":{
                     "id":id,"name":"Build","url":"https://build.tailnet.ts.net:8737","caPem":null,
-                    "storeId":null,"lastConnected":null,"icon":"server","sshTarget":"build"
+                    "storeId":null,"lastConnected":null,"icon":"server","sshTarget":"build","transport":"tailscale"
                 }
             })
         );

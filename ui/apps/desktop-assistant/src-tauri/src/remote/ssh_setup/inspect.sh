@@ -47,17 +47,19 @@ case "$os" in
         ;;
 esac
 
-tailscale=$(command -v tailscale || :)
-if [ -z "$tailscale" ] && [ "$os" = Darwin ] && [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then
-    tailscale=/Applications/Tailscale.app/Contents/MacOS/Tailscale
-fi
-if [ -n "$tailscale" ]; then
-    field tailscale yes
-    status=$(TERM=dumb "$tailscale" status --json --peers=false 2>/dev/null || :)
-    if [ -z "$status" ]; then
-        status=$(TERM=dumb "$tailscale" status --json 2>/dev/null || :)
+if [ "$1" = tailscale ]; then
+    tailscale=$(command -v tailscale || :)
+    if [ -z "$tailscale" ] && [ "$os" = Darwin ] && [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then
+        tailscale=/Applications/Tailscale.app/Contents/MacOS/Tailscale
     fi
-    field tailscale_status "$status"
+    if [ -n "$tailscale" ]; then
+        field tailscale yes
+        status=$(TERM=dumb "$tailscale" status --json --peers=false 2>/dev/null || :)
+        if [ -z "$status" ]; then
+            status=$(TERM=dumb "$tailscale" status --json 2>/dev/null || :)
+        fi
+        field tailscale_status "$status"
+    fi
 fi
 for agent in claude claude-agent-acp claude-code-acp codex codex-acp gemini opencode goose agy copilot auggie; do
     ! command -v "$agent" >/dev/null 2>&1 || field agent "$agent"

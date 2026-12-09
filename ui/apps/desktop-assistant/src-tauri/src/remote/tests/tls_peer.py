@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 root = Path(sys.argv[1])
+expected_authority = sys.argv[2]
 def openssl(*args):
     subprocess.run(["openssl", *args], cwd=root, check=True, capture_output=True)
 
@@ -25,6 +26,14 @@ openssl("x509", "-req", "-in", "tls.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
 class Peer(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        if expected_authority and self.headers.get("Host") != expected_authority:
+            self.send_error(400, "Incorrect origin authority")
+            return False
+        return True
 
     def json(self, value, cookie=False):
         self.send_response(200)
