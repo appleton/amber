@@ -59,11 +59,7 @@
     acpWorkspaceProjectFolders,
     acpWorkspaceFolders,
   } from "../../workspaceScope";
-  import {
-    DEFAULT_AGENT_SERVER,
-    LOCAL_AGENT_SERVER,
-    resolveAgentServers,
-  } from "../../agentServers";
+  import { LOCAL_AGENT_SERVER, resolveAgentServers } from "../../agentServers";
   import { getLocalInferenceRepo } from "../../features/LocalInferenceRepository.svelte";
   import { currentModelConfigValue } from "../../localInferenceModelOptions";
   import {
@@ -501,14 +497,14 @@
   let claudeSetupIconUrl = $derived(agentIconUrl(registry, "claude-acp"));
   let codexSetupIconUrl = $derived(agentIconUrl(registry, "codex-acp"));
   // Stop nudging users who have already set agents up: hide the "set up another agent"
-  // action once more than one agent beyond the built-in Amber and Amber local
-  // agents is configured.
+  // action once more than one registry or custom agent is configured.
   let configuredExtraAgentCount = $derived(
-    acp.agents.agentServerNames.filter(
-      (name) => name !== DEFAULT_AGENT_SERVER && name !== LOCAL_AGENT_SERVER,
-    ).length,
+    acp.agents.agentServerNames.filter((name) => name !== LOCAL_AGENT_SERVER).length,
   );
   let showSetupAgentAction = $derived(configuredExtraAgentCount <= 1);
+  let noConfiguredAgents = $derived(
+    agentServers.state.status === "success" && acp.agents.agentServerNames.length === 0,
+  );
   // A pending conversation submits through its selected agent. Until that agent
   // is authenticated there is no usable conversation target, so the composer
   // itself is disabled (read-only editor, blocked submit) and the
@@ -528,6 +524,7 @@
     isDesktop &&
       activeConversationId == null &&
       chatSession.conversationId == null &&
+      !noConfiguredAgents &&
       !noAuthenticatedAgentAvailable &&
       agentServers.state.status !== "failure" &&
       !chatSession.error,
@@ -2014,7 +2011,18 @@
               <!-- The header stays visible while the selected agent awaits
                      login: the composer is inert then, but the agent picker is
                      how the user reaches an agent they CAN use. -->
-              {#if isDesktop}
+              {#if noConfiguredAgents && isMobile}
+                <p class="text-psx-foreground-secondary text-center">
+                  Set up an agent in Amber on your Mac to start a conversation.
+                </p>
+              {:else if noConfiguredAgents && !showLaunchChatActions}
+                <AcpSetupAgentDropzone
+                  label="Set up an agent"
+                  claudeIconUrl={claudeSetupIconUrl}
+                  codexIconUrl={codexSetupIconUrl}
+                  onSetup={onShowAgentSettings}
+                />
+              {:else if isDesktop && !noConfiguredAgents}
                 <div
                   class="mx-auto flex w-fit min-w-0 max-w-full flex-row flex-wrap items-center justify-center gap-[3px] py-2"
                   data-testid="empty-state-container"
@@ -2039,7 +2047,7 @@
                     <AcpPromptConfigControls emptyStateDesktop placement="bottom" />
                   </div>
                 </div>
-              {:else}
+              {:else if !noConfiguredAgents}
                 <div
                   class="mx-auto flex w-fit min-w-0 max-w-full flex-row flex-wrap items-center justify-center gap-[3px]"
                   data-testid="empty-state-container"
@@ -2077,6 +2085,7 @@
                   {#if showSetupAgentAction}
                     <div class="flex min-w-0 flex-1">
                       <AcpSetupAgentDropzone
+                        label={noConfiguredAgents ? "Set up an agent" : undefined}
                         claudeIconUrl={claudeSetupIconUrl}
                         codexIconUrl={codexSetupIconUrl}
                         onSetup={() => onShowAgentSettings()}
@@ -2115,7 +2124,7 @@
                 <Icon name="chevron" size={isMobile ? 18 : 14} aria-hidden="true" />
               </button>
             {/if}
-            {#if !readOnlyPreview}
+            {#if !readOnlyPreview && !noConfiguredAgents}
               {#if acp.agents.authRequiredForAgent(chatSession.activeAgentServer)}
                 <AcpAuthRequiredPanel
                   agentServer={chatSession.activeAgentServer}
@@ -2248,7 +2257,7 @@
                 {/if}
               </div>
             {/if}
-            {#if !readOnlyPreview}
+            {#if !readOnlyPreview && !noConfiguredAgents}
               <AcpPlanModeBanner />
               {#key promptDraftKey}
                 <!-- Deliberately not inert/aria-disabled as a whole: this

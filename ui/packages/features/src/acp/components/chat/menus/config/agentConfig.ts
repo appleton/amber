@@ -9,9 +9,7 @@ import {
 } from "../../../../localAgentIcon";
 
 export function agentServerOptions(repo: ACPSessionRepository): string[] {
-  return repo.agents.agentServerNames.length > 0
-    ? repo.agents.agentServerNames
-    : [DEFAULT_AGENT_SERVER];
+  return repo.agents.agentServerNames;
 }
 
 export function selectedAgentServer(scope: ACPChatSessionScope): string {
@@ -19,9 +17,6 @@ export function selectedAgentServer(scope: ACPChatSessionScope): string {
 }
 
 export function agentName(registry: AcpAgentRegistryRepository, agentServer: string): string {
-  if (agentServer === DEFAULT_AGENT_SERVER) {
-    return "Amber";
-  }
   if (agentServer === LOCAL_AGENT_SERVER) {
     return "Amber Local";
   }
@@ -75,10 +70,6 @@ export function agentPickerIconProps(
       overlayClass: "text-psx-foreground-tertiary",
     };
   }
-  if (agentServer === DEFAULT_AGENT_SERVER) {
-    return { class: "text-psx-vibrant" };
-  }
-
   if (isClaudeAgent(registry, agentServer)) {
     return { class: "text-[#d97757]" };
   }
@@ -93,7 +84,7 @@ export function agentBrandTint(
   registry: AcpAgentRegistryRepository,
   agentServer: string,
 ): string | undefined {
-  if (agentServer === LOCAL_AGENT_SERVER || agentServer === DEFAULT_AGENT_SERVER) {
+  if (agentServer === LOCAL_AGENT_SERVER) {
     return "var(--psx-vibrant)";
   }
   if (isClaudeAgent(registry, agentServer)) {

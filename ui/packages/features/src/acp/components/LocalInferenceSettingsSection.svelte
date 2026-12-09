@@ -593,7 +593,7 @@
 {/snippet}
 
 {#snippet recommendedModelsSubtitle()}
-  Local {@render mlxTerm()} models tested by Amber.
+  {@render mlxTerm()} models you can download and run on this Mac.
 {/snippet}
 
 {#snippet runEstimateTooltip(estimate: RunEstimate)}

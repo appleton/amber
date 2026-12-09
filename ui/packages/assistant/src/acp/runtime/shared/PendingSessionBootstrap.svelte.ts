@@ -49,6 +49,7 @@ export class PendingSessionBootstrap {
         session?.pendingHandoff != null ||
         session?.loadState.status === "loading" ||
         runtime.acpAgentServers.state.status !== "success" ||
+        !runtime.acpRepo.agents.agentServerNames.includes(agentServer) ||
         (!inputs.prepareWhileConfigLoading &&
           runtime.acpRepo.agents.isConfigCacheLoadingFor(agentServer)) ||
         runtime.acpRepo.agents.authRequiredForAgent(agentServer) ||

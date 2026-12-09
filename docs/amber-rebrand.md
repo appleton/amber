@@ -35,8 +35,9 @@ while the repository is still named `camber`, set
 - The upstream `poolside` ACP registry entry, `pool` executable, upstream model
   IDs (`poolside/Laguna-*`), download URLs, provider account descriptions, and the `POOLSIDE_STANDALONE_*` /
   `POOLSIDE_API_KEY` environment variables passed to that external agent.
-  The current default agent ID is still `poolside`; `default` remains a legacy
-  alias. This documentation cleanup does not implement the separate Pi-default migration.
+  Poolside is available through the ACP registry. Amber Local uses its installed
+  binary for on-device conversations. The legacy `default` ID still identifies
+  Poolside in saved conversations.
 - `_poolside/*` ACP extension methods understood by the upstream agent. Amber's
   own helper methods use `camber/*`; embedded upstream extension names stay intact.
 - External `github.com/poolsideai/acp-go-sdk` and `github.com/poolsideai/glsp`

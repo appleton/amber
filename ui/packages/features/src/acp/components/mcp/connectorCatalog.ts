@@ -92,12 +92,9 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
     label: "Slack",
     blurb: "Search messages, read threads, and send updates",
     category: "productivity",
-    // Amber's Slack app is still pending Slack's approval, so the OAuth
-    // flow only completes for Amber-workspace members. Until approval
-    // lands, keep the entry out of the browsed catalog (staff are told to
-    // search "slack" to reveal it) and flag the limitation on the card.
+    // Slack limits OAuth to the test workspace pending app approval.
     searchOnly: true,
-    note: "Pending approval — only works for Amber staff for now",
+    note: "Slack approval pending. Sign-in is limited to the test workspace.",
     url: "https://mcp.slack.com/mcp",
     authMode: "oauth",
     oauthScopes:

@@ -111,7 +111,7 @@
       menu.push({
         kind: "action",
         id: "managed",
-        label: "Managed by Amber",
+        label: "No setup required",
         icon: "info",
         enabled: false,
       });

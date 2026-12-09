@@ -45,15 +45,15 @@ function registry(
 }
 
 describe("agent config menu helpers", () => {
-  it("falls back to the default Amber agent when no agent servers are configured", () => {
-    expect(agentServerOptions(repo({ agents: { agentServerNames: [] } }))).toEqual(["poolside"]);
+  it("offers no agent options when no agent servers are configured", () => {
+    expect(agentServerOptions(repo({ agents: { agentServerNames: [] } }))).toEqual([]);
     expect(selectedAgentServer(scope({ activeAgentServer: "" }))).toBe("poolside");
   });
 
   it("uses Amber and registry display names for agent labels", () => {
-    const agents = registry({ codex: "Codex CLI" });
+    const agents = registry({ poolside: "Poolside", codex: "Codex CLI" });
 
-    expect(agentName(agents, "poolside")).toBe("Amber");
+    expect(agentName(agents, "poolside")).toBe("Poolside");
     expect(agentName(agents, "local")).toBe("Amber Local");
     expect(agentName(agents, "codex")).toBe("Codex CLI");
     expect(agentName(agents, "unknown")).toBe("unknown");
@@ -65,7 +65,7 @@ describe("agent config menu helpers", () => {
       codex: { id: "codex-acp", name: "Codex" },
     });
 
-    expect(agentPickerIconProps(agents, "poolside")).toEqual({ class: "text-psx-vibrant" });
+    expect(agentPickerIconProps(agents, "poolside")).toEqual({ class: "" });
     expect(agentPickerIconProps(agents, "local")).toMatchObject({
       class: "text-psx-vibrant",
       overlayClass: "text-psx-foreground-tertiary",

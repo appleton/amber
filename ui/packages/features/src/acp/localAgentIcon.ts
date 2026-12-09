@@ -1,6 +1,6 @@
 import { CAMBER_MARK_PATH } from "@camber/components/icon/camber-mark";
 import { registryIconUrl, type ACPRegistryAgent } from "./agentRegistry";
-import { DEFAULT_AGENT_SERVER, LOCAL_AGENT_SERVER } from "./agentServers";
+import { LOCAL_AGENT_SERVER } from "./agentServers";
 
 // These SVGs are used as CSS masks and rasterized for native menus.
 function brandMark(badged = false): string {
@@ -66,10 +66,6 @@ export function agentServerIconUrl(
 ): string | undefined {
   if (agentServer === LOCAL_AGENT_SERVER) {
     return LOCAL_AGENT_ICON_URL;
-  }
-  // Use Amber's chevron for its built-in agent entry.
-  if (agentServer === DEFAULT_AGENT_SERVER) {
-    return CAMBER_ROUNDEL_ICON_URL;
   }
   return agent ? registryIconUrl(agent) : undefined;
 }

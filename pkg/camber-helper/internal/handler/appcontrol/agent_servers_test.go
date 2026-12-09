@@ -42,10 +42,9 @@ func TestSetDefaultAgentServerPinsUnpinsAndFollows(t *testing.T) {
 	assert.Equal(t, "custom", out.State.DefaultAgentServer)
 	assert.False(t, out.State.DefaultAgentServerPinned)
 
-	// The legacy id is the built-in agent, which counts as configured.
+	// The legacy id resolves to Poolside, which must be installed first.
 	out, err = a.SetDefaultAgentServer(ctx, &methods.AppSetDefaultAgentServerParams{AgentServer: "default", Pinned: ptr(true)}, nil)
-	require.NoError(t, err)
-	assert.Equal(t, "poolside", out.State.DefaultAgentServer)
+	require.ErrorContains(t, err, "not configured")
 
 	_, err = a.SetDefaultAgentServer(ctx, &methods.AppSetDefaultAgentServerParams{AgentServer: "nope", Pinned: ptr(true)}, nil)
 	require.ErrorContains(t, err, "not configured")
@@ -87,11 +86,11 @@ func TestSetAgentDefaultConfigOptionPinsInOneWrite(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"model": "small"}, store.config("custom").DefaultConfigOptions)
 
-	// The built-in agent gets an entry on demand; an unknown agent is skipped.
+	// Unconfigured agents are skipped, including the legacy default alias.
 	out, err = a.SetAgentDefaultConfigOption(ctx, &methods.AppSetAgentDefaultConfigOptionParams{AgentServer: "", OptionID: "model", Value: "m", Pinned: ptr(true)}, nil)
 	require.NoError(t, err)
-	assert.True(t, out.Applied)
-	assert.Equal(t, map[string]string{"model": "m"}, store.config("poolside").DefaultConfigOptions)
+	assert.False(t, out.Applied)
+	assert.Nil(t, store.config("poolside").DefaultConfigOptions)
 	sets := store.sets
 	out, err = a.SetAgentDefaultConfigOption(ctx, &methods.AppSetAgentDefaultConfigOptionParams{AgentServer: "gone", OptionID: "model", Value: "m", Pinned: ptr(true)}, nil)
 	require.NoError(t, err)

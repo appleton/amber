@@ -390,6 +390,7 @@ it("uses the generated helper calls for a pinned default and an owned refresh", 
         state: {
           agentServers: {
             poolside: {
+              command: "pool",
               default_config_options: { model: "large" },
               pinned_config_options: ["model"],
             },

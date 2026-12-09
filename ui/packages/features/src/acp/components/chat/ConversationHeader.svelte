@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon, { type IconName } from "@camber/components/icon";
-  import { DEFAULT_AGENT_SERVER, LOCAL_AGENT_SERVER } from "../../agentServers";
+  import { DEFAULT_AGENT_SERVER } from "../../agentServers";
   import { agentServerIconUrl } from "../../localAgentIcon";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
@@ -55,13 +55,7 @@
     chatSession.sessionAgentServer ?? chatSession.activeAgentServer ?? DEFAULT_AGENT_SERVER,
   );
   const agent = $derived(registry.getAgent(agentServer) ?? null);
-  const activeAgentName = $derived(
-    agentServer === DEFAULT_AGENT_SERVER
-      ? "Amber"
-      : agentServer === LOCAL_AGENT_SERVER
-        ? "Amber Local"
-        : (agent?.name ?? agentServer),
-  );
+  const activeAgentName = $derived(configuredAgentName(registry, agentServer));
   const iconUrl = $derived(agentServerIconUrl(agentServer, agent));
   const desktopInstance = $derived($appState.environment.desktopInstance);
   const hasDesktopInstanceColor = $derived(Boolean(desktopInstance?.color));

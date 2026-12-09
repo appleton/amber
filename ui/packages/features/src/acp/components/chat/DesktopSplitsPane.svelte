@@ -15,8 +15,12 @@
     type TabID,
   } from "@camber/splits";
   import { onDestroy, tick, untrack, type Component, type Snippet } from "svelte";
-  import { DEFAULT_AGENT_SERVER, LOCAL_AGENT_SERVER } from "../../agentServers";
-  import { agentPickerIconProps, agentPickerIconUrl } from "./menus/config/agentConfig";
+  import { DEFAULT_AGENT_SERVER } from "../../agentServers";
+  import {
+    agentName as configuredAgentName,
+    agentPickerIconProps,
+    agentPickerIconUrl,
+  } from "./menus/config/agentConfig";
   import { desktopPanelCorners } from "../../desktopPanelCorners";
   import { desktopUpdate } from "../../desktopUpdate";
   import { getContextRepoContext } from "../../../context";
@@ -640,16 +644,12 @@
   let agentServer = $derived(
     activeSession?.agentServer ?? acp.agents.defaultAgentServer ?? DEFAULT_AGENT_SERVER,
   );
-  let agent = $derived(registry.getAgent(agentServer) ?? null);
-  let agentName = $derived(
-    agentServer === DEFAULT_AGENT_SERVER
-      ? "Amber"
-      : agentServer === LOCAL_AGENT_SERVER
-        ? "Amber Local"
-        : (agent?.name ?? agentServer),
+  let agentName = $derived(configuredAgentName(registry, agentServer));
+  let hasChatAgent = $derived(activeSession != null || acp.agents.agentServerNames.length > 0);
+  let chatTabTitle = $derived(hasChatAgent ? `Chatting with ${agentName}` : "New conversation");
+  let chatTabIconUrl = $derived(
+    hasChatAgent ? agentPickerIconUrl(registry, agentServer) : undefined,
   );
-  let chatTabTitle = $derived(`Chatting with ${agentName}`);
-  let chatTabIconUrl = $derived(agentPickerIconUrl(registry, agentServer));
   let chatTabIconProps = $derived(agentPickerIconProps(registry, agentServer));
   let chatTabStatus = $derived.by(() => {
     const status = desktopChatLiveStatusForSession(activeSession, (sessionId, statusAgentServer) =>

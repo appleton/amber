@@ -31,11 +31,11 @@ describe("local agent icon", () => {
     expect(agentServerIconUrl("custom", undefined)).toBeUndefined();
   });
 
-  it("draws the first-party Amber agent from our own roundel, not the registry icon", () => {
-    expect(agentServerIconUrl(DEFAULT_AGENT_SERVER, { icon: "ignored.svg" })).toBe(
-      CAMBER_ROUNDEL_ICON_URL,
+  it("uses the ACP registry icon for Poolside", () => {
+    expect(agentServerIconUrl(DEFAULT_AGENT_SERVER, { icon: "poolside.svg" })).toBe(
+      new URL("poolside.svg", ACP_AGENT_REGISTRY_URL).toString(),
     );
-    expect(agentServerIconUrl(DEFAULT_AGENT_SERVER, undefined)).toBe(CAMBER_ROUNDEL_ICON_URL);
+    expect(agentServerIconUrl(DEFAULT_AGENT_SERVER, undefined)).toBeUndefined();
   });
 
   it("exposes separate local-agent layers for two-colour picker rendering", () => {

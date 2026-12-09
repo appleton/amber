@@ -13,7 +13,6 @@
 
 <button
   type="button"
-  aria-label="Set up another agent"
   class="dropzone border-psx-foreground-tertiary/50 bg-psx-editor-background/30 text-psx-foreground-primary hover:text-psx-vibrant outline-hidden hover:border-psx-vibrant/50 focus-visible:border-psx-vibrant/50 mx-auto flex w-full max-w-sm flex-col items-center justify-center gap-1 rounded-[10px] border border-dashed px-5 py-5 text-sm transition-[transform,border-color] duration-200 focus-visible:outline-2"
   onclick={onSetup}
 >

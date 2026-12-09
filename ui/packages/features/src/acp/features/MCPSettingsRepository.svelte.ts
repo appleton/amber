@@ -11,7 +11,7 @@ import type { PublicSessionRepository } from "./session/public";
 
 type NoSetters<T> = { readonly [K in keyof T]: T[K] };
 
-const ACP_BUNDLED_POOL_AGENT_SERVER = "poolside";
+const POOLSIDE_AGENT_SERVER = "poolside";
 const ACP_MCP_SETTINGS_CAPABILITY = "camber/mcp_settings";
 // Helper-side global toggle: writes ~/.config/camber/settings.yaml so a pool
 // connector is disabled across all workspaces, not just the active one (which is
@@ -101,18 +101,18 @@ export class ACPMCPSettingsRepositoryWriter {
   canEnsureSettingsSession(): boolean {
     if (this.activeSettingsKey()) return false;
     const agentServer = this.#activeAgentServer();
-    return agentServer === ACP_BUNDLED_POOL_AGENT_SERVER || this.#supportsMCPSettingsCapability();
+    return agentServer === POOLSIDE_AGENT_SERVER || this.#supportsMCPSettingsCapability();
   }
 
-  // Whether the active agent is the bundled Amber agent. Used to hide the
-  // Amber connectors UI when the user is working with a different ACP agent.
+  // Whether the active agent is Poolside. Used to hide the
+  // Poolside connectors UI when the user is working with a different ACP agent.
   // Deliberately does NOT fall back to the default agent: when the active agent
   // is unknown (e.g. a pending chat that hasn't reported its agent yet, or no
-  // chat at all), we must not assume Amber — otherwise the sidebar shows
-  // Amber connectors over a different ACP agent's chat.
+  // chat at all), we must not assume Poolside, since the sidebar would show
+  // Poolside connectors over a different ACP agent's chat.
   isActiveAgentPool(): boolean {
     const active = this.#activeSession()?.agentServer ?? getACPActiveAgentServer();
-    return active === ACP_BUNDLED_POOL_AGENT_SERVER;
+    return active === POOLSIDE_AGENT_SERVER;
   }
 
   async ensureSettingsSession(): Promise<void> {

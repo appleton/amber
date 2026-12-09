@@ -150,7 +150,7 @@ describe("ACPAgentServersRepository", () => {
     // No list read has happened yet, so the pin mirror is still unknown
     // (undefined) — configureAgentServers must not clear a pin it never saw.
     expect(sessionRepo.agents.configureAgentServers).toHaveBeenCalledWith(
-      ["poolside", "codex-acp"],
+      ["codex-acp"],
       undefined,
       undefined,
     );
@@ -189,7 +189,7 @@ describe("ACPAgentServersRepository", () => {
     });
     // The list carried no pin flag, which means unpinned (Go omits false).
     expect(sessionRepo.agents.configureAgentServers).toHaveBeenCalledWith(
-      ["poolside", "codex-acp"],
+      ["codex-acp"],
       undefined,
       false,
     );
@@ -295,7 +295,7 @@ describe("ACPAgentServersRepository", () => {
     expect(repo.defaultAgentServer).toBe("codex-acp");
     // The pin mirror synced from the session repo's agents (unpinned here).
     expect(sessionRepo.agents.configureAgentServers).toHaveBeenLastCalledWith(
-      ["poolside", "codex-acp"],
+      ["codex-acp"],
       "codex-acp",
       false,
     );
@@ -342,7 +342,7 @@ describe("ACPAgentServersRepository", () => {
     await repo.refresh();
 
     expect(sessionRepo.agents.configureAgentServers).toHaveBeenCalledWith(
-      ["poolside", "local"],
+      ["local"],
       undefined,
       false,
     );

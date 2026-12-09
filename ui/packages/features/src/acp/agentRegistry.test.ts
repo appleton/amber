@@ -177,8 +177,8 @@ describe("registryAgentReleaseUrl", () => {
 });
 
 describe("registryAgentCategory", () => {
-  it("places known-good agents in the tested category", () => {
-    expect(registryAgentCategory(makeAgent({ id: "codex-acp" }))).toBe("tested");
+  it("groups the selected agents under Most popular", () => {
+    expect(registryAgentCategory(makeAgent({ id: "codex-acp" }))).toBe("popular");
     expect(registryAgentCategory(makeAgent({ id: "cursor" }))).toBe("third-party");
     expect(registryAgentCategory(makeAgent({ id: "unknown-acp" }))).toBe("third-party");
   });

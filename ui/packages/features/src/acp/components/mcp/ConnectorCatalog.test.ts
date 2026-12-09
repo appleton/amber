@@ -63,7 +63,7 @@ describe("ConnectorCatalog", () => {
     await fireEvent.input(search, { target: { value: " Slack " } });
     const card = screen.getByRole("button", { name: "Connect Slack" });
     expect(
-      within(card).getByText("Pending approval — only works for Amber staff for now"),
+      within(card).getByText("Slack approval pending. Sign-in is limited to the test workspace."),
     ).toBeInTheDocument();
   });
 

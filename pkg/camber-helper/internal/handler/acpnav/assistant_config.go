@@ -130,6 +130,28 @@ func (s *AssistantConfigAgentServerStore) SetAgentServers(_ context.Context, age
 	if err != nil {
 		return err
 	}
+	// Agent mutations round-trip the runnable map. Keep preferences from legacy
+	// placeholders even while those agents are unavailable.
+	for name, previous := range cfg.AgentServers {
+		name = normalizeAgentServerName(name)
+		if !(name == defaultAgentServerName && implicitPoolsideConfig(previous)) &&
+			!(name == methods.LocalAgentServerName && previous.Command == "" && len(previous.Binary) == 0) {
+			continue
+		}
+		if next, ok := normalized[name]; ok {
+			if name == defaultAgentServerName && !implicitPoolsideConfig(next) {
+				if next.DefaultConfigOptions == nil {
+					next.DefaultConfigOptions = previous.DefaultConfigOptions
+				}
+				if next.PinnedConfigOptions == nil {
+					next.PinnedConfigOptions = previous.PinnedConfigOptions
+				}
+				normalized[name] = next
+			}
+		} else {
+			normalized[name] = previous
+		}
+	}
 	cfg.AgentServers = normalized
 	if defaultAgentServer != nil {
 		cfg.DefaultAgentServer = normalizeAgentServerName(*defaultAgentServer)
@@ -253,11 +275,6 @@ func (s *AssistantConfigAgentServerStore) installedRegistryAgentServerRepairCand
 		}
 		candidates = append(candidates, name)
 	}
-	if _, ok := cfg.AgentServers[defaultAgentServerName]; !ok {
-		if installed, ok := state.AgentServers[defaultAgentServerName]; !ok || !installedAssistantRegistryConfigAvailable(defaultAgentServerName, installed) {
-			candidates = append(candidates, defaultAgentServerName)
-		}
-	}
 	return candidates, nil
 }
 
@@ -278,10 +295,6 @@ func (s *AssistantConfigAgentServerStore) recordInstalledRegistryAgentServerRepa
 	changed := false
 	for name, resolved := range repairs {
 		configured, ok := cfg.AgentServers[name]
-		if !ok && name == defaultAgentServerName {
-			configured = methods.ACPAgentServerConfig{Type: assistantConfigAgentServerTypeRegistry}
-			ok = true
-		}
 		if !ok || configured.Type != assistantConfigAgentServerTypeRegistry {
 			continue
 		}
@@ -566,6 +579,9 @@ func resolveAssistantConfigAgentServers(agentServers, installedAgentServers meth
 	for name, cfg := range agentServers {
 		name = normalizeAgentServerName(name)
 		if cfg.Type != assistantConfigAgentServerTypeRegistry {
+			if name == defaultAgentServerName && implicitPoolsideConfig(cfg) {
+				continue
+			}
 			resolved[name] = cloneAgentServerConfig(cfg)
 			continue
 		}
@@ -580,17 +596,22 @@ func resolveAssistantConfigAgentServers(agentServers, installedAgentServers meth
 		installed.PinnedConfigOptions = cloneStringSlice(cfg.PinnedConfigOptions)
 		resolved[name] = installed
 	}
-	if _, ok := resolved[defaultAgentServerName]; !ok {
-		resolved[defaultAgentServerName] = methods.ACPAgentServerConfig{
-			Type: assistantConfigAgentServerTypeCustom,
-		}
-	}
-	if _, ok := resolved[methods.LocalAgentServerName]; !ok {
-		resolved[methods.LocalAgentServerName] = methods.ACPAgentServerConfig{
-			Type: assistantConfigAgentServerTypeLocal,
+	// Amber Local uses the same installed binary with a local model endpoint.
+	local := resolved[methods.LocalAgentServerName]
+	if local.Command == "" && len(local.Binary) == 0 {
+		if installedAssistantRegistryBinaryAvailable(defaultAgentServerName, resolved[defaultAgentServerName].Binary) {
+			local.Type = assistantConfigAgentServerTypeLocal
+			resolved[methods.LocalAgentServerName] = local
+		} else {
+			delete(resolved, methods.LocalAgentServerName)
 		}
 	}
 	return resolved
+}
+
+func implicitPoolsideConfig(cfg methods.ACPAgentServerConfig) bool {
+	return cfg.Type != assistantConfigAgentServerTypeRegistry && len(cfg.Binary) == 0 &&
+		(cfg.Command == "" || cfg.Command == "{{SELF}}" || cfg.Command == "{{$SELF}}")
 }
 
 func installedAssistantRegistryConfigAvailable(name string, cfg methods.ACPAgentServerConfig) bool {

@@ -19,7 +19,7 @@ const items: MenuSpecItem[] = [
   { kind: "action", id: "test-connection", label: "Test connection", icon: "run" },
   { kind: "separator" },
   { kind: "action", id: "delete", label: "Delete", icon: "trash", destructive: true },
-  { kind: "action", id: "managed", label: "Managed by Amber", icon: "info", enabled: false },
+  { kind: "action", id: "managed", label: "No setup required", icon: "info", enabled: false },
 ];
 
 describe("McpRowMenu", () => {
@@ -36,8 +36,8 @@ describe("McpRowMenu", () => {
 
       expect(screen.getByRole("button", { name: /Test connection/ })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Delete/ })).toBeInTheDocument();
-      expect(screen.getByText("Managed by Amber")).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /Managed by Amber/ })).toBeNull();
+      expect(screen.getByText("No setup required")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /No setup required/ })).toBeNull();
     });
 
     it("reports the selected item id and closes the menu", async () => {

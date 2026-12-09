@@ -42,7 +42,7 @@ func TestAgentsInstallNeedsLiveBypassCallerAndKeepsOtherEntries(t *testing.T) {
 
 	_, err = dispatchTool(s, "tok-parent", "agents.install", map[string]any{"agentServer": "gemini"})
 	require.ErrorContains(t, err, "already installed")
-	_, err = dispatchTool(s, "tok-parent", "agents.install", map[string]any{"agentServer": "poolside"})
+	_, err = dispatchTool(s, "tok-parent", "agents.install", map[string]any{"agentServer": "local"})
 	require.ErrorContains(t, err, "managed by the app")
 }
 

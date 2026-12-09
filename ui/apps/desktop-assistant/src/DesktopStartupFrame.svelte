@@ -83,8 +83,8 @@
       {/if}
       <p>
         {issue.kind === "failed"
-          ? "Retry, or copy a diagnostic report to share with the Amber team."
-          : "Something may have gone wrong. You can keep waiting, retry, or copy a diagnostic report to share with the Amber team."}
+          ? "Retry, or copy diagnostics to include in a bug report."
+          : "Something may have gone wrong. You can keep waiting, retry, or copy diagnostics to include in a bug report."}
       </p>
       <div class="desktop-startup-issue-actions">
         {#if issue.kind === "failed"}

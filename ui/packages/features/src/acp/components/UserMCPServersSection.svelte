@@ -62,9 +62,9 @@
   // The pool injects MCP servers per-session. We must spin up (or reuse) a
   // settings-capable session and fetch its servers, otherwise this list is
   // empty. Mirrors the trigger logic the old prompt menu used.
-  // Only relevant when the active agent is the Amber agent.
+  // Only relevant when the active agent is the Poolside agent.
   let isPoolAgent = $derived(sessionRepo?.isActiveAgentPool() ?? false);
-  // Whether the active Amber model allows user/custom MCP servers. This is
+  // Whether the active Poolside model allows user/custom MCP servers. This is
   // per-model, and the live chat session is the only place that knows it. IDE
   // sidebars receive the authoritative value broadcast by their chat panel;
   // desktop can read it from the active session-backed settings repository.
@@ -92,7 +92,7 @@
     if (customMcpBlocked) {
       return {
         title: "Custom connectors are off for this agent",
-        body: "This Amber agent has custom MCP servers disabled, so your connectors won't run here. Ask an admin to enable it, or switch agents.",
+        body: "Poolside has custom MCP servers disabled for this model. Ask an admin to enable it, or switch agents.",
       };
     }
     if (agentMcpUnsupported) {
@@ -241,18 +241,18 @@
       onPick={(form) => openAddForm(form)}
     />
 
-    <!-- Amber connectors (only when the active agent is Amber) -->
+    <!-- Poolside connectors -->
     {#if sessionRepo && isPoolAgent}
       <div class="flex flex-col gap-1.5">
         <div class="flex items-center justify-between px-0.5">
           <div class="flex items-center gap-1">
             <h3 class="text-psx-foreground-primary text-xs font-semibold uppercase tracking-wide">
-              Amber connectors
+              Poolside connectors
             </h3>
             <HintTooltip
-              text="MCP servers the Amber agent provides. Enabling or disabling one applies globally, across all your Amber chats."
+              text="MCP servers provided by the Poolside agent. Changes apply across all Poolside conversations."
             >
-              <span class="text-psx-icon flex items-center" aria-label="About Amber connectors">
+              <span class="text-psx-icon flex items-center" aria-label="About Poolside connectors">
                 <Icon name="info" size={12} />
               </span>
             </HintTooltip>
@@ -279,7 +279,7 @@
           <div
             class="border-psx-border bg-psx-panel text-psx-foreground-secondary rounded-lg border px-3 py-3 text-[13px]/[18px]"
           >
-            No connectors from the Amber agent.
+            No Poolside connectors.
           </div>
         {:else}
           {#if remotePool.length > 0}

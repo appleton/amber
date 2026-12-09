@@ -626,6 +626,7 @@ function createCore({
       emitter: new EventTarget(),
       agents: {
         defaultAgentServer: "codex",
+        agentServerNames: ["codex"],
         isConfigCacheLoadingFor: vi.fn().mockReturnValue(false),
         authRequiredForAgent: vi.fn().mockReturnValue(false),
         authInProgressForAgent: vi.fn().mockReturnValue(false),
