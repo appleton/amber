@@ -10,8 +10,8 @@ const tag = "helper/v0.0.433";
 const downloadBase = `https://github.com/${repository}/releases/download/${tag}`;
 const releaseApi = `https://api.github.com/repos/${repository}/releases`;
 const hash = "abcdef0123456789".repeat(4);
-const darwinHelper = "camber-helper-darwin-arm64";
-const linuxCLI = "camber-cli-linux-amd64";
+const darwinHelper = "amber-helper-darwin-arm64";
+const linuxCLI = "amber-cli-linux-amd64";
 const archive = `${darwinHelper}.tar.gz`;
 const checksumLine = `${hash}  ${archive}`;
 
@@ -40,7 +40,7 @@ test("rejects malformed checksums and checksums for a different file", () => {
 test("reads staged assets offline and orders entries by binary name", async (t) => {
   const artifactDir = await mkdtemp(join(tmpdir(), "remote-helper-runtime-"));
   t.after(() => rm(artifactDir, { recursive: true, force: true }));
-  const mlx = "camber-mlx-sidecar-darwin-arm64";
+  const mlx = "amber-mlx-sidecar-darwin-arm64";
   await writeFile(join(artifactDir, `${mlx}.checksum`), "Ignored sidecar checksum\n");
   await writeFile(join(artifactDir, `${darwinHelper}.checksum`), `${checksumLine}\n`);
   await writeFile(join(artifactDir, archive), "Archive data");
@@ -48,7 +48,7 @@ test("reads staged assets offline and orders entries by binary name", async (t) 
 
   assert.deepEqual(await buildRemoteHelperManifest(options), expectedManifest(darwinHelper));
 
-  const linuxHelper = "camber-helper-linux-arm64";
+  const linuxHelper = "amber-helper-linux-arm64";
   for (const binary of [linuxHelper, linuxCLI]) {
     await writeFile(join(artifactDir, `${binary}.checksum`), `${hash}  ${binary}.tar.gz\n`);
   }
@@ -56,8 +56,8 @@ test("reads staged assets offline and orders entries by binary name", async (t) 
   assert.deepEqual(manifest, expectedManifest(linuxCLI, darwinHelper, linuxHelper));
   assert.deepEqual(Object.keys(manifest.assets), [linuxCLI, darwinHelper, linuxHelper]);
 
-  await writeFile(join(artifactDir, "camber-cli-linux-arm64.tar.gz"), "Missing checksum");
-  await assert.rejects(buildRemoteHelperManifest(options), /camber-cli-linux-arm64\.checksum/);
+  await writeFile(join(artifactDir, "amber-cli-linux-arm64.tar.gz"), "Missing checksum");
+  await assert.rejects(buildRemoteHelperManifest(options), /amber-cli-linux-arm64\.checksum/);
 });
 
 test("returns a null release and empty asset map for a local helper", async () => {
@@ -88,7 +88,7 @@ test("gets the release by its encoded tag and downloads checksums only", async (
               { name: `${darwinHelper}.checksum`, id: 2 },
               { name: `${linuxCLI}.tar.gz`, id: 3 },
               { name: `${linuxCLI}.checksum`, id: 4 },
-              { name: "camber-whisper-server-darwin-arm64.tar.gz", id: 5 },
+              { name: "amber-whisper-server-darwin-arm64.tar.gz", id: 5 },
             ],
           });
         case `${releaseApi}/assets/2`:
@@ -120,7 +120,7 @@ test("fails when a published archive has no checksum asset", async () => {
         return Response.json({ assets: [{ name: archive }] });
       },
     }),
-    /Missing checksum camber-helper-darwin-arm64\.checksum/,
+    /Missing checksum amber-helper-darwin-arm64\.checksum/,
   );
 });
 
