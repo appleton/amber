@@ -5,8 +5,7 @@ type SetupListener = (event: RemoteHostSetupEvent) => void;
 
 const setupListeners = new Set<SetupListener>();
 
-// Backs the sidebar Hosts panel with the same native commands as the
-// "Open Remote Server" dialog (RemoteServers.svelte).
+// Backs the desktop Hosts page with the native remote server commands.
 export const tauriRemoteHostsApi: RemoteHostsApi = {
   list: () => invoke<RemoteHost[]>("list_remote_servers"),
   open: (id) => invoke("open_remote_server", { id }),

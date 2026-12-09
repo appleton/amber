@@ -79,6 +79,23 @@ describe("HostsView", () => {
     expect(screen.queryByRole("button", { name: /^Forget/ })).toBeNull();
   });
 
+  it("connects to a host from its card", async () => {
+    const api = fakeApi();
+    render(HostsView, { api });
+    await fireEvent.click(await screen.findByRole("button", { name: `Connect to ${saved.name}` }));
+    expect(api.open).toHaveBeenCalledExactlyOnceWith(saved.id);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows a failed connection on the host's card", async () => {
+    const api = fakeApi();
+    api.open.mockRejectedValueOnce("SSH tunnel could not start");
+    render(HostsView, { api });
+    await fireEvent.click(await screen.findByRole("button", { name: `Connect to ${saved.name}` }));
+    expect(await screen.findByText("SSH tunnel could not start")).toBeTruthy();
+    expect(screen.getByRole("button", { name: `Connect to ${saved.name}` })).toBeEnabled();
+  });
+
   it("shows an empty state when no hosts are enrolled", async () => {
     render(HostsView, { api: fakeApi([]) });
     expect(await screen.findByText("No remote hosts yet.")).toBeTruthy();

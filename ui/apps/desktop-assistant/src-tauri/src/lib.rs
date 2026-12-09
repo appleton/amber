@@ -70,7 +70,7 @@ pub fn run() {
                     if let Some(main) = app.get_webview_window("main") {
                         let _ = main.unminimize();
                         let _ = main.set_focus();
-                        let _ = app.emit_to("main", "camber:open-remote-server", ());
+                        let _ = app.emit_to("main", remote::OPEN_HOSTS_EVENT, ());
                     }
                 } else if event.id() == settings::OPEN_SETTINGS_MENU_ID {
                     if let Err(err) = emit_command(settings::OPEN_SETTINGS_PANEL_EVENT) {

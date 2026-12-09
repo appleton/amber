@@ -63,6 +63,7 @@ export const DESKTOP_SETTINGS_CHANGED_EVENT = "camber:desktop-settings-changed";
 export const DESKTOP_OPEN_SETTINGS_PANEL_EVENT = "camber:desktop-open-settings-panel";
 export const DESKTOP_NEW_CONVERSATION_EVENT = "camber:desktop-new-conversation";
 export const DESKTOP_NEW_PROJECT_EVENT = "camber:desktop-new-project";
+export const DESKTOP_OPEN_HOSTS_EVENT = "camber:desktop-open-hosts";
 export const DESKTOP_OPEN_IN_IDE_EVENT = "camber:desktop-open-in-ide";
 export const DESKTOP_DEEP_LINK_EVENT = "camber:desktop-deep-link";
 // OAuth redirect deep links (must match the helper's DeepLinkOAuthRedirectURI):

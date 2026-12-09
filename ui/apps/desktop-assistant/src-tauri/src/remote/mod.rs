@@ -23,6 +23,8 @@ use tunnel::{Tunnel, Tunnels};
 use uuid::Uuid;
 
 pub const MENU_ID: &str = "camber-open-remote-server";
+/// Sent to the main window by File > Open Remote Server…; it shows the Hosts page.
+pub const OPEN_HOSTS_EVENT: &str = "camber:desktop-open-hosts";
 pub fn is_remote(label: &str) -> bool {
     label.starts_with("remote-")
 }

@@ -6,6 +6,7 @@
   import DesktopSettingsPanelFrame from "../settings/DesktopSettingsPanelFrame.svelte";
   import SettingsSection from "../settings/SettingsSection.svelte";
   import { catalogCardClass } from "../settings/catalogCardStyles";
+  import { secondaryPillButtonClass } from "../settings/pillButtonStyles";
   import ConfirmationDialog from "../ui/ConfirmationDialog.svelte";
   import HostAppIcon from "./HostAppIcon.svelte";
   import HostDialog from "./HostDialog.svelte";
@@ -21,9 +22,8 @@
 
   // Hosts is a standalone desktop destination laid out like Connectors: one
   // full-height panel with a grid of host cards, each opening its settings in
-  // a dialog, then a card for enrolling a new one. It mirrors the
-  // "Open Remote Server" dialog (desktop-assistant's RemoteServers.svelte),
-  // which stays for now as the app-menu entry point.
+  // a dialog and a Connect button that opens a window on it, then a card that
+  // sets up a new host over SSH. File > Open Remote Server… opens this page.
   interface Props {
     api: RemoteHostsApi;
     // Drives the panel frame's traffic-light spacer while the sidebar is collapsed.
@@ -55,6 +55,10 @@
   const editingHost = $derived(hosts.find((host) => host.id === editingHostId));
 
   let adding = $state(false);
+  // The host whose window is being opened from its Connect button, and the
+  // last failure to open one.
+  let connectingHostId = $state<string>();
+  let connectError = $state<{ id: string; message: string }>();
   let setupWizard = $state<HostSetupWizard>();
   // The SSH target whose running setup the user is being asked to stop.
   let confirmStopTarget = $state<string>();
@@ -144,6 +148,22 @@
     baselines.delete(id);
   }
 
+  async function connect(host: RemoteHost) {
+    if (connectingHostId) return;
+    connectingHostId = host.id;
+    connectError = undefined;
+    try {
+      await api.open(host.id);
+    } catch (cause) {
+      connectError = {
+        id: host.id,
+        message: extractErrorMessage(cause, `Could not connect to ${host.name}.`),
+      };
+    } finally {
+      connectingHostId = undefined;
+    }
+  }
+
   function openAdding() {
     adding = true;
   }
@@ -197,10 +217,11 @@
 
         <ul class="hosts-grid" aria-label="Remote hosts">
           {#each hosts as host (host.id)}
-            <li class="flex min-w-0">
+            {@const failed = connectError?.id === host.id ? connectError.message : undefined}
+            <li class="relative flex min-w-0">
               <button
                 type="button"
-                class={cardClass}
+                class={[cardClass, "pr-28"]}
                 aria-label="Edit {host.name}"
                 aria-haspopup="dialog"
                 onclick={() => (editingHostId = host.id)}
@@ -214,12 +235,29 @@
                   <span class="text-psx-foreground-primary truncate text-[13px]/[18px] font-medium">
                     {host.name}
                   </span>
-                  <span
-                    class="text-psx-foreground-secondary mt-0.5 truncate font-mono text-[12px]/[16px]"
-                  >
-                    {hostConnectionLabel(host)}
-                  </span>
+                  {#if failed}
+                    <span
+                      class="text-psx-error-foreground mt-0.5 truncate text-[12px]/[16px]"
+                      title={failed}>{failed}</span
+                    >
+                  {:else}
+                    <span
+                      class="text-psx-foreground-secondary mt-0.5 truncate font-mono text-[12px]/[16px]"
+                    >
+                      {hostConnectionLabel(host)}
+                    </span>
+                  {/if}
                 </span>
+              </button>
+              <!-- A sibling of the card's edit button, since buttons cannot nest. -->
+              <button
+                type="button"
+                class={[secondaryPillButtonClass, "absolute right-3 top-1/2 -translate-y-1/2"]}
+                aria-label="Connect to {host.name}"
+                disabled={connectingHostId !== undefined}
+                onclick={() => void connect(host)}
+              >
+                {connectingHostId === host.id ? "Connecting…" : "Connect"}
               </button>
             </li>
           {/each}
