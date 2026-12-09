@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "@camber/components/icon";
   import { sshHostAddress, sshHostKey, type SshHostSuggestion } from "./remoteHosts";
 
   // A free-form SSH destination with a dropdown of ~/.ssh/config aliases.
@@ -15,12 +16,15 @@
   let { id, value = $bindable(), suggestions, inputClass, describedBy }: Props = $props();
 
   let open = $state(false);
+  // Opened from the dropdown button: list every host, not just matches.
+  let showAll = $state(false);
+  let input = $state<HTMLInputElement>();
   let active = $state(-1);
   const listId = `${id}-suggestions`;
 
   const matches = $derived.by(() => {
     const query = value.trim().toLowerCase();
-    if (!query) return suggestions;
+    if (!query || showAll) return suggestions;
     return suggestions.filter((host) =>
       [host.alias, host.hostname, host.user].some((part) => part?.toLowerCase().includes(query)),
     );
@@ -29,8 +33,24 @@
 
   function choose(host: SshHostSuggestion) {
     value = host.alias;
+    close();
+  }
+
+  function close() {
     open = false;
+    showAll = false;
     active = -1;
+  }
+
+  function toggle() {
+    input?.focus();
+    if (expanded) {
+      close();
+      return;
+    }
+    showAll = true;
+    open = true;
+    active = suggestions.findIndex((host) => host.alias === value.trim());
   }
 
   function move(step: number) {
@@ -63,8 +83,7 @@
         // Close the dropdown without also closing the dialog.
         if (expanded) {
           event.stopPropagation();
-          open = false;
-          active = -1;
+          close();
         }
         break;
     }
@@ -74,6 +93,7 @@
 <div class="relative">
   <input
     {id}
+    bind:this={input}
     bind:value
     role="combobox"
     aria-autocomplete="list"
@@ -88,19 +108,32 @@
     autocapitalize="off"
     autocomplete="off"
     data-initial-focus
-    class={[inputClass, "font-mono"]}
+    class={[inputClass, "font-mono", suggestions.length > 0 && "pr-9"]}
     onfocus={() => (open = true)}
     onclick={() => (open = true)}
     oninput={() => {
       open = true;
+      showAll = false;
       active = -1;
     }}
-    onblur={() => {
-      open = false;
-      active = -1;
-    }}
+    onblur={close}
     {onkeydown}
   />
+  {#if suggestions.length > 0}
+    <!-- Mouse-only shortcut: keyboard users open the list with the arrow keys. -->
+    <button
+      type="button"
+      tabindex="-1"
+      aria-label="Show SSH config hosts"
+      aria-controls={listId}
+      aria-expanded={expanded}
+      class="text-psx-icon hover:bg-psx-menu-hover-background absolute inset-y-1 right-1 flex w-7 cursor-default items-center justify-center rounded-[4px]"
+      onmousedown={(event) => event.preventDefault()}
+      onclick={toggle}
+    >
+      <Icon name="chevron" size={14} aria-hidden="true" />
+    </button>
+  {/if}
   <ul
     id={listId}
     role="listbox"

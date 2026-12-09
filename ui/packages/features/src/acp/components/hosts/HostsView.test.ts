@@ -421,6 +421,20 @@ describe("HostsView", () => {
       expect(screen.getByRole("dialog", { name: "Add Remote Host" })).toBeTruthy();
     });
 
+    it("lists every SSH config host from the dropdown button and fills the field", async () => {
+      render(HostsView, { api: fakeApi() });
+      await addHost();
+      const input = screen.getByRole("combobox", { name: "SSH host" });
+      await fireEvent.input(input, { target: { value: "build" } });
+      await fireEvent.blur(input);
+      await fireEvent.click(await screen.findByRole("button", { name: "Show SSH config hosts" }));
+      const list = screen.getByRole("listbox", { name: "SSH config hosts" });
+      expect(within(list).getAllByRole("option")).toHaveLength(2);
+      await fireEvent.click(within(list).getByRole("option", { name: /^server-dev/ }));
+      expect(input).toHaveValue("server-dev");
+      expect(input).toHaveAttribute("aria-expanded", "false");
+    });
+
     it("picks a suggestion with the mouse", async () => {
       render(HostsView, { api: fakeApi() });
       await addHost();
