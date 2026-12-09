@@ -822,11 +822,11 @@ func checkCreateArgs(a Args, mode createMode) error {
 			return pkgerrors.Errorf("parentId is required: chat.subagent creates a sub-agent of an existing conversation (usually your own conversationId)")
 		}
 		if a.WorkspacePath != "" || a.ProjectPath != "" || a.WorktreeName != "" {
-			return pkgerrors.Errorf("chat.subagent always runs in the parent's workspace and does not accept workspacePath, projectPath or worktreeName (CLI --workspace, --project, --new-worktree); use chat.new (camber chat new) to start a separate conversation elsewhere, for example in its own worktree")
+			return pkgerrors.Errorf("chat.subagent always runs in the parent's workspace and does not accept workspacePath, projectPath or worktreeName (CLI --workspace, --project, --new-worktree); use chat.new (amber chat new) to start a separate conversation elsewhere, for example in its own worktree")
 		}
 	case createIndependent:
 		if a.ParentID != "" {
-			return pkgerrors.Errorf("chat.new creates an independent conversation and does not accept parentId; use chat.subagent (camber chat subagent PARENT) for a sub-agent of your own conversation")
+			return pkgerrors.Errorf("chat.new creates an independent conversation and does not accept parentId; use chat.subagent (amber chat subagent PARENT) for a sub-agent of your own conversation")
 		}
 		if a.WorkspacePath == "" && a.ProjectPath == "" {
 			return pkgerrors.Errorf("workspacePath or projectPath is required: chat.new runs in an explicit workspace (CLI --workspace PATH, or --project PATH with optional --new-worktree NAME)")

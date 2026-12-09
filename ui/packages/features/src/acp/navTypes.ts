@@ -31,7 +31,7 @@ export type ACPConversationSummary = Omit<ACPResolvedSessionInfo, "sessionId"> &
   // session was not in it (the agent deleted or lost it). Undefined when
   // unknown (server unreachable, list unsupported, or list truncated).
   sessionAvailable?: boolean;
-  // Conversation that spawned this one (camber chat spawn), and the top-most
+  // Conversation that spawned this one (amber chat spawn), and the top-most
   // ancestor. A conversation without a parent may carry rootId === id.
   parentId?: string;
   rootId?: string;

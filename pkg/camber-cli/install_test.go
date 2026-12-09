@@ -44,7 +44,7 @@ func TestSkillInstallRemoveAndOwnership(t *testing.T) {
 	assert.Contains(t, output, `"owned":true`)
 	content, err := os.ReadFile(filepath.Join(directory, "SKILL.md"))
 	require.NoError(t, err)
-	assert.Contains(t, string(content), "camber skill show")
+	assert.Contains(t, string(content), "amber skill show")
 	assert.Contains(t, string(content), "CAMBER_CALLER_TOKEN")
 	_, err = execute(t, f, "skill", "status", "--directory", directory)
 	require.NoError(t, err)

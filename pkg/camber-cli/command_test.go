@@ -373,7 +373,7 @@ func TestSubagentRejectsWorkspaceFlags(t *testing.T) {
 		f := &fakeCaller{}
 		_, err := execute(t, f, "chat", "subagent", "parent", "--text", "x", flag, "/somewhere")
 		require.Error(t, err, flag)
-		assert.ErrorContains(t, err, "camber chat new", flag)
+		assert.ErrorContains(t, err, "amber chat new", flag)
 		assert.ErrorContains(t, err, flag, flag)
 		assert.Empty(t, f.calls, flag)
 	}
