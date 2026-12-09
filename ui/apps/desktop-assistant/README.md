@@ -61,7 +61,7 @@ padding. To regenerate the Tauri sizes from it, run:
 pnpm -F @camber/desktop-assistant tauri icon src-tauri/icons/icon-source.png
 ```
 
-The desktop bundles the `amber` CLI and its `camber` alias beside its app executable. For standalone
+The desktop bundles the `amber` CLI beside its app executable. For standalone
 installation, source builds, agent skill setup, and orchestration examples, see
 the [Amber CLI guide](../../../docs/amber-cli.md).
 The internal desktop executable is named `amber-desktop` so it can coexist

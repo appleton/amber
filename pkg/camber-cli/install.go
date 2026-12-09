@@ -11,8 +11,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const skillMarker = "<!-- Installed by camber skill setup. -->"
-const skillStub = "---\nname: camber\ndescription: Control the running Amber desktop, including agent configuration, conversations, projects, and worktrees.\n---\n\n" + skillMarker + "\n\nRun `amber skill show` and follow the guide it prints. The bundled `camber` alias still works.\nUse `amber <command> --help` for task-specific details.\nUse `chat subagent` for a sub-task of your own work in your workspace (nested under and archived with you), and `chat new` for a separate piece of work, such as one in its own worktree, that the user manages independently.\nSet `CAMBER_CALLER_TOKEN` to the `callerToken` from your Amber host context in the environment of each individual invocation of `chat subagent`, `chat new`, `chat config set`, `chat send` and `chat steer`; permission-bypass modes, and prompting a conversation in one, require it. Keep it private.\nIf the guide cannot load, run `amber status --json` and `amber --help`.\n"
+const skillMarker = "<!-- Installed by amber skill setup. -->"
+const legacySkillMarker = "<!-- Installed by camber skill setup. -->"
+const skillStub = "---\nname: amber\ndescription: Control the running Amber desktop, including agent configuration, conversations, projects, and worktrees.\n---\n\n" + skillMarker + "\n\nRun `amber skill show` and follow the guide it prints.\nUse `amber <command> --help` for task-specific details.\nUse `chat subagent` for a sub-task of your own work in your workspace (nested under and archived with you), and `chat new` for a separate piece of work, such as one in its own worktree, that the user manages independently.\nSet `CAMBER_CALLER_TOKEN` to the `callerToken` from your Amber host context in the environment of each individual invocation of `chat subagent`, `chat new`, `chat config set`, `chat send` and `chat steer`; permission-bypass modes, and prompting a conversation in one, require it. Keep it private.\nIf the guide cannot load, run `amber status --json` and `amber --help`.\n"
 
 func addInstallCommands(root, skill *cobra.Command, emit func(*cobra.Command, json.RawMessage) error) {
 	cli := &cobra.Command{Use: "cli", Short: "Manage the native command entrypoint"}
@@ -47,7 +48,7 @@ func addInstallCommands(root, skill *cobra.Command, emit func(*cobra.Command, js
 			}
 			path := filepath.Join(directory, "SKILL.md")
 			content, readErr := os.ReadFile(path)
-			owned := readErr == nil && strings.Contains(string(content), skillMarker)
+			owned := readErr == nil && (strings.Contains(string(content), skillMarker) || strings.Contains(string(content), legacySkillMarker))
 			installed := readErr == nil
 			switch action {
 			case "setup":
@@ -167,5 +168,5 @@ func skillDirectory(cmd *cobra.Command) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, folder, "skills", "camber"), nil
+	return filepath.Join(root, folder, "skills", "amber"), nil
 }

@@ -1,9 +1,8 @@
 # Amber identity and compatibility
 
 Amber is the macOS desktop app. Amber Remote is its mobile web companion.
-The desktop bundle is `Amber.app` and includes the `amber` CLI alongside the
-`camber` alias. The app opens its changelog and license notices through
-`amber://` links and also accepts their existing `camber://` links.
+The desktop bundle is `Amber.app` and includes the `amber` CLI. The app opens
+its changelog and license notices through `amber://` links.
 
 ## Rename the GitHub repository
 

@@ -1,11 +1,11 @@
 ---
-name: camber
+name: amber
 description: Drive the Amber desktop app from the shell with the `amber` CLI - create, prompt, watch and archive conversations, manage projects, worktrees and agents. Use when running inside Amber, when delegating work to other conversations or agents, or when asked to coordinate or parallelise a large task across several conversations.
 ---
 
 # Amber CLI
 
-`amber` controls a running Amber desktop (or a remote Amber helper). It is bundled inside the app at `Amber.app/Contents/MacOS/amber` and is usually on PATH. The bundled `camber` alias still works.
+`amber` controls a running Amber desktop (or a remote Amber helper). It is bundled inside the app at `Amber.app/Contents/MacOS/amber` and is usually on PATH.
 
 Learn it from the tool, not from memory - commands change:
 

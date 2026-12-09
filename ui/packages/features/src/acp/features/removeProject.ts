@@ -11,7 +11,7 @@ export interface RemoveProjectDeps {
 // Removes a project the way the desktop does: unregister it (the helper drops
 // its worktrees and their conversation rows; files stay on disk), close its
 // terminals and setup output, then reload the conversation list. Shared by the
-// sidebar, project settings and `camber projects remove` (which reaches the
+// sidebar, project settings and `amber projects remove` (which reaches the
 // webview as camber/desktopApp/removeProject).
 export async function removeProjectFromApp(
   { projects, worktrees, conversations }: RemoveProjectDeps,

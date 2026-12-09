@@ -26,8 +26,6 @@
         "src-tauri/target/**",
         "src-tauri/binaries/amber",
         "src-tauri/binaries/amber-*",
-        "src-tauri/binaries/camber",
-        "src-tauri/binaries/camber-*",
         "src-tauri/binaries/pool-*"
       ]
     },
