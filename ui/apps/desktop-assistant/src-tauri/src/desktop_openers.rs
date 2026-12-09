@@ -22,7 +22,8 @@ const OPENERS_CACHE_FILE_NAME: &str = "openers-cache.json";
 // v4: icons downscaled to ICON_MAX_DIMENSION (full-size app icons made the
 // cache ~8.9MB, which get_desktop_settings parsed, cloned, and shipped over
 // IPC on every boot).
-const OPENERS_CACHE_VERSION: u32 = 4;
+// v5: the in-app viewer icon now uses the Amber artwork.
+const OPENERS_CACHE_VERSION: u32 = 5;
 // Openers render at 16-32 CSS px; 64 physical px keeps them sharp on retina
 // displays at a few KB per icon instead of up to ~1MB for a full app icon.
 #[cfg(target_os = "macos")]

@@ -1,39 +1,21 @@
-import { render, waitFor } from "@testing-library/svelte";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render } from "@testing-library/svelte";
+import { expect, it, vi } from "vitest";
 import InteractiveLogo from "./InteractiveLogo.svelte";
+import { attachViewportLogoTilt } from "./logoTilt.js";
 
-const logoMocks = vi.hoisted(() => ({
-  dispose: vi.fn(),
-  initLogoScene: vi.fn(),
-  updateColors: vi.fn(),
-}));
+vi.mock("./logoTilt.js", () => ({ attachViewportLogoTilt: vi.fn() }));
 
-vi.mock("./Logo3D.js", () => ({
-  initLogoScene: logoMocks.initLogoScene,
-}));
+it("shows the decorative Amber artwork and detaches the tilt handler on unmount", () => {
+  const detach = vi.fn();
+  vi.mocked(attachViewportLogoTilt).mockReturnValue(detach);
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  logoMocks.initLogoScene.mockReturnValue({
-    dispose: logoMocks.dispose,
-    updateColors: logoMocks.updateColors,
-  });
-});
+  const { container, unmount } = render(InteractiveLogo);
 
-describe("InteractiveLogo", () => {
-  it("loads its renderer on mount and disposes it on unmount", async () => {
-    const result = render(InteractiveLogo);
+  const image = container.querySelector("img");
+  expect(image).toHaveAttribute("src", expect.stringContaining("amber.png"));
+  expect(image).toHaveAttribute("alt", "");
+  expect(attachViewportLogoTilt).toHaveBeenCalledOnce();
 
-    await waitFor(() => expect(logoMocks.initLogoScene).toHaveBeenCalledOnce());
-    expect(logoMocks.initLogoScene).toHaveBeenCalledWith(
-      expect.any(HTMLDivElement),
-      expect.any(Object),
-      { scale: 1, anchorCenter: false },
-    );
-    expect(result.container.firstElementChild).toHaveClass("items-center", "justify-center");
-
-    result.unmount();
-
-    expect(logoMocks.dispose).toHaveBeenCalledOnce();
-  });
+  unmount();
+  expect(detach).toHaveBeenCalledOnce();
 });

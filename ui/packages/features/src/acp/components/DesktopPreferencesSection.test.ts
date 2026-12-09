@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { desktopUpdate } from "../desktopUpdate";
 import { initializeStatefulModule } from "../hostRpc";
 import DesktopPreferencesSection from "./DesktopPreferencesSection.svelte";
@@ -48,6 +48,45 @@ afterEach(() => {
 });
 
 describe("DesktopPreferencesSection", () => {
+  it("offers the two Amber icons and restores the saved choice", async () => {
+    const platform = vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      let settings = { ...desktopSettings("stable"), appIconVariant: "default" };
+      const writes: string[] = [];
+      initializeStatefulModule(async (method, args) => {
+        if (method === "getDesktopSettings") return settings;
+        if (method === "setDesktopAppIconVariant") {
+          const appIconVariant = args[0] as string;
+          writes.push(appIconVariant);
+          settings = { ...settings, appIconVariant };
+          return settings;
+        }
+        throw new Error(`Unexpected desktop RPC: ${method}`);
+      });
+
+      const mounted = render(DesktopPreferencesSection);
+      const picker = within(screen.getByRole("radiogroup", { name: "App icon" }));
+      const standard = picker.getByRole("radio", { name: "Default" });
+      const plain = picker.getByRole("radio", { name: "Alternate" });
+      expect(picker.getAllByRole("radio")).toHaveLength(2);
+      await waitFor(() => expect(plain).toBeEnabled());
+      expect(standard).toBeChecked();
+
+      await fireEvent.click(plain);
+      await waitFor(() => expect(writes).toEqual(["plain"]));
+      await waitFor(() => expect(plain).toBeEnabled());
+      mounted.unmount();
+
+      render(DesktopPreferencesSection);
+      const restored = screen.getByRole("radio", { name: "Alternate" });
+      await waitFor(() => expect(restored).toBeChecked());
+      await fireEvent.click(screen.getByRole("radio", { name: "Default" }));
+      await waitFor(() => expect(writes).toEqual(["plain", "default"]));
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it("persists the Steer with Enter preference", async () => {
     let settings = desktopSettings("stable");
     const writes: boolean[] = [];

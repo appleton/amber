@@ -121,7 +121,7 @@ export interface DesktopSettings {
   toolActivity: DesktopToolActivity;
   steerWithEnter: boolean;
   windowVibrancy: boolean;
-  appIconTint: AppIconTint;
+  appIconVariant: AppIconVariant;
   updateChannel: DesktopUpdateChannel;
   autoInstallUpdates: boolean;
   fileOpenerId: string;
@@ -155,19 +155,7 @@ export interface SystemAccentPalette {
 }
 
 export type DesktopThemePreference = "system" | "light" | "dark";
-/**
- * Colours the app icon can be tinted with, based on `SLOT_COLORS` in
- * `@camber/camberqa`. See src-tauri/src/app_icon.rs.
- */
-export type AppIconTint =
-  | "default"
-  | "blue"
-  | "green"
-  | "pink"
-  | "orange"
-  | "yellow"
-  | "cyan"
-  | "red";
+export type AppIconVariant = "default" | "plain";
 
 export type DesktopTerminalCursorStyle = "block" | "bar" | "underline";
 export type DesktopToolActivity = "detailed" | "grouped" | "compact";
@@ -717,8 +705,8 @@ export class DesktopHost {
     return await setDesktopWindowVibrancy(windowVibrancy);
   }
 
-  async setDesktopAppIconTint(appIconTint: AppIconTint): Promise<DesktopSettings> {
-    return await setDesktopAppIconTint(appIconTint);
+  async setDesktopAppIconVariant(appIconVariant: AppIconVariant): Promise<DesktopSettings> {
+    return await setDesktopAppIconVariant(appIconVariant);
   }
 
   async setDesktopUpdateChannel(updateChannel: DesktopUpdateChannel): Promise<DesktopSettings> {
@@ -1434,8 +1422,8 @@ export async function setDesktopWindowVibrancy(windowVibrancy: boolean): Promise
   return await invoke("set_desktop_window_vibrancy", { windowVibrancy });
 }
 
-export async function setDesktopAppIconTint(appIconTint: AppIconTint): Promise<DesktopSettings> {
-  return await invoke("set_desktop_app_icon_tint", { appIconTint });
+export async function setDesktopAppIconVariant(appIconVariant: AppIconVariant): Promise<DesktopSettings> {
+  return await invoke("set_desktop_app_icon_variant", { appIconVariant });
 }
 
 export async function getSystemAccentColors(): Promise<SystemAccentColors | null> {

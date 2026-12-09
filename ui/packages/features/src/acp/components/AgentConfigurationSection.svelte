@@ -28,7 +28,11 @@
     resolveAgentServers,
   } from "../agentServers";
   import { versionFromConfig } from "../agentVersions";
-  import { LOCAL_AGENT_ROUNDEL_ICON_URL, LOCAL_AGENT_SYSTEM_ICON_URL } from "../localAgentIcon";
+  import {
+    CAMBER_ROUNDEL_ICON_URL,
+    LOCAL_AGENT_ROUNDEL_ICON_URL,
+    LOCAL_AGENT_SYSTEM_ICON_URL,
+  } from "../localAgentIcon";
   import { agentPickerIconProps } from "./chat/menus/config/agentConfig";
   import RegistryAgentIcon from "./RegistryAgentIcon.svelte";
   import Icon from "@camber/components/icon";
@@ -452,8 +456,7 @@
             aria-hidden="true"
           >
             <RegistryAgentIcon
-              iconUrl={bundledCamberAgent ? registryIconUrl(bundledCamberAgent) : undefined}
-              fallback="lab"
+              iconUrl={CAMBER_ROUNDEL_ICON_URL}
               size={20}
               class="text-psx-vibrant shrink-0"
             />

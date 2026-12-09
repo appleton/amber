@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { attachViewportLogoTilt, getLogoTilt } from "./logoTilt.js";
 
-describe("3D logo viewport tilt", () => {
+describe("logo viewport tilt", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("maps the full viewport to the tilt range", () => {

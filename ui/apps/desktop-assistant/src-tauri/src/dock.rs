@@ -1,18 +1,7 @@
 //! Per-worktree dock identity for camberqa-launched desktop instances.
 //!
-//! The app icon is compiled into the binary via `generate_context!()`, so the
-//! `--config` overlay camberqa passes cannot change it. When several worktree
-//! instances run side by side we instead set the dock icon and the dock-hover
-//! (process) name at runtime from environment variables provided by camberqa:
-//!
-//!   CAMBERQA_DOCK_ICON_COLOR  hex colour the app icon is tinted with
-//!   CAMBERQA_APP_NAME         name shown in the menu bar / when hovering the dock
-//!
-//! A normal (non-camberqa) launch sets neither, so the shipped purple icon and
-//! "Camber" name are left untouched. The recolouring itself lives in
-//! app_icon.rs, shared with the user-facing icon tint setting.
-
-use tauri::AppHandle;
+//! CamberQA supplies the Dock-hover and menu-bar name through
+//! `CAMBERQA_APP_NAME`. Icon selection and tinting live in app_icon.rs.
 
 /// Make the Dock-hover tooltip show the worktree name.
 ///
@@ -115,14 +104,5 @@ pub fn set_process_name() {
                 }
             }
         }
-    }
-}
-
-/// Tint the dock icon from `CAMBERQA_DOCK_ICON_COLOR`. Safe to call after the
-/// app has launched (Tauri `setup` and `RunEvent::Ready` both run on the main
-/// thread). macOS only; a no-op elsewhere.
-pub fn set_dock_icon(app_handle: &AppHandle) {
-    if let Some(color) = crate::app_icon::camberqa_tint() {
-        crate::app_icon::apply_color(app_handle, Some(color));
     }
 }

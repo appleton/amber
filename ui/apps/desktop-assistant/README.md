@@ -51,13 +51,12 @@ call. Run `pnpm -F @camber/desktop-assistant download:binaries:refresh` to
 check for a newer runtime, or set
 `CAMBER_HELPER_VERSION=helper/vM.m.p` to install an exact release.
 
-The macOS app icon source is `src-tauri/icons/icon.icon`. After editing it in
-Icon Composer, export its default 1024 px PNG to `src-tauri/icons/icon-source.png`,
-then regenerate the legacy Tauri icons and the adaptive macOS asset:
+The desktop bundle uses the Amber macOS `icon.icns` in `src-tauri/icons`.
+`icon-source.png` is the matching 1024 px macOS export, including Apple's
+padding. To regenerate the Tauri sizes from it, run:
 
 ```sh
 pnpm -F @camber/desktop-assistant tauri icon src-tauri/icons/icon-source.png
-pnpm -F @camber/desktop-assistant icons:macos
 ```
 
 The desktop bundles the `camber` CLI beside its app executable. For standalone
@@ -66,10 +65,9 @@ the [Camber CLI guide](../../../docs/camber-cli.md).
 The internal desktop executable is named `camber-desktop` so it can coexist
 with `camber` on case-insensitive macOS filesystems.
 
-Keep Icon Composer sources under `src-tauri/icons`, outside `public`: Vite copies
-every public file into the shipped webview. The remaining public files are the
-HTML favicon, two interactive-logo models and the two complete terminal Nerd Font
-faces. Terminal fonts are requested when the chosen terminal font is used; retain
+Keep native icon sources under `src-tauri/icons`, outside `public`. Vite copies
+the webview favicon and terminal Nerd Font faces from `public`. Terminal fonts
+are requested when the chosen terminal font is used; retain
 their private-use glyphs. Shared Vite configuration keeps KaTeX's original WOFF2
 faces and removes its redundant WOFF/TTF fallbacks for the supported modern hosts.
 

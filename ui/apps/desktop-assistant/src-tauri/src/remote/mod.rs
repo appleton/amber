@@ -512,7 +512,7 @@ pub fn allowed_command(cmd: &str) -> bool {
             | "set_desktop_tool_activity"
             | "set_desktop_steer_with_enter"
             | "set_desktop_window_vibrancy"
-            | "set_desktop_app_icon_tint"
+            | "set_desktop_app_icon_variant"
             | "set_desktop_file_opener"
             | "set_navigation_menu_enabled"
             | "get_system_accent_colors"

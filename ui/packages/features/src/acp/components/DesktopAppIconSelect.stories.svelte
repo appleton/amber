@@ -1,13 +1,13 @@
 <script module lang="ts">
   import { defineMeta } from "@storybook/addon-svelte-csf";
-  import DesktopAppIconTintSelect from "./DesktopAppIconTintSelect.svelte";
+  import DesktopAppIconSelect from "./DesktopAppIconSelect.svelte";
 
   const { Story } = defineMeta({
-    component: DesktopAppIconTintSelect,
+    component: DesktopAppIconSelect,
     args: { value: "default" },
   });
 </script>
 
 <Story name="Default" />
-<Story name="Tinted" args={{ value: "green" }} />
+<Story name="Alternate" args={{ value: "plain" }} />
 <Story name="Disabled" args={{ disabled: true }} />

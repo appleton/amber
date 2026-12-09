@@ -576,7 +576,7 @@
 
   // Desktop new-conversation hero grid: painted at the pane level (the empty
   // state's own grid would be clipped by the transcript scroller), with its
-  // radial fade centred on the parasol. The parasol's position depends on the
+  // radial fade centred on the logo. The logo's position depends on the
   // centered stack's layout, so measure the logo stage and track resizes.
   let conversationAreaEl = $state<HTMLElement>();
   let heroGridCenter = $state<{ x: number; y: number } | null>(null);
@@ -613,7 +613,7 @@
         heroGridCenter = null;
         return;
       }
-      // The hero stage renders the parasol centred in itself, so the grid's
+      // The hero stage renders the logo centred in itself, so the grid's
       // fade centre is simply the stage centre.
       const stageRect = stage.getBoundingClientRect();
       const areaRect = area.getBoundingClientRect();
@@ -2440,11 +2440,11 @@
 
   /*
    * Desktop new-conversation hero grid. Spans the whole conversation area (so
-   * it can reach the top of the page), with the fade centred on the parasol
+   * it can reach the top of the page), with the fade centred on the logo
    * via the measured --hero-grid-x/y. Two co-centred elliptical ramps are
    * multiplied together (mask-composite: intersect) for a smooth bell-shaped
    * falloff, and the linear layer bounds it vertically: soft at the pane top,
-   * easing out below the parasol before it reaches the composer.
+   * easing out below the logo before it reaches the composer.
    */
   .desktop-hero-grid {
     position: absolute;
@@ -2455,7 +2455,7 @@
       linear-gradient(to right, var(--psx-grid-line-color) 1px, transparent 1px),
       linear-gradient(to bottom, var(--psx-grid-line-color) 1px, transparent 1px);
     background-size: 15px 15px;
-    /* half-cell shift so a cell centre, not a line crossing, sits under the parasol */
+    /* half-cell shift so a cell centre, not a line crossing, sits under the logo */
     background-position: calc(var(--hero-grid-x) - 7.5px) calc(var(--hero-grid-y) - 7.5px);
     --hero-fade-x: min(560px, 46%);
     --hero-fade-y: min(600px, 78%);

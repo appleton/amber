@@ -57,7 +57,7 @@ export const desktopRoutes = {
   setDesktopToolActivity: "presentation",
   setDesktopSteerWithEnter: "presentation",
   setDesktopWindowVibrancy: "presentation",
-  setDesktopAppIconTint: "presentation",
+  setDesktopAppIconVariant: "presentation",
   setDesktopUpdateChannel: "presentation",
   setDesktopAutoInstallUpdates: "presentation",
   switchDesktopToStable: "presentation",

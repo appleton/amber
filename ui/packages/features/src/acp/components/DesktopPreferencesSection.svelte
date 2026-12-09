@@ -4,10 +4,7 @@
   import { onMount } from "svelte";
   import { desktopUpdate } from "../desktopUpdate";
   import { rpc, type RPCClient } from "../hostRpc";
-  import DesktopAppIconTintSelect, {
-    APP_ICON_TINTS,
-    type AppIconTint,
-  } from "./DesktopAppIconTintSelect.svelte";
+  import DesktopAppIconSelect, { type AppIconVariant } from "./DesktopAppIconSelect.svelte";
   import DesktopDefaultLayoutSection from "./DesktopDefaultLayoutSection.svelte";
   import DesktopFileOpenerSelect, {
     type DesktopFileOpener,
@@ -41,7 +38,7 @@
     toolActivity: ToolActivity;
     steerWithEnter: boolean;
     windowVibrancy: boolean;
-    appIconTint?: AppIconTint;
+    appIconVariant?: AppIconVariant;
     updateChannel?: UpdateChannel;
     autoInstallUpdates?: boolean;
     fileOpenerId: string;
@@ -64,7 +61,7 @@
     setDesktopToolActivity(toolActivity: ToolActivity): Promise<DesktopSettings>;
     setDesktopSteerWithEnter(steerWithEnter: boolean): Promise<DesktopSettings>;
     setDesktopWindowVibrancy(windowVibrancy: boolean): Promise<DesktopSettings>;
-    setDesktopAppIconTint(appIconTint: AppIconTint): Promise<DesktopSettings>;
+    setDesktopAppIconVariant(appIconVariant: AppIconVariant): Promise<DesktopSettings>;
     setDesktopUpdateChannel(updateChannel: UpdateChannel): Promise<DesktopSettings>;
     setDesktopAutoInstallUpdates(autoInstallUpdates: boolean): Promise<DesktopSettings>;
     switchDesktopToStable(): Promise<DesktopStableSwitchResult>;
@@ -120,8 +117,8 @@
   let persistedSteerWithEnter = $state(false);
   let windowVibrancy = $state(true);
   let persistedWindowVibrancy = $state(true);
-  let appIconTint = $state<AppIconTint>("default");
-  let persistedAppIconTint = $state<AppIconTint>("default");
+  let appIconVariant = $state<AppIconVariant>("default");
+  let pendingAppIconVariant = $state<AppIconVariant>();
   let updateChannel = $state<UpdateChannel>("stable");
   let autoInstallUpdates = $state(true);
   let persistedAutoInstallUpdates = $state(true);
@@ -136,7 +133,7 @@
   let toolActivityStatus = $state<SaveStatus>("loading");
   let steerWithEnterStatus = $state<SaveStatus>("loading");
   let windowVibrancyStatus = $state<SaveStatus>("loading");
-  let appIconTintStatus = $state<SaveStatus>("loading");
+  let appIconVariantStatus = $state<SaveStatus>("loading");
   let updateChannelStatus = $state<SaveStatus>("loading");
   let stableSwitchInFlight = $state(false);
   let error = $state("");
@@ -171,7 +168,7 @@
       toolActivityStatus === "loading" ||
       steerWithEnterStatus === "loading" ||
       windowVibrancyStatus === "loading" ||
-      appIconTintStatus === "loading" ||
+      appIconVariantStatus === "loading" ||
       updateChannelStatus === "loading",
   );
   let hasError = $derived(
@@ -183,7 +180,7 @@
       toolActivityStatus === "error" ||
       steerWithEnterStatus === "error" ||
       windowVibrancyStatus === "error" ||
-      appIconTintStatus === "error" ||
+      appIconVariantStatus === "error" ||
       updateChannelStatus === "error",
   );
 
@@ -214,7 +211,7 @@
       toolActivityStatus = "saved";
       steerWithEnterStatus = "saved";
       windowVibrancyStatus = "saved";
-      appIconTintStatus = "saved";
+      appIconVariantStatus = "saved";
       updateChannelStatus = "saved";
       error = "";
     };
@@ -253,7 +250,7 @@
       toolActivityStatus = "saved";
       steerWithEnterStatus = "saved";
       windowVibrancyStatus = "saved";
-      appIconTintStatus = "saved";
+      appIconVariantStatus = "saved";
       updateChannelStatus = "saved";
     } catch (err) {
       themeStatus = "error";
@@ -264,7 +261,7 @@
       toolActivityStatus = "error";
       steerWithEnterStatus = "error";
       windowVibrancyStatus = "error";
-      appIconTintStatus = "error";
+      appIconVariantStatus = "error";
       updateChannelStatus = "error";
       error = toErrorMessage(err);
     } finally {
@@ -668,26 +665,26 @@
     }
   }
 
-  async function persistAppIconTint() {
-    if (!hasLoaded || appIconTint === persistedAppIconTint) {
-      appIconTintStatus = "saved";
-      return;
-    }
+  async function persistAppIconVariant(value: AppIconVariant) {
+    if (!hasLoaded || pendingAppIconVariant || value === appIconVariant) return;
 
-    appIconTintStatus = "saving";
+    pendingAppIconVariant = value;
+    appIconVariantStatus = "saving";
     error = "";
     try {
-      const settings = await desktopRpc.setDesktopAppIconTint(appIconTint);
+      const settings = await desktopRpc.setDesktopAppIconVariant(value);
       applyLoadedSettings(settings, {
         preserveChatPreferences: shouldPreserveLocalChatPreferences(settings),
         preserveCodePreferences: shouldPreserveLocalCodePreferences(settings),
         preserveTerminalPreferences: shouldPreserveLocalTerminalPreferences(settings),
       });
-      appIconTintStatus = "saved";
+      appIconVariantStatus = "saved";
       error = "";
     } catch (err) {
-      appIconTintStatus = "error";
+      appIconVariantStatus = "error";
       error = toErrorMessage(err);
+    } finally {
+      pendingAppIconVariant = undefined;
     }
   }
 
@@ -776,8 +773,7 @@
       windowVibrancy = normalizeWindowVibrancy(settings.windowVibrancy);
       persistedWindowVibrancy = normalizeWindowVibrancy(settings.windowVibrancy);
     }
-    appIconTint = normalizeAppIconTint(settings.appIconTint);
-    persistedAppIconTint = normalizeAppIconTint(settings.appIconTint);
+    appIconVariant = settings.appIconVariant ?? "default";
     updateChannel = normalizeUpdateChannel(settings.updateChannel);
     persistedUpdateChannel = normalizeUpdateChannel(settings.updateChannel);
     if (autoInstallUpdatesSavesPending === 0) {
@@ -965,10 +961,6 @@
     return value !== false;
   }
 
-  function normalizeAppIconTint(value: string | undefined): AppIconTint {
-    return APP_ICON_TINTS.includes(value as AppIconTint) ? (value as AppIconTint) : "default";
-  }
-
   function normalizeUpdateChannel(value: string | undefined): UpdateChannel {
     return value === "nightly" ? "nightly" : "stable";
   }
@@ -996,13 +988,13 @@
       </div>
       <div class="border-psx-border mt-1 flex w-full flex-col gap-2 border-t pt-3">
         <span class="text-psx-foreground-primary text-[13px]/[18px]">App icon</span>
-        <DesktopAppIconTintSelect
-          bind:value={appIconTint}
-          disabled={appIconTintStatus === "loading"}
-          onChange={() => void persistAppIconTint()}
+        <DesktopAppIconSelect
+          value={pendingAppIconVariant ?? appIconVariant}
+          disabled={appIconVariantStatus === "loading" || pendingAppIconVariant !== undefined}
+          onChange={(value) => void persistAppIconVariant(value)}
         />
         <span class="text-psx-foreground-tertiary text-[11px]/[15px]">
-          Tints the icon in the Dock and app switcher. Finder keeps the original.
+          Applies to the Dock, app switcher, and notifications.
         </span>
       </div>
     {/if}

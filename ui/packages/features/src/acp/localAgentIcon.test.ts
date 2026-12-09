@@ -1,3 +1,4 @@
+import { CAMBER_MARK_PATH } from "@camber/components/icon/camber-mark";
 import { describe, expect, it } from "vitest";
 import { ACP_AGENT_REGISTRY_URL } from "./agentRegistry";
 import { DEFAULT_AGENT_SERVER, LOCAL_AGENT_SERVER } from "./agentServers";
@@ -42,28 +43,20 @@ describe("local agent icon", () => {
     const system = decodeSvg(LOCAL_AGENT_SYSTEM_ICON_URL);
 
     expect(roundel).toContain('mask id="badge-hole"');
-    // The badged roundel now uses the same filled brand mark as the plain icon.
-    expect(roundel).toContain(BRAND_PATH_FRAGMENT);
+    expect(roundel).toContain(CAMBER_MARK_PATH);
     expect(roundel).not.toContain('transform="translate(6 6) scale(0.625)"');
-    expect(system).not.toContain(BRAND_PATH_FRAGMENT);
+    expect(system).not.toContain(CAMBER_MARK_PATH);
     expect(system).toContain('transform="translate(6 6) scale(0.625)"');
   });
 
-  it("exposes the detailed filled Camber brand roundel for branded surfaces", () => {
-    const svg = decodeURIComponent(CAMBER_ROUNDEL_ICON_URL.replace("data:image/svg+xml,", ""));
+  it("uses the Amber chevron for Camber's monochrome mark", () => {
+    const svg = decodeSvg(CAMBER_ROUNDEL_ICON_URL);
     expect(svg).toContain('viewBox="0 0 16 16"');
-    // Shrunk a hair about the artboard centre to match the sibling agent icons.
-    expect(svg).toContain("scale(0.93)");
-    // The filled brand mark from the app icon, not the stroke-only line glyph.
-    expect(svg).toContain(BRAND_PATH_FRAGMENT);
-    expect(svg).toContain('fill-rule="evenodd"');
-    expect(svg).not.toContain(ROUNDEL_PATH_FRAGMENT);
+    expect(svg).toContain(CAMBER_MARK_PATH);
+    expect(svg).toContain('stroke-linejoin="round"');
     expect(svg).not.toContain("badge-hole");
   });
 });
-
-const ROUNDEL_PATH_FRAGMENT = "M13.6135 10.7448";
-const BRAND_PATH_FRAGMENT = "M2.79989 4.28935";
 
 function decodeSvg(url: string): string {
   return decodeURIComponent(url.replace("data:image/svg+xml,", ""));

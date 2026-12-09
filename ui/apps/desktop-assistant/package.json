@@ -28,7 +28,6 @@
     "download:binaries:refresh": "node scripts/copy-helper.mjs --refresh",
     "fix:format": "prettier . --write --cache --ignore-path .gitignore --ignore-path ../../.gitignore --ignore-path .prettierignore --list-different",
     "fix:lint": "eslint --no-error-on-unmatched-pattern './src/**/*.{js,mjs,cjs,ts,tsx,svelte}' './isolation/**/*.{js,mjs,cjs,ts,tsx,svelte}' --fix",
-    "icons:macos": "node scripts/compile-macos-icon.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
     "test:unit": "node --test src/desktopBootstrap.test.ts && CAMBER_SKIP_STORYBOOK_VITE=1 vitest run --project unit src/remote/RemoteServers.test.ts"

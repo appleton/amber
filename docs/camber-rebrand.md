@@ -52,9 +52,12 @@ Helper downloads target this fork, which publishes `helper/v*` runtime releases.
 Use `CAMBER_DESKTOP_LOCAL_HELPER=1` to build from source instead. Old upstream
 binaries speak the previous helper protocol and are not compatible.
 
-## Remaining visual work
+## App artwork
 
-The existing logo, font glyphs, native icons, and 3D artwork retain their original
-appearance. Their named files and references have been renamed, but a new Camber
-visual identity is a separate design task. Do not treat this naming pass as a
-completed visual rebrand or publish the inherited marks as Camber artwork.
+Camber uses the Amber chevron for the macOS app icon, desktop webview favicons,
+the mobile remote browser and Home Screen icons, and the new-conversation empty
+state. The desktop in-app viewer icon uses the same artwork. The App icon setting
+in Appearance also offers the plain Amber block for the Dock, app switcher, and
+notifications.
+A monochrome chevron appears in desktop startup and recovery, agent controls and
+conversation metadata, session plans, and the mobile host indicator.

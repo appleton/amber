@@ -264,12 +264,11 @@ fn apply_notification_icon(notification: &NSUserNotification) {
     }
 }
 
-/// The app's live icon, including any tint applied by app_icon.rs.
+/// The app's live icon, including the variant applied by app_icon.rs.
 ///
 /// Notification Center resolves the notification icon from its own per-bundle-id cache, which
 /// keeps showing an outdated icon after the bundled app icon changes. Passing the running app's
-/// current icon explicitly sidesteps that cache; AppKit renders it from the bundle's asset
-/// catalog, so it also tracks the system icon appearance where supported.
+/// current icon explicitly sidesteps that cache.
 #[cfg(target_os = "macos")]
 pub(crate) fn notification_icon_image() -> Option<Retained<NSImage>> {
     // objc2-app-kit's typed NSApplication bindings need extra crate features; use the runtime

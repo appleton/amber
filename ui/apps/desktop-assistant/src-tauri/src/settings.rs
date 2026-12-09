@@ -8,7 +8,7 @@ use std::{
     sync::OnceLock,
 };
 
-use crate::app_icon::AppIconTint;
+use crate::app_icon::AppIconVariant;
 #[cfg(test)]
 use crate::desktop_openers::default_file_opener;
 use crate::desktop_openers::{
@@ -128,7 +128,7 @@ pub struct DesktopSettings {
     #[serde(default = "default_window_vibrancy")]
     window_vibrancy: bool,
     #[serde(default)]
-    app_icon_tint: AppIconTint,
+    app_icon_variant: AppIconVariant,
     #[serde(default)]
     update_channel: DesktopUpdateChannel,
     #[serde(default = "default_auto_install_updates", alias = "autoUpdateOnLoad")]
@@ -140,10 +140,9 @@ pub struct DesktopSettings {
 }
 
 impl DesktopSettings {
-    /// The colour the app icon is tinted with. Read at launch so the Dock shows
-    /// the user's choice from the first draw (see app_icon.rs).
-    pub fn app_icon_tint(&self) -> AppIconTint {
-        self.app_icon_tint
+    /// The app icon selected in Appearance.
+    pub fn app_icon_variant(&self) -> AppIconVariant {
+        self.app_icon_variant
     }
 
     /// Whether the macOS window renders the frosted vibrancy material behind
@@ -175,7 +174,7 @@ pub struct DesktopSettingsResponse {
     tool_activity: DesktopToolActivity,
     steer_with_enter: bool,
     window_vibrancy: bool,
-    app_icon_tint: AppIconTint,
+    app_icon_variant: AppIconVariant,
     update_channel: DesktopUpdateChannel,
     auto_install_updates: bool,
     file_opener_id: String,
@@ -302,7 +301,7 @@ impl Default for DesktopSettings {
             tool_activity: DesktopToolActivity::Grouped,
             steer_with_enter: false,
             window_vibrancy: true,
-            app_icon_tint: AppIconTint::Default,
+            app_icon_variant: AppIconVariant::Default,
             update_channel: DesktopUpdateChannel::Stable,
             auto_install_updates: true,
             last_seen_changelog_version: None,
@@ -465,14 +464,14 @@ pub async fn set_desktop_window_vibrancy(
 }
 
 #[tauri::command]
-pub async fn set_desktop_app_icon_tint(
+pub async fn set_desktop_app_icon_variant(
     app_handle: AppHandle,
-    app_icon_tint: AppIconTint,
+    app_icon_variant: AppIconVariant,
 ) -> Result<DesktopSettingsResponse, String> {
-    let settings = set_app_icon_tint(read_settings(&app_handle)?, app_icon_tint);
-    let response = write_and_emit_settings(&app_handle, settings).await?;
-    crate::app_icon::apply(&app_handle, app_icon_tint);
-    Ok(response)
+    let settings = set_app_icon_variant(read_settings(&app_handle)?, app_icon_variant);
+    write_settings(&app_handle, &settings)?;
+    crate::app_icon::apply(&app_handle, app_icon_variant);
+    emit_settings(&app_handle, settings).await
 }
 
 #[tauri::command]
@@ -1385,6 +1384,13 @@ async fn write_and_emit_settings(
     settings: DesktopSettings,
 ) -> Result<DesktopSettingsResponse, String> {
     write_settings(app_handle, &settings)?;
+    emit_settings(app_handle, settings).await
+}
+
+async fn emit_settings(
+    app_handle: &AppHandle,
+    settings: DesktopSettings,
+) -> Result<DesktopSettingsResponse, String> {
     sync_theme_menu_items(app_handle, settings.theme_preference);
     let file_opener_id = resolve_file_opener_id(app_handle).await;
     let response = settings_response(app_handle, settings, file_opener_id);
@@ -1394,13 +1400,14 @@ async fn write_and_emit_settings(
     Ok(response)
 }
 
-/// Restore the saved icon tint at launch. Called from both `setup` and
-/// `RunEvent::Ready` (like the camberqa dock icon) so it survives the
-/// platform's own icon setup during launch.
-pub fn apply_app_icon_tint_from_settings(app_handle: &AppHandle) {
+/// Restore the saved icon before and after the platform sets up its launch icon.
+pub fn apply_app_icon_variant_from_settings(app_handle: &AppHandle) {
     match read_settings(app_handle) {
-        Ok(settings) => crate::app_icon::apply(app_handle, settings.app_icon_tint()),
-        Err(err) => eprintln!("failed to read desktop app icon tint: {err}"),
+        Ok(settings) => crate::app_icon::apply(app_handle, settings.app_icon_variant()),
+        Err(err) => {
+            eprintln!("failed to read desktop app icon choice: {err}");
+            crate::app_icon::apply(app_handle, AppIconVariant::Default);
+        }
     }
 }
 
@@ -1699,8 +1706,11 @@ fn set_window_vibrancy(mut settings: DesktopSettings, window_vibrancy: bool) -> 
     settings
 }
 
-fn set_app_icon_tint(mut settings: DesktopSettings, app_icon_tint: AppIconTint) -> DesktopSettings {
-    settings.app_icon_tint = app_icon_tint;
+fn set_app_icon_variant(
+    mut settings: DesktopSettings,
+    app_icon_variant: AppIconVariant,
+) -> DesktopSettings {
+    settings.app_icon_variant = app_icon_variant;
     settings
 }
 
@@ -1788,7 +1798,7 @@ fn settings_response_with_openers(
         tool_activity: settings.tool_activity,
         steer_with_enter: settings.steer_with_enter,
         window_vibrancy: settings.window_vibrancy,
-        app_icon_tint: settings.app_icon_tint,
+        app_icon_variant: settings.app_icon_variant,
         update_channel: settings.update_channel,
         auto_install_updates: settings.auto_install_updates,
         file_opener_id,
@@ -2892,6 +2902,21 @@ mod tests {
         let settings: DesktopSettings = serde_json::from_str(r#"{}"#).unwrap();
 
         assert_eq!(settings.theme_preference, DesktopThemePreference::System);
+    }
+
+    #[test]
+    fn legacy_app_icon_tints_fall_back_to_the_default_icon() {
+        let settings: DesktopSettings =
+            serde_json::from_str(r#"{"appIconTint":"blue","themePreference":"dark"}"#).unwrap();
+
+        assert_eq!(settings.app_icon_variant(), AppIconVariant::Default);
+        assert_eq!(settings.theme_preference, DesktopThemePreference::Dark);
+
+        let updated = set_app_icon_variant(settings, AppIconVariant::Plain);
+        let saved = serde_json::to_string(&updated).unwrap();
+        let restored: DesktopSettings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.app_icon_variant(), AppIconVariant::Plain);
+        assert_eq!(restored.theme_preference, DesktopThemePreference::Dark);
     }
 
     #[test]

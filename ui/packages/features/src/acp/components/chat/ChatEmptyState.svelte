@@ -17,7 +17,7 @@
     compact?: boolean;
     /** Hidden on desktop, which paints its own pane-wide grid backdrop behind this component. */
     showGrid?: boolean;
-    /** Desktop hero treatment: taller stage with the parasol centred in it and rendered larger. */
+    /** Desktop hero treatment: taller stage with the logo centred in it and rendered larger. */
     hero?: boolean;
   }
 
@@ -50,7 +50,7 @@
   // header so the header gets equal breathing room on both sides. It lives at
   // the bottom of the scrolled-away side, so a squeezed pane reclaims it
   // before cropping the logo itself. The hero stage is taller so the
-  // (centred) parasol sits in the middle of the pane-wide grid rather than
+  // (centred) logo sits in the middle of the pane-wide grid rather than
   // hugging the header.
   const centeredStageClass = $derived(
     hero
