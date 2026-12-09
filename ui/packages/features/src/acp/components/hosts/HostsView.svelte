@@ -376,11 +376,12 @@
     cursor: default;
   }
 
-  /* One centred column, two thirds of the panel wide (never narrower than
-     420px, so names and buttons still fit when the window is small). */
+  /* One centred column that grows with the panel between 420px and 640px. */
   .hosts-panel-scroller > :global(*) {
     align-self: center;
-    width: min(100%, max(66.667%, 420px));
+    width: 100%;
+    min-width: 420px;
+    max-width: 640px;
   }
 
   /* One host per row. */
