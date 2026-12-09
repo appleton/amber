@@ -100,6 +100,9 @@ export { default as AcpConnectorsView } from "./components/ConnectorsView.svelte
 export { default as DesktopSettingsView } from "./components/DesktopSettingsView.svelte";
 export { default as DesktopSideBar } from "./components/DesktopSideBar.svelte";
 export { default as AcpHandoffConfirmationProvider } from "./components/HandoffConfirmationProvider.svelte";
+export { default as FederatedNewConversation } from "./components/hosts/FederatedNewConversation.svelte";
+export { LOCAL_WORKSPACE_HOST, type HostedWorkspace } from "./components/hosts/federatedProjects";
+export { FederatedWorkspaces } from "./components/hosts/FederatedWorkspaces.svelte";
 export { default as AcpHostsView } from "./components/hosts/HostsView.svelte";
 export type {
   RemoteHost,
@@ -111,6 +114,9 @@ export type {
   RemoteHostSetupStepStatus,
   RemoteHostTransport,
   RemoteHostsApi,
+  RemoteWorkspaceTarget,
+  RemoteWorkspaceTransfer,
+  RemoteWorkspacesApi,
   SshHostSuggestion,
 } from "./components/hosts/remoteHosts";
 export { default as IDESideBar } from "./components/IDESideBar.svelte";

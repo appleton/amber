@@ -55,6 +55,14 @@
   import DesktopSidebarChrome from "./sidebar/DesktopSidebarChrome.svelte";
   import DesktopSidebarViewSlider from "./sidebar/DesktopSidebarViewSlider.svelte";
   import DesktopProjectSection from "./sidebar/DesktopProjectSection.svelte";
+  import type { FederatedWorkspaces } from "./hosts/FederatedWorkspaces.svelte";
+  import ProjectLinkControl from "./hosts/ProjectLinkControl.svelte";
+  import RemoteProjectWorkspaces from "./hosts/RemoteProjectWorkspaces.svelte";
+  import {
+    LOCAL_WORKSPACE_HOST,
+    type FederatedProject,
+    type HostedWorkspace,
+  } from "./hosts/federatedProjects";
   import { suppressContextMenu } from "./sidebar/contextMenuHelpers";
   import ConversationGroup from "./sidebar/ConversationGroup.svelte";
   import SidebarEmptyState from "./sidebar/SidebarEmptyState.svelte";
@@ -125,6 +133,13 @@
     onResizeStart?: (event: MouseEvent) => void;
     onWidthChange?: (width: number) => void;
     onNewConversation: (cwd?: string) => string | null | void | Promise<string | null | void>;
+    federation?: {
+      projects: FederatedProject[];
+      projectLinks?: FederatedWorkspaces;
+      requestNewConversation: (path?: string) => boolean;
+      chooseWorkspace: (workspace: HostedWorkspace) => void;
+      openConversation: (workspace: HostedWorkspace, conversationId: string) => Promise<void>;
+    };
     onNewChat?: () => string | null | void | Promise<string | null | void>;
     onShowSettings: () => void;
     onShowShortcuts?: () => void;
@@ -197,6 +212,7 @@
     onResizeStart,
     onWidthChange,
     onNewConversation,
+    federation,
     onNewChat,
     onShowSettings,
     onShowShortcuts,
@@ -258,6 +274,31 @@
       : storedSessions,
   );
   let rootProjects = $state<ACPNavProject[]>([]);
+  const localProjectRows = $derived.by(() => {
+    const groupByRoot = new Map<string, FederatedProject>();
+    for (const group of federation?.projects ?? []) {
+      for (const { host, project } of group.workspaces) {
+        if (host.id === LOCAL_WORKSPACE_HOST && !project.isWorktree) {
+          groupByRoot.set(project.path, group);
+        }
+      }
+    }
+
+    const rows: { roots: ACPNavProject[]; group?: FederatedProject }[] = [];
+    const rootsByGroup = new Map<FederatedProject, ACPNavProject[]>();
+    for (const root of rootProjects) {
+      const group = groupByRoot.get(root.path);
+      const groupedRoots = group && rootsByGroup.get(group);
+      if (groupedRoots) {
+        groupedRoots.push(root);
+      } else {
+        const roots = [root];
+        rows.push({ roots, group });
+        if (group) rootsByGroup.set(group, roots);
+      }
+    }
+    return rows;
+  });
   let sidebarSectionOrder = $state<DesktopSidebarSection[]>(loadDesktopSidebarSectionOrder());
   const sidebarSectionReorderMotion = new ReorderMotion(
     () => sidebarSectionOrder,
@@ -267,7 +308,7 @@
     true,
   );
   const projectReorderMotion = new ReorderMotion(
-    () => rootProjects,
+    () => localProjectRows.map(({ roots }) => roots[0]),
     (project) => project.path,
     30,
   );
@@ -468,7 +509,7 @@
           );
         }
       } else if (projectsSectionContentVisible) {
-        for (const project of rootProjects) {
+        for (const project of localProjectRows.flatMap(({ roots }) => roots)) {
           if (ordered.length >= CONVERSATION_SHORTCUT_LIMIT) break;
           if (!shouldShowProjectContent(project)) continue;
           appendVisibleSessions(project.path);
@@ -813,6 +854,14 @@
   async function handleNewSession(cwd?: string, event?: Event): Promise<string | null> {
     projectsSectionCollapsed = false;
     return await sidebar.newConversation(cwd, event);
+  }
+
+  function requestNewSession(cwd?: string, event?: Event) {
+    if (!federation?.requestNewConversation(cwd)) return handleNewSession(cwd, event);
+  }
+
+  function remoteWorkspacesFor(project: FederatedProject) {
+    return project.workspaces.filter(({ host }) => host.id !== LOCAL_WORKSPACE_HOST);
   }
 
   function shouldInterruptSelectedSession(sessionId: string | null, agentServer: string): boolean {
@@ -1265,7 +1314,7 @@
     // `previous` is the pre-drop order; it doubles as the revert target and as
     // the source for reconciling any background changes that arrived mid-drag.
     const previous = rootProjectsFromNav();
-    const next = moveItem(rootProjects, from, to);
+    const next = moveItem(localProjectRows, from, to).flatMap(({ roots }) => roots);
     rootProjects = next;
     try {
       await projects.reorderProjects(next.map((project) => project.path));
@@ -1606,7 +1655,7 @@
         accelerator: nativeMenuAccelerator("newConversation"),
         disabled: sidebar.isLoading,
         callback: async () => {
-          await handleNewSession(project.path);
+          await requestNewSession(project.path);
         },
       },
       {
@@ -1722,7 +1771,7 @@
         accelerator: nativeMenuAccelerator("newConversation"),
         disabled: sidebar.isLoading || blocked,
         callback: async () => {
-          await handleNewSession(worktree.path);
+          await requestNewSession(worktree.path);
         },
       },
     ];
@@ -1899,6 +1948,50 @@
   }
 </script>
 
+{#snippet localCheckout(
+  project: ACPNavProject,
+  nestedCheckout: boolean,
+  projectLinkControl?: Snippet,
+  remoteRows?: Snippet,
+)}
+  <DesktopProjectSection
+    {project}
+    projectSessions={sessionsFor(project.path)}
+    worktrees={worktreesFor(project.path)}
+    {searchQuery}
+    sessionVisibleLimit={SESSION_VISIBLE_LIMIT}
+    projectContentVisible={shouldShowProjectContent(project)}
+    projectCollapsed={isProjectCollapsed(project)}
+    projectSessionsExpanded={searchQuery.trim() !== "" || isSessionGroupExpanded(project.path)}
+    {canOpenWorkspace}
+    {isCurrentWorkspace}
+    {sessionsFor}
+    {isSessionGroupExpanded}
+    onToggleProjectCollapsed={toggleProjectCollapsed}
+    onToggleSessionsExpanded={toggleSessionsExpanded}
+    onAddWorktree={handleAddWorktree}
+    onNewConversation={requestNewSession}
+    remoteWorkspaces={remoteRows}
+    {projectLinkControl}
+    {nestedCheckout}
+    onOpenWorkspace={handleOpenWorkspace}
+    onRemoveWorktree={handleRemoveWorktree}
+    onArchiveSession={handleArchiveSession}
+    onArchiveSessionNow={handleArchiveSessionNow}
+    onProjectContextMenu={openProjectContextMenu}
+    onWorktreeContextMenu={openWorktreeContextMenu}
+    onSessionContextMenu={openSessionContextMenu}
+    {isSessionExiting}
+    {rowExitAnimating}
+    {sessionShortcutHint}
+    {descendantsFor}
+    {isSubAgentsExpanded}
+    onToggleSubAgents={toggleSubAgents}
+    onReorderWorktrees={handleReorderWorktrees}
+    onWorktreeDragActiveChange={(active) => (worktreeDragActive = active)}
+  />
+{/snippet}
+
 <svelte:window
   onkeydowncapture={handleWindowKeyDown}
   onkeyupcapture={handleWindowKeyUp}
@@ -1972,7 +2065,7 @@
             : undefined}
           disabled={isLoading}
           onclick={() => {
-            void handleNewSession();
+            void requestNewSession();
           }}
         />
 
@@ -2242,7 +2335,7 @@
                             </ReorderMotionItem>
                           </div>
                         {:else}
-                          {#if rootProjects.length === 0 && !isLoading}
+                          {#if rootProjects.length === 0 && !federation?.projects.length && !isLoading}
                             <div data-sidebar-section-motion-piece>
                               <ReorderMotionItem
                                 active={sidebarSectionReorderMotion.active}
@@ -2300,8 +2393,28 @@
                                 projectReorderMotion.handleTargetChange(target),
                             }}
                           >
-                            {#each rootProjects as project (project.path)}
-                              {@const projectSessions = sessionsFor(project.path)}
+                            {#each localProjectRows as { roots, group: federatedProject } (roots[0].path)}
+                              {@const project = roots[0]}
+                              {@const remoteWorkspaces = federatedProject
+                                ? remoteWorkspacesFor(federatedProject)
+                                : []}
+                              {#snippet projectLinkControl()}
+                                {#if federatedProject && federation?.projectLinks}
+                                  <ProjectLinkControl
+                                    group={federatedProject}
+                                    model={federation.projectLinks}
+                                  />
+                                {/if}
+                              {/snippet}
+                              {#snippet remoteRows()}
+                                {#if federation}
+                                  <RemoteProjectWorkspaces
+                                    workspaces={remoteWorkspaces}
+                                    onNewConversation={federation.chooseWorkspace}
+                                    onOpenConversation={federation.openConversation}
+                                  />
+                                {/if}
+                              {/snippet}
                               <div
                                 data-reorderable-item
                                 aria-label={projectDisplayName(project)}
@@ -2319,40 +2432,44 @@
                                       style={sectionMotionStyle}
                                       motion="section"
                                     >
-                                      <DesktopProjectSection
-                                        {project}
-                                        {projectSessions}
-                                        worktrees={worktreesFor(project.path)}
-                                        {searchQuery}
-                                        sessionVisibleLimit={SESSION_VISIBLE_LIMIT}
-                                        projectContentVisible={shouldShowProjectContent(project)}
-                                        projectCollapsed={isProjectCollapsed(project)}
-                                        projectSessionsExpanded={searchQuery.trim() !== "" ||
-                                          isSessionGroupExpanded(project.path)}
-                                        {canOpenWorkspace}
-                                        {isCurrentWorkspace}
-                                        {sessionsFor}
-                                        {isSessionGroupExpanded}
-                                        onToggleProjectCollapsed={toggleProjectCollapsed}
-                                        onToggleSessionsExpanded={toggleSessionsExpanded}
-                                        onAddWorktree={handleAddWorktree}
-                                        onOpenWorkspace={handleOpenWorkspace}
-                                        onRemoveWorktree={handleRemoveWorktree}
-                                        onArchiveSession={handleArchiveSession}
-                                        onArchiveSessionNow={handleArchiveSessionNow}
-                                        onProjectContextMenu={openProjectContextMenu}
-                                        onWorktreeContextMenu={openWorktreeContextMenu}
-                                        onSessionContextMenu={openSessionContextMenu}
-                                        {isSessionExiting}
-                                        {rowExitAnimating}
-                                        {sessionShortcutHint}
-                                        {descendantsFor}
-                                        {isSubAgentsExpanded}
-                                        onToggleSubAgents={toggleSubAgents}
-                                        onReorderWorktrees={handleReorderWorktrees}
-                                        onWorktreeDragActiveChange={(active) =>
-                                          (worktreeDragActive = active)}
-                                      />
+                                      {#if roots.length === 1}
+                                        {@render localCheckout(
+                                          project,
+                                          false,
+                                          projectLinkControl,
+                                          remoteWorkspaces.length ? remoteRows : undefined,
+                                        )}
+                                      {:else}
+                                        <section
+                                          role="group"
+                                          aria-label={`Linked project ${projectDisplayName(project)}`}
+                                        >
+                                          <div class="flex items-center gap-1 px-2">
+                                            <div
+                                              data-reorderable-handle
+                                              class="flex min-w-0 flex-1 cursor-grab items-center gap-2 py-1 text-[13px]/[16px] active:cursor-grabbing"
+                                            >
+                                              <span
+                                                class="text-psx-foreground-secondary flex size-4 shrink-0 items-center justify-center"
+                                              >
+                                                <ProjectIcon dataUrl={project.icon?.dataUrl} />
+                                              </span>
+                                              <span class="truncate"
+                                                >{projectDisplayName(project)}</span
+                                              >
+                                            </div>
+                                            {@render projectLinkControl()}
+                                          </div>
+                                          <div class="border-psx-border ml-3 border-l pl-1">
+                                            {#each roots as root (root.path)}
+                                              {@render localCheckout(root, true)}
+                                            {/each}
+                                            {#if remoteWorkspaces.length}
+                                              {@render remoteRows()}
+                                            {/if}
+                                          </div>
+                                        </section>
+                                      {/if}
                                     </ReorderMotionItem>
                                   </div>
                                 </ReorderMotionItem>
@@ -2376,6 +2493,41 @@
                               </ReorderMotionItem>
                             </div>
                           {/if}
+                        {/if}
+
+                        {#if federation}
+                          {#each federation.projects.filter((project) => !project.localRootPath) as group (group.key)}
+                            <details open class="group/remote-project mb-1 rounded-[8px]">
+                              <summary
+                                class="text-psx-foreground-primary hover:bg-psx-menu-hover-background flex cursor-default list-none items-center gap-2 rounded-[8px] px-2 py-1 text-[13px]/[16px]"
+                              >
+                                <span
+                                  class="text-psx-foreground-secondary inline-flex size-4 shrink-0 items-center justify-center"
+                                >
+                                  <ProjectIcon dataUrl={group.project.icon?.dataUrl} />
+                                </span>
+                                <span class="min-w-0 truncate"
+                                  >{projectDisplayName(group.project)}</span
+                                >
+                                <Icon
+                                  name="chevron"
+                                  size={12}
+                                  class="text-psx-foreground-tertiary shrink-0 -rotate-90 group-open/remote-project:rotate-0"
+                                  aria-hidden="true"
+                                />
+                              </summary>
+                              {#if federation.projectLinks}
+                                <div class="flex justify-end px-2">
+                                  <ProjectLinkControl {group} model={federation.projectLinks} />
+                                </div>
+                              {/if}
+                              <RemoteProjectWorkspaces
+                                workspaces={group.workspaces}
+                                onNewConversation={federation.chooseWorkspace}
+                                onOpenConversation={federation.openConversation}
+                              />
+                            </details>
+                          {/each}
                         {/if}
                       </div>
                     </div>

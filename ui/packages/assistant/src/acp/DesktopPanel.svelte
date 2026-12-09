@@ -10,6 +10,10 @@
     DesktopProjectSettingsView,
     DesktopSettingsView,
     DesktopSideBar,
+    FederatedNewConversation,
+    FederatedWorkspaces,
+    LOCAL_WORKSPACE_HOST,
+    type HostedWorkspace,
     DesktopSplitsCache,
     getCurrentAssistantTerminalRepo,
     IDE_SETTINGS_SECTIONS,
@@ -25,13 +29,14 @@
     type DesktopNewTabAvailability,
     type RemoteHostsApi,
   } from "@camber/features/acp";
-  import { onDestroy, onMount, type Component } from "svelte";
+  import { onDestroy, onMount, untrack, type Component } from "svelte";
 
   import ACPAgentUpdateBanner from "./AgentUpdateBanner.svelte";
   import AssistantConfigErrorBanner from "./AssistantConfigErrorBanner.svelte";
+  import Button from "../lib/ui/AmberButton.svelte";
   import { installPinchZoomBlocker } from "../lib/utils/pinchZoom";
   import RuntimeProviders from "./RuntimeProviders.svelte";
-  import { DesktopRuntime } from "./runtime/DesktopRuntime.svelte";
+  import { DesktopRuntime, type DesktopWorkspaceTarget } from "./runtime/DesktopRuntime.svelte";
   import { CoreRuntime, type TargetProps } from "./runtime/CoreRuntime.svelte";
   import {
     DesktopNavigationHistory,
@@ -44,6 +49,7 @@
     tauriDragDropSubscriber?: TauriDragDropSubscriber;
     /** Remote host enrolment; only the local desktop window provides it. */
     remoteHosts?: RemoteHostsApi;
+    takeInitialWorkspaceTarget?: () => Promise<DesktopWorkspaceTarget | null>;
     /** Chrome and navigation handlers are mounted; agent/history work may still be pending. */
     onShellInteractive?: () => void;
     onInitialScreenSettled?: () => void;
@@ -65,6 +71,7 @@
     desktopFileViewerPanel,
     tauriDragDropSubscriber,
     remoteHosts,
+    takeInitialWorkspaceTarget,
     onShellInteractive,
     onInitialScreenSettled,
     onConversationActivityChange,
@@ -77,8 +84,72 @@
   const desktop = new DesktopRuntime(core, {
     tauriDragDropSubscriber,
     onNavigationChange: scheduleDesktopNavigationRecord,
+    onNewConversationShortcut: newConversationFromChrome,
+    takeInitialWorkspaceTarget: untrack(() => takeInitialWorkspaceTarget),
   });
   desktop.initialize();
+  const federation = $derived(
+    desktop.isDesktop && remoteHosts?.workspaces
+      ? new FederatedWorkspaces(
+          remoteHosts,
+          remoteHosts.workspaces,
+          () => core.acpProjectRepo.projects,
+        )
+      : undefined,
+  );
+  $effect(() => federation?.start());
+
+  const canChooseWorkspace = $derived(
+    !!federation?.catalogs.length && federation.projects.length > 0,
+  );
+  let workspaceChoice = $state<{ projectKey?: string; workspaceKey?: string }>();
+
+  function requestNewConversation(path?: string): boolean {
+    if (!federation || !canChooseWorkspace) return false;
+    const cwd = path ?? desktop.activeSession?.cwd;
+    const group = federation.projects.find(({ workspaces }) =>
+      workspaces.some(
+        ({ host, project }) => host.id === LOCAL_WORKSPACE_HOST && project.path === cwd,
+      ),
+    );
+    const workspace = group?.workspaces.find(
+      ({ host, project }) => host.id === LOCAL_WORKSPACE_HOST && project.path === cwd,
+    );
+    if (path && !workspace) return false;
+    workspaceChoice = { projectKey: path ? group?.key : undefined, workspaceKey: workspace?.key };
+    return true;
+  }
+
+  function chooseWorkspace(workspace: HostedWorkspace) {
+    const project = federation?.projects.find(({ workspaces }) =>
+      workspaces.some(({ key }) => key === workspace.key),
+    );
+    if (project) workspaceChoice = { projectKey: project.key, workspaceKey: workspace.key };
+  }
+
+  async function openRemoteConversation(workspace: HostedWorkspace, conversationId: string) {
+    await federation?.api.open(workspace.host.id, {
+      workspacePath: workspace.project.path,
+      conversationId,
+    });
+  }
+
+  function newConversationFromChrome() {
+    if (!requestNewConversation()) void desktop.handleNewConversation();
+  }
+
+  async function openLocalWorkspace(path: string, imported: boolean) {
+    const projectRepo = core.acpProjectRepo;
+    if (imported) await projectRepo.refresh({ showLoading: false });
+    const workspace = projectRepo.projects.find((project) => project.path === path);
+    if (workspace?.collapsed) {
+      // Keep the newly created draft visible, even when opened from the composer.
+      await projectRepo.setProjectCollapsed(path, false).catch(() => {});
+    }
+    const conversationId = await desktop.handleNewConversation(path);
+    if (!conversationId) throw new Error("Could not start a conversation on This Mac.");
+  }
+
   // Optional startup-diagnostics hooks installed by the desktop host (see
   // desktop-assistant/src/startupDiagnostics.ts) for debugging launches stuck
   // on the startup frame: the probe samples every input to the initial-screen
@@ -283,7 +354,7 @@
 
   function handleNewConversationEvent(event: Event) {
     if (!desktop.isDesktop) return;
-    void desktop.handleNewConversation();
+    newConversationFromChrome();
     event.preventDefault();
   }
 
@@ -430,6 +501,23 @@
 <svelte:window onmousemove={handleResizeMouseMove} onmouseup={handleResizeMouseUp} />
 
 <RuntimeProviders runtime={core}>
+  {#if federation && workspaceChoice}
+    <FederatedNewConversation
+      projects={federation.projects.filter(
+        (project) => !workspaceChoice?.projectKey || project.key === workspaceChoice.projectKey,
+      )}
+      remoteHosts={federation.catalogs.map(({ host, online }) => ({
+        id: host.id,
+        name: host.name,
+        online,
+      }))}
+      api={federation.api}
+      preferredWorkspace={workspaceChoice.workspaceKey}
+      onOpenLocal={openLocalWorkspace}
+      onTransferred={(id) => void federation?.refreshCatalog(id, { force: true })}
+      onClose={() => (workspaceChoice = undefined)}
+    />
+  {/if}
   <!--
     NOTE: the `desktop.isDesktop` (assistantHost === "desktop") branches below are surprising in a
     file named DesktopPanel. This panel is meant for Desktop only, but the Visual Studio extension
@@ -484,6 +572,13 @@
           onWidthChange={desktop.setDesktopSidebarWidth}
           onNewConversation={desktop.handleNewConversation}
           onNewChat={desktop.handleNewChat}
+          federation={federation && {
+            projects: federation.projects,
+            projectLinks: federation,
+            requestNewConversation,
+            chooseWorkspace,
+            openConversation: openRemoteConversation,
+          }}
           onShowSettings={desktop.showSettings}
           onShowShortcuts={desktop.showShortcuts}
           onShowVoice={desktop.showVoice}
@@ -532,7 +627,11 @@
           onDone={desktop.showChat}
         />
       {:else if desktop.view === "hosts" && desktop.isDesktop && remoteHosts}
-        <AcpHostsView api={remoteHosts} sidebarCollapsed={desktop.sidebarCollapsed} />
+        <AcpHostsView
+          api={remoteHosts}
+          sidebarCollapsed={desktop.sidebarCollapsed}
+          onProfilesChange={federation?.profilesChanged}
+        />
       {:else if desktop.view === "project-settings" && desktop.isDesktop}
         <DesktopProjectSettingsView projectPath={desktop.projectSettingsPath} />
       {:else if desktop.view === "project-settings" && desktop.projectSettingsPath}
@@ -577,6 +676,7 @@
           onBottomPanelResizeStart={desktop.startDesktopBottomPanelResize}
           onBottomPanelHeightChange={desktop.setDesktopBottomPanelHeight}
           onNewConversation={desktop.handleNewConversation}
+          onChooseConversationWorkspace={canChooseWorkspace ? requestNewConversation : undefined}
           onAddProject={desktop.handleAddProject}
           onShowAgentSettings={desktop.showAgents}
         >
@@ -609,6 +709,21 @@
     </div>
   {/if}
 </RuntimeProviders>
+
+{#if desktop.workspaceTargetError}
+  <div
+    class="fixed inset-x-4 bottom-4 z-50 mx-auto flex max-w-xl items-start gap-3 rounded-lg border border-psx-error-foreground/30 bg-psx-panel p-3 shadow-lg"
+  >
+    <div role="alert" class="min-w-0 flex-1 text-xs break-words">
+      <p class="font-medium text-psx-error-foreground">Couldn’t open the remote target</p>
+      <p>{desktop.workspaceTargetError}</p>
+      <p>Try opening it again from the main window’s project list.</p>
+    </div>
+    <Button appearance="ghost" size="small" onclick={() => (desktop.workspaceTargetError = null)}>
+      Dismiss
+    </Button>
+  </div>
+{/if}
 
 <style lang="postcss">
   :global(body.desktop-sidebar-resizing),

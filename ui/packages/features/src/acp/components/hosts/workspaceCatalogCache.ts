@@ -1,0 +1,107 @@
+import type { ACPNavConversation, ACPNavProject, ACPNavState } from "../../navTypes";
+import type { RemoteWorkspaceCatalog } from "./federatedProjects";
+
+const CACHE_KEY = "camber:federated-workspaces:v2";
+
+type CachedProject = Pick<
+  ACPNavProject,
+  | "path"
+  | "name"
+  | "nickname"
+  | "projectId"
+  | "workspaceId"
+  | "isWorktree"
+  | "parentPath"
+  | "displayOrder"
+  | "createdAt"
+>;
+
+type CachedConversation = Pick<
+  ACPNavConversation,
+  "id" | "workspacePath" | "agentServer" | "title"
+>;
+
+interface CachedCatalog {
+  projects: CachedProject[];
+  conversations: CachedConversation[];
+}
+
+export function saveWorkspaceCache(catalogs: readonly RemoteWorkspaceCatalog[]) {
+  try {
+    const entries = catalogs.flatMap(({ host, state }) =>
+      state ? [[host.id, cacheCatalog(state)]] : [],
+    );
+    localStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // Caching is optional when storage is unavailable or full.
+  }
+}
+
+export function readWorkspaceCache(): Map<string, ACPNavState> {
+  try {
+    localStorage.removeItem("camber:federated-workspaces:v1");
+    const cache = JSON.parse(localStorage.getItem(CACHE_KEY) ?? "{}") as Record<
+      string,
+      CachedCatalog
+    >;
+    return new Map(Object.entries(cache).map(([id, catalog]) => [id, restoreCatalog(catalog)]));
+  } catch {
+    return new Map();
+  }
+}
+
+function cacheCatalog(state: ACPNavState): CachedCatalog {
+  const projects = state.projects.map(
+    ({
+      path,
+      name,
+      nickname,
+      projectId,
+      workspaceId,
+      isWorktree,
+      parentPath,
+      displayOrder,
+      createdAt,
+    }) => ({
+      path,
+      name,
+      nickname,
+      projectId,
+      workspaceId,
+      isWorktree,
+      parentPath,
+      displayOrder,
+      createdAt,
+    }),
+  );
+  const visiblePaths = new Set(projects.map(({ path }) => path));
+  const conversations = state.conversations
+    .filter(
+      ({ active, archived, workspacePath }) =>
+        active && !archived && visiblePaths.has(workspacePath),
+    )
+    .map(({ id, workspacePath, agentServer, title, nickname }) => ({
+      id,
+      workspacePath,
+      agentServer,
+      title: nickname || title,
+    }));
+  return { projects, conversations };
+}
+
+function restoreCatalog(catalog: CachedCatalog): ACPNavState {
+  return {
+    projects: catalog.projects.map((project) => ({
+      ...project,
+      updatedAt: project.createdAt,
+      collapsed: false,
+    })),
+    conversations: catalog.conversations.map((conversation) => ({
+      ...conversation,
+      cwd: conversation.workspacePath,
+      workingDirectories: [],
+      active: true,
+      archived: false,
+    })),
+  };
+}

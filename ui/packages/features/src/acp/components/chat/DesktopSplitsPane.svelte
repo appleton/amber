@@ -161,6 +161,7 @@
     onBottomPanelVisibleChange?: (visible: boolean) => void;
     onBottomPanelResizeStart?: (event: MouseEvent) => void;
     onBottomPanelHeightChange?: (height: number) => void;
+    onChooseConversationWorkspace?: () => void;
     onNewConversation: (cwd?: string) => string | null | void | Promise<string | null | void>;
     onAddProject: () => Promise<void> | void;
     onShowAgentSettings: () => void;
@@ -265,6 +266,7 @@
     onBottomPanelResizeStart,
     onBottomPanelHeightChange,
     onNewConversation,
+    onChooseConversationWorkspace,
     onAddProject,
     onShowAgentSettings,
     desktopFileViewerPanel,
@@ -4332,6 +4334,7 @@
         markReadWhenVisible={isSelected}
         onActiveConversationIdChange={handleChatActiveConversationIdChange}
         {onNewConversation}
+        {onChooseConversationWorkspace}
         {onAddProject}
         {onShowAgentSettings}
       />

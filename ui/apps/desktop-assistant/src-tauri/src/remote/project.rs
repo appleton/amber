@@ -1,0 +1,204 @@
+use super::{bridge, profiles, State};
+use crate::helper::{send_helper_request, HelperJsonRpcError as Error};
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tauri::{AppHandle, Manager, WebviewWindow};
+use tokio::sync::{mpsc, Mutex as AsyncMutex};
+use uuid::Uuid;
+
+struct Connection {
+    store: String,
+    sender: mpsc::Sender<bridge::Command>,
+}
+
+type Slot = Arc<AsyncMutex<Option<Connection>>>;
+
+#[derive(Default)]
+pub(super) struct Connections(Mutex<HashMap<Uuid, Slot>>);
+
+impl Connections {
+    pub(super) fn forget(&self, id: Uuid) {
+        self.0.lock().unwrap().remove(&id);
+    }
+
+    fn ensure_current(&self, id: Uuid, slot: &Slot) -> Result<(), Error> {
+        if self
+            .0
+            .lock()
+            .unwrap()
+            .get(&id)
+            .is_some_and(|current| Arc::ptr_eq(current, slot))
+        {
+            Ok(())
+        } else {
+            Err(Error::transport("Remote profile changed during connection"))
+        }
+    }
+
+    fn slot(&self, id: Uuid) -> Slot {
+        self.0.lock().unwrap().entry(id).or_default().clone()
+    }
+}
+
+fn authorize(label: &str, method: &str) -> Result<(), Error> {
+    if label != "main" {
+        return Err(Error::transport(
+            "Project host calls require the local main window",
+        ));
+    }
+    match method {
+        "camber/acpNav/list"
+        | "camber/acpNav/workspaceRevision"
+        | "camber/acpNav/workspaceBundleBase"
+        | "camber/acpNav/exportWorkspace"
+        | "camber/acpNav/readWorkspaceBundle"
+        | "camber/acpNav/writeWorkspaceBundle"
+        | "camber/acpNav/importWorkspace"
+        | "camber/acpNav/releaseWorkspaceBundle" => Ok(()),
+        _ => Err(Error::method_not_found()),
+    }
+}
+
+#[tauri::command]
+pub async fn project_host_call(
+    window: WebviewWindow,
+    host_id: String,
+    method: String,
+    params: Value,
+) -> Result<Value, Error> {
+    authorize(window.label(), &method)?;
+    let app = window.app_handle();
+    if host_id == "local" {
+        return send_helper_request(app, &method, params).await;
+    }
+    let id = Uuid::parse_str(&host_id).map_err(|_| Error::transport("Invalid remote host ID"))?;
+    let sender = project_sender(app, id).await?;
+    tokio::time::timeout(
+        Duration::from_secs(210),
+        bridge::call(sender, method, params, false),
+    )
+    .await
+    .map_err(|_| Error::transport("Project request timed out; outcome unknown"))?
+}
+
+async fn project_sender(app: &AppHandle, id: Uuid) -> Result<mpsc::Sender<bridge::Command>, Error> {
+    let registry = app.state::<State>();
+    let slot = {
+        let _lock = registry.lifecycle.lock().await;
+        // Admit only enrolled IDs to the connection cache.
+        lookup_profile(app, id)?;
+        registry.projects.slot(id)
+    };
+    let mut cached = slot.lock().await;
+    registry.projects.ensure_current(id, &slot)?;
+    let profile = lookup_profile(app, id)?;
+    if let Some(connection) = cached.as_ref() {
+        if !connection.sender.is_closed() && profile.store_id.as_deref() == Some(&connection.store)
+        {
+            return Ok(connection.sender.clone());
+        }
+    }
+    *cached = None;
+    let (client, tunnel) = registry.connection(&profile).await?;
+    if tunnel.is_some() {
+        client.check_unauthenticated().await?;
+    }
+    let cookie = client.session(&profiles::get(&profile)?).await?;
+    let (ws, capability) = client.connect(&cookie).await?;
+    let store = capability["storeId"]
+        .as_str()
+        .ok_or_else(|| Error::transport("Missing remote store ID"))?;
+    // Enrollment or removal may have completed during the network handshake.
+    // Confirm this is still the enrolled connection before routing its first request.
+    let _lock = registry.lifecycle.lock().await;
+    registry.projects.ensure_current(id, &slot)?;
+    profiles::update(app, |profiles| {
+        let profile = profiles
+            .iter_mut()
+            .find(|profile| profile.id == id)
+            .ok_or("Remote server removed")?;
+        pin_store(&mut profile.store_id, store)
+    })?;
+    let (sender, requests) = mpsc::channel(128);
+    tauri::async_runtime::spawn(async move {
+        let _lease = tunnel;
+        bridge::run(ws, requests, Duration::from_secs(12), true).await;
+    });
+    *cached = Some(Connection {
+        store: store.to_owned(),
+        sender: sender.clone(),
+    });
+    Ok(sender)
+}
+
+fn lookup_profile(app: &AppHandle, id: Uuid) -> Result<profiles::Profile, Error> {
+    profiles::list(app)?
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or_else(|| Error::transport("Unknown remote server"))
+}
+
+fn pin_store(previous: &mut Option<String>, store: &str) -> Result<(), String> {
+    match previous {
+        Some(id) if id != store => Err("Remote store changed. Open the host to reconnect.".into()),
+        Some(_) => Ok(()),
+        None => {
+            *previous = Some(store.to_owned());
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pin_store_and_fence_forgotten_connections() {
+        let mut pinned = None;
+        pin_store(&mut pinned, "first").unwrap();
+        pin_store(&mut pinned, "first").unwrap();
+        assert!(pin_store(&mut pinned, "replacement").is_err());
+        assert_eq!(pinned.as_deref(), Some("first"));
+
+        let id = Uuid::new_v4();
+        let registry = Connections::default();
+        let previous = registry.slot(id);
+        registry.forget(id);
+        let current = registry.slot(id);
+        assert!(registry.ensure_current(id, &previous).is_err());
+        registry.ensure_current(id, &current).unwrap();
+    }
+
+    #[test]
+    fn only_main_can_route_specific_project_methods() {
+        for method in [
+            "list",
+            "workspaceRevision",
+            "workspaceBundleBase",
+            "exportWorkspace",
+            "readWorkspaceBundle",
+            "writeWorkspaceBundle",
+            "importWorkspace",
+            "releaseWorkspaceBundle",
+        ] {
+            let method = format!("camber/acpNav/{method}");
+            assert!(authorize("main", &method).is_ok());
+            for label in ["remote-abc-1", "licenses", "changelog", "main-2"] {
+                assert!(authorize(label, &method).is_err());
+            }
+        }
+        for method in [
+            "camber/jsonrpc/request",
+            "camber/acpNav/listAgentServers",
+            "list",
+            "camber/acpNav/importWorkspace/",
+        ] {
+            assert!(authorize("main", method).is_err());
+        }
+    }
+}

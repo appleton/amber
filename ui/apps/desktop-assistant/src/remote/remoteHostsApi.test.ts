@@ -42,3 +42,137 @@ describe("desktop SSH setup API", () => {
     expect(receive).toHaveBeenCalledOnce();
   });
 });
+
+const workspaces = tauriRemoteHostsApi.workspaces!;
+const checkout = { path: "/src", projectId: "project", workspaceId: "checkout" };
+const descriptor = { projectId: "project", commit: "b".repeat(40), projectName: "Amber", size: 3 };
+const requestId = "de7367fe-11b9-4307-baef-7a299f9d7823";
+
+describe("host project transfers", () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it("reads the source checkout's Git revision", async () => {
+    const revision = { branch: "main", commit: "a".repeat(40) };
+    vi.mocked(invoke).mockResolvedValueOnce(revision);
+    await expect(workspaces.revision?.("remote", checkout.workspaceId)).resolves.toEqual(revision);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("project_host_call", {
+      hostId: "remote",
+      method: "camber/acpNav/workspaceRevision",
+      params: { workspaceId: checkout.workspaceId },
+    });
+  });
+
+  it.each([
+    ["local", "remote"],
+    ["remote", "local"],
+  ])("copies committed Git data from %s to %s", async (sourceHostId, destinationHostId) => {
+    const rpc = vi.mocked(invoke);
+    rpc
+      .mockResolvedValueOnce({ projects: [checkout] })
+      .mockResolvedValueOnce({ commit: "a" })
+      .mockResolvedValueOnce(descriptor)
+      .mockResolvedValueOnce({ data: "YWJj" })
+      .mockResolvedValueOnce({ nextOffset: 3 })
+      .mockResolvedValueOnce({ path: "/worktrees/amber" });
+
+    await expect(
+      workspaces.transfer({
+        sourceHostId,
+        destinationHostId,
+        sourcePath: checkout.path,
+        expectedCommit: descriptor.commit,
+        requestId,
+      }),
+    ).resolves.toEqual({ workspacePath: "/worktrees/amber" });
+
+    expect(rpc.mock.calls.map(([, args]) => args)).toEqual([
+      { hostId: sourceHostId, method: "camber/acpNav/list", params: {} },
+      {
+        hostId: destinationHostId,
+        method: "camber/acpNav/workspaceBundleBase",
+        params: { projectId: "project" },
+      },
+      {
+        hostId: sourceHostId,
+        method: "camber/acpNav/exportWorkspace",
+        params: {
+          requestId,
+          workspaceId: "checkout",
+          baseCommit: "a",
+          expectedCommit: descriptor.commit,
+        },
+      },
+      {
+        hostId: sourceHostId,
+        method: "camber/acpNav/readWorkspaceBundle",
+        params: { requestId, offset: 0 },
+      },
+      {
+        hostId: destinationHostId,
+        method: "camber/acpNav/writeWorkspaceBundle",
+        params: { requestId, offset: 0, data: "YWJj" },
+      },
+      {
+        hostId: destinationHostId,
+        method: "camber/acpNav/importWorkspace",
+        params: { requestId, ...descriptor },
+      },
+      ...[sourceHostId, destinationHostId].map((hostId) => ({
+        hostId,
+        method: "camber/acpNav/releaseWorkspaceBundle",
+        params: { requestId },
+      })),
+    ]);
+  });
+
+  it("stops before copying when the exported commit differs from the preview", async () => {
+    vi.mocked(invoke)
+      .mockResolvedValueOnce({ projects: [checkout] })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce(descriptor);
+
+    await expect(
+      workspaces.transfer({
+        sourceHostId: "local",
+        destinationHostId: "remote",
+        sourcePath: checkout.path,
+        expectedCommit: "a".repeat(40),
+        requestId,
+      }),
+    ).rejects.toThrow("The exported commit differs from the source revision shown.");
+    expect(invoke).toHaveBeenCalledTimes(3);
+  });
+
+  it("uses a selected workspace ID even if another checkout has since taken its path", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({ projects: [checkout] });
+    await expect(
+      workspaces.transfer({
+        sourceHostId: "remote",
+        destinationHostId: "local",
+        sourcePath: checkout.path,
+        sourceWorkspaceId: "previous-checkout",
+        requestId,
+      }),
+    ).rejects.toThrow("Refresh the project list");
+    expect(invoke).toHaveBeenCalledOnce();
+  });
+
+  it("uses the destination's existing commit without transferring bytes", async () => {
+    vi.mocked(invoke)
+      .mockResolvedValueOnce({ projects: [checkout] })
+      .mockResolvedValueOnce({ commit: descriptor.commit })
+      .mockResolvedValueOnce({ ...descriptor, size: 0 })
+      .mockResolvedValueOnce({ path: "/existing/worktrees/new" });
+    await expect(
+      workspaces.transfer({
+        sourceHostId: "local",
+        destinationHostId: "remote",
+        sourcePath: checkout.path,
+        requestId,
+      }),
+    ).resolves.toEqual({ workspacePath: "/existing/worktrees/new" });
+    expect(vi.mocked(invoke).mock.calls[3][1]).toMatchObject({
+      method: "camber/acpNav/importWorkspace",
+    });
+  });
+});

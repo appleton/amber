@@ -4,6 +4,7 @@ import {
   acpWorkspaceFolders,
   appState,
   createACPChatWorkingDirectory,
+  extractErrorMessage,
   getACPGithubRepo,
   getACPWorktreeRepo,
   newConversationID,
@@ -15,7 +16,7 @@ import {
   type DesktopOpenerInfo,
 } from "@camber/features/acp";
 import { auditUnwiredCommands } from "@camber/features/keybindings";
-import { onMount } from "svelte";
+import { onDestroy, onMount } from "svelte";
 import { get } from "svelte/store";
 
 import { SET_CURRENT_CONVERSATION_EVENT } from "../../lib/rpc/server";
@@ -48,6 +49,12 @@ const DESKTOP_CONVERSATION_PANEL_STATE_STORAGE_KEY = "camber.desktop.conversatio
 interface DesktopConversationPanelState {
   rightSidebarVisible: boolean;
   bottomPanelVisible: boolean;
+}
+
+export interface DesktopWorkspaceTarget {
+  workspacePath: string;
+  conversationId?: string;
+  newChat?: boolean;
 }
 
 const DEFAULT_CONVERSATION_PANEL_STATE: DesktopConversationPanelState = {
@@ -87,7 +94,12 @@ export class DesktopRuntime {
   #githubRepo?: ACPGithubRepository;
   #lastFocusedConversationId: string | null = null;
   #onNavigationChange?: () => void;
+  #onNewConversationShortcut?: () => void;
   #newConversationGeneration = 0;
+  #takeInitialWorkspaceTarget?: () => Promise<DesktopWorkspaceTarget | null>;
+  #openingInitialWorkspace = $state(false);
+  #initialWorkspacePath?: string;
+  workspaceTargetError = $state<string | null>(null);
 
   #activeSession = $derived.by(() =>
     this.#core.acpRepo.getSessionByConversationId(this.#core.activeConversationId),
@@ -194,14 +206,23 @@ export class DesktopRuntime {
     {
       tauriDragDropSubscriber,
       onNavigationChange,
+      onNewConversationShortcut,
+      takeInitialWorkspaceTarget,
     }: {
       tauriDragDropSubscriber?: TauriDragDropSubscriber;
       onNavigationChange?: () => void;
+      onNewConversationShortcut?: () => void;
+      takeInitialWorkspaceTarget?: () => Promise<DesktopWorkspaceTarget | null>;
     } = {},
   ) {
     this.#core = core;
     this.#tauriDragDropSubscriber = tauriDragDropSubscriber;
     this.#onNavigationChange = onNavigationChange;
+    this.#onNewConversationShortcut = onNewConversationShortcut;
+    if (this.#appStateSnapshot.environment.isRemote && takeInitialWorkspaceTarget) {
+      this.#takeInitialWorkspaceTarget = takeInitialWorkspaceTarget;
+      this.#openingInitialWorkspace = true;
+    }
 
     // Auto-create an empty pending session only while the chat view is actually showing an idle,
     // resolvable conversation: on chat (not settings/agents), not pointing at a not-yet-loaded id,
@@ -210,6 +231,7 @@ export class DesktopRuntime {
     this.#bootstrap = new PendingSessionBootstrap(core, {
       prepareWhileConfigLoading: true,
       enabled: () =>
+        !this.#openingInitialWorkspace &&
         this.#viewState.view === "chat" &&
         !(this.#core.activeConversationId !== null && this.#activeSession === null) &&
         !this.#shouldWaitForInitialProject &&
@@ -223,6 +245,7 @@ export class DesktopRuntime {
 
   // Registers every effect/onMount this controller owns. Must be called during component init.
   initialize() {
+    this.#initializeWorkspaceTarget();
     this.#bootstrap.initialize();
 
     // With no projects, land the user directly in a ready-to-type chat instead of a "get started"
@@ -232,6 +255,7 @@ export class DesktopRuntime {
     // is later deselected/archived, #activeSession stops being a chat and a fresh one is seeded.
     $effect(() => {
       if (
+        this.#openingInitialWorkspace ||
         !this.#hasNoProjectsOnDesktop ||
         this.#viewState.view !== "chat" ||
         this.#creatingLaunchChat ||
@@ -282,7 +306,10 @@ export class DesktopRuntime {
         "toggleBottomPanel",
       ] as const;
       const disposers = [
-        keybindings.register("newConversation", () => void this.handleNewConversation()),
+        keybindings.register("newConversation", () => {
+          if (this.#onNewConversationShortcut) this.#onNewConversationShortcut();
+          else void this.handleNewConversation();
+        }),
         keybindings.register("searchConversations", () => {
           window.dispatchEvent(new CustomEvent(DESKTOP_OPEN_CONVERSATION_SEARCH_EVENT));
         }),
@@ -460,6 +487,7 @@ export class DesktopRuntime {
     const statuses = [projectStatus, conversationStatus, agentServersStatus];
 
     if (statuses.some((status) => status === "failure")) return true;
+    if (this.#openingInitialWorkspace) return false;
     if (statuses.some((status) => status !== "success")) return false;
     if (this.#core.acpProjectRepo.projects.length === 0) return true;
     if (this.#bootstrap.sessionError()) return true;
@@ -775,6 +803,77 @@ export class DesktopRuntime {
     this.handleActiveConversationIdChange(conversationId);
   };
 
+  #initializeWorkspaceTarget() {
+    const takeTarget = this.#takeInitialWorkspaceTarget;
+    if (!takeTarget) return;
+    const isCurrent = this.#captureNewConversationRequest();
+    let started = false;
+    let destroyed = false;
+    onDestroy(() => (destroyed = true));
+    $effect(() => {
+      if (started) return;
+      const projects = this.#core.acpProjectRepo.refreshState.status;
+      const conversations = this.#core.acpConversationRepo.refreshState.status;
+      if (projects === "failure" || conversations === "failure") {
+        started = true;
+        this.#openingInitialWorkspace = false;
+        return;
+      }
+      if (projects !== "success" || conversations !== "success") return;
+      started = true;
+      void takeTarget()
+        .then(async (target) => {
+          if (target && !destroyed && isCurrent()) await this.#openInitialWorkspace(target);
+        })
+        .catch((error) => {
+          if (!destroyed) {
+            this.workspaceTargetError = extractErrorMessage(error, "The remote request failed.");
+          }
+        })
+        .finally(() => {
+          this.#openingInitialWorkspace = false;
+        });
+    });
+  }
+
+  async #openInitialWorkspace({ workspacePath, conversationId, newChat }: DesktopWorkspaceTarget) {
+    const repo = this.#core.acpProjectRepo;
+    const workspace = repo.projects.find(({ path }) => path === workspacePath);
+    if (!workspace) {
+      throw new Error("The requested workspace is no longer registered on this host.");
+    }
+    if (conversationId) {
+      const conversation = this.#core.acpConversationRepo.sessions.find(
+        ({ id }) => id === conversationId,
+      );
+      if (conversation?.workspacePath !== workspacePath) {
+        throw new Error("The requested conversation is no longer in this workspace.");
+      }
+      this.openConversation(conversationId);
+    } else if (newChat) {
+      if (!(await this.handleNewConversation(workspacePath))) {
+        throw new Error("A new chat could not be started in this workspace.");
+      }
+    } else {
+      this.#initialWorkspacePath = workspacePath;
+      this.expandSidebar();
+    }
+
+    void this.#revealWorkspace(workspace.parentPath, workspace.path);
+  }
+
+  async #revealWorkspace(parentPath: string | undefined, workspacePath: string) {
+    const repo = this.#core.acpProjectRepo;
+    // A worktree can be hidden by its own disclosure or by its parent's.
+    for (const path of [parentPath, workspacePath]) {
+      if (path && repo.projects.find((project) => project.path === path)?.collapsed) {
+        await repo.setProjectCollapsed(path, false).catch((error) => {
+          console.error("Could not expand remote workspace", error);
+        });
+      }
+    }
+  }
+
   // Switch to the next conversation flagged unread (forward-scan with wrap-around;
   // see findNextUnreadConversation). No-op when nothing is unread.
   handleNextUnreadConversation = () => {
@@ -849,10 +948,13 @@ export class DesktopRuntime {
   }
 
   #defaultConversationCwd(): string {
+    const initialWorkspace = this.#core.acpProjectRepo.projects.find(
+      ({ path }) => path === this.#initialWorkspacePath,
+    );
     return defaultDesktopConversationCwd({
       appState: this.#appStateSnapshot,
       isDesktop: this.#isDesktop,
-      firstProject: this.#firstProject,
+      firstProject: initialWorkspace ?? this.#firstProject,
     });
   }
 

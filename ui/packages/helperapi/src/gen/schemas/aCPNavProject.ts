@@ -19,8 +19,10 @@ export interface ACPNavProject {
   nickname?: string;
   parentPath?: string;
   path: string;
+  projectId?: string;
   setupScript?: string;
   teardownScript?: string;
   updatedAt: string;
   userPrompt?: string;
+  workspaceId?: string;
 }

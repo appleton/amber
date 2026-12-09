@@ -198,6 +198,8 @@ pub fn run() {
                 remote::ssh_setup::start_remote_host_setup,
                 remote::ssh_setup::cancel_remote_host_setup,
                 remote::open_remote_server,
+                remote::project::project_host_call,
+                remote::take_remote_workspace_target,
                 remote::remove_remote_server,
                 remote::update_remote_server,
                 remote::remote_home_directory,

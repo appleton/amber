@@ -1,5 +1,7 @@
 import type { IconName } from "@camber/components/icon";
 
+import type { ACPNavState } from "../../navTypes";
+
 export type RemoteHostTransport = "tailscale" | "ssh";
 
 // Remote hosts are enrolled camber-helper instances on other machines. The
@@ -94,7 +96,32 @@ export interface RemoteHostSetupApi {
   subscribe(listener: (event: RemoteHostSetupEvent) => void): () => void;
 }
 
+export interface RemoteWorkspaceTarget {
+  workspacePath: string;
+  conversationId?: string;
+  newChat?: boolean;
+}
+
+export interface RemoteWorkspaceTransfer {
+  sourceHostId: string;
+  sourcePath: string;
+  sourceWorkspaceId?: string;
+  expectedCommit?: string;
+  destinationHostId: string;
+  /** Existing linked project on the destination host to reuse during import. */
+  destinationProjectId?: string;
+  requestId: string;
+}
+
+export interface RemoteWorkspacesApi {
+  list(hostId: string): Promise<ACPNavState>;
+  revision?(hostId: string, workspaceId: string): Promise<{ branch?: string; commit: string }>;
+  transfer(input: RemoteWorkspaceTransfer): Promise<{ workspacePath: string }>;
+  open(hostId: string, target: RemoteWorkspaceTarget): Promise<void>;
+}
+
 export interface RemoteHostsApi {
+  workspaces?: RemoteWorkspacesApi;
   list(): Promise<RemoteHost[]>;
   /** Opens a window connected to the host. */
   open(id: string): Promise<void>;

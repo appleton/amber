@@ -3,6 +3,7 @@ mod client;
 pub mod export;
 pub mod imports;
 mod profiles;
+pub(crate) mod project;
 pub(crate) mod ssh_setup;
 mod tunnel;
 
@@ -34,6 +35,7 @@ pub struct State {
     windows: Mutex<HashMap<String, RegisteredWindow>>,
     lifecycle: AsyncMutex<()>,
     tunnels: Tunnels,
+    projects: project::Connections,
 }
 struct RegisteredWindow {
     state: Arc<AsyncMutex<Window>>,
@@ -48,20 +50,29 @@ struct Window {
     revoked: bool,
     store_change_pending: bool,
     drops: imports::DropSelection,
+    target: Option<WorkspaceTarget>,
 }
 
 fn bound(window: &WebviewWindow) -> Result<Arc<AsyncMutex<Window>>, String> {
-    window
-        .state::<State>()
-        .windows
-        .lock()
-        .unwrap()
-        .get(window.label())
-        .map(|entry| entry.state.clone())
-        .ok_or_else(|| "Remote window has expired".into())
+    window.state::<State>().bound(window.label())
 }
 
 impl State {
+    fn bound(&self, label: &str) -> Result<Arc<AsyncMutex<Window>>, String> {
+        self.windows
+            .lock()
+            .unwrap()
+            .get(label)
+            .map(|entry| entry.state.clone())
+            .ok_or_else(|| "Remote window has expired".into())
+    }
+
+    async fn take_target(&self, label: &str) -> Result<Option<WorkspaceTarget>, String> {
+        let window = self.bound(label)?;
+        let mut state = window.lock().await;
+        Ok(state.target.take())
+    }
+
     async fn connection(
         &self,
         profile: &Profile,
@@ -191,6 +202,7 @@ async fn enroll_profile(
         }
         return Err(error);
     }
+    registry.projects.forget(profile.id);
     Ok((profile, already_paired))
 }
 
@@ -250,6 +262,7 @@ pub async fn remove_remote_server(app: AppHandle, id: Uuid) -> Result<(), String
         profiles.remove(index);
         Ok(())
     })?;
+    registry.projects.forget(id);
     let prefix = format!("remote-{id}-");
     registry
         .windows
@@ -332,8 +345,48 @@ pub fn retry_store_cleanup(app: &AppHandle) {
     });
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceTarget {
+    workspace_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conversation_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    new_chat: Option<bool>,
+}
+
+impl WorkspaceTarget {
+    fn validate(&self) -> Result<(), String> {
+        if !std::path::Path::new(&self.workspace_path).is_absolute()
+            || self.workspace_path.contains('\0')
+        {
+            return Err("Expected an absolute workspace path on the remote host".into());
+        }
+        if let Some(id) = &self.conversation_id {
+            if id.is_empty() || self.new_chat == Some(true) {
+                return Err("Invalid remote conversation target".into());
+            }
+        }
+        Ok(())
+    }
+}
+
 #[tauri::command]
-pub async fn open_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> {
+pub async fn take_remote_workspace_target(
+    window: WebviewWindow,
+) -> Result<Option<WorkspaceTarget>, String> {
+    window.state::<State>().take_target(window.label()).await
+}
+
+#[tauri::command]
+pub async fn open_remote_server(
+    app: AppHandle,
+    id: Uuid,
+    target: Option<WorkspaceTarget>,
+) -> Result<(), String> {
+    if let Some(target) = &target {
+        target.validate()?;
+    }
     #[cfg(target_os = "macos")]
     if !objc2::available!(macos = 14.0) {
         return Err("Remote windows require macOS 14 for separate website data stores".into());
@@ -385,16 +438,12 @@ pub async fn open_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> 
         .on_navigation(move |url| crate::navigation::is_allowed_navigation(url, dev_url.as_ref()))
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
     let drops = imports::DropSelection::default();
-    let state = Arc::new(AsyncMutex::new(Window {
-        drops: drops.clone(),
+    let state = Arc::new(AsyncMutex::new(Window::new(
         profile,
         client,
-        cookie: None,
-        bridge: None,
-        failures: 0,
-        revoked: false,
-        store_change_pending: false,
-    }));
+        drops.clone(),
+        target,
+    )));
     registry.windows.lock().unwrap().insert(
         label.clone(),
         RegisteredWindow {
@@ -423,6 +472,25 @@ pub async fn open_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> 
 }
 
 impl Window {
+    fn new(
+        profile: Profile,
+        client: ClientOrigin,
+        drops: imports::DropSelection,
+        target: Option<WorkspaceTarget>,
+    ) -> Self {
+        Self {
+            profile,
+            client,
+            drops,
+            target,
+            cookie: None,
+            bridge: None,
+            failures: 0,
+            revoked: false,
+            store_change_pending: false,
+        }
+    }
+
     async fn cookie(&mut self) -> Result<String, String> {
         if let Some(cookie) = &self.cookie {
             return Ok(cookie.clone());
@@ -546,6 +614,9 @@ pub async fn attach(
         .store_id
         .as_deref()
         .is_some_and(|id| cap["storeId"] != id);
+    if state.store_change_pending {
+        state.target = None;
+    }
     state.failures = 0;
     let _ = window.set_title(&format!("Amber — {name} (connected)"));
     let bridge = Bridge::start(window, name, ws, cap);
@@ -630,6 +701,7 @@ pub fn allowed_command(cmd: &str) -> bool {
             | "read_clipboard_file_contents"
             | "take_dropped_file_contents"
             | "remote_home_directory"
+            | "take_remote_workspace_target"
             | "cancel_clickable_notification"
             | "send_clickable_notification"
             | "show_confirm_dialog"
@@ -674,6 +746,7 @@ mod command_tests {
     fn remote_commands_require_explicit_access() {
         for cmd in [
             "future_command",
+            "project_host_call",
             "helper_logs",
             "list_remote_servers",
             "enroll_remote_server",
@@ -690,12 +763,69 @@ mod command_tests {
         ] {
             assert!(!super::allowed_command(cmd));
         }
+        assert!(super::allowed_command("take_remote_workspace_target"));
         assert!(super::allowed_command("helper_jsonrpc"));
         assert!(super::allowed_command("select_project_icon_file"));
         assert!(super::allowed_command("prompt_save_file"));
         assert!(super::allowed_command("complete_desktop_window_close"));
         assert!(super::allowed_command("register_desktop_exit_handler"));
         assert!(super::allowed_command("respond_to_desktop_exit"));
+    }
+
+    #[tokio::test]
+    async fn launch_targets_are_one_time_and_bound_to_individual_windows() {
+        use super::*;
+        let registry = State::default();
+        let profile: Profile = serde_json::from_value(json!({
+            "id": Uuid::new_v4(), "name": "test", "url": "https://localhost",
+        }))
+        .unwrap();
+        for (label, target) in [
+            (
+                "remote-test-1",
+                json!({"workspacePath":"/test/one","conversationId":"chat"}),
+            ),
+            (
+                "remote-test-2",
+                json!({"workspacePath":"/test/two","newChat":true}),
+            ),
+            ("remote-test-3", Value::Null),
+        ] {
+            let window = Window::new(
+                profile.clone(),
+                ClientOrigin::new(&profile.url, None).unwrap(),
+                imports::DropSelection::default(),
+                serde_json::from_value(target).unwrap(),
+            );
+            registry.windows.lock().unwrap().insert(
+                label.into(),
+                RegisteredWindow {
+                    state: Arc::new(AsyncMutex::new(window)),
+                    _tunnel: None,
+                },
+            );
+        }
+        assert!(registry.take_target("main").await.is_err());
+        assert!(registry
+            .take_target("remote-test-3")
+            .await
+            .unwrap()
+            .is_none());
+        for (label, expected) in [
+            (
+                "remote-test-2",
+                json!({"workspacePath":"/test/two","newChat":true}),
+            ),
+            (
+                "remote-test-1",
+                json!({"workspacePath":"/test/one","conversationId":"chat"}),
+            ),
+        ] {
+            let target = registry.take_target(label).await.unwrap().unwrap();
+            target.validate().unwrap();
+            assert_eq!(serde_json::to_value(target).unwrap(), expected);
+            assert!(registry.take_target(label).await.unwrap().is_none());
+        }
     }
 
     #[test]

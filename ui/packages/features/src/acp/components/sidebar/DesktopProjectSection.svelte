@@ -27,6 +27,7 @@
   import ReorderMotionItem from "./ReorderMotionItem.svelte";
   import { cubicIn } from "svelte/easing";
   import { fly } from "svelte/transition";
+  import type { Snippet } from "svelte";
   import type { Attachment } from "svelte/attachments";
   import { rowExitAnimation } from "./rowExitAnimation.svelte";
   import { rowExitDurationMs } from "./rowExitTransition";
@@ -47,6 +48,10 @@
     isSessionGroupExpanded: (workspacePath: string) => boolean;
     onToggleProjectCollapsed: (project: ACPNavProject) => void;
     onToggleSessionsExpanded: (workspacePath: string) => void;
+    onNewConversation?: (path: string, event: MouseEvent) => void;
+    remoteWorkspaces?: Snippet;
+    projectLinkControl?: Snippet;
+    nestedCheckout?: boolean;
     onAddWorktree: (project: { path: string }) => void | Promise<void>;
     onOpenWorkspace: (path: string) => void | Promise<void>;
     onRemoveWorktree: (path: string) => void | Promise<void>;
@@ -85,6 +90,10 @@
     isSessionGroupExpanded,
     onToggleProjectCollapsed,
     onToggleSessionsExpanded,
+    onNewConversation = (path, event) => void sidebar.newConversation(path, event),
+    remoteWorkspaces,
+    projectLinkControl,
+    nestedCheckout = false,
     onAddWorktree,
     onOpenWorkspace,
     onRemoveWorktree,
@@ -138,11 +147,15 @@
   let showEmptyProjectConversations = $derived(
     searchQuery.trim() === "" &&
       projectContentVisible &&
+      !remoteWorkspaces &&
       projectSessions.length === 0 &&
       worktrees.length === 0,
   );
   let hasProjectContent = $derived(
-    projectSessions.length !== 0 || worktrees.length !== 0 || showEmptyProjectConversations,
+    !!remoteWorkspaces ||
+      projectSessions.length !== 0 ||
+      worktrees.length !== 0 ||
+      showEmptyProjectConversations,
   );
 
   let projectName = $derived(project.nickname || project.name);
@@ -196,7 +209,11 @@
   }
 </script>
 
-<section role="group" aria-label={projectName} class="group/project rounded-[8px]">
+<section
+  role="group"
+  aria-label={nestedCheckout ? `${projectName} · ${project.path}` : projectName}
+  class="group/project rounded-[8px]"
+>
   <div
     class={[
       "group/projhead flex items-center rounded-[8px] pl-2 pt-1",
@@ -247,9 +264,10 @@
     {:else}
       <button
         type="button"
-        data-reorderable-handle
+        data-reorderable-handle={nestedCheckout ? undefined : ""}
         class={[
-          "text-psx-foreground-primary outline-hidden focus-visible:outline-psx-focus flex min-w-0 flex-1 cursor-grab items-center gap-2 rounded-[8px] px-0 py-1 text-left focus-visible:outline-2 active:cursor-grabbing",
+          "text-psx-foreground-primary outline-hidden focus-visible:outline-psx-focus flex min-w-0 flex-1 items-center gap-2 rounded-[8px] px-0 py-1 text-left focus-visible:outline-2",
+          nestedCheckout ? "cursor-default" : "cursor-grab active:cursor-grabbing",
         ]}
         aria-label={projectCollapsed ? `Expand ${projectName}` : `Collapse ${projectName}`}
         aria-expanded={projectContentVisible}
@@ -260,7 +278,16 @@
         }}
       >
         {@render projectIcon()}
-        <span class="min-w-0 truncate text-[13px]/[16px]">{projectName}</span>
+        {#if nestedCheckout}
+          <span class="flex min-w-0 flex-col">
+            <span class="truncate text-[13px]/[16px]">{projectName}</span>
+            <span class="text-psx-foreground-secondary truncate text-xs" title={project.path}>
+              {project.path}
+            </span>
+          </span>
+        {:else}
+          <span class="min-w-0 truncate text-[13px]/[16px]">{projectName}</span>
+        {/if}
         <span
           class={[
             "text-psx-foreground-tertiary inline-flex size-3.5 shrink-0 items-center justify-center transition-transform",
@@ -283,6 +310,8 @@
         </Badge>
       {/if}
 
+      {@render projectLinkControl?.()}
+
       <button
         type="button"
         class={[
@@ -292,7 +321,7 @@
         aria-label={`New conversation in ${projectName}`}
         title={withShortcut("New conversation", "newConversation")}
         disabled={sidebar.isLoading}
-        onclick={(event) => sidebar.newConversation(project.path, event)}
+        onclick={(event) => onNewConversation(project.path, event)}
         oncontextmenu={suppressContextMenu}
       >
         <Icon name="new" size={14} />
@@ -616,7 +645,7 @@
                         aria-label={`New conversation in ${worktreeName}`}
                         title="New Conversation"
                         disabled={sidebar.isLoading || worktreeBlocked}
-                        onclick={(event) => sidebar.newConversation(worktree.path, event)}
+                        onclick={(event) => onNewConversation(worktree.path, event)}
                         oncontextmenu={suppressContextMenu}
                       >
                         <Icon name="new" size={14} />
@@ -699,6 +728,8 @@
             {/each}
           </div>
         </div>
+
+        {@render remoteWorkspaces?.()}
 
         {#if worktreeReorderMotion.preview}
           {@const preview = worktreeReorderMotion.preview}

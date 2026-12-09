@@ -91,6 +91,7 @@
   interface Props {
     /** Affordances the host surface supplies around the pane; see ChatPaneChrome. */
     chrome?: ChatPaneChrome;
+    onChooseConversationWorkspace?: () => void;
     onNewConversation: (cwd?: string) => string | null | void | Promise<string | null | void>;
     onAddProject: () => Promise<void> | void;
     onShowAgentSettings: () => void;
@@ -111,6 +112,7 @@
   let {
     chrome,
     onNewConversation,
+    onChooseConversationWorkspace,
     onAddProject,
     onShowAgentSettings,
     editorSurface = false,
@@ -2085,6 +2087,16 @@
                     <AcpPromptConfigControls underlineLabel placement="bottom" />
                   </div>
                 </div>
+              {/if}
+              {#if onChooseConversationWorkspace}
+                <button
+                  type="button"
+                  class="text-psx-foreground-secondary hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus mx-auto flex cursor-default items-center gap-1.5 rounded-md px-2 py-1 text-sm focus-visible:outline-2"
+                  onclick={onChooseConversationWorkspace}
+                >
+                  <Icon name="globe" size={14} />
+                  Choose workspace and host…
+                </button>
               {/if}
               {#if showLaunchChatActions}
                 <div class="mx-auto flex w-full max-w-lg flex-row items-stretch gap-3">

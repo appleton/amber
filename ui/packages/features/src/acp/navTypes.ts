@@ -57,6 +57,8 @@ export type WorktreeBusyKind = "creating" | "running_setup" | "tearing_down" | "
 
 export interface ACPNavProject {
   path: string;
+  projectId?: string;
+  workspaceId?: string;
   name: string;
   nickname?: string;
   isWorktree: boolean;

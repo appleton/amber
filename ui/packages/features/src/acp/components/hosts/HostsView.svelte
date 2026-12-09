@@ -29,11 +29,12 @@
   // host over SSH. File > Open Remote Server… opens this page.
   interface Props {
     api: RemoteHostsApi;
+    onProfilesChange?: (forgottenId?: string) => void;
     // Drives the panel frame's traffic-light spacer while the sidebar is collapsed.
     sidebarCollapsed?: boolean;
   }
 
-  let { api, sidebarCollapsed = false }: Props = $props();
+  let { api, onProfilesChange, sidebarCollapsed = false }: Props = $props();
 
   // Name edits save once typing pauses; picker changes save immediately.
   const NAME_SAVE_DELAY_MS = 500;
@@ -127,6 +128,7 @@
     const queued = (saveQueues.get(id) ?? Promise.resolve()).then(async () => {
       try {
         await api.update(id, settings);
+        onProfilesChange?.();
         if (saveErrors[id]) {
           const rest = { ...saveErrors };
           delete rest[id];
@@ -154,6 +156,7 @@
     cancelPendingSave(id);
     await saveQueues.get(id);
     await api.forget(id);
+    onProfilesChange?.(id);
     hosts = hosts.filter((host) => host.id !== id);
     if (editingHostId === id) editingHostId = undefined;
     baselines.delete(id);
@@ -321,7 +324,10 @@
       onCustomise={(id, settings) => api.update(id, settings)}
       setup={api.setup}
       onClose={requestCloseAdding}
-      onReady={reload}
+      onReady={() => {
+        void reload();
+        onProfilesChange?.();
+      }}
       onOpen={(host) => api.open(host.id)}
     />
   </HostDialog>

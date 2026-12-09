@@ -860,6 +860,9 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       desktopFileViewerPanel: DesktopFileViewerPanel,
       tauriDragDropSubscriber: isRemote ? remoteDragDropSubscriber : tauriDragDropSubscriber,
       remoteHosts: isRemote ? undefined : tauriRemoteHostsApi,
+      takeInitialWorkspaceTarget: isRemote
+        ? () => invoke("take_remote_workspace_target")
+        : undefined,
       onShellInteractive,
       onInitialScreenSettled,
       onACPDebugReady,
