@@ -495,9 +495,9 @@
           {/if}
         </div>
         <p class="text-psx-foreground-secondary leading-4.5 mt-2 text-sm">
-          Amber uses this local ACP agent to talk with Poolside models and unlock
-          agent-specific features such as secret management. The agent is installed and updated
-          separately from the desktop app and separately from any <code>pool</code> CLI on this machine.
+          Amber uses this local ACP agent to talk with Poolside models and unlock agent-specific
+          features such as secret management. The agent is installed and updated separately from the
+          desktop app and separately from any <code>pool</code> CLI on this machine.
         </p>
         {@render likelyRequirements(["Poolside account, OpenRouter, or local model endpoint"])}
         {#if camberUpdate}

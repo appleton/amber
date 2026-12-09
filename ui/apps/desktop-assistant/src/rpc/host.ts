@@ -1451,7 +1451,9 @@ export async function setDesktopWindowVibrancy(windowVibrancy: boolean): Promise
   return await invoke("set_desktop_window_vibrancy", { windowVibrancy });
 }
 
-export async function setDesktopAppIconVariant(appIconVariant: AppIconVariant): Promise<DesktopSettings> {
+export async function setDesktopAppIconVariant(
+  appIconVariant: AppIconVariant,
+): Promise<DesktopSettings> {
   return await invoke("set_desktop_app_icon_variant", { appIconVariant });
 }
 

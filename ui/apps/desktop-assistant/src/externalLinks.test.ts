@@ -39,9 +39,7 @@ describe("desktop external links", () => {
   it("supports middle-click without handling right-clicks", () => {
     cleanup = installExternalLinkHandler(openExternal);
     expect(click("https://github.com/appleton/amber/", "auxclick", 1).defaultPrevented).toBe(true);
-    expect(click("https://github.com/appleton/amber/", "auxclick", 2).defaultPrevented).toBe(
-      false,
-    );
+    expect(click("https://github.com/appleton/amber/", "auxclick", 2).defaultPrevented).toBe(false);
     expect(openExternal).toHaveBeenCalledTimes(1);
   });
 
