@@ -218,7 +218,8 @@
         {/each}
       </datalist>
       <p id="{fieldId}-hint" class="text-psx-foreground-secondary text-[12px]/[16px]">
-        Uses your SSH keys and ~/.ssh/config. The host must be on your tailnet.
+        Uses your SSH keys and ~/.ssh/config. Amber connects to the host over Tailscale, and setup
+        helps you add it to your tailnet if needed.
       </p>
     </div>
     <div class="flex flex-col gap-1.5">
