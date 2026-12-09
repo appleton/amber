@@ -82,4 +82,4 @@ Amber was forked from the Poolside Assistants and is independently maintained by
 [Andy Appleton](https://github.com/appleton). Original copyright notices and
 third-party licenses are retained.
 
-See [the rebrand notes](docs/camber-rebrand.md) for compatibility details.
+See [the rebrand notes](docs/amber-rebrand.md) for compatibility details.

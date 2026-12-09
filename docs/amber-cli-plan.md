@@ -2,7 +2,7 @@
 
 Build `camber` as a supported, self-describing client of the running desktop app. Every user-facing desktop operation should have a discoverable CLI equivalent, execute through the same application logic, and expose enough state for an agent to verify the result. Ship a tiny skill that loads its instructions from the installed CLI.
 
-Milestone 1 is implemented in this branch; see the [current CLI guide](camber-cli.md)
+Milestone 1 is implemented in this branch; see the [current CLI guide](amber-cli.md)
 for its supported commands and installation. The complete catalog below is the
 target interface for subsequent milestones, not a claim of current desktop parity.
 

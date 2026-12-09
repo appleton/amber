@@ -32,7 +32,7 @@ ACP client. Desktop, phone and CLI consume its conversation state.
 | Event log and navigation store | `pkg/camber-helper/internal/handler/acpnav/` |
 | Writer election and forwarding | `pkg/camber-helper/internal/handler/ownedwriter/` |
 | Helper-owned provider connections | `pkg/camber-helper/internal/handler/acpproxy/` |
-| `camber` control CLI | `docs/camber-cli.md`, `cmd/camber/`, `pkg/camber-cli/` |
+| `camber` control CLI | `docs/amber-cli.md`, `cmd/camber/`, `pkg/camber-cli/` |
 | Helper control dispatcher (CLI actions) | `pkg/camber-helper/internal/handler/control/` |
 | UI workspace | `ui/README.md`, `ui/AGENTS.md` |
 | Desktop assistant | `ui/apps/desktop-assistant/README.md` |

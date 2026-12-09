@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from "@camber/components/icon";
-  import Button from "../lib/ui/CamberButton.svelte";
+  import Button from "../lib/ui/AmberButton.svelte";
   import {
     extractErrorMessage,
     getACPAgentUpdateRepo,

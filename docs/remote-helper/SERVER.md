@@ -168,7 +168,7 @@ In the desktop, add a **server** project and choose the configured agent in
 that project's new-conversation composer. A successful first turn verifies the
 service PATH, project permissions and provider login together. The server CLI
 also supports registry installs and agent configuration subject to the ordinary
-caller-token checks. [Agent management commands](../camber-cli.md#agents-connectors-skills-and-models)
+caller-token checks. [Agent management commands](../amber-cli.md#agents-connectors-skills-and-models)
 
 ## Linux user service
 

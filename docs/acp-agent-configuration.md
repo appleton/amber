@@ -11,7 +11,7 @@ such as a development build of an agent.
 ## Configuration file
 
 Amber retains the inherited configuration directory so existing settings stay
-available. See [configuration paths](./camber-rebrand.md#configuration-paths)
+available. See [configuration paths](./amber-rebrand.md#configuration-paths)
 for its exact location and the `XDG_CONFIG_HOME` override. Set
 `CAMBER_ASSISTANT_CONFIG_PATH` to use an explicit file path instead.
 
@@ -128,7 +128,7 @@ the agent advertises a matching select option and valid value. Use the option
 IDs and values shown by that agent in the conversation controls.
 
 For inherited defaults and legacy agent aliases, see the
-[compatibility notes](./camber-rebrand.md).
+[compatibility notes](./amber-rebrand.md).
 
 ## Environment variables and secrets
 

@@ -66,7 +66,7 @@ flow when access is blocked.
 Automatic socket grants are not currently implemented. Testing Codex 0.160.1
 with codex-acp 2.2.2 did not establish a working configuration-only grant that
 preserves disabled network access; see the
-[sandbox investigation in the plan](camber-cli-plan.md).
+[sandbox investigation in the plan](amber-cli-plan.md).
 
 ## Find agents and configuration options
 

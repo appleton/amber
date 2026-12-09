@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { CamberSessionExtensions } from "./CamberSessionExtensions.svelte";
+import { AmberSessionExtensions } from "./AmberSessionExtensions.svelte";
 
-describe("CamberSessionExtensions", () => {
+describe("AmberSessionExtensions", () => {
   it("ignores a completion for a different compaction", () => {
-    const extensions = new CamberSessionExtensions();
+    const extensions = new AmberSessionExtensions();
 
     extensions.handleCompactionUpdate({ id: "active", phase: "started" });
     extensions.handleCompactionUpdate({ id: "stale", phase: "completed" });
@@ -15,7 +15,7 @@ describe("CamberSessionExtensions", () => {
   });
 
   it("clears an unterminated compaction when the turn ends", () => {
-    const extensions = new CamberSessionExtensions();
+    const extensions = new AmberSessionExtensions();
     extensions.handleCompactionUpdate({ id: "failed", phase: "started" });
 
     extensions.endTurn();

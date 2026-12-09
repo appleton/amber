@@ -21,7 +21,7 @@ import {
   updateConfigOptionValue,
 } from "../features/session/configOptions";
 import { textPromptContent } from "../features/session/content";
-import { CamberSessionExtensions } from "../features/session/extensions/CamberSessionExtensions.svelte";
+import { AmberSessionExtensions } from "../features/session/extensions/AmberSessionExtensions.svelte";
 import { materializeConversationHistory } from "../features/session/handoffHistory";
 import {
   extractACPSessionMetadata,
@@ -89,7 +89,7 @@ export class SessionProjection {
   queueRevision = 0;
   queuedPrompts = $state.raw<ACPQueuedPrompt[]>([]);
   readonly usageState = new ACPSessionUsage();
-  readonly extension = new CamberSessionExtensions();
+  readonly extension = new AmberSessionExtensions();
   private standardCompacting = $state(false);
   get compacting() {
     return this.standardCompacting || (this.camberAgent() && this.extension.compacting);

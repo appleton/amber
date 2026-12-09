@@ -1,5 +1,5 @@
-export { default as CamberButton } from "./CamberButton.svelte";
-export type { ButtonProps } from "./CamberButton.svelte";
+export { default as CamberButton } from "./AmberButton.svelte";
+export type { ButtonProps } from "./AmberButton.svelte";
 export { default as ChatProgress } from "./ChatProgress.svelte";
 export { default as CodeBlockButton } from "./CodeBlockOptions/CodeBlockButton.svelte";
 export { default as CodeBlockOptions } from "./CodeBlockOptions/CodeBlockOptions.svelte";

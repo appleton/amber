@@ -8,7 +8,7 @@
     openAssistantConfigFile,
   } from "@camber/features/acp";
   import { isFailure, isLoading } from "@camber/lib/async-state";
-  import Button from "../lib/ui/CamberButton.svelte";
+  import Button from "../lib/ui/AmberButton.svelte";
 
   const agentServers = getACPAgentServersRepo();
 

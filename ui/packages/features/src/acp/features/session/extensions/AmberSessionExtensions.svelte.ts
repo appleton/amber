@@ -1,6 +1,6 @@
 import type { ACPCompactionNotification } from "@camber/helperapi/schemas";
 
-export class CamberSessionExtensions {
+export class AmberSessionExtensions {
   compacting = $state(false);
   private activeCompactionId: string | null = null;
 

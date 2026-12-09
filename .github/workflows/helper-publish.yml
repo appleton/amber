@@ -164,7 +164,7 @@ jobs:
             gh release create "${TAG}" \
               --verify-tag \
               --draft \
-              --title "camber-helper ${VERSION}" \
+              --title "Amber helper ${VERSION}" \
               --notes-file "$RUNNER_TEMP/helper-notes.md"
           fi
 

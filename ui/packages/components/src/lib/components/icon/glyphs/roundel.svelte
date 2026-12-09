@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { SVGAttributes } from "svelte/elements";
-  import { CAMBER_MARK_PATH } from "../camberMark.js";
+  import { CAMBER_MARK_PATH } from "../amberMark.js";
 
   interface Props extends SVGAttributes<SVGSVGElement> {
     size?: number;
