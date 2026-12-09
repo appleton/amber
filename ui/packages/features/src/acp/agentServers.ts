@@ -69,8 +69,7 @@ const RETIRED_LOCAL_AGENT_SERVER = "local";
 /**
  * Whether an entry is the removed built-in local-inference agent. A helper
  * built before its removal still advertises it as `local` with type "local"
- * (or no type) and no command or binary; a custom agent the user named
- * `local` has a command and is kept.
+ * (or no type) and no explicit command or binary.
  */
 function isRetiredLocalAgentServer(
   name: string,
@@ -78,9 +77,10 @@ function isRetiredLocalAgentServer(
 ): boolean {
   if (name !== RETIRED_LOCAL_AGENT_SERVER || !config) return false;
   const type = (config.type as string | undefined)?.trim();
+  const command = config.command?.trim();
   return (
     (type === undefined || type === "" || type === RETIRED_LOCAL_AGENT_SERVER) &&
-    !config.command?.trim() &&
-    !config.binary
+    (!command || LEGACY_SELF_PLACEHOLDERS.has(command)) &&
+    Object.keys(config.binary ?? {}).length === 0
   );
 }

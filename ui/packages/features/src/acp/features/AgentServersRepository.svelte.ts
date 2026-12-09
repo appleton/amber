@@ -10,7 +10,7 @@ import {
 import type { ACPAgentServers } from "@camber/rpc";
 import { createContext } from "svelte";
 import { get } from "svelte/store";
-import { agentServerNames, normalizeAgentServerName } from "../agentServers";
+import { agentServerNames, normalizeAgentServerName, resolveAgentServers } from "../agentServers";
 import type { AppStore } from "../hostAdapter";
 import type { PublicSessionRepository } from "./session/public";
 
@@ -156,10 +156,16 @@ export class ACPAgentServersRepository {
     const result = await fromPromise(
       async () => {
         const state = await camberAcpNavListAgentServers({});
-        this.defaultAgentServer = state.defaultAgentServer;
+        const agentServers = resolveAgentServers(state.agentServers as ACPAgentServers | undefined);
+        const defaultAgentServer = state.defaultAgentServer;
+        const defaultAvailable =
+          defaultAgentServer !== undefined &&
+          Object.hasOwn(agentServers, normalizeAgentServerName(defaultAgentServer));
+        this.defaultAgentServer = defaultAvailable ? defaultAgentServer : undefined;
         // Absent on the wire means unpinned (the store omits a false flag).
-        this.defaultAgentServerPinned = state.default_agent_server_pinned === true;
-        return (state.agentServers ?? {}) as ACPAgentServers;
+        this.defaultAgentServerPinned =
+          defaultAvailable && state.default_agent_server_pinned === true;
+        return agentServers;
       },
       (state) => {
         // A ready owned composer can create a draft immediately. Publish success after

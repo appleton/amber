@@ -8,8 +8,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -169,6 +171,14 @@ func (s *Server) ListAgentServers(ctx context.Context, _ *methods.ACPNavListAgen
 	defaultAgentServerPinned, err := s.agentServerStore.GetDefaultAgentServerPinned(ctx)
 	if err != nil {
 		return methods.ACPNavAgentServersState{}, err
+	}
+	if _, configured := agentServers[defaultAgentServer]; !configured {
+		defaultAgentServer = ""
+		defaultAgentServerPinned = false
+		for _, name := range slices.Sorted(maps.Keys(agentServers)) {
+			defaultAgentServer = name
+			break
+		}
 	}
 	return methods.ACPNavAgentServersState{
 		AgentServers:             agentServers,

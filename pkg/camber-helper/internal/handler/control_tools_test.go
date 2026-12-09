@@ -63,3 +63,32 @@ func TestControlToolsListSkillsUsesGivenWorkspaces(t *testing.T) {
 	}
 	assert.True(t, found, "workspace skill listed")
 }
+
+func TestControlToolsDefaultFallsBackAfterLocalAgentRemoval(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "assistant.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{
+		"default_agent_server": "local",
+		"default_agent_server_pinned": true,
+		"agent_servers": {"local": {"type": "local"}, "z": {"command": "z-acp"}, "a": {"command": "a-acp"}}
+	}`), 0o600))
+	h := New()
+	h.acpNavHandler.SetAgentServerStore(acpnav.NewAssistantConfigAgentServerStore(path))
+
+	listed, err := h.controlTools().AgentServers.List(t.Context(), &methods.ACPNavListAgentServersParams{}, nil)
+	require.NoError(t, err)
+	assert.NotContains(t, listed.AgentServers, "local")
+	assert.Equal(t, "a", listed.DefaultAgentServer)
+	assert.False(t, listed.DefaultAgentServerPinned)
+
+	_, err = h.controlTools().AgentServers.Ops.SetDefaultAgentServer(t.Context(), &methods.AppSetDefaultAgentServerParams{
+		AgentServer: "a",
+		Pinned:      new(true),
+	}, nil)
+	require.NoError(t, err)
+	updated, err := h.acpNavHandler.SetAgentServers(t.Context(), &methods.ACPNavSetAgentServersParams{
+		AgentServers: methods.ACPAgentServers{"z": {Command: "z-acp"}},
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "z", updated.DefaultAgentServer)
+	assert.False(t, updated.DefaultAgentServerPinned)
+}

@@ -146,6 +146,11 @@ func TestAssistantConfigAgentServerStoreRetiredLocalAgentVariants(t *testing.T) 
 			wantDefault: "poolside",
 		},
 		{
+			name:        "legacy self command",
+			config:      `{"default_agent_server":"local","agent_servers":{"local":{"type":"local","command":"{{$SELF}}"}}}`,
+			wantDefault: "poolside",
+		},
+		{
 			name:        "default without an entry",
 			config:      `{"default_agent_server":"local"}`,
 			wantDefault: "poolside",

@@ -383,13 +383,15 @@ func dropRetiredLocalAgentServer(cfg *assistantConfig) {
 }
 
 // isRetiredLocalAgentServer reports whether an entry is the stale built-in
-// "local" agent: named "local", typed "local" or untyped, and without a
-// command or binary of its own.
+// "local" agent: named "local", typed "local" or untyped, and without an
+// explicit command or binary of its own.
 func isRetiredLocalAgentServer(name string, cfg methods.ACPAgentServerConfig) bool {
 	entryType := strings.TrimSpace(cfg.Type)
+	command := strings.TrimSpace(cfg.Command)
 	return name == retiredLocalAgentServerName &&
 		(entryType == retiredLocalAgentServerType || entryType == "") &&
-		strings.TrimSpace(cfg.Command) == "" && len(cfg.Binary) == 0
+		(command == "" || command == "{{SELF}}" || command == "{{$SELF}}") &&
+		len(cfg.Binary) == 0
 }
 
 func (s *AssistantConfigAgentServerStore) saveLocked(cfg assistantConfig, raw map[string]json.RawMessage) error {

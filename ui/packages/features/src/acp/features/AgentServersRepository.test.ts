@@ -335,13 +335,20 @@ describe("ACPAgentServersRepository", () => {
     });
     const { camberAcpNavListAgentServers } = await import("@camber/helperapi");
     vi.mocked(camberAcpNavListAgentServers).mockResolvedValue({
-      agentServers: { local: { type: "local" } as never },
+      agentServers: { local: { type: "local" } as never, "codex-acp": { command: "codex-acp" } },
+      defaultAgentServer: "local",
+      default_agent_server_pinned: true,
     });
     const { repo, sessionRepo } = createRepo(appStore);
 
     await repo.refresh();
 
-    expect(sessionRepo.agents.configureAgentServers).toHaveBeenCalledWith([], undefined, false);
+    expect(repo.agentServers).not.toHaveProperty("local");
+    expect(sessionRepo.agents.configureAgentServers).toHaveBeenCalledWith(
+      ["codex-acp"],
+      undefined,
+      false,
+    );
   });
 
   it("re-reads the store on a change broadcast after its own writes settle, pre-warming new agents", async () => {

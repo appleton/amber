@@ -18,6 +18,8 @@ Use `scripts/verify-helper-runtime.sh <directory> release` to check a complete
 release before publication. The default `published` mode also accepts the
 older macOS-only and macOS/Linux `camber-*` layouts and verifies the
 optional MLX sidecar included in earlier Camber and Amber releases.
+If an unpublished helper release needs that sidecar, rerun its original
+workflow so it builds the complete asset set for the reserved source.
 
 Build the macOS development assets from a clean committed tree on Apple Silicon.
 
@@ -27,7 +29,7 @@ scripts/build-macos-helper-runtime.sh 0.0.430 /tmp/amber-runtime
 
 The script builds and ad-hoc signs both macOS architectures of the helper and
 CLI, stamps the helper with the source commit, version and build time, embeds
-the mobile UI, and builds pinned sidecars. To verify those assets separately,
+the mobile UI, and builds the pinned Whisper sidecar. To verify those assets separately,
 run `scripts/verify-helper-runtime.sh /tmp/amber-runtime macos`.
 
 The initial personal-fork release is a development runtime. It is not Developer
@@ -41,7 +43,7 @@ Use **Release · Desktop** and choose `preview`, `stable-patch`,
 `stable-minor`, or `stable-major`. The workflow compares the release commit
 with the latest helper tag in its history using the runtime paths in
 `ui/scripts/release-helper/projects.yml`. Changed inputs, including the
-CLI, embedded mobile UI and sidecars, trigger a new helper patch release before
+CLI, embedded mobile UI and Whisper sidecar, trigger a new helper patch release before
 desktop packaging. Matching inputs reuse the existing helper version.
 **Release · Helper** uses the same selection when run independently.
 

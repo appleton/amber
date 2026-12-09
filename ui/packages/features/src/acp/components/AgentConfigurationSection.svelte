@@ -21,7 +21,7 @@
     registryIconUrl,
     type ACPRegistryAgent,
   } from "../agentRegistry";
-  import { LEGACY_DEFAULT_AGENT_SERVER, resolveAgentServers } from "../agentServers";
+  import { resolveAgentServers } from "../agentServers";
   import { versionFromConfig } from "../agentVersions";
   import { agentPickerIconProps } from "./chat/menus/config/agentConfig";
   import RegistryAgentIcon from "./RegistryAgentIcon.svelte";
@@ -74,8 +74,8 @@
   let resolvedAgentServers = $derived(resolveAgentServers(visibleAgentServers));
   let configuredRegistryIds = $derived(new Set(Object.keys(resolvedAgentServers)));
   let customAgentServerNames = $derived(
-    Object.keys(configuredAgentServers)
-      .filter((name) => name !== LEGACY_DEFAULT_AGENT_SERVER && !registry.getAgent(name))
+    Object.keys(resolvedAgentServers)
+      .filter((name) => !registry.getAgent(name))
       .sort((left, right) => left.localeCompare(right)),
   );
   let configurableRegistryAgents = $derived(

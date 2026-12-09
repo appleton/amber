@@ -56,7 +56,7 @@ chmod u+w \
   2>/dev/null || true
 ```
 
-Install a helper built from the checkout plus the pinned release sidecars:
+Install a helper built from the checkout plus the pinned Whisper sidecar:
 
 ```sh
 env CAMBER_DESKTOP_LOCAL_HELPER=1 \
