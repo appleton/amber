@@ -259,6 +259,34 @@ describe("ACPChatSessionScopeWriter", () => {
     ]);
   });
 
+  it("keeps the grouped tool tail live for a turn started on another surface", () => {
+    const session = {
+      ...mockSession("conversation:1", () => {}),
+      isRemoteWorking: true,
+      activeTurnStartIndex: 1,
+      events: [
+        { eventKind: "user_message", messageId: "prompt", content: [] },
+        ...["a", "b", "c", "d"].map(completedTool),
+      ] satisfies SessionEvent[],
+      turns: [],
+    };
+    const scope = new ACPChatSessionScopeWriter(
+      mockRepo(session),
+      () => "conversation:1",
+      undefined,
+      undefined,
+      () => "grouped",
+    );
+    // Without the live turn, each finished tool folded into a turn summary as
+    // soon as it completed, shrinking the tail under the reader per command.
+    expect(scope.timelineItems).toMatchObject([
+      { index: 0 },
+      { kind: "event_group", live: true, events: [{ index: 1 }, { index: 2 }] },
+      { event: { toolCallId: "c" } },
+      { event: { toolCallId: "d" } },
+    ]);
+  });
+
   // PE-2460: the history-unavailable notice replaces the transcript area, so
   // it must yield the moment a prompt starts (or the transcript gains events)
   // rather than sitting over the streaming turn.

@@ -309,6 +309,14 @@
 
   let hasTranscriptTopOverflow = $state(false);
   let hasTranscriptBottomOverflow = $state(false);
+  /**
+   * The viewport moved off the bottom without auto-scroll detaching (a
+   * programmatic or otherwise intent-less scroll). Only scroll movement sets
+   * it: content growing under a pinned reader leaves scrollTop alone, and a
+   * shrink clamp lands exactly on the bottom, so neither can flip it.
+   */
+  let transcriptLeftBottom = $state(false);
+  let lastTranscriptScrollTop = 0;
   let terminalCollapsed = $state(true);
   let desktopTerminalWidth = $state(DESKTOP_TERMINAL_DEFAULT_WIDTH);
 
@@ -726,11 +734,15 @@
       toolActivity: chatSession.toolActivity,
       workspaceFolders: currentWorkspaceProjects,
       prependedEvents: chatSession.timelinePrependCount,
+      // Not hasTranscriptBottomOverflow: that flag reads geometry, so every
+      // streamed row that grew the tail set it until the pin caught up,
+      // flipping the virtual window between bottom- and scrollTop-anchored and
+      // remounting rows at the window's top edge on each step.
       followTail:
         isDesktop &&
         !scrollDetached &&
         pendingAnchor?.bottom !== false &&
-        (presentedConversation !== activeConversationId || !hasTranscriptBottomOverflow),
+        (presentedConversation !== activeConversationId || !transcriptLeftBottom),
       preserveScrollAnchor: scrollDetached,
     };
   }
@@ -1162,6 +1174,15 @@
       element.scrollHeight - element.scrollTop - element.clientHeight > 1;
   }
 
+  function trackTranscriptLeftBottom(element = scrollEl): void {
+    if (!element) return;
+    const top = element.scrollTop;
+    const moved = Math.abs(top - lastTranscriptScrollTop) >= 0.5;
+    lastTranscriptScrollTop = top;
+    if (element.scrollHeight - top - element.clientHeight <= 1) transcriptLeftBottom = false;
+    else if (moved) transcriptLeftBottom = true;
+  }
+
   let olderRequest: { session: typeof openingSession; request: Promise<void> } | undefined;
   let failedPage:
     | { session: typeof openingSession; seq: number | undefined; until: number }
@@ -1219,6 +1240,8 @@
     const manager = new ScrollManager(el, (attached) => (scrollDetached = !attached));
     scrollManager = manager;
     scrollDetached = false;
+    transcriptLeftBottom = false;
+    lastTranscriptScrollTop = el.scrollTop;
     updateTranscriptOverflow(el);
 
     let animationFrame = 0;
@@ -1817,6 +1840,7 @@
           data-overflow-bottom={hasTranscriptBottomOverflow}
           onscroll={() => {
             updateTranscriptOverflow();
+            trackTranscriptLeftBottom();
             if (scrollDetached) loadEarlierAtTop();
           }}
           {@attach scroller}

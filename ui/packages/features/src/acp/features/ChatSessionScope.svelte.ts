@@ -57,7 +57,7 @@ export class ACPChatSessionScopeWriter {
           : scope.timelineActiveTurnStartIndex;
       },
       get isPrompting() {
-        return scope.isPrompting || scope.remoteCompactTurn;
+        return scope.isPrompting || scope.remoteLiveTurn;
       },
       get toolActivity() {
         return scope.toolActivity;
@@ -187,12 +187,21 @@ export class ACPChatSessionScopeWriter {
         (!this.isSending && this.activeConversationSummary?.liveStatus?.working),
     );
   }
-  private get remoteCompactTurn() {
-    return this.toolActivity === "compact" && this.session?.isRemoteWorking === true;
+  /**
+   * A turn started on another surface (the phone, the CLI) streams here
+   * without `isPrompting`. The folding modes still need it treated as live:
+   * otherwise each tool folds into a finished-turn summary the moment it
+   * completes and the transcript tail shrinks and regrows on every command.
+   */
+  private get remoteLiveTurn() {
+    return (
+      (this.toolActivity === "compact" || this.toolActivity === "grouped") &&
+      this.session?.isRemoteWorking === true
+    );
   }
   private get timelineActiveTurnStartIndex(): number | null {
     const session = this.session;
-    return session && (session.isPrompting || this.remoteCompactTurn)
+    return session && (session.isPrompting || this.remoteLiveTurn)
       ? session.activeTurnStartIndex
       : null;
   }
