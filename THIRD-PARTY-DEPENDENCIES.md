@@ -3,9 +3,9 @@
 Generated from the patched Syft SBOM and evaluated by Grant against `grant.yaml`.
 
 - Grant result: `compliant`
-- SBOM package records: `1918`
-- Grant packages evaluated: `1714`
-- Allowed: `1714`
+- SBOM package records: `1911`
+- Grant packages evaluated: `1707`
+- Allowed: `1707`
 - Denied: `0`
 - Ignored: `0`
 - Unlicensed: `0`
@@ -438,7 +438,6 @@ The table preserves every unique ecosystem, package, and version record from the
 | npm | @turbo/linux-arm64 | 2.10.5 | MIT |
 | npm | @turbo/windows-64 | 2.10.5 | MIT |
 | npm | @turbo/windows-arm64 | 2.10.5 | MIT |
-| npm | @tweenjs/tween.js | 23.1.3 | MIT |
 | npm | @tybys/wasm-util | 0.10.3 | MIT |
 | npm | @types/argparse | 1.0.38 | MIT |
 | npm | @types/aria-query | 5.0.4 | MIT |
@@ -496,13 +495,10 @@ The table preserves every unique ecosystem, package, and version record from the
 | npm | @types/node | 24.3.0 | MIT |
 | npm | @types/normalize-package-data | 2.4.4 | MIT |
 | npm | @types/semver | 7.7.0 | MIT |
-| npm | @types/stats.js | 0.17.4 | MIT |
-| npm | @types/three | 0.173.0 | MIT |
 | npm | @types/trusted-types | 2.0.7 | MIT |
 | npm | @types/unist | 3.0.3 | MIT |
 | npm | @types/urijs | 1.19.25 | MIT |
 | npm | @types/uuid | 9.0.8 | MIT |
-| npm | @types/webxr | 0.5.23 | MIT |
 | npm | @types/whatwg-mimetype | 3.0.2 | MIT |
 | npm | @types/ws | 8.18.1 | MIT |
 | npm | @typescript-eslint/eslint-plugin | 8.56.0 | MIT |
@@ -541,7 +537,6 @@ The table preserves every unique ecosystem, package, and version record from the
 | npm | @vue/language-core | 2.2.0 | MIT |
 | npm | @vue/shared | 3.5.21 | MIT |
 | npm | @webcontainer/env | 1.1.1 | MIT |
-| npm | @webgpu/types | 0.1.64 | BSD-3-Clause |
 | npm | @xterm/addon-canvas | 0.7.0 | MIT |
 | npm | @xterm/addon-fit | 0.10.0 | MIT |
 | npm | @xterm/addon-web-links | 0.11.0 | MIT |
@@ -967,7 +962,6 @@ The table preserves every unique ecosystem, package, and version record from the
 | npm | merge-stream | 2.0.0 | MIT |
 | npm | merge2 | 1.4.1 | MIT |
 | npm | mermaid | 11.16.0 | MIT |
-| npm | meshoptimizer | 0.18.1 | MIT |
 | npm | micromark-util-character | 2.1.1 | MIT |
 | npm | micromark-util-encode | 2.0.1 | MIT |
 | npm | micromark-util-sanitize-uri | 2.0.1 | MIT |
@@ -1205,7 +1199,6 @@ The table preserves every unique ecosystem, package, and version record from the
 | npm | tapable | 2.2.3 | MIT |
 | npm | tauri-plugin-screenshots-api | 2.2.0 | MIT |
 | npm | test-exclude | 7.0.1 | ISC |
-| npm | three | 0.173.0 | MIT |
 | npm | tiny-invariant | 1.3.3 | MIT |
 | npm | tinybench | 2.9.0 | MIT |
 | npm | tinyexec | 0.3.2 | MIT |
