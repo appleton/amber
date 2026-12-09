@@ -43,10 +43,6 @@ on:
         required: false
         default: false
         type: boolean
-      trigger:
-        description: "Original Actions event for release notifications"
-        required: false
-        type: string
     secrets:
       ASC_KEY_P8_B64:
         required: false
@@ -57,8 +53,6 @@ on:
       MACOS_DEVID_P12_PASSWORD:
         required: false
       RELEASE_GIT_TOKEN:
-        required: false
-      SLACK_BOT_TOKEN:
         required: false
       TAURI_SIGNING_PRIVATE_KEY:
         required: false
@@ -797,7 +791,6 @@ jobs:
             echo
             echo "Release source: ${TAG}@${RELEASE_SHA}"
           } > release-artifacts/crabnebula-notes.txt
-          pnpm -s -F @camber/release-helper find-version "${args[@]}" --slack > release-artifacts/slack.txt
           find "${BUNDLE_DIR}" -type f \( -name '*.dmg' -o -name '*.tar.gz' \) -print0 \
             | xargs -0 shasum -a 256 > release-artifacts/checksums.txt
 
@@ -1293,67 +1286,3 @@ jobs:
           fi
           gh release delete-asset "${TAG}" "${PINNED_ASSET}" --yes || \
             echo "Warning: published release still contains internal pinned artifact ${PINNED_ASSET}."
-
-  notify:
-    name: Notify
-    needs: [plan, web, helper, build, publish, finalize]
-    if: >-
-      always() &&
-      (github.repository == 'appleton/amber' || github.repository == 'appleton/camber')
-    runs-on: ubuntu-latest
-    steps:
-      - name: Determine terminal outcome
-        id: outcome
-        shell: bash
-        env:
-          PLAN: ${{ needs.plan.result }}
-          WEB: ${{ needs.web.result }}
-          HELPER: ${{ needs.helper.result }}
-          BUILD: ${{ needs.build.result }}
-          PUBLISH: ${{ needs.publish.result }}
-          FINALIZE: ${{ needs.finalize.result }}
-          NEEDS_RELEASE: ${{ needs.plan.outputs.needs_release }}
-        run: |
-          set -euo pipefail
-          results=" ${PLAN} ${WEB} ${HELPER} ${BUILD} ${PUBLISH} ${FINALIZE} "
-          if [[ "${results}" == *" failure "* ]]; then
-            status=failure
-            notify=true
-          elif [[ "${results}" == *" cancelled "* ]]; then
-            status=cancelled
-            notify=true
-          elif [[ "${NEEDS_RELEASE}" == "true" && "${FINALIZE}" == "success" ]]; then
-            status=success
-            notify=true
-          else
-            status=success
-            notify=false
-          fi
-          echo "status=${status}" >> "$GITHUB_OUTPUT"
-          echo "notify=${notify}" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout notification action
-        if: steps.outcome.outputs.notify == 'true'
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-
-      - name: Download changelog
-        if: steps.outcome.outputs.notify == 'true' && needs.build.result == 'success'
-        continue-on-error: true
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
-        with:
-          name: ${{ needs.plan.outputs.artifact_name }}
-          path: .
-
-      - name: Post terminal outcome
-        if: steps.outcome.outputs.notify == 'true'
-        uses: ./.github/actions/notify-release-slack
-        with:
-          bot-token: ${{ secrets.SLACK_BOT_TOKEN }}
-          channel-id: ${{ vars.SLACK_RELEASE_CHANNEL_ID }}
-          status: ${{ steps.outcome.outputs.status }}
-          app: Desktop
-          tag: ${{ needs.plan.outputs.tag }}
-          changelog-file: release-artifacts/slack.txt
-          channel: ${{ needs.plan.outputs.channel }}
-          run-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          trigger: ${{ inputs.trigger || github.event_name }}
