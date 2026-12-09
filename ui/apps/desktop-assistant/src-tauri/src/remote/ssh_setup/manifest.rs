@@ -106,10 +106,13 @@ pub(super) fn install_plan<'a>(
         return InstallPlan::CopySidecars;
     }
     let suffix = format!("{}-{arch}", platform.asset_os());
-    match (
-        manifest.asset(&format!("camber-helper-{suffix}")),
-        manifest.asset(&format!("camber-cli-{suffix}")),
-    ) {
+    // Releases before helper/v0.0.435 published Camber-named archives.
+    let asset = |name: &str| {
+        manifest
+            .asset(&format!("amber-{name}-{suffix}"))
+            .or_else(|| manifest.asset(&format!("camber-{name}-{suffix}")))
+    };
+    match (asset("helper"), asset("cli")) {
         (Some(helper), Some(cli)) => InstallPlan::Download { helper, cli },
         _ => InstallPlan::MissingAssets,
     }
@@ -121,12 +124,16 @@ mod tests {
     use serde_json::json;
 
     fn manifest() -> Manifest {
+        manifest_with(&[
+            "amber-helper-linux-amd64",
+            "amber-cli-linux-amd64",
+            "amber-helper-darwin-amd64",
+        ])
+    }
+
+    fn manifest_with(keys: &[&str]) -> Manifest {
         let mut assets = serde_json::Map::new();
-        for key in [
-            "camber-helper-linux-amd64",
-            "camber-cli-linux-amd64",
-            "camber-helper-darwin-amd64",
-        ] {
+        for &key in keys {
             assets.insert(key.into(), json!({
                 "archive": format!("{key}.tar.gz"),
                 "binary": key,
@@ -148,7 +155,7 @@ mod tests {
     fn accepts_contract_and_tolerates_absence() {
         let manifest = manifest();
         assert_eq!(manifest.version.as_deref(), Some("0.0.434"));
-        assert!(manifest.asset("camber-helper-linux-amd64").is_some());
+        assert!(manifest.asset("amber-helper-linux-amd64").is_some());
         let local = br#"{"schemaVersion":1,"repository":"appleton/amber","tag":null,"version":null,"assets":{}}"#;
         assert!(Manifest::parse(local).unwrap().version.is_none());
         assert!(Manifest::parse(b"{}").is_err());
@@ -187,5 +194,17 @@ mod tests {
             plan(Platform::Linux, "arm64", None, false),
             InstallPlan::MissingAssets
         ));
+    }
+
+    #[test]
+    fn downloads_camber_named_archives_from_older_releases() {
+        let manifest = manifest_with(&["camber-helper-linux-amd64", "camber-cli-linux-amd64"]);
+        let InstallPlan::Download { helper, cli } =
+            install_plan(&manifest, Platform::Linux, "amd64", None, None, false)
+        else {
+            panic!("expected a download plan");
+        };
+        assert_eq!(helper.binary, "camber-helper-linux-amd64");
+        assert_eq!(cli.binary, "camber-cli-linux-amd64");
     }
 }

@@ -11,10 +11,10 @@ field shell "${SHELL:-}"
 hostname=$(hostname -s 2>/dev/null || hostname)
 field hostname "${hostname%%.*}"
 
-if [ -x "$HOME/.local/bin/camber-helper" ]; then
-    field helper "$("$HOME/.local/bin/camber-helper" version 2>&1 </dev/null || :)"
+if [ -x "$HOME/.local/bin/amber-helper" ]; then
+    field helper "$("$HOME/.local/bin/amber-helper" version 2>&1 </dev/null || :)"
 fi
-[ ! -x "$HOME/.local/bin/camber" ] || field cli yes
+[ ! -x "$HOME/.local/bin/amber" ] || field cli yes
 ! command -v curl >/dev/null 2>&1 || field curl yes
 
 case "$os" in

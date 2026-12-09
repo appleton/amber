@@ -238,6 +238,11 @@ Let active turns finish before stopping the old daemon. On Linux run
 and service or LaunchAgent using the instructions above. Use the same service
 account and state directory to retain conversations, configuration, and pairings.
 
+Setting a host up again from the desktop's Hosts page does this for you. It
+stops the old service or background daemon, installs `amber-helper` and
+`amber`, and starts the new service on the same state directory. It leaves the
+old binaries in `~/.local/bin`.
+
 ## Upgrade and uninstall
 
 On Linux stop the service with `systemctl --user stop amber-helper.service`. On macOS run `launchctl bootout "gui/$(id -u)/com.amber.helper-daemon"`. Allow active turns to finish before stopping. Back up the stopped profile, including SQLite sidecars, key material, enrolments and agent configuration. Back up provider-managed session data separately. Build replacement binaries for that machine, install both to the paths in the service definition, then start the Linux service or repeat the launchd bootstrap command. Open an existing conversation from the desktop and verify that it resumes. Restore the matched profile backup and binaries together if rolling back across a database migration.

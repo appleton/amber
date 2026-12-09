@@ -4,7 +4,7 @@ os=$1
 shift
 bin="$HOME/.local/bin"
 mkdir -p "$bin"
-tmp=$(mktemp -d "$bin/.camber-install.XXXXXXXX")
+tmp=$(mktemp -d "$bin/.amber-install.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 
@@ -26,8 +26,8 @@ fetch() {
     chmod 0755 "$tmp/$dest"
 }
 
-fetch camber-helper "$1" "$2" "$3"
-fetch camber "$4" "$5" "$6"
-mv -f "$tmp/camber" "$bin/camber"
-: > "$bin/.camber-helper-restart-required"
-mv -f "$tmp/camber-helper" "$bin/camber-helper"
+fetch amber-helper "$1" "$2" "$3"
+fetch amber "$4" "$5" "$6"
+mv -f "$tmp/amber" "$bin/amber"
+: > "$bin/.amber-helper-restart-required"
+mv -f "$tmp/amber-helper" "$bin/amber-helper"

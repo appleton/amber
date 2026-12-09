@@ -1,7 +1,8 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-const remoteArchive = /^camber-(?:helper|cli)-[^/]+\.tar\.gz$/u;
+// Releases before helper/v0.0.435 published Camber-named archives.
+const remoteArchive = /^(?:amber|camber)-(?:helper|cli)-[^/]+\.tar\.gz$/u;
 const archiveSuffix = ".tar.gz";
 const checksumSuffix = ".checksum";
 

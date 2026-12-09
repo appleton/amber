@@ -1,18 +1,18 @@
 set -eu
 umask 077
 dir="$HOME/Library/LaunchAgents"
-plist="$dir/com.camber.helper-daemon.plist"
-marker="$HOME/.local/bin/.camber-helper-restart-required"
+plist="$dir/com.amber.helper-daemon.plist"
+marker="$HOME/.local/bin/.amber-helper-restart-required"
 domain="gui/$(id -u)"
-label="$domain/com.camber.helper-daemon"
+label="$domain/com.amber.helper-daemon"
 
 mkdir -p "$dir"
-tmp=$(mktemp "$dir/.camber-helper.XXXXXXXX")
+tmp=$(mktemp "$dir/.amber-helper.XXXXXXXX")
 trap 'rm -f "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 printf '%s' "$1" > "$tmp"
 shift
-/usr/bin/plutil -replace ProgramArguments.0 -string "$HOME/.local/bin/camber-helper" "$tmp"
+/usr/bin/plutil -replace ProgramArguments.0 -string "$HOME/.local/bin/amber-helper" "$tmp"
 /usr/bin/plutil -replace EnvironmentVariables.PATH -string "$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$tmp"
 index=2
 for arg do

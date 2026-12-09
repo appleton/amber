@@ -5,9 +5,9 @@ umask 077
 state_dir=$1
 shift
 bin="$HOME/.local/bin"
-helper="$bin/camber-helper"
-marker="$bin/.camber-helper-restart-required"
-dir="${XDG_STATE_HOME:-$HOME/.local/state}/camber-helper-service"
+helper="$bin/amber-helper"
+marker="$bin/.amber-helper-restart-required"
+dir="${XDG_STATE_HOME:-$HOME/.local/state}/amber-helper-service"
 pidfile="$dir/daemon.pid"
 log="$dir/daemon.log"
 argsfile="$dir/daemon.args"
@@ -29,7 +29,7 @@ running() {
     [ -f "$pidfile" ] || return 1
     pid=$(cat "$pidfile")
     [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null &&
-        [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = camber-helper ]
+        [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = amber-helper ]
 }
 
 if running; then

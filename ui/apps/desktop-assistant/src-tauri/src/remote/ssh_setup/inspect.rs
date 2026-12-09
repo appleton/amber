@@ -327,11 +327,13 @@ pub(super) fn helper_version(output: &str) -> Option<String> {
     for line in output.lines().map(str::trim) {
         // Released helpers emit this field at startup, including for releases
         // whose Cobra root does not have a dedicated version subcommand.
-        let candidate = if line.contains("msg=camber-helper") {
+        let candidate = if line.contains("msg=amber-helper") || line.contains("msg=camber-helper") {
             line.split_once(" version=\"")
                 .map_or("", |(_, version)| version)
         } else {
-            line.strip_prefix("camber-helper ").unwrap_or(line)
+            line.strip_prefix("amber-helper ")
+                .or_else(|| line.strip_prefix("camber-helper "))
+                .unwrap_or(line)
         };
         let version = candidate.split_whitespace().next().unwrap_or_default();
         let version = version.strip_prefix("helper/").unwrap_or(version);
@@ -392,7 +394,7 @@ mod tests {
             ("linger", "Linger=no"), ("curl", "yes"), ("cli", "yes"),
             ("agent", "codex"), ("agent", "claude-agent-acp"), ("tailscale", "yes"),
             ("tailscale_status", RUNNING), ("hostname", "dev"),
-            ("helper", "time=2026-12-08T17:00:00Z level=INFO msg=camber-helper version=\"0.0.434 (b4d) 20261208\" pid=1\nError: unknown command"),
+            ("helper", "time=2026-12-08T17:00:00Z level=INFO msg=amber-helper version=\"0.0.434 (b4d) 20261208\" pid=1\nError: unknown command"),
             ("state_home", "/disk/state"), ("config_home", "/disk/config"),
         ]);
         assert_eq!(
@@ -449,7 +451,7 @@ mod tests {
                 ("model", "Macmini9,1"),
                 ("tailscale", "yes"),
                 ("tailscale_status", RUNNING),
-                ("helper", "camber-helper v0.0.434"),
+                ("helper", "amber-helper v0.0.434"),
             ],
         );
         assert_eq!(mac.prerequisites().unwrap().0, Platform::Mac);

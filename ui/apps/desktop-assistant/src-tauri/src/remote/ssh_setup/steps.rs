@@ -13,20 +13,19 @@ use uuid::Uuid;
 const MANIFEST_NAME: &str = "remote-helper-runtime.json";
 const SYSTEMD_UNIT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../packaging/remote-helper/camber-helper.service"
+    "/../../../../packaging/remote-helper/amber-helper.service"
 ));
 const LAUNCH_AGENT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../../packaging/remote-helper/com.camber.helper-daemon.plist"
+    "/../../../../packaging/remote-helper/com.amber.helper-daemon.plist"
 ));
-const HELPER_COMMAND: &str =
-    r#"exec "$HOME/.local/bin/camber-helper" daemon "$1" --state-dir "$2""#;
+const HELPER_COMMAND: &str = r#"exec "$HOME/.local/bin/amber-helper" daemon "$1" --state-dir "$2""#;
 const UPLOAD: &str = r#"
 set -eu
 umask 077
 bin="$HOME/.local/bin"
 mkdir -p "$bin"
-tmp=$(mktemp "$bin/.camber-upload.XXXXXXXX")
+tmp=$(mktemp "$bin/.amber-upload.XXXXXXXX")
 trap 'rm -f "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 cat > "$tmp"
@@ -34,15 +33,15 @@ test -s "$tmp"
 digest=$(shasum -a 256 "$tmp")
 test "${digest%% *}" = "$2"
 chmod 0755 "$tmp"
-if [ "$1" = camber-helper ]; then
-    : > "$bin/.camber-helper-restart-required"
+if [ "$1" = amber-helper ]; then
+    : > "$bin/.amber-helper-restart-required"
 fi
 mv -f "$tmp" "$bin/$1"
 "#;
 const CHECK_SIDECARS: &str = r#"
 set -eu
-helper=$(shasum -a 256 "$HOME/.local/bin/camber-helper")
-cli=$(shasum -a 256 "$HOME/.local/bin/camber")
+helper=$(shasum -a 256 "$HOME/.local/bin/amber-helper")
+cli=$(shasum -a 256 "$HOME/.local/bin/amber")
 test "${helper%% *}" = "$1" && test "${cli%% *}" = "$2"
 "#;
 
@@ -322,8 +321,8 @@ async fn copy_sidecars(
     host: &Inspection,
     version: Option<&str>,
 ) -> Result<StepResult, StepResult> {
-    let helper = sidecar("camber-helper")?;
-    let cli = sidecar("camber")?;
+    let helper = sidecar("amber-helper")?;
+    let cli = sidecar("amber")?;
     let (helper_hash, cli_hash) = tokio::try_join!(checksum(&helper), checksum(&cli))?;
     // Some development builds have no published version. Compare the actual
     // bundled bytes so retries on those builds can skip the transfer too.
@@ -339,8 +338,8 @@ async fn copy_sidecars(
         ));
     }
     for (name, file, hash) in [
-        ("camber", cli, cli_hash),
-        ("camber-helper", helper, helper_hash),
+        ("amber", cli, cli_hash),
+        ("amber-helper", helper, helper_hash),
     ] {
         let output = ssh
             .upload(UPLOAD, &[name, &hash], &file)
@@ -410,7 +409,7 @@ set -eu
 if [ -f "$1/assistant.json" ]; then
     printf 'CAMBER_PROFILE_SKIPPED\n'
 else
-    exec "$HOME/.local/bin/camber-helper" daemon init --state-dir "$1"
+    exec "$HOME/.local/bin/amber-helper" daemon init --state-dir "$1"
 fi
 "#;
     let output = ssh
@@ -456,7 +455,7 @@ fn daemon_args(transport: Transport) -> Vec<String> {
 }
 
 fn systemd_unit(args: &[&str]) -> String {
-    const EXEC: &str = "ExecStart=%h/.local/bin/camber-helper daemon";
+    const EXEC: &str = "ExecStart=%h/.local/bin/amber-helper daemon";
     if args.is_empty() {
         SYSTEMD_UNIT.into()
     } else {
@@ -473,19 +472,23 @@ async fn service(
     let fix = service_fix(platform);
     let args = daemon_args(transport);
     let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let units = (platform == Platform::Linux && host.systemd).then(|| {
+        let config = if host.config_home.starts_with('/') {
+            host.config_home.clone()
+        } else {
+            format!("{}/.config", host.home)
+        };
+        format!("{config}/systemd/user")
+    });
+    retire_camber_service(ssh, units.as_deref().unwrap_or_default()).await?;
     let output = match platform {
         Platform::Linux => {
-            if !host.systemd {
+            let Some(units) = units else {
                 return background_service(ssh, host, platform, &args).await;
-            }
-            let config = if host.config_home.starts_with('/') {
-                host.config_home.clone()
-            } else {
-                format!("{}/.config", host.home)
             };
             ssh.script(
                 include_str!("linux-service.sh"),
-                &[&format!("{config}/systemd/user"), &systemd_unit(&args)],
+                &[&units, &systemd_unit(&args)],
                 45,
             )
             .await
@@ -521,6 +524,22 @@ async fn service(
     Ok(((), result))
 }
 
+/// Stops a daemon set up before the Amber rename (camber-helper), which would
+/// otherwise compete with amber-helper for the same state directory.
+async fn retire_camber_service(ssh: &Ssh, units: &str) -> Result<(), StepResult> {
+    let output = ssh
+        .script(include_str!("retire-camber.sh"), &[units], 45)
+        .await
+        .map_err(StepResult::failed)?;
+    if output.success {
+        return Ok(());
+    }
+    Err(
+        StepResult::failed("Could not stop the previous Camber daemon on this server")
+            .with_detail(output.detail()),
+    )
+}
+
 /// Without a systemd user manager (containers, microVMs and other inits), the
 /// daemon runs as a detached process that Check Again restarts after a reboot.
 async fn background_service(
@@ -546,7 +565,7 @@ async fn background_service(
         "This server has no systemd user service, so Amber runs as a background process. If the server restarts, set it up from Amber again or run this on the server.",
     )
     .command(format!(
-        "nohup ~/.local/bin/camber-helper daemon --state-dir {}{} >/dev/null 2>&1 &",
+        "nohup ~/.local/bin/amber-helper daemon --state-dir {}{} >/dev/null 2>&1 &",
         shell_quote(&state_dir),
         args.iter().map(|arg| format!(" {}", shell_quote(arg))).collect::<String>(),
     ));
@@ -567,17 +586,15 @@ fn background_log_fix() -> Fix {
         "Inspect the daemon log",
         "Run this on the server and check for startup errors.",
     )
-    .command(
-        "tail -n 50 \"${XDG_STATE_HOME:-$HOME/.local/state}/camber-helper-service/daemon.log\"",
-    )
+    .command("tail -n 50 \"${XDG_STATE_HOME:-$HOME/.local/state}/amber-helper-service/daemon.log\"")
 }
 
 fn service_fix(platform: Platform) -> Fix {
     match platform {
         Platform::Linux => Fix::new("Inspect the daemon logs", "Run this on the server and check for startup errors.")
-            .command("journalctl --user -u camber-helper.service -n 50"),
+            .command("journalctl --user -u amber-helper.service -n 50"),
         Platform::Mac => Fix::new("Check the LaunchAgent in an Aqua session", "Sign in to the server’s macOS desktop as the SSH user, then check the LaunchAgent in Terminal.")
-            .command("launchctl print \"gui/$(id -u)/com.camber.helper-daemon\""),
+            .command("launchctl print \"gui/$(id -u)/com.amber.helper-daemon\""),
     }
 }
 
@@ -797,8 +814,8 @@ mod tests {
         let unit_dir = home.path().join("test config/systemd/user");
         fs::create_dir_all(&bin).unwrap();
         fs::create_dir_all(&unit_dir).unwrap();
-        fs::write(unit_dir.join("camber-helper.service"), SYSTEMD_UNIT).unwrap();
-        let marker = bin.join(".camber-helper-restart-required");
+        fs::write(unit_dir.join("amber-helper.service"), SYSTEMD_UNIT).unwrap();
+        let marker = bin.join(".amber-helper-restart-required");
         fs::write(&marker, "").unwrap();
         let systemctl = bin.join("systemctl");
         fs::write(

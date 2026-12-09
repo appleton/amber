@@ -1,10 +1,10 @@
 set -eu
 umask 077
 dir=$1
-unit="$dir/camber-helper.service"
-marker="$HOME/.local/bin/.camber-helper-restart-required"
+unit="$dir/amber-helper.service"
+marker="$HOME/.local/bin/.amber-helper-restart-required"
 mkdir -p "$dir"
-tmp=$(mktemp "$dir/.camber-helper.XXXXXXXX")
+tmp=$(mktemp "$dir/.amber-helper.XXXXXXXX")
 trap 'rm -f "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 printf '%s' "$2" > "$tmp"
@@ -15,20 +15,20 @@ if ! cmp -s "$tmp" "$unit"; then
     mv -f "$tmp" "$unit"
 fi
 
-if [ -f "$marker" ] || [ "$(systemctl --user show -p NeedDaemonReload --value camber-helper.service)" = yes ]; then
+if [ -f "$marker" ] || [ "$(systemctl --user show -p NeedDaemonReload --value amber-helper.service)" = yes ]; then
     systemctl --user daemon-reload
 fi
 changed=no
-if ! systemctl --user is-active --quiet camber-helper.service; then
-    systemctl --user enable --now camber-helper.service
+if ! systemctl --user is-active --quiet amber-helper.service; then
+    systemctl --user enable --now amber-helper.service
     changed=yes
 else
-    if ! systemctl --user is-enabled --quiet camber-helper.service; then
-        systemctl --user enable --now camber-helper.service
+    if ! systemctl --user is-enabled --quiet amber-helper.service; then
+        systemctl --user enable --now amber-helper.service
         changed=yes
     fi
     if [ -f "$marker" ]; then
-        systemctl --user restart camber-helper.service
+        systemctl --user restart amber-helper.service
         changed=yes
     fi
 fi
