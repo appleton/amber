@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { buildRemoteHelperManifest, parseChecksum } from "./remote-helper-manifest.mjs";
 
-const repository = "appleton/camber";
+const repository = "appleton/amber";
 const tag = "helper/v0.0.433";
 const downloadBase = `https://github.com/${repository}/releases/download/${tag}`;
 const releaseApi = `https://api.github.com/repos/${repository}/releases`;

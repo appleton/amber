@@ -63,13 +63,13 @@
       mode: "ssh",
       icon: "terminal",
       label: "Set up over SSH",
-      description: "Install and pair Camber on a machine you can SSH into",
+      description: "Install and pair Amber on a machine you can SSH into",
     },
     {
       mode: "code",
       icon: "key",
       label: "Pair with a code",
-      description: "The host already runs Camber",
+      description: "The host already runs Amber",
     },
   ] as const;
   let enrolling = $state(false);
@@ -220,7 +220,7 @@
     <SettingsSection
       class="hosts-panel"
       title="Hosts"
-      subtitle="Remote machines running Camber that you can open."
+      subtitle="Remote machines running Amber that you can open."
     >
       <div class="hosts-panel-scroller flex flex-col gap-3 px-5 py-4" aria-busy={!loaded}>
         {#if !loaded}

@@ -26,7 +26,7 @@ fn ensure_debug_sidecar_placeholder() {
     write_debug_placeholder_contents(
         &binary_dir,
         "remote-helper-runtime.json",
-        "{\"schemaVersion\":1,\"repository\":\"appleton/camber\",\"tag\":null,\"version\":null,\"assets\":{}}\n",
+        "{\"schemaVersion\":1,\"repository\":\"appleton/amber\",\"tag\":null,\"version\":null,\"assets\":{}}\n",
     );
 }
 

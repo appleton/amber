@@ -106,7 +106,7 @@
   <ConfirmationDialog
     destructive
     title="Delete host?"
-    description={`Delete ${host.name} from Camber. You will need a new one-time code to add it again.`}
+    description={`Delete ${host.name} from Amber. You will need a new one-time code to add it again.`}
     detail={host.url}
     confirmLabel="Delete Host"
     onCancel={() => (deleteConfirmOpen = false)}

@@ -28,10 +28,10 @@
     ["connect", "Connect over SSH"],
     ["inspect", "Check the system"],
     ["prerequisites", "Check requirements"],
-    ["install", "Install Camber"],
-    ["profile", "Initialise Camber"],
+    ["install", "Install Amber"],
+    ["profile", "Initialise Amber"],
     ["agents", "Find coding agents"],
-    ["service", "Start the Camber service"],
+    ["service", "Start the Amber service"],
     ["health", "Check the connection"],
     ["pair", "Pair this Mac"],
   ] as const satisfies readonly (readonly [RemoteHostSetupStepId, string])[];

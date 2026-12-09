@@ -188,7 +188,7 @@ async fn install(
                     Platform::Mac => Fix::new("Install curl", "Restore /usr/bin/curl or install curl on the server’s PATH, then check again."),
                 };
                 return Err(StepResult::blocked(
-                    "curl is required to download Camber",
+                    "curl is required to download Amber",
                     fix,
                 ));
             }
@@ -210,26 +210,26 @@ async fn install(
                 .map_err(StepResult::failed)?;
             if !output.success {
                 return Err(StepResult::failed(
-                    "Could not download, verify, or install the Camber binaries",
+                    "Could not download, verify, or install the Amber binaries",
                 )
                 .with_detail(output.detail()));
             }
             StepResult::done(format!(
-                "Installed Camber helper and CLI (v{})",
+                "Installed Amber helper and CLI (v{})",
                 manifest.version.as_deref().unwrap_or_default()
             ))
         }
         InstallPlan::MissingAssets => {
             return Err(StepResult::failed(format!(
-            "This build of Camber can't install on {}-{arch}. Install manually using SERVER.md.",
-            platform.asset_os(),
-        ))
+                "This build of Amber can't install on {}-{arch}. Install manually using SERVER.md.",
+                platform.asset_os(),
+            ))
             .with_fix(
                 Fix::new(
-                    "Install Camber manually",
+                    "Install Amber manually",
                     "Follow the server installation guide to install the helper and CLI.",
                 )
-                .url("https://github.com/appleton/camber/blob/main/docs/remote-helper/SERVER.md"),
+                .url("https://github.com/appleton/amber/blob/main/docs/remote-helper/SERVER.md"),
             ))
         }
     };
@@ -254,7 +254,7 @@ async fn copy_sidecars(
             .success
     {
         return Ok(StepResult::skipped(
-            "Bundled Camber binaries are already installed",
+            "Bundled Amber binaries are already installed",
         ));
     }
     for (name, file, hash) in [
@@ -273,8 +273,8 @@ async fn copy_sidecars(
         }
     }
     Ok(StepResult::done(match version {
-        Some(version) => format!("Copied bundled Camber helper and CLI (v{version})"),
-        None => "Copied bundled Camber helper and CLI".into(),
+        Some(version) => format!("Copied bundled Amber helper and CLI (v{version})"),
+        None => "Copied bundled Amber helper and CLI".into(),
     }))
 }
 
@@ -358,7 +358,7 @@ fn agents(host: &Inspection) -> StepResult {
     if host.agents.is_empty() {
         return StepResult::done("No agent CLIs detected on the server’s PATH")
             .with_fix(Fix::new("Install an agent on the server", "You can pair now. To start conversations, install a registry agent or configure an ACP agent on the server.")
-                .url("https://github.com/appleton/camber/blob/main/docs/remote-helper/SERVER.md#profile-and-agents"));
+                .url("https://github.com/appleton/amber/blob/main/docs/remote-helper/SERVER.md#profile-and-agents"));
     }
     StepResult::done(format!("Found {}", host.agents.join(", ")))
 }
@@ -390,13 +390,13 @@ async fn service(ssh: &Ssh, host: &Inspection, platform: Platform) -> ResultStep
     .map_err(|error| StepResult::failed(error).with_fix(fix))?;
     if !output.success {
         return Err(
-            StepResult::failed("Could not start the Camber daemon service")
+            StepResult::failed("Could not start the Amber daemon service")
                 .with_detail(output.detail())
                 .with_fix(service_fix(platform)),
         );
     }
     let result = if platform == Platform::Linux && host.linger == Some(false) {
-        StepResult::done("Camber daemon service is running")
+        StepResult::done("Amber daemon service is running")
             .with_fix(Fix::new("Keep the service running after logout", "Enable lingering on the server so the user service continues running when you sign out.")
                 .command("sudo loginctl enable-linger \"$USER\""))
     } else if output
@@ -404,9 +404,9 @@ async fn service(ssh: &Ssh, host: &Inspection, platform: Platform) -> ResultStep
         .lines()
         .any(|line| line == "CAMBER_SERVICE_SKIPPED")
     {
-        StepResult::skipped("Camber daemon service is already running")
+        StepResult::skipped("Amber daemon service is already running")
     } else {
-        StepResult::done("Camber daemon service is running")
+        StepResult::done("Amber daemon service is running")
     };
     Ok(((), result))
 }
@@ -420,13 +420,13 @@ async fn background_service(ssh: &Ssh, host: &Inspection, platform: Platform) ->
         .await
         .map_err(|error| StepResult::failed(error).with_fix(background_log_fix()))?;
     if !output.success {
-        return Err(StepResult::failed("Could not start the Camber daemon")
+        return Err(StepResult::failed("Could not start the Amber daemon")
             .with_detail(output.detail())
             .with_fix(background_log_fix()));
     }
     let note = Fix::new(
-        "Start Camber again after a restart",
-        "This server has no systemd user service, so Camber runs as a background process. If the server restarts, set it up from Camber again or run this on the server.",
+        "Start Amber again after a restart",
+        "This server has no systemd user service, so Amber runs as a background process. If the server restarts, set it up from Amber again or run this on the server.",
     )
     .command(format!(
         "nohup ~/.local/bin/camber-helper daemon --state-dir {} >/dev/null 2>&1 &",
@@ -437,9 +437,9 @@ async fn background_service(ssh: &Ssh, host: &Inspection, platform: Platform) ->
         .lines()
         .any(|line| line == "CAMBER_SERVICE_SKIPPED")
     {
-        StepResult::skipped("Camber daemon is already running in the background")
+        StepResult::skipped("Amber daemon is already running in the background")
     } else {
-        StepResult::done("Camber daemon is running in the background")
+        StepResult::done("Amber daemon is running in the background")
     };
     Ok(((), result.with_fix(note)))
 }
@@ -536,7 +536,7 @@ async fn pair(
                     .trim_start_matches("https://")
                     .split('.')
                     .next()
-                    .unwrap_or("Camber Server")
+                    .unwrap_or("Amber Server")
                     .into()
             }
         }),

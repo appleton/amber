@@ -113,14 +113,14 @@ impl Inspection {
             }
             if self.musl || self.os_id == "alpine" {
                 return Err(StepResult::failed(
-                    "This Linux host uses musl. Camber requires glibc 2.31 or newer.",
+                    "This Linux host uses musl. Amber requires glibc 2.31 or newer.",
                 ));
             }
             match self.glibc {
                 Some(version) if version >= (2, 31) => {}
                 Some((major, minor)) => {
                     return Err(StepResult::failed(format!(
-                        "Found glibc {major}.{minor}. Camber requires glibc 2.31 or newer."
+                        "Found glibc {major}.{minor}. Amber requires glibc 2.31 or newer."
                     )))
                 }
                 None => {

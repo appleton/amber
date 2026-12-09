@@ -130,12 +130,12 @@ mod tests {
                 "archive": format!("{key}.tar.gz"),
                 "binary": key,
                 "sha256": "0".repeat(64),
-                "url": format!("https://github.com/appleton/camber/releases/download/helper/v0.0.434/{key}.tar.gz"),
+                "url": format!("https://github.com/appleton/amber/releases/download/helper/v0.0.434/{key}.tar.gz"),
             }));
         }
         Manifest::parse(
             &serde_json::to_vec(&json!({
-                "schemaVersion": 1, "repository": "appleton/camber",
+                "schemaVersion": 1, "repository": "appleton/amber",
                 "tag": "helper/v0.0.434", "version": "0.0.434", "assets": assets,
             }))
             .unwrap(),
@@ -148,7 +148,7 @@ mod tests {
         let manifest = manifest();
         assert_eq!(manifest.version.as_deref(), Some("0.0.434"));
         assert!(manifest.asset("camber-helper-linux-amd64").is_some());
-        let local = br#"{"schemaVersion":1,"repository":"appleton/camber","tag":null,"version":null,"assets":{}}"#;
+        let local = br#"{"schemaVersion":1,"repository":"appleton/amber","tag":null,"version":null,"assets":{}}"#;
         assert!(Manifest::parse(local).unwrap().version.is_none());
         assert!(Manifest::parse(b"{}").is_err());
         let dir = tempfile::tempdir().unwrap();
