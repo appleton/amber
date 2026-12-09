@@ -11,10 +11,16 @@
   interface Props {
     title: string;
     onClose: () => void;
+    /**
+     * Close when the dimmed background is clicked. Off for dialogs running
+     * long work, where a stray click (e.g. trying to move the window) would
+     * otherwise cancel it.
+     */
+    dismissOnBackdrop?: boolean;
     children: Snippet;
   }
 
-  let { title, onClose, children }: Props = $props();
+  let { title, onClose, dismissOnBackdrop = true, children }: Props = $props();
 
   const titleId = $props.id();
   let dialog = $state<HTMLDivElement>();
@@ -56,7 +62,9 @@
       class="absolute inset-0 bg-black/40"
       role="presentation"
       transition:modalBackdrop|global
-      onclick={onClose}
+      onclick={() => {
+        if (dismissOnBackdrop) onClose();
+      }}
     ></div>
     <div
       bind:this={dialog}

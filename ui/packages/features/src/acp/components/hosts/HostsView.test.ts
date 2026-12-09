@@ -456,15 +456,66 @@ describe("HostsView", () => {
       },
     );
 
-    it.each(["Close", "Cancel", "Escape"])("cancels a running attempt on %s", async (action) => {
-      const { setup, unsubscribe } = fakeSetup();
-      render(HostsView, { api: { ...fakeApi(), setup } });
-      await startWizard();
+    async function requestClose(action: string) {
       if (action === "Escape") await fireEvent.keyDown(window, { key: "Escape" });
       else await fireEvent.click(screen.getByRole("button", { name: action }));
-      await waitFor(() => expect(setup.cancel).toHaveBeenCalledExactlyOnceWith("first"));
-      expect(unsubscribe).toHaveBeenCalledOnce();
-      expect(screen.queryByRole("dialog", { name: "Add Remote Host" })).toBeNull();
+    }
+
+    it.each(["Close", "Cancel", "Escape"])(
+      "asks before cancelling a running attempt on %s",
+      async (action) => {
+        const { setup, unsubscribe } = fakeSetup();
+        render(HostsView, { api: { ...fakeApi(), setup } });
+        await startWizard();
+        await requestClose(action);
+        const confirm = await screen.findByRole("dialog", { name: "Stop setting up this host?" });
+        expect(within(confirm).getByText("user@host")).toBeTruthy();
+        expect(setup.cancel).not.toHaveBeenCalled();
+        await fireEvent.click(within(confirm).getByRole("button", { name: "Stop Setup" }));
+        await waitFor(() => expect(setup.cancel).toHaveBeenCalledExactlyOnceWith("first"));
+        expect(unsubscribe).toHaveBeenCalledOnce();
+        expect(screen.queryByRole("dialog", { name: "Add Remote Host" })).toBeNull();
+      },
+    );
+
+    it("keeps a running attempt when stopping is cancelled", async () => {
+      const { setup } = fakeSetup();
+      render(HostsView, { api: { ...fakeApi(), setup } });
+      await startWizard();
+      await requestClose("Close");
+      const confirm = await screen.findByRole("dialog", { name: "Stop setting up this host?" });
+      await fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Stop setting up this host?" })).toBeNull(),
+      );
+      expect(setup.cancel).not.toHaveBeenCalled();
+      expect(screen.getByRole("dialog", { name: "Add Remote Host" })).toBeTruthy();
+    });
+
+    it("ignores clicks on the background behind the add dialog", async () => {
+      const { setup } = fakeSetup();
+      render(HostsView, { api: { ...fakeApi(), setup } });
+      await startWizard();
+      const dialog = screen.getByRole("dialog", { name: "Add Remote Host" });
+      const backdrop = dialog.parentElement?.querySelector('[role="presentation"]');
+      expect(backdrop).toBeTruthy();
+      await fireEvent.click(backdrop!);
+      expect(screen.getByRole("dialog", { name: "Add Remote Host" })).toBeTruthy();
+      expect(screen.queryByRole("dialog", { name: "Stop setting up this host?" })).toBeNull();
+      expect(setup.cancel).not.toHaveBeenCalled();
+    });
+
+    it("closes without asking once setup has stopped running", async () => {
+      const { setup, emit } = fakeSetup();
+      render(HostsView, { api: { ...fakeApi(), setup } });
+      await startWizard();
+      emit({ setupId: "first", kind: "error", message: "boom" });
+      await screen.findByRole("button", { name: "Try Again" });
+      await requestClose("Close");
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Add Remote Host" })).toBeNull(),
+      );
+      expect(screen.queryByRole("dialog", { name: "Stop setting up this host?" })).toBeNull();
     });
 
     it("shows the setup error and retries without an optional name", async () => {

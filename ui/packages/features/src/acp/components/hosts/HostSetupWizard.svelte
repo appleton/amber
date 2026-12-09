@@ -137,6 +137,11 @@
     void tick().then(() => targetInput?.focus());
   }
 
+  /** The SSH target while a setup attempt is running, so closing can confirm first. */
+  export function runningTarget(): string | undefined {
+    return progress && phase === "running" ? target.trim() : undefined;
+  }
+
   export function stop() {
     closed = true;
     void attempt?.cancel().catch((cause) => {

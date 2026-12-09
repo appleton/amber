@@ -7,6 +7,7 @@
   import SettingsSection from "../settings/SettingsSection.svelte";
   import { catalogCardClass } from "../settings/catalogCardStyles";
   import { primaryPillButtonClass, secondaryPillButtonClass } from "../settings/pillButtonStyles";
+  import ConfirmationDialog from "../ui/ConfirmationDialog.svelte";
   import HostAppIcon from "./HostAppIcon.svelte";
   import HostDialog from "./HostDialog.svelte";
   import HostSettingsForm from "./HostSettingsForm.svelte";
@@ -57,6 +58,8 @@
   let addMode = $state<"ssh" | "code">("code");
   let setupProgress = $state(false);
   let setupWizard = $state<HostSetupWizard>();
+  // The SSH target whose running setup the user is being asked to stop.
+  let confirmStopTarget = $state<string>();
   const modeId = $props.id();
   const addModes = [
     {
@@ -174,7 +177,15 @@
     adding = true;
   }
 
+  // Closing the add dialog mid-setup cancels the run on the server, so ask first.
+  function requestCloseAdding() {
+    const running = setupWizard?.runningTarget();
+    if (running) confirmStopTarget = running;
+    else resetEnrolment();
+  }
+
   function resetEnrolment() {
+    confirmStopTarget = undefined;
     setupWizard?.stop();
     adding = false;
     name = "";
@@ -299,7 +310,7 @@
 {/if}
 
 {#if adding}
-  <HostDialog title="Add Remote Host" onClose={resetEnrolment}>
+  <HostDialog title="Add Remote Host" dismissOnBackdrop={false} onClose={requestCloseAdding}>
     {#if api.setup && !setupProgress}
       <fieldset aria-label="Setup method" class="grid grid-cols-2 gap-2 px-3 pt-3">
         {#each addModes as { mode, icon, label, description } (mode)}
@@ -338,7 +349,7 @@
         bind:this={setupWizard}
         setup={api.setup}
         bind:progress={setupProgress}
-        onClose={resetEnrolment}
+        onClose={requestCloseAdding}
         onReady={reload}
         onOpen={(host) => api.open(host.id)}
       />
@@ -346,6 +357,17 @@
       {@render pairForm()}
     {/if}
   </HostDialog>
+  {#if confirmStopTarget}
+    <ConfirmationDialog
+      destructive
+      title="Stop setting up this host?"
+      description="Setup is still running. Steps already finished on the server are kept, so you can set it up again later."
+      detail={confirmStopTarget}
+      confirmLabel="Stop Setup"
+      onCancel={() => (confirmStopTarget = undefined)}
+      onConfirm={resetEnrolment}
+    />
+  {/if}
   {#snippet pairForm()}
     <form
       class="flex min-w-0 flex-col gap-4 px-3 py-3"
