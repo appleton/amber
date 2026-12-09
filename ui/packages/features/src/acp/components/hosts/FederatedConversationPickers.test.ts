@@ -1,10 +1,22 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
+import { appState } from "../../hostAdapter";
+import { initializeStatefulModule } from "../../hostRpc";
 import type { ACPNavProject } from "../../navTypes";
-import FederatedConversationPickers from "./FederatedConversationPickers.svelte";
+import { _resetFileIconDataUriCacheForTests } from "../chat/fileIconDataUri";
+import type { NativeMenuIcon } from "../chat/nativeMenuIcons";
+import Harness from "./FederatedConversationPickers.test.svelte";
 import type { FederatedConversationTarget, RemoteWorkspaceCatalog } from "./federatedProjects";
 import { FederatedWorkspaces } from "./FederatedWorkspaces.svelte";
+
+vi.mock("../chat/nativeMenuIcons", () => ({
+  wireIconFor: vi.fn(async (icon: NativeMenuIcon) => {
+    if (typeof icon === "string") return { pngBase64: `glyph:${icon}` };
+    if ("file" in icon) return { filePath: icon.file };
+    return undefined;
+  }),
+}));
 
 function project(
   path: string,
@@ -41,7 +53,23 @@ const remoteTree = project("/server/Catalog", "amber", {
   parentPath: remoteMain.path,
 });
 
-function fixture(catalogs: RemoteWorkspaceCatalog[], initialTarget?: FederatedConversationTarget) {
+function fixture(
+  catalogs: RemoteWorkspaceCatalog[],
+  {
+    initialTarget,
+    localProjects = [main, worktree],
+    operatingSystem = "win32",
+  }: {
+    initialTarget?: FederatedConversationTarget;
+    localProjects?: ACPNavProject[];
+    operatingSystem?: string;
+  } = {},
+) {
+  appState.update((state) => ({
+    ...state,
+    environment: { ...state.environment, assistantHost: "desktop", operatingSystem },
+  }));
+
   const profiles = {
     list: vi.fn(),
     open: vi.fn(),
@@ -58,7 +86,7 @@ function fixture(catalogs: RemoteWorkspaceCatalog[], initialTarget?: FederatedCo
     open: vi.fn(),
     transfer: vi.fn(),
   };
-  const federation = new FederatedWorkspaces(profiles, api, () => [main, worktree]);
+  const federation = new FederatedWorkspaces(profiles, api, () => localProjects);
   federation.catalogs = catalogs;
   const onPendingTarget = vi.fn<(target: FederatedConversationTarget | null) => void>();
   const onUnavailable = vi.fn<(unavailable: boolean) => void>();
@@ -68,6 +96,7 @@ function fixture(catalogs: RemoteWorkspaceCatalog[], initialTarget?: FederatedCo
   const props = {
     federation,
     initialTarget,
+    localProjects,
     cwd: worktree.path,
     isChat: false,
     onPendingTarget,
@@ -77,22 +106,43 @@ function fixture(catalogs: RemoteWorkspaceCatalog[], initialTarget?: FederatedCo
     onAddProject,
   };
   return {
-    ...render(FederatedConversationPickers, { props }),
+    ...render(Harness, { props }),
     ...props,
     api,
   };
 }
 
-function picker(name: "Host" | "Project") {
-  return screen.getByRole<HTMLSelectElement>("combobox", { name });
+function hostPicker() {
+  return screen.getByRole<HTMLSelectElement>("combobox", { name: "Host" });
 }
 
-async function choose(name: "Host" | "Project", label: string) {
+function projectPicker() {
+  return screen.getByRole("button", { name: /Change chat, project, or worktree/ });
+}
+
+async function chooseHost(label: string) {
   const option = screen.getByRole<HTMLOptionElement>("option", { name: label });
-  await fireEvent.change(picker(name), { target: { value: option.value } });
+  await fireEvent.change(hostPicker(), { target: { value: option.value } });
 }
 
-afterEach(() => localStorage.clear());
+async function openProjectMenu() {
+  await fireEvent.click(projectPicker());
+  return within(screen.getByRole("menu"));
+}
+
+async function chooseProject(label: string) {
+  const menu = await openProjectMenu();
+  await fireEvent.click(menu.getByRole("menuitem", { name: label }));
+}
+
+afterEach(() => {
+  localStorage.clear();
+  _resetFileIconDataUriCacheForTests();
+  appState.update((state) => ({
+    ...state,
+    environment: { ...state.environment, assistantHost: "", operatingSystem: undefined },
+  }));
+});
 
 it("starts in the draft worktree and delegates local choices without routing a prompt", async () => {
   const {
@@ -104,26 +154,26 @@ it("starts in the draft worktree and delegates local choices without routing a p
     onUnavailable,
     api,
   } = fixture([]);
-  expect(picker("Host")).toHaveDisplayValue("This Mac");
-  expect(picker("Project").selectedOptions[0]).toHaveTextContent("Inline");
+  expect(hostPicker()).toHaveDisplayValue("This Mac");
+  expect(projectPicker()).toHaveTextContent("Inline");
   expect(onPendingTarget).toHaveBeenCalledExactlyOnceWith(null);
   expect(onUnavailable).toHaveBeenLastCalledWith(false);
 
-  await choose("Project", "Amber");
+  await chooseProject("Amber");
   expect(onLocalProject).toHaveBeenCalledExactlyOnceWith(main.path);
   expect(onUnavailable).toHaveBeenLastCalledWith(true);
   await rerender({ cwd: main.path });
   expect(onUnavailable).toHaveBeenLastCalledWith(false);
   expect(onPendingTarget).toHaveBeenCalledTimes(1);
 
-  await choose("Project", "Chat");
+  await chooseProject("Chat");
   expect(onLocalChat).toHaveBeenCalledTimes(1);
   await rerender({ isChat: true });
-  expect(picker("Project")).toHaveDisplayValue("Chat");
+  expect(projectPicker()).toHaveTextContent("Chat");
   expect(onUnavailable).toHaveBeenLastCalledWith(false);
-  await choose("Project", "Add Project…");
+  await chooseProject("Add Project…");
   expect(onAddProject).toHaveBeenCalledTimes(1);
-  expect(picker("Project")).toHaveDisplayValue("Chat");
+  expect(projectPicker()).toHaveTextContent("Chat");
   expect(api.open).not.toHaveBeenCalled();
   expect(api.transfer).not.toHaveBeenCalled();
 });
@@ -133,8 +183,8 @@ it("chooses a destination checkout directly and keeps destination worktrees sele
     catalog("Build Mac", [remoteMain, remoteTree]),
   ]);
 
-  await choose("Host", "Build Mac");
-  expect(picker("Project")).toHaveDisplayValue("Amber");
+  await chooseHost("Build Mac");
+  expect(projectPicker()).toHaveTextContent("Amber");
   expect(onPendingTarget).toHaveBeenLastCalledWith(
     expect.objectContaining({
       hostId: "Build Mac",
@@ -143,7 +193,11 @@ it("chooses a destination checkout directly and keeps destination worktrees sele
   );
   expect(api.list).toHaveBeenCalledExactlyOnceWith("Build Mac");
 
-  await choose("Project", "Catalog");
+  const menu = await openProjectMenu();
+  expect(menu.queryByRole("menuitem", { name: "Inline" })).toBeNull();
+  expect(menu.queryByRole("menuitem", { name: "Chat" })).toBeNull();
+  expect(menu.queryByRole("menuitem", { name: "Add Project…" })).toBeNull();
+  await fireEvent.click(menu.getByRole("menuitem", { name: "Catalog" }));
   expect(onPendingTarget).toHaveBeenLastCalledWith(
     expect.objectContaining({
       hostId: "Build Mac",
@@ -151,11 +205,9 @@ it("chooses a destination checkout directly and keeps destination worktrees sele
     }),
   );
   expect(onUnavailable).toHaveBeenLastCalledWith(false);
-  expect(screen.queryByRole("option", { name: "Inline" })).toBeNull();
-  expect(screen.queryByRole("option", { name: "Chat" })).toBeNull();
 
-  await choose("Host", "This Mac");
-  expect(picker("Project").selectedOptions[0]).toHaveTextContent("Inline");
+  await chooseHost("This Mac");
+  expect(projectPicker()).toHaveTextContent("Inline");
   expect(onPendingTarget).toHaveBeenLastCalledWith(null);
   expect(onLocalProject).not.toHaveBeenCalled();
 });
@@ -170,15 +222,15 @@ it("uses the local main checkout for a push and a deterministic online main chec
     catalog("builder", []),
   ]);
 
-  await choose("Host", "builder");
+  await chooseHost("builder");
   expect(onPendingTarget).toHaveBeenLastCalledWith(
     expect.objectContaining({
       hostId: "builder",
       workspace: expect.objectContaining({ project: main }),
     }),
   );
-  await choose("Host", "This Mac");
-  await choose("Project", "Server");
+  await chooseHost("This Mac");
+  await chooseProject("Server");
   expect(onPendingTarget).toHaveBeenLastCalledWith(
     expect.objectContaining({
       hostId: "local",
@@ -193,7 +245,7 @@ it("round-trips a cross-host selection while awaiting an available main checkout
   const onlyWorktree = catalog("remote", [tree]);
   const { onPendingTarget, onUnavailable, rerender, unmount } = fixture([onlyWorktree]);
 
-  await choose("Project", "Orphan");
+  await chooseProject("Orphan");
   const target = onPendingTarget.mock.lastCall?.[0];
   expect(target).toMatchObject({ hostId: "local", workspace: { project: tree } });
   expect(onUnavailable).toHaveBeenLastCalledWith(true);
@@ -202,9 +254,9 @@ it("round-trips a cross-host selection while awaiting an available main checkout
   expect(onPendingTarget).toHaveBeenCalledTimes(2);
   unmount();
 
-  const restored = fixture([onlyWorktree], target!);
-  expect(picker("Host")).toHaveDisplayValue("This Mac");
-  expect(picker("Project")).toHaveDisplayValue("Orphan (unavailable)");
+  const restored = fixture([onlyWorktree], { initialTarget: target! });
+  expect(hostPicker()).toHaveDisplayValue("This Mac");
+  expect(projectPicker()).toHaveTextContent("Orphan (unavailable)");
   expect(restored.onUnavailable).toHaveBeenLastCalledWith(true);
   expect(restored.onPendingTarget).toHaveBeenCalledExactlyOnceWith(target);
 
@@ -221,17 +273,17 @@ it("round-trips a cross-host selection while awaiting an available main checkout
   expect(restored.onUnavailable).toHaveBeenLastCalledWith(false);
 });
 
-it("restores an unavailable remote worktree and keeps it pinned through offline and missing catalogs", async () => {
+it("keeps a saved remote worktree pinned through offline, replaced, and missing catalogs", async () => {
   const { unmount, onPendingTarget } = fixture([catalog("remote", [remoteMain, remoteTree])]);
-  await choose("Host", "remote");
-  await choose("Project", "Catalog");
+  await chooseHost("remote");
+  await chooseProject("Catalog");
   const saved = onPendingTarget.mock.lastCall?.[0];
   unmount();
 
   const offline = catalog("remote", [remoteMain, remoteTree], false);
-  const restored = fixture([offline], saved!);
-  expect(picker("Host")).toHaveDisplayValue("remote (offline)");
-  expect(picker("Project").selectedOptions[0]).toHaveTextContent("Catalog");
+  const restored = fixture([offline], { initialTarget: saved! });
+  expect(hostPicker()).toHaveDisplayValue("remote (offline)");
+  expect(projectPicker()).toHaveTextContent("Catalog");
   expect(restored.onPendingTarget).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
       hostId: "remote",
@@ -241,15 +293,90 @@ it("restores an unavailable remote worktree and keeps it pinned through offline 
   expect(restored.onUnavailable).toHaveBeenLastCalledWith(true);
 
   await waitFor(() => expect(restored.federation.catalogs[0]?.online).toBe(false));
-  restored.federation.catalogs = [catalog("remote", [remoteMain])];
+  const replacementTree = { ...remoteTree, workspaceId: "replacement" };
+  restored.federation.catalogs = [catalog("remote", [remoteMain, replacementTree])];
   await tick();
-  expect(picker("Project")).toHaveDisplayValue("Catalog (unavailable)");
+  expect(projectPicker()).toHaveTextContent("Catalog (unavailable)");
   expect(restored.onUnavailable).toHaveBeenLastCalledWith(true);
   expect(restored.onPendingTarget).toHaveBeenCalledTimes(1);
+  const menu = await openProjectMenu();
+  expect(menu.getByRole("menuitem", { name: "Catalog" })).toBeVisible();
+  expect(menu.queryByText("Selected")).toBeNull();
 
   restored.federation.catalogs = [];
   await tick();
-  expect(picker("Host")).toHaveDisplayValue("remote (unavailable)");
+  expect(hostPicker()).toHaveDisplayValue("remote (unavailable)");
   expect(restored.onUnavailable).toHaveBeenLastCalledWith(true);
   expect(restored.onLocalProject).not.toHaveBeenCalled();
+});
+
+it("presents ordered local projects, indented worktrees, and remote-only projects in the native menu", async () => {
+  const earlierTree = project("/local/Earlier", "amber", {
+    isWorktree: true,
+    parentPath: main.path,
+    displayOrder: -1,
+  });
+  const between = project("/local/Between", "between");
+  const clone = project("/local/Clone", "amber", { nickname: "Other Amber" });
+  const remoteOnly = project("/server/Server", "server");
+  const sender = vi.fn(async (method: string) =>
+    method === "showDesktopContextMenu" ? JSON.stringify(["local", clone.path]) : undefined,
+  );
+  initializeStatefulModule(sender);
+  const { onLocalProject } = fixture([catalog("remote", [remoteMain, remoteOnly])], {
+    localProjects: [main, between, clone, worktree, earlierTree],
+    operatingSystem: "darwin",
+  });
+
+  await fireEvent.click(projectPicker());
+  await waitFor(() => expect(onLocalProject).toHaveBeenCalledExactlyOnceWith(clone.path));
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(sender).toHaveBeenCalledWith("showDesktopContextMenu", [
+    expect.objectContaining({
+      highlightStyle: "themed",
+      items: [
+        expect.objectContaining({ label: "Chat", icon: { pngBase64: "glyph:chats" } }),
+        { kind: "separator", label: "Projects" },
+        expect.objectContaining({ label: "Amber", icon: { filePath: main.path } }),
+        expect.objectContaining({
+          label: "Earlier",
+          indent: 1,
+          icon: { pngBase64: "glyph:git-branch" },
+        }),
+        expect.objectContaining({ label: "Inline", indent: 1, checked: true }),
+        expect.objectContaining({ label: "Between", icon: { filePath: between.path } }),
+        expect.objectContaining({ label: "Other Amber", icon: { filePath: clone.path } }),
+        expect.objectContaining({ label: "Server", icon: { pngBase64: "glyph:folder" } }),
+        { kind: "separator" },
+        expect.objectContaining({
+          label: "Add Project…",
+          icon: { pngBase64: "glyph:folder-plus" },
+        }),
+      ],
+    }),
+  ]);
+  await waitFor(() => expect(sender).toHaveBeenCalledWith("fileIconDataUri", [clone.path]));
+});
+
+it("offers remote-only projects even when This Mac has no projects", async () => {
+  const server = project("/server/Server", "server");
+  const { onPendingTarget, onUnavailable } = fixture([catalog("remote", [server])], {
+    localProjects: [],
+  });
+
+  expect(projectPicker()).toHaveTextContent("Select project");
+  await chooseProject("Server");
+  expect(onPendingTarget).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      hostId: "local",
+      workspace: expect.objectContaining({ project: server }),
+    }),
+  );
+  expect(onUnavailable).toHaveBeenLastCalledWith(false);
+});
+
+it("shows the catalog status for hosts waiting on access", () => {
+  fixture([{ ...catalog("remote", [], false), status: "keychain" }]);
+
+  expect(screen.getByRole("option", { name: "remote (keychain access needed)" })).toBeVisible();
 });

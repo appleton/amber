@@ -1,6 +1,6 @@
 # Remote helpers
 
-Amber brings local and remote conversations into one desktop window. The local helper communicates over stdio. The desktop connects automatically to enrolled Linux and macOS helpers over HTTPS and ticket-authenticated WebSockets. Use Hosts to set up, edit, or forget an enrollment and check whether its helper is online. Amber retries on window focus and at regular intervals.
+Amber brings local and remote conversations into one desktop window. The local helper communicates over stdio. The desktop connects automatically to enrolled Linux and macOS helpers over HTTPS and ticket-authenticated WebSockets. Use Hosts to set up, edit, or forget an enrollment and check whether its helper is online. Amber retries on window focus and at regular intervals. If a host shows **Keychain access needed**, choose **Allow Keychain access** in Hosts so macOS can authorize Amber to read the saved device credential.
 
 The helper is the only ACP client. It launches providers, owns approvals and queues, and appends events to a per-conversation SQLite log. On reconnect, the viewer negotiates protocol v2 and resumes after its last applied sequence in the same store. A changed store requires a fresh binding. Handoffs and subagents use the originating daemon’s agents and workspaces. [Conversation storage and recovery](../thick-helper/README.md)
 

@@ -1,7 +1,13 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { getACPProjectRepo } from "../../features/ProjectRepository.svelte";
+  import { flattenProjectsWithWorktrees } from "../../navTypes";
+  import EmptyStateProjectSelector, {
+    type ProjectPickerOption,
+  } from "../chat/EmptyStateProjectSelector.svelte";
   import "../chat/desktopEmptyStateControl.css";
   import {
+    hostStatusLabel,
     LOCAL_WORKSPACE_HOST,
     type FederatedConversationTarget,
     type FederatedProject,
@@ -40,8 +46,7 @@
   }
 
   const LOCAL = LOCAL_WORKSPACE_HOST;
-  const CHAT = "chat";
-  const ADD_PROJECT = "add-project";
+  const projectsRepo = getACPProjectRepo();
   const controlClass =
     "desktop-empty-state-control focus:outline-psx-focus cursor-default truncate focus-visible:outline-2";
 
@@ -191,10 +196,6 @@
     );
   }
 
-  function label({ project }: HostedWorkspace) {
-    return project.nickname || project.name;
-  }
-
   function chooseHost(destination: string) {
     const currentLocal = destination === LOCAL && group && groupFor(draftWorkspace) === group;
     selection = {
@@ -206,39 +207,85 @@
     if (destination === LOCAL && !selected) selection = undefined;
   }
 
-  const options = $derived(
-    projects.flatMap((project) => {
-      const main = mainChoice(project, hostId);
-      const worktrees = project.workspaces.filter(
-        ({ host, project }) => host.id === hostId && project.isWorktree,
-      );
-      return [
-        ...(main ? [{ value: `project:${project.key}`, label: label(main), workspace: main }] : []),
-        ...worktrees.map((workspace) => ({
-          value: `worktree:${workspace.key}`,
-          label: `  ${label(workspace)}`,
-          workspace,
-        })),
-      ];
-    }),
-  );
-  const selectedOption = $derived(
-    selected &&
-      options.find(({ workspace: option }) => sameWorkspace(option, workspace ?? selected)),
-  );
-  const projectValue = $derived(chat ? CHAT : (selectedOption?.value ?? ""));
+  interface WorkspaceOption {
+    id: string;
+    workspace: HostedWorkspace;
+    depth: number;
+  }
 
-  function chooseProject(event: Event & { currentTarget: HTMLSelectElement }) {
-    const value = event.currentTarget.value;
-    if (value === ADD_PROJECT) {
-      event.currentTarget.value = projectValue;
-      onAddProject();
-    } else if (value === CHAT) {
-      selection = { hostId: LOCAL, chat: true };
-    } else {
-      const option = options.find((option) => option.value === value);
-      if (option) selection = { hostId, workspace: option.workspace };
+  const options = $derived.by(() => {
+    const rows: WorkspaceOption[] = [];
+    const localRoots = new Set<string>();
+    if (hostId === LOCAL) {
+      const localByPath = new Map(
+        workspaces
+          .filter(({ host }) => host.id === LOCAL)
+          .map((workspace) => [workspace.project.path, workspace]),
+      );
+      // Federation can group several local clones together. Keep the project
+      // repository's ordering and parent paths for all local rows.
+      for (const { project, depth } of flattenProjectsWithWorktrees(projectsRepo.projects)) {
+        const workspace = localByPath.get(project.path);
+        if (!workspace) continue;
+        rows.push({ id: workspace.key, workspace, depth });
+        if (depth === 0) localRoots.add(workspace.key);
+      }
     }
+
+    for (const project of projects) {
+      if (project.workspaces.some(({ key }) => localRoots.has(key))) continue;
+      const main = mainChoice(project, hostId);
+      if (main) rows.push({ id: `project:${project.key}`, workspace: main, depth: 0 });
+      if (hostId === LOCAL) continue;
+      for (const workspace of project.workspaces) {
+        if (workspace.host.id === hostId && workspace.project.isWorktree) {
+          rows.push({ id: workspace.key, workspace, depth: 1 });
+        }
+      }
+    }
+    return rows;
+  });
+
+  const displayedWorkspace = $derived(workspace ?? selected);
+  const selectedOption = $derived(
+    displayedWorkspace &&
+      options.find(({ workspace }) => sameWorkspace(workspace, displayedWorkspace)),
+  );
+  const projectUnavailable = $derived(!chat && !canUseWorkspace);
+
+  function projectOption(
+    { id, workspace: { host, project }, depth }: WorkspaceOption,
+    showUnavailable = false,
+  ): ProjectPickerOption {
+    return {
+      id,
+      label: `${project.nickname ?? project.name}${showUnavailable ? " (unavailable)" : ""}`,
+      depth,
+      isWorktree: project.isWorktree,
+      fileIconPath: host.id === LOCAL && !project.isWorktree ? project.path : undefined,
+    };
+  }
+
+  const pickerOptions = $derived(
+    options.map((option) =>
+      projectOption(option, option === selectedOption && hostOnline && projectUnavailable),
+    ),
+  );
+  const pickedProject = $derived(
+    displayedWorkspace &&
+      projectOption(
+        selectedOption ?? { id: "", workspace: displayedWorkspace, depth: 0 },
+        projectUnavailable && (hostOnline || !selectedOption),
+      ),
+  );
+
+  function chooseProject(id: string) {
+    const option = options.find((option) => option.id === id);
+    if (option) selection = { hostId, workspace: option.workspace };
+  }
+
+  function chooseChat() {
+    selection = { hostId: LOCAL, chat: true };
   }
 </script>
 
@@ -257,39 +304,26 @@
         >{selected?.host.id === hostId ? selected.host.name : "Host"} (unavailable)</option
       >
     {/if}
-    {#each federation.catalogs as { host, online } (host.id)}
-      <option value={host.id}>{host.name}{online ? "" : " (offline)"}</option>
+    {#each federation.catalogs as catalog (catalog.host.id)}
+      <option value={catalog.host.id}
+        >{catalog.host.name}{catalog.online
+          ? ""
+          : ` (${hostStatusLabel(catalog).toLowerCase()})`}</option
+      >
     {/each}
   </select>
 </span>
 <span class="text-psx-foreground-secondary shrink-0 text-xl leading-tight">in</span>
-<span class="desktop-empty-state-control-wrap min-w-0 max-w-[260px]">
-  <select
-    aria-label="Project"
-    class={controlClass}
-    value={projectValue}
-    aria-invalid={!chat && !canUseWorkspace}
-    onchange={chooseProject}
-  >
-    {#if !projectValue}
-      <option value="" disabled
-        >{selected
-          ? `${label(selected)}${canUseWorkspace ? "" : " (unavailable)"}`
-          : "Select project"}</option
-      >
-    {/if}
-    {#if hostId === LOCAL}
-      <option value={CHAT}>Chat</option>
-    {/if}
-    {#each options as option (option.value)}
-      <option value={option.value}>
-        {option.label}{option.value === projectValue && hostOnline && !canUseWorkspace
-          ? " (unavailable)"
-          : ""}
-      </option>
-    {/each}
-    {#if hostId === LOCAL}
-      <option value={ADD_PROJECT}>Add Project…</option>
-    {/if}
-  </select>
-</span>
+<div class="flex min-w-0 translate-y-px">
+  <EmptyStateProjectSelector
+    emptyStateDesktop
+    onAddProject={hostId === LOCAL ? onAddProject : undefined}
+    picker={{
+      options: pickerOptions,
+      selected: pickedProject,
+      isChat: chat,
+      onSelectProject: chooseProject,
+      onSelectChat: hostId === LOCAL ? chooseChat : undefined,
+    }}
+  />
+</div>

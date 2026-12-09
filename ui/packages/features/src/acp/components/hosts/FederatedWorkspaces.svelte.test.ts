@@ -61,6 +61,24 @@ it("shows cached projects for an enrolled offline host after remount, independen
   ]);
 });
 
+it("requests Keychain access only on an explicit retry and resumes quiet polling after success", async () => {
+  const { api, create } = fixture();
+  api.list.mockRejectedValue({
+    message: "Device credential unavailable in Keychain",
+    data: { reason: "keychainUnavailable" },
+  });
+  const model = create();
+  await model.refresh();
+  await waitFor(() => expect(model.catalogs[0]?.status).toBe("keychain"));
+  expect(api.list).toHaveBeenCalledWith("first");
+  api.list.mockResolvedValue(snapshot);
+  await model.refreshCatalog("first", { force: true, requestKeychainAccess: true });
+  expect(api.list).toHaveBeenLastCalledWith("first", { requestKeychainAccess: true });
+  expect(model.catalogs[0]).toMatchObject({ online: true, status: undefined, state: snapshot });
+  await model.refreshCatalog("first");
+  expect(api.list).toHaveBeenLastCalledWith("first");
+});
+
 it("discards a pending catalog and excludes its cached rows when its host is forgotten", async () => {
   const { profiles, api, create } = fixture();
   const models = create();

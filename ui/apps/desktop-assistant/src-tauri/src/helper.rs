@@ -71,6 +71,11 @@ impl HelperJsonRpcError {
         }
     }
 
+    pub(crate) fn with_data(mut self, data: Value) -> Self {
+        self.data = Some(data);
+        self
+    }
+
     pub(crate) fn method_not_found() -> Self {
         Self {
             message: "Method not found".to_string(),

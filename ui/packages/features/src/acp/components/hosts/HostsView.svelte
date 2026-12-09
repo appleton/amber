@@ -2,6 +2,7 @@
   import Icon from "@camber/components/icon";
   import { Spinner } from "@camber/components/spinner";
   import { onDestroy, onMount } from "svelte";
+  import { hostStatusLabel, type RemoteWorkspaceCatalog } from "./federatedProjects";
   import { extractErrorMessage } from "../../errors";
   import DesktopSettingsPanelFrame from "../settings/DesktopSettingsPanelFrame.svelte";
   import SettingsSection from "../settings/SettingsSection.svelte";
@@ -25,13 +26,22 @@
 
   interface Props {
     api: RemoteHostsApi;
-    catalogs?: readonly { host: { id: string }; online: boolean }[];
+    catalogs?: readonly (Pick<RemoteWorkspaceCatalog, "online" | "status" | "error"> & {
+      host: { id: string };
+    })[];
+    onRequestKeychainAccess?: (hostId: string) => void;
     onProfilesChange?: (forgottenId?: string) => void;
     // Drives the panel frame's traffic-light spacer while the sidebar is collapsed.
     sidebarCollapsed?: boolean;
   }
 
-  let { api, catalogs, onProfilesChange, sidebarCollapsed = false }: Props = $props();
+  let {
+    api,
+    catalogs,
+    onRequestKeychainAccess,
+    onProfilesChange,
+    sidebarCollapsed = false,
+  }: Props = $props();
 
   // Name edits save once typing pauses; picker changes save immediately.
   const NAME_SAVE_DELAY_MS = 500;
@@ -210,7 +220,7 @@
 
         <ul class="hosts-list" aria-label="Remote hosts">
           {#each hosts as host (host.id)}
-            {@const online = catalogs?.find((catalog) => catalog.host.id === host.id)?.online}
+            {@const catalog = catalogs?.find((item) => item.host.id === host.id)}
             <li class={hostRowClass}>
               <HostAppIcon
                 icon={hostSettings(host).icon}
@@ -226,11 +236,25 @@
                 >
                   {hostConnectionLabel(host)}
                 </span>
+                {#if catalog?.error}
+                  <span class="text-psx-foreground-secondary mt-0.5 break-words text-xs"
+                    >{catalog.error}</span
+                  >
+                {/if}
               </span>
               {#if catalogs}
                 <span class="text-psx-foreground-secondary shrink-0 text-xs">
-                  {online === undefined ? "Checking…" : online ? "Online" : "Offline"}
+                  {hostStatusLabel(catalog)}
                 </span>
+              {/if}
+              {#if catalog?.status === "keychain" && onRequestKeychainAccess}
+                <button
+                  type="button"
+                  class={secondaryPillButtonClass}
+                  onclick={() => onRequestKeychainAccess?.(host.id)}
+                >
+                  Allow Keychain access
+                </button>
               {/if}
               <button
                 type="button"

@@ -108,6 +108,19 @@ describe("EmptyStateProjectSelector", () => {
         isChat: false,
       });
     });
+
+    it("keeps the current project when its menu row is selected again", async () => {
+      setEnvironment("desktop", "win32");
+      const createSession = vi.fn();
+      render(Harness, { props: { repo: makeRepo(createSession), projects: makeProjects() } });
+
+      const picker = screen.getByRole("button", { name: /current: Project A/ });
+      await fireEvent.click(picker);
+      await fireEvent.click(screen.getByRole("menuitem", { name: /Project A.*Selected/ }));
+
+      expect(createSession).not.toHaveBeenCalled();
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
   });
 
   describe("native menu host", () => {

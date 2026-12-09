@@ -69,6 +69,7 @@ pub async fn project_host_call(
     host_id: String,
     method: String,
     params: Value,
+    request_keychain_access: Option<bool>,
 ) -> Result<Value, Error> {
     authorize(window.label(), &method)?;
     let app = window.app_handle();
@@ -76,7 +77,8 @@ pub async fn project_host_call(
         return send_helper_request(app, &method, params).await;
     }
     let id = Uuid::parse_str(&host_id).map_err(|_| Error::transport("Invalid remote host ID"))?;
-    let sender = project_sender(app, id, method == "camber/acpNav/list").await?;
+    let background = method == "camber/acpNav/list" && !request_keychain_access.unwrap_or(false);
+    let sender = project_sender(app, id, background).await?;
     tokio::time::timeout(
         Duration::from_secs(210),
         bridge::call(sender, method, params, false),
@@ -107,11 +109,19 @@ async fn project_sender(
         }
     }
     *cached = None;
-    let token = if background {
-        profiles::get_noninteractive(&profile)?
-    } else {
-        profiles::get(&profile)?
-    };
+    let credential_profile = profile.clone();
+    let token = tauri::async_runtime::spawn_blocking(move || {
+        if background {
+            profiles::get_noninteractive(&credential_profile)
+        } else {
+            profiles::get(&credential_profile)
+        }
+    })
+    .await
+    .map_err(|_| Error::transport("Could not check the host credential"))?
+    .map_err(|message| {
+        Error::transport(message).with_data(serde_json::json!({ "reason": "keychainUnavailable" }))
+    })?;
     let (client, tunnel) = registry.connection(&profile).await?;
     if tunnel.is_some() {
         client.check_unauthenticated().await?;

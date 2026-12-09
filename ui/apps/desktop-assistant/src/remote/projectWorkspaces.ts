@@ -17,8 +17,16 @@ function call<T>(hostId: string, operation: string, params: Record<string, unkno
   return invoke<T>("project_host_call", { hostId, method: `camber/acpNav/${operation}`, params });
 }
 
-async function list(hostId: string): Promise<Catalog> {
-  const state = await call<Catalog>(hostId, "list", {});
+async function list(
+  hostId: string,
+  options?: { requestKeychainAccess?: boolean },
+): Promise<Catalog> {
+  const state = await invoke<Catalog>("project_host_call", {
+    hostId,
+    method: "camber/acpNav/list",
+    params: {},
+    ...(options?.requestKeychainAccess && { requestKeychainAccess: true }),
+  });
   return { projects: state.projects ?? [], conversations: state.conversations ?? [] };
 }
 

@@ -616,6 +616,8 @@
         <AcpHostsView
           api={remoteHosts}
           catalogs={federation?.catalogs}
+          onRequestKeychainAccess={(id) =>
+            federation?.refreshCatalog(id, { force: true, requestKeychainAccess: true })}
           sidebarCollapsed={desktop.sidebarCollapsed}
           onProfilesChange={federation?.profilesChanged}
         />

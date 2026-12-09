@@ -4,7 +4,7 @@
   import { navToConversationSummary } from "../../navTypes";
   import DesktopConversationRow from "../sidebar/DesktopConversationRow.svelte";
   import SidebarIconButton from "../sidebar/SidebarIconButton.svelte";
-  import type { HostedWorkspace } from "./federatedProjects";
+  import { hostStatusLabel, type HostedWorkspace } from "./federatedProjects";
 
   interface Props {
     workspaces: HostedWorkspace[];
@@ -52,7 +52,7 @@
             {host.name}{#if project.isWorktree}
               · {project.nickname || project.name}{/if}
             {#if !host.online}
-              <span class="text-psx-foreground-secondary"> · Offline</span>
+              <span class="text-psx-foreground-secondary"> · {hostStatusLabel(host)}</span>
             {/if}
           </div>
           <div class="text-psx-foreground-secondary truncate text-xs" title={project.path}>

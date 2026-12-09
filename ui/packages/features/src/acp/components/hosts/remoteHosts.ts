@@ -115,7 +115,7 @@ export interface RemoteWorkspaceTransfer {
 }
 
 export interface RemoteWorkspacesApi {
-  list(hostId: string): Promise<ACPNavState>;
+  list(hostId: string, options?: { requestKeychainAccess?: boolean }): Promise<ACPNavState>;
   revision?(hostId: string, workspaceId: string): Promise<{ branch?: string; commit: string }>;
   transfer(input: RemoteWorkspaceTransfer): Promise<{ workspacePath: string }>;
   open(hostId: string, target: RemoteWorkspaceTarget): Promise<void>;

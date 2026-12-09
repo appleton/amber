@@ -130,12 +130,17 @@ mod credential {
     }
     pub fn get(p: &Profile) -> Result<String, String> {
         let _access = KEYCHAIN_ACCESS.lock().map_err(|_| UNAVAILABLE)?;
-        let bytes = get_generic_password(SERVICE, &account(p)).map_err(|_| UNAVAILABLE)?;
+        let bytes = get_generic_password(SERVICE, &account(p)).map_err(|e| match e.code() {
+            -25300 => "Saved credential missing. Pair this Mac with the host again.",
+            -128 => "Keychain access was cancelled.",
+            _ => UNAVAILABLE,
+        })?;
         String::from_utf8(bytes).map_err(|_| "Invalid device credential".into())
     }
     pub fn get_noninteractive(p: &Profile) -> Result<String, String> {
-        // A user-initiated operation may already be waiting for approval.
-        let _access = KEYCHAIN_ACCESS.try_lock().map_err(|_| UNAVAILABLE)?;
+        // Catalogs refresh concurrently. Wait for another host's lookup before
+        // inspecting this credential; lock contention says nothing about access.
+        let _access = KEYCHAIN_ACCESS.lock().map_err(|_| UNAVAILABLE)?;
         let _legacy_no_ui = if SecKeychain::user_interaction_allowed().map_err(|_| UNAVAILABLE)? {
             Some(SecKeychain::disable_user_interaction().map_err(|_| UNAVAILABLE)?)
         } else {

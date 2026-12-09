@@ -9,15 +9,26 @@ import type { RemoteHost } from "./remoteHosts";
 
 export const LOCAL_WORKSPACE_HOST = "local";
 
-export interface WorkspaceHost {
-  id: string;
-  name: string;
+interface HostAvailability {
   online: boolean;
+  status?: "checking" | "keychain" | "authorizing";
 }
 
-export interface RemoteWorkspaceCatalog {
+export function hostStatusLabel(host?: HostAvailability): string {
+  if (!host || host.status === "checking") return "Checking…";
+  if (host.status === "authorizing") return "Requesting access…";
+  if (host.status === "keychain") return "Keychain access needed";
+  return host.online ? "Online" : "Offline";
+}
+
+export interface WorkspaceHost extends HostAvailability {
+  id: string;
+  name: string;
+}
+
+export interface RemoteWorkspaceCatalog extends HostAvailability {
   host: RemoteHost;
-  online: boolean;
+  error?: string;
   state?: ACPNavState;
 }
 
@@ -50,9 +61,13 @@ export function groupFederatedProjects(
   const representatives = projectLinkRepresentatives(links);
   const groups = new Map<string, FederatedProject>();
   addHost(localHost, localProjects, []);
-  for (const { host, online, state } of catalogs) {
+  for (const { host, online, status, state } of catalogs) {
     if (state)
-      addHost({ id: host.id, name: host.name, online }, state.projects, state.conversations);
+      addHost(
+        { id: host.id, name: host.name, online, status },
+        state.projects,
+        state.conversations,
+      );
   }
   return [...groups.values()];
 

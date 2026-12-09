@@ -81,6 +81,19 @@ describe("HostsView", () => {
     vi.unstubAllGlobals();
   });
 
+  it("offers Keychain authorization on the affected host", async () => {
+    const onRequestKeychainAccess = vi.fn();
+    render(HostsView, {
+      api: fakeApi(),
+      catalogs: [{ host: saved, online: false, status: "keychain" }],
+      onRequestKeychainAccess,
+    });
+    expect(await screen.findByText("Keychain access needed")).toBeVisible();
+    expect(screen.queryByText("Offline")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Allow Keychain access" }));
+    expect(onRequestKeychainAccess).toHaveBeenCalledWith(saved.id);
+  });
+
   it("lists each host as a card, then the Add Remote Host… card", async () => {
     render(HostsView, { api: fakeApi() });
     const edit = await screen.findByRole("button", { name: `Edit ${saved.name}` });

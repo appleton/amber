@@ -1,4 +1,5 @@
 import { SvelteMap } from "svelte/reactivity";
+import { extractErrorMessage } from "../../errors";
 import type { ACPNavProject } from "../../navTypes";
 import {
   groupFederatedProjects,
@@ -142,6 +143,8 @@ export class FederatedWorkspaces {
         return {
           host,
           online: catalog?.online ?? false,
+          status: catalog ? catalog.status : "checking",
+          error: catalog?.error,
           state: catalog?.state ?? cached.get(host.id),
         };
       });
@@ -154,22 +157,53 @@ export class FederatedWorkspaces {
     }
   }
 
-  async refreshCatalog(id: string, { force = false } = {}) {
-    if (!this.catalogs.some(({ host }) => host.id === id)) return;
-    if (!force && this.requests.has(id)) return;
+  async refreshCatalog(id: string, { force = false, requestKeychainAccess = false } = {}) {
+    const existing = this.catalogs.find(({ host }) => host.id === id);
+    if (!existing || (this.requests.has(id) && (!force || existing.status === "authorizing")))
+      return;
     const token = Symbol();
     this.requests.set(id, token);
     try {
-      const state = await this.api.list(id);
+      if (requestKeychainAccess) {
+        this.catalogs = this.catalogs.map((catalog) =>
+          catalog.host.id === id
+            ? { ...catalog, status: "authorizing", error: undefined }
+            : catalog,
+        );
+      }
+      const state = requestKeychainAccess
+        ? await this.api.list(id, { requestKeychainAccess: true })
+        : await this.api.list(id);
       if (this.requests.get(id) !== token) return;
       this.catalogs = this.catalogs.map((catalog) =>
-        catalog.host.id === id ? { ...catalog, state, online: true } : catalog,
+        catalog.host.id === id
+          ? { ...catalog, state, online: true, status: undefined, error: undefined }
+          : catalog,
       );
       saveWorkspaceCache(this.catalogs);
-    } catch {
+    } catch (cause) {
       if (this.requests.get(id) !== token) return;
+      const data = cause && typeof cause === "object" && "data" in cause ? cause.data : undefined;
+      const needsKeychain =
+        data &&
+        typeof data === "object" &&
+        "reason" in data &&
+        data.reason === "keychainUnavailable";
+      const error = extractErrorMessage(cause, "Could not load projects from this host.");
       this.catalogs = this.catalogs.map((catalog) =>
-        catalog.host.id === id ? { ...catalog, online: false } : catalog,
+        catalog.host.id === id
+          ? {
+              ...catalog,
+              online: false,
+              status: needsKeychain ? "keychain" : undefined,
+              error:
+                needsKeychain && !requestKeychainAccess
+                  ? catalog.status === "keychain"
+                    ? catalog.error
+                    : undefined
+                  : error,
+            }
+          : catalog,
       );
     } finally {
       if (this.requests.get(id) === token) this.requests.delete(id);

@@ -51,6 +51,17 @@ const requestId = "de7367fe-11b9-4307-baef-7a299f9d7823";
 describe("host project transfers", () => {
   beforeEach(() => vi.resetAllMocks());
 
+  it("asks native Keychain for interactive access only when requested", async () => {
+    vi.mocked(invoke).mockResolvedValue({ projects: [], conversations: [] });
+    await workspaces.list("host");
+    await workspaces.list("host", { requestKeychainAccess: true });
+    const request = { hostId: "host", method: "camber/acpNav/list", params: {} };
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["project_host_call", request],
+      ["project_host_call", { ...request, requestKeychainAccess: true }],
+    ]);
+  });
+
   it("reads the source checkout's Git revision", async () => {
     const revision = { branch: "main", commit: "a".repeat(40) };
     vi.mocked(invoke).mockResolvedValueOnce(revision);
