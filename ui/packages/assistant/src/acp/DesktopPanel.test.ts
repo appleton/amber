@@ -62,13 +62,20 @@ let hostMessageSender: ReturnType<typeof vi.fn>;
 
 describe("DesktopPanel integration", () => {
   beforeAll(() => {
-    Element.prototype.animate = vi.fn().mockImplementation(() => ({
-      cancel: vi.fn(),
-      finish: vi.fn(),
-      pause: vi.fn(),
-      play: vi.fn(),
-      reverse: vi.fn(),
-    }));
+    // Finish each animation on the next tick so Svelte outros (such as the
+    // modal fade) complete and remove their nodes, as they would in a browser.
+    Element.prototype.animate = vi.fn().mockImplementation(() => {
+      const animation = {
+        onfinish: null as (() => void) | null,
+        cancel: vi.fn(),
+        finish: vi.fn(),
+        pause: vi.fn(),
+        play: vi.fn(),
+        reverse: vi.fn(),
+      };
+      window.setTimeout(() => animation.onfinish?.(), 0);
+      return animation;
+    });
     HTMLElement.prototype.scrollTo = vi.fn();
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
       window.setTimeout(() => callback(performance.now()), 0);
@@ -1545,7 +1552,9 @@ Workspace: \`/tmp/project-a\`
 
     try {
       await fireEvent.keyDown(terminalInput, { key: "p", code: "KeyP", ctrlKey: true });
-      expect(screen.queryByRole("dialog", { name: "Search conversations" })).toBeNull();
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Search conversations" })).toBeNull(),
+      );
 
       await fireEvent.keyDown(terminalInput, { key: "p", code: "KeyP", metaKey: true });
       const dialog = await screen.findByRole("dialog", { name: "Search conversations" });
@@ -1899,7 +1908,9 @@ Workspace: \`/tmp/project-a\`
     } finally {
       window.removeEventListener("camber:desktop-new-tab", onNewTab);
     }
-    expect(screen.queryByRole("dialog", { name: "Search conversations" })).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Search conversations" })).toBeNull(),
+    );
   });
 
   it("restores archived history through the history repository", async () => {
@@ -2460,7 +2471,9 @@ Workspace: \`/tmp/project-a\`
     await fireEvent.click(
       within(previewDialog).getByRole("button", { name: "Close archived conversation" }),
     );
-    expect(screen.queryByRole("dialog", { name: "Archived conversation" })).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Archived conversation" })).toBeNull(),
+    );
     expect(screen.getByPlaceholderText("Search archived chats")).toBeInTheDocument();
   });
 
@@ -2495,7 +2508,9 @@ Workspace: \`/tmp/project-a\`
         expect.objectContaining({ sessionId: "s-preview-restore" }),
       ),
     );
-    expect(screen.queryByRole("dialog", { name: "Preview restore conversation" })).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Preview restore conversation" })).toBeNull(),
+    );
     expect(screen.getByPlaceholderText("Search archived chats")).toBeInTheDocument();
   });
 
@@ -2567,7 +2582,9 @@ Workspace: \`/tmp/project-a\`
     // ConfirmationDialog portals its own overlay to <body> so it is app-global.
     expect(confirmation.parentElement?.parentElement).toBe(document.body);
     await fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Delete Conversation?" })).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Delete Conversation?" })).toBeNull(),
+    );
     expect(screen.getByRole("dialog", { name: "Delete from preview" })).toBeInTheDocument();
 
     await fireEvent.click(
@@ -2584,7 +2601,9 @@ Workspace: \`/tmp/project-a\`
         "poolside",
       ),
     );
-    expect(screen.queryByRole("dialog", { name: "Delete from preview" })).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Delete from preview" })).toBeNull(),
+    );
   });
 
   it("opens history conversations that are already in the sidebar without restoring", async () => {
@@ -3419,6 +3438,10 @@ Workspace: \`/tmp/project-a\`
     let dialog = within(screen.getByRole("dialog", { name: "Delete project?" }));
     await fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
     expect(repositories.acpProjectRepo.removeProject).not.toHaveBeenCalled();
+    // The confirmation fades out before it leaves the DOM.
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Delete project?" })).toBeNull(),
+    );
 
     await fireEvent.click(screen.getByRole("button", { name: "Delete Project" }));
     dialog = within(screen.getByRole("dialog", { name: "Delete project?" }));

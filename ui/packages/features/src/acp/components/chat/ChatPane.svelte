@@ -27,6 +27,7 @@
     type ViewportPreview,
   } from "../../owned/viewportPreview";
   import { ScrollManager } from "./ScrollManager";
+  import { OVERSCAN_PX } from "./threadVirtualization";
   import { cubicInOut } from "svelte/easing";
   import { slide } from "svelte/transition";
   import { Boundary } from "@camber/components/boundary";
@@ -309,6 +310,14 @@
 
   let hasTranscriptTopOverflow = $state(false);
   let hasTranscriptBottomOverflow = $state(false);
+  /**
+   * The viewport moved up off the bottom without auto-scroll detaching (a
+   * programmatic or otherwise intent-less scroll). Only upward scroll
+   * movement sets it: content growing under a pinned reader leaves scrollTop
+   * alone, and pins only move it down, so neither can flip it.
+   */
+  let transcriptLeftBottom = $state(false);
+  let lastTranscriptScrollTop = 0;
   let terminalCollapsed = $state(true);
   let desktopTerminalWidth = $state(DESKTOP_TERMINAL_DEFAULT_WIDTH);
 
@@ -726,11 +735,15 @@
       toolActivity: chatSession.toolActivity,
       workspaceFolders: currentWorkspaceProjects,
       prependedEvents: chatSession.timelinePrependCount,
+      // Not hasTranscriptBottomOverflow: that flag reads geometry, so every
+      // streamed row that grew the tail set it until the pin caught up,
+      // flipping the virtual window between bottom- and scrollTop-anchored and
+      // remounting rows at the window's top edge on each step.
       followTail:
         isDesktop &&
         !scrollDetached &&
         pendingAnchor?.bottom !== false &&
-        (presentedConversation !== activeConversationId || !hasTranscriptBottomOverflow),
+        (presentedConversation !== activeConversationId || !transcriptLeftBottom),
       preserveScrollAnchor: scrollDetached,
     };
   }
@@ -1162,6 +1175,21 @@
       element.scrollHeight - element.scrollTop - element.clientHeight > 1;
   }
 
+  function trackTranscriptLeftBottom(element = scrollEl): void {
+    if (!element) return;
+    const top = element.scrollTop;
+    // Upward only: a pin moves scrollTop down, and its scroll event can land
+    // after more rows have grown the distance again.
+    const movedUp = top < lastTranscriptScrollTop - 0.5;
+    lastTranscriptScrollTop = top;
+    if (transcriptAtBottom(element)) transcriptLeftBottom = false;
+    else if (movedUp) transcriptLeftBottom = true;
+  }
+
+  function transcriptAtBottom(element: HTMLElement): boolean {
+    return element.scrollHeight - element.scrollTop - element.clientHeight <= 1;
+  }
+
   let olderRequest: { session: typeof openingSession; request: Promise<void> } | undefined;
   let failedPage:
     | { session: typeof openingSession; seq: number | undefined; until: number }
@@ -1219,6 +1247,8 @@
     const manager = new ScrollManager(el, (attached) => (scrollDetached = !attached));
     scrollManager = manager;
     scrollDetached = false;
+    transcriptLeftBottom = false;
+    lastTranscriptScrollTop = el.scrollTop;
     updateTranscriptOverflow(el);
 
     let animationFrame = 0;
@@ -1230,6 +1260,14 @@
       // Resize delivery precedes paint. Updating only the scroll offset here
       // keeps late markdown and image layout pinned in that same paint.
       manager.reconcileContentSize();
+      // A pin, or content shrinking up to the reader, can reach the bottom
+      // without a scroll event at the bottom. Clear the flag in this frame.
+      if (transcriptAtBottom(el)) transcriptLeftBottom = false;
+      // A pin paused by wheel intent over a nested scroller moves nothing, so
+      // no scroll event reports the gap. Past the overscan, a tail-anchored
+      // window would unmount the rows the reader is looking at.
+      else if (el.scrollHeight - el.scrollTop - el.clientHeight > OVERSCAN_PX)
+        transcriptLeftBottom = true;
       scheduleOverflowUpdate();
     });
     resizeObserver.observe(el);
@@ -1817,6 +1855,7 @@
           data-overflow-bottom={hasTranscriptBottomOverflow}
           onscroll={() => {
             updateTranscriptOverflow();
+            trackTranscriptLeftBottom();
             if (scrollDetached) loadEarlierAtTop();
           }}
           {@attach scroller}
