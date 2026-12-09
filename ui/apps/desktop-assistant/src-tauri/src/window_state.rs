@@ -26,6 +26,12 @@ pub fn save_on_bounds_changes<R: Runtime>(window: &WebviewWindow<R>) {
     });
 }
 
+#[tauri::command]
+pub fn complete_desktop_window_close(window: WebviewWindow) -> Result<(), String> {
+    save_bounds(window.app_handle());
+    window.destroy().map_err(|error| error.to_string())
+}
+
 fn start_bounds_save_worker<R: Runtime>(app_handle: tauri::AppHandle<R>) -> mpsc::Sender<()> {
     start_bounds_save_worker_with_scheduler(BOUNDS_SAVE_DEBOUNCE, move || {
         schedule_save_bounds(&app_handle)

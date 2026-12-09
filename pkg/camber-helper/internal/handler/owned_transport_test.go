@@ -698,6 +698,12 @@ else:
 		out, err := exec.CommandContext(ctx, cli, append([]string{"--json"}, args...)...).CombinedOutput()
 		return string(out), err
 	}
+	// Test the permission check while the daemon is idle. Project removal reports
+	// BUSY before checking the caller if another conversation has a live turn.
+	refusal, e := runCLI("projects", "remove", root)
+	require.Error(t, e)
+	require.Contains(t, refusal, "PERMISSION_ESCALATION")
+
 	created, err := runCLI("chat", "new", "--chat", "--agent", "fixture", "--text", "fixture hello", "--request-id", uuid.NewString())
 	require.NoError(t, err, created)
 	var cliChat struct{ Conversation methods.ACPNavConversation }
@@ -713,9 +719,6 @@ else:
 	openErr, e := runCLI("chat", "open", "remote")
 	require.Error(t, e)
 	require.Contains(t, openErr, "UNSUPPORTED")
-	refusal, e := runCLI("projects", "remove", root)
-	require.Error(t, e)
-	require.Contains(t, refusal, "PERMISSION_ESCALATION")
 	child, e := runCLI("chat", "subagent", "remote", "--agent", "fixture", "--text", "fixture hello", "--request-id", uuid.NewString())
 	require.NoError(t, e, child)
 	children, e := runCLI("chat", "children", "remote")

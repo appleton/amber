@@ -1,6 +1,8 @@
+import type { ACPNavProjectIconsState } from "@camber/helperapi/schemas";
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ACPProjectRepository } from "../features/ProjectRepository.svelte";
+import { initializeStatefulModule } from "../hostRpc";
 import type { ACPNavProjectSettings } from "../navTypes";
 import Harness from "./ProjectSettingsView.test.svelte";
 
@@ -22,17 +24,105 @@ function makeProjectsRepo(initial: Partial<ACPNavProjectSettings> = {}) {
     teardownScript: settings.teardownScript.trim(),
     userPrompt: settings.userPrompt.trim(),
   }));
+  const listProjectIcons = vi.fn(async (_path: string): Promise<ACPNavProjectIconsState> => ({}));
+  const setProjectIcon = vi.fn(async (_path: string, _iconPath: string, _iconData?: string) => {});
   return {
     repo: {
+      projects: [],
       getProjectSettings,
       setProjectSettings,
+      listProjectIcons,
+      setProjectIcon,
       renameProject: vi.fn(async () => {}),
       removeProject: vi.fn(async () => {}),
     } as unknown as ACPProjectRepository,
     getProjectSettings,
     setProjectSettings,
+    listProjectIcons,
+    setProjectIcon,
   };
 }
+
+it("chooses a suggested icon or imports an image through the native picker", async () => {
+  const { repo, listProjectIcons, setProjectIcon } = makeProjectsRepo();
+  listProjectIcons.mockResolvedValue({
+    icons: [{ path: "app/favicon.ico", dataUrl: "data:image/x-icon;base64,AA==" }],
+  });
+  const nativePicker = vi.fn().mockResolvedValue({ name: "mark.png", data: "selected-image" });
+  initializeStatefulModule(nativePicker);
+  render(Harness, { projects: repo });
+
+  await fireEvent.click(await screen.findByRole("button", { name: "app/favicon.ico" }));
+  expect(setProjectIcon).toHaveBeenCalledWith(PROJECT_PATH, "app/favicon.ico", undefined);
+  expect(screen.getByRole("button", { name: "Clear icon" })).toBeDisabled();
+  await fireEvent.click(screen.getByRole("button", { name: "Change icon" }));
+  expect(nativePicker).toHaveBeenCalledWith("selectProjectIconFile", [PROJECT_PATH]);
+  expect(setProjectIcon).toHaveBeenCalledWith(PROJECT_PATH, "mark.png", "selected-image");
+
+  nativePicker.mockResolvedValue(undefined);
+  await fireEvent.click(screen.getByRole("button", { name: "Change icon" }));
+  expect(setProjectIcon).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a same-named suggestion unselected when an imported icon differs", async () => {
+  const { repo, listProjectIcons, setProjectIcon } = makeProjectsRepo();
+  const path = "logo.png";
+  listProjectIcons.mockResolvedValue({
+    icons: [{ path, dataUrl: "data:image/png;base64,AA==" }],
+  });
+  render(Harness, {
+    projects: {
+      ...repo,
+      projects: [
+        {
+          path: PROJECT_PATH,
+          name: "Project",
+          isWorktree: false,
+          collapsed: false,
+          displayOrder: 0,
+          createdAt: "",
+          updatedAt: "",
+          icon: { path, dataUrl: "data:image/png;base64,AQ==" },
+        },
+      ],
+    },
+  });
+
+  expect(await screen.findByRole("button", { name: path })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  const clear = screen.getByRole("button", { name: "Clear icon" });
+  expect(clear).toBeEnabled();
+  await fireEvent.click(clear);
+  expect(setProjectIcon).toHaveBeenCalledWith(PROJECT_PATH, "", undefined);
+});
+
+it("explains when the active helper predates project icons", async () => {
+  const { repo, listProjectIcons } = makeProjectsRepo();
+  listProjectIcons.mockRejectedValue({
+    code: -32601,
+    message: "method not supported: camber/acpNav/listProjectIcons",
+  });
+  render(Harness, { projects: repo });
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Update camber-helper to a version that supports project icons.",
+  );
+  expect(screen.getByRole("button", { name: "Change icon" })).toBeDisabled();
+});
+
+it("shows a structured save error and allows choosing another image", async () => {
+  const { repo, setProjectIcon } = makeProjectsRepo();
+  setProjectIcon.mockRejectedValueOnce({ code: -32603, message: "Invalid PNG image" });
+  initializeStatefulModule(vi.fn().mockResolvedValue({ name: "image.png", data: "invalid" }));
+  render(Harness, { projects: repo });
+
+  const changeIcon = screen.getByRole("button", { name: "Change icon" });
+  await fireEvent.click(changeIcon);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Invalid PNG image");
+  expect(changeIcon).toBeEnabled();
+});
 
 async function flushTimersAndMicrotasks(ms: number) {
   await vi.advanceTimersByTimeAsync(ms);

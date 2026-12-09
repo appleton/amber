@@ -1,6 +1,7 @@
 <script lang="ts">
   import { isAppleUser } from "@camber/components";
   import { Switch } from "@camber/components/switch";
+  import { camberEditorNeovimStatus } from "@camber/helperapi";
   import { onMount } from "svelte";
   import { desktopUpdate } from "../desktopUpdate";
   import { rpc, type RPCClient } from "../hostRpc";
@@ -16,6 +17,7 @@
 
   type SaveStatus = "loading" | "saved" | "saving" | "error";
   type TerminalCursorStyle = "block" | "bar" | "underline";
+  type CursorBlinkTarget = "editor" | "terminal";
   type ToolActivity = "detailed" | "grouped" | "compact";
   type UpdateChannel = "stable" | "nightly";
 
@@ -31,10 +33,13 @@
     codeFontFamily: string;
     codeFontFamilies?: string[];
     codeFontSize: number;
+    editorCursorBlink: boolean;
+    useNeovim?: boolean;
     terminalFontFamily: string;
     terminalFontFamilies?: string[];
     terminalFontSize: number;
     terminalCursorStyle: TerminalCursorStyle;
+    terminalCursorBlink: boolean;
     toolActivity: ToolActivity;
     steerWithEnter: boolean;
     windowVibrancy: boolean;
@@ -53,6 +58,8 @@
       codeFontFamily: string,
       codeFontSize: number,
     ): Promise<DesktopSettings>;
+    setDesktopUseNeovim(enabled: boolean): Promise<DesktopSettings>;
+    setDesktopCursorBlink(target: CursorBlinkTarget, enabled: boolean): Promise<DesktopSettings>;
     setDesktopTerminalPreferences(
       terminalFontFamily: string,
       terminalFontSize: number,
@@ -100,6 +107,14 @@
   let persistedCodeFontFamily = $state("Menlo");
   let codeFontFamilies = $state<string[]>([]);
   let codeFontSize = $state(13);
+  let editorCursorBlink = $state(true);
+  let terminalCursorBlink = $state(true);
+  let cursorBlinkSaving = $state(false);
+  let cursorBlinkError = $state<Partial<Record<CursorBlinkTarget, string>>>({});
+  let neovimPath = $state<string>();
+  let useNeovim = $state(false);
+  let neovimSaving = $state(false);
+  let neovimError = $state("");
   let persistedCodeFontSize = $state(13);
   let terminalFontFamily = $state("Menlo");
   let persistedTerminalFontFamily = $state("Menlo");
@@ -186,6 +201,9 @@
 
   onMount(() => {
     void loadSettings();
+    void camberEditorNeovimStatus({})
+      .then(({ available, path }) => (neovimPath = available ? path : undefined))
+      .catch(() => {});
     void desktopRpc
       .getDesktopAppVersion()
       .then((version) => (appVersion = version))
@@ -717,6 +735,33 @@
     }
   }
 
+  async function persistUseNeovim(next: boolean) {
+    neovimSaving = true;
+    neovimError = "";
+    try {
+      const settings = await desktopRpc.setDesktopUseNeovim(next);
+      useNeovim = settings.useNeovim === true;
+    } catch (cause) {
+      neovimError = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      neovimSaving = false;
+    }
+  }
+
+  async function persistCursorBlink(target: CursorBlinkTarget, checked: boolean) {
+    cursorBlinkSaving = true;
+    delete cursorBlinkError[target];
+    try {
+      const settings = await desktopRpc.setDesktopCursorBlink(target, checked);
+      editorCursorBlink = settings.editorCursorBlink;
+      terminalCursorBlink = settings.terminalCursorBlink;
+    } catch (cause) {
+      cursorBlinkError[target] = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      cursorBlinkSaving = false;
+    }
+  }
+
   function applyLoadedSettings(
     settings: DesktopSettings,
     options: ApplyLoadedSettingsOptions = {},
@@ -740,6 +785,9 @@
 
     themePreference = settings.themePreference;
     persistedThemePreference = settings.themePreference;
+    useNeovim = settings.useNeovim === true;
+    editorCursorBlink = settings.editorCursorBlink ?? true;
+    terminalCursorBlink = settings.terminalCursorBlink ?? true;
     if (!options.preserveChatPreferences) {
       chatFontSize = settings.chatFontSize;
       persistedChatFontSize = settings.chatFontSize;
@@ -1046,7 +1094,23 @@
   </div>
 </SettingsSection>
 
-<SettingsSection title="Code Font">
+{#snippet cursorBlinkSwitch(target: CursorBlinkTarget, checked: boolean)}
+  <label class="flex items-center gap-3 px-3 pb-3 text-[13px]/[18px]">
+    <Switch
+      {checked}
+      aria-label={target === "editor" ? "Editor cursor blink" : "Terminal cursor blink"}
+      disabled={!hasLoaded || cursorBlinkSaving}
+      class={cursorBlinkSaving ? "disabled:cursor-pointer!" : undefined}
+      onCheckedChange={(value) => void persistCursorBlink(target, value)}
+    />
+    <span>Cursor blink</span>
+  </label>
+  {#if cursorBlinkError[target]}
+    <p class="px-3 pb-3 text-[13px]" role="alert">{cursorBlinkError[target]}</p>
+  {/if}
+{/snippet}
+
+<SettingsSection title="Editor">
   <div class="grid w-full max-w-[360px] grid-cols-[minmax(0,1fr)_76px] gap-2 px-3 pb-3 pt-3">
     <label class="flex min-w-0 flex-col gap-1">
       <span class="text-psx-foreground-primary text-[13px]/[18px]">Family</span>
@@ -1076,6 +1140,32 @@
       />
     </label>
   </div>
+  {@render cursorBlinkSwitch("editor", editorCursorBlink)}
+  {#if neovimPath}
+    <div class="flex flex-col items-start gap-2 px-3 pb-3">
+      <div class="flex items-center gap-2">
+        <Switch
+          id="desktop-vim-mode-switch"
+          aria-describedby="desktop-vim-mode-description"
+          checked={useNeovim}
+          disabled={!hasLoaded || neovimSaving}
+          onCheckedChange={(checked) => void persistUseNeovim(checked)}
+        />
+        <label class="cursor-pointer text-[13px]/[18px]" for="desktop-vim-mode-switch">
+          Vim mode
+        </label>
+      </div>
+      <span
+        id="desktop-vim-mode-description"
+        class="text-psx-foreground-tertiary text-[11px]/[15px]"
+      >
+        Uses nvim at <code class="break-all">{neovimPath}</code> and your own config.
+      </span>
+    </div>
+    {#if neovimError}
+      <p class="px-3 pb-3 text-[13px]" role="alert">{neovimError}</p>
+    {/if}
+  {/if}
 </SettingsSection>
 
 <SettingsSection title="Terminal">
@@ -1121,6 +1211,7 @@
       </select>
     </label>
   </div>
+  {@render cursorBlinkSwitch("terminal", terminalCursorBlink)}
 </SettingsSection>
 
 <SettingsSection

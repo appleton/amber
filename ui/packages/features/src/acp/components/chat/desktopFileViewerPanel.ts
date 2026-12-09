@@ -1,5 +1,22 @@
 import type { AttachedFile } from "@camber/rpc";
 
+export const DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT = "camber:desktop-confirm-window-close";
+
+export interface DesktopConfirmWindowCloseDetail {
+  confirm: (decision: Promise<boolean>, releaseEditors?: () => Promise<void>) => void;
+}
+
+export interface DesktopFileEditSession {
+  draft?: { original: string; contents: string };
+  pendingSave?: Promise<boolean>;
+  confirmClose?: () => Promise<boolean>;
+  pendingInput?: Promise<void>;
+  neovimID?: string;
+  pendingBackend?: Promise<void>;
+  closingWindow?: boolean;
+  closeBackend?: () => Promise<void>;
+}
+
 export interface DesktopFileViewerPanelProps {
   path: string;
   cwd?: string;
@@ -7,7 +24,11 @@ export interface DesktopFileViewerPanelProps {
   column?: number;
   openToken: number;
   focusToken: number;
+  active?: boolean;
   initialCodeFontFamily?: string;
   initialCodeFontSize?: number;
+  editSession: DesktopFileEditSession;
+  onDirtyChange: (dirty: boolean) => void;
+  onNeovimExit: () => void;
   onFileContextChange?: (file: AttachedFile) => void;
 }

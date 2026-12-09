@@ -147,7 +147,7 @@
     "@camber/tailwind-config": "workspace:*",
     "@floating-ui/dom": "^1.7.4",
     "@melt-ui/svelte": "catalog:",
-    "@pierre/diffs": "^1.2.12",
+    "@pierre/diffs": "1.7.2",
     "bits-ui": "^2.14.4",
     "dompurify": "3.4.12",
     "fuzzysort": "^3.1.0",

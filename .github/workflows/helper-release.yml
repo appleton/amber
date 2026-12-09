@@ -18,81 +18,13 @@ concurrency:
   queue: max
 
 jobs:
-  plan:
-    name: Plan helper release
-    if: (github.repository == 'appleton/amber' || github.repository == 'appleton/camber') && vars.CAMBER_RELEASES_ENABLED == 'true'
-    runs-on: ubuntu-latest
-    outputs:
-      action: ${{ steps.plan.outputs.action }}
-      source_sha: ${{ steps.plan.outputs.source_sha }}
-      tag: ${{ steps.plan.outputs.tag }}
-      tag_annotation_base64: ${{ steps.plan.outputs.tag_annotation_base64 }}
-      version: ${{ steps.plan.outputs.version }}
-    steps:
-      - name: Checkout helper source
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with:
-          ref: ${{ inputs.source_ref }}
-          fetch-depth: 0
-
-      - name: Validate mainline source
-        shell: bash
-        run: git merge-base --is-ancestor HEAD origin/main
-
-      - name: Setup UI
-        uses: ./.github/actions/ui-setup
-
-      - name: Create helper release plan
-        id: plan
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          pnpm -s -F @camber/release-helper find-version \
-            plan-helper \
-            --ref HEAD \
-            --main-ref origin/main \
-            > "$RUNNER_TEMP/helper-release-plan.json"
-          {
-            echo "action=$(jq -r '.action' "$RUNNER_TEMP/helper-release-plan.json")"
-            echo "source_sha=$(jq -r '.sourceSha' "$RUNNER_TEMP/helper-release-plan.json")"
-            echo "tag=$(jq -r '.tag' "$RUNNER_TEMP/helper-release-plan.json")"
-            echo "tag_annotation_base64=$(jq -r '.tagAnnotation | @base64' "$RUNNER_TEMP/helper-release-plan.json")"
-            echo "version=$(jq -r '.version' "$RUNNER_TEMP/helper-release-plan.json")"
-          } >> "$GITHUB_OUTPUT"
-          {
-            echo "### Helper release plan"
-            echo '```json'
-            jq . "$RUNNER_TEMP/helper-release-plan.json"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  build:
-    name: Build signed helper runtime
-    needs: plan
-    if: needs.plan.outputs.action != 'reuse'
-    uses: ./.github/workflows/helper-build.yml
+  release:
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-helper-runtime.yml
     with:
-      ref: ${{ needs.plan.outputs.source_sha }}
-      version: ${{ needs.plan.outputs.version }}
-      sign: true
-    secrets: inherit
-
-  publish:
-    name: Publish permanent helper release
-    needs: [plan, build]
-    if: >-
-      always() &&
-      (
-        needs.plan.outputs.action == 'reuse' ||
-        needs.build.result == 'success'
-      )
-    uses: ./.github/workflows/helper-publish.yml
-    with:
-      action: ${{ needs.plan.outputs.action }}
-      source_sha: ${{ needs.plan.outputs.source_sha }}
-      tag: ${{ needs.plan.outputs.tag }}
-      tag_annotation_base64: ${{ needs.plan.outputs.tag_annotation_base64 }}
-      version: ${{ needs.plan.outputs.version }}
+      source_ref: ${{ inputs.source_ref }}
     secrets: inherit

@@ -1,0 +1,107 @@
+name: Release helper runtime
+
+on:
+  workflow_call:
+    inputs:
+      source_ref:
+        description: "Exact mainline source to match with a helper runtime"
+        required: true
+        type: string
+    outputs:
+      tag:
+        description: "Published helper runtime tag"
+        value: ${{ jobs.plan.outputs.tag }}
+      version:
+        description: "Numeric helper runtime version"
+        value: ${{ jobs.plan.outputs.version }}
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  plan:
+    name: Plan helper release
+    if: (github.repository == 'appleton/amber' || github.repository == 'appleton/camber') && vars.CAMBER_RELEASES_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      source_sha: ${{ steps.plan.outputs.source_sha }}
+      tag: ${{ steps.plan.outputs.tag }}
+      tag_annotation_base64: ${{ steps.plan.outputs.tag_annotation_base64 }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - name: Checkout release planner
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Setup release planner
+        uses: ./.github/actions/ui-setup
+        with:
+          pnpm_install_args: "--filter @camber/release-helper..."
+
+      - name: Create helper release plan
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          if [[ "${SOURCE_REF}" == "main" || "${SOURCE_REF}" == refs/heads/* ]]; then
+            SOURCE_REF="origin/${SOURCE_REF#refs/heads/}"
+          fi
+          pnpm -s -F @camber/release-helper find-version \
+            plan-helper \
+            --ref "${SOURCE_REF}" \
+            --main-ref origin/main \
+            > "$RUNNER_TEMP/helper-release-plan.json"
+          {
+            echo "action=$(jq -r '.action' "$RUNNER_TEMP/helper-release-plan.json")"
+            echo "source_sha=$(jq -r '.sourceSha' "$RUNNER_TEMP/helper-release-plan.json")"
+            echo "tag=$(jq -r '.tag' "$RUNNER_TEMP/helper-release-plan.json")"
+            echo "tag_annotation_base64=$(jq -r '.tagAnnotation | @base64' "$RUNNER_TEMP/helper-release-plan.json")"
+            echo "version=$(jq -r '.version' "$RUNNER_TEMP/helper-release-plan.json")"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Helper release plan"
+            echo '```json'
+            jq . "$RUNNER_TEMP/helper-release-plan.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build signed helper runtime
+    needs: plan
+    if: needs.plan.outputs.action != 'reuse'
+    uses: ./.github/workflows/helper-build.yml
+    with:
+      ref: ${{ needs.plan.outputs.source_sha }}
+      version: ${{ needs.plan.outputs.version }}
+      sign: true
+    secrets: inherit
+
+  publish:
+    name: Publish permanent helper release
+    needs: [plan, build]
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    if: >-
+      !cancelled() &&
+      needs.plan.result == 'success' &&
+      (
+        needs.plan.outputs.action == 'reuse' ||
+        needs.build.result == 'success'
+      )
+    uses: ./.github/workflows/helper-publish.yml
+    with:
+      action: ${{ needs.plan.outputs.action }}
+      source_sha: ${{ needs.plan.outputs.source_sha }}
+      tag: ${{ needs.plan.outputs.tag }}
+      tag_annotation_base64: ${{ needs.plan.outputs.tag_annotation_base64 }}
+      version: ${{ needs.plan.outputs.version }}
+    secrets: inherit

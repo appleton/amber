@@ -4,6 +4,32 @@ set -euo pipefail
 
 test_dir=$(mktemp -d /tmp/camber-linux.XXXXXX)
 trap 'rm -rf "$test_dir"' EXIT
+
+if [[ "${1:-}" == --runtime ]]; then
+  arch="${2:?usage: test-helper-linux.sh --runtime <amd64|arm64> <asset-directory>}"
+  asset_dir="${3:?usage: test-helper-linux.sh --runtime <amd64|arm64> <asset-directory>}"
+  case "$arch" in
+    amd64) machine=x86-64 ;;
+    arm64) machine='ARM aarch64' ;;
+    *) echo "Invalid architecture: $arch" >&2; exit 1 ;;
+  esac
+  script_dir=$(dirname "${BASH_SOURCE[0]}")
+  helper="camber-helper-linux-$arch"
+  cli="camber-cli-linux-$arch"
+  for binary in "$helper" "$cli"; do
+    tar -xzf "$asset_dir/$binary.tar.gz" -C "$test_dir"
+    format=$(LC_ALL=C file -b -- "$test_dir/$binary")
+    echo "$binary: $format"
+    [[ "$format" == 'ELF 64-bit'*"$machine"*'dynamically linked'* ]]
+    bash "$script_dir/check-glibc-baseline.sh" "$test_dir/$binary"
+  done
+  "$test_dir/$helper" --help
+  "$test_dir/$cli" --help
+  docker run --rm --platform "linux/$arch" --volume "$test_dir:/runtime:ro" \
+    --workdir /runtime debian:bullseye bash -e -c './"$1" --help; ./"$2" --help' _ "$helper" "$cli"
+  exit 0
+fi
+
 # Keep the installed toolchain's module cache when isolating the helper's HOME.
 GOMODCACHE=$(go env GOMODCACHE)
 export GOMODCACHE

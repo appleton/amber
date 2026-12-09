@@ -17,19 +17,38 @@
     type DesktopFileViewerPanelProps,
     type DesktopOpenDiffTabEventDetail,
   } from "@camber/features/acp";
-  import { camberGitDiffFile, camberGitStatus, type GitStatusOutput } from "@camber/helperapi";
+  import {
+    camberEditorAction,
+    camberEditorClose,
+    camberEditorNeovimStatus,
+    camberEditorOpen,
+    camberEditorWatch,
+    camberGitDiffFile,
+    camberGitStatus,
+    type GitStatusOutput,
+  } from "@camber/helperapi";
+  import type { NeovimActionParams, NeovimSnapshot } from "@camber/helperapi/schemas";
   import { getUnknownErrorMessage } from "@camber/lib/errors";
   import { onMount, tick, untrack } from "svelte";
 
+  import { confirmInactiveDesktopFileClose } from "./desktopFileClose";
+  import {
+    cursorToNeovim,
+    neovimHistoryAction,
+    neovimKey,
+    neovimSelections,
+  } from "./desktopNeovim";
   import {
     DESKTOP_SETTINGS_CHANGED_EVENT,
     getDesktopSettings,
     getImageFileData,
     openPathWithOpener,
+    promptSaveFile,
     readTextFile,
     revealPathInFinder,
     writeImageDataToPasteboard,
     writeImageToPasteboard,
+    writeTextFile,
     writeToClipboard,
     type DesktopFileOpener,
     type DesktopSettings,
@@ -41,8 +60,12 @@
     line,
     openToken,
     focusToken,
+    active = true,
     initialCodeFontFamily,
     initialCodeFontSize,
+    editSession,
+    onDirtyChange,
+    onNeovimExit,
     onFileContextChange,
   }: DesktopFileViewerPanelProps = $props();
 
@@ -51,20 +74,37 @@
 
   const DEFAULT_CODE_FONT_FAMILY = "Menlo";
   const DEFAULT_CODE_FONT_SIZE = 13;
+  const NEOVIM_ERROR_DURATION_MS = 4000;
+  const FILE_RENDER_TIMEOUT_MS = 10_000;
 
   let codeView = $state<ReturnType<typeof FileCodeView>>();
   let loadState = $state<LoadState>("idle");
+  let textRendered = $state(false);
+  let renderError = $state("");
   let viewerMode = $state<ViewerMode>("text");
   let errorMessage = $state("");
   let externalOpenError = $state("");
+  let editError = $state("");
+  let neovimError = $state<{ message: string }>();
   let imageSrc = $state("");
-  let markdownContent = $state("");
   let codeContent = $state("");
+  let dirty = $state(false);
+  let useNeovim = $state(false);
+  let editorSettingsLoaded = $state(false);
+  let editorSettings: Promise<void> | undefined;
+  let startingNeovim = $state(false);
+  let neovim = $state.raw<NeovimSnapshot>();
+  let neovimContents = $state("");
+  const neovimLines = $derived(neovimContents.split(/\r\n|\r|\n/));
+  let attemptedNeovimVersion = 0;
+  let savedContent = "";
+  let panel = $state<HTMLDivElement>();
   let gitDecorations = $state<GitGutterDecorations>(emptyGitDecorations());
   let hasGitChanges = $state(false);
   let fileOpeners = $state<DesktopFileOpener[]>([]);
   let codeFontFamily = $state(normalizeCodeFontFamily(initialCodeFontFamily));
   let codeFontSize = $state(normalizeCodeFontSize(initialCodeFontSize));
+  let editorCursorBlink = $state(true);
   let loadVersion = 0;
   let gitDecorationsToken = 0;
   let previousFocusToken = 0;
@@ -79,6 +119,36 @@
     return relative.replace(/\\/g, "/");
   });
   const canReviewDiff = $derived(hasGitChanges && gitRelativePath !== undefined);
+  const loadingFile = $derived(
+    loadState === "idle" ||
+      loadState === "loading" ||
+      (loadState === "ready" && viewerMode === "text" && !textRendered && !renderError),
+  );
+  const editing = $derived(
+    loadState === "ready" &&
+      viewerMode === "text" &&
+      (neovim !== undefined || (!$appState.environment.isRemote && !startingNeovim)),
+  );
+  const externalEditor = $derived(
+    neovim
+      ? {
+          contents: neovimContents,
+          cursorLine: neovim.cursor.line,
+          cursorStyle: neovim.cursorStyle,
+          number: neovim.number,
+          relative: neovim.relative,
+          selections: neovim.error ? [] : neovimSelections(neovimLines, neovim),
+          onKeyDown: handleNeovimKey,
+          onPaste: (text: string) =>
+            void sendNeovimAction({ action: "paste", text }).catch(reportNeovimError),
+          onPickCursor: (line: number, character: number) =>
+            void sendNeovimAction({
+              action: "cursor",
+              cursor: cursorToNeovim(neovimLines, line, character),
+            }).catch(reportNeovimError),
+        }
+      : undefined,
+  );
   const imageContextMenuRpc: DesktopImageContextMenuRPC = {
     getImageFileData,
     openPathWithOpener,
@@ -89,10 +159,6 @@
   };
 
   onMount(() => {
-    void getDesktopSettings()
-      .then(applyDesktopSettings)
-      .catch((error) => console.debug("Unable to load desktop editor settings", error));
-
     const onSettingsChanged = (event: Event) => {
       applyDesktopSettings((event as CustomEvent<DesktopSettings>).detail);
     };
@@ -101,23 +167,75 @@
   });
 
   $effect(() => {
+    if (!neovimError) return;
+    const timer = setTimeout(() => (neovimError = undefined), NEOVIM_ERROR_DURATION_MS);
+    return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
+    if (!active || loadState !== "ready" || viewerMode !== "text" || textRendered || renderError) {
+      return;
+    }
+    const timer = setTimeout(
+      () => (renderError = "The file view did not render."),
+      FILE_RENDER_TIMEOUT_MS,
+    );
+    return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
     const nextPath = path;
     const root = cwd;
     untrack(() => void loadFile(nextPath, root));
+    return () => {
+      ++loadVersion;
+    };
+  });
+
+  $effect(() => {
+    const session = editSession;
+    const target = path;
+    const setDirty = untrack(() => onDirtyChange);
+    session.confirmClose = confirmClose;
+    return () => {
+      if (session.confirmClose !== confirmClose) return;
+      session.confirmClose = confirmInactiveDesktopFileClose.bind(
+        undefined,
+        target,
+        session,
+        setDirty,
+      );
+    };
+  });
+
+  $effect(() => {
+    if (!editorSettingsLoaded || loadState !== "ready" || viewerMode === "image") return;
+    if ((useNeovim && !dirty) || (dirty && editSession.neovimID)) {
+      untrack(() => void startNeovim());
+    } else if (!useNeovim && !dirty) {
+      untrack(() => {
+        attemptedNeovimVersion = 0;
+        if (neovim) stopNeovim();
+        else void editSession.closeBackend?.();
+      });
+    }
   });
 
   $effect(() => {
     const token = openToken;
     if (token === previousOpenToken) return;
     previousOpenToken = token;
-    void tick().then(jumpToLocation);
+    void tick().then(() => {
+      if (loadState === "ready") jumpToLocation();
+    });
   });
 
   $effect(() => {
     const token = focusToken;
-    if (!token || token === previousFocusToken) return;
+    const view = codeView;
+    if (!active || !view || !textRendered || !token || token === previousFocusToken) return;
     previousFocusToken = token;
-    void tick().then(() => codeView?.focus());
+    untrack(() => view.focus());
   });
 
   $effect(() => {
@@ -135,11 +253,19 @@
   async function loadFile(nextPath: string, root?: string) {
     const version = ++loadVersion;
     loadState = "loading";
+    textRendered = false;
+    renderError = "";
     errorMessage = "";
     externalOpenError = "";
+    editError = "";
+    neovimError = undefined;
     gitDecorations = emptyGitDecorations();
     hasGitChanges = false;
     onFileContextChange?.({ path: nextPath });
+    editorSettings ??= getDesktopSettings()
+      .then(applyDesktopSettings)
+      .catch((error) => console.debug("Unable to load desktop editor settings", error))
+      .finally(() => (editorSettingsLoaded = true));
 
     try {
       if (isPreviewableImagePath(nextPath)) {
@@ -149,41 +275,318 @@
 
         codeContent = "";
         imageSrc = `data:${image.mimeType};base64,${image.data}`;
-        markdownContent = "";
         viewerMode = "image";
         loadState = "ready";
         return;
       }
 
-      const file = await readTextFile(nextPath, root);
+      const session = editSession;
+      await session.pendingSave;
+      const [file] = await Promise.all([readTextFile(nextPath, root), editorSettings]);
       if (version !== loadVersion) return;
 
       onFileContextChange?.({ path: nextPath, content: file.contents });
       imageSrc = "";
-      if (isMarkdownPath(nextPath)) {
-        codeContent = "";
-        markdownContent = file.contents;
-        viewerMode = "markdown";
-        loadState = "ready";
-        return;
-      }
+      savedContent = session.draft?.original ?? file.contents;
+      codeContent = session.draft?.contents ?? file.contents;
+      dirty = session.draft !== undefined;
+      viewerMode = $appState.environment.isRemote && isMarkdownPath(nextPath) ? "markdown" : "text";
 
-      markdownContent = "";
-      codeContent = file.contents;
-      viewerMode = "text";
+      // Pick the backend before showing the buffer. The very first Neovim
+      // snapshot has the cursor and gutter options for the requested line.
+      const requestedLine = line;
+      if ((useNeovim && !dirty) || (dirty && session.neovimID)) {
+        await startNeovim(true);
+        if (version !== loadVersion) return;
+      }
       loadState = "ready";
-      await tick();
-      jumpToLocation();
+      if (viewerMode === "text") {
+        await tick();
+        if (!neovim || line !== requestedLine) jumpToLocation();
+        else if (line) codeView?.focus();
+      }
     } catch (error) {
       if (version !== loadVersion) return;
       codeContent = "";
       imageSrc = "";
-      markdownContent = "";
       gitDecorations = emptyGitDecorations();
       viewerMode = "text";
       loadState = "error";
       errorMessage = getUnknownErrorMessage(error);
     }
+  }
+
+  function updateDraft(contents: string) {
+    editSession.draft =
+      contents === savedContent ? undefined : { original: savedContent, contents };
+    dirty = editSession.draft !== undefined;
+    onDirtyChange(dirty);
+  }
+
+  function startNeovim(initial = false): Promise<void> | undefined {
+    const session = editSession;
+    if (session.closingWindow) return;
+    if (session.pendingBackend) return session.pendingBackend;
+    session.pendingBackend = openNeovim(initial).finally(() => delete session.pendingBackend);
+    return session.pendingBackend;
+  }
+
+  async function openNeovim(initial: boolean) {
+    const version = loadVersion;
+    if (attemptedNeovimVersion === version || neovim) return;
+    attemptedNeovimVersion = version;
+    const session = editSession;
+    const target = path;
+    const root = cwd;
+    startingNeovim = true;
+    try {
+      let id = session.neovimID;
+      let state: NeovimSnapshot | undefined;
+      if (id) {
+        ({ state } = await camberEditorWatch({ id, revision: 0, textVersion: 0 }));
+      } else {
+        const { available } = await camberEditorNeovimStatus({}).catch(() => ({
+          available: false,
+        }));
+        if (!available || version !== loadVersion || !useNeovim || session.closingWindow) return;
+        const opened = await camberEditorOpen({
+          path: target,
+          root,
+          line: line ? Math.max(1, Math.round(line)) : undefined,
+        });
+        id = opened.id;
+        if (version !== loadVersion || !useNeovim || session.closingWindow) {
+          await camberEditorClose({ id });
+          return;
+        }
+        session.neovimID = id;
+        session.closeBackend = async () => {
+          if (session.neovimID !== opened.id) return;
+          delete session.neovimID;
+          delete session.closeBackend;
+          await camberEditorClose({ id: opened.id }).catch(() => {});
+        };
+        state = opened.state;
+      }
+      if (!state || session.neovimID !== id || version !== loadVersion) return;
+      viewerMode = "text";
+      if (initial) {
+        codeContent = state.contents ?? codeContent;
+        loadState = "ready";
+      }
+      applyNeovimState(state);
+      if (state.exited) return;
+      void watchNeovim(id, version);
+    } catch (error) {
+      if (version === loadVersion) {
+        void session.closeBackend?.();
+        reportNeovimError(error);
+      }
+    } finally {
+      if (version === loadVersion) startingNeovim = false;
+    }
+  }
+
+  function stopNeovim() {
+    void editSession.closeBackend?.();
+    codeContent = neovimContents;
+    neovim = undefined;
+    attemptedNeovimVersion = 0;
+    if ($appState.environment.isRemote && isMarkdownPath(path)) {
+      textRendered = false;
+      renderError = "";
+      viewerMode = "markdown";
+    }
+  }
+
+  async function watchNeovim(id: string, version: number) {
+    let failures = 0;
+    while (version === loadVersion && editSession.neovimID === id && neovim) {
+      try {
+        const { state } = await camberEditorWatch({
+          id,
+          revision: neovim.revision,
+          textVersion: neovim.textVersion,
+        });
+        if (version !== loadVersion || editSession.neovimID !== id) return;
+        if (failures) neovimError = undefined;
+        failures = 0;
+        if (state) applyNeovimState(state);
+      } catch (error) {
+        if (version !== loadVersion || editSession.neovimID !== id) return;
+        if (
+          getUnknownErrorMessage(error).includes("neovim editor session is no longer available")
+        ) {
+          reportNeovimError(error);
+          // Keep the last mirrored draft available if Neovim exits.
+          stopNeovim();
+          attemptedNeovimVersion = version;
+          return;
+        }
+        if (!failures) reportNeovimError(error);
+        await new Promise((resolve) => setTimeout(resolve, Math.min(500 * ++failures, 4000)));
+      }
+    }
+  }
+
+  function applyNeovimState(state: NeovimSnapshot) {
+    if (neovim && state.revision <= neovim.revision) return;
+    if (state.contents !== undefined) neovimContents = state.contents;
+    const wasDirty = dirty;
+    const hadError = neovim?.error;
+    const previousCommandError = neovim?.commandError?.sequence;
+    neovim = state;
+    editSession.draft = state.modified
+      ? { original: savedContent, contents: neovimContents }
+      : undefined;
+    dirty = state.modified;
+    if (wasDirty !== dirty) onDirtyChange(dirty);
+    if (!dirty && !state.error && (state.contents !== undefined || wasDirty)) {
+      const savedChanges = wasDirty || savedContent !== neovimContents;
+      savedContent = neovimContents;
+      onFileContextChange?.({ path, content: savedContent });
+      if (savedChanges) window.dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
+    }
+    if (state.error !== hadError) {
+      if (state.error) reportNeovimError(state.error);
+      else neovimError = undefined;
+    }
+    if (
+      !state.error &&
+      state.commandError &&
+      state.commandError.sequence !== previousCommandError
+    ) {
+      reportNeovimError(state.commandError.message);
+    }
+    if (state.exited) {
+      if (state.error) {
+        stopNeovim();
+        attemptedNeovimVersion = loadVersion;
+      } else {
+        onNeovimExit();
+      }
+    }
+  }
+
+  function sendNeovimAction(action: Omit<NeovimActionParams, "id">): Promise<void> {
+    const session = editSession;
+    const id = session.neovimID;
+    if (!id) return Promise.resolve();
+    const pending = (session.pendingInput ?? Promise.resolve()).then(async () => {
+      if (session.neovimID === id) await camberEditorAction({ id, ...action });
+    });
+    session.pendingInput = pending.catch(() => {});
+    return pending;
+  }
+
+  function handleNeovimKey(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing) return;
+    const history = neovimHistoryAction(event);
+    const keys = neovimKey(event);
+    if (!history && !keys) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void sendNeovimAction(history ? { action: history } : { action: "input", text: keys }).catch(
+      reportNeovimError,
+    );
+  }
+
+  function reportNeovimError(error: unknown) {
+    neovimError = { message: getUnknownErrorMessage(error) };
+  }
+
+  async function confirmClose(): Promise<boolean> {
+    try {
+      await editSession.pendingSave;
+      if (neovim && editSession.neovimID) {
+        await editSession.pendingInput;
+        const { state } = await camberEditorWatch({
+          id: editSession.neovimID,
+          revision: 0,
+          textVersion: neovim.textVersion,
+        });
+        if (state) applyNeovimState(state);
+      }
+      if (!editSession.draft) return true;
+      const choice = await promptSaveFile(path.split(/[\\/]/).pop() || path);
+      if (choice === "save") return await saveFile();
+      return choice === "discard";
+    } catch (error) {
+      if (neovim) reportNeovimError(error);
+      else editError = getUnknownErrorMessage(error);
+      return false;
+    }
+  }
+
+  function saveFile(): Promise<boolean> {
+    const session = editSession;
+    if (session.pendingSave) return session.pendingSave;
+    if (session.neovimID && neovim) {
+      const save = saveNeovimFile(session.neovimID).finally(() => {
+        delete session.pendingSave;
+      });
+      session.pendingSave = save;
+      return save;
+    }
+    if (!session.draft) return Promise.resolve(true);
+    const save = writeDraft(session.draft).finally(() => {
+      delete session.pendingSave;
+    });
+    session.pendingSave = save;
+    return save;
+  }
+
+  async function saveNeovimFile(id: string): Promise<boolean> {
+    neovimError = undefined;
+    const version = loadVersion;
+    try {
+      await sendNeovimAction({ action: "save" });
+      const { state } = await camberEditorWatch({ id, revision: 0, textVersion: 0 });
+      if (version === loadVersion && state && editSession.neovimID === id) applyNeovimState(state);
+      return state !== undefined && !state.modified && !state.error;
+    } catch (error) {
+      if (version === loadVersion) reportNeovimError(error);
+      return false;
+    }
+  }
+
+  async function writeDraft({ original, contents }: NonNullable<typeof editSession.draft>) {
+    const version = loadVersion;
+    const target = path;
+    const session = editSession;
+    const notifyDirtyChange = onDirtyChange;
+    editError = "";
+    try {
+      await writeTextFile(target, original, contents);
+      const current = session.draft?.contents ?? original;
+      session.draft = current === contents ? undefined : { original: contents, contents: current };
+      notifyDirtyChange(session.draft !== undefined);
+      window.dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
+      if (version === loadVersion) {
+        savedContent = contents;
+        dirty = session.draft !== undefined;
+        onFileContextChange?.({ path: target, content: contents });
+      }
+      return session.draft === undefined;
+    } catch (error) {
+      if (version === loadVersion) editError = getUnknownErrorMessage(error);
+      return false;
+    }
+  }
+
+  function handleSaveShortcut(event: KeyboardEvent) {
+    if (
+      !editing ||
+      !(event.metaKey || event.ctrlKey) ||
+      event.altKey ||
+      event.shiftKey ||
+      event.key.toLowerCase() !== "s" ||
+      !(event.target instanceof Node) ||
+      !panel?.contains(event.target)
+    )
+      return;
+    event.preventDefault();
+    void saveFile();
   }
 
   async function refreshGitDecorations(): Promise<void> {
@@ -289,14 +692,23 @@
 
   function jumpToLocation() {
     if (!line) return;
+    if (neovim) {
+      const lastLine = neovimLines.length;
+      void sendNeovimAction({
+        action: "cursor",
+        cursor: { line: Math.min(lastLine, Math.max(1, line)), byte: 0 },
+      }).catch(reportNeovimError);
+    }
     codeView?.revealLine(Math.max(1, line));
     codeView?.focus();
   }
 
   function applyDesktopSettings(settings: DesktopSettings) {
+    useNeovim = settings.useNeovim === true;
     fileOpeners = settings.fileOpeners;
     codeFontFamily = normalizeCodeFontFamily(settings.codeFontFamily);
     codeFontSize = normalizeCodeFontSize(settings.codeFontSize);
+    editorCursorBlink = settings.editorCursorBlink ?? true;
   }
 
   function normalizeCodeFontFamily(value: string | undefined): string {
@@ -347,7 +759,9 @@
   }
 </script>
 
-<div class="desktop-file-viewer">
+<svelte:window onkeydown={handleSaveShortcut} />
+
+<div class="desktop-file-viewer" bind:this={panel}>
   <div class="desktop-file-viewer-toolbar">
     <div class="desktop-file-viewer-title" title={path}>
       <Icon type="file" name={path} fallback="file" size={16} aria-hidden="true" />
@@ -382,32 +796,48 @@
     </Tooltip>
   </div>
 
-  <div class="desktop-file-viewer-body">
-    <div
-      class="desktop-file-viewer-editor"
-      class:desktop-file-viewer-editor--hidden={loadState !== "ready" || viewerMode !== "text"}
-    >
-      <FileCodeView
-        bind:this={codeView}
-        content={codeContent}
-        filename={path}
-        {gitDecorations}
-        wrap={wordWrapForPath(path)}
-        fontFamily={codeFontFamily}
-        fontSize={codeFontSize}
-      />
-    </div>
-    {#if loadState === "ready" && viewerMode === "image"}
+  <div class="desktop-file-viewer-body" aria-busy={loadingFile}>
+    {#if loadState === "ready" && viewerMode === "text"}
+      <div class="desktop-file-viewer-editor">
+        <FileCodeView
+          bind:this={codeView}
+          content={codeContent}
+          filename={path}
+          gitDecorations={dirty ? undefined : gitDecorations}
+          {editing}
+          {externalEditor}
+          onInitialRender={(error) => {
+            textRendered = !error;
+            renderError = error?.message ?? "";
+          }}
+          onContentChange={neovim ? undefined : updateDraft}
+          onEditorError={(error) => (editError = getUnknownErrorMessage(error))}
+          wrap={wordWrapForPath(path)}
+          fontFamily={codeFontFamily}
+          fontSize={codeFontSize}
+          cursorBlink={editorCursorBlink}
+        />
+      </div>
+    {:else if loadState === "ready" && viewerMode === "image"}
       <div class="desktop-file-viewer-image-frame">
         <img src={imageSrc} alt={displayPath} oncontextmenu={openImageContextMenu} />
       </div>
     {:else if loadState === "ready" && viewerMode === "markdown"}
       <div class="desktop-file-viewer-markdown-frame">
-        <MarkdownBlock content={markdownContent} host={markdownHost} />
+        <MarkdownBlock content={codeContent} host={markdownHost} />
       </div>
     {/if}
-    {#if loadState === "loading"}
-      <div class="desktop-file-viewer-message">Loading file...</div>
+    {#if loadingFile}
+      <div class="desktop-file-viewer-message desktop-file-viewer-message--render">
+        Loading file...
+      </div>
+    {:else if renderError}
+      <div
+        class="desktop-file-viewer-message desktop-file-viewer-message--render desktop-file-viewer-message--error"
+        role="alert"
+      >
+        {renderError}
+      </div>
     {:else if loadState === "error"}
       <div class="desktop-file-viewer-message desktop-file-viewer-message--error">
         {errorMessage || "Unable to open file."}
@@ -415,12 +845,26 @@
     {/if}
   </div>
 
+  {#if neovim?.commandLine}
+    <div class="desktop-file-viewer-command">{neovim.commandLine}</div>
+  {/if}
+  {#if neovimError || editError}
+    <div class="desktop-file-viewer-error" role="alert">{neovimError?.message ?? editError}</div>
+  {/if}
   {#if externalOpenError}
     <div class="desktop-file-viewer-error">{externalOpenError}</div>
   {/if}
 </div>
 
 <style lang="postcss">
+  .desktop-file-viewer-command {
+    padding: 4px 8px;
+    border-top: 1px solid var(--psx-border);
+    font-family: var(--psx-font-mono);
+    font-size: 12px;
+    white-space: pre-wrap;
+  }
+
   .desktop-file-viewer {
     display: flex;
     height: 100%;
@@ -504,10 +948,6 @@
     height: 100%;
   }
 
-  .desktop-file-viewer-editor--hidden {
-    visibility: hidden;
-  }
-
   .desktop-file-viewer-image-frame {
     position: absolute;
     inset: 0;
@@ -547,6 +987,11 @@
 
   .desktop-file-viewer-message--error {
     color: var(--psx-error-foreground);
+  }
+
+  .desktop-file-viewer-message--render {
+    background: var(--psx-editor-background);
+    pointer-events: none;
   }
 
   .desktop-file-viewer-error {

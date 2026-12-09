@@ -23,8 +23,11 @@ import type {
   ACPNavInstallAgentServerParams,
   ACPNavListAgentServersParams,
   ACPNavListParams,
+  ACPNavListProjectIconsParams,
   ACPNavPrepareWorktreeParams,
   ACPNavProject,
+  ACPNavProjectIconState,
+  ACPNavProjectIconsState,
   ACPNavProjectSettingsState,
   ACPNavReleasePreparedWorktreeOutput,
   ACPNavReleasePreparedWorktreeParams,
@@ -35,6 +38,7 @@ import type {
   ACPNavReorderWorktreesParams,
   ACPNavSetAgentServersParams,
   ACPNavSetProjectCollapsedParams,
+  ACPNavSetProjectIconParams,
   ACPNavSetProjectSettingsParams,
   ACPNavState,
   ACPNavUpsertProjectParams,
@@ -131,6 +135,13 @@ import type {
   MCPServersUpsertOutput,
   MCPServersUpsertParams,
   MCPSettingsResponse,
+  NeovimActionParams,
+  NeovimCloseParams,
+  NeovimOpenOutput,
+  NeovimOpenParams,
+  NeovimStatusOutput,
+  NeovimWatchOutput,
+  NeovimWatchParams,
   RemoteTerminalCreateOutput,
   RemoteTerminalCreateParams,
   SearchFilesOutput,
@@ -153,6 +164,7 @@ import type {
   WorkspaceWatchOutput,
   WorkspaceWatchParams,
   WorkspaceWriteParams,
+  WrapJSONRPCBodyStructBody,
 } from "./schemas";
 
 // https://stackoverflow.com/questions/49579094/typescript-conditional-types-filter-out-readonly-properties-pick-only-requir/49579497#49579497
@@ -280,6 +292,17 @@ export const camberAcpNavListAgentServers = async (
   );
 };
 /**
+ * discovers suggested icons in a project directory
+ */
+export const camberAcpNavListProjectIcons = async (
+  aCPNavListProjectIconsParams: NonReadonly<ACPNavListProjectIconsParams>,
+): Promise<ACPNavProjectIconsState> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/acpNav/listProjectIcons"),
+    aCPNavListProjectIconsParams,
+  );
+};
+/**
  * reserves a name for the next ACP worktree without touching the filesystem or database
  */
 export const camberAcpNavPrepareWorktree = async (
@@ -376,6 +399,17 @@ export const camberAcpNavSetProjectCollapsed = async (
   return await runtime.jsonrpcCall(
     toJsonrpcMethod("/camber/acpNav/setProjectCollapsed"),
     aCPNavSetProjectCollapsedParams,
+  );
+};
+/**
+ * updates the locally persisted icon for a project
+ */
+export const camberAcpNavSetProjectIcon = async (
+  aCPNavSetProjectIconParams: NonReadonly<ACPNavSetProjectIconParams>,
+): Promise<ACPNavProjectIconState> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/acpNav/setProjectIcon"),
+    aCPNavSetProjectIconParams,
   );
 };
 /**
@@ -767,6 +801,49 @@ export const camberDeleteSecret = async (
   deleteSecretParams: NonReadonly<DeleteSecretParams>,
 ): Promise<DeleteSecretOutput> => {
   return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/deleteSecret"), deleteSecretParams);
+};
+/**
+ * Send input or save a Neovim file
+ */
+export const camberEditorAction = async (
+  neovimActionParams: NonReadonly<NeovimActionParams>,
+): Promise<WrapJSONRPCBodyStructBody> => {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/editor/action"), neovimActionParams);
+};
+/**
+ * Close a helper-owned Neovim buffer
+ */
+export const camberEditorClose = async (
+  neovimCloseParams: NonReadonly<NeovimCloseParams>,
+): Promise<WrapJSONRPCBodyStructBody> => {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/editor/close"), neovimCloseParams);
+};
+/**
+ * Check whether the workspace host has Neovim
+ */
+export const camberEditorNeovimStatus = async (
+  wrapJSONRPCBodyStructBody: NonReadonly<WrapJSONRPCBodyStructBody>,
+): Promise<NeovimStatusOutput> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/editor/neovimStatus"),
+    wrapJSONRPCBodyStructBody,
+  );
+};
+/**
+ * Open a helper-owned Neovim buffer
+ */
+export const camberEditorOpen = async (
+  neovimOpenParams: NonReadonly<NeovimOpenParams>,
+): Promise<NeovimOpenOutput> => {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/editor/open"), neovimOpenParams);
+};
+/**
+ * Wait for the next Neovim buffer or view change
+ */
+export const camberEditorWatch = async (
+  neovimWatchParams: NonReadonly<NeovimWatchParams>,
+): Promise<NeovimWatchOutput> => {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/editor/watch"), neovimWatchParams);
 };
 /**
  * Get a single camber secret

@@ -177,7 +177,10 @@
             contents.newFile.header,
             { context: 3 },
           );
-          return parsePatchFiles(compactPatch, cacheKey).flatMap((result) => result.files);
+          return parsePatchFiles(compactPatch, {
+            cacheKeyPrefix: cacheKey,
+            throwOnError: true,
+          }).flatMap((result) => result.files);
         }
         return [
           parseDiffFromFile(
@@ -188,7 +191,9 @@
       }
       return [];
     }
-    const parsed = parsePatchFiles(text, cacheKey).flatMap((result) => result.files);
+    const parsed = parsePatchFiles(text, { cacheKeyPrefix: cacheKey, throwOnError: true }).flatMap(
+      (result) => result.files,
+    );
     // Full contents only apply unambiguously to a single-file patch: re-parse
     // that one file with them so its collapsed context becomes expandable.
     if (!compactView && parsed.length === 1 && contents.oldFile && contents.newFile) {

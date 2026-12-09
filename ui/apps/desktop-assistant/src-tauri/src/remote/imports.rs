@@ -9,6 +9,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tauri::{DragDropEvent, Manager, WebviewEvent, WebviewWindow, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -129,9 +130,99 @@ fn read(paths: Vec<PathBuf>) -> Result<Vec<ImportedFile>, String> {
     }
     Ok(files)
 }
+#[derive(Serialize)]
+pub struct ProjectIconFile {
+    path: String,
+    data: String,
+}
+
+#[tauri::command]
+pub async fn select_project_icon_file(
+    window: WebviewWindow,
+    project_path: Option<PathBuf>,
+) -> Result<Option<ProjectIconFile>, String> {
+    let remote = super::is_remote(window.label());
+    if remote {
+        super::bound(&window)?;
+    }
+    if crate::bundle_guard::bundle_replaced() {
+        return Err("Restart Camber to open the file picker".into());
+    }
+
+    let mut dialog = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Choose Project Icon")
+        .add_filter(
+            "Images",
+            &["png", "svg", "ico", "jpg", "jpeg", "gif", "webp"],
+        );
+    if let Some(path) = project_path.filter(|path| !remote && path.is_dir()) {
+        dialog = dialog.set_directory(path);
+    }
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    dialog.pick_file(move |selection| {
+        let _ = tx.send(selection);
+    });
+    let Some(file) = rx.await.map_err(|_| "File picker closed unexpectedly")? else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(|_| "Invalid image file")?;
+    tauri::async_runtime::spawn_blocking(move || read_project_icon(path, remote))
+        .await
+        .map_err(|_| "File import interrupted")?
+        .map(Some)
+}
+
+fn read_project_icon(path: PathBuf, remote: bool) -> Result<ProjectIconFile, String> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(&path).map_err(|err| err.to_string())?;
+    if !file.metadata().map_err(|err| err.to_string())?.is_file() {
+        return Err("Choose a regular image file".into());
+    }
+    const MAX_ICON_BYTES: u64 = 2 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    file.take(MAX_ICON_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| err.to_string())?;
+    if bytes.len() as u64 > MAX_ICON_BYTES {
+        return Err("Choose an icon smaller than 2 MB".into());
+    }
+    let name = if remote {
+        path.file_name()
+            .ok_or("Invalid image filename")?
+            .to_string_lossy()
+    } else {
+        path.to_string_lossy()
+    };
+    Ok(ProjectIconFile {
+        path: name.into_owned(),
+        data: STANDARD.encode(bytes),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn project_icon_import_keeps_the_local_path_out_of_remote_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("logo.png");
+        std::fs::write(&path, b"fixture").unwrap();
+        let local = read_project_icon(path.clone(), false).unwrap();
+        assert_eq!(local.path, path.to_string_lossy());
+        let remote = read_project_icon(path, true).unwrap();
+        assert_eq!(remote.path, "logo.png");
+        assert_eq!(remote.data, local.data);
+    }
     #[test]
     fn imports_only_selected_regular_files() {
         let dir = tempfile::tempdir().unwrap();

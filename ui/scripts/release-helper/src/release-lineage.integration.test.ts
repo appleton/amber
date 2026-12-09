@@ -98,20 +98,30 @@ describe("managed release lineages", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 
-  it("starts changelog history at 1.0.0", { timeout: 20_000 }, () => {
-    git(repo, "tag", "desktop/v0.14.1");
-    commit(repo, "Add the initial release");
-    git(repo, "tag", "desktop/v1.0.0");
-    commit(repo, "Add a post-1.0 improvement");
+  it("renders changelog history for pre-1.0 desktop releases", { timeout: 20_000 }, () => {
+    git(repo, "tag", "desktop/v0.2.0");
+    git(repo, "switch", "-c", "other");
+    commit(repo, "Add a change on another branch");
+    git(repo, "tag", "desktop/v0.3.1");
+    git(repo, "switch", "main");
+    commit(repo, "Add a desktop improvement (#123)");
+    git(repo, "tag", "desktop/v0.3.0");
+    commit(repo, "Fix a desktop crash (#124)");
 
-    const changelog = renderChangelog(repo, "--version", "1.1.0");
+    const changelog = renderChangelog(repo, "--version", "0.3.2", "--repository", "example/camber");
 
-    expect(changelog).toContain("## 1.1.0 (Preview)");
-    expect(changelog).toContain("- Add a post-1.0 improvement");
-    expect(changelog).toContain("## 1.0.0");
+    expect(changelog).toContain("## 0.3.2 (Preview)");
+    expect(changelog).toContain(
+      "- Fix a desktop crash [(PR #124)](https://github.com/example/camber/pull/124)",
+    );
+    expect(changelog).toContain("## 0.3.0 (Preview)");
+    expect(changelog).toContain(
+      "- Add a desktop improvement [(PR #123)](https://github.com/example/camber/pull/123)",
+    );
+    expect(changelog).toContain("## 0.2.0");
     expect(changelog).toContain("_Initial release._");
-    expect(changelog).not.toContain("0.14.1");
-    expect(changelog).not.toContain("Add the initial release");
+    expect(changelog).not.toContain("0.3.1");
+    expect(changelog).not.toContain("another branch");
   });
 
   it("itemizes each earlier release in a nightly changelog", { timeout: 20_000 }, () => {
@@ -346,6 +356,60 @@ describe("managed release lineages", () => {
     ).toMatchObject({
       action: "skip",
       reason: "Tag lineage desktop is not bound; bootstrap it manually with an exact --version",
+    });
+  });
+
+  it.each([
+    { channel: "nightly", bump: "patch", version: "1.1.0" },
+    { channel: "stable", bump: "patch", version: "1.0.1" },
+    { channel: "stable", bump: "minor", version: "1.2.0" },
+    { channel: "stable", bump: "major", version: "2.0.0" },
+  ])(
+    "plans the first $channel/$bump release without an exact version",
+    ({ channel, bump, version }) => {
+      const args = [
+        "--channel",
+        channel,
+        "--bump",
+        bump,
+        "--tag-prefix",
+        "desktop",
+        "--create-lineage",
+        "--baseline-version",
+        "1.0.0",
+      ];
+      const first = plan(repo, ...args);
+      expect(first).toMatchObject({
+        action: "release",
+        version,
+        tag: `desktop/v${version}`,
+        latestTag: null,
+        changelogTag: null,
+      });
+
+      git(repo, "tag", "--annotate", first.tag, "--message", first.tagAnnotation);
+      expect(plan(repo, ...args)).toMatchObject({ action: "resume", version });
+    },
+  );
+
+  it("bumps legacy history when automatically initializing the managed lineage", () => {
+    git(repo, "tag", "desktop/v1.3.1");
+    expect(
+      plan(
+        repo,
+        "--channel",
+        "nightly",
+        "--tag-prefix",
+        "desktop",
+        "--create-lineage",
+        "--baseline-version",
+        "1.0.0",
+      ),
+    ).toMatchObject({
+      action: "release",
+      version: "1.3.2",
+      latestTag: "desktop/v1.3.1",
+      changelogTag: "desktop/v1.3.1",
     });
   });
 

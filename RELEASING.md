@@ -5,18 +5,27 @@ The mobile remote UI is embedded in the helper.
 
 ## Helper runtime
 
-A `helper/vM.m.p` release contains macOS arm64 and amd64 helper archives,
-the Apple Silicon MLX and whisper sidecars, and a SHA-256 checksum for each.
-Run `scripts/verify-helper-runtime.sh <directory>` before publication.
-The helper must embed the mobile UI (`pnpm -F @camber/mobile-remote embed`).
-Build from a clean committed tree on Apple Silicon with:
+New `helper/vM.m.p` releases contain helper and `camber` CLI archives for
+macOS and Linux on amd64 and arm64, plus the Apple Silicon MLX and whisper
+sidecars. Each `<binary>.tar.gz` has a `<binary>.checksum` file containing a
+single `sha256sum` line for the archive. CI verifies the complete set and
+attests each archive before publishing. Linux binaries require glibc 2.31 or
+newer and CI tests that they start on Debian Bullseye and Ubuntu 24.04.
+
+Use `scripts/verify-helper-runtime.sh <directory> release` to check a complete
+release before publication. The default `published` mode also accepts the
+four archive and checksum pairs from older macOS-only releases for reuse.
+
+Build the macOS development assets from a clean committed tree on Apple Silicon.
 
 ```sh
 scripts/build-macos-helper-runtime.sh 0.0.430 /tmp/camber-runtime
 ```
 
-The script stamps the source commit, version and build time, builds both Mac
-helper architectures, embeds the mobile UI, and builds pinned sidecars.
+The script builds and ad-hoc signs both macOS architectures of the helper and
+CLI, stamps the helper with the source commit, version and build time, embeds
+the mobile UI, and builds pinned sidecars. To verify those assets separately,
+run `scripts/verify-helper-runtime.sh /tmp/camber-runtime macos`.
 
 The initial personal-fork release is a development runtime. It is not Developer
 ID signed or notarized; its release notes record that explicitly. Do not describe
@@ -25,13 +34,29 @@ configured before using the signed helper release workflow.
 
 ## Desktop application
 
-After publishing a helper release, use **Release · Desktop** with its immutable
-helper tag. The first desktop release needs an exact version and explicit
-lineage creation. The workflow verifies all runtime assets before packaging.
+Use **Release · Desktop** and choose `preview`, `stable-patch`,
+`stable-minor`, or `stable-major`. The workflow compares the release commit
+with the latest helper tag in its history using the runtime paths in
+`ui/scripts/release-helper/projects.yml`. Changed inputs, including the
+CLI, embedded mobile UI and sidecars, trigger a new helper patch release before
+desktop packaging. Matching inputs reuse the existing helper version.
+**Release · Helper** uses the same selection when run independently.
+
+Desktop releases bump the latest desktop tag. With no tags, the workflow bumps
+`1.0.0` and creates the lineage.
+
+For a new release, wait for **Desktop source CI** to pass on the exact commit
+being released from `main`. The release reuses its Rust test and desktop
+typecheck results, then verifies the bundled runtime and the signed artifacts.
+Dry runs and recovery of an existing release run the source checks directly.
+
+To recover a reserved desktop version after `main` has advanced, rerun its
+original release dispatch so the source commit matches the reservation.
+The prepared frontend artifact is retained for 14 days. If it has expired,
+choose **Re-run all jobs** to rebuild the web assets.
 
 Desktop publication stays gated by `CAMBER_RELEASES_ENABLED`, signing secrets,
-and the configured distribution destination. This project currently supports
-macOS only.
+and the configured distribution destination. The desktop app runs on macOS.
 
 For development, `CAMBER_DESKTOP_LOCAL_HELPER=1` builds the helper locally;
 `CAMBER_HELPER_VERSION=helper/vM.m.p` pins a downloaded release.
@@ -39,7 +64,7 @@ For development, `CAMBER_DESKTOP_LOCAL_HELPER=1` builds the helper locally;
 ## Helper-owned conversations
 
 Publish the protocol-v2 helper with its matched embedded mobile UI first.
-Package the desktop and bundled CLI against that exact helper tag. Run the
+The desktop workflow packages the app and CLI against the selected helper. Run the
 [headless release smoke](ui/packages/camberqa/README.md#headless-conversation-checks)
 against the bundled helper. Verify desktop and paired mobile with the matched
 runtime and rehearse upgrade on a copy of a populated navigation database.

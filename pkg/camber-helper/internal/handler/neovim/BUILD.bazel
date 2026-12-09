@@ -1,0 +1,25 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "neovim",
+    srcs = ["session.go"],
+    embedsrcs = ["session.lua"],
+    importpath = "github.com/appleton/camber/pkg/camber-helper/internal/handler/neovim",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/camber-helper/methods",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_neovim_go_client//nvim",
+    ],
+)
+
+go_test(
+    name = "neovim_test",
+    srcs = ["session_test.go"],
+    embed = [":neovim"],
+    deps = [
+        "//pkg/camber-helper/methods",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

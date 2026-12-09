@@ -64,7 +64,8 @@ IDs such as `08-content` to run selected cases. Failed runs print the
 directory containing their helper logs. See the [fixture README](../../../pkg/camber-cli/testdata/owned-agent/README.md)
 for the ACP case format.
 
-Release smoke checks v2 negotiation and rejection of a stale client's raw
-ACP prompt. Set `CAMBER_HELPER_BIN` to use a prebuilt helper, such as the one
-inside a release bundle. The fixture suite also accepts `CAMBER_OWNED_AGENT_BIN`.
+Release smoke checks v2 negotiation, rejection of a stale client's raw ACP
+prompt, and listing and saving project icons. Set `CAMBER_HELPER_BIN` to use a
+prebuilt helper, such as the one inside a release bundle. The fixture suite also
+accepts `CAMBER_OWNED_AGENT_BIN`.
 By default both commands build their required binaries from the worktree.

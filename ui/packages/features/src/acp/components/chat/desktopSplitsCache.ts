@@ -4,6 +4,7 @@ import type {
   AssistantTerminalCommandMode,
   AssistantTerminalPlacement,
 } from "../../features/AssistantTerminalRepository.svelte";
+import type { DesktopFileEditSession } from "./desktopFileViewerPanel";
 
 export const DESKTOP_SPLITS_CACHE_LIMIT = 10;
 
@@ -121,6 +122,7 @@ export interface DesktopSplitsEntry {
   rightSidebarController: SplitsController;
   bottomPanelController: SplitsController;
   descriptors: Record<TabID, DesktopTabDescriptor>;
+  fileEdits?: Map<TabID, DesktopFileEditSession>;
   lastFocusedTab?: TabID;
   subagentRevisionByTab?: Record<TabID, string>;
   unreadSubagentTabIds?: Set<TabID>;
@@ -181,7 +183,7 @@ export class DesktopSplitsCache {
     this.entriesByController.set(entry.mainController, entry);
     this.entriesByController.set(entry.rightSidebarController, entry);
     this.entriesByController.set(entry.bottomPanelController, entry);
-    this.evictOverflow();
+    this.evictOverflow(entry);
     return entry;
   }
 
@@ -210,7 +212,7 @@ export class DesktopSplitsCache {
     entry.cacheKey = stableToKey;
     this.entries.set(stableToKey, entry);
     this.touch(stableToKey, entry);
-    this.evictOverflow();
+    this.evictOverflow(entry);
     return entry;
   }
 
@@ -225,9 +227,13 @@ export class DesktopSplitsCache {
     this.entries.set(key, entry);
   }
 
-  private evictOverflow(): void {
+  private evictOverflow(active: DesktopSplitsEntry): void {
     while (this.entries.size > this.maxEntries) {
-      const oldest = this.entries.entries().next().value;
+      const oldest = [...this.entries].find(
+        ([, entry]) =>
+          entry !== active &&
+          ![...(entry.fileEdits?.values() ?? [])].some((edit) => edit.draft || edit.pendingSave),
+      );
       if (!oldest) return;
       const [key, entry] = oldest;
       this.evict(key, entry, "lru");
@@ -244,6 +250,7 @@ export class DesktopSplitsCache {
     this.entriesByController.delete(entry.rightSidebarController);
     this.entriesByController.delete(entry.bottomPanelController);
     entry.disposed = true;
+    for (const editor of entry.fileEdits?.values() ?? []) void editor.closeBackend?.();
     entry.dispose();
     this.onEvictEntry?.(entry, reason);
   }

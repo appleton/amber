@@ -42,6 +42,7 @@ export interface ConversationRowState {
 }
 
 export interface SidebarConversationPreviewTarget extends ConversationPreviewAnchorTarget {
+  kind: "conversation";
   session: ACPConversationSummary;
   agentName: string;
   iconUrl?: string;
@@ -49,6 +50,19 @@ export interface SidebarConversationPreviewTarget extends ConversationPreviewAnc
   iconSize: number;
   desktop: boolean;
 }
+
+/** Hover card for a project or worktree header: name, diff stats, branch and path. */
+export interface SidebarWorkspacePreviewTarget extends ConversationPreviewAnchorTarget {
+  kind: "project" | "worktree";
+  path: string;
+  name: string;
+  iconDataUrl?: string;
+  desktop: boolean;
+}
+
+// Conversations, projects and worktrees share one coordinator, so moving the pointer
+// between rows retargets the open card instead of stacking two.
+export type SidebarPreviewTarget = SidebarConversationPreviewTarget | SidebarWorkspacePreviewTarget;
 
 // The sidebar row currently renaming inline (Finder-style). Worktrees are
 // projects in the nav model, but the kind is kept distinct so only the row the
@@ -83,11 +97,10 @@ export class AcpSidebarController {
   private registry = getACPAgentRegistryRepo();
   private conversations = getACPConversationRepo();
   private repo = getACPSessionRepo();
-  conversationPreviewTarget = $state<SidebarConversationPreviewTarget | null>(null);
-  private conversationPreview =
-    new ConversationPreviewCoordinator<SidebarConversationPreviewTarget>({
-      onTargetChange: (target) => (this.conversationPreviewTarget = target),
-    });
+  conversationPreviewTarget = $state<SidebarPreviewTarget | null>(null);
+  private conversationPreview = new ConversationPreviewCoordinator<SidebarPreviewTarget>({
+    onTargetChange: (target) => (this.conversationPreviewTarget = target),
+  });
   // Bumped whenever the active conversation changes hands, so an openSession
   // whose history load resolves after the user has already switched elsewhere
   // cannot steal the active conversation back.
@@ -100,8 +113,10 @@ export class AcpSidebarController {
 
   constructor(private options: AcpSidebarControllerOptions) {}
 
-  openConversationPreview(target: SidebarConversationPreviewTarget, event: PointerEvent): void {
-    if (event.pointerType !== "mouse" || this.renameTarget) return;
+  openConversationPreview(target: SidebarPreviewTarget, event: PointerEvent): void {
+    // A held button means a drag (rows are reorder handles): crossing other
+    // rows mid-drag must not open or retarget their cards.
+    if (event.pointerType !== "mouse" || event.buttons !== 0 || this.renameTarget) return;
     this.conversationPreview.rowEntered(target, { x: event.clientX, y: event.clientY });
   }
 
@@ -117,7 +132,7 @@ export class AcpSidebarController {
     this.conversationPreview.rowUnmounted(key, anchor);
   }
 
-  refreshConversationPreview(target: SidebarConversationPreviewTarget): void {
+  refreshConversationPreview(target: SidebarPreviewTarget): void {
     this.conversationPreview.refreshTarget(target);
   }
 

@@ -46,7 +46,7 @@
       "jsonpath-plus@<10.3.0": ">=10.3.0"
     },
     "patchedDependencies": {
-      "@pierre/diffs@1.2.12": "patches/@pierre__diffs@1.2.12.patch"
+      "@pierre/diffs@1.7.2": "patches/@pierre__diffs@1.7.2.patch"
     }
   }
 }

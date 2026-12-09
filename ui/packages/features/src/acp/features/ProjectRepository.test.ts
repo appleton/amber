@@ -10,6 +10,7 @@ vi.mock("@camber/helperapi", () => ({
   camberAcpNavReorderProjects: vi.fn(),
   camberAcpNavReorderWorktrees: vi.fn(),
   camberAcpNavSetProjectCollapsed: vi.fn(),
+  camberAcpNavSetProjectIcon: vi.fn(),
   camberAcpNavSetProjectSettings: vi.fn(),
   camberAcpNavUpsertProject: vi.fn(),
 }));
@@ -17,6 +18,39 @@ vi.mock("@camber/helperapi", () => ({
 describe("ACPProjectRepositoryWriter", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("keeps a newer cleared icon when an older response or navigation snapshot arrives", async () => {
+    const { camberAcpNavSetProjectIcon } = await import("@camber/helperapi");
+    const project = {
+      path: "/repo",
+      name: "assistant",
+      isWorktree: false,
+      collapsed: false,
+      displayOrder: 0,
+      createdAt: "2026-05-20T09:00:00Z",
+      updatedAt: "2026-05-20T09:00:00Z",
+    };
+    const icon = { path: "logo.png", dataUrl: "data:image/png;base64,AA==" };
+    const repo = new ACPProjectRepositoryWriter();
+    repo.applyNavState({ projects: [project] });
+
+    let finishSave!: () => void;
+    vi.mocked(camberAcpNavSetProjectIcon).mockReturnValue(
+      new Promise((resolve) => {
+        finishSave = () => resolve({ icon, iconRevision: 1 });
+      }),
+    );
+    const saving = repo.setProjectIcon(project.path, icon.path);
+    repo.applyNavState({ projects: [{ ...project, iconRevision: 2 }] });
+    finishSave();
+    await saving;
+    expect(repo.projects[0]).toMatchObject({ iconRevision: 2 });
+    expect(repo.projects[0]?.icon).toBeUndefined();
+
+    repo.applyNavState({ projects: [{ ...project, iconRevision: 1, icon }] });
+    expect(repo.projects[0]).toMatchObject({ iconRevision: 2 });
+    expect(repo.projects[0]?.icon).toBeUndefined();
   });
 
   it("marks a worktree busy through the removal lifecycle", async () => {

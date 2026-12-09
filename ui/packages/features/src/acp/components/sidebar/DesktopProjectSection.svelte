@@ -26,8 +26,10 @@
   import ReorderMotionItem from "./ReorderMotionItem.svelte";
   import { cubicIn } from "svelte/easing";
   import { fly } from "svelte/transition";
+  import type { Attachment } from "svelte/attachments";
   import { rowExitAnimation } from "./rowExitAnimation.svelte";
   import { rowExitDurationMs } from "./rowExitTransition";
+  import ProjectIcon from "../ui/ProjectIcon.svelte";
 
   interface Props {
     project: ACPNavProject;
@@ -172,6 +174,20 @@
     return item.nickname || item.name;
   }
 
+  function workspacePreviewKey(kind: "project" | "worktree", path: string): string {
+    return `${kind}:${path}`;
+  }
+
+  // Closes the header's hover card as soon as the header leaves the DOM (a
+  // removed project, a deleted worktree) instead of after its exit animation.
+  function workspacePreviewAnchor(kind: "project" | "worktree", path: string): Attachment {
+    return (element) => () =>
+      sidebar.unmountConversationPreviewRow(
+        workspacePreviewKey(kind, path),
+        element as HTMLElement,
+      );
+  }
+
   function githubTooltipAnchorId(path: string): string {
     const bytes = githubTooltipIdEncoder.encode(path);
     const encodedPath = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -185,6 +201,24 @@
       "group/projhead flex items-center rounded-[8px] pl-2 pt-1",
       projectContentVisible ? "pb-0" : "hover:bg-psx-menu-hover-background pb-1",
     ]}
+    role="presentation"
+    onpointerenter={(event) =>
+      sidebar.openConversationPreview(
+        {
+          kind: "project",
+          key: workspacePreviewKey("project", project.path),
+          anchor: event.currentTarget,
+          path: project.path,
+          name: projectName,
+          iconDataUrl: project.icon?.dataUrl,
+          desktop: true,
+        },
+        event,
+      )}
+    onpointerleave={() =>
+      sidebar.leaveConversationPreview(workspacePreviewKey("project", project.path))}
+    onpointerdown={() => sidebar.closeConversationPreview()}
+    {@attach workspacePreviewAnchor("project", project.path)}
   >
     {#snippet projectIcon()}
       <span
@@ -194,11 +228,7 @@
         ]}
         aria-hidden="true"
       >
-        {#if projectCollapsed}
-          <Icon name="folder-closed" size={14} />
-        {:else}
-          <Icon name="folder-open" size={14} />
-        {/if}
+        <ProjectIcon dataUrl={project.icon?.dataUrl} expanded={!projectCollapsed} />
       </span>
     {/snippet}
     {#if sidebar.isRenamingWorkspace("project", project.path)}
@@ -223,8 +253,10 @@
         aria-label={projectCollapsed ? `Expand ${projectName}` : `Collapse ${projectName}`}
         aria-expanded={projectContentVisible}
         onclick={() => onToggleProjectCollapsed(project)}
-        oncontextmenu={(event) => onProjectContextMenu(project, event)}
-        title={project.path}
+        oncontextmenu={(event) => {
+          sidebar.closeConversationPreview();
+          onProjectContextMenu(project, event);
+        }}
       >
         {@render projectIcon()}
         <span class="min-w-0 truncate text-[13px]/[16px]">{projectName}</span>
@@ -405,7 +437,6 @@
                 searchQuery.trim() !== "" || isSessionGroupExpanded(worktree.path)}
               {@const githubWorktreeStatus = github.worktreeStatusFor(worktree.path)}
               {@const githubStatus = githubWorktreeStatus?.status}
-              {@const githubHasPR = Boolean(githubStatus && githubStatus.state !== "none")}
               {@const githubDot =
                 worktreeBusy === undefined
                   ? githubDotColorClass(github.categoryFor(worktree.path))
@@ -439,7 +470,28 @@
                     ]}
                     oncontextmenu={sidebar.isRenamingWorkspace("worktree", worktree.path)
                       ? undefined
-                      : (event) => onWorktreeContextMenu(worktree, event)}
+                      : (event) => {
+                          sidebar.closeConversationPreview();
+                          onWorktreeContextMenu(worktree, event);
+                        }}
+                    onpointerenter={(event) =>
+                      sidebar.openConversationPreview(
+                        {
+                          kind: "worktree",
+                          key: workspacePreviewKey("worktree", worktree.path),
+                          anchor: event.currentTarget,
+                          path: worktree.path,
+                          name: worktreeName,
+                          desktop: true,
+                        },
+                        event,
+                      )}
+                    onpointerleave={() =>
+                      sidebar.leaveConversationPreview(
+                        workspacePreviewKey("worktree", worktree.path),
+                      )}
+                    onpointerdown={() => sidebar.closeConversationPreview()}
+                    {@attach workspacePreviewAnchor("worktree", worktree.path)}
                     role="presentation"
                   >
                     {#if sidebar.isRenamingWorkspace("worktree", worktree.path)}
@@ -488,7 +540,7 @@
                             onToggleProjectCollapsed(worktree);
                           }
                         }}
-                        title={worktreeBusyTooltip ?? (githubHasPR ? undefined : worktree.path)}
+                        title={worktreeBusyTooltip}
                       >
                         <span
                           id={`${githubTooltipId}-trigger`}

@@ -10,6 +10,8 @@ go_library(
         "conversation_stream.go",
         "isolated_git.go",
         "names.go",
+        "project_icon_formats.go",
+        "project_icons.go",
         "owned_binding.go",
         "owned_history.go",
         "owned_import.go",
@@ -61,6 +63,10 @@ go_library(
         "migrations/20260709130000_config_cache_agent_info.up.sql",
         "migrations/20260716120000_conversation_legs.down.sql",
         "migrations/20260716120000_conversation_legs.up.sql",
+        "migrations/20260717120000_project_icon.down.sql",
+        "migrations/20260717120000_project_icon.up.sql",
+        "migrations/20260717130000_project_icon_revision.down.sql",
+        "migrations/20260717130000_project_icon_revision.up.sql",
         "migrations_owned/001.down.sql",
         "migrations_owned/001.up.sql",
         "migrations_owned/002.down.sql",
@@ -80,6 +86,8 @@ go_library(
         "@com_github_mattn_go_sqlite3//:go-sqlite3",
         "@com_github_pkg_errors//:errors",
         "@com_github_tliron_glsp//:glsp",
+        "@org_golang_x_image//riff",
+        "@org_golang_x_image//webp",
     ],
 )
 

@@ -14,8 +14,14 @@ const RS = "\x1e";
 const REPO = "appleton/amber";
 const HEAD = "abcdef0123456789abcdef0123456789abcdef01";
 
-function record(sha: string, author: string, subject: string, files: string[] = ["src/a.ts"]) {
-  return `${RS}${sha}${US}${author}${US}${subject}\n\n${files.join("\n")}\n`;
+function record(
+  sha: string,
+  author: string,
+  subject: string,
+  files: string[] = ["src/a.ts"],
+  body = "",
+) {
+  return `${RS}${sha}${US}${author}${US}${subject}\n${body}\x1d\n${files.join("\n")}\n`;
 }
 
 function log(...records: string[]): string {
@@ -167,10 +173,18 @@ describe("renderUserBody", () => {
           record("1".repeat(40), "Ada", "Fix diff viewer cache collisions (#550)"),
           record("2".repeat(40), "Bob", "Add third-party licenses to About (#539)"),
           record("3".repeat(40), "Cy", "fix: nightly ordering"),
-          record("4".repeat(40), "Di", "perf: faster boot"),
+          record(
+            "4".repeat(40),
+            "Di",
+            "Merge pull request #123 from appleton/faster-boot",
+            ["src/boot.ts"],
+            "perf: faster boot\n",
+          ),
           record("5".repeat(40), "Ev", "feat!: breaking thing"),
+          record("6".repeat(40), "Fi", 'Revert "Add old setting (#99)" (#124)'),
         ),
       ),
+      REPO,
     );
 
     const idxImprovements = body.indexOf("### Improvements");
@@ -178,12 +192,18 @@ describe("renderUserBody", () => {
     expect(idxImprovements).toBeGreaterThanOrEqual(0);
     expect(idxImprovements).toBeLessThan(idxFixes);
 
-    expect(body).toContain("- Add third-party licenses to About");
-    expect(body).toContain("- faster boot");
+    expect(body).toContain(
+      `- Add third-party licenses to About [(PR #539)](https://github.com/${REPO}/pull/539)`,
+    );
+    expect(body).toContain(`- faster boot [(PR #123)](https://github.com/${REPO}/pull/123)`);
+    expect(body).toContain(
+      `- Revert "Add old setting" [(PR #124)](https://github.com/${REPO}/pull/124)`,
+    );
     expect(body).toContain("- breaking thing **(breaking)**");
     expect(body).toContain("- Fix diff viewer cache collisions");
-    expect(body).toContain("- nightly ordering");
+    expect(body.split("\n")).toContain("- nightly ordering");
     expect(body).not.toContain("(#");
+    expect(body).not.toContain("/pull/99");
 
     const fixesSection = body.slice(idxFixes);
     expect(fixesSection).toContain("Fix diff viewer cache collisions");
@@ -191,7 +211,7 @@ describe("renderUserBody", () => {
   });
 
   it("reports when nothing user-facing remains", () => {
-    const body = renderUserBody(parseGitLog(record("1".repeat(40), "Ada", "chore: tidy up")));
+    const body = renderUserBody(parseGitLog(record("1".repeat(40), "Ada", "chore: tidy up")), REPO);
     expect(body).toBe("_No user-facing changes in this release._");
   });
 });
@@ -205,7 +225,7 @@ describe("groupCommits", () => {
     ),
   );
 
-  it("renders user-facing markdown without hashes, authors, links, or tickets", () => {
+  it("renders user-facing markdown with PR links and without hashes or authors", () => {
     const { release } = groupCommits(commits, {
       repository: REPO,
       prevTag: "desktop/v0.3.21",
@@ -213,11 +233,12 @@ describe("groupCommits", () => {
     });
 
     expect(release).toContain("## Changes since 0.3.21");
-    expect(release).toContain("- Add switcher");
-    expect(release).toContain("- nightly ordering");
+    expect(release).toContain(`- Add switcher [(PR #101)](https://github.com/${REPO}/pull/101)`);
+    expect(release).toContain(
+      `- nightly ordering [(PR #102)](https://github.com/${REPO}/pull/102)`,
+    );
     expect(release).not.toContain("(#");
     expect(release).not.toContain("tidy up");
-    expect(release).not.toContain("https://");
     expect(release).not.toContain("Ada");
     expect(release).not.toContain("111111111111");
   });
@@ -275,7 +296,7 @@ describe("groupCommits", () => {
     });
 
     expect(slack).toContain("• fix: guard &lt;Suspense&gt; &amp; &lt;slot&gt; fallbacks");
-    expect(slack).toContain(`(<https://github.com/${REPO}/pull/471|#471>)`);
+    expect(slack).toContain(`<https://github.com/${REPO}/pull/471|(PR #471)>`);
     expect(slack).toContain("— Ada &amp; Bob");
     expect(slack).not.toContain("/commit/");
     // Trusted pull-request and diff links keep raw <url|label> syntax.

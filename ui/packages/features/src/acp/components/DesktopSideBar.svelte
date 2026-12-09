@@ -72,6 +72,7 @@
     type DesktopSystemContextMenuItem,
   } from "./chat/desktopSystemContextMenu";
   import ConfirmationDialog from "./ui/ConfirmationDialog.svelte";
+  import ProjectIcon from "./ui/ProjectIcon.svelte";
   import { getOptionalACPConnectionPoolContext } from "../connectionPoolContext";
   import { collectSubAgentDescendants, sharesSidebarGroup } from "../conversationDescendants";
   import ACPLogCaptureConfirmation from "./sidebar/ACPLogCaptureConfirmation.svelte";
@@ -2393,11 +2394,11 @@
       {#if projectReorderMotion.preview}
         {@const preview = projectReorderMotion.preview}
         <ReorderDragPreview style={projectReorderMotion.previewStyle()}>
-          <Icon
-            name={preview.item.collapsed ? "folder-closed" : "folder-open"}
-            size={14}
-            class="text-psx-foreground-secondary shrink-0"
-          />
+          <span
+            class="text-psx-foreground-secondary inline-flex size-4 shrink-0 items-center justify-center"
+          >
+            <ProjectIcon dataUrl={preview.item.icon?.dataUrl} expanded={!preview.item.collapsed} />
+          </span>
           <span class="min-w-0 truncate">{projectDisplayName(preview.item)}</span>
         </ReorderDragPreview>
       {/if}

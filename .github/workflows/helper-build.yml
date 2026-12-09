@@ -1,4 +1,4 @@
-# Builds camber-helper cross-platform using Bazel + Zig cross-compilation.
+# Builds the helper runtime and CLI for macOS and Linux.
 # Can be triggered directly for testing or called from helper and product releases.
 #
 # To trigger a test build without tagging a release, run:
@@ -11,7 +11,10 @@ on:
       - "pkg/**"
       - "cmd/**"
       - "ui/packages/camberqa/scripts/owned-parity/cases/**"
+      - "scripts/build-linux-helper-runtime.sh"
+      - "scripts/check-glibc-baseline.sh"
       - "scripts/test-helper-linux.sh"
+      - ".tool-versions"
       - "go.mod"
       - "go.sum"
       - ".github/workflows/helper-build.yml"
@@ -90,8 +93,8 @@ jobs:
         uses: ./.github/actions/sign-darwin-binary
         with:
           BINARY_PATH: dist/camber-mlx-sidecar-darwin-arm64
-          ASC_ISSUER_ID: "e628afce-10f7-40a3-82aa-94b7dea7a697"
-          ASC_KEY_ID: "Y96B9U9WSZ"
+          ASC_ISSUER_ID: ${{ vars.APPLE_API_ISSUER }}
+          ASC_KEY_ID: ${{ vars.APPLE_API_KEY }}
           MACOS_DEVID_P12_B64: ${{ secrets.MACOS_DEVID_P12_B64 }}
           MACOS_DEVID_P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
           ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}
@@ -111,6 +114,60 @@ jobs:
           path: |
             dist/camber-mlx-sidecar-darwin-arm64.tar.gz
             dist/camber-mlx-sidecar-darwin-arm64.checksum
+          retention-days: 7
+
+  macos-cli:
+    name: Build macOS ${{ matrix.arch }} CLI
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    env:
+      GOARCH: ${{ matrix.arch }}
+      BINARY: camber-cli-darwin-${{ matrix.arch }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build macOS CLI
+        env:
+          CGO_ENABLED: "0"
+          GOOS: darwin
+        run: go build -trimpath -ldflags '-s -w' -o "dist/$BINARY" ./cmd/camber
+
+      - name: Sign and notarize macOS CLI
+        if: inputs.sign
+        uses: ./.github/actions/sign-darwin-binary
+        with:
+          BINARY_PATH: dist/${{ env.BINARY }}
+          ASC_ISSUER_ID: ${{ vars.APPLE_API_ISSUER }}
+          ASC_KEY_ID: ${{ vars.APPLE_API_KEY }}
+          MACOS_DEVID_P12_B64: ${{ secrets.MACOS_DEVID_P12_B64 }}
+          MACOS_DEVID_P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
+          ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}
+
+      - name: Package macOS CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          tar -czf "$BINARY.tar.gz" "$BINARY"
+          shasum -a 256 "$BINARY.tar.gz" > "$BINARY.checksum"
+
+      - name: Upload macOS CLI artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: artifact-${{ env.BINARY }}
+          path: |
+            dist/${{ env.BINARY }}.tar.gz
+            dist/${{ env.BINARY }}.checksum
+          if-no-files-found: error
           retention-days: 7
 
   whisper-server:
@@ -159,8 +216,8 @@ jobs:
         uses: ./.github/actions/sign-darwin-binary
         with:
           BINARY_PATH: dist/camber-whisper-server-darwin-arm64
-          ASC_ISSUER_ID: "e628afce-10f7-40a3-82aa-94b7dea7a697"
-          ASC_KEY_ID: "Y96B9U9WSZ"
+          ASC_ISSUER_ID: ${{ vars.APPLE_API_ISSUER }}
+          ASC_KEY_ID: ${{ vars.APPLE_API_KEY }}
           MACOS_DEVID_P12_B64: ${{ secrets.MACOS_DEVID_P12_B64 }}
           MACOS_DEVID_P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
           ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}
@@ -227,3 +284,63 @@ jobs:
           node-version-file: .tool-versions
       - name: Build and test Linux helper and CLI
         run: scripts/test-helper-linux.sh
+
+  linux-runtime:
+    name: Build Linux ${{ matrix.arch }} runtime
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout helper source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      # Release plans can build a source commit older than these build scripts.
+      - name: Checkout Linux build scripts
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: release-tools
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: ./.github/actions/ui-setup
+        with:
+          pnpm_install_args: "--filter @camber/mobile-remote..."
+
+      - name: Embed mobile UI
+        env:
+          NODE_OPTIONS: "--max-old-space-size=4096"
+        run: pnpm --filter @camber/mobile-remote embed
+
+      - name: Build helper and CLI on Bullseye
+        env:
+          ARCH: ${{ matrix.arch }}
+          TAG: ${{ inputs.tag || '0.0.0' }}
+          VERSION: ${{ inputs.version }}
+        run: bash release-tools/scripts/build-linux-helper-runtime.sh "${VERSION:-${TAG#helper/v}}" "$ARCH" dist
+
+      - name: Verify ELF architecture, glibc symbols, and startup on Ubuntu and Bullseye
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash release-tools/scripts/test-helper-linux.sh --runtime "$ARCH" dist
+
+      - name: Upload Linux runtime artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: artifact-camber-runtime-linux-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.checksum
+          if-no-files-found: error
+          retention-days: 7

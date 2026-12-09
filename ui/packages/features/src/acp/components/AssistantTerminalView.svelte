@@ -28,6 +28,7 @@
   let renderedTabId = $state<string | null>(null);
   let renderedBufferEndOffset = $state(0);
   let styleRevision = $state(0);
+  let cursorBlink = true;
   let lastNotifiedSize: { terminalId: string; cols: number; rows: number } | null = null;
   let renderLifetime = new AbortController();
   let replaying = false;
@@ -169,15 +170,20 @@
     if (generation !== renderGeneration || !container || tab?.id !== terminalTab.id) return;
 
     container.replaceChildren();
+    cursorBlink = readVariable("--psx-terminal-cursor-blink") !== "off";
     const nextTerm = new Terminal({
       allowTransparency: false,
-      cursorBlink: true,
+      cursorBlink,
       cursorInactiveStyle,
       cursorStyle,
       fontFamily,
       fontSize,
       lineHeight,
       theme,
+    });
+    nextTerm.onWriteParsed(() => {
+      // Terminal programs can request a blinking cursor via escape sequences.
+      if (!cursorBlink && nextTerm.options.cursorBlink) nextTerm.options.cursorBlink = false;
     });
     const nextFit = new FitAddon();
     nextTerm.loadAddon(nextFit);
@@ -291,6 +297,11 @@
   async function applyTerminalStyles() {
     const terminal = term;
     if (!terminal) return;
+    const preferredCursorBlink = readVariable("--psx-terminal-cursor-blink") !== "off";
+    if (cursorBlink !== preferredCursorBlink) {
+      cursorBlink = preferredCursorBlink;
+      terminal.options.cursorBlink = cursorBlink;
+    }
 
     const { cursorInactiveStyle, cursorStyle, fontFamily, fontSize, lineHeight, theme } =
       terminalStyle();

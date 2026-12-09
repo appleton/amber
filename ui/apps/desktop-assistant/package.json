@@ -30,7 +30,7 @@
     "fix:lint": "eslint --no-error-on-unmatched-pattern './src/**/*.{js,mjs,cjs,ts,tsx,svelte}' './isolation/**/*.{js,mjs,cjs,ts,tsx,svelte}' --fix",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test:unit": "node --test src/desktopBootstrap.test.ts && CAMBER_SKIP_STORYBOOK_VITE=1 vitest run --project unit src/remote/RemoteServers.test.ts"
+    "test:unit": "node --test src/desktopBootstrap.test.ts && CAMBER_SKIP_STORYBOOK_VITE=1 vitest run --project unit src/remote/RemoteServers.test.ts src/desktopNeovim.test.ts"
   },
   "lint-staged": {
     "*": [

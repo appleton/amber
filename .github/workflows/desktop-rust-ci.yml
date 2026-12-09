@@ -1,4 +1,4 @@
-name: Desktop Rust CI
+name: Desktop source CI
 
 # Tests the desktop assistant crate through mbx (https://mr-boxington.jdx.dev),
 # the cargo runner configured in tauri.conf.json. Only pushes to main save the
@@ -9,10 +9,9 @@ on:
   push:
     branches:
       - main
-    paths:
-      - ui/apps/desktop-assistant/src-tauri/**
-      - .github/workflows/desktop-rust-ci.yml
-  # Required checks must report on every PR, including documentation-only changes.
+  # Releases look up the checks by the exact main commit, including commits
+  # that only touched workflow files or other parts of the repo.
+  # Required checks must also report on every PR.
   pull_request:
   # Manual reseed after a toolchain or mbx upgrade invalidates the cache
   # between src-tauri changes (save-on-workflow-dispatch below).
@@ -69,3 +68,23 @@ jobs:
       - name: Test
         working-directory: ui/apps/desktop-assistant/src-tauri
         run: mbx test
+
+  typecheck:
+    name: Desktop typecheck (Linux)
+    # The affected UI typecheck already covers pull requests.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Setup UI
+        uses: ./.github/actions/ui-setup
+        with:
+          pnpm_install_args: --filter @camber/desktop-assistant... --filter .
+
+      - name: Build desktop workspace dependencies
+        run: pnpm exec turbo build --filter='@camber/desktop-assistant^...'
+
+      - name: Type-check desktop source
+        run: pnpm -F @camber/desktop-assistant check:types
