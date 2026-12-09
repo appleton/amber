@@ -1,5 +1,7 @@
 import type { IconName } from "@camber/components/icon";
 
+export type RemoteHostTransport = "tailscale" | "ssh";
+
 // Remote hosts are enrolled camber-helper instances on other machines. The
 // enrolment credentials live in the desktop host (Keychain), so the shared UI
 // only sees this narrow API, injected by the desktop app.
@@ -7,6 +9,7 @@ export interface RemoteHost {
   id: string;
   name: string;
   url: string;
+  transport: RemoteHostTransport;
   /** One of HOST_ICONS' ids; absent on hosts saved before icons existed. */
   icon?: HostIconId;
   /** `#rrggbb`; absent means HOST_DEFAULT_COLOR. */
@@ -66,7 +69,11 @@ export type RemoteHostSetupEvent =
 export interface RemoteHostSetupApi {
   listSshHosts(): Promise<string[]>;
   /** Resolves with the setup id once started; progress arrives via subscribe. */
-  start(sshTarget: string, name?: string): Promise<string>;
+  start(
+    sshTarget: string,
+    name: string | undefined,
+    transport: RemoteHostTransport,
+  ): Promise<string>;
   cancel(setupId: string): Promise<void>;
   /** Returns an unsubscribe function. */
   subscribe(listener: (event: RemoteHostSetupEvent) => void): () => void;
@@ -123,6 +130,10 @@ export function hostSettings(host: RemoteHost): RemoteHostSettings {
       host.icon && HOST_ICONS.some((icon) => icon.id === host.icon) ? host.icon : HOST_DEFAULT_ICON,
     color: host.color ?? HOST_DEFAULT_COLOR,
   };
+}
+
+export function hostConnectionLabel(host: RemoteHost): string {
+  return host.transport === "ssh" && host.sshTarget ? `${host.sshTarget} via SSH` : host.url;
 }
 
 export function hostIconSymbol(id: HostIconId): string {

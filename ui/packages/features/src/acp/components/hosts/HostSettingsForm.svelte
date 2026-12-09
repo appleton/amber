@@ -5,7 +5,12 @@
   import ConfirmationDialog from "../ui/ConfirmationDialog.svelte";
   import HostColorPicker from "./HostColorPicker.svelte";
   import HostIconPicker from "./HostIconPicker.svelte";
-  import { hostSettings, type RemoteHost, type RemoteHostSettings } from "./remoteHosts";
+  import {
+    hostConnectionLabel,
+    hostSettings,
+    type RemoteHost,
+    type RemoteHostSettings,
+  } from "./remoteHosts";
 
   // The body behind a host panel's "Show settings" disclosure. Edits save
   // automatically: HostsView persists each change (debouncing the name while
@@ -107,7 +112,7 @@
     destructive
     title="Delete host?"
     description={`Delete ${host.name} from Amber. You will need a new one-time code to add it again.`}
-    detail={host.url}
+    detail={hostConnectionLabel(host)}
     confirmLabel="Delete Host"
     onCancel={() => (deleteConfirmOpen = false)}
     onConfirm={async () => {

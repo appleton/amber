@@ -8,7 +8,12 @@ import type {
   RemoteHostSetupEvent,
 } from "./remoteHosts";
 
-const saved: RemoteHost = { id: "profile", name: "Build Mac", url: "https://build.test:8737" };
+const saved: RemoteHost = {
+  id: "profile",
+  name: "Build Mac",
+  url: "https://build.test:8737",
+  transport: "tailscale",
+};
 
 function fakeApi(hosts: RemoteHost[] = [saved]) {
   return {
@@ -314,6 +319,7 @@ describe("HostsView", () => {
       const ssh = screen.getByRole("radio", { name: "Set up over SSH" });
       const pair = screen.getByRole("radio", { name: "Pair with a code" });
       expect(ssh).toBeChecked();
+      expect(screen.getByRole("radio", { name: "Tailscale (recommended)" })).toBeChecked();
       expect(screen.getByLabelText("SSH host")).toBeTruthy();
       expect(screen.queryByLabelText("Server URL")).toBeNull();
       await fireEvent.click(pair);
@@ -323,6 +329,32 @@ describe("HostsView", () => {
       expect(screen.queryByLabelText("SSH host")).toBeNull();
       await fireEvent.click(ssh);
       expect(screen.getByLabelText("SSH host")).toBeTruthy();
+    });
+
+    it("sets up an SSH tunnel when selected and labels the saved host with its SSH target", async () => {
+      const { setup, emit } = fakeSetup();
+      const api = fakeApi([]);
+      render(HostsView, { api: { ...api, setup } });
+      await addHost();
+      const tunnel = within(screen.getByRole("group", { name: "Connection" })).getByRole("radio", {
+        name: "SSH tunnel",
+      });
+      await fireEvent.click(tunnel);
+      expect(tunnel).toBeChecked();
+      await fireEvent.input(screen.getByLabelText("SSH host"), { target: { value: "build-mac" } });
+      await fireEvent.click(screen.getByRole("button", { name: "Set Up" }));
+      expect(setup.start).toHaveBeenCalledExactlyOnceWith("build-mac", undefined, "ssh");
+      const host: RemoteHost = {
+        ...saved,
+        url: "https://127.0.0.1:18737",
+        transport: "ssh",
+        sshTarget: "build-mac",
+      };
+      api.list.mockResolvedValue([host]);
+      emit({ setupId: "first", kind: "finished", host });
+      await screen.findByRole("heading", { name: "Build Mac is ready" });
+      await fireEvent.click(screen.getByRole("button", { name: "Done" }));
+      expect(await screen.findByText("build-mac via SSH")).toBeTruthy();
     });
 
     it("shows only the pairing form when setup is unavailable", async () => {
@@ -351,7 +383,11 @@ describe("HostsView", () => {
       const { setup, emit } = fakeSetup();
       render(HostsView, { api: { ...fakeApi(), setup } });
       await startWizard(" Build machine ");
-      expect(setup.start).toHaveBeenCalledExactlyOnceWith("user@host", "Build machine");
+      expect(setup.start).toHaveBeenCalledExactlyOnceWith(
+        "user@host",
+        "Build machine",
+        "tailscale",
+      );
 
       const rows = within(screen.getByRole("list", { name: "Setup steps" })).getAllByRole(
         "listitem",
@@ -425,7 +461,7 @@ describe("HostsView", () => {
       expect(writeText).toHaveBeenCalledWith("sudo tailscale up");
       expect(await screen.findByText("Copied")).toBeTruthy();
       await fireEvent.click(screen.getByRole("button", { name: "Check Again" }));
-      expect(setup.start).toHaveBeenNthCalledWith(2, "user@host", "Build machine");
+      expect(setup.start).toHaveBeenNthCalledWith(2, "user@host", "Build machine", "tailscale");
       expect(setup.cancel).not.toHaveBeenCalled();
       expect(screen.queryByText("Blocked")).toBeNull();
       expect(screen.queryByText("sudo tailscale up")).toBeNull();
@@ -525,8 +561,8 @@ describe("HostsView", () => {
       emit({ setupId: "first", kind: "error", message: "SSH connection dropped" });
       expect(await screen.findByRole("alert")).toHaveTextContent("SSH connection dropped");
       await fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
-      expect(setup.start).toHaveBeenNthCalledWith(1, "user@host", undefined);
-      expect(setup.start).toHaveBeenNthCalledWith(2, "user@host", undefined);
+      expect(setup.start).toHaveBeenNthCalledWith(1, "user@host", undefined, "tailscale");
+      expect(setup.start).toHaveBeenNthCalledWith(2, "user@host", undefined, "tailscale");
       expect(screen.queryByRole("alert")).toBeNull();
     });
   });

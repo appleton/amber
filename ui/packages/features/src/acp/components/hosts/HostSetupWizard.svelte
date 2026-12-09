@@ -7,12 +7,14 @@
   import { primaryPillButtonClass, secondaryPillButtonClass } from "../settings/pillButtonStyles";
   import HostAppIcon from "./HostAppIcon.svelte";
   import { startHostSetup, type HostSetupAttempt } from "./hostSetup";
-  import type {
-    RemoteHost,
-    RemoteHostSetupApi,
-    RemoteHostSetupEvent,
-    RemoteHostSetupStepId,
-    RemoteHostSetupStepStatus,
+  import {
+    hostConnectionLabel,
+    type RemoteHost,
+    type RemoteHostSetupApi,
+    type RemoteHostSetupEvent,
+    type RemoteHostSetupStepId,
+    type RemoteHostSetupStepStatus,
+    type RemoteHostTransport,
   } from "./remoteHosts";
 
   interface Props {
@@ -59,6 +61,20 @@
   };
 
   const fieldId = $props.id();
+  const connections = [
+    {
+      value: "tailscale",
+      icon: "globe",
+      label: "Tailscale (recommended)",
+      description: "Reach it from anywhere on your tailnet, including your phone.",
+    },
+    {
+      value: "ssh",
+      icon: "terminal",
+      label: "SSH tunnel",
+      description: "No extra network setup. Connects from this Mac over SSH.",
+    },
+  ] as const;
   const labelClass = "text-psx-foreground-primary text-[13px]/[18px] font-medium";
   const inputClass =
     "border-psx-border bg-psx-input-background text-psx-foreground-primary outline-hidden placeholder:text-psx-foreground-tertiary focus:border-psx-focus w-full rounded-[6px] border px-3 py-2 text-[13px]/[19px]";
@@ -67,6 +83,7 @@
   let suggestions = $state<string[]>([]);
   let target = $state("");
   let name = $state("");
+  let transport = $state<RemoteHostTransport>("tailscale");
   let targetInput = $state<HTMLInputElement>();
   let heading = $state<HTMLElement>();
   let phase = $state<"running" | "fix" | "error" | "finished">("running");
@@ -124,10 +141,17 @@
     error = "";
     copyFeedback = undefined;
     announcement = "Starting setup";
-    attempt = startHostSetup(setup, target.trim(), name.trim() || undefined, receive, (cause) => {
-      error = extractErrorMessage(cause, "Could not start setup.");
-      phase = "error";
-    });
+    attempt = startHostSetup(
+      setup,
+      target.trim(),
+      name.trim() || undefined,
+      transport,
+      receive,
+      (cause) => {
+        error = extractErrorMessage(cause, "Could not start setup.");
+        phase = "error";
+      },
+    );
     void tick().then(() => heading?.focus());
   }
 
@@ -218,10 +242,42 @@
         {/each}
       </datalist>
       <p id="{fieldId}-hint" class="text-psx-foreground-secondary text-[12px]/[16px]">
-        Uses your SSH keys and ~/.ssh/config. Amber connects to the host over Tailscale, and setup
-        helps you add it to your tailnet if needed.
+        Uses your SSH keys and ~/.ssh/config.
       </p>
     </div>
+    <fieldset class="min-w-0">
+      <legend class={[labelClass, "mb-1.5"]}>Connection</legend>
+      <div class="grid grid-cols-2 gap-2">
+        {#each connections as { value, icon, label, description } (value)}
+          <label
+            class={[
+              "focus-within:outline-psx-focus flex min-w-0 cursor-default items-start gap-2 rounded-lg border px-2.5 py-2.5 text-left focus-within:outline-2",
+              transport === value
+                ? "border-psx-focus bg-psx-chrome-hover"
+                : "border-psx-border bg-psx-panel hover:bg-psx-chrome-hover",
+            ]}
+          >
+            <input
+              type="radio"
+              class="sr-only"
+              name="{fieldId}-connection"
+              {value}
+              bind:group={transport}
+              aria-labelledby="{fieldId}-{value}-label"
+              aria-describedby="{fieldId}-{value}-description"
+            />
+            <Icon name={icon} size={16} class="text-psx-icon self-start" aria-hidden="true" />
+            <span class="flex min-w-0 flex-col gap-0.5">
+              <span id="{fieldId}-{value}-label" class={labelClass}>{label}</span>
+              <span
+                id="{fieldId}-{value}-description"
+                class="text-psx-foreground-secondary text-[12px]/[16px]">{description}</span
+              >
+            </span>
+          </label>
+        {/each}
+      </div>
+    </fieldset>
     <div class="flex flex-col gap-1.5">
       <label for="{fieldId}-name" class={labelClass}>Name</label>
       <input
@@ -256,7 +312,7 @@
           {host.name} is ready
         </h3>
         <p class="text-psx-foreground-secondary mt-0.5 break-all font-mono text-[12px]/[16px]">
-          {host.url}
+          {hostConnectionLabel(host)}
         </p>
       </div>
     </div>

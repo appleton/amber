@@ -13,6 +13,7 @@
   import HostSettingsForm from "./HostSettingsForm.svelte";
   import HostSetupWizard from "./HostSetupWizard.svelte";
   import {
+    hostConnectionLabel,
     hostSettings,
     type RemoteHost,
     type RemoteHostSettings,
@@ -268,7 +269,7 @@
                   <span
                     class="text-psx-foreground-secondary mt-0.5 truncate font-mono text-[12px]/[16px]"
                   >
-                    {host.url}
+                    {hostConnectionLabel(host)}
                   </span>
                 </span>
               </button>

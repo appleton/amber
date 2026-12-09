@@ -17,14 +17,14 @@ export const tauriRemoteHostsApi: RemoteHostsApi = {
     invoke<RemoteHost>("update_remote_server", { id, name, icon, color }),
   setup: {
     listSshHosts: () => invoke<string[]>("list_ssh_hosts"),
-    start(sshTarget, name) {
+    start(sshTarget, name, transport) {
       // Progress streams over a channel bound to this webview only. It can
       // arrive before the setup ID; subscribers filter by setupId.
       const onEvent = new Channel<RemoteHostSetupEvent>();
       onEvent.onmessage = (event) => {
         for (const listener of [...setupListeners]) listener(event);
       };
-      return invoke<string>("start_remote_host_setup", { sshTarget, name, onEvent });
+      return invoke<string>("start_remote_host_setup", { sshTarget, name, transport, onEvent });
     },
     cancel: (setupId) => invoke("cancel_remote_host_setup", { setupId }),
     subscribe(listener) {

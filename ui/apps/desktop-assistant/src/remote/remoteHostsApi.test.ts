@@ -25,10 +25,11 @@ describe("desktop SSH setup API", () => {
     const receive = vi.fn();
     const unsubscribe = setup.subscribe(receive);
 
-    await expect(setup.start("server", "Build Mac")).resolves.toBe("setup-id");
+    await expect(setup.start("server", "Build Mac", "ssh")).resolves.toBe("setup-id");
     expect(invoke).toHaveBeenCalledExactlyOnceWith("start_remote_host_setup", {
       sshTarget: "server",
       name: "Build Mac",
+      transport: "ssh",
       onEvent: expect.any(Channel),
     });
 

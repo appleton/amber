@@ -1,4 +1,4 @@
-import type { RemoteHostSetupApi, RemoteHostSetupEvent } from "./remoteHosts";
+import type { RemoteHostSetupApi, RemoteHostSetupEvent, RemoteHostTransport } from "./remoteHosts";
 
 export type HostSetupAttempt = { cancel: () => Promise<void> };
 
@@ -7,6 +7,7 @@ export function startHostSetup(
   api: RemoteHostSetupApi,
   target: string,
   name: string | undefined,
+  transport: RemoteHostTransport,
   onEvent: (event: RemoteHostSetupEvent) => void,
   onError: (cause: unknown) => void,
 ): HostSetupAttempt {
@@ -37,7 +38,7 @@ export function startHostSetup(
 
   const started = (async () => {
     unsubscribe = api.subscribe(receive);
-    setupId = await api.start(target, name);
+    setupId = await api.start(target, name, transport);
     for (const event of buffered) receive(event);
     buffered.length = 0;
   })().catch((cause) => {

@@ -22,7 +22,7 @@ describe("startHostSetup", () => {
       }),
     } satisfies RemoteHostSetupApi;
     const receive = vi.fn();
-    const attempt = startHostSetup(api, "server", undefined, receive, vi.fn());
+    const attempt = startHostSetup(api, "server", undefined, "tailscale", receive, vi.fn());
     return {
       api,
       attempt,

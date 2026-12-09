@@ -110,6 +110,7 @@ export type {
   RemoteHostSetupFix,
   RemoteHostSetupStepId,
   RemoteHostSetupStepStatus,
+  RemoteHostTransport,
   RemoteHostsApi,
 } from "./components/hosts/remoteHosts";
 export { default as IDESideBar } from "./components/IDESideBar.svelte";
