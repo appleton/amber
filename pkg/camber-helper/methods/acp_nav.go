@@ -436,7 +436,8 @@ type ACPNavWorkspaceBundleBaseParams struct {
 	ProjectID string `json:"projectId"`
 }
 type ACPNavWorkspaceBundleBaseOutput struct {
-	Commit string `json:"commit,omitempty"`
+	MaxChunkBytes int    `json:"maxChunkBytes,omitempty"`
+	Commit        string `json:"commit,omitempty"`
 }
 
 const ACPNavExportWorkspaceMethod = acpNavMethodPrefix + "exportWorkspace"
@@ -448,15 +449,17 @@ type ACPNavExportWorkspaceParams struct {
 	ExpectedCommit string `json:"expectedCommit,omitempty"`
 }
 type ACPNavExportWorkspaceOutput struct {
-	ProjectID   string `json:"projectId"`
-	Commit      string `json:"commit"`
-	ProjectName string `json:"projectName"`
-	Size        int64  `json:"size"`
+	MaxChunkBytes int    `json:"maxChunkBytes,omitempty"`
+	ProjectID     string `json:"projectId"`
+	Commit        string `json:"commit"`
+	ProjectName   string `json:"projectName"`
+	Size          int64  `json:"size"`
 }
 
 const ACPNavReadWorkspaceBundleMethod = acpNavMethodPrefix + "readWorkspaceBundle"
 
 type ACPNavReadWorkspaceBundleParams struct {
+	MaxBytes  int    `json:"maxBytes,omitempty"`
 	RequestID string `json:"requestId"`
 	Offset    int64  `json:"offset"`
 }

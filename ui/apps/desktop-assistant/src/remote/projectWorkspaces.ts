@@ -10,6 +10,7 @@ interface WorkspaceExport {
   projectId: string;
   commit: string;
   projectName: string;
+  maxChunkBytes?: number;
   size: number;
 }
 
@@ -60,11 +61,12 @@ export const projectWorkspaces: WorkspaceApi = {
     if (source.busy || source.deleteRequested)
       throw new Error("The source workspace is unavailable.");
 
-    const { commit: baseCommit } = await call<{ commit?: string }>(
-      destinationHostId,
-      "workspaceBundleBase",
-      { projectId: destinationProjectId ?? source.projectId },
-    );
+    const { commit: baseCommit, maxChunkBytes } = await call<{
+      commit?: string;
+      maxChunkBytes?: number;
+    }>(destinationHostId, "workspaceBundleBase", {
+      projectId: destinationProjectId ?? source.projectId,
+    });
     const snapshot = await call<WorkspaceExport>(sourceHostId, "exportWorkspace", {
       requestId,
       workspaceId: source.workspaceId,
@@ -77,11 +79,14 @@ export const projectWorkspaces: WorkspaceApi = {
     if (!Number.isSafeInteger(snapshot.size) || snapshot.size < 0) {
       throw new Error("The source returned an invalid workspace export size.");
     }
+    const chunkSize = Math.min(snapshot.maxChunkBytes ?? 0, maxChunkBytes ?? 0, 3 * 1024 * 1024);
     let offset = 0;
     while (offset < snapshot.size) {
       const { data } = await call<{ data: string }>(sourceHostId, "readWorkspaceBundle", {
         requestId,
         offset,
+        ...(Number.isSafeInteger(chunkSize) &&
+          chunkSize > 0 && { maxBytes: Math.min(chunkSize, snapshot.size - offset) }),
       });
       const { nextOffset } = await call<{ nextOffset: number }>(
         destinationHostId,

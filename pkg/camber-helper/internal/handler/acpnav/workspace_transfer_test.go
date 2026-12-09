@@ -3,6 +3,7 @@ package acpnav
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -151,6 +152,13 @@ func TestWorkspaceTransferRoundTrip(t *testing.T) {
 	manifest, err := source.ExportWorkspace(ctx, exp)
 	require.NoError(t, err)
 	require.Greater(t, manifest.Size, int64(bundleChunk))
+	large, err := source.ReadWorkspaceBundle(ctx, methods.ACPNavReadWorkspaceBundleParams{RequestID: id, MaxBytes: 2 * bundleChunk})
+	require.NoError(t, err)
+	require.Len(t, large.Data, base64.StdEncoding.EncodedLen(2*bundleChunk))
+	_, err = dest.WriteWorkspaceBundle(ctx, methods.ACPNavWriteWorkspaceBundleParams{RequestID: id, Data: large.Data})
+	require.NoError(t, err)
+	_, err = source.ReadWorkspaceBundle(ctx, methods.ACPNavReadWorkspaceBundleParams{RequestID: id, MaxBytes: maxBundleChunk + 1})
+	require.Error(t, err)
 	assert.Equal(t, gitOutput(t, child, "rev-parse", "HEAD"), manifest.Commit)
 	upload := func(src, dst *Store, id string, size int64) {
 		t.Helper()

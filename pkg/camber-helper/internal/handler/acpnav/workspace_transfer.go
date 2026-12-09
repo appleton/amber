@@ -27,7 +27,8 @@ import (
 	pkgerrors "github.com/pkg/errors"
 )
 
-const bundleChunk = 192 << 10
+const bundleChunk = 192 << 10 // Default for helpers that do not negotiate a chunk size.
+const maxBundleChunk = 3 << 20
 
 // Share the staging budget across all incoming and outgoing bundles in this store.
 const maxBundle int64 = 2 << 30
@@ -121,7 +122,7 @@ func (s *Store) WorkspaceRevision(ctx context.Context, p methods.ACPNavWorkspace
 }
 
 func (s *Store) WorkspaceBundleBase(ctx context.Context, p methods.ACPNavWorkspaceBundleBaseParams) (methods.ACPNavWorkspaceBundleBaseOutput, error) {
-	var out methods.ACPNavWorkspaceBundleBaseOutput
+	out := methods.ACPNavWorkspaceBundleBaseOutput{MaxChunkBytes: maxBundleChunk}
 	if !canonicalUUID(p.ProjectID) {
 		return out, errors.New("invalid projectId")
 	}
@@ -147,7 +148,7 @@ type workspaceExport struct {
 
 func (s *Store) ExportWorkspace(ctx context.Context, p methods.ACPNavExportWorkspaceParams) (methods.ACPNavExportWorkspaceOutput, error) {
 	return transferCall(ctx, s, func(ctx context.Context) (methods.ACPNavExportWorkspaceOutput, error) {
-		var out methods.ACPNavExportWorkspaceOutput
+		out := methods.ACPNavExportWorkspaceOutput{MaxChunkBytes: maxBundleChunk}
 		if !canonicalUUID(p.WorkspaceID) || (p.BaseCommit != "" && !commitID.MatchString(p.BaseCommit)) {
 			return out, errors.New("invalid workspace or base commit")
 		}
@@ -165,6 +166,7 @@ func (s *Store) ExportWorkspace(ctx context.Context, p methods.ACPNavExportWorks
 				return out, errors.New("requestId already used for another export")
 			}
 			now := time.Now()
+			prior.Output.MaxChunkBytes = maxBundleChunk
 			return prior.Output, os.Chtimes(dir, now, now)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return out, err
@@ -376,7 +378,14 @@ func (s *Store) ReadWorkspaceBundle(ctx context.Context, p methods.ACPNavReadWor
 			return out, err
 		}
 		defer f.Close()
-		buf := make([]byte, bundleChunk)
+		chunkSize := p.MaxBytes
+		if chunkSize < 0 || chunkSize > maxBundleChunk {
+			return out, errors.New("invalid bundle read size")
+		}
+		if chunkSize == 0 {
+			chunkSize = bundleChunk
+		}
+		buf := make([]byte, chunkSize)
 		n, err := f.ReadAt(buf, p.Offset)
 		if err != nil && (n == 0 || !errors.Is(err, io.EOF)) {
 			return out, err
@@ -389,7 +398,7 @@ func (s *Store) ReadWorkspaceBundle(ctx context.Context, p methods.ACPNavReadWor
 func (s *Store) WriteWorkspaceBundle(ctx context.Context, p methods.ACPNavWriteWorkspaceBundleParams) (methods.ACPNavWriteWorkspaceBundleOutput, error) {
 	return transferCall(ctx, s, func(ctx context.Context) (methods.ACPNavWriteWorkspaceBundleOutput, error) {
 		var out methods.ACPNavWriteWorkspaceBundleOutput
-		if len(p.Data) == 0 || len(p.Data) > base64.StdEncoding.EncodedLen(bundleChunk) || p.Offset < 0 || p.Offset >= maxBundle {
+		if len(p.Data) == 0 || len(p.Data) > base64.StdEncoding.EncodedLen(maxBundleChunk) || p.Offset < 0 || p.Offset >= maxBundle {
 			return out, errors.New("invalid bundle chunk")
 		}
 		chunk, err := base64.StdEncoding.DecodeString(p.Data)

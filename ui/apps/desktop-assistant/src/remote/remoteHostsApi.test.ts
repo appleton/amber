@@ -170,6 +170,41 @@ describe("host project transfers", () => {
     },
   );
 
+  it.each([
+    [6, 4, 4],
+    [undefined, 4, undefined],
+    [6, undefined, undefined],
+  ])(
+    "negotiates source and destination chunk limits (%s, %s)",
+    async (sourceMax, destinationMax, expected) => {
+      const rpc = vi.mocked(invoke);
+      rpc
+        .mockResolvedValueOnce({ projects: [checkout] })
+        .mockResolvedValueOnce({ maxChunkBytes: destinationMax })
+        .mockResolvedValueOnce({ ...descriptor, size: 6, maxChunkBytes: sourceMax })
+        .mockResolvedValueOnce({ data: "YWFhYQ==" })
+        .mockResolvedValueOnce({ nextOffset: 4 })
+        .mockResolvedValueOnce({ data: "YWE=" })
+        .mockResolvedValueOnce({ nextOffset: 6 })
+        .mockResolvedValueOnce({ path: "/new/checkout" });
+      await workspaces.transfer({
+        sourceHostId: "local",
+        destinationHostId: "remote",
+        sourcePath: checkout.path,
+        requestId,
+      });
+      expect(rpc.mock.calls[3][1]).toMatchObject({
+        params: { requestId, offset: 0, ...(expected && { maxBytes: expected }) },
+      });
+      expect((rpc.mock.calls[3][1] as { params: { maxBytes?: number } }).params.maxBytes).toBe(
+        expected,
+      );
+      expect((rpc.mock.calls[5][1] as { params: { maxBytes?: number } }).params.maxBytes).toBe(
+        expected && 2,
+      );
+    },
+  );
+
   it("stops before copying when the exported commit differs from the preview", async () => {
     vi.mocked(invoke)
       .mockResolvedValueOnce({ projects: [checkout] })
