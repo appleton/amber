@@ -39,7 +39,7 @@ func (e *RPCError) Error() string { return fmt.Sprintf("desktop error %d: %s", e
 
 func controlPlatformError(goos string) error {
 	if goos == "windows" {
-		return errors.New("Amber CLI control is not supported on windows")
+		return errors.New("desktop control with Amber is not supported on Windows")
 	}
 	return nil
 }
@@ -117,7 +117,7 @@ func (c *Client) Instances(ctx context.Context) ([]Instance, error) {
 				return nil, rpcErr
 			}
 			if wanted != "" && wanted == instance.InstanceID {
-				return nil, fmt.Errorf("Amber instance %q handshake failed: %w", wanted, err)
+				return nil, fmt.Errorf("handshake with Amber instance %q failed: %w", wanted, err)
 			}
 		}
 	}
@@ -139,7 +139,7 @@ func (c *Client) Select(ctx context.Context) (Instance, error) {
 				return instance, nil
 			}
 		}
-		return Instance{}, fmt.Errorf("Amber instance %q is unavailable; run amber instances list --json", wanted)
+		return Instance{}, fmt.Errorf("the requested Amber instance %q is unavailable; run amber instances list --json", wanted)
 	}
 	if len(instances) == 1 {
 		return instances[0], nil

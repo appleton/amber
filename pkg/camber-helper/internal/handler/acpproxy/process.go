@@ -751,7 +751,7 @@ func (p *process) ensureStarted(ctx context.Context, cfgFn ConfigFn, serverName 
 	case serverName == LocalAgentServerName && serverCfg.Command == "" && len(serverCfg.Binary) == 0:
 		binary, args, env, err := registryBinaryCommand(ctx, DefaultAgentServerName, agentServers[DefaultAgentServerName].Binary, false)
 		if err != nil {
-			return fmt.Errorf("Amber Local requires the Poolside agent from the ACP registry: %w", err)
+			return fmt.Errorf("the Poolside agent from the ACP registry is required for Amber Local: %w", err)
 		}
 		startCfg.binary, startCfg.extraArgs = binary, args
 		startCfg.env = mergeStringMaps(env, startCfg.env)
