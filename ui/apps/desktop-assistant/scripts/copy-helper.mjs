@@ -18,7 +18,7 @@ const scriptDir = dirname(fileURLToPath(import.meta.url));
 const appDir = join(scriptDir, "..");
 const repoRoot = join(appDir, "..", "..", "..");
 const binaryDir = join(appDir, "src-tauri", "binaries");
-const helperRepository = process.env.CAMBER_HELPER_REPOSITORY || "appleton/camber";
+const helperRepository = process.env.CAMBER_HELPER_REPOSITORY || "appleton/amber";
 
 const runtimeArtifactDir = process.env.CAMBER_RUNTIME_ARTIFACT_DIR;
 if (runtimeArtifactDir && !existsSync(runtimeArtifactDir)) {

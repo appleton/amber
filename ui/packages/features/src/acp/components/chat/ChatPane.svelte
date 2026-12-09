@@ -501,7 +501,7 @@
   let claudeSetupIconUrl = $derived(agentIconUrl(registry, "claude-acp"));
   let codexSetupIconUrl = $derived(agentIconUrl(registry, "codex-acp"));
   // Stop nudging users who have already set agents up: hide the "set up another agent"
-  // action once more than one agent beyond the built-in Camber and Camber local
+  // action once more than one agent beyond the built-in Amber and Amber local
   // agents is configured.
   let configuredExtraAgentCount = $derived(
     acp.agents.agentServerNames.filter(

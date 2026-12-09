@@ -1209,7 +1209,7 @@ impl HelperProcess {
         let params = json!({
             "processId": std::process::id(),
             "clientInfo": {
-                "name": "Camber",
+                "name": "Amber",
                 "version": app_version.clone()
             },
             "capabilities": {

@@ -1,54 +1,58 @@
-# Camber CLI
+# Amber CLI
 
-The `camber` command controls a running Camber desktop. It does not start an
+The `amber` command controls a running Amber desktop. It does not start an
 agent or helper itself. Start the desktop app first; requests use the desktop's
 existing helper and its registered agents, projects, worktrees, and conversations.
 The CLI currently supports macOS and other Unix desktop builds.
 
 ## Install
 
-Packaged desktop builds include a `camber` executable beside the app
+Packaged desktop builds include an `amber` executable beside the app
 executable. On macOS, it is at
-`Camber.app/Contents/MacOS/camber`. You can link it into a directory already
+`Amber.app/Contents/MacOS/amber`. You can link it into a directory already
 on `PATH`:
 
 ```sh
-"/Applications/Camber.app/Contents/MacOS/camber" cli install --directory "$HOME/.local/bin"
+"/Applications/Amber.app/Contents/MacOS/amber" cli install --directory "$HOME/.local/bin"
 ```
 
 Add that directory to `PATH` if needed, then check the connection:
 
 ```sh
-camber status --json
-camber instances list --json
+amber status --json
+amber instances list --json
 ```
 
 For a source build, from the repository root run:
 
 ```sh
-go build -o "$PWD/camber" ./cmd/camber
-./camber status --json
+go build -o "$PWD/amber" ./cmd/camber
+./amber status --json
 ```
 
 The desktop development build also compiles a host CLI when it downloads its
 bundled binaries. You can build just that executable with
 `pnpm -F @camber/desktop-assistant build:cli`; it appears under
-`ui/apps/desktop-assistant/src-tauri/binaries/camber` on the host platform.
+`ui/apps/desktop-assistant/src-tauri/binaries/amber` on the host platform.
+
+The bundle also includes the legacy `camber` executable for existing scripts
+and agent skills. Install that command from `Amber.app/Contents/MacOS/camber`
+if you use those integrations.
 
 ## Agent skill
 
-Install the small Camber skill so an agent can discover the live guide and
+Install the small Amber skill so an agent can discover the live guide and
 commands. For example, for Codex at user scope:
 
 ```sh
-camber skill setup --agent codex --scope user
-camber skill status --agent codex --scope user
-camber skill show
+amber skill setup --agent codex --scope user
+amber skill status --agent codex --scope user
+amber skill show
 ```
 
 Use `--agent shared` for `.agents/skills`, `--agent claude` for
 `.claude/skills`, or `--scope project` to install under the current project.
-`camber skill setup --directory PATH` selects an exact skill directory. Setup
+`amber skill setup --directory PATH` selects an exact skill directory. Setup
 will not replace an existing user-owned skill file.
 
 ## Sandboxed agents
@@ -70,9 +74,9 @@ Ask the running desktop for its live agent list and an agent's configuration
 schema. Option discovery may depend on the workspace:
 
 ```sh
-camber agents list --json
-camber agents inspect AGENT --workspace /absolute/project --json
-camber agents config options AGENT --workspace /absolute/project --json
+amber agents list --json
+amber agents inspect AGENT --workspace /absolute/project --json
+amber agents config options AGENT --workspace /absolute/project --json
 ```
 
 The returned option IDs and allowed values are authoritative for that agent and
@@ -103,13 +107,13 @@ and mode. The desktop validates and applies configuration before submitting the
 initial prompt:
 
 ```sh
-CAMBER_CALLER_TOKEN="$callerToken" camber chat subagent PARENT \
+CAMBER_CALLER_TOKEN="$callerToken" amber chat subagent PARENT \
   --model MODEL \
   --text @subtask.txt \
   --request-id review-001 \
   --json
 
-CAMBER_CALLER_TOKEN="$callerToken" camber chat new \
+CAMBER_CALLER_TOKEN="$callerToken" amber chat new \
   --project /absolute/project \
   --new-worktree api-task \
   --agent AGENT \
@@ -124,11 +128,11 @@ CAMBER_CALLER_TOKEN="$callerToken" camber chat new \
 
 Use `chat new --workspace PATH` to share an existing workspace instead of
 creating a worktree. Pass the parent ID and caller token from your per-prompt
-Camber host context (see [Caller identity](#caller-identity)). The desktop
+Amber host context (see [Caller identity](#caller-identity)). The desktop
 supplies the instance environment, but does not export a conversation ID from
 its shared agent process. An external wrapper may set
 `CAMBER_CONVERSATION_ID`, `CAMBER_PROJECT_PATH`, and
-`CAMBER_WORKSPACE_PATH` as optional defaults; `camber context` reports
+`CAMBER_WORKSPACE_PATH` as optional defaults; `amber context` reports
 those explicit values and never guesses from UI focus. Save the returned
 conversation ID, turn ID, and cursor. A request ID makes retrying an identical
 request safe; do not reuse it for a different task (for `chat new`, retry with
@@ -155,9 +159,9 @@ on the created conversation for inspection.
 Inspect current values and update them before a later prompt:
 
 ```sh
-camber chat config list CHILD --json
-camber chat config set CHILD reasoning_effort --value-json '"high"' --json
-camber chat config set CHILD --input '{"model":"MODEL","mode":"MODE"}' --json
+amber chat config list CHILD --json
+amber chat config set CHILD reasoning_effort --value-json '"high"' --json
+amber chat config set CHILD --input '{"model":"MODEL","mode":"MODE"}' --json
 ```
 
 Config values are strings or booleans. `--input` accepts JSON, `@FILE`, or
@@ -257,7 +261,7 @@ Permission and workspace guardrails apply to every control call:
 
 ### Caller identity
 
-Each prompt's Camber host context carries a `callerToken` beside the
+Each prompt's Amber host context carries a `callerToken` beside the
 `instanceId` and `conversationId`. The helper keeps the proof in memory and revokes it when the prompt
 finishes, including after an error. Set `CAMBER_CALLER_TOKEN` to the current
 turn's token in the environment of the individual CLI command. This keeps it
@@ -297,21 +301,21 @@ CLI mutations use the same helper turn executor as the desktop and paired phone.
 Send to an existing conversation and follow the response:
 
 ```sh
-camber chat send CHILD --text @follow-up.txt --follow --json
+amber chat send CHILD --text @follow-up.txt --follow --json
 ```
 
 Or resume from a saved cursor:
 
 ```sh
-camber chat poll CHILD --turn TURN --cursor CURSOR --wait-ms 30000 --json
-camber chat watch CHILD --turn TURN --cursor CURSOR --json
-camber chat output CHILD --turn TURN --json
-camber chat snapshot CHILD --json
+amber chat poll CHILD --turn TURN --cursor CURSOR --wait-ms 30000 --json
+amber chat watch CHILD --turn TURN --cursor CURSOR --json
+amber chat output CHILD --turn TURN --json
+amber chat snapshot CHILD --json
 ```
 
 Follow/watch output is newline-delimited JSON. Save `nextCursor` after
 processing each poll page. Disconnecting a reader does not stop generation;
-`camber chat stop CHILD --turn TURN` is explicit cancellation. Transport
+`amber chat stop CHILD --turn TURN` is explicit cancellation. Transport
 failure does not mean a task failed, and should not cause an automatic resubmit.
 Inspect the conversation result and status to confirm completion.
 Watch retries an unexpectedly closed connection up to three times from the
@@ -357,7 +361,7 @@ starts, while their turn records and output remain retained in the helper.
 Opening a running conversation in the desktop subscribes to the durable
 transcript and subsequent events without reloading the provider session.
 After a helper restart, saved history remains available and a later provider
-action restores the session as needed. The standalone `camber attach`
+action restores the session as needed. The standalone `amber attach`
 command uses a separate private helper profile. See
 [Helper-owned conversations](thick-helper/README.md).
 
@@ -365,26 +369,26 @@ command uses a separate private helper profile. See
 
 These commands run the same code as the desktop:
 
-- `camber chat archive [CHAT]` archives a conversation as the sidebar does. It
+- `amber chat archive [CHAT]` archives a conversation as the sidebar does. It
   cancels a running turn, closes the agent session, and archives the
   sub-agents shown under it (same project, worktree or Chats group).
-- `camber chat restore CHAT` restores it from the archive; its session reopens
+- `amber chat restore CHAT` restores it from the archive; its session reopens
   on the next prompt.
-- `camber chat rename CHAT NAME` sets its name, and the agent-side title when
+- `amber chat rename CHAT NAME` sets its name, and the agent-side title when
   the agent supports session rename.
-- `camber chat delete CHAT --yes` permanently deletes it and its agent
+- `amber chat delete CHAT --yes` permanently deletes it and its agent
   session. It is refused without `--yes` and for agents that cannot delete
   sessions; sub-agents are not deleted. Prefer `chat archive`.
-- `camber chat open [CHAT]` focuses the desktop window and selects the
+- `amber chat open [CHAT]` focuses the desktop window and selects the
   conversation, to show it to the user. It needs an open window.
-- `camber chat new --chat --text …` creates the conversation in the Chats
+- `amber chat new --chat --text …` creates the conversation in the Chats
   section instead of a workspace; it rejects `--workspace`, `--project` and
   `--new-worktree`.
-- `camber projects add PATH` registers a folder as Add Project does.
-  `camber projects remove PATH` removes a root project as the sidebar does: it
+- `amber projects add PATH` registers a folder as Add Project does.
+  `amber projects remove PATH` removes a root project as the sidebar does: it
   unregisters the project and its worktrees, drops their conversations from
   the list and closes its terminals, but leaves files on disk.
-- `camber worktrees rename PATH NAME` changes a worktree's display name. It also
+- `amber worktrees rename PATH NAME` changes a worktree's display name. It also
   renames the checked-out branch to the configured prefix plus a slug of the
   name when the helper created that branch and it is unpublished (no upstream
   and no remote-tracking ref); other branches are left alone. The directory is
@@ -400,20 +404,20 @@ from a conversation running in a permission-bypass mode right now.
 These commands run the same helper code as the desktop's settings, and an open
 desktop updates straight away.
 
-- `camber agents install AGENT` installs a registry agent as the settings
+- `amber agents install AGENT` installs a registry agent as the settings
   toggle does; `agents remove AGENT` removes it and archives its
   conversations. `agents add` and `agents edit` define custom agents (the
   desktop has no form for these). `agents default AGENT` pins the default
   agent (`--unpin` clears it); `agents config default AGENT OPTION VALUE` pins
   a default option. `agents restart AGENT` waits for working conversations
   unless `--force`. `agents runtimes` checks the agent runtimes.
-- `camber mcp list|add|edit|remove|enable|disable|test|sign-in|sign-out`
+- `amber mcp list|add|edit|remove|enable|disable|test|sign-in|sign-out`
   manages MCP connectors. `mcp add` requires a passing connection test for
   non-OAuth connectors (`--skip-test` overrides it). `mcp sign-in` opens the
   browser from the desktop and waits for the user.
-- `camber skills list` lists installed skills (user, workspace, or published
+- `amber skills list` lists installed skills (user, workspace, or published
   by an agent with `--agent`).
-- `camber models list|search|download|delete|default|unload` manages local
+- `amber models list|search|download|delete|default|unload` manages local
   models; `models download ID --cancel` cancels a download.
 
 Commands that define something the desktop will later run or connect to need
@@ -433,7 +437,7 @@ connects when exactly one live desktop instance is discoverable, and reports an
 error if there are none or several. List live instances with:
 
 ```sh
-camber instances list --json
+amber instances list --json
 ```
 
 Select one explicitly with `--instance ID`, or set `CAMBER_INSTANCE_ID`.
@@ -481,5 +485,5 @@ page's position instead, so rows are not repeated.
 `--workspace`, `--worktree`, `--project` and worktree path arguments may be
 relative; the CLI turns them into absolute paths before sending.
 
-Use `camber --help` and `camber COMMAND --help` for syntax and flags. Add
+Use `amber --help` and `amber COMMAND --help` for syntax and flags. Add
 `--json` for structured results and machine-readable errors.

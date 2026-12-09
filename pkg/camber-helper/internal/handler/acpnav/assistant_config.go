@@ -17,7 +17,7 @@ import (
 )
 
 const assistantConfigFilename = "assistant.json"
-const assistantConfigSchemaURL = "https://raw.githubusercontent.com/appleton/camber/main/schemas/assistant/v1.json"
+const assistantConfigSchemaURL = "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v1.json"
 const assistantRegistryInstallsFilename = "assistant-registry-installs.json"
 const assistantConfigAgentServerTypeRegistry = "registry"
 const assistantConfigAgentServerTypeCustom = "custom"

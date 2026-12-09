@@ -92,7 +92,7 @@ describe("promptConfigKind", () => {
   });
 
   it("keeps the collaboration mode apart from the approval mode", () => {
-    // Codex and Camber give the option different ids, and both names carry
+    // Codex and Amber give the option different ids, and both names carry
     // the "mode" token — only the category tells the two selectors apart.
     expect(promptConfigKind(select("collaboration_mode", "collaboration_mode"))).toBe(
       "collaboration",
@@ -145,7 +145,7 @@ describe("valueDescription", () => {
   });
 
   it("drops a description that only repeats the name", () => {
-    // Camber publishes every model with its own name as the description;
+    // Amber publishes every model with its own name as the description;
     // rendering it as subtext would print the same string twice.
     expect(
       valueDescription({
@@ -375,7 +375,7 @@ describe("configIcon", () => {
 
 describe("modeAppearance", () => {
   const modes = [
-    // Camber
+    // Amber
     { name: "Always ask", value: "read-only", category: "normal", icon: "ask" },
     { name: "Accept edits", value: "acceptEdits", category: "normal", icon: "apply" },
     { name: "Plan", value: "plan", category: "plan", icon: "plan" },
@@ -413,7 +413,7 @@ describe("modeAppearance", () => {
     },
   ] as const;
 
-  it("maps every Camber, Claude, and Codex mode to the approved category and icon", () => {
+  it("maps every Amber, Claude, and Codex mode to the approved category and icon", () => {
     for (const mode of modes) {
       const option = selectWith("mode", "mode", mode.value, [
         { value: mode.value, name: mode.name },

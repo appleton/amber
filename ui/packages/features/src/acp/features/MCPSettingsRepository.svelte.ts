@@ -104,12 +104,12 @@ export class ACPMCPSettingsRepositoryWriter {
     return agentServer === ACP_BUNDLED_POOL_AGENT_SERVER || this.#supportsMCPSettingsCapability();
   }
 
-  // Whether the active agent is the bundled Camber agent. Used to hide the
-  // Camber connectors UI when the user is working with a different ACP agent.
+  // Whether the active agent is the bundled Amber agent. Used to hide the
+  // Amber connectors UI when the user is working with a different ACP agent.
   // Deliberately does NOT fall back to the default agent: when the active agent
   // is unknown (e.g. a pending chat that hasn't reported its agent yet, or no
-  // chat at all), we must not assume Camber — otherwise the sidebar shows
-  // Camber connectors over a different ACP agent's chat.
+  // chat at all), we must not assume Amber — otherwise the sidebar shows
+  // Amber connectors over a different ACP agent's chat.
   isActiveAgentPool(): boolean {
     const active = this.#activeSession()?.agentServer ?? getACPActiveAgentServer();
     return active === ACP_BUNDLED_POOL_AGENT_SERVER;

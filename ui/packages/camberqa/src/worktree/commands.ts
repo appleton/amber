@@ -333,7 +333,7 @@ async function worktreeUp(args: string[], target: "desktop" = "desktop"): Promis
     `[worktree] Ports — Desktop Vite: ${ports.desktopVite}, Mobile Vite: ${ports.mobileVite}, API: 8889, Desktop CamberQA: ${ports.desktopCamberQA}, Remote: ${ports.remote}`,
   );
   if (opts.agentMode) {
-    console.log(`[worktree] Camber agent mode: ${opts.agentMode}`);
+    console.log(`[worktree] Amber agent mode: ${opts.agentMode}`);
   }
 
   const isMain = isMainWorkspace(id);

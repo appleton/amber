@@ -1,6 +1,6 @@
 # @camber/mobile-remote
 
-Mobile remote-control PWA for the Camber desktop assistant, served by
+Mobile remote-control PWA for Amber, served by
 camber-helper over Tailscale (see
 `pkg/camber-helper/internal/handler/remoteaccess/`).
 

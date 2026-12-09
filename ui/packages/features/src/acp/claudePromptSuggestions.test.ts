@@ -95,13 +95,13 @@ describe("withClaudeAppendSystemPrompt", () => {
           },
           other: true,
         },
-        "Camber context",
+        "Amber context",
       ),
     ).toEqual({
       claudeCode: {
         options: {
           effort: "high",
-          appendSystemPrompt: "Existing context\n\nCamber context",
+          appendSystemPrompt: "Existing context\n\nAmber context",
         },
       },
       other: true,

@@ -24,7 +24,7 @@ On a second Mac of matching architecture you can also copy both signed binaries 
 
 ```sh
 ssh server 'mkdir -p "$HOME/.local/bin"'
-scp "/Applications/Camber.app/Contents/MacOS/camber-helper" "/Applications/Camber.app/Contents/MacOS/camber" server:.local/bin/
+scp "/Applications/Amber.app/Contents/MacOS/camber-helper" "/Applications/Amber.app/Contents/MacOS/camber" server:.local/bin/
 ```
 
 Modern scp uses SFTP. Quote the whole remote argument in your local shell if it contains spaces, for example `'server:Library/Application Support/Camber Helper Daemon/assistant.json'`. SFTP takes the path literally, including any backslashes.

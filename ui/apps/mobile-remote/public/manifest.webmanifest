@@ -1,7 +1,7 @@
 {
-  "name": "Camber Remote",
-  "short_name": "Camber",
-  "description": "Remote control for the Camber desktop assistant.",
+  "name": "Amber Remote",
+  "short_name": "Amber",
+  "description": "Remote control for Amber.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

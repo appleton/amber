@@ -67,7 +67,7 @@
       () => select(onShowAgents),
       currentView === "agents",
     )}
-    {@render menuItem("gear", "Extension Settings", "Camber extension options", () =>
+    {@render menuItem("gear", "Extension Settings", "Amber extension options", () =>
       select(() => rpc.openSettings()),
     )}
   </div>

@@ -122,7 +122,7 @@ export class ChatOnlyRuntime {
     });
 
     // Keep #activeAllowCustomMcp in sync with the host's per-session "allow custom MCP" setting.
-    // Only Camber sessions have it; #lastMcpSettingsKey dedupes so we refetch only when the
+    // Only Amber sessions have it; #lastMcpSettingsKey dedupes so we refetch only when the
     // server/session/config actually changes, and the late-result guard drops stale responses.
     $effect(() => {
       const agentServer = this.#activeAgentServer();

@@ -1170,7 +1170,7 @@
       </label>
     </div>
     <p class="text-psx-foreground-secondary text-[12px]/[16px]">
-      Camber waits for all conversations to finish, then installs and restarts automatically.
+      Amber waits for all conversations to finish, then installs and restarts automatically.
     </p>
     <div class="flex w-full max-w-[360px] items-center justify-between gap-3">
       <select
@@ -1217,7 +1217,7 @@
 <SettingsSection title="About">
   <div class="flex items-center gap-1.5 px-3 pb-3 pt-3 text-[13px]/[18px]">
     <span class="text-psx-foreground-primary">
-      Camber Assistant{appVersion ? ` ${appVersion}` : ""}
+      Amber{appVersion ? ` ${appVersion}` : ""}
     </span>
     <span class="text-psx-foreground-secondary" aria-hidden="true">·</span>
     <span class="text-psx-foreground-secondary">{appChannelLabel}</span>

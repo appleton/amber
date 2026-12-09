@@ -644,7 +644,7 @@ func isDangerousModeValue(value string) bool {
 
 // escalationError explains how an agent can prove it may use a bypass mode.
 func escalationError(what, who string) error {
-	return &methods.JSONRPCError{Code: methods.CamberErrorCodeEntityInvalid, Message: "PERMISSION_ESCALATION: " + what + " is only allowed when the request carries --caller-token proving it comes from " + who + ", and that conversation is running in a permission-bypass mode right now. Pass the callerToken from your Camber host context, or choose a non-bypass mode."}
+	return &methods.JSONRPCError{Code: methods.CamberErrorCodeEntityInvalid, Message: "PERMISSION_ESCALATION: " + what + " is only allowed when the request carries --caller-token proving it comes from " + who + ", and that conversation is running in a permission-bypass mode right now. Pass the callerToken from your Amber host context, or choose a non-bypass mode."}
 }
 
 func bypassModeText(value string) string {
@@ -880,7 +880,7 @@ func isPermissionEscalation(err error) bool {
 }
 
 func promptEscalationError(v View, action string) error {
-	return &methods.JSONRPCError{Code: methods.CamberErrorCodeEntityInvalid, Message: "PERMISSION_ESCALATION: conversation " + v.ID + " runs, or would resume, in a permission-bypass mode, so " + action + " it is only allowed when the request carries --caller-token proving it comes from that conversation, or from its parent (or, for a conversation started with chat new, the conversation that created it) while that one is running in a permission-bypass mode right now. Pass the callerToken from your Camber host context, or ask the user to act on the conversation in the Camber desktop app."}
+	return &methods.JSONRPCError{Code: methods.CamberErrorCodeEntityInvalid, Message: "PERMISSION_ESCALATION: conversation " + v.ID + " runs, or would resume, in a permission-bypass mode, so " + action + " it is only allowed when the request carries --caller-token proving it comes from that conversation, or from its parent (or, for a conversation started with chat new, the conversation that created it) while that one is running in a permission-bypass mode right now. Pass the callerToken from your Amber host context, or ask the user to act on the conversation in the Amber desktop app."}
 }
 
 // provenPromptCaller reports whether the token-proven caller is the target

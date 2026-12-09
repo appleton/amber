@@ -1,9 +1,9 @@
-# Install Camber Assistant
+# Install Amber
 
-To use Camber Assistant, see
+To use Amber, see
 [Install a prebuilt release](#install-a-prebuilt-release).
 
-To build, modify, or contribute to Camber Assistant, see
+To build, modify, or contribute to Amber, see
 [Build from source](#build-from-source).
 
 ## Install a prebuilt release
@@ -13,21 +13,25 @@ for each surface. The steps below use the releases page directly.
 
 ### Desktop app on macOS Apple Silicon
 
-1. Open the [releases page](https://github.com/appleton/camber/releases)
+1. Open the [releases page](https://github.com/appleton/amber/releases)
    and open the newest **desktop/** release.
 2. Download the `.dmg` asset.
-3. Open the `.dmg` and drag **Camber** to **Applications**.
-4. Launch **Camber** from **Applications**.
+3. Open the `.dmg` and drag **Amber** to **Applications**.
+4. Launch **Amber** from **Applications**.
 
-### Start using Camber Assistant
+If you already have Camber installed, quit it and replace the old app with
+`Amber.app`. Amber uses the same bundle identifier and reads your existing
+desktop preferences and local data.
 
-Open Camber Assistant in the macOS desktop app. Then see
-[Getting started with Camber Assistant](./docs/getting-started.md) to choose
+### Start using Amber
+
+Open Amber in the macOS desktop app. Then see
+[Getting started with Amber](./docs/getting-started.md) to choose
 an agent and start your first conversation.
 
 ## Build from source
 
-Use this section if you want to run, modify, or contribute to Camber Assistant
+Use this section if you want to run, modify, or contribute to Amber
 from source.
 
 ### Prerequisites
@@ -50,8 +54,8 @@ from source.
 Clone the repository:
 
 ```sh
-git clone git@github.com:appleton/camber.git
-cd camber
+git clone git@github.com:appleton/amber.git
+cd amber
 ```
 
 If you use `asdf`, run:
@@ -134,7 +138,7 @@ pnpm -F @camber/desktop-assistant check:types
 
 ### Next steps for contributors
 
-- [Work on Camber Assistant with coding agents](./docs/coding-with-agents.md).
+- [Work on Amber with coding agents](./docs/coding-with-agents.md).
 - Read the scoped [`AGENTS.md`](./AGENTS.md) for the area you plan to change.
 
 ## Troubleshooting

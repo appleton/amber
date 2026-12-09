@@ -103,7 +103,7 @@ func TestWorktreeStatusesIncludesBranchWithoutGitHubRemote(t *testing.T) {
 		"-C",
 		dir,
 		"-c",
-		"user.name=Camber Test",
+		"user.name=Amber Test",
 		"-c",
 		"user.email=test@example.com",
 		"commit",

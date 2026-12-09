@@ -20,7 +20,7 @@ export async function openAssistantConfigFile(): Promise<void> {
   const state = get(appState);
   if (isSplitACPHost(state.environment.assistantHost)) {
     if (!state.homeDirectory) {
-      throw new Error("Camber could not determine the location of assistant.json");
+      throw new Error("Amber could not determine the location of assistant.json");
     }
     await rpc.openFile(`${state.homeDirectory}/.config/camber/assistant.json`);
     return;

@@ -210,7 +210,7 @@ export class ACPAgentUpdateRepository {
         configured[DEFAULT_AGENT_SERVER] ??
         configured[LEGACY_DEFAULT_AGENT_SERVER];
       // Without a registry opt-in or a local install, the helper launches the
-      // bundled Camber agent automatically — nothing to install or update.
+      // bundled Amber agent automatically — nothing to install or update.
       if (currentConfig?.type !== "registry" && !hasRunnableAgentServerConfig(currentConfig)) {
         return [];
       }

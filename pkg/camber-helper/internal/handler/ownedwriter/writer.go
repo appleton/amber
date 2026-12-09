@@ -166,7 +166,7 @@ func (w *Writer) awaitOwner() error {
 			// A new owner may have rotated the credential during this probe.
 		}
 		if w.legacyOwnerRunning(ctx) {
-			return fmt.Errorf("an older Camber is running with conversation store %s; quit that Camber instance and restart all instances with the same build", w.path)
+			return fmt.Errorf("an older Amber is running with conversation store %s; quit that Amber instance and restart all instances with the same build", w.path)
 		}
 		select {
 		case <-ctx.Done():

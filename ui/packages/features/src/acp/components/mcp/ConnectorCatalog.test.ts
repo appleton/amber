@@ -63,7 +63,7 @@ describe("ConnectorCatalog", () => {
     await fireEvent.input(search, { target: { value: " Slack " } });
     const card = screen.getByRole("button", { name: "Connect Slack" });
     expect(
-      within(card).getByText("Pending approval — only works for Camber staff for now"),
+      within(card).getByText("Pending approval — only works for Amber staff for now"),
     ).toBeInTheDocument();
   });
 
@@ -180,7 +180,7 @@ describe("ConnectorCatalog", () => {
     ).toBeInTheDocument();
   });
 
-  it("uses Camber's pre-registered public OAuth client for Slack", async () => {
+  it("uses Amber's pre-registered public OAuth client for Slack", async () => {
     const onPick = vi.fn();
     render(ConnectorCatalog, { props: { ...defaultProps, onPick } });
 

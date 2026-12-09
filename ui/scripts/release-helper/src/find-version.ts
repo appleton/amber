@@ -856,7 +856,7 @@ program
   .option(
     "--repository <owner/repo>",
     "GitHub repository for commit/compare links",
-    process.env.GITHUB_REPOSITORY || "appleton/camber",
+    process.env.GITHUB_REPOSITORY || "appleton/amber",
   )
   .option("--slack", "Emit the truncated Slack variant instead of the release markdown", false)
   .action(

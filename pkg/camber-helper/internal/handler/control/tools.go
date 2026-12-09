@@ -100,7 +100,7 @@ func (s *Service) currentTools() Tools {
 }
 
 func toolsEscalationError(what string) error {
-	return &methods.JSONRPCError{Code: methods.CamberErrorCodeEntityInvalid, Message: "PERMISSION_ESCALATION: " + what + " is only allowed when the request carries --caller-token from a conversation that is running in a permission-bypass mode right now. Pass the callerToken from your Camber host context in such a conversation, or ask the user to make this change in the Camber desktop app."}
+	return &methods.JSONRPCError{Code: methods.CamberErrorCodeEntityInvalid, Message: "PERMISSION_ESCALATION: " + what + " is only allowed when the request carries --caller-token from a conversation that is running in a permission-bypass mode right now. Pass the callerToken from your Amber host context in such a conversation, or ask the user to make this change in the Amber desktop app."}
 }
 
 func redactValues(values map[string]string) map[string]string {

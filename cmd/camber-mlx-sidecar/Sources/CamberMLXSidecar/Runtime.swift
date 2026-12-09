@@ -282,7 +282,7 @@ actor LocalRuntime {
     }
 }
 
-/// Load configuration for serving Camber agent traffic.
+/// Load configuration for serving Amber agent traffic.
 ///
 /// Deviations from the MLXPress defaults, both measured on
 /// Laguna-XS-2.1 (M3 Pro, 36GB):

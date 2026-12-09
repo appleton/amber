@@ -57,9 +57,9 @@
   const agent = $derived(registry.getAgent(agentServer) ?? null);
   const activeAgentName = $derived(
     agentServer === DEFAULT_AGENT_SERVER
-      ? "Camber"
+      ? "Amber"
       : agentServer === LOCAL_AGENT_SERVER
-        ? "Camber Local"
+        ? "Amber Local"
         : (agent?.name ?? agentServer),
   );
   const iconUrl = $derived(agentServerIconUrl(agentServer, agent));

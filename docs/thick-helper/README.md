@@ -1,6 +1,6 @@
 # Helper-owned conversations
 
-`camber-helper` is Camber's ACP client. It runs provider processes and owns
+`camber-helper` is Amber's ACP client. It runs provider processes and owns
 conversation state, prompt dispatch and settlement, queues, approvals and
 session restore. The desktop webview, paired phone and `camber chat` send
 commands and read the same conversation state. Closing a view does not stop

@@ -62,10 +62,10 @@ func TestSkillRootsSkipsEmptyDirectories(t *testing.T) {
 func TestCamberSkillOverridesLegacySkill(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, filepath.Join(root, ".poolside", "skills"), "review", "review", "Legacy")
-	writeSkill(t, filepath.Join(root, ".camber", "skills"), "review", "review", "Camber")
+	writeSkill(t, filepath.Join(root, ".camber", "skills"), "review", "review", "Amber")
 	skills := discoverSkills(skillRoots("", "", []string{root}))
 	require.Len(t, skills, 1)
-	assert.Equal(t, "Camber", skills[0].Description)
+	assert.Equal(t, "Amber", skills[0].Description)
 }
 
 func TestReadSkillFrontmatterSupportsBlockDescriptions(t *testing.T) {

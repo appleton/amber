@@ -1,6 +1,6 @@
 # `@camber/camberqa`
 
-CamberQA is Playwright-based UI automation for Camber Assistant development.
+CamberQA is Playwright-based UI automation for Amber development.
 It connects to the desktop app so tests and agents can inspect, click, type,
 and screenshot application flows.
 

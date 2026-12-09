@@ -831,7 +831,7 @@ func TestPromptCleanupDoesNotDeleteReplacementProcessCancel(t *testing.T) {
 }
 
 func TestNormalizeAgentServers(t *testing.T) {
-	t.Run("adds default Camber registry server to custom config", func(t *testing.T) {
+	t.Run("adds default Amber registry server to custom config", func(t *testing.T) {
 		servers := NormalizeAgentServers(map[string]AgentServerConfig{
 			"echo": {
 				Command: "node",
@@ -858,7 +858,7 @@ func TestNormalizeAgentServers(t *testing.T) {
 		assert.Equal(t, AgentServerConfig{Type: "local"}, servers[LocalAgentServerName])
 	})
 
-	t.Run("preserves configured Camber entries", func(t *testing.T) {
+	t.Run("preserves configured Amber entries", func(t *testing.T) {
 		servers := NormalizeAgentServers(map[string]AgentServerConfig{
 			DefaultAgentServerName: {
 				Command: "pool",
@@ -872,7 +872,7 @@ func TestNormalizeAgentServers(t *testing.T) {
 		}, servers[DefaultAgentServerName])
 	})
 
-	t.Run("replaces legacy self placeholders for Camber entries", func(t *testing.T) {
+	t.Run("replaces legacy self placeholders for Amber entries", func(t *testing.T) {
 		for _, command := range []string{"{{SELF}}", "{{$SELF}}"} {
 			servers := NormalizeAgentServers(map[string]AgentServerConfig{
 				DefaultAgentServerName: {
@@ -889,7 +889,7 @@ func TestNormalizeAgentServers(t *testing.T) {
 		}
 	})
 
-	t.Run("treats legacy default as Camber alias", func(t *testing.T) {
+	t.Run("treats legacy default as Amber alias", func(t *testing.T) {
 		servers := NormalizeAgentServers(map[string]AgentServerConfig{
 			LegacyDefaultAgentServerName: {
 				Command: "pool",

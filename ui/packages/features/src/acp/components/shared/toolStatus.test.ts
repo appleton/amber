@@ -146,7 +146,7 @@ EOF
     expect(getToolCommandLabel(tool)).toBe("git");
   });
 
-  it("prefers Camber command head metadata over raw input and title fallbacks", () => {
+  it("prefers Amber command head metadata over raw input and title fallbacks", () => {
     const tool = {
       kind: "execute",
       title: 'Change directory and greet: cd ./ && echo "hello"',

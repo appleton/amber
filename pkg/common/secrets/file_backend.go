@@ -18,7 +18,7 @@ import (
 
 type encryptedFiles struct{ dir string }
 
-// Named Camber secrets and opaque service credentials share one encrypted
+// Named Amber secrets and opaque service credentials share one encrypted
 // transaction, including the name and description metadata.
 type fileSecrets struct {
 	Named    map[string]namedValue

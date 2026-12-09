@@ -24,7 +24,7 @@ const SYSTEM_PATH =
 
 const BADGE_HOLE_MASK =
   '<mask id="badge-hole"><rect width="16" height="16" fill="#fff"/><circle cx="11" cy="11" r="6" fill="#000"/></mask>';
-// Same brand mark as the plain Camber icon, with the badge hole knocked
+// Same brand mark as the plain Amber icon, with the badge hole knocked
 // out of its bottom-right corner.
 const LOCAL_ROUNDEL_MARKUP = brandMark(true);
 const LOCAL_SYSTEM_PATH = `<path d="${SYSTEM_PATH}" fill="#000" fill-rule="evenodd" clip-rule="evenodd" transform="translate(6 6) scale(0.625)"/>`;
@@ -67,7 +67,7 @@ export function agentServerIconUrl(
   if (agentServer === LOCAL_AGENT_SERVER) {
     return LOCAL_AGENT_ICON_URL;
   }
-  // Use Camber's chevron for its built-in agent entry.
+  // Use Amber's chevron for its built-in agent entry.
   if (agentServer === DEFAULT_AGENT_SERVER) {
     return CAMBER_ROUNDEL_ICON_URL;
   }

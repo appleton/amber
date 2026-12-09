@@ -20,7 +20,7 @@ concurrency:
 jobs:
   plan:
     name: Plan helper release
-    if: github.repository == 'appleton/camber' && vars.CAMBER_RELEASES_ENABLED == 'true'
+    if: (github.repository == 'appleton/amber' || github.repository == 'appleton/camber') && vars.CAMBER_RELEASES_ENABLED == 'true'
     runs-on: ubuntu-latest
     outputs:
       action: ${{ steps.plan.outputs.action }}

@@ -228,7 +228,7 @@ mod unix {
                                     let _ = stream.set_write_timeout(Some(Duration::from_millis(100)));
                                     if let Err(error) = write_response(
                                         &mut stream,
-                                        &failure(Value::Null, -32005, "Camber control is busy; retry when a connection is available"),
+                                        &failure(Value::Null, -32005, "Amber control is busy; retry when a connection is available"),
                                     ) {
                                         eprintln!("failed to report busy control endpoint: {error}");
                                     }

@@ -94,7 +94,7 @@ export class SessionProjection {
   get compacting() {
     return this.standardCompacting || (this.camberAgent() && this.extension.compacting);
   }
-  // Like the legacy session, apply Camber's own extensions only to the
+  // Like the legacy session, apply Amber's own extensions only to the
   // default Poolside agent. Other agents' _poolside frames stay in history.
   private camberAgent() {
     return normalizeAgentServerName(this.binding?.agentServer ?? "") === DEFAULT_AGENT_SERVER;

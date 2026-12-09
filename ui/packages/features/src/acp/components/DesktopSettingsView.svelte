@@ -62,7 +62,7 @@
   );
   let headerTitle = $derived(sectionNav ? SETTINGS_HEADINGS.all.title : heading.title);
   let headerSubtitle = $derived(
-    !sectionNav || section === "all" ? heading.subtitle : "Configure Camber Assistant.",
+    !sectionNav || section === "all" ? heading.subtitle : "Configure Amber.",
   );
   let frameBreadcrumbs = $derived(
     section === "all"

@@ -132,7 +132,7 @@
       ? conversationActions.worktreeFor(chatSession.conversationId)
       : null,
   );
-  // Camber's /archive and /delete-worktree where they apply. They own the name:
+  // Amber's /archive and /delete-worktree where they apply. They own the name:
   // a same-named agent command or config option would submit as the same text.
   const conversationCommandNames = $derived(
     new Set<string>([

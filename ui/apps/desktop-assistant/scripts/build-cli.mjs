@@ -41,20 +41,24 @@ export function buildCLI(targetTriple) {
       },
     );
     renameSync(temporaryPath, installedPath);
+    const amberPath = join(binaryDir, `amber-${target}${extension}`);
+    copyFileSync(installedPath, amberPath);
     // The unsuffixed name lets agents launched by a development desktop find
     // the same CLI on PATH. Cross-built binaries must not replace the host CLI.
     const hostOS = process.platform === "win32" ? "windows" : process.platform;
     const hostArch = process.arch === "x64" ? "amd64" : process.arch;
     if (goos === hostOS && goarch === hostArch) {
-      const devPath = join(binaryDir, `camber${extension}`);
-      rmSync(devPath, { force: true });
-      copyFileSync(installedPath, devPath);
-      if (process.platform !== "win32") chmodSync(devPath, 0o755);
+      for (const name of ["amber", "camber"]) {
+        const devPath = join(binaryDir, `${name}${extension}`);
+        rmSync(devPath, { force: true });
+        copyFileSync(installedPath, devPath);
+        if (process.platform !== "win32") chmodSync(devPath, 0o755);
+      }
     }
   } finally {
     rmSync(temporaryPath, { force: true });
   }
-  console.log(`Built Camber CLI: ${installedPath}`);
+  console.log(`Built Amber CLI: ${installedPath}`);
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

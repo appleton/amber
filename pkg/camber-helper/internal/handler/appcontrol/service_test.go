@@ -117,7 +117,7 @@ func TestDesktopRequests(t *testing.T) {
 	s := New(navFixture(t), &recordingAgent{})
 	err := s.OpenConversation(ctx, "p", nil)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no Camber desktop window")
+	assert.Contains(t, err.Error(), "no Amber desktop window")
 
 	var gotMethod string
 	var gotParams any
@@ -135,7 +135,7 @@ func TestDesktopRequests(t *testing.T) {
 	notFound := &glsp.Context{Call: func(context.Context, string, any, any) error { return errors.New("Method not found") }}
 	err = s.RemoveProject(ctx, "/ws", notFound)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no Camber desktop window")
+	assert.Contains(t, err.Error(), "no Amber desktop window")
 }
 
 type recordingAgent struct {

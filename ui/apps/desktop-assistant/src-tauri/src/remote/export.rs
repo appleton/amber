@@ -25,7 +25,7 @@ pub async fn save_remote_text_export(
 ) -> Result<Option<String>, String> {
     super::bound(&window)?;
     if crate::bundle_guard::bundle_replaced() {
-        return Err("Restart Camber to open the save panel".into());
+        return Err("Restart Amber to open the save panel".into());
     }
     let mut dialog = window.dialog().file().set_parent(&window);
     if let Some(title) = options.title {

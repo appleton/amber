@@ -390,7 +390,7 @@
 
   function handleTypedLocalCommand(value: string): boolean {
     const command = slashCommandName(value);
-    // Camber's conversation commands win over a same-named config option.
+    // Amber's conversation commands win over a same-named config option.
     if (command === AcpSlashCommand.archive || command === AcpSlashCommand.deleteWorktree) {
       if (bareSlashCommand(value) === command && handleConversationCommand(command)) return true;
     }
@@ -435,7 +435,7 @@
 
   // Where it doesn't apply, a bare /archive or /delete-worktree is still kept
   // from the agent unless the agent publishes that command itself: an agent
-  // with shell access could act on "/delete-worktree" without Camber's
+  // with shell access could act on "/delete-worktree" without Amber's
   // confirmation or conversation cleanup.
   function handleConversationCommand(command: string): boolean {
     const ran =

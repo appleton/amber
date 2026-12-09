@@ -17,7 +17,7 @@ const metadata = createReleaseTagMetadata({
   product: "desktop",
   tagPrefix: "desktop-shadow-202607",
   destination: "appleton.assistant-release-test-202607",
-  displayName: "Camber Assistant Release Test 202607",
+  displayName: "Amber Release Test 202607",
   version: "0.1.0",
   sourceSha,
 });

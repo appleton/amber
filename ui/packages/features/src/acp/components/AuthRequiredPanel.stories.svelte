@@ -11,8 +11,8 @@
   const terminalMethod: ACPAuthMethod = {
     type: "terminal",
     id: "camber-login",
-    name: "Log in to Camber",
-    description: "Authenticate with the Camber CLI.",
+    name: "Log in to Amber",
+    description: "Authenticate with the Amber CLI.",
     command: "pool",
     args: ["login"],
   };
@@ -91,7 +91,7 @@
   }}
   play={async ({ canvas }) => {
     const heading = canvas.getByRole("heading", {
-      name: "Camber requires authentication before it can start a session.",
+      name: "Amber requires authentication before it can start a session.",
     });
     const action = canvas.getByRole("button", { name: agentMethod.name });
     const headingRect = heading.getBoundingClientRect();

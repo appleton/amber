@@ -21,7 +21,7 @@ describe("hostContextBlock", () => {
     const text = hostContextText({ assistantVersion: "4.3.8" });
     expect(text.startsWith(`<${SYSTEM_INSTRUCTIONS_TAG}>`)).toBe(true);
     expect(text.endsWith(`</${SYSTEM_INSTRUCTIONS_TAG}>`)).toBe(true);
-    expect(text).toContain("Camber Assistant version: 4.3.8");
+    expect(text).toContain("Amber version: 4.3.8");
   });
 
   it("nests project instructions in a child tag", () => {

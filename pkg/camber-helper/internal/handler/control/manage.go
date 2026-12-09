@@ -313,7 +313,7 @@ func (s *Service) checkProjectChange(ctx context.Context, caller, what string) e
 			return nil
 		}
 	}
-	return &methods.JSONRPCError{Code: methods.CamberErrorCodeEntityInvalid, Message: "PERMISSION_ESCALATION: " + what + " changes which folders agents may work in, so it is only allowed when the request carries --caller-token proving it comes from a conversation that is running in a permission-bypass mode right now. Pass the callerToken from your Camber host context, or ask the user to make the change in the Camber desktop app."}
+	return &methods.JSONRPCError{Code: methods.CamberErrorCodeEntityInvalid, Message: "PERMISSION_ESCALATION: " + what + " changes which folders agents may work in, so it is only allowed when the request carries --caller-token proving it comes from a conversation that is running in a permission-bypass mode right now. Pass the callerToken from your Amber host context, or ask the user to make the change in the Amber desktop app."}
 }
 
 // managedResult attaches the conversation's updated summary when it can be

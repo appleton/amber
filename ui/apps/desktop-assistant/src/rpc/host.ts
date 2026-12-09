@@ -597,7 +597,7 @@ export class DesktopHost {
     const restart = await this.showNativeConfirmDialog({
       title: "Restart to finish updating",
       description:
-        "Camber was updated on disk while it was running. Opening files or folders will quit this window until you restart.",
+        "Amber was updated on disk while it was running. Opening files or folders will quit this window until you restart.",
       confirmLabel: "Restart",
     });
     if (restart) await relaunch();

@@ -224,14 +224,14 @@ func TestDeleteConversationBySession(t *testing.T) {
 			AgentServer:   "poolside",
 			SessionID:     "s-1",
 			Cwd:           "/repo",
-			Title:         "Camber one",
+			Title:         "Amber one",
 		},
 		{
 			WorkspacePath: "/repo",
 			AgentServer:   "poolside",
 			SessionID:     "s-1",
 			Cwd:           "/repo",
-			Title:         "Camber duplicate",
+			Title:         "Amber duplicate",
 		},
 		{
 			WorkspacePath: "/repo",
@@ -1424,13 +1424,13 @@ func TestStoreConfigCache(t *testing.T) {
 		Modes:              []byte(`{"currentModeId":"plan","availableModes":[]}`),
 		AvailableCommands:  []byte(`[{"name":"help"}]`),
 		PromptCapabilities: []byte(`{"image":true,"embeddedContext":false}`),
-		AgentInfo:          []byte(`{"name":"pool","title":"Camber","version":"0.3.19"}`),
+		AgentInfo:          []byte(`{"name":"pool","title":"Amber","version":"0.3.19"}`),
 	})
 	require.NoError(t, err)
 	require.Equal(t, "poolside", entry.AgentServer)
 	require.JSONEq(t, `[{"id":"model","type":"select","currentValue":"gpt-5"}]`, string(entry.ConfigOptions))
 	require.JSONEq(t, `{"image":true,"embeddedContext":false}`, string(entry.PromptCapabilities))
-	require.JSONEq(t, `{"name":"pool","title":"Camber","version":"0.3.19"}`, string(entry.AgentInfo))
+	require.JSONEq(t, `{"name":"pool","title":"Amber","version":"0.3.19"}`, string(entry.AgentInfo))
 	require.NotEmpty(t, entry.CachedAt)
 
 	entry, err = store.GetConfigCache(ctx, "poolside")
@@ -1439,7 +1439,7 @@ func TestStoreConfigCache(t *testing.T) {
 	require.JSONEq(t, `{"currentModeId":"plan","availableModes":[]}`, string(entry.Modes))
 	require.JSONEq(t, `[{"name":"help"}]`, string(entry.AvailableCommands))
 	require.JSONEq(t, `{"image":true,"embeddedContext":false}`, string(entry.PromptCapabilities))
-	require.JSONEq(t, `{"name":"pool","title":"Camber","version":"0.3.19"}`, string(entry.AgentInfo))
+	require.JSONEq(t, `{"name":"pool","title":"Amber","version":"0.3.19"}`, string(entry.AgentInfo))
 
 	// Capabilities and agent info default to JSON null when omitted (not
 	// persisted as empty).

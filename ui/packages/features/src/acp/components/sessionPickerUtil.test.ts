@@ -6,7 +6,7 @@ import { groupSessionsByProject } from "./sessionPickerUtil";
 describe("groupSessionsByProject", () => {
   it("groups root and worktree sessions under the parent project", () => {
     const projects = [
-      project("/code/assistant", { name: "assistant", nickname: "Camber" }),
+      project("/code/assistant", { name: "assistant", nickname: "Amber" }),
       project("/worktrees/assistant/feature", {
         name: "feature",
         isWorktree: true,
@@ -26,7 +26,7 @@ describe("groupSessionsByProject", () => {
 
     const buckets = groupSessionsByProject(sessions, "", projects);
 
-    expect(buckets.map((bucket) => bucket.title)).toEqual(["Chats", "Camber"]);
+    expect(buckets.map((bucket) => bucket.title)).toEqual(["Chats", "Amber"]);
     expect(buckets[1]?.sessions.map((item) => item.session.id)).toEqual(["worktree", "root"]);
     expect(
       buckets.flatMap((bucket) => bucket.sessions).map((item) => item.session.id),

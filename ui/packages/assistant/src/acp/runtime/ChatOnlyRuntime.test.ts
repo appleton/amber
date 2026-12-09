@@ -60,7 +60,7 @@ describe("ChatOnlyRuntime", () => {
     expect(runtime.addingProject).toBe(false);
   });
 
-  it("falls back to the Camber agent when no default agent is configured", async () => {
+  it("falls back to the Amber agent when no default agent is configured", async () => {
     const hostSender = vi.fn().mockResolvedValue({ path: "/new-project", name: "New project" });
     initializeACPHostRpc(hostSender);
     const core = createCore({ defaultAgentServer: "" });

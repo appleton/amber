@@ -178,7 +178,7 @@ func RunMCPOAuthFlow(ctx context.Context, p OAuthFlowParams) error {
 	// (RFC 7591), there is no way to obtain a client ID. Fail before opening the
 	// browser rather than surfacing a generic registration error mid-flow.
 	if p.ClientID == "" && authMeta.RegistrationEndpoint == "" {
-		return fmt.Errorf("the OAuth provider for %s does not support Dynamic Client Registration, so Camber cannot sign in to it: connect with a bearer token instead", parsedURL.Host)
+		return fmt.Errorf("the OAuth provider for %s does not support Dynamic Client Registration, so Amber cannot sign in to it: connect with a bearer token instead", parsedURL.Host)
 	}
 
 	state := oauth2.GenerateVerifier()

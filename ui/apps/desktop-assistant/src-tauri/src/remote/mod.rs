@@ -66,12 +66,12 @@ fn device_name() -> String {
                 .unwrap_or(bytes.len());
             if let Ok(host) = std::str::from_utf8(&bytes[..end]) {
                 if !host.is_empty() && host.len() <= 230 {
-                    return format!("Camber Desktop ({host})");
+                    return format!("Amber Desktop ({host})");
                 }
             }
         }
     }
-    "Camber Desktop".into()
+    "Amber Desktop".into()
 }
 
 #[tauri::command]
@@ -220,7 +220,7 @@ pub async fn open_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> 
         .find(|p| p.id == id)
         .ok_or("Unknown remote server")?;
     let client = ClientOrigin::new(&profile.url, profile.ca_pem.as_deref())?;
-    let title = format!("Camber — {} (connecting)", profile.name);
+    let title = format!("Amber — {} (connecting)", profile.name);
     let mut config = app
         .config()
         .app
@@ -343,7 +343,7 @@ pub async fn remote_home_directory(window: WebviewWindow) -> Result<String, Stri
         } else {
             "disconnected"
         };
-        let _ = window.set_title(&format!("Camber — {} ({status})", state.profile.name));
+        let _ = window.set_title(&format!("Amber — {} ({status})", state.profile.name));
     }
     home
 }
@@ -390,7 +390,7 @@ pub async fn attach(
         } else {
             "disconnected"
         };
-        let _ = window.set_title(&format!("Camber — {name} ({status})"));
+        let _ = window.set_title(&format!("Amber — {name} ({status})"));
         Error::transport(e)
     })?;
     profiles::update(window.app_handle(), |profiles| {
@@ -411,7 +411,7 @@ pub async fn attach(
         .as_deref()
         .is_some_and(|id| cap["storeId"] != id);
     state.failures = 0;
-    let _ = window.set_title(&format!("Camber — {name} (connected)"));
+    let _ = window.set_title(&format!("Amber — {name} (connected)"));
     let bridge = Bridge::start(window, name, ws, cap);
     let result = bridge.descriptor();
     state.bridge = Some(bridge);

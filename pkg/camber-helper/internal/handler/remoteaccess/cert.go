@@ -104,13 +104,13 @@ func generateCA() (caPEM, caKeyPEM []byte, err error) {
 	}
 	// The hostname in the CN identifies the CA in the phone's certificate
 	// trust settings ("which of these did I install?").
-	cn := "Camber Remote CA"
+	cn := "Amber Remote CA"
 	if name, err := os.Hostname(); err == nil && name != "" {
-		cn = fmt.Sprintf("Camber Remote CA (%s)", name)
+		cn = fmt.Sprintf("Amber Remote CA (%s)", name)
 	}
 	template := x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: cn, Organization: []string{"Camber Remote"}},
+		Subject:               pkix.Name{CommonName: cn, Organization: []string{"Amber Remote"}},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(caValidity),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
@@ -136,7 +136,7 @@ func issueLeaf(caCert *x509.Certificate, caKey *ecdsa.PrivateKey, hosts []string
 	}
 	template := x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: "Camber Remote", Organization: []string{"Camber Remote"}},
+		Subject:               pkix.Name{CommonName: "Amber Remote", Organization: []string{"Amber Remote"}},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(leafValidity),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,

@@ -99,7 +99,7 @@
         {:else if item.kind === "action"}
           {#if item.enabled === false}
             <!-- Disabled actions are informational rather than interactive
-                 (e.g. "managed by Camber"): render as inert text, not a
+                 (e.g. "managed by Amber"): render as inert text, not a
                  disabled button. -->
             <div
               class="text-psx-foreground-secondary flex items-center gap-2 px-2 py-1.5 text-[13px]/[18px]"

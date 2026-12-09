@@ -3,8 +3,8 @@ import type { ToolCall } from "../../../types";
 import { formatFetchUrl, getFetchUrl, isFetchToolCall } from "./fetchTool";
 
 describe("fetch ACP tool override", () => {
-  // Shape captured live from the Camber agent via camberqa.
-  it("matches Camber web_fetch (kind execute, rawInput.url)", () => {
+  // Shape captured live from the Amber agent via camberqa.
+  it("matches Amber web_fetch (kind execute, rawInput.url)", () => {
     const tool = {
       eventKind: "tool_call",
       toolCallId: "chatcmpl-tool-815a00fa7da849c0",

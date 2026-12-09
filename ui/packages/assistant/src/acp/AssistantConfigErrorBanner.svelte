@@ -61,7 +61,7 @@
         </span>
       </div>
       <div class="mt-0.5 text-[12px]/[16px] text-psx-foreground-tertiary">
-        Camber is using the last successfully loaded agent configuration.
+        Amber is using the last successfully loaded agent configuration.
       </div>
       <div
         class="mt-1 line-clamp-2 text-[12px]/[16px] break-words text-psx-error-foreground"

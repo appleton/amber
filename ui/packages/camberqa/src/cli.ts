@@ -368,7 +368,7 @@ async function main() {
   }
 
   if (args.length === 0 || args[0] === "--help" || args[0] === "-h") {
-    console.log(`🧵 camberqa — Camber Assistant QA tool
+    console.log(`🧵 camberqa — Amber QA tool
 
 Usage: camberqa <command> [args...] [-- <command2> [args...] ...]
 

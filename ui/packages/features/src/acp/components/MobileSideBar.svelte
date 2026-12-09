@@ -700,7 +700,7 @@
   <ConfirmationDialog
     destructive
     title="Delete project?"
-    description={`Delete ${removeProjectTarget.name} from Camber. Existing files on disk will not be deleted.`}
+    description={`Delete ${removeProjectTarget.name} from Amber. Existing files on disk will not be deleted.`}
     confirmLabel="Delete Project"
     onCancel={() => (removeProjectTarget = null)}
     onConfirm={async () => {

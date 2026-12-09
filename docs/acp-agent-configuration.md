@@ -1,16 +1,16 @@
 # Configure ACP agents
 
-Camber Assistant uses `assistant.json` to configure custom
+Amber uses `assistant.json` to configure custom
 [Agent Client Protocol (ACP)](https://agentclientprotocol.com) agents and
 defaults for registry-managed agents.
 
-Registry agents and Camber Local are installed and managed from **Settings >
+Registry agents and Amber Local are installed and managed from **Settings >
 ACP Agents**. Edit `assistant.json` when you need to run a custom executable,
 such as a development build of an agent.
 
 ## Configuration file
 
-Camber retains the inherited configuration directory so existing settings stay
+Amber retains the inherited configuration directory so existing settings stay
 available. See [configuration paths](./camber-rebrand.md#configuration-paths)
 for its exact location and the `XDG_CONFIG_HOME` override. Set
 `CAMBER_ASSISTANT_CONFIG_PATH` to use an explicit file path instead.
@@ -20,24 +20,23 @@ New configuration files include the published
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/appleton/camber/main/schemas/assistant/v1.json",
+  "$schema": "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v1.json",
   "agent_servers": {}
 }
 ```
 
 The `$schema` field gives compatible editors validation, field descriptions,
 and completion. The schema validates documented fields but accepts unknown
-fields for compatibility with future Camber versions and other ACP clients.
+fields for compatibility with future Amber versions and other ACP clients.
 `assistant.json` is strict JSON and does not support comments.
 
 ## Add a custom agent
 
-Add an entry to `agent_servers`. The entry's key is the name shown in Camber
-Assistant.
+Add an entry to `agent_servers`. The entry's key is the name shown in Amber.
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/appleton/camber/main/schemas/assistant/v1.json",
+  "$schema": "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v1.json",
   "agent_servers": {
     "my-agent": {
       "type": "custom",
@@ -49,13 +48,13 @@ Assistant.
 ```
 
 `command` may be an executable name found on `PATH` or an absolute path.
-Camber starts it directly and passes every `args` item verbatim; it does not
+Amber starts it directly and passes every `args` item verbatim; it does not
 interpret shell syntax. If the agent requires a shell command, invoke the shell
 explicitly:
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/appleton/camber/main/schemas/assistant/v1.json",
+  "$schema": "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v1.json",
   "agent_servers": {
     "agent-from-source": {
       "type": "custom",
@@ -76,7 +75,7 @@ registry agent:
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/appleton/camber/main/schemas/assistant/v1.json",
+  "$schema": "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v1.json",
   "agent_servers": {
     "my-agent-dev": {
       "type": "custom",
@@ -92,11 +91,11 @@ registry agent:
 
 Install and remove registry agents from **Settings > ACP Agents**. An
 `assistant.json` registry entry stores only the agent type and optional default
-configuration; Camber manages its command and distribution separately.
+configuration; Amber manages its command and distribution separately.
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/appleton/camber/main/schemas/assistant/v1.json",
+  "$schema": "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v1.json",
   "agent_servers": {
     "claude-acp": {
       "type": "registry",
@@ -118,13 +117,13 @@ registry entry. Install the agent through the UI instead.
 | --- | --- | --- |
 | `agent_servers` | object | Maps display names to ACP agent configurations. |
 | `default_agent_server` | string | Selects the agent for new conversations. Set this to the ID of your chosen agent. |
-| `type` | `custom`, `registry`, or `local` | `custom` starts your command, `registry` uses a UI-managed registry installation, and `local` is reserved for Camber Local. A custom entry may omit `type`. |
+| `type` | `custom`, `registry`, or `local` | `custom` starts your command, `registry` uses a UI-managed registry installation, and `local` is reserved for Amber Local. A custom entry may omit `type`. |
 | `command` | string | Executable name or path for a custom agent. Required for custom agents. |
 | `args` | string array | Arguments passed verbatim to the custom agent. |
 | `env` | string map | Variables added to the agent process environment. |
 | `default_config_options` | string map | Agent-defined select option IDs and values used as defaults for new sessions. |
 
-`default_config_options` is agent-specific. Camber applies a value only when
+`default_config_options` is agent-specific. Amber applies a value only when
 the agent advertises a matching select option and valid value. Use the option
 IDs and values shown by that agent in the conversation controls.
 
@@ -135,17 +134,17 @@ For inherited defaults and legacy agent aliases, see the
 
 Values in `env` are stored as plain text in `assistant.json`. Do not store API
 keys, tokens, or other secrets there. Prefer an agent's login flow, inherited
-environment, or Camber's connector and secret-management UI.
+environment, or Amber's connector and secret-management UI.
 
 ## Apply changes
 
-After editing `assistant.json` manually, restart Camber Assistant so the
+After editing `assistant.json` manually, restart Amber so the
 agent picker and running subprocesses use the new configuration.
 
-Changes made through Camber's settings controls stop the affected subprocess
+Changes made through Amber's settings controls stop the affected subprocess
 automatically.
 
-Malformed JSON does not prevent Camber Assistant from starting. Camber
+Malformed JSON does not prevent Amber from starting. Amber
 continues with the last loaded agent configuration and shows an error above the
 conversation composer. Fix the file, then select **Retry** in that banner.
 
@@ -154,7 +153,7 @@ conversation composer. Fix the file, then select **Retry** in that banner.
 - Use a JSON-aware editor with the `$schema` field enabled for completion and
   validation of documented fields. Unknown fields are intentionally accepted.
 - Fields used by other ACP clients are not necessarily supported. For example,
-  Camber ignores Zed's `favorite_config_option_values`, but the schema accepts
+  Amber ignores Zed's `favorite_config_option_values`, but the schema accepts
   it for compatibility.
 - Use a distinct name such as `my-agent-dev` for a development build.
 - If an executable is not found, use its absolute path.

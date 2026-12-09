@@ -293,7 +293,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while running Camber");
+        .expect("error while running Amber");
 
     app.run(|app_handle, event| match event {
         tauri::RunEvent::Ready => {

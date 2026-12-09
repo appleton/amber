@@ -149,7 +149,7 @@ describe("normalizeACPError", () => {
     const requestError = Object.assign(new Error("could not open a new TTY"), {
       name: "RequestError",
       code: -32000,
-      data: { message: "Run `pool login` in a terminal to authenticate to Camber." },
+      data: { message: "Run `pool login` in a terminal to authenticate to Amber." },
     });
 
     const error = normalizeACPError(requestError);
@@ -159,7 +159,7 @@ describe("normalizeACPError", () => {
       name: "ACPError",
       message: "could not open a new TTY",
       code: -32000,
-      data: { message: "Run `pool login` in a terminal to authenticate to Camber." },
+      data: { message: "Run `pool login` in a terminal to authenticate to Amber." },
     });
   });
 });

@@ -589,9 +589,9 @@
   let agent = $derived(registry.getAgent(agentServer) ?? null);
   let agentName = $derived(
     agentServer === DEFAULT_AGENT_SERVER
-      ? "Camber"
+      ? "Amber"
       : agentServer === LOCAL_AGENT_SERVER
-        ? "Camber Local"
+        ? "Amber Local"
         : (agent?.name ?? agentServer),
   );
   let chatTabTitle = $derived(`Chatting with ${agentName}`);

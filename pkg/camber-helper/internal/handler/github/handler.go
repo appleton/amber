@@ -396,7 +396,7 @@ func (s *Server) SetToken(ctx context.Context, params *methods.GitHubSetTokenPar
 		if err := s.store.Upsert(ctx, commonsecrets.UpsertSecretParams{
 			Name:        githubTokenSecretName,
 			Value:       token,
-			Description: "GitHub token for Camber",
+			Description: "GitHub token for Amber",
 		}); err != nil {
 			return nil, pkgerrors.Wrap(err, "store github token")
 		}

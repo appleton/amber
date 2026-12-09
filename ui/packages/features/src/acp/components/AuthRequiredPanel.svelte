@@ -46,9 +46,9 @@
   let agentName = $derived(
     agent?.name ??
       (agentServer === DEFAULT_AGENT_SERVER
-        ? "Camber"
+        ? "Amber"
         : agentServer === LOCAL_AGENT_SERVER
-          ? "Camber Local"
+          ? "Amber Local"
           : agentServer),
   );
   let iconUrl = $derived(agentServerIconUrl(agentServer, agent));

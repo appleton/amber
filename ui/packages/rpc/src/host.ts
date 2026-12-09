@@ -204,7 +204,7 @@ export interface AcpChatPanelMetadata {
   /** Whether this agent accepts MCP servers (null = capabilities not known yet). */
   supportsMcp?: boolean | null;
   /**
-   * For the Camber agent: whether the active model permits user/custom MCP
+   * For the Amber agent: whether the active model permits user/custom MCP
    * servers. Per-model, so only the live session knows it (null = unknown).
    */
   allowCustomMcp?: boolean | null;

@@ -111,7 +111,7 @@
       menu.push({
         kind: "action",
         id: "managed",
-        label: "Managed by Camber",
+        label: "Managed by Amber",
         icon: "info",
         enabled: false,
       });

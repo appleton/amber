@@ -80,7 +80,7 @@ env:
 jobs:
   plan:
     name: Plan
-    if: github.repository == 'appleton/camber' && vars.CAMBER_RELEASES_ENABLED == 'true'
+    if: (github.repository == 'appleton/amber' || github.repository == 'appleton/camber') && vars.CAMBER_RELEASES_ENABLED == 'true'
     runs-on: ubuntu-latest
     outputs:
       needs_release: ${{ steps.plan.outputs.needs_release || 'false' }}
@@ -1157,7 +1157,7 @@ jobs:
     needs: [plan, build, publish, finalize]
     if: >-
       always() &&
-      github.repository == 'appleton/camber'
+      (github.repository == 'appleton/amber' || github.repository == 'appleton/camber')
     runs-on: ubuntu-latest
     steps:
       - name: Determine terminal outcome

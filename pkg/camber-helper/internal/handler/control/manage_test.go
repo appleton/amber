@@ -90,7 +90,7 @@ func TestChatDeleteRequiresConfirmationAndSupport(t *testing.T) {
 func TestChatOpenRoutesToDesktop(t *testing.T) {
 	s, _ := manageFixture(t, `{}`, false)
 	_, err := dispatchRaw(s, "", "chat.open", map[string]any{"conversationId": "parent"}, nil)
-	require.ErrorContains(t, err, "no Camber desktop window")
+	require.ErrorContains(t, err, "no Amber desktop window")
 
 	var method string
 	var params any
@@ -209,7 +209,7 @@ func TestChatNewInChatsSection(t *testing.T) {
 	assert.Equal(t, chatWorkspacePath, conversation["workspacePath"])
 	cwd := conversation["cwd"].(string)
 	assert.True(t, filepath.IsAbs(cwd))
-	assert.Equal(t, xdg.StateHome, filepath.Dir(filepath.Dir(filepath.Dir(cwd))), "the chat directory lives in Camber state, as for a desktop chat")
+	assert.Equal(t, xdg.StateHome, filepath.Dir(filepath.Dir(filepath.Dir(cwd))), "the chat directory lives in Amber state, as for a desktop chat")
 	info, err := os.Stat(cwd)
 	require.NoError(t, err)
 	assert.True(t, info.IsDir())

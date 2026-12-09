@@ -28,7 +28,7 @@ use crate::updater::DesktopUpdaterState;
 
 const ASSISTANT_CONFIG_FILE_NAME: &str = "assistant.json";
 const ASSISTANT_CONFIG_SCHEMA_URL: &str =
-    "https://raw.githubusercontent.com/appleton/camber/main/schemas/assistant/v1.json";
+    "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v1.json";
 pub const SETTINGS_CHANGED_EVENT: &str = "camber:desktop-settings-changed";
 pub const OPEN_SETTINGS_PANEL_EVENT: &str = "camber:desktop-open-settings-panel";
 pub const NEW_CONVERSATION_EVENT: &str = "camber:desktop-new-conversation";
@@ -687,18 +687,18 @@ pub fn read_text_file(path: String) -> Result<DesktopTextFile, String> {
     let metadata = fs::metadata(&file_path).map_err(|err| err.to_string())?;
     if metadata.len() > MAX_TEXT_FILE_BYTES {
         return Err(format!(
-            "File is too large to open in Camber (max {} MiB).",
+            "File is too large to open in Amber (max {} MiB).",
             MAX_TEXT_FILE_BYTES / 1024 / 1024
         ));
     }
 
     let bytes = fs::read(&file_path).map_err(|err| err.to_string())?;
     if bytes[..bytes.len().min(BINARY_SNIFF_BYTES)].contains(&0) {
-        return Err("Binary files cannot be opened in Camber.".to_string());
+        return Err("Binary files cannot be opened in Amber.".to_string());
     }
 
     let contents = String::from_utf8(bytes)
-        .map_err(|_| "Only UTF-8 text files can be opened in Camber.".to_string())?;
+        .map_err(|_| "Only UTF-8 text files can be opened in Amber.".to_string())?;
 
     Ok(DesktopTextFile { path, contents })
 }
@@ -754,7 +754,7 @@ pub fn build_menu<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<Menu<R
     let helper_logs = MenuItem::with_id(
         app_handle,
         OPEN_HELPER_LOGS_MENU_ID,
-        "Camber Helper Logs",
+        "Amber Helper Logs",
         true,
         None::<&str>,
     )?;
@@ -2760,7 +2760,7 @@ mod tests {
             .arg("-c")
             .arg("commit.gpgsign=false")
             .arg("-c")
-            .arg("user.name=Camber Test")
+            .arg("user.name=Amber Test")
             .arg("-c")
             .arg("user.email=test@camber.local")
             .args(args)

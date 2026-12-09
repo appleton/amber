@@ -128,7 +128,7 @@
             "resource": {
               "uri": "camber://host-context.md",
               "text": {
-                "$containsOnce": "Camber CLI origin (the conversation running this agent"
+                "$containsOnce": "Amber CLI origin (the conversation running this agent"
               }
             }
           }

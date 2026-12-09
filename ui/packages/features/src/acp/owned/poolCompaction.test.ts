@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import type { SessionRow } from "./sessionEvents";
 import { SessionProjection } from "./sessionProjection.svelte";
 
-// Legacy ACPSession only exposes Camber extensions for the default Poolside
+// Legacy ACPSession only exposes Amber extensions for the default Poolside
 // agent, so another agent's _poolside/compaction_update shows no banner.
 it.each([
   ["poolside", [true, false]],

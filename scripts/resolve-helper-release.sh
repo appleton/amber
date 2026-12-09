@@ -7,7 +7,7 @@
 set -euo pipefail
 
 helper_version="${CAMBER_HELPER_VERSION:-}"
-repository="${CAMBER_HELPER_REPOSITORY:-appleton/camber}"
+repository="${CAMBER_HELPER_REPOSITORY:-appleton/amber}"
 
 if [[ -n "${helper_version}" ]]; then
   [[ "${helper_version}" =~ ^helper/v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {

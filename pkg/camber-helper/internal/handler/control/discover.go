@@ -104,7 +104,7 @@ func (s *Service) callerContext(ctx context.Context, a Args, g *glsp.Context) (a
 	out := map[string]any{
 		"instanceId":     os.Getenv("CAMBER_INSTANCE_ID"),
 		"conversationId": a.ConversationID,
-		"note":           "Use the conversationId and callerToken supplied in your Camber host context. UI focus is not caller identity.",
+		"note":           "Use the conversationId and callerToken supplied in your Amber host context. UI focus is not caller identity.",
 	}
 	if a.ConversationID != "" {
 		view, err := s.view(ctx, a.ConversationID)
@@ -120,9 +120,9 @@ func guide(topic string) (any, error) {
 	if topic != "" && topic != "chat" && topic != "agents" && topic != "worktrees" {
 		return nil, pkgerrors.Errorf("unknown guide topic %q; use chat, agents, or worktrees", topic)
 	}
-	return map[string]any{"guide": `# Camber conversation orchestration
+	return map[string]any{"guide": `# Amber conversation orchestration
 
-Use this CLI to delegate tasks to ordinary desktop conversations. The instanceId and conversationId in your Camber host context identify your origin; the focused desktop conversation may be different. Pass --instance INSTANCE explicitly when needed. Set CAMBER_CALLER_TOKEN from this turn's host context in the environment of each individual invocation of chat subagent, chat new, chat config set, chat send and chat steer; keep it private (never put it in files, task text, messages, reasoning or other conversations; a token that appears in agent output is revoked until the next prompt). Run camber instances list --json if the instance is unavailable; never silently choose another instance.
+Use this CLI to delegate tasks to ordinary desktop conversations. The instanceId and conversationId in your Amber host context identify your origin; the focused desktop conversation may be different. Pass --instance INSTANCE explicitly when needed. Set CAMBER_CALLER_TOKEN from this turn's host context in the environment of each individual invocation of chat subagent, chat new, chat config set, chat send and chat steer; keep it private (never put it in files, task text, messages, reasoning or other conversations; a token that appears in agent output is revoked until the next prompt). Run camber instances list --json if the instance is unavailable; never silently choose another instance.
 
 Discover agent options before choosing model, reasoning effort, or mode:
   camber agents list --json

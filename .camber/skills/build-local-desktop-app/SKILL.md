@@ -1,11 +1,11 @@
 ---
 name: build-local-desktop-app
-description: Build and install a local macOS Camber desktop app from the current assistant repository, with the UI rebuilt and a freshly Bazel-built camber-helper embedded. Use when asked for a fresh or current local desktop build, a Camber.app bundle, or a build copied to the user's Desktop.
+description: Build and install a local macOS Amber desktop app from the current assistant repository, with the UI rebuilt and a freshly Bazel-built camber-helper embedded. Use when asked for a fresh or current local desktop build, an Amber.app bundle, or a build copied to the user's Desktop.
 ---
 
 # Build Local Desktop App
 
-Build the current checkout into an Apple Silicon macOS `Camber.app`, embed a
+Build the current checkout into an Apple Silicon macOS `Amber.app`, embed a
 local `camber-helper`, validate the bundle, and copy it to the Desktop. Treat
 the result as an ad-hoc-signed development build, not a notarized release.
 
@@ -105,13 +105,13 @@ A public key has been found, but no private key.
 The missing updater key is expected because `createUpdaterArtifacts` is enabled
 but the release-only `TAURI_SIGNING_PRIVATE_KEY` is unavailable. Do not request
 or invent the release key. A local sandbox can also report a
-`bundle_dmg.sh` failure after `Bundling Camber.app`.
+`bundle_dmg.sh` failure after `Bundling Amber.app`.
 
 Continue only if the log reports the current app bundle, the bundle's modified
 time is from this build, and this path exists:
 
 ```text
-ui/apps/desktop-assistant/src-tauri/target/release/bundle/macos/Camber.app
+ui/apps/desktop-assistant/src-tauri/target/release/bundle/macos/Amber.app
 ```
 
 Do not ignore frontend, Rust compilation, or app-bundling failures. Deliver the
@@ -123,7 +123,7 @@ been created.
 Set paths for the build products:
 
 ```sh
-APP='ui/apps/desktop-assistant/src-tauri/target/release/bundle/macos/Camber.app'
+APP='ui/apps/desktop-assistant/src-tauri/target/release/bundle/macos/Amber.app'
 HELPER='ui/apps/desktop-assistant/src-tauri/binaries/camber-helper-aarch64-apple-darwin'
 BUNDLED_HELPER="$APP/Contents/MacOS/camber-helper"
 ```
@@ -142,7 +142,7 @@ architecture:
 ```sh
 /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
   "$APP/Contents/Info.plist"
-file "$APP/Contents/MacOS/camber-desktop"
+file "$APP/Contents/MacOS/amber-desktop"
 ```
 
 ## 6. Ad-hoc sign and validate the local app
@@ -175,11 +175,11 @@ notarized.
 
 ## 7. Copy the app to the Desktop
 
-Use `/Users/andy/Desktop/Camber.app` unless the user requests another name.
+Use `/Users/andy/Desktop/Amber.app` unless the user requests another name.
 Copy with `ditto` so bundle metadata is preserved:
 
 ```sh
-ditto "$APP" '/Users/andy/Desktop/Camber.app'
+ditto "$APP" '/Users/andy/Desktop/Amber.app'
 ```
 
 Writing to the Desktop requires filesystem escalation. If the destination
@@ -194,11 +194,11 @@ Do not launch the app unless the user also asks to open it.
 Run:
 
 ```sh
-DELIVERED='/Users/andy/Desktop/Camber.app'
+DELIVERED='/Users/andy/Desktop/Amber.app'
 codesign --verify --deep --strict --verbose=2 "$DELIVERED"
 /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
   "$DELIVERED/Contents/Info.plist"
-file "$DELIVERED/Contents/MacOS/camber-desktop"
+file "$DELIVERED/Contents/MacOS/amber-desktop"
 du -sh "$DELIVERED"
 git status --short
 ```

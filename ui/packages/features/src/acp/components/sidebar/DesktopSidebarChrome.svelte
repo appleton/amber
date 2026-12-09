@@ -45,7 +45,7 @@
   );
 
   // Self-update "Update" pill (populated by the desktop host once a new version
-  // has downloaded). Mirrors Camber Studio: an "Update" text pill (smaller
+  // has downloaded). Mirrors Amber Studio: an "Update" text pill (smaller
   // when the sidebar is collapsed), full "Restart to update…" as the tooltip.
   // The pill stays one-click restart; the staged update's release notes open
   // from a separate "What's new" link so wanting to read them never costs an
@@ -55,8 +55,8 @@
     if (!$desktopUpdate.available) return "";
     if ($desktopUpdate.waitingForIdle) return "Waiting for conversations to finish before updating";
     return $desktopUpdate.version
-      ? `Restart to update Camber Assistant to ${$desktopUpdate.version}`
-      : "Restart to finish updating Camber Assistant";
+      ? `Restart to update Amber to ${$desktopUpdate.version}`
+      : "Restart to finish updating Amber";
   });
   let updateNotes = $derived($desktopUpdate.available ? $desktopUpdate.notes : undefined);
   let notesOpen = $state(false);

@@ -23,7 +23,7 @@ struct Options {
     var port = 0
     var modelsDirectory = ""
     // Empty means "serve the first downloaded model" for requests that omit a
-    // model id; the Camber helper always passes --default-model explicitly.
+    // model id; the Amber helper always passes --default-model explicitly.
     var defaultModel = ""
     var apiKey = ""
 
@@ -98,7 +98,7 @@ enum UsageText {
     static let text = """
     Usage: camber-mlx-sidecar --host 127.0.0.1 --port 12345 --models-dir ~/MLXModels [--default-model <owner>/<name>] --api-key TOKEN
 
-    Serves a local OpenAI-compatible MLX/vMLX endpoint for Camber ACP standalone mode.
+    Serves a local OpenAI-compatible MLX/vMLX endpoint for Amber ACP standalone mode.
     """
 }
 

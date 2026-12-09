@@ -998,7 +998,7 @@ describe("first prompt and terminal events", () => {
             resource: {
               uri: HOST_CONTEXT_RESOURCE_URI,
               mimeType: "text/markdown",
-              text: expect.stringContaining("Camber Assistant version: 4.3.8"),
+              text: expect.stringContaining("Amber version: 4.3.8"),
             },
           });
           expect(JSON.stringify(first.content[1])).toContain("Always reply like a pirate.");

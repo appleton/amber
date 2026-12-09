@@ -97,7 +97,7 @@ func registerOAuthClientWithHTTPClient(ctx context.Context, registrationEndpoint
 		TokenEndpointAuthMethod: authMethod,
 		GrantTypes:              []string{"authorization_code"},
 		ResponseTypes:           []string{"code"},
-		ClientName:              "Camber Client",
+		ClientName:              "Amber Client",
 		Scope:                   strings.Join(scopes, " "),
 	}
 

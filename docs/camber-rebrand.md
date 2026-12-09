@@ -1,23 +1,43 @@
-# Camber fork identity
+# Amber identity and compatibility
 
-Camber is maintained at https://github.com/appleton/camber. The Go module is
-`github.com/appleton/camber`; private UI workspace packages use `@camber`.
-The helper executable is `camber-helper`, the app CLI is `camber`, and the UI
-automation package/command is `camberqa`. Desktop builds use the bundle identifier
-`io.github.appleton.camber` and the `camber://` URL scheme. Only the macOS desktop app is distributed; the mobile web UI remains its remote companion.
+Amber is the macOS desktop app. Amber Remote is its mobile web companion.
+The desktop bundle is `Amber.app` and includes the `amber` CLI alongside the
+`camber` alias. The app opens its changelog and license notices through
+`amber://` links and also accepts their existing `camber://` links.
 
-## Compatibility references retained deliberately
+## Rename the GitHub repository
 
-A blind replacement of every occurrence would break integrations or remove
-attribution. These remaining references are intentional:
+In [repository settings](https://github.com/appleton/camber/settings), change
+the repository name to `amber` and click **Rename**. GitHub redirects existing
+clone, fetch, and push URLs. Leave the old repository name unused to keep that
+redirect. [GitHub's repository rename guide](https://docs.github.com/en/repositories/creating-and-managing-repositories/renaming-a-repository)
 
+Update each clone's origin after the rename:
+
+```sh
+git remote set-url origin git@github.com:appleton/amber.git
+git remote -v
+```
+
+Release scripts use `appleton/amber` by default. To download helper releases
+while the repository is still named `camber`, set
+`CAMBER_HELPER_REPOSITORY=appleton/camber` for the build command.
+
+## Compatibility
+
+- The macOS bundle identifier `io.github.appleton.camber` preserves desktop
+  preferences. OAuth clients with a registered `camber://oauth/callback` and
+  existing `camber://` context resources keep those addresses.
+- The Go module path `github.com/appleton/camber`, private package scope
+  `@camber`, `camber-helper`, `camberqa`, and `CAMBER_*` environment variables
+  are stable developer and runtime interfaces.
 - Original Poolside copyright notices, LICENSE, NOTICE, and origin attribution.
 - The upstream `poolside` ACP registry entry, `pool` executable, upstream model
   IDs (`poolside/Laguna-*`), download URLs, provider account descriptions, and the `POOLSIDE_STANDALONE_*` /
   `POOLSIDE_API_KEY` environment variables passed to that external agent.
   The current default agent ID is still `poolside`; `default` remains a legacy
   alias. This documentation cleanup does not implement the separate Pi-default migration.
-- `_poolside/*` ACP extension methods understood by the upstream agent. Camber's
+- `_poolside/*` ACP extension methods understood by the upstream agent. Amber's
   own helper methods use `camber/*`; embedded upstream extension names stay intact.
 - External `github.com/poolsideai/acp-go-sdk` and `github.com/poolsideai/glsp`
   dependencies and their checksums/licenses. These require a separate dependency
@@ -28,10 +48,8 @@ attribution. These remaining references are intentional:
   user data. Skills also load from the new `.camber/skills` location.
 - Historical performance measurements and test cases exercising those contracts.
 
-The desktop bundle identity is new. Host-specific
-preferences may therefore need to be imported separately; helper-owned session
-and configuration paths remain unchanged. Do not run both clients against the
-same state concurrently without checking their compatibility.
+Quit Camber before replacing it with Amber. The two builds use the same desktop
+preferences, helper state, and user data.
 
 ## Configuration paths
 
@@ -54,7 +72,11 @@ binaries speak the previous helper protocol and are not compatible.
 
 ## App artwork
 
-Camber uses the Amber chevron for the macOS app icon, desktop webview favicons,
+The [original icon exports](../design/amber/Amber-icon/) and
+[Blender projects](../design/amber/Blender/) live under `design/amber`, outside
+the desktop and mobile bundles.
+
+Amber uses the chevron artwork for the macOS app icon, desktop webview favicons,
 the mobile remote browser and Home Screen icons, and the new-conversation empty
 state. The desktop in-app viewer icon uses the same artwork. The App icon setting
 in Appearance also offers the plain Amber block for the Dock, app switcher, and

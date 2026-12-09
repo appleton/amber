@@ -45,21 +45,21 @@ function registry(
 }
 
 describe("agent config menu helpers", () => {
-  it("falls back to the default Camber agent when no agent servers are configured", () => {
+  it("falls back to the default Amber agent when no agent servers are configured", () => {
     expect(agentServerOptions(repo({ agents: { agentServerNames: [] } }))).toEqual(["poolside"]);
     expect(selectedAgentServer(scope({ activeAgentServer: "" }))).toBe("poolside");
   });
 
-  it("uses Camber and registry display names for agent labels", () => {
+  it("uses Amber and registry display names for agent labels", () => {
     const agents = registry({ codex: "Codex CLI" });
 
-    expect(agentName(agents, "poolside")).toBe("Camber");
-    expect(agentName(agents, "local")).toBe("Camber Local");
+    expect(agentName(agents, "poolside")).toBe("Amber");
+    expect(agentName(agents, "local")).toBe("Amber Local");
     expect(agentName(agents, "codex")).toBe("Codex CLI");
     expect(agentName(agents, "unknown")).toBe("unknown");
   });
 
-  it("returns picker-only brand colours for Camber and Anthropic agent icons", () => {
+  it("returns picker-only brand colours for Amber and Anthropic agent icons", () => {
     const agents = registry({
       aliasedClaude: { id: "claude-acp", name: "Claude Agent" },
       codex: { id: "codex-acp", name: "Codex" },

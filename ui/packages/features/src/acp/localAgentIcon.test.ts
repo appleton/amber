@@ -31,7 +31,7 @@ describe("local agent icon", () => {
     expect(agentServerIconUrl("custom", undefined)).toBeUndefined();
   });
 
-  it("draws the first-party Camber agent from our own roundel, not the registry icon", () => {
+  it("draws the first-party Amber agent from our own roundel, not the registry icon", () => {
     expect(agentServerIconUrl(DEFAULT_AGENT_SERVER, { icon: "ignored.svg" })).toBe(
       CAMBER_ROUNDEL_ICON_URL,
     );
@@ -49,7 +49,7 @@ describe("local agent icon", () => {
     expect(system).toContain('transform="translate(6 6) scale(0.625)"');
   });
 
-  it("uses the Amber chevron for Camber's monochrome mark", () => {
+  it("uses the Amber chevron for Amber's monochrome mark", () => {
     const svg = decodeSvg(CAMBER_ROUNDEL_ICON_URL);
     expect(svg).toContain('viewBox="0 0 16 16"');
     expect(svg).toContain(CAMBER_MARK_PATH);

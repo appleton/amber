@@ -1,6 +1,6 @@
 # Diagnostics
 
-Camber Assistant does not send usage metrics or error reports to a reporting
+Amber does not send usage metrics or error reports to a reporting
 service. Errors and diagnostic events stay on the machine, in a place the user
 can inspect when troubleshooting:
 

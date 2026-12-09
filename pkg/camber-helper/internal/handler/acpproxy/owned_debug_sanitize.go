@@ -239,7 +239,7 @@ func ownedSensitiveSuffix(tail, closing string, tokens []string) string {
 }
 
 func stripOwnedStreamContext(previous, text, closing string) (string, string) {
-	// Most streamed content contains no Camber protocol markup.
+	// Most streamed content contains no Amber protocol markup.
 	if closing == "" && !strings.Contains(previous, "<") && !strings.Contains(text, "<") {
 		return text, ""
 	}

@@ -2,7 +2,7 @@
 
 Map, not encyclopedia. Small by design - follow the paths.
 
-This repository contains Camber Assistant: the macOS desktop client and its mobile remote companion,
+This repository contains Amber: the macOS desktop client and its mobile remote companion,
 shared assistant UI packages, ACP support, and `camber-helper`.
 
 Scoped `AGENTS.md` files override this file for their subtree. Read the scoped
@@ -15,9 +15,9 @@ New to the repo? Set up with [`INSTALL.md`](INSTALL.md#build-from-source)
 
 ## The protocol
 
-Camber Assistant is a client for agents speaking the
+Amber is a client for agents speaking the
 [Agent Client Protocol](https://agentclientprotocol.com/) (ACP). Upstream
-protocol and schema documentation live there. Camber's `_poolside/*`
+protocol and schema documentation live there. Amber's `_poolside/*`
 extension methods are defined in `pkg/acp/README.md`. The helper is the only
 ACP client. Desktop, phone and CLI consume its conversation state.
 

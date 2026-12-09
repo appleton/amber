@@ -503,7 +503,7 @@ func TestAgentServersForHost(t *testing.T) {
 		assert.Equal(t, methods.LocalAgentServerName, filtered.DefaultAgentServer)
 	})
 
-	t.Run("VS Code removes local inference and falls back to Camber", func(t *testing.T) {
+	t.Run("VS Code removes local inference and falls back to Amber", func(t *testing.T) {
 		h := New()
 		h.config = &Config{AssistantHost: "vscode"}
 

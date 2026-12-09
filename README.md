@@ -1,8 +1,8 @@
-# Camber Assistant
+# Amber
 
 **An AI coding assistant for macOS.**
 
-Camber Assistant is an open-source client for coding agents. Use it from the macOS desktop app.
+Amber is an open-source client for coding agents. Use it from the macOS desktop app.
 
 Connect agents that support the
 [Agent Client Protocol](https://agentclientprotocol.com/), including
@@ -33,19 +33,19 @@ the links below are the destinations for future releases.
 
 | Surface                             | Status    | Download                                                                                                      |
 | ----------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------- |
-| **Desktop** — macOS (Apple Silicon) | Planned | [Newest `desktop/v*` release](https://github.com/appleton/camber/releases?q=desktop%2Fv)                  |
+| **Desktop** — macOS (Apple Silicon) | Planned | [Newest `desktop/v*` release](https://github.com/appleton/amber/releases?q=desktop%2Fv)                  |
 
 For install instructions, see
 [Install a prebuilt release](./INSTALL.md#install-a-prebuilt-release). After
 installing, see
-[Getting started with Camber Assistant](./docs/getting-started.md) to choose
+[Getting started with Amber](./docs/getting-started.md) to choose
 an agent and start a conversation.
 
 ## Issues and discussions
 
 Bugs, feature requests, agent compatibility reports, rough edges, and questions —
 we'd like to hear all of it. Please start in
-[GitHub Discussions](https://github.com/appleton/camber/discussions)
+[GitHub Discussions](https://github.com/appleton/amber/discussions)
 rather than opening an issue directly.
 
 We keep the issue tracker for accepted, well-understood work that's ready to pick
@@ -61,24 +61,24 @@ which keeps discussions and actionable work separate.
 For development docs, app README links, and contribution guidelines, see
 [Contributing](./CONTRIBUTING.md). If you use a coding agent to work on this
 repository, see
-[Working on Camber Assistant with coding agents](./docs/coding-with-agents.md).
+[Working on Amber with coding agents](./docs/coding-with-agents.md).
 Dependency license policy docs live in
 [License checks](./docs/license-checks.md).
 
 ## License
 
-Camber Assistant's source code and client applications are licensed under the
+Amber's source code and client applications are licensed under the
 [Apache License 2.0](./LICENSE). Third-party components retain their own licenses;
 see [Third-party licenses](./THIRD-PARTY-LICENSES.md).
 
-Agents and services you connect to through Camber Assistant are subject to
+Agents and services you connect to through Amber are subject to
 their own licenses and terms.
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 
 ## Origin
 
-Camber was forked from the Poolside Assistants and is independently maintained by
+Amber was forked from the Poolside Assistants and is independently maintained by
 [Andy Appleton](https://github.com/appleton). Original copyright notices and
 third-party licenses are retained.
 

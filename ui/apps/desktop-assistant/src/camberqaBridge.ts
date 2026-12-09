@@ -1678,7 +1678,7 @@ async function nativeWindowScreenshot(): Promise<string> {
       .map((window) => `${window.id}: ${window.appName} - ${window.title || window.name}`)
       .join("\n");
     throw new Error(
-      `Camber window not found in screenshotable windows${available ? `:\n${available}` : ""}`,
+      `Amber window not found in screenshotable windows${available ? `:\n${available}` : ""}`,
     );
   }
 

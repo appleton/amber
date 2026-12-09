@@ -5,7 +5,7 @@
   "description": "Browser-side client for camber-helper's remote access WebSocket: JSON-RPC transport, resumable conversation subscriptions, device-token auth recovery, and the webview host adapter used by the mobile remote (and by any future surface that talks to a remote helper).",
   "repository": {
     "type": "git",
-    "url": "https://github.com/appleton/camber"
+    "url": "https://github.com/appleton/amber"
   },
   "author": {
     "name": "Andy Appleton",

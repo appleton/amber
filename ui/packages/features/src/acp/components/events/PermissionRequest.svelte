@@ -86,7 +86,7 @@
   );
 
   // Broader glob variants for each suggested rule (e.g. "gh pr checks 31268 *"
-  // -> ["gh pr checks *", "gh pr *", "gh *"]). Camber ACP can persist the
+  // -> ["gh pr checks *", "gh pr *", "gh *"]). Amber ACP can persist the
   // selected override via RequestPermissionOutcomeSelected._meta.
   let suggestedRuleAlternatives = $derived.by(() => {
     const seen = new Set<string>(suggestedRules);

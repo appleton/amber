@@ -47,7 +47,7 @@ func TestBusyDesktopIsNotReportedAsMissing(t *testing.T) {
 			// Read the small test request to avoid platform-specific reset
 			// behavior when closing a socket with unread incoming bytes.
 			_, _ = readFrame(conn)
-			_, _ = io.WriteString(conn, "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32005,\"message\":\"Camber control is busy\"}}\n")
+			_, _ = io.WriteString(conn, "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32005,\"message\":\"Amber control is busy\"}}\n")
 			_ = conn.Close()
 		}
 	}()
@@ -106,7 +106,7 @@ func TestSelectionIsExplicitInheritedOrUnique(t *testing.T) {
 	serveDesktop(t, directory, "two", "two")
 	client := &Client{Directory: directory, Timeout: time.Second}
 	_, err := client.Select(context.Background())
-	require.ErrorContains(t, err, "multiple Camber desktops")
+	require.ErrorContains(t, err, "multiple Amber desktops")
 	t.Setenv("CAMBER_INSTANCE_ID", "two")
 	instance, err := client.Select(context.Background())
 	require.NoError(t, err)
@@ -150,7 +150,7 @@ func TestMissingDiscoveryDirectoryIsEmpty(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, instances)
 	_, err = client.Select(context.Background())
-	require.ErrorContains(t, err, "no running Camber")
+	require.ErrorContains(t, err, "no running Amber")
 }
 
 type recordedRequests struct {

@@ -16,11 +16,12 @@ func TestParseRemoteURL(t *testing.T) {
 		wantRepo  string
 		wantOK    bool
 	}{
-		{"https", "https://github.com/appleton/camber.git", "github.com", "appleton", "camber", true},
-		{"https no suffix", "https://github.com/appleton/camber", "github.com", "appleton", "camber", true},
-		{"scp", "git@github.com:appleton/camber.git", "github.com", "appleton", "camber", true},
-		{"ssh", "ssh://git@github.com/appleton/camber.git", "github.com", "appleton", "camber", true},
-		{"host case", "git@GitHub.com:appleton/camber.git", "github.com", "appleton", "camber", true},
+		{"https", "https://github.com/appleton/amber.git", "github.com", "appleton", "amber", true},
+		{"https no suffix", "https://github.com/appleton/amber", "github.com", "appleton", "amber", true},
+		{"scp", "git@github.com:appleton/amber.git", "github.com", "appleton", "amber", true},
+		{"ssh", "ssh://git@github.com/appleton/amber.git", "github.com", "appleton", "amber", true},
+		{"host case", "git@GitHub.com:appleton/amber.git", "github.com", "appleton", "amber", true},
+		{"previous repository name", "git@github.com:appleton/camber.git", "github.com", "appleton", "camber", true},
 		{"enterprise", "https://ghe.example.com/team/repo.git", "ghe.example.com", "team", "repo", true},
 		{"empty", "", "", "", "", false},
 		{"garbage", "not-a-url", "", "", "", false},

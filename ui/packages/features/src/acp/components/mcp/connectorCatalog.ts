@@ -67,7 +67,7 @@ function remoteConnector(options: {
   };
 }
 
-// Curated catalog of hosted MCP endpoints that Camber can connect to
+// Curated catalog of hosted MCP endpoints that Amber can connect to
 // directly, plus a small set of useful local stdio servers. OAuth entries use
 // either Dynamic Client Registration or a pre-registered public PKCE client.
 export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
@@ -92,12 +92,12 @@ export const CONNECTOR_CATALOG: ConnectorCatalogEntry[] = [
     label: "Slack",
     blurb: "Search messages, read threads, and send updates",
     category: "productivity",
-    // Camber's Slack app is still pending Slack's approval, so the OAuth
-    // flow only completes for Camber-workspace members. Until approval
+    // Amber's Slack app is still pending Slack's approval, so the OAuth
+    // flow only completes for Amber-workspace members. Until approval
     // lands, keep the entry out of the browsed catalog (staff are told to
     // search "slack" to reveal it) and flag the limitation on the card.
     searchOnly: true,
-    note: "Pending approval — only works for Camber staff for now",
+    note: "Pending approval — only works for Amber staff for now",
     url: "https://mcp.slack.com/mcp",
     authMode: "oauth",
     oauthScopes:

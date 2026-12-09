@@ -136,7 +136,7 @@ func (s *Server) Authenticate(ctx context.Context, params *methods.MCPServersAut
 	// deep-link redirect is registered with its provider.
 	useDeepLink := entry.OAuthDeepLink && s.deepLinkOAuthCapable != nil && s.deepLinkOAuthCapable()
 	if entry.OAuthDeepLink && !useDeepLink && entry.OAuthClientID != "" && entry.OAuthCallbackPort == 0 {
-		return nil, pkgerrors.Errorf("mcpservers: server %q signs in via a camber:// redirect, which this app cannot receive — sign in from the Camber desktop app", params.Name)
+		return nil, pkgerrors.Errorf("mcpservers: server %q signs in via a camber:// redirect, which this app cannot receive — sign in from the Amber desktop app", params.Name)
 	}
 	flowParams := mcp.OAuthFlowParams{
 		ServerURL:    entry.URL,

@@ -33,7 +33,7 @@ permissions:
 jobs:
   publish:
     name: Publish permanent helper release
-    if: github.repository == 'appleton/camber' && vars.CAMBER_RELEASES_ENABLED == 'true'
+    if: (github.repository == 'appleton/amber' || github.repository == 'appleton/camber') && vars.CAMBER_RELEASES_ENABLED == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout helper source

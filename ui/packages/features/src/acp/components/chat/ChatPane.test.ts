@@ -1299,7 +1299,7 @@ describe("AcpChatPane", () => {
     const permissionRequest = screen.getByTestId("acp-permission-request");
     expect(permissionRequest).toBeInTheDocument();
     expect(screen.queryByText("TODO: follow up after approval")).not.toBeInTheDocument();
-    expect(screen.getByText("Camber wants to")).toBeInTheDocument();
+    expect(screen.getByText("Amber wants to")).toBeInTheDocument();
     expect(screen.getByText("execute")).toBeInTheDocument();
     expect(screen.getByText("cd, echo")).toBeInTheDocument();
     expect(screen.getByText("$")).toBeInTheDocument();
@@ -2723,8 +2723,8 @@ EOF
       }),
     );
     const agentMenu = screen.getByRole("menu", { name: "agent options" });
-    expect(within(agentMenu).getByText("Camber")).toBeInTheDocument();
-    expect(within(agentMenu).queryByText("Camber (handoff)")).toBeNull();
+    expect(within(agentMenu).getByText("Amber")).toBeInTheDocument();
+    expect(within(agentMenu).queryByText("Amber (handoff)")).toBeNull();
     expect(within(agentMenu).getByText("codex-acp (handoff)")).toBeInTheDocument();
     await fireEvent.click(
       within(agentMenu).getByRole("menuitem", {
@@ -2798,11 +2798,11 @@ EOF
     );
     await fireEvent.click(
       within(screen.getByRole("menu", { name: "agent options" })).getByRole("menuitem", {
-        name: "Camber",
+        name: "Amber",
       }),
     );
 
-    const dialog = screen.getByRole("dialog", { name: "Hand off to Camber?" });
+    const dialog = screen.getByRole("dialog", { name: "Hand off to Amber?" });
     await fireEvent.click(within(dialog).getByRole("button", { name: "Hand Off" }));
 
     expect(handoffSession).toHaveBeenCalledWith("conversation-staged", "poolside");

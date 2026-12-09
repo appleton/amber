@@ -593,7 +593,7 @@
 {/snippet}
 
 {#snippet recommendedModelsSubtitle()}
-  Local {@render mlxTerm()} models tested by Camber.
+  Local {@render mlxTerm()} models tested by Amber.
 {/snippet}
 
 {#snippet runEstimateTooltip(estimate: RunEstimate)}

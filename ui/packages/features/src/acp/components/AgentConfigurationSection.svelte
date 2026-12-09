@@ -46,7 +46,7 @@
 
   const ACP_PROTOCOL_URL = "https://agentclientprotocol.com";
   const CUSTOM_AGENT_CONFIGURATION_URL =
-    "https://github.com/appleton/camber/blob/main/docs/getting-started.md";
+    "https://github.com/appleton/amber/blob/main/docs/getting-started.md";
 
   const registry = getACPAgentRegistryRepo();
   const agentUpdates = getACPAgentUpdateRepo();
@@ -495,7 +495,7 @@
           {/if}
         </div>
         <p class="text-psx-foreground-secondary leading-4.5 mt-2 text-sm">
-          Camber Assistant uses this local ACP agent to talk with Poolside models and unlock
+          Amber uses this local ACP agent to talk with Poolside models and unlock
           agent-specific features such as secret management. The agent is installed and updated
           separately from the desktop app and separately from any <code>pool</code> CLI on this machine.
         </p>
@@ -512,7 +512,7 @@
               conversations finish to use it.
             {:else}
               A newer Poolside agent is available. Updating here updates the agent used for chats,
-              not the Camber Assistant desktop app.
+              not the Amber desktop app.
             {/if}
           </div>
         {/if}
@@ -574,7 +574,7 @@
               />
             </span>
             <h3 class="text-psx-foreground-primary truncate text-[13px]/[18px] font-medium">
-              Camber Local
+              Amber Local
             </h3>
             <span
               class="bg-psx-info-foreground/10 text-psx-info-foreground shrink-0 rounded-full px-1.5 py-0.5 text-xs"
@@ -616,8 +616,8 @@
 {:else}
   {#if testedAgents.length > 0}
     <SettingsSection
-      title="Tested by Camber"
-      subtitle="Third-party agent harnesses tested by Camber."
+      title="Tested by Amber"
+      subtitle="Third-party agent harnesses tested by Amber."
     >
       <div class="agent-catalog px-3 pb-4 pt-3">
         <div class="agent-catalog-grid">
