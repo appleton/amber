@@ -165,6 +165,7 @@ async function revealApp(): Promise<void> {
     void unmount(startupFrame);
     document.getElementById("desktop-startup-frame")?.remove();
     document.body.classList.remove("desktop-app-ready");
+    window.dispatchEvent(new Event("camber:startup-revealed"));
   }, STARTUP_TRANSITION_MS);
 
   clearAutoRetryCount();
@@ -234,8 +235,13 @@ function armWatchdog(delayMs: number = STARTUP_WATCHDOG_MS): void {
 
 function showIssue(issue: StartupIssue): void {
   issueShowing = true;
-  if (!appHasMounted() && isRemoteWebview(getCurrentWebview().label)) {
-    const error = issue.message || "The remote conversation could not start.";
+  const preparingCatalog = document.documentElement.hasAttribute("data-preparing-agent-catalog");
+  if ((preparingCatalog || !appHasMounted()) && isRemoteWebview(getCurrentWebview().label)) {
+    const error =
+      issue.message ||
+      (preparingCatalog
+        ? "Could not load agent settings."
+        : "The remote conversation could not start.");
     void invoke("ack_remote_workspace_target", { error }).catch(() => {});
   }
   startupFrame.showIssue(issue);

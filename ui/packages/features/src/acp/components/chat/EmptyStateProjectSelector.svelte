@@ -232,6 +232,7 @@
   <span
     class={[
       "min-w-0 truncate text-left",
+      emptyStateDesktop && "self-baseline",
       underlineLabel && !emptyStateDesktop && "underline decoration-dotted underline-offset-2",
     ]}
   >

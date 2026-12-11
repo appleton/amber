@@ -3,6 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FederatedWorkspaces } from "./FederatedWorkspaces.svelte";
 import HostedAgentSettings from "./HostedAgentSettings.svelte";
 
+vi.mock("../AgentConfigurationSection.svelte", () => ({ default: () => {} }));
+
 beforeEach(() => {
   vi.stubGlobal(
     "ResizeObserver",
@@ -35,13 +37,16 @@ it("keeps errors on their host, retries the selected host, and offers a route ba
     federation: {
       catalogs: ["one", "two"].map((id) => ({ host: { id, name: id }, online: true })),
       api: { openAgentSettings },
+      agents: { listFor: () => ({ status: "loading" }) },
     } as unknown as FederatedWorkspaces,
     hostId: "one",
     onHostChange: vi.fn(),
+    onAddHost: vi.fn(),
     onReturnToDraft,
   };
   const { rerender } = render(HostedAgentSettings, props);
   expect(openAgentSettings).toHaveBeenCalledWith("one");
+  expect(screen.getByRole("group", { name: "Agent catalog" })).toBeDisabled();
   await fireEvent.click(screen.getByRole("button", { name: /^Agent settings host: / }));
   await fireEvent.click(screen.getByRole("menuitem", { name: "two" }));
   expect(props.onHostChange).toHaveBeenCalledWith("two");
@@ -50,6 +55,7 @@ it("keeps errors on their host, retries the selected host, and offers a route ba
   rejectFirst(new Error("First host offline"));
   await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(screen.getByRole("region", { name: "Remote agent settings" })).toBeEmptyDOMElement();
   expect(openAgentSettings.mock.calls).toEqual([["one"], ["two"], ["two"]]);
   await fireEvent.click(screen.getByRole("button", { name: "Back to draft" }));
   expect(onReturnToDraft).toHaveBeenCalledOnce();

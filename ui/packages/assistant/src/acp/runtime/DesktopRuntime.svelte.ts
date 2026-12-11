@@ -109,6 +109,7 @@ export class DesktopRuntime {
       }
     | undefined
   >();
+  remoteAgentSettingsLoaded?: DesktopWorkspaceTarget["acknowledge"];
   #isRemoteAgentSettings = $state(false);
   workspaceTargetError = $state<string | null>(null);
 
@@ -892,7 +893,9 @@ export class DesktopRuntime {
           this.showAgents();
           return;
         }
+        this.remoteAgentSettingsLoaded = target.acknowledge;
         this.showAgents();
+        return;
       } else {
         if (navigationFailed) throw new Error("Could not load the destination workspace.");
         if (!isCurrent()) {

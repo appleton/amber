@@ -9,11 +9,12 @@
     repo: AssistantTerminalRepository;
     terminalId: string;
     focusToken?: number;
+    readOnly?: boolean;
   }
 
-  let { repo, terminalId, focusToken = 0 }: Props = $props();
+  let { repo, terminalId, focusToken = 0, readOnly = false }: Props = $props();
 
   _setAssistantTerminalContextForTests(repo);
 </script>
 
-<AssistantTerminalView {terminalId} {focusToken} />
+<AssistantTerminalView {terminalId} {focusToken} {readOnly} />

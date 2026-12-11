@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { getACPAgentServersRepo } from "../../features/AgentServersRepository.svelte";
   import { getCurrentAssistantTerminalRepo } from "../../features/AssistantTerminalRepository.svelte";
   import { getACPSessionRepo } from "../../features/SessionRepository.svelte";
   import { appState } from "../../hostAdapter";
@@ -13,23 +12,19 @@
 
   let {
     agentServer,
-    disabled,
     onSignedIn,
     reportSize,
   }: {
     agentServer: string;
-    disabled: boolean;
     reportSize?: (height: number, expanded: boolean) => Promise<void>;
-    onSignedIn?: () => Promise<void>;
+    onSignedIn: () => Promise<void>;
   } = $props();
   const registry = getACPAgentRegistryRepo();
   const { agents } = getACPSessionRepo();
-  const agentServers = getACPAgentServersRepo();
   const terminals = getCurrentAssistantTerminalRepo();
   let terminalId = $state<string | null>(null);
   let busy = $state(false);
   let initialCheckComplete = $state(false);
-  const waitingForOptions = $derived(!!onSignedIn && !initialCheckComplete);
   let destroyed = false;
   let error = $state<string | null>(null);
   let loginTerminalUnavailable = $state(false);
@@ -48,11 +43,9 @@
           return codex && (id === "chat-gpt" || id === "chat-gpt-device-code");
         }),
   );
-  const isDefaultAgent = $derived(agents.defaultAgentServer === agentServer);
-  const isPinnedDefault = $derived(isDefaultAgent && agents.defaultAgentServerPinned);
 
   async function run(action: () => Promise<void>, fallback: string) {
-    if (disabled || busy) return;
+    if (busy) return;
     busy = true;
     error = null;
     try {
@@ -101,7 +94,7 @@
     if (agents.isAgentConfigFresh(agentServer) && !agents.authRequiredForAgent(agentServer)) {
       await closeLoginTerminal();
       attemptedMethod = null;
-      await onSignedIn?.();
+      await onSignedIn();
     }
   }
 
@@ -120,12 +113,10 @@
   }
 
   onMount(() => {
-    if (onSignedIn) {
-      void registry.load();
-      void run(checkSignIn, "Could not check sign-in.").finally(() => {
-        initialCheckComplete = true;
-      });
-    }
+    void registry.load();
+    void run(checkSignIn, "Could not check sign-in.").finally(() => {
+      initialCheckComplete = true;
+    });
   });
 
   onDestroy(() => {
@@ -133,60 +124,21 @@
     if (terminalId) void closeLoginTerminal().catch(() => {});
   });
   let contentHeight = $state(0);
+  const expanded = $derived(!!(terminalId || error || (authRequired && !methods.length)));
   $effect(() => {
-    const expanded = !!(terminalId || error || (authRequired && !methods.length));
     if (contentHeight > 0)
       void reportSize?.(Math.ceil(contentHeight), expanded).catch(console.error);
   });
 </script>
 
-{#snippet controls()}
-  {#if !onSignedIn}
-    <div class="mt-2 flex flex-wrap items-center gap-2">
-      {#if isPinnedDefault}
-        <span class="text-psx-foreground-secondary text-xs">Default agent</span>
-        <button
-          type="button"
-          class={buttonClass}
-          disabled={disabled || busy}
-          onclick={() =>
-            void run(
-              () => agentServers.unpinDefaultAgentServer(),
-              "Could not clear the default agent.",
-            )}
-        >
-          Clear default
-        </button>
-      {:else}
-        {#if isDefaultAgent}
-          <span class="text-psx-foreground-secondary text-xs">Current default</span>
-        {/if}
-        <button
-          type="button"
-          class={buttonClass}
-          disabled={disabled || busy}
-          onclick={() =>
-            void run(
-              () => agentServers.setPinnedDefaultAgentServer(agentServer),
-              "Could not set the default agent.",
-            )}
-        >
-          Make default
-        </button>
-      {/if}
-      {#if !authRequired && agents.isAgentConfigFresh(agentServer)}
-        <span class="text-psx-foreground-secondary text-xs">Ready</span>
-      {/if}
-    </div>
-  {/if}
-
-  {#if authRequired && !waitingForOptions}
+<div class="flow-root" bind:clientHeight={contentHeight}>
+  {#if initialCheckComplete && (authRequired || expanded)}
     <AuthRequiredPanel
-      actionsOnly={!!onSignedIn}
+      layout={expanded ? "header" : "actions"}
       {agentServer}
       agent={registry.getAgent(agentServer) ?? null}
       iconClass={agentPickerIconProps(registry, agentServer).class || "text-psx-icon"}
-      {methods}
+      methods={authRequired && methods.length ? methods : undefined}
       inProgress={busy}
       pendingTerminalAuthMethodId={attemptedMethod}
       attemptedMethodId={attemptedMethod}
@@ -200,28 +152,25 @@
 
   {#if terminalId}
     <div class="mt-2 h-48 min-w-0 overflow-hidden">
-      <AssistantTerminalView {terminalId} focusToken={1} />
+      <AssistantTerminalView
+        {terminalId}
+        readOnly={attemptedMethod !== "camber-claude-account"}
+        focusToken={attemptedMethod === "camber-claude-account" ? 1 : 0}
+      />
     </div>
-  {:else if authRequired && !waitingForOptions && !methods.length}
+  {:else if authRequired && initialCheckComplete && !methods.length}
     <p class="text-psx-foreground-secondary mt-2 text-xs">
       Complete this provider’s sign-in on the host as the helper user, then check sign-in again.
     </p>
   {/if}
-  {#if !waitingForOptions && (!authRequired || !methods.length) && (!onSignedIn || !busy)}
+  {#if initialCheckComplete && (!authRequired || !methods.length) && !busy}
     <button
       type="button"
       class={buttonClass}
-      disabled={disabled || busy}
       onclick={() => void run(checkSignIn, "Could not verify sign-in.")}>Check sign-in</button
     >
   {/if}
   {#if error}
     <p role="alert" class="text-psx-error-foreground mt-2 text-xs">{error}</p>
   {/if}
-{/snippet}
-
-{#if reportSize}
-  <div class="flow-root" bind:clientHeight={contentHeight}>{@render controls()}</div>
-{:else}
-  {@render controls()}
-{/if}
+</div>

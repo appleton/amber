@@ -339,28 +339,36 @@ describe("DesktopPanel integration", () => {
   });
 
   it("acknowledges the remote Agents view without hydrating navigation or creating a chat", async () => {
-    const repositories = new TestRepositories();
-    repositories.acpProjectRepo.refreshState = { status: "loading" };
-    repositories.acpConversationRepo.refreshState = { status: "loading" };
-    const acknowledge = vi.fn().mockResolvedValue(undefined);
-    const takeInitialWorkspaceTarget = vi
-      .fn()
-      .mockResolvedValue({ agentSettings: true, acknowledge });
-    const onInitialScreenSettled = vi.fn();
+    const registryFetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ agents: [] }));
+    try {
+      const repositories = new TestRepositories();
+      repositories.acpProjectRepo.refreshState = { status: "loading" };
+      repositories.acpConversationRepo.refreshState = { status: "loading" };
+      const acknowledge = vi.fn().mockResolvedValue(undefined);
+      const takeInitialWorkspaceTarget = vi
+        .fn()
+        .mockResolvedValue({ agentSettings: true, acknowledge });
+      const onInitialScreenSettled = vi.fn();
 
-    await renderDesktopPanel({
-      repositories,
-      initialState: state({ assistantHost: "desktop", defaultCwd: "/remote", isRemote: true }),
-      takeInitialWorkspaceTarget,
-      onInitialScreenSettled,
-    });
+      await renderDesktopPanel({
+        repositories,
+        initialState: state({ assistantHost: "desktop", defaultCwd: "/remote", isRemote: true }),
+        takeInitialWorkspaceTarget,
+        onInitialScreenSettled,
+      });
 
-    const agents = within(await screen.findByRole("main"));
-    expect(agents.getByText("Custom", { exact: true })).toBeInTheDocument();
-    expect(agents.queryByText("On-device agent")).toBeNull();
-    expect(acknowledge).toHaveBeenCalledExactlyOnceWith();
-    expect(onInitialScreenSettled).toHaveBeenCalledOnce();
-    expect(repositories.acpRepo.createSession).not.toHaveBeenCalled();
+      const agents = within(await screen.findByRole("main"));
+      expect(agents.getByText("Custom", { exact: true })).toBeInTheDocument();
+      expect(agents.queryByText("On-device agent")).toBeNull();
+      await waitFor(() => expect(acknowledge).toHaveBeenCalledExactlyOnceWith());
+      expect(registryFetch).toHaveBeenCalled();
+      expect(onInitialScreenSettled).toHaveBeenCalledOnce();
+      expect(repositories.acpRepo.createSession).not.toHaveBeenCalled();
+    } finally {
+      registryFetch.mockRestore();
+    }
   });
 
   it("clears the remote npx warning while agent settings stays open after installation", async () => {

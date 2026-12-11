@@ -93,6 +93,23 @@ describe("AssistantTerminalView", () => {
     expect(ptyWrites()).toEqual([["writeAssistantTerminal", ["t1", LIVE_PROBE_REPLY]]]);
   });
 
+  it("renders device-code output without accepting input", async () => {
+    const repo = makeRepo("t1", "EXAMPLE-CODE");
+    render(Harness, { props: { repo, terminalId: "t1", readOnly: true } });
+    await waitFor(() =>
+      expect(hostMessageSender).toHaveBeenCalledWith("resizeAssistantTerminal", expect.anything()),
+    );
+    const terminal = vi.mocked(Terminal.prototype.open).mock.contexts.at(-1);
+    if (!(terminal instanceof Terminal)) throw new Error("Expected xterm to be open");
+    await waitFor(() =>
+      expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe("EXAMPLE-CODE"),
+    );
+    expect(terminal.options.cursorInactiveStyle).toBe("none");
+    expect(terminal.options.cursorBlink).toBe(false);
+    terminal.input("x");
+    expect(ptyWrites()).toEqual([]);
+  });
+
   it("answers a startup query once across two views and a remount", async () => {
     const repo = makeRepo("t1", "");
     await repo.resize("previous", 191, 53);

@@ -4,6 +4,7 @@
     AcpConnectorsView,
     AcpHostsView,
     AgentConfigurationSection,
+    DesktopSettingsPane,
     RemoteAgentActions,
     HostedAgentSettings,
     AcpDesktopSplitsPane,
@@ -33,7 +34,7 @@
     type RemotePaneTarget,
     extractErrorMessage,
   } from "@camber/features/acp";
-  import { onDestroy, onMount, untrack, type Component } from "svelte";
+  import { onDestroy, onMount, tick, untrack, type Component } from "svelte";
 
   import ACPAgentUpdateBanner from "./AgentUpdateBanner.svelte";
   import AssistantConfigErrorBanner from "./AssistantConfigErrorBanner.svelte";
@@ -111,6 +112,14 @@
       : undefined,
   );
   $effect(() => federation?.start());
+
+  let hostsView = $state<ReturnType<typeof AcpHostsView>>();
+
+  async function openAddHost() {
+    desktop.showHosts();
+    await tick();
+    hostsView?.openAdding();
+  }
 
   function showAgentsForHost(hostId = "local", fromDraft = false) {
     desktop.showAgents();
@@ -550,14 +559,20 @@
     <main class="h-screen overflow-auto bg-psx-panel">
       <RemoteAgentActions
         agentServer={desktop.remoteSignIn.agentServer}
-        disabled={false}
         onSignedIn={desktop.remoteSignIn.complete}
         reportSize={desktop.remoteSignIn.reportHeight}
       />
     </main>
   {:else if desktop.isRemoteAgentSettings}
-    <main class="h-screen overflow-auto bg-psx-panel">
-      <div class="settings-section-stack"><AgentConfigurationSection remoteAgentSettings /></div>
+    <main class="remote-agent-settings flex h-screen flex-col">
+      <DesktopSettingsPane>
+        <div class="settings-section-stack">
+          <AgentConfigurationSection
+            remoteAgentSettings
+            onHostLoaded={desktop.remoteAgentSettingsLoaded}
+          />
+        </div>
+      </DesktopSettingsPane>
     </main>
   {:else if (isSettingsView(desktop.view) || desktop.view === "connectors") && !desktop.isDesktop}
     <div class="h-screen min-w-0 bg-psx-panel">
@@ -645,6 +660,7 @@
         <HostedAgentSettings
           {federation}
           hostId={agentSettingsHost}
+          onAddHost={openAddHost}
           onHostChange={(id) => showAgentsForHost(id, returnToDraft)}
           onReturnToDraft={returnToDraft ? desktop.showChat : undefined}
         />
@@ -666,6 +682,7 @@
         />
       {:else if desktop.view === "hosts" && desktop.isDesktop && remoteHosts}
         <AcpHostsView
+          bind:this={hostsView}
           api={remoteHosts}
           catalogs={federation?.catalogs}
           onRetryConnection={(id) => federation?.refreshCatalog(id, { force: true })}
@@ -733,6 +750,7 @@
               onNewConversation={desktop.handleNewConversation}
               workspaceComposer={federation && {
                 federation,
+                onAddHost: openAddHost,
                 submitLocal: desktop.submitWorkspacePrompt,
               }}
               onAddProject={desktop.handleAddProject}

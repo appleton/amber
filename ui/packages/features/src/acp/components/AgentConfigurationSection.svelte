@@ -33,9 +33,17 @@
   import ConfirmationDialog from "./ui/ConfirmationDialog.svelte";
   import CopyToClipboard from "./ui/CopyToClipboard.svelte";
   import Tooltip from "./ui/Tooltip.svelte";
-  import RemoteAgentActions from "./settings/RemoteAgentActions.svelte";
 
-  let { remoteAgentSettings = false }: { remoteAgentSettings?: boolean } = $props();
+  let {
+    remoteAgentSettings = false,
+    pendingHostAgents,
+    onHostLoaded,
+  }: {
+    remoteAgentSettings?: boolean;
+    /** Cached installed IDs for the destination while its settings connection opens. */
+    pendingHostAgents?: string[];
+    onHostLoaded?: (error?: string) => Promise<void>;
+  } = $props();
 
   const ACP_PROTOCOL_URL = "https://agentclientprotocol.com";
   const CUSTOM_AGENT_CONFIGURATION_URL =
@@ -72,14 +80,18 @@
     };
   }
 
-  let configuredAgentServers = $derived($appState.userSettings.acpAgentServers ?? {});
+  let configuredAgentServers = $derived(
+    pendingHostAgents ? {} : ($appState.userSettings.acpAgentServers ?? {}),
+  );
   let visibleAgentServers = $derived(
     remoteAgentSettings ? configuredAgentServers : (savedAgentServers ?? configuredAgentServers),
   );
   let resolvedAgentServers = $derived(resolveAgentServers(visibleAgentServers));
-  let configuredRegistryIds = $derived(new Set(Object.keys(resolvedAgentServers)));
+  let configuredRegistryIds = $derived(
+    new Set(pendingHostAgents ?? Object.keys(resolvedAgentServers)),
+  );
   let customAgentServerNames = $derived(
-    Object.keys(resolvedAgentServers)
+    (pendingHostAgents ?? Object.keys(resolvedAgentServers))
       .filter((name) => !registry.getAgent(name))
       .sort((left, right) => left.localeCompare(right)),
   );
@@ -96,8 +108,10 @@
       configurableRegistryAgents.filter((agent) => registryAgentCategory(agent) === "third-party"),
     ),
   );
-  let isBusy = $derived(busyAgentId != null || agentUpdates.busyAgentServer != null);
-  let visibleSaveError = $derived(saveError ?? agentUpdates.error);
+  let isBusy = $derived(
+    !!pendingHostAgents || busyAgentId != null || agentUpdates.busyAgentServer != null,
+  );
+  let visibleSaveError = $derived(pendingHostAgents ? null : (saveError ?? agentUpdates.error));
 
   let searchQuery = $state("");
   let normalizedQuery = $derived(searchQuery.trim().toLowerCase());
@@ -147,8 +161,16 @@
   }
 
   onMount(() => {
+    if (pendingHostAgents) {
+      void registry.load();
+      return;
+    }
     void loadAgentRuntimes();
     void Promise.allSettled([registry.load(), agentServers.refresh()]).then(() => {
+      if (onHostLoaded) {
+        const error = isFailure(agentServers.state) ? agentServers.state.error.message : undefined;
+        void (error ? onHostLoaded(error) : onHostLoaded()).catch(console.error);
+      }
       agentUpdates.refresh();
       // So installed versions show for agents that are not currently connected.
       for (const name of Object.keys(resolvedAgentServers)) {
@@ -253,10 +275,11 @@
   }
 
   function agentNeedsUpdate(agent: ACPRegistryAgent): boolean {
-    return agentUpdates.hasUpdate(agent.id);
+    return !pendingHostAgents && agentUpdates.hasUpdate(agent.id);
   }
 
   function agentCurrentVersionLabel(agent: ACPRegistryAgent): string {
+    if (pendingHostAgents) return formatAgentVersion(agent.version);
     const update = agentUpdates.updateFor(agent.id);
     if (update?.kind === "install") return "Not installed";
     // Prefer the version the agent itself reported (cached from its last
@@ -268,6 +291,7 @@
   }
 
   function agentNextVersionLabel(agent: ACPRegistryAgent): string | null {
+    if (pendingHostAgents) return null;
     const update = agentUpdates.updateFor(agent.id);
     if (!update) return null;
     return formatAgentVersion(update.agent.version);
@@ -521,7 +545,9 @@
   {@const needsUpdate = agentNeedsUpdate(agent)}
   {@const updateOnHost =
     remoteAgentSettings && agentUpdates.updateFor(agent.id)?.kind !== "restart"}
-  {@const progress = agentUpdates.progressFor(agent.id) ?? installProgress(agent)}
+  {@const progress = pendingHostAgents
+    ? null
+    : (agentUpdates.progressFor(agent.id) ?? installProgress(agent))}
   {@const releaseUrl = registryAgentReleaseUrl(agent)}
   {@const iconBrandClass = agentPickerIconProps(registry, agent.id).class}
   {@const requirements = registryAgentRequirements(agent)}
@@ -639,11 +665,8 @@
         {runtimeWarning}
       </p>
     {/if}
-    {#if remoteAgentSettings && enabled}
-      {#if needsUpdate && updateOnHost}
-        <p class="text-psx-foreground-secondary mt-2 text-xs">Update this agent on the host.</p>
-      {/if}
-      <RemoteAgentActions agentServer={agent.id} disabled={isBusy} />
+    {#if enabled && needsUpdate && updateOnHost}
+      <p class="text-psx-foreground-secondary mt-2 text-xs">Update this agent on the host.</p>
     {/if}
   </article>
 {/snippet}
@@ -668,7 +691,9 @@
     <div class="agent-catalog-grid agent-catalog-grid-fill">
       {#each customAgentServerNames as name (name)}
         {@const command = customCommandLabel(name)}
-        {@const installedVersion = acp.agents.installedVersionFor(name)}
+        {@const installedVersion = pendingHostAgents
+          ? undefined
+          : acp.agents.installedVersionFor(name)}
         <article
           class={`${catalogCardClass} agent-card flex min-w-0 cursor-default flex-col rounded-xl p-4`}
         >
@@ -725,9 +750,6 @@
             </div>
           {/if}
           {@render likelyRequirements(["configured command and any credentials it needs"])}
-          {#if remoteAgentSettings}
-            <RemoteAgentActions agentServer={name} disabled={isBusy} />
-          {/if}
         </article>
       {/each}
       {#if !remoteAgentSettings}

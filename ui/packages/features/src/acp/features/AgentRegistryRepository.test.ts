@@ -74,7 +74,9 @@ describe("AcpAgentRegistryRepository", () => {
     );
     const repo = new AcpAgentRegistryRepository("https://example.com/registry.json");
 
-    await repo.load(vi.fn(async () => Promise.reject(new Error("offline"))));
+    const refresh = repo.load(vi.fn(async () => Promise.reject(new Error("offline"))));
+    expect(repo.agents.map((agent) => agent.id)).toEqual(["gemini"]);
+    await refresh;
 
     expect(repo.agents.map((agent) => agent.id)).toEqual(["gemini"]);
   });

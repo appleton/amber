@@ -540,7 +540,10 @@ pub async fn open_remote_pane(
         client.check_unauthenticated().await?;
     }
     let dev_url = app.config().build.dev_url.clone();
+    let settings_catalog =
+        matches!(&target, PaneTarget::AgentSettings(settings) if settings.sign_in_agent.is_none());
     let builder = WebviewBuilder::new(&label, WebviewUrl::App("index.html".into()))
+        .transparent(settings_catalog)
         .on_navigation(move |url| crate::navigation::is_allowed_navigation(url, dev_url.as_ref()))
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
     #[cfg(target_os = "macos")]

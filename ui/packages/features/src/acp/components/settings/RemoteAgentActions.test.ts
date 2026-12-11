@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { appState } from "../../hostAdapter";
 import RemoteAgentActions from "./RemoteAgentActions.svelte";
 
-const { agents, agentServers, terminals } = vi.hoisted(() => ({
+const { agents, terminals } = vi.hoisted(() => ({
   agents: {
     authRequiredForAgent: vi.fn(),
     authMethodsForAgent: vi.fn(),
@@ -13,7 +13,6 @@ const { agents, agentServers, terminals } = vi.hoisted(() => ({
     nonSessionErrorFor: vi.fn(),
     refreshCachedConfig: vi.fn(),
   },
-  agentServers: { setPinnedDefaultAgentServer: vi.fn() },
   terminals: { createTab: vi.fn(), deleteTab: vi.fn() },
 }));
 
@@ -22,9 +21,6 @@ vi.mock("../../features/AgentRegistryRepository.svelte", () => ({
 }));
 vi.mock("../../features/SessionRepository.svelte", () => ({
   getACPSessionRepo: () => ({ agents }),
-}));
-vi.mock("../../features/AgentServersRepository.svelte", () => ({
-  getACPAgentServersRepo: () => agentServers,
 }));
 vi.mock("../../features/AssistantTerminalRepository.svelte", () => ({
   getCurrentAssistantTerminalRepo: () => terminals,
@@ -35,13 +31,24 @@ const initialState = get(appState);
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   appState.set({ ...initialState, homeDirectory: "/home/helper" });
   agents.authRequiredForAgent.mockReturnValue(true);
   agents.authMethodsForAgent.mockReturnValue([]);
   terminals.createTab.mockResolvedValue({ id: "private-login" });
 });
 
-afterEach(() => appState.set(initialState));
+afterEach(() => {
+  appState.set(initialState);
+  vi.unstubAllGlobals();
+});
 
 it("opens and verifies a private login using the bound host and configured agent name", async () => {
   agents.authMethodsForAgent.mockReturnValue([
@@ -52,13 +59,9 @@ it("opens and verifies a private login using the bound host and configured agent
       command: "provider-controlled-command",
     },
   ]);
-  agents.refreshCachedConfig.mockImplementation(async () => {
-    agents.authRequiredForAgent.mockReturnValue(false);
-    agents.isAgentConfigFresh.mockReturnValue(true);
-  });
-  render(RemoteAgentActions, { agentServer: "claude-acp", disabled: false });
+  render(RemoteAgentActions, { agentServer: "claude-acp", onSignedIn: vi.fn() });
 
-  await fireEvent.click(screen.getByRole("button", { name: "Sign in to Claude" }));
+  await fireEvent.click(await screen.findByRole("button", { name: "Sign in to Claude" }));
   expect(terminals.createTab).toHaveBeenCalledExactlyOnceWith(
     "/home/helper",
     "claude-acp",
@@ -66,14 +69,16 @@ it("opens and verifies a private login using the bound host and configured agent
     "agentLogin",
   );
 
+  agents.authRequiredForAgent.mockReturnValue(false);
+  agents.isAgentConfigFresh.mockReturnValue(true);
   await fireEvent.click(await screen.findByRole("button", { name: "I'm logged in" }));
-  expect(agents.refreshCachedConfig).toHaveBeenCalledExactlyOnceWith("claude-acp", "/home/helper", {
+  expect(agents.refreshCachedConfig).toHaveBeenLastCalledWith("claude-acp", "/home/helper", {
     fresh: true,
   });
   await waitFor(() => expect(terminals.deleteTab).toHaveBeenCalledWith("private-login"));
 });
 
-it("offers the host default without launching an unrecognized provider sign-in", async () => {
+it("offers manual verification for an unrecognized provider sign-in", async () => {
   agents.authMethodsForAgent.mockReturnValue([
     {
       id: "generic-browser-login",
@@ -82,14 +87,14 @@ it("offers the host default without launching an unrecognized provider sign-in",
       command: "provider-controlled-command",
     },
   ]);
-  render(RemoteAgentActions, { agentServer: "custom-provider", disabled: false });
+  render(RemoteAgentActions, { agentServer: "custom-provider", onSignedIn: vi.fn() });
 
-  expect(screen.getByText(/Complete this provider’s sign-in on the host/)).toBeInTheDocument();
+  expect(
+    await screen.findByText(/Complete this provider’s sign-in on the host/),
+  ).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Sign in to Claude" })).toBeNull();
-  await fireEvent.click(screen.getByRole("button", { name: "Make default" }));
-  expect(agentServers.setPinnedDefaultAgentServer).toHaveBeenCalledExactlyOnceWith(
-    "custom-provider",
-  );
+  await fireEvent.click(screen.getByRole("button", { name: "Check sign-in" }));
+  expect(agents.refreshCachedConfig).toHaveBeenCalledTimes(2);
   expect(terminals.createTab).not.toHaveBeenCalled();
 });
 
@@ -98,9 +103,10 @@ it("acknowledges the composer only after the selected host verifies the complete
   agents.authMethodsForAgent.mockReturnValue([
     { id: "camber-codex-device", name: "Sign in with device code", type: "terminal" },
   ]);
-  render(RemoteAgentActions, { agentServer: "codex-acp", disabled: false, onSignedIn: complete });
+  render(RemoteAgentActions, { agentServer: "codex-acp", onSignedIn: complete });
   const signIn = await screen.findByRole("button", { name: "Sign in with device code" });
   await waitFor(() => expect(signIn).toBeEnabled());
+  expect(screen.queryByRole("heading")).toBeNull();
   await fireEvent.click(signIn);
   expect(terminals.createTab).toHaveBeenCalledExactlyOnceWith(
     "/home/helper",
@@ -109,6 +115,7 @@ it("acknowledges the composer only after the selected host verifies the complete
     "agentLogin",
   );
   const confirm = await screen.findByRole("button", { name: "I'm logged in" });
+  expect(screen.getByRole("heading").parentElement?.parentElement).toContainElement(confirm);
   await fireEvent.click(confirm);
   expect(complete).not.toHaveBeenCalled();
   expect(terminals.deleteTab).not.toHaveBeenCalled();

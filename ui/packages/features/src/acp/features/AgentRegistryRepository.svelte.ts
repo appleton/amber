@@ -1,4 +1,4 @@
-import { fromPromise, isSuccess, loading, type AsyncState } from "@camber/lib/async-state";
+import { fromPromise, isSuccess, loading, success, type AsyncState } from "@camber/lib/async-state";
 import { toError } from "@camber/lib/errors";
 import { createContext } from "svelte";
 import {
@@ -25,6 +25,10 @@ export class AcpAgentRegistryRepository {
 
   load(fetcher: typeof fetch = fetch): Promise<AsyncState<ACPRegistryAgent[]>> {
     if (this.inFlight) return this.inFlight;
+    if (!isSuccess(this.state)) {
+      const cached = readCachedRegistry();
+      if (Array.isArray(cached?.agents)) this.state = success(sortRegistryAgents(cached.agents));
+    }
     const previous = this.state;
     this.inFlight = fromPromise(
       async () => {

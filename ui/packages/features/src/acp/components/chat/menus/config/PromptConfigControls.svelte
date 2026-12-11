@@ -1514,7 +1514,7 @@
            around it, aligns the two without disturbing that icon/chevron —
            items-baseline on the outer row instead would size the row to fit
            the text's baseline and throw off every icon centered against it. -->
-      <span class="flex min-w-0 items-baseline gap-1">
+      <span class="flex min-w-0 items-baseline gap-1" class:self-baseline={emptyStateDesktop}>
         {#if model}
           <span
             class={[

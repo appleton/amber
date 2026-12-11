@@ -49,6 +49,7 @@
 </script>
 
 <AuthRequiredPanel
+  layout={expanded && !error ? "frame" : "card"}
   {agentServer}
   agent={registry.getAgent(agentServer) ?? null}
   iconClass={agentPickerIconProps(registry, agentServer).class || "text-psx-icon"}
@@ -65,7 +66,7 @@
           Getting sign-in options…
         </span>
       {/if}
-      <!-- Native bounds follow this element. Only the actions paint over the composer. -->
+      <!-- Keep this anchor mounted as the native view grows from the buttons to the full sign-in content. -->
       <div
         class={height && !error ? "max-h-[35vh] w-full" : "absolute bottom-[100dvh] h-px w-40"}
         style:height={height && !error ? `${height}px` : undefined}

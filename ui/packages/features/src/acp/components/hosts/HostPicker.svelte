@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { createDropdownMenu, melt } from "@melt-ui/svelte";
   import Icon from "@camber/components/icon";
   import { appState } from "../../hostAdapter";
@@ -27,6 +28,7 @@
     missingLabel?: string;
     compact?: boolean;
     disabled?: boolean;
+    onAddHost: () => void;
     onchange: (id: string) => void;
   }
   interface Choice {
@@ -44,6 +46,7 @@
     missingLabel = "Unavailable host",
     compact = false,
     disabled = false,
+    onAddHost,
     onchange,
   }: Props = $props();
   const choices = $derived.by(() => {
@@ -57,9 +60,10 @@
         id: catalog.host.id,
         label: catalog.online
           ? catalog.host.name
-          : `${catalog.host.name} (${compact ? status : status.toLowerCase()})`,
+          : `${catalog.host.name} (${status.toLowerCase()})`,
         icon,
         color,
+        unavailable: !catalog.online,
       });
     }
     if (!items.some((item) => item.id === value)) {
@@ -74,6 +78,18 @@
     return items;
   });
   const selected = $derived(choices.find((item) => item.id === value)!);
+  $effect.pre(() => {
+    const current = catalogs.find(({ host }) => host.id === value);
+    if (
+      !disabled &&
+      current &&
+      !current.online &&
+      current.status !== "checking" &&
+      current.status !== "authorizing"
+    ) {
+      untrack(() => onchange(LOCAL_WORKSPACE_HOST));
+    }
+  });
   const native = $derived(supportsNativeMenus($appState.environment));
   const {
     elements: { trigger, menu, item },
@@ -81,13 +97,13 @@
   } = createDropdownMenu({ positioning: { placement: "bottom-start" }, forceVisible: true });
   let nativeOpen = $state(false);
 
+  const ADD_HOST = "action:add-host";
+
   function choose(id: string) {
     $open = false;
-    if (
-      !disabled &&
-      id !== value &&
-      choices.some((choice) => choice.id === id && !choice.unavailable)
-    )
+    if (disabled) return;
+    if (id === ADD_HOST) onAddHost();
+    else if (id !== value && choices.some((choice) => choice.id === id && !choice.unavailable))
       onchange(id);
   }
 
@@ -113,6 +129,10 @@
           }),
         ),
       );
+      rows.push(
+        { kind: "separator" },
+        { kind: "action", id: ADD_HOST, label: "Add host…", icon: "plus" },
+      );
       const id = await presentNativeMenu(
         rows,
         { x: rect.left, y: rect.bottom + 4 },
@@ -134,7 +154,7 @@
 
 {#snippet triggerContent()}
   <HostAppIcon icon={selected.icon} color={selected.color} size={compact ? 14 : 16} />
-  <span class="truncate">{selected.label}</span>
+  <span class="truncate" class:self-baseline={!compact}>{selected.label}</span>
   <Icon name="chevron" size={12} class="shrink-0 opacity-60" aria-hidden="true" />
 {/snippet}
 
@@ -176,6 +196,7 @@
             type="button"
             use:melt={$item}
             disabled={choice.unavailable}
+            data-disabled={choice.unavailable ? "" : undefined}
             class="text-psx-foreground-primary data-[highlighted]:bg-psx-menu-hover-background flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm disabled:opacity-50"
             onclick={() => choose(choice.id)}
           >
@@ -184,6 +205,16 @@
             {#if choice.id === value}<Icon name="checkmark" size={12} aria-hidden="true" />{/if}
           </button>
         {/each}
+        <div class="menu-separator"></div>
+        <button
+          type="button"
+          use:melt={$item}
+          class="text-psx-foreground-primary data-[highlighted]:bg-psx-menu-hover-background flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm"
+          onclick={() => choose(ADD_HOST)}
+        >
+          <Icon name="plus" size={16} aria-hidden="true" />
+          Add host…
+        </button>
       </div>
     {/if}
   {/if}

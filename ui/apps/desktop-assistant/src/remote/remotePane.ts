@@ -6,11 +6,21 @@ import { setRemoteWorkspaceOpener } from "./workspacePromptSurface";
 export async function takeRemoteWorkspaceTarget() {
   const target = await invoke<RemotePaneTarget | null>("take_remote_workspace_target");
   if (!target) return null;
+  const isSettingsCatalog = target.agentSettings && !target.signInAgent;
+  if (isSettingsCatalog) document.documentElement.dataset.preparingAgentCatalog = "";
   return {
     ...target,
     reportSignInHeight: (height: number, expanded: boolean) =>
       invoke<void>("report_remote_sign_in_height", { height, expanded }),
-    acknowledge: (error?: string) => invoke<void>("ack_remote_workspace_target", { error }),
+    acknowledge: async (error?: string) => {
+      if (!error && isSettingsCatalog && document.getElementById("desktop-startup-frame")) {
+        await new Promise<void>((resolve) =>
+          window.addEventListener("camber:startup-revealed", () => resolve(), { once: true }),
+        );
+      }
+      await invoke<void>("ack_remote_workspace_target", { error });
+      if (isSettingsCatalog) delete document.documentElement.dataset.preparingAgentCatalog;
+    },
   };
 }
 
@@ -64,9 +74,12 @@ export function installRemotePane() {
       if (closed) throw new Error("Remote navigation cancelled.");
       const pane = anchor ?? document.querySelector<HTMLElement>("[data-remote-conversation-pane]");
       if (!pane?.isConnected) throw new Error("The remote pane is unavailable.");
+      // Keep the native startup surface outside the window until its catalog can take
+      // over from the disabled cards at the same viewport size.
+      let preparingCatalog = !!target.agentSettings && !target.signInAgent;
       const measure = () => {
         const { x, y, width, height } = pane.getBoundingClientRect();
-        return { x, y, width, height };
+        return { x, y: preparingCatalog ? -height - 1 : y, width, height };
       };
       let bounds = measure();
       const updateBounds = () => {
@@ -111,6 +124,13 @@ export function installRemotePane() {
           });
       });
       await Promise.all([created, accepted]);
+      if (preparingCatalog && !closed) {
+        preparingCatalog = false;
+        bounds = measure();
+        await enqueue(async () => {
+          if (!closed) await invoke("set_remote_pane_bounds", { ...address, bounds });
+        });
+      }
     } catch (error) {
       if (!closed) window.dispatchEvent(new Event("camber:hide-remote-pane"));
       throw error instanceof Error ? error : new Error(String(error));

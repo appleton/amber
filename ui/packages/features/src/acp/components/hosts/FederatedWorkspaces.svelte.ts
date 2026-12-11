@@ -34,6 +34,7 @@ function isKeychainUnavailable(cause: unknown): boolean {
 const REFRESH_INTERVAL_MS = 30_000;
 
 export interface FederatedComposer {
+  onAddHost: () => void;
   federation: FederatedWorkspaces;
   submitLocal: (
     path: string,

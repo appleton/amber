@@ -2173,7 +2173,7 @@
                 />
               {:else if isDesktop && (!noConfiguredAgents || showWorkspacePickers)}
                 <div
-                  class="mx-auto flex w-fit min-w-0 max-w-full flex-row flex-wrap items-center justify-center gap-[3px] py-2"
+                  class="mx-auto flex w-fit min-w-0 max-w-full flex-row flex-wrap items-baseline justify-center gap-[3px] py-2"
                   data-testid="empty-state-container"
                 >
                   <span class="text-psx-foreground-secondary shrink-0 text-xl leading-tight">
@@ -2181,7 +2181,7 @@
                       ? "Start a new conversation in"
                       : "Start a new conversation"}
                   </span>
-                  {#if showWorkspacePickers && federation && draftId}
+                  {#if showWorkspacePickers && workspaceComposer && federation && draftId}
                     {#key draftId}
                       {@const id = draftId}
                       <FederatedConversationPickers
@@ -2192,6 +2192,7 @@
                         isChat={chatSession.isChat || (!!unboundDraftId && showLaunchChatActions)}
                         initialTarget={federation.draftTargets.get(id)}
                         {onAddProject}
+                        onAddHost={workspaceComposer.onAddHost}
                         onLocalProject={(path) => chatSession.selectPendingProject(path)}
                         onLocalChat={() => chatSession.selectPendingChat()}
                         onPendingTarget={(target) => {
@@ -2203,7 +2204,7 @@
                       />
                     {/key}
                   {:else if showHeaderProjectSelector}
-                    <div class="flex min-w-0 translate-y-px">
+                    <div class="flex min-w-0">
                       <AcpEmptyStateProjectSelector
                         emptyStateDesktop
                         onAddProject={() => onAddProject()}

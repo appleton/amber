@@ -7,7 +7,7 @@
   import RegistryAgentIcon from "./RegistryAgentIcon.svelte";
 
   interface Props {
-    actionsOnly?: boolean;
+    layout?: "card" | "actions" | "header" | "frame";
     actionSlot?: Snippet;
     agentServer: string;
     agent: ACPRegistryAgent | null;
@@ -31,7 +31,7 @@
   }
 
   let {
-    actionsOnly = false,
+    layout = "card",
     actionSlot,
     agentServer,
     agent,
@@ -125,28 +125,31 @@
   {/if}
 {/snippet}
 
-{#if actionsOnly}
+{#if layout === "actions"}
   {@render actions()}
 {:else}
   <section
-    class="border-psx-border bg-psx-panel rounded-[8px] border p-4"
-    aria-labelledby="acp-auth-required-title"
+    class={layout === "header"
+      ? undefined
+      : "border-psx-border bg-psx-panel rounded-[8px] border p-4"}
+    aria-labelledby={layout === "frame" ? undefined : "acp-auth-required-title"}
   >
     <div class="flex items-start gap-3" class:flex-wrap={!!actionSlot}>
-      <div
-        class="bg-psx-panel shadow-xs flex size-8 shrink-0 items-center justify-center rounded-lg outline outline-1 outline-black/5 dark:outline-white/20"
-      >
-        <RegistryAgentIcon {iconUrl} fallback="sparkles" size={18} class={iconClass} />
-      </div>
-      <div class="min-w-0 flex-1">
-        <h2
-          id="acp-auth-required-title"
-          class="text-psx-foreground-primary flex min-h-8 items-center text-sm"
+      {#if layout !== "frame"}
+        <div
+          class="bg-psx-panel shadow-xs flex size-8 shrink-0 items-center justify-center rounded-lg outline outline-1 outline-black/5 dark:outline-white/20"
         >
-          {agentName} requires authentication before it can start a session.
-        </h2>
-      </div>
-
+          <RegistryAgentIcon {iconUrl} fallback="sparkles" size={18} class={iconClass} />
+        </div>
+        <div class="min-w-0 flex-1">
+          <h2
+            id="acp-auth-required-title"
+            class="text-psx-foreground-primary flex min-h-8 items-center text-sm"
+          >
+            {agentName} requires authentication before it can start a session.
+          </h2>
+        </div>
+      {/if}
       {#if actionSlot}
         {@render actionSlot()}
       {:else}

@@ -2814,7 +2814,7 @@ EOF
 
     const emptyStateHeader = screen.getByTestId("empty-state-container");
     expect(emptyStateHeader).toHaveClass(
-      "items-center",
+      "items-baseline",
       "justify-center",
       "gap-[3px]",
       "flex-wrap",
@@ -2833,7 +2833,6 @@ EOF
     const compositePickerOffset = compositePicker.parentElement?.parentElement;
     expect(projectPicker.parentElement).toHaveClass("desktop-empty-state-control-wrap");
     expect(compositePicker.parentElement).toHaveClass("desktop-empty-state-control-wrap");
-    expect(projectPickerOffset).toHaveClass("translate-y-px");
     expect(projectPickerOffset?.nextElementSibling).toBe(usingLabel);
     expect(usingLabel.nextElementSibling).toBe(compositePickerOffset);
     // The desktop empty state renders pill triggers without the dotted
@@ -3466,7 +3465,7 @@ function federatedChatFixture() {
     onShowAgentSettings: vi.fn(),
     sessionRepo: makeSessionRepo({ agents: { agentServerNames: [] } }),
     conversationRepo: makeConversationRepo(),
-    workspaceComposer: { federation, submitLocal: vi.fn() },
+    workspaceComposer: { federation, onAddHost: vi.fn(), submitLocal: vi.fn() },
   };
   return { props, api, federation };
 }

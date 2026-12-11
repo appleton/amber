@@ -16,6 +16,7 @@
 
   interface Props {
     federation: FederatedWorkspaces;
+    onAddHost: () => void;
     draftId?: string;
     disabled?: boolean;
     cwd: string;
@@ -36,6 +37,7 @@
     isChat,
     initialTarget,
     onAddProject,
+    onAddHost,
     onLocalProject,
     onLocalChat,
     onPendingTarget,
@@ -200,14 +202,15 @@
 
   function chooseHost(destination: string) {
     const currentLocal = destination === LOCAL && group && groupFor(draftWorkspace) === group;
+    const nextWorkspace = currentLocal
+      ? draftWorkspace
+      : ((group && mainChoice(group, destination)) ?? selected);
     select(
-      destination === LOCAL && !selected
+      destination === LOCAL && (!nextWorkspace || (!hostOnline && nextWorkspace.host.id !== LOCAL))
         ? undefined
         : {
             hostId: destination,
-            workspace: currentLocal
-              ? draftWorkspace
-              : ((group && mainChoice(group, destination)) ?? selected),
+            workspace: nextWorkspace,
           },
     );
   }
@@ -295,17 +298,20 @@
   }
 </script>
 
-<span class="text-psx-foreground-secondary shrink-0 text-xl leading-tight">on</span>
-<HostPicker
-  catalogs={federation.catalogs}
-  value={hostId}
-  label="Host"
-  missingLabel={`${selected?.host.id === hostId ? selected.host.name : "Host"} (unavailable)`}
-  {disabled}
-  onchange={chooseHost}
-/>
+{#if federation.catalogs.length > 0 || hostId !== LOCAL}
+  <span class="text-psx-foreground-secondary shrink-0 text-xl leading-tight">on</span>
+  <HostPicker
+    catalogs={federation.catalogs}
+    value={hostId}
+    label="Host"
+    missingLabel={`${selected?.host.id === hostId ? selected.host.name : "Host"} (unavailable)`}
+    {disabled}
+    {onAddHost}
+    onchange={chooseHost}
+  />
+{/if}
 <span class="text-psx-foreground-secondary shrink-0 text-xl leading-tight">in</span>
-<div class="flex min-w-0 translate-y-px" inert={disabled}>
+<div class="flex min-w-0" inert={disabled}>
   <EmptyStateProjectSelector
     emptyStateDesktop
     onAddProject={hostId === LOCAL ? onAddProject : undefined}

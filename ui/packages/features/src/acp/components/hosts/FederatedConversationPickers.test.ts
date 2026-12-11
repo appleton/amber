@@ -109,6 +109,7 @@ function fixture(
     onLocalProject,
     onLocalChat,
     onAddProject,
+    onAddHost: vi.fn(),
   };
   return {
     ...render(Harness, { props }),
@@ -159,7 +160,8 @@ it("starts in the draft worktree and delegates local choices without routing a p
     onUnavailable,
     api,
   } = fixture([]);
-  expect(hostPicker()).toHaveTextContent("This Mac");
+  expect(screen.queryByText("on")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Host: / })).toBeNull();
   expect(projectPicker()).toHaveTextContent("Inline");
   expect(onPendingTarget).toHaveBeenCalledExactlyOnceWith(null);
   expect(onUnavailable).toHaveBeenLastCalledWith(false);
@@ -278,7 +280,7 @@ it("round-trips a cross-host selection while awaiting an available main checkout
   expect(restored.onUnavailable).toHaveBeenLastCalledWith(false);
 });
 
-it("keeps a saved remote worktree pinned through offline, replaced, and missing catalogs", async () => {
+it("falls back to This Mac when the saved destination is offline", async () => {
   const { unmount, onPendingTarget } = fixture([catalog("remote", [remoteMain, remoteTree])]);
   await chooseHost("remote");
   await chooseProject("Catalog");
@@ -287,23 +289,29 @@ it("keeps a saved remote worktree pinned through offline, replaced, and missing 
 
   const offline = catalog("remote", [remoteMain, remoteTree], false);
   const restored = fixture([offline], { initialTarget: saved! });
-  expect(hostPicker()).toHaveTextContent("remote (offline)");
-  expect(projectPicker()).toHaveTextContent("Catalog");
-  expect(restored.onPendingTarget).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      hostId: "remote",
-      workspace: expect.objectContaining({ project: remoteTree }),
-    }),
-  );
-  expect(restored.onUnavailable).toHaveBeenLastCalledWith(true);
+  expect(hostPicker()).toHaveTextContent("This Mac");
+  expect(projectPicker()).toHaveTextContent("Inline");
+  expect(restored.onUnavailable).toHaveBeenLastCalledWith(false);
+  expect(restored.onPendingTarget).toHaveBeenLastCalledWith(null);
+  await fireEvent.click(hostPicker());
+  expect(screen.getByRole("menuitem", { name: "remote (offline)" })).toBeDisabled();
+  restored.federation.catalogs = [catalog("remote", [remoteMain, remoteTree])];
+  await tick();
+  expect(hostPicker()).toHaveTextContent("This Mac");
+  expect(screen.getByRole("menuitem", { name: "remote" })).toBeEnabled();
+});
 
-  await waitFor(() => expect(restored.federation.catalogs[0]?.online).toBe(false));
+it("keeps a selected remote worktree pinned through replaced and missing catalogs", async () => {
+  const restored = fixture([catalog("remote", [remoteMain, remoteTree])]);
+  await chooseHost("remote");
+  await chooseProject("Catalog");
+  restored.onPendingTarget.mockClear();
   const replacementTree = { ...remoteTree, workspaceId: "replacement" };
   restored.federation.catalogs = [catalog("remote", [remoteMain, replacementTree])];
   await tick();
   expect(projectPicker()).toHaveTextContent("Catalog (unavailable)");
   expect(restored.onUnavailable).toHaveBeenLastCalledWith(true);
-  expect(restored.onPendingTarget).toHaveBeenCalledTimes(1);
+  expect(restored.onPendingTarget).not.toHaveBeenCalled();
   const menu = await openProjectMenu();
   expect(menu.getByRole("menuitem", { name: "Catalog" })).toBeVisible();
   expect(menu.queryByText("Selected")).toBeNull();
@@ -398,6 +406,13 @@ it("uses the configured icon and color for a host in the menu and on selection",
   expect(hostPicker().querySelector('[data-icon="mac-mini"]')).toHaveStyle("--host-color: #8844cc");
 });
 
+it("offers host setup even when the only remote is offline", async () => {
+  const { onAddHost } = fixture([catalog("builder", [], false)]);
+  await chooseHost("Add host…");
+  expect(onAddHost).toHaveBeenCalledOnce();
+  expect(hostPicker()).toHaveTextContent("This Mac");
+});
+
 it("sends colored host icons to the native menu and applies its selection", async () => {
   const remote = catalog("builder", []);
   remote.host = { ...remote.host, icon: "mac-mini", color: "#8844cc" };
@@ -405,7 +420,7 @@ it("sends colored host icons to the native menu and applies its selection", asyn
     method === "showDesktopContextMenu" ? "builder" : undefined,
   );
   initializeStatefulModule(sender);
-  fixture([remote], { operatingSystem: "darwin" });
+  fixture([remote, catalog("other", [], false)], { operatingSystem: "darwin" });
   await fireEvent.click(hostPicker());
   await waitFor(() => expect(hostPicker()).toHaveTextContent("builder"));
   expect(sender).toHaveBeenCalledWith("showDesktopContextMenu", [
@@ -417,6 +432,9 @@ it("sends colored host icons to the native menu and applies its selection", asyn
           icon: { pngBase64: expect.stringMatching(/^tile:laptop:/) },
         }),
         expect.objectContaining({ label: "builder", icon: { pngBase64: "tile:mac-mini:#8844cc" } }),
+        expect.objectContaining({ label: "other (offline)", enabled: false }),
+        { kind: "separator" },
+        expect.objectContaining({ label: "Add host…", icon: { pngBase64: "glyph:plus" } }),
       ],
     }),
   ]);

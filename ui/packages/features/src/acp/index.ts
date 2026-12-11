@@ -133,6 +133,7 @@ export { default as ProjectSettingsView } from "./components/ProjectSettingsView
 export { default as SessionEventsRenderer } from "./components/SessionEventsRenderer.svelte";
 export { default as DesktopProjectSettingsIndex } from "./components/settings/DesktopProjectSettingsIndex.svelte";
 export { default as DesktopProjectSettingsView } from "./components/settings/DesktopProjectSettingsView.svelte";
+export { default as DesktopSettingsPane } from "./components/settings/DesktopSettingsPane.svelte";
 export { default as RemoteAgentActions } from "./components/settings/RemoteAgentActions.svelte";
 export { default as SettingsSectionCard } from "./components/settings/SettingsSection.svelte";
 export {

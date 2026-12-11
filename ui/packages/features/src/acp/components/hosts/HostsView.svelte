@@ -167,7 +167,7 @@
     baselines.delete(id);
   }
 
-  function openAdding() {
+  export function openAdding() {
     addingIcon = HOST_DEFAULT_ICON;
     addingColor = HOST_DEFAULT_COLOR;
     adding = true;

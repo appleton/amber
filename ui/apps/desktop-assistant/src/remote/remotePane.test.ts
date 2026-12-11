@@ -78,14 +78,23 @@ it("keeps the inline sign-in pane bound to the selected agent until sign-in is v
   await result;
 });
 it("opens Agents settings on the selected host without a workspace target", async () => {
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(new DOMRect(80, 40, 400, 300));
   const result = openRemoteAgentSettings("build-host");
   const { acknowledgement } = await opened();
   expect(invoke).toHaveBeenCalledWith(
     "open_remote_pane",
-    expect.objectContaining({ id: "build-host", target: { agentSettings: true } }),
+    expect.objectContaining({
+      id: "build-host",
+      target: { agentSettings: true },
+      bounds: { x: 80, y: -301, width: 400, height: 300 },
+    }),
   );
   acknowledgement.onmessage(null);
   await result;
+  expect(invoke).toHaveBeenCalledWith(
+    "set_remote_pane_bounds",
+    expect.objectContaining({ bounds: { x: 80, y: 40, width: 400, height: 300 } }),
+  );
 });
 
 it("closes the child and returns the destination error to the source composer", async () => {

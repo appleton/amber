@@ -14,13 +14,14 @@
     terminalId?: string | null;
     class?: string;
     focusToken?: number;
+    readOnly?: boolean;
   }
 
   type TerminalCursorPreference = "block" | "bar" | "underline";
   type XtermCursorStyle = NonNullable<ITerminalOptions["cursorStyle"]>;
   type XtermCursorInactiveStyle = NonNullable<ITerminalOptions["cursorInactiveStyle"]>;
 
-  let { terminalId = null, class: className, focusToken = 0 }: Props = $props();
+  let { terminalId = null, class: className, focusToken = 0, readOnly = false }: Props = $props();
 
   let container = $state<HTMLDivElement | null>(null);
   let term = $state<Terminal | null>(null);
@@ -170,9 +171,10 @@
     if (generation !== renderGeneration || !container || tab?.id !== terminalTab.id) return;
 
     container.replaceChildren();
-    cursorBlink = readVariable("--psx-terminal-cursor-blink") !== "off";
+    cursorBlink = !readOnly && readVariable("--psx-terminal-cursor-blink") !== "off";
     const nextTerm = new Terminal({
       allowTransparency: false,
+      disableStdin: readOnly,
       cursorBlink,
       cursorInactiveStyle,
       cursorStyle,
@@ -189,6 +191,7 @@
     nextTerm.loadAddon(nextFit);
     installTerminalLinks(nextTerm);
     nextTerm.attachCustomKeyEventHandler((event) => {
+      if (readOnly) return true;
       const textNavigationInput = isMac() ? macTerminalTextNavigationInput(event) : undefined;
       if (textNavigationInput !== undefined) {
         // Keep mapped input on the same onData path as ordinary typing so PTY
@@ -297,7 +300,7 @@
   async function applyTerminalStyles() {
     const terminal = term;
     if (!terminal) return;
-    const preferredCursorBlink = readVariable("--psx-terminal-cursor-blink") !== "off";
+    const preferredCursorBlink = !readOnly && readVariable("--psx-terminal-cursor-blink") !== "off";
     if (cursorBlink !== preferredCursorBlink) {
       cursorBlink = preferredCursorBlink;
       terminal.options.cursorBlink = cursorBlink;
@@ -461,6 +464,7 @@
     cursorStyle: XtermCursorStyle;
     cursorInactiveStyle: XtermCursorInactiveStyle;
   } {
+    if (readOnly) return { cursorStyle: "bar", cursorInactiveStyle: "none" };
     const preference = readTerminalCursorPreference();
     if (preference === "bar") return { cursorStyle: "bar", cursorInactiveStyle: "bar" };
     if (preference === "underline") {
@@ -501,7 +505,11 @@
       cursorAccent: readVariable("--psx-terminal-cursor-accent"),
       selectionBackground: readVariable("--psx-terminal-selection-background"),
       selectionForeground: readVariable("--psx-terminal-selection-foreground"),
-      selectionInactiveBackground: readVariable("--psx-terminal-selection-inactive-background"),
+      selectionInactiveBackground: readVariable(
+        readOnly
+          ? "--psx-terminal-selection-background"
+          : "--psx-terminal-selection-inactive-background",
+      ),
       black: readVariable("--psx-terminal-black"),
       red: readVariable("--psx-terminal-red"),
       green: readVariable("--psx-terminal-green"),
@@ -532,7 +540,7 @@
   <!-- Nothing while the terminal id is still pending: the wait is short, and a
        placeholder only reads as a flash of text before the shell paints. -->
   {#if terminalId}
-    <div bind:this={container} class="terminal-xterm"></div>
+    <div bind:this={container} class="terminal-xterm" class:read-only={readOnly}></div>
   {/if}
 </div>
 
@@ -572,6 +580,22 @@
 
   .terminal-xterm :global(.xterm:not(.focus) .xterm-selection div) {
     background-color: var(--psx-terminal-selection-inactive-background) !important;
+  }
+
+  .terminal-xterm.read-only :global(.xterm-cursor-layer) {
+    visibility: hidden;
+  }
+
+  /* The DOM renderer draws its caret on the character cell itself. */
+  .terminal-xterm.read-only :global(.xterm-cursor) {
+    animation: none !important;
+    box-shadow: none !important;
+    outline: 0 !important;
+    border-bottom: 0 !important;
+  }
+
+  .terminal-xterm.read-only :global(.xterm:not(.focus) .xterm-selection div) {
+    background-color: var(--psx-terminal-selection-background) !important;
   }
 
   .terminal-xterm :global(.xterm-viewport) {

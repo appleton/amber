@@ -319,7 +319,8 @@
     --vscode-terminal-background: var(--vscode-editor-background);
     --vscode-terminalCursor-foreground: #005cc5;
     --vscode-terminalCursor-background: #d1d5da;
-    --vscode-terminal-selectionBackground: rgb(3 102 214 / 28%);
+    /* xterm parses translucent colors in hex or comma-separated rgba syntax. */
+    --vscode-terminal-selectionBackground: #0366d647;
     --vscode-terminal-selectionForeground: #24292e;
     --vscode-terminal-ansiBlack: #24292e;
     --vscode-terminal-ansiRed: #d73a49;
@@ -459,7 +460,7 @@
     --vscode-terminal-background: var(--vscode-editor-background);
     --vscode-terminalCursor-foreground: #c8e1ff;
     --vscode-terminalCursor-background: #24292e;
-    --vscode-terminal-selectionBackground: rgb(51 146 255 / 42%);
+    --vscode-terminal-selectionBackground: #3392ff6b;
     --vscode-terminal-selectionForeground: #e1e4e8;
     --vscode-terminal-ansiBlack: #24292e;
     --vscode-terminal-ansiRed: #f14c4c;
@@ -601,6 +602,13 @@ select:not([multiple]) {
 :root.desktop-vibrancy,
 :root.desktop-vibrancy body,
 :root.desktop-vibrancy #app {
+  background: transparent;
+}
+
+/* Embedded agent settings share the backdrop already painted by the host window. */
+:root:has(.remote-agent-settings),
+:root:has(.remote-agent-settings) body,
+:root:has(.remote-agent-settings) #app {
   background: transparent;
 }
 
