@@ -302,11 +302,6 @@ pub fn start_on_setup(app: &mut App) {
     });
 }
 
-pub fn shutdown_from_run_event(app_handle: &AppHandle) {
-    let state = app_handle.state::<HelperState>().inner().clone();
-    async_runtime::block_on(state.shutdown());
-}
-
 #[tauri::command]
 pub async fn helper_jsonrpc(
     app_handle: AppHandle,
@@ -523,10 +518,16 @@ pub(crate) async fn send_helper_request(
 
 #[tauri::command]
 pub async fn restart_helper(app_handle: AppHandle) -> Result<(), HelperJsonRpcError> {
+    let _exit = crate::app_exit::try_lock_lifecycle(&app_handle)
+        .ok_or_else(|| HelperJsonRpcError::transport("Amber is preparing to exit."))?;
+    restart_local_helper(&app_handle).await
+}
+
+pub async fn restart_local_helper(app_handle: &AppHandle) -> Result<(), HelperJsonRpcError> {
     let state = app_handle.state::<HelperState>().inner().clone();
-    append_helper_log(&app_handle, "\n--- restarting amber-helper ---\n");
+    append_helper_log(app_handle, "\n--- restarting amber-helper ---\n");
     state.shutdown().await;
-    start_helper_with_options(&app_handle, state, None).await
+    start_helper(app_handle, state).await
 }
 
 #[tauri::command]
@@ -535,6 +536,8 @@ pub async fn restart_helper_debug(
     port: u16,
     dlv_binary: Option<String>,
 ) -> Result<(), HelperJsonRpcError> {
+    let _exit = crate::app_exit::try_lock_lifecycle(&app_handle)
+        .ok_or_else(|| HelperJsonRpcError::transport("Amber is preparing to exit."))?;
     let state = app_handle.state::<HelperState>().inner().clone();
     append_helper_log(
         &app_handle,
@@ -1295,12 +1298,14 @@ impl HelperProcess {
         // flush session state (PE-2460) — before responding. Killing on a
         // fire-and-forget write would end that cleanup mid-flight on every
         // normal quit.
-        let _ = tokio::time::timeout(
+        let shutdown = tokio::time::timeout(
             HELPER_SHUTDOWN_TIMEOUT,
             self.send_request(Shutdown::METHOD, json!(null)),
         )
         .await;
-        let _ = self.send_notification(Exit::METHOD, json!(null)).await;
+        if matches!(shutdown, Ok(Ok(_))) {
+            let _ = self.send_notification(Exit::METHOD, json!(null)).await;
+        }
         if let Some(child) = self.child.lock().await.take() {
             let _ = child.kill();
         }

@@ -1,22 +1,14 @@
 import { get, writable } from "svelte/store";
 
 import {
-  checkAndStageDesktopUpdate,
+  checkDesktopUpdate,
   desktopBundleReplaced,
+  downloadDesktopUpdate,
   installStagedDesktopUpdate,
   restartDesktop,
+  type DesktopInstallResult,
   type DesktopUpdateInfo,
 } from "./rpc/host";
-
-// The Rust command owns channel selection, update comparison, signature
-// verification, and the download. A single invocation checks once and downloads
-// that exact Update value, so a feed or preference change cannot turn a
-// confirmed version into a different installed version.
-//
-// Downloads are staged, never installed in the background: installing replaces
-// the running .app in place, and a process running from an unlinked bundle is
-// killed by the next native file panel it opens (see bundle_guard.rs). The
-// install happens under the Update button, immediately before the relaunch.
 
 const STARTUP_DELAY_MS = 10_000;
 const PERIODIC_INTERVAL_MS = 24 * 60 * 60_000;
@@ -28,12 +20,12 @@ interface UpdaterHost {
 export type UpdaterStatus =
   | { kind: "idle" }
   | { kind: "checking" }
+  | { kind: "available"; version: string; notes?: string }
   | { kind: "downloading"; progress?: number }
-  | { kind: "downloaded"; version: string; notes?: string; waitingForIdle?: boolean }
-  // Something outside our updater swapped the bundle on disk. There is nothing
-  // to install — only this process is stale — so applying just relaunches.
-  | { kind: "replaced" }
-  | { kind: "error"; message: string };
+  | (({ kind: "downloaded"; version: string; notes?: string } | { kind: "replaced" }) & {
+      waitingForIdle?: boolean;
+      applying?: boolean;
+    });
 
 /**
  * Trim feed release notes down to what users should see: the workflow appends
@@ -57,38 +49,40 @@ function awaitingRestart(status: UpdaterStatus): boolean {
   return status.kind === "downloaded" || status.kind === "replaced";
 }
 
-let inFlightStage: Promise<DesktopUpdateInfo | null> | null = null;
-
-function checkAndStage(): Promise<DesktopUpdateInfo | null> {
-  if (inFlightStage) return inFlightStage;
-  inFlightStage = checkAndStageDesktopUpdate().finally(() => {
-    inFlightStage = null;
-  });
-  return inFlightStage;
+export async function checkForUpdate(): Promise<DesktopUpdateInfo | null> {
+  if (get(updaterStatus).kind !== "idle") return null;
+  const checking = { kind: "checking" } as const;
+  updaterStatus.set(checking);
+  try {
+    const update = await checkDesktopUpdate();
+    if (get(updaterStatus) !== checking) return null;
+    updaterStatus.set(
+      update
+        ? {
+            kind: update.downloaded ? "downloaded" : "available",
+            version: update.version,
+            notes: userFacingUpdateNotes(update.notes),
+          }
+        : { kind: "idle" },
+    );
+    return update;
+  } finally {
+    if (get(updaterStatus) === checking) updaterStatus.set({ kind: "idle" });
+  }
 }
 
-async function stageAvailableUpdate(silent: boolean): Promise<DesktopUpdateInfo | null> {
-  if (awaitingRestart(get(updaterStatus))) return null;
-  updaterStatus.set({ kind: "checking" });
+export async function downloadAvailableUpdate(): Promise<void> {
+  const offer = get(updaterStatus);
+  if (offer.kind !== "available") return;
+  updaterStatus.set({ kind: "downloading" });
   try {
-    const update = await checkAndStage();
-    if (update) {
-      updaterStatus.set({
-        kind: "downloaded",
-        version: update.version,
-        notes: userFacingUpdateNotes(update.notes),
-      });
-    } else {
-      updaterStatus.update((status) => (awaitingRestart(status) ? status : { kind: "idle" }));
-    }
-    return update;
+    // The development preview exercises the click flow without a release feed.
+    if (!import.meta.env.DEV) await downloadDesktopUpdate(offer.version);
+    updaterStatus.update((status) =>
+      status.kind === "downloading" ? { ...offer, kind: "downloaded" } : status,
+    );
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    updaterStatus.update((status) => {
-      if (awaitingRestart(status)) return status;
-      return silent ? { kind: "idle" } : { kind: "error", message };
-    });
-    if (silent) console.debug("update check/download failed", error);
+    updaterStatus.update((status) => (status.kind === "downloading" ? offer : status));
     throw error;
   }
 }
@@ -97,18 +91,16 @@ async function stageAvailableUpdate(silent: boolean): Promise<DesktopUpdateInfo 
  * Install the staged download and restart into it.
  *
  * Installing unlinks the running bundle, so it happens here — at the point of
- * restart — rather than in the background. `installStagedDesktopUpdate` does not
- * return on success; the process restarts. When the bundle was replaced by
- * something else there is nothing to install and we only relaunch.
+ * restart. When the bundle
+ * was replaced by something else, only a restart is needed.
  */
-export async function applyDownloadedUpdate(): Promise<void> {
+export async function applyDownloadedUpdate(): Promise<DesktopInstallResult> {
   // Nothing is ever staged in dev (the Rust command no-ops on unstamped local
   // builds), so the mocked pill below just restarts, as it always has.
   if (get(updaterStatus).kind === "replaced" || import.meta.env.DEV) {
-    await restartDesktop();
-    return;
+    return (await restartDesktop()) ? "restarting" : "cancelled";
   }
-  await installStagedDesktopUpdate();
+  return await installStagedDesktopUpdate();
 }
 
 /**
@@ -125,17 +117,13 @@ export async function refreshBundleReplacedStatus(): Promise<boolean> {
     return false;
   }
   if (replaced) {
-    updaterStatus.update((status) =>
-      status.kind === "downloaded" ? status : { kind: "replaced" },
-    );
+    updaterStatus.update((status) => (awaitingRestart(status) ? status : { kind: "replaced" }));
   }
   return replaced;
 }
 
 /**
- * Silently check and download on startup and daily, and notice a
- * bundle replaced out from under us on the same cadence. Concurrent manual and
- * scheduled checks join the same promise.
+ * Check for an update on startup and daily, and detect external bundle swaps.
  */
 export function startAutoUpdateLoop(): void {
   if (import.meta.env.DEV) return;
@@ -143,9 +131,7 @@ export function startAutoUpdateLoop(): void {
     if (awaitingRestart(get(updaterStatus))) return;
     // A stale process cannot usefully install anything, so this comes first.
     if (await refreshBundleReplacedStatus()) return;
-    await stageAvailableUpdate(true).catch(() => {
-      // A later interval retries transient failures.
-    });
+    await checkForUpdate().catch((error) => console.debug("update check failed", error));
   };
   setTimeout(() => void run(), STARTUP_DELAY_MS);
   setInterval(() => void run(), PERIODIC_INTERVAL_MS);
@@ -157,28 +143,40 @@ export async function runManualUpdateCheck(host: UpdaterHost): Promise<void> {
     host.showInfoMessage("Updates are disabled in development builds.");
     return;
   }
-  const current = get(updaterStatus);
-  if (awaitingRestart(current)) {
-    // The sidebar Update button already shows the pending restart.
-    return;
-  }
+  if (awaitingRestart(get(updaterStatus))) return;
   if (await refreshBundleReplacedStatus()) {
     host.showInfoMessage("Amber has already been updated on disk — restart to finish updating.");
     return;
   }
-  if (inFlightStage) {
+  const current = get(updaterStatus);
+  if (awaitingRestart(current)) return;
+  if (current.kind === "available") {
+    host.showInfoMessage(
+      `Update ${current.version} is available. Click Update available to download it.`,
+    );
+    return;
+  }
+  if (current.kind === "downloading") {
+    host.showInfoMessage("Downloading the update…");
+    return;
+  }
+  if (current.kind === "checking") {
     host.showInfoMessage("An update check is already in progress…");
     return;
   }
 
   host.showInfoMessage("Checking for updates…");
   try {
-    const update = await stageAvailableUpdate(false);
+    const update = await checkForUpdate();
     if (!update) {
       host.showInfoMessage("You're on the latest version.");
       return;
     }
-    host.showInfoMessage(`Update ${update.version} is ready — use the Update button to restart.`);
+    host.showInfoMessage(
+      update.downloaded
+        ? `Update ${update.version} is ready. Click Restart to Update to install it.`
+        : `Update ${update.version} is available. Click Update available to download it.`,
+    );
   } catch (error) {
     console.debug("update check failed", error);
     host.showInfoMessage("Couldn't check for updates — please try again later.");

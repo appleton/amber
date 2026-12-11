@@ -25,6 +25,7 @@ import {
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import { mount } from "svelte";
+import { get } from "svelte/store";
 import {
   applyDesktopAccent,
   seedDesktopAccentFromCache,
@@ -69,11 +70,11 @@ import {
   DESKTOP_SETTINGS_CHANGED_EVENT,
   DESKTOP_SPLIT_DOWN_EVENT,
   DESKTOP_SPLIT_RIGHT_EVENT,
+  DESKTOP_STABLE_UPDATE_OFFERED_EVENT,
   DESKTOP_TOGGLE_BOTTOM_PANEL_EVENT,
   DESKTOP_TOGGLE_LEFT_SIDEBAR_EVENT,
   DESKTOP_TOGGLE_RIGHT_SIDEBAR_EVENT,
   DESKTOP_UPDATE_PROGRESS_EVENT,
-  DESKTOP_UPDATE_STAGED_EVENT,
   DesktopHost,
   getDesktopSettings,
   markHelperNotificationBridgeReady,
@@ -99,10 +100,13 @@ import { logStartupDiagnostic } from "./startupDiagnostics";
 import { tauriDragDropSubscriber } from "./tauriDragDropSubscriber";
 import {
   applyDownloadedUpdate,
+  checkForUpdate,
+  downloadAvailableUpdate,
   refreshBundleReplacedStatus,
   runManualUpdateCheck,
   startAutoUpdateLoop,
   updaterStatus,
+  userFacingUpdateNotes,
 } from "./updater";
 import { getVSCodeFileIconDefinition, VSCODE_FILE_ICON_THEME } from "./vscodeFileIconTheme";
 import { currentZoomLevel, installDesktopZoom } from "./zoom";
@@ -866,7 +870,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       },
       onConversationActivityChange: (active) => {
         conversationsActive = active;
-        if (!active && waitingToApply && !isRemote) void finishWaitingUpdate();
+        if (!active && waitingToApply && !isRemote) void applyUpdate();
       },
     },
   });
@@ -877,75 +881,73 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     console.debug("Unable to refresh desktop openers cache", error);
   });
 
-  // Background self-update (mirrors Studio): check shortly after launch, then
-  // daily and download silently. The shared `desktopUpdate` store keeps
-  // release-channel controls locked during an operation and, once staged,
-  // renders the sidebar "Update" pill. Manual checks come through the "Check
-  // for Updates…" app-menu item (DESKTOP_CHECK_FOR_UPDATES_EVENT above). The
-  // loop is a no-op in dev — the real updater only runs in production builds
-  // (see updater.ts).
-  // Applying installs the staged update before restarting, so unlike the old
-  // bare relaunch it can genuinely fail — a cancelled privilege prompt, a full
-  // disk, a pulled release. The pill only re-enables itself, so report why.
-  const finishWaitingUpdate = async () => {
-    if (!waitingToApply || conversationsActive) return;
-    waitingToApply = false;
-    try {
-      await applyDownloadedUpdate();
-    } catch (error) {
-      desktopHost.showInfoMessage(
-        "Couldn't install the update — the download is still available, so use the Update button to try again.",
-        InfoMessageType.error,
-      );
-      console.error("failed to install update after conversations became idle", error);
-    } finally {
-      updaterStatus.update((status) =>
-        status.kind === "downloaded" ? { ...status, waitingForIdle: false } : status,
-      );
-    }
-  };
   const applyUpdate = async () => {
+    const status = get(updaterStatus);
+    if ((status.kind !== "downloaded" && status.kind !== "replaced") || status.applying) return;
     if (conversationsActive) {
-      if (waitingToApply) return;
-      waitingToApply = true;
-      updaterStatus.update((status) =>
-        status.kind === "downloaded" ? { ...status, waitingForIdle: true } : status,
-      );
+      if (!waitingToApply) {
+        waitingToApply = true;
+        updaterStatus.set({ ...status, waitingForIdle: true });
+      }
       return;
     }
+
+    waitingToApply = false;
+    const applying = { ...status, waitingForIdle: false, applying: true };
+    updaterStatus.set(applying);
     try {
-      await applyDownloadedUpdate();
+      const result = await applyDownloadedUpdate();
+      if (result === "restarting") return;
+      if (result === "needsDownload" && status.kind === "downloaded") {
+        updaterStatus.set({ kind: "available", version: status.version, notes: status.notes });
+        desktopHost.showInfoMessage(
+          "The saved download is no longer usable. Click Update available to download it again.",
+          InfoMessageType.error,
+        );
+        return;
+      }
     } catch (error) {
       desktopHost.showInfoMessage(
-        "Couldn't install the update — the download is still available, so use the Update button to try again.",
+        "Couldn't install the update. Click Restart to Update to try again.",
         InfoMessageType.error,
       );
-      throw error;
+      console.error("failed to apply desktop update", error);
+    }
+    // Declining the save prompt leaves the staged release available for retry.
+    updaterStatus.update((current) =>
+      current === applying ? { ...applying, applying: false } : current,
+    );
+  };
+
+  const downloadUpdate = async () => {
+    try {
+      await downloadAvailableUpdate();
+    } catch (error) {
+      desktopHost.showInfoMessage(
+        "Couldn't download the update. Click Update available to try again.",
+        InfoMessageType.error,
+      );
+      console.error("failed to download desktop update", error);
     }
   };
-  if (!isRemote)
+
+  if (!isRemote) {
     updaterStatus.subscribe((status) => {
       switch (status.kind) {
+        case "available":
         case "downloaded":
+        case "replaced":
           desktopUpdate.set({
             available: true,
             busy: false,
-            version: status.version,
-            notes: status.notes,
-            waitingForIdle: status.waitingForIdle,
-            apply: applyUpdate,
+            readyToRestart: status.kind !== "available",
+            version: status.kind === "replaced" ? undefined : status.version,
+            notes: status.kind === "replaced" ? undefined : status.notes,
+            waitingForIdle: status.kind !== "available" && status.waitingForIdle,
+            applying: status.kind !== "available" && status.applying,
+            apply: status.kind === "available" ? downloadUpdate : applyUpdate,
+            openChangelog: openDesktopChangelog,
           });
-          if (
-            desktopSettings.autoInstallUpdates &&
-            !status.waitingForIdle &&
-            !import.meta.env.DEV
-          ) {
-            queueMicrotask(() => void applyUpdate());
-          }
-          break;
-        // The bundle on disk is already new; only this process is stale.
-        case "replaced":
-          desktopUpdate.set({ available: true, busy: false, apply: applyUpdate });
           break;
         default:
           desktopUpdate.set({
@@ -956,16 +958,36 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
           });
       }
     });
-  window.addEventListener(DESKTOP_UPDATE_STAGED_EVENT, (event) => {
-    const version = (event as CustomEvent<{ version: string }>).detail.version;
-    updaterStatus.set({ kind: "downloaded", version });
-  });
+
+    const refreshUpdateOffer = () =>
+      void checkForUpdate().catch((error) => console.debug("update check failed", error));
+    let updateChannel = desktopSettings.updateChannel;
+    window.addEventListener(DESKTOP_SETTINGS_CHANGED_EVENT, (event) => {
+      const { updateChannel: nextChannel } = (event as CustomEvent<DesktopSettings>).detail;
+      if (nextChannel === updateChannel) return;
+      updateChannel = nextChannel;
+      updaterStatus.update((status) =>
+        status.kind === "available" || status.kind === "checking" ? { kind: "idle" } : status,
+      );
+      // Leaving Preview for Stable performs its own check and may offer a downgrade.
+      if (nextChannel === "nightly") refreshUpdateOffer();
+    });
+    window.addEventListener(DESKTOP_STABLE_UPDATE_OFFERED_EVENT, (event) => {
+      const { version, notes } = (event as CustomEvent<{ version?: string; notes?: string }>)
+        .detail;
+      if (version) {
+        updaterStatus.set({ kind: "available", version, notes: userFacingUpdateNotes(notes) });
+      } else {
+        refreshUpdateOffer();
+      }
+    });
+  }
   void listen<{ downloaded: number; contentLength?: number }>(
     DESKTOP_UPDATE_PROGRESS_EVENT,
     (event) => {
       const { downloaded, contentLength } = event.payload;
       updaterStatus.update((status) => {
-        if (status.kind !== "checking" && status.kind !== "downloading") return status;
+        if (status.kind !== "downloading") return status;
         return {
           kind: "downloading",
           progress: contentLength ? downloaded / contentLength : undefined,
@@ -1001,8 +1023,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     // UI. Nothing shows by default; trigger it with either:
     //   - ⌘⌥U to toggle the pill on/off, or
     //   - `window.__mockDesktopUpdate("1.2.3")` from the devtools console.
-    // Clicking the pill relaunches without installing anything (dev builds
-    // never stage an update — see applyDownloadedUpdate).
+    // Click through the preview to download and restart without a release feed.
     const mockNotes = [
       "## Changes since 1.0.0",
       "",
@@ -1021,7 +1042,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
         __mockDesktopUpdateWaiting?: (version?: string) => void;
       }
     ).__mockDesktopUpdate = (version = "0.0.0-mock", notes = mockNotes) =>
-      updaterStatus.set({ kind: "downloaded", version, notes });
+      updaterStatus.set({ kind: "available", version, notes });
     (
       window as unknown as { __mockDesktopUpdateProgress?: (progress?: number) => void }
     ).__mockDesktopUpdateProgress = (progress) =>
@@ -1034,9 +1055,9 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       if (event.metaKey && event.altKey && event.code === "KeyU") {
         event.preventDefault();
         updaterStatus.update((status) =>
-          status.kind === "downloaded"
-            ? { kind: "idle" }
-            : { kind: "downloaded", version: "0.0.0-mock", notes: mockNotes },
+          status.kind === "idle"
+            ? { kind: "available", version: "0.0.0-mock", notes: mockNotes }
+            : { kind: "idle" },
         );
       }
     });

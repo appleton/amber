@@ -3,7 +3,7 @@
   import Icon from "@camber/components/icon";
   import { formatError } from "@camber/lib/errors";
   import { InfoMessageType } from "@camber/rpc";
-  import { onDestroy, onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick, type Snippet } from "svelte";
   import { appState } from "../hostAdapter";
   import type { WorkspaceFolder } from "@camber/rpc";
   import { camberRemoteAccessStatus } from "@camber/helperapi";
@@ -1954,7 +1954,10 @@
   onCollapsedChange={setCollapsed}
   {onResizeStart}
   onResizeKeydown={handleResizeKeydown}
->
+  children={sidebarContent}
+/>
+
+{#snippet sidebarContent(updateControls: Snippet<[boolean]>)}
   <DesktopSidebarViewSlider view={sidebarView}>
     {#snippet main()}
       <div
@@ -2433,13 +2436,16 @@
         onShowSettings={showLocalInferenceSettings}
       />
 
-      <div class="relative shrink-0 p-1.5">
+      <div class="flex shrink-0 flex-col items-start gap-1 p-1.5">
+        {#if !settingsViewActive}
+          <div class="empty:hidden">
+            {@render updateControls(false)}
+          </div>
+        {/if}
         <SidebarNavButton
           icon="gear"
           label="Settings"
           ariaLabel="Settings"
-          pill={hasAgentUpdate ? "Update" : undefined}
-          pillAppearance="vibrant"
           onclick={onShowSettings}
         />
       </div>
@@ -2483,11 +2489,14 @@
               onShowSettings={showLocalInferenceSettings}
             />
           {/if}
+          <div class="self-start p-1.5 empty:hidden">
+            {@render updateControls(false)}
+          </div>
         </div>
       {/if}
     {/snippet}
   </DesktopSidebarViewSlider>
-</DesktopSidebarChrome>
+{/snippet}
 
 <ConversationPreview />
 

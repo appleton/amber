@@ -7,7 +7,7 @@ import DesktopPreferencesSection from "./DesktopPreferencesSection.svelte";
 type UpdateChannel = "stable" | "nightly";
 
 interface StableSwitchResult {
-  status: "alreadyStable" | "noUpdate" | "cancelled" | "staged";
+  status: "alreadyStable" | "noUpdate" | "cancelled" | "available";
   currentVersion: string;
   version?: string;
 }

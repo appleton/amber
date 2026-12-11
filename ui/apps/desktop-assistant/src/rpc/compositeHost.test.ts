@@ -6,7 +6,7 @@ const localMethods =
   `getFileIconDefinition openExternalURL showInfoMessage openSettings selectProjectIconFile saveTextFile
  getDesktopSettings getDesktopAppVersion openDesktopChangelog ready reportError reportEvent setColorTheme
  setDesktopThemePreference setDesktopChatPreferences setDesktopCodePreferences setDesktopUseNeovim setDesktopCursorBlink setDesktopTerminalPreferences setDesktopToolActivity
- setDesktopSteerWithEnter setDesktopWindowVibrancy setDesktopAppIconVariant setDesktopUpdateChannel setDesktopAutoInstallUpdates
+ setDesktopSteerWithEnter setDesktopWindowVibrancy setDesktopAppIconVariant setDesktopUpdateChannel
  switchDesktopToStable setDesktopFileOpener showDesktopFileTreeContextMenu showDesktopContextMenu showDesktopQuotaPopover
  updateDesktopQuotaPopover closeDesktopQuotaPopover showDesktopSystemContextMenu showNativeConfirmDialog showNativeErrorDialog
  fileUrlPasteboardHasFiles openAcpChat setWebviewFocus writeToClipboard writeImageDataToPasteboard`.split(
@@ -14,7 +14,7 @@ const localMethods =
   );
 const unavailable =
   `handleHostRequest handleHelperRequest handleHelperNotifications setFileIconDefinitionResolver getCodeSymbols getPromptContext getContext
- revealPathInFinder getUrlContents openTerminal openAssistantConfigWithOpener fileIconDataUri writeFileUrlToPasteboard updateHelperConfig closeAcpChat`.split(
+ revealPathInFinder getUrlContents openTerminal openAssistantConfigWithOpener fileIconDataUri systemSymbolDataUri writeFileUrlToPasteboard updateHelperConfig closeAcpChat`.split(
     /\s+/,
   );
 const remoteCases: [string, unknown[], string][] = [

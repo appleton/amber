@@ -1,9 +1,7 @@
 import { writable } from "svelte/store";
 
 /**
- * Desktop self-update affordance state. The desktop host sets this once an app
- * update has been downloaded (see the desktop-assistant `src/updater.ts`); the
- * sidebar chrome renders the "Update" pill from it, mirroring Amber Studio.
+ * Desktop update state for the sidebar and release-channel settings.
  *
  * `version` is absent when the host detected that the installed bundle was
  * replaced by something other than our own updater — the restart is still the
@@ -14,11 +12,14 @@ export type DesktopUpdateState =
   | {
       available: true;
       busy: false;
+      readyToRestart: boolean;
       waitingForIdle?: boolean;
+      applying?: boolean;
       version?: string;
-      /** User-facing release notes (markdown) for the staged update, if the feed carried any. */
+      /** User-facing release notes (markdown) for the offered update, if the feed carried any. */
       notes?: string;
       apply: () => Promise<void>;
+      openChangelog: () => Promise<void>;
     };
 
 export const desktopUpdate = writable<DesktopUpdateState>({
