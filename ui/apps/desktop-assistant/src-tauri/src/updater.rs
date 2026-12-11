@@ -261,28 +261,35 @@ pub async fn check_desktop_update(
     Ok(Some(info))
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DesktopDownloadResult {
+    Downloaded,
+    OfferChanged,
+}
+
 /// Download the exact release the user approved in the sidebar.
 #[tauri::command]
 pub async fn download_desktop_update(
     app_handle: AppHandle,
     state: State<'_, DesktopUpdaterState>,
     version: String,
-) -> Result<(), String> {
+) -> Result<DesktopDownloadResult, String> {
     let _operation = state.operation.lock().await;
     state.ensure_no_pending_update()?;
-    let update = state
+    let Some(update) = state
         .offered
         .lock()
         .await
         .as_ref()
         .filter(|update| update.version == version)
         .cloned()
-        .ok_or_else(|| {
-            "This update is no longer available. Check for updates again.".to_string()
-        })?;
+    else {
+        return Ok(DesktopDownloadResult::OfferChanged);
+    };
     stage_update_on_disk(&app_handle, &state, update).await?;
     state.clear_offer_locked().await;
-    Ok(())
+    Ok(DesktopDownloadResult::Downloaded)
 }
 
 /// Downloads and verifies the update archive without touching the installed
@@ -434,8 +441,20 @@ pub async fn install_staged_desktop_update(
     app_handle: AppHandle,
     state: State<'_, DesktopUpdaterState>,
 ) -> Result<DesktopInstallResult, String> {
-    let pubkey = updater_pubkey(&app_handle)?;
     let _operation = state.operation.lock().await;
+    if crate::bundle_guard::bundle_replaced() {
+        return crate::app_exit::restart_desktop(app_handle)
+            .await
+            .map(|restarting| {
+                if restarting {
+                    DesktopInstallResult::Restarting
+                } else {
+                    DesktopInstallResult::Cancelled
+                }
+            });
+    }
+
+    let pubkey = updater_pubkey(&app_handle)?;
     let mut slot = state.staged.lock().await;
     let Some(staged) = slot.as_ref() else {
         return Err("No update is ready to install.".to_string());
@@ -473,6 +492,13 @@ pub async fn install_staged_desktop_update(
         .state::<crate::helper::HelperState>()
         .shutdown()
         .await;
+
+    // An external installer may have replaced the app while the user was
+    // confirming exit or while the helper was shutting down.
+    if crate::bundle_guard::bundle_replaced() {
+        crate::app_exit::restart(&app_handle).await;
+        return Ok(DesktopInstallResult::Restarting);
+    }
 
     // Keep the staged update in its slot until the blocking installer succeeds.
     let update = staged.update.clone();

@@ -77,7 +77,13 @@ export async function downloadAvailableUpdate(): Promise<void> {
   updaterStatus.set({ kind: "downloading" });
   try {
     // The development preview exercises the click flow without a release feed.
-    if (!import.meta.env.DEV) await downloadDesktopUpdate(offer.version);
+    if (!import.meta.env.DEV && (await downloadDesktopUpdate(offer.version)) === "offerChanged") {
+      if (get(updaterStatus).kind === "downloading") {
+        updaterStatus.set({ kind: "idle" });
+        await checkForUpdate();
+      }
+      return;
+    }
     updaterStatus.update((status) =>
       status.kind === "downloading" ? { ...offer, kind: "downloaded" } : status,
     );

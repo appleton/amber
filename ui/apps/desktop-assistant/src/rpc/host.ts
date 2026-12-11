@@ -1474,8 +1474,10 @@ export async function checkDesktopUpdate(): Promise<DesktopUpdateInfo | null> {
   return await invoke("check_desktop_update");
 }
 
-export async function downloadDesktopUpdate(version: string): Promise<void> {
-  await invoke("download_desktop_update", { version });
+export async function downloadDesktopUpdate(
+  version: string,
+): Promise<"downloaded" | "offerChanged"> {
+  return await invoke("download_desktop_update", { version });
 }
 
 export type DesktopInstallResult = "cancelled" | "needsDownload" | "restarting";
