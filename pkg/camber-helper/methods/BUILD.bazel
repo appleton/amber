@@ -31,7 +31,6 @@ go_library(
         "git.go",
         "github.go",
         "jsonrpc_error.go",
-        "local_inference.go",
         "mcp_oauth.go",
         "mcp_servers.go",
         "owned_agent.go",

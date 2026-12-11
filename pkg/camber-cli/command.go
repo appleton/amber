@@ -463,7 +463,7 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 	addManageCommands(kit)
 	addAgentToolCommands(kit)
 	addMCPCommands(kit)
-	addSkillsAndModelsCommands(kit)
+	addSkillsCommands(kit)
 	root.AddCommand(newAttachCommand())
 	return root
 }

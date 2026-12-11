@@ -164,7 +164,6 @@
     onNewConversation: (cwd?: string) => string | null | void | Promise<string | null | void>;
     onAddProject: () => Promise<void> | void;
     onShowAgentSettings: () => void;
-    onShowModelSettings?: () => void;
     desktopFileViewerPanel?: Component<DesktopFileViewerPanelProps>;
     promptBanners?: Snippet;
     promptCommandItems?: Snippet;
@@ -268,7 +267,6 @@
     onNewConversation,
     onAddProject,
     onShowAgentSettings,
-    onShowModelSettings,
     desktopFileViewerPanel,
     promptBanners,
     promptCommandItems,
@@ -4336,7 +4334,6 @@
         {onNewConversation}
         {onAddProject}
         {onShowAgentSettings}
-        {onShowModelSettings}
       />
     {:else if descriptor?.kind === "subagent-chat"}
       <SubagentChatPane subagentKey={descriptor.subagentKey} />

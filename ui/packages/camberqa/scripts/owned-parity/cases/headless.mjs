@@ -83,7 +83,6 @@ async function runFixture(root, binary, fixture, testCase) {
       CAMBER_CONTROL_DIR: file("control"),
       CAMBER_INSTANCE_ID: randomUUID(),
       CAMBER_REMOTE_ACCESS_STATE: file("remote.json"),
-      CAMBER_LOCAL_INFERENCE_MODELS_DIR: file("models"),
       CAMBER_SHELL_ENV_CACHE_PATH: file("shell.json"),
     },
     file("helper.log"),

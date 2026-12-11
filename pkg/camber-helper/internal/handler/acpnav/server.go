@@ -8,8 +8,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,7 +31,6 @@ type Server struct {
 	ownedWatchers         map[string]map[chan struct{}]struct{}
 	store                 *Store
 	agentServerStore      AgentServerStore
-	stateFilter           func(methods.ACPNavState) methods.ACPNavState
 	mu                    sync.Mutex
 	liveStatuses          map[string]methods.ACPNavConversationLiveStatus
 	archivedSessionCloser ArchivedSessionCloser
@@ -123,10 +124,6 @@ func (s *Server) SetAgentServerStore(store AgentServerStore) {
 	s.agentServerStore = store
 }
 
-func (s *Server) SetStateFilter(filter func(methods.ACPNavState) methods.ACPNavState) {
-	s.stateFilter = filter
-}
-
 func (s *Server) HasStore() bool {
 	return s.store != nil
 }
@@ -174,6 +171,14 @@ func (s *Server) ListAgentServers(ctx context.Context, _ *methods.ACPNavListAgen
 	defaultAgentServerPinned, err := s.agentServerStore.GetDefaultAgentServerPinned(ctx)
 	if err != nil {
 		return methods.ACPNavAgentServersState{}, err
+	}
+	if _, configured := agentServers[defaultAgentServer]; !configured {
+		defaultAgentServer = ""
+		defaultAgentServerPinned = false
+		for _, name := range slices.Sorted(maps.Keys(agentServers)) {
+			defaultAgentServer = name
+			break
+		}
 	}
 	return methods.ACPNavAgentServersState{
 		AgentServers:             agentServers,
@@ -695,9 +700,6 @@ func (s *Server) listWithLiveStatus(ctx context.Context) (methods.ACPNavState, e
 		if err := s.ownedNavStatuses(ctx, state); err != nil {
 			return methods.ACPNavState{}, err
 		}
-	}
-	if s.stateFilter != nil {
-		state = s.stateFilter(state)
 	}
 	return state, nil
 }

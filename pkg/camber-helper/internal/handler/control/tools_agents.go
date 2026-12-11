@@ -465,8 +465,7 @@ func (s *Service) agentOptionValueName(ctx context.Context, agentServer, optionI
 	return "", pkgerrors.Errorf("agent %q does not offer option %s with value %q (see agents config options)", agentServer, optionID, value)
 }
 
-// editableAgentServerName validates an agent id an action may install, define
-// or remove. The local agent is managed by the app.
+// editableAgentServerName validates an agent ID an action may install, define, or remove.
 func editableAgentServerName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -474,9 +473,6 @@ func editableAgentServerName(name string) (string, error) {
 	}
 	if !agentServerNamePattern.MatchString(name) {
 		return "", pkgerrors.Errorf("agent id %q may only contain letters, digits, '.', '_' and '-'", name)
-	}
-	if normalized := normalizeAgentServerID(name); normalized == methods.LocalAgentServerName {
-		return "", pkgerrors.Errorf("agent %q is managed by the app; update it from Settings > Agents", normalized)
 	}
 	return normalizeAgentServerID(name), nil
 }

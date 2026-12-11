@@ -60,7 +60,6 @@ go_library(
         "//pkg/camber-helper/internal/handler/filesearch",
         "//pkg/camber-helper/internal/handler/git",
         "//pkg/camber-helper/internal/handler/github",
-        "//pkg/camber-helper/internal/handler/localinference",
         "//pkg/camber-helper/internal/handler/neovim",
         "//pkg/camber-helper/internal/handler/mcpservers",
         "//pkg/camber-helper/internal/handler/ownedwriter",
