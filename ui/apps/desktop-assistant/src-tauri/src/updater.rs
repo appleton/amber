@@ -27,6 +27,7 @@ struct StagedUpdate {
 #[derive(Default)]
 pub struct DesktopUpdaterState {
     pub(crate) operation: async_runtime::Mutex<()>,
+    offered: async_runtime::Mutex<Option<Update>>,
     staged: async_runtime::Mutex<Option<StagedUpdate>>,
     pending_update: AtomicBool,
 }
@@ -43,6 +44,11 @@ impl DesktopUpdaterState {
         }
     }
 
+    // Call with the operation lock held.
+    pub(crate) async fn clear_offer_locked(&self) {
+        self.offered.lock().await.take();
+    }
+
     async fn stage(&self, update: Update, archive_path: PathBuf) {
         *self.staged.lock().await = Some(StagedUpdate {
             update,
@@ -54,19 +60,13 @@ impl DesktopUpdaterState {
     fn mark_update_pending(&self) {
         self.pending_update.store(true, Ordering::Release);
     }
-
-    /// Lets checks resume after a staged update was lost without being
-    /// installed, so the updater recovers instead of staying blocked until the
-    /// app quits.
-    fn clear_pending_update(&self) {
-        self.pending_update.store(false, Ordering::Release);
-    }
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopUpdateInfo {
     version: String,
+    downloaded: bool,
     /// Release notes from the update feed (the CrabNebula release notes).
     notes: Option<String>,
 }
@@ -77,6 +77,7 @@ pub struct DesktopStableSwitchResult {
     status: DesktopStableSwitchStatus,
     current_version: String,
     version: Option<String>,
+    notes: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -85,8 +86,7 @@ enum DesktopStableSwitchStatus {
     AlreadyStable,
     NoUpdate,
     Cancelled,
-    /// Downloaded and waiting for the restart that installs it.
-    Staged,
+    Available,
 }
 
 fn resolve_channel(app: &AppHandle) -> DesktopUpdateChannel {
@@ -222,18 +222,10 @@ async fn check_selected_update(
     Ok(select_newest_update(stable, nightly).map(|(_, update)| update))
 }
 
-/// Check the feeds eligible for the selected channel and download the highest
-/// signed update. The selected `Update` cannot change between check and
-/// download.
-///
-/// This deliberately stops at the downloaded bytes. Installing replaces the
-/// running `.app` in place, which leaves the process running from an unlinked
-/// bundle: macOS can no longer resolve its executable, so the out-of-process
-/// AppKit services (`NSOpenPanel`, `NSSavePanel`) refuse to launch and take the
-/// app down with them. `install_staged_desktop_update` does the swap immediately
-/// before relaunching instead.
+/// Check eligible feeds and offer the selected release. A previously approved
+/// download can be reused if its cached archive still verifies.
 #[tauri::command]
-pub async fn check_and_stage_desktop_update(
+pub async fn check_desktop_update(
     app_handle: AppHandle,
     state: State<'_, DesktopUpdaterState>,
 ) -> Result<Option<DesktopUpdateInfo>, String> {
@@ -244,18 +236,60 @@ pub async fn check_and_stage_desktop_update(
     }
     let channel = resolve_channel(&app_handle);
     let Some(update) = check_selected_update(&app_handle, channel).await? else {
-        // Nothing newer than the running version, so any cached archive is
-        // stale — including the one this version was just installed from.
+        state.clear_offer_locked().await;
+        // The feed no longer offers an update for this build.
         discard_pending_archive(&app_handle);
         return Ok(None);
     };
     if channel == DesktopUpdateChannel::Nightly {
         persist_update_channel(&app_handle, channel)?;
     }
-    let version = update.version.clone();
-    let notes = update.body.clone();
+
+    let path = pending_update_dir(&app_handle)?.join(PENDING_ARCHIVE_FILE);
+    let downloaded = cached_archive_matches(&app_handle, &update, &path).await?;
+    let info = DesktopUpdateInfo {
+        version: update.version.clone(),
+        notes: update.body.clone(),
+        downloaded,
+    };
+    if downloaded {
+        state.stage(update, path).await;
+        state.clear_offer_locked().await;
+    } else {
+        *state.offered.lock().await = Some(update);
+    }
+    Ok(Some(info))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DesktopDownloadResult {
+    Downloaded,
+    OfferChanged,
+}
+
+/// Download the exact release the user approved in the sidebar.
+#[tauri::command]
+pub async fn download_desktop_update(
+    app_handle: AppHandle,
+    state: State<'_, DesktopUpdaterState>,
+    version: String,
+) -> Result<DesktopDownloadResult, String> {
+    let _operation = state.operation.lock().await;
+    state.ensure_no_pending_update()?;
+    let Some(update) = state
+        .offered
+        .lock()
+        .await
+        .as_ref()
+        .filter(|update| update.version == version)
+        .cloned()
+    else {
+        return Ok(DesktopDownloadResult::OfferChanged);
+    };
     stage_update_on_disk(&app_handle, &state, update).await?;
-    Ok(Some(DesktopUpdateInfo { version, notes }))
+    state.clear_offer_locked().await;
+    Ok(DesktopDownloadResult::Downloaded)
 }
 
 /// Downloads and verifies the update archive without touching the installed
@@ -353,31 +387,30 @@ fn discard_pending_archive(app: &AppHandle) {
     }
 }
 
-/// Ensure the selected update's archive is on disk, reusing the cached copy
-/// from an earlier session when it is byte-for-byte the release the feed is
-/// announcing now (its signature verifies), and mark it staged.
+async fn cached_archive_matches(
+    app: &AppHandle,
+    update: &Update,
+    path: &Path,
+) -> Result<bool, String> {
+    let pubkey = updater_pubkey(app)?;
+    let signature = update.signature.clone();
+    let path = path.to_owned();
+    async_runtime::spawn_blocking(move || {
+        std::fs::read(&path).is_ok_and(|bytes| verify_archive(&bytes, &signature, &pubkey).is_ok())
+    })
+    .await
+    .map_err(|err| err.to_string())
+}
+
+/// Verify a cached copy or download the release after explicit approval.
 async fn stage_update_on_disk(
     app: &AppHandle,
     state: &DesktopUpdaterState,
     update: Update,
 ) -> Result<(), String> {
-    let pubkey = updater_pubkey(app)?;
     let dir = pending_update_dir(app)?;
     let path = dir.join(PENDING_ARCHIVE_FILE);
-
-    let cached_matches = {
-        let path = path.clone();
-        let signature = update.signature.clone();
-        let pubkey = pubkey.clone();
-        async_runtime::spawn_blocking(move || {
-            std::fs::read(&path)
-                .is_ok_and(|bytes| verify_archive(&bytes, &signature, &pubkey).is_ok())
-        })
-        .await
-        .map_err(|err| err.to_string())?
-    };
-
-    if !cached_matches {
+    if !cached_archive_matches(app, &update, &path).await? {
         let bytes = download_update(app, &update).await?;
         let dir = dir.clone();
         let path = path.clone();
@@ -390,6 +423,14 @@ async fn stage_update_on_disk(
     Ok(())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DesktopInstallResult {
+    Cancelled,
+    NeedsDownload,
+    Restarting,
+}
+
 /// Swap in the staged update and relaunch into it.
 ///
 /// Installing unlinks the running bundle, so the restart has to follow
@@ -399,92 +440,96 @@ async fn stage_update_on_disk(
 pub async fn install_staged_desktop_update(
     app_handle: AppHandle,
     state: State<'_, DesktopUpdaterState>,
-) -> Result<(), String> {
-    let pubkey = updater_pubkey(&app_handle)?;
+) -> Result<DesktopInstallResult, String> {
     let _operation = state.operation.lock().await;
+    if crate::bundle_guard::bundle_replaced() {
+        return crate::app_exit::restart_desktop(app_handle)
+            .await
+            .map(|restarting| {
+                if restarting {
+                    DesktopInstallResult::Restarting
+                } else {
+                    DesktopInstallResult::Cancelled
+                }
+            });
+    }
+
+    let pubkey = updater_pubkey(&app_handle)?;
     let mut slot = state.staged.lock().await;
-    let Some(staged) = slot.take() else {
+    let Some(staged) = slot.as_ref() else {
         return Err("No update is ready to install.".to_string());
     };
 
     // Load and re-verify the cached archive: it has sat in a user-writable
-    // location since staging. A failed check self-heals by re-downloading the
-    // exact selected `Update` (the plugin verifies as it downloads).
-    let loaded = {
-        let path = staged.archive_path.clone();
-        let signature = staged.update.signature.clone();
-        let pubkey = pubkey.clone();
-        async_runtime::spawn_blocking(move || {
-            let bytes = std::fs::read(&path).map_err(|err| err.to_string())?;
-            verify_archive(&bytes, &signature, &pubkey)?;
-            Ok::<_, String>(bytes)
-        })
-        .await
-    };
-    let loaded = match loaded {
-        Ok(loaded) => loaded,
-        Err(err) => {
-            // The read task panicked. `staged` never left this scope, so put
-            // it back rather than stranding it.
-            *slot = Some(staged);
-            return Err(format!("Update install did not complete: {err}"));
-        }
-    };
+    // location since staging. Offer a fresh download if verification fails.
+    let path = staged.archive_path.clone();
+    let signature = staged.update.signature.clone();
+    let loaded = async_runtime::spawn_blocking(move || {
+        let bytes = std::fs::read(&path).map_err(|err| err.to_string())?;
+        verify_archive(&bytes, &signature, &pubkey)?;
+        Ok::<_, String>(bytes)
+    })
+    .await
+    .map_err(|err| format!("Update install did not complete: {err}"))?;
     let bytes = match loaded {
         Ok(bytes) => bytes,
-        Err(_) => match download_update(&app_handle, &staged.update).await {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                *slot = Some(staged);
-                return Err(format!(
-                    "The staged update could not be read and downloading it again failed: {err}"
-                ));
-            }
-        },
-    };
-
-    // Prompt before unlinking the running bundle. A cancelled restart leaves
-    // the verified update available for the next attempt.
-    let _exit = match crate::app_exit::confirm(&app_handle).await {
-        Ok(Some(exit)) => exit,
-        result => {
-            *slot = Some(staged);
-            return result.map(|_| ());
+        Err(_) => {
+            *state.offered.lock().await = Some(staged.update.clone());
+            slot.take();
+            state.pending_update.store(false, Ordering::Release);
+            return Ok(DesktopInstallResult::NeedsDownload);
         }
     };
 
-    // Unpacking the archive over /Applications is blocking filesystem work.
-    let installed = async_runtime::spawn_blocking(move || {
-        let result = staged.update.install(&bytes).map_err(|err| err.to_string());
-        (result, staged)
-    })
-    .await;
-
-    let (result, staged) = match installed {
-        Ok(installed) => installed,
-        Err(err) => {
-            // The install task panicked and took the staged update with it.
-            // Release the pending flag so checks resume and the next one
-            // re-stages from the archive still on disk; otherwise the Update
-            // button and the release-channel controls stay wedged until quit.
-            state.clear_pending_update();
-            return Err(format!("Update install did not complete: {err}"));
-        }
+    // Keep the staged release available if the user cancels the restart.
+    let Some(_exit) = crate::app_exit::confirm(&app_handle).await? else {
+        return Ok(DesktopInstallResult::Cancelled);
     };
 
-    if let Err(err) = result {
-        *slot = Some(staged);
-        return Err(err);
+    // Keep the main thread responsive while the helper flushes sessions. Do
+    // this before replacing the bundle so the new app can launch immediately.
+    app_handle
+        .state::<crate::helper::HelperState>()
+        .shutdown()
+        .await;
+
+    // An external installer may have replaced the app while the user was
+    // confirming exit or while the helper was shutting down.
+    if crate::bundle_guard::bundle_replaced() {
+        crate::app_exit::restart(&app_handle).await;
+        return Ok(DesktopInstallResult::Restarting);
     }
 
+    // Keep the staged update in its slot until the blocking installer succeeds.
+    let update = staged.update.clone();
+    let installed = async_runtime::spawn_blocking(move || {
+        update.install(&bytes).map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| format!("Update install did not complete: {err}"))
+    .and_then(|result| result);
+
+    if let Err(err) = installed {
+        return Err(recover_helper_after_install_failure(&app_handle, err).await);
+    }
+
+    slot.take();
     discard_pending_archive(&app_handle);
     drop(slot);
-    app_handle.restart();
+    crate::app_exit::restart(&app_handle).await;
+    Ok(DesktopInstallResult::Restarting)
+}
+
+async fn recover_helper_after_install_failure(app: &AppHandle, install_error: String) -> String {
+    match crate::helper::restart_local_helper(app).await {
+        Ok(()) => install_error,
+        Err(error) => format!("{install_error}. Amber could not restart its helper: {error}"),
+    }
 }
 
 /// Explicitly leave Preview for Stable, including a lower Stable version.
-/// Background checks never use the downgrade comparator. Like the background
-/// path this only stages the download; the restart installs it.
+/// Background checks never use the downgrade comparator. The confirmed release
+/// is offered in the sidebar for the user to download.
 #[tauri::command]
 pub async fn switch_desktop_to_stable(
     app_handle: AppHandle,
@@ -499,6 +544,7 @@ pub async fn switch_desktop_to_stable(
             status: DesktopStableSwitchStatus::AlreadyStable,
             current_version,
             version: None,
+            notes: None,
         });
     }
 
@@ -508,6 +554,7 @@ pub async fn switch_desktop_to_stable(
             status: DesktopStableSwitchStatus::NoUpdate,
             current_version,
             version: None,
+            notes: None,
         });
     };
     let stable = validate_channel_version(&update.version, DesktopUpdateChannel::Stable)?;
@@ -518,12 +565,12 @@ pub async fn switch_desktop_to_stable(
         app_handle
             .dialog()
             .message(format!(
-                "Install Stable {version} over Preview {current_version}?\n\nYour settings and local data stay in place, but an older Stable build may not understand data written by Preview."
+                "Switch from Preview {current_version} to Stable {version}?\n\nYour settings and local data stay in place, but an older Stable build may not understand data written by Preview."
             ))
             .title("Switch to Stable")
             .kind(MessageDialogKind::Warning)
             .buttons(MessageDialogButtons::OkCancelCustom(
-                "Install Stable".to_string(),
+                "Switch to Stable".to_string(),
                 "Cancel".to_string(),
             ))
             .show(move |confirmed| {
@@ -534,15 +581,18 @@ pub async fn switch_desktop_to_stable(
                 status: DesktopStableSwitchStatus::Cancelled,
                 current_version,
                 version: Some(version),
+                notes: None,
             });
         }
     }
 
-    stage_update_on_disk(&app_handle, &state, update).await?;
+    let notes = update.body.clone();
+    *state.offered.lock().await = Some(update);
     Ok(DesktopStableSwitchResult {
-        status: DesktopStableSwitchStatus::Staged,
+        status: DesktopStableSwitchStatus::Available,
         current_version,
         version: Some(version),
+        notes,
     })
 }
 
@@ -707,10 +757,5 @@ mod tests {
                     .to_string()
             )
         );
-
-        // Recovery path for a staged update lost without being installed:
-        // checks must resume rather than staying blocked until the app quits.
-        state.clear_pending_update();
-        assert!(state.ensure_no_pending_update().is_ok());
     }
 }

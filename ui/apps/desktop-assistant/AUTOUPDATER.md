@@ -32,25 +32,26 @@ Project, Save As — exits with code 69 and takes the app down with it. It is a
 hard crash with no crash report, arbitrarily long after the update landed, and
 it looks to the user like the button they clicked was at fault.
 
-So `check_and_stage_desktop_update` stops at `Update::download` and writes the
-archive to `<app data dir>/pending-update/pending.tar.gz` (write-then-rename,
-so a crash cannot leave a torn file); `install_staged_desktop_update` performs
-the swap immediately before `AppHandle::restart()`.
+`check_desktop_update` discovers a release and shows **Update available**.
+That button calls `download_desktop_update` for the offered version. The command
+writes the signed archive to `<app data dir>/pending-update/pending.tar.gz`
+using write-then-rename. **Restart to Update…** calls
+`install_staged_desktop_update`, which performs the swap immediately before
+requesting a restart.
 
 The pending path is user-writable and `Update::install` does not verify what it
 is given, so the file is treated as an untrusted download cache. Its minisign
 signature is re-checked against the public key embedded in `tauri.conf.json`
 at every trust boundary: when a later session adopts the cached file instead of
 re-downloading, and again immediately before install. A failed check at install
-time self-heals by re-downloading that exact `Update`. Never hand the cached
+time restores the download button for that exact `Update`. Never hand the cached
 bytes to `install` without `verify_archive` passing.
 
 `bundle_guard.rs` covers the same state arriving from outside the updater — a
 DMG dragged over the top, a CI copy, a second instance — by comparing the
 executable's `(device, inode)` against the value sampled at startup. The file
 panels in `rpc/host.ts` check it first and offer a restart (`NSAlert` is
-in-process, so the prompt itself is safe), and the update loop surfaces the same
-sidebar **Update** pill, which then only relaunches.
+in-process, so the prompt itself is safe), and the update loop surfaces the sidebar **Restart to Update…** button, which then only relaunches.
 
 ## Runtime behavior
 
@@ -66,8 +67,9 @@ sidebar **Update** pill, which then only relaunches.
 - Normal checks keep Tauri's `remote > current` comparator and never downgrade.
 - Staging a Stable update while Preview is selected preserves the Preview
   preference, so a later, higher Nightly build is still eligible.
-- After staging, the sidebar **Update** button installs the download and
-  restarts into it. A failed install stays staged so the button can be retried.
+- The sidebar **Update available** button downloads the offered release.
+  **Restart to Update…** installs the staged download and relaunches. A failed
+  install stays staged so the button can be retried.
 - The channel selector is disabled while an updater operation is in flight. A
   staged update cannot be replaced or cancelled, so the selector stays disabled
   until the app restarts and the backend rejects further updater operations or
@@ -89,7 +91,7 @@ sidebar **Update** pill, which then only relaunches.
 When a Preview user selects Stable, the app queries only the Stable endpoint
 with a one-shot `remote != current` comparator. It rejects suffix versions and
 odd-minor responses. If Stable is lower, a native dialog shows the exact
-`Preview -> Stable` versions before installing the same signed `Update` value.
+`Preview -> Stable` versions before offering the same signed `Update` in the sidebar.
 This comparator is never used by background checks. Cancelling the switch, not
 finding a Stable build, or encountering an updater error restores Preview as
 the selected channel so the user can retry the explicit transition later.
@@ -132,10 +134,10 @@ test:
 9. **Add Project after an external swap** — replace the installed `.app` from a
    second copy while the app runs, then use Add Project: expect the "Restart to
    finish updating" prompt, not a silent quit;
-10. **quit with an update staged, relaunch** — the Update pill must return
-    without a second download (watch `pending-update/` mtime), and clicking it
-    must install; corrupt the cached archive first and the install must still
-    succeed via re-download.
+10. **Quit with an update staged, then relaunch.** Verify that **Restart to
+    Update…** returns without a second download. Corrupt the cached archive,
+    click **Restart to Update…**, and verify that **Update available** offers
+    a fresh download.
 
 For local feed testing, temporarily point a test build at a local signed Tauri
 manifest. Never commit a local/insecure endpoint or a real private signing key.

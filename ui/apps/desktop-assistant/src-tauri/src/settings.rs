@@ -137,8 +137,6 @@ pub struct DesktopSettings {
     app_icon_variant: AppIconVariant,
     #[serde(default)]
     update_channel: DesktopUpdateChannel,
-    #[serde(default = "default_auto_install_updates", alias = "autoUpdateOnLoad")]
-    auto_install_updates: bool,
     /// Last installed version announced by the post-update toast; None until
     /// the first launch records a baseline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -185,7 +183,6 @@ pub struct DesktopSettingsResponse {
     window_vibrancy: bool,
     app_icon_variant: AppIconVariant,
     update_channel: DesktopUpdateChannel,
-    auto_install_updates: bool,
     file_opener_id: String,
     file_openers: Vec<DesktopFileOpener>,
     desktop_openers: Vec<DesktopFileOpener>,
@@ -315,7 +312,6 @@ impl Default for DesktopSettings {
             window_vibrancy: true,
             app_icon_variant: AppIconVariant::Default,
             update_channel: DesktopUpdateChannel::Stable,
-            auto_install_updates: true,
             last_seen_changelog_version: None,
         }
     }
@@ -528,22 +524,14 @@ pub async fn set_desktop_update_channel(
     // channel disagree with the build that will launch after restart.
     let _operation = updater_state.operation.lock().await;
     updater_state.ensure_no_pending_update()?;
-    let settings = set_update_channel(read_settings(&app_handle)?, update_channel);
-    write_and_emit_settings(&app_handle, settings).await
-}
-
-#[tauri::command]
-pub async fn set_desktop_auto_install_updates(
-    app_handle: AppHandle,
-    auto_install_updates: bool,
-) -> Result<DesktopSettingsResponse, String> {
-    let mut settings = read_settings(&app_handle)?;
-    settings.auto_install_updates = auto_install_updates;
-    write_and_emit_settings(&app_handle, settings).await
-}
-
-fn default_auto_install_updates() -> bool {
-    true
+    let settings = read_settings(&app_handle)?;
+    let changed = settings.update_channel() != update_channel;
+    let settings = set_update_channel(settings, update_channel);
+    let response = write_and_emit_settings(&app_handle, settings).await?;
+    if changed {
+        updater_state.clear_offer_locked().await;
+    }
+    Ok(response)
 }
 
 #[tauri::command]
@@ -1959,7 +1947,6 @@ fn settings_response_with_openers(
         window_vibrancy: settings.window_vibrancy,
         app_icon_variant: settings.app_icon_variant,
         update_channel: settings.update_channel,
-        auto_install_updates: settings.auto_install_updates,
         file_opener_id,
         file_openers,
         desktop_openers,

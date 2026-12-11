@@ -241,11 +241,11 @@ pub fn run() {
                 settings::set_desktop_window_vibrancy,
                 settings::set_desktop_app_icon_variant,
                 settings::set_desktop_update_channel,
-                settings::set_desktop_auto_install_updates,
                 system_accent::get_system_accent_colors,
                 window_corners::get_desktop_window_corners,
                 bundle_guard::desktop_bundle_replaced,
-                updater::check_and_stage_desktop_update,
+                updater::check_desktop_update,
+                updater::download_desktop_update,
                 updater::install_staged_desktop_update,
                 updater::switch_desktop_to_stable,
                 settings::set_desktop_file_opener,
@@ -287,8 +287,8 @@ pub fn run() {
             bundle_guard::record_launch_identity();
 
             // Self-updater (CrabNebula Cloud feed). Desktop-only; the JS side in
-            // src/updater.ts drives the check/download, then the Update button
-            // installs the staged download and relaunches.
+            // src/updater.ts checks for releases, then the sidebar asks the user
+            // to download and restart.
             #[cfg(desktop)]
             app.handle()
                 .plugin(tauri_plugin_updater::Builder::new().build())?;
@@ -318,7 +318,9 @@ pub fn run() {
             app_exit::install_quit_handler(app_handle);
             settings::apply_app_icon_variant_from_settings(app_handle);
         }
-        tauri::RunEvent::ExitRequested { .. } => shutdown_on_exit(app_handle),
+        tauri::RunEvent::ExitRequested { code, api, .. } => {
+            app_exit::on_exit_requested(app_handle, code, api);
+        }
         // macOS open-URL events (e.g. camber:// deep links). Tauri v2 delivers
         // these via RunEvent::Opened when the app is already running or at launch.
         // We focus the main window and forward the URLs to the webview so the
@@ -355,10 +357,4 @@ pub fn run() {
         }
         _ => {}
     });
-}
-
-fn shutdown_on_exit(app: &tauri::AppHandle) {
-    app.state::<remote::State>().shutdown();
-    app.state::<control::ControlState>().shutdown();
-    helper::shutdown_from_run_event(app);
 }

@@ -84,7 +84,7 @@ export const DESKTOP_TOGGLE_RIGHT_SIDEBAR_EVENT = "camber:desktop-toggle-right-s
 export const DESKTOP_TOGGLE_BOTTOM_PANEL_EVENT = "camber:desktop-toggle-bottom-panel";
 export const DESKTOP_SAVE_LAYOUT_AS_DEFAULT_EVENT = "camber:desktop-save-layout-as-default";
 export const DESKTOP_CHECK_FOR_UPDATES_EVENT = "camber:desktop-check-for-updates";
-export const DESKTOP_UPDATE_STAGED_EVENT = "camber:desktop-update-staged";
+export const DESKTOP_STABLE_UPDATE_OFFERED_EVENT = "camber:desktop-stable-update-offered";
 export const DESKTOP_UPDATE_PROGRESS_EVENT = "camber:desktop-update-progress";
 export const DESKTOP_BUNDLE_REPLACED_EVENT = "camber:desktop-bundle-replaced";
 export const DESKTOP_NAVIGATE_BACK_EVENT = "camber:desktop-navigate-back";
@@ -126,7 +126,6 @@ export interface DesktopSettings {
   windowVibrancy: boolean;
   appIconVariant: AppIconVariant;
   updateChannel: DesktopUpdateChannel;
-  autoInstallUpdates: boolean;
   fileOpenerId: string;
   fileOpeners: DesktopFileOpener[];
   desktopOpeners: DesktopFileOpener[];
@@ -167,14 +166,16 @@ export type DesktopUpdateChannel = "stable" | "nightly";
 /** Update available on the selected channel's feed. */
 export interface DesktopUpdateInfo {
   version: string;
+  downloaded: boolean;
   /** Release notes from the update feed (the CrabNebula release notes). */
   notes?: string | null;
 }
 
 export interface DesktopStableSwitchResult {
-  status: "alreadyStable" | "noUpdate" | "cancelled" | "staged";
+  status: "alreadyStable" | "noUpdate" | "cancelled" | "available";
   currentVersion: string;
   version?: string;
+  notes?: string | null;
 }
 
 export interface DesktopFileOpener {
@@ -742,15 +743,11 @@ export class DesktopHost {
   async setDesktopUpdateChannel(updateChannel: DesktopUpdateChannel): Promise<DesktopSettings> {
     return await setDesktopUpdateChannel(updateChannel);
   }
-  async setDesktopAutoInstallUpdates(autoInstallUpdates: boolean): Promise<DesktopSettings> {
-    return await setDesktopAutoInstallUpdates(autoInstallUpdates);
-  }
-
   async switchDesktopToStable(): Promise<DesktopStableSwitchResult> {
     const result = await switchDesktopToStable();
-    if (result.status === "staged" && result.version) {
+    if (result.status === "available" || result.status === "alreadyStable") {
       window.dispatchEvent(
-        new CustomEvent(DESKTOP_UPDATE_STAGED_EVENT, { detail: { version: result.version } }),
+        new CustomEvent(DESKTOP_STABLE_UPDATE_OFFERED_EVENT, { detail: result }),
       );
     }
     return result;
@@ -1472,27 +1469,25 @@ export async function setDesktopUpdateChannel(
   return await invoke("set_desktop_update_channel", { updateChannel });
 }
 
-export async function setDesktopAutoInstallUpdates(
-  autoInstallUpdates: boolean,
-): Promise<DesktopSettings> {
-  return await invoke("set_desktop_auto_install_updates", { autoInstallUpdates });
+/** Check the selected channel for updates. */
+export async function checkDesktopUpdate(): Promise<DesktopUpdateInfo | null> {
+  return await invoke("check_desktop_update");
 }
 
-/** Check once and download that exact selected-channel update. */
-export async function checkAndStageDesktopUpdate(): Promise<DesktopUpdateInfo | null> {
-  return await invoke("check_and_stage_desktop_update");
+export async function downloadDesktopUpdate(
+  version: string,
+): Promise<"downloaded" | "offerChanged"> {
+  return await invoke("download_desktop_update", { version });
 }
 
-/**
- * Install the staged download and relaunch into it. Resolves only on failure —
- * a successful install restarts the process.
- */
-export async function installStagedDesktopUpdate(): Promise<void> {
-  await invoke("install_staged_desktop_update");
+export type DesktopInstallResult = "cancelled" | "needsDownload" | "restarting";
+
+export async function installStagedDesktopUpdate(): Promise<DesktopInstallResult> {
+  return await invoke("install_staged_desktop_update");
 }
 
-export async function restartDesktop(): Promise<void> {
-  await invoke("restart_desktop");
+export async function restartDesktop(): Promise<boolean> {
+  return await invoke("restart_desktop");
 }
 
 /** True once the running .app has been replaced on disk (see bundle_guard.rs). */
