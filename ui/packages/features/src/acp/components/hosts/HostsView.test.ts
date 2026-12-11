@@ -81,17 +81,25 @@ describe("HostsView", () => {
     vi.unstubAllGlobals();
   });
 
-  it("offers Keychain authorization on the affected host", async () => {
-    const onRequestKeychainAccess = vi.fn();
+  it("opens agent settings for the chosen host", async () => {
+    const onManageAgents = vi.fn();
+    render(HostsView, { api: fakeApi(), onManageAgents });
+    await fireEvent.click(
+      await screen.findByRole("button", { name: `Manage agents on ${saved.name}` }),
+    );
+    expect(onManageAgents).toHaveBeenCalledExactlyOnceWith(saved.id);
+  });
+
+  it("offers a connection retry after a failed authorization", async () => {
+    const onRetryConnection = vi.fn();
     render(HostsView, {
       api: fakeApi(),
-      catalogs: [{ host: saved, online: false, status: "keychain" }],
-      onRequestKeychainAccess,
+      catalogs: [{ host: saved, online: false, status: "accessFailed" }],
+      onRetryConnection,
     });
-    expect(await screen.findByText("Keychain access needed")).toBeVisible();
-    expect(screen.queryByText("Offline")).toBeNull();
-    await fireEvent.click(screen.getByRole("button", { name: "Allow Keychain access" }));
-    expect(onRequestKeychainAccess).toHaveBeenCalledWith(saved.id);
+    expect(await screen.findByText("Offline")).toBeVisible();
+    await fireEvent.click(screen.getByRole("button", { name: "Retry connection" }));
+    expect(onRetryConnection).toHaveBeenCalledWith(saved.id);
   });
 
   it("lists each host as a card, then the Add Remote Host… card", async () => {

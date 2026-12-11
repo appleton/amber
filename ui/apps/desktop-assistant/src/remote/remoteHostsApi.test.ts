@@ -44,6 +44,41 @@ describe("desktop SSH setup API", () => {
 });
 
 const workspaces = tauriRemoteHostsApi.workspaces!;
+
+it("reads the remote composer catalog through the narrow native operation", async () => {
+  vi.resetAllMocks();
+  const catalog = {
+    agents: [
+      { id: "codex", name: "Codex", authenticated: false },
+      { id: "custom", name: "custom" },
+    ],
+    defaultAgentServer: "codex",
+  };
+  vi.mocked(invoke).mockResolvedValueOnce(catalog);
+  await expect(workspaces.listAgents("remote")).resolves.toEqual(catalog);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("project_host_call", {
+    hostId: "remote",
+    method: "camber/acpNav/listAgents",
+    params: {},
+  });
+});
+
+it("verifies only the selected agent and preserves the narrow native failure", async () => {
+  vi.resetAllMocks();
+  const failure = {
+    message:
+      "The selected agent needs you to sign in. Open Manage agents on the destination host and try again.",
+    data: { reason: "authenticationRequired" },
+  };
+  vi.mocked(invoke).mockRejectedValueOnce(failure);
+  await expect(workspaces.verifyAgent("remote", "codex")).rejects.toEqual(failure);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("project_host_call", {
+    hostId: "remote",
+    method: "camber/acpNav/verifyAgent",
+    params: { agentServer: "codex" },
+  });
+});
+
 const checkout = { path: "/src", projectId: "project", workspaceId: "checkout" };
 
 const requestId = "de7367fe-11b9-4307-baef-7a299f9d7823";
@@ -81,19 +116,24 @@ describe("host project transfers", () => {
     const expectedCommit = "b".repeat(40);
     const destinationProjectId = "linked-clone";
     const result = { workspacePath: "/worktrees/imported" };
+    const onSourceChecked = vi.fn(() => expect(invoke).toHaveBeenCalledTimes(1));
     vi.mocked(invoke)
       .mockResolvedValueOnce({ projects: [checkout] })
       .mockResolvedValueOnce(result);
     await expect(
-      workspaces.transfer({
-        sourceHostId,
-        destinationHostId,
-        destinationProjectId,
-        sourcePath: checkout.path,
-        expectedCommit,
-        requestId,
-      }),
+      workspaces.transfer(
+        {
+          sourceHostId,
+          destinationHostId,
+          destinationProjectId,
+          sourcePath: checkout.path,
+          expectedCommit,
+          requestId,
+        },
+        onSourceChecked,
+      ),
     ).resolves.toEqual(result);
+    expect(onSourceChecked).toHaveBeenCalledOnce();
     expect(vi.mocked(invoke).mock.calls).toEqual([
       ["project_host_call", { hostId: sourceHostId, method: "camber/acpNav/list", params: {} }],
       [

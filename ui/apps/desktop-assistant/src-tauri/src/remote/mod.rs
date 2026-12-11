@@ -17,7 +17,7 @@ use std::{
     collections::HashMap,
     future::Future,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{
     AppHandle, LogicalPosition, LogicalSize, Manager, Webview, WebviewBuilder, WebviewUrl,
@@ -52,10 +52,12 @@ pub struct State {
     pane_lifecycle: AsyncMutex<()>,
     tunnels: Tunnels,
     projects: project::Connections,
+    homes: Mutex<HashMap<Uuid, SharedHomeDirectory>>,
 }
 struct RegisteredPane {
     state: Arc<AsyncMutex<RemotePane>>,
     acknowledgement: Option<tauri::ipc::Channel<Option<String>>>,
+    sign_in_height: Option<tauri::ipc::Channel<(u32, bool)>>,
     _tunnel: Option<Arc<Tunnel>>,
 }
 impl Drop for RegisteredPane {
@@ -68,7 +70,16 @@ impl Drop for RegisteredPane {
     }
 }
 
+#[derive(Clone)]
+struct CachedHomeDirectory {
+    path: String,
+    store_id: Option<String>,
+    checked: Instant,
+}
+type SharedHomeDirectory = Arc<AsyncMutex<Option<CachedHomeDirectory>>>;
+
 struct RemotePane {
+    home: SharedHomeDirectory,
     profile: Profile,
     client: ClientOrigin,
     cookie: Option<String>,
@@ -77,7 +88,7 @@ struct RemotePane {
     revoked: bool,
     store_change_pending: bool,
     drops: imports::DropSelection,
-    target: Option<WorkspaceTarget>,
+    target: Option<PaneTarget>,
 }
 
 fn bound(window: &Webview) -> Result<Arc<AsyncMutex<RemotePane>>, String> {
@@ -94,7 +105,7 @@ impl State {
             .ok_or_else(|| "Remote conversation pane has expired".into())
     }
 
-    async fn take_target(&self, label: &str) -> Result<Option<WorkspaceTarget>, String> {
+    async fn take_target(&self, label: &str) -> Result<Option<PaneTarget>, String> {
         let window = self.bound(label)?;
         let mut state = window.lock().await;
         let target = state.target.take();
@@ -227,9 +238,9 @@ async fn enroll_profile(
             .into_iter()
             .find(|existing| same_setup(existing, &profile))
         {
-            previous_token = profiles::get(&existing).ok();
+            previous_token = profiles::get(app, &existing).ok();
             profile.id = existing.id;
-            // The Keychain account includes the stored literal URL.
+            // The saved credential is bound to the stored literal URL.
             profile.url = existing.url;
             profile.store_id = existing.store_id;
             profile.last_connected = existing.last_connected;
@@ -244,7 +255,7 @@ async fn enroll_profile(
     if !already_paired {
         let code = code.await?;
         let token = client.enroll(code.trim(), &device_name()).await?;
-        profiles::save(&profile, &token)?;
+        profiles::save(app, &profile, &token)?;
     }
     if let Err(error) = profiles::update(app, |profiles| {
         if let Some(existing) = profiles.iter_mut().find(|p| p.id == profile.id) {
@@ -256,13 +267,14 @@ async fn enroll_profile(
     }) {
         if !already_paired {
             match previous_token {
-                Some(token) => profiles::save(&profile, &token)?,
-                None => profiles::remove(&profile)?,
+                Some(token) => profiles::save(app, &profile, &token)?,
+                None => profiles::remove(app, &profile)?,
             }
         }
         return Err(error);
     }
     registry.projects.forget(profile.id);
+    registry.homes.lock().unwrap().remove(&profile.id);
     Ok((profile, already_paired))
 }
 
@@ -318,11 +330,12 @@ pub async fn remove_remote_server(app: AppHandle, id: Uuid) -> Result<(), String
             .iter()
             .position(|p| p.id == id)
             .ok_or("Unknown server")?;
-        profiles::remove(&profiles[index])?;
+        profiles::remove(&app, &profiles[index])?;
         profiles.remove(index);
         Ok(())
     })?;
     registry.projects.forget(id);
+    registry.homes.lock().unwrap().remove(&id);
     let prefix = format!("remote-{id}-");
     registry
         .panes
@@ -406,6 +419,39 @@ pub fn retry_store_cleanup(app: &AppHandle) {
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum PaneTarget {
+    AgentSettings(AgentSettingsTarget),
+    Workspace(WorkspaceTarget),
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentSettingsTarget {
+    agent_settings: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sign_in_agent: Option<String>,
+}
+
+impl PaneTarget {
+    fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::AgentSettings(target)
+                if target.agent_settings
+                    && target
+                        .sign_in_agent
+                        .as_ref()
+                        .is_none_or(|name| !name.trim().is_empty()) =>
+            {
+                Ok(())
+            }
+            Self::AgentSettings(_) => Err("Invalid remote Agents settings target".into()),
+            Self::Workspace(target) => target.validate(),
+        }
+    }
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkspaceTarget {
     workspace_path: String,
@@ -437,9 +483,7 @@ impl WorkspaceTarget {
 }
 
 #[tauri::command]
-pub async fn take_remote_workspace_target(
-    window: Webview,
-) -> Result<Option<WorkspaceTarget>, String> {
+pub async fn take_remote_workspace_target(window: Webview) -> Result<Option<PaneTarget>, String> {
     window.state::<State>().take_target(window.label()).await
 }
 
@@ -472,8 +516,9 @@ pub async fn open_remote_pane(
     window: Webview,
     id: Uuid,
     pane_id: Uuid,
-    target: WorkspaceTarget,
+    target: PaneTarget,
     acknowledgement: tauri::ipc::Channel<Option<String>>,
+    sign_in_height: tauri::ipc::Channel<(u32, bool)>,
     bounds: PaneBounds,
 ) -> Result<(), String> {
     require_main(&window)?;
@@ -513,13 +558,24 @@ pub async fn open_remote_pane(
             .join(id.to_string()),
     );
     let drops = imports::DropSelection::default();
-    let state = RemotePane::new(profile, client, drops.clone(), Some(target));
+    let sign_in_height =
+        matches!(&target, PaneTarget::AgentSettings(settings) if settings.sign_in_agent.is_some())
+            .then_some(sign_in_height);
+    let home = registry
+        .homes
+        .lock()
+        .unwrap()
+        .entry(id)
+        .or_default()
+        .clone();
+    let state = RemotePane::new(profile, client, drops.clone(), Some(target), home);
     registry.panes.lock().unwrap().insert(
         label.clone(),
         RegisteredPane {
             state: Arc::new(AsyncMutex::new(state)),
             _tunnel: tunnel,
             acknowledgement: Some(acknowledgement),
+            sign_in_height,
         },
     );
     let rect = bounds.rect();
@@ -533,6 +589,21 @@ pub async fn open_remote_pane(
     imports::watch(&child, drops);
     let _ = child.set_focus();
     Ok(())
+}
+
+#[tauri::command]
+pub fn report_remote_sign_in_height(
+    window: Webview,
+    height: u32,
+    expanded: bool,
+) -> Result<(), String> {
+    let registry = window.state::<State>();
+    let entries = registry.panes.lock().unwrap();
+    let channel = entries
+        .get(window.label())
+        .and_then(|pane| pane.sign_in_height.as_ref())
+        .ok_or("Remote sign-in pane unavailable")?;
+    channel.send((height, expanded)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -581,12 +652,14 @@ impl RemotePane {
         profile: Profile,
         client: ClientOrigin,
         drops: imports::DropSelection,
-        target: Option<WorkspaceTarget>,
+        target: Option<PaneTarget>,
+        home: SharedHomeDirectory,
     ) -> Self {
         Self {
             profile,
             client,
             drops,
+            home,
             target,
             cookie: None,
             bridge: None,
@@ -596,14 +669,14 @@ impl RemotePane {
         }
     }
 
-    async fn cookie(&mut self) -> Result<String, String> {
+    async fn cookie(&mut self, app: &AppHandle) -> Result<String, String> {
         if let Some(cookie) = &self.cookie {
             return Ok(cookie.clone());
         }
         if self.revoked {
             return Err("Device credential rejected. Enrol this Mac again.".into());
         }
-        let token = profiles::get(&self.profile)?;
+        let token = profiles::get(app, &self.profile)?;
         let cookie = match self.client.session(&token).await {
             Err(e) if e == "Server returned HTTP 401" => {
                 self.revoked = true;
@@ -614,12 +687,12 @@ impl RemotePane {
         self.cookie = Some(cookie.clone());
         Ok(cookie)
     }
-    async fn connect(&mut self) -> Result<(client::Socket, Value), String> {
-        let cookie = self.cookie().await?;
+    async fn connect(&mut self, app: &AppHandle) -> Result<(client::Socket, Value), String> {
+        let cookie = self.cookie(app).await?;
         match self.client.connect(&cookie).await {
             Err(e) if e == "Server returned HTTP 401" => {
                 self.cookie = None;
-                let cookie = self.cookie().await?;
+                let cookie = self.cookie(app).await?;
                 self.client.connect(&cookie).await
             }
             result => result,
@@ -630,19 +703,34 @@ impl RemotePane {
 pub async fn remote_home_directory(window: Webview) -> Result<String, String> {
     let state = bound(&window)?;
     let mut state = state.lock().await;
-    let cookie = state.cookie().await?;
+    let home = state.home.clone();
+    let mut cached = home.lock().await;
+    if let Some(entry) = cached.as_ref() {
+        if entry.store_id == state.profile.store_id
+            && entry.checked.elapsed() < Duration::from_secs(300)
+        {
+            return Ok(entry.path.clone());
+        }
+    }
+    let cookie = state.cookie(window.app_handle()).await?;
     let me = match state.client.me(&cookie).await {
         Err(e) if e == "Server returned HTTP 401" => {
             state.cookie = None;
-            let cookie = state.cookie().await?;
+            let cookie = state.cookie(window.app_handle()).await?;
             state.client.me(&cookie).await?
         }
         result => result?,
     };
-    me["homeDirectory"]
+    let path = me["homeDirectory"]
         .as_str()
         .map(str::to_owned)
-        .ok_or_else(|| "Server home directory unavailable".to_owned())
+        .ok_or_else(|| "Server home directory unavailable".to_owned())?;
+    *cached = Some(CachedHomeDirectory {
+        path: path.clone(),
+        store_id: state.profile.store_id.clone(),
+        checked: Instant::now(),
+    });
+    Ok(path)
 }
 
 pub async fn attach(
@@ -676,7 +764,7 @@ pub async fn attach(
     if state.failures > 0 {
         tokio::time::sleep(Duration::from_millis(500u64 << state.failures.min(5))).await;
     }
-    let (ws, cap) = state.connect().await.map_err(|e| {
+    let (ws, cap) = state.connect(window.app_handle()).await.map_err(|e| {
         state.failures = state.failures.saturating_add(1);
         Error::transport(e)
     })?;
@@ -779,6 +867,7 @@ pub fn allowed_command(cmd: &str) -> bool {
             | "remote_home_directory"
             | "take_remote_workspace_target"
             | "ack_remote_workspace_target"
+            | "report_remote_sign_in_height"
             | "cancel_clickable_notification"
             | "send_clickable_notification"
             | "show_confirm_dialog"
@@ -875,12 +964,14 @@ mod command_tests {
                 json!({"workspacePath":"/test/two","newChat":true}),
             ),
             ("remote-test-3", Value::Null),
+            ("remote-test-4", json!({"agentSettings":true})),
         ] {
             let window = RemotePane::new(
                 profile.clone(),
                 ClientOrigin::new(&profile.url, None).unwrap(),
                 imports::DropSelection::default(),
                 serde_json::from_value(target).unwrap(),
+                SharedHomeDirectory::default(),
             );
             registry.panes.lock().unwrap().insert(
                 label.into(),
@@ -888,6 +979,7 @@ mod command_tests {
                     state: Arc::new(AsyncMutex::new(window)),
                     _tunnel: None,
                     acknowledgement: None,
+                    sign_in_height: None,
                 },
             );
         }
@@ -898,6 +990,7 @@ mod command_tests {
             .unwrap()
             .is_none());
         for (label, expected) in [
+            ("remote-test-4", json!({"agentSettings":true})),
             (
                 "remote-test-2",
                 json!({"workspacePath":"/test/two","newChat":true}),
@@ -912,6 +1005,20 @@ mod command_tests {
             assert_eq!(serde_json::to_value(target).unwrap(), expected);
             assert!(registry.take_target(label).await.unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn agents_settings_targets_reject_workspace_fields() {
+        use super::*;
+        for target in [
+            json!({"agentSettings":true,"workspacePath":"/test"}),
+            json!({"agentSettings":true,"conversationId":"chat"}),
+            json!({"agentSettings":true,"firstPrompt":{}}),
+        ] {
+            assert!(serde_json::from_value::<PaneTarget>(target).is_err());
+        }
+        let target: PaneTarget = serde_json::from_value(json!({"agentSettings":false})).unwrap();
+        assert!(target.validate().is_err());
     }
 
     #[test]

@@ -16,6 +16,7 @@ import {
   type ACPWorktreeRepository,
   type DesktopOpenerInfo,
   type FirstPromptSubmission,
+  type RemotePaneTarget,
   type RemoteWorkspaceTarget,
 } from "@camber/features/acp";
 import { auditUnwiredCommands } from "@camber/features/keybindings";
@@ -54,9 +55,10 @@ interface DesktopConversationPanelState {
   bottomPanelVisible: boolean;
 }
 
-export interface DesktopWorkspaceTarget extends RemoteWorkspaceTarget {
+export type DesktopWorkspaceTarget = RemotePaneTarget & {
   acknowledge?: (error?: string) => Promise<void>;
-}
+  reportSignInHeight?: (height: number, expanded: boolean) => Promise<void>;
+};
 
 const DEFAULT_CONVERSATION_PANEL_STATE: DesktopConversationPanelState = {
   rightSidebarVisible: false,
@@ -99,7 +101,20 @@ export class DesktopRuntime {
   #takeInitialWorkspaceTarget?: () => Promise<DesktopWorkspaceTarget | null>;
   #openingInitialWorkspace = $state(false);
   #initialWorkspacePath?: string;
+  remoteSignIn = $state.raw<
+    | {
+        agentServer: string;
+        reportHeight?: (height: number, expanded: boolean) => Promise<void>;
+        complete: () => Promise<void>;
+      }
+    | undefined
+  >();
+  #isRemoteAgentSettings = $state(false);
   workspaceTargetError = $state<string | null>(null);
+
+  get isRemoteAgentSettings() {
+    return this.#isRemoteAgentSettings;
+  }
 
   #activeSession = $derived.by(() =>
     this.#core.acpRepo.getSessionByConversationId(this.#core.activeConversationId),
@@ -477,6 +492,7 @@ export class DesktopRuntime {
     return this.#isBlockingSessionLoading;
   }
   get initialScreenSettled() {
+    if (this.#isRemoteAgentSettings) return true;
     const projectStatus = this.#core.acpProjectRepo.refreshState.status;
     const conversationStatus = this.#core.acpConversationRepo.refreshState.status;
     const agentServersStatus = this.#core.acpAgentServers.state.status;
@@ -818,46 +834,84 @@ export class DesktopRuntime {
     const takeTarget = this.#takeInitialWorkspaceTarget;
     if (!takeTarget) return;
     const isCurrent = this.#captureNewConversationRequest();
+    let target = $state.raw<DesktopWorkspaceTarget | null>(null);
     let started = false;
     let destroyed = false;
     onDestroy(() => (destroyed = true));
-    $effect(() => {
-      if (started) return;
-      const projects = this.#core.acpProjectRepo.refreshState.status;
-      const conversations = this.#core.acpConversationRepo.refreshState.status;
-      const failed = projects === "failure" || conversations === "failure";
-      if (!failed && (projects !== "success" || conversations !== "success")) return;
-      started = true;
+    const reportFailure = (error: unknown) => {
+      if (!destroyed) {
+        this.workspaceTargetError = extractErrorMessage(error, "The remote request failed.");
+      }
+    };
+    onMount(() => {
       void takeTarget()
-        .then(async (target) => {
-          if (!target) return;
-          try {
-            if (failed) throw new Error("Could not load the destination workspace.");
-            if (destroyed || !isCurrent()) {
-              if (target.acknowledge || target.firstPrompt)
-                throw new Error("The destination conversation changed.");
-              return;
-            }
-            await this.openWorkspaceTarget(target);
-          } catch (error) {
-            await target.acknowledge?.(
-              error instanceof RejectedFirstPrompt
-                ? error.serialize()
-                : extractErrorMessage(error, "The remote request failed."),
-            );
-            throw error;
-          }
-          await target.acknowledge?.();
+        .then((initialTarget) => {
+          if (destroyed) return initialTarget?.acknowledge?.("The remote pane closed.");
+          target = initialTarget;
+          if (!target) this.#openingInitialWorkspace = false;
         })
         .catch((error) => {
-          if (!destroyed) {
-            this.workspaceTargetError = extractErrorMessage(error, "The remote request failed.");
-          }
-        })
+          reportFailure(error);
+          this.#openingInitialWorkspace = false;
+        });
+    });
+    $effect(() => {
+      if (started || !target) return;
+      let failed = false;
+      if (!target.agentSettings) {
+        const projects = this.#core.acpProjectRepo.refreshState.status;
+        const conversations = this.#core.acpConversationRepo.refreshState.status;
+        failed = projects === "failure" || conversations === "failure";
+        if (!failed && (projects !== "success" || conversations !== "success")) return;
+      }
+      started = true;
+      void this.#deliverInitialTarget(target, failed, () => !destroyed && isCurrent())
+        .catch(reportFailure)
         .finally(() => {
           this.#openingInitialWorkspace = false;
         });
     });
+  }
+
+  async #deliverInitialTarget(
+    target: DesktopWorkspaceTarget,
+    navigationFailed: boolean,
+    isCurrent: () => boolean,
+  ) {
+    try {
+      if (target.agentSettings) {
+        this.#isRemoteAgentSettings = true;
+        if (target.signInAgent) {
+          this.remoteSignIn = {
+            agentServer: target.signInAgent,
+            reportHeight: target.reportSignInHeight,
+            complete: async () => {
+              await target.acknowledge?.();
+            },
+          };
+          this.showAgents();
+          return;
+        }
+        this.showAgents();
+      } else {
+        if (navigationFailed) throw new Error("Could not load the destination workspace.");
+        if (!isCurrent()) {
+          if (target.acknowledge || target.firstPrompt) {
+            throw new Error("The destination conversation changed.");
+          }
+          return;
+        }
+        await this.openWorkspaceTarget(target);
+      }
+    } catch (error) {
+      await target.acknowledge?.(
+        error instanceof RejectedFirstPrompt
+          ? error.serialize()
+          : extractErrorMessage(error, "The remote request failed."),
+      );
+      throw error;
+    }
+    await target.acknowledge?.();
   }
 
   submitWorkspacePrompt = async (
@@ -901,7 +955,7 @@ export class DesktopRuntime {
     conversationId,
     newChat,
     firstPrompt,
-  }: DesktopWorkspaceTarget) {
+  }: RemoteWorkspaceTarget) {
     if (firstPrompt) {
       if (!conversationId || newChat) throw new Error("Invalid destination for the first prompt.");
       await this.submitWorkspacePrompt(workspacePath, firstPrompt, conversationId);

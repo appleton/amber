@@ -11,6 +11,7 @@ import { FALLBACK_NATIVE_MENU_THEME } from "./nativeMenuTheme";
  * - `{ url, color }` for mask-style image icons (agent icons): the image's
  *   alpha is filled with `color` — or the default glyph color — matching the
  *   DOM's `bg-current` CSS mask (brand-tinted rows pass the tint as `color`),
+ * - `{ tile, background, symbolUrl }` for a white host glyph on its colored tile,
  * - `{ image }` for full-color artwork (app icons passed as data URIs): drawn
  *   contain-fit and centered with its own colors, never masked or recolored;
  *   `scale` grows the artwork about the center, mirroring the DOM's slight
@@ -29,6 +30,7 @@ export type NativeMenuIcon =
   | IconName
   | { name: IconName; color?: string }
   | { url: string; color?: string }
+  | { tile: IconName; background: string; symbolUrl?: string }
   | { image: string; scale?: number }
   | { svg: string; color?: string }
   | { file: string };
@@ -163,6 +165,8 @@ function cacheKey(icon: NativeMenuIcon, iconColor: string): string {
   // window that moved between displays from serving stale-resolution icons.
   const dpr = window.devicePixelRatio || 1;
   if (typeof icon === "string") return `dpr:${dpr}:name:${icon}:${iconColor}`;
+  if ("tile" in icon)
+    return `dpr:${dpr}:tile:${icon.tile}:${icon.background}:${icon.symbolUrl ?? ""}`;
   if ("url" in icon) return `dpr:${dpr}:url:${icon.url}:${icon.color ?? iconColor}`;
   if ("image" in icon) return `dpr:${dpr}:image:${icon.scale ?? 1}:${icon.image}`;
   if ("svg" in icon) return `dpr:${dpr}:svg:${icon.color ?? iconColor}:${icon.svg}`;
@@ -178,6 +182,16 @@ async function buildWireIcon(
 ): Promise<DesktopContextMenuIcon> {
   if (typeof icon === "string") {
     return { pngBase64: await rasterizeGlyph(icon, iconColor) };
+  }
+  if ("tile" in icon) {
+    const surface = createRasterSurface();
+    const glyph = icon.symbolUrl
+      ? await loadMaskImage(icon.symbolUrl, signal)
+      : await loadImage(`data:image/png;base64,${await rasterizeGlyph(icon.tile, "#fff")}`);
+    surface.drawContained(glyph, 0.6);
+    surface.fillMask("#fff");
+    surface.drawTileBackground(icon.background);
+    return { pngBase64: surface.toBase64() };
   }
   if ("url" in icon) {
     return { pngBase64: await rasterizeUrlMask(icon.url, icon.color ?? iconColor, signal) };
@@ -289,6 +303,7 @@ interface RasterSurface {
   drawContained(image: HTMLImageElement, scale?: number): void;
   /** Recolors everything drawn so far to `color`, keeping only its alpha. */
   fillMask(color: string): void;
+  drawTileBackground(color: string): void;
   toBase64(): string;
 }
 
@@ -320,6 +335,20 @@ function createRasterSurface(size = ICON_SIZE): RasterSurface {
       context.fillStyle = color;
       context.fillRect(0, 0, side, side);
       context.globalCompositeOperation = "source-over";
+    },
+    drawTileBackground(color) {
+      context.save();
+      context.globalCompositeOperation = "destination-over";
+      context.beginPath();
+      context.roundRect(0, 0, side, side, side * 0.26);
+      const highlight = context.createLinearGradient(0, 0, 0, side * 0.55);
+      highlight.addColorStop(0, "rgba(255,255,255,.22)");
+      highlight.addColorStop(1, "rgba(255,255,255,0)");
+      context.fillStyle = highlight;
+      context.fill();
+      context.fillStyle = color;
+      context.fill();
+      context.restore();
     },
     toBase64() {
       const dataUrl = canvas.toDataURL("image/png");

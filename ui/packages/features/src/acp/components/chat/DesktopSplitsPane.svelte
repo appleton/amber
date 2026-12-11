@@ -165,7 +165,7 @@
     workspaceComposer?: FederatedComposer;
     onNewConversation: (cwd?: string) => string | null | void | Promise<string | null | void>;
     onAddProject: () => Promise<void> | void;
-    onShowAgentSettings: () => void;
+    onShowAgentSettings: (hostId?: string) => void;
     desktopFileViewerPanel?: Component<DesktopFileViewerPanelProps>;
     promptBanners?: Snippet;
     promptCommandItems?: Snippet;

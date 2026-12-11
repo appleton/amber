@@ -5,18 +5,19 @@
   import EmptyStateProjectSelector, {
     type ProjectPickerOption,
   } from "../chat/EmptyStateProjectSelector.svelte";
-  import "../chat/desktopEmptyStateControl.css";
+  import HostPicker from "./HostPicker.svelte";
   import {
-    hostStatusLabel,
     LOCAL_WORKSPACE_HOST,
     type FederatedConversationTarget,
     type FederatedProject,
     type HostedWorkspace,
   } from "./federatedProjects";
-  import type { FederatedWorkspaces } from "./FederatedWorkspaces.svelte";
+  import type { DraftWorkspaceSelection, FederatedWorkspaces } from "./FederatedWorkspaces.svelte";
 
   interface Props {
     federation: FederatedWorkspaces;
+    draftId?: string;
+    disabled?: boolean;
     cwd: string;
     isChat: boolean;
     initialTarget?: FederatedConversationTarget;
@@ -29,6 +30,8 @@
 
   let {
     federation,
+    draftId,
+    disabled = false,
     cwd,
     isChat,
     initialTarget,
@@ -39,20 +42,19 @@
     onUnavailable,
   }: Props = $props();
 
-  interface Selection {
-    hostId: string;
-    workspace?: HostedWorkspace;
-    chat?: boolean;
-  }
-
   const LOCAL = LOCAL_WORKSPACE_HOST;
   const projectsRepo = getACPProjectRepo();
-  const controlClass =
-    "desktop-empty-state-control focus:outline-psx-focus cursor-default truncate focus-visible:outline-2";
-
   // The parent keys this component by draft ID. A published target can flow back
   // through initialTarget without replacing the selection mid-interaction.
-  let selection = $state.raw<Selection | undefined>(untrack(() => initialTarget));
+  let selection = $state.raw<DraftWorkspaceSelection | undefined>(
+    untrack(() => (draftId && federation.draftWorkspaceSelections.get(draftId)) || initialTarget),
+  );
+  function select(next: DraftWorkspaceSelection | undefined) {
+    selection = next;
+    if (!draftId) return;
+    if (next) federation.draftWorkspaceSelections.set(draftId, next);
+    else federation.draftWorkspaceSelections.delete(draftId);
+  }
   const hostId = $derived(selection?.hostId ?? LOCAL);
   const catalog = $derived(federation.catalogs.find(({ host }) => host.id === hostId));
   const hostOnline = $derived(hostId === LOCAL || catalog?.online === true);
@@ -84,7 +86,7 @@
 
   let lastTargetKey: string | null | undefined;
   let lastUnavailable: boolean | undefined;
-  let lastLocalRequest: Selection | undefined;
+  let lastLocalRequest: DraftWorkspaceSelection | undefined;
   $effect(() => {
     const nextTarget = target;
     const nextUnavailable = unavailable;
@@ -111,7 +113,7 @@
 
       if (!localSelection) return;
       if (ready && !nextUnavailable) {
-        selection = undefined;
+        select(undefined);
         lastLocalRequest = undefined;
       } else if (localSelection !== lastLocalRequest && (localSelection.chat || localPath)) {
         lastLocalRequest = localSelection;
@@ -131,8 +133,8 @@
     const source = refreshSource;
     const model = federation;
     untrack(() => {
-      if (destination) void model.refreshCatalog(destination);
-      if (source) void model.refreshCatalog(source);
+      if (destination) void model.refreshCatalogIfStale(destination);
+      if (source) void model.refreshCatalogIfStale(source);
     });
   });
 
@@ -198,13 +200,16 @@
 
   function chooseHost(destination: string) {
     const currentLocal = destination === LOCAL && group && groupFor(draftWorkspace) === group;
-    selection = {
-      hostId: destination,
-      workspace: currentLocal
-        ? draftWorkspace
-        : ((group && mainChoice(group, destination)) ?? selected),
-    };
-    if (destination === LOCAL && !selected) selection = undefined;
+    select(
+      destination === LOCAL && !selected
+        ? undefined
+        : {
+            hostId: destination,
+            workspace: currentLocal
+              ? draftWorkspace
+              : ((group && mainChoice(group, destination)) ?? selected),
+          },
+    );
   }
 
   interface WorkspaceOption {
@@ -280,41 +285,27 @@
   );
 
   function chooseProject(id: string) {
+    if (disabled) return;
     const option = options.find((option) => option.id === id);
-    if (option) selection = { hostId, workspace: option.workspace };
+    if (option) select({ hostId, workspace: option.workspace });
   }
 
   function chooseChat() {
-    selection = { hostId: LOCAL, chat: true };
+    if (!disabled) select({ hostId: LOCAL, chat: true });
   }
 </script>
 
 <span class="text-psx-foreground-secondary shrink-0 text-xl leading-tight">on</span>
-<span class="desktop-empty-state-control-wrap min-w-0 max-w-[200px]">
-  <select
-    aria-label="Host"
-    class={controlClass}
-    value={hostId}
-    aria-invalid={!hostOnline}
-    onchange={(event) => chooseHost(event.currentTarget.value)}
-  >
-    <option value={LOCAL}>This Mac</option>
-    {#if hostId !== LOCAL && !catalog}
-      <option value={hostId} disabled
-        >{selected?.host.id === hostId ? selected.host.name : "Host"} (unavailable)</option
-      >
-    {/if}
-    {#each federation.catalogs as catalog (catalog.host.id)}
-      <option value={catalog.host.id}
-        >{catalog.host.name}{catalog.online
-          ? ""
-          : ` (${hostStatusLabel(catalog).toLowerCase()})`}</option
-      >
-    {/each}
-  </select>
-</span>
+<HostPicker
+  catalogs={federation.catalogs}
+  value={hostId}
+  label="Host"
+  missingLabel={`${selected?.host.id === hostId ? selected.host.name : "Host"} (unavailable)`}
+  {disabled}
+  onchange={chooseHost}
+/>
 <span class="text-psx-foreground-secondary shrink-0 text-xl leading-tight">in</span>
-<div class="flex min-w-0 translate-y-px">
+<div class="flex min-w-0 translate-y-px" inert={disabled}>
   <EmptyStateProjectSelector
     emptyStateDesktop
     onAddProject={hostId === LOCAL ? onAddProject : undefined}

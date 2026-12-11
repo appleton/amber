@@ -47,30 +47,51 @@ export class RejectedFirstPrompt extends Error {
   }
 }
 
+export interface WorkspaceTransferProgress {
+  stage: "check" | "transfer" | "open";
+  direction: "push" | "pull" | "betweenHosts";
+}
+
 type Attempt = { conversationId: string; requestId: string; path?: string; commandId?: string };
 
 /** Keep one router per source draft so retries address the same import and helper command. */
-export function createFirstPromptRouter() {
+export function createFirstPromptRouter(
+  onProgress?: (progress: WorkspaceTransferProgress | null) => void,
+) {
   const attempts = new Map<string, Attempt>();
   let sending = false;
   return async (
     { hostId, workspace }: FederatedConversationTarget,
     submission: FirstPromptSubmission,
-    federation: Pick<FederatedWorkspaces, "projects" | "api" | "catalogs">,
+    federation: Pick<FederatedWorkspaces, "projects" | "catalogs"> & {
+      api: Pick<FederatedWorkspaces["api"], "transfer" | "open" | "verifyAgent">;
+    },
     submitLocal: (
       path: string,
       prompt: FirstPromptSubmission,
       conversationId: string,
     ) => Promise<void>,
+    afterAgentVerification?: () => void,
   ) => {
     if (sending) throw new Error("This prompt is already being sent.");
     sending = true;
+    const crossHost = workspace.host.id !== hostId;
+    const direction =
+      workspace.host.id === LOCAL_WORKSPACE_HOST
+        ? "push"
+        : hostId === LOCAL_WORKSPACE_HOST
+          ? "pull"
+          : "betweenHosts";
+    const report = (stage: WorkspaceTransferProgress["stage"]) =>
+      onProgress?.({ stage, direction });
     try {
-      if (
-        hostId !== LOCAL_WORKSPACE_HOST &&
-        !federation.catalogs.some(({ host, online }) => host.id === hostId && online)
-      ) {
-        throw new Error("The selected host is offline.");
+      if (hostId !== LOCAL_WORKSPACE_HOST) {
+        const isOnline = () =>
+          federation.catalogs.some(({ host, online }) => host.id === hostId && online);
+        if (!isOnline()) throw new Error("The selected host is offline.");
+        await federation.api.verifyAgent(hostId, submission.agentServer);
+        if (!isOnline()) throw new Error("The selected host is offline.");
+        afterAgentVerification?.();
       }
       const { project, host } = workspace;
       const key = JSON.stringify([hostId, workspace.key, project.workspaceId, project.projectId]);
@@ -96,22 +117,27 @@ export function createFirstPromptRouter() {
         ) {
           throw new Error("The selected workspace is unavailable.");
         }
-        if (host.id !== hostId) {
+        if (crossHost) {
           if (current.project.isWorktree || !project.workspaceId || !project.projectId) {
             throw new Error("Choose the main checkout to transfer this project.");
           }
-          const imported = await federation.api.transfer({
-            sourceHostId: host.id,
-            sourcePath: project.path,
-            sourceWorkspaceId: project.workspaceId,
-            destinationHostId: hostId,
-            requestId: attempt.requestId,
-          });
+          report("check");
+          const imported = await federation.api.transfer(
+            {
+              sourceHostId: host.id,
+              sourcePath: project.path,
+              sourceWorkspaceId: project.workspaceId,
+              destinationHostId: hostId,
+              requestId: attempt.requestId,
+            },
+            () => report("transfer"),
+          );
           if (!imported.workspacePath?.trim())
             throw new Error("The import returned no workspace path.");
           attempt.path = imported.workspacePath;
         }
       }
+      if (crossHost) report("open");
       const workspacePath = attempt.path ?? project.path;
       const firstPrompt = attempt.commandId
         ? { ...submission, commandId: attempt.commandId }
@@ -133,6 +159,7 @@ export function createFirstPromptRouter() {
         throw rejected;
       }
     } finally {
+      if (crossHost) onProgress?.(null);
       sending = false;
     }
   };

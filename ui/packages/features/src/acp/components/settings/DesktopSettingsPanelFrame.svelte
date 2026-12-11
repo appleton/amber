@@ -22,10 +22,18 @@
     // reserves room for the macOS traffic lights while the sidebar is
     // collapsed, mirroring the chat tab bar's spacer.
     sidebarCollapsed?: boolean;
+    headerActions?: Snippet;
     children?: Snippet;
   }
 
-  let { title, rootLabel = "Settings", breadcrumbs, sidebarCollapsed, children }: Props = $props();
+  let {
+    title,
+    rootLabel = "Settings",
+    breadcrumbs,
+    sidebarCollapsed,
+    headerActions,
+    children,
+  }: Props = $props();
   let headerBreadcrumbs = $derived(breadcrumbs ?? [{ label: title }]);
   let hasPaneTopOverflow = $state(false);
   let hasPaneBottomOverflow = $state(false);
@@ -134,6 +142,11 @@
             </span>
           {/if}
         {/each}
+        {#if headerActions}
+          <div class="ml-auto flex min-w-0 items-center gap-2" data-tauri-drag-region="false">
+            {@render headerActions()}
+          </div>
+        {/if}
       </div>
     </div>
     <div

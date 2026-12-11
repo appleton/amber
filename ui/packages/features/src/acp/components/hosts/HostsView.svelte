@@ -29,7 +29,8 @@
     catalogs?: readonly (Pick<RemoteWorkspaceCatalog, "online" | "status" | "error"> & {
       host: { id: string };
     })[];
-    onRequestKeychainAccess?: (hostId: string) => void;
+    onRetryConnection?: (hostId: string) => void;
+    onManageAgents?: (hostId: string) => void;
     onProfilesChange?: (forgottenId?: string) => void;
     // Drives the panel frame's traffic-light spacer while the sidebar is collapsed.
     sidebarCollapsed?: boolean;
@@ -38,7 +39,8 @@
   let {
     api,
     catalogs,
-    onRequestKeychainAccess,
+    onRetryConnection,
+    onManageAgents,
     onProfilesChange,
     sidebarCollapsed = false,
   }: Props = $props();
@@ -247,13 +249,23 @@
                   {hostStatusLabel(catalog)}
                 </span>
               {/if}
-              {#if catalog?.status === "keychain" && onRequestKeychainAccess}
+              {#if catalog?.status === "accessFailed" && onRetryConnection}
                 <button
                   type="button"
                   class={secondaryPillButtonClass}
-                  onclick={() => onRequestKeychainAccess?.(host.id)}
+                  onclick={() => onRetryConnection?.(host.id)}
                 >
-                  Allow Keychain access
+                  Retry connection
+                </button>
+              {/if}
+              {#if onManageAgents}
+                <button
+                  type="button"
+                  class={secondaryPillButtonClass}
+                  aria-label="Manage agents on {host.name}"
+                  onclick={() => onManageAgents?.(host.id)}
+                >
+                  Manage agents
                 </button>
               {/if}
               <button

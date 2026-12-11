@@ -33,6 +33,9 @@
   import ConfirmationDialog from "./ui/ConfirmationDialog.svelte";
   import CopyToClipboard from "./ui/CopyToClipboard.svelte";
   import Tooltip from "./ui/Tooltip.svelte";
+  import RemoteAgentActions from "./settings/RemoteAgentActions.svelte";
+
+  let { remoteAgentSettings = false }: { remoteAgentSettings?: boolean } = $props();
 
   const ACP_PROTOCOL_URL = "https://agentclientprotocol.com";
   const CUSTOM_AGENT_CONFIGURATION_URL =
@@ -70,7 +73,9 @@
   }
 
   let configuredAgentServers = $derived($appState.userSettings.acpAgentServers ?? {});
-  let visibleAgentServers = $derived(savedAgentServers ?? configuredAgentServers);
+  let visibleAgentServers = $derived(
+    remoteAgentSettings ? configuredAgentServers : (savedAgentServers ?? configuredAgentServers),
+  );
   let resolvedAgentServers = $derived(resolveAgentServers(visibleAgentServers));
   let configuredRegistryIds = $derived(new Set(Object.keys(resolvedAgentServers)));
   let customAgentServerNames = $derived(
@@ -161,10 +166,31 @@
     }
   }
 
+  // A runtime can be installed in another terminal while this panel is open.
+  $effect(() => {
+    if (npxAvailable !== false) return;
+    let pending = false;
+    const recheck = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        await loadAgentRuntimes();
+      } finally {
+        pending = false;
+      }
+    };
+    const timer = window.setInterval(recheck, 5000);
+    window.addEventListener("focus", recheck);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", recheck);
+    };
+  });
+
   // Mirrors the map the helper's shared install/remove operation actually
   // wrote (not the panel's snapshot) into app state.
   function applySavedAgentServers(nextAgentServers: ACPAgentServers): void {
-    savedAgentServers = nextAgentServers;
+    if (!remoteAgentSettings) savedAgentServers = nextAgentServers;
     appState.update((state) => ({
       ...state,
       userSettings: {
@@ -266,6 +292,7 @@
     if (busyAgentId || agentUpdates.busyAgentServer) {
       return;
     }
+    if (remoteAgentSettings && agentUpdates.updateFor(agent.id)?.kind !== "restart") return;
     saveError = null;
     try {
       await agentUpdates.update(agent.id);
@@ -309,7 +336,10 @@
         // Registry-derived configs are Svelte $state proxies. In VS Code the
         // RPC crosses a postMessage boundary, which cannot structured-clone a
         // proxy (DataCloneError). Snapshot to a plain object before sending.
-        acp.agents.installAgentServer(agent.id, $state.snapshot(config) as ACPAgentServerConfig),
+        acp.agents.installAgentServer(
+          agent.id,
+          remoteAgentSettings ? undefined : ($state.snapshot(config) as ACPAgentServerConfig),
+        ),
         minimumInstallProgressDelay(mode),
       ]);
       return nextAgentServers;
@@ -361,6 +391,7 @@
   function customCommandLabel(name: string): string {
     const config = resolvedAgentServers[name];
     if (!config) return "";
+    if (remoteAgentSettings) return config.command ?? "";
     return [config.command, ...(config.args ?? [])].join(" ");
   }
 
@@ -445,8 +476,13 @@
           class="w-full"
         />
         <p class="text-psx-foreground-secondary min-w-0 text-center text-[12px]/[16px]">
-          Installing third party agents runs local code from its publisher. Only install agents you
-          trust.
+          {#if remoteAgentSettings}
+            Installing third-party agents runs publisher code on the selected host. Only install
+            agents you trust.
+          {:else}
+            Installing third party agents runs local code from its publisher. Only install agents
+            you trust.
+          {/if}
         </p>
       </div>
 
@@ -483,6 +519,8 @@
 {#snippet registryAgentCard(agent: ACPRegistryAgent)}
   {@const enabled = configuredRegistryIds.has(agent.id)}
   {@const needsUpdate = agentNeedsUpdate(agent)}
+  {@const updateOnHost =
+    remoteAgentSettings && agentUpdates.updateFor(agent.id)?.kind !== "restart"}
   {@const progress = agentUpdates.progressFor(agent.id) ?? installProgress(agent)}
   {@const releaseUrl = registryAgentReleaseUrl(agent)}
   {@const iconBrandClass = agentPickerIconProps(registry, agent.id).class}
@@ -536,7 +574,7 @@
           {registryAgentDistributionLabel(agent)}
         </span>
         <div class="agent-card-actions ml-auto flex shrink-0 items-center gap-2">
-          {#if enabled && needsUpdate}
+          {#if enabled && needsUpdate && !updateOnHost}
             <button
               type="button"
               disabled={isBusy ||
@@ -601,6 +639,12 @@
         {runtimeWarning}
       </p>
     {/if}
+    {#if remoteAgentSettings && enabled}
+      {#if needsUpdate && updateOnHost}
+        <p class="text-psx-foreground-secondary mt-2 text-xs">Update this agent on the host.</p>
+      {/if}
+      <RemoteAgentActions agentServer={agent.id} disabled={isBusy} />
+    {/if}
   </article>
 {/snippet}
 
@@ -608,7 +652,7 @@
   Custom {@render acpTerm()} agents are managed in
   <Tooltip text={ASSISTANT_CONFIG_DISPLAY_PATH} placement="bottom" gutter={4} openDelay={200}>
     <code class="cursor-help">assistant.json</code>
-  </Tooltip>.
+  </Tooltip>{remoteAgentSettings ? " on the selected host." : "."}
   <button
     type="button"
     title={CUSTOM_AGENT_CONFIGURATION_URL}
@@ -657,15 +701,17 @@
               >
                 custom
               </span>
-              <div class="agent-card-actions ml-auto flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  class="border-psx-button-secondary-border bg-psx-button-secondary-background text-psx-button-secondary-foreground hover:bg-psx-button-secondary-hover-background outline-hidden focus-visible:outline-psx-focus shrink-0 rounded-full border px-2.5 py-1 text-xs transition-colors duration-200 ease-out focus-visible:outline-2"
-                  onclick={() => void openAssistantConfig()}
-                >
-                  Edit...
-                </button>
-              </div>
+              {#if !remoteAgentSettings}
+                <div class="agent-card-actions ml-auto flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    class="border-psx-button-secondary-border bg-psx-button-secondary-background text-psx-button-secondary-foreground hover:bg-psx-button-secondary-hover-background outline-hidden focus-visible:outline-psx-focus shrink-0 rounded-full border px-2.5 py-1 text-xs transition-colors duration-200 ease-out focus-visible:outline-2"
+                    onclick={() => void openAssistantConfig()}
+                  >
+                    Edit...
+                  </button>
+                </div>
+              {/if}
             </div>
           </div>
           {#if command}
@@ -679,32 +725,37 @@
             </div>
           {/if}
           {@render likelyRequirements(["configured command and any credentials it needs"])}
+          {#if remoteAgentSettings}
+            <RemoteAgentActions agentServer={name} disabled={isBusy} />
+          {/if}
         </article>
       {/each}
-      <article class={`${catalogCardClass} flex min-w-0 cursor-default flex-col rounded-xl p-4`}>
-        <div class="flex min-w-0 items-center gap-2">
-          <span
-            class="border-psx-border bg-psx-panel inline-grid size-8 shrink-0 place-items-center rounded-[9px] border dark:border-black/10 dark:bg-white"
-            aria-hidden="true"
-          >
-            <Icon name="plus" size={20} class="text-psx-icon shrink-0 dark:text-neutral-500" />
-          </span>
-          <h3 class="text-psx-foreground-primary truncate text-[13px]/[18px] font-medium">
-            New Custom Agent
-          </h3>
-          <button
-            type="button"
-            class={`${primaryPillButtonClass} ml-auto`}
-            onclick={() => void openAssistantConfig()}
-          >
-            Add...
-          </button>
-        </div>
-        <p class="text-psx-foreground-secondary leading-4.5 mt-1.5 text-sm">
-          Run your own ACP agent by adding an entry to <code>assistant.json</code>.
-        </p>
-        {@render likelyRequirements(["ACP-compatible command and any credentials it needs"])}
-      </article>
+      {#if !remoteAgentSettings}
+        <article class={`${catalogCardClass} flex min-w-0 cursor-default flex-col rounded-xl p-4`}>
+          <div class="flex min-w-0 items-center gap-2">
+            <span
+              class="border-psx-border bg-psx-panel inline-grid size-8 shrink-0 place-items-center rounded-[9px] border dark:border-black/10 dark:bg-white"
+              aria-hidden="true"
+            >
+              <Icon name="plus" size={20} class="text-psx-icon shrink-0 dark:text-neutral-500" />
+            </span>
+            <h3 class="text-psx-foreground-primary truncate text-[13px]/[18px] font-medium">
+              New Custom Agent
+            </h3>
+            <button
+              type="button"
+              class={`${primaryPillButtonClass} ml-auto`}
+              onclick={() => void openAssistantConfig()}
+            >
+              Add...
+            </button>
+          </div>
+          <p class="text-psx-foreground-secondary leading-4.5 mt-1.5 text-sm">
+            Run your own ACP agent by adding an entry to <code>assistant.json</code>.
+          </p>
+          {@render likelyRequirements(["ACP-compatible command and any credentials it needs"])}
+        </article>
+      {/if}
     </div>
   </div>
 </SettingsSection>

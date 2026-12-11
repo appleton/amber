@@ -1,13 +1,15 @@
-import type { RemoteWorkspaceTarget } from "@camber/features/acp";
+import type { RemotePaneTarget } from "@camber/features/acp";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { tick } from "svelte";
 import { setRemoteWorkspaceOpener } from "./workspacePromptSurface";
 
 export async function takeRemoteWorkspaceTarget() {
-  const target = await invoke<RemoteWorkspaceTarget | null>("take_remote_workspace_target");
+  const target = await invoke<RemotePaneTarget | null>("take_remote_workspace_target");
   if (!target) return null;
   return {
     ...target,
+    reportSignInHeight: (height: number, expanded: boolean) =>
+      invoke<void>("report_remote_sign_in_height", { height, expanded }),
     acknowledge: (error?: string) => invoke<void>("ack_remote_workspace_target", { error }),
   };
 }
@@ -25,12 +27,18 @@ export function installRemotePane() {
 
   const hide = () => closeCurrent?.();
   window.addEventListener("camber:hide-remote-pane", hide);
-  const unregister = setRemoteWorkspaceOpener(async (id, target) => {
+  const unregister = setRemoteWorkspaceOpener(async (id, target, anchor, onHeight) => {
     closeCurrent?.();
     const address = { id, paneId: crypto.randomUUID() };
     let stopObserving = () => {};
     let closed = false;
     let fail!: (reason: Error) => void;
+    const signInHeight = new Channel<[number, boolean]>();
+    if (onHeight) {
+      signInHeight.onmessage = ([height, expanded]) => {
+        if (!closed && height > 0) onHeight(height, expanded);
+      };
+    }
     const acknowledgement = new Channel<string | null>();
     const accepted = new Promise<void>((resolve, reject) => {
       fail = reject;
@@ -44,7 +52,7 @@ export function installRemotePane() {
       closed = true;
       closeCurrent = undefined;
       stopObserving();
-      fail(new Error("The remote conversation pane closed."));
+      fail(new Error("The remote pane closed."));
       void enqueue(() => invoke("close_remote_pane", address)).catch(console.error);
     };
     closeCurrent = close;
@@ -54,14 +62,14 @@ export function installRemotePane() {
       );
       await tick();
       if (closed) throw new Error("Remote navigation cancelled.");
-      const pane = document.querySelector<HTMLElement>("[data-remote-conversation-pane]");
-      if (!pane) throw new Error("The remote conversation pane is unavailable.");
+      const pane = anchor ?? document.querySelector<HTMLElement>("[data-remote-conversation-pane]");
+      if (!pane?.isConnected) throw new Error("The remote pane is unavailable.");
       const measure = () => {
         const { x, y, width, height } = pane.getBoundingClientRect();
         return { x, y, width, height };
       };
       let bounds = measure();
-      const resize = new ResizeObserver(() => {
+      const updateBounds = () => {
         if (closed) return;
         const next = measure();
         if (
@@ -78,7 +86,9 @@ export function installRemotePane() {
           if (!closed) window.dispatchEvent(new Event("camber:hide-remote-pane"));
           console.error(error);
         });
-      });
+      };
+      const resize = new ResizeObserver(updateBounds);
+      if (anchor) document.addEventListener("scroll", updateBounds, true);
       resize.observe(pane);
       resize.observe(document.documentElement);
       const removal = new MutationObserver(() => {
@@ -86,12 +96,19 @@ export function installRemotePane() {
       });
       removal.observe(document.body, { childList: true, subtree: true });
       stopObserving = () => {
+        document.removeEventListener("scroll", updateBounds, true);
         resize.disconnect();
         removal.disconnect();
       };
       const created = enqueue(async () => {
         if (!closed)
-          await invoke("open_remote_pane", { ...address, target, bounds, acknowledgement });
+          await invoke("open_remote_pane", {
+            ...address,
+            target,
+            bounds,
+            acknowledgement,
+            signInHeight,
+          });
       });
       await Promise.all([created, accepted]);
     } catch (error) {

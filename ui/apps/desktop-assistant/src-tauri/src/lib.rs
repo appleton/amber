@@ -195,6 +195,7 @@ pub fn run() {
                 remote::set_remote_pane_bounds,
                 remote::close_remote_pane,
                 remote::ack_remote_workspace_target,
+                remote::report_remote_sign_in_height,
                 remote::project::project_host_call,
                 remote::git_transfer::transfer_git_workspace,
                 remote::take_remote_workspace_target,

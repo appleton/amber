@@ -1,0 +1,56 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { FederatedWorkspaces } from "./FederatedWorkspaces.svelte";
+import HostedAgentSettings from "./HostedAgentSettings.svelte";
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+it("keeps errors on their host, retries the selected host, and offers a route back to the draft", async () => {
+  let rejectFirst!: (error: Error) => void;
+  const openAgentSettings = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectFirst = reject;
+        }),
+    )
+    .mockRejectedValueOnce(new Error("Second host offline"))
+    .mockResolvedValue(undefined);
+  const onReturnToDraft = vi.fn();
+  const props = {
+    federation: {
+      catalogs: ["one", "two"].map((id) => ({ host: { id, name: id }, online: true })),
+      api: { openAgentSettings },
+    } as unknown as FederatedWorkspaces,
+    hostId: "one",
+    onHostChange: vi.fn(),
+    onReturnToDraft,
+  };
+  const { rerender } = render(HostedAgentSettings, props);
+  expect(openAgentSettings).toHaveBeenCalledWith("one");
+  await fireEvent.click(screen.getByRole("button", { name: /^Agent settings host: / }));
+  await fireEvent.click(screen.getByRole("menuitem", { name: "two" }));
+  expect(props.onHostChange).toHaveBeenCalledWith("two");
+  await rerender({ ...props, hostId: "two" });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Second host offline");
+  rejectFirst(new Error("First host offline"));
+  await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(openAgentSettings.mock.calls).toEqual([["one"], ["two"], ["two"]]);
+  await fireEvent.click(screen.getByRole("button", { name: "Back to draft" }));
+  expect(onReturnToDraft).toHaveBeenCalledOnce();
+});

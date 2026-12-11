@@ -1004,9 +1004,12 @@ export class ACPAgentRepository {
    */
   async installAgentServer(
     agentServer: string,
-    config: ACPAgentServerConfig,
+    config?: ACPAgentServerConfig,
   ): Promise<ACPAgentServers> {
-    const res = await camberAppInstallAgentServer({ agentServer, config });
+    const res = await camberAppInstallAgentServer({
+      agentServer,
+      ...(config && { config }),
+    });
     const saved = (res.state.agentServers ?? {}) as ACPAgentServers;
     this.syncDefaultConfigOptions(saved);
     return saved;

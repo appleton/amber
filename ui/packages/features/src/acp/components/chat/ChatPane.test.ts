@@ -9,7 +9,10 @@ import { ownedSessionFixture } from "../../features/testSupport/ownedSession";
 import { appState } from "../../hostAdapter";
 import { initializeStatefulModule } from "../../hostRpc";
 import { markdownHost } from "../../markdownHost";
+import type { ACPNavProject } from "../../navTypes";
 import { forgetViewport, readViewport, saveViewport } from "../../owned/viewportPreview";
+import { FederatedWorkspaces } from "../hosts/FederatedWorkspaces.svelte";
+import type { RemoteAgentCatalog, RemoteWorkspacesApi } from "../hosts/remoteHosts";
 import Harness from "./ChatPane.test.svelte";
 import { ScrollManager } from "./ScrollManager";
 
@@ -84,6 +87,7 @@ describe("AcpChatPane", () => {
       environment: {
         ...previousAppState.environment,
         assistantHost: "vscode",
+        operatingSystem: undefined,
         isRemote: false,
         capabilities: {
           ...previousAppState.environment.capabilities,
@@ -715,6 +719,177 @@ describe("AcpChatPane", () => {
     expect(screen.getByText("Start a new conversation")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
     expect(sessionRepo.createSession).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the host agent catalog after settings and restores the selected agent", async () => {
+    const { props, api, federation } = federatedChatFixture();
+    let finishRefresh!: (catalog: RemoteAgentCatalog) => void;
+    api.listAgents
+      .mockResolvedValueOnce({
+        agents: [
+          { id: "drift", name: "Drift" },
+          { id: "remote-codex", name: "Remote Codex", authenticated: false },
+        ],
+        defaultAgentServer: "drift",
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishRefresh = resolve;
+          }),
+      );
+    const draft = render(Harness, { props });
+    await fireEvent.click(screen.getByRole("button", { name: /^Host: / }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Vakna" }));
+    const agentPicker = await screen.findByRole("button", { name: "Agent" });
+    expect(agentPicker).toHaveTextContent(/^Drift$/);
+    expect(screen.queryByRole("button", { name: /Manage agents on/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveAttribute(
+      "contenteditable",
+      "true",
+    );
+
+    await fireEvent.click(
+      screen.getByRole("button", { name: /Change chat, project, or worktree/ }),
+    );
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Remote project" }));
+    expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
+    await fireEvent.click(agentPicker);
+    await fireEvent.click(screen.getByRole("menuitem", { name: /^Agent\b/ }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Remote Codex" }));
+    expect(agentPicker).toHaveTextContent(/^Remote Codex$/);
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    expect(api.signInAgent).toHaveBeenCalledExactlyOnceWith(
+      "vakna",
+      "remote-codex",
+      expect.any(HTMLElement),
+      expect.any(Function),
+    );
+    expect(props.onShowAgentSettings).not.toHaveBeenCalled();
+    draft.unmount();
+
+    render(Harness, { props });
+    expect(screen.getByRole("button", { name: /^Host: / })).toHaveTextContent("Vakna");
+    expect(screen.getByTestId("prompt-session-key")).toHaveTextContent(federation.unboundDraftId);
+    expect(await screen.findByRole("button", { name: "Agent" })).toHaveTextContent(
+      /^Remote Codex$/,
+    );
+    expect(screen.getByText(/requires authentication before it can start/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    expect(screen.getByText("Getting sign-in options…")).toBeVisible();
+    const heading = screen.getByRole("heading", { name: /requires authentication/ });
+    const card = heading.closest("section");
+    const reportSize = api.signInAgent.mock.lastCall![3];
+    reportSize(28, false);
+    await tick();
+    expect(screen.queryByText("Getting sign-in options…")).toBeNull();
+    expect(screen.getByRole("heading", { name: /requires authentication/ })).toBe(heading);
+    expect(heading.closest("section")).toBe(card);
+    finishRefresh({ agents: [{ id: "remote-codex", name: "Remote Codex", authenticated: true }] });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled());
+    expect(api.listAgents.mock.calls).toEqual([["vakna"], ["vakna"]]);
+    expect(api.list.mock.calls).toEqual([["vakna"]]);
+    expect(props.sessionRepo.createSession).not.toHaveBeenCalled();
+  });
+
+  it("ignores an old host response and keeps send blocked through catalog failure and empty retry", async () => {
+    const { props, api, federation } = federatedChatFixture();
+    let resolveOld!: (catalog: RemoteAgentCatalog) => void;
+    api.listAgents
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveOld = resolve)))
+      .mockRejectedValueOnce(new Error("connection lost"))
+      .mockResolvedValueOnce({ agents: [] });
+    const workspace = federation.projects.flatMap(({ workspaces }) => workspaces)[0];
+    federation.draftTargets.set(federation.unboundDraftId, { hostId: "vakna", workspace });
+    render(Harness, { props });
+    expect(screen.queryByText("Loading agents…")).toBeNull();
+    expect(screen.queryByText("using")).toBeNull();
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+
+    await fireEvent.click(screen.getByRole("button", { name: /^Host: / }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Other Mac" }));
+    expect(await screen.findByText("Couldn’t load agents")).toBeVisible();
+    resolveOld({ agents: [{ id: "old", name: "Old agent" }] });
+    await tick();
+    expect(screen.queryByRole("button", { name: "Agent" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    const setup = await screen.findByRole("button", { name: "Set up an agent" });
+    expect(screen.queryByTestId("prompt-interaction-container")).not.toBeInTheDocument();
+    expect(screen.queryByText("using")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Host: / })).toHaveTextContent("Other Mac");
+    await fireEvent.click(setup);
+    expect(props.onShowAgentSettings).toHaveBeenCalledExactlyOnceWith("other");
+    expect(api.listAgents.mock.calls).toEqual([["vakna"], ["other"], ["other"]]);
+  });
+
+  it("opens inline sign-in after a fresh remote rejection and keeps the draft for resubmission", async () => {
+    const { props, api, federation } = federatedChatFixture();
+    api.listAgents.mockResolvedValue({ agents: [{ id: "drift", name: "Drift" }] });
+    api.verifyAgent.mockRejectedValueOnce({ data: { reason: "authenticationRequired" } });
+    let signedIn!: () => void;
+    api.signInAgent.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          signedIn = resolve;
+        }),
+    );
+    const id = federation.unboundDraftId;
+    const workspace = federation.projects.flatMap(({ workspaces }) => workspaces)[0];
+    federation.draftTargets.set(id, { hostId: "vakna", workspace });
+    render(Harness, { props });
+    await screen.findByRole("button", { name: "Agent" });
+    const submit = screen.getByRole("button", { name: "Submit" });
+    await fireEvent.click(submit);
+    await waitFor(() =>
+      expect(api.signInAgent).toHaveBeenCalledExactlyOnceWith(
+        "vakna",
+        "drift",
+        expect.any(HTMLElement),
+        expect.any(Function),
+      ),
+    );
+    expect(submit).toBeDisabled();
+    expect(api.transfer).not.toHaveBeenCalled();
+    expect(api.open).not.toHaveBeenCalled();
+    expect(props.onShowAgentSettings).not.toHaveBeenCalled();
+    signedIn();
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(screen.getByTestId("prompt-session-key")).toHaveTextContent(id);
+    expect(api.open).not.toHaveBeenCalled();
+    await fireEvent.click(submit);
+    await waitFor(() => expect(api.open).toHaveBeenCalledOnce());
+  });
+
+  it("verifies the selected remote agent only on submit and stops if the draft was closed", async () => {
+    const { props, api, federation } = federatedChatFixture();
+    let finishVerification!: () => void;
+    api.verifyAgent.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishVerification = resolve;
+      }),
+    );
+    api.listAgents.mockResolvedValueOnce({ agents: [{ id: "drift", name: "Drift" }] });
+    const id = federation.unboundDraftId;
+    const workspace = federation.projects.flatMap(({ workspaces }) => workspaces)[0];
+    federation.draftTargets.set(id, { hostId: "vakna", workspace });
+    const draft = render(Harness, { props });
+
+    await screen.findByRole("button", { name: "Agent" });
+    expect(api.verifyAgent).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(api.verifyAgent).toHaveBeenCalledExactlyOnceWith("vakna", "drift");
+    expect(screen.getByText("Checking Drift on Vakna…")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Agent" })).toBeDisabled();
+
+    draft.unmount();
+    finishVerification();
+    await waitFor(() => expect(federation.submittingDrafts.has(id)).toBe(false));
+    expect(api.open).not.toHaveBeenCalled();
+    expect(api.transfer).not.toHaveBeenCalled();
+    expect(federation.draftTargets.get(id)?.hostId).toBe("vakna");
   });
 
   it("keeps the empty-state heading but disables the prompt when the selected agent requires auth", () => {
@@ -3244,6 +3419,56 @@ function makeSessionRepo(overrides: Record<string, any> = {}): any {
   );
 
   return repo;
+}
+
+function federatedChatFixture() {
+  appState.update((state) => ({
+    ...state,
+    environment: { ...state.environment, assistantHost: "desktop", operatingSystem: "win32" },
+  }));
+  const project: ACPNavProject = {
+    path: "/remote/project",
+    name: "Remote project",
+    workspaceId: "remote-workspace",
+    projectId: "remote-project",
+    isWorktree: false,
+    collapsed: false,
+    displayOrder: 0,
+    createdAt: "",
+    updatedAt: "",
+  };
+  const profiles = {
+    list: vi.fn(),
+    forget: vi.fn(),
+    update: vi.fn(),
+    setup: { listSshHosts: vi.fn(), start: vi.fn(), cancel: vi.fn(), subscribe: vi.fn() },
+  };
+  const api = {
+    list: vi.fn(async () => ({ projects: [project], conversations: [] })),
+    listAgents: vi.fn<(id: string) => Promise<RemoteAgentCatalog>>(),
+    verifyAgent: vi.fn(),
+    transfer: vi.fn(),
+    open: vi.fn(),
+    signInAgent: vi.fn<RemoteWorkspacesApi["signInAgent"]>(async () => new Promise<void>(() => {})),
+    openAgentSettings: vi.fn(),
+  };
+  const federation = new FederatedWorkspaces(profiles, api, () => []);
+  federation.catalogs = [
+    { id: "vakna", name: "Vakna" },
+    { id: "other", name: "Other Mac" },
+  ].map((host) => ({
+    host: { ...host, transport: "ssh", url: `https://${host.id}.test` },
+    online: true,
+    state: { projects: host.id === "vakna" ? [project] : [], conversations: [] },
+  }));
+  const props = {
+    activeConversationId: null,
+    onShowAgentSettings: vi.fn(),
+    sessionRepo: makeSessionRepo({ agents: { agentServerNames: [] } }),
+    conversationRepo: makeConversationRepo(),
+    workspaceComposer: { federation, submitLocal: vi.fn() },
+  };
+  return { props, api, federation };
 }
 
 function makeConversationRepo(overrides: Record<string, any> = {}): any {

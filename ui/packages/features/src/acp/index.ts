@@ -7,6 +7,7 @@ export {
 export { camberqaSlotForWorktree, camberqaSlotMobileUrl } from "./camberqaMobile";
 export type { MobileCamberQAInstance, MobileCamberQASlot } from "./camberqaMobile";
 export { createACPChatWorkingDirectory } from "./chatWorkspaces";
+export { default as AgentConfigurationSection } from "./components/AgentConfigurationSection.svelte";
 export { default as AcpAgentConfigurationView } from "./components/AgentConfigurationView.svelte";
 export { default as AssistantTerminalView } from "./components/AssistantTerminalView.svelte";
 export { default as AcpChatPane } from "./components/chat/ChatPane.svelte";
@@ -107,6 +108,7 @@ export {
   type HostedWorkspace,
 } from "./components/hosts/federatedProjects";
 export { FederatedWorkspaces } from "./components/hosts/FederatedWorkspaces.svelte";
+export { default as HostedAgentSettings } from "./components/hosts/HostedAgentSettings.svelte";
 export { default as AcpHostsView } from "./components/hosts/HostsView.svelte";
 export type {
   RemoteHost,
@@ -118,6 +120,7 @@ export type {
   RemoteHostSetupStepStatus,
   RemoteHostTransport,
   RemoteHostsApi,
+  RemotePaneTarget,
   RemoteWorkspaceTarget,
   RemoteWorkspaceTransfer,
   RemoteWorkspacesApi,
@@ -130,6 +133,7 @@ export { default as ProjectSettingsView } from "./components/ProjectSettingsView
 export { default as SessionEventsRenderer } from "./components/SessionEventsRenderer.svelte";
 export { default as DesktopProjectSettingsIndex } from "./components/settings/DesktopProjectSettingsIndex.svelte";
 export { default as DesktopProjectSettingsView } from "./components/settings/DesktopProjectSettingsView.svelte";
+export { default as RemoteAgentActions } from "./components/settings/RemoteAgentActions.svelte";
 export { default as SettingsSectionCard } from "./components/settings/SettingsSection.svelte";
 export {
   DESKTOP_SETTINGS_NAV_SECTIONS,

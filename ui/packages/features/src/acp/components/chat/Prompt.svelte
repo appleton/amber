@@ -75,7 +75,8 @@
   import { extractErrorMessage } from "../../errors";
 
   interface Props extends ComponentProps<typeof Prompt.Root> {
-    onRouteFirstSubmit?: (submission: FirstPromptSubmission) => Promise<void>;
+    onRouteFirstSubmit?: (submission: FirstPromptSubmission) => Promise<void | false>;
+    remoteAgent?: { id?: string; name?: string };
     onConfigureAgents?: () => void;
     onInterrupt?: () => void;
     onNewConversation?: () => void | Promise<void>;
@@ -95,6 +96,7 @@
 
   let {
     onRouteFirstSubmit,
+    remoteAgent,
     onConfigureAgents,
     onInterrupt,
     onNewConversation,
@@ -142,7 +144,9 @@
     Boolean(
       routing ||
         submitDisabled ||
-        chatSession.isSessionSetupPending ||
+        (remoteAgent
+          ? !remoteAgent.id || !onRouteFirstSubmit
+          : chatSession.isSessionSetupPending) ||
         (isTurnActive && !chatSession.canEnqueuePrompt),
     ),
   );
@@ -275,7 +279,7 @@
 
   function submitValue(value: string, sendNow: boolean) {
     if (routing || resolvedSubmitDisabled) return false;
-    if (handleTypedLocalCommand(value)) return;
+    if (!remoteAgent && handleTypedLocalCommand(value)) return;
     if (onRouteFirstSubmit) {
       if (chatSession.hasSession || isTurnActive) {
         routeError = {
@@ -288,21 +292,25 @@
       const editor = prompt;
       const id = chatSession.pendingConversationId;
       const attachments = pastedAttachments;
-      const submission = {
+      const submission: FirstPromptSubmission = {
         text: value,
         content: promptContent(value, { supportsEmbeddedContext: true, supportsImages: true }),
-        agentServer: currentAgentServer,
-        config: Object.fromEntries(
-          chatSession.configOptions.map((option) => [option.id, option.currentValue]),
-        ),
-        mode: chatSession.draftModeId,
+        ...(remoteAgent?.id
+          ? { agentServer: remoteAgent.id, config: {} }
+          : {
+              agentServer: currentAgentServer,
+              config: Object.fromEntries(
+                chatSession.configOptions.map((option) => [option.id, option.currentValue]),
+              ),
+              mode: chatSession.draftModeId,
+            }),
       };
       routing = true;
       routeError = undefined;
       const route = onRouteFirstSubmit;
       void (async () => {
         try {
-          await route(submission);
+          if ((await route(submission)) === false) return;
           if (key) draftPrompts.delete(key);
           if (pendingDraftSidebarPreview?.conversationId === id) clearDraftSidebarPreview();
           if (id) conversations.setDraftTitle(id, "");
@@ -703,7 +711,9 @@
 <Prompt.Root
   onInterrupt={isTurnActive ? onInterrupt : undefined}
   value={draftPrompt}
-  suggestion={isTurnActive || resolvedDisabled ? null : chatSession.promptSuggestion?.text}
+  suggestion={remoteAgent || isTurnActive || resolvedDisabled
+    ? null
+    : chatSession.promptSuggestion?.text}
   onSuggestionAccepted={() => chatSession.clearPromptSuggestion()}
   onValueChange={handleDraftPromptChange}
   onSubmit={submit}
@@ -721,21 +731,23 @@
   {#if routeError && routeError.key === draftKey}
     <p role="alert" class="text-psx-error-foreground">{routeError.message}</p>
   {/if}
-  {@render promptBanners?.()}
-  <ConfigValueMenus {onConfigureAgents} />
+  {#if !remoteAgent}
+    {@render promptBanners?.()}
+    <ConfigValueMenus {onConfigureAgents} />
 
-  <Prompt.Menu.Root {...acpMenus.command}>
-    <CommandMenu
-      onCommand={handleCommand}
-      commandOnlyPrompt={isSlashCommandOnlyPrompt(promptValue)}
-      {promptCommandItems}
-      fallbackSkills={installedSkills.commands}
-    />
-  </Prompt.Menu.Root>
+    <Prompt.Menu.Root {...acpMenus.command}>
+      <CommandMenu
+        onCommand={handleCommand}
+        commandOnlyPrompt={isSlashCommandOnlyPrompt(promptValue)}
+        {promptCommandItems}
+        fallbackSkills={installedSkills.commands}
+      />
+    </Prompt.Menu.Root>
 
-  <Prompt.Menu.Root {...acpMenus.skills}>
-    <SkillsMenu fallbackSkills={installedSkills.commands} />
-  </Prompt.Menu.Root>
+    <Prompt.Menu.Root {...acpMenus.skills}>
+      <SkillsMenu fallbackSkills={installedSkills.commands} />
+    </Prompt.Menu.Root>
+  {/if}
 
   <Prompt.Menu.Root {...menus.secrets}>
     <SecretsMenu />
@@ -763,7 +775,7 @@
 
   {@render promptMenus?.()}
 
-  {#if isMobile && (chatSession.configOptions.length > 0 || chatSession.goal)}
+  {#if !remoteAgent && isMobile && (chatSession.configOptions.length > 0 || chatSession.goal)}
     <!-- Accessory strip above the pill composer: permission mode (with the
          plan chip beside it) leading, the consolidated agent/model/options
          trigger trailing. The pill's shrunken footer (see mobile-remote
@@ -797,7 +809,11 @@
         <Prompt.Form.Field.Editor.Root id="prompt-editor">
           <Prompt.Form.Field.Editor.Suggestion />
           <Prompt.Form.Field.Editor.Placeholder>
-            Ask {currentAgentName} something...
+            {#if remoteAgent}
+              {remoteAgent.name ? `Ask ${remoteAgent.name} something...` : "Write a message..."}
+            {:else}
+              Ask {currentAgentName} something...
+            {/if}
           </Prompt.Form.Field.Editor.Placeholder>
         </Prompt.Form.Field.Editor.Root>
       </Prompt.Form.Field.Root>
@@ -810,18 +826,20 @@
              trigger is sized to match the mode control (h-7) so the row keeps
              an even rhythm. -->
         <div class="flex min-w-0 items-center gap-1" data-size="xs" bind:this={leadingClusterEl}>
-          <Prompt.Menu.Trigger
-            appearance="ghost"
-            value={acpMenus.command.value}
-            class="!text-psx-icon !m-0 flex !size-7 items-center justify-center rounded-md"
-          >
-            <Icon name="slash" />
-          </Prompt.Menu.Trigger>
-          {#if !isMobile}
-            <PromptModeControl />
-            <PromptModeControl kind="collaboration" />
-            <PlanModeIndicator />
-            <GoalIndicator />
+          {#if !remoteAgent}
+            <Prompt.Menu.Trigger
+              appearance="ghost"
+              value={acpMenus.command.value}
+              class="!text-psx-icon !m-0 flex !size-7 items-center justify-center rounded-md"
+            >
+              <Icon name="slash" />
+            </Prompt.Menu.Trigger>
+            {#if !isMobile}
+              <PromptModeControl />
+              <PromptModeControl kind="collaboration" />
+              <PlanModeIndicator />
+              <GoalIndicator />
+            {/if}
           {/if}
           {@render footerLeading?.()}
         </div>
@@ -835,7 +853,7 @@
              min-w-0 lets the config trigger's label truncate on narrow
              (mobile) footers instead of pushing the send button off-screen. -->
         <div class="flex min-w-0 items-center gap-0.5" data-size="xs" bind:this={trailingClusterEl}>
-          {#if !isMobile}
+          {#if !remoteAgent && !isMobile}
             <div
               class="prompt-config-controls-visibility flex min-w-0"
               class:prompt-config-controls-hidden={!showConfigControls}
@@ -846,7 +864,7 @@
             </div>
           {/if}
           <div class="ml-1 flex shrink-0 items-center gap-1">
-            {#if currentAgentServer === "claude-acp" || currentAgentServer === "codex-acp"}
+            {#if !remoteAgent && (currentAgentServer === "claude-acp" || currentAgentServer === "codex-acp")}
               {#key currentAgentServer}
                 <QuotaUsageButton
                   agentServer={currentAgentServer}

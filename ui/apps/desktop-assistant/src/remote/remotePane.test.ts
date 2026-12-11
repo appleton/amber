@@ -2,7 +2,11 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { installRemotePane, takeRemoteWorkspaceTarget } from "./remotePane";
-import { openRemoteWorkspace } from "./workspacePromptSurface";
+import {
+  openRemoteAgentSettings,
+  openRemoteWorkspace,
+  signInRemoteAgent,
+} from "./workspacePromptSurface";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
 
@@ -37,6 +41,7 @@ async function opened() {
   );
   return vi.mocked(invoke).mock.calls.find(([command]) => command === "open_remote_pane")![1] as {
     acknowledgement: Channel<string | null>;
+    signInHeight?: Channel<[number, boolean]>;
     paneId: string;
   };
 }
@@ -49,6 +54,38 @@ it("waits for the child to accept the target after the webview has been created"
   acknowledgement.onmessage(null);
   await result;
   expect(accepted).toHaveBeenCalledOnce();
+});
+
+it("keeps the inline sign-in pane bound to the selected agent until sign-in is verified", async () => {
+  pane.removeAttribute("data-remote-conversation-pane");
+  pane.dataset.remoteSignInPane = "";
+  const onHeight = vi.fn();
+  const result = signInRemoteAgent("build-host", "codex-acp", pane, onHeight);
+  const { acknowledgement, signInHeight } = await opened();
+  expect(signInHeight).toBeDefined();
+  for (const height of [66, 282, 66]) {
+    signInHeight!.onmessage([height, height === 282]);
+    expect(onHeight).toHaveBeenLastCalledWith(height, height === 282);
+  }
+  expect(invoke).toHaveBeenCalledWith(
+    "open_remote_pane",
+    expect.objectContaining({
+      id: "build-host",
+      target: { agentSettings: true, signInAgent: "codex-acp" },
+    }),
+  );
+  acknowledgement.onmessage(null);
+  await result;
+});
+it("opens Agents settings on the selected host without a workspace target", async () => {
+  const result = openRemoteAgentSettings("build-host");
+  const { acknowledgement } = await opened();
+  expect(invoke).toHaveBeenCalledWith(
+    "open_remote_pane",
+    expect.objectContaining({ id: "build-host", target: { agentSettings: true } }),
+  );
+  acknowledgement.onmessage(null);
+  await result;
 });
 
 it("closes the child and returns the destination error to the source composer", async () => {

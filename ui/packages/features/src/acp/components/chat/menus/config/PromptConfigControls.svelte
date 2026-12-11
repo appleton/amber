@@ -54,6 +54,13 @@
     // Collapsed away by the footer overflow manager when there is not even room
     // for the consolidated trigger.
     hiddenCount?: number;
+    /** The destination helper supplies the agent list and owns draft selection. */
+    hostAgents?: {
+      options: readonly { id: string; name: string }[];
+      selectedId?: string;
+      disabled: boolean;
+      onSelect: (id: string) => void;
+    };
     underlineLabel?: boolean;
     placement?: "top" | "bottom";
     /** Larger label sizing for the desktop centered new-conversation empty state. */
@@ -62,6 +69,7 @@
 
   let {
     hiddenCount = 0,
+    hostAgents,
     underlineLabel = false,
     placement = "top",
     emptyStateDesktop = false,
@@ -79,17 +87,28 @@
   // fixed four.
   type SubmenuKey = SubmenuKind | `extra:${string}`;
 
+  const configOptions = $derived(hostAgents ? [] : chatSession.configOptions);
+
   function find(kind: "model" | "effort" | "fast"): SessionConfigOption | undefined {
-    return chatSession.configOptions.find((option) => promptConfigKind(option) === kind);
+    return configOptions.find((option) => promptConfigKind(option) === kind);
   }
 
   const canChangeAgent = $derived(chatSession.canChangeAgent);
-  const currentAgent = $derived(selectedAgentServer(chatSession));
-  const serverName = $derived(agentName(registry, currentAgent));
+  const currentAgent = $derived(
+    hostAgents ? (hostAgents.selectedId ?? "") : selectedAgentServer(chatSession),
+  );
+  function pickerAgentName(id: string): string {
+    return agentName(registry, id, hostAgents?.options.find((agent) => agent.id === id)?.name);
+  }
+  const serverName = $derived(currentAgent ? pickerAgentName(currentAgent) : "Choose an agent");
 
-  const availableAgents = $derived(agentServerOptions(repo));
+  const availableAgents = $derived(
+    hostAgents ? hostAgents.options.map(({ id }) => id) : agentServerOptions(repo),
+  );
   const showAgentOption = $derived(
-    availableAgents.length > 1 && (canChangeAgent || chatSession.hasSession),
+    hostAgents
+      ? availableAgents.length > 0
+      : availableAgents.length > 1 && (canChangeAgent || chatSession.hasSession),
   );
   const model = $derived(find("model"));
   const fast = $derived(find("fast"));
@@ -167,7 +186,7 @@
   // ACP defines the array order as the agent's preferred priority, so the
   // agent's relative order is preserved.
   const extraOptions = $derived.by<SessionConfigOption[]>(() =>
-    chatSession.configOptions.filter((option) => {
+    configOptions.filter((option) => {
       if (option.type !== "select" && option.type !== "boolean") return false;
       if (isAgentPickerOptionId(option.id)) return false;
       if (option === model || option === fast || option === effort) return false;
@@ -254,11 +273,12 @@
   // yet: surface that as an explicit loading state instead of a bare menu.
   // (Session-level probe runs when switching to an agent with no cached
   // config — first use can take several seconds while the agent downloads.)
-  const configLoading = $derived(chatSession.isConfigCacheLoading);
+  const configLoading = $derived(!hostAgents && chatSession.isConfigCacheLoading);
   // The probe finished without options because the agent wants login first
   // (its config only becomes available once authenticated).
   const optionsNeedAuth = $derived(
-    !configLoading &&
+    !hostAgents &&
+      !configLoading &&
       !model &&
       !fast &&
       !effort &&
@@ -669,6 +689,7 @@
   // --- selection handlers ----------------------------------------------------
 
   function canSelectAgent(agentServer: string): boolean {
+    if (hostAgents) return !hostAgents.disabled && availableAgents.includes(agentServer);
     return (
       !shouldResetSessionForAgentSelection(chatSession, agentServer) ||
       canChangeAgent ||
@@ -677,7 +698,8 @@
   }
 
   function agentSelectionLabel(agentServer: string): string {
-    const name = agentName(registry, agentServer);
+    const name = pickerAgentName(agentServer);
+    if (hostAgents) return name;
     return chatSession.hasSession && shouldResetSessionForAgentSelection(chatSession, agentServer)
       ? `${name} (handoff)`
       : name;
@@ -686,6 +708,10 @@
   function selectAgent(agentServer: string): void {
     closeAll();
     mobileSheet = null;
+    if (hostAgents) {
+      if (canSelectAgent(agentServer)) hostAgents.onSelect(agentServer);
+      return;
+    }
     if (!shouldResetSessionForAgentSelection(chatSession, agentServer)) return;
     if (chatSession.hasSession || chatSession.hasPendingHandoff) {
       if (chatSession.hasSession && !chatSession.canHandoff) return;
@@ -790,6 +816,7 @@
   }
 
   async function setPinnedAgent(agentServer: string, pinned: boolean): Promise<void> {
+    if (hostAgents) return;
     try {
       if (pinned) await agentServers.setPinnedDefaultAgentServer(agentServer);
       else await agentServers.unpinDefaultAgentServer();
@@ -964,12 +991,12 @@
       icon: nativeAgentIcon(server),
       checked: server === currentAgent,
       enabled: canSelectAgent(server),
-      star: { starred: isPinnedDefaultAgent(server) },
+      star: hostAgents ? undefined : { starred: isPinnedDefaultAgent(server) },
       // The agent rows form their own radio group, apart from every config
       // option's group. Config-option groups carry an opt: prefix, so an
       // agent-supplied option whose id is literally "agent" (Claude's
       // persona picker) can never collide with this built-in group.
-      starGroup: "agent-server",
+      starGroup: hostAgents ? undefined : "agent-server",
     }));
   }
 
@@ -1233,7 +1260,7 @@
         // loading note alone would stretch it to ~700pt).
         { highlightStyle: "themed", minWidth: PANEL_W, onSetDefault: handleNativeSetDefault },
       );
-      if (id !== undefined) handleNativeSelect(id);
+      if (id !== undefined && triggerEl?.isConnected) handleNativeSelect(id);
     } finally {
       nativeOpen = false;
     }
@@ -1465,7 +1492,8 @@
           toggleOpen();
         }
       }}
-      aria-label="Agent, model and options"
+      disabled={hostAgents?.disabled}
+      aria-label={hostAgents ? "Agent" : "Agent, model and options"}
       aria-haspopup="menu"
       aria-expanded={open || nativeOpen || mobileSheet !== null}
       class={[
@@ -1901,9 +1929,8 @@
     {/if}
 
     {#if activeSub === "agent"}
-      {#each rankBySearch( availableAgents, (server) => agentName(registry, server), ) as server (server)}
+      {#each rankBySearch(availableAgents, pickerAgentName) as server (server)}
         {@const selectable = canSelectAgent(server)}
-        {@const pinned = isPinnedDefaultAgent(server)}
         <div
           role="menuitem"
           tabindex={selectable ? 0 : -1}
@@ -1920,11 +1947,14 @@
           />
           <span class="truncate">{agentSelectionLabel(server)}</span>
           <span class="ml-auto flex shrink-0 items-center gap-1">
-            <DefaultStarButton
-              label="Use {agentName(registry, server)} by default"
-              pressed={pinned}
-              onPress={() => void setPinnedAgent(server, !pinned)}
-            />
+            {#if !hostAgents}
+              {@const pinned = isPinnedDefaultAgent(server)}
+              <DefaultStarButton
+                label="Use {pickerAgentName(server)} by default"
+                pressed={pinned}
+                onPress={() => void setPinnedAgent(server, !pinned)}
+              />
+            {/if}
             {#if server === currentAgent}
               <Badge size="xs" class="uppercase">Selected</Badge>
             {/if}

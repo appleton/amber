@@ -5,7 +5,7 @@ import type { ACPNavState } from "../../navTypes";
 export type RemoteHostTransport = "tailscale" | "ssh";
 
 // Remote hosts are enrolled camber-helper instances on other machines. The
-// enrolment credentials live in the desktop host (Keychain), so the shared UI
+// enrolment credentials live in the desktop host, so the shared UI
 // only sees this narrow API, injected by the desktop app.
 export interface RemoteHost {
   id: string;
@@ -103,6 +103,10 @@ export interface RemoteWorkspaceTarget {
   newChat?: boolean;
 }
 
+export type RemotePaneTarget =
+  | (RemoteWorkspaceTarget & { agentSettings?: never })
+  | { agentSettings: true; signInAgent?: string };
+
 export interface RemoteWorkspaceTransfer {
   sourceHostId: string;
   sourcePath: string;
@@ -114,11 +118,29 @@ export interface RemoteWorkspaceTransfer {
   requestId: string;
 }
 
+export interface RemoteAgentCatalog {
+  agents: { id: string; name: string; authenticated?: boolean }[];
+  defaultAgentServer?: string;
+}
+
 export interface RemoteWorkspacesApi {
   list(hostId: string, options?: { requestKeychainAccess?: boolean }): Promise<ACPNavState>;
+  listAgents(hostId: string): Promise<RemoteAgentCatalog>;
+  /** Probes only the selected remote agent before dispatching a first prompt. */
+  verifyAgent(hostId: string, agentServer: string): Promise<void>;
   revision?(hostId: string, workspaceId: string): Promise<{ branch?: string; commit: string }>;
-  transfer(input: RemoteWorkspaceTransfer): Promise<{ workspacePath: string }>;
+  transfer(
+    input: RemoteWorkspaceTransfer,
+    onSourceChecked?: () => void,
+  ): Promise<{ workspacePath: string }>;
   open(hostId: string, target: RemoteWorkspaceTarget): Promise<void>;
+  signInAgent(
+    hostId: string,
+    agentServer: string,
+    anchor: HTMLElement,
+    onHeight: (height: number, expanded: boolean) => void,
+  ): Promise<void>;
+  openAgentSettings(hostId: string): Promise<void>;
 }
 
 export interface RemoteHostsApi {

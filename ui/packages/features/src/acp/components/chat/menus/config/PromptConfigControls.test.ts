@@ -222,6 +222,46 @@ describe("PromptConfigControls native menu", () => {
     setEnvironment("", undefined);
   });
 
+  it("renders destination agents with the shared icons and routes selection to the host draft", async () => {
+    const { repo } = makeRepo({ configOptions: [modelOption()], defaultAgentServerPinned: true });
+    const onSelect = vi.fn();
+    const icon = { url: "https://example.com/claude.svg", color: "#d97757" };
+    mockPresentNativeMenu.mockResolvedValueOnce("agent:remote-only");
+    render(Harness, {
+      props: {
+        repo,
+        registry: claudeRegistry,
+        hostAgents: {
+          options: [
+            { id: "claude-acp", name: "Claude Code" },
+            { id: "remote-only", name: "Lab agent" },
+          ],
+          selectedId: "claude-acp",
+          disabled: false,
+          onSelect,
+        },
+      },
+    });
+
+    const picker = screen.getByRole("button", { name: "Agent" });
+    expect(picker).toHaveTextContent(/^Claude Code$/);
+    await fireEvent.click(picker);
+    expect(lastSpec()).toMatchObject([
+      {
+        kind: "submenu",
+        label: "Agent",
+        detail: "Claude Code",
+        icon,
+        items: [
+          { id: "agent:claude-acp", label: "Claude Code", icon, checked: true, star: undefined },
+          { id: "agent:remote-only", label: "Lab agent", checked: false, star: undefined },
+        ],
+      },
+    ]);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("remote-only");
+    expect(repo.createSession).not.toHaveBeenCalled();
+  });
+
   it("builds the native spec for a loaded config: agent submenu, inline models, fast, effort", async () => {
     const { repo } = makeRepo({
       configOptions: [modelOption(), fastOption(), effortOption()],

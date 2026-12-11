@@ -10,10 +10,12 @@
     _setACPContextForTests,
     type ACPSessionRepository,
   } from "../../../../features/SessionRepository.svelte";
+  import type { ComponentProps } from "svelte";
   import PromptConfigControls from "./PromptConfigControls.svelte";
 
   interface Props {
     repo: unknown;
+    hostAgents?: ComponentProps<typeof PromptConfigControls>["hostAgents"];
     registry?: unknown;
     agentServers?: unknown;
     handoff?: { request: (request: unknown) => void };
@@ -22,6 +24,7 @@
 
   let {
     repo,
+    hostAgents,
     registry = { getAgent: () => undefined },
     agentServers = { setDefaultAgentServer: async () => {} },
     handoff = { request: () => {} },
@@ -35,4 +38,4 @@
   setACPChatSessionScope(repo as ACPSessionRepository, () => conversationId);
 </script>
 
-<PromptConfigControls />
+<PromptConfigControls {hostAgents} />

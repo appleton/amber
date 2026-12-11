@@ -1,7 +1,11 @@
 import type { RemoteHostsApi } from "@camber/features/acp";
 import { invoke } from "@tauri-apps/api/core";
 
-import { openRemoteWorkspace } from "./workspacePromptSurface";
+import {
+  openRemoteAgentSettings,
+  openRemoteWorkspace,
+  signInRemoteAgent,
+} from "./workspacePromptSurface";
 
 type WorkspaceApi = NonNullable<RemoteHostsApi["workspaces"]>;
 type Catalog = Awaited<ReturnType<WorkspaceApi["list"]>>;
@@ -25,19 +29,30 @@ async function list(
 
 export const projectWorkspaces: WorkspaceApi = {
   list,
+  listAgents(hostId) {
+    return call(hostId, "listAgents", {});
+  },
+  async verifyAgent(hostId, agentServer) {
+    await call(hostId, "verifyAgent", { agentServer });
+  },
   revision(hostId, workspaceId) {
     return call(hostId, "workspaceRevision", { workspaceId });
   },
   open: openRemoteWorkspace,
-  async transfer({
-    sourceHostId,
-    sourcePath,
-    sourceWorkspaceId,
-    expectedCommit,
-    destinationHostId,
-    destinationProjectId,
-    requestId,
-  }) {
+  signInAgent: signInRemoteAgent,
+  openAgentSettings: openRemoteAgentSettings,
+  async transfer(
+    {
+      sourceHostId,
+      sourcePath,
+      sourceWorkspaceId,
+      expectedCommit,
+      destinationHostId,
+      destinationProjectId,
+      requestId,
+    },
+    onSourceChecked,
+  ) {
     if (sourceHostId === destinationHostId) throw new Error("Choose another destination host.");
     const catalog = await list(sourceHostId);
     const source = catalog.projects.find((project) =>
@@ -53,6 +68,7 @@ export const projectWorkspaces: WorkspaceApi = {
     if (source.busy || source.deleteRequested)
       throw new Error("The source workspace is unavailable.");
 
+    onSourceChecked?.();
     return invoke<{ workspacePath: string }>("transfer_git_workspace", {
       sourceHostId,
       sourceWorkspaceId: source.workspaceId,

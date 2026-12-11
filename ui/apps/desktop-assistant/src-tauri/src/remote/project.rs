@@ -6,7 +6,9 @@ use super::{
     State,
 };
 use crate::helper::{send_helper_request, HelperJsonRpcError as Error};
-use serde_json::Value;
+use futures_util::{stream, StreamExt};
+use serde::Serialize;
+use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -15,6 +17,13 @@ use std::{
 use tauri::{AppHandle, Manager, Webview};
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use uuid::Uuid;
+
+// Desktop operation. The raw helper RPCs stay behind this projection.
+const LIST_AGENTS: &str = "camber/acpNav/listAgents";
+const VERIFY_AGENT: &str = "camber/acpNav/verifyAgent";
+const LIST_AGENT_SERVERS: &str = "camber/acpNav/listAgentServers";
+const AGENT_STATE: &str = "camber/conversation/agent/state";
+const REFRESH_AGENT_CONFIG: &str = "camber/conversation/agent/refreshConfig";
 
 struct Connection {
     store: String,
@@ -57,7 +66,9 @@ fn authorize(label: &str, method: &str) -> Result<(), Error> {
         ));
     }
     match method {
-        "camber/acpNav/list"
+        LIST_AGENTS
+        | VERIFY_AGENT
+        | "camber/acpNav/list"
         | "camber/acpNav/workspaceRevision"
         | "camber/acpNav/workspaceBundleBase"
         | "camber/acpNav/exportWorkspace"
@@ -79,6 +90,24 @@ pub async fn project_host_call(
 ) -> Result<Value, Error> {
     authorize(window.label(), &method)?;
     let app = window.app_handle();
+    if method == LIST_AGENTS {
+        let id =
+            Uuid::parse_str(&host_id).map_err(|_| Error::transport("Invalid remote host ID"))?;
+        return list_agents(project_sender(app, id, true).await?).await;
+    }
+    if method == VERIFY_AGENT {
+        let agent_server = params["agentServer"]
+            .as_str()
+            .filter(|id| !id.trim().is_empty())
+            .ok_or_else(|| AgentVerificationFailure::Unknown.error())?;
+        let id =
+            Uuid::parse_str(&host_id).map_err(|_| AgentVerificationFailure::Unknown.error())?;
+        let sender = project_sender(app, id, true)
+            .await
+            .map_err(|_| AgentVerificationFailure::Unknown.error())?;
+        verify_agent(sender, agent_server).await?;
+        return Ok(Value::Null);
+    }
     if host_id == "local" {
         return send_helper_request(app, &method, params).await;
     }
@@ -91,6 +120,140 @@ pub async fn project_host_call(
     )
     .await
     .map_err(|_| Error::transport("Project request timed out; outcome unknown"))?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentCatalog {
+    agents: Vec<AgentDescriptor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_agent_server: Option<String>,
+}
+
+#[derive(Serialize)]
+struct AgentDescriptor {
+    id: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    authenticated: Option<bool>,
+}
+
+async fn list_agents(sender: mpsc::Sender<bridge::Command>) -> Result<Value, Error> {
+    let catalog = tokio::time::timeout(
+        Duration::from_secs(12),
+        bridge::call(sender.clone(), LIST_AGENT_SERVERS.into(), json!({}), false),
+    )
+    .await
+    .map_err(|_| Error::transport("Remote agent discovery timed out"))?
+    .map_err(|_| Error::transport("Could not list agents on the remote host"))?;
+    let mut ids: Vec<String> = match catalog.get("agentServers") {
+        Some(Value::Object(servers)) => servers.keys().cloned().collect(),
+        Some(Value::Null) => Vec::new(),
+        _ => return Err(Error::transport("Invalid remote agent catalog")),
+    };
+    ids.sort();
+    let default_agent_server = catalog["defaultAgentServer"]
+        .as_str()
+        .filter(|id| ids.iter().any(|configured| configured == id))
+        .map(str::to_owned);
+    drop(catalog);
+
+    let agents = stream::iter(ids)
+        .map(|id| {
+            let sender = sender.clone();
+            async move {
+                let state = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    bridge::call(
+                        sender,
+                        AGENT_STATE.into(),
+                        json!({ "agentServer": id }),
+                        false,
+                    ),
+                )
+                .await
+                .ok()
+                .and_then(Result::ok);
+                agent_descriptor(id, state.as_ref())
+            }
+        })
+        .buffered(8)
+        .collect()
+        .await;
+    Ok(json!(AgentCatalog {
+        agents,
+        default_agent_server,
+    }))
+}
+
+fn agent_descriptor(id: String, state: Option<&Value>) -> AgentDescriptor {
+    let state = state.filter(|state| state["agentServer"].as_str() == Some(id.as_str()));
+    let name = state
+        .and_then(|state| state["info"]["title"].as_str())
+        .filter(|title| !title.trim().is_empty())
+        .unwrap_or(&id)
+        .to_owned();
+    let authenticated = match state.and_then(|state| state["readiness"].as_str()) {
+        Some("ready") => Some(true),
+        Some("authenticationRequired") => Some(false),
+        // Idle can carry cached metadata, but only a completed probe reports readiness.
+        _ => None,
+    };
+    AgentDescriptor {
+        id,
+        name,
+        authenticated,
+    }
+}
+
+enum AgentVerificationFailure {
+    AuthenticationRequired,
+    Failed,
+    Unknown,
+}
+
+impl AgentVerificationFailure {
+    fn error(self) -> Error {
+        let (reason, message) = match self {
+            Self::AuthenticationRequired => (
+                "authenticationRequired",
+                "The selected agent needs you to sign in.",
+            ),
+            Self::Failed => ("failed", "The selected agent failed its readiness check. Open Manage agents on the destination host and try again."),
+            Self::Unknown => ("unknown", "Could not verify the selected agent is ready. Open Manage agents on the destination host and try again."),
+        };
+        Error::transport(message).with_data(json!({ "reason": reason }))
+    }
+}
+
+async fn verify_agent(
+    sender: mpsc::Sender<bridge::Command>,
+    agent_server: &str,
+) -> Result<(), Error> {
+    let unknown = || AgentVerificationFailure::Unknown.error();
+    let state = tokio::time::timeout(
+        Duration::from_secs(65),
+        bridge::call(
+            sender,
+            REFRESH_AGENT_CONFIG.into(),
+            json!({ "agentServer": agent_server }),
+            false,
+        ),
+    )
+    .await
+    .map_err(|_| unknown())?
+    .map_err(|_| unknown())?;
+    if state["agentServer"].as_str() != Some(agent_server) {
+        return Err(unknown());
+    }
+    match state["readiness"].as_str() {
+        Some("ready") if state["error"].is_null() => Ok(()),
+        Some("authenticationRequired") => {
+            Err(AgentVerificationFailure::AuthenticationRequired.error())
+        }
+        Some("failed") => Err(AgentVerificationFailure::Failed.error()),
+        _ => Err(unknown()),
+    }
 }
 
 async fn project_sender(
@@ -149,11 +312,12 @@ impl Session {
     ) -> Result<(Self, Socket), Error> {
         let id = profile.id;
         let credential_profile = profile.clone();
+        let credential_app = app.clone();
         let token = tauri::async_runtime::spawn_blocking(move || {
             if background {
-                profiles::get_noninteractive(&credential_profile)
+                profiles::get_noninteractive(&credential_app, &credential_profile)
             } else {
-                profiles::get(&credential_profile)
+                profiles::get(&credential_app, &credential_profile)
             }
         })
         .await
@@ -279,6 +443,8 @@ mod tests {
     fn only_main_can_route_specific_project_methods() {
         for method in [
             "list",
+            "listAgents",
+            "verifyAgent",
             "workspaceRevision",
             "workspaceBundleBase",
             "exportWorkspace",
@@ -295,13 +461,128 @@ mod tests {
         }
         for method in [
             "camber/jsonrpc/request",
-            "camber/acpNav/listAgentServers",
+            LIST_AGENT_SERVERS,
+            AGENT_STATE,
+            REFRESH_AGENT_CONFIG,
             "camber/acpNav/prepareGitSource",
             "camber/acpNav/prepareGitDestination",
             "list",
             "camber/acpNav/importWorkspace/",
         ] {
             assert!(authorize("main", method).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn agent_catalog_projects_config_and_readiness_before_returning() {
+        let (sender, mut requests) = mpsc::channel(8);
+        let call = tokio::spawn(list_agents(sender));
+        let Some(bridge::Command::Request(method, params, Some(reply))) = requests.recv().await
+        else {
+            panic!("expected agent inventory request");
+        };
+        assert_eq!(method, LIST_AGENT_SERVERS);
+        assert_eq!(params, json!({}));
+        reply
+            .send(Ok(json!({
+                "agentServers": {
+                    "ready": {"env": {"API_KEY": "private"}, "command": "private"},
+                    "signed-out": {},
+                    "unknown": {},
+                    "old-helper": {}
+                },
+                "defaultAgentServer": "ready",
+                "default_agent_server_pinned": true
+            })))
+            .unwrap();
+
+        for (id, readiness) in [
+            ("old-helper", None),
+            ("ready", Some("ready")),
+            ("signed-out", Some("authenticationRequired")),
+            ("unknown", Some("idle")),
+        ] {
+            let Some(bridge::Command::Request(method, params, Some(reply))) = requests.recv().await
+            else {
+                panic!("expected passive agent state request");
+            };
+            assert_eq!(method, AGENT_STATE);
+            assert_eq!(params, json!({ "agentServer": id }));
+            reply
+                .send(match readiness {
+                    Some(readiness) => Ok(json!({
+                        "agentServer": id,
+                        "readiness": readiness,
+                        "info": {"title": "Remote Codex", "_meta": {"private": "private"}},
+                        "options": ["private"],
+                        "authMethods": ["private"]
+                    })),
+                    None => Err(Error::method_not_found()),
+                })
+                .unwrap();
+        }
+
+        assert_eq!(
+            call.await.unwrap().unwrap(),
+            json!({
+                "agents": [
+                    {"id": "old-helper", "name": "old-helper"},
+                    {"id": "ready", "name": "Remote Codex", "authenticated": true},
+                    {"id": "signed-out", "name": "Remote Codex", "authenticated": false},
+                    {"id": "unknown", "name": "Remote Codex"}
+                ],
+                "defaultAgentServer": "ready"
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn verify_agent_requires_ready_and_discards_helper_details() {
+        for (readiness, reason) in [
+            ("ready", None),
+            ("authenticationRequired", Some("authenticationRequired")),
+            ("failed", Some("failed")),
+            ("idle", Some("unknown")),
+            ("connecting", Some("unknown")),
+            ("mismatched", Some("unknown")),
+            ("unsupported", Some("unknown")),
+        ] {
+            let (sender, mut requests) = mpsc::channel(1);
+            let call = tokio::spawn(verify_agent(sender, "selected"));
+            let Some(bridge::Command::Request(method, params, Some(reply))) = requests.recv().await
+            else {
+                panic!("expected one selected-agent probe");
+            };
+            assert_eq!(method, REFRESH_AGENT_CONFIG);
+            assert_eq!(params, json!({ "agentServer": "selected" }));
+            reply
+                .send(if readiness == "unsupported" {
+                    Err(Error::transport("private helper failure")
+                        .with_data(json!({"secret": "private"})))
+                } else {
+                    Ok(json!({
+                        "agentServer": if readiness == "mismatched" { "other" } else { "selected" },
+                        "readiness": if readiness == "mismatched" { "ready" } else { readiness },
+                        "options": ["private"]
+                    }))
+                })
+                .unwrap();
+
+            let result = call.await.unwrap();
+            match reason {
+                None => result.unwrap(),
+                Some(reason) => {
+                    let error = result.unwrap_err().to_jsonrpc_value();
+                    assert_eq!(error["data"], json!({ "reason": reason }));
+                    let message = error["message"].as_str().unwrap();
+                    assert_eq!(
+                        message.contains("Manage agents"),
+                        reason != "authenticationRequired"
+                    );
+                    assert!(!message.contains("private"));
+                }
+            }
+            assert!(requests.try_recv().is_err());
         }
     }
 }

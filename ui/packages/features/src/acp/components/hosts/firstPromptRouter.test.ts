@@ -36,14 +36,16 @@ function setup(sourceHost: string, destination: string, isWorktree = false) {
   const projects = groupFederatedProjects(sourceHost === "local" ? [checkout] : [], catalogs);
   const api = {
     transfer: vi.fn().mockResolvedValue({ workspacePath: "/imported" }),
+    verifyAgent: vi.fn(),
     open: vi.fn(),
     list: vi.fn(),
   };
   const local = vi.fn();
-  const route = createFirstPromptRouter();
+  const progress = vi.fn();
+  const route = createFirstPromptRouter(progress);
   const target = { hostId: destination, workspace: projects[0].workspaces[0] };
   const send = () => route(target, prompt, { projects, catalogs, api }, local);
-  return { send, api, local, catalogs };
+  return { send, api, local, catalogs, progress };
 }
 
 describe("first submission routing", () => {
@@ -56,7 +58,25 @@ describe("first submission routing", () => {
       conversationId: expect.any(String),
     });
     expect(f.api.transfer).not.toHaveBeenCalled();
+    expect(f.api.verifyAgent).toHaveBeenCalledExactlyOnceWith("remote", "codex");
     expect(f.local).not.toHaveBeenCalled();
+    expect(f.progress).not.toHaveBeenCalled();
+  });
+  it("verifies the destination agent before transferring a checkout", async () => {
+    const f = setup("local", "remote");
+    const error = new Error("Sign in through Manage agents on the destination host.");
+    f.api.verifyAgent.mockRejectedValueOnce(error);
+    await expect(f.send()).rejects.toBe(error);
+    expect(f.api.verifyAgent).toHaveBeenCalledExactlyOnceWith("remote", "codex");
+    expect(f.api.transfer).not.toHaveBeenCalled();
+    expect(f.api.open).not.toHaveBeenCalled();
+
+    f.api.transfer.mockImplementationOnce(async () => {
+      expect(f.api.verifyAgent).toHaveBeenCalledTimes(2);
+      return { workspacePath: "/imported" };
+    });
+    await f.send();
+    expect(f.api.open).toHaveBeenCalledOnce();
   });
   it.each([
     ["remote", "local"],
@@ -67,18 +87,43 @@ describe("first submission routing", () => {
     f.api.transfer.mockRejectedValueOnce(new Error("connection lost"));
     dispatch.mockRejectedValueOnce(new Error("agent unavailable"));
     await expect(f.send()).rejects.toThrow("connection lost");
+    expect(f.progress).toHaveBeenLastCalledWith(null);
     await expect(f.send()).rejects.toThrow("agent unavailable");
     await f.send();
     expect(f.api.transfer).toHaveBeenCalledTimes(2);
-    expect(f.api.transfer.mock.calls[0]).toEqual(f.api.transfer.mock.calls[1]);
+    expect(f.api.transfer.mock.calls[0][0]).toEqual(f.api.transfer.mock.calls[1][0]);
     expect(dispatch.mock.calls[0]).toEqual(dispatch.mock.calls[1]);
-    if (to === "local")
+    if (to === "local") {
+      expect(f.api.verifyAgent).not.toHaveBeenCalled();
       expect(f.local).toHaveBeenCalledWith("/imported", prompt, expect.any(String));
-    else
+    } else
       expect(f.api.open).toHaveBeenCalledWith(
         "remote",
         expect.objectContaining({ workspacePath: "/imported", firstPrompt: prompt }),
       );
+  });
+  it.each([
+    ["local", "remote", "push"],
+    ["remote", "local", "pull"],
+  ])("reports the %s to %s transfer until the conversation opens", async (from, to, direction) => {
+    const f = setup(from, to);
+    f.api.transfer.mockImplementationOnce(async (_input, onSourceChecked) => {
+      expect(f.progress).toHaveBeenLastCalledWith({ stage: "check", direction });
+      onSourceChecked();
+      await expect(f.send()).rejects.toThrow("already being sent");
+      expect(f.progress).toHaveBeenLastCalledWith({ stage: "transfer", direction });
+      return { workspacePath: "/imported" };
+    });
+    const dispatch = to === "local" ? f.local : f.api.open;
+    dispatch.mockImplementationOnce(() => {
+      expect(f.progress).toHaveBeenLastCalledWith({ stage: "open", direction });
+      throw new Error("agent unavailable");
+    });
+    await expect(f.send()).rejects.toThrow("agent unavailable");
+    expect(f.progress).toHaveBeenLastCalledWith(null);
+    f.progress.mockClear();
+    await f.send();
+    expect(f.progress.mock.calls).toEqual([[{ stage: "open", direction }], [null]]);
   });
   it("keeps the draft when an import fails to identify the destination checkout", async () => {
     const f = setup("remote", "local");

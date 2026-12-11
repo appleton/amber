@@ -34,11 +34,18 @@
   import { Boundary } from "@camber/components/boundary";
   import { Spinner } from "@camber/components/spinner";
   import ChatEmptyState from "./ChatEmptyState.svelte";
-  import { onMount, tick, untrack, type Snippet } from "svelte";
+  import { onDestroy, onMount, tick, untrack, type Snippet } from "svelte";
   import { getKeybindingService } from "../../../keybindings";
   import AcpAuthRequiredPanel from "../AuthRequiredPanel.svelte";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
+  import WorkspaceTransferStatus from "../hosts/WorkspaceTransferStatus.svelte";
   import FederatedConversationPickers from "../hosts/FederatedConversationPickers.svelte";
+  import { isRecord } from "../../owned/wire";
+  import RemoteSignInPane from "../hosts/RemoteSignInPane.svelte";
+  import RemoteComposerAgentPicker from "../hosts/RemoteComposerAgentPicker.svelte";
+  import { selectedRemoteAgent } from "../hosts/RemoteComposerAgents.svelte";
+  import { LOCAL_WORKSPACE_HOST, hostStatusLabel } from "../hosts/federatedProjects";
+  import type { FirstPromptSubmission } from "../hosts/firstPromptRouter";
   import AcpEmptyStateProjectSelector from "./EmptyStateProjectSelector.svelte";
   import AcpAddProjectDropzone from "./AddProjectDropzone.svelte";
   import AcpSetupAgentDropzone from "./SetupAgentDropzone.svelte";
@@ -96,7 +103,7 @@
     workspaceComposer?: FederatedComposer;
     onNewConversation: (cwd?: string) => string | null | void | Promise<string | null | void>;
     onAddProject: () => Promise<void> | void;
-    onShowAgentSettings: () => void;
+    onShowAgentSettings: (hostId?: string) => void;
     editorSurface?: boolean;
     promptBanners?: Snippet;
     promptCommandItems?: Snippet;
@@ -416,13 +423,6 @@
       projectDisplayNameForPath(terminalScopePath || currentConversationCwd),
   );
   let shouldWaitForInitialProject = $derived(isDesktop && !hasLoadedProjectsOnce);
-  const initialLoadError = $derived(
-    isDesktop && shouldWaitForInitialProject && projects.refreshState.status === "failure"
-      ? "Couldn’t load your conversations."
-      : isDesktop && agentServers.state.status === "failure" && chatSession.events.length === 0
-        ? "Couldn’t load your agents."
-        : null,
-  );
   let retryingInitialLoad = $state(false);
   async function retryInitialLoad() {
     if (retryingInitialLoad) return;
@@ -476,17 +476,143 @@
       agentServers.state.status !== "failure" &&
       !chatSession.error,
   );
-  let promptDraftKey = $derived(
-    chatSession.conversationId ?? activeConversationId ?? `new:${currentConversationCwd}`,
-  );
   let workspaceUnavailableFor = $state<string | null>(null);
-  const draftId = $derived(chatSession.pendingConversationId);
-  const workspaceTarget = $derived(
-    draftId ? workspaceComposer?.federation.draftTargets.get(draftId) : undefined,
+  const federation = $derived(workspaceComposer?.federation);
+  // Without local agents the desktop has no ACP session to hold this draft.
+  const unboundDraftId = $derived(
+    isDesktop &&
+      activeConversationId === null &&
+      chatSession.conversationId === null &&
+      federation &&
+      (noConfiguredAgents || agentServers.state.status === "failure") &&
+      (federation.catalogs.length > 0 ||
+        federation.draftWorkspaceSelections.has(federation.unboundDraftId))
+      ? federation.unboundDraftId
+      : null,
   );
-  const showWorkspacePickers = $derived(
-    !!workspaceComposer && !!draftId && chatSession.canChangeAgent,
+  const draftId = $derived(chatSession.pendingConversationId ?? unboundDraftId);
+  let promptDraftKey = $derived(
+    chatSession.conversationId ??
+      activeConversationId ??
+      unboundDraftId ??
+      `new:${currentConversationCwd}`,
   );
+  const transferProgress = $derived(
+    draftId ? federation?.transferProgress.get(draftId) : undefined,
+  );
+  const workspaceTarget = $derived(draftId ? federation?.draftTargets.get(draftId) : undefined);
+  const submissionStage = $derived(draftId ? federation?.submittingDrafts.get(draftId) : undefined);
+  const submittingDraft = $derived(submissionStage !== undefined);
+  const showWorkspacePickers = $derived(!!federation && !!draftId && chatSession.canChangeAgent);
+  const selectedHostId = $derived(
+    draftId
+      ? (federation?.draftWorkspaceSelections.get(draftId)?.hostId ?? workspaceTarget?.hostId)
+      : undefined,
+  );
+  const remoteDestination = $derived(
+    showWorkspacePickers && selectedHostId !== LOCAL_WORKSPACE_HOST ? selectedHostId : undefined,
+  );
+  const initialLoadError = $derived(
+    isDesktop && shouldWaitForInitialProject && projects.refreshState.status === "failure"
+      ? "Couldn’t load your conversations."
+      : isDesktop &&
+          !remoteDestination &&
+          agentServers.state.status === "failure" &&
+          chatSession.events.length === 0
+        ? "Couldn’t load your agents."
+        : null,
+  );
+  const remoteCatalog = $derived(
+    federation?.catalogs.find(({ host }) => host.id === remoteDestination),
+  );
+  const remoteOnline = $derived(remoteCatalog?.online === true && !remoteCatalog.status);
+  const remoteSelectionKey = $derived(JSON.stringify([draftId, remoteDestination]));
+  const remoteAgentList = $derived(
+    federation?.agents.listFor(remoteDestination) ?? { status: "loading" as const },
+  );
+  const destinationHasNoAgents = $derived(
+    remoteDestination
+      ? remoteOnline && remoteAgentList.status === "loaded" && remoteAgentList.agents.length === 0
+      : noConfiguredAgents,
+  );
+  const remoteAgent = $derived(
+    selectedRemoteAgent(remoteAgentList, federation?.draftAgentSelections.get(remoteSelectionKey)),
+  );
+  const readyRemoteAgent = $derived(
+    remoteOnline && remoteAgent?.authenticated !== false ? remoteAgent : undefined,
+  );
+  const remoteRouteReady = $derived(
+    !!remoteDestination &&
+      !!readyRemoteAgent &&
+      workspaceTarget?.hostId === remoteDestination &&
+      workspaceUnavailableFor !== draftId,
+  );
+
+  $effect(() => {
+    const model = federation;
+    const hostId = remoteDestination;
+    if (model && hostId && remoteOnline) {
+      untrack(() => model.agents.load(hostId, () => model.api.listAgents(hostId)));
+    }
+  });
+
+  function retryRemoteAgents() {
+    const model = federation;
+    const hostId = remoteDestination;
+    if (!hostId || !model) return;
+    if (remoteOnline) void model.agents.load(hostId, () => model.api.listAgents(hostId));
+    else if (remoteCatalog) {
+      void model.refreshCatalog(hostId, { force: true });
+    } else void model.refresh();
+  }
+
+  let paneDestroyed = false;
+  onDestroy(() => {
+    paneDestroyed = true;
+  });
+
+  async function routeFirstPrompt(submission: FirstPromptSubmission) {
+    if (!workspaceComposer || !draftId || !workspaceTarget || workspaceUnavailableFor === draftId) {
+      throw new Error("Choose an available workspace for this conversation.");
+    }
+    if (
+      remoteDestination &&
+      (!remoteRouteReady || submission.agentServer !== readyRemoteAgent?.id)
+    ) {
+      throw new Error("Choose an available agent on the destination host.");
+    }
+    if (workspaceTarget.hostId !== (remoteDestination ?? LOCAL_WORKSPACE_HOST)) {
+      throw new Error("The destination changed before the prompt could be sent.");
+    }
+    const { federation: model, submitLocal } = workspaceComposer;
+    const id = draftId;
+    const hostId = remoteDestination;
+    try {
+      await model.submitDraft(
+        id,
+        submission,
+        submitLocal,
+        () =>
+          !paneDestroyed &&
+          federation === model &&
+          draftId === id &&
+          remoteDestination === hostId &&
+          remoteRouteReady &&
+          readyRemoteAgent?.id === submission.agentServer,
+      );
+    } catch (error) {
+      if (
+        hostId &&
+        isRecord(error) &&
+        isRecord(error.data) &&
+        error.data.reason === "authenticationRequired"
+      ) {
+        model.agents.setAuthenticated(hostId, submission.agentServer, false);
+        return false as const;
+      }
+      throw error;
+    }
+  }
   // A conversation whose history the agent could not restore is empty but is
   // not new: it keeps the ordinary conversation layout, with the notice in
   // place of the transcript, rather than the "Start a new conversation" hero.
@@ -507,7 +633,7 @@
     !readOnlyPreview &&
       !shouldWaitForInitialProject &&
       !shouldWaitForLocalDraft &&
-      !initialLoadError &&
+      (!initialLoadError || showWorkspacePickers) &&
       isNewConversation &&
       centerNewConversationComposer,
   );
@@ -2038,14 +2164,14 @@
                 <p class="text-psx-foreground-secondary text-center">
                   Set up an agent in Amber on your Mac to start a conversation.
                 </p>
-              {:else if noConfiguredAgents && !showLaunchChatActions}
+              {:else if noConfiguredAgents && !showLaunchChatActions && !showWorkspacePickers}
                 <AcpSetupAgentDropzone
                   label="Set up an agent"
                   claudeIconUrl={claudeSetupIconUrl}
                   codexIconUrl={codexSetupIconUrl}
-                  onSetup={onShowAgentSettings}
+                  onSetup={() => onShowAgentSettings()}
                 />
-              {:else if isDesktop && !noConfiguredAgents}
+              {:else if isDesktop && (!noConfiguredAgents || showWorkspacePickers)}
                 <div
                   class="mx-auto flex w-fit min-w-0 max-w-full flex-row flex-wrap items-center justify-center gap-[3px] py-2"
                   data-testid="empty-state-container"
@@ -2055,14 +2181,15 @@
                       ? "Start a new conversation in"
                       : "Start a new conversation"}
                   </span>
-                  {#if showWorkspacePickers && workspaceComposer && draftId}
+                  {#if showWorkspacePickers && federation && draftId}
                     {#key draftId}
                       {@const id = draftId}
-                      {@const federation = workspaceComposer.federation}
                       <FederatedConversationPickers
                         {federation}
-                        cwd={chatSession.pendingSessionCwd ?? ""}
-                        isChat={chatSession.isChat}
+                        draftId={id}
+                        disabled={submittingDraft}
+                        cwd={chatSession.pendingSessionCwd ?? currentConversationCwd}
+                        isChat={chatSession.isChat || (!!unboundDraftId && showLaunchChatActions)}
                         initialTarget={federation.draftTargets.get(id)}
                         {onAddProject}
                         onLocalProject={(path) => chatSession.selectPendingProject(path)}
@@ -2083,13 +2210,39 @@
                       />
                     </div>
                   {/if}
-                  <span class="text-psx-foreground-secondary shrink-0 text-xl leading-tight">
-                    using
-                  </span>
-                  <div class="flex min-w-0">
-                    <AcpPromptConfigControls emptyStateDesktop placement="bottom" />
-                  </div>
+                  {#if !destinationHasNoAgents && !(remoteDestination && remoteOnline && remoteAgentList.status === "loading")}
+                    <span class="text-psx-foreground-secondary shrink-0 text-xl leading-tight">
+                      using
+                    </span>
+                    {#if remoteDestination && federation}
+                      <RemoteComposerAgentPicker
+                        list={remoteAgentList}
+                        agent={remoteAgent}
+                        hostStatus={remoteOnline
+                          ? undefined
+                          : remoteCatalog
+                            ? hostStatusLabel(remoteCatalog)
+                            : "Host unavailable"}
+                        disabled={submittingDraft}
+                        onSelect={(id) =>
+                          federation.draftAgentSelections.set(remoteSelectionKey, id)}
+                        onRetry={retryRemoteAgents}
+                      />
+                    {:else}
+                      <div class="flex min-w-0">
+                        <AcpPromptConfigControls emptyStateDesktop placement="bottom" />
+                      </div>
+                    {/if}
+                  {/if}
                 </div>
+                {#if destinationHasNoAgents && (remoteDestination || !showLaunchChatActions)}
+                  <AcpSetupAgentDropzone
+                    label="Set up an agent"
+                    claudeIconUrl={claudeSetupIconUrl}
+                    codexIconUrl={codexSetupIconUrl}
+                    onSetup={() => onShowAgentSettings(remoteDestination)}
+                  />
+                {/if}
               {:else if !noConfiguredAgents}
                 <div
                   class="mx-auto flex w-fit min-w-0 max-w-full flex-row flex-wrap items-center justify-center gap-[3px]"
@@ -2120,7 +2273,7 @@
                   </div>
                 </div>
               {/if}
-              {#if showLaunchChatActions}
+              {#if showLaunchChatActions && !remoteDestination}
                 <div class="mx-auto flex w-full max-w-lg flex-row items-stretch gap-3">
                   <div class="flex min-w-0 flex-1">
                     <AcpAddProjectDropzone onAddProject={() => onAddProject()} />
@@ -2146,6 +2299,15 @@
                 </div>
               {/if}
             {/if}
+            {#if submissionStage === "verifyingAgent"}
+              <p role="status" class="text-psx-foreground-secondary text-center text-sm">
+                Checking {remoteAgent?.name ?? "the selected agent"} on {remoteCatalog?.host.name ??
+                  "the destination host"}…
+              </p>
+            {/if}
+            {#if transferProgress}
+              <WorkspaceTransferStatus progress={transferProgress} />
+            {/if}
             {#if scrollDetached && chatSession.events.length > 0}
               <!-- Instant, not smooth: a smooth animation spends most of its
                      flight >150px from the bottom, where the position-based
@@ -2167,7 +2329,20 @@
                 <Icon name="chevron" size={isMobile ? 18 : 14} aria-hidden="true" />
               </button>
             {/if}
-            {#if !readOnlyPreview && !noConfiguredAgents}
+            {#if !readOnlyPreview && remoteOnline && remoteDestination && federation && remoteAgent?.authenticated === false}
+              {#key JSON.stringify([remoteSelectionKey, remoteAgent.id])}
+                <RemoteSignInPane
+                  api={federation.api}
+                  hostId={remoteDestination}
+                  agentServer={remoteAgent.id}
+                  onSignedIn={() => {
+                    if (remoteAgent && remoteDestination)
+                      federation?.agents.setAuthenticated(remoteDestination, remoteAgent.id, true);
+                  }}
+                />
+              {/key}
+            {/if}
+            {#if !readOnlyPreview && !noConfiguredAgents && !remoteDestination}
               {#if acp.agents.authRequiredForAgent(chatSession.activeAgentServer)}
                 <AcpAuthRequiredPanel
                   agentServer={chatSession.activeAgentServer}
@@ -2300,8 +2475,10 @@
                 {/if}
               </div>
             {/if}
-            {#if !readOnlyPreview && !noConfiguredAgents}
-              <AcpPlanModeBanner />
+            {#if !readOnlyPreview && !destinationHasNoAgents}
+              {#if !remoteDestination}
+                <AcpPlanModeBanner />
+              {/if}
               {#key promptDraftKey}
                 <!-- Deliberately not inert/aria-disabled as a whole: this
                        container also holds the prompt banners (agent update,
@@ -2334,13 +2511,9 @@
                     draftKey={promptDraftKey}
                     showConfigControls={!shouldCenterComposer}
                     {onSubmit}
-                    onRouteFirstSubmit={workspaceTarget && draftId && workspaceComposer
-                      ? (submission) =>
-                          workspaceComposer!.federation.submitDraft(
-                            draftId!,
-                            submission,
-                            workspaceComposer!.submitLocal,
-                          )
+                    onRouteFirstSubmit={workspaceTarget ? routeFirstPrompt : undefined}
+                    remoteAgent={remoteDestination
+                      ? { id: readyRemoteAgent?.id, name: remoteAgent?.name }
                       : undefined}
                     {onInterrupt}
                     onNewConversation={editorSurface
@@ -2348,13 +2521,18 @@
                           void onNewConversation();
                         }
                       : undefined}
-                    onConfigureAgents={onShowAgentSettings}
-                    disabled={noAuthenticatedAgentAvailable || chatSession.isReadOnly}
-                    submitDisabled={(!!draftId && workspaceUnavailableFor === draftId) ||
+                    onConfigureAgents={() => onShowAgentSettings()}
+                    disabled={(!remoteDestination && noAuthenticatedAgentAvailable) ||
+                      chatSession.isReadOnly ||
+                      submittingDraft}
+                    submitDisabled={submittingDraft ||
+                      (!!draftId && workspaceUnavailableFor === draftId) ||
                       remoteDisconnected ||
-                      isSessionSetupPending ||
-                      hasPendingElicitation ||
-                      noAuthenticatedAgentAvailable ||
+                      (remoteDestination
+                        ? !remoteRouteReady
+                        : isSessionSetupPending ||
+                          hasPendingElicitation ||
+                          noAuthenticatedAgentAvailable) ||
                       chatSession.isReadOnly}
                     {promptBanners}
                     {promptCommandItems}
@@ -2362,7 +2540,7 @@
                     footerLeading={promptFooterLeading}
                     desktopFilePromptChipTarget={markReadWhenVisible}
                     autofocus={autofocusPrompt &&
-                      !noAuthenticatedAgentAvailable &&
+                      (!!remoteDestination || !noAuthenticatedAgentAvailable) &&
                       !chatSession.isReadOnly}
                   />
                 </div>

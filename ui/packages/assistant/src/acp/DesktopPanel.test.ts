@@ -155,6 +155,10 @@ describe("DesktopPanel integration", () => {
             },
           ],
         })),
+        verifyAgent: vi.fn().mockResolvedValue(undefined),
+        signInAgent: vi.fn(),
+        openAgentSettings: vi.fn().mockResolvedValue(undefined),
+        listAgents: vi.fn(async () => ({ agents: [{ id: "codex", name: "Codex" }] })),
         transfer: vi.fn(),
         open: vi.fn().mockResolvedValue(undefined),
       },
@@ -232,14 +236,27 @@ describe("DesktopPanel integration", () => {
       await linkedProject.findByRole("button", { name: "Other discussion" }),
     ).toBeInTheDocument();
 
+    remoteHosts.workspaces.listAgents.mockResolvedValue({ agents: [] });
     await fireEvent.click(
       linkedProject.getByRole("button", { name: "New conversation in repo on Other Mac" }),
     );
     expect(screen.queryByRole("dialog", { name: "New conversation" })).toBeNull();
-    const hostPicker = await screen.findByRole("combobox", { name: "Host" });
-    await waitFor(() => expect(hostPicker).toHaveDisplayValue("Other Mac"));
-    await fireEvent.change(hostPicker, { target: { value: "local" } });
-    expect(hostPicker).toHaveDisplayValue("This Mac");
+    const hostPicker = () => screen.getByRole("button", { name: /^Host: / });
+    await waitFor(() => expect(hostPicker()).toHaveTextContent("Other Mac"));
+    await fireEvent.click(await screen.findByRole("button", { name: "Set up an agent" }));
+    expect(await screen.findByRole("button", { name: /^Agent settings host: / })).toHaveTextContent(
+      "Other Mac",
+    );
+    expect(remoteHosts.workspaces.openAgentSettings).toHaveBeenCalledWith("other");
+    remoteHosts.workspaces.listAgents.mockResolvedValue({
+      agents: [{ id: "codex", name: "Codex" }],
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Back to draft" }));
+    await waitFor(() => expect(hostPicker()).toHaveTextContent("Other Mac"));
+    expect(await screen.findByRole("button", { name: "Agent" })).toHaveTextContent("Codex");
+    await fireEvent.click(hostPicker());
+    await fireEvent.click(screen.getByRole("menuitem", { name: "This Mac" }));
+    expect(hostPicker()).toHaveTextContent("This Mac");
     expect(remoteHosts.workspaces.transfer).not.toHaveBeenCalled();
     await fireEvent.click(
       linkedProject.getByRole("button", { name: "Manage clone links for repo" }),
@@ -249,6 +266,44 @@ describe("DesktopPanel integration", () => {
     await waitFor(() =>
       expect(linkedProject.queryByRole("button", { name: "Other discussion" })).toBeNull(),
     );
+  });
+
+  it("starts a sidebar draft on its host when this Mac has no agents", async () => {
+    const repositories = new TestRepositories();
+    repositories.acpRepo.agents.agentServerNames = [];
+    const remoteHosts: RemoteHostsApi = {
+      list: vi.fn(async () => [
+        { id: "build", name: "Build Mac", transport: "ssh" as const, url: "https://build.test" },
+      ]),
+      forget: vi.fn(),
+      update: vi.fn(),
+      setup: { listSshHosts: vi.fn(), start: vi.fn(), cancel: vi.fn(), subscribe: vi.fn() },
+      workspaces: {
+        list: vi.fn(async () => ({
+          projects: [project("/remote/tools", { projectId: "tools", workspaceId: "main" })],
+          conversations: [],
+        })),
+        listAgents: vi.fn(async () => ({ agents: [{ id: "remote-only", name: "Remote only" }] })),
+        verifyAgent: vi.fn(),
+        transfer: vi.fn(),
+        open: vi.fn(),
+        signInAgent: vi.fn(),
+        openAgentSettings: vi.fn(),
+      },
+    };
+    await renderDesktopPanel({
+      repositories,
+      remoteHosts,
+      initialState: state({ assistantHost: "desktop", defaultCwd: "" }),
+    });
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /^New conversation in tools/ }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Host: / })).toHaveTextContent("Build Mac"),
+    );
+    expect(await screen.findByRole("button", { name: "Agent" })).toHaveTextContent("Remote only");
+    expect(repositories.acpRepo.createSession).not.toHaveBeenCalled();
   });
 
   it("opens the remote launch conversation once both navigation repositories hydrate", async () => {
@@ -269,11 +324,11 @@ describe("DesktopPanel integration", () => {
       initialState: state({ assistantHost: "desktop", defaultCwd: "/remote", isRemote: true }),
       takeInitialWorkspaceTarget,
     });
-    expect(takeInitialWorkspaceTarget).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("prompt-session-key")?.textContent).not.toBe(selected.id);
 
     repositories.acpProjectRepo.refreshState = success(projects);
     await tick();
-    expect(takeInitialWorkspaceTarget).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("prompt-session-key")?.textContent).not.toBe(selected.id);
 
     repositories.acpConversationRepo.refreshState = success([selected]);
     await waitFor(() =>
@@ -281,6 +336,73 @@ describe("DesktopPanel integration", () => {
     );
     expect(takeInitialWorkspaceTarget).toHaveBeenCalledExactlyOnceWith();
     expect(repositories.acpRepo.createSession).not.toHaveBeenCalled();
+  });
+
+  it("acknowledges the remote Agents view without hydrating navigation or creating a chat", async () => {
+    const repositories = new TestRepositories();
+    repositories.acpProjectRepo.refreshState = { status: "loading" };
+    repositories.acpConversationRepo.refreshState = { status: "loading" };
+    const acknowledge = vi.fn().mockResolvedValue(undefined);
+    const takeInitialWorkspaceTarget = vi
+      .fn()
+      .mockResolvedValue({ agentSettings: true, acknowledge });
+    const onInitialScreenSettled = vi.fn();
+
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/remote", isRemote: true }),
+      takeInitialWorkspaceTarget,
+      onInitialScreenSettled,
+    });
+
+    const agents = within(await screen.findByRole("main"));
+    expect(agents.getByText("Custom", { exact: true })).toBeInTheDocument();
+    expect(agents.queryByText("On-device agent")).toBeNull();
+    expect(acknowledge).toHaveBeenCalledExactlyOnceWith();
+    expect(onInitialScreenSettled).toHaveBeenCalledOnce();
+    expect(repositories.acpRepo.createSession).not.toHaveBeenCalled();
+  });
+
+  it("clears the remote npx warning while agent settings stays open after installation", async () => {
+    const registry = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({
+        agents: [
+          {
+            id: "claude-acp",
+            name: "Claude",
+            version: "1",
+            description: "Claude",
+            distribution: { npx: { package: "claude-acp" } },
+          },
+        ],
+      }),
+    );
+    const check = vi
+      .fn()
+      .mockResolvedValueOnce({ npx: { available: false } })
+      .mockResolvedValue({ npx: { available: true } });
+    initializeHelperApi({
+      jsonrpcCall: vi.fn(async (method: string) =>
+        method === "camber/acpNav/checkAgentRuntimes" ? check() : {},
+      ),
+      jsonrpcNotify: vi.fn(),
+    });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await renderDesktopPanel({
+        repositories: new TestRepositories(),
+        initialState: state({ assistantHost: "desktop", defaultCwd: "/remote", isRemote: true }),
+        takeInitialWorkspaceTarget: async () => ({ agentSettings: true }),
+      });
+      expect(await screen.findByText(/npx was not found/)).toBeVisible();
+      await vi.advanceTimersByTimeAsync(5000);
+      await waitFor(() => expect(screen.queryByText(/npx was not found/)).toBeNull());
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(check).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      registry.mockRestore();
+    }
   });
 
   it("creates a remote launch draft in the exact worktree and reveals it", async () => {
@@ -417,6 +539,10 @@ describe("DesktopPanel integration", () => {
           projects: [project("/srv/repo", { projectId: "bridge" })],
           conversations: [],
         })),
+        verifyAgent: vi.fn().mockResolvedValue(undefined),
+        signInAgent: vi.fn(),
+        openAgentSettings: vi.fn().mockResolvedValue(undefined),
+        listAgents: vi.fn(async () => ({ agents: [{ id: "codex", name: "Codex" }] })),
         transfer: vi.fn(),
         open: vi.fn(),
       },

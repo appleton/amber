@@ -652,6 +652,19 @@ describe("ACPAgentRepository", () => {
     expect(repo.isPinnedConfigOption("poolside", "model")).toBe(true);
   });
 
+  it("lets the bound helper resolve the registry entry when installing by ID", async () => {
+    const { camberAppInstallAgentServer } = await import("@camber/helperapi");
+    const config = { type: "registry", command: "npx", args: ["-y", "provider"] } as const;
+    vi.mocked(camberAppInstallAgentServer).mockResolvedValue({
+      state: { agentServers: { provider: { ...config, args: [...config.args] } } },
+      config: { ...config, args: [...config.args] },
+    });
+
+    await new ACPAgentRepository().installAgentServer("provider");
+
+    expect(camberAppInstallAgentServer).toHaveBeenCalledWith({ agentServer: "provider" });
+  });
+
   it("removes through the helper's shared operation and returns what it archived", async () => {
     const { camberAppRemoveAgentServer } = await import("@camber/helperapi");
     const removed = {

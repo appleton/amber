@@ -2,6 +2,7 @@ import { waitFor } from "@testing-library/svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ACPNavProject, ACPNavState } from "../../navTypes";
 import { FederatedWorkspaces } from "./FederatedWorkspaces.svelte";
+import type { FirstPromptSubmission } from "./firstPromptRouter";
 import type { RemoteHost } from "./remoteHosts";
 import { readWorkspaceCache } from "./workspaceCatalogCache";
 
@@ -34,13 +35,131 @@ function fixture() {
     update: vi.fn(),
     setup: { listSshHosts: vi.fn(), start: vi.fn(), cancel: vi.fn(), subscribe: vi.fn() },
   };
-  const api = { list: vi.fn(async (_id: string) => snapshot), open: vi.fn(), transfer: vi.fn() };
+  const api = {
+    list: vi.fn(async (_id: string) => snapshot),
+    open: vi.fn(),
+    transfer: vi.fn(),
+    signInAgent: vi.fn(),
+    openAgentSettings: vi.fn(),
+    listAgents: vi.fn(),
+    verifyAgent: vi.fn<(hostId: string, agentServer: string) => Promise<void>>(),
+  };
   const create = (projects: ACPNavProject[] = []) =>
     new FederatedWorkspaces(profiles, api, () => projects);
   return { profiles, api, create };
 }
 
 afterEach(() => localStorage.clear());
+
+const prompt: FirstPromptSubmission = {
+  text: "Hello",
+  content: [{ type: "text", text: "Hello" }],
+  agentServer: "destination-agent",
+  config: {},
+};
+
+function draftFixture() {
+  const { api, create } = fixture();
+  const checkout = {
+    ...snapshot.projects[0],
+    path: "/local/work",
+    projectId: "project-id",
+    workspaceId: "workspace-id",
+  };
+  const model = create([checkout]);
+  model.catalogs = [{ host: first, online: true, state: snapshot }];
+  const local = model.projects
+    .flatMap(({ workspaces }) => workspaces)
+    .find(({ host }) => host.id === "local")!;
+  const target = { hostId: first.id, workspace: local };
+  model.draftTargets.set("draft", target);
+  function deferVerification() {
+    let finishVerification!: () => void;
+    api.verifyAgent.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishVerification = resolve;
+      }),
+    );
+    return finishVerification;
+  }
+  return { api, model, target, deferVerification, submitLocal: vi.fn() };
+}
+
+it("keeps a failed verification retryable and verifies before transfer and open", async () => {
+  const { api, model, target, deferVerification, submitLocal } = draftFixture();
+  const failure = {
+    message: "Sign in to the destination agent.",
+    data: { reason: "authenticationRequired" },
+  };
+  api.verifyAgent.mockRejectedValueOnce(failure);
+  const finishVerification = deferVerification();
+  api.transfer.mockResolvedValue({ workspacePath: "/imported" });
+  const send = () => model.submitDraft("draft", prompt, submitLocal);
+
+  await expect(send()).rejects.toEqual(failure);
+  expect(model.draftTargets.get("draft")).toEqual(target);
+  expect(model.submittingDrafts.has("draft")).toBe(false);
+  expect(api.transfer).not.toHaveBeenCalled();
+  expect(api.open).not.toHaveBeenCalled();
+
+  const retry = send();
+  expect(model.submittingDrafts.get("draft")).toBe("verifyingAgent");
+  expect(model.transferProgress.has("draft")).toBe(false);
+  await expect(send()).rejects.toThrow("already being sent");
+  expect(api.transfer).not.toHaveBeenCalled();
+  expect(api.open).not.toHaveBeenCalled();
+  expect(api.verifyAgent.mock.calls).toEqual([
+    [first.id, prompt.agentServer],
+    [first.id, prompt.agentServer],
+  ]);
+
+  finishVerification();
+  await retry;
+  expect(model.submittingDrafts.has("draft")).toBe(false);
+  expect(api.transfer).toHaveBeenCalledOnce();
+  expect(api.open).toHaveBeenCalledExactlyOnceWith(first.id, {
+    workspacePath: "/imported",
+    firstPrompt: prompt,
+    conversationId: expect.any(String),
+  });
+  expect(submitLocal).not.toHaveBeenCalled();
+});
+
+it.each(["destination", "agent"])(
+  "abandons a verified send when the %s changes",
+  async (change) => {
+    const { api, model, target, deferVerification, submitLocal } = draftFixture();
+    const finishVerification = deferVerification();
+    let agentServer = prompt.agentServer;
+    const send = model.submitDraft(
+      "draft",
+      prompt,
+      submitLocal,
+      () => agentServer === prompt.agentServer,
+    );
+    if (change === "destination") model.draftTargets.set("draft", { ...target, hostId: second.id });
+    else agentServer = "other-agent";
+    finishVerification();
+
+    await expect(send).rejects.toThrow("destination or agent changed");
+    expect(model.submittingDrafts.has("draft")).toBe(false);
+    expect(api.transfer).not.toHaveBeenCalled();
+    expect(api.open).not.toHaveBeenCalled();
+    expect(submitLocal).not.toHaveBeenCalled();
+  },
+);
+
+it("uses local submission without verifying an agent on another host", async () => {
+  const { api, model, target, submitLocal } = draftFixture();
+  model.draftTargets.set("draft", { ...target, hostId: "local" });
+  await model.submitDraft("draft", prompt, submitLocal);
+  expect(api.verifyAgent).not.toHaveBeenCalled();
+  expect(submitLocal).toHaveBeenCalledExactlyOnceWith(
+    target.workspace.project.path,
+    prompt,
+    expect.any(String),
+  );
+});
 
 it("shows cached projects for an enrolled offline host after remount, independently of other hosts", async () => {
   const { api, create } = fixture();
@@ -61,22 +180,50 @@ it("shows cached projects for an enrolled offline host after remount, independen
   ]);
 });
 
-it("requests Keychain access only on an explicit retry and resumes quiet polling after success", async () => {
-  const { api, create } = fixture();
-  api.list.mockRejectedValue({
-    message: "Device credential unavailable in Keychain",
-    data: { reason: "keychainUnavailable" },
-  });
+it("automatically requests access once while the system prompt is open", async () => {
+  const { profiles, api, create } = fixture();
+  profiles.list.mockResolvedValue([first]);
+  let allow!: (value: ACPNavState) => void;
+  api.list
+    .mockRejectedValueOnce({ data: { reason: "keychainUnavailable" } })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          allow = resolve;
+        }),
+    );
   const model = create();
   await model.refresh();
-  await waitFor(() => expect(model.catalogs[0]?.status).toBe("keychain"));
-  expect(api.list).toHaveBeenCalledWith("first");
-  api.list.mockResolvedValue(snapshot);
-  await model.refreshCatalog("first", { force: true, requestKeychainAccess: true });
-  expect(api.list).toHaveBeenLastCalledWith("first", { requestKeychainAccess: true });
-  expect(model.catalogs[0]).toMatchObject({ online: true, status: undefined, state: snapshot });
+  await waitFor(() => expect(model.catalogs[0]?.status).toBe("authorizing"));
+  await model.refresh();
+  await model.refreshCatalog("first", { force: true });
+  expect(api.list.mock.calls).toEqual([["first"], ["first", { requestKeychainAccess: true }]]);
+  allow(snapshot);
+  await waitFor(() => expect(model.catalogs[0]).toMatchObject({ online: true, state: snapshot }));
   await model.refreshCatalog("first");
   expect(api.list).toHaveBeenLastCalledWith("first");
+});
+
+it("keeps a declined prompt dismissed during polling and allows an explicit retry", async () => {
+  const { profiles, api, create } = fixture();
+  profiles.list.mockResolvedValue([first]);
+  const locked = { data: { reason: "keychainUnavailable" } };
+  const cancelled = { ...locked, message: "Keychain access was cancelled." };
+  api.list.mockRejectedValueOnce(locked).mockRejectedValueOnce(cancelled).mockRejectedValue(locked);
+  const model = create();
+  await model.refresh();
+  await waitFor(() => expect(model.catalogs[0]?.status).toBe("accessFailed"));
+  await model.refreshCatalog("first");
+  expect(model.catalogs[0]).toMatchObject({ online: false, error: cancelled.message });
+  expect(api.list.mock.calls).toEqual([
+    ["first"],
+    ["first", { requestKeychainAccess: true }],
+    ["first"],
+  ]);
+  api.list.mockRejectedValueOnce(locked).mockResolvedValueOnce(snapshot);
+  await model.refreshCatalog("first", { force: true });
+  expect(api.list).toHaveBeenLastCalledWith("first", { requestKeychainAccess: true });
+  expect(model.catalogs[0]).toMatchObject({ online: true, status: undefined });
 });
 
 it("discards a pending catalog and excludes its cached rows when its host is forgotten", async () => {

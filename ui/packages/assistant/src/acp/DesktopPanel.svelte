@@ -3,6 +3,9 @@
     AcpChatPane,
     AcpConnectorsView,
     AcpHostsView,
+    AgentConfigurationSection,
+    RemoteAgentActions,
+    HostedAgentSettings,
     AcpDesktopSplitsPane,
     DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT,
     DESKTOP_SPLITS_CACHE_LIMIT,
@@ -27,7 +30,7 @@
     type DesktopFileViewerPanelProps,
     type DesktopNewTabAvailability,
     type RemoteHostsApi,
-    type RemoteWorkspaceTarget,
+    type RemotePaneTarget,
     extractErrorMessage,
   } from "@camber/features/acp";
   import { onDestroy, onMount, untrack, type Component } from "svelte";
@@ -79,6 +82,8 @@
     ...runtimeProps
   }: Props = $props();
 
+  let agentSettingsHost = $state("local");
+  let returnToDraft = $state(false);
   let remotePane = $state<DesktopNavigationEntry["remote"]>();
   const core = new CoreRuntime({ target: "desktop", ...runtimeProps });
   core.initialize();
@@ -87,6 +92,10 @@
     tauriDragDropSubscriber,
     onNavigationChange: () => {
       remotePane = undefined;
+      if (desktop.view !== "agents") {
+        agentSettingsHost = "local";
+        returnToDraft = false;
+      }
       scheduleDesktopNavigationRecord();
     },
     takeInitialWorkspaceTarget: untrack(() => takeInitialWorkspaceTarget),
@@ -103,10 +112,28 @@
   );
   $effect(() => federation?.start());
 
+  function showAgentsForHost(hostId = "local", fromDraft = false) {
+    desktop.showAgents();
+    agentSettingsHost = hostId;
+    returnToDraft = fromDraft;
+    scheduleDesktopNavigationRecord();
+  }
+
   async function chooseWorkspace(workspace: HostedWorkspace) {
     if (!federation) return;
     const id = newConversationID();
     federation.draftTargets.set(id, { hostId: workspace.host.id, workspace });
+    if (
+      workspace.host.id !== "local" &&
+      !core.acpRepo.agents.agentServerNames.length &&
+      (core.acpAgentServers.state.status === "success" ||
+        core.acpAgentServers.state.status === "failure")
+    ) {
+      federation.unboundDraftId = id;
+      desktop.showChat();
+      desktop.handleActiveConversationIdChange(null);
+      return;
+    }
     if (!(await desktop.createHostedDraft(id))) federation.draftTargets.delete(id);
   }
 
@@ -119,10 +146,9 @@
 
   function showRemotePane(event: Event) {
     if (!federation) return;
-    const { hostId, target } = (
-      event as CustomEvent<{ hostId: string; target: RemoteWorkspaceTarget }>
-    ).detail;
-    if (!target?.conversationId) return;
+    const { hostId, target } = (event as CustomEvent<{ hostId: string; target: RemotePaneTarget }>)
+      .detail;
+    if (!target || target.agentSettings || !target.conversationId) return;
     desktop.showChat();
     remotePane = {
       hostId,
@@ -190,6 +216,10 @@
       conversationId: desktop.activeConversationId,
       split: remotePane ? undefined : split,
       remote: remotePane,
+      ...(desktop.view === "agents" && {
+        agentSettingsHost,
+        returnToDraft,
+      }),
     };
   }
 
@@ -223,6 +253,8 @@
     if (!entry) return;
     remotePane = undefined;
     desktop.restoreNavigation(entry);
+    agentSettingsHost = entry.agentSettingsHost ?? "local";
+    returnToDraft = entry.returnToDraft ?? false;
     if (entry.remote && federation) {
       const { hostId, workspacePath, conversationId } = entry.remote;
       void federation.api.open(hostId, { workspacePath, conversationId }).catch((error) => {
@@ -514,7 +546,20 @@
   <!-- On non-desktop (VS) hosts, connectors renders inside the settings frame
        (it is still an IDE settings section); on desktop it is its own
        destination, handled below. -->
-  {#if (isSettingsView(desktop.view) || desktop.view === "connectors") && !desktop.isDesktop}
+  {#if desktop.remoteSignIn}
+    <main class="h-screen overflow-auto bg-psx-panel">
+      <RemoteAgentActions
+        agentServer={desktop.remoteSignIn.agentServer}
+        disabled={false}
+        onSignedIn={desktop.remoteSignIn.complete}
+        reportSize={desktop.remoteSignIn.reportHeight}
+      />
+    </main>
+  {:else if desktop.isRemoteAgentSettings}
+    <main class="h-screen overflow-auto bg-psx-panel">
+      <div class="settings-section-stack"><AgentConfigurationSection remoteAgentSettings /></div>
+    </main>
+  {:else if (isSettingsView(desktop.view) || desktop.view === "connectors") && !desktop.isDesktop}
     <div class="h-screen min-w-0 bg-psx-panel">
       <DesktopSettingsView
         section={activeSettingsSection(desktop.view, desktop.isDesktop)}
@@ -571,7 +616,7 @@
           onShowConnectors={desktop.showConnectors}
           onShowHosts={remoteHosts ? desktop.showHosts : undefined}
           onShowGithub={desktop.showGithub}
-          onShowAgents={desktop.showAgents}
+          onShowAgents={() => showAgentsForHost()}
           onShowArchived={desktop.showArchived}
           onShowRemote={desktop.showRemote}
           onShowProjectSettings={desktop.showProjectSettings}
@@ -588,7 +633,7 @@
           currentWorkspaceFolders={desktop.currentACPWorkspaceFolders}
           onCollapsedChange={desktop.setSidebarCollapsed}
           onNewConversation={() => desktop.handleNewConversation()}
-          onShowAgents={desktop.showAgents}
+          onShowAgents={() => showAgentsForHost()}
           onShowChat={desktop.showChat}
           activeConversationId={desktop.activeConversationId}
           activeSession={desktop.activeSession}
@@ -596,7 +641,14 @@
         />
       {/if}
 
-      {#if desktop.isDesktop && isSettingsView(desktop.view)}
+      {#if desktop.isDesktop && desktop.view === "agents" && federation}
+        <HostedAgentSettings
+          {federation}
+          hostId={agentSettingsHost}
+          onHostChange={(id) => showAgentsForHost(id, returnToDraft)}
+          onReturnToDraft={returnToDraft ? desktop.showChat : undefined}
+        />
+      {:else if desktop.isDesktop && isSettingsView(desktop.view)}
         <DesktopSettingsView
           desktopFrame
           section={activeSettingsSection(desktop.view, desktop.isDesktop)}
@@ -616,9 +668,9 @@
         <AcpHostsView
           api={remoteHosts}
           catalogs={federation?.catalogs}
-          onRequestKeychainAccess={(id) =>
-            federation?.refreshCatalog(id, { force: true, requestKeychainAccess: true })}
+          onRetryConnection={(id) => federation?.refreshCatalog(id, { force: true })}
           sidebarCollapsed={desktop.sidebarCollapsed}
+          onManageAgents={federation ? (id) => showAgentsForHost(id) : undefined}
           onProfilesChange={federation?.profilesChanged}
         />
       {:else if desktop.view === "project-settings" && desktop.isDesktop}
@@ -684,7 +736,7 @@
                 submitLocal: desktop.submitWorkspacePrompt,
               }}
               onAddProject={desktop.handleAddProject}
-              onShowAgentSettings={desktop.showAgents}
+              onShowAgentSettings={(id) => showAgentsForHost(id, true)}
             >
               {#snippet promptBanners()}
                 <AssistantConfigErrorBanner />
@@ -706,7 +758,7 @@
           onActiveConversationIdChange={desktop.handleActiveConversationIdChange}
           onNewConversation={desktop.handleNewConversation}
           onAddProject={desktop.handleAddProject}
-          onShowAgentSettings={desktop.showAgents}
+          onShowAgentSettings={(id) => showAgentsForHost(id, true)}
         >
           {#snippet promptBanners()}
             <AssistantConfigErrorBanner />

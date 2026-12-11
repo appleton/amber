@@ -11,13 +11,12 @@ export const LOCAL_WORKSPACE_HOST = "local";
 
 interface HostAvailability {
   online: boolean;
-  status?: "checking" | "keychain" | "authorizing";
+  status?: "checking" | "accessFailed" | "authorizing";
 }
 
 export function hostStatusLabel(host?: HostAvailability): string {
   if (!host || host.status === "checking") return "Checking…";
-  if (host.status === "authorizing") return "Requesting access…";
-  if (host.status === "keychain") return "Keychain access needed";
+  if (host.status === "authorizing") return "Connecting…";
   return host.online ? "Online" : "Offline";
 }
 
@@ -28,6 +27,7 @@ export interface WorkspaceHost extends HostAvailability {
 
 export interface RemoteWorkspaceCatalog extends HostAvailability {
   host: RemoteHost;
+  refreshedAt?: number;
   error?: string;
   state?: ACPNavState;
 }
