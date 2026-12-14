@@ -6,7 +6,10 @@ use super::{
     State,
 };
 use crate::helper::{send_helper_request, HelperJsonRpcError as Error};
-use futures_util::{stream, StreamExt};
+use futures_util::{
+    future::{BoxFuture, Shared},
+    stream, FutureExt, StreamExt,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -25,8 +28,10 @@ const LIST_AGENT_SERVERS: &str = "camber/acpNav/listAgentServers";
 const AGENT_STATE: &str = "camber/conversation/agent/state";
 const REFRESH_AGENT_CONFIG: &str = "camber/conversation/agent/refreshConfig";
 
+#[derive(Clone)]
 struct Connection {
     store: String,
+    home_directory: Shared<BoxFuture<'static, Option<String>>>,
     sender: mpsc::Sender<bridge::Command>,
 }
 
@@ -68,6 +73,11 @@ fn authorize(label: &str, method: &str) -> Result<(), Error> {
     match method {
         LIST_AGENTS
         | VERIFY_AGENT
+        | "camber/github/worktreeStatuses"
+        | "camber/github/prUrl"
+        | "camber/github/prDetail"
+        | "camber/acpNav/renameProject"
+        | "camber/acpNav/removeWorktree"
         | "camber/acpNav/list"
         | "camber/acpNav/workspaceRevision"
         | "camber/acpNav/workspaceBundleBase"
@@ -93,7 +103,7 @@ pub async fn project_host_call(
     if method == LIST_AGENTS {
         let id =
             Uuid::parse_str(&host_id).map_err(|_| Error::transport("Invalid remote host ID"))?;
-        return list_agents(project_sender(app, id, true).await?).await;
+        return list_agents(project_connection(app, id, true).await?.sender).await;
     }
     if method == VERIFY_AGENT {
         let agent_server = params["agentServer"]
@@ -102,24 +112,34 @@ pub async fn project_host_call(
             .ok_or_else(|| AgentVerificationFailure::Unknown.error())?;
         let id =
             Uuid::parse_str(&host_id).map_err(|_| AgentVerificationFailure::Unknown.error())?;
-        let sender = project_sender(app, id, true)
+        let connection = project_connection(app, id, true)
             .await
             .map_err(|_| AgentVerificationFailure::Unknown.error())?;
-        verify_agent(sender, agent_server).await?;
+        verify_agent(connection.sender, agent_server).await?;
         return Ok(Value::Null);
     }
     if host_id == "local" {
         return send_helper_request(app, &method, params).await;
     }
     let id = Uuid::parse_str(&host_id).map_err(|_| Error::transport("Invalid remote host ID"))?;
-    let background = method == "camber/acpNav/list" && !request_keychain_access.unwrap_or(false);
-    let sender = project_sender(app, id, background).await?;
-    tokio::time::timeout(
+    let background = method == "camber/github/worktreeStatuses"
+        || (method == "camber/acpNav/list" && !request_keychain_access.unwrap_or(false));
+    let connection = project_connection(app, id, background).await?;
+    let list = method == "camber/acpNav/list";
+    let request = tokio::time::timeout(
         Duration::from_secs(210),
-        bridge::call(sender, method, params, false),
-    )
-    .await
-    .map_err(|_| Error::transport("Project request timed out; outcome unknown"))?
+        bridge::call(connection.sender, method, params, false),
+    );
+    let timeout = |_| Error::transport("Project request timed out; outcome unknown");
+    if !list {
+        return request.await.map_err(timeout)?;
+    }
+    let (response, home) = tokio::join!(request, connection.home_directory);
+    let mut catalog = response.map_err(timeout)??;
+    if let (Some(fields), Some(path)) = (catalog.as_object_mut(), home) {
+        fields.insert("homeDirectory".into(), Value::String(path));
+    }
+    Ok(catalog)
 }
 
 #[derive(Serialize)]
@@ -256,11 +276,11 @@ async fn verify_agent(
     }
 }
 
-async fn project_sender(
+async fn project_connection(
     app: &AppHandle,
     id: Uuid,
     background: bool,
-) -> Result<mpsc::Sender<bridge::Command>, Error> {
+) -> Result<Connection, Error> {
     let registry = app.state::<State>();
     let slot = enrolled_slot(app, id).await?;
     let mut cached = slot.lock().await;
@@ -269,7 +289,7 @@ async fn project_sender(
     if let Some(connection) = cached.as_ref() {
         if !connection.sender.is_closed() && profile.store_id.as_deref() == Some(&connection.store)
         {
-            return Ok(connection.sender.clone());
+            return Ok(connection.clone());
         }
     }
     *cached = None;
@@ -281,11 +301,27 @@ async fn project_sender(
         let _lease = session.tunnel;
         bridge::run(ws, requests, Duration::from_secs(12), true).await;
     });
-    *cached = Some(Connection {
+    // Resolve HOME alongside the first catalog request, once per connection.
+    // Older helpers and slow metadata requests must not prevent listing projects.
+    let home_directory = async move {
+        let me = tokio::time::timeout(Duration::from_secs(2), session.client.me(&session.cookie))
+            .await
+            .ok()?
+            .ok()?;
+        me["homeDirectory"]
+            .as_str()
+            .filter(|path| path.starts_with('/'))
+            .map(str::to_owned)
+    }
+    .boxed()
+    .shared();
+    let connection = Connection {
         store: session.store,
-        sender: sender.clone(),
-    });
-    Ok(sender)
+        sender,
+        home_directory,
+    };
+    *cached = Some(connection.clone());
+    Ok(connection)
 }
 
 pub(super) struct Session {
@@ -446,6 +482,8 @@ mod tests {
             "listAgents",
             "verifyAgent",
             "workspaceRevision",
+            "renameProject",
+            "removeWorktree",
             "workspaceBundleBase",
             "exportWorkspace",
             "readWorkspaceBundle",
@@ -459,7 +497,13 @@ mod tests {
                 assert!(authorize(label, &method).is_err());
             }
         }
+        for method in ["worktreeStatuses", "prUrl", "prDetail"] {
+            let method = format!("camber/github/{method}");
+            assert!(authorize("main", &method).is_ok());
+            assert!(authorize("remote-abc-1", &method).is_err());
+        }
         for method in [
+            "camber/github/setToken",
             "camber/jsonrpc/request",
             LIST_AGENT_SERVERS,
             AGENT_STATE,

@@ -1,3 +1,4 @@
+import type { GitHubWorktreeStatus } from "@camber/helperapi";
 import { SvelteMap } from "svelte/reactivity";
 import { extractErrorMessage } from "../../errors";
 import { newConversationID, type ACPNavProject, type ACPNavState } from "../../navTypes";
@@ -19,7 +20,7 @@ import {
   readProjectLinks,
   type ProjectLink,
 } from "./projectLinks";
-import type { RemoteHostsApi, RemoteWorkspacesApi } from "./remoteHosts";
+import type { RemoteHostsApi, RemoteWorkspacesApi, RemoteWorkspaceState } from "./remoteHosts";
 
 import { RemoteComposerAgents } from "./RemoteComposerAgents.svelte";
 import { readWorkspaceCache, saveWorkspaceCache } from "./workspaceCatalogCache";
@@ -131,6 +132,60 @@ export class FederatedWorkspaces {
     localStorage.setItem(PROJECT_LINKS_KEY, JSON.stringify(links));
     this.links = links;
   }
+
+  private githubStatuses = new SvelteMap<string, Map<string, GitHubWorktreeStatus>>();
+
+  statusFor(hostId: string, path: string) {
+    return this.githubStatuses.get(hostId)?.get(path);
+  }
+
+  private async refreshStatuses(id: string, state: ACPNavState) {
+    if (!this.api.worktreeStatuses) return;
+    const paths = state.projects.map(({ path }) => path);
+    if (!paths.length) {
+      this.githubStatuses.delete(id);
+      return;
+    }
+    try {
+      const { statuses } = await this.api.worktreeStatuses(id, paths);
+      // A host may have refreshed again or been forgotten while GitHub was responding.
+      if (this.catalogs.find(({ host }) => host.id === id)?.state !== state) return;
+      this.githubStatuses.set(id, new Map(statuses.map((status) => [status.path, status])));
+    } catch {
+      // GitHub may be unavailable even when the host is connected.
+    }
+  }
+
+  async editWorkspace(
+    { host, project }: HostedWorkspace,
+    change: { name: string } | { remove: true },
+  ) {
+    if (!this.catalogs.some((catalog) => catalog.host.id === host.id && catalog.online))
+      throw new Error("This host is unavailable.");
+    const { projects } = await this.api.list(host.id);
+    const current = projects.find(
+      (item) => item.path === project.path && item.workspaceId === project.workspaceId,
+    );
+    if (
+      !current ||
+      current.busy ||
+      current.deleteRequested ||
+      current.isWorktree !== project.isWorktree
+    )
+      throw new Error("This workspace is no longer available.");
+    if ("name" in change) {
+      if (!this.api.renameProject) throw new Error("This host cannot rename workspaces.");
+      await this.api.renameProject(host.id, project.path, change.name.trim());
+    } else {
+      if (!current.isWorktree || !this.api.removeWorktree)
+        throw new Error("Only worktrees can be deleted.");
+      if (projects.find((item) => item.path === current.parentPath)?.teardownScript?.trim())
+        throw new Error("Delete this worktree on its host to run the configured teardown script.");
+      await this.api.removeWorktree(host.id, project.path);
+    }
+    await this.refreshCatalog(host.id, { force: true });
+  }
+
   private requests = new Map<string, symbol>();
   private profilesGeneration = 0;
   private loadingProfiles = false;
@@ -164,6 +219,7 @@ export class FederatedWorkspaces {
   profilesChanged = (forgottenId?: string) => {
     if (forgottenId) {
       this.agents.forget(forgottenId);
+      this.githubStatuses.delete(forgottenId);
       this.requests.delete(forgottenId);
       this.catalogs = this.catalogs.filter(({ host }) => host.id !== forgottenId);
       saveWorkspaceCache(this.catalogs);
@@ -179,6 +235,9 @@ export class FederatedWorkspaces {
       if (generation !== this.profilesGeneration) return;
       const enrolled = new Set(hosts.map(({ id }) => id));
       for (const { host } of this.catalogs) if (!enrolled.has(host.id)) this.agents.forget(host.id);
+      for (const id of this.githubStatuses.keys()) {
+        if (!enrolled.has(id)) this.githubStatuses.delete(id);
+      }
       for (const id of this.requests.keys()) {
         if (!enrolled.has(id)) this.requests.delete(id);
       }
@@ -222,7 +281,7 @@ export class FederatedWorkspaces {
     const token = Symbol();
     this.requests.set(id, token);
     try {
-      let state: ACPNavState;
+      let state: RemoteWorkspaceState;
       try {
         state = await this.api.list(id);
       } catch (cause) {
@@ -250,6 +309,7 @@ export class FederatedWorkspaces {
             }
           : catalog,
       );
+      void this.refreshStatuses(id, state);
       if (!existing.online) void this.agents.load(id, () => this.api.listAgents(id));
       saveWorkspaceCache(this.catalogs);
     } catch (cause) {

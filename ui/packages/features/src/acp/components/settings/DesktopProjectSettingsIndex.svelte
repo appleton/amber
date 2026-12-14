@@ -6,6 +6,12 @@
   import { getACPProjectRepo } from "../../features/ProjectRepository.svelte";
   import { appState } from "../../hostAdapter";
   import { shortenHomeDirectoryInText } from "../../shared/paths";
+  import HostAppIcon from "../hosts/HostAppIcon.svelte";
+  import {
+    LOCAL_WORKSPACE_HOST,
+    type FederatedProject,
+    type HostedWorkspace,
+  } from "../hosts/federatedProjects";
   import ProjectSettingsView from "../ProjectSettingsView.svelte";
   import ProjectIcon from "../ui/ProjectIcon.svelte";
   import DesktopSettingsPanelFrame from "./DesktopSettingsPanelFrame.svelte";
@@ -15,9 +21,10 @@
   interface Props {
     expandedProjectPath?: string | null;
     embedded?: boolean;
+    federatedProjects?: readonly FederatedProject[];
   }
 
-  let { expandedProjectPath = null, embedded = false }: Props = $props();
+  let { expandedProjectPath = null, embedded = false, federatedProjects = [] }: Props = $props();
 
   const projects = getACPProjectRepo();
   const projectSettingsNavItem = SETTINGS_NAV_ITEMS["project-settings"];
@@ -25,6 +32,17 @@
   let rootProjects = $derived(
     projects.projects.filter((project) => !project.isWorktree).sort(compareWorktreesByDisplayOrder),
   );
+  const remoteRootsByPath = $derived.by(() => {
+    const byPath = new Map<string, HostedWorkspace[]>();
+    for (const group of federatedProjects) {
+      const roots = group.workspaces.filter(({ project }) => !project.isWorktree);
+      const remote = roots.filter(({ host }) => host.id !== LOCAL_WORKSPACE_HOST);
+      for (const { host, project } of roots) {
+        if (host.id === LOCAL_WORKSPACE_HOST) byPath.set(project.path, remote);
+      }
+    }
+    return byPath;
+  });
   let expandedProjectPaths = $state<string[]>([]);
 
   // Auto-expand only when the requested project changes, so the section stays
@@ -64,11 +82,27 @@
         {#snippet projectTitleIcon()}
           <ProjectIcon dataUrl={project.icon?.dataUrl} />
         {/snippet}
+        {#snippet projectPaths()}
+          <span class="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span class="wrap-anywhere font-mono" title={project.path}>
+              {shortenHomeDirectoryInText(project.path, $appState.homeDirectory)}
+            </span>
+            {#each remoteRootsByPath.get(project.path) ?? [] as { host, project: checkout, key } (key)}
+              <span class="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                <span class="text-psx-foreground-tertiary mr-0.5" aria-hidden="true">•</span>
+                <HostAppIcon icon={host.icon} color={host.color} size={14} />
+                <span class="wrap-anywhere font-medium">{host.name}</span>
+                <span class="wrap-anywhere font-mono" title={checkout.path}>
+                  {shortenHomeDirectoryInText(checkout.path, host.homeDirectory)}
+                </span>
+              </span>
+            {/each}
+          </span>
+        {/snippet}
         <SettingsSection
           title={project.name}
           titleIcon={project.icon ? projectTitleIcon : undefined}
-          subtitle={shortenHomeDirectoryInText(project.path, $appState.homeDirectory)}
-          subtitleClass="font-mono"
+          subtitle={projectPaths}
         >
           <button
             type="button"

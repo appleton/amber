@@ -20,6 +20,20 @@ function startedChannel(): Channel<RemoteHostSetupEvent> {
 describe("desktop SSH setup API", () => {
   beforeEach(() => vi.resetAllMocks());
 
+  it("runs only by setup ID and step and streams output to the calling wizard", async () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    const receive = vi.fn();
+    await setup.runFix!("first", "prerequisites", receive);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("run_remote_host_setup_fix", {
+      setupId: "first",
+      step: "prerequisites",
+      onOutput: expect.any(Channel),
+    });
+    const { onOutput } = vi.mocked(invoke).mock.calls[0][1] as { onOutput: Channel<string> };
+    onOutput.onmessage("Installing…");
+    expect(receive).toHaveBeenCalledWith("Installing…");
+  });
+
   it("starts setup with a progress channel and fans events out to subscribers", async () => {
     vi.mocked(invoke).mockResolvedValue("setup-id");
     const receive = vi.fn();
@@ -87,8 +101,12 @@ describe("host project transfers", () => {
   beforeEach(() => vi.resetAllMocks());
 
   it("asks native Keychain for interactive access only when requested", async () => {
-    vi.mocked(invoke).mockResolvedValue({ projects: [], conversations: [] });
-    await workspaces.list("host");
+    vi.mocked(invoke).mockResolvedValue({
+      projects: [],
+      conversations: [],
+      homeDirectory: "/home/build",
+    });
+    await expect(workspaces.list("host")).resolves.toMatchObject({ homeDirectory: "/home/build" });
     await workspaces.list("host", { requestKeychainAccess: true });
     const request = { hostId: "host", method: "camber/acpNav/list", params: {} };
     expect(vi.mocked(invoke).mock.calls).toEqual([

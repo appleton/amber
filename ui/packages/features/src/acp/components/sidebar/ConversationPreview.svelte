@@ -154,6 +154,9 @@
     {#if workspaceTarget}
       <WorkspacePreviewContent
         kind={workspaceTarget.kind}
+        host={workspaceTarget.host}
+        cachedBranch={workspaceTarget.branch}
+        pullRequest={workspaceTarget.pullRequest}
         path={workspaceTarget.path}
         name={workspaceTarget.name}
         iconDataUrl={workspaceTarget.iconDataUrl}

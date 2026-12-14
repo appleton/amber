@@ -56,7 +56,8 @@
   import DesktopSidebarViewSlider from "./sidebar/DesktopSidebarViewSlider.svelte";
   import DesktopProjectSection from "./sidebar/DesktopProjectSection.svelte";
   import type { FederatedWorkspaces } from "./hosts/FederatedWorkspaces.svelte";
-  import ProjectLinkControl from "./hosts/ProjectLinkControl.svelte";
+  import ProjectLinkDialog from "./hosts/ProjectLinkDialog.svelte";
+  import { projectLinkOptions } from "./hosts/projectLinks";
   import RemoteProjectWorkspaces from "./hosts/RemoteProjectWorkspaces.svelte";
   import {
     LOCAL_WORKSPACE_HOST,
@@ -135,7 +136,7 @@
     onNewConversation: (cwd?: string) => string | null | void | Promise<string | null | void>;
     federation?: {
       projects: FederatedProject[];
-      projectLinks?: FederatedWorkspaces;
+      model: FederatedWorkspaces;
       chooseWorkspace: (workspace: HostedWorkspace) => void;
       activeRemote?: { hostId: string; conversationId: string };
       openConversation: (workspace: HostedWorkspace, conversationId: string) => Promise<void>;
@@ -322,8 +323,14 @@
   let expandedSessionGroups = $state(new Set<string>());
   let expandedSubAgentParents = $state(loadExpandedSubAgentParents());
   let acpLogCaptureTarget = $state<ACPLogCaptureTarget | null>(null);
+  let linkGroupKey = $state<string>();
+  const linkGroup = $derived(federation?.projects.find((group) => group.key === linkGroupKey));
   let removeProjectTarget = $state<{ path: string; name: string } | null>(null);
-  let deleteWorktreeTarget = $state<{ path: string; name: string } | null>(null);
+  let deleteWorktreeTarget = $state<{
+    path: string;
+    name: string;
+    remote?: HostedWorkspace;
+  } | null>(null);
   let deleteConversationTarget = $state<{
     session: ACPConversationSummary;
     name: string;
@@ -1617,6 +1624,31 @@
     });
   }
 
+  function projectLinkActions(group?: FederatedProject): ContextMenuAction[] {
+    if (!group || !federation) return [];
+    const { model } = federation;
+    const { eligibleSources, groupLinks } = projectLinkOptions(
+      group,
+      model.projects,
+      model.projectLinks,
+    );
+    if (!eligibleSources.length && !groupLinks.length) return [];
+    return [
+      {
+        name: sidebarOpensViewLabel("Manage Clone Links"),
+        icon: "link",
+        callback: () => {
+          linkGroupKey = group.key;
+        },
+      },
+    ];
+  }
+
+  function openProjectLinkMenu(group: FederatedProject, event: MouseEvent) {
+    const actions = projectLinkActions(group);
+    if (actions.length) openContextMenu(event, actions);
+  }
+
   function projectMenuActions(project: ACPNavProject): ContextMenuItem[] {
     const openActions: ContextMenuAction[] = [];
     if (canOpenWorkspace) {
@@ -1644,6 +1676,9 @@
       });
     }
 
+    const group = localProjectRows.find(({ roots }) =>
+      roots.some((root) => root.path === project.path),
+    )?.group;
     return [
       {
         name: "New Conversation",
@@ -1684,6 +1719,7 @@
           );
         },
       },
+      ...projectLinkActions(group),
       {
         name: sidebarOpensViewLabel("Project Settings"),
         icon: "gear",
@@ -1713,8 +1749,8 @@
     );
   }
 
-  function requestDeleteWorktree(worktree: ACPNavProject) {
-    deleteWorktreeTarget = { path: worktree.path, name: projectDisplayName(worktree) };
+  function requestDeleteWorktree(worktree: ACPNavProject, remote?: HostedWorkspace) {
+    deleteWorktreeTarget = { path: worktree.path, name: projectDisplayName(worktree), remote };
   }
 
   function archivableSession(conversationId: string): ACPConversationSummary | undefined {
@@ -1755,11 +1791,33 @@
     }),
   );
 
-  function openWorktreeContextMenu(worktree: ACPNavProject, event: MouseEvent) {
+  async function runRemoteAction(action: () => Promise<void>) {
+    try {
+      await action();
+    } catch (error) {
+      rpc.showInfoMessage(
+        formatError(error, { prefix: "Workspace action failed" }),
+        InfoMessageType.error,
+      );
+    }
+  }
+
+  function openWorktreeContextMenu(
+    worktree: ACPNavProject,
+    event: MouseEvent,
+    remote?: HostedWorkspace,
+  ) {
+    const model = federation?.model;
+    const hostId = remote?.host.id;
+    const offline = !!remote && !remote.host.online;
+    const status = remote
+      ? model?.statusFor(remote.host.id, worktree.path)
+      : github.worktreeStatusFor(worktree.path);
     const blocked =
+      offline ||
       worktree.deleteRequested === true ||
       (worktree.busy !== undefined && worktreeBlocksUI(worktree.busy));
-    const canDelete = canDeleteWorktree(worktree);
+    const canDelete = !offline && worktree.isWorktree && canDeleteWorktree(worktree);
     const actions: ContextMenuItem[] = [
       {
         name: "New Conversation",
@@ -1767,17 +1825,24 @@
         accelerator: nativeMenuAccelerator("newConversation"),
         disabled: sidebar.isLoading || blocked,
         callback: async () => {
-          await handleNewSession(worktree.path);
+          if (remote) federation?.chooseWorkspace(remote);
+          else await handleNewSession(worktree.path);
         },
       },
     ];
 
-    if (github.supportedFor(worktree.path)) {
+    if (status?.supported) {
       actions.push({
-        name: githubPRActionLabel(github.statusFor(worktree.path)),
+        name: githubPRActionLabel(status.status),
         icon: "git-branch",
         disabled: blocked,
-        callback: () => handleOpenGithubPullRequest(worktree.path),
+        callback: () => {
+          if (!remote) return handleOpenGithubPullRequest(worktree.path);
+          return runRemoteAction(async () => {
+            const result = await model?.api.prUrl?.(remote.host.id, worktree.path);
+            if (result?.url && /^https?:\/\//i.test(result.url)) rpc.openExternalURL(result.url);
+          });
+        },
       });
     }
 
@@ -1795,6 +1860,16 @@
         icon: "copy",
         disabled: blocked,
         callback: async () => {
+          if (remote) {
+            return runRemoteAction(async () => {
+              const branch =
+                status?.branch ||
+                (
+                  await model?.api.worktreeStatuses?.(remote.host.id, [worktree.path])
+                )?.statuses.find((item) => item.path === worktree.path)?.branch;
+              if (branch) rpc.writeToClipboard(branch);
+            });
+          }
           let branch = github.branchFor(worktree.path);
           if (!branch) {
             await github.refresh(undefined, { force: true });
@@ -1810,12 +1885,17 @@
         // Stays available while the worktree is still being created; the
         // repository applies the name once the server row exists.
         disabled:
+          offline ||
           worktree.deleteRequested === true ||
           worktree.busy === "tearing_down" ||
           worktree.busy === "deleting",
         callback: () => {
-          sidebar.beginRename({ kind: "worktree", path: worktree.path }, (name) =>
-            handleRenameProject(worktree.path, name),
+          sidebar.beginRename({ kind: "worktree", path: worktree.path, hostId }, (name) =>
+            remote
+              ? runRemoteAction(async () => {
+                  await model?.editWorkspace(remote, { name });
+                })
+              : handleRenameProject(worktree.path, name),
           );
         },
       },
@@ -1825,7 +1905,7 @@
         icon: "trash",
         disabled: !canDelete,
         callback: () => {
-          requestDeleteWorktree(worktree);
+          requestDeleteWorktree(worktree, remote);
         },
       },
     );
@@ -1944,12 +2024,23 @@
   }
 </script>
 
-{#snippet localCheckout(
-  project: ACPNavProject,
-  nestedCheckout: boolean,
-  projectLinkControl?: Snippet,
-  remoteRows?: Snippet,
-)}
+{#snippet remoteWorkspaceRows(workspaces: HostedWorkspace[])}
+  {#if federation}
+    <RemoteProjectWorkspaces
+      {workspaces}
+      model={federation.model}
+      onContextMenu={(workspace, event) =>
+        openWorktreeContextMenu(workspace.project, event, workspace)}
+      onRemoveWorktree={(workspace) => requestDeleteWorktree(workspace.project, workspace)}
+      visibleLimit={SESSION_VISIBLE_LIMIT}
+      activeRemote={federation.activeRemote}
+      onNewConversation={federation.chooseWorkspace}
+      onOpenConversation={federation.openConversation}
+    />
+  {/if}
+{/snippet}
+
+{#snippet localCheckout(project: ACPNavProject, nestedCheckout: boolean, remoteRows?: Snippet)}
   <DesktopProjectSection
     {project}
     projectSessions={sessionsFor(project.path)}
@@ -1968,7 +2059,6 @@
     onAddWorktree={handleAddWorktree}
     onNewConversation={handleNewSession}
     remoteWorkspaces={remoteRows}
-    {projectLinkControl}
     {nestedCheckout}
     onOpenWorkspace={handleOpenWorkspace}
     onRemoveWorktree={handleRemoveWorktree}
@@ -2394,23 +2484,8 @@
                               {@const remoteWorkspaces = federatedProject
                                 ? remoteWorkspacesFor(federatedProject)
                                 : []}
-                              {#snippet projectLinkControl()}
-                                {#if federatedProject && federation?.projectLinks}
-                                  <ProjectLinkControl
-                                    group={federatedProject}
-                                    model={federation.projectLinks}
-                                  />
-                                {/if}
-                              {/snippet}
                               {#snippet remoteRows()}
-                                {#if federation}
-                                  <RemoteProjectWorkspaces
-                                    workspaces={remoteWorkspaces}
-                                    activeRemote={federation.activeRemote}
-                                    onNewConversation={federation.chooseWorkspace}
-                                    onOpenConversation={federation.openConversation}
-                                  />
-                                {/if}
+                                {@render remoteWorkspaceRows(remoteWorkspaces)}
                               {/snippet}
                               <div
                                 data-reorderable-item
@@ -2433,7 +2508,6 @@
                                         {@render localCheckout(
                                           project,
                                           false,
-                                          projectLinkControl,
                                           remoteWorkspaces.length ? remoteRows : undefined,
                                         )}
                                       {:else}
@@ -2441,21 +2515,22 @@
                                           role="group"
                                           aria-label={`Linked project ${projectDisplayName(project)}`}
                                         >
-                                          <div class="flex items-center gap-1 px-2">
-                                            <div
-                                              data-reorderable-handle
-                                              class="flex min-w-0 flex-1 cursor-grab items-center gap-2 py-1 text-[13px]/[16px] active:cursor-grabbing"
+                                          <div
+                                            role="presentation"
+                                            data-reorderable-handle
+                                            oncontextmenu={(event) =>
+                                              federatedProject &&
+                                              openProjectLinkMenu(federatedProject, event)}
+                                            class="flex min-w-0 cursor-grab items-center gap-2 px-2 py-1 text-[13px]/[16px] active:cursor-grabbing"
+                                          >
+                                            <span
+                                              class="text-psx-foreground-secondary flex size-4 shrink-0 items-center justify-center"
                                             >
-                                              <span
-                                                class="text-psx-foreground-secondary flex size-4 shrink-0 items-center justify-center"
-                                              >
-                                                <ProjectIcon dataUrl={project.icon?.dataUrl} />
-                                              </span>
-                                              <span class="truncate"
-                                                >{projectDisplayName(project)}</span
-                                              >
-                                            </div>
-                                            {@render projectLinkControl()}
+                                              <ProjectIcon dataUrl={project.icon?.dataUrl} />
+                                            </span>
+                                            <span class="truncate"
+                                              >{projectDisplayName(project)}</span
+                                            >
                                           </div>
                                           <div class="border-psx-border ml-3 border-l pl-1">
                                             {#each roots as root (root.path)}
@@ -2496,6 +2571,7 @@
                           {#each federation.projects.filter((project) => !project.localRootPath) as group (group.key)}
                             <details open class="group/remote-project mb-1 rounded-[8px]">
                               <summary
+                                oncontextmenu={(event) => openProjectLinkMenu(group, event)}
                                 class="text-psx-foreground-primary hover:bg-psx-menu-hover-background flex cursor-default list-none items-center gap-2 rounded-[8px] px-2 py-1 text-[13px]/[16px]"
                               >
                                 <span
@@ -2513,17 +2589,7 @@
                                   aria-hidden="true"
                                 />
                               </summary>
-                              {#if federation.projectLinks}
-                                <div class="flex justify-end px-2">
-                                  <ProjectLinkControl {group} model={federation.projectLinks} />
-                                </div>
-                              {/if}
-                              <RemoteProjectWorkspaces
-                                workspaces={group.workspaces}
-                                activeRemote={federation.activeRemote}
-                                onNewConversation={federation.chooseWorkspace}
-                                onOpenConversation={federation.openConversation}
-                              />
+                              {@render remoteWorkspaceRows(group.workspaces)}
                             </details>
                           {/each}
                         {/if}
@@ -2620,6 +2686,14 @@
   />
 {/if}
 
+{#if linkGroup && federation}
+  <ProjectLinkDialog
+    group={linkGroup}
+    model={federation.model}
+    onClose={() => (linkGroupKey = undefined)}
+  />
+{/if}
+
 {#if removeProjectTarget}
   <ConfirmationDialog
     destructive
@@ -2640,13 +2714,25 @@
   <ConfirmationDialog
     destructive
     title="Delete worktree?"
-    description={`Delete ${deleteWorktreeTarget.name}. This removes the worktree from disk and cannot be undone.`}
+    description={`Delete ${deleteWorktreeTarget.name}${deleteWorktreeTarget.remote ? " on " + deleteWorktreeTarget.remote.host.name : ""}. This removes the worktree from disk and cannot be undone.`}
     confirmLabel="Delete Worktree"
     onCancel={() => (deleteWorktreeTarget = null)}
     onConfirm={() => {
       const target = deleteWorktreeTarget;
       if (!target) return;
-      handleRemoveWorktree(target.path);
+      if (target.remote) {
+        const workspace = target.remote;
+        void runRemoteAction(async () => {
+          await federation?.model.editWorkspace(workspace, { remove: true });
+          if (
+            federation?.activeRemote?.hostId === workspace.host.id &&
+            workspace.conversations.some(
+              (session) => session.id === federation?.activeRemote?.conversationId,
+            )
+          )
+            onShowChat();
+        });
+      } else handleRemoveWorktree(target.path);
       deleteWorktreeTarget = null;
     }}
   />

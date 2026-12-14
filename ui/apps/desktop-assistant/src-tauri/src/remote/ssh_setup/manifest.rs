@@ -84,8 +84,13 @@ impl Manifest {
 #[derive(Debug)]
 pub(super) enum InstallPlan<'a> {
     AlreadyInstalled(&'a str),
+    #[cfg(debug_assertions)]
+    BuildFromSource,
     CopySidecars,
-    Download { helper: &'a Asset, cli: &'a Asset },
+    Download {
+        helper: &'a Asset,
+        cli: &'a Asset,
+    },
     MissingAssets,
 }
 
@@ -101,6 +106,12 @@ pub(super) fn install_plan<'a>(
         if has_cli && Some(version) == remote_version {
             return InstallPlan::AlreadyInstalled(version);
         }
+    }
+    // Local helper builds have no pinned release. Include uncommitted changes
+    // even when the server could run the desktop's existing sidecars.
+    #[cfg(debug_assertions)]
+    if manifest.version.is_none() {
+        return InstallPlan::BuildFromSource;
     }
     if platform == Platform::Mac && Some(arch) == client_mac_arch {
         return InstallPlan::CopySidecars;
@@ -163,6 +174,20 @@ mod tests {
         assert!(Manifest::read(&dir.path().join("absent"))
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn only_unversioned_dev_builds_compile_from_source() {
+        let local = Manifest::default();
+        for os in [Platform::Linux, Platform::Mac] {
+            for arch in ["arm64", "amd64"] {
+                assert!(matches!(
+                    install_plan(&local, os, arch, Some("arm64"), Some("0.0.434"), true),
+                    InstallPlan::BuildFromSource
+                ));
+            }
+        }
     }
 
     #[test]

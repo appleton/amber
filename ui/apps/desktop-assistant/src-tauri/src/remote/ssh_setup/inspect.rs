@@ -139,7 +139,7 @@ impl Inspection {
             let fix = match platform {
                 Platform::Linux => Fix::new(
                     "Install Tailscale",
-                    "Run these commands on the server and sign in with the link it prints, then check again.",
+                    "Run these commands on the server and follow the sign-in link in the output. Amber will check the connection automatically.",
                 )
                 .command(format!(
                     "curl -fsSL https://tailscale.com/install.sh | sh\n{}\n{TAILSCALE_UP}",
@@ -161,12 +161,12 @@ impl Inspection {
             let fix = match platform {
                 Platform::Linux if self.init_systemd => Fix::new(
                     "Start Tailscale",
-                    "Tailscale is installed but its background service is not running. Run these commands on the server and sign in with the link it prints, then check again.",
+                    "Run these commands to start the Tailscale service. If a sign-in link appears, follow it to connect the server.",
                 )
                 .command(format!("{}\n{TAILSCALE_UP}", self.start_tailscaled())),
                 Platform::Linux => Fix::new(
                     "Start Tailscale",
-                    "Tailscale is installed but tailscaled is not running, and this server has no systemd to start it. Run these commands on the server and sign in with the link it prints, then check again.",
+                    "This server has no systemd. Run these commands to start tailscaled directly and follow any sign-in link in the output.",
                 )
                 .command(format!("{}\n{TAILSCALE_UP}", self.start_tailscaled())),
                 Platform::Mac => Fix::new(
@@ -184,7 +184,7 @@ impl Inspection {
         if status.backend_state != "Running" {
             let mut fix = Fix::new(
                 "Connect the server to Tailscale",
-                "Start Tailscale and sign in on the server, then check again.",
+                "Follow the Tailscale sign-in link to connect the server to your tailnet.",
             );
             if reqwest::Url::parse(&status.auth_url).is_ok_and(|url| {
                 url.scheme() == "https"

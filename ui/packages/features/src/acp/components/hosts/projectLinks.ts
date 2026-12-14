@@ -83,6 +83,26 @@ export function canLinkClones(
   );
 }
 
+export function projectLinkOptions(
+  group: FederatedProject,
+  projects: readonly FederatedProject[],
+  links: readonly ProjectLink[],
+) {
+  const sources = identifiedClones(group.workspaces);
+  const clones = identifiedClones(projects.flatMap(({ workspaces }) => workspaces));
+  const representatives = projectLinkRepresentatives(links);
+  const groupLinks = links.filter(([left]) =>
+    sources.some(
+      ({ project }) =>
+        project.projectId && representatives.get(project.projectId) === representatives.get(left),
+    ),
+  );
+  const eligibleSources = sources.filter((from) =>
+    clones.some((to) => canLinkClones(from, to, links)),
+  );
+  return { clones, groupLinks, eligibleSources };
+}
+
 export function cloneSelectionKey({ key, project }: HostedWorkspace): string {
   return JSON.stringify([key, project.projectId]);
 }

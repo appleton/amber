@@ -1,4 +1,9 @@
 import type { IconName } from "@camber/components/icon";
+import type {
+  GitHubPRDetailOutput,
+  GitHubPRUrlOutput,
+  GitHubWorktreeStatusesOutput,
+} from "@camber/helperapi";
 
 import type { ACPNavState } from "../../navTypes";
 
@@ -43,6 +48,8 @@ export interface RemoteHostSetupFix {
   title: string;
   text: string;
   command?: string;
+  /** Reference command for later use, never offered to the setup runner. */
+  copyCommand?: string;
   url?: string;
 }
 
@@ -92,6 +99,12 @@ export interface RemoteHostSetupApi {
     transport: RemoteHostTransport,
   ): Promise<string>;
   cancel(setupId: string): Promise<void>;
+  /** Execute the fix offered for this step on its original setup target. */
+  runFix?(
+    setupId: string,
+    step: RemoteHostSetupStepId,
+    onOutput: (chunk: string) => void,
+  ): Promise<void>;
   /** Returns an unsubscribe function. */
   subscribe(listener: (event: RemoteHostSetupEvent) => void): () => void;
 }
@@ -123,8 +136,20 @@ export interface RemoteAgentCatalog {
   defaultAgentServer?: string;
 }
 
+export interface RemoteWorkspaceState extends ACPNavState {
+  homeDirectory?: string;
+}
+
 export interface RemoteWorkspacesApi {
-  list(hostId: string, options?: { requestKeychainAccess?: boolean }): Promise<ACPNavState>;
+  list(
+    hostId: string,
+    options?: { requestKeychainAccess?: boolean },
+  ): Promise<RemoteWorkspaceState>;
+  worktreeStatuses?(hostId: string, paths: string[]): Promise<GitHubWorktreeStatusesOutput>;
+  prDetail?(hostId: string, path: string): Promise<GitHubPRDetailOutput>;
+  prUrl?(hostId: string, path: string): Promise<GitHubPRUrlOutput>;
+  renameProject?(hostId: string, path: string, name: string): Promise<void>;
+  removeWorktree?(hostId: string, path: string): Promise<void>;
   listAgents(hostId: string): Promise<RemoteAgentCatalog>;
   /** Probes only the selected remote agent before dispatching a first prompt. */
   verifyAgent(hostId: string, agentServer: string): Promise<void>;

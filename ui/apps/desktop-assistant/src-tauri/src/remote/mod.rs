@@ -910,6 +910,7 @@ mod command_tests {
             "list_ssh_hosts",
             "start_remote_host_setup",
             "cancel_remote_host_setup",
+            "run_remote_host_setup_fix",
             "install_staged_desktop_update",
             "restart_desktop",
             "bind_main_events",

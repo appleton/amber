@@ -30,7 +30,6 @@
       host: { id: string };
     })[];
     onRetryConnection?: (hostId: string) => void;
-    onManageAgents?: (hostId: string) => void;
     onProfilesChange?: (forgottenId?: string) => void;
     // Drives the panel frame's traffic-light spacer while the sidebar is collapsed.
     sidebarCollapsed?: boolean;
@@ -40,7 +39,6 @@
     api,
     catalogs,
     onRetryConnection,
-    onManageAgents,
     onProfilesChange,
     sidebarCollapsed = false,
   }: Props = $props();
@@ -49,12 +47,8 @@
   const NAME_SAVE_DELAY_MS = 500;
 
   let hosts = $state<RemoteHost[]>([]);
-  // Each host's settings as they were when this page opened (or when the host
-  // was added). "Revert Changes" restores them.
-  const baselines = new Map<string, RemoteHostSettings>();
+  let finishing = $state(false);
   let saveErrors = $state<Record<string, string>>({});
-  // Bumped on revert to remount that host's form with the restored values.
-  let formRevisions = $state<Record<string, number>>({});
   const pendingSaves = new Map<
     string,
     { timer: ReturnType<typeof setTimeout>; settings: RemoteHostSettings }
@@ -85,11 +79,7 @@
 
   async function reload() {
     try {
-      const listed = await api.list();
-      for (const host of listed) {
-        if (!baselines.has(host.id)) baselines.set(host.id, hostSettings(host));
-      }
-      hosts = listed;
+      hosts = await api.list();
       loadError = "";
     } catch (cause) {
       loadError = extractErrorMessage(cause, "Could not load remote hosts.");
@@ -100,11 +90,6 @@
 
   function sameSettings(a: RemoteHostSettings, b: RemoteHostSettings) {
     return a.name === b.name && a.icon === b.icon && a.color === b.color;
-  }
-
-  function hasChanges(host: RemoteHost) {
-    const baseline = baselines.get(host.id);
-    return baseline !== undefined && !sameSettings(hostSettings(host), baseline);
   }
 
   // Applies an edit to the panel right away, then persists it.
@@ -150,11 +135,23 @@
     return queued;
   }
 
-  function revertHost(id: string) {
-    const baseline = baselines.get(id);
-    if (!baseline) return;
-    editHost(id, baseline);
-    formRevisions = { ...formRevisions, [id]: (formRevisions[id] ?? 0) + 1 };
+  async function finishEditing(host: RemoteHost, settings: RemoteHostSettings) {
+    if (finishing) return;
+    finishing = true;
+    try {
+      // Flush a pending name or queue the original values behind any autosave.
+      if (
+        pendingSaves.has(host.id) ||
+        saveErrors[host.id] ||
+        !sameSettings(hostSettings(host), settings)
+      ) {
+        editHost(host.id, settings);
+      }
+      await saveQueues.get(host.id);
+      if (!saveErrors[host.id]) editingHostId = undefined;
+    } finally {
+      finishing = false;
+    }
   }
 
   async function deleteHost(id: string) {
@@ -164,7 +161,6 @@
     onProfilesChange?.(id);
     hosts = hosts.filter((host) => host.id !== id);
     if (editingHostId === id) editingHostId = undefined;
-    baselines.delete(id);
   }
 
   export function openAdding() {
@@ -230,8 +226,26 @@
                 size={32}
               />
               <span class="flex min-w-0 flex-1 flex-col">
-                <span class="text-psx-foreground-primary truncate text-[13px]/[18px] font-medium">
-                  {host.name}
+                <span class="flex min-w-0 items-center gap-1.5">
+                  <span class="text-psx-foreground-primary truncate text-[13px]/[18px] font-medium">
+                    {host.name}
+                  </span>
+                  {#if catalogs}
+                    {@const status = hostStatusLabel(catalog)}
+                    <span
+                      role="img"
+                      aria-label={status}
+                      title={status}
+                      class={[
+                        "size-2 shrink-0 rounded-full",
+                        status === "Online"
+                          ? "bg-psx-diff-insert-foreground"
+                          : status === "Offline"
+                            ? "bg-psx-error-foreground"
+                            : "bg-psx-foreground-tertiary",
+                      ]}
+                    ></span>
+                  {/if}
                 </span>
                 <span
                   class="text-psx-foreground-secondary mt-0.5 truncate font-mono text-[12px]/[16px]"
@@ -244,11 +258,6 @@
                   >
                 {/if}
               </span>
-              {#if catalogs}
-                <span class="text-psx-foreground-secondary shrink-0 text-xs">
-                  {hostStatusLabel(catalog)}
-                </span>
-              {/if}
               {#if catalog?.status === "accessFailed" && onRetryConnection}
                 <button
                   type="button"
@@ -258,24 +267,14 @@
                   Retry connection
                 </button>
               {/if}
-              {#if onManageAgents}
-                <button
-                  type="button"
-                  class={secondaryPillButtonClass}
-                  aria-label="Manage agents on {host.name}"
-                  onclick={() => onManageAgents?.(host.id)}
-                >
-                  Manage agents
-                </button>
-              {/if}
               <button
                 type="button"
                 class={secondaryPillButtonClass}
-                aria-label="Edit {host.name}"
+                aria-label="Edit host… {host.name}"
                 aria-haspopup="dialog"
                 onclick={() => (editingHostId = host.id)}
               >
-                Edit
+                Edit host…
               </button>
             </li>
           {/each}
@@ -300,17 +299,20 @@
 
 {#if editingHost}
   {@const host = editingHost}
-  <HostDialog title={host.name} onClose={() => (editingHostId = undefined)}>
-    {#key formRevisions[host.id] ?? 0}
-      <HostSettingsForm
-        {host}
-        error={saveErrors[host.id]}
-        changed={hasChanges(host)}
-        onRevert={() => revertHost(host.id)}
-        onEdit={(settings, { debounce }) => editHost(host.id, settings, { debounce })}
-        onDelete={() => deleteHost(host.id)}
-      />
-    {/key}
+  <HostDialog
+    title={host.name}
+    onClose={() => {
+      if (!finishing) editingHostId = undefined;
+    }}
+  >
+    <HostSettingsForm
+      {host}
+      {finishing}
+      error={saveErrors[host.id]}
+      onFinish={(settings) => finishEditing(host, settings)}
+      onEdit={(settings, { debounce }) => editHost(host.id, settings, { debounce })}
+      onDelete={() => deleteHost(host.id)}
+    />
   </HostDialog>
 {/if}
 

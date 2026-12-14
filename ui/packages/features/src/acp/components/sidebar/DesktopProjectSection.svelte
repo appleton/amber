@@ -1,24 +1,13 @@
-<script module lang="ts">
-  const githubTooltipIdEncoder = new TextEncoder();
-</script>
-
 <script lang="ts">
   import { Badge } from "@camber/components/badge";
   import Icon from "@camber/components/icon";
-  import { Spinner } from "@camber/components/spinner";
-  import {
-    worktreeBlocksUI,
-    worktreeBusyLabel,
-    type ACPConversationSummary,
-    type ACPNavProject,
-  } from "../../navTypes";
+  import { type ACPConversationSummary, type ACPNavProject } from "../../navTypes";
+  import WorkspaceRow from "./WorkspaceRow.svelte";
   import ConversationGroup from "./ConversationGroup.svelte";
   import SidebarEmptyState from "./SidebarEmptyState.svelte";
   import RenamableLabel from "./RenamableLabel.svelte";
   import { getAcpSidebarController } from "./SidebarController.svelte";
   import { getACPGithubRepo } from "../../features/GithubRepository.svelte";
-  import { githubDotColorClass, githubStatusSummary } from "../../github/githubStatus";
-  import GithubWorktreeTooltip from "./GithubWorktreeTooltip.svelte";
   import { withShortcut } from "../../../keybindings";
   import { reorderable } from "@camber/dnd";
   import { suppressContextMenu } from "./contextMenuHelpers";
@@ -50,7 +39,6 @@
     onToggleSessionsExpanded: (workspacePath: string) => void;
     onNewConversation?: (path: string, event: MouseEvent) => void;
     remoteWorkspaces?: Snippet;
-    projectLinkControl?: Snippet;
     nestedCheckout?: boolean;
     onAddWorktree: (project: { path: string }) => void | Promise<void>;
     onOpenWorkspace: (path: string) => void | Promise<void>;
@@ -92,7 +80,6 @@
     onToggleSessionsExpanded,
     onNewConversation = (path, event) => void sidebar.newConversation(path, event),
     remoteWorkspaces,
-    projectLinkControl,
     nestedCheckout = false,
     onAddWorktree,
     onOpenWorkspace,
@@ -184,10 +171,6 @@
     return onReorderWorktrees(project.path, from, to);
   }
 
-  function displayName(item: ACPNavProject): string {
-    return item.nickname || item.name;
-  }
-
   function workspacePreviewKey(kind: "project" | "worktree", path: string): string {
     return `${kind}:${path}`;
   }
@@ -200,12 +183,6 @@
         workspacePreviewKey(kind, path),
         element as HTMLElement,
       );
-  }
-
-  function githubTooltipAnchorId(path: string): string {
-    const bytes = githubTooltipIdEncoder.encode(path);
-    const encodedPath = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-    return `github-worktree-tooltip-${encodedPath}`;
   }
 </script>
 
@@ -310,8 +287,6 @@
         </Badge>
       {/if}
 
-      {@render projectLinkControl?.()}
-
       <button
         type="button"
         class={[
@@ -387,7 +362,7 @@
             <div
               class={[
                 "desktop-conversation-connector before:border-psx-border relative before:pointer-events-none before:absolute before:-left-[14px] before:top-0 before:content-['']",
-                worktrees.length !== 0
+                worktrees.length !== 0 || remoteWorkspaces
                   ? "before:bottom-0 before:border-l"
                   : "before:bottom-[14px] before:w-[10px] before:rounded-bl-[5px] before:border-b before:border-l",
                 worktrees.length !== 0 &&
@@ -437,43 +412,7 @@
           >
             {#each worktrees as worktree, worktreeIndex (worktree.path)}
               {@const worktreeCurrent = isCurrentWorkspace(worktree.path)}
-              {@const worktreeName = displayName(worktree)}
-              {@const worktreeBusy = worktree.busy}
-              {@const worktreeDeleteRequested = worktree.deleteRequested === true}
-              <!-- Setup/teardown surface as a tooltip on the spinner and name; the
-                   other busy states keep the inline label next to the name. -->
-              {@const worktreeBusyTooltip =
-                worktreeBusy === "running_setup"
-                  ? "Running setup…"
-                  : worktreeBusy === "tearing_down"
-                    ? "Tearing down…"
-                    : undefined}
-              {@const worktreeBusyLabelText =
-                worktreeBusy && worktreeBusyTooltip === undefined
-                  ? worktreeBusyLabel(worktreeBusy)
-                  : ""}
-              {@const worktreeBlocked =
-                worktreeDeleteRequested ||
-                (worktreeBusy !== undefined && worktreeBlocksUI(worktreeBusy))}
-              {@const canDelete =
-                !worktreeDeleteRequested &&
-                (worktreeBusy === undefined ||
-                  worktreeBusy === "creating" ||
-                  worktreeBusy === "running_setup")}
               {@const worktreeSessions = sessionsFor(worktree.path)}
-              {@const hasWorktreeSessions = worktreeSessions.length > 0}
-              {@const worktreeOwnsActiveChat = worktreeSessions.some(isSessionOrNestedSelected)}
-              {@const worktreeContentVisible =
-                searchQuery.trim() !== "" || worktree.collapsed !== true}
-              {@const worktreeSessionsExpanded =
-                searchQuery.trim() !== "" || isSessionGroupExpanded(worktree.path)}
-              {@const githubWorktreeStatus = github.worktreeStatusFor(worktree.path)}
-              {@const githubStatus = githubWorktreeStatus?.status}
-              {@const githubDot =
-                worktreeBusy === undefined
-                  ? githubDotColorClass(github.categoryFor(worktree.path))
-                  : ""}
-              {@const githubTooltipId = githubTooltipAnchorId(worktree.path)}
               <div
                 data-reorderable-item
                 out:fly={{ x: -32, opacity: 0, duration: exitDuration(), easing: cubicIn }}
@@ -481,7 +420,7 @@
                 onoutroend={handleWorktreeOutroEnd}
                 class={[
                   "desktop-conversation-connector before:border-psx-border relative before:pointer-events-none before:absolute before:-left-[14px] before:top-0 before:content-['']",
-                  worktreeIndex === worktrees.length - 1
+                  worktreeIndex === worktrees.length - 1 && !remoteWorkspaces
                     ? "before:h-[14px] before:w-[10px] before:rounded-bl-[5px] before:border-b before:border-l"
                     : "before:bottom-0 before:border-l",
                 ]}
@@ -491,238 +430,34 @@
                   source={worktreeReorderMotion.isSource(worktree)}
                   style={worktreeReorderMotion.contentStyle(worktree)}
                 >
-                  <!-- The context menu lives on the row, not the name button: that button is
-                       disabled while the worktree is busy (e.g. still being created), and
-                       disabled buttons swallow contextmenu events, which would surface the
-                       webview's default menu instead of ours. -->
-                  <div
-                    class={[
-                      "group/wthead flex items-center gap-0.5 px-1",
-                      worktreeDeleteRequested ? "opacity-60" : "",
-                    ]}
-                    oncontextmenu={sidebar.isRenamingWorkspace("worktree", worktree.path)
-                      ? undefined
-                      : (event) => {
-                          sidebar.closeConversationPreview();
-                          onWorktreeContextMenu(worktree, event);
-                        }}
-                    onpointerenter={(event) =>
-                      sidebar.openConversationPreview(
-                        {
-                          kind: "worktree",
-                          key: workspacePreviewKey("worktree", worktree.path),
-                          anchor: event.currentTarget,
-                          path: worktree.path,
-                          name: worktreeName,
-                          desktop: true,
-                        },
-                        event,
-                      )}
-                    onpointerleave={() =>
-                      sidebar.leaveConversationPreview(
-                        workspacePreviewKey("worktree", worktree.path),
-                      )}
-                    onpointerdown={() => sidebar.closeConversationPreview()}
-                    {@attach workspacePreviewAnchor("worktree", worktree.path)}
-                    role="presentation"
-                  >
-                    {#if sidebar.isRenamingWorkspace("worktree", worktree.path)}
-                      <!-- py compensates for the input's border box so the row keeps its height. -->
-                      <div class="flex min-w-0 flex-1 items-center gap-2 px-0 py-[5px] text-left">
-                        <span
-                          class={[
-                            "relative inline-flex size-4 shrink-0 items-center justify-center",
-                            worktreeOwnsActiveChat
-                              ? "text-(--psx-brand)"
-                              : "text-psx-foreground-secondary",
-                          ]}
-                          aria-hidden="true"
-                        >
-                          <Icon name="git-branch" size={13} />
-                        </span>
-                        <RenamableLabel
-                          value={worktreeName}
-                          ariaLabel={`Rename ${worktreeName}`}
-                          class="text-[13px]/[16px]"
-                          onSubmit={(name) => sidebar.commitRename(name)}
-                          onCancel={() => sidebar.cancelRename()}
-                        />
-                      </div>
-                    {:else}
-                      <button
-                        id={githubTooltipId}
-                        type="button"
-                        data-reorderable-handle
-                        class={[
-                          "outline-hidden focus-visible:outline-psx-focus flex min-w-0 cursor-grab select-none items-center gap-2 rounded-[6px] px-0 py-1.5 text-left focus-visible:outline-2 active:cursor-grabbing disabled:cursor-not-allowed",
-                          worktreeBlocked
-                            ? "text-psx-foreground-secondary"
-                            : worktreeCurrent || !canOpenWorkspace
-                              ? "text-psx-foreground-primary"
-                              : "text-psx-foreground-secondary hover:text-psx-foreground-primary",
-                        ]}
-                        disabled={worktreeBlocked}
-                        onclick={() => {
-                          // Where the host supports it (e.g. VS), clicking a worktree opens its
-                          // workspace. Otherwise (desktop) the row toggles its conversation list,
-                          // so the whole name/icon is a collapse target — not just the chevron.
-                          if (!worktreeCurrent && canOpenWorkspace) {
-                            onOpenWorkspace(worktree.path);
-                          } else if (hasWorktreeSessions) {
-                            onToggleProjectCollapsed(worktree);
-                          }
-                        }}
-                        title={worktreeBusyTooltip}
-                      >
-                        <span
-                          id={`${githubTooltipId}-trigger`}
-                          class={[
-                            "relative inline-flex size-4 shrink-0 items-center justify-center transition-colors duration-200",
-                            worktreeOwnsActiveChat
-                              ? "text-(--psx-brand)"
-                              : "text-psx-foreground-secondary",
-                          ]}
-                        >
-                          {#if worktreeBusy !== undefined}
-                            <Spinner aria-hidden size={12} />
-                          {:else}
-                            <Icon name="git-branch" size={13} />
-                            {#if githubDot}
-                              <span
-                                class={[
-                                  "ring-psx-panel pointer-events-none absolute -bottom-px -right-0.5 size-1.5 rounded-full ring-[1.5px]",
-                                  githubDot,
-                                ]}
-                                aria-label={githubStatusSummary(githubStatus)}
-                              ></span>
-                            {/if}
-                          {/if}
-                        </span>
-                        <span class="min-w-0">
-                          <span class={["flex min-w-0 items-baseline gap-1.5 text-[13px]/[16px]"]}>
-                            <span class="truncate text-[13px]/[16px]">{worktreeName}</span>
-                            {#if worktreeBusyLabelText}
-                              <span class="text-psx-foreground-tertiary shrink-0 text-[13px]/[16px]"
-                                >{worktreeBusyLabelText}</span
-                              >
-                            {/if}
-                          </span>
-                        </span>
-                      </button>
-                      {#if hasWorktreeSessions}
-                        <button
-                          type="button"
-                          class="text-psx-foreground-tertiary outline-hidden hover:text-psx-foreground-primary focus-visible:outline-psx-focus flex size-4 shrink-0 items-center justify-center rounded-[4px] focus-visible:outline-2"
-                          aria-label={worktreeContentVisible
-                            ? `Collapse ${worktreeName}`
-                            : `Expand ${worktreeName}`}
-                          aria-expanded={worktreeContentVisible}
-                          onclick={() => onToggleProjectCollapsed(worktree)}
-                        >
-                          <span
-                            class={[
-                              "inline-flex transition-transform",
-                              worktreeContentVisible ? "" : "-rotate-90",
-                            ]}
-                            aria-hidden="true"
-                          >
-                            <Icon name="chevron" size={12} />
-                          </span>
-                        </button>
-                      {/if}
-                      <div class="min-w-0 flex-1"></div>
-                      {#if worktreeBusy === undefined}
-                        <GithubWorktreeTooltip
-                          anchorId={githubTooltipId}
-                          triggerId={`${githubTooltipId}-trigger`}
-                          path={worktree.path}
-                          status={githubWorktreeStatus}
-                        />
-                      {/if}
-                      <button
-                        type="button"
-                        class="text-psx-icon outline-hidden hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus hidden size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-50 group-hover/wthead:flex"
-                        aria-label={`New conversation in ${worktreeName}`}
-                        title="New Conversation"
-                        disabled={sidebar.isLoading || worktreeBlocked}
-                        onclick={(event) => onNewConversation(worktree.path, event)}
-                        oncontextmenu={suppressContextMenu}
-                      >
-                        <Icon name="new" size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        class={[
-                          "text-psx-icon outline-hidden hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:opacity-50",
-                          worktreeDeleteRequested ? "flex" : "hidden group-hover/wthead:flex",
-                        ]}
-                        aria-label={`Delete worktree ${worktreeName}`}
-                        title="Delete worktree"
-                        disabled={!canDelete}
-                        onclick={() => onRemoveWorktree(worktree.path)}
-                        oncontextmenu={suppressContextMenu}
-                      >
-                        {#if worktreeDeleteRequested}
-                          <Spinner aria-hidden size={12} />
-                        {:else}
-                          <Icon name="trash" size={14} />
-                        {/if}
-                      </button>
-                      {#if worktreeOwnsActiveChat}
-                        <Badge
-                          intent="emphasis"
-                          radius="full"
-                          size="xs"
-                          class="ml-4 mr-1 shrink-0 px-1.5 pb-0.5 text-xs group-focus-within/wthead:hidden group-hover/wthead:hidden"
-                        >
-                          Open
-                        </Badge>
-                      {/if}
-                    {/if}
-                  </div>
-
-                  <div
-                    class={[
-                      "grid transition-[grid-template-rows] duration-200 ease-out",
-                      worktreeContentVisible ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
-                    ]}
-                    inert={!worktreeContentVisible}
-                    aria-hidden={!worktreeContentVisible}
-                  >
-                    <div class="min-h-0 overflow-hidden">
-                      {#if worktreeSessions.length === 0 && searchQuery.trim() === "" && worktreeBusy === undefined && !worktreeDeleteRequested}
-                        <SidebarEmptyState {rowExitAnimating}>
-                          <div
-                            class="desktop-conversation-connector before:border-psx-border relative ml-[11.5px] pl-[14px] before:pointer-events-none before:absolute before:bottom-[14px] before:left-0 before:top-0 before:w-[10px] before:rounded-bl-[5px] before:border-b before:border-l before:content-['']"
-                          >
-                            <div
-                              class="text-psx-foreground-tertiary flex min-w-0 select-none items-center rounded-[6px] py-1.5 pl-7 pr-2 text-[13px]/[16px]"
-                            >
-                              No conversations
-                            </div>
-                          </div>
-                        </SidebarEmptyState>
-                      {/if}
-                      <ConversationGroup
-                        sessions={worktreeSessions}
-                        workspacePath={worktree.path}
-                        {searchQuery}
-                        expanded={worktreeSessionsExpanded}
-                        visibleLimit={sessionVisibleLimit}
-                        indent
-                        desktop
-                        onToggleExpanded={onToggleSessionsExpanded}
-                        {onArchiveSession}
-                        {onArchiveSessionNow}
-                        {onSessionContextMenu}
-                        {isSessionExiting}
-                        {sessionShortcutHint}
-                        {descendantsFor}
-                        {isSubAgentsExpanded}
-                        {onToggleSubAgents}
-                      />
-                    </div>
-                  </div>
+                  <WorkspaceRow
+                    {worktree}
+                    visible={searchQuery.trim() !== "" || !worktree.collapsed}
+                    active={worktreeSessions.some(isSessionOrNestedSelected)}
+                    onToggle={() => onToggleProjectCollapsed(worktree)}
+                    onOpenWorkspace={!worktreeCurrent && canOpenWorkspace
+                      ? () => onOpenWorkspace(worktree.path)
+                      : undefined}
+                    onNewConversation={(event) => onNewConversation(worktree.path, event)}
+                    onRemoveWorktree={() => onRemoveWorktree(worktree.path)}
+                    oncontextmenu={(event) => onWorktreeContextMenu(worktree, event)}
+                    {rowExitAnimating}
+                    conversations={{
+                      sessions: worktreeSessions,
+                      searchQuery,
+                      expanded: searchQuery.trim() !== "" || isSessionGroupExpanded(worktree.path),
+                      visibleLimit: sessionVisibleLimit,
+                      onToggleExpanded: onToggleSessionsExpanded,
+                      onArchiveSession,
+                      onArchiveSessionNow,
+                      onSessionContextMenu,
+                      isSessionExiting,
+                      sessionShortcutHint,
+                      descendantsFor,
+                      isSubAgentsExpanded,
+                      onToggleSubAgents,
+                    }}
+                  />
                 </ReorderMotionItem>
               </div>
             {/each}
@@ -735,7 +470,7 @@
           {@const preview = worktreeReorderMotion.preview}
           <ReorderDragPreview style={worktreeReorderMotion.previewStyle()}>
             <Icon name="git-branch" size={13} class="text-psx-foreground-secondary shrink-0" />
-            <span class="min-w-0 truncate">{displayName(preview.item)}</span>
+            <span class="min-w-0 truncate">{preview.item.nickname || preview.item.name}</span>
           </ReorderDragPreview>
         {/if}
       </div>

@@ -1,5 +1,7 @@
 mod config;
 mod inspect;
+#[cfg(debug_assertions)]
+mod local_build;
 mod manifest;
 pub(super) mod ssh;
 pub(super) mod steps;
@@ -17,6 +19,55 @@ pub(crate) struct SetupState(Mutex<HashMap<String, ActiveSetup>>);
 struct ActiveSetup {
     id: Uuid,
     cancel: Option<oneshot::Sender<()>>,
+    fixes: HashMap<&'static str, Fix>,
+}
+
+impl SetupState {
+    // Retain only commands actually offered by the latest attempt for this target.
+    // The webview never supplies a command string or a destination to Run.
+    fn progress(&self, target: &str, id: Uuid, event: &Event) {
+        let mut active = self.0.lock().unwrap();
+        let Some(setup) = active.get_mut(target).filter(|setup| setup.id == id) else {
+            return;
+        };
+        if let Event::Step { step, result } = event {
+            if let Some(fix) = result.fix.as_deref().filter(|fix| fix.command.is_some()) {
+                setup.fixes.insert(step, fix.clone());
+            }
+            if !matches!(result.status, Status::Blocked | Status::Failed) {
+                return;
+            }
+        }
+        // Release the target before the UI can start a retry.
+        if setup.fixes.is_empty() || matches!(event, Event::Cancelled) {
+            active.remove(target);
+        } else {
+            setup.cancel = None;
+        }
+    }
+
+    fn start_fix(
+        &self,
+        id: Uuid,
+        step: &str,
+        cancel: oneshot::Sender<()>,
+    ) -> Result<(String, Fix), String> {
+        let mut active = self.0.lock().unwrap();
+        let (target, setup) = active
+            .iter_mut()
+            .find(|(_, setup)| setup.id == id)
+            .ok_or("This setup has expired. Check again.")?;
+        if setup.cancel.is_some() {
+            return Err("Setup is already running for this SSH target".into());
+        }
+        let fix = setup
+            .fixes
+            .get(step)
+            .ok_or("No command for this setup step")?
+            .clone();
+        setup.cancel = Some(cancel);
+        Ok((target.clone(), fix))
+    }
 }
 
 #[tauri::command]
@@ -64,7 +115,10 @@ pub(crate) fn start_remote_host_setup(
     let (cancel, cancelled) = oneshot::channel();
     {
         let mut active = state.0.lock().unwrap();
-        if active.contains_key(&ssh_target) {
+        if active
+            .get(&ssh_target)
+            .is_some_and(|setup| setup.cancel.is_some())
+        {
             return Err("Setup is already running for this SSH target".into());
         }
         active.insert(
@@ -72,6 +126,7 @@ pub(crate) fn start_remote_host_setup(
             ActiveSetup {
                 id,
                 cancel: Some(cancel),
+                fixes: HashMap::new(),
             },
         );
     }
@@ -79,6 +134,7 @@ pub(crate) fn start_remote_host_setup(
         let events = Events {
             app: &app,
             id,
+            target: &ssh_target,
             on_event,
         };
         let result = match ssh::Ssh::new(ssh_target.clone()) {
@@ -98,9 +154,6 @@ pub(crate) fn start_remote_host_setup(
             }
             Err(message) => Event::Error { message },
         };
-        // Release the target before the UI can start a retry.
-        let state = app.state::<SetupState>();
-        state.0.lock().unwrap().remove(&ssh_target);
         events.send(result);
     });
     Ok(id.to_string())
@@ -115,15 +168,40 @@ pub(crate) fn cancel_remote_host_setup(
     require_local_webview(&webview)?;
     if let Ok(id) = Uuid::parse_str(&setup_id) {
         let mut active = state.0.lock().unwrap();
-        if let Some(cancel) = active
-            .values_mut()
-            .find(|setup| setup.id == id)
-            .and_then(|setup| setup.cancel.take())
+        if let Some(target) = active
+            .iter()
+            .find(|(_, setup)| setup.id == id)
+            .map(|(target, _)| target.clone())
         {
-            let _ = cancel.send(());
+            if let Some(cancel) = active.remove(&target).and_then(|setup| setup.cancel) {
+                let _ = cancel.send(());
+            }
         }
     }
     Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn run_remote_host_setup_fix(
+    state: State<'_, SetupState>,
+    webview: Webview,
+    setup_id: Uuid,
+    step: String,
+    on_output: Channel<String>,
+) -> Result<(), String> {
+    require_local_webview(&webview)?;
+    let (cancel, cancelled) = oneshot::channel();
+    let (target, fix) = state.start_fix(setup_id, &step, cancel)?;
+    let result = tokio::select! {
+        biased;
+        _ = cancelled => Err("Command stopped".into()),
+        result = fix.run(&target, &on_output) => result,
+    };
+    let mut active = state.0.lock().unwrap();
+    if let Some(setup) = active.get_mut(&target).filter(|setup| setup.id == setup_id) {
+        setup.cancel = None;
+    }
+    result
 }
 
 fn require_local_webview(webview: &Webview) -> Result<(), String> {
@@ -217,12 +295,23 @@ impl StepResult {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone)]
+enum Runner {
+    Host,
+    Terminal,
+    LocalProbe(String),
+}
+
+#[derive(Debug, Clone, Serialize)]
 struct Fix {
     title: &'static str,
     text: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     command: Option<String>,
+    #[serde(rename = "copyCommand", skip_serializing_if = "Option::is_none")]
+    copy_command: Option<String>,
+    #[serde(skip)]
+    runner: Runner,
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
 }
@@ -233,12 +322,49 @@ impl Fix {
             title,
             text,
             command: None,
+            copy_command: None,
+            runner: Runner::Host,
             url: None,
         }
     }
     fn command(mut self, command: impl Into<String>) -> Self {
         self.command = Some(command.into());
         self
+    }
+    fn copy_command(mut self, command: String) -> Self {
+        self.copy_command = Some(command);
+        self
+    }
+    fn terminal(mut self, command: String) -> Self {
+        self.runner = Runner::Terminal;
+        self.command(command)
+    }
+    fn local_probe(mut self, endpoint: String) -> Self {
+        let command = format!("curl -i {}", ssh::shell_quote(&endpoint));
+        self.runner = Runner::LocalProbe(endpoint);
+        self.command(command)
+    }
+
+    async fn run(&self, target: &str, output: &Channel<String>) -> Result<(), String> {
+        let command = self.command.as_deref().ok_or("Missing setup command")?;
+        let process = match &self.runner {
+            Runner::Host => ssh::fix_command(target, command),
+            Runner::LocalProbe(endpoint) => {
+                let mut curl = tokio::process::Command::new("/usr/bin/curl");
+                curl.args(["-i", "--", endpoint]);
+                curl
+            }
+            Runner::Terminal => {
+                // Trust and key enrolment need a local, interactive SSH prompt.
+                crate::desktop_openers::open_command_in_terminal(command)?;
+                let _ = output.send("Continue in Terminal on this Mac.\n".into());
+                return Ok(());
+            }
+        };
+        ssh::stream(process, |chunk| {
+            let _ = output.send(chunk);
+        })
+        .await
     }
     fn url(mut self, url: impl Into<String>) -> Self {
         self.url = Some(url.into());
@@ -249,11 +375,15 @@ impl Fix {
 struct Events<'a> {
     app: &'a AppHandle,
     id: Uuid,
+    target: &'a str,
     on_event: Channel<Progress>,
 }
 
 impl Events<'_> {
     fn send(&self, event: Event) {
+        self.app
+            .state::<SetupState>()
+            .progress(self.target, self.id, &event);
         let _ = self.on_event.send(Progress {
             setup_id: self.id,
             event,
@@ -279,6 +409,42 @@ impl Events<'_> {
 mod tests {
     use super::*;
     use serde_json::{json, to_value};
+
+    #[test]
+    fn runs_only_the_offered_command_for_the_original_attempt_and_target() {
+        let state = SetupState::default();
+        let id = Uuid::new_v4();
+        let sender = || oneshot::channel().0;
+        state.0.lock().unwrap().insert(
+            "build".into(),
+            ActiveSetup {
+                id,
+                cancel: Some(sender()),
+                fixes: HashMap::new(),
+            },
+        );
+        assert!(state.start_fix(id, "prerequisites", sender()).is_err());
+        state.progress(
+            "build",
+            id,
+            &Event::Step {
+                step: "prerequisites",
+                result: StepResult::blocked(
+                    "Missing",
+                    Fix::new("Install", "").command("echo hello"),
+                ),
+            },
+        );
+        assert!(state
+            .start_fix(Uuid::new_v4(), "prerequisites", sender())
+            .is_err());
+        assert!(state.start_fix(id, "other", sender()).is_err());
+        let (target, fix) = state.start_fix(id, "prerequisites", sender()).unwrap();
+        assert_eq!(target, "build");
+        assert_eq!(fix.command.as_deref(), Some("echo hello"));
+        assert!(matches!(fix.runner, Runner::Host));
+        assert!(state.start_fix(id, "prerequisites", sender()).is_err());
+    }
 
     #[test]
     fn progress_payload_uses_the_wizard_contract() {

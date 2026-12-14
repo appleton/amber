@@ -18,6 +18,8 @@
     iconSlotSize?: number;
     leadingPaddingClass?: string;
     desktop?: boolean;
+    remote?: boolean;
+    disabled?: boolean;
     working?: boolean;
     waitingForUser?: boolean;
     unread?: boolean;
@@ -39,6 +41,8 @@
     iconSlotSize = iconSize,
     leadingPaddingClass = "pl-2",
     desktop = false,
+    remote = false,
+    disabled = false,
     working = false,
     waitingForUser = false,
     unread = false,
@@ -50,7 +54,7 @@
   }: Props = $props();
 
   const sidebar = getAcpSidebarController();
-  const renaming = $derived(sidebar.isRenamingConversation(session.id));
+  const renaming = $derived(!remote && sidebar.isRenamingConversation(session.id));
   const title = $derived(session.title || "Untitled Conversation");
   // A draft (not-yet-started) conversation has no session id yet.
   const isDraft = $derived(session.sessionId === null);
@@ -100,7 +104,8 @@
       type="button"
       data-testid="acp-conversation-row"
       class="outline-hidden focus-visible:outline-psx-focus flex min-w-0 flex-1 select-none items-center gap-2 rounded-[6px] py-1.5 text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-2"
-      aria-label={`${title} - ${agentName}`}
+      aria-label={remote ? title : `${title} - ${agentName}`}
+      {disabled}
       onclick={() => onOpen()}
       onauxclick={(event) => {
         if (event.button === 1) onArchiveNow?.(event);
@@ -165,19 +170,21 @@
           {updatedAtLabel}
         </span>
       {/if}
-      <div
-        class="pointer-events-none absolute inset-y-0 -right-1 flex items-center justify-end gap-0.5 opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
-      >
-        <button
-          type="button"
-          class={actionButtonClass}
-          aria-label={`Archive ${title}`}
-          title="Archive Conversation"
-          onclick={(event: MouseEvent) => onArchive?.(event)}
+      {#if onArchive}
+        <div
+          class="pointer-events-none absolute inset-y-0 -right-1 flex items-center justify-end gap-0.5 opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
         >
-          <Icon name="archive" size={14} />
-        </button>
-      </div>
+          <button
+            type="button"
+            class={actionButtonClass}
+            aria-label={`Archive ${title}`}
+            title="Archive Conversation"
+            onclick={(event: MouseEvent) => onArchive?.(event)}
+          >
+            <Icon name="archive" size={14} />
+          </button>
+        </div>
+      {/if}
     </div>
   {/if}
 </div>

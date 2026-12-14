@@ -46,6 +46,7 @@ function fakeSetup() {
       },
     ]),
     start: vi.fn(async (_target: string, _name?: string) => "first"),
+    runFix: vi.fn<NonNullable<RemoteHostSetupApi["runFix"]>>(),
     cancel: vi.fn(async (_id: string) => {}),
     subscribe: vi.fn((receive: (event: RemoteHostSetupEvent) => void) => {
       listener = receive;
@@ -57,11 +58,11 @@ function fakeSetup() {
 
 // Each host is one card in the grid, named for editing that host.
 function hostRow(name: string) {
-  return screen.queryByRole("button", { name: `Edit ${name}` });
+  return screen.queryByRole("button", { name: `Edit host… ${name}` });
 }
 
 async function showSettings(name = saved.name) {
-  await fireEvent.click(await screen.findByRole("button", { name: `Edit ${name}` }));
+  await fireEvent.click(await screen.findByRole("button", { name: `Edit host… ${name}` }));
   return screen.getByRole("group", { name: `Settings for ${name}` });
 }
 
@@ -81,15 +82,6 @@ describe("HostsView", () => {
     vi.unstubAllGlobals();
   });
 
-  it("opens agent settings for the chosen host", async () => {
-    const onManageAgents = vi.fn();
-    render(HostsView, { api: fakeApi(), onManageAgents });
-    await fireEvent.click(
-      await screen.findByRole("button", { name: `Manage agents on ${saved.name}` }),
-    );
-    expect(onManageAgents).toHaveBeenCalledExactlyOnceWith(saved.id);
-  });
-
   it("offers a connection retry after a failed authorization", async () => {
     const onRetryConnection = vi.fn();
     render(HostsView, {
@@ -97,14 +89,15 @@ describe("HostsView", () => {
       catalogs: [{ host: saved, online: false, status: "accessFailed" }],
       onRetryConnection,
     });
-    expect(await screen.findByText("Offline")).toBeVisible();
+    expect(await screen.findByRole("img", { name: "Offline" })).toBeVisible();
     await fireEvent.click(screen.getByRole("button", { name: "Retry connection" }));
     expect(onRetryConnection).toHaveBeenCalledWith(saved.id);
   });
 
   it("lists each host as a card, then the Add Remote Host… card", async () => {
     render(HostsView, { api: fakeApi() });
-    const edit = await screen.findByRole("button", { name: `Edit ${saved.name}` });
+    const edit = await screen.findByRole("button", { name: `Edit host… ${saved.name}` });
+    expect(edit).toHaveTextContent("Edit host…");
     const row = edit.closest("li")!;
     expect(row.textContent).toContain(saved.name);
     expect(row.textContent).toContain(saved.url);
@@ -113,6 +106,7 @@ describe("HostsView", () => {
     expect(
       within(screen.getByRole("list", { name: "Remote hosts" })).getAllByRole("listitem"),
     ).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /^Manage agents/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Connect/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Forget/ })).toBeNull();
   });
@@ -120,9 +114,11 @@ describe("HostsView", () => {
   it("updates enrolled host status as the background catalog changes", async () => {
     const other = { ...saved, id: "other", name: "Other Mac" };
     const { rerender } = render(HostsView, { api: fakeApi([saved, other]), catalogs: [] });
-    const firstRow = (await screen.findByRole("button", { name: "Edit Build Mac" })).closest("li")!;
-    const secondRow = screen.getByRole("button", { name: "Edit Other Mac" }).closest("li")!;
-    expect(within(firstRow).getByText("Checking…")).toBeTruthy();
+    const firstRow = (await screen.findByRole("button", { name: "Edit host… Build Mac" })).closest(
+      "li",
+    )!;
+    const secondRow = screen.getByRole("button", { name: "Edit host… Other Mac" }).closest("li")!;
+    expect(within(firstRow).getByRole("img", { name: "Checking…" })).toBeVisible();
 
     await rerender({
       catalogs: [
@@ -130,8 +126,10 @@ describe("HostsView", () => {
         { host: saved, online: false },
       ],
     });
-    expect(within(firstRow).getByText("Offline")).toBeTruthy();
-    expect(within(secondRow).getByText("Online")).toBeTruthy();
+    expect(within(firstRow).getByRole("img", { name: "Offline" })).toBeVisible();
+    expect(within(secondRow).getByRole("img", { name: "Online" })).toBeVisible();
+
+    expect(screen.queryByText(/^(Online|Offline)$/)).toBeNull();
 
     await rerender({
       catalogs: [
@@ -139,8 +137,8 @@ describe("HostsView", () => {
         { host: other, online: false },
       ],
     });
-    expect(within(firstRow).getByText("Online")).toBeTruthy();
-    expect(within(secondRow).getByText("Offline")).toBeTruthy();
+    expect(within(firstRow).getByRole("img", { name: "Online" })).toBeVisible();
+    expect(within(secondRow).getByRole("img", { name: "Offline" })).toBeVisible();
   });
 
   it("shows an empty state when no hosts are enrolled", async () => {
@@ -222,44 +220,43 @@ describe("HostsView", () => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(api.update).not.toHaveBeenCalled();
     expect(form.getByText("Enter a name to save it.")).toBeTruthy();
+    expect(form.getByRole("button", { name: "Done" })).toBeDisabled();
   });
 
-  it("offers Revert Changes once a host differs from when the page opened", async () => {
+  it("keeps edits with Done and only cancels changes from the current dialog", async () => {
     const api = fakeApi();
     render(HostsView, { api });
-    const form = within(await showSettings());
-    expect(screen.queryByRole("button", { name: `Revert changes to ${saved.name}` })).toBeNull();
+    const first = within(await showSettings());
+    await fireEvent.input(first.getByLabelText("Name"), { target: { value: " Studio " } });
+    await fireEvent.click(first.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const studio = { name: "Studio", icon: "globe", color: "#0a84ff" };
+    expect(api.update).toHaveBeenLastCalledWith(saved.id, studio);
 
-    await fireEvent.input(form.getByLabelText("Name"), { target: { value: "Renamed" } });
-    await fireEvent.blur(form.getByLabelText("Name"));
-    await fireEvent.change(form.getByLabelText("Host icon"), { target: { value: "server" } });
-    await fireEvent.click(await screen.findByRole("button", { name: "Revert changes to Renamed" }));
-
-    await waitFor(() =>
-      expect(api.update).toHaveBeenLastCalledWith(saved.id, {
-        name: saved.name,
-        icon: "globe",
-        color: "#0a84ff",
-      }),
-    );
-    expect(hostRow(saved.name)).toBeTruthy();
-    const reverted = within(screen.getByRole("group", { name: `Settings for ${saved.name}` }));
-    expect((reverted.getByLabelText("Name") as HTMLInputElement).value).toBe(saved.name);
-    expect((reverted.getByLabelText("Host icon") as HTMLSelectElement).value).toBe("globe");
-    expect(screen.queryByRole("button", { name: /^Revert changes/ })).toBeNull();
+    const second = within(await showSettings("Studio"));
+    await fireEvent.input(second.getByLabelText("Name"), { target: { value: "Renamed" } });
+    await fireEvent.change(second.getByLabelText("Host icon"), { target: { value: "server" } });
+    await fireEvent.click(second.getByRole("radio", { name: "Green" }));
+    await fireEvent.click(second.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.update).toHaveBeenLastCalledWith(saved.id, studio);
+    const restored = within(await showSettings("Studio"));
+    expect(restored.getByLabelText("Name")).toHaveValue("Studio");
+    expect(restored.getByLabelText("Host icon")).toHaveValue("globe");
+    expect(restored.getByRole("radio", { name: "Blue" })).toHaveAttribute("aria-checked", "true");
   });
 
-  it("puts Revert Changes after Delete Host… in the form", async () => {
-    render(HostsView, { api: fakeApi() });
-    const group = await showSettings();
-    await fireEvent.change(within(group).getByLabelText("Host icon"), {
-      target: { value: "server" },
-    });
-    const revert = await within(group).findByRole("button", {
-      name: `Revert changes to ${saved.name}`,
-    });
-    const remove = within(group).getByRole("button", { name: "Delete Host…" });
-    expect(remove.compareDocumentPosition(revert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  it("keeps the modal open when Done cannot save the pending edit", async () => {
+    const api = fakeApi();
+    api.update.mockRejectedValueOnce(new Error("Could not save"));
+    render(HostsView, { api });
+    const form = within(await showSettings());
+    await fireEvent.input(form.getByLabelText("Name"), { target: { value: "New name" } });
+    await fireEvent.click(form.getByRole("button", { name: "Done" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("Could not save");
+    await fireEvent.click(form.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.update).toHaveBeenCalledTimes(2);
   });
 
   it("drops a pending name save when reverting", async () => {
@@ -267,7 +264,7 @@ describe("HostsView", () => {
     render(HostsView, { api });
     const form = within(await showSettings());
     await fireEvent.input(form.getByLabelText("Name"), { target: { value: "Typing" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Revert changes to Typing" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(api.update).toHaveBeenCalledTimes(1);
     expect(api.update).toHaveBeenCalledWith(saved.id, {
@@ -529,13 +526,15 @@ describe("HostsView", () => {
       expect(disclosure).toHaveTextContent("Welcome to the server");
     });
 
-    it("shows a blocked step's fix, copies its command, and checks again with fresh steps", async () => {
+    it("rechecks requirements automatically after Run and advances to installation", async () => {
       const { setup, emit, unsubscribe } = fakeSetup();
       const writeText = vi.fn(async () => {});
       vi.stubGlobal("navigator", Object.create(navigator, { clipboard: { value: { writeText } } }));
       setup.start.mockResolvedValueOnce("first").mockResolvedValueOnce("retry");
       render(HostsView, { api: { ...fakeApi(), setup } });
       await startWizard("Build machine");
+      emit({ setupId: "first", kind: "step", step: "connect", status: "done" });
+      emit({ setupId: "first", kind: "step", step: "inspect", status: "done" });
       emit({
         setupId: "first",
         kind: "step",
@@ -553,6 +552,26 @@ describe("HostsView", () => {
       expect(unsubscribe).toHaveBeenCalledOnce();
       expect(screen.getByText("Connect to your tailnet")).toBeTruthy();
       expect(screen.getByText("sudo tailscale up")).toBeTruthy();
+      let finish!: () => void;
+      setup.runFix.mockImplementationOnce((_id, _step, output) => {
+        output("Sign in at https://login.tailscale.com/");
+        output("a/example\n");
+        return new Promise<void>((resolve) => (finish = resolve));
+      });
+      expect(setup.runFix).not.toHaveBeenCalled();
+      await fireEvent.click(screen.getByRole("button", { name: "Run" }));
+      expect(setup.runFix).toHaveBeenCalledExactlyOnceWith(
+        "first",
+        "prerequisites",
+        expect.any(Function),
+      );
+      const log = within(screen.getByRole("log"));
+      expect(log.getByRole("link")).toHaveAttribute(
+        "href",
+        "https://login.tailscale.com/a/example",
+      );
+      expect(screen.getByRole("button", { name: "Running…" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Check Again" })).toBeDisabled();
       expect(screen.getByRole("link", { name: "Open link" })).toHaveAttribute(
         "href",
         "https://tailscale.com/",
@@ -560,12 +579,112 @@ describe("HostsView", () => {
       await fireEvent.click(screen.getByRole("button", { name: "Copy" }));
       expect(writeText).toHaveBeenCalledWith("sudo tailscale up");
       expect(await screen.findByText("Copied")).toBeTruthy();
-      await fireEvent.click(screen.getByRole("button", { name: "Check Again" }));
+      expect(setup.start).toHaveBeenCalledOnce();
+      finish();
+      await waitFor(() => expect(setup.start).toHaveBeenCalledTimes(2));
       expect(setup.start).toHaveBeenNthCalledWith(2, "user@host", "Build machine", "tailscale");
       expect(setup.cancel).not.toHaveBeenCalled();
       expect(screen.queryByText("Blocked")).toBeNull();
       expect(screen.queryByText("sudo tailscale up")).toBeNull();
-      expect(screen.getAllByText("Pending")).toHaveLength(9);
+      expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
+      emit({ setupId: "retry", kind: "step", step: "connect", status: "running" });
+      await waitFor(() => expect(screen.getAllByText("Done")).toHaveLength(2));
+      expect(screen.getByText("Running").closest("li")).toHaveTextContent("Check requirements");
+      emit({ setupId: "retry", kind: "step", step: "prerequisites", status: "done" });
+      emit({ setupId: "retry", kind: "step", step: "install", status: "running" });
+      await waitFor(() =>
+        expect(screen.getByText("Running").closest("li")).toHaveTextContent("Install Amber"),
+      );
+      expect(setup.runFix).toHaveBeenCalledOnce();
+    });
+
+    it("shows the latest error if the recheck is still blocked and allows a manual check", async () => {
+      const { setup, emit } = fakeSetup();
+      setup.start.mockResolvedValueOnce("first").mockResolvedValueOnce("retry");
+      render(HostsView, { api: { ...fakeApi(), setup } });
+      await startWizard();
+      const blocked = {
+        kind: "step",
+        step: "prerequisites",
+        status: "blocked",
+        fix: { title: "Start Tailscale", text: "Sign in.", command: "sudo tailscale up" },
+      } as const;
+      emit({ ...blocked, setupId: "first" });
+      await fireEvent.click(await screen.findByRole("button", { name: "Run" }));
+      await waitFor(() => expect(setup.start).toHaveBeenCalledTimes(2));
+      emit({ setupId: "retry", kind: "step", step: "prerequisites", status: "running" });
+      emit({ ...blocked, setupId: "retry", message: "Tailscale is still disconnected" });
+      expect(await screen.findByRole("alert")).toHaveTextContent("Tailscale is still disconnected");
+      expect(setup.runFix).toHaveBeenCalledOnce();
+      await fireEvent.click(screen.getByRole("button", { name: "Check Again" }));
+      expect(setup.start).toHaveBeenCalledTimes(3);
+      expect(screen.queryByText("Tailscale is still disconnected")).toBeNull();
+    });
+
+    it("waits for manual confirmation when Run only opens Terminal for SSH", async () => {
+      const { setup, emit } = fakeSetup();
+      render(HostsView, { api: { ...fakeApi(), setup } });
+      await startWizard();
+      emit({
+        setupId: "first",
+        kind: "step",
+        step: "connect",
+        status: "blocked",
+        fix: { title: "Trust this host", text: "Verify the host key.", command: "ssh user@host" },
+      });
+      await fireEvent.click(await screen.findByRole("button", { name: "Run" }));
+      expect(await screen.findByText("Done")).toBeVisible();
+      expect(setup.start).toHaveBeenCalledOnce();
+      expect(screen.getByRole("button", { name: "Check Again" })).toBeEnabled();
+    });
+
+    it("retains failed output, clears it on rerun and stops an active command on dismissal", async () => {
+      const { setup, emit } = fakeSetup();
+      render(HostsView, { api: { ...fakeApi(), setup } });
+      await startWizard();
+      emit({
+        setupId: "first",
+        kind: "step",
+        step: "service",
+        status: "failed",
+        fix: { title: "Inspect logs", text: "Check for errors.", command: "journalctl" },
+      });
+      setup.runFix.mockImplementationOnce(async (_id, _step, output) => {
+        output("Permission denied");
+        throw new Error("Command failed");
+      });
+      await fireEvent.click(await screen.findByRole("button", { name: "Run" }));
+      expect(await screen.findByText("Command failed")).toBeVisible();
+      expect(screen.getByRole("log")).toHaveTextContent("Permission denied");
+      setup.runFix.mockImplementationOnce(() => new Promise<void>(() => {}));
+      await fireEvent.click(screen.getByRole("button", { name: "Run" }));
+      expect(screen.getByRole("log")).not.toHaveTextContent("Permission denied");
+      await requestClose("Cancel");
+      await fireEvent.click(await screen.findByRole("button", { name: "Stop Setup" }));
+      await waitFor(() => expect(setup.cancel).toHaveBeenCalledExactlyOnceWith("first"));
+    });
+
+    it("offers the background daemon restart command for copying only", async () => {
+      const { setup, emit } = fakeSetup();
+      const writeText = vi.fn(async () => {});
+      vi.stubGlobal("navigator", Object.create(navigator, { clipboard: { value: { writeText } } }));
+      render(HostsView, { api: { ...fakeApi(), setup } });
+      await startWizard();
+      const copyCommand = "nohup ~/.local/bin/amber-helper daemon >/dev/null 2>&1 &";
+      emit({
+        setupId: "first",
+        kind: "step",
+        step: "service",
+        status: "done",
+        fix: { title: "Start Amber again after a restart", text: "Run after reboot.", copyCommand },
+      });
+      emit({ setupId: "first", kind: "finished", host: saved });
+      await screen.findByRole("heading", { name: "Build Mac is ready" });
+      expect(screen.getByText(copyCommand)).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
+      await fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+      expect(writeText).toHaveBeenCalledWith(copyCommand);
+      expect(setup.runFix).not.toHaveBeenCalled();
     });
 
     it("refreshes the hosts and background catalog when setup finishes", async () => {

@@ -620,7 +620,7 @@
           onNewChat={desktop.handleNewChat}
           federation={federation && {
             projects: federation.projects,
-            projectLinks: federation,
+            model: federation,
             chooseWorkspace,
             activeRemote: remotePane,
             openConversation: openRemoteConversation,
@@ -687,11 +687,13 @@
           catalogs={federation?.catalogs}
           onRetryConnection={(id) => federation?.refreshCatalog(id, { force: true })}
           sidebarCollapsed={desktop.sidebarCollapsed}
-          onManageAgents={federation ? (id) => showAgentsForHost(id) : undefined}
           onProfilesChange={federation?.profilesChanged}
         />
       {:else if desktop.view === "project-settings" && desktop.isDesktop}
-        <DesktopProjectSettingsView projectPath={desktop.projectSettingsPath} />
+        <DesktopProjectSettingsView
+          projectPath={desktop.projectSettingsPath}
+          federatedProjects={federation?.projects}
+        />
       {:else if desktop.view === "project-settings" && desktop.projectSettingsPath}
         <div class="min-w-0 flex-1">
           <ProjectSettingsView

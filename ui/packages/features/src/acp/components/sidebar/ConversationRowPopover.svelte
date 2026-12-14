@@ -26,6 +26,8 @@
     unread?: boolean;
     shortcutHint?: string;
     desktop?: boolean;
+    remote?: boolean;
+    disabled?: boolean;
     // Read when the row leaves the list, so the exit animation is reserved for
     // rows the user archived rather than rows a search or collapse filtered out.
     isExiting?: () => boolean;
@@ -50,6 +52,8 @@
     unread = false,
     shortcutHint,
     desktop = false,
+    remote = false,
+    disabled = false,
     isExiting,
     onOpen,
     onArchive,
@@ -58,7 +62,7 @@
   }: Props = $props();
 
   const sidebar = getAcpSidebarController();
-  const reviewKey = $derived(sidebar.reviewSessionKey(session));
+  const reviewKey = $derived(remote ? undefined : sidebar.reviewSessionKey(session));
   let rowElement = $state<HTMLDivElement | null>(null);
 
   // Svelte evaluates transition params when the outro starts, so this reads
@@ -92,7 +96,7 @@
   }
 
   function previewTarget(): SidebarConversationPreviewTarget | null {
-    if (!rowElement) return null;
+    if (!rowElement || !reviewKey) return null;
     return {
       kind: "conversation",
       key: reviewKey,
@@ -122,7 +126,7 @@
   });
 
   onDestroy(() => {
-    if (rowElement) sidebar.unmountConversationPreviewRow(reviewKey, rowElement);
+    if (rowElement && reviewKey) sidebar.unmountConversationPreviewRow(reviewKey, rowElement);
   });
 </script>
 
@@ -133,8 +137,8 @@
   onoutrostart={handleOutroStart}
   onoutroend={handleOutroEnd}
   onpointerenter={handlePointerEnter}
-  onpointerleave={() => sidebar.leaveConversationPreview(reviewKey)}
-  onpointerdown={() => sidebar.cancelConversationPreviewOpen(reviewKey)}
+  onpointerleave={() => reviewKey && sidebar.leaveConversationPreview(reviewKey)}
+  onpointerdown={() => reviewKey && sidebar.cancelConversationPreviewOpen(reviewKey)}
   class={[
     "outline-hidden hover:bg-psx-menu-hover-background group relative flex w-full min-w-0 items-center rounded-[6px]",
     // Source-list selection, styled in the desktop stylesheet off this class
@@ -146,6 +150,8 @@
   <ConversationRow
     {session}
     {agentName}
+    {remote}
+    {disabled}
     {iconUrl}
     {iconClass}
     {titleClass}

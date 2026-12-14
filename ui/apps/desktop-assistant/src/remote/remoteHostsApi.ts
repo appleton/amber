@@ -31,6 +31,11 @@ export const tauriRemoteHostsApi: RemoteHostsApi = {
       return invoke<string>("start_remote_host_setup", { sshTarget, name, transport, onEvent });
     },
     cancel: (setupId) => invoke("cancel_remote_host_setup", { setupId }),
+    runFix(setupId, step, receive) {
+      const onOutput = new Channel<string>();
+      onOutput.onmessage = receive;
+      return invoke<void>("run_remote_host_setup_fix", { setupId, step, onOutput });
+    },
     subscribe(listener) {
       setupListeners.add(listener);
       return () => setupListeners.delete(listener);

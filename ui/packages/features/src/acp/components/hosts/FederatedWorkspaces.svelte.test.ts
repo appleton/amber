@@ -37,6 +37,8 @@ function fixture() {
   };
   const api = {
     list: vi.fn(async (_id: string) => snapshot),
+    renameProject: vi.fn(),
+    removeWorktree: vi.fn(),
     open: vi.fn(),
     transfer: vi.fn(),
     signInAgent: vi.fn(),
@@ -50,6 +52,36 @@ function fixture() {
 }
 
 afterEach(() => localStorage.clear());
+
+it("edits a worktree only on its host and refuses to remove its replacement", async () => {
+  const { api, create } = fixture();
+  const parent = snapshot.projects[0]!;
+  const project = {
+    ...parent,
+    isWorktree: true,
+    path: "/srv/branch",
+    parentPath: parent.path,
+    workspaceId: "original",
+  };
+  const state = { projects: [parent, project], conversations: [] };
+  api.list.mockResolvedValue(state);
+  const model = create();
+  model.catalogs = [{ host: first, online: true, state }];
+  const workspace = model.projects[0]!.workspaces.find((item) => item.project.isWorktree)!;
+
+  await model.editWorkspace(workspace, { name: "Feature" });
+  expect(api.renameProject).toHaveBeenCalledExactlyOnceWith(first.id, project.path, "Feature");
+  api.list.mockResolvedValueOnce({
+    ...state,
+    projects: [parent, { ...project, workspaceId: "replacement" }],
+  });
+  await expect(model.editWorkspace(workspace, { remove: true })).rejects.toThrow(
+    "no longer available",
+  );
+  expect(api.removeWorktree).not.toHaveBeenCalled();
+  await model.editWorkspace(workspace, { remove: true });
+  expect(api.removeWorktree).toHaveBeenCalledExactlyOnceWith(first.id, project.path);
+});
 
 const prompt: FirstPromptSubmission = {
   text: "Hello",
@@ -163,6 +195,8 @@ it("uses local submission without verifying an agent on another host", async () 
 
 it("shows cached projects for an enrolled offline host after remount, independently of other hosts", async () => {
   const { api, create } = fixture();
+  const withHome = { ...snapshot, homeDirectory: "/srv" };
+  api.list.mockResolvedValue(withHome);
   const before = create();
   await before.refresh();
   await waitFor(() => expect(before.projects).toHaveLength(2));
@@ -174,6 +208,7 @@ it("shows cached projects for an enrolled offline host after remount, independen
   const after = create();
   await after.refresh();
   expect(after.projects).toHaveLength(2);
+  expect(after.catalogs[0]?.state?.homeDirectory).toBe("/srv");
   expect(after.catalogs.map(({ host, online }) => [host.id, online])).toEqual([
     ["first", false],
     ["second", true],

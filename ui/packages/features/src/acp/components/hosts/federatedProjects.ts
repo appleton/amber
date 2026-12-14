@@ -2,10 +2,14 @@ import {
   compareWorktreesByDisplayOrder,
   type ACPNavConversation,
   type ACPNavProject,
-  type ACPNavState,
 } from "../../navTypes";
 import { projectLinkRepresentatives, type ProjectLink } from "./projectLinks";
-import type { RemoteHost } from "./remoteHosts";
+import {
+  hostSettings,
+  type HostIconId,
+  type RemoteHost,
+  type RemoteWorkspaceState,
+} from "./remoteHosts";
 
 export const LOCAL_WORKSPACE_HOST = "local";
 
@@ -21,6 +25,9 @@ export function hostStatusLabel(host?: HostAvailability): string {
 }
 
 export interface WorkspaceHost extends HostAvailability {
+  homeDirectory?: string;
+  icon?: HostIconId;
+  color?: string;
   id: string;
   name: string;
 }
@@ -29,7 +36,7 @@ export interface RemoteWorkspaceCatalog extends HostAvailability {
   host: RemoteHost;
   refreshedAt?: number;
   error?: string;
-  state?: ACPNavState;
+  state?: RemoteWorkspaceState;
 }
 
 export interface HostedWorkspace {
@@ -64,7 +71,7 @@ export function groupFederatedProjects(
   for (const { host, online, status, state } of catalogs) {
     if (state)
       addHost(
-        { id: host.id, name: host.name, online, status },
+        { id: host.id, ...hostSettings(host), online, status, homeDirectory: state.homeDirectory },
         state.projects,
         state.conversations,
       );

@@ -1,5 +1,6 @@
-import type { ACPNavConversation, ACPNavProject, ACPNavState } from "../../navTypes";
+import type { ACPNavConversation, ACPNavProject } from "../../navTypes";
 import type { RemoteWorkspaceCatalog } from "./federatedProjects";
+import type { RemoteWorkspaceState } from "./remoteHosts";
 
 const CACHE_KEY = "camber:federated-workspaces:v2";
 
@@ -22,6 +23,7 @@ type CachedConversation = Pick<
 >;
 
 interface CachedCatalog {
+  homeDirectory?: string;
   projects: CachedProject[];
   conversations: CachedConversation[];
 }
@@ -37,7 +39,7 @@ export function saveWorkspaceCache(catalogs: readonly RemoteWorkspaceCatalog[]) 
   }
 }
 
-export function readWorkspaceCache(): Map<string, ACPNavState> {
+export function readWorkspaceCache(): Map<string, RemoteWorkspaceState> {
   try {
     localStorage.removeItem("camber:federated-workspaces:v1");
     const cache = JSON.parse(localStorage.getItem(CACHE_KEY) ?? "{}") as Record<
@@ -50,7 +52,7 @@ export function readWorkspaceCache(): Map<string, ACPNavState> {
   }
 }
 
-function cacheCatalog(state: ACPNavState): CachedCatalog {
+function cacheCatalog(state: RemoteWorkspaceState): CachedCatalog {
   const projects = state.projects.map(
     ({
       path,
@@ -86,11 +88,12 @@ function cacheCatalog(state: ACPNavState): CachedCatalog {
       agentServer,
       title: nickname || title,
     }));
-  return { projects, conversations };
+  return { projects, conversations, homeDirectory: state.homeDirectory };
 }
 
-function restoreCatalog(catalog: CachedCatalog): ACPNavState {
+function restoreCatalog(catalog: CachedCatalog): RemoteWorkspaceState {
   return {
+    homeDirectory: typeof catalog.homeDirectory === "string" ? catalog.homeDirectory : undefined,
     projects: catalog.projects.map((project) => ({
       ...project,
       updatedAt: project.createdAt,

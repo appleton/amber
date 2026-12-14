@@ -191,6 +191,7 @@ pub fn run() {
                 remote::ssh_setup::list_ssh_hosts,
                 remote::ssh_setup::start_remote_host_setup,
                 remote::ssh_setup::cancel_remote_host_setup,
+                remote::ssh_setup::run_remote_host_setup_fix,
                 remote::open_remote_pane,
                 remote::set_remote_pane_bounds,
                 remote::close_remote_pane,

@@ -12,7 +12,12 @@
   import ConversationRowPopover from "./ConversationRowPopover.svelte";
   import { getAcpSidebarController } from "./SidebarController.svelte";
 
+  import SidebarEmptyState from "./SidebarEmptyState.svelte";
+
   interface Props {
+    remote?: { activeId?: string; disabled: boolean; onOpen: (id: string) => Promise<void> };
+    showEmpty?: boolean;
+    rowExitAnimating?: boolean;
     sessions: ACPConversationSummary[];
     workspacePath: string;
     searchQuery: string;
@@ -39,6 +44,9 @@
 
   let {
     sessions,
+    remote,
+    showEmpty = false,
+    rowExitAnimating = false,
     workspacePath,
     searchQuery,
     expanded,
@@ -66,7 +74,16 @@
     expanded
       ? sessions
       : sliceVisibleSessions(sessions, visibleLimit, (session) =>
-          hasAttentionDescendant(visibleDescendants(session), (child) => sidebar.rowState(child)),
+          remote
+            ? session.id === remote.activeId ||
+              !!(
+                session.liveStatus?.working ||
+                session.liveStatus?.waitingForUser ||
+                session.liveStatus?.unread
+              )
+            : hasAttentionDescendant(visibleDescendants(session), (child) =>
+                sidebar.rowState(child),
+              ),
         ),
   );
   // Hidden rows include the visible descendants of hidden parents.
@@ -116,30 +133,46 @@
   session: ACPConversationSummary,
   options: { descendants?: DescendantSummary; collapsed?: boolean },
 )}
-  {@const row = sidebar.rowState(session)}
-  {@const rollup = options.collapsed ? options.descendants : undefined}
-  {@const waitingForUser = row.waitingForUser || rollup?.waitingForUser === true}
-  <ConversationRowPopover
-    {session}
-    agentName={row.agentName}
-    iconUrl={row.iconUrl}
-    selected={row.selected}
-    iconClass={desktop ? "text-psx-foreground-secondary" : row.iconClass}
-    titleClass={row.titleClass}
-    iconSize={desktop ? desktopAgentIconSize(row.agentServer) : undefined}
-    iconSlotSize={desktop ? (rowIconSlotSize ?? 14) : rowIconSlotSize}
-    leadingPaddingClass={desktop ? "pl-3" : rowLeadingPaddingClass}
-    working={row.working || (rollup?.working ?? 0) > 0}
-    {waitingForUser}
-    unread={row.unread || rollup?.unread === true}
-    shortcutHint={sessionShortcutHint?.(session)}
-    {desktop}
-    isExiting={() => isSessionExiting?.(session) === true}
-    onOpen={() => sidebar.openSession(session)}
-    onArchive={(event) => onArchiveSession?.(session, event)}
-    onArchiveNow={(event) => onArchiveSessionNow?.(session, event)}
-    onContextMenu={(event) => onSessionContextMenu?.(session, event)}
-  />
+  {#if remote}
+    <ConversationRowPopover
+      {session}
+      agentName={sidebar.getAgentName(session.agentServer)}
+      selected={remote.activeId === session.id}
+      remote
+      leadingPaddingClass={desktop ? "pl-3" : rowLeadingPaddingClass}
+      disabled={remote.disabled}
+      working={session.liveStatus?.working}
+      waitingForUser={session.liveStatus?.waitingForUser}
+      unread={session.liveStatus?.unread}
+      {desktop}
+      onOpen={() => remote?.onOpen(session.id)}
+    />
+  {:else}
+    {@const row = sidebar.rowState(session)}
+    {@const rollup = options.collapsed ? options.descendants : undefined}
+    {@const waitingForUser = row.waitingForUser || rollup?.waitingForUser === true}
+    <ConversationRowPopover
+      {session}
+      agentName={row.agentName}
+      iconUrl={row.iconUrl}
+      selected={row.selected}
+      iconClass={desktop ? "text-psx-foreground-secondary" : row.iconClass}
+      titleClass={row.titleClass}
+      iconSize={desktop ? desktopAgentIconSize(row.agentServer) : undefined}
+      iconSlotSize={desktop ? (rowIconSlotSize ?? 14) : rowIconSlotSize}
+      leadingPaddingClass={desktop ? "pl-3" : rowLeadingPaddingClass}
+      working={row.working || (rollup?.working ?? 0) > 0}
+      {waitingForUser}
+      unread={row.unread || rollup?.unread === true}
+      shortcutHint={sessionShortcutHint?.(session)}
+      {desktop}
+      isExiting={() => isSessionExiting?.(session) === true}
+      onOpen={() => sidebar.openSession(session)}
+      onArchive={(event) => onArchiveSession?.(session, event)}
+      onArchiveNow={(event) => onArchiveSessionNow?.(session, event)}
+      onContextMenu={(event) => onSessionContextMenu?.(session, event)}
+    />
+  {/if}
 {/snippet}
 
 {#snippet subAgents(parent: ACPConversationSummary, descendants: readonly ACPConversationSummary[])}
@@ -160,7 +193,7 @@
       ? "desktop-conversation-connector before:border-psx-border relative ml-[11.5px] pl-[14px] before:pointer-events-none before:absolute before:bottom-[14px] before:left-0 before:top-0 before:w-[10px] before:rounded-bl-[5px] before:border-b before:border-l before:content-['']"
       : ""}
   >
-    {#each visibleSessions as session (`${sidebar.getSessionAgentServer(session)}:${session.id}`)}
+    {#each visibleSessions as session (`${remote ? session.agentServer : sidebar.getSessionAgentServer(session)}:${session.id}`)}
       {@const descendants = visibleDescendants(session)}
       {@const subAgentsExpanded = isSubAgentsExpanded?.(session) === true}
       {@const summary = descendants.length > 0 ? summarize(descendants) : undefined}
@@ -211,4 +244,16 @@
       {@render subAgents(trailingParent, visibleDescendants(trailingParent))}
     </div>
   {/if}
+{:else if showEmpty}
+  <SidebarEmptyState {rowExitAnimating}>
+    <div
+      class="desktop-conversation-connector before:border-psx-border relative ml-[11.5px] pl-[14px] before:pointer-events-none before:absolute before:bottom-[14px] before:left-0 before:top-0 before:w-[10px] before:rounded-bl-[5px] before:border-b before:border-l before:content-['']"
+    >
+      <div
+        class="text-psx-foreground-tertiary flex min-w-0 select-none items-center rounded-[6px] py-1.5 pl-7 pr-2 text-[13px]/[16px]"
+      >
+        No conversations
+      </div>
+    </div>
+  </SidebarEmptyState>
 {/if}

@@ -24,11 +24,38 @@ async function list(
     params: {},
     ...(options?.requestKeychainAccess && { requestKeychainAccess: true }),
   });
-  return { projects: state.projects ?? [], conversations: state.conversations ?? [] };
+  return {
+    projects: state.projects ?? [],
+    conversations: state.conversations ?? [],
+    homeDirectory: state.homeDirectory,
+  };
 }
 
 export const projectWorkspaces: WorkspaceApi = {
   list,
+  worktreeStatuses(hostId, paths) {
+    return invoke("project_host_call", {
+      hostId,
+      method: "camber/github/worktreeStatuses",
+      params: { paths },
+    });
+  },
+  prDetail(hostId, path) {
+    return invoke("project_host_call", {
+      hostId,
+      method: "camber/github/prDetail",
+      params: { path },
+    });
+  },
+  prUrl(hostId, path) {
+    return invoke("project_host_call", { hostId, method: "camber/github/prUrl", params: { path } });
+  },
+  async renameProject(hostId, path, name) {
+    await call(hostId, "renameProject", { path, name });
+  },
+  async removeWorktree(hostId, path) {
+    await call(hostId, "removeWorktree", { path });
+  },
   listAgents(hostId) {
     return call(hostId, "listAgents", {});
   },

@@ -634,7 +634,7 @@ fn open_with_editor_env(path: &Path, line: Option<u32>, column: Option<u32>) -> 
         .unwrap_or_else(|| path.to_string_lossy().to_string());
     let editor_command = editor_command_line(&editor, &target);
 
-    open_editor_command_in_terminal(&editor_command)
+    open_command_in_terminal(&editor_command)
 }
 
 fn editor_command_line(editor: &str, target: &str) -> String {
@@ -646,7 +646,7 @@ fn shell_quote(value: &str) -> String {
 }
 
 #[cfg(target_os = "macos")]
-fn open_editor_command_in_terminal(editor_command: &str) -> Result<(), String> {
+pub(crate) fn open_command_in_terminal(editor_command: &str) -> Result<(), String> {
     open_macos_terminal_command_file(editor_command)
 }
 
@@ -704,7 +704,7 @@ fn macos_terminal_command_file(editor_command: &str, script_path: &Path) -> Stri
 }
 
 #[cfg(target_os = "linux")]
-fn open_editor_command_in_terminal(editor_command: &str) -> Result<(), String> {
+pub(crate) fn open_command_in_terminal(editor_command: &str) -> Result<(), String> {
     let terminal = std::env::var("TERMINAL")
         .ok()
         .filter(|terminal| !terminal.trim().is_empty())
@@ -725,7 +725,7 @@ fn open_editor_command_in_terminal(editor_command: &str) -> Result<(), String> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn open_editor_command_in_terminal(editor_command: &str) -> Result<(), String> {
+pub(crate) fn open_command_in_terminal(editor_command: &str) -> Result<(), String> {
     Command::new("sh")
         .args(["-lc", editor_command])
         .spawn()

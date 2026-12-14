@@ -5,6 +5,7 @@ import { getACPConversationRepo } from "../../features/ConversationRepository.sv
 import { supportsSessionDelete } from "../../features/HistoryRepository.svelte";
 import type { ACPSession } from "../../features/Session.svelte";
 import { getACPSessionRepo } from "../../features/SessionRepository.svelte";
+import type { GitHubPRStatus } from "../../github/githubStatus";
 import { currentACPHostState, isSplitACPHost } from "../../hostAdapter";
 import { rpc } from "../../hostRpc";
 import { agentServerIconUrl } from "../../localAgentIcon";
@@ -16,6 +17,7 @@ import {
   agentPickerIconProps,
   agentPickerIconUrl,
 } from "../chat/menus/config/agentConfig";
+import type { WorkspaceHost } from "../hosts/federatedProjects";
 import {
   ConversationPreviewCoordinator,
   type ConversationPreviewAnchorTarget,
@@ -55,11 +57,20 @@ export interface SidebarConversationPreviewTarget extends ConversationPreviewAnc
   desktop: boolean;
 }
 
-/** Hover card for a project or worktree header: name, diff stats, branch and path. */
+/** The sidebar has a summary immediately. Fetch full check and review counts on hover. */
+export interface SidebarPullRequest {
+  status: GitHubPRStatus;
+  loadDetail?: () => Promise<GitHubPRStatus | undefined>;
+}
+
+/** Hover card for a project or worktree header. */
 export interface SidebarWorkspacePreviewTarget extends ConversationPreviewAnchorTarget {
   kind: "project" | "worktree";
   path: string;
   name: string;
+  host?: WorkspaceHost;
+  branch?: string;
+  pullRequest?: SidebarPullRequest;
   iconDataUrl?: string;
   desktop: boolean;
 }
@@ -72,7 +83,7 @@ export type SidebarPreviewTarget = SidebarConversationPreviewTarget | SidebarWor
 // projects in the nav model, but the kind is kept distinct so only the row the
 // menu was opened on enters edit mode.
 export type SidebarRenameTarget =
-  | { kind: "project" | "worktree"; path: string }
+  | { kind: "project" | "worktree"; path: string; hostId?: string }
   | { kind: "conversation"; id: string };
 
 export interface OpenSessionOptions {
@@ -186,8 +197,12 @@ export class AcpSidebarController {
     }
   }
 
-  isRenamingWorkspace(kind: "project" | "worktree", path: string): boolean {
-    return this.renameTarget?.kind === kind && this.renameTarget.path === path;
+  isRenamingWorkspace(kind: "project" | "worktree", path: string, hostId?: string): boolean {
+    return (
+      this.renameTarget?.kind === kind &&
+      this.renameTarget.path === path &&
+      this.renameTarget.hostId === hostId
+    );
   }
 
   isRenamingConversation(conversationId: string): boolean {

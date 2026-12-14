@@ -136,6 +136,7 @@ describe("DesktopPanel integration", () => {
       setup: { listSshHosts: vi.fn(), start: vi.fn(), cancel: vi.fn(), subscribe: vi.fn() },
       workspaces: {
         list: vi.fn(async (hostId: string) => ({
+          homeDirectory: hostId === "build" ? "/tmp/main" : "/other",
           projects: [
             project(remotePath, {
               projectId: hostId === "build" ? "shared-project" : "separate-clone",
@@ -155,6 +156,32 @@ describe("DesktopPanel integration", () => {
             },
           ],
         })),
+        worktreeStatuses: vi.fn().mockImplementation(async (hostId: string) => ({
+          statuses: [
+            {
+              path: remotePath,
+              supported: true,
+              branch: `${hostId}/branch`,
+              status: {
+                state: "open",
+                number: 42,
+                title: "Build the project",
+                commentCount: 0,
+                checks: { status: "success", total: 0 },
+              },
+            },
+          ],
+        })),
+        prDetail: vi.fn().mockResolvedValue({
+          detail: {
+            state: "open",
+            number: 42,
+            title: "Build the project",
+            commentCount: 3,
+            reviewDecision: "approved",
+            checks: { status: "success", passed: 5, total: 5 },
+          },
+        }),
         verifyAgent: vi.fn().mockResolvedValue(undefined),
         signInAgent: vi.fn(),
         openAgentSettings: vi.fn().mockResolvedValue(undefined),
@@ -172,6 +199,34 @@ describe("DesktopPanel integration", () => {
 
     const linkedProject = within(await screen.findByRole("group", { name: "repo" }));
     await linkedProject.findByRole("button", { name: "Build discussion" });
+    const remoteGroup = within(
+      await linkedProject.findByRole("group", { name: `Build Mac · ${remotePath}` }),
+    );
+    const prDot = await remoteGroup.findByLabelText(/PR #42 open/);
+    const workspaceTitle = remoteGroup.getByText("repo");
+    expect(remoteHosts.workspaces.prDetail).not.toHaveBeenCalled();
+    const header = workspaceTitle.closest('[role="presentation"]')!;
+    await fireEvent.pointerEnter(header, { pointerType: "mouse", buttons: 0 });
+    await fireEvent.pointerEnter(prDot.parentElement!, { pointerType: "mouse", buttons: 0 });
+    const card = within(await screen.findByRole("dialog", { name: "Worktree details" }));
+    expect(await card.findByText("5/5 checks passing")).toBeVisible();
+    expect(card.getByText("PR #42")).toBeVisible();
+    expect(card.getByText("Build the project")).toBeVisible();
+    expect(card.getByText("3 comments")).toBeVisible();
+    expect(card.getByText("approved")).toBeVisible();
+    expect(card.getByText("build/branch")).toBeVisible();
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(remoteHosts.workspaces.prDetail).toHaveBeenCalledExactlyOnceWith("build", remotePath);
+    await selectFromNativeContextMenu(workspaceTitle, "Copy Worktree Path", (items) =>
+      expectNativeMenuSection(items, ["Copy Worktree Path", "Copy Branch Name"]),
+    );
+    expect(hostMessageSender).toHaveBeenCalledWith("writeToClipboard", [remotePath]);
+    await selectFromNativeContextMenu(workspaceTitle, "Copy Branch Name");
+    expect(hostMessageSender).toHaveBeenCalledWith("writeToClipboard", ["build/branch"]);
+    await fireEvent.click(remoteGroup.getByRole("button", { name: "Collapse repo" }));
+    expect(linkedProject.queryByRole("button", { name: "Build discussion" })).toBeNull();
+    await fireEvent.click(remoteGroup.getByRole("button", { name: "Expand repo" }));
+    expect(linkedProject.getByRole("button", { name: "Build discussion" })).toBeVisible();
     await fireEvent.click(screen.getByRole("button", { name: "New chat" }));
     await waitFor(() =>
       expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
@@ -218,8 +273,10 @@ describe("DesktopPanel integration", () => {
       expect(screen.queryByRole("region", { name: "Remote conversation" })).toBeNull(),
     );
 
-    await fireEvent.click(
-      linkedProject.getByRole("button", { name: "Manage clone links for repo" }),
+    expect(screen.queryByRole("button", { name: /Manage clone links for/ })).toBeNull();
+    await selectFromNativeClickMenu(
+      linkedProject.getByRole("button", { name: "More actions for repo" }),
+      "Manage Clone Links...",
     );
     const linkDialog = within(await screen.findByRole("dialog", { name: "Project clone links" }));
     const clonePicker = linkDialog.getByRole("combobox", { name: "Clone on another host" });
@@ -258,14 +315,23 @@ describe("DesktopPanel integration", () => {
     await fireEvent.click(screen.getByRole("menuitem", { name: "This Mac" }));
     expect(hostPicker()).toHaveTextContent("This Mac");
     expect(remoteHosts.workspaces.transfer).not.toHaveBeenCalled();
-    await fireEvent.click(
-      linkedProject.getByRole("button", { name: "Manage clone links for repo" }),
+    await selectFromNativeClickMenu(
+      linkedProject.getByRole("button", { name: "More actions for repo" }),
+      "Manage Clone Links...",
     );
     const unlinkDialog = within(await screen.findByRole("dialog", { name: "Project clone links" }));
     await fireEvent.click(unlinkDialog.getByRole("button", { name: /^Unlink / }));
     await waitFor(() =>
       expect(linkedProject.queryByRole("button", { name: "Other discussion" })).toBeNull(),
     );
+    await selectFromNativeClickMenu(
+      linkedProject.getByRole("button", { name: "More actions for repo" }),
+      "Project Settings...",
+    );
+    const settingsHeader = within((await screen.findByText("~/repo")).closest("header")!);
+    expect(settingsHeader.getByText(localPath)).toBeVisible();
+    expect(settingsHeader.getByText("Build Mac")).toBeVisible();
+    expect(settingsHeader.queryByText("Other Mac")).toBeNull();
   });
 
   it("starts a sidebar draft on its host when this Mac has no agents", async () => {

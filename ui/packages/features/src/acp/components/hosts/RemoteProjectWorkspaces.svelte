@@ -1,19 +1,40 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
+  import { SvelteSet } from "svelte/reactivity";
   import { extractErrorMessage } from "../../errors";
   import { navToConversationSummary } from "../../navTypes";
-  import DesktopConversationRow from "../sidebar/DesktopConversationRow.svelte";
-  import SidebarIconButton from "../sidebar/SidebarIconButton.svelte";
-  import { hostStatusLabel, type HostedWorkspace } from "./federatedProjects";
+  import WorkspaceRow from "../sidebar/WorkspaceRow.svelte";
+  import type { FederatedWorkspaces } from "./FederatedWorkspaces.svelte";
+  import type { HostedWorkspace } from "./federatedProjects";
 
   interface Props {
     workspaces: HostedWorkspace[];
+    visibleLimit: number;
+    model: FederatedWorkspaces;
+    onContextMenu: (workspace: HostedWorkspace, event: MouseEvent) => void;
+    onRemoveWorktree: (workspace: HostedWorkspace) => void;
     activeRemote?: { hostId: string; conversationId: string };
     onNewConversation: (workspace: HostedWorkspace) => void;
     onOpenConversation: (workspace: HostedWorkspace, conversationId: string) => Promise<void>;
   }
 
-  let { workspaces, activeRemote, onNewConversation, onOpenConversation }: Props = $props();
+  let {
+    workspaces,
+    model,
+    onContextMenu,
+    onRemoveWorktree,
+    visibleLimit,
+    activeRemote,
+    onNewConversation,
+    onOpenConversation,
+  }: Props = $props();
+  const collapsed = new SvelteSet<string>();
+  const expanded = new SvelteSet<string>();
+
+  function toggle(set: SvelteSet<string>, key: string) {
+    if (set.has(key)) set.delete(key);
+    else set.add(key);
+  }
+
   let opening = $state(false);
   let error = $state<{ key: string; message: string }>();
 
@@ -37,48 +58,44 @@
   }
 </script>
 
-<div class="min-w-0 pl-3">
-  {#each workspaces as workspace (workspace.key)}
+<div class="ml-[11.5px] min-w-0 pl-[14px]">
+  {#each workspaces as workspace, index (workspace.key)}
     {@const { project, host, conversations } = workspace}
-    <div role="group" aria-label={`${host.name} · ${project.path}`} class="min-w-0 pb-1">
-      <div class="flex min-w-0 items-center gap-2 px-1 py-1">
-        <Icon
-          name={project.isWorktree ? "git-branch" : "desktop"}
-          class="text-psx-foreground-secondary shrink-0"
-          size={14}
-        />
-        <div class="min-w-0 flex-1">
-          <div class="truncate text-[13px]/[16px]">
-            {host.name}{#if project.isWorktree}
-              · {project.nickname || project.name}{/if}
-            {#if !host.online}
-              <span class="text-psx-foreground-secondary"> · {hostStatusLabel(host)}</span>
-            {/if}
-          </div>
-          <div class="text-psx-foreground-secondary truncate text-xs" title={project.path}>
-            {project.path}
-          </div>
-        </div>
-        <SidebarIconButton
-          icon="new"
-          label={`New conversation in ${project.nickname || project.name} on ${host.name}`}
-          size={14}
-          disabled={!host.online || !!project.busy}
-          class="cursor-default"
-          onclick={() => onNewConversation(workspace)}
-        />
-      </div>
-      {#each conversations as conversation (conversation.id)}
-        <DesktopConversationRow
-          session={navToConversationSummary(conversation)}
-          compact
-          remote
-          class={`hover:bg-psx-menu-hover-background rounded-[6px] [&_button]:cursor-default ${activeRemote?.hostId === host.id && activeRemote.conversationId === conversation.id ? "bg-psx-menu-hover-background" : ""}`}
-          disabled={!host.online || opening}
-          selectTitle={`Open on ${host.name}`}
-          onSelect={() => openConversation(workspace, conversation.id)}
-        />
-      {/each}
+    {@const activeId = activeRemote?.hostId === host.id ? activeRemote.conversationId : undefined}
+    {@const visible = !collapsed.has(workspace.key)}
+    <div
+      role="group"
+      aria-label={`${host.name} · ${project.path}`}
+      class={[
+        "desktop-conversation-connector before:border-psx-border relative before:pointer-events-none before:absolute before:-left-[14px] before:top-0 before:content-['']",
+        index === workspaces.length - 1
+          ? "before:h-[14px] before:w-[10px] before:rounded-bl-[5px] before:border-b before:border-l"
+          : "before:bottom-0 before:border-l",
+      ]}
+    >
+      <WorkspaceRow
+        worktree={project}
+        {host}
+        {model}
+        {visible}
+        active={conversations.some((conversation) => conversation.id === activeId)}
+        onToggle={() => toggle(collapsed, workspace.key)}
+        onNewConversation={() => onNewConversation(workspace)}
+        oncontextmenu={(event) => onContextMenu(workspace, event)}
+        onRemoveWorktree={() => onRemoveWorktree(workspace)}
+        conversations={{
+          sessions: conversations.map(navToConversationSummary),
+          searchQuery: "",
+          expanded: expanded.has(workspace.key),
+          visibleLimit,
+          onToggleExpanded: () => toggle(expanded, workspace.key),
+          remote: {
+            activeId,
+            disabled: !host.online || opening,
+            onOpen: (id) => openConversation(workspace, id),
+          },
+        }}
+      />
       {#if error?.key === workspace.key}
         <p role="alert" class="text-psx-error-foreground break-words px-1 text-xs">
           {error.message}
