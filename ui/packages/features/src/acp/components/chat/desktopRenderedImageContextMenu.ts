@@ -34,8 +34,6 @@ export interface DesktopRenderedImageTarget {
   relativePath?: string;
 }
 
-const desktopRpc = rpc as DesktopRenderedImageRPC;
-
 /** Returns the rendered image under a bubbling transcript context-menu event. */
 export function imageFromContextMenuEvent(event: MouseEvent): HTMLImageElement | undefined {
   const target = event.target;
@@ -92,8 +90,13 @@ export async function loadRenderedImageData(
 export async function showDesktopRenderedImageContextMenu(
   image: HTMLImageElement,
   position: { x: number; y: number },
+  host = { appState, rpc, hostId: "local" },
 ): Promise<void> {
-  const target = desktopRenderedImageTarget(image);
+  const target = desktopRenderedImageTarget(
+    image,
+    get(host.appState).workspaces.map(({ path }) => path),
+  );
+  const desktopRpc = host.rpc as DesktopRenderedImageRPC;
   if (!target) return;
 
   try {
@@ -105,8 +108,10 @@ export async function showDesktopRenderedImageContextMenu(
         currentOpenerId: inAppOpenerId,
         fileOpeners: settings.fileOpeners.map(({ id, label }) => ({ id, label })),
         hasPath: target.path !== undefined,
+        remote: Boolean(get(host.appState).environment.isRemote),
       }),
       position,
+      { host },
     );
     if (!actionId) return;
 
@@ -117,7 +122,7 @@ export async function showDesktopRenderedImageContextMenu(
       name: target.name,
       loadImageData: () => loadRenderedImageData(target.src),
       rpc: desktopRpc,
-      attachImage: requestDesktopImageAttachment,
+      attachImage: (detail) => requestDesktopImageAttachment(detail, host.hostId),
     });
   } catch (error) {
     desktopRpc.showInfoMessage(

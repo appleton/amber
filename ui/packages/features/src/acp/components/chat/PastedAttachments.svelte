@@ -9,6 +9,10 @@
     type DesktopImageAttachmentEventDetail,
   } from "./desktopFilePromptChip";
 
+  import { getHostScope } from "../../hostScope";
+
+  const { hostId, events: hostEvents } = getHostScope();
+
   type PastedAttachment =
     | {
         id: string;
@@ -83,6 +87,7 @@
       if (!(event instanceof CustomEvent)) return;
       if (event.defaultPrevented) return;
       const detail = event.detail as DesktopImageAttachmentEventDetail;
+      if ((detail?.hostId ?? "local") !== hostId) return;
       const attachment = imageAttachmentFromDetail(detail);
       const seen = new Set(pastedAttachments.map((a) => a.fingerprint));
       if (seen.has(attachment.fingerprint)) {
@@ -94,6 +99,7 @@
       event.preventDefault();
     };
 
+    const events = hostEvents ?? window;
     const handleClientFiles = (event: Event) => {
       if (!enabled || event.defaultPrevented || !(event instanceof CustomEvent) || !get(editor))
         return;
@@ -102,11 +108,11 @@
       event.preventDefault();
       void attachFiles(files);
     };
-    window.addEventListener("camber:desktop-client-files", handleClientFiles);
+    events.addEventListener("camber:desktop-client-files", handleClientFiles);
     window.addEventListener("paste", handlePaste, { capture: true });
     window.addEventListener(DESKTOP_IMAGE_ATTACHMENT_EVENT, handleImageAttachment);
     return () => {
-      window.removeEventListener("camber:desktop-client-files", handleClientFiles);
+      events.removeEventListener("camber:desktop-client-files", handleClientFiles);
       window.removeEventListener("paste", handlePaste, { capture: true });
       window.removeEventListener(DESKTOP_IMAGE_ATTACHMENT_EVENT, handleImageAttachment);
     };

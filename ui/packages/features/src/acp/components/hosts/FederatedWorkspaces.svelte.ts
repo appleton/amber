@@ -56,7 +56,7 @@ export class FederatedWorkspaces {
   readonly draftWorkspaceSelections = new SvelteMap<string, DraftWorkspaceSelection>();
   readonly draftAgentSelections = new SvelteMap<string, string>();
   unboundDraftId = $state(newConversationID());
-  readonly submittingDrafts = new SvelteMap<string, "verifyingAgent" | "sending">();
+  readonly submittingDrafts = new SvelteMap<string, FirstPromptSubmission>();
   readonly transferProgress = new SvelteMap<string, WorkspaceTransferProgress>();
   private readonly draftRouters = new Map<string, ReturnType<typeof createFirstPromptRouter>>();
 
@@ -70,7 +70,7 @@ export class FederatedWorkspaces {
     const target = this.draftTargets.get(id);
     if (!target) throw new Error("Choose a workspace for this conversation.");
     const remote = target.hostId !== LOCAL_WORKSPACE_HOST;
-    this.submittingDrafts.set(id, remote ? "verifyingAgent" : "sending");
+    this.submittingDrafts.set(id, submission);
     try {
       const route =
         this.draftRouters.get(id) ??
@@ -83,7 +83,6 @@ export class FederatedWorkspaces {
         if (this.draftTargets.get(id) !== target || !isCurrent()) {
           throw new Error("The destination or agent changed before the prompt could be sent.");
         }
-        this.submittingDrafts.set(id, "sending");
       });
       this.draftRouters.delete(id);
       if (remote) void this.refreshCatalog(target.hostId, { force: true });

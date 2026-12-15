@@ -9,7 +9,7 @@
   import { getACPAgentServersRepo } from "../../../../features/AgentServersRepository.svelte";
   import { getACPHandoffConfirmation } from "../../../../features/HandoffConfirmationContext";
   import { getACPSessionRepo } from "../../../../features/SessionRepository.svelte";
-  import { appState, resolveSessionCwd } from "../../../../hostAdapter";
+  import { resolveSessionCwd } from "../../../../hostAdapter";
   import { pointerHeadedToRect, type Point } from "../../../../shared/safeTriangle";
   import { Spinner } from "@camber/components/spinner";
   import { supportsNativeMenus } from "../../desktopContextMenu";
@@ -49,6 +49,10 @@
     valueDescription,
   } from "./configOptions";
   import { Badge } from "@camber/components/badge";
+  import { getHostScope } from "../../../../hostScope";
+
+  const host = getHostScope();
+  const { appState } = host;
 
   interface Props {
     // Collapsed away by the footer overflow manager when there is not even room
@@ -1258,7 +1262,7 @@
         // The DOM panel's fixed width: with a minWidth the native menu wraps
         // sublabels at it, instead of growing to the longest sublabel (the
         // loading note alone would stretch it to ~700pt).
-        { highlightStyle: "themed", minWidth: PANEL_W, onSetDefault: handleNativeSetDefault },
+        { host, highlightStyle: "themed", minWidth: PANEL_W, onSetDefault: handleNativeSetDefault },
       );
       if (id !== undefined && triggerEl?.isConnected) handleNativeSelect(id);
     } finally {

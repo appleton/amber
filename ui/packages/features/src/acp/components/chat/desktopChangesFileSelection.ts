@@ -11,12 +11,12 @@
 export const DESKTOP_CHANGES_SELECT_FILE_EVENT = "camber:desktop-changes-select-file";
 
 export interface DesktopChangesSelectFileEventDetail {
+  hostId?: string;
   /** Repo-relative path of the file to select, using forward slashes. */
   relativePath: string;
 }
 
-let pendingRelativePath: string | undefined;
-let pendingSince = 0;
+const pendingByHost = new Map<string, { relativePath: string; since: number }>();
 
 /**
  * A pending selection is only honored briefly — if the target never mounts
@@ -30,20 +30,19 @@ const PENDING_TTL_MS = 15_000;
  * call before the panel exists; combine with `requestDesktopChangesView()` to
  * switch the sidebar into the changes view.
  */
-export function requestDesktopChangesFileSelection(relativePath: string): void {
-  pendingRelativePath = relativePath;
-  pendingSince = Date.now();
+export function requestDesktopChangesFileSelection(relativePath: string, hostId = "local"): void {
+  pendingByHost.set(hostId, { relativePath, since: Date.now() });
   window.dispatchEvent(
     new CustomEvent<DesktopChangesSelectFileEventDetail>(DESKTOP_CHANGES_SELECT_FILE_EVENT, {
-      detail: { relativePath },
+      detail: { relativePath, hostId },
     }),
   );
 }
 
 /** Consumes the pending selection, if any (single-take). */
-export function takePendingDesktopChangesFileSelection(): string | undefined {
-  const value = pendingRelativePath;
-  pendingRelativePath = undefined;
-  if (value === undefined || Date.now() - pendingSince > PENDING_TTL_MS) return undefined;
-  return value;
+export function takePendingDesktopChangesFileSelection(hostId = "local"): string | undefined {
+  const pending = pendingByHost.get(hostId);
+  pendingByHost.delete(hostId);
+  if (!pending || Date.now() - pending.since > PENDING_TTL_MS) return undefined;
+  return pending.relativePath;
 }

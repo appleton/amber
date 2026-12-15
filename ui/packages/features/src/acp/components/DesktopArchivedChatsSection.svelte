@@ -7,7 +7,6 @@
   import { getACPConversationRepo } from "../features/ConversationRepository.svelte";
   import { getACPLocalHistoryRepo } from "../features/LocalHistoryRepository.svelte";
   import { getACPProjectRepo } from "../features/ProjectRepository.svelte";
-  import { rpc } from "../hostRpc";
   import { isACPChatConversation, type ACPConversationSummary } from "../navTypes";
   import { ACP_CHAT_WORKSPACE_PATH } from "../workspaceScope";
   import {
@@ -19,6 +18,9 @@
   import { setAcpSidebarController } from "./sidebar/SidebarController.svelte";
   import SettingsSection from "./settings/SettingsSection.svelte";
   import ConfirmationDialog from "./ui/ConfirmationDialog.svelte";
+  import { getHostScope } from "../hostScope";
+
+  const { rpc } = getHostScope();
 
   interface Props {
     onShowChat?: () => void;

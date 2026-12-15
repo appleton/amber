@@ -22,8 +22,9 @@ struct Filter {
 pub async fn save_remote_text_export(
     window: Webview,
     options: Options,
+    remote_session: super::RemoteSessionId,
 ) -> Result<Option<String>, String> {
-    super::bound(&window)?;
+    super::require_session(&window, remote_session)?;
     if crate::bundle_guard::bundle_replaced() {
         return Err("Restart Amber to open the save panel".into());
     }

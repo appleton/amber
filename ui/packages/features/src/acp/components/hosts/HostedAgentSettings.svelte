@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { untrack } from "svelte";
-  import DesktopSettingsPane from "../settings/DesktopSettingsPane.svelte";
+  import { getHostView } from "../../hostScope";
+  const HostView = getHostView();
   import { extractErrorMessage } from "../../errors";
   import AgentConfigurationSection from "../AgentConfigurationSection.svelte";
   import DesktopSettingsPanelFrame from "../settings/DesktopSettingsPanelFrame.svelte";
@@ -26,27 +26,22 @@
   let error = $state("");
   let retry = $state(0);
 
-  $effect(() => {
-    const id = hostId;
-    const api = federation.api;
-    retry;
-    readyHost = "";
-    if (id === LOCAL_WORKSPACE_HOST || !online) return;
-    let current = true;
-    error = "";
-    untrack(() => {
-      void api
-        .openAgentSettings(id)
-        .then(() => {
-          if (current) readyHost = id;
-        })
-        .catch((cause) => {
-          if (current) error = extractErrorMessage(cause, "Could not open agents on this host.");
-        });
-    });
-    return () => {
-      current = false;
+  function callbacks(id: string, attempt: number) {
+    function finish(message?: string) {
+      if (id !== hostId || attempt !== retry) return;
+      if (message) error = message;
+      else readyHost = id;
+    }
+    return {
+      onError: (cause: Error) =>
+        finish(extractErrorMessage(cause, "Could not open agents on this host.")),
+      onHostLoaded: async (message?: string) => finish(message),
     };
+  }
+  $effect(() => {
+    hostId;
+    readyHost = "";
+    error = "";
   });
 </script>
 
@@ -89,34 +84,41 @@
     {:else if error}
       <div class="flex items-center justify-center gap-3 p-6">
         <p class="text-psx-error-foreground text-sm" role="alert">{error}</p>
-        <button type="button" class={secondaryPillButtonClass} onclick={() => retry++}>Retry</button
+        <button
+          type="button"
+          class={secondaryPillButtonClass}
+          onclick={() => {
+            error = "";
+            retry++;
+          }}>Retry</button
         >
       </div>
     {:else}
-      <div
-        data-remote-conversation-pane
-        class="flex h-full flex-col"
-        role="region"
-        aria-label="Remote agent settings"
-      >
-        {#if readyHost !== hostId}
-          <DesktopSettingsPane>
-            <fieldset
-              class="settings-section-stack m-0 border-0"
-              disabled
-              aria-label="Agent catalog"
-              aria-busy="true"
-            >
-              <AgentConfigurationSection
-                remoteAgentSettings
-                pendingHostAgents={inventory.status === "loaded"
-                  ? inventory.agents.map(({ id }) => id)
-                  : []}
-              />
-            </fieldset>
-          </DesktopSettingsPane>
-        {/if}
-      </div>
+      {#if readyHost !== hostId}
+        <fieldset
+          class="settings-section-stack m-0 border-0"
+          disabled
+          aria-label="Agent catalog"
+          aria-busy="true"
+        >
+          <AgentConfigurationSection
+            remoteAgentSettings
+            pendingHostAgents={inventory.status === "loaded"
+              ? inventory.agents.map(({ id }) => id)
+              : []}
+          />
+        </fieldset>
+      {/if}
+      {#if HostView && online}
+        {#key [hostId, retry].join(":")}
+          {@const handlers = callbacks(hostId, retry)}
+          <HostView {hostId} onError={handlers.onError}>
+            <div class="settings-section-stack" hidden={readyHost !== hostId}>
+              <AgentConfigurationSection remoteAgentSettings onHostLoaded={handlers.onHostLoaded} />
+            </div>
+          </HostView>
+        {/key}
+      {/if}
     {/if}
   {/snippet}
 </DesktopSettingsPanelFrame>

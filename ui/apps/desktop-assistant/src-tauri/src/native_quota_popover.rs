@@ -409,7 +409,7 @@ mod macos {
 
     pub fn present(
         window: &Webview,
-        mut request: QuotaPopoverRequest,
+        request: QuotaPopoverRequest,
         on_closed: Channel<bool>,
     ) -> Result<(), String> {
         let mtm = MainThreadMarker::new().ok_or("Popover must run on the main thread")?;
@@ -423,9 +423,6 @@ mod macos {
         if anchor_view.window().is_none() {
             return Err("Popover anchor is no longer in a window".into());
         }
-        let origin = crate::remote::pane_origin(window)?;
-        request.anchor.x += origin.x;
-        request.anchor.y += origin.y;
         let anchor = position(&request.anchor, anchor_view)?;
         let previous = ACTIVE.with(|active| active.borrow_mut().take());
         if let Some(previous) = previous {

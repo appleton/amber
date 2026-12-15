@@ -21,7 +21,6 @@
   import { createDropdownMenu, melt } from "@melt-ui/svelte";
   import Icon from "@camber/components/icon";
   import { Badge } from "@camber/components/badge";
-  import { appState } from "../../hostAdapter";
   import { getACPProjectRepo } from "../../features/ProjectRepository.svelte";
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
   import { flattenProjectsWithWorktrees, type ACPNavProject } from "../../navTypes";
@@ -30,6 +29,10 @@
   import { supportsNativeMenus } from "./desktopContextMenu";
   import { fileIconDataUri } from "./fileIconDataUri";
   import "./desktopEmptyStateControl.css";
+  import { getHostScope } from "../../hostScope";
+
+  const host = getHostScope();
+  const { appState, rpc } = host;
 
   interface Props {
     onAddProject?: () => void;
@@ -193,7 +196,7 @@
     triggerIconDataUri = undefined;
     if (path === undefined) return;
     let stale = false;
-    void fileIconDataUri(path).then((uri) => {
+    void fileIconDataUri(path, rpc).then((uri) => {
       if (!stale) triggerIconDataUri = uri;
     });
     return () => {
@@ -209,7 +212,7 @@
       const id = await presentNativeMenu(
         projectMenuItems,
         { x: rect.left, y: rect.bottom + 4 },
-        { highlightStyle: "themed" },
+        { host, highlightStyle: "themed" },
       );
       if (id !== undefined) void handleMenuSelect(id);
     } finally {

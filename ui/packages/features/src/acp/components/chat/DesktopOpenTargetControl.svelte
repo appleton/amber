@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { appState } from "../../hostAdapter";
-  import { rpc, type RPCClient } from "../../hostRpc";
+  import type { RPCClient } from "../../hostRpc";
   import DesktopOpenTargetButton, {
     type DesktopTargetOpener,
   } from "./DesktopOpenTargetButton.svelte";
+  import { getHostScope } from "../../hostScope";
+
+  const { appState, rpc } = getHostScope();
 
   interface DesktopSettings {
     fileOpenerId: string;

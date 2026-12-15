@@ -1,5 +1,4 @@
-import type { DesktopFileViewerPanelProps } from "@camber/features/acp";
-import { camberEditorAction, camberEditorWatch } from "@camber/helperapi";
+import type { DesktopFileViewerPanelProps, HostScope } from "@camber/features/acp";
 import { getUnknownErrorMessage } from "@camber/lib/errors";
 import { invoke } from "@tauri-apps/api/core";
 import { message } from "@tauri-apps/plugin-dialog";
@@ -9,6 +8,10 @@ export async function confirmInactiveDesktopFileClose(
   path: string,
   session: DesktopFileViewerPanelProps["editSession"],
   setDirty: (dirty: boolean) => void,
+  {
+    camberEditorAction,
+    camberEditorWatch,
+  }: Pick<HostScope["api"], "camberEditorAction" | "camberEditorWatch">,
 ): Promise<boolean> {
   const filename = path.split(/[\\/]/).pop() || path;
   try {

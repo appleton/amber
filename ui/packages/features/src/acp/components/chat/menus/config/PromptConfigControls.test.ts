@@ -276,7 +276,12 @@ describe("PromptConfigControls native menu", () => {
       // The DOM panel's 390px width rides along as the native minimum so
       // sublabels wrap instead of stretching the menu; star clicks route
       // through onSetDefault.
-      { highlightStyle: "themed", minWidth: 390, onSetDefault: expect.any(Function) },
+      {
+        host: expect.objectContaining({ appState }),
+        highlightStyle: "themed",
+        minWidth: 390,
+        onSetDefault: expect.any(Function),
+      },
     );
     expect(lastSpec()).toEqual([
       {

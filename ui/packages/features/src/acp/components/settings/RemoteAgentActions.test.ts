@@ -23,7 +23,7 @@ vi.mock("../../features/SessionRepository.svelte", () => ({
   getACPSessionRepo: () => ({ agents }),
 }));
 vi.mock("../../features/AssistantTerminalRepository.svelte", () => ({
-  getCurrentAssistantTerminalRepo: () => terminals,
+  getAssistantTerminalRepo: () => terminals,
 }));
 vi.mock("../AssistantTerminalView.svelte", () => ({ default: () => {} }));
 

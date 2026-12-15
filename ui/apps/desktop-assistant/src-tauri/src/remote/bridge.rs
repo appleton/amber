@@ -68,7 +68,7 @@ pub async fn call(
     let (tx, rx) = oneshot::channel();
     sender
         .try_send(Command::Request(method, params, (!notify).then_some(tx)))
-        .map_err(|_| Error::transport("Remote window disconnected or busy"))?;
+        .map_err(|_| Error::transport("Remote connection disconnected or busy"))?;
     if notify {
         return Ok(Value::Null);
     }

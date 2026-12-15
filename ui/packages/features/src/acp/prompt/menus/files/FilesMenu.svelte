@@ -1,8 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { get } from "svelte/store";
-  import { appState } from "../../../hostAdapter";
-  import { rpc } from "../../../hostRpc";
   import type { SearchFileMenuControl, SearchFilesOutput } from "@camber/helperapi/schemas";
   import { InfoMessageType, type SearchFile } from "@camber/rpc";
   import * as Prompt from "@camber/components/prompt";
@@ -35,6 +33,12 @@
     type ACPProjectRepository,
   } from "../../../features/ProjectRepository.svelte";
   import { getContextRepoContext } from "../../../../context";
+  import { getHostScope } from "../../../hostScope";
+  import { desktopHostEvents } from "../../../components/chat/desktopHostEvents";
+
+  const host = getHostScope();
+  const hostEvents = desktopHostEvents(host);
+  const { appState, rpc, api, hostId, retainWorkspace } = host;
 
   // Reserved sentinel values for menu rows that don't map to a real file.
   const PARENT_VALUE = "__file-picker-parent";
@@ -154,11 +158,15 @@
   // `document` to intercept keys. The decision logic itself is already
   // pure (`decideFilePickerAction`), so the plugin would just dispatch
   // its result.
-  $effect(() =>
-    retainWorkspaceWatch(
-      acpDesktopWorkspaceRoot($appState, acpChatSession?.activeWorkspaceCwd, acpProjects?.projects),
-    ),
-  );
+  $effect(() => {
+    const root = acpDesktopWorkspaceRoot(
+      $appState,
+      acpChatSession?.activeWorkspaceCwd,
+      acpProjects?.projects,
+    );
+    if (hostId === "local") return retainWorkspaceWatch(root);
+    if (root) return retainWorkspace?.(root);
+  });
 
   onMount(() => {
     const handler = (e: KeyboardEvent) => {
@@ -202,10 +210,10 @@
       if (search) void searchFiles(search);
     };
     if ($appState.environment.isRemote)
-      window.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, refreshFiles);
+      hostEvents.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, refreshFiles);
     return () => {
       document.removeEventListener("keydown", handler, { capture: true });
-      window.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, refreshFiles);
+      hostEvents.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, refreshFiles);
     };
   });
 
@@ -313,6 +321,7 @@
     let result: Awaited<ReturnType<typeof searchProjectFiles>>;
     try {
       result = await searchProjectFiles({
+        searchFiles: api.camberSearchFiles,
         query: search,
         appState: $appState,
         activeWorkspaceCwd: acpChatSession?.activeWorkspaceCwd,

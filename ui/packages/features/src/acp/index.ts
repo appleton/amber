@@ -120,7 +120,6 @@ export type {
   RemoteHostSetupStepStatus,
   RemoteHostTransport,
   RemoteHostsApi,
-  RemotePaneTarget,
   RemoteWorkspaceTarget,
   RemoteWorkspaceTransfer,
   RemoteWorkspacesApi,
@@ -178,8 +177,6 @@ export {
 export {
   getACPAgentServersContext,
   getACPAgentServersRepo,
-  notifyACPAgentServersDidChange,
-  onACPAgentServersDidChange,
   setACPAgentServersContext,
 } from "./features/AgentServersRepository.svelte";
 export {
@@ -374,3 +371,11 @@ export {
   createFirstPromptRouter,
   type FirstPromptSubmission,
 } from "./components/hosts/firstPromptRouter";
+export {
+  getHostScope,
+  getHostView,
+  provideHostScope,
+  setHostView,
+  type HostScope,
+  type HostViewProps,
+} from "./hostScope";

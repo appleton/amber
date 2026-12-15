@@ -42,8 +42,6 @@
     type AssistantTerminalCommandMode,
     type AssistantTerminalPlacement,
   } from "../../features/AssistantTerminalRepository.svelte";
-  import { rpc } from "../../hostRpc";
-  import { appState } from "../../hostAdapter";
   import { toolActivityFrom } from "../SessionEventsState.svelte";
   import AssistantTerminalView from "../AssistantTerminalView.svelte";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
@@ -110,7 +108,10 @@
     type PersistedDesktopTabDescriptor,
   } from "./desktopLayoutPersistence";
   import { readDesktopFilesTreePrefs, writeDesktopFilesTreePrefs } from "./desktopFilesTreePrefs";
-  import { requestDesktopChangesView } from "./desktopChangesViewRequest";
+  import {
+    requestDesktopChangesView,
+    type DesktopOpenChangesViewEventDetail,
+  } from "./desktopChangesViewRequest";
   import { showDesktopContextMenu } from "./desktopContextMenu";
   import { buildTabContextMenuItems } from "./desktopTabContextMenu";
   import {
@@ -128,6 +129,12 @@
     desktopSubagentTabStatusKind,
     matchingDesktopSubagentTabId,
   } from "./desktopSubagentTabs";
+  import { getHostScope } from "../../hostScope";
+  import { desktopHostEvents } from "./desktopHostEvents";
+
+  const host = getHostScope();
+  const hostEvents = desktopHostEvents(host);
+  const { appState, rpc, hostId } = host;
 
   const DESKTOP_CLOSE_TAB_EVENT = "camber:desktop-close-tab";
   const DESKTOP_REOPEN_CLOSED_TAB_EVENT = "camber:desktop-reopen-closed-tab";
@@ -667,6 +674,9 @@
 
   $effect(() => {
     gitViewAvailability.setWorktreePath(githubWorktreePath || undefined);
+    if (githubWorktreePath && hostId !== "local") {
+      return host.retainWorkspace?.(githubWorktreePath);
+    }
   });
 
   $effect(() => {
@@ -713,12 +723,12 @@
       if (gitViewAvailability.affectsWorktree(detail)) gitViewAvailability.scheduleRefresh();
     };
     const onFocus = () => gitViewAvailability.refreshNow();
-    window.addEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
-    window.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
+    hostEvents.addEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
+    hostEvents.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
     window.addEventListener("focus", onFocus);
     return () => {
-      window.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
-      window.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
+      hostEvents.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
+      hostEvents.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
       window.removeEventListener("focus", onFocus);
     };
   });
@@ -997,6 +1007,7 @@
     window.addEventListener(DESKTOP_CLOSE_TAB_EVENT, handleDesktopCloseTabEvent);
     window.addEventListener(DESKTOP_REOPEN_CLOSED_TAB_EVENT, handleDesktopReopenClosedTabEvent);
     window.addEventListener(DESKTOP_OPEN_FILE_TAB_EVENT, handleDesktopOpenFileTabEvent);
+    host.events?.addEventListener(DESKTOP_OPEN_FILE_TAB_EVENT, handleDesktopOpenFileTabEvent);
     window.addEventListener(DESKTOP_OPEN_DIFF_TAB_EVENT, handleDesktopOpenDiffTabEvent);
     window.addEventListener(DESKTOP_SPLIT_RIGHT_EVENT, handleDesktopSplitRightEvent);
     window.addEventListener(DESKTOP_SPLIT_DOWN_EVENT, handleDesktopSplitDownEvent);
@@ -1021,6 +1032,7 @@
         handleDesktopReopenClosedTabEvent,
       );
       window.removeEventListener(DESKTOP_OPEN_FILE_TAB_EVENT, handleDesktopOpenFileTabEvent);
+      host.events?.removeEventListener(DESKTOP_OPEN_FILE_TAB_EVENT, handleDesktopOpenFileTabEvent);
       window.removeEventListener(DESKTOP_OPEN_DIFF_TAB_EVENT, handleDesktopOpenDiffTabEvent);
       window.removeEventListener(DESKTOP_SPLIT_RIGHT_EVENT, handleDesktopSplitRightEvent);
       window.removeEventListener(DESKTOP_SPLIT_DOWN_EVENT, handleDesktopSplitDownEvent);
@@ -1920,12 +1932,16 @@
         // captured on tab events, so an existing pref is always the fresher
         // record of what the user last looked at.
         if (descriptor.viewMode === "changes" && rootPath) {
-          const existing = readDesktopFilesTreePrefs(rootPath);
+          const existing = readDesktopFilesTreePrefs(rootPath, hostId);
           if (!existing) {
-            writeDesktopFilesTreePrefs(rootPath, {
-              viewMode: "changes",
-              expandedDirectoryPaths: [],
-            });
+            writeDesktopFilesTreePrefs(
+              rootPath,
+              {
+                viewMode: "changes",
+                expandedDirectoryPaths: [],
+              },
+              hostId,
+            );
           }
         }
         return;
@@ -2094,6 +2110,8 @@
   // route to the file tree's changes view — the standalone Changes panel has
   // been removed in favor of it.
   function handleDesktopOpenChangesEvent(event: Event) {
+    const detail = (event as CustomEvent<DesktopOpenChangesViewEventDetail>).detail;
+    if ((detail?.hostId ?? "local") !== hostId) return;
     handleDesktopOpenChangesViewEvent(event);
   }
 
@@ -2103,6 +2121,8 @@
   // opens in the right sidebar (revealed if hidden) rather than as a main
   // panel tab, so "Stage and Commit..." never displaces the conversation.
   function handleDesktopOpenChangesViewEvent(event: Event) {
+    const detail = (event as CustomEvent<DesktopOpenChangesViewEventDetail>).detail;
+    if ((detail?.hostId ?? "local") !== hostId) return;
     const currentEntry = entry;
     if (!currentEntry || changesViewDisabledReason) return;
 
@@ -2184,7 +2204,7 @@
         if (changesViewDisabledReason) return false;
         // Legacy kinds: the review/Changes panels are gone; the file tree's
         // changes view is the review surface now.
-        requestDesktopChangesView(filesRootPath || undefined);
+        requestDesktopChangesView(filesRootPath || undefined, hostId);
         return true;
       case "trajectory":
         return createDesktopTrajectoryTab(target.surface, target.paneId);
@@ -2300,7 +2320,10 @@
 
   function handleDesktopOpenFileTabEvent(event: Event) {
     const detail = (event as CustomEvent<DesktopOpenFileTabEventDetail>).detail;
-    if (openDesktopFileTab(detail)) {
+    if (
+      (event.currentTarget === host.events || (detail?.hostId ?? "local") === hostId) &&
+      openDesktopFileTab(detail)
+    ) {
       event.preventDefault();
     }
   }
@@ -2586,6 +2609,7 @@
         canSplitMove,
       }),
       { x: event.clientX, y: event.clientY },
+      { host: { appState, rpc } },
     ).then((actionId) => {
       if (!actionId) return;
 
@@ -2850,10 +2874,15 @@
     // roots may not have resolved yet when layouts hydrate.
     const rootPath = persistedWorktreePath || filesRootPath || githubWorktreePath;
     if (rootPath) {
-      writeDesktopFilesTreePrefs(rootPath, {
-        viewMode: "changes",
-        expandedDirectoryPaths: readDesktopFilesTreePrefs(rootPath)?.expandedDirectoryPaths ?? [],
-      });
+      writeDesktopFilesTreePrefs(
+        rootPath,
+        {
+          viewMode: "changes",
+          expandedDirectoryPaths:
+            readDesktopFilesTreePrefs(rootPath, hostId)?.expandedDirectoryPaths ?? [],
+        },
+        hostId,
+      );
     }
     setFilesDescriptorForTab(targetEntry, tab.id, { rootPath });
     controller.updateTab(tab.id, filesTabOptions(rootPath));
@@ -3072,7 +3101,7 @@
 
   function handleDesktopOpenDiffTabEvent(event: Event) {
     const detail = (event as CustomEvent<DesktopOpenDiffTabEventDetail>).detail;
-    openDesktopDiffTab(detail);
+    if ((detail?.hostId ?? "local") === hostId) openDesktopDiffTab(detail);
   }
 
   function createDesktopTrajectoryTab(
@@ -3568,9 +3597,10 @@
 
   function handleChatActiveConversationIdChange(conversationId: string | null) {
     if (conversationId && conversationId !== activeConversationId) {
-      const renamedEntry = splitsCache.rename(layoutKey, conversationId);
+      const nextKey = hostId === "local" ? conversationId : hostId + ":" + conversationId;
+      const renamedEntry = splitsCache.rename(layoutKey, nextKey);
       try {
-        renameStoredDesktopLayout(layoutKey, conversationId);
+        renameStoredDesktopLayout(layoutKey, nextKey);
       } catch (error) {
         console.debug("Unable to rename persisted desktop layout", error);
       }

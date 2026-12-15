@@ -1,5 +1,5 @@
 //! Native clients never follow redirects. Credentials and the optional trust
-//! anchor belong to a single immutable origin for the lifetime of a window.
+//! anchor belong to a single immutable origin for the lifetime of a connection.
 use super::tunnel::{Route, LOOPBACK_ORIGIN};
 use native_tls::TlsConnector;
 use reqwest::{header, Client, Method, RequestBuilder, Response, Url};

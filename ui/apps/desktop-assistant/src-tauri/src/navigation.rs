@@ -8,7 +8,7 @@ const CHANGELOG_WINDOW_LABEL: &str = "changelog";
 const CHANGELOG_PAGE: &str = "changelog.html";
 const CHANGELOG_DEEP_LINK_HOST: &str = "changelog";
 
-pub fn create_main_window<R: Runtime>(app: &mut App<R>) -> tauri::Result<()> {
+pub fn create_main_window<R: Runtime>(app: &mut App<R>) -> tauri::Result<tauri::WebviewWindow<R>> {
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut window_config = app
         .config()
@@ -64,7 +64,7 @@ pub fn create_main_window<R: Runtime>(app: &mut App<R>) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     crate::window_corners::observe(&window);
 
-    Ok(())
+    Ok(window)
 }
 
 #[tauri::command]

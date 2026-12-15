@@ -9,14 +9,19 @@
     type GitHubCheckRun,
     type GitHubPRDetail,
   } from "../../github/githubStatus";
-  import { appState } from "../../hostAdapter";
   import {
     retainWorkspaceWatch,
     DESKTOP_FILE_TREE_CHANGED_EVENT,
     type DesktopFileTreeChangedEventDetail,
   } from "../../features/DesktopGitChangesState.svelte";
-  import { rpc } from "../../hostRpc";
   import GithubMarkdown from "./GithubMarkdown.svelte";
+  import { getHostScope } from "../../hostScope";
+
+  import { desktopHostEvents } from "./desktopHostEvents";
+
+  const host = getHostScope();
+  const { appState, rpc } = host;
+  const hostEvents = desktopHostEvents(host);
 
   interface Props {
     worktreePath: string;
@@ -107,9 +112,9 @@
       clearTimeout(timer);
       timer = setTimeout(() => void load(path), 750);
     };
-    window.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, refreshBranch);
+    hostEvents.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, refreshBranch);
     return () => {
-      window.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, refreshBranch);
+      hostEvents.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, refreshBranch);
       clearTimeout(timer);
     };
   });

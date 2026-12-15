@@ -1,12 +1,12 @@
-import { camberConversationOpen } from "@camber/helperapi";
+import type { HostScope } from "../hostScope";
 
 /** Resolve a provider history record only when the user opens, restores or deletes it. */
 export async function inspectProviderHistory(
   agentServer: string,
   sessionId: string,
   workspace: string,
-  cwd?: string,
-  open = camberConversationOpen,
+  cwd: string | undefined,
+  open: HostScope["api"]["camberConversationOpen"],
 ) {
   const conversationId =
     "history:" + encodeURIComponent(agentServer) + ":" + encodeURIComponent(sessionId);

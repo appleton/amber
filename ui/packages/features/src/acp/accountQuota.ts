@@ -8,23 +8,32 @@ const refreshIntervalMs = 10_000;
 type QuotaConnection = Pick<ACPConnectionPoolHandle, "ensureReady">;
 const quotasByPool = new WeakMap<
   QuotaConnection,
-  Map<string, ReturnType<typeof createAccountQuota>>
+  WeakMap<typeof camberAcpQuotaRead, Map<string, ReturnType<typeof createAccountQuota>>>
 >();
 
 /** All composers on one host connection share quota results for an agent. */
-export function getAccountQuota(agentServer: string, connectionPool?: QuotaConnection) {
+export function getAccountQuota(
+  agentServer: string,
+  connectionPool?: QuotaConnection,
+  readQuota = camberAcpQuotaRead,
+) {
   const server = normalizeAgentServerName(agentServer);
   const create = () =>
     createAccountQuota(async () => {
       await connectionPool?.ensureReady(server);
-      return await camberAcpQuotaRead({ agentServer: server });
+      return await readQuota({ agentServer: server });
     });
 
   if (!connectionPool) return create();
-  let quotas = quotasByPool.get(connectionPool);
+  let quotasByReader = quotasByPool.get(connectionPool);
+  if (!quotasByReader) {
+    quotasByReader = new WeakMap();
+    quotasByPool.set(connectionPool, quotasByReader);
+  }
+  let quotas = quotasByReader.get(readQuota);
   if (!quotas) {
     quotas = new Map();
-    quotasByPool.set(connectionPool, quotas);
+    quotasByReader.set(readQuota, quotas);
   }
   let quota = quotas.get(server);
   if (!quota) {

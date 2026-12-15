@@ -70,8 +70,8 @@ impl Tunnels {
     }
 }
 
-// Windows and setup steps hold leases. Clients only observe the route, so a
-// pending request cannot keep the SSH process alive after its window closes.
+// Sessions and setup steps hold leases. Clients only observe the route, so a
+// pending request cannot keep the SSH process alive after its session closes.
 pub(super) struct Tunnel {
     route: Route,
     process: Arc<Mutex<Process>>,

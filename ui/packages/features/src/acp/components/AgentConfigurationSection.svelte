@@ -1,10 +1,7 @@
 <script lang="ts">
   import { isFailure, isLoading } from "@camber/lib/async-state";
-  import { camberAcpNavCheckAgentRuntimes } from "@camber/helperapi";
   import { type ACPAgentServerConfig, type ACPAgentServers } from "@camber/rpc";
   import { ASSISTANT_CONFIG_DISPLAY_PATH, openAssistantConfigFile } from "../assistantConfig";
-  import { appState } from "../hostAdapter";
-  import { rpc } from "../hostRpc";
   import { registryAgentRequirements, registryAgentRuntimeWarning } from "../agentRequirements";
   import { onMount } from "svelte";
   import type { Attachment } from "svelte/attachments";
@@ -33,6 +30,9 @@
   import ConfirmationDialog from "./ui/ConfirmationDialog.svelte";
   import CopyToClipboard from "./ui/CopyToClipboard.svelte";
   import Tooltip from "./ui/Tooltip.svelte";
+  import { getHostScope } from "../hostScope";
+
+  const { appState, rpc, api } = getHostScope();
 
   let {
     remoteAgentSettings = false,
@@ -181,7 +181,7 @@
 
   async function loadAgentRuntimes(): Promise<void> {
     try {
-      const runtimes = await camberAcpNavCheckAgentRuntimes({});
+      const runtimes = await api.camberAcpNavCheckAgentRuntimes({});
       npxAvailable = runtimes.npx.available;
     } catch {
       // Leave availability unknown; the install path reports its own errors.
@@ -328,7 +328,7 @@
   async function openAssistantConfig(): Promise<void> {
     saveError = null;
     try {
-      await openAssistantConfigFile();
+      await openAssistantConfigFile({ appState, rpc });
     } catch (error) {
       saveError = errorMessage(error, "Failed to open assistant.json");
     }

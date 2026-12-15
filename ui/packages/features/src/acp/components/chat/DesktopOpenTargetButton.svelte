@@ -1,11 +1,14 @@
 <script lang="ts">
   import Icon from "@camber/components/icon";
   import { withShortcut } from "../../../keybindings";
-  import { appState } from "../../hostAdapter";
   import type { DesktopOpenerInfo } from "../../desktopOpeners";
   import { supportsNativeMenus } from "./desktopContextMenu";
   import type { NativeMenuIcon } from "./nativeMenuIcons";
   import { presentNativeMenu, type MenuSpecItem } from "../ui/menuSpec";
+  import { getHostScope } from "../../hostScope";
+
+  const host = getHostScope();
+  const { appState } = host;
 
   export type DesktopTargetOpener = DesktopOpenerInfo;
 
@@ -100,7 +103,7 @@
       const id = await presentNativeMenu(
         openerMenuItems,
         { x: rect.right, y: rect.bottom + 4, align: "end" },
-        { highlightStyle: "themed" },
+        { host, highlightStyle: "themed" },
       );
       openWith(openers.find((opener) => opener.id === id));
     } finally {

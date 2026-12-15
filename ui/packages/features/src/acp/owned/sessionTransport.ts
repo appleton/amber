@@ -6,7 +6,7 @@ import type {
 } from "@camber/helperapi/schemas";
 import type { Assistant } from "@camber/rpc/assistant";
 import { get } from "svelte/store";
-import { appState } from "../hostAdapter";
+import { appState, type AppStore } from "../hostAdapter";
 import { isRecord, ownedErrorReason } from "./wire";
 
 export const sessionMethods = {
@@ -67,6 +67,7 @@ export async function hydratePayload(
   eventSeq: number,
   ref: ConversationPayloadReference,
   subscriptionId?: string,
+  store: AppStore = appState,
 ): Promise<unknown> {
   if (
     !Number.isSafeInteger(ref.size) ||
@@ -82,7 +83,7 @@ export async function hydratePayload(
     interrupted = undefined;
   }
   const bytes = cached?.bytes ?? new Uint8Array(ref.size);
-  const environment = get(appState).environment;
+  const environment = get(store).environment;
   const remote = environment.isRemote || environment.assistantHost === "mobile";
   let chunkSize = remote ? 32 * 1024 : CHUNK_SIZE;
   for (let offset = cached?.offset ?? 0; offset < bytes.length; ) {
@@ -140,10 +141,11 @@ export async function prepareContent(
   port: SessionTransport,
   conversationId: string,
   content: ContentBlock[],
+  store: AppStore = appState,
 ) {
   const bytes = new TextEncoder().encode(JSON.stringify(content));
   const remoteAttachment =
-    get(appState).environment.isRemote &&
+    get(store).environment.isRemote &&
     content.some(
       (block) => block.type === "image" || block.type === "resource" || block.type === "audio",
     );

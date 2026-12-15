@@ -1,15 +1,10 @@
-import {
-  camberVoiceInputCancelDownload,
-  camberVoiceInputDeleteModel,
-  camberVoiceInputDownloadModel,
-  camberVoiceInputGetState,
-  camberVoiceInputSetModel,
-  camberVoiceInputTranscribe,
-  type VoiceInputState,
-} from "@camber/helperapi";
+import type { VoiceInputState } from "@camber/helperapi";
+import * as api from "@camber/helperapi";
 import { InfoMessageType } from "@camber/rpc";
-import { currentACPHostState } from "../../../hostAdapter";
+import { get } from "svelte/store";
+import { appState } from "../../../hostAdapter";
 import { rpc } from "../../../hostRpc";
+import type { HostScope } from "../../../hostScope";
 import { SpeechRecorder } from "./recorder";
 import { pcmToWavBase64 } from "./wav";
 
@@ -52,6 +47,10 @@ export class VoiceInputStore {
   #pollTimer: ReturnType<typeof setTimeout> | null = null;
   #maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
 
+  constructor(
+    private readonly host: Pick<HostScope, "appState" | "rpc" | "api"> = { appState, rpc, api },
+  ) {}
+
   get downloading(): boolean {
     return this.state?.download?.status === "downloading";
   }
@@ -70,7 +69,7 @@ export class VoiceInputStore {
 
   async refresh(): Promise<void> {
     try {
-      this.#apply(await camberVoiceInputGetState());
+      this.#apply(await this.host.api.camberVoiceInputGetState());
     } catch {
       // Older helpers (or remote hosts that reject the method) have no voice
       // input; treat as unsupported rather than surfacing an error.
@@ -97,7 +96,7 @@ export class VoiceInputStore {
    * without walking to the desktop — so the button downloads directly.
    */
   get setupViaSettings(): boolean {
-    return currentACPHostState().environment.assistantHost === "desktop";
+    return get(this.host.appState).environment.assistantHost === "desktop";
   }
 
   /**
@@ -114,7 +113,7 @@ export class VoiceInputStore {
     if (this.availability !== "available" || !SpeechRecorder.supported()) return;
     if (!this.ready) {
       if (this.setupViaSettings) {
-        rpc.openSettings("voice");
+        this.host.rpc.openSettings("voice");
       } else {
         await this.#startModelDownload();
       }
@@ -125,19 +124,19 @@ export class VoiceInputStore {
 
   /** Settings-page actions; each returns the fresh helper state. */
   async downloadModel(modelId?: string): Promise<void> {
-    this.#apply(await camberVoiceInputDownloadModel(modelId ? { modelId } : {}));
+    this.#apply(await this.host.api.camberVoiceInputDownloadModel(modelId ? { modelId } : {}));
   }
 
   async cancelDownload(modelId?: string): Promise<void> {
-    this.#apply(await camberVoiceInputCancelDownload(modelId ? { modelId } : {}));
+    this.#apply(await this.host.api.camberVoiceInputCancelDownload(modelId ? { modelId } : {}));
   }
 
   async deleteModel(modelId: string): Promise<void> {
-    this.#apply(await camberVoiceInputDeleteModel({ modelId }));
+    this.#apply(await this.host.api.camberVoiceInputDeleteModel({ modelId }));
   }
 
   async selectModel(modelId: string): Promise<void> {
-    this.#apply(await camberVoiceInputSetModel({ modelId }));
+    this.#apply(await this.host.api.camberVoiceInputSetModel({ modelId }));
   }
 
   cancelDictation(): void {
@@ -155,7 +154,7 @@ export class VoiceInputStore {
   }
 
   async transcribe(audioBase64: string, mimeType: string): Promise<string> {
-    const result = await camberVoiceInputTranscribe({ audio: audioBase64, mimeType });
+    const result = await this.host.api.camberVoiceInputTranscribe({ audio: audioBase64, mimeType });
     return result.text;
   }
 
@@ -213,7 +212,7 @@ export class VoiceInputStore {
     try {
       // Progress renders on the mic button and in the voice settings section,
       // so a started download needs no toast.
-      this.#apply(await camberVoiceInputDownloadModel({}));
+      this.#apply(await this.host.api.camberVoiceInputDownloadModel({}));
     } catch (error) {
       console.error("voice input: model download failed", error);
       this.#toast("Could not start the voice model download", InfoMessageType.error);
@@ -257,7 +256,7 @@ export class VoiceInputStore {
 
   #toast(message: string, type: InfoMessageType): void {
     try {
-      rpc.showInfoMessage(message, type);
+      this.host.rpc.showInfoMessage(message, type);
     } catch (error) {
       console.error("voice input: failed to show message", error);
     }
@@ -280,3 +279,15 @@ export class VoiceInputStore {
 }
 
 export const voiceInputStore = new VoiceInputStore();
+const voiceInputByAPI = new WeakMap<HostScope["api"], VoiceInputStore>([[api, voiceInputStore]]);
+
+export function getVoiceInputStore(
+  host: Pick<HostScope, "appState" | "rpc" | "api">,
+): VoiceInputStore {
+  let store = voiceInputByAPI.get(host.api);
+  if (!store) {
+    store = new VoiceInputStore(host);
+    voiceInputByAPI.set(host.api, store);
+  }
+  return store;
+}

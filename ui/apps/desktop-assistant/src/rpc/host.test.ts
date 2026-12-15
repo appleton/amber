@@ -385,46 +385,72 @@ it("shows each message once across duplicate delivery, a gap and late delivery t
   }
 });
 
-it("routes viewer imports through the window helper and keeps exports on the Mac", async () => {
-  const { DesktopHost, readTextFile, readVideoFile, openPathWithOpener } = await import("./host");
-  const host = new DesktopHost({ ...state, environment: { isRemote: true } }, vi.fn());
+it("routes viewer imports and drops to the selected helper and keeps exports on the Mac", async () => {
+  const { DesktopHost, connectRemoteHost } = await import("./host");
+  const local = new DesktopHost(state, vi.fn());
+  const open = vi.spyOn(local, "openExternalURL");
+  let channel!: (message: unknown) => void;
   invoke.mockImplementation(async (command, args) => {
+    if (command === "open_remote_session") return "/home/remote";
+    if (command === "close_remote_session" || command === "helper_jsonrpc_notification_batch_ack")
+      return;
+    if (command === ready) {
+      if (args.channel) channel = args.channel.onmessage;
+      return { endpoint: "1", capability: { storeId: "remote" } };
+    }
+    if (command === "take_dropped_file_contents")
+      return [{ name: "test.txt", mimeType: "text/plain", data: "aGk=" }];
     if (command === "save_remote_text_export") return "/client/export.txt";
     if (command === "helper_jsonrpc" && args.method === "camber/workspaceFiles/read")
       return { path: "/identical/file.txt", content: "server copy" };
     throw new Error("Unexpected native access");
   });
-  await host.handleHostRequest("ready", []);
-  expect(invoke).not.toHaveBeenCalled();
-  expect(await readTextFile("/identical/file.txt")).toEqual({
-    path: "/identical/file.txt",
-    contents: "server copy",
-  });
-  await readTextFile("/project/.config/nvim/init.lua", "/project");
-  await expect(readVideoFile("/identical/clip.mp4")).rejects.toThrow("unavailable");
-  const event = vi.fn();
-  window.addEventListener("camber:desktop-open-file-tab", event, { once: true });
-  await expect(openPathWithOpener("/identical/file.txt", "default")).rejects.toThrow("unavailable");
-  expect(event).not.toHaveBeenCalled();
-  await openPathWithOpener("/identical/file.txt", "poolside");
-  expect(event).toHaveBeenCalledOnce();
-  expect(await host.handleHostRequest("saveTextFile", [{ contents: "export" }])).toBe(
-    "/client/export.txt",
-  );
-  expect(invoke.mock.calls).toEqual([
-    [
-      "helper_jsonrpc",
-      { method: "camber/workspaceFiles/read", params: { root: "/identical", path: "file.txt" } },
-    ],
-    [
-      "helper_jsonrpc",
-      {
-        method: "camber/workspaceFiles/read",
-        params: { root: "/project", path: ".config/nvim/init.lua" },
-      },
-    ],
-    ["save_remote_text_export", { options: { contents: "export" } }],
-  ]);
+  const remote = await connectRemoteHost(local, "build");
+  try {
+    const remoteSession = invoke.mock.calls[0][1];
+    const call = remote.rpcHostRequestHandler;
+    await call("ready", []);
+    expect(await call("getFileContents", ["/identical/file.txt"])).toMatchObject({
+      content: "server copy",
+    });
+    await call("getFileContents", ["/project/.config/nvim/init.lua", "/project"]);
+    expect(invoke).toHaveBeenCalledWith("helper_jsonrpc", {
+      method: "camber/workspaceFiles/read",
+      params: { root: "/project", path: ".config/nvim/init.lua" },
+      remoteSession,
+    });
+    const event = vi.fn();
+    remote.webviewRpcListener.addEventListener("camber:desktop-open-file-tab", event);
+    await expect(call("openPathWithOpener", ["/identical/file.txt", "default"])).rejects.toThrow(
+      "unavailable",
+    );
+    expect(event).not.toHaveBeenCalled();
+    await call("openPathWithOpener", ["/identical/file.txt", "poolside"]);
+    expect(event).toHaveBeenCalledOnce();
+    expect(await call("saveTextFile", [{ contents: "export" }])).toBe("/client/export.txt");
+    expect(invoke).toHaveBeenCalledWith("save_remote_text_export", {
+      options: { contents: "export" },
+      remoteSession,
+    });
+    const dropped = vi.fn((event: Event) => event.preventDefault());
+    remote.webviewRpcListener.addEventListener("camber:desktop-client-files", dropped);
+    remote.dropFiles();
+    await vi.waitFor(() => expect(dropped).toHaveBeenCalledOnce());
+    expect(invoke).toHaveBeenCalledWith("take_dropped_file_contents", { remoteSession });
+    channel({
+      id: 1,
+      notifications: [{ method: "camber/mcpOAuthURL", params: { url: "https://example.invalid" } }],
+    });
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "helper_jsonrpc_notification_batch_ack",
+        expect.objectContaining({ applied: 1, remoteSession }),
+      ),
+    );
+    expect(open).not.toHaveBeenCalled();
+  } finally {
+    remote.dispose();
+  }
 });
 
 it("renegotiates when the very first channel bind fails after mounting", async () => {
@@ -443,22 +469,11 @@ it("renegotiates when the very first channel bind fails after mounting", async (
   window.dispatchEvent(new Event("pagehide"));
 });
 
-it("ignores OAuth URL notifications from a bound server", async () => {
-  const { DesktopHost } = await import("./host");
-  const host = new DesktopHost({ ...state, environment: { isRemote: true } }, vi.fn());
-  const open = vi.spyOn(host, "openExternalURL");
-  host.ready();
-  await host.handleHelperNotifications([
-    { method: "camber/mcpOAuthURL", params: { url: "https://example.invalid" } },
-  ]);
-  expect(open).not.toHaveBeenCalled();
-});
-
 it.each(["remote", "local"])(
   "keeps a progressing %s batch live and expires a stalled subscription independently",
   async (endpoint) => {
-    const { DesktopHost, createWebviewResponseSender, markHelperNotificationBridgeReady } =
-      await import("./host");
+    const { HelperBridge, createWebviewResponseSender } = await import("./helperBridge");
+    const remoteSession = endpoint === "remote" ? { id: "remote", paneId: "one" } : undefined;
     const { createHash, webcrypto } = await import("node:crypto");
     const { hydratePayload, sessionMethods } = await import(
       "../../../../packages/features/src/acp/owned/sessionTransport"
@@ -480,10 +495,9 @@ it.each(["remote", "local"])(
     });
     const readPayload = vi.fn<typeof sessionMethods.readPayload>(
       async (params) =>
-        (await host.handleHostRequest("jsonrpc", [
-          "camber/conversation/readPayload",
-          params,
-        ])) as Awaited<ReturnType<typeof sessionMethods.readPayload>>,
+        (await host.request("camber/conversation/readPayload", params)) as Awaited<
+          ReturnType<typeof sessionMethods.readPayload>
+        >,
     );
     const port = {
       storeId: "store",
@@ -493,8 +507,7 @@ it.each(["remote", "local"])(
     };
     const respond = createWebviewResponseSender();
     let hydrated: Promise<void> | undefined;
-    const host = new DesktopHost(
-      { ...state, environment: { isRemote: endpoint === "remote" } },
+    const host = new HelperBridge(
       ({ command, requestId, payload }) => {
         const { subscriptionId } = payload[0] as { subscriptionId: string };
         if (subscriptionId === "slow") {
@@ -504,12 +517,13 @@ it.each(["remote", "local"])(
           });
         }
       },
+      { remoteSession },
     );
     invoke.mockImplementation(async (command, args) => {
       if (command === ready) {
         // Both subscriptions arrive before native bind returns.
-        args?.channel.onmessage(batch(1, "slow"));
-        args?.channel.onmessage(batch(2, "stalled"));
+        args?.channel?.onmessage(batch(1, "slow"));
+        args?.channel?.onmessage(batch(2, "stalled"));
         return { endpoint, capability: { storeId: "store" } };
       }
       if (args?.method === "camber/conversation/readPayload") {
@@ -526,27 +540,280 @@ it.each(["remote", "local"])(
     vi.useFakeTimers();
     try {
       host.ready();
-      await markHelperNotificationBridgeReady();
+      await host.attach();
       await vi.advanceTimersByTimeAsync(16_000);
       const ack = "helper_jsonrpc_notification_batch_ack";
       expect(invoke.mock.calls.filter(([command]) => command === ack)).toHaveLength(0);
       // Native owns expiry and requests a reset for the stalled subscription.
-      const reset = host.handleHelperNotifications(
+      const reset = host.applyNotifications(
         [{ method: "camber/primary/resync", params: { subscriptionId: "stalled" } }],
         () => true,
       );
       await vi.advanceTimersByTimeAsync(0);
-      expect(invoke).toHaveBeenCalledWith(ack, { endpoint, id: 2, applied: 0 });
+      expect(invoke).toHaveBeenCalledWith(ack, {
+        endpoint,
+        ...(remoteSession && { remoteSession }),
+        id: 2,
+        applied: 0,
+      });
       expect(invoke.mock.calls.filter(([command]) => command === ack)).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(32_000);
       await reset;
       await hydrated;
       await vi.advanceTimersByTimeAsync(0);
       expect(readPayload.mock.calls.map(([p]) => p.offset)).toEqual([0, 262144, 524288]);
-      expect(invoke).toHaveBeenCalledWith(ack, { endpoint, id: 1, applied: 1 });
+      expect(invoke).toHaveBeenCalledWith(ack, {
+        endpoint,
+        ...(remoteSession && { remoteSession }),
+        id: 1,
+        applied: 1,
+      });
     } finally {
+      host.dispose();
       vi.useRealTimers();
       vi.unstubAllGlobals();
     }
   },
 );
+
+it("isolates local and remote helpers, including two sessions for the same remote host", async () => {
+  const {
+    DesktopHost,
+    connectRemoteHost,
+    createWebviewResponseSender,
+    markHelperNotificationBridgeReady,
+  } = await import("./host");
+  const respond = createWebviewResponseSender();
+  const localMessages = vi.fn(({ command, requestId }) => respond(command, { requestId }));
+  const local = new DesktopHost(state, localMessages);
+  const sessions: { id: string; paneId: string }[] = [];
+  const channels = new Map<string, (payload: unknown) => void>();
+  const generations = new Map<string, number>();
+  invoke.mockImplementation(async (command, args) => {
+    if (command === "open_remote_session") {
+      sessions.push(args);
+      return "/remote/home";
+    }
+    const key = args?.remoteSession?.paneId ?? "local";
+    if (command === ready) {
+      if (args?.channel) channels.set(key, args.channel.onmessage);
+      else generations.set(key, (generations.get(key) ?? 0) + 1);
+      return {
+        // Both remotes and the local helper can use the same endpoint ID.
+        endpoint: String(generations.get(key)),
+        capability: { storeId: key, protocolVersion: 2, mode: "owned" },
+      };
+    }
+    if (args?.method === "camber/workspaceFiles/watch") return { partial: false };
+    return {};
+  });
+  vi.useFakeTimers();
+  try {
+    local.ready();
+    await markHelperNotificationBridgeReady();
+    const first = await connectRemoteHost(local, "server");
+    const second = await connectRemoteHost(local, "server");
+    const [firstSession, secondSession] = sessions;
+    expect(firstSession.id).toBe(secondSession.id);
+    expect(firstSession.paneId).not.toBe(secondSession.paneId);
+    expect(first.homeDirectory).toBe("/remote/home");
+    expect(first.conversationCapability).toMatchObject({ storeId: firstSession.paneId });
+    expect(await local.getConversationCapability()).toMatchObject({ storeId: "local" });
+
+    const firstMessages: string[] = [];
+    const secondMessages: string[] = [];
+    for (const [connection, messages] of [
+      [first, firstMessages],
+      [second, secondMessages],
+    ] as const) {
+      connection.webviewRpcListener.addEventListener("message", (event) => {
+        const { command, requestId } = (event as MessageEvent).data;
+        messages.push(command);
+        connection.rpcWebViewResponseHandler(command, { requestId });
+      });
+      await connection.rpcHostRequestHandler("ready", []);
+    }
+    const firstChannel = channels.get(firstSession.paneId)!;
+    const secondChannel = channels.get(secondSession.paneId)!;
+    const localChannel = channels.get("local")!;
+    const batch = (id: number) => ({
+      id,
+      notifications: [
+        { method: "camber/conversation/didAppend", params: { subscriptionId: "shared" } },
+      ],
+    });
+
+    firstChannel(batch(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(firstMessages).toEqual(["conversationDidAppend"]);
+    expect(secondMessages).toEqual([]);
+    expect(localMessages).not.toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledWith("helper_jsonrpc_notification_batch_ack", {
+      id: 1,
+      applied: 1,
+      endpoint: "1",
+      remoteSession: firstSession,
+    });
+
+    await first.rpcHostRequestHandler("jsonrpcNotify", ["camber/fixture", { value: 1 }]);
+    expect(invoke).toHaveBeenCalledWith("helper_jsonrpc_notify", {
+      method: "camber/fixture",
+      params: { value: 1 },
+      remoteSession: firstSession,
+    });
+    await first.rpcHostRequestHandler("setWebviewFocus", [true]);
+    expect(firstMessages).toContain("setEditorFocused");
+    expect(localMessages).not.toHaveBeenCalled();
+
+    const firstFileEvents = vi.fn();
+    first.webviewRpcListener.addEventListener("camber:desktop-file-tree-changed", firstFileEvents);
+    const secondFileEvents = vi.fn();
+    second.webviewRpcListener.addEventListener(
+      "camber:desktop-file-tree-changed",
+      secondFileEvents,
+    );
+    const localFileEvents = vi.fn();
+    window.addEventListener("camber:desktop-file-tree-changed", localFileEvents, { once: true });
+    const release = first.composite.retain("/remote/home/project");
+    await vi.advanceTimersByTimeAsync(0);
+
+    firstChannel({ closed: true });
+    await expect(
+      first.rpcHostRequestHandler("jsonrpc", ["camber/conversation/sendBlocks", {}]),
+    ).rejects.toMatchObject({ message: "Conversation helper disconnected" });
+    await first.rpcHostRequestHandler("jsonrpc", [subscribe, {}]);
+    await second.rpcHostRequestHandler("jsonrpc", [subscribe, {}]);
+    await local.jsonrpc(subscribe, {});
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(invoke.mock.calls.filter(([, args]) => args?.method === subscribe)).toEqual([
+      [
+        "helper_jsonrpc",
+        { method: subscribe, params: {}, endpoint: "2", remoteSession: firstSession },
+      ],
+      [
+        "helper_jsonrpc",
+        { method: subscribe, params: {}, endpoint: "1", remoteSession: secondSession },
+      ],
+      ["helper_jsonrpc", { method: subscribe, params: {}, endpoint: "1" }],
+    ]);
+    expect(firstMessages).toEqual([
+      "conversationDidAppend",
+      "setEditorFocused",
+      "conversationDisconnected",
+      "conversationResyncRequired",
+    ]);
+    expect(firstFileEvents).toHaveBeenCalledOnce();
+    expect(
+      invoke.mock.calls.filter(([, args]) => args?.method === "camber/workspaceFiles/watch"),
+    ).toEqual(
+      Array.from({ length: 2 }, () => [
+        "helper_jsonrpc",
+        {
+          method: "camber/workspaceFiles/watch",
+          params: { root: "/remote/home/project" },
+          remoteSession: firstSession,
+        },
+      ]),
+    );
+    expect(secondFileEvents).not.toHaveBeenCalled();
+    expect(localFileEvents).not.toHaveBeenCalled();
+    window.removeEventListener("camber:desktop-file-tree-changed", localFileEvents);
+    expect(secondMessages).toEqual([]);
+    expect(localMessages).not.toHaveBeenCalled();
+
+    firstChannel(batch(2));
+    secondChannel(batch(3));
+    localChannel(batch(4));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(
+      invoke.mock.calls.filter(([command]) => command === "helper_jsonrpc_notification_batch_ack"),
+    ).toEqual([
+      [
+        "helper_jsonrpc_notification_batch_ack",
+        { id: 1, applied: 1, endpoint: "1", remoteSession: firstSession },
+      ],
+      [
+        "helper_jsonrpc_notification_batch_ack",
+        { id: 3, applied: 1, endpoint: "1", remoteSession: secondSession },
+      ],
+      ["helper_jsonrpc_notification_batch_ack", { id: 4, applied: 1, endpoint: "1" }],
+    ]);
+
+    const currentFirstChannel = channels.get(firstSession.paneId)!;
+    currentFirstChannel({ closed: true });
+    first.dispose();
+    first.dispose();
+    release();
+    currentFirstChannel(batch(5));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(generations.get(firstSession.paneId)).toBe(2);
+    expect(invoke.mock.calls.filter(([command]) => command === "close_remote_session")).toEqual([
+      ["close_remote_session", firstSession],
+    ]);
+    await expect(
+      first.rpcHostRequestHandler("jsonrpc", ["camber/acpNav/list", {}]),
+    ).rejects.toThrow("Conversation window has expired");
+    await expect(
+      second.rpcHostRequestHandler("jsonrpc", ["camber/acpNav/list", {}]),
+    ).resolves.toEqual({});
+  } finally {
+    window.dispatchEvent(new Event("pagehide"));
+    vi.useRealTimers();
+  }
+});
+
+it("closes a remote session if its channel cannot bind", async () => {
+  const { DesktopHost, connectRemoteHost } = await import("./host");
+  const local = new DesktopHost(state, vi.fn());
+  invoke
+    .mockResolvedValueOnce("/remote")
+    .mockResolvedValueOnce({ endpoint: "1", capability: { storeId: "store" } })
+    .mockRejectedValueOnce(new Error("Bind failed"))
+    .mockResolvedValueOnce(undefined);
+
+  await expect(connectRemoteHost(local, "server")).rejects.toMatchObject({
+    message: "Bind failed",
+  });
+  const remoteSession = invoke.mock.calls[0][1];
+  expect(invoke.mock.calls).toEqual([
+    ["open_remote_session", { id: "server", paneId: expect.any(String) }],
+    [ready, { remoteSession }],
+    [ready, { endpoint: "1", channel: expect.anything(), remoteSession }],
+    ["close_remote_session", remoteSession],
+  ]);
+});
+
+it("expires only the remote session when its conversation store changes", async () => {
+  const { DesktopHost, connectRemoteHost, markHelperNotificationBridgeReady } = await import(
+    "./host"
+  );
+  const local = new DesktopHost(state, vi.fn());
+  let remoteChannel!: (payload: unknown) => void;
+  let storeId = "original";
+  invoke.mockImplementation(async (command, args) => {
+    if (command === "open_remote_session") return "/remote";
+    if (command === ready) {
+      if (args?.remoteSession && args.channel) remoteChannel = args.channel.onmessage;
+      return { endpoint: "1", capability: { storeId: args?.remoteSession ? storeId : "local" } };
+    }
+  });
+
+  await markHelperNotificationBridgeReady();
+  const remote = await connectRemoteHost(local, "server");
+  try {
+    remoteChannel({ closed: true });
+    storeId = "replacement";
+    await expect(
+      remote.rpcHostRequestHandler("getConversationCapability", []),
+    ).rejects.toMatchObject({
+      message: "Conversation store changed",
+    });
+    expect(invoke).toHaveBeenCalledWith(
+      "close_remote_session",
+      invoke.mock.calls.find(([command]) => command === "open_remote_session")?.[1],
+    );
+    expect(await local.getConversationCapability()).toEqual({ storeId: "local" });
+  } finally {
+    window.dispatchEvent(new Event("pagehide"));
+  }
+});

@@ -52,12 +52,14 @@ export interface DesktopOpenConversationSearchEventDetail {
 }
 
 export interface DesktopOpenFileTabEventDetail {
+  hostId?: string;
   path?: string;
   line?: number;
   column?: number;
 }
 
 export interface DesktopOpenDiffTabEventDetail {
+  hostId?: string;
   /** Absolute path of the worktree to diff. */
   worktreePath?: string;
   /**

@@ -41,8 +41,6 @@ function fixture() {
     removeWorktree: vi.fn(),
     open: vi.fn(),
     transfer: vi.fn(),
-    signInAgent: vi.fn(),
-    openAgentSettings: vi.fn(),
     listAgents: vi.fn(),
     verifyAgent: vi.fn<(hostId: string, agentServer: string) => Promise<void>>(),
   };
@@ -135,7 +133,7 @@ it("keeps a failed verification retryable and verifies before transfer and open"
   expect(api.open).not.toHaveBeenCalled();
 
   const retry = send();
-  expect(model.submittingDrafts.get("draft")).toBe("verifyingAgent");
+  expect(model.submittingDrafts.get("draft")).toBe(prompt);
   expect(model.transferProgress.has("draft")).toBe(false);
   await expect(send()).rejects.toThrow("already being sent");
   expect(api.transfer).not.toHaveBeenCalled();

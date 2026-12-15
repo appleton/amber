@@ -310,12 +310,13 @@ pub async fn helper_jsonrpc(
     endpoint: Option<String>,
     method: String,
     params: Value,
+    remote_session: Option<crate::remote::RemoteSessionId>,
 ) -> Result<Value, HelperJsonRpcError> {
     if crate::remote::git_transfer::is_prepare_method(&method) {
         return Err(HelperJsonRpcError::method_not_found());
     }
-    if crate::remote::is_remote(window.label()) {
-        return crate::remote::request(&window, endpoint, method, params, false).await;
+    if let Some(session) = remote_session {
+        return crate::remote::request(&window, session, endpoint, method, params, false).await;
     }
     let state = app_handle.state::<HelperState>().inner().clone();
     let helper = state.helper_when_ready().await?;
@@ -383,12 +384,13 @@ pub async fn helper_jsonrpc_notify(
     window: Webview,
     method: String,
     params: Value,
+    remote_session: Option<crate::remote::RemoteSessionId>,
 ) -> Result<(), HelperJsonRpcError> {
     if crate::remote::git_transfer::is_prepare_method(&method) {
         return Err(HelperJsonRpcError::method_not_found());
     }
-    if crate::remote::is_remote(window.label()) {
-        return crate::remote::request(&window, None, method, params, true)
+    if let Some(session) = remote_session {
+        return crate::remote::request(&window, session, None, method, params, true)
             .await
             .map(|_| ());
     }
@@ -408,9 +410,10 @@ pub async fn helper_jsonrpc_notification_batch_ack(
     endpoint: Option<String>,
     id: u64,
     applied: Option<usize>,
+    remote_session: Option<crate::remote::RemoteSessionId>,
 ) -> Result<(), HelperJsonRpcError> {
-    if crate::remote::is_remote(window.label()) {
-        return crate::remote::ack(&window, endpoint, id, applied).await;
+    if let Some(session) = remote_session {
+        return crate::remote::ack(&window, session, endpoint, id, applied).await;
     }
     let state = app_handle.state::<HelperState>().inner().clone();
     if let Some(endpoint) = endpoint {
@@ -432,9 +435,10 @@ pub async fn helper_jsonrpc_notification_bridge_ready(
     endpoint: Option<String>,
     channel: Option<tauri::ipc::JavaScriptChannelId>,
     window: Webview,
+    remote_session: Option<crate::remote::RemoteSessionId>,
 ) -> Result<Value, HelperJsonRpcError> {
-    if crate::remote::is_remote(window.label()) {
-        return crate::remote::attach(window, endpoint, channel).await;
+    if let Some(session) = remote_session {
+        return crate::remote::attach(window, session, endpoint, channel).await;
     }
     let state = app_handle.state::<HelperState>().inner().clone();
     state.mark_notification_bridge_ready().await;

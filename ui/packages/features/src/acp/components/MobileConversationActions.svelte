@@ -11,9 +11,11 @@
   import { getACPProjectRepo } from "../features/ProjectRepository.svelte";
   import type { ACPSession } from "../features/Session.svelte";
   import { getACPWorktreeRepo } from "../features/WorktreeRepository";
-  import { rpc } from "../hostRpc";
   import { dedupeConversationSummaries, type ACPConversationSummary } from "../navTypes";
   import ConfirmationDialog from "./ui/ConfirmationDialog.svelte";
+  import { getHostScope } from "../hostScope";
+
+  const { rpc } = getHostScope();
 
   // Mobile counterpart of the desktop sidebar's registration for the composer's
   // /archive and /delete-worktree. The mobile conversation list is unmounted

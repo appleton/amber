@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { appState } from "../../hostAdapter";
-  import { rpc } from "../../hostRpc";
   import { acpWorkspaceFolders } from "../../workspaceScope";
   import AcpConnectorsView from "../ConnectorsView.svelte";
   import DesktopSettingsView from "../DesktopSettingsView.svelte";
   import IDESettingsMenu from "../sidebar/IDESettingsMenu.svelte";
   import IDESideBar from "../IDESideBar.svelte";
   import { IDE_SETTINGS_SECTIONS } from "../settings/settingsSections";
+  import { getHostScope } from "../../hostScope";
+
+  const { appState, rpc } = getHostScope();
 
   // Connectors is its own destination now, so it is not offered as a settings tab.
   const SETTINGS_SECTIONS = IDE_SETTINGS_SECTIONS.filter((section) => section !== "connectors");

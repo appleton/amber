@@ -13,6 +13,7 @@ import {
 export interface DesktopImageContextMenuState {
   currentOpenerId: string;
   fileOpeners: DesktopFileTreeContextMenuOpener[];
+  remote?: boolean;
   /** File-only actions are omitted for embedded or remote images. */
   hasPath?: boolean;
 }
@@ -57,7 +58,7 @@ export function buildDesktopImageContextMenuItems(
     ];
   }
 
-  const remote = get(appState).environment.isRemote;
+  const remote = state.remote ?? get(appState).environment.isRemote;
   const [openIn] = fileTreeSpecToGenericSpec([
     buildOpenInContextMenuSpec(remote ? [] : state.fileOpeners, state.currentOpenerId),
   ]);

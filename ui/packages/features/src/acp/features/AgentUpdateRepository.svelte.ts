@@ -1,4 +1,3 @@
-import { camberAcpNavInstallAgentServer } from "@camber/helperapi";
 import type { ACPAgentServerConfig, ACPAgentServers } from "@camber/rpc";
 import { createContext } from "svelte";
 import { get } from "svelte/store";
@@ -11,7 +10,7 @@ import { normalizeAgentServerName, resolveAgentServers } from "../agentServers";
 import { isOlderStableVersion, versionFromConfig } from "../agentVersions";
 import { extractErrorMessage } from "../errors";
 import type { AppStore } from "../hostAdapter";
-import { rpc } from "../hostRpc";
+import { getHostScope, type HostScope } from "../hostScope";
 import type { AcpAgentRegistryRepository } from "./AgentRegistryRepository.svelte";
 import type { PublicSessionRepository } from "./session/public";
 
@@ -37,22 +36,31 @@ export interface ACPAgentUpdateProgress {
 }
 
 export interface ACPAgentUpdateRepositoryOptions {
-  appState: AppStore;
+  appState?: AppStore;
   registryRepo: Pick<AcpAgentRegistryRepository, "agents">;
   sessionRepo: Pick<PublicSessionRepository, "agents" | "hasActiveConversationsForAgent">;
 }
 
 export class ACPAgentUpdateRepository {
+  private readonly api: HostScope["api"];
+  private readonly appState: AppStore;
+  private readonly rpc: HostScope["rpc"];
   updates = $state<ACPAgentUpdate[]>([]);
   busyAgentServer = $state<string | null>(null);
   stage = $state<ACPAgentUpdateStage | null>(null);
   error = $state<string | null>(null);
   private restartRetries = new Map<string, ACPAgentUpdate>();
 
-  constructor(private readonly options: ACPAgentUpdateRepositoryOptions) {}
+  constructor(private readonly options: ACPAgentUpdateRepositoryOptions) {
+    const scope = getHostScope();
+    this.api = scope.api;
+    this.appState =
+      scope.hostId === "local" ? (options.appState ?? scope.appState) : scope.appState;
+    this.rpc = scope.rpc;
+  }
 
   refresh(): ACPAgentUpdate[] {
-    const configured = get(this.options.appState).userSettings.acpAgentServers ?? {};
+    const configured = get(this.appState).userSettings.acpAgentServers ?? {};
     const resolved = resolveAgentServers(configured);
     const nextUpdates = this.options.registryRepo.agents.flatMap((agent) =>
       this.updateForAgent(agent, resolved),
@@ -147,7 +155,7 @@ export class ACPAgentUpdateRepository {
       }
       await this.install(update.agent, update.nextConfig);
       this.stage = "enabling";
-      const configured = get(this.options.appState).userSettings.acpAgentServers ?? {};
+      const configured = get(this.appState).userSettings.acpAgentServers ?? {};
       const resolved = resolveAgentServers(configured);
       const nextAgentServers = {
         ...configured,
@@ -159,8 +167,8 @@ export class ACPAgentUpdateRepository {
       };
 
       const snapshot = $state.snapshot(nextAgentServers) as ACPAgentServers;
-      await rpc.setACPAgentServers(snapshot);
-      this.options.appState.update((state) => ({
+      await this.rpc.setACPAgentServers(snapshot);
+      this.appState.update((state) => ({
         ...state,
         userSettings: {
           ...state.userSettings,
@@ -282,7 +290,7 @@ export class ACPAgentUpdateRepository {
 
     try {
       await Promise.all([
-        camberAcpNavInstallAgentServer({
+        this.api.camberAcpNavInstallAgentServer({
           agentServer: agent.id,
           config: $state.snapshot(config) as ACPAgentServerConfig,
         }),

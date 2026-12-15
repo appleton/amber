@@ -1,6 +1,6 @@
-import { camberGitStatus } from "@camber/helperapi";
+import { initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
-import { get } from "svelte/store";
+import { get, writable } from "svelte/store";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { appState } from "../../hostAdapter";
 import { initializeStatefulModule } from "../../hostRpc";
@@ -10,11 +10,6 @@ import Harness from "./DesktopSplitsPane.test.svelte";
 
 vi.mock("./ChatPane.svelte", async () => ({
   default: (await import("./DesktopSplitsPane.chat.mock.svelte")).default,
-}));
-
-vi.mock("@camber/helperapi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@camber/helperapi")>()),
-  camberGitStatus: vi.fn(),
 }));
 
 describe("DesktopSplitsPane subagent tabs", () => {
@@ -45,40 +40,56 @@ describe("DesktopSplitsPane subagent tabs", () => {
   beforeEach(() => {
     localStorage.clear();
     initializeStatefulModule(vi.fn().mockResolvedValue(undefined));
-    vi.mocked(camberGitStatus).mockResolvedValue({
-      isRepo: true,
-      branch: "main",
-      detached: false,
-      ahead: 0,
-      behind: 0,
-      staged: [],
-      unstaged: [],
-      untracked: [],
-      stashCount: 0,
-      additions: 0,
-      deletions: 0,
+    initializeHelperApi({
+      jsonrpcCall: vi.fn().mockResolvedValue({
+        isRepo: true,
+        branch: "main",
+        detached: false,
+        ahead: 0,
+        behind: 0,
+        staged: [],
+        unstaged: [],
+        untracked: [],
+        stashCount: 0,
+        additions: 0,
+        deletions: 0,
+      }),
+      jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
     });
   });
 
   it("opens remote Files at the bound working directory when session info reports root", async () => {
-    const previous = get(appState);
-    try {
-      appState.set({ ...previous, environment: { ...previous.environment, isRemote: true } });
-      const sender = vi.fn(async () => ({ entries: [], deferredDirectories: [], gitStatus: [] }));
-      initializeStatefulModule(sender);
-      const view = render(Harness, {
-        props: { events: [], splitsCache: new DesktopSplitsCache() },
-      });
-      await view.rerender({ showFiles: true });
-      await waitFor(() =>
-        expect(sender).toHaveBeenCalledWith(
-          "listDirectoryTree",
-          expect.arrayContaining(["/workspace"]),
-        ),
-      );
-    } finally {
-      appState.set(previous);
-    }
+    const local = get(appState);
+    const localSend = vi.fn().mockResolvedValue(undefined);
+    initializeStatefulModule(localSend);
+    const localCall = vi.fn().mockRejectedValue(new Error("Unexpected local helper call"));
+    initializeHelperApi({ jsonrpcCall: localCall, jsonrpcNotify: vi.fn() });
+    const remoteSend = vi.fn(async (method: string) => {
+      if (method === "listDirectoryTree") {
+        return { entries: [], deferredDirectories: [], gitStatus: [] };
+      }
+      if (method === "jsonrpc") return { isRepo: false, staged: [], unstaged: [], untracked: [] };
+      return {};
+    });
+    const state = writable({ ...local, environment: { ...local.environment, isRemote: true } });
+    const view = render(Harness, {
+      props: {
+        events: [],
+        splitsCache: new DesktopSplitsCache(),
+        remote: { state, send: remoteSend },
+      },
+    });
+
+    await view.rerender({ showFiles: true });
+    await waitFor(() =>
+      expect(remoteSend).toHaveBeenCalledWith("listDirectoryTree", ["/workspace", false]),
+    );
+    expect(localSend).not.toHaveBeenCalledWith("listDirectoryTree", expect.anything());
+    expect(remoteSend).toHaveBeenCalledWith("jsonrpc", [
+      "camber/git/status",
+      { path: "/workspace" },
+    ]);
+    expect(localCall).not.toHaveBeenCalledWith("camber/git/status", expect.anything());
   });
 
   it("keeps the standard chat tab label when a remote conversation title changes", async () => {

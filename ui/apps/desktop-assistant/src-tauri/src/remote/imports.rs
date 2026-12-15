@@ -7,8 +7,11 @@ use std::{
     io::Read,
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Instant,
 };
-use tauri::{DragDropEvent, Manager, Webview, WebviewEvent};
+use tauri::{DragDropEvent, Manager, Webview, WebviewWindow, WindowEvent};
+
+use super::RemoteSessionId;
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Serialize)]
@@ -19,12 +22,18 @@ pub struct ImportedFile {
     data: String,
 }
 
-pub(super) type DropSelection = Arc<Mutex<Vec<PathBuf>>>;
-pub(super) fn watch(window: &Webview, selection: DropSelection) {
-    window.on_webview_event(move |event| {
-        if let WebviewEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-            *selection.lock().unwrap() = paths.clone();
+pub(super) type DropSelection = Arc<Mutex<Option<(Instant, Vec<PathBuf>)>>>;
+
+pub(super) fn watch(window: &WebviewWindow, selection: DropSelection) {
+    // A top-level WebviewWindow receives drag and drop as a window event.
+    window.on_window_event(move |event| match event {
+        WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+            *selection.lock().unwrap() = Some((Instant::now(), paths.clone()));
         }
+        WindowEvent::DragDrop(DragDropEvent::Enter { .. }) => {
+            selection.lock().unwrap().take();
+        }
+        _ => {}
     });
 }
 
@@ -46,7 +55,7 @@ pub(crate) async fn has_paste_focus(view: &Webview) -> Result<bool, String> {
             let _ = tx.send(focused);
         })
         .map_err(|e| e.to_string())?;
-        rx.await.map_err(|_| "The remote pane closed".into())
+        rx.await.map_err(|_| "The window closed".into())
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -56,11 +65,15 @@ pub(crate) async fn has_paste_focus(view: &Webview) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub async fn read_clipboard_file_contents(window: Webview) -> Result<Vec<ImportedFile>, String> {
-    super::bound(&window)?;
+pub async fn read_clipboard_file_contents(
+    window: Webview,
+    remote_session: RemoteSessionId,
+) -> Result<Vec<ImportedFile>, String> {
+    super::require_session(&window, remote_session)?;
     if !has_paste_focus(&window).await? {
         return Err("Focus this window to paste files".into());
     }
+    super::require_session(&window, remote_session)?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         read(crate::file_tree_context_menu::clipboard_paths(&app)?)
@@ -69,10 +82,12 @@ pub async fn read_clipboard_file_contents(window: Webview) -> Result<Vec<Importe
     .map_err(|_| "File import interrupted")?
 }
 #[tauri::command]
-pub async fn take_dropped_file_contents(window: Webview) -> Result<Vec<ImportedFile>, String> {
-    let state = super::bound(&window)?;
-    let selection = state.lock().await.drops.clone();
-    let paths = std::mem::take(&mut *selection.lock().unwrap());
+pub async fn take_dropped_file_contents(
+    window: Webview,
+    remote_session: RemoteSessionId,
+) -> Result<Vec<ImportedFile>, String> {
+    super::require_main(&window)?;
+    let paths = window.state::<super::State>().take_drop(remote_session)?;
     tauri::async_runtime::spawn_blocking(move || read(paths))
         .await
         .map_err(|_| "File import interrupted")?
@@ -157,11 +172,12 @@ pub struct ProjectIconFile {
 pub async fn select_project_icon_file(
     window: Webview,
     project_path: Option<PathBuf>,
+    remote_session: Option<RemoteSessionId>,
 ) -> Result<Option<ProjectIconFile>, String> {
-    let remote = super::is_remote(window.label());
-    if remote {
-        super::bound(&window)?;
+    if let Some(session) = remote_session {
+        super::require_session(&window, session)?;
     }
+    let remote = remote_session.is_some();
     if crate::bundle_guard::bundle_replaced() {
         return Err("Restart Camber to open the file picker".into());
     }

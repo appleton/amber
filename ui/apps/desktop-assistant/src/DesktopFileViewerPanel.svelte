@@ -2,14 +2,17 @@
   import { isPreviewableImagePath, Tooltip } from "@camber/components/assistant-ui";
   import { FileCodeView, type GitGutterDecorations } from "@camber/components/file-diff";
   import Icon from "@camber/components/icon";
-  import { MarkdownBlock } from "@camber/components/markdown";
   import {
-    appState,
+    defaultMarkdownHostState,
+    MarkdownBlock,
+    type MarkdownHostAdapter,
+  } from "@camber/components/markdown";
+  import {
     IN_APP_FILE_OPENER_ID,
     buildDesktopImageContextMenuItems,
     DESKTOP_GIT_CHANGED_EVENT,
     DESKTOP_OPEN_DIFF_TAB_EVENT,
-    markdownHost,
+    getHostScope,
     parseGitGutterDecorations,
     performDesktopImageContextMenuAction,
     requestDesktopImageAttachment,
@@ -18,19 +21,12 @@
     type DesktopFileViewerPanelProps,
     type DesktopOpenDiffTabEventDetail,
   } from "@camber/features/acp";
-  import {
-    camberEditorAction,
-    camberEditorClose,
-    camberEditorNeovimStatus,
-    camberEditorOpen,
-    camberEditorWatch,
-    camberGitDiffFile,
-    camberGitStatus,
-    type GitStatusOutput,
-  } from "@camber/helperapi";
+  import type { GitStatusOutput } from "@camber/helperapi";
   import type { NeovimActionParams, NeovimSnapshot } from "@camber/helperapi/schemas";
   import { getUnknownErrorMessage } from "@camber/lib/errors";
+  import type { AttachedFile, ImageFileData } from "@camber/rpc";
   import { onMount, tick, untrack } from "svelte";
+  import { derived, get } from "svelte/store";
 
   import { confirmInactiveDesktopFileClose } from "./desktopFileClose";
   import {
@@ -70,6 +66,22 @@
     onNeovimExit,
     onFileContextChange,
   }: DesktopFileViewerPanelProps = $props();
+
+  const scope = getHostScope();
+  const { api, appState, hostId } = scope;
+  const isRemote = hostId !== "local" || get(appState).environment.isRemote === true;
+  // CompositeHost accepts an optional workspace root when resolving viewer paths.
+  const rpc: {
+    getFileContents(path: string, root?: string): Promise<AttachedFile | undefined>;
+    getImageFileData(path: string, root?: string): Promise<ImageFileData | undefined>;
+  } = scope.rpc;
+  const previewHost: MarkdownHostAdapter = {
+    state: derived(
+      appState,
+      ({ userSettings }) => ({ ...defaultMarkdownHostState, userSettings }),
+      defaultMarkdownHostState,
+    ),
+  };
 
   type LoadState = "idle" | "loading" | "ready" | "error";
   type ViewerMode = "text" | "markdown" | "image" | "video";
@@ -122,16 +134,17 @@
     if (!relative || relative === path) return undefined;
     return relative.replace(/\\/g, "/");
   });
-  const canReviewDiff = $derived(hasGitChanges && gitRelativePath !== undefined);
+  const canReviewDiff = $derived(!isRemote && hasGitChanges && gitRelativePath !== undefined);
   const loadingFile = $derived(
     loadState === "idle" ||
       loadState === "loading" ||
       (loadState === "ready" && viewerMode === "text" && !textRendered && !renderError),
   );
   const editing = $derived(
-    loadState === "ready" &&
+    !isRemote &&
+      loadState === "ready" &&
       viewerMode === "text" &&
-      (neovim !== undefined || (!$appState.environment.isRemote && !startingNeovim)),
+      (neovim !== undefined || !startingNeovim),
   );
   const externalEditor = $derived(
     neovim
@@ -163,6 +176,7 @@
   };
 
   onMount(() => {
+    if (isRemote) return;
     const onSettingsChanged = (event: Event) => {
       applyDesktopSettings((event as CustomEvent<DesktopSettings>).detail);
     };
@@ -202,7 +216,16 @@
   });
 
   $effect(() => {
+    const root = cwd?.trim();
+    if (root) return scope.retainWorkspace?.(root);
+  });
+
+  $effect(() => {
     const session = editSession;
+    if (isRemote) {
+      session.confirmClose = async () => true;
+      return;
+    }
     const target = path;
     const setDirty = untrack(() => onDirtyChange);
     session.confirmClose = confirmClose;
@@ -213,12 +236,14 @@
         target,
         session,
         setDirty,
+        api,
       );
     };
   });
 
   $effect(() => {
     if (
+      isRemote ||
       !editorSettingsLoaded ||
       loadState !== "ready" ||
       viewerMode === "image" ||
@@ -277,14 +302,17 @@
     gitDecorations = emptyGitDecorations();
     hasGitChanges = false;
     onFileContextChange?.({ path: nextPath });
-    editorSettings ??= getDesktopSettings()
-      .then(applyDesktopSettings)
-      .catch((error) => console.debug("Unable to load desktop editor settings", error))
-      .finally(() => (editorSettingsLoaded = true));
+    if (!isRemote) {
+      editorSettings ??= getDesktopSettings()
+        .then(applyDesktopSettings)
+        .catch((error) => console.debug("Unable to load desktop editor settings", error))
+        .finally(() => (editorSettingsLoaded = true));
+    }
 
     try {
       const videoType = videoMimeType(nextPath);
       if (videoType) {
+        if (isRemote) throw new Error("Video preview is unavailable on remote hosts.");
         const bytes = await readVideoFile(nextPath);
         if (version !== loadVersion) return;
         codeContent = "";
@@ -296,7 +324,9 @@
       }
 
       if (isPreviewableImagePath(nextPath)) {
-        const image = await getImageFileData(nextPath, root);
+        const image = await (isRemote
+          ? rpc.getImageFileData(nextPath, root)
+          : getImageFileData(nextPath, root));
         if (version !== loadVersion) return;
         if (!image) throw new Error("Image files of this type cannot be opened in Amber.");
 
@@ -307,22 +337,31 @@
         return;
       }
 
-      const session = editSession;
-      await session.pendingSave;
-      const [file] = await Promise.all([readTextFile(nextPath, root), editorSettings]);
+      const session = isRemote ? undefined : editSession;
+      let contents: string;
+      if (isRemote) {
+        const file = await rpc.getFileContents(nextPath, root);
+        if (file?.content === undefined) throw new Error("Unable to open file.");
+        contents = file.content;
+      } else {
+        await session?.pendingSave;
+        if (version !== loadVersion) return;
+        const [file] = await Promise.all([readTextFile(nextPath, root), editorSettings]);
+        contents = file.contents;
+      }
       if (version !== loadVersion) return;
 
-      onFileContextChange?.({ path: nextPath, content: file.contents });
+      onFileContextChange?.({ path: nextPath, content: contents });
       imageSrc = "";
-      savedContent = session.draft?.original ?? file.contents;
-      codeContent = session.draft?.contents ?? file.contents;
-      dirty = session.draft !== undefined;
-      viewerMode = $appState.environment.isRemote && isMarkdownPath(nextPath) ? "markdown" : "text";
+      savedContent = session?.draft?.original ?? contents;
+      codeContent = session?.draft?.contents ?? contents;
+      dirty = session?.draft !== undefined;
+      viewerMode = isRemote && isMarkdownPath(nextPath) ? "markdown" : "text";
 
       // Pick the backend before showing the buffer. The very first Neovim
       // snapshot has the cursor and gutter options for the requested line.
       const requestedLine = line;
-      if ((useNeovim && !dirty) || (dirty && session.neovimID)) {
+      if (session && ((useNeovim && !dirty) || (dirty && session.neovimID))) {
         await startNeovim(true);
         if (version !== loadVersion) return;
       }
@@ -351,6 +390,7 @@
   }
 
   function startNeovim(initial = false): Promise<void> | undefined {
+    if (isRemote) return;
     const session = editSession;
     if (session.closingWindow) return;
     if (session.pendingBackend) return session.pendingBackend;
@@ -370,20 +410,20 @@
       let id = session.neovimID;
       let state: NeovimSnapshot | undefined;
       if (id) {
-        ({ state } = await camberEditorWatch({ id, revision: 0, textVersion: 0 }));
+        ({ state } = await api.camberEditorWatch({ id, revision: 0, textVersion: 0 }));
       } else {
-        const { available } = await camberEditorNeovimStatus({}).catch(() => ({
+        const { available } = await api.camberEditorNeovimStatus({}).catch(() => ({
           available: false,
         }));
         if (!available || version !== loadVersion || !useNeovim || session.closingWindow) return;
-        const opened = await camberEditorOpen({
+        const opened = await api.camberEditorOpen({
           path: target,
           root,
           line: line ? Math.max(1, Math.round(line)) : undefined,
         });
         id = opened.id;
         if (version !== loadVersion || !useNeovim || session.closingWindow) {
-          await camberEditorClose({ id });
+          await api.camberEditorClose({ id });
           return;
         }
         session.neovimID = id;
@@ -391,7 +431,7 @@
           if (session.neovimID !== opened.id) return;
           delete session.neovimID;
           delete session.closeBackend;
-          await camberEditorClose({ id: opened.id }).catch(() => {});
+          await api.camberEditorClose({ id: opened.id }).catch(() => {});
         };
         state = opened.state;
       }
@@ -419,18 +459,13 @@
     codeContent = neovimContents;
     neovim = undefined;
     attemptedNeovimVersion = 0;
-    if ($appState.environment.isRemote && isMarkdownPath(path)) {
-      textRendered = false;
-      renderError = "";
-      viewerMode = "markdown";
-    }
   }
 
   async function watchNeovim(id: string, version: number) {
     let failures = 0;
     while (version === loadVersion && editSession.neovimID === id && neovim) {
       try {
-        const { state } = await camberEditorWatch({
+        const { state } = await api.camberEditorWatch({
           id,
           revision: neovim.revision,
           textVersion: neovim.textVersion,
@@ -500,7 +535,7 @@
     const id = session.neovimID;
     if (!id) return Promise.resolve();
     const pending = (session.pendingInput ?? Promise.resolve()).then(async () => {
-      if (session.neovimID === id) await camberEditorAction({ id, ...action });
+      if (session.neovimID === id) await api.camberEditorAction({ id, ...action });
     });
     session.pendingInput = pending.catch(() => {});
     return pending;
@@ -527,7 +562,7 @@
       await editSession.pendingSave;
       if (neovim && editSession.neovimID) {
         await editSession.pendingInput;
-        const { state } = await camberEditorWatch({
+        const { state } = await api.camberEditorWatch({
           id: editSession.neovimID,
           revision: 0,
           textVersion: neovim.textVersion,
@@ -546,6 +581,7 @@
   }
 
   function saveFile(): Promise<boolean> {
+    if (isRemote) return Promise.resolve(false);
     const session = editSession;
     if (session.pendingSave) return session.pendingSave;
     if (session.neovimID && neovim) {
@@ -568,7 +604,7 @@
     const version = loadVersion;
     try {
       await sendNeovimAction({ action: "save" });
-      const { state } = await camberEditorWatch({ id, revision: 0, textVersion: 0 });
+      const { state } = await api.camberEditorWatch({ id, revision: 0, textVersion: 0 });
       if (version === loadVersion && state && editSession.neovimID === id) applyNeovimState(state);
       return state !== undefined && !state.modified && !state.error;
     } catch (error) {
@@ -629,7 +665,7 @@
 
     let status: GitStatusOutput;
     try {
-      status = await camberGitStatus({ path: worktree });
+      status = await api.camberGitStatus({ path: worktree });
     } catch {
       if (token !== gitDecorationsToken || path !== currentPath) return;
       gitDecorations = emptyGitDecorations();
@@ -655,7 +691,7 @@
     }
 
     try {
-      const diff = await camberGitDiffFile({
+      const diff = await api.camberGitDiffFile({
         path: worktree,
         file: relative,
         head: !isUntracked,
@@ -680,6 +716,7 @@
   }
 
   async function openInExternalEditor() {
+    if (isRemote) return;
     externalOpenError = "";
     try {
       await openPathWithOpener(path, "default");
@@ -689,6 +726,7 @@
   }
 
   async function openImageContextMenu(event: MouseEvent): Promise<void> {
+    if (isRemote) return;
     event.preventDefault();
     const action = await showDesktopContextMenu(
       buildDesktopImageContextMenuItems({
@@ -811,33 +849,29 @@
       <Icon type="file" name={path} fallback="file" size={16} aria-hidden="true" />
       <span>{displayPath}</span>
     </div>
-    <Tooltip text="Review Diff" placement="bottom" gutter={6} openDelay={300}>
-      <button
-        type="button"
-        class="desktop-file-viewer-action"
-        disabled={!canReviewDiff}
-        aria-label="Review diff for {displayPath}"
-        onclick={openReviewDiff}
-      >
-        <Icon name="diff" size={14} aria-hidden="true" />
-      </button>
-    </Tooltip>
-    <Tooltip
-      class={$appState.environment.isRemote ? "hidden!" : undefined}
-      text="Open in external editor"
-      placement="bottom"
-      gutter={6}
-      openDelay={300}
-    >
-      <button
-        type="button"
-        class="desktop-file-viewer-action"
-        aria-label="Open in external editor"
-        onclick={() => void openInExternalEditor()}
-      >
-        <Icon name="arrow-up-right" size={14} aria-hidden="true" />
-      </button>
-    </Tooltip>
+    {#if !isRemote}
+      <Tooltip text="Review Diff" placement="bottom" gutter={6} openDelay={300}>
+        <button
+          type="button"
+          class="desktop-file-viewer-action"
+          disabled={!canReviewDiff}
+          aria-label="Review diff for {displayPath}"
+          onclick={openReviewDiff}
+        >
+          <Icon name="diff" size={14} aria-hidden="true" />
+        </button>
+      </Tooltip>
+      <Tooltip text="Open in external editor" placement="bottom" gutter={6} openDelay={300}>
+        <button
+          type="button"
+          class="desktop-file-viewer-action"
+          aria-label="Open in external editor"
+          onclick={() => void openInExternalEditor()}
+        >
+          <Icon name="arrow-up-right" size={14} aria-hidden="true" />
+        </button>
+      </Tooltip>
+    {/if}
   </div>
 
   <div class="desktop-file-viewer-body" aria-busy={loadingFile}>
@@ -854,7 +888,7 @@
             textRendered = !error;
             renderError = error?.message ?? "";
           }}
-          onContentChange={neovim ? undefined : updateDraft}
+          onContentChange={isRemote || neovim ? undefined : updateDraft}
           onEditorError={(error) => (editError = getUnknownErrorMessage(error))}
           wrap={wordWrapForPath(path)}
           fontFamily={codeFontFamily}
@@ -864,7 +898,11 @@
       </div>
     {:else if loadState === "ready" && viewerMode === "image"}
       <div class="desktop-file-viewer-media-frame">
-        <img src={imageSrc} alt={displayPath} oncontextmenu={openImageContextMenu} />
+        <img
+          src={imageSrc}
+          alt={displayPath}
+          oncontextmenu={isRemote ? undefined : openImageContextMenu}
+        />
       </div>
     {:else if loadState === "ready" && viewerMode === "video"}
       <div class="desktop-file-viewer-media-frame">
@@ -885,7 +923,7 @@
       </div>
     {:else if loadState === "ready" && viewerMode === "markdown"}
       <div class="desktop-file-viewer-markdown-frame">
-        <MarkdownBlock content={codeContent} host={markdownHost} />
+        <MarkdownBlock content={codeContent} host={previewHost} />
       </div>
     {/if}
     {#if loadingFile}

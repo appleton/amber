@@ -2,11 +2,12 @@
   import type { ContentBlock, ResourceLink, EmbeddedResource } from "@agentclientprotocol/sdk";
   import Icon from "@camber/components/icon";
   import { slide } from "svelte/transition";
-  import { appState } from "../../hostAdapter";
-  import { rpc } from "../../hostRpc";
   import { getDirname, getFilenameFromPath, removeRootPathFromFilename } from "../../shared/paths";
   import FileSelection from "../../prompt/menus/context/FileSelection.svelte";
   import { partition } from "lodash";
+  import { getHostScope } from "../../hostScope";
+
+  const { appState, rpc } = getHostScope();
 
   interface Props {
     blocks: ContentBlock[];

@@ -1,19 +1,12 @@
-import {
-  camberMcpServersAuthenticate,
-  camberMcpServersDelete,
-  camberMcpServersList,
-  camberMcpServersSetEnabled,
-  camberMcpServersSignOut,
-  camberMcpServersTestConfig,
-  camberMcpServersTestConnection,
-  camberMcpServersUpsert,
-} from "@camber/helperapi";
 import type { MCPServerEntry, MCPServersTestConnectionOutput } from "@camber/helperapi/schemas";
 import { extractErrorMessage, isMethodNotFoundError } from "../errors";
+import { getHostScope, type HostScope } from "../hostScope";
 
 export type { MCPServerEntry };
 
 export class UserMCPServersRepository {
+  constructor(private readonly api = getHostScope().api) {}
+
   private readonly changeListeners = new Set<() => void>();
   private readonly enabledSaveQueues = new Map<string, Promise<void>>();
   private readonly enabledSaveTokens = new Map<string, number>();
@@ -39,7 +32,7 @@ export class UserMCPServersRepository {
     this.isLoading = true;
     this.error = null;
     try {
-      const result = await camberMcpServersList({});
+      const result = await this.api.camberMcpServersList({});
       this.isSupported = true;
       const servers = result.servers ?? [];
       const nextOAuthState = { ...this.oauthState };
@@ -66,7 +59,7 @@ export class UserMCPServersRepository {
     this.isSaving = true;
     this.error = null;
     try {
-      await camberMcpServersUpsert({ server: entry });
+      await this.api.camberMcpServersUpsert({ server: entry });
       await this.load();
       this.notifyChanged();
     } catch (e) {
@@ -81,7 +74,7 @@ export class UserMCPServersRepository {
     this.isSaving = true;
     this.error = null;
     try {
-      await camberMcpServersDelete({ name });
+      await this.api.camberMcpServersDelete({ name });
       this.servers = this.servers.filter((s) => s.name !== name);
       const next = { ...this.testResults };
       delete next[name];
@@ -104,7 +97,7 @@ export class UserMCPServersRepository {
     this.enabledSaveTokens.set(name, token);
     this.servers = this.servers.map((s) => (s.name === name ? { ...s, enabled } : s));
     const operation = (this.enabledSaveQueues.get(name) ?? Promise.resolve()).then(async () => {
-      await camberMcpServersSetEnabled({ name, enabled });
+      await this.api.camberMcpServersSetEnabled({ name, enabled });
       this.persistedEnabled.set(name, enabled);
       this.notifyChanged();
     });
@@ -138,7 +131,7 @@ export class UserMCPServersRepository {
     this.isAuthenticating = name;
     this.error = null;
     try {
-      await camberMcpServersAuthenticate({ name });
+      await this.api.camberMcpServersAuthenticate({ name });
       this.oauthState = { ...this.oauthState, [name]: true };
       this.notifyChanged();
     } catch (e) {
@@ -159,7 +152,7 @@ export class UserMCPServersRepository {
     this.isSaving = true;
     this.error = null;
     try {
-      await camberMcpServersSignOut({ name });
+      await this.api.camberMcpServersSignOut({ name });
       this.oauthState = { ...this.oauthState, [name]: false };
       this.notifyChanged();
     } catch (e) {
@@ -172,7 +165,7 @@ export class UserMCPServersRepository {
 
   // Probe an unsaved config so the UI can validate a connector before adding.
   async testConfig(entry: MCPServerEntry): Promise<MCPServersTestConnectionOutput> {
-    return await camberMcpServersTestConfig({ server: entry });
+    return await this.api.camberMcpServersTestConfig({ server: entry });
   }
 
   // Record a probe result (e.g. from the add flow) so a freshly added connector
@@ -185,7 +178,7 @@ export class UserMCPServersRepository {
     this.isTesting = name;
     this.error = null;
     try {
-      const result = await camberMcpServersTestConnection({ name });
+      const result = await this.api.camberMcpServersTestConnection({ name });
       this.testResults = { ...this.testResults, [name]: result };
     } catch (e) {
       this.testResults = {
@@ -224,11 +217,15 @@ export class UserMCPServersRepository {
   }
 }
 
-let singleton: UserMCPServersRepository | null = null;
+const repositories = new WeakMap<HostScope["api"], UserMCPServersRepository>();
 
-// The user's custom MCP servers are a single global list (not per-session), so a
-// module singleton is the source of truth. Components read it via this getter
-// instead of constructing it or prop-drilling it (see the acp/* lint rules).
+// Each host shares one list of custom MCP servers across its sessions.
 export function getUserMCPServersRepo(): UserMCPServersRepository {
-  return (singleton ??= new UserMCPServersRepository());
+  const { api } = getHostScope();
+  let repository = repositories.get(api);
+  if (!repository) {
+    repository = new UserMCPServersRepository(api);
+    repositories.set(api, repository);
+  }
+  return repository;
 }

@@ -123,11 +123,4 @@
   .desktop-settings-pane[data-overflow-bottom="true"] {
     --desktop-settings-overflow-mask-bottom: transparent;
   }
-
-  /* The child webview supplies this same scrolling surface inside these bounds. */
-  .desktop-settings-pane:has(> :global([data-remote-conversation-pane])) {
-    padding-inline: 0;
-    overflow: hidden;
-    scrollbar-gutter: auto;
-  }
 </style>

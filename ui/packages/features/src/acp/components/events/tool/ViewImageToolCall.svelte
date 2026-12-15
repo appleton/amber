@@ -2,14 +2,15 @@
   import { imageFilePathFromUri } from "@camber/components/assistant-ui";
   import Icon from "@camber/components/icon";
   import Tooltip from "../../ui/Tooltip.svelte";
-  import { rpc } from "../../../hostRpc";
   import ToolFooter from "../../shared/ToolFooter.svelte";
   import ToolRoot from "../../shared/ToolRoot.svelte";
-  import { appState } from "../../../hostAdapter";
   import { getReadableFileInfo } from "../../../shared/paths";
   import type { ToolCall } from "../../../types";
   import { getViewImagePreview } from "./viewImageTool";
   import type { WorkspaceFolder } from "@camber/rpc";
+  import { getHostScope } from "../../../hostScope";
+
+  const { appState, rpc } = getHostScope();
 
   interface Props {
     event: ToolCall;

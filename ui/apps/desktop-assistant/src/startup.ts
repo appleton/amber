@@ -1,9 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { mount, unmount } from "svelte";
 import "./app.css";
 import DesktopStartupFrame, { type StartupIssue } from "./DesktopStartupFrame.svelte";
-import { isRemoteWebview } from "./remote/binding";
 import {
   completeStartupDiagnostics,
   initStartupDiagnostics,
@@ -235,15 +233,6 @@ function armWatchdog(delayMs: number = STARTUP_WATCHDOG_MS): void {
 
 function showIssue(issue: StartupIssue): void {
   issueShowing = true;
-  const preparingCatalog = document.documentElement.hasAttribute("data-preparing-agent-catalog");
-  if ((preparingCatalog || !appHasMounted()) && isRemoteWebview(getCurrentWebview().label)) {
-    const error =
-      issue.message ||
-      (preparingCatalog
-        ? "Could not load agent settings."
-        : "The remote conversation could not start.");
-    void invoke("ack_remote_workspace_target", { error }).catch(() => {});
-  }
   startupFrame.showIssue(issue);
 }
 

@@ -1,19 +1,7 @@
-import {
-  camberAcpNavGetProjectSettings,
-  camberAcpNavList,
-  camberAcpNavListProjectIcons,
-  camberAcpNavRemoveProject,
-  camberAcpNavRenameProject,
-  camberAcpNavReorderProjects,
-  camberAcpNavReorderWorktrees,
-  camberAcpNavSetProjectCollapsed,
-  camberAcpNavSetProjectIcon,
-  camberAcpNavSetProjectSettings,
-  camberAcpNavUpsertProject,
-} from "@camber/helperapi";
 import { fromPromise, success, waiting, type AsyncState } from "@camber/lib/async-state";
 import { createContext } from "svelte";
 import { normalizeACPError, type ACPRequestError } from "../errors";
+import { getHostScope } from "../hostScope";
 import {
   ACP_DESKTOP_PROJECTS_EVENT,
   ACP_WORKTREE_RENAMED_EVENT,
@@ -31,6 +19,8 @@ interface ACPRefreshOptions {
 export type ACPProjectRepository = NoSetters<ACPProjectRepositoryWriter>;
 
 export class ACPProjectRepositoryWriter {
+  private readonly api = getHostScope().api;
+
   // Transient worktree state is kept entirely in memory: the backend never
   // returns `busy`, so any UI state we want to show is layered on top of the
   // server snapshot in mergeTransientWorktrees(). We cache the latest
@@ -70,10 +60,14 @@ export class ACPProjectRepositoryWriter {
         : [],
   );
 
+  readNavState() {
+    return this.api.camberAcpNavList({});
+  }
+
   async refresh({ showLoading = true }: ACPRefreshOptions = {}): Promise<void> {
     const result = await fromPromise(
       async () => {
-        const state = await camberAcpNavList({});
+        const state = await this.readNavState();
         return state.projects ?? [];
       },
       (state) => {
@@ -99,7 +93,7 @@ export class ACPProjectRepositoryWriter {
     parentPath?: string;
   }): Promise<void> {
     if (!project.path) return;
-    await camberAcpNavUpsertProject({
+    await this.api.camberAcpNavUpsertProject({
       path: project.path,
       name: project.name,
       isWorktree: project.isWorktree ?? false,
@@ -109,7 +103,7 @@ export class ACPProjectRepositoryWriter {
   }
 
   async removeProject(path: string): Promise<void> {
-    this.applyProjects((await camberAcpNavRemoveProject({ path })).projects ?? []);
+    this.applyProjects((await this.api.camberAcpNavRemoveProject({ path })).projects ?? []);
   }
 
   async renameProject(path: string, name: string): Promise<void> {
@@ -125,34 +119,44 @@ export class ACPProjectRepositoryWriter {
         this.reapplyOverlays();
       });
     }
-    this.applyProjects((await camberAcpNavRenameProject({ path, name: trimmed })).projects ?? []);
+    this.applyProjects(
+      (await this.api.camberAcpNavRenameProject({ path, name: trimmed })).projects ?? [],
+    );
   }
 
   async setProjectCollapsed(path: string, collapsed: boolean): Promise<void> {
     if (!path) return;
-    this.applyProjects((await camberAcpNavSetProjectCollapsed({ path, collapsed })).projects ?? []);
+    this.applyProjects(
+      (await this.api.camberAcpNavSetProjectCollapsed({ path, collapsed })).projects ?? [],
+    );
   }
 
   async reorderProjects(paths: string[]): Promise<void> {
-    this.applyProjects((await camberAcpNavReorderProjects({ paths })).projects ?? []);
+    this.applyProjects((await this.api.camberAcpNavReorderProjects({ paths })).projects ?? []);
   }
 
   async reorderWorktrees(parentPath: string, paths: string[]): Promise<void> {
     if (!parentPath) return;
-    this.applyProjects((await camberAcpNavReorderWorktrees({ parentPath, paths })).projects ?? []);
+    this.applyProjects(
+      (await this.api.camberAcpNavReorderWorktrees({ parentPath, paths })).projects ?? [],
+    );
   }
 
   async getProjectSettings(path: string): Promise<ACPNavProjectSettings | undefined> {
     if (!path) return undefined;
-    return (await camberAcpNavGetProjectSettings({ path })).settings;
+    return (await this.api.camberAcpNavGetProjectSettings({ path })).settings;
   }
 
   async listProjectIcons(path: string) {
-    return camberAcpNavListProjectIcons({ path });
+    return this.api.camberAcpNavListProjectIcons({ path });
   }
 
   async setProjectIcon(path: string, iconPath: string, iconData?: string): Promise<void> {
-    const { icon, iconRevision } = await camberAcpNavSetProjectIcon({ path, iconPath, iconData });
+    const { icon, iconRevision } = await this.api.camberAcpNavSetProjectIcon({
+      path,
+      iconPath,
+      iconData,
+    });
     this.applyProjects(
       this.serverProjects.map((project) =>
         project.path === path ? { ...project, icon, iconRevision } : project,
@@ -165,7 +169,7 @@ export class ACPProjectRepositoryWriter {
   ): Promise<ACPNavProjectSettings | undefined> {
     if (!settings.path) return undefined;
     const updated = (
-      await camberAcpNavSetProjectSettings({
+      await this.api.camberAcpNavSetProjectSettings({
         path: settings.path,
         setupScript: settings.setupScript,
         teardownScript: settings.teardownScript,
@@ -251,7 +255,7 @@ export class ACPProjectRepositoryWriter {
       return;
     }
     try {
-      const result = await camberAcpNavRenameProject({ path, name });
+      const result = await this.api.camberAcpNavRenameProject({ path, name });
       finish();
       this.applyProjects(result.projects ?? []);
       waiter?.resolve();

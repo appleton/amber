@@ -9,6 +9,9 @@
   import { enqueueSettledFit } from "./terminalFitQueue";
   import { installTerminalLinks } from "./terminalLinks";
   import "@xterm/xterm/css/xterm.css";
+  import { getHostScope } from "../hostScope";
+
+  const { rpc } = getHostScope();
 
   interface Props {
     terminalId?: string | null;
@@ -189,7 +192,7 @@
     });
     const nextFit = new FitAddon();
     nextTerm.loadAddon(nextFit);
-    installTerminalLinks(nextTerm);
+    installTerminalLinks(nextTerm, (url) => void rpc.openExternalURL(url));
     nextTerm.attachCustomKeyEventHandler((event) => {
       if (readOnly) return true;
       const textNavigationInput = isMac() ? macTerminalTextNavigationInput(event) : undefined;

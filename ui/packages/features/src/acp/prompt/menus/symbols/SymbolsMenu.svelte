@@ -4,7 +4,9 @@
   import * as Prompt from "@camber/components/prompt";
   import { getContextRepoContext } from "../../../../context";
   import { getFilenameFromPath } from "../../../shared/paths";
-  import { rpc } from "../../../hostRpc";
+  import { getHostScope } from "../../../hostScope";
+
+  const { rpc } = getHostScope();
 
   let search = $state("");
 

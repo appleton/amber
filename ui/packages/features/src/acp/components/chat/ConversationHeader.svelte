@@ -7,12 +7,15 @@
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
   import AcpKebabMenu from "../KebabMenu.svelte";
   import DropdownItem from "../ui/DropdownItem.svelte";
-  import { appState } from "../../hostAdapter";
   import DesktopOpenTargetControl from "./DesktopOpenTargetControl.svelte";
   import { withShortcut } from "../../../keybindings";
   import { agentName as configuredAgentName } from "./menus/config/agentConfig";
   import { supportsNativeMenus } from "./desktopContextMenu";
   import { presentNativeMenu, type MenuSpecItem } from "../ui/menuSpec";
+  import { getHostScope } from "../../hostScope";
+
+  const host = getHostScope();
+  const { appState } = host;
 
   interface Props {
     showSidebarActions?: boolean;
@@ -121,11 +124,15 @@
     const rect = kebabTriggerButton.getBoundingClientRect();
     kebabMenuOpen = true;
     try {
-      const id = await presentNativeMenu(kebabMenuItems, {
-        x: rect.right,
-        y: rect.bottom + 4,
-        align: "end",
-      });
+      const id = await presentNativeMenu(
+        kebabMenuItems,
+        {
+          x: rect.right,
+          y: rect.bottom + 4,
+          align: "end",
+        },
+        { host },
+      );
       kebabMenuActions.find((action) => action.id === id)?.onSelect();
     } finally {
       kebabMenuOpen = false;

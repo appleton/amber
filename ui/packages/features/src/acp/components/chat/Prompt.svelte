@@ -19,7 +19,7 @@
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
   import { getACPConversationRepo } from "../../features/ConversationRepository.svelte";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
-  import { appState, resolveSessionCwd } from "../../hostAdapter";
+  import { resolveSessionCwd } from "../../hostAdapter";
   import { DEFAULT_AGENT_SERVER } from "../../agentServers";
   import { enableClaudeSessionFeatures } from "../../claudePromptSuggestions";
   import { agentName as getAgentName, isClaudeAgent } from "./menus/config/agentConfig";
@@ -53,13 +53,12 @@
   import PastedAttachments from "./PastedAttachments.svelte";
   import DictationWaveform from "./speech/DictationWaveform.svelte";
   import SpeechButton from "./speech/SpeechButton.svelte";
-  import { voiceInputStore } from "./speech/voiceInputStore.svelte";
+  import { getVoiceInputStore } from "./speech/voiceInputStore.svelte";
   import { buildACPPromptContent } from "./promptContent";
   import { normalizeDumpEntries } from "../../debugDump";
   import { scopeTrajectoryToConversation } from "../../trajectory";
-  import { rpc } from "../../hostRpc";
   import { getContextRepoContext } from "../../../context";
-  import { installedSkills } from "./menus/command/InstalledSkillsRepository.svelte";
+  import { getInstalledSkills } from "./menus/command/InstalledSkillsRepository.svelte";
   import { showDesktopContextMenu } from "./desktopContextMenu";
   import {
     buildPromptSubmitContextMenuItems,
@@ -73,8 +72,15 @@
 
   import type { FirstPromptSubmission } from "../hosts/firstPromptRouter";
   import { extractErrorMessage } from "../../errors";
+  import { getHostScope } from "../../hostScope";
+
+  const host = getHostScope();
+  const { appState, rpc, api } = host;
+  const voiceInputStore = getVoiceInputStore(host);
+  const installedSkills = getInstalledSkills(api);
 
   interface Props extends ComponentProps<typeof Prompt.Root> {
+    previewingSubmission?: boolean;
     onRouteFirstSubmit?: (submission: FirstPromptSubmission) => Promise<void | false>;
     remoteAgent?: { id?: string; name?: string };
     onConfigureAgents?: () => void;
@@ -95,6 +101,7 @@
   }
 
   let {
+    previewingSubmission = false,
     onRouteFirstSubmit,
     remoteAgent,
     onConfigureAgents,
@@ -346,6 +353,7 @@
         x: event.clientX,
         y: event.clientY,
       },
+      { host: { appState, rpc } },
     ).then((actionId) =>
       performPromptSubmitContextMenuAction(actionId, {
         enqueue: () => (steerWithEnter ? prompt.submitNow() : prompt.submit()),
@@ -589,7 +597,7 @@
       chatSession.sessionId,
     );
     const data = JSON.stringify(entries, null, 2);
-    await saveACPConversationDump(data, $appState.environment.assistantHost);
+    await saveACPConversationDump(data, $appState.environment.assistantHost, rpc);
   }
 
   async function loadACPConversation(): Promise<void> {
@@ -710,7 +718,7 @@
 
 <Prompt.Root
   onInterrupt={isTurnActive ? onInterrupt : undefined}
-  value={draftPrompt}
+  value={previewingSubmission ? "" : draftPrompt}
   suggestion={remoteAgent || isTurnActive || resolvedDisabled
     ? null
     : chatSession.promptSuggestion?.text}
@@ -845,7 +853,10 @@
         </div>
 
         {#if voicePhase === "recording"}
-          <DictationWaveform />
+          <DictationWaveform
+            readLevel={() => voiceInputStore.inputLevel()}
+            readStartedAt={() => voiceInputStore.recordingStartedAt}
+          />
         {/if}
 
         <!-- Trailing cluster: agent, model, fast mode, effort, then compose

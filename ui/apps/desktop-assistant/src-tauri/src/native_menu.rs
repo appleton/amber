@@ -61,8 +61,10 @@ use tauri::{Emitter, Manager};
 pub async fn show_native_menu(
     window: Webview,
     mut request: NativeMenuRequest,
+    remote_session: Option<crate::remote::RemoteSessionId>,
 ) -> Result<Option<String>, String> {
-    if crate::remote::is_remote(window.label()) {
+    if let Some(session) = remote_session {
+        crate::remote::require_session(&window, session)?;
         strip_file_icons(&mut request.items);
     }
     show_native_menu_impl(window, request).await
@@ -472,8 +474,6 @@ fn present_menu_on_main_thread(
     let mtm = MainThreadMarker::new()
         .ok_or_else(|| "native menus must be presented on the main thread".to_string())?;
 
-    // Menu coordinates are relative to the calling webview. AppKit anchors
-    // below use the parent content view, including for an inline remote pane.
     let view = window.window().ns_view().map_err(|err| err.to_string())? as *const NSView;
     // SAFETY: ns_view() returns the window's content view, valid while
     // `window` is alive; menu presentation happens on its main thread.
@@ -495,9 +495,8 @@ fn present_menu_on_main_thread(
     // The view is not flipped: convert the webview's top-left-origin y to
     // AppKit's bottom-left origin, mirroring muda's Menu::popup conversion.
     let bounds = view.bounds();
-    let origin = crate::remote::pane_origin(window)?;
-    let mut x = bounds.origin.x + origin.x + request.position.x;
-    let y = bounds.origin.y + bounds.size.height - origin.y - request.position.y;
+    let mut x = bounds.origin.x + request.position.x;
+    let y = bounds.origin.y + bounds.size.height - request.position.y;
     if request.align == Some(MenuAlign::End) {
         x -= menu.size().width;
     }

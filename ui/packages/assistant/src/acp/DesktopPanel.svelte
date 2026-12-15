@@ -3,9 +3,6 @@
     AcpChatPane,
     AcpConnectorsView,
     AcpHostsView,
-    AgentConfigurationSection,
-    DesktopSettingsPane,
-    RemoteAgentActions,
     HostedAgentSettings,
     AcpDesktopSplitsPane,
     DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT,
@@ -31,11 +28,15 @@
     type DesktopFileViewerPanelProps,
     type DesktopNewTabAvailability,
     type RemoteHostsApi,
-    type RemotePaneTarget,
+    type RemoteWorkspaceTarget,
+    setHostView,
     extractErrorMessage,
   } from "@camber/features/acp";
   import { onDestroy, onMount, tick, untrack, type Component } from "svelte";
 
+  import HostProvider from "./HostProvider.svelte";
+  import HostedChat from "./HostedChat.svelte";
+  import { setConnector, type ConnectHost } from "./runtime/hostConnection";
   import ACPAgentUpdateBanner from "./AgentUpdateBanner.svelte";
   import AssistantConfigErrorBanner from "./AssistantConfigErrorBanner.svelte";
   import Button from "../lib/ui/AmberButton.svelte";
@@ -54,6 +55,7 @@
     tauriDragDropSubscriber?: TauriDragDropSubscriber;
     /** Remote host enrolment; only the local desktop window provides it. */
     remoteHosts?: RemoteHostsApi;
+    connectHost?: ConnectHost;
     takeInitialWorkspaceTarget?: () => Promise<DesktopWorkspaceTarget | null>;
     /** Chrome and navigation handlers are mounted; agent/history work may still be pending. */
     onShellInteractive?: () => void;
@@ -76,6 +78,7 @@
     desktopFileViewerPanel,
     tauriDragDropSubscriber,
     remoteHosts,
+    connectHost,
     takeInitialWorkspaceTarget,
     onShellInteractive,
     onInitialScreenSettled,
@@ -85,14 +88,48 @@
 
   let agentSettingsHost = $state("local");
   let returnToDraft = $state(false);
-  let remotePane = $state<DesktopNavigationEntry["remote"]>();
+  untrack(() => {
+    if (connectHost) {
+      setConnector(connectHost);
+      setHostView(HostProvider);
+    }
+  });
+  let request = $state.raw<{
+    hostId: string;
+    target: DesktopWorkspaceTarget;
+    cancel: () => void;
+  }>();
+  let dropRemoteFiles: (() => void) | undefined;
+  let remoteReady = $state(false);
+  let remoteActive = $state(false);
+  let remoteSelection = $state<DesktopNavigationEntry["remote"]>();
+  function closeWorkspace() {
+    request?.cancel();
+    request = undefined;
+    dropRemoteFiles = undefined;
+    remoteReady = false;
+    remoteActive = false;
+    remoteSelection = undefined;
+  }
+  onDestroy(closeWorkspace);
   const core = new CoreRuntime({ target: "desktop", ...runtimeProps });
   core.initialize();
-  $effect(() => onConversationActivityChange?.(core.acpRepo.hasActiveConversations));
+  $effect(() =>
+    onConversationActivityChange?.(core.acpRepo.hasActiveConversations || remoteActive),
+  );
   const desktop = new DesktopRuntime(core, {
-    tauriDragDropSubscriber,
+    tauriDragDropSubscriber:
+      tauriDragDropSubscriber &&
+      ((callbacks) =>
+        tauriDragDropSubscriber!({
+          ...callbacks,
+          onDrop(paths) {
+            if (remoteReady) dropRemoteFiles?.();
+            else callbacks.onDrop(paths);
+          },
+        })),
     onNavigationChange: () => {
-      remotePane = undefined;
+      closeWorkspace();
       if (desktop.view !== "agents") {
         agentSettingsHost = "local";
         returnToDraft = false;
@@ -106,7 +143,7 @@
     desktop.isDesktop && remoteHosts?.workspaces
       ? new FederatedWorkspaces(
           remoteHosts,
-          remoteHosts.workspaces,
+          { ...remoteHosts.workspaces, open: openWorkspace },
           () => core.acpProjectRepo.projects,
         )
       : undefined,
@@ -146,6 +183,20 @@
     if (!(await desktop.createHostedDraft(id))) federation.draftTargets.delete(id);
   }
 
+  async function newWorkspaceConversation(cwd?: string) {
+    const current = remoteSelection;
+    if (current) {
+      const workspace = federation?.projects
+        .flatMap((project) => project.workspaces)
+        .find(
+          ({ host, project }) =>
+            host.id === current.hostId && project.path === (cwd ?? current.workspacePath),
+        );
+      if (workspace) return chooseWorkspace(workspace);
+    }
+    return desktop.handleNewConversation(current ? undefined : cwd);
+  }
+
   async function openRemoteConversation(workspace: HostedWorkspace, conversationId: string) {
     await federation?.api.open(workspace.host.id, {
       workspacePath: workspace.project.path,
@@ -153,23 +204,32 @@
     });
   }
 
-  function showRemotePane(event: Event) {
-    if (!federation) return;
-    const { hostId, target } = (event as CustomEvent<{ hostId: string; target: RemotePaneTarget }>)
-      .detail;
-    if (!target || target.agentSettings || !target.conversationId) return;
+  function openWorkspace(hostId: string, target: RemoteWorkspaceTarget): Promise<void> {
+    if (!connectHost || !target.conversationId)
+      return Promise.reject(new Error("The workspace is unavailable."));
     desktop.showChat();
-    remotePane = {
+    closeWorkspace();
+    remoteSelection = {
       hostId,
       workspacePath: target.workspacePath,
       conversationId: target.conversationId,
     };
     scheduleDesktopNavigationRecord();
-  }
-
-  function hideRemotePane() {
-    remotePane = undefined;
-    scheduleDesktopNavigationRecord();
+    return new Promise((resolve, reject) => {
+      const cancel = () => reject(new Error("The destination conversation changed."));
+      const acknowledge = async (error?: string) => {
+        if (request?.cancel !== cancel) return;
+        if (error) {
+          reject(new Error(error));
+          closeWorkspace();
+          scheduleDesktopNavigationRecord();
+          return;
+        }
+        remoteReady = true;
+        resolve();
+      };
+      request = { hostId, target: { ...target, acknowledge }, cancel };
+    });
   }
 
   // Optional startup-diagnostics hooks installed by the desktop host (see
@@ -223,8 +283,8 @@
       view: desktop.view,
       projectSettingsPath: desktop.projectSettingsPath,
       conversationId: desktop.activeConversationId,
-      split: remotePane ? undefined : split,
-      remote: remotePane,
+      split: remoteSelection ? undefined : split,
+      remote: remoteSelection,
       ...(desktop.view === "agents" && {
         agentSettingsHost,
         returnToDraft,
@@ -260,7 +320,7 @@
 
   function applyDesktopNavigation(entry: DesktopNavigationEntry | undefined) {
     if (!entry) return;
-    remotePane = undefined;
+    closeWorkspace();
     desktop.restoreNavigation(entry);
     agentSettingsHost = entry.agentSettingsHost ?? "local";
     returnToDraft = entry.returnToDraft ?? false;
@@ -331,8 +391,6 @@
   }
 
   $effect(() => {
-    window.addEventListener("camber:show-remote-pane", showRemotePane);
-    window.addEventListener("camber:hide-remote-pane", hideRemotePane);
     window.addEventListener(DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT, handleDesktopConfirmWindowClose);
     window.addEventListener(DESKTOP_NEW_CONVERSATION_EVENT, handleNewConversationEvent);
     window.addEventListener(DESKTOP_NEW_PROJECT_EVENT, handleNewProjectEvent);
@@ -345,8 +403,6 @@
     window.addEventListener(DESKTOP_NAVIGATE_FORWARD_EVENT, handleNavigateForward);
 
     return () => {
-      window.removeEventListener("camber:show-remote-pane", showRemotePane);
-      window.removeEventListener("camber:hide-remote-pane", hideRemotePane);
       window.removeEventListener(
         DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT,
         handleDesktopConfirmWindowClose,
@@ -417,7 +473,7 @@
 
   function handleOpenInIdeEvent(event: Event) {
     if (!desktop.isDesktop) return;
-    desktop.handleOpenInIde();
+    desktop.visibleWorkspace.handleOpenInIde();
     event.preventDefault();
   }
 
@@ -555,26 +611,7 @@
   <!-- On non-desktop (VS) hosts, connectors renders inside the settings frame
        (it is still an IDE settings section); on desktop it is its own
        destination, handled below. -->
-  {#if desktop.remoteSignIn}
-    <main class="h-screen overflow-auto bg-psx-panel">
-      <RemoteAgentActions
-        agentServer={desktop.remoteSignIn.agentServer}
-        onSignedIn={desktop.remoteSignIn.complete}
-        reportSize={desktop.remoteSignIn.reportHeight}
-      />
-    </main>
-  {:else if desktop.isRemoteAgentSettings}
-    <main class="remote-agent-settings flex h-screen flex-col">
-      <DesktopSettingsPane>
-        <div class="settings-section-stack">
-          <AgentConfigurationSection
-            remoteAgentSettings
-            onHostLoaded={desktop.remoteAgentSettingsLoaded}
-          />
-        </div>
-      </DesktopSettingsPane>
-    </main>
-  {:else if (isSettingsView(desktop.view) || desktop.view === "connectors") && !desktop.isDesktop}
+  {#if (isSettingsView(desktop.view) || desktop.view === "connectors") && !desktop.isDesktop}
     <div class="h-screen min-w-0 bg-psx-panel">
       <DesktopSettingsView
         section={activeSettingsSection(desktop.view, desktop.isDesktop)}
@@ -591,7 +628,7 @@
       class={["flex h-screen min-w-0", desktop.isDesktop ? "desktop-app-surface bg-psx-panel" : ""]}
     >
       <!-- VS borrows this panel: desktop sidebar chrome vs the IDE sidebar (temporary; see note above) -->
-      {#if desktop.isDesktop && !takeInitialWorkspaceTarget}
+      {#if desktop.isDesktop}
         <DesktopSideBar
           collapsed={desktop.sidebarCollapsed}
           currentView={desktop.view}
@@ -622,7 +659,7 @@
             projects: federation.projects,
             model: federation,
             chooseWorkspace,
-            activeRemote: remotePane,
+            activeRemote: remoteSelection,
             openConversation: openRemoteConversation,
           }}
           onShowSettings={desktop.showSettings}
@@ -636,7 +673,7 @@
           onShowRemote={desktop.showRemote}
           onShowProjectSettings={desktop.showProjectSettings}
           onShowChat={desktop.showChat}
-          activeConversationId={remotePane ? null : desktop.activeConversationId}
+          activeConversationId={remoteSelection ? null : desktop.activeConversationId}
           activeSession={desktop.activeSession}
           newTabAvailability={desktopNewTabAvailability}
           onActiveConversationIdChange={desktop.handleActiveConversationIdChange}
@@ -706,65 +743,77 @@
           />
         </div>
       {:else if desktop.isDesktop}
-        <div class="relative flex min-w-0 flex-1">
-          {#if remotePane}
-            <div
-              data-remote-conversation-pane
-              role="region"
-              aria-label="Remote conversation"
-              class="absolute inset-0 z-10 bg-psx-panel"
-            ></div>
-          {/if}
-          <div
-            class="flex min-w-0 flex-1"
-            inert={!!remotePane}
-            aria-hidden={remotePane ? "true" : undefined}
+        {#snippet workspace(view: DesktopRuntime, cache: DesktopSplitsCache)}
+          <AcpDesktopSplitsPane
+            layoutKey={view.desktopChatLayoutKey}
+            splitsCache={cache}
+            terminalWorktreePath={view.terminalWorktreePath}
+            sidebarCollapsed={desktop.sidebarCollapsed}
+            desktopSidebarWidth={desktop.desktopSidebarWidth}
+            rightSidebarVisible={desktop.desktopRightSidebarVisible}
+            rightSidebarWidth={desktop.desktopRightSidebarWidth}
+            rightSidebarMinWidth={desktop.DESKTOP_RIGHT_SIDEBAR_MIN_WIDTH}
+            rightSidebarMaxWidth={desktop.DESKTOP_RIGHT_SIDEBAR_MAX_WIDTH}
+            rightSidebarResizing={desktop.desktopRightSidebarResizing}
+            bottomPanelVisible={desktop.desktopBottomPanelVisible}
+            bottomPanelHeight={desktop.desktopBottomPanelHeight}
+            bottomPanelMinHeight={desktop.DESKTOP_BOTTOM_PANEL_MIN_HEIGHT}
+            bottomPanelMaxHeight={desktop.DESKTOP_BOTTOM_PANEL_MAX_HEIGHT}
+            bottomPanelResizing={desktop.desktopBottomPanelResizing}
+            {desktopFileViewerPanel}
+            activeConversationId={view.activeConversationId}
+            onActiveConversationIdChange={view.handleActiveConversationIdChange}
+            onNewTabAvailabilityChange={handleDesktopNewTabAvailabilityChange}
+            navigationRequest={splitNavigationRequest}
+            onNavigationChange={handleSplitNavigationChange}
+            onExpandSidebar={desktop.expandSidebar}
+            onRightSidebarVisibleChange={desktop.setDesktopRightSidebarVisible}
+            onRightSidebarResizeStart={desktop.startDesktopRightSidebarResize}
+            onRightSidebarWidthChange={desktop.setDesktopRightSidebarWidth}
+            onBottomPanelVisibleChange={desktop.setDesktopBottomPanelVisible}
+            onBottomPanelResizeStart={desktop.startDesktopBottomPanelResize}
+            onBottomPanelHeightChange={desktop.setDesktopBottomPanelHeight}
+            onNewConversation={newWorkspaceConversation}
+            workspaceComposer={view === desktop && federation
+              ? {
+                  federation,
+                  onAddHost: openAddHost,
+                  submitLocal: desktop.submitWorkspacePrompt,
+                }
+              : undefined}
+            onAddProject={view.handleAddProject}
+            onShowAgentSettings={(id) => showAgentsForHost(id ?? remoteSelection?.hostId, true)}
           >
-            <AcpDesktopSplitsPane
-              layoutKey={desktop.desktopChatLayoutKey}
-              splitsCache={desktopSplitsCache}
-              terminalWorktreePath={desktop.terminalWorktreePath}
-              sidebarCollapsed={desktop.sidebarCollapsed}
-              desktopSidebarWidth={desktop.desktopSidebarWidth}
-              rightSidebarVisible={desktop.desktopRightSidebarVisible}
-              rightSidebarWidth={desktop.desktopRightSidebarWidth}
-              rightSidebarMinWidth={desktop.DESKTOP_RIGHT_SIDEBAR_MIN_WIDTH}
-              rightSidebarMaxWidth={desktop.DESKTOP_RIGHT_SIDEBAR_MAX_WIDTH}
-              rightSidebarResizing={desktop.desktopRightSidebarResizing}
-              bottomPanelVisible={desktop.desktopBottomPanelVisible}
-              bottomPanelHeight={desktop.desktopBottomPanelHeight}
-              bottomPanelMinHeight={desktop.DESKTOP_BOTTOM_PANEL_MIN_HEIGHT}
-              bottomPanelMaxHeight={desktop.DESKTOP_BOTTOM_PANEL_MAX_HEIGHT}
-              bottomPanelResizing={desktop.desktopBottomPanelResizing}
-              {desktopFileViewerPanel}
-              activeConversationId={desktop.activeConversationId}
-              onActiveConversationIdChange={desktop.handleActiveConversationIdChange}
-              onNewTabAvailabilityChange={handleDesktopNewTabAvailabilityChange}
-              navigationRequest={splitNavigationRequest}
-              onNavigationChange={handleSplitNavigationChange}
-              onExpandSidebar={desktop.expandSidebar}
-              onRightSidebarVisibleChange={desktop.setDesktopRightSidebarVisible}
-              onRightSidebarResizeStart={desktop.startDesktopRightSidebarResize}
-              onRightSidebarWidthChange={desktop.setDesktopRightSidebarWidth}
-              onBottomPanelVisibleChange={desktop.setDesktopBottomPanelVisible}
-              onBottomPanelResizeStart={desktop.startDesktopBottomPanelResize}
-              onBottomPanelHeightChange={desktop.setDesktopBottomPanelHeight}
-              onNewConversation={desktop.handleNewConversation}
-              workspaceComposer={federation && {
-                federation,
-                onAddHost: openAddHost,
-                submitLocal: desktop.submitWorkspacePrompt,
+            {#snippet promptBanners()}
+              <AssistantConfigErrorBanner />
+              <ACPAgentUpdateBanner />
+            {/snippet}
+          </AcpDesktopSplitsPane>
+        {/snippet}
+        {#if !remoteReady}
+          {@render workspace(desktop, desktopSplitsCache)}
+        {/if}
+        {#if request}
+          {@const current = request}
+          {#key current}
+            <HostProvider
+              hostId={current.hostId}
+              onConnect={(connection) => {
+                dropRemoteFiles = connection.dropFiles;
               }}
-              onAddProject={desktop.handleAddProject}
-              onShowAgentSettings={(id) => showAgentsForHost(id, true)}
+              onError={(error) => void current.target.acknowledge?.(error.message)}
             >
-              {#snippet promptBanners()}
-                <AssistantConfigErrorBanner />
-                <ACPAgentUpdateBanner />
-              {/snippet}
-            </AcpDesktopSplitsPane>
-          </div>
-        </div>
+              <HostedChat
+                shell={desktop}
+                target={current.target}
+                ready={remoteReady}
+                onActivity={(active) => (remoteActive = active)}
+              >
+                {#snippet children(view, cache)}{@render workspace(view, cache)}{/snippet}
+              </HostedChat>
+            </HostProvider>
+          {/key}
+        {/if}
       {:else}
         <AcpChatPane
           chrome={{

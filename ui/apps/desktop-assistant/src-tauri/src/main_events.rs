@@ -19,8 +19,8 @@ pub async fn bind_main_events(
     }
     window
         .state::<crate::remote::State>()
-        .close_panes(&window)
-        .await?;
+        .reset_sessions()
+        .await;
     *state.0.lock().unwrap() = Some(channel);
     Ok(())
 }

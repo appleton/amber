@@ -1,12 +1,6 @@
 import type { RemoteHostsApi } from "@camber/features/acp";
 import { invoke } from "@tauri-apps/api/core";
 
-import {
-  openRemoteAgentSettings,
-  openRemoteWorkspace,
-  signInRemoteAgent,
-} from "./workspacePromptSurface";
-
 type WorkspaceApi = NonNullable<RemoteHostsApi["workspaces"]>;
 type Catalog = Awaited<ReturnType<WorkspaceApi["list"]>>;
 
@@ -65,9 +59,6 @@ export const projectWorkspaces: WorkspaceApi = {
   revision(hostId, workspaceId) {
     return call(hostId, "workspaceRevision", { workspaceId });
   },
-  open: openRemoteWorkspace,
-  signInAgent: signInRemoteAgent,
-  openAgentSettings: openRemoteAgentSettings,
   async transfer(
     {
       sourceHostId,

@@ -215,11 +215,13 @@ export async function showDesktopContextMenu(
     theme?: DesktopContextMenuTheme;
     starIcons?: DesktopContextMenuStarIcons;
     minWidth?: number;
+    host?: { appState: typeof appState; rpc: RPCClient };
   },
 ): Promise<string | undefined> {
-  if (!isDesktopHost()) return undefined;
+  const host = options?.host ?? { appState, rpc };
+  if (get(host.appState).environment.assistantHost !== "desktop") return undefined;
 
-  const desktopRpc = rpc as DesktopContextMenuRPC;
+  const desktopRpc = host.rpc as DesktopContextMenuRPC;
   try {
     const selected = await desktopRpc.showDesktopContextMenu({
       position,
@@ -238,8 +240,4 @@ export async function showDesktopContextMenu(
     console.debug("Unable to show context menu", error);
     return undefined;
   }
-}
-
-function isDesktopHost(): boolean {
-  return get(appState).environment.assistantHost === "desktop";
 }

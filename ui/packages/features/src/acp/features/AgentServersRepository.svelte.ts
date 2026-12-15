@@ -1,4 +1,3 @@
-import { camberAcpNavListAgentServers } from "@camber/helperapi";
 import {
   fromPromise,
   isSuccess,
@@ -12,14 +11,17 @@ import { createContext } from "svelte";
 import { get } from "svelte/store";
 import { agentServerNames, normalizeAgentServerName, resolveAgentServers } from "../agentServers";
 import type { AppStore } from "../hostAdapter";
+import { getHostScope, type HostScope } from "../hostScope";
 import type { PublicSessionRepository } from "./session/public";
 
 export interface ACPAgentServersRepositoryOptions {
-  appState: AppStore;
+  appState?: AppStore;
   sessionRepo: Pick<PublicSessionRepository, "agents" | "reconcileAgentServerConfiguration">;
 }
 
 export class ACPAgentServersRepository {
+  private readonly api: HostScope["api"];
+  private readonly appState: AppStore;
   state = $state<AsyncState<ACPAgentServers, Error>>(waiting);
   defaultAgentServer = $state<string | undefined>(undefined);
   // Mirror of the store's `default_agent_server_pinned`; undefined until the
@@ -30,7 +32,12 @@ export class ACPAgentServersRepository {
   #didChangeInFlight: Promise<void> | null = null;
   #didChangeQueued = false;
 
-  constructor(private readonly options: ACPAgentServersRepositoryOptions) {}
+  constructor(private readonly options: ACPAgentServersRepositoryOptions) {
+    const scope = getHostScope();
+    this.api = scope.api;
+    this.appState =
+      scope.hostId === "local" ? (options.appState ?? scope.appState) : scope.appState;
+  }
 
   /** Runs after each store re-read triggered by handleDidChange. */
   onDidChange(listener: () => void): () => void {
@@ -57,7 +64,7 @@ export class ACPAgentServersRepository {
         await this.options.sessionRepo.agents.agentServersPersistsSettled();
         const known = isSuccess(this.state) ? new Set(agentServerNames(this.state.value)) : null;
         await this.refresh({ background: true });
-        const desktop = get(this.options.appState).environment.assistantHost === "desktop";
+        const desktop = get(this.appState).environment.assistantHost === "desktop";
         if (known && desktop && isSuccess(this.state)) {
           for (const name of agentServerNames(this.state.value)) {
             if (!known.has(name)) {
@@ -89,8 +96,7 @@ export class ACPAgentServersRepository {
   }
 
   configureSessionRepo(
-    agentServers: ACPAgentServers | undefined = get(this.options.appState).userSettings
-      .acpAgentServers,
+    agentServers: ACPAgentServers | undefined = get(this.appState).userSettings.acpAgentServers,
   ): void {
     const names = agentServerNames(agentServers);
     const change = this.options.sessionRepo.agents.configureAgentServers(
@@ -155,7 +161,7 @@ export class ACPAgentServersRepository {
   private async refreshFromLocalConfig(preserveSuccess: boolean): Promise<void> {
     const result = await fromPromise(
       async () => {
-        const state = await camberAcpNavListAgentServers({});
+        const state = await this.api.camberAcpNavListAgentServers({});
         const agentServers = resolveAgentServers(state.agentServers as ACPAgentServers | undefined);
         const defaultAgentServer = state.defaultAgentServer;
         const defaultAvailable =
@@ -178,7 +184,7 @@ export class ACPAgentServersRepository {
     if (isSuccess(result)) {
       const agentServers = result.value;
       this.options.sessionRepo.agents.syncDefaultConfigOptions(agentServers);
-      const current = get(this.options.appState);
+      const current = get(this.appState);
       const next = {
         ...current,
         userSettings: {
@@ -186,7 +192,7 @@ export class ACPAgentServersRepository {
           acpAgentServers: agentServers,
         },
       };
-      this.options.appState.set(next);
+      this.appState.set(next);
       this.configureSessionRepo(agentServers);
       this.state = result;
     } else if (
@@ -196,24 +202,6 @@ export class ACPAgentServersRepository {
       console.error("Failed to load ACP agent servers", result.error);
     }
   }
-}
-
-const agentServersDidChangeListeners = new Set<() => void>();
-
-/**
- * Delivers the helper's camber/acpNav/agentServersDidChange broadcast. The
- * webview RPC server has no handle on the context-scoped repository, so the
- * runtime that owns it subscribes here (see Repositories).
- */
-export function notifyACPAgentServersDidChange(): void {
-  for (const listener of agentServersDidChangeListeners) {
-    listener();
-  }
-}
-
-export function onACPAgentServersDidChange(listener: () => void): () => void {
-  agentServersDidChangeListeners.add(listener);
-  return () => agentServersDidChangeListeners.delete(listener);
 }
 
 const [getACPAgentServersContext, setACPAgentServersRepositoryContext] =

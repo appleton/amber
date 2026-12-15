@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { FederatedComposer } from "../hosts/FederatedWorkspaces.svelte";
-  import { appState, resolveSessionCwd } from "../../hostAdapter";
+  import { resolveSessionCwd } from "../../hostAdapter";
   import { toolActivityFrom } from "../SessionEventsState.svelte";
   import Prompt from "./Prompt.svelte";
   import { getACPContext } from "../../features/SessionRepository.svelte";
@@ -73,7 +73,6 @@
   import Icon from "@camber/components/icon";
   import { InfoMessageType } from "@camber/rpc";
   import type { ACPAuthMethodTerminal } from "../../authMethods";
-  import { rpc } from "../../hostRpc";
   import {
     DESKTOP_FILE_TREE_CHANGED_EVENT,
     DESKTOP_GIT_CHANGED_EVENT,
@@ -96,6 +95,12 @@
     showDesktopRenderedImageContextMenu,
   } from "./desktopRenderedImageContextMenu";
   import { getOptionalSubagentTranscriptNavigation } from "./subagentTranscriptNavigation";
+  import { getHostScope } from "../../hostScope";
+  import { desktopHostEvents } from "./desktopHostEvents";
+
+  const host = getHostScope();
+  const hostEvents = desktopHostEvents(host);
+  const { appState, rpc, hostId } = host;
 
   interface Props {
     /** Affordances the host surface supplies around the pane; see ChatPaneChrome. */
@@ -238,17 +243,6 @@
   // connected surface (isRemoteWorking, e.g. the phone prompting this
   // conversation while the desktop watches).
   let isTurnActive = $derived(chatSession.isPrompting || chatSession.isRemoteWorking);
-  // The optimistic prompt is visible before the helper publishes its turn.
-  let mountWorkingIndicator = $derived(chatSession.isSending || isTurnActive);
-  let showWorkingIndicator = $derived(mountWorkingIndicator && !hasPendingPermissionRequests);
-  let streamingIndicatorIconUrl = $derived.by(() => {
-    const server = chatSession.sessionAgentServer ?? chatSession.activeAgentServer;
-    return server ? agentIconUrl(registry, server) : undefined;
-  });
-  let streamingIndicatorTint = $derived.by(() => {
-    const server = chatSession.sessionAgentServer ?? chatSession.activeAgentServer;
-    return server ? agentBrandTint(registry, server) : undefined;
-  });
   let scrollManager = $state<ScrollManager>();
   let scrollEl = $state<HTMLElement>();
   let viewportHeight = $state(0);
@@ -310,13 +304,19 @@
       rpc.showInfoMessage("No ACP events recorded yet", InfoMessageType.info);
       return;
     }
-    await saveACPTrajectory(entries, chatSession.sessionId, $appState.environment.assistantHost);
+    await saveACPTrajectory(
+      entries,
+      chatSession.sessionId,
+      $appState.environment.assistantHost,
+      rpc,
+    );
   }
   let isSessionLoading = $derived(
     chatSession.sessionLoadState.status === "loading" ||
       (activeConversationId != null && chatSession.conversationId == null),
   );
   let isBlockingSessionLoading = $derived(isSessionLoading && chatSession.events.length === 0);
+  const sessionLoadFailed = $derived(chatSession.sessionLoadState.status === "failure");
   let isSessionSetupPending = $derived(
     isSessionLoading ||
       agentServers.state.status !== "success" ||
@@ -349,10 +349,11 @@
     if (!image) return;
 
     event.preventDefault();
-    void showDesktopRenderedImageContextMenu(image, {
-      x: event.clientX,
-      y: event.clientY,
-    });
+    void showDesktopRenderedImageContextMenu(
+      image,
+      { x: event.clientX, y: event.clientY },
+      { appState, rpc, hostId },
+    );
   }
 
   function transcriptImageContextMenu(node: HTMLElement): () => void {
@@ -364,7 +365,7 @@
   // custom changes view, or VS Code's native Source Control panel.
   function openReview(): void {
     if (isDesktop) {
-      requestDesktopChangesView(terminalScopePath || undefined);
+      requestDesktopChangesView(terminalScopePath || undefined, hostId);
     } else if (isVscode || isVs) {
       rpc.revealSourceControl();
     }
@@ -376,7 +377,7 @@
     if (isDesktop) {
       window.dispatchEvent(
         new CustomEvent<DesktopOpenDiffTabEventDetail>(DESKTOP_OPEN_DIFF_TAB_EVENT, {
-          detail: { worktreePath: terminalScopePath || undefined },
+          detail: { hostId, worktreePath: terminalScopePath || undefined },
         }),
       );
     } else {
@@ -501,8 +502,8 @@
     draftId ? federation?.transferProgress.get(draftId) : undefined,
   );
   const workspaceTarget = $derived(draftId ? federation?.draftTargets.get(draftId) : undefined);
-  const submissionStage = $derived(draftId ? federation?.submittingDrafts.get(draftId) : undefined);
-  const submittingDraft = $derived(submissionStage !== undefined);
+  const submission = $derived(draftId ? federation?.submittingDrafts.get(draftId) : undefined);
+  const submittingDraft = $derived(submission !== undefined);
   const showWorkspacePickers = $derived(!!federation && !!draftId && chatSession.canChangeAgent);
   const selectedHostId = $derived(
     draftId
@@ -511,6 +512,33 @@
   );
   const remoteDestination = $derived(
     showWorkspacePickers && selectedHostId !== LOCAL_WORKSPACE_HOST ? selectedHostId : undefined,
+  );
+  // The destination owns the real session. Render the first message here while
+  // it connects, without writing to the local draft or its conversation log.
+  // Keep the transfer steps centered until the checkout is ready.
+  const pendingRemotePrompt = $derived(
+    remoteDestination &&
+      !chatSession.events.length &&
+      (workspaceTarget?.workspace.host.id === remoteDestination ||
+        transferProgress?.stage === "open")
+      ? submission
+      : undefined,
+  );
+  // The optimistic prompt is visible before the helper publishes its turn.
+  let mountWorkingIndicator = $derived(
+    !!pendingRemotePrompt || chatSession.isSending || isTurnActive,
+  );
+  let showWorkingIndicator = $derived(mountWorkingIndicator && !hasPendingPermissionRequests);
+  const workingAgent = $derived(
+    pendingRemotePrompt?.agentServer ??
+      chatSession.sessionAgentServer ??
+      chatSession.activeAgentServer,
+  );
+  const streamingIndicatorIconUrl = $derived(
+    workingAgent ? agentIconUrl(registry, workingAgent) : undefined,
+  );
+  const streamingIndicatorTint = $derived(
+    workingAgent ? agentBrandTint(registry, workingAgent) : undefined,
   );
   const initialLoadError = $derived(
     isDesktop && shouldWaitForInitialProject && projects.refreshState.status === "failure"
@@ -620,6 +648,8 @@
   // ends (historyReloadPending): it simply shows its live updates.
   let isNewConversation = $derived(
     !isBlockingSessionLoading &&
+      !sessionLoadFailed &&
+      !pendingRemotePrompt &&
       chatSession.events.length === 0 &&
       chatSession.pendingPermissionRequests.length === 0 &&
       !chatSession.compacting &&
@@ -780,6 +810,32 @@
   });
 
   let transcriptContent = $state<HTMLElement>();
+  let promptContainer = $state<HTMLElement>();
+
+  // Animate from the editor's actual position, including for multiline drafts.
+  // Only a first send moves the composer. Opening history never replays it.
+  $effect.pre(() => {
+    if (!isDesktop || !(pendingRemotePrompt || chatSession.isSending)) return;
+    const editor = promptContainer;
+    if (
+      !editor?.closest('[data-new-conversation-centered="true"]') ||
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
+    const start = editor.getBoundingClientRect().top;
+    void tick().then(() => {
+      if (!editor.isConnected || editor !== promptContainer || !transcriptContent) return;
+      for (const element of [transcriptContent, editor]) {
+        const distance = start - element.getBoundingClientRect().top;
+        if (!distance) continue;
+        element.animate(
+          [{ transform: `translateY(${distance}px)` }, { transform: "translateY(0)" }],
+          { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+        );
+      }
+    });
+  });
+
   let renderer = $state<SessionEventsRenderer>();
   let preview = $state.raw<ViewportPreview>();
   let buildLive = $state(true);
@@ -799,11 +855,19 @@
 
   function readTranscript() {
     return {
-      events: chatSession.timelineEvents,
-      items: chatSession.timelineItems,
+      events: pendingRemotePrompt
+        ? [
+            {
+              eventKind: "user_message" as const,
+              messageId: null,
+              content: pendingRemotePrompt.content,
+            },
+          ]
+        : chatSession.timelineEvents,
+      items: pendingRemotePrompt ? undefined : chatSession.timelineItems,
       expansion: chatSession.timelineExpansion,
       turns: chatSession.timelineTurns,
-      isPrompting: isTurnActive,
+      isPrompting: !!pendingRemotePrompt || isTurnActive,
       toolActivity: chatSession.toolActivity,
       workspaceFolders: currentWorkspaceProjects,
       prependedEvents: chatSession.timelinePrependCount,
@@ -954,7 +1018,7 @@
       ) < start
     )
       return;
-    return transcript.items.findLast(
+    return transcript.items?.findLast(
       (item) =>
         item.kind === "event" && item.event.eventKind === "user_message" && !item.event.steer,
     )?.id;
@@ -985,7 +1049,7 @@
       // Start measuring the authoritative rows when the head is published.
       (openingSession.initialWindowPublished ?? openingSession.appliedSeq) &&
       chatSession.events.length > 0 &&
-      chatSession.sessionLoadState.status !== "failure",
+      !sessionLoadFailed,
   );
   // Keep the already-visible excerpt through the first layout of the full
   // window. Capture it before Svelte replaces the old rows, only on publish.
@@ -1231,7 +1295,9 @@
   // Point the git working-tree tracker at the active conversation's worktree
   // on hosts that show the review bar (desktop + VS Code).
   $effect.pre(() => {
-    gitChanges.setWorktreePath(supportsReviewBar ? terminalScopePath : undefined);
+    const path = supportsReviewBar ? terminalScopePath : undefined;
+    gitChanges.setWorktreePath(path);
+    if (path && hostId !== "local") return host.retainWorkspace?.(path);
   });
 
   // Refresh git status when files change (debounced — agent edits arrive in
@@ -1250,12 +1316,12 @@
     const onGitChanged = () => gitChanges.refreshNow();
     const onWindowFocus = () => gitChanges.scheduleRefresh();
 
-    window.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
-    window.addEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
+    hostEvents.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
+    hostEvents.addEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
     window.addEventListener("focus", onWindowFocus);
     return () => {
-      window.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
-      window.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
+      hostEvents.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
+      hostEvents.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
       window.removeEventListener("focus", onWindowFocus);
     };
   });
@@ -1863,18 +1929,6 @@
   }
 </script>
 
-{#snippet reconnectNotice()}
-  {#if chatSession.error}
-    <AcpPromptError
-      error={chatSession.error}
-      prefix="Error"
-      buttonLabel="Reconnect"
-      isStreaming={chatSession.isPrompting}
-      onRetry={() => void chatSession.retryAfterError()}
-    />
-  {/if}
-{/snippet}
-
 <svelte:window
   onmousemove={(event) => moveDesktopTerminalResize(event)}
   onmouseup={() => stopDesktopTerminalResize()}
@@ -1920,13 +1974,6 @@
         class="relative flex h-full min-w-0 flex-col"
         data-new-conversation-view-centered={shouldCenterComposer}
       >
-        <!-- A reconnect notice can arrive independently of history. Keep it
-             accessible without moving the desktop transcript. -->
-        {#if isDesktop && !readOnlyPreview && !preview && (chatSession.events.length || chatSession.sessionLoadState.status === "failure") && chatSession.error && !chatSession.promptError}
-          <div class="absolute inset-x-4 top-2 z-10 mx-auto w-fit max-w-full" role="status">
-            {@render reconnectNotice()}
-          </div>
-        {/if}
         {#if paintedView}
           {@const view = paintedView}
           <div
@@ -1989,7 +2036,7 @@
                 <span>Loading conversation…</span>
               {/if}
             </div>
-          {:else if chatSession.events.length > 0 || (!readOnlyPreview && (chatSession.compacting || chatSession.pendingPermissionRequests.length > 0))}
+          {:else if pendingRemotePrompt || chatSession.events.length > 0 || (!readOnlyPreview && (sessionLoadFailed || chatSession.compacting || chatSession.pendingPermissionRequests.length > 0))}
             <div
               data-chat-transcript-content
               bind:this={transcriptContent}
@@ -2055,8 +2102,16 @@
                     isStreaming={chatSession.isPrompting}
                     onRetry={() => void chatSession.retryLastPrompt()}
                   />
-                {:else if chatSession.error && !isDesktop}
-                  {@render reconnectNotice()}
+                {:else if chatSession.error}
+                  <div role="status">
+                    <AcpPromptError
+                      error={chatSession.error}
+                      prefix="Error"
+                      buttonLabel="Reconnect"
+                      isStreaming={chatSession.isPrompting}
+                      onRetry={() => void chatSession.retryAfterError()}
+                    />
+                  </div>
                 {/if}
                 {#if chatSession.setupStatus}
                   <div class="flex h-7 items-center">
@@ -2300,13 +2355,7 @@
                 </div>
               {/if}
             {/if}
-            {#if submissionStage === "verifyingAgent"}
-              <p role="status" class="text-psx-foreground-secondary text-center text-sm">
-                Checking {remoteAgent?.name ?? "the selected agent"} on {remoteCatalog?.host.name ??
-                  "the destination host"}…
-              </p>
-            {/if}
-            {#if transferProgress}
+            {#if transferProgress && !pendingRemotePrompt}
               <WorkspaceTransferStatus progress={transferProgress} />
             {/if}
             {#if scrollDetached && chatSession.events.length > 0}
@@ -2333,7 +2382,6 @@
             {#if !readOnlyPreview && remoteOnline && remoteDestination && federation && remoteAgent?.authenticated === false}
               {#key JSON.stringify([remoteSelectionKey, remoteAgent.id])}
                 <RemoteSignInPane
-                  api={federation.api}
                   hostId={remoteDestination}
                   agentServer={remoteAgent.id}
                   onSignedIn={() => {
@@ -2492,6 +2540,7 @@
                     ? "Remote helper disconnected. Reconnect to send."
                     : undefined}
                   data-testid="prompt-interaction-container"
+                  bind:this={promptContainer}
                   class={[
                     // Own stacking context so the floating menus deep inside
                     // (e.g. the prompt popup) get compared against other
@@ -2509,6 +2558,7 @@
                   <!-- In editor-panel hosts /new must open a new panel like the header
                        button; elsewhere the prompt swaps the conversation in place. -->
                   <Prompt
+                    previewingSubmission={!!pendingRemotePrompt}
                     draftKey={promptDraftKey}
                     showConfigControls={!shouldCenterComposer}
                     {onSubmit}

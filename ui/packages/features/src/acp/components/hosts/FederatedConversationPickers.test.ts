@@ -86,8 +86,6 @@ function fixture(
     }),
     open: vi.fn(),
     transfer: vi.fn(),
-    signInAgent: vi.fn(),
-    openAgentSettings: vi.fn(),
     listAgents: vi.fn(),
     verifyAgent: vi.fn(),
   };

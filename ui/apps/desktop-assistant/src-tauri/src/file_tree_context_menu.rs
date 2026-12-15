@@ -30,8 +30,10 @@ pub struct DesktopFilePasteResult {
 pub async fn file_url_pasteboard_has_files(
     app_handle: AppHandle,
     window: tauri::Webview,
+    remote_session: Option<crate::remote::RemoteSessionId>,
 ) -> Result<bool, String> {
-    if crate::remote::is_remote(window.label()) {
+    if let Some(session) = remote_session {
+        crate::remote::require_session(&window, session)?;
         if !crate::remote::imports::has_paste_focus(&window).await? {
             return Ok(false);
         }

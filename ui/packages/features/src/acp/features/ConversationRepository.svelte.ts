@@ -1,10 +1,4 @@
 import type { SessionId } from "@agentclientprotocol/sdk";
-import {
-  camberAcpNavList,
-  camberConversationManage,
-  camberConversationOpen,
-  camberConversationRename,
-} from "@camber/helperapi";
 import type {
   AppRemoveAgentServerOutput,
   ConversationBindingIdentity,
@@ -12,9 +6,11 @@ import type {
 } from "@camber/helperapi/schemas";
 import { failure, fromPromise, success, waiting, type AsyncState } from "@camber/lib/async-state";
 import { createContext } from "svelte";
+import { get } from "svelte/store";
 import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "../agentServers";
 import { collectSubAgentDescendants } from "../conversationDescendants";
 import { normalizeACPError, type ACPRequestError } from "../errors";
+import { getHostScope, type HostScope } from "../hostScope";
 import {
   ACP_DESKTOP_CONVERSATIONS_EVENT,
   ACP_SESSION_CLOSE_EVENT,
@@ -31,7 +27,7 @@ import {
 } from "../navTypes";
 import { inspectProviderHistory } from "../owned/history";
 import type { OwnedOverview } from "../owned/overview";
-import { noopWindowBinding, type WindowBindingPort } from "../windowBinding";
+import type { WindowBindingPort } from "../windowBinding";
 import { titleFromPrompt } from "./session/content";
 
 type NoSetters<T> = { readonly [K in keyof T]: T[K] };
@@ -43,6 +39,9 @@ interface ACPRefreshOptions {
 export type ACPConversationRepository = NoSetters<ACPConversationRepositoryWriter>;
 
 export class ACPConversationRepositoryWriter {
+  private readonly api: HostScope["api"];
+  private readonly appState: HostScope["appState"];
+
   private titleOverrides = new Map<string, string>();
   private clearedDraftTitles = new Map<string, { sessionId: string; expectedTitle: string }>();
   draftTitleReset(conversationId: string) {
@@ -60,13 +59,21 @@ export class ACPConversationRepositoryWriter {
 
   constructor(
     private owned?: Pick<OwnedOverview, "snapshot" | "refresh">,
-    private readonly windowBinding: WindowBindingPort = noopWindowBinding,
-  ) {}
+    private readonly windowBinding?: WindowBindingPort,
+  ) {
+    const { api, appState } = getHostScope();
+    this.api = api;
+    this.appState = appState;
+  }
+
+  private isRemote(): boolean {
+    return get(this.appState).environment.isRemote ?? this.windowBinding?.isRemote() ?? false;
+  }
 
   async refresh({ showLoading = true }: ACPRefreshOptions = {}): Promise<void> {
     const result = await fromPromise(
       async () => {
-        const state = await camberAcpNavList({});
+        const state = await this.api.camberAcpNavList({});
         return this.conversationsFromNavState(state);
       },
       (state) => {
@@ -93,7 +100,7 @@ export class ACPConversationRepositoryWriter {
     this.setSessions(
       this.applySessionOverrides(dedupeConversationSummaries([...this.sessions, session])),
     );
-    await camberConversationOpen({
+    await this.api.camberConversationOpen({
       intent: "draft",
       conversationId: session.id,
       agentServer: normalizeAgentServerName(session.agentServer),
@@ -112,15 +119,22 @@ export class ACPConversationRepositoryWriter {
     let id = session.id;
     if (session.sessionId && id === session.sessionId) {
       const agent = normalizeAgentServerName(session.agentServer);
-      const known = (await camberAcpNavList({})).conversations?.find(
+      const known = (await this.api.camberAcpNavList({})).conversations?.find(
         (row) =>
           row.sessionId === session.sessionId &&
           normalizeAgentServerName(row.agentServer) === agent,
       );
       id =
         known?.id ??
-        (await inspectProviderHistory(agent, session.sessionId, workspacePath, session.cwd))
-          .conversationId;
+        (
+          await inspectProviderHistory(
+            agent,
+            session.sessionId,
+            workspacePath,
+            session.cwd,
+            this.api.camberConversationOpen,
+          )
+        ).conversationId;
     }
     await this.manageOwned("restore", id, session, workspacePath);
     await this.refresh({ showLoading: false });
@@ -171,7 +185,7 @@ export class ACPConversationRepositoryWriter {
       !draftPromptPresent &&
       session?.sessionId &&
       session.workspacePath === "CHAT" &&
-      this.windowBinding.isRemote()
+      this.isRemote()
     ) {
       // An editor clear can arrive after the first turn binds. Keep its server-derived label.
       this.setDraftPromptPresence(conversationId, false);
@@ -225,7 +239,7 @@ export class ACPConversationRepositoryWriter {
   ): Promise<string[]> {
     agentServer = normalizeAgentServerName(agentServer);
     // Older archive receipts lack cascade IDs. Keep the pre-command tree for those receipts.
-    const before = await camberAcpNavList({});
+    const before = await this.api.camberAcpNavList({});
     const id =
       conversationId ??
       (before.conversations ?? []).find(
@@ -238,7 +252,7 @@ export class ACPConversationRepositoryWriter {
       (item) => !item.archived,
     );
     const ack = await this.manageOwned("archive", id, { sessionId, agentServer });
-    const after = await camberAcpNavList({}).catch((error) => {
+    const after = await this.api.camberAcpNavList({}).catch((error) => {
       console.debug("acp: nav refresh after archive failed", error);
       return undefined;
     });
@@ -300,13 +314,22 @@ export class ACPConversationRepositoryWriter {
 
   async deleteSession(sessionId: SessionId, agentServer = DEFAULT_AGENT_SERVER): Promise<void> {
     agentServer = normalizeAgentServerName(agentServer);
-    const { conversations } = await camberAcpNavList({});
+    const { conversations } = await this.api.camberAcpNavList({});
     const target = (conversations ?? []).find(
       (item) =>
         item.sessionId === sessionId && normalizeAgentServerName(item.agentServer) === agentServer,
     );
     const id =
-      target?.id ?? (await inspectProviderHistory(agentServer, sessionId, "IDE")).conversationId;
+      target?.id ??
+      (
+        await inspectProviderHistory(
+          agentServer,
+          sessionId,
+          "IDE",
+          undefined,
+          this.api.camberConversationOpen,
+        )
+      ).conversationId;
     await this.deleteConversation(id, sessionId, agentServer);
     return;
   }
@@ -352,7 +375,7 @@ export class ACPConversationRepositoryWriter {
     );
     try {
       const expectedBinding = await this.ownedBinding(conversationId, session);
-      await camberConversationRename({
+      await this.api.camberConversationRename({
         commandId: crypto.randomUUID(),
         conversationId,
         expectedBinding,
@@ -390,7 +413,7 @@ export class ACPConversationRepositoryWriter {
     restoreWorkspace?: string,
   ) {
     const expectedBinding = await this.ownedBinding(conversationId, expected);
-    return camberConversationManage({
+    return this.api.camberConversationManage({
       ...(!expectedBinding && expected.sessionId ? { expectedSessionId: expected.sessionId } : {}),
       ...(restoreWorkspace ? { restoreWorkspace } : {}),
       action,

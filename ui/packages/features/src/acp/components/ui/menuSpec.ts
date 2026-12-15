@@ -1,3 +1,4 @@
+import type { HostScope } from "../../hostScope";
 import {
   NATIVE_MENU_SET_DEFAULT_EVENT,
   showDesktopContextMenu,
@@ -138,6 +139,7 @@ export interface NativeMenuAnchor {
 }
 
 export interface NativeMenuOptions {
+  host?: Pick<HostScope, "appState" | "rpc">;
   /** Use the app's outlined highlight for dropdowns that retain their themed appearance. */
   highlightStyle?: DesktopContextMenuRequest["highlightStyle"];
   /**
@@ -185,6 +187,7 @@ export async function presentNativeMenu(
   });
   const position = { x: anchor.x, y: anchor.y };
   const showOptions = {
+    host: options?.host,
     align: anchor.align,
     highlightStyle: options?.highlightStyle,
     theme,

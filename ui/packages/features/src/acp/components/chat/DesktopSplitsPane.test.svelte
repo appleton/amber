@@ -28,6 +28,9 @@
     type ACPSessionRepository,
   } from "../../features/SessionRepository.svelte";
   import type { ACPRegistryAgent } from "../../agentRegistry";
+  import { provideHostScope } from "../../hostScope";
+  import type { AppStore } from "../../hostAdapter";
+  import type { HostMessageSender } from "../../hostRpc";
   import type { SessionEvent } from "../../types";
   import DesktopSplitsPane from "./DesktopSplitsPane.svelte";
   import type { DesktopSplitsCache } from "./desktopSplitsCache";
@@ -38,6 +41,7 @@
     layoutKey?: string;
     title?: string;
     showFiles?: boolean;
+    remote?: { state: AppStore; send: HostMessageSender };
     events: SessionEvent[];
     splitsCache: DesktopSplitsCache;
   }
@@ -47,8 +51,11 @@
     splitsCache,
     title,
     showFiles = false,
+    remote,
     layoutKey = "conversation-test",
   }: Props = $props();
+  if (remote) provideHostScope("remote-test", remote.state, remote.send, new EventTarget());
+
   const session = {
     sessionId: "session-test",
     conversationId: "conversation-test",

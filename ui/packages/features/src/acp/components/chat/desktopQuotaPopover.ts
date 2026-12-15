@@ -23,17 +23,21 @@ type DesktopQuotaPopoverRPC = RPCClient & {
   closeDesktopQuotaPopover(id: string): Promise<void>;
 };
 
-export function showDesktopQuotaPopover(request: DesktopQuotaPopoverRequest): Promise<boolean> {
-  return (rpc as DesktopQuotaPopoverRPC).showDesktopQuotaPopover(request);
+export function showDesktopQuotaPopover(
+  request: DesktopQuotaPopoverRequest,
+  client = rpc,
+): Promise<boolean> {
+  return (client as DesktopQuotaPopoverRPC).showDesktopQuotaPopover(request);
 }
 
 export function updateDesktopQuotaPopover(
   id: string,
   content: DesktopQuotaPopoverContent,
+  client = rpc,
 ): Promise<void> {
-  return (rpc as DesktopQuotaPopoverRPC).updateDesktopQuotaPopover(id, content);
+  return (client as DesktopQuotaPopoverRPC).updateDesktopQuotaPopover(id, content);
 }
 
-export function closeDesktopQuotaPopover(id: string): Promise<void> {
-  return (rpc as DesktopQuotaPopoverRPC).closeDesktopQuotaPopover(id);
+export function closeDesktopQuotaPopover(id: string, client = rpc): Promise<void> {
+  return (client as DesktopQuotaPopoverRPC).closeDesktopQuotaPopover(id);
 }

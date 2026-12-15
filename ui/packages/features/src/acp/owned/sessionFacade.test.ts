@@ -1272,6 +1272,17 @@ describe("owned repository and pane", () => {
     f.repo.dispose();
   });
 
+  it("invalidates the session silently when the helper stops an agent for an update", async () => {
+    const f = fixture();
+    const session = await f.open();
+    f.repo.handleAgentServerDidExit("codex");
+    expect(f.scope.error).toBeNull();
+    await session!.open();
+    expect(f.methods.open).toHaveBeenCalledTimes(2);
+    expect(f.scope.error).toBeNull();
+    f.repo.dispose();
+  });
+
   it.each([false, true])(
     "clears the restored agent exit unless a newer exit arrived: %s",
     async (exitDuringOpen) => {

@@ -3,20 +3,19 @@ import {
   DESKTOP_OPEN_CONVERSATION_SEARCH_EVENT,
   RejectedFirstPrompt,
   acpWorkspaceFolders,
-  appState,
   createACPChatWorkingDirectory,
   extractErrorMessage,
   getACPGithubRepo,
   getACPWorktreeRepo,
+  getHostScope,
+  isACPChatConversation,
   newConversationID,
-  acpHostRpc as rpc,
   wireACPSessionSync,
   type ACPDebugDumpLoadedEventDetail,
   type ACPGithubRepository,
   type ACPWorktreeRepository,
   type DesktopOpenerInfo,
   type FirstPromptSubmission,
-  type RemotePaneTarget,
   type RemoteWorkspaceTarget,
 } from "@camber/features/acp";
 import { auditUnwiredCommands } from "@camber/features/keybindings";
@@ -55,9 +54,8 @@ interface DesktopConversationPanelState {
   bottomPanelVisible: boolean;
 }
 
-export type DesktopWorkspaceTarget = RemotePaneTarget & {
+export type DesktopWorkspaceTarget = RemoteWorkspaceTarget & {
   acknowledge?: (error?: string) => Promise<void>;
-  reportSignInHeight?: (height: number, expanded: boolean) => Promise<void>;
 };
 
 const DEFAULT_CONVERSATION_PANEL_STATE: DesktopConversationPanelState = {
@@ -74,7 +72,15 @@ const DEFAULT_CONVERSATION_PANEL_STATE: DesktopConversationPanelState = {
 // should go away.
 export class DesktopRuntime {
   #core: Runtime;
-  #appStateSnapshot = $state(get(appState));
+  // The shell owns the window commands and panel geometry, including when
+  // the visible workspace uses another helper.
+  hostedWorkspace = $state.raw<DesktopRuntime>();
+  get visibleWorkspace(): DesktopRuntime {
+    return this.hostedWorkspace ?? this;
+  }
+
+  #host = getHostScope();
+  #appStateSnapshot = $state(get(this.#host.appState));
   #viewState = new DesktopViewState();
   #isDesktop = $derived(this.#appStateSnapshot.environment.assistantHost === "desktop");
   #desktopSidebar = new DesktopSidebarResize({ isDesktop: () => this.#isDesktop });
@@ -101,21 +107,7 @@ export class DesktopRuntime {
   #takeInitialWorkspaceTarget?: () => Promise<DesktopWorkspaceTarget | null>;
   #openingInitialWorkspace = $state(false);
   #initialWorkspacePath?: string;
-  remoteSignIn = $state.raw<
-    | {
-        agentServer: string;
-        reportHeight?: (height: number, expanded: boolean) => Promise<void>;
-        complete: () => Promise<void>;
-      }
-    | undefined
-  >();
-  remoteAgentSettingsLoaded?: DesktopWorkspaceTarget["acknowledge"];
-  #isRemoteAgentSettings = $state(false);
   workspaceTargetError = $state<string | null>(null);
-
-  get isRemoteAgentSettings() {
-    return this.#isRemoteAgentSettings;
-  }
 
   #activeSession = $derived.by(() =>
     this.#core.acpRepo.getSessionByConversationId(this.#core.activeConversationId),
@@ -260,6 +252,40 @@ export class DesktopRuntime {
   initialize() {
     this.#initializeWorkspaceTarget();
     this.#bootstrap.initialize();
+    this.#worktreeRepo = getACPWorktreeRepo();
+    this.#githubRepo = getACPGithubRepo();
+    onMount(() => this.#host.appState.subscribe((value) => (this.#appStateSnapshot = value)));
+    // Latch: flips true on the first successful project refresh and never back. Drives the desktop
+    // project gates so they only apply before projects have ever loaded.
+    $effect(() => {
+      if (this.#core.acpProjectRepo.refreshState.status === "success") {
+        this.#hasLoadedProjectsOnce = true;
+      }
+    });
+
+    onMount(() => {
+      const activeSession = () => this.#activeSession;
+      return wireACPSessionSync({
+        emitter: this.#core.acpConversationRepo.emitter,
+        sessions: this.#core.acpRepo,
+        session: {
+          get sessionId() {
+            return activeSession()?.sessionId ?? null;
+          },
+          get sessionAgentServer() {
+            return activeSession()?.agentServer ?? null;
+          },
+          get pendingConversationId() {
+            return activeSession()?.pendingConversationId ?? null;
+          },
+          clearActiveSession: () => {
+            this.handleActiveConversationIdChange(null);
+          },
+        },
+      });
+    });
+    // Window shortcuts, native events and the startup draft belong to the shell.
+    if (this.#host.hostId !== "local") return;
 
     // With no projects, land the user directly in a ready-to-type chat instead of a "get started"
     // page. Mirrors the project-scoped PendingSessionBootstrap (create an ephemeral session while
@@ -283,21 +309,14 @@ export class DesktopRuntime {
       });
     });
 
-    // getContext must run during component init, not in onMount.
-    this.#worktreeRepo = getACPWorktreeRepo();
-    this.#githubRepo = getACPGithubRepo();
-
     // Subscribe to Tauri file drag-drop events. The subscriber is injected by the desktop-assistant
     // app (which has access to @tauri-apps/api); non-desktop hosts leave it undefined, making this
     // a no-op. HTML5 drag events are suppressed by Tauri's native handler, so we drive both the
     // drag-over visual affordance and chip insertion through Tauri events instead.
     initTauriDragDrop(
-      makeTauriDragDropCallbacks(this.#core, { rpc }),
+      makeTauriDragDropCallbacks(this.#core, { rpc: this.#host.rpc }),
       this.#tauriDragDropSubscriber,
     );
-
-    // Mirror the appState store into a rune so the derived getters stay reactive.
-    onMount(() => appState.subscribe((value) => (this.#appStateSnapshot = value)));
 
     // Attach desktop keyboard-shortcut behavior by id. Declarations + chords live in the
     // shared keybindings registry; the dispatcher (installed by RuntimeProviders) fires
@@ -327,10 +346,13 @@ export class DesktopRuntime {
         }),
         keybindings.register("nextUnreadConversation", () => this.handleNextUnreadConversation()),
         keybindings.register("newProject", () => void this.handleAddProject()),
-        keybindings.register("newWorktree", () => void this.handleAddWorktree()),
-        keybindings.register("openInIde", () => this.handleOpenInIde()),
+        keybindings.register("newWorktree", () => void this.visibleWorkspace.handleAddWorktree()),
+        keybindings.register("openInIde", () => this.visibleWorkspace.handleOpenInIde()),
         keybindings.register("focusInput", () => focusPrompt()),
-        keybindings.register("togglePlanMode", () => void this.#activeSession?.togglePlanMode()),
+        keybindings.register(
+          "togglePlanMode",
+          () => void this.visibleWorkspace.activeSession?.togglePlanMode(),
+        ),
         keybindings.register("toggleLeftPanel", () => this.toggleLeftPanel()),
         keybindings.register("toggleRightPanel", () => this.toggleDesktopRightSidebarVisible()),
         keybindings.register("toggleBottomPanel", () => this.toggleDesktopBottomPanelVisible()),
@@ -370,26 +392,6 @@ export class DesktopRuntime {
         this.#core.activeConversationId = detail.conversationId;
         this.#onNavigationChange?.();
       };
-      const activeSession = () => this.#activeSession;
-      const stopSessionSync = wireACPSessionSync({
-        emitter: this.#core.acpConversationRepo.emitter,
-        sessions: this.#core.acpRepo,
-        session: {
-          get sessionId() {
-            return activeSession()?.sessionId ?? null;
-          },
-          get sessionAgentServer() {
-            return activeSession()?.agentServer ?? null;
-          },
-          get pendingConversationId() {
-            return activeSession()?.pendingConversationId ?? null;
-          },
-          clearActiveSession: () => {
-            this.handleActiveConversationIdChange(null);
-          },
-        },
-      });
-
       window.addEventListener(DESKTOP_OPEN_SETTINGS_PANEL_EVENT, openDesktopSettings);
       window.addEventListener(SET_CURRENT_CONVERSATION_EVENT, handleSetCurrentConversation);
       this.#core.acpRepo.emitter.addEventListener(
@@ -397,7 +399,6 @@ export class DesktopRuntime {
         handleDebugDumpLoaded,
       );
       return () => {
-        stopSessionSync();
         window.removeEventListener(DESKTOP_OPEN_SETTINGS_PANEL_EVENT, openDesktopSettings);
         window.removeEventListener(SET_CURRENT_CONVERSATION_EVENT, handleSetCurrentConversation);
         this.#core.acpRepo.emitter.removeEventListener(
@@ -405,14 +406,6 @@ export class DesktopRuntime {
           handleDebugDumpLoaded,
         );
       };
-    });
-
-    // Latch: flips true on the first successful project refresh and never back. Drives the desktop
-    // project gates so they only apply before projects have ever loaded.
-    $effect(() => {
-      if (this.#core.acpProjectRepo.refreshState.status === "success") {
-        this.#hasLoadedProjectsOnce = true;
-      }
     });
 
     // Remember the project/worktree of the active conversation so the next "New
@@ -493,7 +486,6 @@ export class DesktopRuntime {
     return this.#isBlockingSessionLoading;
   }
   get initialScreenSettled() {
-    if (this.#isRemoteAgentSettings) return true;
     const projectStatus = this.#core.acpProjectRepo.refreshState.status;
     const conversationStatus = this.#core.acpConversationRepo.refreshState.status;
     const agentServersStatus = this.#core.acpAgentServers.state.status;
@@ -570,10 +562,10 @@ export class DesktopRuntime {
     return this.#currentACPWorkspaceFolders;
   }
   get desktopChatLayoutKey() {
-    return (
+    const key =
       this.#core.activeConversationId ??
-      `new:${this.#activeConversationAgentServer()}:${this.#currentConversationCwd}`
-    );
+      `new:${this.#activeConversationAgentServer()}:${this.#currentConversationCwd}`;
+    return this.#host.hostId === "local" ? key : this.#host.hostId + ":" + key;
   }
   get terminalWorktreePath() {
     const session = this.#activeSession;
@@ -606,7 +598,10 @@ export class DesktopRuntime {
         ephemeral: true,
       });
     const isCurrent = this.#captureNewConversationRequest();
-    const cwd = await createACPChatWorkingDirectory(conversationId);
+    const cwd = await createACPChatWorkingDirectory(
+      conversationId,
+      this.#host.api.camberAcpNavCreateChat,
+    );
     if (!isCurrent()) return null;
     return this.#createNewConversation(cwd, { conversationId, ephemeral: true, isChat: true });
   };
@@ -631,7 +626,10 @@ export class DesktopRuntime {
     }
     const previousConversationId = this.#core.activeConversationId;
     const conversationId = newConversationID();
-    const cwd = await createACPChatWorkingDirectory(conversationId);
+    const cwd = await createACPChatWorkingDirectory(
+      conversationId,
+      this.#host.api.camberAcpNavCreateChat,
+    );
     if (
       this.#viewState.view !== "chat" ||
       this.#core.activeConversationId !== previousConversationId ||
@@ -654,7 +652,10 @@ export class DesktopRuntime {
     }
     const isCurrent = this.#captureNewConversationRequest();
     const conversationId = newConversationID();
-    const cwd = await createACPChatWorkingDirectory(conversationId);
+    const cwd = await createACPChatWorkingDirectory(
+      conversationId,
+      this.#host.api.camberAcpNavCreateChat,
+    );
     if (!isCurrent()) return null;
     return await this.#createNewConversation(cwd, { conversationId, isChat: true });
   };
@@ -758,7 +759,7 @@ export class DesktopRuntime {
     if (this.#addingProject) return;
     this.#addingProject = true;
     try {
-      const project = await rpc.selectProjectFolder();
+      const project = await this.#host.rpc.selectProjectFolder();
       if (!project?.path) return;
       await this.#core.acpProjectRepo.upsertProject({
         path: project.path,
@@ -818,7 +819,7 @@ export class DesktopRuntime {
       this.#appStateSnapshot.environment.desktopOpeners,
     );
     // openPathWithOpener is a desktop-host-only RPC method, not on the shared RPCClient type.
-    const desktopRpc = rpc as unknown as {
+    const desktopRpc = this.#host.rpc as unknown as {
       openPathWithOpener(path: string, openerId: string): Promise<void>;
     };
     void desktopRpc.openPathWithOpener(path, openerId).catch(() => {});
@@ -858,13 +859,11 @@ export class DesktopRuntime {
     });
     $effect(() => {
       if (started || !target) return;
-      let failed = false;
-      if (!target.agentSettings) {
-        const projects = this.#core.acpProjectRepo.refreshState.status;
-        const conversations = this.#core.acpConversationRepo.refreshState.status;
-        failed = projects === "failure" || conversations === "failure";
-        if (!failed && (projects !== "success" || conversations !== "success")) return;
-      }
+
+      const projects = this.#core.acpProjectRepo.refreshState.status;
+      const conversations = this.#core.acpConversationRepo.refreshState.status;
+      const failed = projects === "failure" || conversations === "failure";
+      if (!failed && (projects !== "success" || conversations !== "success")) return;
       started = true;
       void this.#deliverInitialTarget(target, failed, () => !destroyed && isCurrent())
         .catch(reportFailure)
@@ -880,32 +879,15 @@ export class DesktopRuntime {
     isCurrent: () => boolean,
   ) {
     try {
-      if (target.agentSettings) {
-        this.#isRemoteAgentSettings = true;
-        if (target.signInAgent) {
-          this.remoteSignIn = {
-            agentServer: target.signInAgent,
-            reportHeight: target.reportSignInHeight,
-            complete: async () => {
-              await target.acknowledge?.();
-            },
-          };
-          this.showAgents();
-          return;
+      if (navigationFailed) throw new Error("Could not load the destination workspace.");
+      if (!isCurrent()) {
+        if (target.acknowledge || target.firstPrompt) {
+          throw new Error("The destination conversation changed.");
         }
-        this.remoteAgentSettingsLoaded = target.acknowledge;
-        this.showAgents();
         return;
-      } else {
-        if (navigationFailed) throw new Error("Could not load the destination workspace.");
-        if (!isCurrent()) {
-          if (target.acknowledge || target.firstPrompt) {
-            throw new Error("The destination conversation changed.");
-          }
-          return;
-        }
-        await this.openWorkspaceTarget(target);
       }
+      await this.openWorkspaceTarget(target);
+      this.#openingInitialWorkspace = false;
     } catch (error) {
       await target.acknowledge?.(
         error instanceof RejectedFirstPrompt
@@ -976,7 +958,31 @@ export class DesktopRuntime {
       if (conversation?.workspacePath !== workspacePath) {
         throw new Error("The requested conversation is no longer in this workspace.");
       }
-      this.openConversation(conversationId);
+      // Resolve the sidebar selection against the destination helper’s session records.
+      const { sessionId, cwd, agentServer } = conversation;
+      const options = isACPChatConversation(conversation) ? { isChat: true } : {};
+      const sessions = this.#core.acpRepo;
+      if (sessionId) {
+        const load = sessions.loadSessionRecord(
+          sessionId,
+          cwd,
+          { ...conversation, sessionId, conversationId },
+          agentServer,
+          options,
+        );
+        this.openConversation(conversationId);
+        const loaded = await load;
+        if (!loaded || loaded.conversationId !== conversationId) {
+          throw new Error("Could not load the requested remote conversation.");
+        }
+      } else {
+        this.#bootstrap.markPrepared(agentServer, cwd);
+        sessions.createSession(cwd, agentServer, conversationId, {
+          ...options,
+          isPendingConversationPersisted: true,
+        });
+        this.openConversation(conversationId);
+      }
     } else if (newChat) {
       if (!(await this.handleNewConversation(workspacePath))) {
         throw new Error("A new chat could not be started in this workspace.");
@@ -1035,12 +1041,13 @@ export class DesktopRuntime {
 
   #currentConversationPanelState(): DesktopConversationPanelState {
     return (
-      this.#conversationPanelStates[this.desktopChatLayoutKey] ?? DEFAULT_CONVERSATION_PANEL_STATE
+      this.#conversationPanelStates[this.visibleWorkspace.desktopChatLayoutKey] ??
+      DEFAULT_CONVERSATION_PANEL_STATE
     );
   }
 
   #setConversationPanelState(next: Partial<DesktopConversationPanelState>) {
-    const key = this.desktopChatLayoutKey;
+    const key = this.visibleWorkspace.desktopChatLayoutKey;
     const current = this.#currentConversationPanelState();
     this.#conversationPanelStates = {
       ...this.#conversationPanelStates,

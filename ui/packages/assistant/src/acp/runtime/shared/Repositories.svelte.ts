@@ -4,8 +4,8 @@ import {
   createACPWorktreeRepository,
   createAssistantTerminalCommandRunner,
   createOwnedConnectionPoolHandle,
+  getUserMCPServersRepo,
   isClaudeAgent,
-  onACPAgentServersDidChange,
   ownedAgentServices,
   OwnedDebug,
   ownedDebugRequests,
@@ -38,20 +38,21 @@ import {
 import { setContextRepoContext } from "@camber/features/context";
 import { setElicitationContext } from "@camber/features/elicitation";
 import { setSecretsContext } from "@camber/features/secrets";
-import { initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
+import { bindMethods, initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
 import { onDestroy, onMount } from "svelte";
 import { get } from "svelte/store";
 
 import { OwnedSessionRepository, sessionMethods } from "@camber/features/acp/owned";
 import { acpDebugRPCHandlers } from "../../../lib/rpc/acpDebugRPC";
-import { createHelperApiClient, rpc } from "../../../lib/rpc/client";
+import { createHelperApiClient, rpc as localRpc } from "../../../lib/rpc/client";
 import { installDebugRPC } from "../../../lib/rpc/debugRPC";
-import { appState } from "../../../lib/store";
+import { appState as localState } from "../../../lib/store";
 import { trackClick } from "../../../lib/telemetry/interactions";
 import { OwnedEndpoint } from "./ownedEndpoint";
 import type { RuntimeProps } from "./types";
 
 interface RepositoriesOptions {
+  host?: RuntimeProps["host"];
   conversationCapability?: RuntimeProps["conversationCapability"];
   notifier?: Notifier;
   onACPDebugReady?: RuntimeProps["onACPDebugReady"];
@@ -59,10 +60,10 @@ interface RepositoriesOptions {
 
 // Install Svelte contexts during component initialization, before starting endpoint delivery.
 export class Repositories {
+  readonly userMCPServers = getUserMCPServersRepo();
   readonly acpRegistry = setACPAgentRegistryContext();
   readonly assistantTerminals = setAssistantTerminalContext();
   readonly setupScriptOutputs = setACPSetupScriptOutputContext();
-  readonly helperApiClient = createHelperApiClient();
   readonly acpProjectRepo = setACPProjectContext();
   readonly acpGithubRepo: ReturnType<typeof setACPGithubContext>;
   readonly acpConversationRepo: ReturnType<typeof setACPConversationContext>;
@@ -80,9 +81,13 @@ export class Repositories {
   readonly secrets: ReturnType<typeof setSecretsContext>;
   readonly acpWorktreeRepo: ReturnType<typeof setACPWorktreeContext>;
 
-  constructor({ conversationCapability, notifier, onACPDebugReady }: RepositoriesOptions) {
+  constructor({ host, conversationCapability, notifier, onACPDebugReady }: RepositoriesOptions) {
     if (!conversationCapability?.storeId) throw new Error("Missing helper conversation store ID");
-    initializeHelperApi(this.helperApiClient);
+    const rpc = host?.rpc ?? localRpc;
+    const appState = host?.store ?? localState;
+    const bind = <T extends object>(methods: T) =>
+      host ? bindMethods(host.client, methods) : methods;
+    if (!host) initializeHelperApi(createHelperApiClient());
     const windowBinding: WindowBindingPort = {
       isRemote: () => get(appState).environment.isRemote === true,
     };
@@ -107,7 +112,13 @@ export class Repositories {
       () => get(appState).isEditorFocused,
       notifier,
     );
-    const overview = (this.overview = new OwnedOverview());
+    const overview = (this.overview = new OwnedOverview(
+      host && {
+        read: host.api.camberConversationOverview,
+        markRead: host.api.camberConversationMarkRead,
+        respond: host.api.camberConversationRespond,
+      },
+    ));
     this.acpConversationStatusRepo = setACPConversationStatusContext(
       this.notificationRepo.publicAPI(),
       overview,
@@ -116,14 +127,14 @@ export class Repositories {
     const claude = (agent: string) => isClaudeAgent(this.acpRegistry, agent);
     const endpoint = (this.ownedEndpoint = new OwnedEndpoint());
     const agents = new ACPAgentRepository(
-      ownedAgentServices,
+      bind(ownedAgentServices),
       conversationCapability.storeId,
       windowBinding,
     );
     const permissions = new OwnedPermissionCoordinator(overview);
     const debug = new OwnedDebug({
       transport: {
-        ...ownedDebugRequests,
+        ...bind(ownedDebugRequests),
         onDidChange: endpoint.debug.subscribe,
         onReconnect: (listener) =>
           endpoint.reconnect.subscribe((id) => {
@@ -146,7 +157,7 @@ export class Repositories {
           get(appState).environment.assistantHost === "desktop" &&
           conversationCapability.boundedTail,
         batchDelivery: conversationCapability.batchDelivery,
-        methods: sessionMethods,
+        methods: bind(sessionMethods),
         onAppend: endpoint.append.subscribe,
         onReconnect: endpoint.reconnect.subscribe,
         onDisconnect: endpoint.disconnect.subscribe,
@@ -211,8 +222,10 @@ export class Repositories {
       wireACPGithubSync({ emitter: this.acpProjectRepo.emitter, github: this.acpGithubRepo }),
     );
 
-    setACPHostStateStore(appState);
-    setACPHostActions({ trackClick });
+    if (!host) {
+      setACPHostStateStore(appState);
+      setACPHostActions({ trackClick });
+    }
 
     setACPConnectionPoolContext(this.acpConnectionPool);
     onACPDebugReady?.(debug);
@@ -227,11 +240,6 @@ export class Repositories {
     // made by another surface or a `camber` CLI action: re-read the store and
     // the update badges derived from it.
     onDestroy(this.acpAgentServers.onDidChange(() => this.acpAgentUpdates.refresh()));
-    onDestroy(
-      onACPAgentServersDidChange(() => {
-        void this.acpAgentServers.handleDidChange();
-      }),
-    );
   }
 
   // Install the helper debug bridge for the lifetime of this surface.

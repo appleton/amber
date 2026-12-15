@@ -183,15 +183,23 @@ describe("DesktopPanel integration", () => {
           },
         }),
         verifyAgent: vi.fn().mockResolvedValue(undefined),
-        signInAgent: vi.fn(),
-        openAgentSettings: vi.fn().mockResolvedValue(undefined),
         listAgents: vi.fn(async () => ({ agents: [{ id: "codex", name: "Codex" }] })),
         transfer: vi.fn(),
-        open: vi.fn().mockResolvedValue(undefined),
       },
     } satisfies RemoteHostsApi;
 
+    const remote = new TestRepositories({
+      projects: [project(remotePath)],
+      conversations: [
+        conversationSummary("same-chat-id", remotePath, "Build discussion", {
+          workspacePath: remotePath,
+        }),
+      ],
+    });
+    const dispose = vi.fn();
+    const connectHost = vi.fn(async () => testConnection(remote, dispose));
     await renderDesktopPanel({
+      connectHost,
       repositories,
       remoteHosts,
       initialState: state({ assistantHost: "desktop", defaultCwd: localPath }),
@@ -244,7 +252,7 @@ describe("DesktopPanel integration", () => {
       expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(localPath, "poolside", null),
     );
     expect(remoteHosts.workspaces.transfer).not.toHaveBeenCalled();
-    expect(remoteHosts.workspaces.open).not.toHaveBeenCalled();
+    expect(connectHost).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "New conversation" })).toBeNull(),
     );
@@ -253,25 +261,16 @@ describe("DesktopPanel integration", () => {
     expect(await screen.findByRole("button", { name: "Other discussion" })).toBeInTheDocument();
     expect(linkedProject.queryByRole("button", { name: "Other discussion" })).toBeNull();
     await fireEvent.click(remoteChat);
-    expect(remoteHosts.workspaces.open).toHaveBeenCalledExactlyOnceWith("build", {
-      workspacePath: remotePath,
-      conversationId: "same-chat-id",
-    });
-
-    window.dispatchEvent(
-      new CustomEvent("camber:show-remote-pane", {
-        detail: {
-          hostId: "build",
-          target: { workspacePath: remotePath, conversationId: "same-chat-id" },
-        },
-      }),
+    await waitFor(() => expect(connectHost).toHaveBeenCalledExactlyOnceWith("build"));
+    await waitFor(() =>
+      expect(screen.getByTestId("prompt-session-key")).toHaveTextContent("same-chat-id"),
     );
-    expect(await screen.findByRole("region", { name: "Remote conversation" })).toBeInTheDocument();
+    expect(remote.acpRepo.loadSessionRecord).toHaveBeenCalledOnce();
+    expect(repositories.acpRepo.loadSessionRecord).not.toHaveBeenCalled();
+    expect(get(acpAppState).environment.isRemote).toBeFalsy();
     expect(remoteChat).toBeVisible();
     await fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("region", { name: "Remote conversation" })).toBeNull(),
-    );
+    await waitFor(() => expect(dispose).toHaveBeenCalledOnce());
 
     expect(screen.queryByRole("button", { name: /Manage clone links for/ })).toBeNull();
     await selectFromNativeClickMenu(
@@ -304,7 +303,7 @@ describe("DesktopPanel integration", () => {
     expect(await screen.findByRole("button", { name: /^Agent settings host: / })).toHaveTextContent(
       "Other Mac",
     );
-    expect(remoteHosts.workspaces.openAgentSettings).toHaveBeenCalledWith("other");
+    expect(connectHost).toHaveBeenCalledWith("other");
     remoteHosts.workspaces.listAgents.mockResolvedValue({
       agents: [{ id: "codex", name: "Codex" }],
     });
@@ -352,9 +351,6 @@ describe("DesktopPanel integration", () => {
         listAgents: vi.fn(async () => ({ agents: [{ id: "remote-only", name: "Remote only" }] })),
         verifyAgent: vi.fn(),
         transfer: vi.fn(),
-        open: vi.fn(),
-        signInAgent: vi.fn(),
-        openAgentSettings: vi.fn(),
       },
     };
     await renderDesktopPanel({
@@ -381,6 +377,7 @@ describe("DesktopPanel integration", () => {
     const repositories = new TestRepositories({ projects, conversations: [selected] });
     repositories.acpProjectRepo.refreshState = { status: "loading" };
     repositories.acpConversationRepo.refreshState = { status: "loading" };
+    const onInitialScreenSettled = vi.fn();
     const takeInitialWorkspaceTarget = vi.fn().mockResolvedValue({
       workspacePath,
       conversationId: selected.id,
@@ -389,6 +386,7 @@ describe("DesktopPanel integration", () => {
       repositories,
       initialState: state({ assistantHost: "desktop", defaultCwd: "/remote", isRemote: true }),
       takeInitialWorkspaceTarget,
+      onInitialScreenSettled,
     });
     expect(screen.queryByTestId("prompt-session-key")?.textContent).not.toBe(selected.id);
 
@@ -401,40 +399,45 @@ describe("DesktopPanel integration", () => {
       expect(screen.getByTestId("prompt-session-key")).toHaveTextContent(selected.id),
     );
     expect(takeInitialWorkspaceTarget).toHaveBeenCalledExactlyOnceWith();
+    expect(repositories.acpRepo.loadSessionRecord).toHaveBeenCalledExactlyOnceWith(
+      selected.sessionId,
+      workspacePath,
+      expect.objectContaining({ conversationId: selected.id }),
+      selected.agentServer,
+      {},
+    );
+    await waitFor(() => expect(onInitialScreenSettled).toHaveBeenCalledOnce());
     expect(repositories.acpRepo.createSession).not.toHaveBeenCalled();
   });
 
-  it("acknowledges the remote Agents view without hydrating navigation or creating a chat", async () => {
-    const registryFetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(Response.json({ agents: [] }));
-    try {
-      const repositories = new TestRepositories();
-      repositories.acpProjectRepo.refreshState = { status: "loading" };
-      repositories.acpConversationRepo.refreshState = { status: "loading" };
-      const acknowledge = vi.fn().mockResolvedValue(undefined);
-      const takeInitialWorkspaceTarget = vi
-        .fn()
-        .mockResolvedValue({ agentSettings: true, acknowledge });
-      const onInitialScreenSettled = vi.fn();
-
-      await renderDesktopPanel({
-        repositories,
-        initialState: state({ assistantHost: "desktop", defaultCwd: "/remote", isRemote: true }),
-        takeInitialWorkspaceTarget,
-        onInitialScreenSettled,
-      });
-
-      const agents = within(await screen.findByRole("main"));
-      expect(agents.getByText("Custom", { exact: true })).toBeInTheDocument();
-      expect(agents.queryByText("On-device agent")).toBeNull();
-      await waitFor(() => expect(acknowledge).toHaveBeenCalledExactlyOnceWith());
-      expect(registryFetch).toHaveBeenCalled();
-      expect(onInitialScreenSettled).toHaveBeenCalledOnce();
-      expect(repositories.acpRepo.createSession).not.toHaveBeenCalled();
-    } finally {
-      registryFetch.mockRestore();
-    }
+  it("restores a remote draft with its existing conversation ID and agent", async () => {
+    const workspacePath = "/remote/repo";
+    const draft = conversationSummary("existing-draft", workspacePath, "Draft", {
+      workspacePath,
+      sessionId: null,
+    });
+    const repositories = new TestRepositories({
+      projects: [project(workspacePath)],
+      conversations: [draft],
+    });
+    const acknowledge = vi.fn();
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/remote", isRemote: true }),
+      takeInitialWorkspaceTarget: async () => ({
+        workspacePath,
+        conversationId: draft.id,
+        acknowledge,
+      }),
+    });
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledExactlyOnceWith());
+    expect(repositories.acpRepo.createSession).toHaveBeenCalledExactlyOnceWith(
+      workspacePath,
+      draft.agentServer,
+      draft.id,
+      { isPendingConversationPersisted: true },
+    );
+    expect(repositories.acpRepo.loadSessionRecord).not.toHaveBeenCalled();
   });
 
   it("clears the remote npx warning while agent settings stays open after installation", async () => {
@@ -463,11 +466,9 @@ describe("DesktopPanel integration", () => {
     });
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
-      await renderDesktopPanel({
-        repositories: new TestRepositories(),
-        initialState: state({ assistantHost: "desktop", defaultCwd: "/remote", isRemote: true }),
-        takeInitialWorkspaceTarget: async () => ({ agentSettings: true }),
-      });
+      const { default: Settings } = await import("./test/AgentSettings.svelte");
+      const repos = new TestRepositories();
+      render(Settings, { provide: () => repos.provide() });
       expect(await screen.findByText(/npx was not found/)).toBeVisible();
       await vi.advanceTimersByTimeAsync(5000);
       await waitFor(() => expect(screen.queryByText(/npx was not found/)).toBeNull());
@@ -614,11 +615,8 @@ describe("DesktopPanel integration", () => {
           conversations: [],
         })),
         verifyAgent: vi.fn().mockResolvedValue(undefined),
-        signInAgent: vi.fn(),
-        openAgentSettings: vi.fn().mockResolvedValue(undefined),
         listAgents: vi.fn(async () => ({ agents: [{ id: "codex", name: "Codex" }] })),
         transfer: vi.fn(),
-        open: vi.fn(),
       },
     } satisfies RemoteHostsApi;
 
@@ -4390,6 +4388,7 @@ async function renderDesktopPanel({
   onInitialScreenSettled,
   desktopFileViewerPanel,
   remoteHosts,
+  connectHost,
   takeInitialWorkspaceTarget,
 }: {
   repositories: TestRepositories;
@@ -4398,6 +4397,7 @@ async function renderDesktopPanel({
   onInitialScreenSettled?: () => void;
   desktopFileViewerPanel?: Component<DesktopFileViewerPanelProps>;
   remoteHosts?: RemoteHostsApi;
+  connectHost?: import("./runtime/hostConnection").ConnectHost;
   takeInitialWorkspaceTarget?: () => Promise<DesktopWorkspaceTarget | null>;
 }) {
   const { default: DesktopPanel } = await import("./DesktopPanel.svelte");
@@ -4408,6 +4408,7 @@ async function renderDesktopPanel({
       onInitialScreenSettled,
       desktopFileViewerPanel,
       remoteHosts,
+      connectHost,
       takeInitialWorkspaceTarget,
       repositories: () => repositories.provide(),
       skipCoreEffects: true,
@@ -4415,6 +4416,19 @@ async function renderDesktopPanel({
       rpcWebViewResponseHandler: vi.fn(),
     },
   });
+}
+
+function testConnection(repositories: TestRepositories, dispose = vi.fn()) {
+  return {
+    homeDirectory: "/remote",
+    webviewRpcListener: new EventTarget(),
+    composite: { retain: () => () => {} },
+    dispose,
+    rpcHostRequestHandler: hostMessageSender,
+    rpcWebViewResponseHandler: vi.fn(),
+    repositories: () => repositories.provide(),
+    skipCoreEffects: true,
+  };
 }
 
 class TestRepositories {

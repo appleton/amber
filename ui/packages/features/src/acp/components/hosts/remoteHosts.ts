@@ -116,10 +116,6 @@ export interface RemoteWorkspaceTarget {
   newChat?: boolean;
 }
 
-export type RemotePaneTarget =
-  | (RemoteWorkspaceTarget & { agentSettings?: never })
-  | { agentSettings: true; signInAgent?: string };
-
 export interface RemoteWorkspaceTransfer {
   sourceHostId: string;
   sourcePath: string;
@@ -159,17 +155,10 @@ export interface RemoteWorkspacesApi {
     onSourceChecked?: () => void,
   ): Promise<{ workspacePath: string }>;
   open(hostId: string, target: RemoteWorkspaceTarget): Promise<void>;
-  signInAgent(
-    hostId: string,
-    agentServer: string,
-    anchor: HTMLElement,
-    onHeight: (height: number, expanded: boolean) => void,
-  ): Promise<void>;
-  openAgentSettings(hostId: string): Promise<void>;
 }
 
 export interface RemoteHostsApi {
-  workspaces?: RemoteWorkspacesApi;
+  workspaces?: Omit<RemoteWorkspacesApi, "open">;
   list(): Promise<RemoteHost[]>;
   /** Removes the saved profile and its device credential. */
   forget(id: string): Promise<void>;

@@ -1,4 +1,5 @@
-import { currentACPHostState } from "../../hostAdapter";
+import { get } from "svelte/store";
+import { appState } from "../../hostAdapter";
 import { rpc, type RPCClient } from "../../hostRpc";
 
 export interface NativeConfirmationRequest {
@@ -23,7 +24,7 @@ export type NativeConfirmationRPC = RPCClient & {
  * does not provide them (IDEs, mobile) and the DOM modal should render
  * instead. See `ConfirmationDialog.svelte` for the single entry point.
  */
-export function nativeConfirmationRpc(): NativeConfirmationRPC | undefined {
-  if (!currentACPHostState().environment.capabilities.nativeConfirmDialog) return undefined;
-  return rpc as NativeConfirmationRPC;
+export function nativeConfirmationRpc(host = { appState, rpc }): NativeConfirmationRPC | undefined {
+  if (!get(host.appState).environment.capabilities.nativeConfirmDialog) return undefined;
+  return host.rpc as NativeConfirmationRPC;
 }

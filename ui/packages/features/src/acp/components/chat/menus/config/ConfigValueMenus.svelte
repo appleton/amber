@@ -6,7 +6,7 @@
   import { getACPAgentServersRepo } from "../../../../features/AgentServersRepository.svelte";
   import { getACPSessionRepo } from "../../../../features/SessionRepository.svelte";
   import { getACPChatSessionScope } from "../../../../features/ChatSessionScope.svelte";
-  import { appState, resolveSessionCwd } from "../../../../hostAdapter";
+  import { resolveSessionCwd } from "../../../../hostAdapter";
   import RegistryAgentIcon from "../../../RegistryAgentIcon.svelte";
   import {
     agentName,
@@ -33,6 +33,9 @@
   } from "../menus";
   import { Badge } from "@camber/components/badge";
   import DefaultStarButton from "./DefaultStarButton.svelte";
+  import { getHostScope } from "../../../../hostScope";
+
+  const { appState } = getHostScope();
 
   interface Props {
     onConfigureAgents?: () => void;

@@ -1,6 +1,9 @@
 <script lang="ts">
   import Icon, { type IconName } from "@camber/components/icon";
   import { systemSymbolDataUri } from "./systemSymbolDataUri";
+  import { getHostScope } from "../../hostScope";
+
+  const { appState, rpc } = getHostScope();
 
   // An SF Symbol drawn by macOS, tinted with the current text colour (the
   // host's PNG is used only as an alpha mask). Shows the `fallback` product
@@ -19,7 +22,7 @@
   let resolved = $state<{ name: string; uri: string | undefined }>();
   $effect(() => {
     const requested = name;
-    void systemSymbolDataUri(requested).then((uri) => {
+    void systemSymbolDataUri(requested, { appState, rpc }).then((uri) => {
       if (requested === name) resolved = { name: requested, uri };
     });
   });

@@ -605,13 +605,6 @@ select:not([multiple]) {
   background: transparent;
 }
 
-/* Embedded agent settings share the backdrop already painted by the host window. */
-:root:has(.remote-agent-settings),
-:root:has(.remote-agent-settings) body,
-:root:has(.remote-agent-settings) #app {
-  background: transparent;
-}
-
 :root.desktop-vibrancy .desktop-app-surface {
   background-color: transparent;
 }

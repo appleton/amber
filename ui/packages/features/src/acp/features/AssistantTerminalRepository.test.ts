@@ -1,6 +1,7 @@
 import type { AssistantTerminalTab } from "@camber/rpc";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { initializeStatefulModule, type HostMessageSender } from "../hostRpc";
+import * as hostScope from "../hostScope";
 import {
   AssistantTerminalRepositoryWriter,
   type AssistantTerminalOpener,
@@ -95,6 +96,28 @@ describe("AssistantTerminalRepositoryWriter", () => {
       191,
       53,
     ]);
+  });
+
+  it("lists and creates tabs on the repository's host across an await", async () => {
+    const local = hostScope.getHostScope();
+    const listAssistantTerminals = vi.fn(async () => []);
+    const createAssistantTerminal = vi.fn(async () =>
+      tab("remote-terminal", "/repo", "2026-05-20"),
+    );
+    const getHostScope = vi.spyOn(hostScope, "getHostScope").mockReturnValue({
+      ...local,
+      hostId: "remote",
+      rpc: { ...local.rpc, listAssistantTerminals, createAssistantTerminal },
+    });
+    const repo = new AssistantTerminalRepositoryWriter();
+    getHostScope.mockRestore();
+
+    await repo.ensureTabForWorktree("/repo");
+
+    expect(listAssistantTerminals).toHaveBeenCalledExactlyOnceWith("/repo");
+    expect(createAssistantTerminal).toHaveBeenCalledOnce();
+    expect(repo.activeTabId).toBe("remote-terminal");
+    expect(sender).not.toHaveBeenCalled();
   });
 
   it("creates explicit tabs, writes, resizes, and deletes through rpc", async () => {

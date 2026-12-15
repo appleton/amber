@@ -1034,10 +1034,7 @@ pub fn set_navigation_menu_enabled(
     };
 
     for (id, enabled) in [
-        (
-            OPEN_IN_IDE_MENU_ID,
-            !crate::remote::is_remote(window.label()),
-        ),
+        (OPEN_IN_IDE_MENU_ID, true),
         (NAVIGATE_BACK_MENU_ID, back_enabled),
         (NAVIGATE_FORWARD_MENU_ID, forward_enabled),
     ] {

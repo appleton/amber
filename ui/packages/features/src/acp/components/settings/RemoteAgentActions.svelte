@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { getCurrentAssistantTerminalRepo } from "../../features/AssistantTerminalRepository.svelte";
+  import { getAssistantTerminalRepo } from "../../features/AssistantTerminalRepository.svelte";
   import { getACPSessionRepo } from "../../features/SessionRepository.svelte";
-  import { appState } from "../../hostAdapter";
+  import { getHostScope } from "../../hostScope";
+  const { appState } = getHostScope();
   import { extractErrorMessage, isMethodNotFoundError } from "../../errors";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
   import { agentPickerIconProps } from "../chat/menus/config/agentConfig";
@@ -13,15 +14,15 @@
   let {
     agentServer,
     onSignedIn,
-    reportSize,
+    onState,
   }: {
     agentServer: string;
-    reportSize?: (height: number, expanded: boolean) => Promise<void>;
+    onState?: (expanded: boolean) => void;
     onSignedIn: () => Promise<void>;
   } = $props();
   const registry = getACPAgentRegistryRepo();
   const { agents } = getACPSessionRepo();
-  const terminals = getCurrentAssistantTerminalRepo();
+  const terminals = getAssistantTerminalRepo();
   let terminalId = $state<string | null>(null);
   let busy = $state(false);
   let initialCheckComplete = $state(false);
@@ -123,15 +124,14 @@
     destroyed = true;
     if (terminalId) void closeLoginTerminal().catch(() => {});
   });
-  let contentHeight = $state(0);
+
   const expanded = $derived(!!(terminalId || error || (authRequired && !methods.length)));
   $effect(() => {
-    if (contentHeight > 0)
-      void reportSize?.(Math.ceil(contentHeight), expanded).catch(console.error);
+    if (initialCheckComplete) onState?.(expanded);
   });
 </script>
 
-<div class="flow-root" bind:clientHeight={contentHeight}>
+<div class="flow-root">
   {#if initialCheckComplete && (authRequired || expanded)}
     <AuthRequiredPanel
       layout={expanded ? "header" : "actions"}

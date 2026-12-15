@@ -1,7 +1,5 @@
 import type { ColorTheme, FileIconTheme, ThemeRepository } from "@camber/components/providers";
 import {
-  getUserMCPServersRepo,
-  notifyACPAgentServersDidChange,
   removeProjectFromApp,
   setACPActiveAgentServer,
   type ACPConversationRepository,
@@ -76,6 +74,10 @@ export class WebviewRPCServer implements Assistant {
       | "conversationOverviewDidChange"
       | "conversationAgentDidChange"
     >,
+    readonly settings?: {
+      reloadMCPServers(): void;
+      reloadAgentServers(): void;
+    },
   ) {
     const handler = this.route.bind(this);
     win.addEventListener("message", handler);
@@ -175,13 +177,13 @@ export class WebviewRPCServer implements Assistant {
   };
 
   mcpServersDidChange(): void {
-    void getUserMCPServersRepo().load();
+    this.settings?.reloadMCPServers();
   }
 
   // The agent server store changed — on another surface, or through a
   // `camber` CLI action. The runtime's agent servers repository re-reads it.
   acpAgentServersDidChange(): void {
-    notifyACPAgentServersDidChange();
+    this.settings?.reloadAgentServers();
   }
 
   // App state handlers

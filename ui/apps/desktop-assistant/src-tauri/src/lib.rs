@@ -172,12 +172,12 @@ pub fn run() {
         .manage(updater::DesktopUpdaterState::default())
         .manage(window_corners::WindowCornerState::default())
         .invoke_handler(|invoke| {
-            if remote::is_remote(invoke.message.webview_ref().label())
-                && !remote::allowed_command(invoke.message.command())
-            {
-                invoke
-                    .resolver
-                    .reject("This operation requires a local window");
+            if let Err(error) = remote::check_invoke_scope(
+                invoke.message.webview_ref().label(),
+                invoke.message.command(),
+                invoke.message.payload(),
+            ) {
+                invoke.resolver.reject(error);
                 return true;
             }
             let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
@@ -192,17 +192,12 @@ pub fn run() {
                 remote::ssh_setup::start_remote_host_setup,
                 remote::ssh_setup::cancel_remote_host_setup,
                 remote::ssh_setup::run_remote_host_setup_fix,
-                remote::open_remote_pane,
-                remote::set_remote_pane_bounds,
-                remote::close_remote_pane,
-                remote::ack_remote_workspace_target,
-                remote::report_remote_sign_in_height,
+                remote::open_remote_session,
+                remote::close_remote_session,
                 remote::project::project_host_call,
                 remote::git_transfer::transfer_git_workspace,
-                remote::take_remote_workspace_target,
                 remote::remove_remote_server,
                 remote::update_remote_server,
-                remote::remote_home_directory,
                 desktop_notification::cancel_clickable_notification,
                 desktop_notification::send_clickable_notification,
                 helper::helper_jsonrpc,
@@ -297,7 +292,8 @@ pub fn run() {
             app.handle()
                 .plugin(tauri_plugin_updater::Builder::new().build())?;
 
-            navigation::create_main_window(app)?;
+            let main = navigation::create_main_window(app)?;
+            app.state::<remote::State>().watch_drops(&main);
             startup_timing::mark("native.windowCreated");
             settings::warm_boot_caches(app.handle());
             settings::sync_theme_menu_items_from_settings(app.handle());
@@ -327,7 +323,7 @@ pub fn run() {
             event: tauri::WindowEvent::Destroyed,
             ..
         } if label == "main" => {
-            app_handle.state::<remote::State>().retire_panes();
+            app_handle.state::<remote::State>().retire_sessions();
         }
         tauri::RunEvent::ExitRequested { code, api, .. } => {
             app_exit::on_exit_requested(app_handle, code, api);

@@ -1,11 +1,12 @@
 import type { SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
 import { initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
-import { get } from "svelte/store";
+import { get, writable } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_SERVER } from "../agentServers";
 import { ACP_DEBUG_DUMP_LOADED_EVENT, type ACPDebugDumpLoadedEventDetail } from "../debugDump";
 import { ACPError } from "../errors";
 import { appState } from "../hostAdapter";
+import * as hostScope from "../hostScope";
 import { ACPChatSessionScopeWriter } from "./ChatSessionScope.svelte";
 import { ACP_SESSION_NEW_EVENT, ACP_SESSION_TURN_COMPLETED_EVENT } from "./Session.svelte";
 import { HOST_CONTEXT_RESOURCE_URI } from "./session/hostContext";
@@ -919,6 +920,67 @@ describe("goals and suggestions", () => {
 });
 
 describe("first prompt and terminal events", () => {
+  it("uses the draft repository's host for project settings and prompt context", async () => {
+    const local = hostScope.getHostScope();
+    const initial = get(local.appState);
+    const remoteState = writable({
+      ...initial,
+      environment: {
+        ...initial.environment,
+        isRemote: true,
+        assistantHost: "desktop",
+        assistantVersion: "remote-version",
+      },
+    });
+    const getProjectSettings = vi
+      .fn<typeof local.api.camberAcpNavGetProjectSettings>()
+      .mockResolvedValue({
+        settings: {
+          path: "/repo",
+          setupScript: "",
+          teardownScript: "",
+          userPrompt: "Remote workspace instructions",
+        },
+      });
+    const getHostScope = vi.spyOn(hostScope, "getHostScope").mockReturnValue({
+      ...local,
+      hostId: "remote",
+      appState: remoteState,
+      api: { ...local.api, camberAcpNavGetProjectSettings: getProjectSettings },
+    });
+    const f = await pendingTurnFixture();
+    getHostScope.mockReturnValue(local).mockClear();
+    try {
+      helperJsonrpcCall.mockResolvedValue({ handle: "remote-upload" });
+      vi.spyOn(f.repo.agents, "promptCapabilitiesFor").mockReturnValue({ embeddedContext: true });
+      const draft = f.repo.createSession("/repo", "codex", "a");
+      const sending = draft.send("hello", undefined);
+      await vi.waitFor(() => expect(f.started).toHaveBeenCalledOnce());
+      f.completeTurn();
+      await sending;
+
+      expect(getHostScope).not.toHaveBeenCalled();
+      expect(getProjectSettings).toHaveBeenCalledExactlyOnceWith({ path: "/repo" });
+      expect(f.started).toHaveBeenCalledWith(
+        expect.objectContaining({ content: [], uploadHandle: "remote-upload" }),
+      );
+      const upload = helperJsonrpcCall.mock.calls.find(
+        ([method]) => method === "camber/conversation/writeUpload",
+      );
+      const content = JSON.parse(Buffer.from(upload?.[1].bytes, "base64").toString());
+      expect(content[1]).toMatchObject({
+        resource: { text: expect.stringContaining("Amber version: remote-version") },
+      });
+      expect(JSON.stringify(content[1])).toContain("Remote workspace instructions");
+      expect(helperJsonrpcCall).not.toHaveBeenCalledWith(
+        "camber/acpNav/getProjectSettings",
+        expect.anything(),
+      );
+    } finally {
+      f.repo.dispose();
+    }
+  });
+
   it("acknowledges a routed draft on admission with the selected config and workspace", async () => {
     const f = ownedSessionFixture();
     f.methods.sendBlocks.mockImplementation(async (params) => {

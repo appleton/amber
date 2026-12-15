@@ -1,8 +1,11 @@
-import { setThemeContext } from "@camber/components/providers";
+import { getThemeContext, setThemeContext } from "@camber/components/providers";
 import { initializeACPHostRpc } from "@camber/features/acp";
 import { onDestroy, onMount } from "svelte";
 
-import { initializeStatefulModule as initializeHostRpc, rpc } from "../../../lib/rpc/client";
+import {
+  initializeStatefulModule as initializeHostRpc,
+  rpc as localRpc,
+} from "../../../lib/rpc/client";
 import { WebviewRPCServer } from "../../../lib/rpc/server";
 import { appState, type CamberInitialState } from "../../../lib/store";
 import type { Repositories } from "./Repositories.svelte";
@@ -20,15 +23,20 @@ export function registerRpcServer({
   repositories,
   getActiveConversationId,
 }: RegisterRpcServerOptions) {
+  const rpc = props.host?.rpc ?? localRpc;
   const initialState: CamberInitialState = props.initialState ?? window.CAMBER_INITIAL_STATE;
-  const theme = setThemeContext({
-    colorTheme: initialState?.colorTheme,
-    fileIconTheme: initialState?.fileIconTheme,
-    getFileIconDefinition: (iconName) => rpc.getFileIconDefinition(iconName),
-  });
+  const theme = props.host
+    ? getThemeContext()
+    : setThemeContext({
+        colorTheme: initialState?.colorTheme,
+        fileIconTheme: initialState?.fileIconTheme,
+        getFileIconDefinition: (iconName) => rpc.getFileIconDefinition(iconName),
+      });
 
-  initializeHostRpc(props.rpcHostRequestHandler);
-  initializeACPHostRpc(props.rpcHostRequestHandler);
+  if (!props.host) {
+    initializeHostRpc(props.rpcHostRequestHandler);
+    initializeACPHostRpc(props.rpcHostRequestHandler);
+  }
 
   let rpcServer: WebviewRPCServer | undefined;
 
@@ -36,7 +44,7 @@ export function registerRpcServer({
     rpcServer = new WebviewRPCServer(
       props.webviewRpcListener ?? window,
       props.rpcWebViewResponseHandler,
-      appState,
+      props.host?.store ?? appState,
       repositories.acpContextRepo,
       repositories.assistantTerminals,
       repositories.acpRepo,
@@ -46,6 +54,10 @@ export function registerRpcServer({
       repositories.acpConversationRepo,
       repositories.acpWorktreeRepo,
       repositories.ownedEndpoint,
+      {
+        reloadMCPServers: () => void repositories.userMCPServers.load(),
+        reloadAgentServers: () => void repositories.acpAgentServers.handleDidChange(),
+      },
     );
 
     rpc.ready();

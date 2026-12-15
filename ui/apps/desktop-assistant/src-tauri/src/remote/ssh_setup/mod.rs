@@ -6,7 +6,7 @@ mod manifest;
 pub(super) mod ssh;
 pub(super) mod steps;
 
-use super::{is_remote, profiles, Profile, Transport};
+use super::{profiles, Profile, Transport};
 use serde::Serialize;
 use std::{collections::HashMap, future::Future, sync::Mutex};
 use tauri::{ipc::Channel, AppHandle, Manager, State, Webview};
@@ -205,7 +205,7 @@ pub(crate) async fn run_remote_host_setup_fix(
 }
 
 fn require_local_webview(webview: &Webview) -> Result<(), String> {
-    if is_remote(webview.label()) {
+    if webview.label() != "main" {
         return Err("This operation requires a local window".into());
     }
     Ok(())
