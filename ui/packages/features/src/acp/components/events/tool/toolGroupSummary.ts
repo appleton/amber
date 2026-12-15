@@ -2,6 +2,7 @@ import type { TurnMetadata } from "../../../TurnMaterializer";
 import type { ToolCall } from "../../../types";
 import type { SessionEventGroupItem } from "../../SessionEventsState.svelte";
 import { getDiffPath, getLocationPath, getRawInputPath } from "../../shared/toolPaths";
+import { isToolFinished } from "../../shared/toolStatus";
 import { isExecCommandToolCall } from "./execCommandTool";
 import { isMcpToolCall, isSkillToolCall } from "./toolCategory";
 
@@ -77,7 +78,12 @@ export function summarizeToolGroup(events: SessionEventGroupItem[], turn?: TurnM
  * individually.
  */
 export function summarizeLiveToolGroup(events: SessionEventGroupItem[]): string {
-  const tools = toolCalls(events);
+  // Compact mode may fold older calls while they are still in flight.
+  // Only settled calls belong in the past-tense counts.
+  const calls = toolCalls(events);
+  if (calls.length === 0) return countOf(events.length, "thought");
+  const tools = calls.filter(isToolFinished);
+  const active = calls.length - tools.length;
   const parts = LIVE_SUMMARY_KIND_ORDER.map((kind) => {
     const kindTools = tools.filter(
       (tool) => tool.kind === kind && !isMcpToolCall(tool) && !isSkillToolCall(tool),
@@ -98,6 +104,7 @@ export function summarizeLiveToolGroup(events: SessionEventGroupItem[]): string 
       (!tool.kind || !LIVE_SUMMARY_KIND_SET.has(tool.kind)),
   ).length;
   if (leftovers > 0) parts.push(countOf(leftovers, "other step"));
+  if (active > 0) parts.push(countOf(active, "active step"));
   if (parts.length === 0) return countOf(tools.length, "step");
   return sentenceCase(parts.join(", "));
 }

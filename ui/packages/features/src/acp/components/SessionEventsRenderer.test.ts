@@ -1,30 +1,59 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 import { TurnMaterializer } from "../TurnMaterializer";
+import type { SessionEvent } from "../types";
 import SessionEventsRendererHarness from "./SessionEventsRenderer.test.svelte";
 import type { GroupedItem } from "./SessionEventsState.svelte";
 
 describe("SessionEventsRenderer", () => {
-  it("advances the compact fold and its three visible tools in one render", async () => {
+  it("keeps earlier reasoning accessible when it overflows before any command folds", async () => {
+    const command = (index: number) => toolCallItem(index, `inspect-${index}`, "completed").event;
+    const events = [
+      command(0),
+      { eventKind: "agent_thought", messageId: "a", content: [{ type: "text", text: "First" }] },
+      command(2),
+      { eventKind: "agent_thought", messageId: "b", content: [{ type: "text", text: "Second" }] },
+      command(4),
+    ] satisfies SessionEvent[];
+    const { rerender } = render(SessionEventsRendererHarness, {
+      props: { events, toolActivity: "compact", isPrompting: true },
+    });
+
+    expect(screen.getAllByText(/^inspect-/)).toHaveLength(3);
+    expect(screen.queryByText("Thought")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "2 thoughts" }));
+    expect(await screen.findAllByText("Thought")).toHaveLength(2);
+
+    await rerender({ events: [...events, command(5)] });
+    expect(screen.getByRole("button", { name: "Ran 1 command" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
+  it("advances the compact fold and its three activity rows in one render", async () => {
     const transcript = new TurnMaterializer();
     transcript.startTurn();
     const { container, rerender } = render(SessionEventsRendererHarness, {
       props: { events: [], toolActivity: "compact", isPrompting: true },
     });
     const snapshot = () => ({
-      tools: screen.queryAllByText(/^inspect-\d+$/).map((node) => node.textContent),
+      rows: screen
+        .queryAllByText(/^(inspect-\d+|Guardian Review|Thinking)$/)
+        .map((node) => node.textContent),
       fold: screen.queryByText(/^Ran \d+ commands?$/)?.textContent,
     });
     const renders: ReturnType<typeof snapshot>[] = [];
     const observer = new MutationObserver(() => renders.push(snapshot()));
     observer.observe(container, { childList: true, subtree: true, characterData: true });
     const titles: string[] = [];
-    async function publish() {
+    async function publish(activity?: "Guardian Review" | "Thinking") {
       renders.length = 0;
       await rerender({ events: [...transcript.events] });
-      const folded = Math.max(0, titles.length - 3);
+      const rows = activity ? [...titles, activity] : titles;
+      const folded = Math.max(0, rows.length - 3);
       const expected = {
-        tools: titles.slice(-3),
+        rows: rows.slice(-3),
         fold: folded ? `Ran ${folded} command${folded === 1 ? "" : "s"}` : undefined,
       };
       for (const state of [...renders, snapshot()]) expect(state).toEqual(expected);
@@ -48,10 +77,24 @@ describe("SessionEventsRenderer", () => {
         });
         await publish();
         transcript.apply({
+          sessionUpdate: "tool_call",
+          toolCallId: `guardian_assessment:${i}`,
+          title: "Guardian Review",
+          kind: "think",
+          status: "in_progress",
+        });
+        await publish("Guardian Review");
+        transcript.apply({
+          sessionUpdate: "tool_call_update",
+          toolCallId: `guardian_assessment:${i}`,
+          status: "completed",
+        });
+        await publish("Guardian Review");
+        transcript.apply({
           sessionUpdate: "agent_thought_chunk",
           content: { type: "text", text: "Choosing the next file" },
         });
-        await publish();
+        await publish("Thinking");
       }
     } finally {
       observer.disconnect();

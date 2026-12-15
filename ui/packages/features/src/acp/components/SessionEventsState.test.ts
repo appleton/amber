@@ -1408,7 +1408,7 @@ describe("SessionEventsState", () => {
       });
     });
 
-    it("keeps three tools visible alongside a trailing thought", () => {
+    it("counts a trailing thought as one of the three activity rows", () => {
       const state = new SessionEventsState({
         events: [
           { eventKind: "user_message", messageId: "u1", content: [] },
@@ -1422,7 +1422,7 @@ describe("SessionEventsState", () => {
       });
 
       expect(state.grouped).toHaveLength(5);
-      expect(state.grouped[1]).toMatchObject({ event: { toolCallId: "read-1" } });
+      expect(state.grouped[1]).toMatchObject({ kind: "event_group", events: [{ index: 1 }] });
       expect(state.grouped[2]).toMatchObject({ event: { toolCallId: "read-2" } });
       expect(state.grouped[3]).toMatchObject({ event: { toolCallId: "read-3" } });
       expect(state.grouped[4]).toMatchObject({
@@ -1592,52 +1592,63 @@ describe("SessionEventsState", () => {
       });
     });
 
-    it("keeps three real tools visible through the think cycle", () => {
+    it("counts visible think steps and folds them once settled and superseded", () => {
       const base = [
-        { eventKind: "user_message", messageId: "u1", content: [] },
         tool("read-1", "read", "completed"),
         tool("read-2", "read", "completed"),
         tool("read-3", "read", "completed"),
-      ] satisfies SessionEvent[];
-      const grouping = (events: SessionEvent[]) =>
-        new SessionEventsState({ events, isPrompting: true, toolActivity: "compact" }).grouped;
+        tool("run-1", "execute", "in_progress"),
+      ];
+      const grouping = (...extra: SessionEvent[]) =>
+        new SessionEventsState({
+          events: [...base, ...extra],
+          isPrompting: true,
+          toolActivity: "compact",
+        }).grouped;
 
-      const thinking = grouping([...base, tool("think-1", "think", "in_progress")]);
-      expect(thinking).toMatchObject([
-        { index: 0 },
-        { index: 1 },
+      const review = tool("guardian_assessment:1", "think", "in_progress");
+      const approved = tool("guardian_assessment:1", "think", "completed");
+      const next = tool("run-2", "execute", "pending");
+      for (const step of [review, approved]) {
+        expect(grouping(step, blankAgentMessage())).toMatchObject([
+          { kind: "event_group", events: [{ index: 0 }, { index: 1 }] },
+          { index: 2 },
+          { index: 3 },
+          { index: 4 },
+        ]);
+      }
+      expect(grouping(review, next)).toMatchObject([
+        { kind: "event_group", events: [{ index: 0 }, { index: 1 }, { index: 2 }] },
+        { index: 3 },
+        { index: 4 },
+        { index: 5 },
+      ]);
+      expect(grouping(approved, next)).toMatchObject([
+        { kind: "event_group", events: [{ index: 0 }, { index: 1 }, { index: 4 }] },
+        { index: 2 },
+        { index: 3 },
+        { index: 5 },
+      ]);
+    });
+
+    it("limits concurrent activity to three rows even when older tools are still running", () => {
+      const state = new SessionEventsState({
+        events: [
+          tool("run-1", "execute", "in_progress"),
+          tool("run-2", "execute", "in_progress"),
+          tool("review-1", "think", "in_progress"),
+          tool("review-2", "think", "in_progress"),
+          tool("run-3", "execute", "pending"),
+        ],
+        isPrompting: true,
+        toolActivity: "compact",
+      });
+      expect(state.grouped).toMatchObject([
+        { kind: "event_group", events: [{ index: 0 }, { index: 1 }] },
         { index: 2 },
         { index: 3 },
         { index: 4 },
       ]);
-
-      const nextTool = grouping([
-        ...base,
-        tool("think-1", "think", "completed"),
-        tool("run-1", "execute", "pending"),
-      ]);
-      expect(nextTool).toHaveLength(5);
-      expect(nextTool[1]).toMatchObject({
-        kind: "event_group",
-        events: [{ index: 1 }, { index: 4 }],
-      });
-      expect(nextTool[3]).toMatchObject({ event: { toolCallId: "read-3" } });
-      expect(nextTool[4]).toMatchObject({ event: { toolCallId: "run-1" } });
-
-      // The new think step leaves the real-tool boundary in place.
-      const thinkingAgain = grouping([
-        ...base,
-        tool("think-1", "think", "completed"),
-        tool("run-1", "execute", "completed"),
-        tool("think-2", "think", "in_progress"),
-      ]);
-      expect(thinkingAgain).toHaveLength(6);
-      expect(thinkingAgain[1]).toMatchObject({
-        kind: "event_group",
-        events: [{ index: 1 }, { index: 4 }],
-      });
-      expect(thinkingAgain[4]).toMatchObject({ event: { toolCallId: "run-1" } });
-      expect(thinkingAgain[5]).toMatchObject({ event: { toolCallId: "think-2" } });
     });
 
     it("summarizes the finished turn into a plain group", () => {
