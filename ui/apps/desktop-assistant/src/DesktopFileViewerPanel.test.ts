@@ -1,3 +1,4 @@
+import type { DesktopFileViewerPanelProps } from "@camber/features/acp";
 import { flushSync, mount, tick, unmount } from "svelte";
 import { writable } from "svelte/store";
 import { afterEach, expect, it, vi } from "vitest";
@@ -11,17 +12,30 @@ const mocks = vi.hoisted(() => ({
   writeTextFile: vi.fn(),
   getImageFileData: vi.fn(),
   showDesktopContextMenu: vi.fn(),
-  fileCodeView: vi.fn(() => ({})),
+  promptSaveFile: vi.fn(),
+  markdown: vi.fn(() => ({})),
+  fileCodeView: vi.fn(
+    (
+      _anchor: Node,
+      _props: {
+        onContentChange?: (content: string) => void;
+        externalEditor?: { onPaste(text: string): void };
+      },
+    ) => ({ focus: vi.fn() }),
+  ),
 }));
 
 vi.mock("@camber/features/acp", () => ({
   getHostScope: mocks.getHostScope,
   IN_APP_FILE_OPENER_ID: "amber",
+  DESKTOP_OPEN_DIFF_TAB_EVENT: "camber:desktop-open-diff-tab",
+  parseGitGutterDecorations: vi.fn(),
   DESKTOP_GIT_CHANGED_EVENT: "camber:desktop-git-changed",
   showDesktopContextMenu: mocks.showDesktopContextMenu,
 }));
 vi.mock("./rpc/host", () => ({
   getDesktopSettings: mocks.getDesktopSettings,
+  promptSaveFile: mocks.promptSaveFile,
   readTextFile: mocks.readTextFile,
   readVideoFile: mocks.readVideoFile,
   writeTextFile: mocks.writeTextFile,
@@ -35,13 +49,16 @@ vi.mock("./rpc/host", () => ({
 }));
 vi.mock("@camber/components/assistant-ui", () => ({
   isPreviewableImagePath: (path: string) => path.endsWith(".png"),
-  Tooltip: () => ({}),
+  Tooltip: (anchor: Node, props: { children: (anchor: Node) => void }) => {
+    props.children(anchor);
+    return {};
+  },
 }));
 vi.mock("@camber/components/file-diff", () => ({ FileCodeView: mocks.fileCodeView }));
 vi.mock("@camber/components/icon", () => ({ default: () => ({}) }));
 vi.mock("@camber/components/markdown", () => ({
   defaultMarkdownHostState: { userSettings: {}, environment: {}, workspaces: [] },
-  MarkdownBlock: () => ({}),
+  MarkdownBlock: mocks.markdown,
 }));
 
 afterEach(() => {
@@ -49,92 +66,295 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each(["notes.txt", "preview.png"])(
-  "keeps remote %s reads within the captured host",
-  async (file) => {
-    const cwd = "/workspace";
-    const path = `${cwd}/${file}`;
-    const getFileContents = vi.fn().mockResolvedValue({ content: "Remote file" });
-    const getImageFileData = vi.fn().mockResolvedValue({ mimeType: "image/png", data: "AA==" });
-    const camberGitStatus = vi.fn().mockResolvedValue({ isRepo: false });
-    const release = vi.fn();
-    const retainWorkspace = vi.fn(() => release);
-    mocks.getHostScope.mockReturnValue({
-      hostId: "ssh-host",
-      appState: writable({ environment: { isRemote: false }, userSettings: {} }),
-      api: { camberGitStatus },
-      rpc: { getFileContents, getImageFileData },
-      retainWorkspace,
+function mountViewer(file: string, useNeovim = false) {
+  const cwd = "/workspace";
+  const path = `${cwd}/${file}`;
+  const rpc = {
+    getDesktopSettings: vi.fn().mockResolvedValue({ useNeovim, fileOpeners: [] }),
+    getFileContents: vi.fn().mockResolvedValue({ content: "Remote file" }),
+    getImageFileData: vi.fn().mockResolvedValue({ mimeType: "image/png", data: "AA==" }),
+  };
+  const state = {
+    revision: 1,
+    textVersion: 1,
+    contents: "Remote file",
+    cursor: { line: 1, byte: 0 },
+    mode: "n",
+    modified: false,
+  };
+  const api = {
+    camberGitStatus: vi.fn().mockResolvedValue({ isRepo: true, unstaged: [{ path: file }] }),
+    camberGitDiffFile: vi.fn().mockResolvedValue({ patch: "" }),
+    camberWorkspaceFilesWrite: vi.fn().mockResolvedValue({}),
+    camberEditorNeovimStatus: vi.fn().mockResolvedValue({ available: true }),
+    camberEditorOpen: vi.fn().mockResolvedValue({ id: "remote-id", state }),
+    camberEditorWatch: vi.fn(({ revision }: { revision: number }) =>
+      revision ? new Promise(() => {}) : Promise.resolve({ state }),
+    ),
+    camberEditorAction: vi.fn().mockResolvedValue({}),
+    camberEditorClose: vi.fn().mockResolvedValue({}),
+  };
+  const events = new EventTarget();
+  const gitChanged = vi.fn();
+  events.addEventListener("camber:desktop-git-changed", gitChanged);
+  const release = vi.fn();
+  const retainWorkspace = vi.fn(() => release);
+  mocks.getHostScope.mockReturnValue({
+    hostId: "ssh-host",
+    appState: writable({ environment: { isRemote: false }, userSettings: {} }),
+    api,
+    rpc,
+    events,
+    retainWorkspace,
+  });
+  const target = document.createElement("div");
+  document.body.append(target);
+  const editSession: DesktopFileViewerPanelProps["editSession"] = {};
+  const onFileContextChange = vi.fn();
+  const onDirtyChange = vi.fn();
+  const viewer = mount(DesktopFileViewerPanel, {
+    target,
+    props: {
+      path,
+      cwd,
+      editSession,
+      onFileContextChange,
+      onDirtyChange,
+      onNeovimExit: vi.fn(),
+      focusToken: 0,
+      openToken: 0,
+    },
+  });
+  flushSync();
+  let disposed = false;
+  async function dispose() {
+    if (disposed) return;
+    disposed = true;
+    await unmount(viewer);
+    target.remove();
+  }
+  function save() {
+    const event = new KeyboardEvent("keydown", {
+      key: "s",
+      metaKey: true,
+      cancelable: true,
+      bubbles: true,
     });
-    const target = document.createElement("div");
-    document.body.append(target);
-    const editSession = {
-      draft: { original: "Local original", contents: "Local draft" },
-      neovimID: "editor-id",
-      confirmClose: vi.fn(),
-      closeBackend: vi.fn(),
-    };
-    const onFileContextChange = vi.fn();
-    const viewer = mount(DesktopFileViewerPanel, {
-      target,
-      props: {
-        path,
-        cwd,
-        editSession,
-        onFileContextChange,
-        onDirtyChange: vi.fn(),
-        onNeovimExit: vi.fn(),
-        focusToken: 0,
-        openToken: 0,
+    target.querySelector(".desktop-file-viewer-editor")?.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    return editSession.pendingSave;
+  }
+  return {
+    cwd,
+    path,
+    rpc,
+    api,
+    target,
+    editSession,
+    onDirtyChange,
+    onFileContextChange,
+    gitChanged,
+    retainWorkspace,
+    release,
+    dispose,
+    save,
+  };
+}
+
+async function editor() {
+  await vi.waitFor(() => expect(mocks.fileCodeView).toHaveBeenCalled());
+  return mocks.fileCodeView.mock.calls[0][1];
+}
+
+it("edits remote Markdown, previews the draft, and saves through the captured helper", async () => {
+  const view = mountViewer("docs/notes.md");
+  const { target, cwd, path, api, rpc, editSession } = view;
+  try {
+    const props = await editor();
+    expect(view.retainWorkspace).toHaveBeenCalledExactlyOnceWith(cwd);
+    expect(rpc.getFileContents).toHaveBeenCalledExactlyOnceWith(path, cwd);
+    expect(view.onFileContextChange).toHaveBeenLastCalledWith({ path, content: "Remote file" });
+    expect(props).toMatchObject({ content: "Remote file", editing: true });
+    props.onContentChange?.("# New");
+    expect(view.onDirtyChange).toHaveBeenCalledWith(true);
+    target.querySelector<HTMLButtonElement>('[aria-label="Preview Markdown"]')?.click();
+    flushSync();
+    expect(mocks.markdown).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ content: "# New" }),
+    );
+    target.querySelector<HTMLButtonElement>('[aria-label="Edit Markdown"]')?.click();
+    flushSync();
+    expect(await view.save()).toBe(true);
+    expect(api.camberWorkspaceFilesWrite).toHaveBeenCalledExactlyOnceWith({
+      root: cwd,
+      path: "docs/notes.md",
+      content: "# New",
+      expectedSha256: "a0ad590332e6556f099e60e89235fcf6c09912ed8664571ecc6814db5f25d495",
+    });
+    expect(view.onDirtyChange).toHaveBeenLastCalledWith(false);
+    expect(view.gitChanged).toHaveBeenCalledTimes(1);
+    expect(view.onFileContextChange).toHaveBeenLastCalledWith({ path, content: "# New" });
+    expect(await editSession.confirmClose?.()).toBe(true);
+    expect(mocks.getDesktopSettings).not.toHaveBeenCalled();
+    expect(mocks.readTextFile).not.toHaveBeenCalled();
+    expect(mocks.writeTextFile).not.toHaveBeenCalled();
+    expect(target.querySelector('[aria-label="Open in external editor"]')).toBeNull();
+  } finally {
+    await view.dispose();
+  }
+  expect(view.release).toHaveBeenCalledTimes(1);
+});
+
+it("retains the draft on a failed save and keeps the writer bound after unmount", async () => {
+  const view = mountViewer("notes.txt");
+  try {
+    (await editor()).onContentChange?.("changes");
+    view.api.camberWorkspaceFilesWrite.mockRejectedValueOnce(new Error("changed on disk"));
+    expect(await view.save()).toBe(false);
+    expect(view.editSession.draft?.contents).toBe("changes");
+    expect(view.target.querySelector('[role="alert"]')?.textContent).toContain("changed on disk");
+    await view.dispose();
+    mocks.getHostScope.mockReturnValue({ hostId: "local" });
+    mocks.promptSaveFile.mockResolvedValueOnce("cancel").mockResolvedValueOnce("save");
+    expect(await view.editSession.confirmClose?.()).toBe(false);
+    expect(await view.editSession.confirmClose?.()).toBe(true);
+    expect(view.api.camberWorkspaceFilesWrite).toHaveBeenCalledTimes(2);
+    expect(view.gitChanged).toHaveBeenCalledTimes(1);
+    expect(mocks.writeTextFile).not.toHaveBeenCalled();
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("opens the diff for the file on its own host", async () => {
+  const view = mountViewer("src/main.ts");
+  const listener = vi.fn();
+  window.addEventListener("camber:desktop-open-diff-tab", listener);
+  try {
+    await editor();
+    expect(view.api.camberGitDiffFile).toHaveBeenCalledWith({
+      path: view.cwd,
+      file: "src/main.ts",
+      head: true,
+      untracked: false,
+    });
+    view.target
+      .querySelector<HTMLButtonElement>('[aria-label="Review diff for src/main.ts"]')
+      ?.click();
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({
+        detail: { hostId: "ssh-host", worktreePath: view.cwd, relativePath: "src/main.ts" },
+      }),
+    );
+  } finally {
+    window.removeEventListener("camber:desktop-open-diff-tab", listener);
+    await view.dispose();
+  }
+});
+
+it("runs the Neovim session, input, save and close on the remote helper", async () => {
+  const view = mountViewer("notes.md", true);
+  const { api, editSession } = view;
+  try {
+    const props = await editor();
+    expect(api.camberEditorOpen).toHaveBeenCalledWith({
+      path: view.path,
+      root: view.cwd,
+      line: undefined,
+    });
+    props.externalEditor?.onPaste("change");
+    expect(await view.save()).toBe(true);
+    expect(api.camberEditorAction.mock.calls).toEqual([
+      [{ id: "remote-id", action: "paste", text: "change" }],
+      [{ id: "remote-id", action: "save" }],
+    ]);
+    expect(api.camberEditorWatch).toHaveBeenCalledWith({
+      id: "remote-id",
+      revision: 0,
+      textVersion: 0,
+    });
+    await editSession.closeBackend?.();
+    expect(api.camberEditorClose).toHaveBeenCalledWith({ id: "remote-id" });
+    expect(api.camberWorkspaceFilesWrite).not.toHaveBeenCalled();
+    expect(mocks.writeTextFile).not.toHaveBeenCalled();
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("keeps Neovim open when a final status check finds new edits", async () => {
+  const view = mountViewer("notes.txt", true);
+  try {
+    await editor();
+    view.api.camberEditorWatch.mockResolvedValueOnce({
+      state: {
+        revision: 2,
+        textVersion: 2,
+        contents: "typed",
+        modified: true,
+        mode: "i",
+        cursor: { line: 1, byte: 5 },
       },
     });
-    try {
-      flushSync();
-      expect(retainWorkspace).toHaveBeenCalledExactlyOnceWith(cwd);
-      expect(camberGitStatus).toHaveBeenCalledWith({ path: cwd });
-      if (file.endsWith(".png")) {
-        expect(getImageFileData).toHaveBeenCalledExactlyOnceWith(path, cwd);
-        await vi.waitFor(() => {
-          const image = target.querySelector("img");
-          expect(image?.getAttribute("src")).toBe("data:image/png;base64,AA==");
-          image?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
-        });
-      } else {
-        await vi.waitFor(() => {
-          expect(getFileContents).toHaveBeenCalledExactlyOnceWith(path, cwd);
-          expect(onFileContextChange).toHaveBeenLastCalledWith({ path, content: "Remote file" });
-          expect(mocks.fileCodeView).toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({
-              content: "Remote file",
-              editing: false,
-              onContentChange: undefined,
-            }),
-          );
-        });
-        const saveShortcut = new KeyboardEvent("keydown", {
-          key: "s",
-          metaKey: true,
-          cancelable: true,
-          bubbles: true,
-        });
-        target.querySelector(".desktop-file-viewer-editor")?.dispatchEvent(saveShortcut);
-        expect(saveShortcut.defaultPrevented).toBe(false);
-      }
-      expect(mocks.getDesktopSettings).not.toHaveBeenCalled();
-      expect(mocks.getImageFileData).not.toHaveBeenCalled();
-      expect(mocks.readTextFile).not.toHaveBeenCalled();
-      expect(mocks.showDesktopContextMenu).not.toHaveBeenCalled();
-      expect(await editSession.confirmClose()).toBe(true);
-      expect(mocks.writeTextFile).not.toHaveBeenCalled();
-      expect(editSession.closeBackend).not.toHaveBeenCalled();
-    } finally {
-      await unmount(viewer);
-      target.remove();
-    }
-    expect(release).toHaveBeenCalledTimes(1);
-  },
-);
+    view.target
+      .querySelector<HTMLButtonElement>('[aria-label="Use Neovim for this file"]')
+      ?.click();
+    await vi.waitFor(() => expect(view.editSession.draft?.contents).toBe("typed"));
+    expect(view.api.camberEditorClose).not.toHaveBeenCalled();
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("can enable remote Neovim when Vim mode is off on the desktop", async () => {
+  const view = mountViewer("notes.txt");
+  try {
+    await editor();
+    expect(view.api.camberEditorOpen).not.toHaveBeenCalled();
+    const button = view.target.querySelector<HTMLButtonElement>(
+      '[aria-label="Use Neovim for this file"]',
+    );
+    button?.click();
+    await vi.waitFor(() => expect(button?.getAttribute("aria-pressed")).toBe("true"));
+    expect(view.api.camberEditorOpen).toHaveBeenCalledTimes(1);
+    button?.click();
+    await vi.waitFor(() =>
+      expect(view.api.camberEditorClose).toHaveBeenCalledWith({ id: "remote-id" }),
+    );
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("keeps remote image reads and context menus isolated", async () => {
+  const view = mountViewer("preview.png");
+  try {
+    expect(view.rpc.getImageFileData).toHaveBeenCalledExactlyOnceWith(view.path, view.cwd);
+    await vi.waitFor(() => {
+      const image = view.target.querySelector("img");
+      expect(image?.getAttribute("src")).toBe("data:image/png;base64,AA==");
+      image?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    });
+    expect(mocks.getImageFileData).not.toHaveBeenCalled();
+    expect(mocks.showDesktopContextMenu).not.toHaveBeenCalled();
+    expect(mocks.getDesktopSettings).not.toHaveBeenCalled();
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("does not read remote video paths from the local filesystem", async () => {
+  const view = mountViewer("clip.mp4");
+  try {
+    await vi.waitFor(() =>
+      expect(view.target.textContent).toContain("Video preview is unavailable"),
+    );
+    expect(mocks.readVideoFile).not.toHaveBeenCalled();
+  } finally {
+    await view.dispose();
+  }
+});
 
 it.each([
   ["review1440.MP4", "video/mp4"],
@@ -182,12 +402,14 @@ async function openVideo(path: string) {
     },
   );
   mocks.getHostScope.mockReturnValue({
-      hostId: "local",
-      appState: writable({environment: {}, userSettings: {}}),
-      api: {}, rpc: {}, events: window,
-    });
-    mocks.getDesktopSettings.mockResolvedValue({ useNeovim: true, fileOpeners: [] });
-    const panel = mount(DesktopFileViewerPanel, {
+    hostId: "local",
+    appState: writable({ environment: {}, userSettings: {} }),
+    api: {},
+    rpc: {},
+    events: window,
+  });
+  mocks.getDesktopSettings.mockResolvedValue({ useNeovim: true, fileOpeners: [] });
+  const panel = mount(DesktopFileViewerPanel, {
     target,
     props: {
       path,

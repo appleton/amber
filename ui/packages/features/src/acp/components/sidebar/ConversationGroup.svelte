@@ -13,9 +13,14 @@
   import { getAcpSidebarController } from "./SidebarController.svelte";
 
   import SidebarEmptyState from "./SidebarEmptyState.svelte";
+  import {
+    remoteNeedsAttention,
+    remoteRowState,
+    type RemoteConversationTarget,
+  } from "./remoteConversations";
 
   interface Props {
-    remote?: { activeId?: string; disabled: boolean; onOpen: (id: string) => Promise<void> };
+    remote?: RemoteConversationTarget;
     showEmpty?: boolean;
     rowExitAnimating?: boolean;
     sessions: ACPConversationSummary[];
@@ -75,12 +80,7 @@
       ? sessions
       : sliceVisibleSessions(sessions, visibleLimit, (session) =>
           remote
-            ? session.id === remote.activeId ||
-              !!(
-                session.liveStatus?.working ||
-                session.liveStatus?.waitingForUser ||
-                session.liveStatus?.unread
-              )
+            ? remoteNeedsAttention(session, visibleDescendants(session), remote.activeId)
             : hasAttentionDescendant(visibleDescendants(session), (child) =>
                 sidebar.rowState(child),
               ),
@@ -121,7 +121,9 @@
   );
 
   function summarize(descendants: readonly ACPConversationSummary[]): DescendantSummary {
-    return summarizeDescendants(descendants, (child) => sidebar.rowState(child));
+    return summarizeDescendants(descendants, (child) =>
+      remote ? remoteRowState(child, remote.activeId) : sidebar.rowState(child),
+    );
   }
 
   function desktopAgentIconSize(agentServer: string): number {
@@ -133,46 +135,45 @@
   session: ACPConversationSummary,
   options: { descendants?: DescendantSummary; collapsed?: boolean },
 )}
-  {#if remote}
-    <ConversationRowPopover
-      {session}
-      agentName={sidebar.getAgentName(session.agentServer)}
-      selected={remote.activeId === session.id}
-      remote
-      leadingPaddingClass={desktop ? "pl-3" : rowLeadingPaddingClass}
-      disabled={remote.disabled}
-      working={session.liveStatus?.working}
-      waitingForUser={session.liveStatus?.waitingForUser}
-      unread={session.liveStatus?.unread}
-      {desktop}
-      onOpen={() => remote?.onOpen(session.id)}
-    />
-  {:else}
-    {@const row = sidebar.rowState(session)}
-    {@const rollup = options.collapsed ? options.descendants : undefined}
-    {@const waitingForUser = row.waitingForUser || rollup?.waitingForUser === true}
-    <ConversationRowPopover
-      {session}
-      agentName={row.agentName}
-      iconUrl={row.iconUrl}
-      selected={row.selected}
-      iconClass={desktop ? "text-psx-foreground-secondary" : row.iconClass}
-      titleClass={row.titleClass}
-      iconSize={desktop ? desktopAgentIconSize(row.agentServer) : undefined}
-      iconSlotSize={desktop ? (rowIconSlotSize ?? 14) : rowIconSlotSize}
-      leadingPaddingClass={desktop ? "pl-3" : rowLeadingPaddingClass}
-      working={row.working || (rollup?.working ?? 0) > 0}
-      {waitingForUser}
-      unread={row.unread || rollup?.unread === true}
-      shortcutHint={sessionShortcutHint?.(session)}
-      {desktop}
-      isExiting={() => isSessionExiting?.(session) === true}
-      onOpen={() => sidebar.openSession(session)}
-      onArchive={(event) => onArchiveSession?.(session, event)}
-      onArchiveNow={(event) => onArchiveSessionNow?.(session, event)}
-      onContextMenu={(event) => onSessionContextMenu?.(session, event)}
-    />
-  {/if}
+  {@const row = remote
+    ? {
+        ...remoteRowState(session, remote.activeId),
+        agentServer: session.agentServer,
+        agentName: sidebar.getAgentName(session.agentServer),
+        iconUrl: sidebar.getAgentIconUrl(session.agentServer),
+        iconClass: "",
+        titleClass: "",
+      }
+    : sidebar.rowState(session)}
+  {@const rollup = options.collapsed ? options.descendants : undefined}
+  {@const waitingForUser = row.waitingForUser || rollup?.waitingForUser === true}
+  <ConversationRowPopover
+    {session}
+    agentName={row.agentName}
+    iconUrl={row.iconUrl}
+    selected={row.selected}
+    iconClass={desktop ? "text-psx-foreground-secondary" : row.iconClass}
+    titleClass={row.titleClass}
+    iconSize={desktop ? desktopAgentIconSize(row.agentServer) : undefined}
+    iconSlotSize={desktop ? (rowIconSlotSize ?? 14) : rowIconSlotSize}
+    leadingPaddingClass={desktop ? "pl-3" : rowLeadingPaddingClass}
+    working={row.working || (rollup?.working ?? 0) > 0}
+    {waitingForUser}
+    unread={row.unread || rollup?.unread === true}
+    shortcutHint={sessionShortcutHint?.(session)}
+    {desktop}
+    isExiting={() => isSessionExiting?.(session) === true}
+    host={remote?.host}
+    disabled={remote && !remote.host.online}
+    onOpen={() => (remote ? remote.onOpen(session.id) : sidebar.openSession(session))}
+    onArchive={remote && !remote.host.online
+      ? undefined
+      : (event) => onArchiveSession?.(session, event)}
+    onArchiveNow={remote && !remote.host.online
+      ? undefined
+      : (event) => onArchiveSessionNow?.(session, event)}
+    onContextMenu={(event) => onSessionContextMenu?.(session, event)}
+  />
 {/snippet}
 
 {#snippet subAgents(parent: ACPConversationSummary, descendants: readonly ACPConversationSummary[])}

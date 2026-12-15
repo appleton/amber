@@ -168,7 +168,11 @@ async fn list_agents(sender: mpsc::Sender<bridge::Command>) -> Result<Value, Err
     .map_err(|_| Error::transport("Remote agent discovery timed out"))?
     .map_err(|_| Error::transport("Could not list agents on the remote host"))?;
     let mut ids: Vec<String> = match catalog.get("agentServers") {
-        Some(Value::Object(servers)) => servers.keys().cloned().collect(),
+        Some(Value::Object(servers)) => servers
+            .keys()
+            .filter(|id| id.as_str() != "local")
+            .cloned()
+            .collect(),
         Some(Value::Null) => Vec::new(),
         _ => return Err(Error::transport("Invalid remote agent catalog")),
     };
@@ -240,8 +244,8 @@ impl AgentVerificationFailure {
                 "authenticationRequired",
                 "The selected agent needs you to sign in.",
             ),
-            Self::Failed => ("failed", "The selected agent failed its readiness check. Open Manage agents on the destination host and try again."),
-            Self::Unknown => ("unknown", "Could not verify the selected agent is ready. Open Manage agents on the destination host and try again."),
+            Self::Failed => ("failed", "The selected agent failed its readiness check. Open Settings > Agents, select the destination host, and try again."),
+            Self::Unknown => ("unknown", "Could not verify the selected agent is ready. Open Settings > Agents, select the destination host, and try again."),
         };
         Error::transport(message).with_data(json!({ "reason": reason }))
     }
@@ -534,6 +538,7 @@ mod tests {
         reply
             .send(Ok(json!({
                 "agentServers": {
+                    "local": {"type": "local"},
                     "ready": {"env": {"API_KEY": "private"}, "command": "private"},
                     "signed-out": {},
                     "unknown": {},
@@ -624,7 +629,7 @@ mod tests {
                     assert_eq!(error["data"], json!({ "reason": reason }));
                     let message = error["message"].as_str().unwrap();
                     assert_eq!(
-                        message.contains("Manage agents"),
+                        message.contains("Settings > Agents"),
                         reason != "authenticationRequired"
                     );
                     assert!(!message.contains("private"));

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import type { WorkspaceHost } from "../hosts/federatedProjects";
+  import { remoteConversationKey } from "./remoteConversations";
   import { onDestroy } from "svelte";
   import { cubicIn } from "svelte/easing";
   import { fly } from "svelte/transition";
@@ -26,7 +28,7 @@
     unread?: boolean;
     shortcutHint?: string;
     desktop?: boolean;
-    remote?: boolean;
+    host?: WorkspaceHost;
     disabled?: boolean;
     // Read when the row leaves the list, so the exit animation is reserved for
     // rows the user archived rather than rows a search or collapse filtered out.
@@ -52,7 +54,7 @@
     unread = false,
     shortcutHint,
     desktop = false,
-    remote = false,
+    host,
     disabled = false,
     isExiting,
     onOpen,
@@ -62,7 +64,9 @@
   }: Props = $props();
 
   const sidebar = getAcpSidebarController();
-  const reviewKey = $derived(remote ? undefined : sidebar.reviewSessionKey(session));
+  const reviewKey = $derived(
+    host ? remoteConversationKey(host.id, session.id) : sidebar.reviewSessionKey(session),
+  );
   let rowElement = $state<HTMLDivElement | null>(null);
 
   // Svelte evaluates transition params when the outro starts, so this reads
@@ -101,6 +105,7 @@
       kind: "conversation",
       key: reviewKey,
       anchor: rowElement,
+      host,
       session,
       agentName,
       iconUrl,
@@ -150,7 +155,7 @@
   <ConversationRow
     {session}
     {agentName}
-    {remote}
+    hostId={host?.id}
     {disabled}
     {iconUrl}
     {iconClass}

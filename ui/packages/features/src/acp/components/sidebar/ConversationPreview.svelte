@@ -9,6 +9,9 @@
   } from "./SidebarController.svelte";
   import WorkspacePreviewContent from "./WorkspacePreviewContent.svelte";
 
+  import type { FederatedWorkspaces } from "../hosts/FederatedWorkspaces.svelte";
+  let { model }: { model?: FederatedWorkspaces } = $props();
+
   const sidebar = getAcpSidebarController();
   const target = $derived(sidebar.conversationPreviewTarget);
   const workspaceTarget = $derived.by((): SidebarWorkspacePreviewTarget | null => {
@@ -164,6 +167,8 @@
     {:else if conversationTarget}
       <ConversationRowPopoverContent
         session={conversationTarget.session}
+        {model}
+        host={conversationTarget.host}
         agentName={conversationTarget.agentName}
         iconUrl={conversationTarget.iconUrl}
         iconSize={conversationTarget.iconSize}

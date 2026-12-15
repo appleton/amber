@@ -49,6 +49,7 @@ export interface ConversationRowState {
 
 export interface SidebarConversationPreviewTarget extends ConversationPreviewAnchorTarget {
   kind: "conversation";
+  host?: WorkspaceHost;
   session: ACPConversationSummary;
   agentName: string;
   iconUrl?: string;
@@ -84,7 +85,7 @@ export type SidebarPreviewTarget = SidebarConversationPreviewTarget | SidebarWor
 // menu was opened on enters edit mode.
 export type SidebarRenameTarget =
   | { kind: "project" | "worktree"; path: string; hostId?: string }
-  | { kind: "conversation"; id: string };
+  | { kind: "conversation"; id: string; hostId?: string };
 
 export interface OpenSessionOptions {
   // Open the session for inspection only: the read-only banner shows and
@@ -205,8 +206,12 @@ export class AcpSidebarController {
     );
   }
 
-  isRenamingConversation(conversationId: string): boolean {
-    return this.renameTarget?.kind === "conversation" && this.renameTarget.id === conversationId;
+  isRenamingConversation(conversationId: string, hostId?: string): boolean {
+    return (
+      this.renameTarget?.kind === "conversation" &&
+      this.renameTarget.id === conversationId &&
+      this.renameTarget.hostId === hostId
+    );
   }
 
   get isLoading(): boolean {

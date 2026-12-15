@@ -1098,11 +1098,12 @@
         enabled: false,
       });
     }
+    // Match modelsHeader when there's no Agent row to separate from the models.
+    const modelHeader: MenuSpecItem = showAgentOption
+      ? { kind: "separator" }
+      : { kind: "separator", label: `${serverName} models`, line: false };
     if (model && inlineModels) {
-      // The header separator names whose models are listed once the Agent row
-      // is hidden, standing in for modelsHeader.
-      if (showAgentOption) items.push({ kind: "separator" });
-      else items.push({ kind: "separator", label: `${serverName} models` });
+      items.push(modelHeader);
       for (const value of modelSplit?.featured ?? modelValues) {
         items.push(nativeValueAction(model, value));
       }
@@ -1118,9 +1119,7 @@
       if (fast || effort) items.push({ kind: "separator" });
     } else if (model) {
       const modelItems: MenuSpecItem[] = [];
-      if (!showAgentOption) {
-        modelItems.push({ kind: "separator", label: `${serverName} models` });
-      }
+      if (!showAgentOption) modelItems.push(modelHeader);
       modelItems.push(...nativeSelectItems(model));
       items.push({
         kind: "submenu",

@@ -1,12 +1,25 @@
 import type { ACPNavProjectIconsState } from "@camber/helperapi/schemas";
-import { fireEvent, render, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ACPProjectRepository } from "../features/ProjectRepository.svelte";
 import { initializeStatefulModule } from "../hostRpc";
-import type { ACPNavProjectSettings } from "../navTypes";
+import type { ACPNavProject, ACPNavProjectSettings } from "../navTypes";
+import { groupFederatedProjects } from "./hosts/federatedProjects";
 import Harness from "./ProjectSettingsView.test.svelte";
 
 const PROJECT_PATH = "/tmp/project";
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+});
+afterEach(() => vi.unstubAllGlobals());
 
 function makeProjectsRepo(initial: Partial<ACPNavProjectSettings> = {}) {
   const getProjectSettings = vi.fn(async (path: string) => ({
@@ -122,6 +135,88 @@ it("shows a structured save error and allows choosing another image", async () =
   await fireEvent.click(changeIcon);
   expect(await screen.findByRole("alert")).toHaveTextContent("Invalid PNG image");
   expect(changeIcon).toBeEnabled();
+});
+
+const rootProject: ACPNavProject = {
+  path: PROJECT_PATH,
+  name: "Project",
+  isWorktree: false,
+  collapsed: false,
+  displayOrder: 0,
+  createdAt: "",
+  updatedAt: "",
+};
+const remoteHost = {
+  id: "build",
+  name: "Build host",
+  transport: "ssh",
+  url: "https://build.test",
+} as const;
+
+it("opens the requested linked checkout and switches between hosts with the same project path", async () => {
+  const local = makeProjectsRepo({ setupScript: "local setup" });
+  const remote = makeProjectsRepo({ setupScript: "remote setup" });
+  const localProject = { ...rootProject, projectId: "local-project" };
+  const remoteProject = { ...rootProject, projectId: "remote-project" };
+  const federatedProjects = groupFederatedProjects(
+    [localProject],
+    [{ host: remoteHost, online: true, state: { projects: [remoteProject], conversations: [] } }],
+    [["local-project", "remote-project"]],
+  );
+  render(Harness, {
+    projects: { ...local.repo, projects: [localProject] },
+    projectHostId: remoteHost.id,
+    remoteProjects: { [remoteHost.id]: remote.repo },
+    federatedProjects,
+  });
+
+  const script = await screen.findByRole("textbox", { name: "Worktree setup script" });
+  await waitFor(() => expect(script).toHaveValue("remote setup"));
+  expect(local.getProjectSettings).not.toHaveBeenCalled();
+  await fireEvent.input(script, { target: { value: "updated remote setup" } });
+  const name = screen.getByRole("textbox", { name: "Project name" });
+  await fireEvent.input(name, { target: { value: "Renamed remote project" } });
+
+  await fireEvent.change(screen.getByRole("combobox", { name: "Checkout" }), {
+    target: { value: JSON.stringify(["local", PROJECT_PATH]) },
+  });
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: "Worktree setup script" })).toHaveValue(
+      "local setup",
+    ),
+  );
+  expect(local.getProjectSettings).toHaveBeenCalledExactlyOnceWith(PROJECT_PATH);
+  expect(remote.setProjectSettings).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ path: PROJECT_PATH, setupScript: "updated remote setup" }),
+  );
+  expect(remote.repo.renameProject).toHaveBeenCalledExactlyOnceWith(
+    PROJECT_PATH,
+    "Renamed remote project",
+  );
+  expect(local.setProjectSettings).not.toHaveBeenCalled();
+  expect(local.repo.renameProject).not.toHaveBeenCalled();
+});
+
+it("lists remote-only roots and opens their settings without a local project", async () => {
+  const local = makeProjectsRepo();
+  const remote = makeProjectsRepo({ teardownScript: "remote teardown" });
+  const federatedProjects = groupFederatedProjects(
+    [],
+    [{ host: remoteHost, online: true, state: { projects: [rootProject], conversations: [] } }],
+  );
+  render(Harness, {
+    projects: local.repo,
+    projectPath: "",
+    remoteProjects: { [remoteHost.id]: remote.repo },
+    federatedProjects,
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Show settings for Project" }));
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: "Worktree teardown script" })).toHaveValue(
+      "remote teardown",
+    ),
+  );
+  expect(local.getProjectSettings).not.toHaveBeenCalled();
 });
 
 async function flushTimersAndMicrotasks(ms: number) {

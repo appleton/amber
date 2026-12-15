@@ -13,14 +13,13 @@ const localMethods =
 const unavailable =
   `handleHostRequest handleHelperRequest handleHelperNotifications setFileIconDefinitionResolver getCodeSymbols getPromptContext getContext
  revealPathInFinder getUrlContents openTerminal openAssistantConfigWithOpener fileIconDataUri systemSymbolDataUri writeFileUrlToPasteboard
- updateHelperConfig closeAcpChat openDesktopChangelog
+ updateHelperConfig closeAcpChat openDesktopChangelog setACPAgentServers
  setDesktopThemePreference setDesktopChatPreferences setDesktopCodePreferences setDesktopUseNeovim setDesktopCursorBlink setDesktopTerminalPreferences setDesktopToolActivity
  setDesktopSteerWithEnter setDesktopWindowVibrancy setDesktopAppIconVariant setDesktopUpdateChannel
  switchDesktopToStable setDesktopFileOpener`.split(/\s+/);
 const remoteCases: [string, unknown[], string][] = [
   ["jsonrpc", ["camber/git/diffRead", { id: "session" }], "camber/git/diffRead"],
   ["getConfiguration", [], "camber/acpNav/listAgentServers"],
-  ["setACPAgentServers", [{}], "camber/acpNav/setAgentServers"],
   ...["getSecret", "listSecrets", "upsertSecret", "deleteSecret", "mcpOAuthCallback"].map(
     (m): [string, unknown[], string] => [m, [{}], "camber/" + m],
   ),
@@ -248,4 +247,46 @@ describe("remote window routing", () => {
       data: "YWJj",
     });
   });
+});
+
+it("redacts private definitions returned by older helpers before exposing settings", async () => {
+  const agentServers = {
+    local: { type: "local" },
+    custom: {
+      type: "custom",
+      command: "private-command",
+      args: ["private-argument"],
+      env: { TOKEN: "private-token" },
+    },
+    registry: {
+      type: "registry",
+      command: "npx",
+      env: { TOKEN: "private-token" },
+      binary: {
+        linux: {
+          archive:
+            "https://private-user:private-password@example.test/v1.0.0.tar.gz?token=private-token",
+          env: { TOKEN: "private-token" },
+        },
+      },
+    },
+  };
+  request.mockResolvedValueOnce({ agentServers, defaultAgentServer: "local" });
+  const listed = await host.handleHostRequest("jsonrpc", ["camber/acpNav/listAgentServers", {}]);
+  expect(JSON.stringify(listed)).not.toContain("private-");
+  expect(listed).toMatchObject({
+    defaultAgentServer: "custom",
+    agentServers: { custom: { type: "custom" } },
+  });
+  expect(listed).not.toHaveProperty("agentServers.local");
+
+  request.mockResolvedValueOnce({ state: { agentServers }, config: agentServers.registry });
+  const installed = await host.handleHostRequest("jsonrpc", [
+    "camber/app/installAgentServer",
+    { agentServer: "registry" },
+  ]);
+  expect(JSON.stringify(installed)).not.toContain("private-");
+  await expect(
+    host.handleHostRequest("jsonrpc", ["camber/acpNav/setAgentServers", {}]),
+  ).rejects.toThrow(RemoteActionUnavailable);
 });

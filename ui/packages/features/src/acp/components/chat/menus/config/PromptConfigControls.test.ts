@@ -495,8 +495,12 @@ describe("PromptConfigControls native menu", () => {
     expect(modelMenu.icon).toBe("sparkles");
     // The DOM sub-panel's fixed width, so model descriptions wrap natively.
     expect(modelMenu.minWidth).toBe(390);
-    // Single-agent install: the header separator names whose models these are.
-    expect(modelMenu.items[0]).toEqual({ kind: "separator", label: "poolside models" });
+    // A single agent gets a heading without a leading divider.
+    expect(modelMenu.items[0]).toEqual({
+      kind: "separator",
+      label: "poolside models",
+      line: false,
+    });
     expect(modelMenu.items).toHaveLength(17);
     expect(modelMenu.items[1]).toMatchObject({ id: "model:m3", checked: true });
     expect(modelMenu.items[2]).toMatchObject({ id: "model:m1", checked: false });

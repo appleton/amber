@@ -1,6 +1,11 @@
 import type { GitHubWorktreeStatus } from "@camber/helperapi";
 import { SvelteMap } from "svelte/reactivity";
 import { extractErrorMessage } from "../../errors";
+import type { ACPConversationRepository } from "../../features/ConversationRepository.svelte";
+import type { ACPProjectRepository } from "../../features/ProjectRepository.svelte";
+import type { ACPSessionRepository } from "../../features/SessionRepository.svelte";
+import type { ACPWorktreeRepository } from "../../features/WorktreeRepository";
+import type { HostScope } from "../../hostScope";
 import { newConversationID, type ACPNavProject, type ACPNavState } from "../../navTypes";
 import {
   groupFederatedProjects,
@@ -50,7 +55,25 @@ export interface DraftWorkspaceSelection {
   chat?: boolean;
 }
 
+interface WorkspaceRuntime {
+  refreshAgents: () => Promise<unknown>;
+  host: HostScope;
+  acpConversationRepo: ACPConversationRepository;
+  acpProjectRepo: ACPProjectRepository;
+  acpRepo: ACPSessionRepository;
+  acpWorktreeRepo: ACPWorktreeRepository;
+}
+
 export class FederatedWorkspaces {
+  readonly runtimes = new SvelteMap<string, WorkspaceRuntime>();
+  async withHost<T>(id: string, fn: (core: WorkspaceRuntime) => T | Promise<T>): Promise<T> {
+    const runtime = this.runtimes.get(id);
+    if (!this.catalogs.some((c) => c.host.id === id && c.online))
+      throw new Error("This host is offline.");
+    if (!runtime || runtime.host.hostId !== id) throw new Error("The host is still connecting.");
+    return fn(runtime);
+  }
+
   readonly agents = new RemoteComposerAgents();
   readonly draftTargets = new SvelteMap<string, FederatedConversationTarget>();
   readonly draftWorkspaceSelections = new SvelteMap<string, DraftWorkspaceSelection>();
@@ -176,11 +199,25 @@ export class FederatedWorkspaces {
       if (!this.api.renameProject) throw new Error("This host cannot rename workspaces.");
       await this.api.renameProject(host.id, project.path, change.name.trim());
     } else {
-      if (!current.isWorktree || !this.api.removeWorktree)
-        throw new Error("Only worktrees can be deleted.");
-      if (projects.find((item) => item.path === current.parentPath)?.teardownScript?.trim())
-        throw new Error("Delete this worktree on its host to run the configured teardown script.");
-      await this.api.removeWorktree(host.id, project.path);
+      if (!current.isWorktree) throw new Error("Only worktrees can be deleted.");
+      await this.withHost(host.id, async (core) => {
+        if (core.host.hostId !== host.id) throw new Error("This host is unavailable.");
+        const { path } = current;
+        const projectRepo = core.acpProjectRepo;
+        if (projectRepo.getWorktreeBusy(path)) throw new Error("This worktree is busy.");
+        projectRepo.setWorktreeBusy(path, "tearing_down");
+        try {
+          await core.acpWorktreeRepo.removeWorktree(path, (kind) =>
+            projectRepo.setWorktreeBusy(path, kind),
+          );
+        } finally {
+          projectRepo.clearWorktreeBusy(path);
+        }
+        await Promise.all([
+          projectRepo.refresh({ showLoading: false }),
+          core.acpConversationRepo.refresh({ showLoading: false }),
+        ]);
+      });
     }
     await this.refreshCatalog(host.id, { force: true });
   }
@@ -192,7 +229,7 @@ export class FederatedWorkspaces {
   constructor(
     private profiles: RemoteHostsApi,
     readonly api: RemoteWorkspacesApi,
-    private localProjects: () => readonly ACPNavProject[],
+    readonly localProjects: () => readonly ACPNavProject[],
   ) {}
 
   start() {

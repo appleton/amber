@@ -64,7 +64,7 @@
   const clean = $derived(git?.isRepo === true && additions === 0 && deletions === 0);
 </script>
 
-{#if kind === "worktree"}
+{#if kind === "worktree" || host}
   <div class="text-psx-foreground-primary flex min-w-0 items-center gap-2">
     <HostAppIcon icon={host ? host.icon : "laptop"} color={host?.color} size={16} />
     <span class="truncate"

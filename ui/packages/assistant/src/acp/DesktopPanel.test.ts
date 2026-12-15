@@ -139,6 +139,8 @@ describe("DesktopPanel integration", () => {
           homeDirectory: hostId === "build" ? "/tmp/main" : "/other",
           projects: [
             project(remotePath, {
+              collapsed:
+                hostId === "build" && remote.acpProjectRepo.projects[0]?.collapsed === true,
               projectId: hostId === "build" ? "shared-project" : "separate-clone",
               workspaceId: hostId + "-workspace",
             }),
@@ -197,7 +199,11 @@ describe("DesktopPanel integration", () => {
       ],
     });
     const dispose = vi.fn();
-    const connectHost = vi.fn(async () => testConnection(remote, dispose));
+    const other = new TestRepositories({ projects: [project(remotePath)] });
+    other.acpRepo.agents.agentServerNames = [];
+    const connectHost = vi.fn(async (id: string) =>
+      testConnection(id === "build" ? remote : other, dispose),
+    );
     await renderDesktopPanel({
       connectHost,
       repositories,
@@ -232,6 +238,8 @@ describe("DesktopPanel integration", () => {
     await selectFromNativeContextMenu(workspaceTitle, "Copy Branch Name");
     expect(hostMessageSender).toHaveBeenCalledWith("writeToClipboard", ["build/branch"]);
     await fireEvent.click(remoteGroup.getByRole("button", { name: "Collapse repo" }));
+    expect(remote.acpProjectRepo.setProjectCollapsed).toHaveBeenCalledWith(remotePath, true);
+    expect(repositories.acpProjectRepo.setProjectCollapsed).not.toHaveBeenCalled();
     expect(linkedProject.queryByRole("button", { name: "Build discussion" })).toBeNull();
     await fireEvent.click(remoteGroup.getByRole("button", { name: "Expand repo" }));
     expect(linkedProject.getByRole("button", { name: "Build discussion" })).toBeVisible();
@@ -252,7 +260,7 @@ describe("DesktopPanel integration", () => {
       expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(localPath, "poolside", null),
     );
     expect(remoteHosts.workspaces.transfer).not.toHaveBeenCalled();
-    expect(connectHost).not.toHaveBeenCalled();
+    expect(connectHost).toHaveBeenCalledWith("other");
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "New conversation" })).toBeNull(),
     );
@@ -261,7 +269,7 @@ describe("DesktopPanel integration", () => {
     expect(await screen.findByRole("button", { name: "Other discussion" })).toBeInTheDocument();
     expect(linkedProject.queryByRole("button", { name: "Other discussion" })).toBeNull();
     await fireEvent.click(remoteChat);
-    await waitFor(() => expect(connectHost).toHaveBeenCalledExactlyOnceWith("build"));
+    expect(connectHost).toHaveBeenCalledWith("build");
     await waitFor(() =>
       expect(screen.getByTestId("prompt-session-key")).toHaveTextContent("same-chat-id"),
     );
@@ -270,7 +278,18 @@ describe("DesktopPanel integration", () => {
     expect(get(acpAppState).environment.isRemote).toBeFalsy();
     expect(remoteChat).toBeVisible();
     await fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
-    await waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Host: / })).toHaveTextContent("Build Mac"),
+    );
+    expect(dispose).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(remote.acpRepo.createSession).toHaveBeenCalledWith(
+        remotePath,
+        "poolside",
+        expect.stringMatching(/^conversation:/),
+        { isChat: false },
+      ),
+    );
 
     expect(screen.queryByRole("button", { name: /Manage clone links for/ })).toBeNull();
     await selectFromNativeClickMenu(
@@ -331,6 +350,46 @@ describe("DesktopPanel integration", () => {
     expect(settingsHeader.getByText(localPath)).toBeVisible();
     expect(settingsHeader.getByText("Build Mac")).toBeVisible();
     expect(settingsHeader.queryByText("Other Mac")).toBeNull();
+  });
+
+  it("uses the selected host for the archived chat list and read-only preview", async () => {
+    const repositories = new TestRepositories({ projects: [project("/local")] });
+    const remote = new TestRepositories({
+      projects: [project("/remote/tools")],
+      localHistory: [conversationSummary("remote-history", "/remote/tools", "Archived on Build")],
+    });
+    const remoteHosts: RemoteHostsApi = {
+      list: vi.fn(async () => [
+        { id: "build", name: "Build Mac", transport: "ssh" as const, url: "https://build.test" },
+      ]),
+      forget: vi.fn(),
+      update: vi.fn(),
+      setup: { listSshHosts: vi.fn(), start: vi.fn(), cancel: vi.fn(), subscribe: vi.fn() },
+      workspaces: {
+        list: vi.fn(async () => ({
+          projects: [project("/remote/tools", { projectId: "tools", workspaceId: "main" })],
+          conversations: [],
+        })),
+        listAgents: vi.fn(async () => ({ agents: [{ id: "remote-only", name: "Remote only" }] })),
+        verifyAgent: vi.fn(),
+        transfer: vi.fn(),
+      },
+    };
+    await renderDesktopPanel({
+      repositories,
+      remoteHosts,
+      connectHost: async () => testConnection(remote),
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/local" }),
+    });
+    await openArchivedChats();
+    const picker = await screen.findByRole("button", { name: /^Archived chats host:/ });
+    await fireEvent.click(picker);
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Build Mac" }));
+    const archived = await screen.findByText("Archived on Build");
+    await fireEvent.click(archived);
+    expect(await screen.findByRole("dialog")).toBeVisible();
+    expect(repositories.acpRepo.loadSessionRecord).not.toHaveBeenCalled();
+    expect(remote.acpConversationRepo.restoreConversation).not.toHaveBeenCalled();
   });
 
   it("starts a sidebar draft on its host when this Mac has no agents", async () => {
@@ -3828,19 +3887,17 @@ Workspace: \`/tmp/project-a\`
     );
     await fireEvent.click(screen.getByRole("button", { name: "Hide settings for Project Alpha" }));
     expectSettingsHeader("Projects");
-    expect(screen.getByRole("button", { name: "Show settings for Project Alpha" })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
+    expect(
+      await screen.findByRole("button", { name: "Show settings for Project Alpha" }),
+    ).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("button", { name: "Hide settings for project-b" })).toHaveAttribute(
       "aria-expanded",
       "true",
     );
     await fireEvent.click(screen.getByRole("button", { name: "Show settings for Project Alpha" }));
-    expect(screen.getByRole("button", { name: "Hide settings for Project Alpha" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
+    expect(
+      await screen.findByRole("button", { name: "Hide settings for Project Alpha" }),
+    ).toHaveAttribute("aria-expanded", "true");
     expect(screen.getAllByRole("textbox", { name: "Project Guidelines for Agent" })).toHaveLength(
       2,
     );

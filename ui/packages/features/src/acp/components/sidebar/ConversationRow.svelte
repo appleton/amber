@@ -18,7 +18,7 @@
     iconSlotSize?: number;
     leadingPaddingClass?: string;
     desktop?: boolean;
-    remote?: boolean;
+    hostId?: string;
     disabled?: boolean;
     working?: boolean;
     waitingForUser?: boolean;
@@ -41,7 +41,7 @@
     iconSlotSize = iconSize,
     leadingPaddingClass = "pl-2",
     desktop = false,
-    remote = false,
+    hostId,
     disabled = false,
     working = false,
     waitingForUser = false,
@@ -54,7 +54,7 @@
   }: Props = $props();
 
   const sidebar = getAcpSidebarController();
-  const renaming = $derived(!remote && sidebar.isRenamingConversation(session.id));
+  const renaming = $derived(sidebar.isRenamingConversation(session.id, hostId));
   const title = $derived(session.title || "Untitled Conversation");
   // A draft (not-yet-started) conversation has no session id yet.
   const isDraft = $derived(session.sessionId === null);
@@ -104,7 +104,7 @@
       type="button"
       data-testid="acp-conversation-row"
       class="outline-hidden focus-visible:outline-psx-focus flex min-w-0 flex-1 select-none items-center gap-2 rounded-[6px] py-1.5 text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-2"
-      aria-label={remote ? title : `${title} - ${agentName}`}
+      aria-label={hostId ? title : `${title} - ${agentName}`}
       {disabled}
       onclick={() => onOpen()}
       onauxclick={(event) => {

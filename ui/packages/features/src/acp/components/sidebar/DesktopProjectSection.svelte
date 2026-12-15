@@ -22,7 +22,12 @@
   import { rowExitDurationMs } from "./rowExitTransition";
   import ProjectIcon from "../ui/ProjectIcon.svelte";
 
+  import type { WorkspaceHost } from "../hosts/federatedProjects";
+
   interface Props {
+    host?: WorkspaceHost;
+    remoteActive?: boolean;
+    canCreateRemoteWorktree?: boolean;
     project: ACPNavProject;
     projectSessions: ACPConversationSummary[];
     worktrees: ACPNavProject[];
@@ -65,6 +70,9 @@
 
   let {
     project,
+    host,
+    remoteActive,
+    canCreateRemoteWorktree,
     projectSessions,
     worktrees,
     searchQuery,
@@ -149,7 +157,9 @@
 
   // Worktrees only make sense in a git repo. Undefined (status not loaded
   // yet) keeps the button enabled so it doesn't flash disabled on startup.
-  let projectIsGitRepo = $derived(github.isRepoFor(project.path) !== false);
+  let projectIsGitRepo = $derived(
+    host ? host.online && canCreateRemoteWorktree : github.isRepoFor(project.path) !== false,
+  );
 
   // A collapsed row's nested sub-agent counts: the open chat lives under it.
   function isSessionOrNestedSelected(session: ACPConversationSummary): boolean {
@@ -160,7 +170,9 @@
   }
 
   // the project owning the open chat directly (not through a worktree)
-  let ownsActiveChat = $derived(projectSessions.some(isSessionOrNestedSelected));
+  let ownsActiveChat = $derived(
+    host ? remoteActive : projectSessions.some(isSessionOrNestedSelected),
+  );
   // the project owning the open chat, directly or through one of its worktrees
   let containsActiveChat = $derived(
     ownsActiveChat ||
@@ -172,7 +184,7 @@
   }
 
   function workspacePreviewKey(kind: "project" | "worktree", path: string): string {
-    return `${kind}:${path}`;
+    return host ? JSON.stringify([kind, host.id, path]) : `${kind}:${path}`;
   }
 
   // Closes the header's hover card as soon as the header leaves the DOM (a
@@ -201,6 +213,7 @@
       sidebar.openConversationPreview(
         {
           kind: "project",
+          host,
           key: workspacePreviewKey("project", project.path),
           anchor: event.currentTarget,
           path: project.path,
@@ -226,7 +239,7 @@
         <ProjectIcon dataUrl={project.icon?.dataUrl} expanded={!projectCollapsed} />
       </span>
     {/snippet}
-    {#if sidebar.isRenamingWorkspace("project", project.path)}
+    {#if sidebar.isRenamingWorkspace("project", project.path, host?.id)}
       <!-- py compensates for the input's border box so the row keeps its height. -->
       <div class="flex min-w-0 flex-1 items-center gap-2 py-[3px] pl-0 pr-1 text-left">
         {@render projectIcon()}
@@ -295,7 +308,7 @@
         ]}
         aria-label={`New conversation in ${projectName}`}
         title={withShortcut("New conversation", "newConversation")}
-        disabled={sidebar.isLoading}
+        disabled={host ? !host.online : sidebar.isLoading}
         onclick={(event) => onNewConversation(project.path, event)}
         oncontextmenu={suppressContextMenu}
       >

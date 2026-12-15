@@ -954,8 +954,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     if (nextChannel === "nightly") refreshUpdateOffer();
   });
   window.addEventListener(DESKTOP_STABLE_UPDATE_OFFERED_EVENT, (event) => {
-    const { version, notes } = (event as CustomEvent<{ version?: string; notes?: string }>)
-      .detail;
+    const { version, notes } = (event as CustomEvent<{ version?: string; notes?: string }>).detail;
     if (version) {
       updaterStatus.set({ kind: "available", version, notes: userFacingUpdateNotes(notes) });
     } else {

@@ -245,3 +245,54 @@ func cloneAgentServersState(state methods.ACPNavAgentServersState) methods.ACPNa
 func ptr[T any](v T) *T {
 	return &v
 }
+
+func TestSaveCustomAgentServerPreservesUnchangedSettings(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeAgentServerStore()
+	agents := NewAgentServers(store.surface(), nil)
+	command := "custom-agent"
+	args := []string{"--stdio"}
+	_, err := agents.SaveCustomAgentServer(ctx, &methods.AppSaveCustomAgentServerParams{
+		AgentServer: "mine", Create: true, Command: &command, Args: &args,
+		Env: map[string]string{"TOKEN": "existing-secret"},
+	}, nil)
+	require.NoError(t, err)
+
+	replacement := "/opt/custom-agent"
+	_, err = agents.SaveCustomAgentServer(ctx, &methods.AppSaveCustomAgentServerParams{
+		AgentServer: "mine", Command: &replacement,
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, replacement, store.config("mine").Command)
+	assert.Equal(t, args, store.config("mine").Args)
+	assert.Equal(t, map[string]string{"TOKEN": "existing-secret"}, store.config("mine").Env)
+	assert.Equal(t, "codex-acp", store.config("codex").Command)
+
+	_, err = agents.SaveCustomAgentServer(ctx, &methods.AppSaveCustomAgentServerParams{
+		AgentServer: "codex", Command: &replacement,
+	}, nil)
+	require.ErrorContains(t, err, "only custom agents")
+}
+
+func TestUpdateAgentServerPreservesPreferences(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeAgentServerStore()
+	store.state.AgentServers["codex"] = methods.ACPAgentServerConfig{
+		Type: "registry", Command: "old-codex",
+		DefaultConfigOptions: map[string]string{"mode": "ask"},
+		PinnedConfigOptions:  []string{"mode"},
+	}
+	agents := NewAgentServers(store.surface(), nil)
+	_, err := agents.UpdateAgentServer(ctx, &methods.ACPAgentServerParams{AgentServer: "codex"}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"codex"}, store.installed)
+	assert.Equal(t, methods.ACPAgentServerConfig{
+		Type: "registry", Command: "codex-acp",
+		DefaultConfigOptions: map[string]string{"mode": "ask"},
+		PinnedConfigOptions:  []string{"mode"},
+	}, store.config("codex"))
+
+	_, err = agents.UpdateAgentServer(ctx, &methods.ACPAgentServerParams{AgentServer: "custom"}, nil)
+	require.ErrorContains(t, err, "configured registry agent")
+	assert.Equal(t, []string{"codex"}, store.installed)
+}

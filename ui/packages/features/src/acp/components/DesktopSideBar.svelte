@@ -1,4 +1,12 @@
 <script lang="ts">
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
+  import { conversationProjectLabel } from "./sidebar/conversationProjectLabel";
+  import {
+    remoteConversationKey,
+    remoteNeedsAttention,
+    type RemoteConversationTarget,
+    type RemoteSearchItem,
+  } from "./sidebar/remoteConversations";
   import { Badge } from "@camber/components/badge";
   import Icon from "@camber/components/icon";
   import { formatError } from "@camber/lib/errors";
@@ -24,6 +32,8 @@
     dedupeConversationSummaries,
     isACPChatConversation,
     navToConversationSummary,
+    sortConversationSummaries,
+    type ACPNavConversation,
     worktreeBlocksUI,
     type ACPConversationSummary,
     type ACPConversationsState,
@@ -65,6 +75,7 @@
     LOCAL_WORKSPACE_HOST,
     type FederatedProject,
     type HostedWorkspace,
+    type WorkspaceHost,
   } from "./hosts/federatedProjects";
   import { suppressContextMenu } from "./sidebar/contextMenuHelpers";
   import ConversationGroup from "./sidebar/ConversationGroup.svelte";
@@ -139,7 +150,11 @@
     federation?: {
       projects: FederatedProject[];
       model: FederatedWorkspaces;
+      showProjectSettings?: (hostId: string, path: string) => void;
+      createWorktree?: (hostId: string, path: string) => void | Promise<void>;
       chooseWorkspace: (workspace: HostedWorkspace) => void;
+      fileHostId?: string;
+      fileCwd?: string;
       activeRemote?: { hostId: string; conversationId: string };
       openConversation: (workspace: HostedWorkspace, conversationId: string) => Promise<void>;
     };
@@ -253,7 +268,7 @@
     setActiveConversationId: (id) => onActiveConversationIdChange?.(id),
     // Don't highlight the active conversation while a non-chat destination (e.g.
     // Connectors) is open — otherwise the sidebar shows two active items.
-    isChatActive: () => currentView === "chat",
+    isChatActive: () => currentView === "chat" && !federation?.activeRemote,
   });
 
   let searchQuery = $state("");
@@ -277,7 +292,40 @@
       : storedSessions,
   );
   let rootProjects = $state<ACPNavProject[]>([]);
-  const localProjectRows = $derived.by(() => {
+  // Only the local roots belong to the local helper's order. Save the slots
+  // occupied by remote groups separately so local order still follows the helper.
+  const remoteOrderKey = "camber.desktop.remoteProjectSlots.v1";
+  function readRemoteSlots(): Map<string, number> {
+    try {
+      const entries: unknown = JSON.parse(localStorage.getItem(remoteOrderKey) ?? "[]");
+      const slots = new Map<string, number>();
+      if (Array.isArray(entries)) {
+        for (const entry of entries) {
+          if (!Array.isArray(entry)) continue;
+          const [key, index] = entry;
+          if (
+            typeof key === "string" &&
+            typeof index === "number" &&
+            Number.isInteger(index) &&
+            index >= 0
+          )
+            slots.set(key, index);
+        }
+      }
+      return slots;
+    } catch {
+      return new Map();
+    }
+  }
+  let remoteSlots = $state.raw(readRemoteSlots());
+  interface ProjectRow {
+    key: string;
+    project: ACPNavProject;
+    roots: ACPNavProject[];
+    group?: FederatedProject;
+    remoteRoot?: HostedWorkspace;
+  }
+  const projectRows = $derived.by(() => {
     const groupByRoot = new Map<string, FederatedProject>();
     for (const group of federation?.projects ?? []) {
       for (const { host, project } of group.workspaces) {
@@ -287,7 +335,7 @@
       }
     }
 
-    const rows: { roots: ACPNavProject[]; group?: FederatedProject }[] = [];
+    const rows: ProjectRow[] = [];
     const rootsByGroup = new Map<FederatedProject, ACPNavProject[]>();
     for (const root of rootProjects) {
       const group = groupByRoot.get(root.path);
@@ -296,9 +344,24 @@
         groupedRoots.push(root);
       } else {
         const roots = [root];
-        rows.push({ roots, group });
+        rows.push({ key: root.path, project: root, roots, group });
         if (group) rootsByGroup.set(group, roots);
       }
+    }
+    const remoteGroups = (federation?.projects ?? []).filter((group) => !group.localRootPath);
+    const slot = (group: FederatedProject) => remoteSlots.get(group.key) ?? Infinity;
+    for (const group of remoteGroups.sort((a, b) => slot(a) - slot(b))) {
+      const remoteRoot = remoteWorkspacesFor(group).find(
+        (workspace) => !workspace.project.isWorktree,
+      );
+      if (!remoteRoot) continue;
+      rows.splice(slot(group), 0, {
+        key: group.key,
+        project: remoteRoot.project,
+        remoteRoot,
+        roots: [],
+        group,
+      });
     }
     return rows;
   });
@@ -311,8 +374,8 @@
     true,
   );
   const projectReorderMotion = new ReorderMotion(
-    () => localProjectRows.map(({ roots }) => roots[0]),
-    (project) => project.path,
+    () => projectRows,
+    (row) => row.key,
     30,
   );
   let conversationSearchOpen = $state(false);
@@ -327,7 +390,9 @@
   let acpLogCaptureTarget = $state<ACPLogCaptureTarget | null>(null);
   let linkGroupKey = $state<string>();
   const linkGroup = $derived(federation?.projects.find((group) => group.key === linkGroupKey));
-  let removeProjectTarget = $state<{ path: string; name: string } | null>(null);
+  let removeProjectTarget = $state<{ path: string; name: string; remote?: HostedWorkspace } | null>(
+    null,
+  );
   let deleteWorktreeTarget = $state<{
     path: string;
     name: string;
@@ -335,6 +400,7 @@
   } | null>(null);
   let deleteConversationTarget = $state<{
     session: ACPConversationSummary;
+    host?: WorkspaceHost;
     name: string;
   } | null>(null);
   let exitingConversationIds = $state(new Set<string>());
@@ -379,28 +445,187 @@
         sessionMatchesSearch(session),
     ),
   );
+  const collapsedRemote = new SvelteMap<string, boolean>();
+  const expandedRemoteParents = new SvelteSet<string>();
+  const exitingRemote = new SvelteSet<string>();
+  const openingRemote = new Set<string>();
+  let collapsedRemoteParent = $state<string>();
+
+  function remoteVisible(workspace: HostedWorkspace) {
+    return searching || !(collapsedRemote.get(workspace.key) ?? workspace.project.collapsed);
+  }
+
+  function setRemoteCollapsed(workspace: HostedWorkspace, collapsed: boolean) {
+    const { host, project, key } = workspace;
+    if ((collapsedRemote.get(key) ?? project.collapsed) === collapsed) return;
+    collapsedRemote.set(key, collapsed);
+    const model = federation?.model;
+    if (!model || !host.online || !model.runtimes?.has(host.id)) return;
+    void model
+      .withHost(host.id, async ({ acpProjectRepo }) => {
+        await acpProjectRepo.setProjectCollapsed(project.path, collapsed);
+        await model.refreshCatalog(host.id, { force: true });
+        if (collapsedRemote.get(key) === collapsed) collapsedRemote.delete(key);
+      })
+      .catch((error) => console.debug("Could not save workspace expansion", error));
+  }
+
+  function remoteGroup(
+    host: WorkspaceHost,
+    key: string,
+    conversations: ACPNavConversation[],
+    workspace?: HostedWorkspace,
+  ) {
+    const active = federation?.activeRemote;
+    const activeId = active?.hostId === host.id ? active.conversationId : undefined;
+    const idFor = (session: ACPConversationSummary) => remoteConversationKey(host.id, session.id);
+    const all = conversations
+      .map(navToConversationSummary)
+      .filter((session) => !exitingRemote.has(idFor(session)) && sessionMatchesSearch(session))
+      .sort(sortConversationSummaries);
+    const tree = buildConversationTree(all, { flat: searching, canNest: sharesSidebarGroup });
+    const sessions = [...tree.topLevel];
+    const descendantsFor = (session: ACPConversationSummary) => tree.descendantsOf(session.id);
+    const parent = activeId && tree.topAncestorOf(activeId);
+    const activeKey = activeId && remoteConversationKey(host.id, activeId);
+    const isSubAgentsExpanded = (session: ACPConversationSummary) =>
+      expandedRemoteParents.has(idFor(session)) ||
+      (session === parent && collapsedRemoteParent !== activeKey);
+    const remote: RemoteConversationTarget = {
+      host,
+      activeId,
+      onOpen: (conversationId) =>
+        runRemoteAction(async () => {
+          if (!federation || !host.online || openingRemote.has(key)) return;
+          openingRemote.add(key);
+          try {
+            if (workspace) await federation.openConversation(workspace, conversationId);
+            else
+              await federation.model.api.open(host.id, {
+                workspacePath: CHATS_GROUP_KEY,
+                conversationId,
+              });
+          } finally {
+            openingRemote.delete(key);
+          }
+        }),
+    };
+    return {
+      key,
+      all,
+      workspace,
+      remote,
+      sessions,
+      descendantsFor,
+      isSubAgentsExpanded,
+      expanded: searching || isSessionGroupExpanded(key),
+    };
+  }
+
   const remoteChatGroups = $derived(
     (federation?.model.catalogs ?? []).flatMap(({ host, online, state }) => {
-      const sessions = (state?.conversations ?? [])
-        .filter((session) => session.active && !session.archived && isACPChatConversation(session))
-        .map(navToConversationSummary)
-        .filter(sessionMatchesSearch);
-      if (!sessions.length) return [];
-      const active = federation?.activeRemote;
-      return [
-        {
-          host,
-          online,
-          sessions,
-          key: JSON.stringify([CHATS_GROUP_KEY, host.id]),
-          activeId: active?.hostId === host.id ? active.conversationId : undefined,
-        },
-      ];
+      const chats = (state?.conversations ?? []).filter(
+        (session) => session.active && !session.archived && isACPChatConversation(session),
+      );
+      const group = remoteGroup(
+        { id: host.id, name: host.name, online },
+        JSON.stringify([CHATS_GROUP_KEY, host.id]),
+        chats,
+      );
+      return group.all.length ? [group] : [];
     }),
   );
+  const remoteWorkspaceGroups = $derived(
+    new Map(
+      (federation?.projects ?? []).flatMap((group) =>
+        remoteWorkspacesFor(group).map(
+          (workspace) =>
+            [
+              workspace.key,
+              remoteGroup(workspace.host, workspace.key, workspace.conversations, workspace),
+            ] as const,
+        ),
+      ),
+    ),
+  );
+  const remoteItems = $derived(
+    [...remoteChatGroups, ...remoteWorkspaceGroups.values()].flatMap(({ all, remote, workspace }) =>
+      all.map((session) => ({
+        session,
+        remote,
+        project: workspace && projectDisplayName(workspace.project),
+      })),
+    ),
+  );
+
+  const remoteArchive = $derived.by((): RemoteSearchItem[] => {
+    if (!conversationSearchOpen) return [];
+    return (federation?.model.catalogs ?? []).flatMap(({ host, online, state }) => {
+      if (!online || !state) return [];
+      const owner = { id: host.id, name: host.name, online };
+      return state.conversations
+        .filter((item) => item.archived)
+        .map((item) => {
+          const session = navToConversationSummary(item);
+          return {
+            session,
+            project: conversationProjectLabel(session, state.projects) ?? undefined,
+            remote: {
+              host: owner,
+              onOpen: () =>
+                mutateRemote(owner, async (core) => {
+                  await core.acpConversationRepo.restoreConversation(
+                    item.workspacePath || item.cwd,
+                    session,
+                  );
+                }),
+            },
+          };
+        });
+    });
+  });
+
+  function remoteConversationProps(group: ReturnType<typeof remoteGroup>) {
+    const { key, remote, sessions, expanded, descendantsFor, isSubAgentsExpanded } = group;
+    const { host } = remote;
+    const idFor = (session: ACPConversationSummary) => remoteConversationKey(host.id, session.id);
+    return {
+      sessions,
+      remote,
+      expanded,
+      searchQuery,
+      visibleLimit: SESSION_VISIBLE_LIMIT,
+      descendantsFor,
+      isSubAgentsExpanded,
+      onToggleSubAgents: (session: ACPConversationSummary) => {
+        const wasExpanded = isSubAgentsExpanded(session);
+        if (wasExpanded) expandedRemoteParents.delete(idFor(session));
+        else expandedRemoteParents.add(idFor(session));
+        collapsedRemoteParent =
+          wasExpanded &&
+          remote.activeId &&
+          descendantsFor(session).some((child) => child.id === remote.activeId)
+            ? remoteConversationKey(host.id, remote.activeId)
+            : undefined;
+      },
+      sessionShortcutHint: (session: ACPConversationSummary) =>
+        sessionShortcutHint(session, host.id),
+      onToggleExpanded: () => toggleSessionsExpanded(key),
+      onSessionContextMenu: (session: ACPConversationSummary, event: MouseEvent) =>
+        openSessionContextMenu(session, event, host),
+      onArchiveSession: (session: ACPConversationSummary, event: MouseEvent) =>
+        archiveRemote(host, session, event),
+      onArchiveSessionNow: (session: ACPConversationSummary, event: MouseEvent) =>
+        archiveRemote(host, session, event, true),
+      isSessionExiting: (session: ACPConversationSummary) => exitingRemote.has(idFor(session)),
+    };
+  }
+
   let activeConversationSection = $derived.by<DesktopSidebarSection | null>(() => {
-    if (remoteChatGroups.some(({ sessions, activeId }) => sessions.some((s) => s.id === activeId)))
-      return "chats";
+    if (federation?.activeRemote)
+      return remoteChatGroups.some(({ all, remote }) => all.some((s) => s.id === remote.activeId))
+        ? "chats"
+        : "projects";
     return activeConversationSidebarSection(
       navSessions,
       (session) => sidebar.rowState(session).selected,
@@ -522,30 +747,51 @@
   // worktrees, collapsed worktrees hide their sessions, and each group is
   // truncated to SESSION_VISIBLE_LIMIT unless expanded (search expands all).
   let conversationShortcutSessions = $derived.by(() => {
-    const ordered: ACPConversationSummary[] = [];
-    const appendVisibleSessions = (workspacePath: string) => {
-      const sessions = sessionsFor(workspacePath);
-      const expanded = searching || isSessionGroupExpanded(workspacePath);
-      ordered.push(...withExpandedSubAgents(visibleTopLevelSessions(sessions, expanded)));
-    };
+    const ordered: { session: ACPConversationSummary; remote?: RemoteConversationTarget }[] = [];
+    function appendLocal(sessions: ACPConversationSummary[], key: string) {
+      const visible = visibleTopLevelSessions(sessions, searching || isSessionGroupExpanded(key));
+      for (const session of withExpandedSubAgents(visible)) ordered.push({ session });
+    }
+    function appendRemote(group: ReturnType<typeof remoteGroup> | undefined) {
+      if (!group?.remote.host.online) return;
+      const { sessions, expanded, descendantsFor, remote, isSubAgentsExpanded } = group;
+      const visible = expanded
+        ? sessions
+        : sliceVisibleSessions(sessions, SESSION_VISIBLE_LIMIT, (session) =>
+            remoteNeedsAttention(session, descendantsFor(session), remote.activeId),
+          );
+      for (const session of visible) {
+        ordered.push({ session, remote });
+        if (isSubAgentsExpanded(session)) {
+          for (const child of descendantsFor(session)) ordered.push({ session: child, remote });
+        }
+      }
+    }
 
     for (const section of sidebarSectionOrder) {
       if (ordered.length >= CONVERSATION_SHORTCUT_LIMIT) break;
       if (section === "chats") {
         if (chatsSectionContentVisible) {
-          const chatsExpanded = searching || isSessionGroupExpanded(CHATS_GROUP_KEY);
-          ordered.push(
-            ...withExpandedSubAgents(visibleTopLevelSessions(chatSessions, chatsExpanded)),
-          );
+          appendLocal(chatSessions, CHATS_GROUP_KEY);
+          remoteChatGroups.forEach(appendRemote);
         }
       } else if (projectsSectionContentVisible) {
-        for (const project of localProjectRows.flatMap(({ roots }) => roots)) {
+        for (const { roots, group, remoteRoot } of projectRows) {
           if (ordered.length >= CONVERSATION_SHORTCUT_LIMIT) break;
-          if (!shouldShowProjectContent(project)) continue;
-          appendVisibleSessions(project.path);
-          for (const worktree of worktreesFor(project.path)) {
-            if (searching || worktree.collapsed !== true) appendVisibleSessions(worktree.path);
+          if (remoteRoot && !remoteVisible(remoteRoot)) continue;
+          if (roots.length === 1 && !shouldShowProjectContent(roots[0])) continue;
+          for (const project of roots) {
+            if (!shouldShowProjectContent(project)) continue;
+            appendLocal(sessionsFor(project.path), project.path);
+            for (const worktree of worktreesFor(project.path)) {
+              if (searching || !worktree.collapsed)
+                appendLocal(sessionsFor(worktree.path), worktree.path);
+            }
           }
+          if (group)
+            for (const workspace of remoteWorkspacesFor(group)) {
+              if (remoteVisible(workspace)) appendRemote(remoteWorkspaceGroups.get(workspace.key));
+            }
         }
       }
     }
@@ -593,19 +839,26 @@
 
   let conversationShortcutIndexByKey = $derived(
     new Map(
-      conversationShortcutSessions.map((session, index) => [
-        sidebar.reviewSessionKey(session),
+      conversationShortcutSessions.map(({ session, remote }, index) => [
+        remote
+          ? remoteConversationKey(remote.host.id, session.id)
+          : sidebar.reviewSessionKey(session),
         index + 1,
       ]),
     ),
   );
 
-  function sessionShortcutHint(session: ACPConversationSummary): string | undefined {
+  function sessionShortcutHint(
+    session: ACPConversationSummary,
+    hostId?: string,
+  ): string | undefined {
     // While the ⌘K search is open it owns the ⌘1–9 numbering, so the sidebar
     // list (dimmed behind the overlay) hides its own hints to avoid two
     // competing sets of numbers.
     if (!conversationShortcutHintsVisible || conversationSearchOpen) return undefined;
-    const index = conversationShortcutIndexByKey.get(sidebar.reviewSessionKey(session));
+    const index = conversationShortcutIndexByKey.get(
+      hostId ? remoteConversationKey(hostId, session.id) : sidebar.reviewSessionKey(session),
+    );
     return index === undefined ? undefined : conversationShortcutLabel(index);
   }
 
@@ -621,12 +874,13 @@
       !event.shiftKey
     ) {
       const shortcutIndex = conversationShortcutIndexFromKeyboardEvent(event);
-      const session =
+      const target =
         shortcutIndex === undefined ? undefined : conversationShortcutSessions[shortcutIndex - 1];
-      if (session) {
+      if (target) {
         event.preventDefault();
         event.stopPropagation();
-        void sidebar.openSession(session);
+        if (target.remote) void target.remote.onOpen(target.session.id);
+        else void sidebar.openSession(target.session);
         return;
       }
     }
@@ -796,6 +1050,7 @@
     sidebar.destroy();
     heldModifierHint.destroy();
     conversationArchiveCountdown.destroy();
+    for (const key of exitingRemote) sidebarToasts.dismiss(conversationArchiveToastId(key));
     worktreeRemovalCountdown.destroy();
     for (const conversationId of exitingConversationIds) {
       sidebarToasts.dismiss(conversationArchiveToastId(conversationId));
@@ -874,7 +1129,7 @@
   function hasSearchResults(): boolean {
     return (
       chatSessions.length > 0 ||
-      remoteChatGroups.length > 0 ||
+      remoteItems.length > 0 ||
       rootProjects.some((project) => {
         if (sessionsFor(project.path).length > 0) return true;
         return worktreesFor(project.path).some((worktree) => sessionsFor(worktree.path).length > 0);
@@ -1341,12 +1596,24 @@
     // `previous` is the pre-drop order; it doubles as the revert target and as
     // the source for reconciling any background changes that arrived mid-drag.
     const previous = rootProjectsFromNav();
-    const next = moveItem(localProjectRows, from, to).flatMap(({ roots }) => roots);
+    const rows = moveItem(projectRows, from, to);
+    const next = rows.flatMap(({ roots }) => roots);
+    const previousSlots = remoteSlots;
+    remoteSlots = new Map(
+      rows.flatMap(({ remoteRoot, key }, index) => (remoteRoot ? [[key, index] as const] : [])),
+    );
     rootProjects = next;
     try {
-      await projects.reorderProjects(next.map((project) => project.path));
+      if (next.some((project, index) => project.path !== previous[index]?.path))
+        await projects.reorderProjects(next.map((project) => project.path));
+      try {
+        localStorage.setItem(remoteOrderKey, JSON.stringify([...remoteSlots]));
+      } catch {
+        // The order remains available in this window.
+      }
     } catch (error) {
       rootProjects = previous;
+      remoteSlots = previousSlots;
       rpc.showInfoMessage(
         formatError(error, {
           prefix: "Failed to reorder projects",
@@ -1673,9 +1940,25 @@
     if (actions.length) openContextMenu(event, actions);
   }
 
-  function projectMenuActions(project: ACPNavProject): ContextMenuItem[] {
+  function chooseRemote(workspace: HostedWorkspace) {
+    setRemoteCollapsed(workspace, false);
+    federation?.chooseWorkspace(workspace);
+  }
+
+  function addRemoteWorktree(workspace: HostedWorkspace) {
+    setRemoteCollapsed(workspace, false);
+    return runRemoteAction(async () => {
+      const target = federation;
+      if (!target?.createWorktree) return;
+      await target.createWorktree(workspace.host.id, workspace.project.path);
+      await target.model.refreshCatalog(workspace.host.id, { force: true });
+    });
+  }
+
+  function projectMenuActions(project: ACPNavProject, remote?: HostedWorkspace): ContextMenuItem[] {
+    const offline = !!remote && !remote.host.online;
     const openActions: ContextMenuAction[] = [];
-    if (canOpenWorkspace) {
+    if (!remote && canOpenWorkspace) {
       openActions.push({
         name: "Open Project",
         icon: "export",
@@ -1684,7 +1967,7 @@
       });
     }
 
-    if (canAddFolderToWorkspace) {
+    if (!remote && canAddFolderToWorkspace) {
       openActions.push({
         name: "Add Project to Workspace",
         icon: "files",
@@ -1692,7 +1975,7 @@
       });
     }
 
-    if (github.supportedFor(project.path)) {
+    if (!remote && github.supportedFor(project.path)) {
       openActions.push({
         name: "View GitHub Repository",
         icon: "github",
@@ -1700,25 +1983,28 @@
       });
     }
 
-    const group = localProjectRows.find(({ roots }) =>
-      roots.some((root) => root.path === project.path),
-    )?.group;
+    const group = remote
+      ? federation?.projects.find((group) => group.workspaces.some((w) => w.key === remote.key))
+      : projectRows.find(({ roots }) => roots.some((root) => root.path === project.path))?.group;
     return [
       {
         name: "New Conversation",
         icon: "new",
         accelerator: nativeMenuAccelerator("newConversation"),
-        disabled: sidebar.isLoading,
+        disabled: remote ? offline : sidebar.isLoading,
         callback: async () => {
-          await handleNewSession(project.path);
+          if (remote) chooseRemote(remote);
+          else await handleNewSession(project.path);
         },
       },
       {
         name: "New Worktree",
         icon: "git-branch",
         accelerator: nativeMenuAccelerator("newWorktree"),
-        disabled: github.isRepoFor(project.path) === false,
-        callback: () => handleAddWorktree(project),
+        disabled: remote
+          ? offline || !federation?.createWorktree
+          : github.isRepoFor(project.path) === false,
+        callback: () => (remote ? addRemoteWorktree(remote) : handleAddWorktree(project)),
       },
       { kind: "separator" },
       ...openActions,
@@ -1737,9 +2023,16 @@
       {
         name: sidebarInlineRenameLabel("Project"),
         icon: "pencil",
+        disabled: offline,
         callback: () => {
-          sidebar.beginRename({ kind: "project", path: project.path }, (name) =>
-            handleRenameProject(project.path, name),
+          sidebar.beginRename(
+            { kind: "project", path: project.path, hostId: remote?.host.id },
+            (name) =>
+              remote
+                ? mutateRemote(remote.host, (core) =>
+                    core.acpProjectRepo.renameProject(project.path, name),
+                  )
+                : handleRenameProject(project.path, name),
           );
         },
       },
@@ -1747,21 +2040,30 @@
       {
         name: sidebarOpensViewLabel("Project Settings"),
         icon: "gear",
-        callback: () => handleProjectSettings(project.path),
+        disabled: remote ? offline || !federation?.showProjectSettings : false,
+        callback: () =>
+          remote
+            ? federation?.showProjectSettings?.(remote.host.id, project.path)
+            : handleProjectSettings(project.path),
       },
       { kind: "separator" },
       {
         name: sidebarOpensViewLabel("Delete Project"),
         icon: "trash",
+        disabled: offline,
         callback: () => {
-          removeProjectTarget = { path: project.path, name: projectDisplayName(project) };
+          removeProjectTarget = { remote, path: project.path, name: projectDisplayName(project) };
         },
       },
     ];
   }
 
-  function openProjectContextMenu(project: ACPNavProject, event: MouseEvent) {
-    openContextMenu(event, projectMenuActions(project));
+  function openProjectContextMenu(
+    project: ACPNavProject,
+    event: MouseEvent,
+    remote?: HostedWorkspace,
+  ) {
+    openContextMenu(event, projectMenuActions(project, remote));
   }
 
   function canDeleteWorktree(worktree: ACPNavProject): boolean {
@@ -1785,8 +2087,47 @@
   // The chat composer's /archive and /delete-worktree run these same flows.
   // The progress toasts (including the archive's undo) live in the sidebar, so
   // it opens first if it was collapsed.
-  onMount(() =>
-    registerConversationActions({
+  $effect(() => {
+    // The composer defers dispatch until after clearing its draft. Capture the
+    // host here so switching tabs cannot redirect the deferred command.
+    const active = federation?.activeRemote;
+    if (active) {
+      const item = remoteItems.find(
+        ({ remote, session }) =>
+          remote.host.id === active.hostId &&
+          session.id === active.conversationId &&
+          remote.host.online,
+      );
+      const workspace =
+        item && isWorktreeConversation(item.session)
+          ? federation?.projects
+              .flatMap((group) => group.workspaces)
+              .find(
+                (w) =>
+                  w.host.id === active.hostId &&
+                  w.project.isWorktree &&
+                  w.project.path === item.session.cwd &&
+                  canDeleteWorktree(w.project),
+              )
+          : undefined;
+      return registerConversationActions({
+        canArchive: (id) => item?.session.id === id,
+        archiveConversation: (id) => {
+          if (!item || item.session.id !== id) return false;
+          if (collapsed) onCollapsedChange(false);
+          archiveRemote(item.remote.host, item.session);
+          return true;
+        },
+        worktreeFor: (id) =>
+          workspace && active.conversationId === id
+            ? { path: workspace.project.path, name: projectDisplayName(workspace.project) }
+            : null,
+        deleteWorktree: (path) => {
+          if (workspace?.project.path === path) requestDeleteWorktree(workspace.project, workspace);
+        },
+      });
+    }
+    return registerConversationActions({
       canArchive: (conversationId) => archivableSession(conversationId) !== undefined,
       archiveConversation: (conversationId) => {
         const session = archivableSession(conversationId);
@@ -1812,8 +2153,8 @@
         if (collapsed) onCollapsedChange(false);
         requestDeleteWorktree(worktree);
       },
-    }),
-  );
+    });
+  });
 
   async function runRemoteAction(action: () => Promise<void>) {
     try {
@@ -1849,7 +2190,7 @@
         accelerator: nativeMenuAccelerator("newConversation"),
         disabled: sidebar.isLoading || blocked,
         callback: async () => {
-          if (remote) federation?.chooseWorkspace(remote);
+          if (remote) chooseRemote(remote);
           else await handleNewSession(worktree.path);
         },
       },
@@ -1937,27 +2278,111 @@
     openContextMenu(event, actions);
   }
 
-  function openSessionContextMenu(session: ACPConversationSummary, event: MouseEvent) {
-    const canDelete = !session.sessionId || sidebar.canDeleteSession(session);
+  type RemoteMutation = Parameters<FederatedWorkspaces["withHost"]>[1];
+
+  function mutateRemote(host: WorkspaceHost, change: RemoteMutation) {
+    const model = federation?.model;
+    return runRemoteAction(async () => {
+      if (!model || host.id === LOCAL_WORKSPACE_HOST) throw new Error("Remote host unavailable.");
+      await model.withHost(host.id, async (core) => {
+        if (core.host.hostId !== host.id) throw new Error("Remote host mismatch.");
+        try {
+          await change(core);
+        } finally {
+          await model.refreshCatalog(host.id, { force: true });
+        }
+      });
+    });
+  }
+
+  function leaveRemoteIfSelected(host: WorkspaceHost, ids: string[]) {
+    const active = federation?.activeRemote;
+    if (active?.hostId === host.id && ids.includes(active.conversationId)) onShowChat();
+  }
+
+  function archiveRemote(
+    host: WorkspaceHost,
+    session: ACPConversationSummary,
+    event?: MouseEvent,
+    immediate = false,
+  ) {
+    event?.preventDefault();
+    event?.stopPropagation();
+    const key = remoteConversationKey(host.id, session.id);
+    if (!host.online || exitingRemote.has(key)) return;
+    const visible = remoteItems
+      .filter((item) => item.remote.host.id === host.id)
+      .map((item) => item.session);
+    const children = collectSubAgentDescendants(visible, session.id);
+    const keys = [key, ...children.map((child) => remoteConversationKey(host.id, child.id))];
+    for (const id of keys) exitingRemote.add(id);
+    const toastId = conversationArchiveToastId(key);
+    function cancel() {
+      conversationArchiveCountdown.cancel(key);
+      sidebarToasts.dismiss(toastId);
+      for (const id of keys) exitingRemote.delete(id);
+    }
+    function archive() {
+      sidebarToasts.dismiss(toastId);
+      void mutateRemote(host, async (core) => {
+        const ids = await core.acpConversationRepo.archiveSession(
+          session.workspacePath || session.cwd,
+          session.sessionId,
+          session.agentServer,
+          session.id,
+        );
+        leaveRemoteIfSelected(host, ids);
+      }).finally(cancel);
+    }
+    if (immediate) return archive();
+    sidebarToasts.addProgressToast(
+      toastId,
+      children.length
+        ? `Archiving conversation and ${children.length} sub-agent${children.length === 1 ? "" : "s"}...`
+        : "Archiving conversation...",
+      { kind: "countdown", durationMs: UNDO_COUNTDOWN_SECONDS * 1000 },
+      { label: "Cancel", onClick: cancel },
+    );
+    conversationArchiveCountdown.start(key, archive);
+  }
+
+  function openSessionContextMenu(
+    session: ACPConversationSummary,
+    event: MouseEvent,
+    host?: WorkspaceHost,
+  ) {
+    const canDelete = host ? host.online : !session.sessionId || sidebar.canDeleteSession(session);
     openContextMenu(event, [
       {
         name: sidebarInlineRenameLabel("Conversation"),
         icon: "pencil",
+        disabled: host && !host.online,
         callback: () => {
-          sidebar.beginRename({ kind: "conversation", id: session.id }, async (name) => {
-            await conversations.renameConversation(session.id, name);
-          });
+          sidebar.beginRename(
+            { kind: "conversation", id: session.id, hostId: host?.id },
+            async (name) => {
+              if (host)
+                return mutateRemote(host, async (core) => {
+                  await core.acpConversationRepo.renameConversation(session.id, name);
+                });
+              await conversations.renameConversation(session.id, name);
+            },
+          );
         },
       },
-      acpLogCaptureMenuAction(
-        acpConnectionPool?.debug?.capture,
-        {
-          agentServer: getSessionAgentServer(session),
-          conversationId: session.id,
-          sessionId: session.sessionId,
-        },
-        (target) => (acpLogCaptureTarget = target),
-      ),
+      ...(host
+        ? []
+        : [
+            acpLogCaptureMenuAction(
+              acpConnectionPool?.debug?.capture,
+              {
+                agentServer: getSessionAgentServer(session),
+                conversationId: session.id,
+                sessionId: session.sessionId,
+              },
+              (target) => (acpLogCaptureTarget = target),
+            ),
+          ]),
       { kind: "separator" },
       {
         name: "Copy Session ID",
@@ -1971,7 +2396,9 @@
       {
         name: "Archive Conversation",
         icon: "archive",
-        callback: () => handleArchiveSession(session, event),
+        disabled: host && !host.online,
+        callback: () =>
+          host ? archiveRemote(host, session, event) : handleArchiveSession(session, event),
       },
       {
         name: sidebarOpensViewLabel("Delete Conversation"),
@@ -1979,6 +2406,7 @@
         disabled: !canDelete,
         callback: () => {
           deleteConversationTarget = {
+            host,
             session,
             name: session.title || "Untitled Conversation",
           };
@@ -2056,39 +2484,55 @@
       onContextMenu={(workspace, event) =>
         openWorktreeContextMenu(workspace.project, event, workspace)}
       onRemoveWorktree={(workspace) => requestDeleteWorktree(workspace.project, workspace)}
-      visibleLimit={SESSION_VISIBLE_LIMIT}
+      isVisible={remoteVisible}
+      onToggle={(workspace) => setRemoteCollapsed(workspace, remoteVisible(workspace))}
+      conversationsFor={(workspace) =>
+        remoteConversationProps(remoteWorkspaceGroups.get(workspace.key)!)}
       activeRemote={federation.activeRemote}
-      onNewConversation={federation.chooseWorkspace}
-      onOpenConversation={federation.openConversation}
+      onNewConversation={chooseRemote}
     />
   {/if}
 {/snippet}
 
-{#snippet localCheckout(project: ACPNavProject, nestedCheckout: boolean, remoteRows?: Snippet)}
+{#snippet checkout(
+  project: ACPNavProject,
+  nestedCheckout: boolean,
+  remoteRows?: Snippet,
+  remote?: HostedWorkspace,
+)}
   <DesktopProjectSection
     {project}
-    projectSessions={sessionsFor(project.path)}
-    worktrees={worktreesFor(project.path)}
+    host={remote?.host}
+    canCreateRemoteWorktree={!!federation?.createWorktree}
+    remoteActive={remote?.conversations.some(
+      (c) =>
+        federation?.activeRemote?.hostId === remote.host.id &&
+        federation.activeRemote.conversationId === c.id,
+    )}
+    projectSessions={remote ? [] : sessionsFor(project.path)}
+    worktrees={remote ? [] : worktreesFor(project.path)}
     {searchQuery}
     sessionVisibleLimit={SESSION_VISIBLE_LIMIT}
-    projectContentVisible={shouldShowProjectContent(project)}
-    projectCollapsed={isProjectCollapsed(project)}
+    projectContentVisible={remote ? remoteVisible(remote) : shouldShowProjectContent(project)}
+    projectCollapsed={remote ? !remoteVisible(remote) : isProjectCollapsed(project)}
     projectSessionsExpanded={searchQuery.trim() !== "" || isSessionGroupExpanded(project.path)}
     {canOpenWorkspace}
     {isCurrentWorkspace}
     {sessionsFor}
     {isSessionGroupExpanded}
-    onToggleProjectCollapsed={toggleProjectCollapsed}
+    onToggleProjectCollapsed={remote
+      ? () => setRemoteCollapsed(remote, remoteVisible(remote))
+      : toggleProjectCollapsed}
     onToggleSessionsExpanded={toggleSessionsExpanded}
-    onAddWorktree={handleAddWorktree}
-    onNewConversation={handleNewSession}
+    onAddWorktree={remote ? () => addRemoteWorktree(remote) : handleAddWorktree}
+    onNewConversation={remote ? () => chooseRemote(remote) : handleNewSession}
     remoteWorkspaces={remoteRows}
     {nestedCheckout}
     onOpenWorkspace={handleOpenWorkspace}
     onRemoveWorktree={handleRemoveWorktree}
     onArchiveSession={handleArchiveSession}
     onArchiveSessionNow={handleArchiveSessionNow}
-    onProjectContextMenu={openProjectContextMenu}
+    onProjectContextMenu={(project, event) => openProjectContextMenu(project, event, remote)}
     onWorktreeContextMenu={openWorktreeContextMenu}
     onSessionContextMenu={openSessionContextMenu}
     {isSessionExiting}
@@ -2118,10 +2562,17 @@
   openToken={conversationSearchOpenToken}
   shortcutHintsVisible={conversationShortcutHintsVisible}
   sessions={navSessions}
+  {remoteItems}
+  {remoteArchive}
   projects={navProjects}
   excludedConversationIds={[...exitingConversationIds]}
   {activeConversationId}
-  activeWorkspaceCwd={activeSessionWorkspaceCwd(activeSession)}
+  fileHost={federation?.fileHostId
+    ? (federation.model.runtimes.get(federation.fileHostId)?.host ?? null)
+    : undefined}
+  activeWorkspaceCwd={federation?.fileHostId
+    ? federation.fileCwd
+    : activeSessionWorkspaceCwd(activeSession)}
   {newTabAvailability}
 />
 
@@ -2350,34 +2801,19 @@
                             />
                           </div>
                         {/if}
-                        {#each remoteChatGroups as { host, sessions, key, activeId, online } (key)}
+                        {#each remoteChatGroups as group (group.key)}
                           <div
                             role="group"
-                            aria-label={host.name}
+                            aria-label={group.remote.host.name}
                             class="pl-1"
-                            class:opacity-50={!online}
+                            class:opacity-50={!group.remote.host.online}
                           >
                             <ConversationGroup
-                              {sessions}
-                              workspacePath={key}
-                              {searchQuery}
-                              expanded={searching || isSessionGroupExpanded(key)}
-                              visibleLimit={SESSION_VISIBLE_LIMIT}
+                              {...remoteConversationProps(group)}
+                              workspacePath={group.key}
                               rowIconSlotSize={16}
                               rowLeadingPaddingClass="pl-1"
                               desktop
-                              onToggleExpanded={toggleSessionsExpanded}
-                              remote={{
-                                activeId,
-                                disabled: !online,
-                                onOpen: (conversationId) =>
-                                  runRemoteAction(async () => {
-                                    await federation?.model.api.open(host.id, {
-                                      workspacePath: CHATS_GROUP_KEY,
-                                      conversationId,
-                                    });
-                                  }),
-                              }}
                             />
                           </div>
                         {/each}
@@ -2534,13 +2970,31 @@
                                 projectReorderMotion.handleTargetChange(target),
                             }}
                           >
-                            {#each localProjectRows as { roots, group: federatedProject } (roots[0].path)}
-                              {@const project = roots[0]}
+                            {#each projectRows as row (row.key)}
+                              {@const { project, roots, group: federatedProject, remoteRoot } = row}
                               {@const remoteWorkspaces = federatedProject
-                                ? remoteWorkspacesFor(federatedProject)
+                                ? remoteWorkspacesFor(federatedProject).filter(
+                                    (w) => w.key !== remoteRoot?.key,
+                                  )
                                 : []}
                               {#snippet remoteRows()}
-                                {@render remoteWorkspaceRows(remoteWorkspaces)}
+                                {#if remoteRoot}
+                                  {@const rootGroup = remoteWorkspaceGroups.get(remoteRoot.key)}
+                                  {#if rootGroup}
+                                    <ConversationGroup
+                                      {...remoteConversationProps(rootGroup)}
+                                      workspacePath={remoteRoot.key}
+                                      desktop
+                                      indent
+                                      showEmpty={!remoteWorkspaces.length}
+                                      rowIconSlotSize={16}
+                                      rowLeadingPaddingClass="pl-1"
+                                    />
+                                  {/if}
+                                {/if}
+                                {#if remoteWorkspaces.length}
+                                  {@render remoteWorkspaceRows(remoteWorkspaces)}
+                                {/if}
                               {/snippet}
                               <div
                                 data-reorderable-item
@@ -2549,8 +3003,8 @@
                               >
                                 <ReorderMotionItem
                                   active={projectReorderMotion.active}
-                                  source={projectReorderMotion.isSource(project)}
-                                  style={projectReorderMotion.contentStyle(project)}
+                                  source={projectReorderMotion.isSource(row)}
+                                  style={projectReorderMotion.contentStyle(row)}
                                 >
                                   <div data-sidebar-section-motion-piece>
                                     <ReorderMotionItem
@@ -2559,8 +3013,10 @@
                                       style={sectionMotionStyle}
                                       motion="section"
                                     >
-                                      {#if roots.length === 1}
-                                        {@render localCheckout(
+                                      {#if remoteRoot}
+                                        {@render checkout(project, false, remoteRows, remoteRoot)}
+                                      {:else if roots.length === 1}
+                                        {@render checkout(
                                           project,
                                           false,
                                           remoteWorkspaces.length ? remoteRows : undefined,
@@ -2589,7 +3045,7 @@
                                           </div>
                                           <div class="border-psx-border ml-3 border-l pl-1">
                                             {#each roots as root (root.path)}
-                                              {@render localCheckout(root, true)}
+                                              {@render checkout(root, true)}
                                             {/each}
                                             {#if remoteWorkspaces.length}
                                               {@render remoteRows()}
@@ -2621,33 +3077,6 @@
                             </div>
                           {/if}
                         {/if}
-
-                        {#if federation}
-                          {#each federation.projects.filter((project) => !project.localRootPath) as group (group.key)}
-                            <details open class="group/remote-project mb-1 rounded-[8px]">
-                              <summary
-                                oncontextmenu={(event) => openProjectLinkMenu(group, event)}
-                                class="text-psx-foreground-primary hover:bg-psx-menu-hover-background flex cursor-default list-none items-center gap-2 rounded-[8px] px-2 py-1 text-[13px]/[16px]"
-                              >
-                                <span
-                                  class="text-psx-foreground-secondary inline-flex size-4 shrink-0 items-center justify-center"
-                                >
-                                  <ProjectIcon dataUrl={group.project.icon?.dataUrl} />
-                                </span>
-                                <span class="min-w-0 truncate"
-                                  >{projectDisplayName(group.project)}</span
-                                >
-                                <Icon
-                                  name="chevron"
-                                  size={12}
-                                  class="text-psx-foreground-tertiary shrink-0 -rotate-90 group-open/remote-project:rotate-0"
-                                  aria-hidden="true"
-                                />
-                              </summary>
-                              {@render remoteWorkspaceRows(group.workspaces)}
-                            </details>
-                          {/each}
-                        {/if}
                       </div>
                     </div>
                   {/if}
@@ -2671,9 +3100,12 @@
           <span
             class="text-psx-foreground-secondary inline-flex size-4 shrink-0 items-center justify-center"
           >
-            <ProjectIcon dataUrl={preview.item.icon?.dataUrl} expanded={!preview.item.collapsed} />
+            <ProjectIcon
+              dataUrl={preview.item.project.icon?.dataUrl}
+              expanded={!preview.item.project.collapsed}
+            />
           </span>
-          <span class="min-w-0 truncate">{projectDisplayName(preview.item)}</span>
+          <span class="min-w-0 truncate">{projectDisplayName(preview.item.project)}</span>
         </ReorderDragPreview>
       {/if}
 
@@ -2732,7 +3164,7 @@
   </DesktopSidebarViewSlider>
 {/snippet}
 
-<ConversationPreview />
+<ConversationPreview model={federation?.model} />
 
 {#if acpLogCaptureTarget}
   <ACPLogCaptureConfirmation
@@ -2753,13 +3185,24 @@
   <ConfirmationDialog
     destructive
     title="Delete project?"
-    description={`Delete ${removeProjectTarget.name} from Amber. Existing files on disk will not be deleted.`}
+    description={`Delete ${removeProjectTarget.name}${removeProjectTarget.remote ? " on " + removeProjectTarget.remote.host.name : ""} from Amber. Existing files on disk will not be deleted.`}
     confirmLabel="Delete Project"
     onCancel={() => (removeProjectTarget = null)}
     onConfirm={async () => {
       const target = removeProjectTarget;
       if (!target) return;
-      await handleRemoveProject(target.path);
+      if (target.remote) {
+        await mutateRemote(target.remote.host, async (core) => {
+          await removeProjectFromApp(
+            {
+              projects: core.acpProjectRepo,
+              worktrees: core.acpWorktreeRepo,
+              conversations: core.acpConversationRepo,
+            },
+            target.path,
+          );
+        });
+      } else await handleRemoveProject(target.path);
       removeProjectTarget = null;
     }}
   />
@@ -2797,15 +3240,24 @@
   <ConfirmationDialog
     destructive
     title="Delete Conversation?"
-    description={isACPChatConversation(deleteConversationTarget.session)
-      ? "This removes the conversation and any associated files and cannot be undone."
-      : "This removes the conversation and cannot be undone."}
+    description={deleteConversationTarget.host
+      ? `Delete ${deleteConversationTarget.name} on ${deleteConversationTarget.host.name}. This cannot be undone.`
+      : isACPChatConversation(deleteConversationTarget.session)
+        ? "This removes the conversation and any associated files and cannot be undone."
+        : "This removes the conversation and cannot be undone."}
     confirmLabel="Delete Conversation"
     onCancel={() => (deleteConversationTarget = null)}
     onConfirm={async () => {
       const target = deleteConversationTarget;
       if (!target) return;
-      await handleDeleteSession(target.session);
+      const { host, session } = target;
+      if (host) {
+        await mutateRemote(host, async ({ acpConversationRepo: repo }) => {
+          await repo.deleteConversation(session.id, session.sessionId, session.agentServer);
+          if (repo.deleteState.status === "failure") throw repo.deleteState.error;
+          leaveRemoteIfSelected(host, [session.id]);
+        });
+      } else await handleDeleteSession(session);
       deleteConversationTarget = null;
     }}
   />

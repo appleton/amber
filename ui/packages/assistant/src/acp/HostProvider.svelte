@@ -10,24 +10,37 @@
     children,
     onError,
     onConnect,
-  }: HostViewProps & { onConnect?: (connection: HostConnection) => void } = $props();
+    reconnect = false,
+  }: HostViewProps & {
+    reconnect?: boolean;
+    onConnect?: (connection: HostConnection) => void | (() => void);
+  } = $props();
   const connect = getConnector();
   let connection = $state.raw<HostConnection>();
   onMount(() => {
     let current = true;
-    void connect(hostId).then(
-      (result) => {
-        if (current) {
-          connection = result;
-          onConnect?.(result);
-        } else result.dispose();
-      },
-      (error) => {
-        if (current) onError(error instanceof Error ? error : new Error(String(error)));
-      },
-    );
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let cleanup: void | (() => void);
+    function attach() {
+      void connect(hostId).then(
+        (result) => {
+          if (current) {
+            connection = result;
+            cleanup = onConnect?.(result);
+          } else result.dispose();
+        },
+        (error) => {
+          if (!current) return;
+          onError(error instanceof Error ? error : new Error(String(error)));
+          if (reconnect) retry = setTimeout(attach, 5000);
+        },
+      );
+    }
+    attach();
     return () => {
       current = false;
+      clearTimeout(retry);
+      cleanup?.();
       connection?.dispose();
     };
   });

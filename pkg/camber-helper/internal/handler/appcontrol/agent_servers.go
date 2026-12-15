@@ -2,6 +2,8 @@ package appcontrol
 
 import (
 	"context"
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -155,8 +157,8 @@ func (a *AgentServers) SetAgentDefaultConfigOption(ctx context.Context, params *
 // InstallAgentServer is Settings > Agents' install: download and record the
 // agent (camber/acpNav/installAgentServer), then add it to the agent map.
 // Config is the registry entry the caller resolved; without one it is
-// resolved from the ACP registry. The download runs outside the lock so a
-// slow install never holds up other agent-server writes.
+// resolved from the ACP registry. Installation and the write are serialized so
+// concurrent requests cannot replace each other's installed distributions.
 func (a *AgentServers) InstallAgentServer(ctx context.Context, params *methods.AppInstallAgentServerParams, g *glsp.Context) (methods.AppInstallAgentServerOutput, error) {
 	name := strings.TrimSpace(params.AgentServer)
 	if name == "" {
@@ -179,12 +181,12 @@ func (a *AgentServers) InstallAgentServer(ctx context.Context, params *methods.A
 		cfg = resolved
 		cfg.Type = registryAgentServerType
 	}
-	if _, err := a.store.Install(ctx, &methods.ACPNavInstallAgentServerParams{AgentServer: name, Config: cfg}, g); err != nil {
-		return methods.AppInstallAgentServerOutput{}, err
-	}
 	out, err := a.edit(ctx, g, func(_ methods.ACPNavAgentServersState, set *methods.ACPNavSetAgentServersParams) (bool, error) {
 		if _, exists := set.AgentServers[name]; exists {
 			return false, pkgerrors.Wrapf(ErrAgentServerExists, "agent %q", name)
+		}
+		if _, err := a.store.Install(ctx, &methods.ACPNavInstallAgentServerParams{AgentServer: name, Config: cfg}, g); err != nil {
+			return false, err
 		}
 		set.AgentServers[name] = cfg
 		return true, nil
@@ -193,6 +195,89 @@ func (a *AgentServers) InstallAgentServer(ctx context.Context, params *methods.A
 		return methods.AppInstallAgentServerOutput{}, err
 	}
 	return methods.AppInstallAgentServerOutput{State: out.State, Config: cfg}, nil
+}
+
+// UpdateAgentServer replaces the installed distribution of an existing registry agent.
+func (a *AgentServers) UpdateAgentServer(ctx context.Context, params *methods.ACPAgentServerParams, g *glsp.Context) (struct{}, error) {
+	name := strings.TrimSpace(params.AgentServer)
+	if !editableAgentName(name) || a.store.ResolveRegistry == nil || a.store.Install == nil {
+		return struct{}{}, pkgerrors.New("registry agent update is unavailable")
+	}
+	cfg, err := a.store.ResolveRegistry(ctx, name)
+	if err != nil {
+		return struct{}{}, err
+	}
+	cfg.Type = registryAgentServerType
+	_, err = a.Edit(ctx, func(_ methods.ACPNavAgentServersState, set *methods.ACPNavSetAgentServersParams) error {
+		previous, exists := set.AgentServers[name]
+		if !exists || previous.Type != registryAgentServerType {
+			return pkgerrors.New("select a configured registry agent to update")
+		}
+		if _, err := a.store.Install(ctx, &methods.ACPNavInstallAgentServerParams{AgentServer: name, Config: cfg}, g); err != nil {
+			return err
+		}
+		cfg.DefaultConfigOptions = previous.DefaultConfigOptions
+		cfg.PinnedConfigOptions = previous.PinnedConfigOptions
+		set.AgentServers[name] = cfg
+		return nil
+	}, g)
+	return struct{}{}, err
+}
+
+// SaveCustomAgentServer patches one definition in the helper's configuration.
+func (a *AgentServers) SaveCustomAgentServer(ctx context.Context, params *methods.AppSaveCustomAgentServerParams, g *glsp.Context) (struct{}, error) {
+	name := strings.TrimSpace(params.AgentServer)
+	if !editableAgentName(name) {
+		return struct{}{}, pkgerrors.New("enter a valid custom agent ID")
+	}
+	command := ""
+	if params.Command != nil {
+		command = strings.TrimSpace(*params.Command)
+		if command == "" {
+			return struct{}{}, pkgerrors.New("command cannot be empty")
+		}
+	}
+	if params.Create && command == "" {
+		return struct{}{}, pkgerrors.New("command is required")
+	}
+	_, err := a.Edit(ctx, func(_ methods.ACPNavAgentServersState, set *methods.ACPNavSetAgentServersParams) error {
+		cfg, exists := set.AgentServers[name]
+		switch {
+		case params.Create && exists:
+			return pkgerrors.New("this agent ID is already configured")
+		case !params.Create && !exists:
+			return pkgerrors.New("this agent is no longer configured")
+		case exists && (cfg.Type != "" && cfg.Type != "custom" || len(cfg.Binary) > 0):
+			return pkgerrors.New("only custom agents can be edited")
+		}
+		cfg.Type = "custom"
+		if params.Command != nil {
+			cfg.Command = command
+		}
+		if params.Args != nil {
+			cfg.Args = slices.Clone(*params.Args)
+		}
+		if len(params.Env) != 0 || len(params.UnsetEnv) != 0 {
+			cfg.Env = maps.Clone(cfg.Env)
+			if cfg.Env == nil {
+				cfg.Env = make(map[string]string)
+			}
+			maps.Copy(cfg.Env, params.Env)
+			for _, key := range params.UnsetEnv {
+				delete(cfg.Env, key)
+			}
+		}
+		set.AgentServers[name] = cfg
+		return nil
+	}, g)
+	return struct{}{}, err
+}
+
+var editableAgentNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+func editableAgentName(name string) bool {
+	return editableAgentNamePattern.MatchString(name) &&
+		acpproxy.NormalizeAgentServerName(name) == name
 }
 
 // RemoveAgentServer is Settings > Agents' disable: drop the agent from the

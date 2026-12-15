@@ -17,6 +17,14 @@ vi.mock("../hostRpc", () => ({
   },
 }));
 
+const { remoteScope } = vi.hoisted(() => ({
+  remoteScope: { value: undefined as import("../hostScope").HostScope | undefined },
+}));
+vi.mock("../hostScope", async (original) => {
+  const actual = await original<typeof import("../hostScope")>();
+  return { ...actual, getHostScope: () => remoteScope.value ?? actual.getHostScope() };
+});
+
 type AppStateInput = Omit<Partial<AppState>, "environment" | "userSettings"> & {
   environment?: Partial<AppState["environment"]>;
   userSettings?: Partial<AppState["userSettings"]>;
@@ -129,6 +137,7 @@ describe("ACPAgentUpdateRepository", () => {
   });
 
   afterEach(() => {
+    remoteScope.value = undefined;
     vi.useRealTimers();
     vi.clearAllMocks();
   });
@@ -524,6 +533,36 @@ describe("ACPAgentUpdateRepository", () => {
     ).toContain("/v1.0.5/");
     expect(sessionRepo.agents.restart).not.toHaveBeenCalled();
     expect(sessionRepo.agents.refreshCachedConfig).toHaveBeenCalledWith("poolside");
+    expect(repo.hasUpdate("poolside")).toBe(false);
+  });
+
+  it("updates a remote registry agent by ID and reads back its host's configuration", async () => {
+    const { getHostScope } = await import("../hostScope");
+    const scope = getHostScope();
+    const current = camberConfig("1.0.4");
+    const updated = camberConfig("1.0.5");
+    const remoteStore = createAppStore({ userSettings: { acpAgentServers: current } });
+    const jsonrpc = vi.fn(async () => ({}));
+    const listAgentServers = vi.fn(async () => ({ agentServers: updated }));
+    remoteScope.value = {
+      ...scope,
+      hostId: "remote-test",
+      appState: remoteStore,
+      rpc: { ...scope.rpc, jsonrpc } as typeof scope.rpc,
+      api: { ...scope.api, camberAcpNavListAgentServers: listAgentServers },
+    };
+    const { repo, appStore, sessionRepo } = createRepo({});
+    await repo.update("poolside");
+
+    expect(jsonrpc).toHaveBeenCalledExactlyOnceWith("camber/app/updateAgentServer", {
+      agentServer: "poolside",
+    });
+    expect(listAgentServers).toHaveBeenCalledOnce();
+    expect(get(remoteStore).userSettings.acpAgentServers).toEqual(updated);
+    expect(get(appStore).userSettings.acpAgentServers).toEqual({});
+    expect(sessionRepo.agents.refreshCachedConfig).toHaveBeenCalledWith("poolside", "/", {
+      fresh: true,
+    });
     expect(repo.hasUpdate("poolside")).toBe(false);
   });
 

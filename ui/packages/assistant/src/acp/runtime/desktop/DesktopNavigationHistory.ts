@@ -6,6 +6,8 @@ export interface DesktopNavigationEntry {
   projectSettingsPath: string | null;
   conversationId: string | null;
   split?: DesktopSplitNavigationLocation;
+  projectHostId?: string;
+  archiveHostId?: string;
   agentSettingsHost?: string;
   returnToDraft?: boolean;
   remote?: { hostId: string; workspacePath: string; conversationId: string };
@@ -64,6 +66,8 @@ export class DesktopNavigationHistory {
 function sameDestination(left: DesktopNavigationEntry, right: DesktopNavigationEntry): boolean {
   return (
     left.view === right.view &&
+    left.projectHostId === right.projectHostId &&
+    left.archiveHostId === right.archiveHostId &&
     left.agentSettingsHost === right.agentSettingsHost &&
     left.returnToDraft === right.returnToDraft &&
     left.projectSettingsPath === right.projectSettingsPath &&
@@ -87,6 +91,7 @@ function entriesEqual(left: DesktopNavigationEntry, right: DesktopNavigationEntr
 function cloneEntry(entry: DesktopNavigationEntry): DesktopNavigationEntry {
   return {
     ...entry,
+    remote: entry.remote ? { ...entry.remote } : undefined,
     split: entry.split ? { ...entry.split } : undefined,
   };
 }

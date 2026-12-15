@@ -54,6 +54,8 @@ type WorkspaceCreateParams struct {
 type WorkspaceWriteParams struct {
 	WorkspaceFilePath
 	Content *string `json:"content" nullable:"false"`
+	// When supplied, require the existing text to match this lowercase SHA-256 digest.
+	ExpectedSHA256 string `json:"expectedSha256,omitempty"`
 }
 type WorkspaceMoveParams struct {
 	WorkspaceFilePath

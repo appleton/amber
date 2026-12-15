@@ -238,7 +238,7 @@
         class="text-psx-icon outline-hidden hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus hidden size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-50 group-hover/wthead:flex"
         aria-label={`New conversation in ${worktreeName}${host ? " on " + host.name : ""}`}
         title="New Conversation"
-        disabled={offline || sidebar.isLoading || worktreeBlocked}
+        disabled={offline || (!host && sidebar.isLoading) || worktreeBlocked}
         onclick={onNewConversation}
         oncontextmenu={suppressContextMenu}
       >

@@ -1,6 +1,8 @@
 <script lang="ts">
   import {
     AcpChatPane,
+    ACP_CHAT_WORKSPACE_PATH,
+    type FederatedConversationTarget,
     AcpConnectorsView,
     AcpHostsView,
     HostedAgentSettings,
@@ -34,6 +36,8 @@
   } from "@camber/features/acp";
   import { onDestroy, onMount, tick, untrack, type Component } from "svelte";
 
+  import { SvelteMap } from "svelte/reactivity";
+  import { findNextUnreadConversation } from "./runtime/desktop/unreadConversation";
   import HostProvider from "./HostProvider.svelte";
   import HostedChat from "./HostedChat.svelte";
   import { setConnector, type ConnectHost } from "./runtime/hostConnection";
@@ -99,23 +103,31 @@
     target: DesktopWorkspaceTarget;
     cancel: () => void;
   }>();
-  let dropRemoteFiles: (() => void) | undefined;
+  let archiveHostId = $state("local");
+  let projectHostId = $state<string>();
+  const dropRemoteFiles = new Map<string, () => void>();
+  const caches = new Map<string, DesktopSplitsCache>();
+  const views = new Map<string, DesktopRuntime>();
+  const preparedDrafts = new SvelteMap<string, string>();
+  const connectionErrors = new SvelteMap<string, string>();
   let remoteReady = $state(false);
-  let remoteActive = $state(false);
+
   let remoteSelection = $state<DesktopNavigationEntry["remote"]>();
   function closeWorkspace() {
     request?.cancel();
     request = undefined;
-    dropRemoteFiles = undefined;
     remoteReady = false;
-    remoteActive = false;
     remoteSelection = undefined;
   }
   onDestroy(closeWorkspace);
   const core = new CoreRuntime({ target: "desktop", ...runtimeProps });
   core.initialize();
   $effect(() =>
-    onConversationActivityChange?.(core.acpRepo.hasActiveConversations || remoteActive),
+    onConversationActivityChange?.(
+      core.acpRepo.hasActiveConversations ||
+        (!!federation &&
+          [...federation.runtimes.values()].some(({ acpRepo }) => acpRepo.hasActiveConversations)),
+    ),
   );
   const desktop = new DesktopRuntime(core, {
     tauriDragDropSubscriber:
@@ -124,12 +136,13 @@
         tauriDragDropSubscriber!({
           ...callbacks,
           onDrop(paths) {
-            if (remoteReady) dropRemoteFiles?.();
+            if (visibleHost) dropRemoteFiles.get(visibleHost)?.();
             else callbacks.onDrop(paths);
           },
         })),
     onNavigationChange: () => {
       closeWorkspace();
+      if (desktop.view !== "project-settings") projectHostId = undefined;
       if (desktop.view !== "agents") {
         agentSettingsHost = "local";
         returnToDraft = false;
@@ -165,12 +178,62 @@
     scheduleDesktopNavigationRecord();
   }
 
-  async function chooseWorkspace(workspace: HostedWorkspace) {
+  const draftId = $derived(
+    desktop.activeSession?.pendingConversationId ??
+      (!desktop.activeConversationId ? federation?.unboundDraftId : undefined),
+  );
+  const draft = $derived.by(() => {
+    if (!draftId || remoteReady || (request && !request.target.firstPrompt)) return;
+    const target = federation?.draftTargets.get(draftId);
+    if (target && target.hostId !== "local") return { id: draftId, target };
+  });
+  const visibleHost = $derived(
+    remoteReady
+      ? request?.hostId
+      : draft && preparedDrafts.get(draft.target.hostId) === draft.id
+        ? draft.target.hostId
+        : undefined,
+  );
+  const onlineHosts = $derived(
+    connectHost ? (federation?.catalogs.filter((c) => c.online).map((c) => c.host.id) ?? []) : [],
+  );
+  // A transport interruption must not dispose a host’s open editors or unsaved drafts.
+  const mountedHosts = $derived(
+    connectHost
+      ? (federation?.catalogs
+          .filter((c) => c.online || federation?.runtimes.has(c.host.id))
+          .map((c) => c.host.id) ?? [])
+      : [],
+  );
+  const visibleArchiveHost = $derived(
+    desktop.view === "archived" &&
+      onlineHosts.includes(archiveHostId) &&
+      federation?.runtimes.has(archiveHostId)
+      ? archiveHostId
+      : "local",
+  );
+  $effect(() => {
+    const current = request;
+    if (!current) return;
+    if (remoteReady) {
+      if (!mountedHosts.includes(current.hostId)) untrack(closeWorkspace);
+      return;
+    }
+    const error =
+      connectionErrors.get(current.hostId) ??
+      (!onlineHosts.includes(current.hostId) ? "The host is offline." : undefined);
+    if (error) untrack(() => void current.target.acknowledge?.(error));
+  });
+
+  function chooseWorkspace(workspace: HostedWorkspace) {
+    return chooseTarget({ hostId: workspace.host.id, workspace });
+  }
+  async function chooseTarget(target: FederatedConversationTarget) {
     if (!federation) return;
     const id = newConversationID();
-    federation.draftTargets.set(id, { hostId: workspace.host.id, workspace });
+    federation.draftTargets.set(id, target);
     if (
-      workspace.host.id !== "local" &&
+      target.hostId !== "local" &&
       !core.acpRepo.agents.agentServerNames.length &&
       (core.acpAgentServers.state.status === "success" ||
         core.acpAgentServers.state.status === "failure")
@@ -183,18 +246,105 @@
     if (!(await desktop.createHostedDraft(id))) federation.draftTargets.delete(id);
   }
 
-  async function newWorkspaceConversation(cwd?: string) {
+  function newWorkspaceConversation(cwd?: string) {
     const current = remoteSelection;
-    if (current) {
+    if (current && onlineHosts.includes(current.hostId)) {
+      const path = cwd ?? current.workspacePath;
       const workspace = federation?.projects
-        .flatMap((project) => project.workspaces)
-        .find(
-          ({ host, project }) =>
-            host.id === current.hostId && project.path === (cwd ?? current.workspacePath),
-        );
-      if (workspace) return chooseWorkspace(workspace);
+        .flatMap((p) => p.workspaces)
+        .find((w) => w.host.id === current.hostId && w.project.path === path);
+      return workspace
+        ? chooseWorkspace(workspace)
+        : chooseTarget({ hostId: current.hostId, chat: true });
+    }
+    if (draft && onlineHosts.includes(draft.target.hostId)) {
+      if (!cwd && desktop.view === "chat") {
+        desktop.visibleWorkspace.activeSession?.requestPromptFocus();
+        return;
+      }
+      if (!cwd) return chooseTarget(draft.target);
+      const hostId = draft.target.hostId;
+      const workspace = federation?.projects
+        .flatMap((p) => p.workspaces)
+        .find((w) => w.host.id === hostId && w.project.path === cwd);
+      return workspace ? chooseWorkspace(workspace) : chooseTarget({ hostId, chat: true });
     }
     return desktop.handleNewConversation(current ? undefined : cwd);
+  }
+  function newChat() {
+    const hostId = remoteSelection?.hostId ?? draft?.target.hostId;
+    return hostId && onlineHosts.includes(hostId)
+      ? chooseTarget({ hostId, chat: true })
+      : desktop.handleNewChat();
+  }
+  async function createWorktree(hostId: string, path: string) {
+    const view = views.get(hostId);
+    if (!view || !federation) throw new Error("The host is still connecting.");
+    const created = await view.createProjectWorktree(path);
+    if (!created) return;
+    await federation.refreshCatalog(hostId, { force: true });
+    const workspace = federation.projects
+      .flatMap((p) => p.workspaces)
+      .find((w) => w.host.id === hostId && w.project.path === created);
+    if (workspace) await chooseWorkspace(workspace);
+  }
+
+  desktop.newConversationShortcut = () => void newWorkspaceConversation();
+  desktop.nextUnreadShortcut = () => {
+    const local = core.acpConversationRepo.sessions.map((c) => ({
+      ...c,
+      hostId: "local",
+      conversationId: c.id,
+      id: JSON.stringify(["local", c.id]),
+    }));
+    const remote =
+      federation?.catalogs.flatMap(({ host, online, state }) =>
+        online
+          ? (state?.conversations ?? [])
+              .filter((c) => c.active && !c.archived)
+              .map((c) => ({
+                ...c,
+                hostId: host.id,
+                conversationId: c.id,
+                id: JSON.stringify([host.id, c.id]),
+              }))
+          : [],
+      ) ?? [];
+    const next = findNextUnreadConversation(
+      [...local, ...remote],
+      JSON.stringify([
+        remoteSelection?.hostId ?? "local",
+        remoteSelection?.conversationId ?? desktop.activeConversationId,
+      ]),
+    );
+    if (!next) return;
+    if (next.hostId === "local") desktop.openConversation(next.conversationId);
+    else
+      void openWorkspace(next.hostId, {
+        conversationId: next.conversationId,
+        workspacePath: next.workspacePath ?? ACP_CHAT_WORKSPACE_PATH,
+      }).catch(
+        (error) =>
+          (desktop.workspaceTargetError = extractErrorMessage(
+            error,
+            "Could not open conversation.",
+          )),
+      );
+  };
+  function hostedNavigation(hostId: string, conversationId: string | null, workspacePath: string) {
+    if (
+      !remoteReady ||
+      request?.hostId !== hostId ||
+      remoteSelection?.conversationId === conversationId
+    )
+      return;
+    if (!conversationId) {
+      closeWorkspace();
+      desktop.handleActiveConversationIdChange(null);
+      return;
+    }
+    remoteSelection = { hostId, conversationId, workspacePath };
+    scheduleDesktopNavigationRecord();
   }
 
   async function openRemoteConversation(workspace: HostedWorkspace, conversationId: string) {
@@ -204,11 +354,19 @@
     });
   }
 
-  function openWorkspace(hostId: string, target: RemoteWorkspaceTarget): Promise<void> {
+  function openWorkspace(
+    hostId: string,
+    target: RemoteWorkspaceTarget,
+    restoring = false,
+  ): Promise<void> {
     if (!connectHost || !target.conversationId)
       return Promise.reject(new Error("The workspace is unavailable."));
-    desktop.showChat();
+    if (desktop.view !== "chat") desktop.showChat();
     closeWorkspace();
+    if (!restoring) {
+      activeSplitNavigation = undefined;
+      splitNavigationRequest = undefined;
+    }
     remoteSelection = {
       hostId,
       workspacePath: target.workspacePath,
@@ -276,14 +434,20 @@
 
   function currentDesktopNavigationEntry(): DesktopNavigationEntry {
     const split =
-      desktop.view === "chat" && activeSplitNavigation?.layoutKey === desktop.desktopChatLayoutKey
+      desktop.view === "chat" &&
+      activeSplitNavigation?.layoutKey ===
+        (remoteSelection
+          ? remoteSelection.hostId + ":" + remoteSelection.conversationId
+          : desktop.visibleWorkspace.desktopChatLayoutKey)
         ? activeSplitNavigation
         : undefined;
     return {
       view: desktop.view,
       projectSettingsPath: desktop.projectSettingsPath,
       conversationId: desktop.activeConversationId,
-      split: remoteSelection ? undefined : split,
+      projectHostId,
+      ...(desktop.view === "archived" && { archiveHostId }),
+      split,
       remote: remoteSelection,
       ...(desktop.view === "agents" && {
         agentSettingsHost,
@@ -324,9 +488,15 @@
     desktop.restoreNavigation(entry);
     agentSettingsHost = entry.agentSettingsHost ?? "local";
     returnToDraft = entry.returnToDraft ?? false;
+    archiveHostId = entry.archiveHostId ?? "local";
+    projectHostId = entry.projectHostId;
+    activeSplitNavigation = entry.split;
+    splitNavigationRequest = entry.split
+      ? { location: entry.split, token: ++splitNavigationRequestToken }
+      : undefined;
     if (entry.remote && federation) {
       const { hostId, workspacePath, conversationId } = entry.remote;
-      void federation.api.open(hostId, { workspacePath, conversationId }).catch((error) => {
+      void openWorkspace(hostId, { workspacePath, conversationId }, true).catch((error) => {
         desktop.workspaceTargetError = extractErrorMessage(
           error,
           "Could not open the remote conversation.",
@@ -334,10 +504,6 @@
       });
       return;
     }
-    activeSplitNavigation = entry.split;
-    splitNavigationRequest = entry.split
-      ? { location: entry.split, token: ++splitNavigationRequestToken }
-      : undefined;
   }
 
   function handleNavigateBack(event: Event) {
@@ -428,9 +594,9 @@
   }
 
   function fileEditSessions() {
-    return desktopSplitsCache
-      .keys()
-      .flatMap((key) => [...(desktopSplitsCache.get(key)?.fileEdits?.values() ?? [])]);
+    return [desktopSplitsCache, ...caches.values()].flatMap((cache) =>
+      cache.keys().flatMap((key) => [...(cache.get(key)?.fileEdits?.values() ?? [])]),
+    );
   }
 
   async function confirmFileEdits(): Promise<boolean> {
@@ -454,7 +620,7 @@
 
   function handleNewConversationEvent(event: Event) {
     if (!desktop.isDesktop) return;
-    void desktop.handleNewConversation();
+    void newWorkspaceConversation();
     event.preventDefault();
   }
 
@@ -653,13 +819,24 @@
           onCollapsedChange={desktop.setSidebarCollapsed}
           onResizeStart={desktop.startDesktopSidebarResize}
           onWidthChange={desktop.setDesktopSidebarWidth}
-          onNewConversation={desktop.handleNewConversation}
-          onNewChat={desktop.handleNewChat}
+          onNewConversation={(cwd) =>
+            cwd ? desktop.handleNewConversation(cwd) : newWorkspaceConversation()}
+          onNewChat={newChat}
           federation={federation && {
             projects: federation.projects,
             model: federation,
             chooseWorkspace,
+            createWorktree,
+            showProjectSettings: (hostId, path) => {
+              desktop.showProjectSettings(path);
+              projectHostId = hostId;
+            },
             activeRemote: remoteSelection,
+            fileHostId: visibleHost ?? draft?.target.hostId,
+            fileCwd:
+              visibleHost && (!draft || draft.target.workspace?.host.id === visibleHost)
+                ? desktop.visibleWorkspace.terminalWorktreePath
+                : undefined,
             openConversation: openRemoteConversation,
           }}
           onShowSettings={desktop.showSettings}
@@ -671,7 +848,10 @@
           onShowAgents={() => showAgentsForHost()}
           onShowArchived={desktop.showArchived}
           onShowRemote={desktop.showRemote}
-          onShowProjectSettings={desktop.showProjectSettings}
+          onShowProjectSettings={(path) => {
+            projectHostId = undefined;
+            desktop.showProjectSettings(path);
+          }}
           onShowChat={desktop.showChat}
           activeConversationId={remoteSelection ? null : desktop.activeConversationId}
           activeSession={desktop.activeSession}
@@ -693,6 +873,112 @@
         />
       {/if}
 
+      {#snippet settings(view: DesktopRuntime)}
+        <DesktopSettingsView
+          desktopFrame
+          archiveHost={federation && {
+            federation,
+            hostId: visibleArchiveHost,
+            onAddHost: openAddHost,
+            onChange: (id) => {
+              archiveHostId = id;
+              scheduleDesktopNavigationRecord();
+            },
+          }}
+          section={activeSettingsSection(desktop.view, desktop.isDesktop)}
+          availableSections={DESKTOP_SETTINGS_SECTIONS}
+          onSectionChange={showSettingsSection}
+          onShowChat={desktop.showChat}
+          activeConversationId={view.activeConversationId}
+          onActiveConversationIdChange={view.handleActiveConversationIdChange}
+        />
+      {/snippet}
+      {#snippet workspace(view: DesktopRuntime, cache: DesktopSplitsCache)}
+        <AcpDesktopSplitsPane
+          layoutKey={view.desktopChatLayoutKey}
+          splitsCache={cache}
+          terminalWorktreePath={view.terminalWorktreePath}
+          sidebarCollapsed={desktop.sidebarCollapsed}
+          desktopSidebarWidth={desktop.desktopSidebarWidth}
+          rightSidebarVisible={desktop.desktopRightSidebarVisible}
+          rightSidebarWidth={desktop.desktopRightSidebarWidth}
+          rightSidebarMinWidth={desktop.DESKTOP_RIGHT_SIDEBAR_MIN_WIDTH}
+          rightSidebarMaxWidth={desktop.DESKTOP_RIGHT_SIDEBAR_MAX_WIDTH}
+          rightSidebarResizing={desktop.desktopRightSidebarResizing}
+          bottomPanelVisible={desktop.desktopBottomPanelVisible}
+          bottomPanelHeight={desktop.desktopBottomPanelHeight}
+          bottomPanelMinHeight={desktop.DESKTOP_BOTTOM_PANEL_MIN_HEIGHT}
+          bottomPanelMaxHeight={desktop.DESKTOP_BOTTOM_PANEL_MAX_HEIGHT}
+          bottomPanelResizing={desktop.desktopBottomPanelResizing}
+          {desktopFileViewerPanel}
+          activeConversationId={view.activeConversationId}
+          onActiveConversationIdChange={view.handleActiveConversationIdChange}
+          onNewTabAvailabilityChange={handleDesktopNewTabAvailabilityChange}
+          navigationRequest={splitNavigationRequest}
+          onNavigationChange={handleSplitNavigationChange}
+          onExpandSidebar={desktop.expandSidebar}
+          onRightSidebarVisibleChange={desktop.setDesktopRightSidebarVisible}
+          onRightSidebarResizeStart={desktop.startDesktopRightSidebarResize}
+          onRightSidebarWidthChange={desktop.setDesktopRightSidebarWidth}
+          onBottomPanelVisibleChange={desktop.setDesktopBottomPanelVisible}
+          onBottomPanelResizeStart={desktop.startDesktopBottomPanelResize}
+          onBottomPanelHeightChange={desktop.setDesktopBottomPanelHeight}
+          onNewConversation={newWorkspaceConversation}
+          workspaceComposer={(view === desktop || draft) && federation
+            ? {
+                federation,
+                onAddHost: openAddHost,
+                submitLocal: desktop.submitWorkspacePrompt,
+              }
+            : undefined}
+          onAddProject={view.handleAddProject}
+          onShowAgentSettings={(id) => showAgentsForHost(id ?? visibleHost, true)}
+        >
+          {#snippet promptBanners()}
+            <AssistantConfigErrorBanner />
+            <ACPAgentUpdateBanner />
+          {/snippet}
+        </AcpDesktopSplitsPane>
+      {/snippet}
+
+      {#if federation}
+        {@const model = federation}
+        {#each mountedHosts as id (id)}
+          <HostProvider
+            hostId={id}
+            reconnect
+            onConnect={(connection) => {
+              connectionErrors.delete(id);
+              if (connection.dropFiles) dropRemoteFiles.set(id, connection.dropFiles);
+              return () => {
+                dropRemoteFiles.delete(id);
+                connectionErrors.delete(id);
+              };
+            }}
+            onError={(error) => connectionErrors.set(id, error.message)}
+          >
+            <HostedChat
+              shell={desktop}
+              {model}
+              {caches}
+              {views}
+              ready={desktop.view === "chat" && visibleHost === id}
+              target={request?.hostId === id ? request.target : undefined}
+              draft={draft?.target.hostId === id ? draft : undefined}
+              onDraftReady={(value) => {
+                if (value) preparedDrafts.set(id, value);
+                else preparedDrafts.delete(id);
+              }}
+              onNavigate={(conversationId, path) => hostedNavigation(id, conversationId, path)}
+            >
+              {#snippet children(view, cache)}{@render workspace(view, cache)}{/snippet}
+            </HostedChat>
+            {#if visibleArchiveHost === id && views.get(id)}
+              {@render settings(views.get(id)!)}
+            {/if}
+          </HostProvider>
+        {/each}
+      {/if}
       {#if desktop.isDesktop && desktop.view === "agents" && federation}
         <HostedAgentSettings
           {federation}
@@ -702,15 +988,9 @@
           onReturnToDraft={returnToDraft ? desktop.showChat : undefined}
         />
       {:else if desktop.isDesktop && isSettingsView(desktop.view)}
-        <DesktopSettingsView
-          desktopFrame
-          section={activeSettingsSection(desktop.view, desktop.isDesktop)}
-          availableSections={DESKTOP_SETTINGS_SECTIONS}
-          onSectionChange={showSettingsSection}
-          onShowChat={desktop.showChat}
-          activeConversationId={desktop.activeConversationId}
-          onActiveConversationIdChange={desktop.handleActiveConversationIdChange}
-        />
+        {#if visibleArchiveHost === "local"}
+          {@render settings(desktop)}
+        {/if}
       {:else if desktop.view === "connectors" && desktop.isDesktop}
         <AcpConnectorsView
           desktopFrame
@@ -728,6 +1008,7 @@
         />
       {:else if desktop.view === "project-settings" && desktop.isDesktop}
         <DesktopProjectSettingsView
+          {projectHostId}
           projectPath={desktop.projectSettingsPath}
           federatedProjects={federation?.projects}
         />
@@ -743,76 +1024,8 @@
           />
         </div>
       {:else if desktop.isDesktop}
-        {#snippet workspace(view: DesktopRuntime, cache: DesktopSplitsCache)}
-          <AcpDesktopSplitsPane
-            layoutKey={view.desktopChatLayoutKey}
-            splitsCache={cache}
-            terminalWorktreePath={view.terminalWorktreePath}
-            sidebarCollapsed={desktop.sidebarCollapsed}
-            desktopSidebarWidth={desktop.desktopSidebarWidth}
-            rightSidebarVisible={desktop.desktopRightSidebarVisible}
-            rightSidebarWidth={desktop.desktopRightSidebarWidth}
-            rightSidebarMinWidth={desktop.DESKTOP_RIGHT_SIDEBAR_MIN_WIDTH}
-            rightSidebarMaxWidth={desktop.DESKTOP_RIGHT_SIDEBAR_MAX_WIDTH}
-            rightSidebarResizing={desktop.desktopRightSidebarResizing}
-            bottomPanelVisible={desktop.desktopBottomPanelVisible}
-            bottomPanelHeight={desktop.desktopBottomPanelHeight}
-            bottomPanelMinHeight={desktop.DESKTOP_BOTTOM_PANEL_MIN_HEIGHT}
-            bottomPanelMaxHeight={desktop.DESKTOP_BOTTOM_PANEL_MAX_HEIGHT}
-            bottomPanelResizing={desktop.desktopBottomPanelResizing}
-            {desktopFileViewerPanel}
-            activeConversationId={view.activeConversationId}
-            onActiveConversationIdChange={view.handleActiveConversationIdChange}
-            onNewTabAvailabilityChange={handleDesktopNewTabAvailabilityChange}
-            navigationRequest={splitNavigationRequest}
-            onNavigationChange={handleSplitNavigationChange}
-            onExpandSidebar={desktop.expandSidebar}
-            onRightSidebarVisibleChange={desktop.setDesktopRightSidebarVisible}
-            onRightSidebarResizeStart={desktop.startDesktopRightSidebarResize}
-            onRightSidebarWidthChange={desktop.setDesktopRightSidebarWidth}
-            onBottomPanelVisibleChange={desktop.setDesktopBottomPanelVisible}
-            onBottomPanelResizeStart={desktop.startDesktopBottomPanelResize}
-            onBottomPanelHeightChange={desktop.setDesktopBottomPanelHeight}
-            onNewConversation={newWorkspaceConversation}
-            workspaceComposer={view === desktop && federation
-              ? {
-                  federation,
-                  onAddHost: openAddHost,
-                  submitLocal: desktop.submitWorkspacePrompt,
-                }
-              : undefined}
-            onAddProject={view.handleAddProject}
-            onShowAgentSettings={(id) => showAgentsForHost(id ?? remoteSelection?.hostId, true)}
-          >
-            {#snippet promptBanners()}
-              <AssistantConfigErrorBanner />
-              <ACPAgentUpdateBanner />
-            {/snippet}
-          </AcpDesktopSplitsPane>
-        {/snippet}
-        {#if !remoteReady}
+        {#if !visibleHost}
           {@render workspace(desktop, desktopSplitsCache)}
-        {/if}
-        {#if request}
-          {@const current = request}
-          {#key current}
-            <HostProvider
-              hostId={current.hostId}
-              onConnect={(connection) => {
-                dropRemoteFiles = connection.dropFiles;
-              }}
-              onError={(error) => void current.target.acknowledge?.(error.message)}
-            >
-              <HostedChat
-                shell={desktop}
-                target={current.target}
-                ready={remoteReady}
-                onActivity={(active) => (remoteActive = active)}
-              >
-                {#snippet children(view, cache)}{@render workspace(view, cache)}{/snippet}
-              </HostedChat>
-            </HostProvider>
-          {/key}
         {/if}
       {:else}
         <AcpChatPane

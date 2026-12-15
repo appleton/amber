@@ -53,7 +53,7 @@ afterEach(() => localStorage.clear());
 
 it("edits a worktree only on its host and refuses to remove its replacement", async () => {
   const { api, create } = fixture();
-  const parent = snapshot.projects[0]!;
+  const parent = { ...snapshot.projects[0]!, teardownScript: "remote cleanup" };
   const project = {
     ...parent,
     isWorktree: true,
@@ -66,6 +66,24 @@ it("edits a worktree only on its host and refuses to remove its replacement", as
   const model = create();
   model.catalogs = [{ host: first, online: true, state }];
   const workspace = model.projects[0]!.workspaces.find((item) => item.project.isWorktree)!;
+  const removeWorktree = vi.fn().mockRejectedValueOnce(new Error("teardown failed"));
+  const projectRefresh = vi.fn();
+  const conversationRefresh = vi.fn();
+  const setWorktreeBusy = vi.fn();
+  const clearWorktreeBusy = vi.fn();
+  const core = {
+    host: { hostId: first.id },
+    acpWorktreeRepo: { removeWorktree },
+    acpProjectRepo: {
+      refresh: projectRefresh,
+      getWorktreeBusy: vi.fn(),
+      setWorktreeBusy,
+      clearWorktreeBusy,
+    },
+    acpConversationRepo: { refresh: conversationRefresh },
+  };
+  model.runtimes.set(first.id, core as unknown as Parameters<typeof model.runtimes.set>[1]);
+  const withHost = vi.spyOn(model, "withHost");
 
   await model.editWorkspace(workspace, { name: "Feature" });
   expect(api.renameProject).toHaveBeenCalledExactlyOnceWith(first.id, project.path, "Feature");
@@ -76,9 +94,18 @@ it("edits a worktree only on its host and refuses to remove its replacement", as
   await expect(model.editWorkspace(workspace, { remove: true })).rejects.toThrow(
     "no longer available",
   );
-  expect(api.removeWorktree).not.toHaveBeenCalled();
+  expect(withHost).not.toHaveBeenCalled();
+  await expect(model.editWorkspace(workspace, { remove: true })).rejects.toThrow("teardown failed");
+  expect(setWorktreeBusy).toHaveBeenCalledWith(project.path, "tearing_down");
+  expect(clearWorktreeBusy).toHaveBeenCalledExactlyOnceWith(project.path);
+  expect(projectRefresh).not.toHaveBeenCalled();
+  expect(conversationRefresh).not.toHaveBeenCalled();
   await model.editWorkspace(workspace, { remove: true });
-  expect(api.removeWorktree).toHaveBeenCalledExactlyOnceWith(first.id, project.path);
+  expect(withHost).toHaveBeenLastCalledWith(first.id, expect.any(Function));
+  expect(removeWorktree).toHaveBeenLastCalledWith(project.path, expect.any(Function));
+  expect(projectRefresh).toHaveBeenCalledOnce();
+  expect(conversationRefresh).toHaveBeenCalledOnce();
+  expect(api.removeWorktree).not.toHaveBeenCalled();
 });
 
 const prompt: FirstPromptSubmission = {

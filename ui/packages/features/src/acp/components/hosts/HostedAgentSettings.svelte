@@ -36,6 +36,10 @@
       onError: (cause: Error) =>
         finish(extractErrorMessage(cause, "Could not open agents on this host.")),
       onHostLoaded: async (message?: string) => finish(message),
+      onAgentsChanged: () => {
+        void federation.agents.load(id, () => federation.api.listAgents(id));
+        void federation.runtimes?.get(id)?.refreshAgents?.();
+      },
     };
   }
   $effect(() => {
@@ -114,7 +118,11 @@
           {@const handlers = callbacks(hostId, retry)}
           <HostView {hostId} onError={handlers.onError}>
             <div class="settings-section-stack" hidden={readyHost !== hostId}>
-              <AgentConfigurationSection remoteAgentSettings onHostLoaded={handlers.onHostLoaded} />
+              <AgentConfigurationSection
+                remoteAgentSettings
+                onHostLoaded={handlers.onHostLoaded}
+                onAgentsChanged={handlers.onAgentsChanged}
+              />
             </div>
           </HostView>
         {/key}

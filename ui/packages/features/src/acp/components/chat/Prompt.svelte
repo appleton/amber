@@ -82,6 +82,7 @@
   interface Props extends ComponentProps<typeof Prompt.Root> {
     previewingSubmission?: boolean;
     onRouteFirstSubmit?: (submission: FirstPromptSubmission) => Promise<void | false>;
+    fileContextAvailable?: boolean;
     remoteAgent?: { id?: string; name?: string };
     onConfigureAgents?: () => void;
     onInterrupt?: () => void;
@@ -103,6 +104,7 @@
   let {
     previewingSubmission = false,
     onRouteFirstSubmit,
+    fileContextAvailable = true,
     remoteAgent,
     onConfigureAgents,
     onInterrupt,
@@ -626,7 +628,9 @@
 
   let capabilities = $derived($appState.environment.capabilities);
   let supportsSymbolsMenu = $derived(
-    capabilities.fileContext && $appState.environment.assistantHost !== "desktop",
+    fileContextAvailable &&
+      capabilities.fileContext &&
+      $appState.environment.assistantHost !== "desktop",
   );
   let draftPrompt = $derived(draftKey ? (draftPrompts.get(draftKey) ?? "") : "");
 
@@ -765,7 +769,7 @@
     <SecretEditMenu />
   </Prompt.Menu.Root>
 
-  {#if capabilities.fileContext}
+  {#if fileContextAvailable && capabilities.fileContext}
     <Prompt.Menu.Root {...menus.files}>
       <FilesMenu />
     </Prompt.Menu.Root>

@@ -512,17 +512,18 @@
       ? (federation?.draftWorkspaceSelections.get(draftId)?.hostId ?? workspaceTarget?.hostId)
       : undefined,
   );
-  const remoteDestination = $derived(
+  const remoteHost = $derived(
     showWorkspacePickers && selectedHostId !== LOCAL_WORKSPACE_HOST ? selectedHostId : undefined,
   );
+  const remoteDestination = $derived(remoteHost !== hostId ? remoteHost : undefined);
   // The destination owns the real session. Render the first message here while
   // it connects, without writing to the local draft or its conversation log.
   // Keep the transfer steps centered until the checkout is ready.
   const pendingRemotePrompt = $derived(
-    remoteDestination &&
+    remoteHost &&
       !chatSession.events.length &&
       (workspaceTarget?.chat ||
-        workspaceTarget?.workspace?.host.id === remoteDestination ||
+        workspaceTarget?.workspace?.host.id === remoteHost ||
         transferProgress?.stage === "open")
       ? submission
       : undefined,
@@ -618,7 +619,7 @@
     ) {
       throw new Error("Choose an available agent on the destination host.");
     }
-    if (workspaceTarget.hostId !== (remoteDestination ?? LOCAL_WORKSPACE_HOST)) {
+    if (workspaceTarget.hostId !== (remoteDestination ?? host.hostId)) {
       throw new Error("The destination changed before the prompt could be sent.");
     }
     const { federation: model, submitLocal } = workspaceComposer;
@@ -634,8 +635,9 @@
           federation === model &&
           draftId === id &&
           remoteDestination === hostId &&
-          remoteRouteReady &&
-          readyRemoteAgent?.id === submission.agentServer,
+          (remoteDestination
+            ? remoteRouteReady && readyRemoteAgent?.id === submission.agentServer
+            : chatSession.activeAgentServer === submission.agentServer),
       );
     } catch (error) {
       if (
@@ -2578,6 +2580,8 @@
                   <!-- In editor-panel hosts /new must open a new panel like the header
                        button; elsewhere the prompt swaps the conversation in place. -->
                   <Prompt
+                    fileContextAvailable={!remoteDestination &&
+                      (!workspaceTarget?.workspace || workspaceTarget.workspace.host.id === hostId)}
                     previewingSubmission={!!pendingRemotePrompt}
                     draftKey={promptDraftKey}
                     showConfigControls={!shouldCenterComposer}

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -327,6 +328,9 @@ func (s *Session) writeText(p m.WorkspaceWriteParams) (any, error) {
 	}
 	if !utf8.Valid(original) {
 		return nil, errors.New("file is not UTF-8 text")
+	}
+	if p.ExpectedSHA256 != "" && p.ExpectedSHA256 != fmt.Sprintf("%x", sha256.Sum256(original)) {
+		return nil, errors.New("the file has changed on disk since it was opened")
 	}
 	stat := current.Sys().(*syscall.Stat_t)
 	sec, ns := birthTime(f, stat)

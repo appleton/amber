@@ -89,6 +89,15 @@ describe("DesktopNavigationHistory", () => {
     expect(history.forward()).toEqual(build);
   });
 
+  it("keeps settings for matching paths on different hosts separate", () => {
+    const local = { ...entry("project-settings"), projectSettingsPath: "/repo" };
+    const remote = { ...local, projectHostId: "build" };
+    const history = new DesktopNavigationHistory(local);
+    history.record(remote);
+    expect(history.back()).toEqual(local);
+    expect(history.forward()).toEqual(remote);
+  });
+
   it("drops the forward branch after new navigation", () => {
     const history = new DesktopNavigationHistory(entry("chat", "conversation-a"));
     history.record(entry("chat", "conversation-b"));

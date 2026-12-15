@@ -9,6 +9,7 @@ export interface WorkspaceWriteParams {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   content: string;
+  expectedSha256?: string;
   path: string;
   root: string;
 }

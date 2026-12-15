@@ -4,6 +4,7 @@
     label: string;
     depth: number;
     isWorktree: boolean;
+    /** Only paths on the viewing Mac can supply a Finder icon. */
     fileIconPath?: string;
   }
 
@@ -31,8 +32,7 @@
   import "./desktopEmptyStateControl.css";
   import { getHostScope } from "../../hostScope";
 
-  const host = getHostScope();
-  const { appState, rpc } = host;
+  const { appState } = getHostScope();
 
   interface Props {
     onAddProject?: () => void;
@@ -63,7 +63,7 @@
       label: project.nickname ?? project.name,
       depth,
       isWorktree: project.isWorktree,
-      fileIconPath: project.isWorktree ? undefined : project.path,
+      fileIconPath: project.isWorktree || $appState.environment.isRemote ? undefined : project.path,
     };
   }
 
@@ -141,6 +141,8 @@
       : "text-psx-foreground-primary hover:bg-psx-chrome-hover focus:outline-psx-focus flex h-7 min-w-0 max-w-full cursor-default items-center gap-1 rounded-md px-1.5 text-sm transition-colors focus-visible:outline-2 active:outline-0",
   );
 
+  // The viewing desktop presents both the menu and its trigger icon, even
+  // when the draft session belongs to a remote helper.
   // Native menu path, built from the same rows/affordances the DOM dropdown
   // below renders: the "Chat" row, one row per project/worktree, and (when
   // offered) the "Add Project…" affordance after a separator.
@@ -198,7 +200,7 @@
     triggerIconDataUri = undefined;
     if (path === undefined) return;
     let stale = false;
-    void fileIconDataUri(path, rpc).then((uri) => {
+    void fileIconDataUri(path).then((uri) => {
       if (!stale) triggerIconDataUri = uri;
     });
     return () => {
@@ -214,7 +216,7 @@
       const id = await presentNativeMenu(
         projectMenuItems,
         { x: rect.left, y: rect.bottom + 4 },
-        { host, highlightStyle: "themed" },
+        { highlightStyle: "themed" },
       );
       if (id !== undefined) void handleMenuSelect(id);
     } finally {

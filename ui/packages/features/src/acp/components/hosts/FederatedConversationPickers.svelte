@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { getACPProjectRepo } from "../../features/ProjectRepository.svelte";
+  import { getHostScope } from "../../hostScope";
   import { flattenProjectsWithWorktrees } from "../../navTypes";
   import EmptyStateProjectSelector, {
     type ProjectPickerOption,
@@ -45,7 +45,7 @@
   }: Props = $props();
 
   const LOCAL = LOCAL_WORKSPACE_HOST;
-  const projectsRepo = getACPProjectRepo();
+  const scope = getHostScope();
   // The parent keys this component by draft ID. A published target can flow back
   // through initialTarget without replacing the selection mid-interaction.
   let selection = $state.raw<DraftWorkspaceSelection | undefined>(
@@ -125,7 +125,7 @@
       if (!nextUnavailable && lastUnavailable !== false) onUnavailable(false);
       lastUnavailable = nextUnavailable;
 
-      if (!localSelection) return;
+      if (!localSelection || scope.hostId !== LOCAL) return;
       if (ready && !nextUnavailable) {
         select(undefined);
         lastLocalRequest = undefined;
@@ -248,7 +248,7 @@
       );
       // Federation can group several local clones together. Keep the project
       // repository's ordering and parent paths for all local rows.
-      for (const { project, depth } of flattenProjectsWithWorktrees(projectsRepo.projects)) {
+      for (const { project, depth } of flattenProjectsWithWorktrees(federation.localProjects())) {
         const workspace = localByPath.get(project.path);
         if (!workspace) continue;
         rows.push({ id: workspace.key, workspace, depth });

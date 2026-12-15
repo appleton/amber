@@ -1,4 +1,6 @@
 <script lang="ts">
+  import HostPicker from "./hosts/HostPicker.svelte";
+  import type { FederatedComposer } from "./hosts/FederatedWorkspaces.svelte";
   import Icon from "@camber/components/icon";
   import { KeyboardShortcutsSection } from "../../keybindings";
   import BadgedIcon from "./BadgedIcon.svelte";
@@ -25,6 +27,10 @@
   // sectionNav=false suppresses that left nav for hosts too narrow to fit it
   // (the IDE sidebar); the header then names the section itself.
   interface Props {
+    archiveHost?: Pick<FederatedComposer, "federation" | "onAddHost"> & {
+      hostId: string;
+      onChange: (id: string) => void;
+    };
     centerHeader?: boolean;
     sidebarWidth?: number;
     section?: SettingsSectionName;
@@ -39,6 +45,7 @@
   }
 
   let {
+    archiveHost,
     centerHeader = false,
     sidebarWidth = 260,
     section = "all",
@@ -145,7 +152,22 @@
 {/snippet}
 
 {#if desktopFrame}
+  {#snippet archivePicker()}
+    {#if section === "archived" && archiveHost?.federation.catalogs.length}
+      <HostPicker
+        catalogs={archiveHost.federation.catalogs}
+        value={archiveHost.hostId}
+        label="Archived chats host"
+        compact
+        onAddHost={archiveHost.onAddHost}
+        onchange={archiveHost.onChange}
+      />
+    {/if}
+  {/snippet}
   <DesktopSettingsPanelFrame
+    trailingBreadcrumb={section === "archived" && archiveHost?.federation.catalogs.length
+      ? archivePicker
+      : undefined}
     title={heading.title}
     subtitle={heading.subtitle}
     breadcrumbs={frameBreadcrumbs}

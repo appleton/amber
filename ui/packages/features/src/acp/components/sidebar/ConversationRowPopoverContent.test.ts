@@ -45,6 +45,16 @@ describe("ConversationRowPopoverContent", () => {
     getPromptContext.mockClear();
   });
 
+  it("never looks up a remote conversation in the local live repository", () => {
+    sidebar.liveSessionFor.mockClear();
+    render(ConversationRowPopoverContent, {
+      props: { session, agentName: "Amber", host: { id: "server", name: "Server", online: true } },
+    });
+    expect(screen.getByText("Amber · Server")).toBeInTheDocument();
+    expect(sidebar.liveSessionFor).not.toHaveBeenCalled();
+    expect(getPromptContext).not.toHaveBeenCalled();
+  });
+
   it("breaks long edited file names", async () => {
     const fileName = "amber-whisper-server-aarch64-apple-darwin";
 

@@ -47,6 +47,10 @@ export class CoreRuntime implements Runtime {
   readonly acpProjectRepo: Runtime["acpProjectRepo"];
   readonly acpConversationRepo: Runtime["acpConversationRepo"];
 
+  get overviewRevision() {
+    return this.#repositories.overview?.snapshot?.revision;
+  }
+
   activeConversationId = $state<string | null>(null);
 
   #props: RuntimeProps;

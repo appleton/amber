@@ -6,10 +6,11 @@
 
   interface Props {
     projectPath?: string | null;
+    projectHostId?: string;
     federatedProjects?: readonly FederatedProject[];
   }
 
-  let { projectPath = null, federatedProjects }: Props = $props();
+  let { projectPath = null, projectHostId, federatedProjects }: Props = $props();
 
   const projectSettingsNavItem = SETTINGS_NAV_ITEMS["project-settings"];
 </script>
@@ -18,5 +19,10 @@
   title={projectSettingsNavItem.label}
   breadcrumbs={[{ label: projectSettingsNavItem.label, icon: projectSettingsNavItem.icon }]}
 >
-  <DesktopProjectSettingsIndex expandedProjectPath={projectPath} {federatedProjects} embedded />
+  <DesktopProjectSettingsIndex
+    expandedProjectPath={projectPath}
+    expandedProjectHostId={projectHostId}
+    {federatedProjects}
+    embedded
+  />
 </DesktopSettingsPanelFrame>

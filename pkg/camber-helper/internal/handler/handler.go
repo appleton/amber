@@ -525,6 +525,14 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 		Description: "removes an agent as Settings > Agents does: drops it from the agent servers, then archives its conversations",
 	}, handler.appAgentServers.RemoveAgentServer)
 
+	registerUnserializedExtensionMethodUntypedNoDeadline(handler, JSONRPCOperation{
+		Method: methods.AppUpdateAgentServerMethod,
+	}, handler.updateAppAgentServer)
+
+	registerUnserializedExtensionMethodUntyped(handler, JSONRPCOperation{
+		Method: methods.AppSaveCustomAgentServerMethod,
+	}, handler.appAgentServers.SaveCustomAgentServer)
+
 	publishClientSideTypes(handler, methods.DesktopAppOpenConversationMethod, methods.DesktopAppOpenConversationParams{},
 		"asks the desktop window to focus and select a conversation")
 	publishClientSideTypes(handler, methods.DesktopAppRemoveProjectMethod, methods.DesktopAppRemoveProjectParams{},
@@ -794,6 +802,9 @@ func (h *CamberHandler) Handle(req *glsp.Context) (r any, validMethod bool, vali
 // remoteaccess server enforces its method allowlist before calling this;
 // originID keeps fan-out from echoing traffic back to the originator.
 func (h *CamberHandler) HandleRemote(originID string, req *glsp.Context) (any, bool, bool, error) {
+	if err := authorizeRemoteAgentSettings(req.Method, req.Params); err != nil {
+		return nil, true, !isInvalidParams(err), err
+	}
 	if h.daemon {
 		req.Call = daemonHostCall
 		switch req.Method {
@@ -808,7 +819,11 @@ func (h *CamberHandler) HandleRemote(originID string, req *glsp.Context) (any, b
 	if h.remoteHub != nil {
 		req.Notify = h.remoteHub.WrapNotify(originID, req.Notify)
 	}
-	return h.handleCore(req, originID)
+	result, validMethod, validParams, err := h.handleCore(req, originID)
+	if err == nil && validMethod && validParams {
+		result, err = projectRemoteAgentSettings(req.Method, result)
+	}
+	return result, validMethod, validParams, err
 }
 
 func (h *CamberHandler) handleCore(req *glsp.Context, originID string) (r any, validMethod bool, validParams bool, err error) {

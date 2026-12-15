@@ -1,5 +1,5 @@
 import { RemoteTerminals } from "@camber/remote-client";
-import type { OpenAcpChatOptions } from "@camber/rpc";
+import type { ACPAgentServerConfig, ACPAgentServers, OpenAcpChatOptions } from "@camber/rpc";
 import type { RemoteSession } from "./helperBridge";
 import type { DesktopFileTree, DesktopHost } from "./host";
 
@@ -85,7 +85,7 @@ export const desktopRoutes = {
   pasteFilesIntoDirectory: "workspace",
   listDirectoryTree: "workspace",
   listDirectorySubtree: "workspace",
-  setACPAgentServers: "helper",
+  setACPAgentServers: "unavailable",
   openAcpChat: "presentation",
   closeAcpChat: "unavailable",
   setWebviewFocus: "presentation",
@@ -115,6 +115,56 @@ export interface RemoteWindowPort {
 }
 
 const prefix = "camber/workspaceFiles/";
+
+const listAgentServers = "camber/acpNav/listAgentServers";
+
+function remoteAgentConfig(config: ACPAgentServerConfig): ACPAgentServerConfig {
+  if (config.type !== "registry") {
+    return {
+      type: config.type,
+      default_config_options: config.default_config_options,
+      pinned_config_options: config.pinned_config_options,
+    };
+  }
+  return {
+    ...config,
+    env: undefined,
+    binary:
+      config.binary &&
+      Object.fromEntries(
+        Object.entries(config.binary).map(([target, distribution]) => [
+          target,
+          {
+            ...distribution,
+            archive: distribution.archive
+              .replace(/^(https?:\/\/)[^/]*@/i, "$1")
+              .split(/[?#]/, 1)[0],
+            env: undefined,
+          },
+        ]),
+      ),
+  };
+}
+
+function remoteAgentSettings(state: {
+  agentServers?: ACPAgentServers;
+  defaultAgentServer?: string;
+  default_agent_server_pinned?: boolean;
+}) {
+  const agentServers = Object.fromEntries(
+    Object.entries(state.agentServers ?? {})
+      .filter(([id]) => id !== "local")
+      .map(([id, config]) => [id, remoteAgentConfig(config)]),
+  );
+  return {
+    ...state,
+    agentServers,
+    ...(state.defaultAgentServer === "local" && {
+      defaultAgentServer: Object.keys(agentServers).sort()[0],
+      default_agent_server_pinned: false,
+    }),
+  };
+}
 
 function parent(path: string): string {
   return path.slice(0, path.lastIndexOf("/")) || "/";
@@ -374,10 +424,11 @@ export class CompositeHost {
       case "getConversationCapability":
         return this.remote.capability();
       case "getConfiguration": {
-        const { agentServers } = (await this.remote.request(
-          "camber/acpNav/listAgentServers",
-          {},
-        )) as { agentServers: unknown };
+        const { agentServers } = remoteAgentSettings(
+          (await this.remote.request(listAgentServers, {})) as Parameters<
+            typeof remoteAgentSettings
+          >[0],
+        );
         const settings = await this.local.getConfiguration();
         return { ...settings, agentServers, acpAgentServers: agentServers };
       }
@@ -395,12 +446,37 @@ export class CompositeHost {
       case "jsonrpc": {
         const name = args[0] as string;
         const params = (args[1] ?? {}) as Record<string, unknown>;
-        return this.remote.request(name, params);
+        if (
+          name === "camber/acpNav/setAgentServers" ||
+          name === "camber/acpNav/installAgentServer"
+        ) {
+          throw new RemoteActionUnavailable(name);
+        }
+        const result = await this.remote.request(name, params);
+        // Older helpers may return stored definitions with credentials.
+        if (name === listAgentServers) {
+          return remoteAgentSettings(result as Parameters<typeof remoteAgentSettings>[0]);
+        }
+        if (
+          name === "camber/app/installAgentServer" ||
+          name === "camber/app/removeAgentServer" ||
+          name === "camber/app/setDefaultAgentServer" ||
+          name === "camber/app/setAgentDefaultConfigOption"
+        ) {
+          const { state, config, ...fields } = result as {
+            state: Parameters<typeof remoteAgentSettings>[0];
+            config?: ACPAgentServerConfig;
+          };
+          return {
+            ...fields,
+            state: remoteAgentSettings(state),
+            ...(config && { config: remoteAgentConfig(config) }),
+          };
+        }
+        return result;
       }
       case "mcpOAuthCallback":
         return this.remote.request("camber/mcpOAuthCallback", { url: args[0] });
-      case "setACPAgentServers":
-        return this.remote.request("camber/acpNav/setAgentServers", { agentServers: args[0] });
       default:
         return this.remote.request("camber/" + method, args[0] as object);
     }

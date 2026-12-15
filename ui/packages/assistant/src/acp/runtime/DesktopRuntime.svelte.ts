@@ -208,6 +208,8 @@ export class DesktopRuntime {
   showChat = () => this.#showView(this.#viewState.showChat);
   expandSidebar = this.#viewState.expandSidebar;
 
+  newConversationShortcut?: () => void;
+  nextUnreadShortcut?: () => void;
   #tauriDragDropSubscriber?: TauriDragDropSubscriber;
 
   constructor(
@@ -237,6 +239,7 @@ export class DesktopRuntime {
     this.#bootstrap = new PendingSessionBootstrap(core, {
       prepareWhileConfigLoading: true,
       enabled: () =>
+        this.#host.hostId === "local" &&
         !this.#openingInitialWorkspace &&
         this.#viewState.view === "chat" &&
         !(this.#core.activeConversationId !== null && this.#activeSession === null) &&
@@ -340,12 +343,15 @@ export class DesktopRuntime {
       ] as const;
       const disposers = [
         keybindings.register("newConversation", () => {
-          void this.handleNewConversation();
+          if (this.newConversationShortcut) this.newConversationShortcut();
+          else void this.handleNewConversation();
         }),
         keybindings.register("searchConversations", () => {
           window.dispatchEvent(new CustomEvent(DESKTOP_OPEN_CONVERSATION_SEARCH_EVENT));
         }),
-        keybindings.register("nextUnreadConversation", () => this.handleNextUnreadConversation()),
+        keybindings.register("nextUnreadConversation", () =>
+          (this.nextUnreadShortcut ?? this.handleNextUnreadConversation)(),
+        ),
         keybindings.register("newProject", () => void this.handleAddProject()),
         keybindings.register("newWorktree", () => void this.visibleWorkspace.handleAddWorktree()),
         keybindings.register("openInIde", () => this.visibleWorkspace.handleOpenInIde()),
@@ -781,20 +787,27 @@ export class DesktopRuntime {
   handleAddWorktree = async () => {
     if (this.#addingWorktree) return;
     const project = this.#currentProject;
+    if (!project) return;
+    const path = await this.createProjectWorktree(project.path);
+    if (path) await this.handleNewConversation(path);
+  };
+
+  createProjectWorktree = async (projectPath: string) => {
+    if (this.#addingWorktree) return;
     const worktrees = this.#worktreeRepo;
-    if (!project || !worktrees) return;
+    if (!worktrees) return;
     // Same gate as the sidebar button: disabled only on a confirmed non-repo
     // (undefined = status not loaded yet, let the attempt proceed).
-    if (this.#githubRepo?.isRepoFor(project.path) === false) return;
+    if (this.#githubRepo?.isRepoFor(projectPath) === false) return;
     this.#addingWorktree = true;
     try {
-      const prepared = await worktrees.prepareWorktree(project.path);
+      const prepared = await worktrees.prepareWorktree(projectPath);
       if (!prepared) return;
       // prepareWorktree reserves the worktree server-side; release the reservation
       // if creation throws or yields nothing, so failed shortcut presses don't leak.
       let created: Awaited<ReturnType<typeof worktrees.createWorktree>>;
       try {
-        created = await worktrees.createWorktree(project.path, prepared);
+        created = await worktrees.createWorktree(projectPath, prepared);
       } catch (error) {
         await worktrees.discardPreparedWorktree(prepared.path).catch(() => {});
         throw error;
@@ -805,7 +818,7 @@ export class DesktopRuntime {
       }
       await this.#core.acpProjectRepo.refresh();
       await this.#core.acpConversationRepo.refresh();
-      await this.handleNewConversation(created.path);
+      return created.path;
     } finally {
       this.#addingWorktree = false;
     }
@@ -866,7 +879,7 @@ export class DesktopRuntime {
       const failed = projects === "failure" || conversations === "failure";
       if (!failed && (projects !== "success" || conversations !== "success")) return;
       started = true;
-      void this.#deliverInitialTarget(target, failed, () => !destroyed && isCurrent())
+      void this.deliverWorkspaceTarget(target, failed, () => !destroyed && isCurrent())
         .catch(reportFailure)
         .finally(() => {
           this.#openingInitialWorkspace = false;
@@ -874,7 +887,7 @@ export class DesktopRuntime {
     });
   }
 
-  async #deliverInitialTarget(
+  async deliverWorkspaceTarget(
     target: DesktopWorkspaceTarget,
     navigationFailed: boolean,
     isCurrent: () => boolean,
@@ -887,7 +900,7 @@ export class DesktopRuntime {
         }
         return;
       }
-      await this.openWorkspaceTarget(target);
+      await this.openWorkspaceTarget(target, isCurrent);
       this.#openingInitialWorkspace = false;
     } catch (error) {
       await target.acknowledge?.(
@@ -904,6 +917,7 @@ export class DesktopRuntime {
     workspacePath: string,
     prompt: FirstPromptSubmission,
     conversationId: string,
+    isCurrent: () => boolean = () => true,
   ) => {
     const { acpRepo, acpProjectRepo, acpAgentServers } = this.#core;
     const isChat = workspacePath === ACP_CHAT_WORKSPACE_PATH;
@@ -920,6 +934,7 @@ export class DesktopRuntime {
     const cwd = isChat
       ? await createACPChatWorkingDirectory(conversationId, this.#host.api.camberAcpNavCreateChat)
       : workspacePath;
+    if (!isCurrent()) throw new Error("The destination conversation changed.");
     const session = isChat
       ? acpRepo.createSession(cwd, prompt.agentServer, conversationId, { isChat: true })
       : acpRepo.createSession(cwd, prompt.agentServer, conversationId);
@@ -935,22 +950,30 @@ export class DesktopRuntime {
     });
     if (!accepted)
       throw new Error(session.promptError?.error.message ?? "Could not submit the prompt.");
+    if (!isCurrent()) return;
     this.openConversation(conversationId);
     if (workspace) void this.#revealWorkspace(workspace.parentPath, workspace.path);
   };
 
-  async openWorkspaceTarget({
-    workspacePath,
-    conversationId,
-    newChat,
-    firstPrompt,
-  }: RemoteWorkspaceTarget) {
+  async openWorkspaceTarget(
+    { workspacePath, conversationId, newChat, firstPrompt }: RemoteWorkspaceTarget,
+    isCurrent: () => boolean = () => true,
+  ) {
     if (firstPrompt) {
       if (!conversationId || newChat) throw new Error("Invalid destination for the first prompt.");
-      await this.submitWorkspacePrompt(workspacePath, firstPrompt, conversationId);
+      await this.submitWorkspacePrompt(workspacePath, firstPrompt, conversationId, isCurrent);
       return;
     }
     const repo = this.#core.acpProjectRepo;
+    if (
+      (workspacePath !== ACP_CHAT_WORKSPACE_PATH &&
+        !repo.projects.some((p) => p.path === workspacePath)) ||
+      (conversationId &&
+        !this.#core.acpConversationRepo.sessions.some((s) => s.id === conversationId))
+    ) {
+      await Promise.all([repo.refresh(), this.#core.acpConversationRepo.refresh()]);
+    }
+    if (!isCurrent()) throw new Error("The destination conversation changed.");
     const workspace = repo.projects.find(({ path }) => path === workspacePath);
     if (!workspace && !(conversationId && workspacePath === ACP_CHAT_WORKSPACE_PATH)) {
       throw new Error("The requested workspace is no longer registered on this host.");

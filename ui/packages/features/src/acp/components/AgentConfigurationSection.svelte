@@ -3,10 +3,13 @@
   import { type ACPAgentServerConfig, type ACPAgentServers } from "@camber/rpc";
   import { ASSISTANT_CONFIG_DISPLAY_PATH, openAssistantConfigFile } from "../assistantConfig";
   import { registryAgentRequirements, registryAgentRuntimeWarning } from "../agentRequirements";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import type { Attachment } from "svelte/attachments";
   import { getACPAgentRegistryRepo } from "../features/AgentRegistryRepository.svelte";
-  import { getACPAgentUpdateRepo } from "../features/AgentUpdateRepository.svelte";
+  import {
+    getACPAgentUpdateRepo,
+    remoteAgentSettingsCall,
+  } from "../features/AgentUpdateRepository.svelte";
   import { getACPAgentServersRepo } from "../features/AgentServersRepository.svelte";
   import { getACPConversationRepo } from "../features/ConversationRepository.svelte";
   import { getACPSessionRepo } from "../features/SessionRepository.svelte";
@@ -18,14 +21,18 @@
     registryIconUrl,
     type ACPRegistryAgent,
   } from "../agentRegistry";
-  import { resolveAgentServers } from "../agentServers";
+  import { LEGACY_DEFAULT_AGENT_SERVER, resolveAgentServers } from "../agentServers";
   import { versionFromConfig } from "../agentVersions";
   import { agentPickerIconProps } from "./chat/menus/config/agentConfig";
   import RegistryAgentIcon from "./RegistryAgentIcon.svelte";
   import Icon from "@camber/components/icon";
   import { catalogCardClass } from "./settings/catalogCardStyles";
   import SearchField from "./sidebar/SearchField.svelte";
-  import { primaryPillButtonClass, updatePillButtonClass } from "./settings/pillButtonStyles";
+  import {
+    primaryPillButtonClass,
+    secondaryPillButtonClass,
+    updatePillButtonClass,
+  } from "./settings/pillButtonStyles";
   import SettingsSection from "./settings/SettingsSection.svelte";
   import ConfirmationDialog from "./ui/ConfirmationDialog.svelte";
   import CopyToClipboard from "./ui/CopyToClipboard.svelte";
@@ -38,13 +45,17 @@
     remoteAgentSettings = false,
     pendingHostAgents,
     onHostLoaded,
+    onAgentsChanged,
   }: {
     remoteAgentSettings?: boolean;
     /** Cached installed IDs for the destination while its settings connection opens. */
     pendingHostAgents?: string[];
     onHostLoaded?: (error?: string) => Promise<void>;
+    onAgentsChanged?: () => void;
   } = $props();
 
+  const customInputClass =
+    "border-psx-border bg-psx-panel focus-visible:outline-psx-focus rounded-md border px-2 py-1.5";
   const ACP_PROTOCOL_URL = "https://agentclientprotocol.com";
   const CUSTOM_AGENT_CONFIGURATION_URL =
     "https://github.com/appleton/amber/blob/main/docs/getting-started.md";
@@ -66,6 +77,17 @@
   let savedAgentServers = $state<ACPAgentServers | null>(null);
   // Disabling archives the agent's conversations, so it goes through a
   // confirmation dialog first.
+  let customDraft = $state<{
+    originalName?: string;
+    name: string;
+    command: string;
+    replaceArgs: boolean;
+    args: string;
+    environment: string;
+  } | null>(null);
+  let customForm: HTMLFormElement | undefined = $state();
+  let savingCustom = $state(false);
+  let customError = $state("");
   let disableCandidate = $state<ACPRegistryAgent | null>(null);
 
   // The settings pane masks and clips its content, so a dialog rendered in
@@ -88,11 +110,20 @@
   );
   let resolvedAgentServers = $derived(resolveAgentServers(visibleAgentServers));
   let configuredRegistryIds = $derived(
-    new Set(pendingHostAgents ?? Object.keys(resolvedAgentServers)),
+    new Set(
+      pendingHostAgents ??
+        Object.keys(resolvedAgentServers).filter(
+          (name) => !remoteAgentSettings || resolvedAgentServers[name]?.type === "registry",
+        ),
+    ),
   );
   let customAgentServerNames = $derived(
     (pendingHostAgents ?? Object.keys(resolvedAgentServers))
-      .filter((name) => !registry.getAgent(name))
+      .filter((name) =>
+        remoteAgentSettings && !pendingHostAgents
+          ? resolvedAgentServers[name]?.type !== "registry"
+          : !registry.getAgent(name),
+      )
       .sort((left, right) => left.localeCompare(right)),
   );
   let configurableRegistryAgents = $derived(
@@ -109,7 +140,10 @@
     ),
   );
   let isBusy = $derived(
-    !!pendingHostAgents || busyAgentId != null || agentUpdates.busyAgentServer != null,
+    !!pendingHostAgents ||
+      savingCustom ||
+      busyAgentId != null ||
+      agentUpdates.busyAgentServer != null,
   );
   let visibleSaveError = $derived(pendingHostAgents ? null : (saveError ?? agentUpdates.error));
 
@@ -174,9 +208,14 @@
       agentUpdates.refresh();
       // So installed versions show for agents that are not currently connected.
       for (const name of Object.keys(resolvedAgentServers)) {
-        void acp.agents.loadCachedConfigFromStore(name);
+        if (remoteAgentSettings) void acp.agents.readOwnedAgentState(name).catch(() => {});
+        else void acp.agents.loadCachedConfigFromStore(name);
       }
     });
+  });
+
+  $effect(() => {
+    if (remoteAgentSettings && !pendingHostAgents && configuredAgentServers) agentUpdates.refresh();
   });
 
   async function loadAgentRuntimes(): Promise<void> {
@@ -221,6 +260,7 @@
       },
     }));
     agentUpdates.refresh();
+    onAgentsChanged?.();
   }
 
   // Disabling runs the helper's camber/app/removeAgentServer (the camber
@@ -316,16 +356,81 @@
     if (busyAgentId || agentUpdates.busyAgentServer) {
       return;
     }
-    if (remoteAgentSettings && agentUpdates.updateFor(agent.id)?.kind !== "restart") return;
     saveError = null;
     try {
       await agentUpdates.update(agent.id);
+      onAgentsChanged?.();
     } catch (error) {
       saveError = errorMessage(error, "Failed to update ACP agents");
     }
   }
 
+  function editCustomAgent(name?: string): void {
+    if (!remoteAgentSettings) {
+      void openAssistantConfig();
+      return;
+    }
+    customError = "";
+    customDraft = {
+      originalName: name,
+      name: name ?? "",
+      command: "",
+      replaceArgs: !name,
+      args: "",
+      environment: "",
+    };
+    void tick().then(() =>
+      customForm?.querySelector<HTMLInputElement>("input:not([readonly])")?.focus(),
+    );
+  }
+
+  async function saveCustomAgent(): Promise<void> {
+    if (!customDraft || isBusy) return;
+    customError = "";
+    const { originalName, name, command, replaceArgs, args, environment } = customDraft;
+    const id = name.trim();
+    if (
+      !originalName &&
+      (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id) ||
+        id === LEGACY_DEFAULT_AGENT_SERVER ||
+        registry.getAgent(id))
+    ) {
+      customError = "Enter a unique agent ID using letters, numbers, dots, hyphens or underscores.";
+      return;
+    }
+    const entries = environment.split(/\r?\n/).filter((line) => line.trim());
+    if (entries.some((line) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(line))) {
+      customError = "Enter environment variables as NAME=value, one per line.";
+      return;
+    }
+    const env = Object.fromEntries(
+      entries.map((line) => {
+        const equals = line.indexOf("=");
+        return [line.slice(0, equals), line.slice(equals + 1)];
+      }),
+    );
+    savingCustom = true;
+    try {
+      await remoteAgentSettingsCall(rpc, "saveCustomAgentServer", {
+        agentServer: id,
+        create: !originalName,
+        ...(command.trim() && { command: command.trim() }),
+        ...(replaceArgs && { args: args ? args.split(/\r?\n/) : [] }),
+        ...(entries.length && { env }),
+      });
+    } catch (error) {
+      customError = errorMessage(error, "Failed to save the custom agent");
+      return;
+    } finally {
+      savingCustom = false;
+    }
+    customDraft = null;
+    await agentServers.refresh({ background: true });
+    onAgentsChanged?.();
+  }
+
   async function openAssistantConfig(): Promise<void> {
+    if (remoteAgentSettings) return;
     saveError = null;
     try {
       await openAssistantConfigFile({ appState, rpc });
@@ -413,9 +518,9 @@
   }
 
   function customCommandLabel(name: string): string {
+    if (remoteAgentSettings) return "";
     const config = resolvedAgentServers[name];
     if (!config) return "";
-    if (remoteAgentSettings) return config.command ?? "";
     return [config.command, ...(config.args ?? [])].join(" ");
   }
 
@@ -542,9 +647,8 @@
 
 {#snippet registryAgentCard(agent: ACPRegistryAgent)}
   {@const enabled = configuredRegistryIds.has(agent.id)}
+  {@const customOverride = remoteAgentSettings && !enabled && !!configuredAgentServers[agent.id]}
   {@const needsUpdate = agentNeedsUpdate(agent)}
-  {@const updateOnHost =
-    remoteAgentSettings && agentUpdates.updateFor(agent.id)?.kind !== "restart"}
   {@const progress = pendingHostAgents
     ? null
     : (agentUpdates.progressFor(agent.id) ?? installProgress(agent))}
@@ -600,7 +704,7 @@
           {registryAgentDistributionLabel(agent)}
         </span>
         <div class="agent-card-actions ml-auto flex shrink-0 items-center gap-2">
-          {#if enabled && needsUpdate && !updateOnHost}
+          {#if enabled && needsUpdate}
             <button
               type="button"
               disabled={isBusy ||
@@ -614,7 +718,7 @@
           {/if}
           <button
             type="button"
-            disabled={isBusy}
+            disabled={isBusy || customOverride}
             aria-pressed={enabled}
             onclick={() => (enabled ? (disableCandidate = agent) : void toggleAgent(agent))}
             class={enabled
@@ -625,6 +729,8 @@
               {enabled ? "Disabling" : busyAgentLabel(agent.id)}
             {:else if enabled}
               Disable
+            {:else if customOverride}
+              Custom agent configured
             {:else}
               Install
             {/if}
@@ -665,17 +771,18 @@
         {runtimeWarning}
       </p>
     {/if}
-    {#if enabled && needsUpdate && updateOnHost}
-      <p class="text-psx-foreground-secondary mt-2 text-xs">Update this agent on the host.</p>
-    {/if}
   </article>
 {/snippet}
 
 {#snippet customSubtitle()}
-  Custom {@render acpTerm()} agents are managed in
-  <Tooltip text={ASSISTANT_CONFIG_DISPLAY_PATH} placement="bottom" gutter={4} openDelay={200}>
-    <code class="cursor-help">assistant.json</code>
-  </Tooltip>{remoteAgentSettings ? " on the selected host." : "."}
+  {#if remoteAgentSettings}
+    Run a custom {@render acpTerm()} command on the selected host.
+  {:else}
+    Custom {@render acpTerm()} agents are managed in
+    <Tooltip text={ASSISTANT_CONFIG_DISPLAY_PATH} placement="bottom" gutter={4} openDelay={200}>
+      <code class="cursor-help">assistant.json</code>
+    </Tooltip>.
+  {/if}
   <button
     type="button"
     title={CUSTOM_AGENT_CONFIGURATION_URL}
@@ -688,6 +795,82 @@
 {/snippet}
 <SettingsSection title="Custom" subtitle={customSubtitle}>
   <div class="agent-catalog flex flex-col gap-3 px-3 pb-4 pt-3">
+    {#if customDraft}
+      <form
+        bind:this={customForm}
+        aria-label={customDraft.originalName ? "Edit custom agent" : "Add custom agent"}
+        class="border-psx-border flex flex-col gap-3 rounded-xl border p-4"
+        onsubmit={(event) => {
+          event.preventDefault();
+          void saveCustomAgent();
+        }}
+      >
+        <label class="flex flex-col gap-1 text-sm">
+          Agent ID
+          <input
+            class={customInputClass}
+            bind:value={customDraft.name}
+            required
+            readonly={!!customDraft.originalName}
+          />
+        </label>
+        <label class="flex flex-col gap-1 text-sm">
+          Command
+          <input
+            class={customInputClass}
+            bind:value={customDraft.command}
+            required={!customDraft.originalName}
+            placeholder={customDraft.originalName
+              ? "Leave blank to keep the existing command"
+              : undefined}
+          />
+        </label>
+        {#if customDraft.originalName}
+          <label class="flex items-center gap-2 text-sm">
+            <input type="checkbox" bind:checked={customDraft.replaceArgs} />
+            Replace arguments
+          </label>
+        {/if}
+        {#if customDraft.replaceArgs}
+          <label class="flex flex-col gap-1 text-sm">
+            Arguments (one per line)
+            <textarea class={customInputClass} bind:value={customDraft.args} rows={3}></textarea>
+          </label>
+        {/if}
+        <label class="flex flex-col gap-1 text-sm">
+          Set environment variables (NAME=value, one per line)
+          <textarea
+            class={customInputClass}
+            bind:value={customDraft.environment}
+            rows={2}
+            autocomplete="off"
+            spellcheck="false"
+          ></textarea>
+        </label>
+        {#if customError}
+          <p class="text-psx-error-foreground text-sm" role="alert">{customError}</p>
+        {/if}
+        <div class="flex justify-end gap-2">
+          <button
+            type="button"
+            class={secondaryPillButtonClass}
+            disabled={savingCustom}
+            onclick={() => (customDraft = null)}>Cancel</button
+          >
+          <button
+            type="submit"
+            class={primaryPillButtonClass}
+            disabled={isBusy ||
+              (!!customDraft.originalName &&
+                !customDraft.command.trim() &&
+                !customDraft.replaceArgs &&
+                !customDraft.environment.trim())}
+          >
+            {savingCustom ? "Saving" : "Save agent"}
+          </button>
+        </div>
+      </form>
+    {/if}
     <div class="agent-catalog-grid agent-catalog-grid-fill">
       {#each customAgentServerNames as name (name)}
         {@const command = customCommandLabel(name)}
@@ -726,12 +909,13 @@
               >
                 custom
               </span>
-              {#if !remoteAgentSettings}
+              {#if !pendingHostAgents}
                 <div class="agent-card-actions ml-auto flex shrink-0 items-center gap-2">
                   <button
                     type="button"
                     class="border-psx-button-secondary-border bg-psx-button-secondary-background text-psx-button-secondary-foreground hover:bg-psx-button-secondary-hover-background outline-hidden focus-visible:outline-psx-focus shrink-0 rounded-full border px-2.5 py-1 text-xs transition-colors duration-200 ease-out focus-visible:outline-2"
-                    onclick={() => void openAssistantConfig()}
+                    disabled={isBusy}
+                    onclick={() => editCustomAgent(name)}
                   >
                     Edit...
                   </button>
@@ -752,7 +936,7 @@
           {@render likelyRequirements(["configured command and any credentials it needs"])}
         </article>
       {/each}
-      {#if !remoteAgentSettings}
+      {#if !pendingHostAgents}
         <article class={`${catalogCardClass} flex min-w-0 cursor-default flex-col rounded-xl p-4`}>
           <div class="flex min-w-0 items-center gap-2">
             <span
@@ -767,13 +951,18 @@
             <button
               type="button"
               class={`${primaryPillButtonClass} ml-auto`}
-              onclick={() => void openAssistantConfig()}
+              disabled={isBusy}
+              onclick={() => editCustomAgent()}
             >
               Add...
             </button>
           </div>
           <p class="text-psx-foreground-secondary leading-4.5 mt-1.5 text-sm">
-            Run your own ACP agent by adding an entry to <code>assistant.json</code>.
+            {#if remoteAgentSettings}
+              Choose the command and arguments to run on this host.
+            {:else}
+              Run your own ACP agent by adding an entry to <code>assistant.json</code>.
+            {/if}
           </p>
           {@render likelyRequirements(["ACP-compatible command and any credentials it needs"])}
         </article>

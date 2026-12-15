@@ -65,10 +65,12 @@ function fixture(
     initialTarget,
     localProjects = [main, worktree],
     operatingSystem = "win32",
+    remoteSender,
   }: {
     initialTarget?: FederatedConversationTarget;
     localProjects?: ACPNavProject[];
     operatingSystem?: string;
+    remoteSender?: import("../../hostRpc").HostMessageSender;
   } = {},
 ) {
   appState.update((state) => ({
@@ -103,6 +105,7 @@ function fixture(
   const onAddProject = vi.fn();
   const props = {
     federation,
+    remoteSender,
     initialTarget,
     localProjects,
     cwd: worktree.path,
@@ -399,6 +402,43 @@ it("presents ordered local projects, indented worktrees, and remote-only project
   ]);
   await waitFor(() => expect(sender).toHaveBeenCalledWith("fileIconDataUri", [clone.path]));
 });
+
+it.each([true, false])(
+  "renders the Mac folder in a hosted draft (copy to host: %s)",
+  async (copy) => {
+    const uri = "data:image/png;base64,folder";
+    const sender = vi.fn(async (method: string) =>
+      method === "fileIconDataUri" ? uri : undefined,
+    );
+    const remoteSender = vi.fn(async () => undefined);
+    initializeStatefulModule(sender);
+    const localProjects = copy ? [main] : [];
+    const catalogs = [catalog("remote", copy ? [] : [remoteMain])];
+    const workspace = groupFederatedProjects(localProjects, catalogs)[0].workspaces[0];
+    fixture(catalogs, {
+      localProjects,
+      remoteSender,
+      operatingSystem: "darwin",
+      initialTarget: { hostId: "remote", workspace },
+    });
+    await waitFor(() => expect(projectPicker().querySelector("img")).toHaveAttribute("src", uri));
+    expect(sender).toHaveBeenCalledWith("fileIconDataUri", [copy ? main.path : null]);
+    expect(remoteSender).not.toHaveBeenCalledWith("fileIconDataUri", expect.anything());
+    await fireEvent.click(projectPicker());
+    await waitFor(() =>
+      expect(sender).toHaveBeenCalledWith("showDesktopContextMenu", [
+        expect.objectContaining({
+          items: expect.arrayContaining([
+            expect.objectContaining({
+              label: "Amber",
+              icon: copy ? { filePath: main.path } : { folder: true },
+            }),
+          ]),
+        }),
+      ]),
+    );
+  },
+);
 
 it("starts the remote menu with Chat and uses the system folder for remote roots", async () => {
   const uri = "data:image/png;base64,abc";

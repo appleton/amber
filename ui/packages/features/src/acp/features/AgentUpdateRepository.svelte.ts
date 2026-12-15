@@ -1,4 +1,4 @@
-import type { ACPAgentServerConfig, ACPAgentServers } from "@camber/rpc";
+import type { ACPAgentServerConfig, ACPAgentServers, HostClient } from "@camber/rpc";
 import { createContext } from "svelte";
 import { get } from "svelte/store";
 import {
@@ -45,6 +45,7 @@ export class ACPAgentUpdateRepository {
   private readonly api: HostScope["api"];
   private readonly appState: AppStore;
   private readonly rpc: HostScope["rpc"];
+  private readonly remote: boolean;
   updates = $state<ACPAgentUpdate[]>([]);
   busyAgentServer = $state<string | null>(null);
   stage = $state<ACPAgentUpdateStage | null>(null);
@@ -57,6 +58,7 @@ export class ACPAgentUpdateRepository {
     this.appState =
       scope.hostId === "local" ? (options.appState ?? scope.appState) : scope.appState;
     this.rpc = scope.rpc;
+    this.remote = scope.hostId !== "local";
   }
 
   refresh(): ACPAgentUpdate[] {
@@ -153,6 +155,16 @@ export class ACPAgentUpdateRepository {
         this.refresh();
         return;
       }
+      if (this.remote) {
+        const mode = installMode(update.agent, update.nextConfig);
+        this.stage = mode === "binary" ? "downloading" : "installing";
+        await remoteAgentSettingsCall(this.rpc, "updateAgentServer", { agentServer: normalized });
+        const state = await this.api.camberAcpNavListAgentServers({});
+        this.applyAgentServers((state.agentServers ?? {}) as ACPAgentServers);
+        await this.options.sessionRepo.agents.refreshCachedConfig(normalized, "/", { fresh: true });
+        this.refresh();
+        return;
+      }
       await this.install(update.agent, update.nextConfig);
       this.stage = "enabling";
       const configured = get(this.appState).userSettings.acpAgentServers ?? {};
@@ -168,14 +180,7 @@ export class ACPAgentUpdateRepository {
 
       const snapshot = $state.snapshot(nextAgentServers) as ACPAgentServers;
       await this.rpc.setACPAgentServers(snapshot);
-      this.appState.update((state) => ({
-        ...state,
-        userSettings: {
-          ...state.userSettings,
-          acpAgentServers: snapshot,
-        },
-      }));
-      this.refresh();
+      this.applyAgentServers(snapshot);
 
       await this.options.sessionRepo.agents.refreshCachedConfig(normalized);
       this.refresh();
@@ -192,14 +197,24 @@ export class ACPAgentUpdateRepository {
     }
   }
 
+  private applyAgentServers(agentServers: ACPAgentServers): void {
+    this.appState.update((state) => ({
+      ...state,
+      userSettings: { ...state.userSettings, acpAgentServers: agentServers },
+    }));
+    this.refresh();
+  }
+
   private updateForAgent(agent: ACPRegistryAgent, resolved: ACPAgentServers): ACPAgentUpdate[] {
-    const nextConfig = agentServerConfigFromRegistryAgent(agent);
-    if (!nextConfig) return [];
+    const config = agentServerConfigFromRegistryAgent(agent);
+    if (!config) return [];
+    const nextConfig = this.remote ? remoteRegistryConfig(config) : config;
 
     const agentServer = normalizeAgentServerName(agent.id);
     const configuredConfig = resolved[agentServer];
     if (!configuredConfig) return [];
     if (configuredConfig.type !== "registry") {
+      if (this.remote) return [];
       // Older Assistant releases stored registry-installed npm agents without
       // provenance. The assistant.json migration conservatively marks those
       // entries as custom, so recognize the unmodified command shape as a
@@ -300,6 +315,35 @@ export class ACPAgentUpdateRepository {
       timers.forEach((timer) => clearTimeout(timer));
     }
   }
+}
+
+export function remoteAgentSettingsCall(
+  rpc: HostScope["rpc"],
+  action: "updateAgentServer" | "saveCustomAgentServer",
+  params: object,
+): Promise<object> {
+  return (rpc as HostClient).jsonrpc(`camber/app/${action}`, params);
+}
+
+function remoteRegistryConfig(config: ACPAgentServerConfig): ACPAgentServerConfig {
+  return {
+    ...config,
+    env: undefined,
+    binary:
+      config.binary &&
+      Object.fromEntries(
+        Object.entries(config.binary).map(([target, distribution]) => [
+          target,
+          {
+            ...distribution,
+            archive: distribution.archive
+              .replace(/^(https?:\/\/)[^/]*@/i, "$1")
+              .split(/[?#]/, 1)[0],
+            env: undefined,
+          },
+        ]),
+      ),
+  };
 }
 
 function hasRunnableAgentServerConfig(config: ACPAgentServerConfig | undefined): boolean {

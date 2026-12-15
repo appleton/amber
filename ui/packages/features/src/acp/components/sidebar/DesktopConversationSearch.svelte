@@ -15,9 +15,12 @@
   } from "../../navTypes";
   import {
     DESKTOP_NEW_TAB_EVENT,
+    DESKTOP_OPEN_FILE_TAB_EVENT,
     type DesktopNewTabAvailability,
     type DesktopNewTabKind,
   } from "../chat/desktopCommandPicker";
+  import { get } from "svelte/store";
+  import type { HostScope } from "../../hostScope";
   import { appState } from "../../hostAdapter";
   import { rpc } from "../../hostRpc";
   import { searchProjectFiles } from "../../prompt/menus/files/fileSearch";
@@ -46,7 +49,15 @@
     isExternalFileOpenShortcut,
   } from "./desktopConversationSearchFileOpen";
 
+  import {
+    remoteConversationKey,
+    remoteRowState,
+    type RemoteSearchItem,
+  } from "./remoteConversations";
+
   interface Props {
+    remoteItems?: RemoteSearchItem[];
+    remoteArchive?: RemoteSearchItem[];
     open: boolean;
     initialQuery?: string;
     openToken?: number;
@@ -54,12 +65,15 @@
     projects: ACPNavProject[];
     excludedConversationIds?: string[];
     activeConversationId?: string | null;
+    fileHost?: HostScope | null;
     activeWorkspaceCwd?: string | null;
     newTabAvailability?: DesktopNewTabAvailability;
     shortcutHintsVisible?: boolean;
   }
 
   interface ConversationSearchRow {
+    remote?: RemoteSearchItem["remote"];
+    project: string | null;
     session: ACPConversationSummary;
     title: string;
     identity: string;
@@ -117,9 +131,12 @@
     initialQuery = "",
     openToken = 0,
     sessions,
+    remoteItems = [],
+    remoteArchive = [],
     projects,
     excludedConversationIds = [],
     activeConversationId = null,
+    fileHost,
     activeWorkspaceCwd = null,
     newTabAvailability = {},
     shortcutHintsVisible = false,
@@ -186,6 +203,7 @@
   ];
 
   let search = $state("");
+  let showRemoteArchive = $state(false);
   let selectedCommandValue = $state("");
   let files = $state<SearchFile[]>([]);
   let showWorkspace = $state(false);
@@ -202,7 +220,7 @@
   let excludedConversationIdSet = $derived(new Set(excludedConversationIds));
 
   let trimmedSearch = $derived(search.trimStart());
-  let isNewTabSearch = $derived(trimmedSearch.startsWith("+"));
+  let isNewTabSearch = $derived(!showRemoteArchive && trimmedSearch.startsWith("+"));
   let fileQuery = $derived(isNewTabSearch ? trimmedSearch.slice(1).trimStart() : "");
   let showFileSearch = $derived(isNewTabSearch && fileQuery !== "");
   let showFileSearchHint = $derived(isNewTabSearch && fileQuery === "");
@@ -255,19 +273,37 @@
   // project and agent lookups off the keystroke path, keeping this recency-
   // sorted gives every downstream ordering its newest-first tiebreak.
   let conversationSearchIndex = $derived.by(() =>
-    sessions
-      .filter(
-        (session) =>
-          !excludedConversationIdSet.has(session.id) &&
-          isConversationVisibleInSearch(session, projects),
-      )
-      .map((session, index) => {
+    (showRemoteArchive
+      ? remoteArchive
+      : [
+          ...sessions
+            .filter(
+              (session) =>
+                !excludedConversationIdSet.has(session.id) &&
+                isConversationVisibleInSearch(session, projects),
+            )
+            .map((session) => ({
+              session,
+              project: conversationProjectLabel(session, projects),
+              remote: undefined,
+            })),
+          ...remoteItems.filter((item) => item.remote.host.online),
+        ]
+    )
+      .map(({ session, remote, project: label }, index) => {
         const title = searchTitle(session);
-        const searchValue = itemSearchValue(session, title);
+        const project = remote
+          ? [label, remote.host.name].filter(Boolean).join(" · ")
+          : (label ?? null);
+        const searchValue = itemSearchValue(session, title, project);
         return {
           session,
           title,
-          identity: itemIdentity(session, index),
+          remote,
+          project,
+          identity: remote
+            ? remoteConversationKey(remote.host.id, session.id)
+            : itemIdentity(session, index),
           searchValue,
           matchScore: 1,
         };
@@ -326,6 +362,7 @@
     const token = openToken;
     if (token === previousOpenToken) return;
     previousOpenToken = token;
+    showRemoteArchive = false;
     search = initialQuery;
     void focusSearchInput();
   });
@@ -356,7 +393,10 @@
     }
 
     const query = fileQuery;
-    preparePendingFileSearch();
+    // Invalidate the previous results before accepting selections on a different host.
+    fileHost;
+    activeWorkspaceCwd;
+    resetFileSearch();
     const timer = setTimeout(() => {
       void searchFiles(query);
     }, 150);
@@ -368,16 +408,17 @@
     document.getElementById(SEARCH_INPUT_ID)?.focus();
   }
 
-  async function handleSelect(session: ACPConversationSummary) {
-    markConversationViewed(session);
+  async function handleSelect({ session, remote }: ConversationSearchRow) {
+    if (!showRemoteArchive) markConversationViewed(session, remote?.host.id);
     closeSearch();
-    await sidebar.openSession(session, session.cwd);
+    if (remote) await remote.onOpen(session.id);
+    else await sidebar.openSession(session, session.cwd);
   }
 
-  function markConversationViewed(session: ACPConversationSummary) {
+  function markConversationViewed(session: ACPConversationSummary, hostId?: string) {
     const next = recordRecentlyViewedConversation(
       recentlyViewedConversationKeys,
-      recentlyViewedKey(session),
+      recentlyViewedKey(session, hostId),
     );
     if (next.every((key, index) => key === recentlyViewedConversationKeys[index])) return;
     recentlyViewedConversationKeys = next;
@@ -406,7 +447,7 @@
       if (row) {
         event.preventDefault();
         event.stopPropagation();
-        void handleSelect(row.session);
+        void handleSelect(row);
       }
     }
   }
@@ -439,18 +480,13 @@
     fileSearchUnavailable = false;
   }
 
-  function preparePendingFileSearch() {
-    fileSearchToken++;
-    fileSearchComplete = false;
-    fileSearchUnavailable = false;
-  }
-
   async function searchFiles(query: string) {
     const token = ++fileSearchToken;
     fileSearchComplete = false;
     fileSearchUnavailable = false;
 
-    if (!$appState.isHelperSupported) {
+    const state = fileHost ? get(fileHost.appState) : $appState;
+    if (fileHost === null || !state.isHelperSupported) {
       files = [];
       showWorkspace = false;
       fileSearchComplete = true;
@@ -462,7 +498,8 @@
     try {
       result = await searchProjectFiles({
         query,
-        appState: $appState,
+        appState: state,
+        ...(fileHost && { searchFiles: fileHost.api.camberSearchFiles }),
         activeWorkspaceCwd,
         projects,
         desktopWorkspaceScope: "cwd",
@@ -525,6 +562,16 @@
 
   function openFile(path: string, openerId = IN_APP_FILE_OPENER_ID) {
     closeSearch();
+    if (fileHost === null) return;
+    if (fileHost) {
+      fileHost.events?.dispatchEvent(
+        new CustomEvent(DESKTOP_OPEN_FILE_TAB_EVENT, {
+          detail: { path, hostId: fileHost.hostId },
+          cancelable: true,
+        }),
+      );
+      return;
+    }
     void desktopRpc.openPathWithOpener(path, openerId).catch((error) => {
       console.debug("Unable to open file", error);
     });
@@ -621,11 +668,13 @@
     return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   }
 
-  function itemSearchValue(session: ACPConversationSummary, title: string): string {
+  function itemSearchValue(
+    session: ACPConversationSummary,
+    title: string,
+    project: string | null,
+  ): string {
     const agentName = sidebar.getAgentName(sidebar.getSessionAgentServer(session));
-    return [title, conversationProjectLabel(session, projects), agentName]
-      .filter(Boolean)
-      .join(" ");
+    return [title, project, agentName].filter(Boolean).join(" ");
   }
 
   function searchTitle(session: ACPConversationSummary): string {
@@ -639,9 +688,11 @@
   }
 
   function searchOrderState(row: ConversationSearchRow): ConversationSearchOrderState {
-    const rowState = sidebar.rowState(row.session);
+    const rowState = row.remote
+      ? remoteRowState(row.session, row.remote.activeId)
+      : sidebar.rowState(row.session);
     return {
-      key: recentlyViewedKey(row.session),
+      key: recentlyViewedKey(row.session, row.remote?.host.id),
       updatedAt: row.session.updatedAt,
       waitingForUser: rowState.waitingForUser,
       unread: rowState.unread,
@@ -659,7 +710,8 @@
     ].join(":");
   }
 
-  function recentlyViewedKey(session: ACPConversationSummary): string {
+  function recentlyViewedKey(session: ACPConversationSummary, hostId?: string): string {
+    if (hostId) return remoteConversationKey(hostId, session.id);
     return `${sidebar.getSessionAgentServer(session)}:${session.id}`;
   }
 </script>
@@ -696,7 +748,9 @@
         <Command.Input
           id={SEARCH_INPUT_ID}
           bind:value={search}
-          placeholder="Search conversations... (Type + to open a new tab)"
+          placeholder={showRemoteArchive
+            ? "Search remote archive..."
+            : "Search conversations... (Type + to open a new tab)"}
           aria-label="Search conversations"
           spellcheck={false}
           autocorrect="off"
@@ -704,6 +758,19 @@
           autocomplete="off"
           class="desktop-conversation-search-input select-text"
         />
+        {#if !isNewTabSearch && (remoteArchive.length || showRemoteArchive)}
+          <button
+            type="button"
+            aria-pressed={showRemoteArchive}
+            class="text-psx-foreground-secondary hover:bg-psx-menu-hover-background aria-pressed:bg-psx-menu-hover-background flex cursor-default items-center gap-1 rounded-md px-2 py-1 text-xs"
+            onclick={() => {
+              showRemoteArchive = !showRemoteArchive;
+              void focusSearchInput();
+            }}
+          >
+            <Icon name="archive" size={14} /> Remote archive
+          </button>
+        {/if}
       </div>
 
       <div class="desktop-conversation-search-results">
@@ -883,18 +950,20 @@
 
 {#snippet conversationItem(row: ConversationSearchRow)}
   {@const session = row.session}
-  {@const rowState = sidebar.rowState(session)}
-  {@const project = conversationProjectLabel(session, projects)}
+  {@const rowState = row.remote
+    ? remoteRowState(session, row.remote.activeId)
+    : sidebar.rowState(session)}
+  {@const project = row.project}
   {@const updatedAt = session.updatedAt ? formatRelativeTimeWithoutAgo(session.updatedAt) : null}
   <Command.Item
     value={row.identity}
-    onSelect={() => handleSelect(session)}
+    onSelect={() => handleSelect(row)}
     class={[
       "desktop-conversation-search-item",
       rowState.selected ? "desktop-conversation-search-item-active" : "",
     ]}
   >
-    <DesktopConversationRow {session} title={row.title}>
+    <DesktopConversationRow remote={!!row.remote} {session} title={row.title}>
       {#snippet titleContent()}
         {@html highlightedConversationTitleHtml(row.title)}
       {/snippet}
@@ -906,7 +975,9 @@
           {/if}
         </div>
         <div class="desktop-conversation-search-trailing">
-          {#if rowState.waitingForUser}
+          {#if showRemoteArchive}
+            <span>Restore</span>
+          {:else if rowState.waitingForUser}
             <span
               class="desktop-conversation-search-waiting"
               role="img"
