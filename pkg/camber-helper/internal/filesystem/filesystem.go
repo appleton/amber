@@ -1,8 +1,8 @@
 package filesystem
 
 import (
+	"github.com/appleton/camber/pkg/common/userconfig"
 	"os"
-	"path/filepath"
 )
 
 const fallbackDir = "camber-cache"
@@ -10,11 +10,14 @@ const fallbackDir = "camber-cache"
 // CamberCacheDir creates a cache directory in either os user cache dir or tmp,
 // and returns the path
 func CamberCacheDir() (string, error) {
-	p, err := os.UserCacheDir()
+	p, err := userconfig.CacheDirectory()
 	if err != nil {
 		return os.MkdirTemp("", fallbackDir)
 	}
-	p = filepath.Join(p, "poolside")
+
+	if err := userconfig.PrepareCache(); err != nil {
+		return "", err
+	}
 	err = os.MkdirAll(p, os.ModePerm)
 	if err != nil {
 		return os.MkdirTemp("", fallbackDir)

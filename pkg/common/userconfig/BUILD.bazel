@@ -1,14 +1,31 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "userconfig",
     srcs = [
         "doc.go",
+        "migrate.go",
+        "migrate_darwin.go",
+        "migrate_linux.go",
+        "migrate_other.go",
+        "migrate_unix.go",
         "path.go",
     ],
     importpath = "github.com/appleton/camber/pkg/common/userconfig",
     visibility = ["//visibility:public"],
     deps = [
         "@com_github_adrg_xdg//:xdg",
+        "@org_golang_x_sys//unix",
+    ],
+)
+
+go_test(
+    name = "userconfig_test",
+    srcs = ["migrate_test.go"],
+    embed = [":userconfig"],
+    deps = [
+        "@com_github_adrg_xdg//:xdg",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

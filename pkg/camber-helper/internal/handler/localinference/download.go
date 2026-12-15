@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
+	"github.com/appleton/camber/pkg/common/userconfig"
 )
 
 var downloadFilePatterns = []string{
@@ -161,6 +162,9 @@ func (s *Server) runDownload(ctx context.Context, job *downloadJob, model method
 func (s *Server) downloadModelFiles(ctx context.Context, job *downloadJob, model methods.LocalInferenceModel, modelDir, markerPath string) error {
 	if err := os.MkdirAll(modelDir, 0o755); err != nil {
 		return fmt.Errorf("creating model directory: %w", err)
+	}
+	if err := userconfig.MigrateFile(modelDir, legacyDownloadMarkerFilename, downloadMarkerFilename); err != nil {
+		return fmt.Errorf("prepare download marker: %w", err)
 	}
 	if err := os.WriteFile(markerPath, []byte(time.Now().Format(time.RFC3339Nano)+"\n"), 0o644); err != nil {
 		return fmt.Errorf("creating download marker: %w", err)

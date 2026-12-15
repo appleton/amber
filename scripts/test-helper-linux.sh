@@ -45,6 +45,6 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=fal
 mkdir -m 700 "$HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$CAMBER_CONTROL_DIR" "$test_dir/bin"
 
 go build -tags=fts5 -o "$test_dir/bin/" ./cmd/amber-helper ./cmd/amber ./pkg/camber-cli/testdata/owned-agent
-go test -tags=fts5 -count=1 ./pkg/camber-helper/... ./pkg/camber-cli/... ./pkg/common/secrets
+go test -tags=fts5 -count=1 ./pkg/camber-helper/... ./pkg/camber-cli/... ./pkg/common/secrets ./pkg/common/userconfig
 go test -tags=fts5,integration -count=1 ./pkg/camber-helper/internal/handler ./pkg/camber-cli
 CAMBER_FIXTURE_HELPER_TEST=1 go test -tags=fts5 -count=1 ./pkg/camber-helper/internal/handler/ownedwriter ./pkg/camber-cli/testdata/owned-agent

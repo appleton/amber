@@ -14,9 +14,10 @@ import (
 // It is intended for user-scoped local processes, not server-side high-throughput services.
 // Keychain operations may involve platform daemons, prompts, and storage constraints.
 type KeyringStore[K ~string, T any] struct {
-	service string
-	files   *encryptedFiles
-	codec   keyringValueCodec[T]
+	service        string
+	legacyServices []string
+	files          *encryptedFiles
+	codec          keyringValueCodec[T]
 }
 
 // The headless daemon explicitly supplies a private directory. Avoid switching
@@ -33,23 +34,27 @@ func configuredFiles() *encryptedFiles {
 // NewKeyringStore creates a store that JSON-marshals/unmarshals values on write/read.
 // Use this when persisting structured data (e.g. a typed config or metadata struct)
 // that needs automatic serialization.
-// Keep service names stable so existing entries remain addressable.
-func NewKeyringStore[K ~string, T any](service string) *KeyringStore[K, T] {
+// Legacy services remain readable and receive mirrored updates for older clients.
+// Reads never copy over an Amber credential: OS keychains have no portable
+// atomic add-if-absent API. Legacy-only credentials migrate on their next save.
+func NewKeyringStore[K ~string, T any](service string, legacyServices ...string) *KeyringStore[K, T] {
 	return &KeyringStore[K, T]{
-		service: service,
-		files:   configuredFiles(),
-		codec:   newJSONKeyringValueCodec[T](),
+		service:        service,
+		legacyServices: legacyServices,
+		files:          configuredFiles(),
+		codec:          newJSONKeyringValueCodec[T](),
 	}
 }
 
 // NewRawStringKeyringStore creates a store that persists strings as-is without JSON encoding.
 // Use this when storing an opaque secret value (e.g. an API key or token) where the
 // raw string is the value itself — it avoids the overhead and extra quoting of JSON.
-func NewRawStringKeyringStore[K ~string](service string) *KeyringStore[K, string] {
+func NewRawStringKeyringStore[K ~string](service string, legacyServices ...string) *KeyringStore[K, string] {
 	return &KeyringStore[K, string]{
-		service: service,
-		files:   configuredFiles(),
-		codec:   newRawStringKeyringValueCodec(),
+		service:        service,
+		legacyServices: legacyServices,
+		files:          configuredFiles(),
+		codec:          newRawStringKeyringValueCodec(),
 	}
 }
 
@@ -60,16 +65,21 @@ func (k *KeyringStore[K, T]) Load(ctx context.Context, key K) (*T, error) {
 
 	var data string
 	var err error
+	services := append([]string{k.service}, k.legacyServices...)
 	if k.files != nil {
-		data, err = k.files.get(ctx, k.service, string(key))
+		data, err = k.files.getServices(ctx, services, string(key))
 	} else {
-		data, err = runWithContext(ctx, func() (string, error) { return keyring.Get(k.service, string(key)) })
-	}
-
-	if err != nil {
-		if errors.Is(err, keyring.ErrNotFound) {
-			return nil, nil
+		for _, service := range services {
+			data, err = runWithContext(ctx, func() (string, error) { return keyring.Get(service, string(key)) })
+			if !errors.Is(err, keyring.ErrNotFound) {
+				break
+			}
 		}
+	}
+	if errors.Is(err, keyring.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, fmt.Errorf("%s: failed to retrieve data from keyring: %w", errorCodeReadingSecret, err)
 	}
 
@@ -91,10 +101,16 @@ func (k *KeyringStore[K, T]) Save(ctx context.Context, key K, value *T) error {
 		return err
 	}
 
+	services := append([]string{k.service}, k.legacyServices...)
 	if k.files != nil {
-		err = k.files.set(ctx, k.service, string(key), data)
+		err = k.files.setServices(ctx, services, string(key), data)
 	} else {
-		_, err = runWithContext(ctx, func() (struct{}, error) { return struct{}{}, keyring.Set(k.service, string(key), data) })
+		for _, service := range services {
+			_, err = runWithContext(ctx, func() (struct{}, error) { return struct{}{}, keyring.Set(service, string(key), data) })
+			if err != nil {
+				break
+			}
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("failed to save secrets to keyring: %w", err)
@@ -143,17 +159,17 @@ func (k *KeyringStore[K, T]) Delete(ctx context.Context, key K) error {
 		return err
 	}
 
-	var err error
+	// Clear aliases first so a failed delete cannot resurrect a legacy value
+	// after the authoritative credential has already been removed.
+	services := append(append([]string{}, k.legacyServices...), k.service)
 	if k.files != nil {
-		err = k.files.remove(ctx, k.service, string(key))
-	} else {
-		_, err = runWithContext(ctx, func() (struct{}, error) { return struct{}{}, keyring.Delete(k.service, string(key)) })
+		return k.files.removeServices(ctx, services, string(key))
 	}
-	if err != nil {
-		if errors.Is(err, keyring.ErrNotFound) {
-			return nil
+	for _, service := range services {
+		_, err := runWithContext(ctx, func() (struct{}, error) { return struct{}{}, keyring.Delete(service, string(key)) })
+		if err != nil && !errors.Is(err, keyring.ErrNotFound) {
+			return fmt.Errorf("failed to delete secret: %w", err)
 		}
-		return fmt.Errorf("failed to delete secret: %w", err)
 	}
 
 	return nil

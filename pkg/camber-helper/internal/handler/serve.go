@@ -24,6 +24,7 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/control"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteaccess"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
+	"github.com/appleton/camber/pkg/common/userconfig"
 	"github.com/appleton/camber/pkg/common/version"
 )
 
@@ -43,6 +44,11 @@ func Serve(parent context.Context, opts ServeOptions) error {
 	}
 	opts.Token = ""
 	if err := validateServeOptions(&opts, token); err != nil {
+		return err
+	}
+	// Prepare before acquiring this process's writer lease; otherwise the
+	// migration guard would correctly refuse our own live standalone store.
+	if err := userconfig.PrepareStorage(opts.StateDir); err != nil {
 		return err
 	}
 
@@ -392,13 +398,13 @@ func serveDaemon(ctx context.Context, opts ServeOptions) error {
 	tools.MCPServers = daemonMCPServers{tools.MCPServers}
 	h.controlHandler.SetTools(tools)
 	defer h.shutdown(nil)
-	if h.remoteAccess == nil {
-		return fmt.Errorf("cannot open daemon remote access profile")
-	}
 	h.pprofStarted.Do(func() {})
 	host := &glsp.Context{Context: ctx, Call: daemonHostCall, Notify: h.remoteHub.WrapNotify(remoteaccess.PrimaryOrigin, func(context.Context, string, any) error { return nil })}
 	if _, err := h.initialize(host, &protocol.InitializeParams{InitializationOptions: map[string]any{"assistantEnvironment": "production", "assistantHost": "desktop"}}); err != nil {
 		return err
+	}
+	if h.remoteAccess == nil {
+		return fmt.Errorf("cannot open daemon remote access profile")
 	}
 	stopWatching := h.watchDaemonAgentPaths(ctx, config)
 	defer stopWatching()

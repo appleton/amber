@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
+	"github.com/appleton/camber/pkg/common/userconfig"
 )
 
 type installedModelManifest struct {
@@ -108,6 +109,8 @@ func partialModelRepoIDs(modelsDir string) []string {
 	patterns := []string{
 		filepath.Join(modelsDir, "*", downloadMarkerFilename),
 		filepath.Join(modelsDir, "*", "*", downloadMarkerFilename),
+		filepath.Join(modelsDir, "*", legacyDownloadMarkerFilename),
+		filepath.Join(modelsDir, "*", "*", legacyDownloadMarkerFilename),
 	}
 	seen := make(map[string]bool)
 	var repoIDs []string
@@ -117,7 +120,11 @@ func partialModelRepoIDs(modelsDir string) []string {
 			continue
 		}
 		for _, markerPath := range matches {
+			if !fileExists(markerPath) {
+				continue
+			}
 			modelPath := filepath.Dir(markerPath)
+			_ = userconfig.MigrateFile(modelPath, legacyDownloadMarkerFilename, downloadMarkerFilename)
 			rel, err := filepath.Rel(modelsDir, modelPath)
 			if err != nil || rel == "." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				continue
@@ -216,14 +223,34 @@ func installedManifestPaths(modelsDir string) []string {
 	patterns := []string{
 		filepath.Join(modelsDir, "*", installedManifestFilename),
 		filepath.Join(modelsDir, "*", "*", installedManifestFilename),
+		filepath.Join(modelsDir, "*", legacyInstalledManifestFilename),
+		filepath.Join(modelsDir, "*", "*", legacyInstalledManifestFilename),
 	}
 	var paths []string
+	seen := map[string]bool{}
 	for _, pattern := range patterns {
 		matches, err := filepath.Glob(pattern)
 		if err != nil {
 			continue
 		}
-		paths = append(paths, matches...)
+		for _, path := range matches {
+			if !fileExists(path) {
+				continue
+			}
+			directory := filepath.Dir(path)
+			if seen[directory] {
+				continue
+			}
+			seen[directory] = true
+			// Discovery stays readable if migration is temporarily unavailable. Writes
+			// below require a successful migration before updating either namespace.
+			_ = userconfig.MigrateFile(directory, legacyInstalledManifestFilename, installedManifestFilename)
+			canonical := filepath.Join(directory, installedManifestFilename)
+			if fileExists(canonical) {
+				path = canonical
+			}
+			paths = append(paths, path)
+		}
 	}
 	return paths
 }
@@ -266,6 +293,9 @@ func directoryRepoID(modelsDir, modelPath string) (string, bool) {
 }
 
 func writeInstalledModelManifest(modelDir string, model methods.LocalInferenceModel) error {
+	if err := userconfig.MigrateFile(modelDir, legacyInstalledManifestFilename, installedManifestFilename); err != nil {
+		return fmt.Errorf("prepare model manifest: %w", err)
+	}
 	manifest := installedModelManifest{
 		ID:            firstNonEmpty(model.ID, model.RepoID),
 		RepoID:        model.RepoID,
@@ -383,7 +413,7 @@ func modelDirectory(modelsDir, repoID string) string {
 }
 
 func isDownloadedModel(path string) bool {
-	if fileExists(filepath.Join(path, downloadMarkerFilename)) {
+	if fileExists(filepath.Join(path, downloadMarkerFilename)) || fileExists(filepath.Join(path, legacyDownloadMarkerFilename)) {
 		return false
 	}
 	if !fileExists(filepath.Join(path, "config.json")) {

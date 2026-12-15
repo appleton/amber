@@ -255,3 +255,47 @@ func (f encryptedFiles) List(ctx context.Context) ([]Secret, error) {
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result, err
 }
+
+// Resolve and mutate service aliases in one encrypted-file transaction.
+func (f encryptedFiles) getServices(ctx context.Context, services []string, account string) (string, error) {
+	var value string
+	err := f.access(ctx, func(state fileSecrets) (bool, error) {
+		for _, service := range services {
+			if v, ok := state.Services[service][account]; ok {
+				value = v
+				return false, nil
+			}
+		}
+		return false, keyring.ErrNotFound
+	})
+	return value, err
+}
+
+func (f encryptedFiles) setServices(ctx context.Context, services []string, account, value string) error {
+	return f.access(ctx, func(state fileSecrets) (bool, error) {
+		for _, service := range services {
+			if state.Services[service] == nil {
+				state.Services[service] = map[string]string{}
+			}
+			state.Services[service][account] = value
+		}
+		return true, nil
+	})
+}
+
+func (f encryptedFiles) removeServices(ctx context.Context, services []string, account string) error {
+	return f.access(ctx, func(state fileSecrets) (bool, error) {
+		changed := false
+		for _, service := range services {
+			accounts := state.Services[service]
+			if _, ok := accounts[account]; ok {
+				delete(accounts, account)
+				changed = true
+			}
+			if len(accounts) == 0 {
+				delete(state.Services, service)
+			}
+		}
+		return changed, nil
+	})
+}

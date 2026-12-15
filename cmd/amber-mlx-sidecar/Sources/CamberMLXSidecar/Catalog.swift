@@ -4,7 +4,7 @@ import Foundation
 // (pkg/camber-helper/internal/handler/localinference/catalog.go) is the
 // single source of truth for what to advertise and download. The sidecar's
 // contract is purely "serve what is on disk" — every model the helper
-// downloads carries a `.poolside-local-model.json` manifest with its display
+// downloads carries an `.amber-local-model.json` manifest with its display
 // metadata, and anything without one falls back to config.json plus the repo
 // id.
 
@@ -16,8 +16,10 @@ struct LocalModel: Sendable {
     let contextWindow: Int
 }
 
-let downloadMarkerFilename = ".poolside-download-in-progress"
-let installedManifestFilename = ".poolside-local-model.json"
+let downloadMarkerFilename = ".amber-download-in-progress"
+let legacyDownloadMarkerFilename = ".poolside-download-in-progress"
+let installedManifestFilename = ".amber-local-model.json"
+let legacyInstalledManifestFilename = ".poolside-local-model.json"
 
 /// Context window advertised for a downloaded model whose manifest and
 /// config.json do not declare one.
@@ -36,7 +38,9 @@ func candidateModelDirectories(modelsDirectory: URL, repoID: String) -> [URL] {
 
 func isDownloadedModel(_ url: URL) -> Bool {
     let fm = FileManager.default
-    guard !fm.fileExists(atPath: url.appendingPathComponent(downloadMarkerFilename).path) else {
+    guard ![downloadMarkerFilename, legacyDownloadMarkerFilename].contains(where: {
+        fm.fileExists(atPath: url.appendingPathComponent($0).path)
+    }) else {
         return false
     }
     guard fm.fileExists(atPath: url.appendingPathComponent("config.json").path) else {
@@ -135,7 +139,10 @@ private struct InstalledModelManifest: Decodable {
 }
 
 private func readInstalledManifest(at url: URL) -> InstalledModelManifest? {
-    guard let data = try? Data(contentsOf: url.appendingPathComponent(installedManifestFilename))
+    let current = url.appendingPathComponent(installedManifestFilename)
+    let manifest = FileManager.default.fileExists(atPath: current.path)
+        ? current : url.appendingPathComponent(legacyInstalledManifestFilename)
+    guard let data = try? Data(contentsOf: manifest)
     else {
         return nil
     }

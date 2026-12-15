@@ -6,6 +6,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+
+	"github.com/adrg/xdg"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +26,33 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler"
 	"github.com/appleton/camber/pkg/camber-helper/server"
 )
+
+// Set the config home before tests construct handlers, since their stores
+// capture default paths at construction and initialization migrates that tree.
+func TestMain(m *testing.M) {
+	configHome, err := os.MkdirTemp("", "amber-lsp-config-")
+	if err != nil {
+		panic(err)
+	}
+	originalHome, _ := os.UserHomeDir()
+	if os.Getenv("GOMODCACHE") == "" {
+		_ = os.Setenv("GOMODCACHE", filepath.Join(originalHome, "go", "pkg", "mod"))
+	}
+	_ = os.Setenv("PATH", filepath.Join(runtime.GOROOT(), "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for name, sub := range map[string]string{"HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_STATE_HOME": "state", "XDG_CACHE_HOME": "cache", "XDG_DATA_HOME": "data"} {
+		path := filepath.Join(configHome, sub)
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			panic(err)
+		}
+		if err := os.Setenv(name, path); err != nil {
+			panic(err)
+		}
+	}
+	xdg.Reload()
+	code := m.Run()
+	_ = os.RemoveAll(configHome)
+	os.Exit(code)
+}
 
 // creates a fake editor and sandbox connected to provided handler and API, with provided files
 func testHarness(

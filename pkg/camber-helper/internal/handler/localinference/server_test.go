@@ -22,6 +22,23 @@ import (
 	"github.com/tliron/glsp"
 )
 
+func TestMain(m *testing.M) {
+	root, err := os.MkdirTemp("", "amber-cache-tests-")
+	if err != nil {
+		panic(err)
+	}
+	originalHome, _ := os.UserHomeDir()
+	if os.Getenv("GOMODCACHE") == "" {
+		_ = os.Setenv("GOMODCACHE", filepath.Join(originalHome, "go", "pkg", "mod"))
+	}
+	_ = os.Setenv("HOME", root)
+	_ = os.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
+	_ = os.Setenv("PATH", filepath.Join(runtime.GOROOT(), "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	code := m.Run()
+	_ = os.RemoveAll(root)
+	os.Exit(code)
+}
+
 func TestAgentServerEnvUsesExternalBaseURL(t *testing.T) {
 	s := &Server{configPath: filepath.Join(t.TempDir(), "local-inference.json")}
 	t.Setenv(baseURLEnv, "http://127.0.0.1:4321/v1/")
@@ -1516,7 +1533,7 @@ func TestDefaultModelsDirectoryUsesCamberConfigDirectory(t *testing.T) {
 	t.Setenv("OSU_MODELS_DIR", "")
 	t.Setenv("XDG_CONFIG_HOME", configHome)
 
-	require.Equal(t, filepath.Join(configHome, "poolside", "models"), defaultModelsDirectory())
+	require.Equal(t, filepath.Join(configHome, "amber", "models"), defaultModelsDirectory())
 }
 
 func TestDefaultModelsDirectoryHonorsEnvironmentOverride(t *testing.T) {
@@ -1971,4 +1988,30 @@ func TestSidecarRespawnsAfterUnexpectedExit(t *testing.T) {
 		"the respawn must reuse the port baked into the running agent's env")
 	assert.Equal(t, sidecar.apiKey, replacement.apiKey,
 		"the respawn must reuse the API key baked into the running agent's env")
+}
+
+func TestLegacyModelMetadataMigratesWithoutDuplicateOrPhantomEntries(t *testing.T) {
+	root := t.TempDir()
+	modelDir := filepath.Join(root, "fixture", "Model-4bit")
+	writeCompleteModel(t, modelDir)
+	original := []byte(`{"id":"fixture/Model-4bit","repoId":"fixture/Model-4bit","name":"Saved name","contextWindow":65536,"unknown":true}`)
+	require.NoError(t, os.WriteFile(filepath.Join(modelDir, legacyInstalledManifestFilename), original, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(modelDir, legacyDownloadMarkerFilename), []byte("partial"), 0o600))
+	assert.False(t, isDownloadedModel(modelDir), "legacy markers still block partially downloaded models")
+	paths := installedManifestPaths(root)
+	require.Len(t, paths, 1)
+	assert.Equal(t, filepath.Join(modelDir, installedManifestFilename), paths[0])
+	data, err := os.ReadFile(paths[0])
+	require.NoError(t, err)
+	assert.Equal(t, original, data)
+	partial := partialModelRepoIDs(root)
+	require.Equal(t, []string{"fixture/Model-4bit"}, partial)
+	require.FileExists(t, filepath.Join(modelDir, downloadMarkerFilename))
+	require.NoError(t, os.Remove(filepath.Join(modelDir, downloadMarkerFilename)))
+	assert.True(t, isDownloadedModel(modelDir))
+	assert.Empty(t, partialModelRepoIDs(root), "a dangling legacy alias is not a partial download")
+	model, ok := readInstalledModelManifest(paths[0])
+	require.True(t, ok)
+	assert.Equal(t, "Saved name", model.Name)
+	assert.Equal(t, 65536, model.ContextWindow)
 }

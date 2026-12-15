@@ -250,3 +250,58 @@ func useMockKeyring(t *testing.T) {
 	t.Setenv(fileStoreDirEnv, "")
 	keyring.MockInit()
 }
+
+func TestServiceNamespaceMigration(t *testing.T) {
+	for _, backend := range []string{"keychain", "encrypted file"} {
+		t.Run(backend, func(t *testing.T) {
+			useMockKeyring(t)
+			if backend == "encrypted file" {
+				dir := t.TempDir()
+				require.NoError(t, os.Chmod(dir, 0o700))
+				t.Setenv(fileStoreDirEnv, dir)
+			}
+			ctx := t.Context()
+			legacy := NewRawStringKeyringStore[testKey]("ai.poolside.fixture")
+			current := NewRawStringKeyringStore[testKey]("io.github.appleton.amber.fixture", "ai.poolside.fixture")
+			primaryOnly := NewRawStringKeyringStore[testKey]("io.github.appleton.amber.fixture")
+			oldValue, newValue := "legacy credential", "current credential"
+			require.NoError(t, legacy.Save(ctx, "account", &oldValue))
+			got, err := current.Load(ctx, "account")
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			assert.Equal(t, oldValue, *got)
+			// Reads do not overwrite or race a separately written primary value.
+			require.NoError(t, primaryOnly.Save(ctx, "account", &newValue))
+			got, err = current.Load(ctx, "account")
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			assert.Equal(t, newValue, *got)
+			updated := "updated in Amber"
+			require.NoError(t, current.Save(ctx, "account", &updated))
+			for _, store := range []*KeyringStore[testKey, string]{legacy, primaryOnly} {
+				got, err = store.Load(ctx, "account")
+				require.NoError(t, err)
+				require.NotNil(t, got)
+				assert.Equal(t, updated, *got)
+			}
+			require.NoError(t, current.Delete(ctx, "account"))
+			for _, store := range []*KeyringStore[testKey, string]{current, legacy, primaryOnly} {
+				got, err = store.Load(ctx, "account")
+				require.NoError(t, err)
+				assert.Nil(t, got)
+			}
+		})
+	}
+}
+
+func TestServiceNamespaceDoesNotFallBackFromMalformedPrimary(t *testing.T) {
+	useMockKeyring(t)
+	require.NoError(t, keyring.Set("legacy", "account", `{"token":"saved"}`))
+	require.NoError(t, keyring.Set("amber", "account", `malformed`))
+	store := NewKeyringStore[testKey, testSecrets]("amber", "legacy")
+	_, err := store.Load(t.Context(), "account")
+	require.Error(t, err)
+	value, err := keyring.Get("legacy", "account")
+	require.NoError(t, err)
+	assert.Equal(t, `{"token":"saved"}`, value)
+}

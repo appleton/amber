@@ -22,6 +22,7 @@ import (
 
 func setTestStateHome(t *testing.T) {
 	t.Helper()
+	t.Setenv("HOME", cleanPath(t.TempDir()))
 	previous := xdg.StateHome
 	xdg.StateHome = t.TempDir()
 	t.Cleanup(func() { xdg.StateHome = previous })
@@ -490,6 +491,7 @@ func TestPrepareWorktreeReservesNameWithoutWritingDB(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, prepared.IsWorktree)
 	require.NotEmpty(t, prepared.Name)
+	assert.Equal(t, filepath.Join(os.Getenv("HOME"), ".amber", "worktrees", "repo", prepared.Name), prepared.Path)
 
 	state, err := store.List(ctx)
 	require.NoError(t, err)
@@ -606,9 +608,10 @@ func TestCreateWorktreeSerializesGitForSameParentRepo(t *testing.T) {
 	}()
 
 	first := <-started
+	parent := filepath.Join(os.Getenv("HOME"), ".amber", "worktrees", "repo")
 	require.Contains(t, []string{
-		filepath.Join(worktreeStorageDir("/repo"), "one"),
-		filepath.Join(worktreeStorageDir("/repo"), "two"),
+		filepath.Join(parent, "one"),
+		filepath.Join(parent, "two"),
 	}, first)
 	select {
 	case second := <-started:
@@ -712,7 +715,9 @@ func TestCreateWorktreeFailingExplicitNameDoesNotRemoveExistingDirectory(t *test
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
-	existingPath := filepath.Join(worktreeStorageDir("/repo"), "feature")
+	parent, err := worktreeStorageDir("/repo")
+	require.NoError(t, err)
+	existingPath := filepath.Join(parent, "feature")
 	require.NoError(t, os.MkdirAll(existingPath, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(existingPath, "keep.txt"), []byte("keep"), 0o644))
 	store.runGit = func(context.Context, []string, ...string) ([]byte, error) {
@@ -1539,6 +1544,63 @@ func TestWorktreeBranchUsesGeneratedName(t *testing.T) {
 	require.Equal(t, "camber/bubbly-buoy-3", worktreeBranch(defaultWorktreeBranchPrefix, "bubbly-buoy-3"))
 }
 
+func TestNewWorktreeAlongsideLegacyWorktree(t *testing.T) {
+	isolationEnv(t)
+	ctx := t.Context()
+	repo, git := gitRepo(t, map[string]string{"tracked": "hello"})
+	repo = cleanPath(repo)
+	store := isolationStore(t, repo)
+	legacy := filepath.Join(cleanPath(xdg.StateHome), "poolside", "worktrees", projectStorageName(repo), "original")
+	git(repo, "worktree", "add", "--detach", legacy, "HEAD")
+	_, err := store.UpsertProject(ctx, methods.ACPNavUpsertProjectParams{
+		Path: legacy, Name: "original", IsWorktree: true, ParentPath: &repo,
+	})
+	require.NoError(t, err)
+
+	created, err := store.CreateWorktree(ctx, repo, "feature")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(os.Getenv("HOME"), ".amber", "worktrees", filepath.Base(repo), "feature"), created.Path)
+	assert.Equal(t, legacy, projectByPath(t, store, legacy).Path)
+	assert.FileExists(t, filepath.Join(legacy, "tracked"))
+	require.NoError(t, store.RemoveWorktreeSafely(ctx, legacy))
+	assert.NoDirExists(t, legacy)
+	assert.FileExists(t, filepath.Join(created.Path, "tracked"))
+}
+
+func TestWorktreeStorageSeparatesSameNamedCheckouts(t *testing.T) {
+	setTestStateHome(t)
+	root := filepath.Join(os.Getenv("HOME"), ".amber", "worktrees")
+	for range 2 {
+		first, err := worktreeStorageDir("/one/repo")
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(root, "repo"), first)
+		second, err := worktreeStorageDir("/two/repo")
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(root, projectStorageName("/two/repo")), second)
+	}
+}
+
+func TestWorktreeStorageLeavesExistingFoldersAlone(t *testing.T) {
+	setTestStateHome(t)
+	root := filepath.Join(os.Getenv("HOME"), ".amber", "worktrees")
+	existing := filepath.Join(root, "repo")
+	require.NoError(t, os.MkdirAll(existing, 0o700))
+	dir, err := worktreeStorageDir("/projects/repo")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(root, projectStorageName("/projects/repo")), dir)
+	entries, err := os.ReadDir(existing)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
+
+func TestWorktreeStorageRequiresAbsoluteHome(t *testing.T) {
+	for _, home := range []string{"", "relative"} {
+		t.Setenv("HOME", home)
+		_, err := worktreeStorageDir("/projects/repo")
+		require.Error(t, err)
+	}
+}
+
 func TestProjectStorageNameIncludesProjectBaseAndStableHash(t *testing.T) {
 	require.Equal(t, "repo-816fc349d3fa", projectStorageName("/repo"))
 }
@@ -1746,4 +1808,54 @@ func BenchmarkOpenUpgrade(b *testing.B) {
 func (s *Store) archiveForTest(ctx context.Context, workspacePath, conversationID, agentServer, sessionID string) error {
 	_, _, err := s.archiveConversation(ctx, workspacePath, conversationID, agentServer, sessionID)
 	return err
+}
+
+func TestWorktreeStorageConcurrentClaimsUseSameDirectory(t *testing.T) {
+	setTestStateHome(t)
+	type result struct {
+		path string
+		err  error
+	}
+	results := make(chan result, 16)
+	var workers sync.WaitGroup
+	for range cap(results) {
+		workers.Go(func() { path, err := worktreeStorageDir("/projects/repo"); results <- result{path, err} })
+	}
+	workers.Wait()
+	close(results)
+	expected := filepath.Join(os.Getenv("HOME"), ".amber", "worktrees", "repo")
+	for result := range results {
+		require.NoError(t, result.err)
+		assert.Equal(t, expected, result.path)
+	}
+	entries, err := os.ReadDir(filepath.Dir(expected))
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "a concurrent claim must not allocate extra project directories")
+	assert.Equal(t, "repo", entries[0].Name())
+}
+
+func TestWorktreeStorageDoesNotAdoptSymlinkedProjectOrMarker(t *testing.T) {
+	for _, kind := range []string{"project", "marker"} {
+		t.Run(kind, func(t *testing.T) {
+			setTestStateHome(t)
+			root := filepath.Join(os.Getenv("HOME"), ".amber", "worktrees")
+			require.NoError(t, os.MkdirAll(root, 0o700))
+			external := t.TempDir()
+			saved := filepath.Join(external, "saved")
+			require.NoError(t, os.WriteFile(saved, []byte("/projects/repo"), 0o600))
+			project := filepath.Join(root, "repo")
+			if kind == "project" {
+				require.NoError(t, os.Symlink(external, project))
+			} else {
+				require.NoError(t, os.Mkdir(project, 0o700))
+				require.NoError(t, os.Symlink(saved, filepath.Join(project, ".amber-project")))
+			}
+			path, err := worktreeStorageDir("/projects/repo")
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Join(root, projectStorageName("/projects/repo")), path)
+			data, err := os.ReadFile(saved)
+			require.NoError(t, err)
+			assert.Equal(t, "/projects/repo", string(data))
+		})
+	}
 }

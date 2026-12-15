@@ -20,9 +20,9 @@ func Directory() string {
 	return configHome
 }
 
-// CamberDirectory retains the original config directory so existing installs keep their settings.
+// CamberDirectory returns Amber's config directory. Call Migrate before using it.
 func CamberDirectory() string {
-	return filepath.Join(Directory(), "poolside")
+	return filepath.Join(Directory(), "amber")
 }
 
 // CamberConfigFile returns OS abs to a config file in camber config directory
@@ -34,9 +34,55 @@ func CamberConfigFile(name string) string {
 // persist between application restarts but is not important enough to store in $XDG_DATA_HOME
 // (e.g. logs, history, recently used files).
 //
-// macOS: $HOME/Library/Application Support/poolside
+// macOS: $HOME/Library/Application Support/amber
 //
-// Linux: $HOME/.local/share/poolside
+// Linux: $HOME/.local/state/amber
 func StateDirectory() string {
-	return filepath.Join(xdg.StateHome, "poolside")
+	return filepath.Join(xdg.StateHome, "amber")
+}
+
+// CacheDirectory returns Amber's platform cache directory. PrepareStorage must
+// finish before consumers create files there.
+func CacheDirectory() (string, error) {
+	home, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, "amber"), nil
+}
+
+// StoragePathAliases describes only roots already migrated by Amber. Consumers
+// use it to update structural database paths without rewriting arbitrary user
+// paths or immutable conversation history. Separate legacy directories are not
+// aliases and must never be rewritten.
+func StoragePathAliases() map[string]string {
+	homes := []string{Directory(), xdg.StateHome}
+	if cache, err := os.UserCacheDir(); err == nil {
+		homes = append(homes, cache)
+	}
+	aliases := map[string]string{}
+	for _, home := range homes {
+		if home == "" {
+			continue
+		}
+		absolute, err := filepath.Abs(home)
+		if err != nil {
+			continue
+		}
+		parent, err := filepath.EvalSymlinks(absolute)
+		if err != nil {
+			continue
+		}
+		old := filepath.Join(parent, "poolside")
+		if target, err := os.Readlink(old); err != nil || target != "amber" {
+			continue
+		}
+		current, err := filepath.EvalSymlinks(filepath.Join(parent, "amber"))
+		if err == nil {
+			if info, err := os.Stat(current); err == nil && info.IsDir() {
+				aliases[old] = current
+			}
+		}
+	}
+	return aliases
 }

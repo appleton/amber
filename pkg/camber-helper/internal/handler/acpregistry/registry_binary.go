@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/appleton/camber/pkg/common/userconfig"
 )
 
 func BinaryTarget(goos, goarch string) (string, error) {
@@ -30,18 +32,21 @@ func BinaryTarget(goos, goarch string) (string, error) {
 
 // AgentsCacheDir returns the root directory holding downloaded ACP agent
 // binaries and their cached registry configs. CAMBER_ACP_AGENTS_DIR overrides
-// the default (os.UserCacheDir()/camber/acp-agents); pointing it at an empty
+// the default (os.UserCacheDir()/amber/acp-agents); pointing it at an empty
 // directory simulates a machine that has not yet downloaded an agent binary,
 // which is useful for exercising the install/download flow and its failures.
 func AgentsCacheDir() (string, error) {
 	if dir := os.Getenv("CAMBER_ACP_AGENTS_DIR"); dir != "" {
 		return dir, nil
 	}
-	cacheDir, err := os.UserCacheDir()
+	if err := userconfig.PrepareCache(); err != nil {
+		return "", err
+	}
+	cacheDir, err := userconfig.CacheDirectory()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(cacheDir, "poolside", "acp-agents"), nil
+	return filepath.Join(cacheDir, "acp-agents"), nil
 }
 
 func BinaryInstallRoot(serverName, archive, checksum string) (string, error) {

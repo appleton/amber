@@ -50,10 +50,12 @@ func TestBinaryInstallRootIncludesChecksum(t *testing.T) {
 
 func TestAgentsCacheDirDefaultsToUserCache(t *testing.T) {
 	t.Setenv("CAMBER_ACP_AGENTS_DIR", "")
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
 
 	dir, err := AgentsCacheDir()
 	require.NoError(t, err)
 	assert.Equal(t, "acp-agents", filepath.Base(dir))
-	assert.Equal(t, "poolside", filepath.Base(filepath.Dir(dir)))
+	assert.Equal(t, "amber", filepath.Base(filepath.Dir(dir)))
 }

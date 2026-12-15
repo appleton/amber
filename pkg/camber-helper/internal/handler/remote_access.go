@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/tliron/glsp"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/filesystem"
@@ -13,15 +14,15 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
-// setupRemoteAccess constructs the remote access server and registers its
-// control methods. These methods are callable only by the primary client
-// (desktop settings UI); the remote deny list blocks them for paired devices.
-func setupRemoteAccess(h *CamberHandler, dataHome string) {
+// initializeRemoteAccess opens pairing state after storage roots are prepared.
+// Method registration remains in setupRemoteAccess for schema discovery.
+func (h *CamberHandler) initializeRemoteAccess() error {
+	dataHome := h.remoteAccessDataHome
 	statePath := os.Getenv("CAMBER_REMOTE_ACCESS_STATE")
 	if statePath == "" {
 		cacheDir, err := filesystem.CamberCacheDir()
 		if err != nil {
-			slog.Error("remoteaccess: no cache dir, remote access unavailable", "error", err)
+			return pkgerrors.Wrap(err, "prepare remote access storage")
 		} else {
 			statePath = filepath.Join(cacheDir, "remote-access.json")
 		}
@@ -44,6 +45,11 @@ func setupRemoteAccess(h *CamberHandler, dataHome string) {
 			h.cleanupFns = append(h.cleanupFns, srv.Close)
 		}
 	}
+	return nil
+}
+
+func setupRemoteAccess(h *CamberHandler, dataHome string) {
+	h.remoteAccessDataHome = dataHome
 
 	registerExtensionMethod(h, JSONRPCOperation{
 		Method:      methods.RemoteAccessStatusParams{}.MethodName(),

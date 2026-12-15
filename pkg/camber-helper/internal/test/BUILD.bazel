@@ -8,6 +8,7 @@ go_test(
     ],
     data = glob(["testdata/**"]),
     deps = [
+        "@com_github_adrg_xdg//:xdg",
         "//pkg/camber-helper/gopls/pkg/protocol",
         "//pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2",
         "//pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2/servertest",

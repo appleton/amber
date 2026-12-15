@@ -262,8 +262,11 @@ jobs:
           node --test ui/packages/camberqa/scripts/owned-parity/cases/suite.test.mjs
           export CAMBER_HELPER_BIN="$RUNNER_TEMP/amber-helper"
           go build -tags=fts5 -o "$CAMBER_HELPER_BIN" ./cmd/amber-helper
-          go test -tags=fts5,integration -count=1 ./pkg/camber-helper/internal/handler/... ./pkg/camber-cli -run '^Test(Owned|DesktopUpgrade|InitializeAlwaysElectsConversationWriter|PairedRejectsIncompatibleConversationVersion|Standalone(V1Exchange|RejectsExplicitDesktopSource)|AttachEndToEnd)'
-          go test -tags=fts5 -count=1 -v ./pkg/camber-helper/internal/handler/ownedwriter ./pkg/camber-cli/testdata/owned-agent
+          go test -tags=fts5,integration -count=1 ./pkg/camber-helper/internal/handler/... ./pkg/camber-cli -run '^Test(Owned|DaemonPairedConversation|DesktopUpgrade|Storage|LegacyModelMetadata|ServePreparesStorage|Initialize(ConfigDirectoryUpgrades|MigratesDefaultPairingStateBeforeRead|StopsBeforeSeedingWhenConfigMigrationFails|AlwaysElectsConversationWriter)|PairedRejectsIncompatibleConversationVersion|Standalone(V1Exchange|RejectsExplicitDesktopSource)|AttachEndToEnd)'
+          go test -tags=fts5 -count=1 ./pkg/camber-helper/internal/handler/acpnav -run '^Test(NewWorktreeAlongsideLegacyWorktree|WorktreeStorage|PrepareWorktree|CreateWorktree|WorktreeBranchCustomPrefix)'
+          go test -tags=fts5 -count=1 -v ./pkg/common/userconfig ./pkg/common/secrets ./pkg/camber-helper/internal/handler/ownedwriter ./pkg/camber-cli/testdata/owned-agent
+          swiftc cmd/amber-mlx-sidecar/Sources/CamberMLXSidecar/Catalog.swift cmd/amber-mlx-sidecar/Tests/ModelMetadataCompatibility/main.swift -o "$RUNNER_TEMP/amber-model-metadata-tests"
+          "$RUNNER_TEMP/amber-model-metadata-tests"
 
   linux-tests:
     runs-on: ${{ matrix.runner }}

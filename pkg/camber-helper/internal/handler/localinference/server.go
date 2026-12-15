@@ -64,8 +64,10 @@ const (
 	huggingFaceMetadataFailureCacheTTL = 5 * time.Minute
 	huggingFaceMetadataConcurrency     = 4
 	downloadProgressInterval           = 250 * time.Millisecond
-	downloadMarkerFilename             = ".poolside-download-in-progress"
-	installedManifestFilename          = ".poolside-local-model.json"
+	downloadMarkerFilename             = ".amber-download-in-progress"
+	legacyDownloadMarkerFilename       = ".poolside-download-in-progress"
+	installedManifestFilename          = ".amber-local-model.json"
+	legacyInstalledManifestFilename    = ".poolside-local-model.json"
 	partFileSuffix                     = ".part"
 	partETagSuffix                     = ".part.etag"
 	directorySizeCacheTTL              = 10 * time.Second

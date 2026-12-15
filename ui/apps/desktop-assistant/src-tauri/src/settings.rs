@@ -12,9 +12,9 @@ use crate::app_icon::AppIconVariant;
 #[cfg(test)]
 use crate::desktop_openers::default_file_opener;
 use crate::desktop_openers::{
-    cached_detected_openers_or_default, default_file_opener_id, detected_openers,
-    in_app_file_opener_id, open_directory_with_opener, open_file_with_selected_opener,
-    refresh_detected_openers, DesktopFileOpener, DetectedOpeners,
+    cached_detected_openers_or_default, canonical_file_opener_id, compatible_file_opener_id,
+    default_file_opener_id, detected_openers, in_app_file_opener_id, open_directory_with_opener,
+    open_file_with_selected_opener, refresh_detected_openers, DesktopFileOpener, DetectedOpeners,
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use semver::Version;
@@ -607,13 +607,14 @@ pub async fn open_file(
     match validate_existing_open_path(&path)? {
         ExistingOpenPath::File(path) => {
             let resolved_file_opener_id = resolve_file_opener_id_cached(&app_handle).await;
-            let file_opener_id = if resolved_file_opener_id == in_app_file_opener_id() {
-                resolved_file_opener_id
-            } else if should_open_with_default_app(&path) {
-                default_file_opener_id()
-            } else {
-                resolved_file_opener_id
-            };
+            let file_opener_id =
+                if canonical_file_opener_id(&resolved_file_opener_id) == in_app_file_opener_id() {
+                    resolved_file_opener_id
+                } else if should_open_with_default_app(&path) {
+                    default_file_opener_id()
+                } else {
+                    resolved_file_opener_id
+                };
             open_file_path_with_opener(&app_handle, &file_opener_id, &path, line, column)
         }
         ExistingOpenPath::Directory(path) => {
@@ -629,7 +630,7 @@ pub fn open_assistant_config_with_opener(
 ) -> Result<(), String> {
     let path = assistant_config_path()?;
     ensure_assistant_config_file(&path)?;
-    let opener_id = if opener_id == in_app_file_opener_id() {
+    let opener_id = if canonical_file_opener_id(&opener_id) == in_app_file_opener_id() {
         default_file_opener_id()
     } else {
         opener_id
@@ -650,7 +651,7 @@ pub fn open_path_with_opener(
             open_file_path_with_opener(&app_handle, &opener_id, &path, line, column)
         }
         ExistingOpenPath::Directory(path) => {
-            let opener_id = if opener_id == in_app_file_opener_id() {
+            let opener_id = if canonical_file_opener_id(&opener_id) == in_app_file_opener_id() {
                 default_file_opener_id()
             } else {
                 opener_id
@@ -668,8 +669,8 @@ fn assistant_config_path() -> Result<PathBuf, String> {
     }
 
     let config_home = default_config_home()?;
-    Ok(config_home
-        .join("poolside")
+    Ok(crate::config_directory::prepare(&config_home)
+        .map_err(|err| format!("Unable to prepare config directory: {err}"))?
         .join(ASSISTANT_CONFIG_FILE_NAME))
 }
 
@@ -718,7 +719,7 @@ fn open_file_path_with_opener(
     line: Option<u32>,
     column: Option<u32>,
 ) -> Result<(), String> {
-    if opener_id == in_app_file_opener_id() {
+    if canonical_file_opener_id(&opener_id) == in_app_file_opener_id() {
         crate::main_events::send(
             app_handle,
             OPEN_FILE_TAB_EVENT,
@@ -1682,6 +1683,7 @@ async fn file_opener_from_db(app_handle: &AppHandle) -> Result<Option<String>, (
                 .unwrap_or_default()
                 .trim()
                 .to_string();
+            let id = canonical_file_opener_id(&id).to_string();
             Ok((!id.is_empty()).then_some(id))
         }
         Ok(Err(err)) => {
@@ -1706,7 +1708,7 @@ async fn persist_file_opener_in_db(
     let request = crate::helper::send_helper_request(
         app_handle,
         ACP_NAV_SET_FILE_OPENER_METHOD,
-        serde_json::json!({ "fileOpener": file_opener_id }),
+        serde_json::json!({ "fileOpener": compatible_file_opener_id(file_opener_id) }),
     );
     match tokio::time::timeout(FILE_OPENER_HELPER_TIMEOUT, request).await {
         Ok(result) => result.map(|_| ()).map_err(|err| err.to_string()),
@@ -1720,7 +1722,7 @@ fn legacy_file_opener_id(app_handle: &AppHandle) -> Option<String> {
     let path = settings_path(app_handle).ok()?;
     let contents = fs::read_to_string(path).ok()?;
     let value: serde_json::Value = serde_json::from_str(&contents).ok()?;
-    let id = value.get("fileOpenerId")?.as_str()?.trim().to_string();
+    let id = canonical_file_opener_id(value.get("fileOpenerId")?.as_str()?).to_string();
     if id.is_empty() {
         None
     } else {
@@ -1790,11 +1792,12 @@ fn file_opener_cache_path(app_handle: &AppHandle) -> Option<PathBuf> {
 
 fn read_cached_file_opener_id(app_handle: &AppHandle) -> Option<String> {
     let id = fs::read_to_string(file_opener_cache_path(app_handle)?).ok()?;
-    let id = id.trim().to_string();
+    let id = canonical_file_opener_id(&id).to_string();
     (!id.is_empty()).then_some(id)
 }
 
 fn write_cached_file_opener_id(app_handle: &AppHandle, id: &str) {
+    let id = compatible_file_opener_id(id);
     let Some(path) = file_opener_cache_path(app_handle) else {
         return;
     };
@@ -1904,7 +1907,7 @@ fn validate_file_opener_id(
     file_opener_id: &str,
     openers: &[DesktopFileOpener],
 ) -> Result<String, String> {
-    let normalized = file_opener_id.trim();
+    let normalized = canonical_file_opener_id(file_opener_id);
     if normalized.is_empty() {
         return Err("Please choose an application to open files".to_string());
     }
@@ -1930,6 +1933,7 @@ fn settings_response_with_openers(
     file_opener_id: String,
     openers: DetectedOpeners,
 ) -> DesktopSettingsResponse {
+    let file_opener_id = canonical_file_opener_id(&file_opener_id).to_string();
     let file_openers = openers.file_openers;
     let desktop_openers = openers.desktop_openers;
     let file_opener_id = if file_openers
@@ -3583,6 +3587,25 @@ mod tests {
     }
 
     #[test]
+    fn legacy_in_app_selection_remains_selected() {
+        use crate::desktop_openers::in_app_file_opener;
+        let openers = DetectedOpeners {
+            file_openers: vec![in_app_file_opener()],
+            desktop_openers: vec![default_file_opener()],
+        };
+        assert_eq!(
+            validate_file_opener_id("poolside", &openers.file_openers).unwrap(),
+            "amber"
+        );
+        let response = settings_response_with_openers(
+            DesktopSettings::default(),
+            "poolside".to_string(),
+            openers,
+        );
+        assert_eq!(response.file_opener_id, "amber");
+    }
+
+    #[test]
     fn response_preserves_file_only_in_app_opener_selection() {
         use crate::desktop_openers::in_app_file_opener;
         let in_app = in_app_file_opener();
@@ -3954,21 +3977,22 @@ mod tests {
             .lock()
             .unwrap_or_else(|err| err.into_inner());
         let _guard = ConfigEnvGuard::clear();
-
-        env::set_var("CAMBER_ASSISTANT_CONFIG_PATH", "/custom/assistant.json");
-        env::set_var("XDG_CONFIG_HOME", "/ignored");
-        assert_eq!(
-            assistant_config_path().unwrap(),
-            PathBuf::from("/custom/assistant.json")
+        let root = tempfile::tempdir().unwrap();
+        let custom = root.path().join("custom/assistant.json");
+        let config_home = root.path().join("config");
+        env::set_var("CAMBER_ASSISTANT_CONFIG_PATH", &custom);
+        env::set_var("XDG_CONFIG_HOME", &config_home);
+        assert_eq!(assistant_config_path().unwrap(), custom);
+        assert!(
+            !config_home.exists(),
+            "explicit override must not trigger migration"
         );
 
         // An empty override falls through to the regular resolution.
         env::set_var("CAMBER_ASSISTANT_CONFIG_PATH", "");
         assert_eq!(
             assistant_config_path().unwrap(),
-            PathBuf::from("/ignored")
-                .join("poolside")
-                .join(ASSISTANT_CONFIG_FILE_NAME)
+            config_home.join("amber").join(ASSISTANT_CONFIG_FILE_NAME)
         );
     }
 
@@ -3978,14 +4002,13 @@ mod tests {
             .lock()
             .unwrap_or_else(|err| err.into_inner());
         let _guard = ConfigEnvGuard::clear();
-
-        env::set_var("XDG_CONFIG_HOME", "/xdg-config");
-        env::set_var(home_env_var(), "/home/tester");
+        let root = tempfile::tempdir().unwrap();
+        let config_home = root.path().join("config");
+        env::set_var("XDG_CONFIG_HOME", &config_home);
+        env::set_var(home_env_var(), root.path().join("home"));
         assert_eq!(
             assistant_config_path().unwrap(),
-            PathBuf::from("/xdg-config")
-                .join("poolside")
-                .join(ASSISTANT_CONFIG_FILE_NAME)
+            config_home.join("amber").join(ASSISTANT_CONFIG_FILE_NAME)
         );
     }
 
@@ -3995,18 +4018,37 @@ mod tests {
             .lock()
             .unwrap_or_else(|err| err.into_inner());
         let _guard = ConfigEnvGuard::clear();
-
-        env::set_var(home_env_var(), "/home/tester");
+        let root = tempfile::tempdir().unwrap();
+        env::set_var(home_env_var(), root.path());
         assert_eq!(
             assistant_config_path().unwrap(),
-            PathBuf::from("/home/tester")
-                .join(".config")
-                .join("poolside")
+            root.path()
+                .join(".config/amber")
                 .join(ASSISTANT_CONFIG_FILE_NAME)
         );
-
         env::remove_var(home_env_var());
         assert!(assistant_config_path().is_err());
+    }
+
+    #[test]
+    fn assistant_config_opener_migrates_before_seeding() {
+        let _lock = CONFIG_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let _guard = ConfigEnvGuard::clear();
+        let root = tempfile::tempdir().unwrap();
+        env::set_var("XDG_CONFIG_HOME", root.path());
+        let legacy = root.path().join("poolside");
+        fs::create_dir(&legacy).unwrap();
+        let contents = r#"{"agent_servers":{"custom":{"command":"saved-agent"}}}"#;
+        fs::write(legacy.join(ASSISTANT_CONFIG_FILE_NAME), contents).unwrap();
+        let path = assistant_config_path().unwrap();
+        ensure_assistant_config_file(&path).unwrap();
+        assert_eq!(
+            path,
+            root.path().join("amber").join(ASSISTANT_CONFIG_FILE_NAME)
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), contents);
     }
 
     #[test]

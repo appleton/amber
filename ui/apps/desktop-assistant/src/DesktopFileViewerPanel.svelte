@@ -5,6 +5,7 @@
   import { MarkdownBlock } from "@camber/components/markdown";
   import {
     appState,
+    IN_APP_FILE_OPENER_ID,
     buildDesktopImageContextMenuItems,
     DESKTOP_GIT_CHANGED_EVENT,
     DESKTOP_OPEN_DIFF_TAB_EVENT,
@@ -687,7 +688,7 @@
   }
 
   function imageViewerOpenerId(): string {
-    return fileOpeners.find((opener) => opener.kind === "inApp")?.id ?? "poolside";
+    return fileOpeners.find((opener) => opener.kind === "inApp")?.id ?? IN_APP_FILE_OPENER_ID;
   }
 
   function jumpToLocation() {

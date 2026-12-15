@@ -1,4 +1,4 @@
-import { IN_APP_FILE_OPENER_ID } from "../sidebar/desktopConversationSearchFileOpen";
+import { isInAppFileOpenerId } from "../sidebar/desktopConversationSearchFileOpen";
 import type { DesktopContextMenuSpecItem } from "./desktopContextMenu";
 import type {
   DesktopFileTreeContextMenuAction,
@@ -162,7 +162,7 @@ function remoteFileMenu(
   return items.map((item) => {
     if (item.kind === "submenu") {
       const openers = item.items.filter(
-        (opener) => opener.kind === "action" && opener.openerId === IN_APP_FILE_OPENER_ID,
+        (opener) => opener.kind === "action" && isInAppFileOpenerId(opener.openerId),
       );
       return { ...item, items: openers, enabled: item.enabled && openers.length > 0 };
     }

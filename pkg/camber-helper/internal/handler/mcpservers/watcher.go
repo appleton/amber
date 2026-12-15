@@ -17,7 +17,7 @@ type storeStamp struct {
 // WatchStoreForExternalChanges polls the connectors file and invokes the
 // change notifier when another process writes it — a second helper instance
 // (e.g. a dev build running beside the installed app) shares
-// ~/.config/camber/connectors.json, and without this its edits never reach
+// ~/.config/amber/connectors.json, and without this its edits never reach
 // this instance's live sessions. In-process mutations refresh the fingerprint
 // while holding the same lock as the poller, so the poller stays quiet for our own
 // writes. Returns a stop function for the handler's cleanup list.

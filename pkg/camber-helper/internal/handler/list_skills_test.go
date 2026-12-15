@@ -45,15 +45,17 @@ func TestSkillRoots(t *testing.T) {
 		{dir: filepath.Join("/home/user", ".claude", "skills"), location: "user"},
 		{dir: filepath.Join("/home/user/.config", "poolside", "skills"), location: "user"},
 		{dir: filepath.Join("/home/user/.config", "camber", "skills"), location: "user"},
+		{dir: filepath.Join("/home/user/.config", "amber", "skills"), location: "user"},
 		{dir: filepath.Join("/ws", ".claude", "skills"), location: "workspace"},
 		{dir: filepath.Join("/ws", ".poolside", "skills"), location: "workspace"},
 		{dir: filepath.Join("/ws", ".camber", "skills"), location: "workspace"},
+		{dir: filepath.Join("/ws", ".amber", "skills"), location: "workspace"},
 	}, roots)
 }
 
 func TestSkillRootsSkipsEmptyDirectories(t *testing.T) {
 	roots := skillRoots("", "", []string{"/ws"})
-	require.Len(t, roots, 3)
+	require.Len(t, roots, 4)
 	for _, root := range roots {
 		assert.Equal(t, "workspace", root.location)
 	}

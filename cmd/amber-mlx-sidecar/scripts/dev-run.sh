@@ -6,7 +6,7 @@ package_dir="$(cd "$script_dir/.." && pwd)"
 host="${CAMBER_MLX_SIDECAR_HOST:-127.0.0.1}"
 port="${CAMBER_MLX_SIDECAR_PORT:-48888}"
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
-models_dir="${CAMBER_LOCAL_INFERENCE_MODELS_DIR:-${OSU_MODELS_DIR:-$config_home/camber/models}}"
+models_dir="${CAMBER_LOCAL_INFERENCE_MODELS_DIR:-${OSU_MODELS_DIR:-$config_home/amber/models}}"
 default_model="${CAMBER_LOCAL_INFERENCE_MODEL:-poolside/Laguna-XS-2.1-NVFP4-mlx}"
 api_key="${CAMBER_MLX_SIDECAR_API_KEY:-local-dev}"
 

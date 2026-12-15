@@ -13,7 +13,7 @@ const localMethods =
     /\s+/,
   );
 const unavailable =
-  `handleHostRequest handleHelperRequest handleHelperNotifications setFileIconDefinitionResolver getCodeSymbols getPromptContext getContext
+  `systemSymbolDataUri handleHostRequest handleHelperRequest handleHelperNotifications setFileIconDefinitionResolver getCodeSymbols getPromptContext getContext
  revealPathInFinder getUrlContents openTerminal openAssistantConfigWithOpener fileIconDataUri writeFileUrlToPasteboard updateHelperConfig closeAcpChat`.split(
     /\s+/,
   );
@@ -147,6 +147,16 @@ describe("remote window routing", () => {
       host.handleHostRequest("listDirectorySubtree", ["/repo", "private/"]),
     ).rejects.toThrow("permission denied");
   });
+  it.each(["amber", "poolside"])(
+    "accepts the %s in-app opener for server paths",
+    async (openerId) => {
+      const open = vi.fn();
+      window.addEventListener("camber:desktop-open-file-tab", open, { once: true });
+      await host.handleHostRequest("openPathWithOpener", ["/server/file", openerId]);
+      expect(open).toHaveBeenCalledOnce();
+      expect(localCall).not.toHaveBeenCalled();
+    },
+  );
   it("rejects native application openers for server paths", async () => {
     await expect(
       host.handleHostRequest("openPathWithOpener", ["/server/file", "default"]),

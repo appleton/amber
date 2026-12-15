@@ -326,6 +326,7 @@ func TestWorktreeBranchCustomPrefix(t *testing.T) {
 	require.NoError(t, err)
 	created, err := store.CreateWorktree(ctx, repo, prepared.Name)
 	require.NoError(t, err)
+	assert.Equal(t, prepared.Path, created.Path)
 	assert.Equal(t, "andy/"+prepared.Name, currentBranch(t, created.Path))
 }
 
