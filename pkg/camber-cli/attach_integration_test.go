@@ -277,11 +277,13 @@ func (h *attachHarness) seedCommand(ctx context.Context, seed string) *exec.Cmd 
 		"--seed", seed, "--agent", "owned-fixture", "--workspace", h.root)
 	cmd.Dir = h.root
 	cmd.Env = []string{
+		"HOME=" + h.root,
 		"PATH=" + os.Getenv("PATH"),
 		"CAMBER_SERVE_TOKEN=" + h.token,
 		"CAMBER_ASSISTANT_CONFIG_PATH=" + filepath.Join(h.root, "assistant.json"),
 		"XDG_CONFIG_HOME=" + h.root,
 		"XDG_CACHE_HOME=" + h.root,
+		"XDG_STATE_HOME=" + filepath.Join(h.root, "xdg-state"),
 	}
 	return cmd
 }
