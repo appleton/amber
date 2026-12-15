@@ -5,26 +5,29 @@ import SessionEventsRendererHarness from "./SessionEventsRenderer.test.svelte";
 import type { GroupedItem } from "./SessionEventsState.svelte";
 
 describe("SessionEventsRenderer", () => {
-  it("advances the compact fold and its three visible tools in one render", async () => {
+  it("advances the compact fold and its three activity rows in one render", async () => {
     const transcript = new TurnMaterializer();
     transcript.startTurn();
     const { container, rerender } = render(SessionEventsRendererHarness, {
       props: { events: [], toolActivity: "compact", isPrompting: true },
     });
     const snapshot = () => ({
-      tools: screen.queryAllByText(/^inspect-\d+$/).map((node) => node.textContent),
+      rows: screen
+        .queryAllByText(/^(inspect-\d+|Guardian Review|Thinking)$/)
+        .map((node) => node.textContent),
       fold: screen.queryByText(/^Ran \d+ commands?$/)?.textContent,
     });
     const renders: ReturnType<typeof snapshot>[] = [];
     const observer = new MutationObserver(() => renders.push(snapshot()));
     observer.observe(container, { childList: true, subtree: true, characterData: true });
     const titles: string[] = [];
-    async function publish() {
+    async function publish(activity?: "Guardian Review" | "Thinking") {
       renders.length = 0;
       await rerender({ events: [...transcript.events] });
-      const folded = Math.max(0, titles.length - 3);
+      const rows = activity ? [...titles, activity] : titles;
+      const folded = Math.max(0, rows.length - 3);
       const expected = {
-        tools: titles.slice(-3),
+        rows: rows.slice(-3),
         fold: folded ? `Ran ${folded} command${folded === 1 ? "" : "s"}` : undefined,
       };
       for (const state of [...renders, snapshot()]) expect(state).toEqual(expected);
@@ -48,10 +51,24 @@ describe("SessionEventsRenderer", () => {
         });
         await publish();
         transcript.apply({
+          sessionUpdate: "tool_call",
+          toolCallId: `guardian_assessment:${i}`,
+          title: "Guardian Review",
+          kind: "think",
+          status: "in_progress",
+        });
+        await publish("Guardian Review");
+        transcript.apply({
+          sessionUpdate: "tool_call_update",
+          toolCallId: `guardian_assessment:${i}`,
+          status: "completed",
+        });
+        await publish("Guardian Review");
+        transcript.apply({
           sessionUpdate: "agent_thought_chunk",
           content: { type: "text", text: "Choosing the next file" },
         });
-        await publish();
+        await publish("Thinking");
       }
     } finally {
       observer.disconnect();
