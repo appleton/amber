@@ -801,6 +801,42 @@
     presentedConversation = null;
   });
   const openingSession = $derived(acp.getSessionByConversationId(activeConversationId));
+  // The virtual window can show an earlier turn. Identify the prompt by
+  // timeline key and keep it through steers and completion.
+  const promptKey = $derived.by(() => {
+    // Keep the previous anchor until a remote turn publishes its first row.
+    // The first draft's turn boundary comes just after its initial bubble.
+    const start = openingSession?.activeTurnStartIndex;
+    if (
+      start != null &&
+      start > 1 &&
+      start < chatSession.events.length &&
+      chatSession.events.findLastIndex(
+        (event) => event.eventKind === "user_message" && !event.steer,
+      ) < start
+    )
+      return;
+    return transcript.items.findLast(
+      (item) =>
+        item.kind === "event" && item.event.eventKind === "user_message" && !item.event.steer,
+    )?.id;
+  });
+
+  $effect(() => {
+    const content = transcriptContent;
+    const manager = scrollManager;
+    const key = promptKey;
+    if (!content || !manager || !key || !renderer) return;
+    return manager.trackPrompt(
+      content,
+      key,
+      untrack(() => ({
+        live: isTurnActive || chatSession.isSending,
+        animate: chatSession.isSending && !isTurnActive,
+      })),
+    );
+  });
+
   const preparingTranscript = $derived(
     isDesktop &&
       activeConversationId &&
@@ -1825,7 +1861,8 @@
               data-view-id={chatSession.conversationId}
               class={[
                 "relative mx-auto flex w-full flex-col gap-2.5",
-                !scrollDetached &&
+                !promptKey &&
+                  !scrollDetached &&
                   acp.getSessionByConversationId(activeConversationId)?.fillingInitialWindow &&
                   "min-h-full justify-end",
                 isMobile ? "px-3 py-4" : "px-4 py-10",
