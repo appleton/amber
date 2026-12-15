@@ -38,7 +38,6 @@
   // not pin the live fold boundary the way standalone expands do.
   markInsideToolCallGroup();
 
-  let tools = $derived(events.filter((item) => item.event.eventKind === "tool_call"));
   let summaryLabel = $derived(
     live ? summarizeLiveToolGroup(events) : summarizeToolGroup(events, turn),
   );
@@ -72,7 +71,7 @@
   </Boundary>
 {/snippet}
 
-{#if tools.length > 0}
+{#if events.length > 0}
   <TranscriptFold label={summaryLabel} showRule={rule}>
     {#each events as item (item.index)}
       {@render renderItem(item)}

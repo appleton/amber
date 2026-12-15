@@ -3,6 +3,8 @@ import type { TurnMetadata } from "../TurnMaterializer";
 import type { SessionEvent, ToolCall } from "../types";
 import { isToolFinished } from "./shared/toolStatus";
 
+const COMPACT_ACTIVITY_ROWS = 3;
+
 export type SessionEventGroupItem = { event: SessionEvent; index: number };
 
 /**
@@ -553,7 +555,11 @@ export class SessionEventsState {
     const trailingActivity =
       lastToolIndex === undefined ? seenVisible : visibleAfter[lastToolIndex - start];
     const keepTools =
-      mode === "compact" ? Math.max(0, 3 - trailingThoughts) : trailingActivity ? 1 : 2;
+      mode === "compact"
+        ? Math.max(0, COMPACT_ACTIVITY_ROWS - trailingThoughts)
+        : trailingActivity
+          ? 1
+          : 2;
     const foldBoundary = keepTools === 0 ? events.length : (toolIndices.at(-keepTools) ?? -1);
     return {
       foldBoundary: this.clampFoldBoundaryToPinned(events, toolIndices, foldBoundary),
@@ -678,45 +684,48 @@ export class SessionEventsState {
     start: number,
     end: number,
   ): void {
+    const foldedTools = new Set<number>();
+    let firstToolIndex: number | undefined;
     let lastToolIndex = -1;
+    let hasPinnedTool = false;
+    let visibleTools = 0;
+    let thoughts = 0;
     for (let i = start; i <= end; i++) {
+      if (this.findTurnForIndex(i)) continue;
       const event = events[i];
-      // Earlier turns keep their own rendering (a summary, or expanded when
-      // interrupted); only the live turn folds here.
-      if (event.eventKind !== "tool_call" || this.findTurnForIndex(i)) continue;
+      if (event.eventKind === "agent_thought") thoughts++;
+      if (event.eventKind !== "tool_call") continue;
+      firstToolIndex ??= i;
       lastToolIndex = i;
+      if (this.expansion.pinnedToolCallIds.has(event.toolCallId)) hasPinnedTool = true;
+      if (this.foldsBehindTail(event, i, liveTail)) foldedTools.add(i);
+      else visibleTools++;
     }
-    if (lastToolIndex === -1) return;
+
+    // Before any tool folds, interleaved thoughts can already overflow the
+    // three rows. Keep the newest ones that fit and make the rest expandable.
+    // Explicitly pinned tools may stretch the tail while the user reads.
+    const overflow = hasPinnedTool ? 0 : thoughts + visibleTools - COMPACT_ACTIVITY_ROWS;
+    if (!foldedTools.size && overflow <= 0) return;
+
     const items: SessionEventGroupItem[] = [];
-    const indices = new Set<number>();
+    let thoughtNumber = 0;
     for (let i = start; i <= end; i++) {
       if (this.findTurnForIndex(i)) continue;
       const event = events[i];
-      if (event.eventKind !== "tool_call" || !this.foldsBehindTail(event, i, liveTail)) continue;
-      items.push({ event, index: i });
-      indices.add(i);
-    }
-    // Unlike other groups, even a single folded tool renders as the line:
-    // the stable tail matters more than the group-size nicety.
-    if (items.length === 0) return;
-    // The group id anchors on the first folded tool so it survives messages
-    // joining the fold below.
-    const idIndex = items[0].index;
-    // Interim narration and reasoning fold too — matching how the end-of-turn
-    // summary absorbs them — as soon as any tool call follows them, kept or
-    // folded. Only trailing activity after every tool stays out: it is the
-    // current thought or streaming/final reply. Agents narrate and reason
-    // constantly between tools, which otherwise buries the summary line.
-    for (let i = start; i <= end; i++) {
-      const event = events[i];
-      if (i >= lastToolIndex) continue;
-      if (!SessionEventsState.isBufferable(event)) continue;
+      if (event.eventKind === "agent_thought") thoughtNumber++;
+      // A tool summary also absorbs interim narration and reasoning. Keep
+      // trailing replies and the current thought outside it.
+      const interim =
+        foldedTools.size > 0 && i < lastToolIndex && SessionEventsState.isBufferable(event);
+      const olderThought = event.eventKind === "agent_thought" && thoughtNumber <= overflow;
+      if (!foldedTools.has(i) && !interim && !olderThought) continue;
       if (isBlankAgentMessage(event)) continue;
-      if (this.findTurnForIndex(i)) continue;
       items.push({ event, index: i });
-      indices.add(i);
     }
-    items.sort((a, b) => a.index - b.index);
+    if (items.length === 0) return;
+    // Keep an open reasoning fold mounted when the first tool joins it.
+    const idIndex = firstToolIndex ?? items[0].index;
     const fold = {
       item: {
         id: `group-${this.rowId(idIndex)}`,
@@ -726,7 +735,7 @@ export class SessionEventsState {
       },
       pushed: false,
     };
-    for (const i of indices) folds.set(i, fold);
+    for (const { index } of items) folds.set(index, fold);
   }
 
   /**

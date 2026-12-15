@@ -1,10 +1,36 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 import { TurnMaterializer } from "../TurnMaterializer";
+import type { SessionEvent } from "../types";
 import SessionEventsRendererHarness from "./SessionEventsRenderer.test.svelte";
 import type { GroupedItem } from "./SessionEventsState.svelte";
 
 describe("SessionEventsRenderer", () => {
+  it("keeps earlier reasoning accessible when it overflows before any command folds", async () => {
+    const command = (index: number) => toolCallItem(index, `inspect-${index}`, "completed").event;
+    const events = [
+      command(0),
+      { eventKind: "agent_thought", messageId: "a", content: [{ type: "text", text: "First" }] },
+      command(2),
+      { eventKind: "agent_thought", messageId: "b", content: [{ type: "text", text: "Second" }] },
+      command(4),
+    ] satisfies SessionEvent[];
+    const { rerender } = render(SessionEventsRendererHarness, {
+      props: { events, toolActivity: "compact", isPrompting: true },
+    });
+
+    expect(screen.getAllByText(/^inspect-/)).toHaveLength(3);
+    expect(screen.queryByText("Thought")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "2 thoughts" }));
+    expect(await screen.findAllByText("Thought")).toHaveLength(2);
+
+    await rerender({ events: [...events, command(5)] });
+    expect(screen.getByRole("button", { name: "Ran 1 command" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
   it("advances the compact fold and its three activity rows in one render", async () => {
     const transcript = new TurnMaterializer();
     transcript.startTurn();

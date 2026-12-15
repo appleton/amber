@@ -81,6 +81,7 @@ export function summarizeLiveToolGroup(events: SessionEventGroupItem[]): string 
   // Compact mode may fold older calls while they are still in flight.
   // Only settled calls belong in the past-tense counts.
   const calls = toolCalls(events);
+  if (calls.length === 0) return countOf(events.length, "thought");
   const tools = calls.filter(isToolFinished);
   const active = calls.length - tools.length;
   const parts = LIVE_SUMMARY_KIND_ORDER.map((kind) => {
