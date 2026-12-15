@@ -27,6 +27,18 @@ async function list(
 
 export const projectWorkspaces: WorkspaceApi = {
   list,
+  async listFolders(hostId, root) {
+    const { entries } = await invoke<{
+      entries: { kind: string; path: string; relativePath: string }[];
+    }>("project_host_call", {
+      hostId,
+      method: "camber/workspaceFiles/list",
+      params: { root, path: ".", includeGitIgnored: true },
+    });
+    return entries
+      .filter((entry) => entry.kind === "directory")
+      .map((entry) => ({ path: entry.path, name: entry.relativePath }));
+  },
   worktreeStatuses(hostId, paths) {
     return invoke("project_host_call", {
       hostId,
@@ -67,6 +79,7 @@ export const projectWorkspaces: WorkspaceApi = {
       expectedCommit,
       destinationHostId,
       destinationProjectId,
+      checkoutPath,
       requestId,
     },
     onSourceChecked,
@@ -92,6 +105,7 @@ export const projectWorkspaces: WorkspaceApi = {
       sourceWorkspaceId: source.workspaceId,
       destinationHostId,
       destinationProjectId,
+      checkoutPath,
       expectedCommit,
       requestId,
     });

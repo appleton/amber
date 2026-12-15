@@ -1,7 +1,9 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { newConversationID } from "../../navTypes";
 import { isRecord } from "../../owned/wire";
+import { ACP_CHAT_WORKSPACE_PATH } from "../../workspaceScope";
 import type { FederatedWorkspaces } from "./FederatedWorkspaces.svelte";
+import { checkoutPath } from "./checkoutPath";
 import { LOCAL_WORKSPACE_HOST, type FederatedConversationTarget } from "./federatedProjects";
 
 export interface FirstPromptSubmission {
@@ -61,9 +63,10 @@ export function createFirstPromptRouter(
   const attempts = new Map<string, Attempt>();
   let sending = false;
   return async (
-    { hostId, workspace }: FederatedConversationTarget,
+    target: FederatedConversationTarget,
     submission: FirstPromptSubmission,
     federation: Pick<FederatedWorkspaces, "projects" | "catalogs"> & {
+      linkProjects?: FederatedWorkspaces["linkProjects"];
       api: Pick<FederatedWorkspaces["api"], "transfer" | "open" | "verifyAgent">;
     },
     submitLocal: (
@@ -75,9 +78,11 @@ export function createFirstPromptRouter(
   ) => {
     if (sending) throw new Error("This prompt is already being sent.");
     sending = true;
-    const crossHost = workspace.host.id !== hostId;
+    const { hostId, workspace } = target;
+    const destinationProjectId = target.chat ? undefined : target.destinationProjectId;
+    const crossHost = !!workspace && workspace.host.id !== hostId;
     const direction =
-      workspace.host.id === LOCAL_WORKSPACE_HOST
+      workspace?.host.id === LOCAL_WORKSPACE_HOST
         ? "push"
         : hostId === LOCAL_WORKSPACE_HOST
           ? "pull"
@@ -93,14 +98,23 @@ export function createFirstPromptRouter(
         if (!isOnline()) throw new Error("The selected host is offline.");
         afterAgentVerification?.();
       }
-      const { project, host } = workspace;
-      const key = JSON.stringify([hostId, workspace.key, project.workspaceId, project.projectId]);
+      const path =
+        target.workspace && crossHost && !destinationProjectId ? checkoutPath(target) : undefined;
+      const key = JSON.stringify([
+        hostId,
+        workspace?.key ?? ACP_CHAT_WORKSPACE_PATH,
+        workspace?.project.workspaceId,
+        workspace?.project.projectId,
+        path,
+        destinationProjectId,
+      ]);
       const attempt = attempts.get(key) ?? {
         conversationId: newConversationID(),
         requestId: crypto.randomUUID(),
       };
       attempts.set(key, attempt);
-      if (!attempt.path) {
+      if (workspace && !attempt.path) {
+        const { project, host } = workspace;
         const current = federation.projects
           .flatMap((group) => group.workspaces)
           .find(
@@ -121,6 +135,24 @@ export function createFirstPromptRouter(
           if (current.project.isWorktree || !project.workspaceId || !project.projectId) {
             throw new Error("Choose the main checkout to transfer this project.");
           }
+          const linked = destinationProjectId
+            ? federation.projects
+                .flatMap((group) => group.workspaces)
+                .find(
+                  (item) =>
+                    item.host.id === hostId &&
+                    item.project.projectId === destinationProjectId &&
+                    !item.project.isWorktree,
+                )
+            : undefined;
+          if (
+            destinationProjectId &&
+            (!linked ||
+              !linked.host.online ||
+              linked.project.busy ||
+              linked.project.deleteRequested)
+          )
+            throw new Error("The selected checkout is unavailable.");
           report("check");
           const imported = await federation.api.transfer(
             {
@@ -128,6 +160,7 @@ export function createFirstPromptRouter(
               sourcePath: project.path,
               sourceWorkspaceId: project.workspaceId,
               destinationHostId: hostId,
+              ...(destinationProjectId ? { destinationProjectId } : { checkoutPath: path }),
               requestId: attempt.requestId,
             },
             () => report("transfer"),
@@ -135,10 +168,11 @@ export function createFirstPromptRouter(
           if (!imported.workspacePath?.trim())
             throw new Error("The import returned no workspace path.");
           attempt.path = imported.workspacePath;
+          if (linked) federation.linkProjects?.(current, linked);
         }
       }
       if (crossHost) report("open");
-      const workspacePath = attempt.path ?? project.path;
+      const workspacePath = attempt.path ?? workspace?.project.path ?? ACP_CHAT_WORKSPACE_PATH;
       const firstPrompt = attempt.commandId
         ? { ...submission, commandId: attempt.commandId }
         : submission;

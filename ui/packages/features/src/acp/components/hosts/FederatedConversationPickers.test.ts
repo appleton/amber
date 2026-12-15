@@ -7,7 +7,11 @@ import type { ACPNavProject } from "../../navTypes";
 import { _resetFileIconDataUriCacheForTests } from "../chat/fileIconDataUri";
 import type { NativeMenuIcon } from "../chat/nativeMenuIcons";
 import Harness from "./FederatedConversationPickers.test.svelte";
-import type { FederatedConversationTarget, RemoteWorkspaceCatalog } from "./federatedProjects";
+import {
+  groupFederatedProjects,
+  type FederatedConversationTarget,
+  type RemoteWorkspaceCatalog,
+} from "./federatedProjects";
 import { FederatedWorkspaces } from "./FederatedWorkspaces.svelte";
 
 vi.mock("../chat/nativeMenuIcons", () => ({
@@ -15,6 +19,7 @@ vi.mock("../chat/nativeMenuIcons", () => ({
     if (typeof icon === "string") return { pngBase64: `glyph:${icon}` };
     if ("tile" in icon) return { pngBase64: `tile:${icon.tile}:${icon.background}` };
     if ("file" in icon) return { filePath: icon.file };
+    if ("folder" in icon) return { folder: true };
     return undefined;
   }),
 }));
@@ -200,7 +205,7 @@ it("chooses a destination checkout directly and keeps destination worktrees sele
 
   const menu = await openProjectMenu();
   expect(menu.queryByRole("menuitem", { name: "Inline" })).toBeNull();
-  expect(menu.queryByRole("menuitem", { name: "Chat" })).toBeNull();
+  expect(menu.getByRole("menuitem", { name: "Chat" })).toBeEnabled();
   expect(menu.queryByRole("menuitem", { name: "Add Project…" })).toBeNull();
   await fireEvent.click(menu.getByRole("menuitem", { name: "Catalog" }));
   expect(onPendingTarget).toHaveBeenLastCalledWith(
@@ -215,6 +220,32 @@ it("chooses a destination checkout directly and keeps destination worktrees sele
   expect(projectPicker()).toHaveTextContent("Inline");
   expect(onPendingTarget).toHaveBeenLastCalledWith(null);
   expect(onLocalProject).not.toHaveBeenCalled();
+});
+
+it("keeps Chat on the chosen host even when it has no projects", async () => {
+  const { onPendingTarget, onUnavailable, onLocalChat, rerender } = fixture([
+    catalog("remote", []),
+    catalog("other", []),
+  ]);
+  await chooseHost("remote");
+  await chooseProject("Chat");
+  expect(hostPicker()).toHaveTextContent("remote");
+  expect(projectPicker()).toHaveTextContent("Chat");
+  expect(onUnavailable).toHaveBeenLastCalledWith(false);
+  expect(onPendingTarget).toHaveBeenLastCalledWith({ hostId: "remote", chat: true });
+  expect(onLocalChat).not.toHaveBeenCalled();
+  await chooseHost("other");
+  expect(onPendingTarget).toHaveBeenLastCalledWith({ hostId: "other", chat: true });
+  await chooseHost("This Mac");
+  expect(onLocalChat).toHaveBeenCalledOnce();
+  expect(onPendingTarget).toHaveBeenLastCalledWith(null);
+  await rerender({ isChat: true });
+  await chooseHost("remote");
+  expect(onPendingTarget).toHaveBeenLastCalledWith({ hostId: "remote", chat: true });
+  await chooseProject("Amber");
+  expect(onPendingTarget).toHaveBeenLastCalledWith(
+    expect.objectContaining({ workspace: expect.objectContaining({ project: main }) }),
+  );
 });
 
 it("uses the local main checkout for a push and a deterministic online main checkout for a pull", async () => {
@@ -357,7 +388,7 @@ it("presents ordered local projects, indented worktrees, and remote-only project
         expect.objectContaining({ label: "Inline", indent: 1, checked: true }),
         expect.objectContaining({ label: "Between", icon: { filePath: between.path } }),
         expect.objectContaining({ label: "Other Amber", icon: { filePath: clone.path } }),
-        expect.objectContaining({ label: "Server", icon: { pngBase64: "glyph:folder" } }),
+        expect.objectContaining({ label: "Server", icon: { folder: true } }),
         { kind: "separator" },
         expect.objectContaining({
           label: "Add Project…",
@@ -367,6 +398,39 @@ it("presents ordered local projects, indented worktrees, and remote-only project
     }),
   ]);
   await waitFor(() => expect(sender).toHaveBeenCalledWith("fileIconDataUri", [clone.path]));
+});
+
+it("starts the remote menu with Chat and uses the system folder for remote roots", async () => {
+  const uri = "data:image/png;base64,abc";
+  const sender = vi.fn(async (method: string) => (method === "fileIconDataUri" ? uri : undefined));
+  initializeStatefulModule(sender);
+  const catalogs = [catalog("remote", [remoteMain, remoteTree])];
+  const workspace = groupFederatedProjects([], catalogs)[0].workspaces[0];
+  fixture(catalogs, {
+    localProjects: [],
+    operatingSystem: "darwin",
+    initialTarget: { hostId: "remote", workspace },
+  });
+
+  await waitFor(() => expect(projectPicker().querySelector("img")).toHaveAttribute("src", uri));
+  expect(sender).toHaveBeenCalledWith("fileIconDataUri", [null]);
+  await fireEvent.click(projectPicker());
+  await waitFor(() =>
+    expect(sender).toHaveBeenCalledWith("showDesktopContextMenu", [
+      expect.objectContaining({
+        items: [
+          expect.objectContaining({ label: "Chat", icon: { pngBase64: "glyph:chats" } }),
+          { kind: "separator", label: "Projects" },
+          expect.objectContaining({ label: "Amber", checked: true, icon: { folder: true } }),
+          expect.objectContaining({
+            label: "Catalog",
+            indent: 1,
+            icon: { pngBase64: "glyph:git-branch" },
+          }),
+        ],
+      }),
+    ]),
+  );
 });
 
 it("offers remote-only projects even when This Mac has no projects", async () => {

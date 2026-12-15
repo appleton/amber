@@ -504,12 +504,12 @@ export class DesktopHost {
     return false;
   }
 
-  async selectProjectFolder(): Promise<ProjectFolder | undefined> {
+  async selectProjectFolder(purpose?: "projects"): Promise<ProjectFolder | undefined> {
     if (!(await this.nativeFilePanelIsSafe())) return undefined;
     const selected = await open({
       directory: true,
       multiple: false,
-      title: "Add Project",
+      title: purpose === "projects" ? "Choose Projects Folder" : "Add Project",
     });
     if (typeof selected !== "string") return undefined;
 
@@ -726,7 +726,7 @@ export class DesktopHost {
     return await showDesktopSystemContextMenu(request);
   }
 
-  async fileIconDataUri(path: string): Promise<string | undefined> {
+  async fileIconDataUri(path: string | null): Promise<string | undefined> {
     return await fileIconDataUri(path);
   }
 
@@ -1185,7 +1185,7 @@ async function showDesktopSystemContextMenu(
  * `<img>`s stay sharp on retina displays. `undefined` off macOS or when the
  * icon cannot be encoded.
  */
-export async function fileIconDataUri(path: string): Promise<string | undefined> {
+export async function fileIconDataUri(path: string | null): Promise<string | undefined> {
   const base64 = await invoke<string | null>("file_icon_png", { path });
   return base64 ? `data:image/png;base64,${base64}` : undefined;
 }

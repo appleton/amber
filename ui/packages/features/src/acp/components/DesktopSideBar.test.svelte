@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { ComponentProps } from "svelte";
   import ACPContextDecorator from "../../../.storybook/ACPContextDecorator.svelte";
   import type { ACPNavConversation, ACPNavProject } from "../navTypes";
   import type { getACPConversationRepo } from "../features/ConversationRepository.svelte";
@@ -6,6 +7,7 @@
   import SidebarStoryHarness from "./SidebarStoryHarness.svelte";
 
   interface Props {
+    federation?: ComponentProps<typeof DesktopSideBar>["federation"];
     projects: ACPNavProject[];
     conversations: ACPNavConversation[];
     activeConversationId?: string | null;
@@ -17,6 +19,7 @@
   }
 
   let {
+    federation,
     projects,
     conversations,
     activeConversationId = null,
@@ -39,6 +42,7 @@
     {onConversationRepo}
   >
     <DesktopSideBar
+      {federation}
       {collapsed}
       currentView="chat"
       currentWorkspaceFolders={[]}

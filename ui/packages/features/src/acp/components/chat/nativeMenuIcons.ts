@@ -18,6 +18,7 @@ import { FALLBACK_NATIVE_MENU_THEME } from "./nativeMenuTheme";
  *   upscale for icons with wide transparent padding,
  * - `{ svg, color }` for raw SVG markup (components like EffortBarsIcon that
  *   are not in the icon set), honoring `currentColor`,
+ * - `{ folder: true }` for the system folder icon without a local path,
  * - `{ file }` for the OS's own icon for the file at this absolute path (e.g.
  *   the real macOS folder icon for a project directory): a pure passthrough
  *   for the native host to resolve via NSWorkspace — nothing rasterizes in
@@ -33,6 +34,7 @@ export type NativeMenuIcon =
   | { tile: IconName; background: string; symbolUrl?: string }
   | { image: string; scale?: number }
   | { svg: string; color?: string }
+  | { folder: true }
   | { file: string };
 
 /** Logical icon edge in CSS px; the canvas renders at devicePixelRatio scale. */
@@ -171,6 +173,7 @@ function cacheKey(icon: NativeMenuIcon, iconColor: string): string {
   if ("image" in icon) return `dpr:${dpr}:image:${icon.scale ?? 1}:${icon.image}`;
   if ("svg" in icon) return `dpr:${dpr}:svg:${icon.color ?? iconColor}:${icon.svg}`;
   // The OS resolves file icons at native resolution, so DPR never applies.
+  if ("folder" in icon) return "folder";
   if ("file" in icon) return `file:${icon.file}`;
   return `dpr:${dpr}:name:${icon.name}:${icon.color ?? iconColor}`;
 }
@@ -204,6 +207,7 @@ async function buildWireIcon(
       pngBase64: await rasterizeSvgMarkup(icon.svg, icon.color ?? iconColor),
     };
   }
+  if ("folder" in icon) return { folder: true };
   if ("file" in icon) {
     return { filePath: icon.file };
   }

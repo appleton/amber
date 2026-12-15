@@ -49,6 +49,51 @@ function setup(sourceHost: string, destination: string, isWorktree = false) {
 }
 
 describe("first submission routing", () => {
+  it("sends a project-free chat directly to the remote agent and reuses its ID on retry", async () => {
+    const { api, catalogs, local, progress } = setup("local", "remote");
+    const route = createFirstPromptRouter(progress);
+    const send = () =>
+      route({ hostId: "remote", chat: true }, prompt, { api, catalogs, projects: [] }, local);
+    api.open.mockRejectedValueOnce(new Error("Disconnected"));
+    await expect(send()).rejects.toThrow("Disconnected");
+    await send();
+    expect(api.verifyAgent).toHaveBeenCalledWith("remote", "codex");
+    expect(api.open).toHaveBeenCalledWith("remote", {
+      workspacePath: "CHAT",
+      conversationId: expect.stringMatching(/^conversation:/),
+      firstPrompt: prompt,
+    });
+    expect(api.open.mock.calls[1]).toEqual(api.open.mock.calls[0]);
+    expect(local).not.toHaveBeenCalled();
+    expect(api.transfer).not.toHaveBeenCalled();
+    expect(progress).not.toHaveBeenCalled();
+  });
+
+  it("links a selected registered clone after a successful transfer", async () => {
+    const { api, catalogs, local } = setup("local", "remote");
+    const dest = { ...project, projectId: "existing", path: "/other" };
+    catalogs[0].state!.projects = [dest];
+    const projects = groupFederatedProjects([project], catalogs);
+    const workspace = projects[0].workspaces[0];
+    const linkProjects = vi.fn();
+    const target = {
+      hostId: "remote",
+      workspace,
+      destinationProjectId: "existing",
+      checkoutPath: dest.path,
+    };
+    const route = createFirstPromptRouter();
+    api.transfer.mockRejectedValueOnce(new Error("interrupted"));
+    await expect(
+      route(target, prompt, { api, catalogs, projects, linkProjects }, local),
+    ).rejects.toThrow("interrupted");
+    expect(linkProjects).not.toHaveBeenCalled();
+    await route(target, prompt, { api, catalogs, projects, linkProjects }, local);
+    expect(api.transfer.mock.calls[1][0]).toMatchObject({ destinationProjectId: "existing" });
+    expect(api.transfer.mock.calls[1][0]).not.toHaveProperty("checkoutPath");
+    expect(linkProjects).toHaveBeenCalledWith(workspace, projects[1].workspaces[0]);
+  });
+
   it("opens an existing destination worktree with the composed payload", async () => {
     const f = setup("remote", "remote", true);
     await f.send();
@@ -91,6 +136,7 @@ describe("first submission routing", () => {
     await expect(f.send()).rejects.toThrow("agent unavailable");
     await f.send();
     expect(f.api.transfer).toHaveBeenCalledTimes(2);
+    expect(f.api.transfer.mock.calls[0][0].checkoutPath).toBe("~/projects/source");
     expect(f.api.transfer.mock.calls[0][0]).toEqual(f.api.transfer.mock.calls[1][0]);
     expect(dispatch.mock.calls[0]).toEqual(dispatch.mock.calls[1]);
     if (to === "local") {

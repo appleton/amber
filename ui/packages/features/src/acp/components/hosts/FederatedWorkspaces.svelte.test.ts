@@ -370,6 +370,12 @@ it("persists only the project and conversation fields needed by offline rows", a
         agentServer: "poolside",
         title: "Visible chat",
       },
+      {
+        id: "standalone",
+        workspacePath: "CHAT",
+        agentServer: "poolside",
+        title: "Visible chat",
+      },
     ],
   });
   expect(readWorkspaceCache().get("first")?.conversations[0]).toMatchObject({

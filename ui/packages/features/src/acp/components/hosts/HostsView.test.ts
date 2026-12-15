@@ -193,6 +193,23 @@ describe("HostsView", () => {
     expect(api.update).toHaveBeenCalledTimes(1);
   });
 
+  it("saves the projects folder for just this host on Done and discards edits on Cancel", async () => {
+    const api = fakeApi();
+    render(HostsView, { api });
+    const form = within(await showSettings());
+    const folder = form.getByLabelText("Projects folder");
+    expect(folder).toHaveValue("~/projects");
+    await fireEvent.input(folder, { target: { value: "/workspace" } });
+    await fireEvent.click(form.getByRole("button", { name: "Done" }));
+    const again = within(await showSettings());
+    expect(again.getByLabelText("Projects folder")).toHaveValue("/workspace");
+    await fireEvent.input(again.getByLabelText("Projects folder"), { target: { value: "~/src" } });
+    await fireEvent.click(again.getByRole("button", { name: "Cancel" }));
+    const restored = within(await showSettings());
+    expect(restored.getByLabelText("Projects folder")).toHaveValue("/workspace");
+    localStorage.removeItem("amber:projects-folder:" + saved.id);
+  });
+
   it("saves the name once typing pauses, trimmed", async () => {
     const api = fakeApi();
     render(HostsView, { api });

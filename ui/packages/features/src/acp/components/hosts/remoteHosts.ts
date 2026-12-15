@@ -124,6 +124,7 @@ export interface RemoteWorkspaceTransfer {
   destinationHostId: string;
   /** Existing linked project on the destination host to reuse during import. */
   destinationProjectId?: string;
+  checkoutPath?: string;
   requestId: string;
 }
 
@@ -141,6 +142,7 @@ export interface RemoteWorkspacesApi {
     hostId: string,
     options?: { requestKeychainAccess?: boolean },
   ): Promise<RemoteWorkspaceState>;
+  listFolders?(hostId: string, root: string): Promise<{ path: string; name: string }[]>;
   worktreeStatuses?(hostId: string, paths: string[]): Promise<GitHubWorktreeStatusesOutput>;
   prDetail?(hostId: string, path: string): Promise<GitHubPRDetailOutput>;
   prUrl?(hostId: string, path: string): Promise<GitHubPRUrlOutput>;

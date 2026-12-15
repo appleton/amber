@@ -1,4 +1,5 @@
 import {
+  ACP_CHAT_WORKSPACE_PATH,
   ACP_DEBUG_DUMP_LOADED_EVENT,
   DESKTOP_OPEN_CONVERSATION_SEARCH_EVENT,
   RejectedFirstPrompt,
@@ -905,34 +906,37 @@ export class DesktopRuntime {
     conversationId: string,
   ) => {
     const { acpRepo, acpProjectRepo, acpAgentServers } = this.#core;
-    if (!acpProjectRepo.projects.some(({ path }) => path === workspacePath)) {
+    const isChat = workspacePath === ACP_CHAT_WORKSPACE_PATH;
+    if (!isChat && !acpProjectRepo.projects.some(({ path }) => path === workspacePath)) {
       await acpProjectRepo.refresh();
     }
     const workspace = acpProjectRepo.projects.find(({ path }) => path === workspacePath);
-    if (!workspace || workspace.busy || workspace.deleteRequested)
+    if (!isChat && (!workspace || workspace.busy || workspace.deleteRequested))
       throw new Error("The destination workspace is unavailable.");
     if (acpAgentServers.state.status !== "success") await acpAgentServers.refresh();
     if (!acpRepo.agents.agentServerNames.includes(prompt.agentServer))
       throw new Error("The selected agent is unavailable on the destination host.");
 
-    const session = acpRepo.createSession(workspacePath, prompt.agentServer, conversationId);
-    if (session.agentServer !== prompt.agentServer || session.cwd !== workspacePath)
+    const cwd = isChat
+      ? await createACPChatWorkingDirectory(conversationId, this.#host.api.camberAcpNavCreateChat)
+      : workspacePath;
+    const session = isChat
+      ? acpRepo.createSession(cwd, prompt.agentServer, conversationId, { isChat: true })
+      : acpRepo.createSession(cwd, prompt.agentServer, conversationId);
+    if (
+      session.agentServer !== prompt.agentServer ||
+      session.cwd !== cwd ||
+      !!session.isChat !== isChat
+    )
       throw new Error("The destination conversation changed before submission.");
-    const accepted = await session.send(
-      prompt.text,
-      undefined,
-      undefined,
-      workspacePath,
-      prompt.content,
-      {
-        commandId: prompt.commandId ?? conversationId.replace(/^conversation:/, ""),
-        draftConfig: { selections: prompt.config, ...(prompt.mode && { modeId: prompt.mode }) },
-      },
-    );
+    const accepted = await session.send(prompt.text, undefined, undefined, cwd, prompt.content, {
+      commandId: prompt.commandId ?? conversationId.replace(/^conversation:/, ""),
+      draftConfig: { selections: prompt.config, ...(prompt.mode && { modeId: prompt.mode }) },
+    });
     if (!accepted)
       throw new Error(session.promptError?.error.message ?? "Could not submit the prompt.");
     this.openConversation(conversationId);
-    void this.#revealWorkspace(workspace.parentPath, workspace.path);
+    if (workspace) void this.#revealWorkspace(workspace.parentPath, workspace.path);
   };
 
   async openWorkspaceTarget({
@@ -948,7 +952,7 @@ export class DesktopRuntime {
     }
     const repo = this.#core.acpProjectRepo;
     const workspace = repo.projects.find(({ path }) => path === workspacePath);
-    if (!workspace) {
+    if (!workspace && !(conversationId && workspacePath === ACP_CHAT_WORKSPACE_PATH)) {
       throw new Error("The requested workspace is no longer registered on this host.");
     }
     if (conversationId) {
@@ -992,7 +996,7 @@ export class DesktopRuntime {
       this.expandSidebar();
     }
 
-    void this.#revealWorkspace(workspace.parentPath, workspace.path);
+    if (workspace) void this.#revealWorkspace(workspace.parentPath, workspace.path);
   }
 
   async #revealWorkspace(parentPath: string | undefined, workspacePath: string) {

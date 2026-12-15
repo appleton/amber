@@ -168,6 +168,30 @@ describe("host project transfers", () => {
     ]);
   });
 
+  it("sends the destination checkout to the native transfer and lists only folders for browsing", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({
+      entries: [
+        { path: "/src", relativePath: "src", kind: "directory" },
+        { path: "/file", kind: "file" },
+      ],
+    });
+    expect(await workspaces.listFolders!("remote", "/")).toEqual([{ path: "/src", name: "src" }]);
+    vi.mocked(invoke)
+      .mockResolvedValueOnce({ projects: [checkout] })
+      .mockResolvedValueOnce({ workspacePath: "/worktrees/new" });
+    await workspaces.transfer({
+      sourceHostId: "local",
+      destinationHostId: "remote",
+      checkoutPath: "/src/project",
+      sourcePath: checkout.path,
+      requestId,
+    });
+    expect(invoke).toHaveBeenLastCalledWith(
+      "transfer_git_workspace",
+      expect.objectContaining({ checkoutPath: "/src/project" }),
+    );
+  });
+
   it("uses a selected workspace ID even if another checkout has since taken its path", async () => {
     vi.mocked(invoke).mockResolvedValueOnce({ projects: [checkout] });
     await expect(

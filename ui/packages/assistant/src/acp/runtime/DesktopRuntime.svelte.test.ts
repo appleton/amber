@@ -50,6 +50,56 @@ describe("DesktopRuntime", () => {
     },
   );
 
+  it("sends a project-free first prompt from the remote helper's chat directory", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, isRemote: true } }));
+    const id = "conversation:chat-id";
+    const path = "/remote/chats/chat-id";
+    const jsonrpcCall = vi.fn().mockResolvedValue({ path });
+    initializeHelperApi({ jsonrpcCall, jsonrpcNotify: vi.fn() });
+    const core = createCore();
+    const runtime = new DesktopRuntime(core);
+    await runtime.openWorkspaceTarget({
+      workspacePath: "CHAT",
+      conversationId: id,
+      firstPrompt: { text: "hello", agentServer: "codex", content: [], config: {} },
+    });
+    expect(jsonrpcCall).toHaveBeenCalledWith("camber/acpNav/createChat", { sessionId: id });
+    expect(core.acpProjectRepo.refresh).not.toHaveBeenCalled();
+    expect(core.acpRepo.createSession).toHaveBeenCalledWith(path, "codex", id, { isChat: true });
+    expect(core.acpRepo.getSessionByConversationId(id)?.send).toHaveBeenCalledWith(
+      "hello",
+      undefined,
+      undefined,
+      path,
+      [],
+      expect.objectContaining({ commandId: "chat-id" }),
+    );
+    expect(core.activeConversationId).toBe(id);
+  });
+
+  it("reopens only a matching chat without a registered project", async () => {
+    const core = createCore();
+    const runtime = new DesktopRuntime(core);
+    const target = { workspacePath: "CHAT", conversationId: "conversation:chat-id" };
+    const chat = {
+      id: target.conversationId,
+      cwd: "/remote/chats/chat-id",
+      agentServer: "codex",
+      sessionId: null,
+    };
+    Object.assign(core.acpConversationRepo, { sessions: [{ ...chat, workspacePath: "/repo" }] });
+    await expect(runtime.openWorkspaceTarget(target)).rejects.toThrow(
+      "no longer in this workspace",
+    );
+    Object.assign(core.acpConversationRepo, { sessions: [{ ...chat, workspacePath: "CHAT" }] });
+    await runtime.openWorkspaceTarget(target);
+    expect(core.acpRepo.createSession).toHaveBeenCalledWith(chat.cwd, "codex", chat.id, {
+      isChat: true,
+      isPendingConversationPersisted: true,
+    });
+    expect(core.activeConversationId).toBe(chat.id);
+  });
+
   it("keeps remote chat operations in the chat directory even under a registered project", () => {
     appState.update((s) => ({ ...s, environment: { ...s.environment, isRemote: true } }));
     const core = createCore({ projects: [project("/home/service")] });

@@ -46,7 +46,14 @@ export interface HostedWorkspace {
   conversations: ACPNavConversation[];
 }
 
-export interface FederatedConversationTarget {
+export type FederatedConversationTarget =
+  | FederatedProjectTarget
+  | { hostId: string; chat: true; workspace?: never };
+
+export interface FederatedProjectTarget {
+  chat?: false;
+  checkoutPath?: string;
+  destinationProjectId?: string;
   hostId: string;
   workspace: HostedWorkspace;
 }

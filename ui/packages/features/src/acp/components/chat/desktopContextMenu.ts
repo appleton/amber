@@ -13,7 +13,7 @@ import { resolveNativeMenuTheme } from "./nativeMenuTheme";
  * call `showDesktopContextMenu` to pop it up.
  */
 
-/** Native menu item icon. Provide a file path or PNG bytes. */
+/** Native menu item icon. Provide a file path, generic folder or PNG bytes. */
 export interface DesktopContextMenuIcon {
   /**
    * Absolute filesystem path whose OS icon to show (the system's own icon
@@ -22,6 +22,7 @@ export interface DesktopContextMenuIcon {
    * precedence over the other fields.
    */
   filePath?: string;
+  folder?: boolean;
   /** Base64-encoded PNG, pre-rasterized in color by the webview. */
   pngBase64?: string;
 }
@@ -72,6 +73,8 @@ export type DesktopContextMenuSpecItem =
       kind: "separator";
       /** When present the separator renders as a section header. */
       label?: string;
+      /** Set to false for a section heading at the top of the menu. */
+      line?: boolean;
     }
   | {
       kind: "submenu";

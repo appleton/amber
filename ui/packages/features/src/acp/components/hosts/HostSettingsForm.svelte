@@ -3,6 +3,7 @@
   import { untrack } from "svelte";
   import { primaryPillButtonClass } from "../settings/pillButtonStyles";
   import ConfirmationDialog from "../ui/ConfirmationDialog.svelte";
+  import { projectsFolder, validFolder } from "./checkoutPath";
   import HostColorPicker from "./HostColorPicker.svelte";
   import HostIconPicker from "./HostIconPicker.svelte";
   import {
@@ -20,13 +21,15 @@
     /** `debounce` while the name is mid-typing; picker changes save immediately. */
     onEdit: (settings: RemoteHostSettings, options: { debounce: boolean }) => void;
     onDelete: () => Promise<void>;
-    onFinish: (settings: RemoteHostSettings) => void;
+    onFinish: (settings: RemoteHostSettings, folder?: string) => void;
   }
 
   let { host, error = "", finishing, onEdit, onDelete, onFinish }: Props = $props();
 
   // Autosaves update the host prop. Cancel restores this dialog’s opening values.
   const original = untrack(() => hostSettings(host));
+  let folder = $state(untrack(() => projectsFolder(host.id)));
+  const invalidFolder = $derived(!!folder.trim() && !validFolder(folder.trim()));
   let draft = $state({ ...original });
   let deleteConfirmOpen = $state(false);
   const nameMissing = $derived(draft.name.trim().length === 0);
@@ -71,6 +74,22 @@
   </div>
 
   <div class="flex flex-col gap-1.5">
+    <label for="{fieldId}-projects" class={labelClass}>Projects folder</label>
+    <input
+      id="{fieldId}-projects"
+      class="border-psx-border bg-psx-input-background text-psx-foreground-primary outline-hidden focus:border-psx-focus w-full rounded-[6px] border px-3 py-2 text-[13px]/[19px]"
+      disabled={finishing}
+      aria-invalid={invalidFolder}
+      bind:value={folder}
+      placeholder="~/projects"
+      spellcheck="false"
+      autocomplete="off"
+    />
+    {#if invalidFolder}<p role="alert" class="text-psx-error-foreground text-xs">
+        Enter an absolute path or a folder under ~/.
+      </p>{/if}
+  </div>
+  <div class="flex flex-col gap-1.5">
     <span class={labelClass}>Icon</span>
     <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
       <HostIconPicker
@@ -108,8 +127,8 @@
     <button
       type="button"
       class={[primaryPillButtonClass, "cursor-default"]}
-      disabled={nameMissing || finishing}
-      onclick={() => onFinish({ ...draft, name: draft.name.trim() })}
+      disabled={nameMissing || invalidFolder || finishing}
+      onclick={() => onFinish({ ...draft, name: draft.name.trim() }, folder)}
     >
       Done
     </button>

@@ -736,6 +736,62 @@ describe("AcpChatPane", () => {
     expect(sessionRepo.createSession).not.toHaveBeenCalled();
   });
 
+  it("previews and changes the checkout before starting a transfer", async () => {
+    const { props, api, federation } = federatedChatFixture();
+    api.listAgents.mockResolvedValue({ agents: [{ id: "codex", name: "Codex" }] });
+    api.transfer.mockResolvedValue({ workspacePath: "/worktrees/new" });
+    const workspace = federation.projects[0].workspaces[0];
+    federation.draftTargets.set(federation.unboundDraftId, { hostId: "other", workspace });
+    render(Harness, { props });
+    expect(await screen.findByText("~/projects/Remote project")).toBeVisible();
+    await fireEvent.click(screen.getByRole("button", { name: "Change…" }));
+    const input = screen.getByRole("textbox", { name: "Checkout path on Other Mac" });
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    await fireEvent.input(input, { target: { value: "~/../oops" } });
+    expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
+    await fireEvent.input(input, { target: { value: "~/src/my-project" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(await screen.findByText("~/src/my-project")).toBeVisible();
+    await fireEvent.click(screen.getByRole("button", { name: "Change…" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    const submit = screen.getByRole("button", { name: "Submit" });
+    await waitFor(() => expect(submit).toBeEnabled());
+    await fireEvent.click(submit);
+    await waitFor(() =>
+      expect(api.transfer).toHaveBeenCalledWith(
+        expect.objectContaining({ checkoutPath: "~/src/my-project", destinationHostId: "other" }),
+        expect.any(Function),
+      ),
+    );
+  });
+
+  it("sends Chat on a host without projects and shows the prompt inline during delivery", async () => {
+    const { props, api } = federatedChatFixture();
+    api.listAgents.mockResolvedValue({ agents: [{ id: "drift", name: "Drift" }] });
+    api.list.mockResolvedValue({ projects: [], conversations: [] });
+    let finish!: () => void;
+    api.open.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+    render(Harness, { props });
+    await fireEvent.click(screen.getByRole("button", { name: /^Host: / }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Other Mac" }));
+    await screen.findByRole("button", { name: "Agent" });
+    await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    await waitFor(() =>
+      expect(api.open).toHaveBeenCalledWith(
+        "other",
+        expect.objectContaining({
+          workspacePath: "CHAT",
+          firstPrompt: expect.objectContaining({ text: "hello", agentServer: "drift" }),
+        }),
+      ),
+    );
+    expect(screen.getByText("hello")).toBeVisible();
+    expect(screen.getByRole("status", { name: "Working..." })).toBeVisible();
+    expect(api.transfer).not.toHaveBeenCalled();
+    expect(props.workspaceComposer.submitLocal).not.toHaveBeenCalled();
+    finish();
+  });
+
   it("refreshes the host agent catalog after settings and restores the selected agent", async () => {
     const { props, api, federation } = federatedChatFixture();
     let finishRefresh!: (catalog: RemoteAgentCatalog) => void;
@@ -759,7 +815,10 @@ describe("AcpChatPane", () => {
     const agentPicker = await screen.findByRole("button", { name: "Agent" });
     expect(agentPicker).toHaveTextContent(/^Drift$/);
     expect(screen.queryByRole("button", { name: /Manage agents on/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /Change chat, project, or worktree/ }),
+    ).toHaveTextContent("Chat");
+    expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
     expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveAttribute(
       "contenteditable",
       "true",

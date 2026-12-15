@@ -65,7 +65,7 @@ func TestNativeGitTransfer(t *testing.T) {
 			toDst.CloseWithError(err)
 			sourceDone <- err
 		}()
-		out, err := dst.importGit(ctx, methods.ACPNavPrepareGitDestinationParams{RequestID: id, ProjectID: src.metadata.ProjectID, ProjectName: src.metadata.ProjectName, Commit: src.metadata.Commit}, gitTestStream{io.TeeReader(fromSrc, &total), toSrc})
+		out, err := dst.importGit(ctx, methods.ACPNavPrepareGitDestinationParams{CheckoutPath: "~/code/my-project", RequestID: id, ProjectID: src.metadata.ProjectID, ProjectName: src.metadata.ProjectName, Commit: src.metadata.Commit}, gitTestStream{io.TeeReader(fromSrc, &total), toSrc})
 		toSrc.CloseWithError(err)
 		fromSrc.Close()
 		require.NoError(t, err)
@@ -78,7 +78,7 @@ func TestNativeGitTransfer(t *testing.T) {
 		io.Reader
 		io.Writer
 	}{iotest.ErrReader(io.ErrUnexpectedEOF), io.Discard}
-	_, err = dest.importGit(ctx, methods.ACPNavPrepareGitDestinationParams{RequestID: id, ProjectID: project.ProjectID, ProjectName: src.metadata.ProjectName, Commit: first}, dropped)
+	_, err = dest.importGit(ctx, methods.ACPNavPrepareGitDestinationParams{CheckoutPath: "~/code/my-project", RequestID: id, ProjectID: project.ProjectID, ProjectName: src.metadata.ProjectName, Commit: first}, dropped)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	state, err := dest.List(ctx)
 	require.NoError(t, err)
@@ -86,6 +86,8 @@ func TestNativeGitTransfer(t *testing.T) {
 	imported, n := transfer(src, dest, id)
 	require.Greater(t, n, int64(len(payload)))
 	require.NotNil(t, imported.ParentPath)
+	assert.Equal(t, filepath.Join(os.Getenv("HOME"), "code", "my-project"), *imported.ParentPath)
+	assert.Equal(t, filepath.Join(os.Getenv("HOME"), ".amber", "worktrees", "my-project", imported.Name), imported.Path)
 	assert.Equal(t, first, gitOutput(t, imported.Path, "rev-parse", "HEAD"))
 	replay, err := source.gitSource(ctx, params)
 	require.NoError(t, err)

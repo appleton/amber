@@ -1,4 +1,5 @@
 import type { ACPNavConversation, ACPNavProject } from "../../navTypes";
+import { ACP_CHAT_WORKSPACE_PATH } from "../../workspaceScope";
 import type { RemoteWorkspaceCatalog } from "./federatedProjects";
 import type { RemoteWorkspaceState } from "./remoteHosts";
 
@@ -77,6 +78,7 @@ function cacheCatalog(state: RemoteWorkspaceState): CachedCatalog {
     }),
   );
   const visiblePaths = new Set(projects.map(({ path }) => path));
+  visiblePaths.add(ACP_CHAT_WORKSPACE_PATH);
   const conversations = state.conversations
     .filter(
       ({ active, archived, workspacePath }) =>

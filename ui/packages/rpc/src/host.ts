@@ -42,7 +42,7 @@ export interface Host {
    * changes view; mobile has none yet) — those never call it.
    */
   revealSourceControl(): void;
-  selectProjectFolder(): Promise<ProjectFolder | undefined>;
+  selectProjectFolder(purpose?: "projects"): Promise<ProjectFolder | undefined>;
   selectProjectIconFile(projectPath: string): Promise<{ name: string; data: string } | undefined>;
   /** Lists MCP servers configured in the host editor (VS Code mcp.json). Empty off VS Code. */
   listVSCodeMcpServers(): Promise<VSCodeMcpServer[]>;

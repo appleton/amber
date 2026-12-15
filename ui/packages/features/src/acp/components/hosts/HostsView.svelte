@@ -11,6 +11,7 @@
   import ConfirmationDialog from "../ui/ConfirmationDialog.svelte";
   import HostAppIcon from "./HostAppIcon.svelte";
   import HostDialog from "./HostDialog.svelte";
+  import { saveProjectsFolder } from "./checkoutPath";
   import HostSettingsForm from "./HostSettingsForm.svelte";
   import HostSetupWizard from "./HostSetupWizard.svelte";
   import {
@@ -135,7 +136,7 @@
     return queued;
   }
 
-  async function finishEditing(host: RemoteHost, settings: RemoteHostSettings) {
+  async function finishEditing(host: RemoteHost, settings: RemoteHostSettings, folder?: string) {
     if (finishing) return;
     finishing = true;
     try {
@@ -148,7 +149,10 @@
         editHost(host.id, settings);
       }
       await saveQueues.get(host.id);
-      if (!saveErrors[host.id]) editingHostId = undefined;
+      if (!saveErrors[host.id]) {
+        if (folder !== undefined) saveProjectsFolder(host.id, folder);
+        editingHostId = undefined;
+      }
     } finally {
       finishing = false;
     }
@@ -158,6 +162,7 @@
     cancelPendingSave(id);
     await saveQueues.get(id);
     await api.forget(id);
+    saveProjectsFolder(id, "");
     onProfilesChange?.(id);
     hosts = hosts.filter((host) => host.id !== id);
     if (editingHostId === id) editingHostId = undefined;
@@ -309,7 +314,7 @@
       {host}
       {finishing}
       error={saveErrors[host.id]}
-      onFinish={(settings) => finishEditing(host, settings)}
+      onFinish={(settings, folder) => finishEditing(host, settings, folder)}
       onEdit={(settings, { debounce }) => editHost(host.id, settings, { debounce })}
       onDelete={() => deleteHost(host.id)}
     />

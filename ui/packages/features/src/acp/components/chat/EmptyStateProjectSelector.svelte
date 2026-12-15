@@ -151,7 +151,7 @@
           { kind: "action", id: CHAT, label: "Chat", icon: "chats", checked: isChat },
         ] satisfies MenuSpecItem[])
       : []),
-    { kind: "separator", label: "Projects" },
+    { kind: "separator", label: "Projects", ...(!showChat && { line: false }) },
     // Each root project followed by its worktrees (`options` is already
     // flattened that way): the root shows the OS's own icon for the folder at
     // its path when local, and worktrees show the git-branch glyph.
@@ -160,7 +160,7 @@
         kind: "action",
         id,
         label,
-        icon: isWorktree ? "git-branch" : fileIconPath ? { file: fileIconPath } : "folder",
+        icon: isWorktree ? "git-branch" : fileIconPath ? { file: fileIconPath } : { folder: true },
         indent: depth > 0 ? depth : undefined,
         checked: !isChat && id === currentProject?.id,
       }),
@@ -188,7 +188,9 @@
   // glyph; the glyph also stays while the icon loads or when the host yields
   // nothing.
   const triggerIconPath = $derived(
-    nativeMenus && !isChat ? currentProject?.fileIconPath : undefined,
+    nativeMenus && !isChat && currentProject && !currentProject.isWorktree
+      ? (currentProject.fileIconPath ?? null)
+      : undefined,
   );
   let triggerIconDataUri = $state<string | undefined>();
   $effect(() => {

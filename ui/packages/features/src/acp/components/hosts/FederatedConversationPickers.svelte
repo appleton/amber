@@ -79,8 +79,20 @@
   const canUseWorkspace = $derived(workspace !== undefined && available(workspace));
   const local = $derived(hostId === LOCAL && (chat || direct));
   const localReady = $derived(chat ? isChat : !isChat && workspace?.project.path === cwd);
-  const target = $derived(
-    selected && (!local || !canUseWorkspace) ? { hostId, workspace: workspace ?? selected } : null,
+  const target = $derived<FederatedConversationTarget | null>(
+    chat && !local
+      ? { hostId, chat: true }
+      : selected && (!local || !canUseWorkspace)
+        ? {
+            ...(initialTarget?.workspace &&
+            initialTarget.hostId === hostId &&
+            sameWorkspace(initialTarget.workspace, workspace ?? selected)
+              ? initialTarget
+              : {}),
+            hostId,
+            workspace: workspace ?? selected,
+          }
+        : null,
   );
   const unavailable = $derived(
     !hostOnline || (!chat && !canUseWorkspace) || (local && !localReady),
@@ -101,9 +113,9 @@
       const key = nextTarget
         ? JSON.stringify([
             nextTarget.hostId,
-            nextTarget.workspace.key,
-            nextTarget.workspace.project.workspaceId,
-            nextTarget.workspace.project.projectId,
+            nextTarget.workspace?.key,
+            nextTarget.workspace?.project.workspaceId,
+            nextTarget.workspace?.project.projectId,
           ])
         : null;
       if (key !== lastTargetKey) {
@@ -201,6 +213,10 @@
   }
 
   function chooseHost(destination: string) {
+    if (chat) {
+      select({ hostId: destination, chat: true });
+      return;
+    }
     const currentLocal = destination === LOCAL && group && groupFor(draftWorkspace) === group;
     const nextWorkspace = currentLocal
       ? draftWorkspace
@@ -294,7 +310,7 @@
   }
 
   function chooseChat() {
-    if (!disabled) select({ hostId: LOCAL, chat: true });
+    if (!disabled) select({ hostId, chat: true });
   }
 </script>
 
@@ -320,7 +336,7 @@
       selected: pickedProject,
       isChat: chat,
       onSelectProject: chooseProject,
-      onSelectChat: hostId === LOCAL ? chooseChat : undefined,
+      onSelectChat: chooseChat,
     }}
   />
 </div>

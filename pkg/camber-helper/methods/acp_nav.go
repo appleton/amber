@@ -481,11 +481,12 @@ type ACPNavWriteWorkspaceBundleOutput struct {
 const ACPNavImportWorkspaceMethod = acpNavMethodPrefix + "importWorkspace"
 
 type ACPNavImportWorkspaceParams struct {
-	RequestID   string `json:"requestId"`
-	ProjectID   string `json:"projectId"`
-	Commit      string `json:"commit"`
-	ProjectName string `json:"projectName"`
-	Size        int64  `json:"size"`
+	CheckoutPath string `json:"checkoutPath,omitempty"`
+	RequestID    string `json:"requestId"`
+	ProjectID    string `json:"projectId"`
+	Commit       string `json:"commit"`
+	ProjectName  string `json:"projectName"`
+	Size         int64  `json:"size"`
 }
 
 const ACPNavReleaseWorkspaceBundleMethod = acpNavMethodPrefix + "releaseWorkspaceBundle"
@@ -514,13 +515,15 @@ type ACPNavPrepareGitSourceOutput struct {
 }
 
 type ACPNavPrepareGitDestinationParams struct {
-	RequestID   string `json:"requestId"`
-	ProjectID   string `json:"projectId"`
-	ProjectName string `json:"projectName"`
-	Commit      string `json:"commit"`
+	CheckoutPath string `json:"checkoutPath,omitempty"`
+	RequestID    string `json:"requestId"`
+	ProjectID    string `json:"projectId"`
+	ProjectName  string `json:"projectName"`
+	Commit       string `json:"commit"`
 }
 
 type ACPNavPrepareGitDestinationOutput struct {
-	StreamToken string `json:"streamToken"`
-	LocalPort   int    `json:"localPort"`
+	SupportsCheckoutPath bool   `json:"supportsCheckoutPath"`
+	StreamToken          string `json:"streamToken"`
+	LocalPort            int    `json:"localPort"`
 }

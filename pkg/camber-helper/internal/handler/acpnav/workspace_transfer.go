@@ -22,7 +22,6 @@ import (
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteterminal"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
-	"github.com/appleton/camber/pkg/common/userconfig"
 	"github.com/google/uuid"
 	pkgerrors "github.com/pkg/errors"
 )
@@ -476,6 +475,47 @@ func (s *Store) ImportWorkspace(ctx context.Context, p methods.ACPNavImportWorks
 
 type receiveWorkspaceCommit func(context.Context, string) error
 
+// Keep the resolved checkout and generated worktree name stable across retries.
+type importPlan struct {
+	methods.ACPNavImportWorkspaceParams
+	Root   string `json:"root,omitempty"`
+	Name   string `json:"worktreeName,omitempty"`
+	Branch string `json:"branch,omitempty"`
+}
+
+func checkoutDestination(p methods.ACPNavImportWorkspaceParams) (string, error) {
+	path := strings.TrimSpace(p.CheckoutPath)
+	if path == "" {
+		// Older senders only provide a display name. Never interpret it as a path.
+		name := strings.TrimSpace(p.ProjectName)
+		if !validCheckoutName(name) {
+			name = "project-" + p.ProjectID[:8]
+		}
+		path = "~/projects/" + name
+	}
+	if strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		path = home + path[1:]
+	}
+	if strings.ContainsAny(path, "\x00\r\n") || !filepath.IsAbs(path) || filepath.Clean(path) != path || !validCheckoutName(filepath.Base(path)) {
+		return "", errors.New("choose a new project folder using an absolute path or ~/")
+	}
+	for _, part := range strings.Split(path, "/") {
+		if strings.EqualFold(part, ".git") {
+			return "", errors.New("cannot create a project inside .git")
+		}
+	}
+	return path, nil
+}
+
+func validCheckoutName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.EqualFold(name, ".git") &&
+		!strings.ContainsAny(name, "/\\\x00\r\n") && len(name) <= 255
+}
+
 func (s *Store) importWorkspace(ctx context.Context, p methods.ACPNavImportWorkspaceParams, checkoutCap uint64, receive receiveWorkspaceCommit) (methods.ACPNavProject, error) {
 	var setupScript string
 	project, err := withTransferLock(ctx, s, func(ctx context.Context) (methods.ACPNavProject, error) {
@@ -483,23 +523,19 @@ func (s *Store) importWorkspace(ctx context.Context, p methods.ACPNavImportWorks
 		if !canonicalUUID(p.RequestID) || !canonicalUUID(p.ProjectID) || !commitID.MatchString(p.Commit) || len(p.ProjectName) > 1024 || p.Size < 0 || p.Size > maxBundle {
 			return out, errors.New("invalid import metadata")
 		}
-		params, err := json.Marshal(p)
-		if err != nil {
-			return out, err
-		}
+		var plan importPlan
 		var saved, result, setupState string
-		err = s.db.QueryRowContext(ctx, `
+		err := s.db.QueryRowContext(ctx, `
 SELECT params, result, COALESCE(setup.state, 'complete')
 FROM workspace_imports AS imports
 LEFT JOIN workspace_import_setup AS setup USING (request_id)
 WHERE imports.request_id = ?
 `, p.RequestID).Scan(&saved, &result, &setupState)
 		if err == nil {
-			var original methods.ACPNavImportWorkspaceParams
-			if err = json.Unmarshal([]byte(saved), &original); err != nil {
+			if err = json.Unmarshal([]byte(saved), &plan); err != nil {
 				return out, err
 			}
-			if original.ProjectID != p.ProjectID || original.Commit != p.Commit {
+			if plan.ProjectID != p.ProjectID || plan.Commit != p.Commit || plan.CheckoutPath != p.CheckoutPath {
 				return out, errors.New("requestId already used for another import")
 			}
 			if result != "" {
@@ -517,6 +553,8 @@ WHERE imports.request_id = ?
 			}
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return out, err
+		} else {
+			plan.ACPNavImportWorkspaceParams = p
 		}
 		file := filepath.Join(s.transferRoot, "pending", p.RequestID, "in.bundle")
 		if p.Size > 0 {
@@ -532,11 +570,25 @@ WHERE imports.request_id = ?
 		err = s.db.QueryRowContext(ctx, "SELECT path FROM projects WHERE project_id=? AND is_worktree=0", p.ProjectID).Scan(&repo)
 		newRoot := errors.Is(err, sql.ErrNoRows)
 		if newRoot {
-			repo = filepath.Join(userconfig.StateDirectory(), "transferred-projects", projectStorageName(s.transferRoot), p.ProjectID)
+			repo = plan.Root
+			if repo == "" {
+				repo, err = checkoutDestination(plan.ACPNavImportWorkspaceParams)
+				if err != nil {
+					return out, err
+				}
+			}
 		} else if err != nil {
 			return out, err
 		}
+		if plan.Root != "" && plan.Root != repo {
+			return out, errors.New("destination project changed during transfer")
+		}
 		if saved == "" {
+			plan.Root = repo
+			params, err := json.Marshal(plan)
+			if err != nil {
+				return out, err
+			}
 			if _, err = s.db.ExecContext(ctx, "INSERT INTO workspace_imports(request_id,params,result) VALUES(?,?, '')", p.RequestID, string(params)); err != nil {
 				return out, err
 			}
@@ -544,12 +596,24 @@ WHERE imports.request_id = ?
 		// New roots have no existing checkout to disturb. Publish their populated
 		// working directory by rename; a failed unpack never becomes navigable.
 		if newRoot {
-			if _, err = os.Stat(repo); errors.Is(err, os.ErrNotExist) {
-				if err = s.createTransferRoot(ctx, repo, p.Commit, checkoutCap, receive); err != nil {
+			if exists, err := s.projectExists(ctx, cleanPath(repo)); err != nil {
+				return out, err
+			} else if exists {
+				return out, fmt.Errorf("%s is already registered. Link the existing project or choose a different folder", repo)
+			}
+			info, statErr := os.Lstat(repo)
+			switch {
+			case errors.Is(statErr, os.ErrNotExist):
+				if err = s.createTransferRoot(ctx, repo, p.Commit, p.RequestID, checkoutCap, receive); err != nil {
 					return out, err
 				}
-			} else if err != nil {
-				return out, err
+			case statErr != nil:
+				return out, statErr
+			default:
+				// Only resume a checkout published by this exact interrupted import.
+				if saved == "" || !info.IsDir() || !ownsTransferRoot(repo, p.RequestID) {
+					return out, fmt.Errorf("%s already exists. Link the existing project or choose a different folder", repo)
+				}
 			}
 		} else if !filepath.IsAbs(repo) {
 			return out, errors.New("registered repository path must be absolute")
@@ -567,14 +631,33 @@ WHERE imports.request_id = ?
 		}
 
 		// Keep path and branch components independent of remote display names.
-		dir := worktreeStorageDir(repo)
-		if err = os.MkdirAll(dir, 0700); err != nil {
+		dir, err := worktreeStorageDir(repo)
+		if err != nil {
 			return out, err
 		}
-		name := "Imported " + p.Commit[:8]
-		dirname := "transfer-" + p.RequestID
-		path := filepath.Join(cleanPath(dir), dirname)
-		if err = s.transferWorktree(ctx, repo, path, worktreeBranch(defaultWorktreeBranchPrefix, dirname), p.Commit, checkoutCap); err != nil {
+		if plan.Name == "" {
+			prefix, err := s.GetWorktreeBranchPrefix(ctx)
+			if err != nil {
+				return out, err
+			}
+			s.worktreeMu.Lock()
+			plan.Name, err = s.generateAvailableWorktreeName(ctx, repo, dir, prefix)
+			s.worktreeMu.Unlock()
+			if err != nil {
+				return out, err
+			}
+			plan.Branch = worktreeBranch(prefix, plan.Name)
+			params, err := json.Marshal(plan)
+			if err != nil {
+				return out, err
+			}
+			if _, err = s.db.ExecContext(ctx, "UPDATE workspace_imports SET params=? WHERE request_id=?", string(params), p.RequestID); err != nil {
+				return out, err
+			}
+		}
+		name := plan.Name
+		path := filepath.Join(dir, name)
+		if err = s.transferWorktree(ctx, repo, path, plan.Branch, p.Commit, checkoutCap); err != nil {
 			return out, err
 		}
 
@@ -670,16 +753,28 @@ func (s *Store) requireCheckoutRoot(ctx context.Context, path string) error {
 	return nil
 }
 
-func (s *Store) createTransferRoot(ctx context.Context, repo, commit string, checkoutCap uint64, receive receiveWorkspaceCommit) error {
+func ownsTransferRoot(repo, requestID string) bool {
+	gitDir := filepath.Join(repo, ".git")
+	info, err := os.Lstat(gitDir)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	marker := filepath.Join(gitDir, "amber-import")
+	info, err = os.Lstat(marker)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(requestID)) {
+		return false
+	}
+	id, err := os.ReadFile(marker)
+	return err == nil && string(id) == requestID
+}
+
+func (s *Store) createTransferRoot(ctx context.Context, repo, commit, requestID string, checkoutCap uint64, receive receiveWorkspaceCommit) error {
 	parent := filepath.Dir(repo)
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return err
 	}
-	tmp := repo + ".initializing"
-	if err := os.RemoveAll(tmp); err != nil {
-		return err
-	}
-	if err := os.Mkdir(tmp, 0700); err != nil {
+	tmp, err := os.MkdirTemp(parent, ".amber-import-*")
+	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmp)
@@ -698,6 +793,9 @@ func (s *Store) createTransferRoot(ctx context.Context, repo, commit string, che
 		return err
 	}
 	if err := s.populateTransferCheckout(ctx, tmp, checkoutCap); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(tmp, ".git", "amber-import"), []byte(requestID), 0600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, repo)

@@ -23,6 +23,7 @@
     compareWorktreesByDisplayOrder,
     dedupeConversationSummaries,
     isACPChatConversation,
+    navToConversationSummary,
     worktreeBlocksUI,
     type ACPConversationSummary,
     type ACPConversationsState,
@@ -40,6 +41,7 @@
   } from "../conversationActions.svelte";
   import { removeProjectFromApp } from "../features/removeProject";
   import type { ACPSession } from "../features/Session.svelte";
+  import { ACP_CHAT_WORKSPACE_PATH } from "../workspaceScope";
   import { workspacePathFitsWorkspaceFolders } from "../workspacePaths";
   import { githubPRActionLabel } from "../github/githubStatus";
   import { setAcpSidebarController } from "./sidebar/SidebarController.svelte";
@@ -353,7 +355,7 @@
   );
   let isLoading = $derived(sidebar.isLoading);
   let hasAgentUpdate = $derived(agentUpdates.updates.some((update) => update.kind !== "install"));
-  const CHATS_GROUP_KEY = "CHAT";
+  const CHATS_GROUP_KEY = ACP_CHAT_WORKSPACE_PATH;
   let chatsSectionContentVisible = $derived(!chatsSectionCollapsed);
   let projectsSectionContentVisible = $derived(!projectsSectionCollapsed);
   let searching = $derived(searchQuery.trim() !== "");
@@ -377,7 +379,28 @@
         sessionMatchesSearch(session),
     ),
   );
+  const remoteChatGroups = $derived(
+    (federation?.model.catalogs ?? []).flatMap(({ host, online, state }) => {
+      const sessions = (state?.conversations ?? [])
+        .filter((session) => session.active && !session.archived && isACPChatConversation(session))
+        .map(navToConversationSummary)
+        .filter(sessionMatchesSearch);
+      if (!sessions.length) return [];
+      const active = federation?.activeRemote;
+      return [
+        {
+          host,
+          online,
+          sessions,
+          key: JSON.stringify([CHATS_GROUP_KEY, host.id]),
+          activeId: active?.hostId === host.id ? active.conversationId : undefined,
+        },
+      ];
+    }),
+  );
   let activeConversationSection = $derived.by<DesktopSidebarSection | null>(() => {
+    if (remoteChatGroups.some(({ sessions, activeId }) => sessions.some((s) => s.id === activeId)))
+      return "chats";
     return activeConversationSidebarSection(
       navSessions,
       (session) => sidebar.rowState(session).selected,
@@ -851,6 +874,7 @@
   function hasSearchResults(): boolean {
     return (
       chatSessions.length > 0 ||
+      remoteChatGroups.length > 0 ||
       rootProjects.some((project) => {
         if (sessionsFor(project.path).length > 0) return true;
         return worktreesFor(project.path).some((worktree) => sessionsFor(worktree.path).length > 0);
@@ -2292,7 +2316,7 @@
                       aria-hidden={!chatsSectionContentVisible}
                     >
                       <div class="min-h-0 overflow-hidden">
-                        {#if chatSessions.length === 0 && searchQuery.trim() === "" && conversations.refreshState.status === "success"}
+                        {#if chatSessions.length === 0 && !remoteChatGroups.length && searchQuery.trim() === "" && conversations.refreshState.status === "success"}
                           <SidebarEmptyState {rowExitAnimating}>
                             <div class="pb-1 pl-1 pt-0.5">
                               <div
@@ -2326,6 +2350,37 @@
                             />
                           </div>
                         {/if}
+                        {#each remoteChatGroups as { host, sessions, key, activeId, online } (key)}
+                          <div
+                            role="group"
+                            aria-label={host.name}
+                            class="pl-1"
+                            class:opacity-50={!online}
+                          >
+                            <ConversationGroup
+                              {sessions}
+                              workspacePath={key}
+                              {searchQuery}
+                              expanded={searching || isSessionGroupExpanded(key)}
+                              visibleLimit={SESSION_VISIBLE_LIMIT}
+                              rowIconSlotSize={16}
+                              rowLeadingPaddingClass="pl-1"
+                              desktop
+                              onToggleExpanded={toggleSessionsExpanded}
+                              remote={{
+                                activeId,
+                                disabled: !online,
+                                onOpen: (conversationId) =>
+                                  runRemoteAction(async () => {
+                                    await federation?.model.api.open(host.id, {
+                                      workspacePath: CHATS_GROUP_KEY,
+                                      conversationId,
+                                    });
+                                  }),
+                              }}
+                            />
+                          </div>
+                        {/each}
                       </div>
                     </div>
                   {:else}

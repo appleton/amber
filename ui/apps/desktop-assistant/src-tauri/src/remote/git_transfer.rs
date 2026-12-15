@@ -32,6 +32,8 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 struct Stream {
     stream_token: String,
     local_port: u16,
+    #[serde(default)]
+    supports_checkout_path: bool,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +63,7 @@ pub async fn transfer_git_workspace(
     destination_host_id: String,
     source_workspace_id: String,
     destination_project_id: Option<String>,
+    checkout_path: Option<String>,
     expected_commit: Option<String>,
     request_id: String,
 ) -> Result<TransferResult, Error> {
@@ -92,11 +95,17 @@ pub async fn transfer_git_workspace(
                 "requestId": request_id,
                 "projectId": destination_project_id.unwrap_or(source_info.project_id),
                 "projectName": source_info.project_name,
+                "checkoutPath": checkout_path,
                 "commit": source_info.commit,
             }),
         )
         .await?;
 
+    if checkout_path.is_some() && !destination_stream.supports_checkout_path {
+        return Err(Error::transport(
+            "Update Amber or the helper on the destination host to choose where projects are saved.",
+        ));
+    }
     let (source_socket, destination_socket) = tokio::try_join!(
         source.stream(app, Peer::Source, &source_info.stream),
         destination.stream(app, Peer::Destination, &destination_stream),

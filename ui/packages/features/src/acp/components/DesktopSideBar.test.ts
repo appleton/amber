@@ -8,6 +8,7 @@ import { initializeStatefulModule } from "../hostRpc";
 import type { ACPNavConversation, ACPNavProject } from "../navTypes";
 import { ACP_CHAT_WORKSPACE_PATH } from "../workspaceScope";
 import Harness from "./DesktopSideBar.test.svelte";
+import { FederatedWorkspaces } from "./hosts/FederatedWorkspaces.svelte";
 
 // Host RPCs (search index, etc.) are not under test; answer them with nothing.
 initializeStatefulModule(async () => undefined);
@@ -83,6 +84,51 @@ const present = (title: string) =>
 
 afterEach(() => {
   localStorage.removeItem(STORAGE_KEY);
+});
+
+it("reopens remote chats on their own host from Chats without a registered project", async () => {
+  const open = vi.fn();
+  const model = new FederatedWorkspaces(
+    {
+      list: vi.fn(),
+      forget: vi.fn(),
+      update: vi.fn(),
+      setup: { listSshHosts: vi.fn(), start: vi.fn(), cancel: vi.fn(), subscribe: vi.fn() },
+    },
+    { list: vi.fn(), open, transfer: vi.fn(), listAgents: vi.fn(), verifyAgent: vi.fn() },
+    () => [],
+  );
+  model.catalogs = [
+    {
+      host: { id: "server", name: "Server", transport: "ssh", url: "" },
+      online: true,
+      state: {
+        projects: [],
+        conversations: [
+          conv("remote", "/working", { workspacePath: ACP_CHAT_WORKSPACE_PATH }),
+          conv("hidden", ACP_CHAT_WORKSPACE_PATH, { archived: true }),
+          conv("inactive", ACP_CHAT_WORKSPACE_PATH, { active: false }),
+        ],
+      },
+    },
+  ];
+  render(Harness, {
+    props: {
+      projects: [],
+      conversations: [],
+      federation: {
+        model,
+        projects: [],
+        chooseWorkspace: vi.fn(),
+        openConversation: vi.fn(),
+      },
+    },
+  });
+  expect(screen.queryByText("No chats")).toBeNull();
+  expect(screen.queryByText("Title hidden")).toBeNull();
+  expect(screen.queryByText("Title inactive")).toBeNull();
+  await fireEvent.click(screen.getByText("Title remote"));
+  expect(open).toHaveBeenCalledWith("server", { workspacePath: "CHAT", conversationId: "remote" });
 });
 
 describe("DesktopSideBar sub-agent nesting", () => {

@@ -59,6 +59,8 @@ export type MenuSpecItem =
       kind: "separator";
       /** When present the separator renders as a section header. */
       label?: string;
+      /** Set to false for a section heading at the top of the menu. */
+      line?: boolean;
     }
   | {
       kind: "submenu";

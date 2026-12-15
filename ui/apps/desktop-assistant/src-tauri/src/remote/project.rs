@@ -73,6 +73,7 @@ fn authorize(label: &str, method: &str) -> Result<(), Error> {
     match method {
         LIST_AGENTS
         | VERIFY_AGENT
+        | "camber/workspaceFiles/list"
         | "camber/github/worktreeStatuses"
         | "camber/github/prUrl"
         | "camber/github/prDetail"
@@ -497,6 +498,9 @@ mod tests {
                 assert!(authorize(label, &method).is_err());
             }
         }
+        assert!(authorize("main", "camber/workspaceFiles/list").is_ok());
+        assert!(authorize("remote-abc-1", "camber/workspaceFiles/list").is_err());
+        assert!(authorize("main", "camber/workspaceFiles/write").is_err());
         for method in ["worktreeStatuses", "prUrl", "prDetail"] {
             let method = format!("camber/github/{method}");
             assert!(authorize("main", &method).is_ok());

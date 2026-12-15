@@ -39,6 +39,7 @@
   import AcpAuthRequiredPanel from "../AuthRequiredPanel.svelte";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
   import WorkspaceTransferStatus from "../hosts/WorkspaceTransferStatus.svelte";
+  import CheckoutDestination from "../hosts/CheckoutDestination.svelte";
   import FederatedConversationPickers from "../hosts/FederatedConversationPickers.svelte";
   import { isRecord } from "../../owned/wire";
   import RemoteSignInPane from "../hosts/RemoteSignInPane.svelte";
@@ -477,6 +478,7 @@
       agentServers.state.status !== "failure" &&
       !chatSession.error,
   );
+  let editingCheckout = $state(false);
   let workspaceUnavailableFor = $state<string | null>(null);
   const federation = $derived(workspaceComposer?.federation);
   // Without local agents the desktop has no ACP session to hold this draft.
@@ -519,7 +521,8 @@
   const pendingRemotePrompt = $derived(
     remoteDestination &&
       !chatSession.events.length &&
-      (workspaceTarget?.workspace.host.id === remoteDestination ||
+      (workspaceTarget?.chat ||
+        workspaceTarget?.workspace?.host.id === remoteDestination ||
         transferProgress?.stage === "open")
       ? submission
       : undefined,
@@ -600,7 +603,13 @@
   });
 
   async function routeFirstPrompt(submission: FirstPromptSubmission) {
-    if (!workspaceComposer || !draftId || !workspaceTarget || workspaceUnavailableFor === draftId) {
+    if (
+      editingCheckout ||
+      !workspaceComposer ||
+      !draftId ||
+      !workspaceTarget ||
+      workspaceUnavailableFor === draftId
+    ) {
       throw new Error("Choose an available workspace for this conversation.");
     }
     if (
@@ -2291,6 +2300,17 @@
                     {/if}
                   {/if}
                 </div>
+                {#if showWorkspacePickers && workspaceTarget?.workspace && federation && draftId && !submittingDraft && workspaceTarget.hostId !== workspaceTarget.workspace.host.id}
+                  {@const id = draftId}
+                  {#key JSON.stringify([id, workspaceTarget.hostId, workspaceTarget.workspace.key])}
+                    <CheckoutDestination
+                      target={workspaceTarget}
+                      {federation}
+                      onChange={(target) => federation.draftTargets.set(id, target)}
+                      onEditing={(value) => (editingCheckout = value)}
+                    />
+                  {/key}
+                {/if}
                 {#if destinationHasNoAgents && (remoteDestination || !showLaunchChatActions)}
                   <AcpSetupAgentDropzone
                     label="Set up an agent"
@@ -2576,7 +2596,8 @@
                     disabled={(!remoteDestination && noAuthenticatedAgentAvailable) ||
                       chatSession.isReadOnly ||
                       submittingDraft}
-                    submitDisabled={submittingDraft ||
+                    submitDisabled={editingCheckout ||
+                      submittingDraft ||
                       (!!draftId && workspaceUnavailableFor === draftId) ||
                       remoteDisconnected ||
                       (remoteDestination

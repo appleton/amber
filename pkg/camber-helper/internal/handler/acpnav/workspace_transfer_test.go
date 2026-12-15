@@ -197,9 +197,13 @@ func TestWorkspaceTransferRoundTrip(t *testing.T) {
 	assert.Equal(t, results[0], results[1])
 	imported := results[0]
 	require.Equal(t, checkout.ProjectID, imported.ProjectID)
+	require.NotNil(t, imported.ParentPath)
+	assert.Equal(t, filepath.Join(os.Getenv("HOME"), "projects", "project-"+imp.ProjectID[:8]), *imported.ParentPath)
+	assert.Regexp(t, "^[a-z]+-[a-z]+(-[0-9]+)?$", imported.Name)
+	assert.Equal(t, imported.Name, filepath.Base(imported.Path))
 	assert.NotEqual(t, checkout.WorkspaceID, imported.WorkspaceID)
 	assert.Equal(t, manifest.Commit, gitOutput(t, imported.Path, "rev-parse", "HEAD"))
-	assert.Equal(t, defaultWorktreeBranchPrefix+"transfer-"+id, gitOutput(t, imported.Path, "branch", "--show-current"))
+	assert.Equal(t, defaultWorktreeBranchPrefix+imported.Name, gitOutput(t, imported.Path, "branch", "--show-current"))
 	assert.NoFileExists(t, filepath.Join(imported.Path, "untracked"))
 	data, err := os.ReadFile(filepath.Join(imported.Path, "tracked"))
 	require.NoError(t, err)
@@ -253,6 +257,16 @@ func TestWorkspaceTransferRoundTrip(t *testing.T) {
 	assert.DirExists(t, *imported.ParentPath, "removing a project from navigation preserves its clone")
 }
 
+func findInstalledWorktree(t *testing.T, repo string, path *string) bool {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".amber", "worktrees", filepath.Base(repo), "*", "installed"))
+	if err != nil || len(files) != 1 {
+		return false
+	}
+	*path = filepath.Dir(files[0])
+	return true
+}
+
 func TestWorkspaceImportSetupConcurrentRetry(t *testing.T) {
 	isolationEnv(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -281,10 +295,9 @@ func TestWorkspaceImportSetupConcurrentRetry(t *testing.T) {
 		project, err = dest.ImportWorkspace(ctx, params)
 		done <- err
 	}()
-	path := filepath.Join(worktreeStorageDir(destination.Path), "transfer-"+params.RequestID)
+	var path string
 	require.Eventually(t, func() bool {
-		_, err := os.Stat(filepath.Join(path, "installed"))
-		return err == nil
+		return findInstalledWorktree(t, destination.Path, &path)
 	}, 5*time.Second, 20*time.Millisecond)
 	path = cleanPath(path)
 	inProgress, err := peer.ImportWorkspace(ctx, params)
@@ -318,7 +331,7 @@ func TestWorkspaceImportSetupFailureAndInterruption(t *testing.T) {
 			require.NoError(t, err)
 			defer dest.Close()
 			params, destination := setupImportProject(t, dest, root, `printf 'run\n' >> "$AMBER_TEST_SETUP_LOG"; touch installed; `+scenario.script)
-			path := filepath.Join(worktreeStorageDir(destination.Path), "transfer-"+params.RequestID)
+			var path string
 
 			importCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
@@ -331,14 +344,14 @@ func TestWorkspaceImportSetupFailureAndInterruption(t *testing.T) {
 			}()
 			if scenario.interrupt {
 				require.Eventually(t, func() bool {
-					_, err := os.Stat(filepath.Join(path, "installed"))
-					return err == nil
+					return findInstalledWorktree(t, destination.Path, &path)
 				}, 5*time.Second, 20*time.Millisecond)
 				cancel()
 			}
 			err = <-done
 			require.ErrorContains(t, err, scenario.firstError)
-			path = cleanPath(path)
+			path = project.Path
+			require.NotEmpty(t, path)
 			assert.Contains(t, err.Error(), path)
 			assert.Contains(t, err.Error(), "manually")
 			require.Equal(t, path, project.Path)
@@ -498,4 +511,36 @@ func TestWorkspaceIndependentClones(t *testing.T) {
 	root := projectByPath(t, store, cleanPath(repo))
 	assert.NotEqual(t, root.ProjectID, independent.ProjectID)
 	assert.NotEqual(t, root.WorkspaceID, independent.WorkspaceID)
+}
+
+func TestCheckoutDestination(t *testing.T) {
+	isolationEnv(t)
+	for _, path := range []string{"~/../other", "~/projects/.git", "relative/path", "/a/.git/b", "/", "/a/../b"} {
+		_, err := checkoutDestination(methods.ACPNavImportWorkspaceParams{CheckoutPath: path})
+		assert.Error(t, err, path)
+	}
+	path, err := checkoutDestination(methods.ACPNavImportWorkspaceParams{ProjectName: ".dotfiles"})
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(os.Getenv("HOME"), "projects", ".dotfiles"), path)
+}
+
+func TestImportLeavesExistingCheckoutAlone(t *testing.T) {
+	isolationEnv(t)
+	ctx := t.Context()
+	repo, _ := gitRepo(t, map[string]string{"untouched": "mine"})
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "nav.db"))
+	require.NoError(t, err)
+	defer store.Close()
+	p := methods.ACPNavImportWorkspaceParams{RequestID: uuid.NewString(), ProjectID: uuid.NewString(), CheckoutPath: repo, Commit: gitOutput(t, repo, "rev-parse", "HEAD")}
+	for range 2 {
+		_, err = store.ImportWorkspace(ctx, p)
+		require.ErrorContains(t, err, "already exists")
+	}
+	p.CheckoutPath = "~/other"
+	_, err = store.ImportWorkspace(ctx, p)
+	require.ErrorContains(t, err, "another import")
+	state, err := store.List(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, state.Projects)
+	assert.FileExists(t, filepath.Join(repo, "untouched"))
 }

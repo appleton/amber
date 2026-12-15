@@ -43,8 +43,9 @@ use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSButton, NSButtonType, NSCellImagePosition, NSColor,
     NSCompositingOperation, NSDeviceRGBColorSpace, NSEvent, NSEventModifierFlags, NSFont,
     NSFontAttributeName, NSFontWeightSemibold, NSForegroundColorAttributeName, NSGraphicsContext,
-    NSImage, NSImageScaling, NSImageView, NSLineBreakMode, NSMenu, NSMenuDelegate, NSMenuItem,
-    NSTextField, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWorkspace,
+    NSImage, NSImageNameFolder, NSImageScaling, NSImageView, NSLineBreakMode, NSMenu,
+    NSMenuDelegate, NSMenuItem, NSTextField, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSWorkspace,
 };
 #[cfg(target_os = "macos")]
 use objc2_foundation::{
@@ -183,6 +184,7 @@ enum WireItem {
     },
     Separator {
         label: Option<String>,
+        line: Option<bool>,
     },
     #[serde(rename_all = "camelCase")]
     Submenu {
@@ -263,6 +265,8 @@ struct WireIcon {
     /// real macOS folder icon for a project directory. Takes precedence over
     /// `pngBase64` and renders full color when the row is not highlighted.
     file_path: Option<String>,
+    #[serde(default)]
+    folder: bool,
     /// Base64 PNG bytes, pre-rasterized in color by the webview.
     png_base64: Option<String>,
 }
@@ -295,13 +299,13 @@ async fn show_native_menu_impl(
     Err("native menus are only supported on macOS".to_string())
 }
 
-/// The OS's own icon for the file at `path` (as Finder shows it), rendered at
+/// The Finder icon for `path`, or the generic folder for a remote project, rendered at
 /// [`FILE_ICON_PIXELS`] square and returned as base64 PNG bytes for webview
 /// `<img>` use — e.g. the real macOS folder icon on the project picker's
 /// trigger, which lives in the DOM where the native menu's NSWorkspace icons
 /// cannot render directly. `None` when encoding fails, and always off macOS.
 #[tauri::command]
-pub async fn file_icon_png(app: tauri::AppHandle, path: String) -> Option<String> {
+pub async fn file_icon_png(app: tauri::AppHandle, path: Option<String>) -> Option<String> {
     file_icon_png_impl(app, path).await
 }
 
@@ -311,27 +315,27 @@ pub async fn file_icon_png(app: tauri::AppHandle, path: String) -> Option<String
 const FILE_ICON_PIXELS: usize = 32;
 
 #[cfg(target_os = "macos")]
-async fn file_icon_png_impl(app: tauri::AppHandle, path: String) -> Option<String> {
+async fn file_icon_png_impl(app: tauri::AppHandle, path: Option<String>) -> Option<String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     // AppKit image lookup and drawing happen on the main thread, like the
     // menu presentation above; awaiting the oneshot keeps the command off it.
     app.run_on_main_thread(move || {
-        let _ = tx.send(file_icon_png_on_main_thread(&path));
+        let _ = tx.send(file_icon_png_on_main_thread(path.as_deref()));
     })
     .ok()?;
     rx.await.ok().flatten()
 }
 
 #[cfg(not(target_os = "macos"))]
-async fn file_icon_png_impl(_app: tauri::AppHandle, _path: String) -> Option<String> {
+async fn file_icon_png_impl(_app: tauri::AppHandle, _path: Option<String>) -> Option<String> {
     None
 }
 
 #[cfg(target_os = "macos")]
-fn file_icon_png_on_main_thread(path: &str) -> Option<String> {
+fn file_icon_png_on_main_thread(path: Option<&str>) -> Option<String> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
 
-    let icon = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path));
+    let icon = finder_icon(path)?;
     let side = FILE_ICON_PIXELS as f64;
     // An editable RGBA bitmap to rasterize into, mirroring app_icon.rs::draw.
     let rep = unsafe {
@@ -842,10 +846,10 @@ fn prepare_wire_item(
                 view,
             }
         }
-        WireItem::Separator { label } => {
+        WireItem::Separator { label, line } => {
             let menu_item = NSMenuItem::new(mtm);
             menu_item.setEnabled(false);
-            let view = MenuSeparatorView::new(label.as_deref(), theme, mtm);
+            let view = MenuSeparatorView::new(label.as_deref(), line.unwrap_or(true), theme, mtm);
             PreparedItem::Separator {
                 item: menu_item,
                 view,
@@ -1898,7 +1902,7 @@ impl MenuRowView {
 /// The separator's line color and optional label.
 #[cfg(target_os = "macos")]
 struct MenuSeparatorViewIvars {
-    color: Retained<NSColor>,
+    line_color: Option<Retained<NSColor>>,
     label: Option<Retained<NSTextField>>,
     /// Shared content width by separator height, reported via
     /// intrinsicContentSize for the table-backed menu representation.
@@ -1946,7 +1950,10 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty_rect: NSRect) {
             let bounds = self.bounds();
-            self.ivars().color.set();
+            let Some(color) = &self.ivars().line_color else {
+                return;
+            };
+            color.set();
             NSBezierPath::fillRect(NSRect::new(
                 NSPoint::new(MENU_PADDING_X, SEPARATOR_MARGIN_Y),
                 NSSize::new(
@@ -1963,7 +1970,12 @@ define_class!(
 
 #[cfg(target_os = "macos")]
 impl MenuSeparatorView {
-    fn new(label: Option<&str>, theme: &MenuTheme, mtm: MainThreadMarker) -> Retained<Self> {
+    fn new(
+        label: Option<&str>,
+        line: bool,
+        theme: &MenuTheme,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
         let label = label.map(|text| {
             let field = NSTextField::labelWithString(&NSString::from_str(text), mtm);
             field.setFont(Some(&NSFont::menuFontOfSize(SMALL_MENU_FONT_SIZE)));
@@ -1972,19 +1984,19 @@ impl MenuSeparatorView {
             field.sizeToFit();
             field
         });
-        let height = match &label {
-            Some(field) => {
-                SEPARATOR_MARGIN_Y
-                    + SEPARATOR_THICKNESS
-                    + SEPARATOR_LABEL_GAP
-                    + field.frame().size.height
-                    + SEPARATOR_LABEL_GAP
-            }
-            None => 2.0 * SEPARATOR_MARGIN_Y + SEPARATOR_THICKNESS,
+        let line_height = if line {
+            SEPARATOR_MARGIN_Y + SEPARATOR_THICKNESS
+        } else {
+            0.0
         };
+        let height = line_height
+            + match &label {
+                Some(field) => field.frame().size.height + 2.0 * SEPARATOR_LABEL_GAP,
+                None => SEPARATOR_MARGIN_Y,
+            };
 
         let this = Self::alloc(mtm).set_ivars(MenuSeparatorViewIvars {
-            color: theme.separator.clone(),
+            line_color: line.then(|| theme.separator.clone()),
             label,
             intrinsic_size: Cell::new(NSSize::new(0.0, height)),
         });
@@ -1999,7 +2011,7 @@ impl MenuSeparatorView {
         if let Some(field) = &this.ivars().label {
             field.setFrameOrigin(NSPoint::new(
                 MENU_PADDING_X + ROW_INSET_X,
-                SEPARATOR_MARGIN_Y + SEPARATOR_THICKNESS + SEPARATOR_LABEL_GAP,
+                line_height + SEPARATOR_LABEL_GAP,
             ));
             this.addSubview(field);
         }
@@ -2093,20 +2105,23 @@ fn add_text_attributes(
 /// preserves that artwork and supplies a template copy for highlighted rows.
 #[cfg(target_os = "macos")]
 fn row_icon_image(icon: &WireIcon) -> Option<Retained<NSImage>> {
-    if let Some(path) = icon.file_path.as_deref() {
-        return Some(file_icon_image(path));
+    if icon.file_path.is_some() || icon.folder {
+        let image = finder_icon(icon.file_path.as_deref())?;
+        image.setSize(NSSize::new(MENU_ICON_POINTS, MENU_ICON_POINTS));
+        return Some(image);
     }
     icon.png_base64.as_deref().and_then(png_image)
 }
 
-/// The OS's own icon for the file at `path`, as Finder shows it. NSWorkspace
-/// always returns an image — missing or unreadable paths get a generic icon —
-/// so this never fails. Full color, never template.
+/// A remote checkout has no local path for NSWorkspace to resolve.
 #[cfg(target_os = "macos")]
-fn file_icon_image(path: &str) -> Retained<NSImage> {
-    let image = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path));
-    image.setSize(NSSize::new(MENU_ICON_POINTS, MENU_ICON_POINTS));
-    image
+fn finder_icon(path: Option<&str>) -> Option<Retained<NSImage>> {
+    match path {
+        Some(path) => Some(NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path))),
+        // SAFETY: AppKit provides this immutable image name. Copy the shared
+        // image before the menu sizes it for the row.
+        None => NSImage::imageNamed(unsafe { NSImageNameFolder }).map(|image| image.copy()),
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -2649,12 +2664,12 @@ mod tests {
         assert_eq!(*indent, Some(1));
         assert_eq!(*reserve_icon_slot, None);
 
-        let WireItem::Separator { label } = &request.items[1] else {
+        let WireItem::Separator { label, .. } = &request.items[1] else {
             panic!("expected a labeled separator, got {:?}", request.items[1]);
         };
         assert_eq!(label.as_deref(), Some("Danger zone"));
 
-        let WireItem::Separator { label } = &request.items[2] else {
+        let WireItem::Separator { label, .. } = &request.items[2] else {
             panic!("expected a bare separator, got {:?}", request.items[2]);
         };
         assert_eq!(*label, None);
