@@ -60,7 +60,7 @@ func (h *CamberHandler) workspaceFolderPaths() []string {
 // level the Claude root comes first so a amber skill wins a name collision,
 // and user roots come before workspace roots so workspace skills win overall.
 func skillRoots(homeDir, configDir string, workspacePaths []string) []skillRoot {
-	roots := make([]skillRoot, 0, 3*len(workspacePaths)+4)
+	roots := make([]skillRoot, 0, 4*len(workspacePaths)+5)
 	if homeDir != "" {
 		roots = append(roots, skillRoot{
 			dir:      filepath.Join(homeDir, ".agents", "skills"),
@@ -77,6 +77,9 @@ func skillRoots(homeDir, configDir string, workspacePaths []string) []skillRoot 
 		}, skillRoot{
 			dir:      filepath.Join(configDir, "camber", "skills"),
 			location: "user",
+		}, skillRoot{
+			dir:      filepath.Join(configDir, "amber", "skills"),
+			location: "user",
 		})
 	}
 	for _, workspacePath := range workspacePaths {
@@ -89,6 +92,9 @@ func skillRoots(homeDir, configDir string, workspacePaths []string) []skillRoot 
 			location: "workspace",
 		}, skillRoot{
 			dir:      filepath.Join(workspacePath, ".camber", "skills"),
+			location: "workspace",
+		}, skillRoot{
+			dir:      filepath.Join(workspacePath, ".amber", "skills"),
 			location: "workspace",
 		})
 	}

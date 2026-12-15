@@ -3,9 +3,18 @@ import {
   fileOpenerIdForSelection,
   IN_APP_FILE_OPENER_ID,
   isExternalFileOpenShortcut,
+  isInAppFileOpenerId,
 } from "./desktopConversationSearchFileOpen";
 
 describe("desktop conversation search file opening", () => {
+  it("uses Amber IDs and accepts legacy opener requests", () => {
+    expect(IN_APP_FILE_OPENER_ID).toBe("amber");
+    expect(isInAppFileOpenerId("amber")).toBe(true);
+    expect(isInAppFileOpenerId("poolside")).toBe(true);
+    expect(isInAppFileOpenerId("default")).toBe(false);
+    expect(isInAppFileOpenerId(undefined)).toBe(false);
+  });
+
   it("always uses the in-app viewer for a normal selection", () => {
     expect(fileOpenerIdForSelection("editor", false)).toBe(IN_APP_FILE_OPENER_ID);
   });

@@ -349,3 +349,8 @@ export {
 } from "./owned/debug";
 export { createOwnedConnectionPoolHandle } from "./owned/debugReady";
 export { OWNED_OVERVIEW_DID_CHANGE, OwnedOverview, ownedApprovalId } from "./owned/overview";
+
+export {
+  IN_APP_FILE_OPENER_ID,
+  isInAppFileOpenerId,
+} from "./components/sidebar/desktopConversationSearchFileOpen";

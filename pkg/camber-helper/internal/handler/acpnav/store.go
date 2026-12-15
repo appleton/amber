@@ -120,6 +120,10 @@ func openNavDB(ctx context.Context, uri string) (*Store, error) {
 		return nil, fmt.Errorf("migrating acp nav db: %w", migrationErr)
 	}
 
+	if err := store.migrateStoragePaths(ctx); err != nil {
+		_ = store.Close()
+		return nil, fmt.Errorf("migrating storage paths: %w", err)
+	}
 	if _, err := store.reconcileArchivedOrphans(ctx); err != nil {
 		_ = store.Close()
 		return nil, fmt.Errorf("reconciling archived sub-agents: %w", err)
@@ -836,8 +840,8 @@ func (s *Store) PrepareWorktree(ctx context.Context, projectPath string) (method
 	if projectPath == "" {
 		return methods.ACPNavProject{}, fmt.Errorf("project path is required")
 	}
-	parent := worktreeStorageDir(projectPath)
-	if err := os.MkdirAll(parent, 0o755); err != nil {
+	parent, err := worktreeStorageDir(projectPath)
+	if err != nil {
 		return methods.ACPNavProject{}, fmt.Errorf("creating worktree storage dir: %w", err)
 	}
 	prefix, err := s.GetWorktreeBranchPrefix(ctx)
@@ -887,11 +891,14 @@ func (s *Store) createWorktree(ctx context.Context, projectPath, worktreeName st
 		return methods.ACPNavProject{}, fmt.Errorf("project path is required")
 	}
 	worktreeName = strings.TrimSpace(worktreeName)
+	if worktreeName == "." || worktreeName == ".." {
+		return methods.ACPNavProject{}, fmt.Errorf("invalid worktree name")
+	}
 	if worktreeName != "" && worktreeName != filepath.Base(worktreeName) {
 		return methods.ACPNavProject{}, fmt.Errorf("worktree name must not contain path separators")
 	}
-	parent := worktreeStorageDir(projectPath)
-	if err := os.MkdirAll(parent, 0o755); err != nil {
+	parent, err := worktreeStorageDir(projectPath)
+	if err != nil {
 		return methods.ACPNavProject{}, fmt.Errorf("creating worktree storage dir: %w", err)
 	}
 	prefix, err := s.GetWorktreeBranchPrefix(ctx)
@@ -1198,13 +1205,84 @@ func (s *Store) projectExists(ctx context.Context, path string) (bool, error) {
 	return true, nil
 }
 
-func worktreeStorageDir(projectPath string) string {
-	return filepath.Join(userconfig.StateDirectory(), "worktrees", projectStorageName(projectPath))
+// worktreeStorageDir allocates a readable directory on the host that owns
+// the checkout. Existing worktrees are always opened by their stored path.
+func worktreeStorageDir(projectPath string) (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(home) {
+		return "", fmt.Errorf("home directory must be absolute")
+	}
+	root := filepath.Join(home, ".amber", "worktrees")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", err
+	}
+	root = cleanPath(root)
+	base := projectBaseName(projectPath)
+	// Separate clones with the same basename, even across different helper
+	// databases. Never adopt an unmarked directory or follow a project symlink.
+	for _, name := range []string{base, projectStorageName(projectPath)} {
+		dir := filepath.Join(root, name)
+		ok, err := claimWorktreeDir(dir, projectPath)
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			return dir, nil
+		}
+	}
+	return "", fmt.Errorf("worktree directories for %s are already in use", projectPath)
+}
+
+func claimWorktreeDir(dir, projectPath string) (bool, error) {
+	const owner = ".amber-project"
+	info, err := os.Lstat(dir)
+	if os.IsNotExist(err) {
+		// Publish the directory and its owner together. Concurrent creators
+		// that lose the rename read the winning checkout's marker below.
+		var tmp string
+		tmp, err = os.MkdirTemp(filepath.Dir(dir), ".project-*")
+		if err != nil {
+			return false, err
+		}
+		defer os.RemoveAll(tmp)
+		if err := os.WriteFile(filepath.Join(tmp, owner), []byte(projectPath), 0o600); err != nil {
+			return false, err
+		}
+		if err := userconfig.PublishDirectory(tmp, dir); err == nil {
+			return true, nil
+		} else if !os.IsExist(err) {
+			return false, err
+		}
+		info, err = os.Lstat(dir)
+	}
+	if err != nil || !info.IsDir() {
+		return false, err
+	}
+	marker := filepath.Join(dir, owner)
+	info, err = os.Lstat(marker)
+	if os.IsNotExist(err) || (err == nil && !info.Mode().IsRegular()) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	path, err := os.ReadFile(marker)
+	return string(path) == projectPath, err
+}
+
+func projectBaseName(projectPath string) string {
+	if base := filepath.Base(projectPath); filepath.IsLocal(base) && base != "." {
+		return base
+	}
+	return "root"
 }
 
 func projectStorageName(projectPath string) string {
 	sum := sha256.Sum256([]byte(projectPath))
-	return fmt.Sprintf("%s-%s", filepath.Base(projectPath), hex.EncodeToString(sum[:])[:12])
+	return fmt.Sprintf("%s-%s", projectBaseName(projectPath), hex.EncodeToString(sum[:])[:12])
 }
 
 func (s *Store) UpsertConversation(ctx context.Context, c methods.ACPNavConversation) error {

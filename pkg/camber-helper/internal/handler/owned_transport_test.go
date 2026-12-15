@@ -572,7 +572,7 @@ else:
 		t.Helper()
 		var dir methods.ACPNavCreateChatOutput
 		call(methods.ACPNavCreateChatMethod, transportObject{"sessionId": id}, &dir)
-		require.Equal(t, filepath.Join(profile, "state", "poolside", "chats", fmt.Sprintf("%x", sha256.Sum256([]byte(id)))), dir.Path)
+		require.Equal(t, filepath.Join(profile, "state", "amber", "chats", fmt.Sprintf("%x", sha256.Sum256([]byte(id)))), dir.Path)
 		require.DirExists(t, dir.Path)
 		call(methods.ConversationOpenMethod, transportObject{"intent": "draft", "conversationId": id, "cwd": dir.Path, "agentServer": "fixture"}, nil)
 		return dir.Path

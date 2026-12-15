@@ -511,6 +511,7 @@ func TestCreateWorktreeIsolatedRefusesLFSDownloadWithRepoSSHCommand(t *testing.T
 func isolationEnv(t *testing.T) string {
 	t.Helper()
 	t.Cleanup(xdg.Reload) // registered first so it runs after Setenv restores the env
+	t.Setenv("HOME", cleanPath(t.TempDir()))
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	xdg.Reload()
 	global := filepath.Join(t.TempDir(), "gitconfig")
@@ -559,7 +560,7 @@ func markerCommand(marker string) string {
 
 func assertWorktreeDiscarded(t *testing.T, store *Store, repo, name string) {
 	t.Helper()
-	path := filepath.Join(worktreeStorageDir(repo), name)
+	path := filepath.Join(os.Getenv("HOME"), ".amber", "worktrees", filepath.Base(repo), name)
 	assert.NoDirExists(t, path)
 	assert.False(t, localBranchExists(context.Background(), repo, worktreeBranch(defaultWorktreeBranchPrefix, name)), "branch should be deleted")
 	exists, err := store.projectExists(context.Background(), path)

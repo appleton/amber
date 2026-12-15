@@ -25,6 +25,23 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpregistry"
 )
 
+func TestMain(m *testing.M) {
+	root, err := os.MkdirTemp("", "amber-cache-tests-")
+	if err != nil {
+		panic(err)
+	}
+	originalHome, _ := os.UserHomeDir()
+	if os.Getenv("GOMODCACHE") == "" {
+		_ = os.Setenv("GOMODCACHE", filepath.Join(originalHome, "go", "pkg", "mod"))
+	}
+	_ = os.Setenv("HOME", root)
+	_ = os.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
+	_ = os.Setenv("PATH", filepath.Join(runtime.GOROOT(), "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	code := m.Run()
+	_ = os.RemoveAll(root)
+	os.Exit(code)
+}
+
 func TestBuildInitializeRequest(t *testing.T) {
 	t.Run("uses helper defaults when request is omitted", func(t *testing.T) {
 		req := buildInitializeRequest(nil)
@@ -1096,7 +1113,7 @@ func TestCamberNPMCacheDir(t *testing.T) {
 		cacheDir, err := camberNPMCacheDir()
 		require.NoError(t, err)
 
-		assert.Equal(t, filepath.Join(os.TempDir(), "poolside", "acp", "npm"), cacheDir)
+		assert.Equal(t, filepath.Join(os.TempDir(), "amber", "acp", "npm"), cacheDir)
 	})
 }
 

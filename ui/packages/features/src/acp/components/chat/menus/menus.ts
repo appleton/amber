@@ -36,7 +36,7 @@ export const acpMenus = {
 // for the user-facing "agent" text (command title, typed /agent command,
 // search keywords), which intentionally keeps the readable word and is
 // unrelated to this sentinel.
-export const AGENT_CONFIG_OPTION_ID = "__poolside-agent-server__";
+export const AGENT_CONFIG_OPTION_ID = "__amber-agent-server__";
 
 // The synthetic agent-server picker's user-facing text: its command-menu
 // title, the /agent typed command name, and its search keywords. Kept apart

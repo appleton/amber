@@ -72,8 +72,12 @@ in `owned_upgrade_source`. Subsequent launches reuse the published store.
 
 | Data | macOS location |
 | --- | --- |
-| Original navigation database | `~/Library/Caches/poolside/acp-nav-v1.db` |
-| Active database | `~/Library/Caches/poolside/acp-nav-v1.db.owned-v2/nav.db` |
+| Original navigation database | `~/Library/Caches/amber/acp-nav-v1.db` |
+| Active database | `~/Library/Caches/amber/acp-nav-v1.db.owned-v2/nav.db` |
+
+Default storage roots migrate from `poolside` with compatibility aliases. See
+[storage migration](../amber-rebrand.md#state-and-caches) for active-writer
+checks, structural path updates, and explicit overrides.
 
 With `CAMBER_ACP_NAV_DB_PATH` set, the variable names the original database
 and the active path is `<original>.owned-v2/nav.db`. Keep the entire

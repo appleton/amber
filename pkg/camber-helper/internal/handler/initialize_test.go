@@ -6,7 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+
+	"github.com/adrg/xdg"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +23,118 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/internal/lsptest"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
+
+// Initialization can migrate default config even when assistant.json is
+// overridden (connectors, voice and inference settings still use defaults).
+// Keep every handler test, including subprocess fixtures, off the user's config.
+func TestMain(m *testing.M) {
+	configHome, err := os.MkdirTemp("", "amber-handler-config-")
+	if err != nil {
+		panic(err)
+	}
+	originalHome, _ := os.UserHomeDir()
+	if os.Getenv("GOMODCACHE") == "" {
+		_ = os.Setenv("GOMODCACHE", filepath.Join(originalHome, "go", "pkg", "mod"))
+	}
+	_ = os.Setenv("PATH", filepath.Join(runtime.GOROOT(), "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for name, sub := range map[string]string{"HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_STATE_HOME": "state", "XDG_CACHE_HOME": "cache", "XDG_DATA_HOME": "data"} {
+		path := filepath.Join(configHome, sub)
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			panic(err)
+		}
+		if err := os.Setenv(name, path); err != nil {
+			panic(err)
+		}
+	}
+	xdg.Reload()
+	code := m.Run()
+	_ = os.RemoveAll(configHome)
+	os.Exit(code)
+}
+
+func TestInitializeConfigDirectoryUpgrades(t *testing.T) {
+	for _, scenario := range []string{"fresh", "legacy files", "database only", "legacy files and database", "explicit override"} {
+		t.Run(scenario, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
+			t.Setenv("CAMBER_ASSISTANT_CONFIG_PATH", "")
+			t.Setenv("CAMBER_REMOTE_ACCESS_STATE", filepath.Join(root, "remote.json"))
+			dbPath := filepath.Join(root, "nav.db")
+			t.Setenv("CAMBER_ACP_NAV_DB_PATH", dbPath)
+			legacy := filepath.Join(root, "config", "poolside")
+			current := filepath.Join(root, "config", "amber")
+			if strings.Contains(scenario, "legacy files") {
+				require.NoError(t, os.MkdirAll(legacy, 0o700))
+				require.NoError(t, os.WriteFile(filepath.Join(legacy, "assistant.json"), []byte(`{"agent_servers":{"saved":{"type":"custom","command":"saved-command"}},"default_agent_server":"saved","unknown":{"keep":true}}`), 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(legacy, "connectors.json"), []byte("private settings"), 0o600))
+			}
+			if strings.Contains(scenario, "database") {
+				store, err := acpnav.Open(t.Context(), dbPath)
+				require.NoError(t, err)
+				defaultAgent := "database"
+				require.NoError(t, store.SetAgentServers(t.Context(), methods.ACPAgentServers{
+					"database": {Command: "database-command"},
+				}, &defaultAgent, nil))
+				require.NoError(t, store.Close())
+			}
+			if scenario == "explicit override" {
+				path := filepath.Join(root, "override.json")
+				t.Setenv("CAMBER_ASSISTANT_CONFIG_PATH", path)
+				require.NoError(t, os.WriteFile(path, []byte(`{"agent_servers":{"override":{"type":"custom","command":"override-command"}}}`), 0o600))
+			}
+			// Repeat initialization to verify the migration runs only once and
+			// legacy DB import still happens before default seeding.
+			for range 2 {
+				h := New()
+				h.pprofStarted.Do(func() {})
+				g := lsptest.NewDefaultGLSPTestCtx(t)
+				_, err := h.initialize(g, &protocol.InitializeParams{})
+				require.NoError(t, err)
+				agents, err := h.acpNavHandler.AgentServers(t.Context())
+				require.NoError(t, err)
+				if strings.Contains(scenario, "legacy files") {
+					require.Equal(t, "saved-command", agents["saved"].Command)
+					data, err := os.ReadFile(filepath.Join(current, "connectors.json"))
+					require.NoError(t, err)
+					require.Equal(t, "private settings", string(data))
+					data, err = os.ReadFile(filepath.Join(current, "assistant.json"))
+					require.NoError(t, err)
+					var config map[string]json.RawMessage
+					require.NoError(t, json.Unmarshal(data, &config))
+					require.JSONEq(t, `{"keep":true}`, string(config["unknown"]))
+				}
+				if strings.Contains(scenario, "database") {
+					require.Equal(t, "database-command", agents["database"].Command)
+				}
+				if scenario == "explicit override" {
+					require.Equal(t, "override-command", agents["override"].Command)
+					_, err := os.Stat(filepath.Join(current, "assistant.json"))
+					require.ErrorIs(t, err, os.ErrNotExist)
+				}
+				require.NoError(t, h.shutdown(g))
+			}
+		})
+	}
+}
+
+func TestInitializeStopsBeforeSeedingWhenConfigMigrationFails(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	t.Setenv("CAMBER_ASSISTANT_CONFIG_PATH", "")
+	t.Setenv("CAMBER_ACP_NAV_DB_PATH", filepath.Join(t.TempDir(), "nav.db"))
+	require.NoError(t, os.Mkdir(filepath.Join(root, "poolside"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "poolside", "assistant.json"), []byte("saved"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "amber"), []byte("blocked"), 0o600))
+	h := New()
+	g := &glsp.Context{Context: t.Context()}
+	defer func() { require.NoError(t, h.shutdown(g)) }()
+	_, err := h.initialize(g, &protocol.InitializeParams{})
+	require.ErrorContains(t, err, "not a directory")
+	require.False(t, h.IsInitialized())
+	data, err := os.ReadFile(filepath.Join(root, "poolside", "assistant.json"))
+	require.NoError(t, err)
+	require.Equal(t, "saved", string(data))
+}
 
 func TestInitializeSurvivesMalformedAssistantConfig(t *testing.T) {
 	dir := t.TempDir()
@@ -350,4 +466,66 @@ func TestInitializeForwardsNavWorktreeRemoval(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &state))
 	require.Len(t, state.Projects, 1)
 	require.Equal(t, parent.Path, state.Projects[0].Path)
+}
+
+func TestInitializeMigratesDefaultPairingStateBeforeRead(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
+	t.Setenv("CAMBER_REMOTE_ACCESS_STATE", "")
+	t.Setenv("CAMBER_ACP_NAV_DB_PATH", filepath.Join(root, "nav.db"))
+	config := filepath.Join(root, "assistant.json")
+	t.Setenv("CAMBER_ASSISTANT_CONFIG_PATH", config)
+	require.NoError(t, os.WriteFile(config, []byte(`{"agent_servers":{"fixture":{"type":"custom","command":"fixture"}}}`), 0o600))
+	cacheHome, err := os.UserCacheDir()
+	require.NoError(t, err)
+	legacy := filepath.Join(cacheHome, "poolside")
+	current := filepath.Join(cacheHome, "amber")
+	require.NoError(t, os.MkdirAll(legacy, 0o700))
+	paired := []byte(`{"devices":[{"id":"saved-phone","name":"Saved phone","tokenHash":"fixture-token-hash","createdAt":"2026-01-01T00:00:00Z","lastSeenAt":"2026-01-01T00:00:00Z"}]}`)
+	require.NoError(t, os.WriteFile(filepath.Join(legacy, "remote-access.json"), paired, 0o600))
+	h := New()
+	require.Nil(t, h.remoteAccess, "constructing handlers must not read an unmigrated pairing store")
+	require.NoDirExists(t, current)
+	h.pprofStarted.Do(func() {})
+	g := lsptest.NewDefaultGLSPTestCtx(t)
+	defer func() { require.NoError(t, h.shutdown(g)) }()
+	_, err = h.initialize(g, &protocol.InitializeParams{})
+	require.NoError(t, err)
+	require.NotNil(t, h.remoteAccess)
+	// Status can report saved devices without discovering a real Tailscale CLI.
+	t.Setenv("PATH", root)
+	devices := h.remoteAccess.Status().Devices
+	require.Len(t, devices, 1)
+	require.Equal(t, "saved-phone", devices[0].ID)
+	data, err := os.ReadFile(filepath.Join(current, "remote-access.json"))
+	require.NoError(t, err)
+	require.Equal(t, paired, data)
+}
+
+func TestServePreparesStorageBeforeTakingItsOwnWriterLease(t *testing.T) {
+	// xdg caches process-global roots. Other initialization tests can still be
+	// finishing legacy cleanup, so change those roots only in an isolated process.
+	if os.Getenv("AMBER_TEST_STORAGE_LEASE_FIXTURE") != "1" {
+		command := exec.Command(os.Args[0], "-test.run=^TestServePreparesStorageBeforeTakingItsOwnWriterLease$")
+		command.Env = append(os.Environ(), "AMBER_TEST_STORAGE_LEASE_FIXTURE=1")
+		output, err := command.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		return
+	}
+	previous := xdg.StateHome
+	xdg.StateHome = filepath.Join(t.TempDir(), "state")
+	t.Cleanup(func() { xdg.StateHome = previous })
+	legacy := filepath.Join(xdg.StateHome, "poolside")
+	require.NoError(t, os.MkdirAll(legacy, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(legacy, "saved"), []byte("state"), 0o600))
+	t.Setenv("CAMBER_ACP_NAV_DB_PATH", "")
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := Serve(ctx, ServeOptions{StateDir: dir, Token: strings.Repeat("a", 64)})
+	require.ErrorIs(t, err, context.Canceled)
+	require.FileExists(t, filepath.Join(xdg.StateHome, "amber", "saved"))
 }

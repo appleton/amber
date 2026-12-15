@@ -12,6 +12,7 @@ go_test(
     srcs = ["registry_binary_test.go"],
     embed = [":acpregistry"],
     deps = [
+        "//pkg/common/userconfig",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

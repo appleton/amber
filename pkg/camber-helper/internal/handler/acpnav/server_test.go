@@ -137,7 +137,7 @@ func TestCreateChatCreatesSessionDirectoryInCamberState(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, filepath.Base(output.Path), 64)
 	require.Equal(t, chatStorageDirectoryName, filepath.Base(filepath.Dir(output.Path)))
-	require.Equal(t, "poolside", filepath.Base(filepath.Dir(filepath.Dir(output.Path))))
+	require.Equal(t, "amber", filepath.Base(filepath.Dir(filepath.Dir(output.Path))))
 	info, err := os.Stat(output.Path)
 	require.NoError(t, err)
 	require.True(t, info.IsDir())

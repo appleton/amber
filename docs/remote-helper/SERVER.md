@@ -117,7 +117,7 @@ short enough for `control/cli.sock` to fit the platform's Unix socket limit.
 The profile contains the conversation database, approval keys, device-token
 hashes, local TLS keys, machine settings and connector secrets. Back it up as
 a unit while stopped, including the files in project-less chats. Each new
-project-less chat works in `<profile>/state/poolside/chats/<sha256>`, where
+project-less chat works in `<profile>/state/amber/chats/<sha256>`, where
 the lowercase hexadecimal hash is derived from its conversation ID. Archive
 keeps the directory. Deleting the chat removes its managed directory. Older
 chats rooted at the service account’s home or `/` keep their original cwd.

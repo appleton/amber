@@ -389,7 +389,7 @@ export class CompositeHost {
       case "openFile":
       case "openImageFile": {
         if (typeof path !== "string") throw new RemoteActionUnavailable(method);
-        if (method === "openPathWithOpener" && args[1] !== "poolside")
+        if (method === "openPathWithOpener" && args[1] !== "amber" && args[1] !== "poolside")
           throw new RemoteActionUnavailable(method);
         const i = method === "openPathWithOpener" ? 2 : 1;
         window.dispatchEvent(

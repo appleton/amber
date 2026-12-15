@@ -10,10 +10,12 @@ such as a development build of an agent.
 
 ## Configuration file
 
-Amber retains the inherited configuration directory so existing settings stay
-available. See [configuration paths](./amber-rebrand.md#configuration-paths)
-for its exact location and the `XDG_CONFIG_HOME` override. Set
-`CAMBER_ASSISTANT_CONFIG_PATH` to use an explicit file path instead.
+Amber uses `~/.config/amber/assistant.json`, or
+`$XDG_CONFIG_HOME/amber/assistant.json` when `XDG_CONFIG_HOME` is nonempty.
+Existing `poolside` config is migrated once, with a compatibility link for older
+clients. See [configuration paths](./amber-rebrand.md#configuration-paths) for
+conflict handling and recovery. Set `CAMBER_ASSISTANT_CONFIG_PATH` to use an
+explicit file path instead.
 
 New configuration files include the published
 [JSON Schema](../schemas/assistant/v1.json):

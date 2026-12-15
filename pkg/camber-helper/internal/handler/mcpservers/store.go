@@ -48,7 +48,7 @@ type serverRecord struct {
 }
 
 // defaultPath puts connectors.json in the user config dir, next to assistant.json
-// (~/.config/camber/connectors.json), so all user-authored config lives in one
+// (~/.config/amber/connectors.json), so all user-authored config lives in one
 // place. It stays a separate 0600 file (not merged into assistant.json) because it
 // can hold tokens and assistant.json is world-readable (0644).
 func defaultPath() string {

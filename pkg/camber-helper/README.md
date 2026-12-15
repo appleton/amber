@@ -43,10 +43,33 @@ election, legacy adoption, store paths, cleanup and process tests.
 
 ## Startup readiness diagnostics
 
-`initialize` responds after configuration, navigation schema migration and agent
-configuration migration/seeding. Runtime-install repair already runs in the
-background. Do not defer migrations past this boundary or serve partially
-initialized stores.
+`initialize` responds after user storage directory migration, configuration,
+navigation schema migration and agent configuration migration/seeding. Config
+watchers start after these steps. The default config root is
+`$XDG_CONFIG_HOME/amber` (or `~/.config/amber`); see
+[configuration paths](../../docs/amber-rebrand.md#configuration-paths).
+
+`pkg/common/userconfig` and the desktop's native `config_directory.rs` share a
+migration protocol on macOS and Linux: lock the config home directory with
+`flock`, reserve the absent `amber` name with a self-symlink, then atomically
+exchange that link with `poolside`. The legacy path becomes an alias without
+any gap for existing readers/writers. A reserved self-link is retried after a
+crash. Existing Amber directories are authoritative and never merged with
+legacy config. Keep the two implementations and their isolated tests in sync.
+The helper also migrates its state root before readers start and its cache root
+before the first default-cache consumer. Remote-access construction is deferred
+until this preparation finishes so pairing state cannot create an empty cache
+first. Existing writer leases protect state/cache moves, and the navigation DB
+updates structural paths transactionally. Explicit overrides keep their paths.
+See [storage compatibility](../../docs/amber-rebrand.md#state-and-caches).
+
+`pkg/common/secrets` keeps the stable `ai.poolside.secrets` and
+`ai.poolside.agent.mcp` keychain service names. Older and newer clients share
+one credential per account, so updates and deletions remain visible across
+upgrades and downgrades. Tests use mock keyrings or private encrypted files.
+
+Runtime-install repair already runs in the background. Do not defer migrations
+past this boundary or serve partially initialized stores.
 
 Debug logs report `helper startup phase` with a phase, duration and success flag.
 Go execution traces also include `helper.initialize.*`, `acpnav.open` and

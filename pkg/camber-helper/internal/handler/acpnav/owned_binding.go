@@ -108,6 +108,8 @@ func (s *Server) ReadOwnedBinding(ctx context.Context, id string, fn func(*Owned
 // StageDiscoveredHistory creates a hidden identity for the existing import protocol.
 // The same transaction checks live, archived and historical leg ownership.
 func (s *Server) StageDiscoveredHistory(ctx context.Context, c methods.ACPNavConversation) error {
+	c.WorkspacePath = cleanWorkspacePath(c.WorkspacePath)
+	c.Cwd = cleanPath(c.Cwd)
 	return s.withOwnedTx(ctx, c.ID, func(t *OwnedTx) error {
 		raw, err := json.Marshal([]string{c.Cwd})
 		if err != nil {

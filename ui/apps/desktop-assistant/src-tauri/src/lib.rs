@@ -1,6 +1,7 @@
 mod app_exit;
 mod app_icon;
 mod bundle_guard;
+mod config_directory;
 mod control;
 mod desktop_notification;
 mod desktop_openers;

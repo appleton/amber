@@ -1,4 +1,8 @@
-export const IN_APP_FILE_OPENER_ID = "poolside";
+export const IN_APP_FILE_OPENER_ID = "amber";
+
+export function isInAppFileOpenerId(id: unknown): boolean {
+  return id === IN_APP_FILE_OPENER_ID || id === "poolside";
+}
 
 type FileOpenKeyboardEvent = Pick<
   KeyboardEvent,

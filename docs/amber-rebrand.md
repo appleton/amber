@@ -41,10 +41,10 @@ while the repository is still named `camber`, set
 - External `github.com/poolsideai/acp-go-sdk` and `github.com/poolsideai/glsp`
   dependencies and their checksums/licenses. These require a separate dependency
   replacement or fork if upstream distribution becomes unavailable.
-- Existing config/state/cache/scratch locations, keychain service identifiers,
-  model download markers, and `.poolside` file associations. They retain access
-  to existing sessions, secrets, and downloaded data. This pass does not move
-  user data. Skills also load from the new `.camber/skills` location.
+- Legacy storage paths, viewer IDs, and skill roots remain readable through
+  the migrations below. Historical
+  transcripts and user metadata keep their original text. Project checkouts
+  outside Amber-managed storage are never moved.
 - Historical performance measurements and test cases exercising those contracts.
 
 Quit Camber before replacing it with Amber. The two builds use the same desktop
@@ -52,10 +52,97 @@ preferences, helper state, and user data.
 
 ## Configuration paths
 
-The default agent configuration file is `~/.config/poolside/assistant.json`.
-With `XDG_CONFIG_HOME` set, it is
-`$XDG_CONFIG_HOME/poolside/assistant.json`. `CAMBER_ASSISTANT_CONFIG_PATH`
-overrides the full path in both the desktop app and helper.
+The default agent configuration file is `~/.config/amber/assistant.json`.
+With a nonempty `XDG_CONFIG_HOME`, it is
+`$XDG_CONFIG_HOME/amber/assistant.json`. A nonempty
+`CAMBER_ASSISTANT_CONFIG_PATH` still overrides the full path in both the desktop
+app and helper. Overrides outside the default config tree are not moved;
+overrides through the legacy path continue to work through its compatibility link.
+Other explicit overrides, including model directories, keep their existing meaning.
+
+On first use, Amber moves the entire sibling `poolside` config directory to
+`amber` if `amber` does not already exist. It preserves file contents (including
+unknown or malformed settings), permissions, nested files, and symlinks. This
+includes `assistant.json`, registry install metadata, `connectors.json`,
+`settings.yaml`, voice settings, skills, and any other files stored inside the
+config directory, including data left by older releases. It leaves `poolside`
+as a relative symlink to `amber`, so older helpers and saved absolute config/model paths still reach the
+same files. Fresh installs start in `amber` and receive the same compatibility
+link.
+
+If both directories already exist, `amber` wins. Amber never merges the two
+or overwrites either tree, even when the destination is empty. Review and
+reconcile any separate legacy settings with the app stopped, or use an explicit
+file override. Do not remove the compatibility link while older clients or
+saved paths still use it.
+
+The helper completes storage preparation before config readers, remote-access
+pairing state, database agent import, or default seeding. The native desktop config opener uses the same
+cross-process lock and migration protocol, including when paired with an older
+helper. The directory exchange keeps the legacy path usable during the move.
+Interrupted migrations resume on the next attempt. Invalid paths, lock failures,
+or filesystems without atomic directory exchange stop initialization rather
+than silently creating replacement settings.
+
+## State and caches
+
+Amber also moves its default state and cache roots from the sibling `poolside`
+name to `amber`, using the same non-overwriting directory exchange and legacy
+symlink. Quit older app/helper instances before upgrading. Existing writer
+leases prevent moving a live owned store; retry after those instances exit.
+Configuration migration may already have completed when a later storage step
+is blocked, and each step can safely be retried.
+
+| Storage | macOS default | Linux default |
+| --- | --- | --- |
+| Config | `~/.config/amber` | `~/.config/amber` |
+| State | `~/Library/Application Support/amber` | `~/.local/state/amber` |
+| Cache | `~/Library/Caches/amber` | `~/.cache/amber` |
+| New worktrees | `~/.amber/worktrees` | `~/.amber/worktrees` |
+
+`XDG_CONFIG_HOME` and `XDG_STATE_HOME` select the corresponding parent.
+On Linux, `XDG_CACHE_HOME` selects the cache parent; macOS keeps Go's existing
+platform cache resolution. Explicit database, agent-install, npm-cache,
+model-directory, daemon-profile, and credential-store overrides keep their
+paths. The default cache is prepared only when a consumer actually uses it.
+Existing Amber roots take precedence without merging separate legacy trees.
+
+New worktrees are allocated under `~/.amber/worktrees/<repo>/<name>` on the
+host running the helper, independently of `XDG_STATE_HOME`. Repository folders
+use readable names; a checkout ownership marker and a stable hash fallback
+separate checkouts with the same basename. Unmarked or symlinked project
+folders are left untouched. This allocator never relocates existing worktrees.
+
+Legacy state-root worktrees and project-less chat directories are carried with
+the state-root rename. Their old absolute paths and Git worktree metadata
+remain usable through the alias.
+The navigation store transactionally updates structural project/conversation
+paths under verified migrated roots so canonical-path lookups keep working.
+Conflicting project keys abort that transaction without overwriting records.
+Conversation events, user metadata, and arbitrary project checkouts stay intact.
+The navigation DB, pairing credentials, registry installs, and npm caches move
+with the cache root; they are not reconstructed from defaults.
+
+## Keychain compatibility
+
+Keychain service names stay `ai.poolside.secrets` and `ai.poolside.agent.mcp`.
+These are persistent storage identifiers shared with older clients. Keeping one
+credential per account makes updates and deletions visible across upgrades and
+downgrades without mirrored copies that can become stale. The `ps-secret:` key
+prefix and explicit encrypted-file credential format also remain unchanged.
+
+## Internal identifiers and skills
+
+The in-app viewer uses the ID `amber`; incoming `poolside` IDs and saved
+preferences are normalized on read. Shared helper values and opener caches
+encode the legacy alias so older desktops can still use them after downgrade.
+The agent-menu option ID is `__amber-agent-server__`; colorized Markdown badges
+use `amber-colorized` and still accept the legacy CSS class.
+
+Workspace skills also load from `.amber/skills`, with precedence over
+`.poolside/skills` and `.camber/skills`. Source-controlled project directories
+are not renamed. User config skills move with the config root, while shared
+`~/.agents/skills` keeps its existing location.
 
 ## Publishing
 

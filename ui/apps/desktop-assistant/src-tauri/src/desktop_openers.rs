@@ -75,7 +75,24 @@ impl DesktopFileOpener {
 }
 
 pub fn in_app_file_opener_id() -> String {
-    "poolside".to_string()
+    "amber".to_string()
+}
+
+/// Normalize saved settings and requests from older desktop/webview builds.
+pub fn canonical_file_opener_id(id: &str) -> &str {
+    match id.trim() {
+        "poolside" => "amber",
+        id => id,
+    }
+}
+
+/// Shared cache/helper values retain the alias understood by older desktops.
+/// Current clients expose the canonical Amber ID after decoding these values.
+pub fn compatible_file_opener_id(id: &str) -> &str {
+    match canonical_file_opener_id(id) {
+        "amber" => "poolside",
+        id => id,
+    }
 }
 
 pub fn in_app_file_opener() -> DesktopFileOpener {
@@ -188,6 +205,33 @@ fn current_editor_env() -> Option<String> {
     editor_env().map(|(_, editor)| editor)
 }
 
+fn canonical_detected_openers(mut openers: DetectedOpeners) -> DetectedOpeners {
+    let mut seen = Vec::new();
+    for opener in &mut openers.file_openers {
+        opener.id = canonical_file_opener_id(&opener.id).to_string();
+    }
+    openers.file_openers.retain(|opener| {
+        if seen.contains(&opener.id) {
+            false
+        } else {
+            seen.push(opener.id.clone());
+            true
+        }
+    });
+    openers
+        .desktop_openers
+        .retain(|opener| canonical_file_opener_id(&opener.id) != "amber");
+    openers
+}
+
+fn compatible_detected_openers(openers: &DetectedOpeners) -> DetectedOpeners {
+    let mut openers = openers.clone();
+    for opener in &mut openers.file_openers {
+        opener.id = compatible_file_opener_id(&opener.id).to_string();
+    }
+    openers
+}
+
 fn read_cached_detected_openers(app_handle: &AppHandle) -> Option<DetectedOpeners> {
     let path = openers_cache_path(app_handle).ok()?;
     let contents = fs::read_to_string(path).ok()?;
@@ -195,7 +239,7 @@ fn read_cached_detected_openers(app_handle: &AppHandle) -> Option<DetectedOpener
     if cached.version != OPENERS_CACHE_VERSION || cached.editor_env != current_editor_env() {
         return None;
     }
-    Some(cached.openers)
+    Some(canonical_detected_openers(cached.openers))
 }
 
 fn write_cached_detected_openers(
@@ -209,7 +253,7 @@ fn write_cached_detected_openers(
     let cached = CachedDetectedOpeners {
         version: OPENERS_CACHE_VERSION,
         editor_env: current_editor_env(),
-        openers: openers.clone(),
+        openers: compatible_detected_openers(openers),
     };
     let contents = serde_json::to_string(&cached).map_err(|err| err.to_string())?;
     // Atomic replace with a per-write temp name: the boot warm-up thread and
@@ -964,6 +1008,44 @@ mod tests {
     // Serializes tests that mutate process-wide editor env vars so they cannot
     // race with each other (Rust runs tests in parallel by default).
     static EDITOR_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn in_app_identity_accepts_legacy_settings_and_round_trips_old_clients() {
+        assert_eq!(in_app_file_opener_id(), "amber");
+        assert_eq!(canonical_file_opener_id(" poolside "), "amber");
+        assert_eq!(canonical_file_opener_id("amber"), "amber");
+        assert_eq!(compatible_file_opener_id("amber"), "poolside");
+        assert_eq!(compatible_file_opener_id("editor"), "editor");
+        assert_eq!(canonical_file_opener_id("app:custom"), "app:custom");
+    }
+
+    #[test]
+    fn cached_openers_decode_legacy_ids_and_encode_for_older_desktops() {
+        let decoded = canonical_detected_openers(DetectedOpeners {
+            file_openers: vec![
+                test_opener("poolside"),
+                test_opener("amber"),
+                test_opener("editor"),
+            ],
+            desktop_openers: vec![test_opener("poolside"), test_opener("default")],
+        });
+        assert_eq!(
+            decoded
+                .file_openers
+                .iter()
+                .map(|opener| opener.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["amber", "editor"]
+        );
+        assert_eq!(decoded.desktop_openers.len(), 1);
+        assert_eq!(decoded.desktop_openers[0].id, "default");
+        let encoded = compatible_detected_openers(&decoded);
+        assert_eq!(encoded.file_openers[0].id, "poolside");
+        assert_eq!(
+            canonical_detected_openers(encoded).file_openers[0].id,
+            "amber"
+        );
+    }
 
     #[test]
     fn fallback_openers_include_in_app_file_opener_without_desktop_opener() {

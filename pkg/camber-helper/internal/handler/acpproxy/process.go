@@ -26,6 +26,7 @@ import (
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/shellenv"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
+	"github.com/appleton/camber/pkg/common/userconfig"
 	"github.com/appleton/camber/pkg/common/version"
 )
 
@@ -1001,14 +1002,16 @@ func camberNPMCacheDir() (string, error) {
 		}
 		return dir, nil
 	}
-	cacheDir, err := os.UserCacheDir()
+	cacheDir, err := userconfig.CacheDirectory()
 	if err != nil {
-		cacheDir = os.TempDir()
-		if cacheDir == "" {
+		cacheDir = filepath.Join(os.TempDir(), "amber")
+		if os.TempDir() == "" {
 			return "", fmt.Errorf("acpproxy: npm cache dir: %w", err)
 		}
+	} else if err := userconfig.PrepareCache(); err != nil {
+		return "", err
 	}
-	return filepath.Join(cacheDir, "poolside", "acp", "npm"), nil
+	return filepath.Join(cacheDir, "acp", "npm"), nil
 }
 
 func pruneBrokenNpxCache(cacheDir string) error {

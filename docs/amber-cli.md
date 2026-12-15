@@ -232,6 +232,11 @@ Permission and workspace guardrails apply to every control call:
 - `worktrees create` and `chat new --new-worktree` require the project path
   to be a registered root project itself: not a subdirectory and not a
   worktree.
+- Amber creates new worktrees under `~/.amber/worktrees/<repo>/<name>` on the
+  host running the helper. If the repository folder name is already in use by
+  another checkout, Amber adds a short hash to that folder name. Existing
+  worktrees remain usable at their stored locations, including through any
+  state-directory compatibility aliases; they are not relocated into this layout.
 - When the CLI creates or removes a worktree, git runs isolated so the
   repository cannot make it run its own commands. Hooks, fsmonitor, submodule
   recursion, the `ext::` transport, lazy fetching from promisor remotes,

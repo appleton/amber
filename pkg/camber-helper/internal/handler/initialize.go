@@ -27,6 +27,7 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/logging"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 	"github.com/appleton/camber/pkg/common/goroutine"
+	"github.com/appleton/camber/pkg/common/userconfig"
 	"github.com/appleton/camber/pkg/common/version"
 )
 
@@ -43,6 +44,10 @@ func (h *CamberHandler) initialize(gCtx *glsp.Context, params *protocol.Initiali
 		// hard fail - helper out of action
 		return nil, err
 	}
+
+	// Start config readers only after directory migration, agent import and
+	// seeding have finished. Construction must not observe an unmigrated tree.
+	h.cleanupFns = append(h.cleanupFns, h.mcpServersHandler.WatchStoreForExternalChanges())
 
 	// Serve passes its process-lifetime context here, before recovery, seeding or listen.
 	if h.serveOptions != nil {
@@ -157,6 +162,19 @@ func (h *CamberHandler) initialize(gCtx *glsp.Context, params *protocol.Initiali
 // Ideally make this work fail-safe, so it gracefully handles error conditions rather than returning an error which
 // blocks startup
 func (h *CamberHandler) criticalPathDependencies(gCtx *glsp.Context, params *protocol.InitializeParams) error {
+	if err := initializePhase(gCtx.Context, "storage_directory_migration", func() error {
+		if path := os.Getenv(navPathOverride); path != "" {
+			return userconfig.PrepareStorage(filepath.Dir(path))
+		}
+		return userconfig.PrepareStorage()
+	}); err != nil {
+		return err
+	}
+	if h.serveOptions == nil && h.remoteAccess == nil {
+		if err := h.initializeRemoteAccess(); err != nil {
+			return err
+		}
+	}
 	err := initializePhase(gCtx.Context, "configuration", func() error { return h.initializeConfiguration(gCtx, params) })
 	if err != nil {
 		return err

@@ -88,12 +88,13 @@ type CamberHandler struct {
 	ignoredCheckerCache *expirable.LRU[string, ignore.CheckIgnoredFunc]
 
 	// fan-out of helper->client traffic to remote access clients
-	remoteHub          *remoteaccess.Hub
-	remoteAccess       *remoteaccess.Server
-	serveOptions       *ServeOptions
-	daemonKeychainHint string
-	daemon             bool
-	tcpTransport       bool
+	remoteHub            *remoteaccess.Hub
+	remoteAccess         *remoteaccess.Server
+	remoteAccessDataHome string
+	serveOptions         *ServeOptions
+	daemonKeychainHint   string
+	daemon               bool
+	tcpTransport         bool
 
 	desktopOwned atomic.Pointer[desktopConversations]
 	// helper-side PTYs for remote (mobile) clients
@@ -721,8 +722,6 @@ func newHandlerBaseState() *CamberHandler {
 		}
 		h.remoteHub.NotifyAll(methods.MCPServersDidChangeParams{}.MethodName(), methods.MCPServersDidChangeParams{})
 	})
-	h.cleanupFns = append(h.cleanupFns, h.mcpServersHandler.WatchStoreForExternalChanges())
-
 	h.remoteTerminals = remoteterminal.NewManager(h.remoteHub.NotifyClient)
 	h.cleanupFns = append(h.cleanupFns, h.remoteTerminals.Close)
 

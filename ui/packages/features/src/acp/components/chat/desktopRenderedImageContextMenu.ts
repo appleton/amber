@@ -4,6 +4,7 @@ import { InfoMessageType } from "@camber/rpc";
 import { get } from "svelte/store";
 import { appState } from "../../hostAdapter";
 import { rpc, type RPCClient } from "../../hostRpc";
+import { IN_APP_FILE_OPENER_ID } from "../sidebar/desktopConversationSearchFileOpen";
 import { showDesktopContextMenu } from "./desktopContextMenu";
 import { requestDesktopImageAttachment } from "./desktopFilePromptChip";
 import {
@@ -98,7 +99,7 @@ export async function showDesktopRenderedImageContextMenu(
   try {
     const settings = await desktopRpc.getDesktopSettings();
     const inAppOpenerId =
-      settings.fileOpeners.find((opener) => opener.kind === "inApp")?.id ?? "poolside";
+      settings.fileOpeners.find((opener) => opener.kind === "inApp")?.id ?? IN_APP_FILE_OPENER_ID;
     const actionId = await showDesktopContextMenu(
       buildDesktopImageContextMenuItems({
         currentOpenerId: inAppOpenerId,

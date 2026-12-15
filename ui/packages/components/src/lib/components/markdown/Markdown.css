@@ -272,6 +272,8 @@
   }
 
   /* styling for colorized code badges */
+  /* Retain the old class for previously rendered/stored agent markup. */
+  code.amber-colorized,
   code.poolside-colorized {
     background-color: var(--color-mono-200);
     border: 1px solid var(--color-mono-400);
