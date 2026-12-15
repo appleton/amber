@@ -13,6 +13,7 @@
     type ACPNavProject,
   } from "../../navTypes";
   import ConversationGroup from "./ConversationGroup.svelte";
+  import SidebarEmptyState from "./SidebarEmptyState.svelte";
   import RenamableLabel from "./RenamableLabel.svelte";
   import { getAcpSidebarController } from "./SidebarController.svelte";
   import { getACPGithubRepo } from "../../features/GithubRepository.svelte";
@@ -338,12 +339,14 @@
   >
     <div class="min-h-0 overflow-hidden">
       <div class={hasProjectContent ? "pb-1 pl-1 pt-0.5" : ""}>
-        {#if showEmptyProjectConversations && !rowExitAnimating}
-          <div
-            class="text-psx-foreground-tertiary flex min-w-0 select-none items-center rounded-[6px] py-1.5 pl-8 pr-2 text-[13px]/[16px]"
-          >
-            No conversations
-          </div>
+        {#if showEmptyProjectConversations}
+          <SidebarEmptyState {rowExitAnimating}>
+            <div
+              class="text-psx-foreground-tertiary flex min-w-0 select-none items-center rounded-[6px] py-1.5 pl-8 pr-2 text-[13px]/[16px]"
+            >
+              No conversations
+            </div>
+          </SidebarEmptyState>
         {/if}
 
         <div
@@ -658,16 +661,18 @@
                     aria-hidden={!worktreeContentVisible}
                   >
                     <div class="min-h-0 overflow-hidden">
-                      {#if worktreeSessions.length === 0 && !rowExitAnimating && searchQuery.trim() === "" && worktreeBusy === undefined && !worktreeDeleteRequested}
-                        <div
-                          class="desktop-conversation-connector before:border-psx-border relative ml-[11.5px] pl-[14px] before:pointer-events-none before:absolute before:bottom-[14px] before:left-0 before:top-0 before:w-[10px] before:rounded-bl-[5px] before:border-b before:border-l before:content-['']"
-                        >
+                      {#if worktreeSessions.length === 0 && searchQuery.trim() === "" && worktreeBusy === undefined && !worktreeDeleteRequested}
+                        <SidebarEmptyState {rowExitAnimating}>
                           <div
-                            class="text-psx-foreground-tertiary flex min-w-0 select-none items-center rounded-[6px] py-1.5 pl-7 pr-2 text-[13px]/[16px]"
+                            class="desktop-conversation-connector before:border-psx-border relative ml-[11.5px] pl-[14px] before:pointer-events-none before:absolute before:bottom-[14px] before:left-0 before:top-0 before:w-[10px] before:rounded-bl-[5px] before:border-b before:border-l before:content-['']"
                           >
-                            No conversations
+                            <div
+                              class="text-psx-foreground-tertiary flex min-w-0 select-none items-center rounded-[6px] py-1.5 pl-7 pr-2 text-[13px]/[16px]"
+                            >
+                              No conversations
+                            </div>
                           </div>
-                        </div>
+                        </SidebarEmptyState>
                       {/if}
                       <ConversationGroup
                         sessions={worktreeSessions}

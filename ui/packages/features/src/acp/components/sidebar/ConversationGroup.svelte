@@ -96,7 +96,7 @@
     return visibleDescendants(last).length > 0 ? last : undefined;
   });
 
-  // Center of the icon column: leading padding plus half the icon slot.
+  // Center the connector under the sub-agent chevron.
   let subAgentConnectorOffset = $derived(
     (rowLeadingPaddingClass === "pl-1" ? 4 : 8) +
       ((desktop ? (rowIconSlotSize ?? 14) : rowIconSlotSize) ?? 14) / 2 -
@@ -128,7 +128,7 @@
     titleClass={row.titleClass}
     iconSize={desktop ? desktopAgentIconSize(row.agentServer) : undefined}
     iconSlotSize={desktop ? (rowIconSlotSize ?? 14) : rowIconSlotSize}
-    leadingPaddingClass={rowLeadingPaddingClass}
+    leadingPaddingClass={desktop ? "pl-3" : rowLeadingPaddingClass}
     working={row.working || (rollup?.working ?? 0) > 0}
     {waitingForUser}
     unread={row.unread || rollup?.unread === true}
@@ -176,8 +176,6 @@
           aria-label={`${subAgentsExpanded ? "Collapse" : "Expand"} ${subAgentSummaryLabel(summary, subAgentsExpanded)}`}
           onclick={() => onToggleSubAgents?.(session)}
         >
-          <!-- The chevron sits in the parent row's icon column so the label
-               lines up with conversation titles. -->
           <span
             class={[
               "text-psx-icon inline-flex shrink-0 items-center justify-center transition-transform",
