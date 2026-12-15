@@ -65,11 +65,7 @@ if (cachedHelperVersion) {
 }
 
 if (localHelper) {
-  installLocalBazelBinary({
-    binary: "amber-helper",
-    label: "//cmd/amber-helper:amber-helper",
-    installedName: `amber-helper-${targetTriple}${target.extension}`,
-  });
+  installLocalHelper(`amber-helper-${targetTriple}${target.extension}`);
 } else {
   await installBinary({
     binary: "amber-helper",
@@ -137,7 +133,7 @@ function fileExistsAndIsNonEmpty(path) {
   }
 }
 
-function installLocalBazelBinary({ binary, label, installedName }) {
+function installLocalHelper(installedName) {
   const hostTriple = targetTripleFromInput();
   if (hostTriple !== targetTriple) {
     throw new Error(
@@ -146,28 +142,20 @@ function installLocalBazelBinary({ binary, label, installedName }) {
   }
 
   warnIfMobileWebUIMissing();
-  console.log(`Building local ${binary} from ${label}`);
-  execFileSync("bazelisk", ["build", label], { cwd: repoRoot, stdio: "inherit" });
-
-  const builtPath = execFileSync("bazelisk", ["cquery", "--output=files", label], {
-    cwd: repoRoot,
-    encoding: "utf8",
-  })
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find(Boolean);
-  if (!builtPath) {
-    throw new Error(`Could not resolve built output for ${label}`);
-  }
-
   const installedPath = join(binaryDir, installedName);
-  // Bazel outputs are read-only and copyFileSync preserves that mode, so a
-  // second install would fail with EACCES without removing the old copy.
-  rmSync(installedPath, { force: true });
-  copyFileSync(join(repoRoot, builtPath), installedPath);
-  execFileSync("chmod", ["+x", installedPath], { stdio: "inherit" });
-  writeFileSync(`${installedPath}.version`, "local\n");
-  console.log(`Installed ${binary} as ${installedName} from local Bazel build`);
+  const temporaryPath = `${installedPath}.${process.pid}.tmp`;
+  try {
+    execFileSync("scripts/build-helper.sh", [temporaryPath], {
+      cwd: repoRoot,
+      stdio: "inherit",
+      env: { ...process.env, GOOS: target.platform, GOARCH: target.arch },
+    });
+    renameSync(temporaryPath, installedPath);
+    writeFileSync(`${installedPath}.version`, "local\n");
+  } finally {
+    rmSync(temporaryPath, { force: true });
+  }
+  console.log(`Installed ${installedName} from local Go build`);
 }
 
 // A locally built helper embeds whatever is in the webui embed dir at build

@@ -12,10 +12,10 @@ log. See [Helper-owned conversations](../../docs/thick-helper/README.md).
 
 ```sh
 # Build the binary
-bazelisk build //cmd/amber-helper
+scripts/build-helper.sh bin/amber-helper
 
 # See available CLI subcommands
-amber-helper --help
+bin/amber-helper --help
 ```
 
 Assistant client code lives under [`../../ui/apps/`](../../ui/apps/).

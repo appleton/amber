@@ -11,6 +11,7 @@ interface Project {
 
 const config = YAML.parse(readFileSync(resolve("projects.yml"), "utf8")) as {
   projects: Project[];
+  helperRuntimePaths: string[];
 };
 const trackedFiles = execFileSync("git", ["ls-files"], {
   cwd: resolve("../../.."),
@@ -35,6 +36,16 @@ describe("release project ownership", () => {
     expect(config.projects.map((project) => project.name)).toEqual(["desktop"]);
   });
 
+  it("rebuilds the runtime when the helper build changes", () => {
+    expect(config.helperRuntimePaths).toEqual(
+      expect.arrayContaining([
+        "scripts/build-helper.sh",
+        "scripts/build-linux-helper-runtime.sh",
+        ".github/workflows/helper-build.yml",
+      ]),
+    );
+  });
+
   it.each(products)("covers the %s runtime dependency graph", (product) => {
     expect(dirsFor(product)).toEqual(
       expect.arrayContaining([
@@ -56,18 +67,10 @@ describe("release project ownership", () => {
         "ui/config/tailwind",
         "ui/config/tsconfig",
         "ui/config/vite",
-        "bazel",
+        "scripts/build-helper.sh",
         "patches",
-        "third_party",
-        ".bazelignore",
-        ".bazelrc",
-        ".bazelversion",
-        "BUILD.bazel",
-        "MODULE.bazel",
-        "MODULE.bazel.lock",
         "go.mod",
         "go.sum",
-        "nogo_config.json",
         "pnpm-lock.yaml",
         "pnpm-workspace.yaml",
         "turbo.json",

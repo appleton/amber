@@ -3,4 +3,3 @@ pnpm          10.15.1
 golang        1.26.1
 golangci-lint 2.11.3
 just          1.50.0
-bazelisk      1.28.1

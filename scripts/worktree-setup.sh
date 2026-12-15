@@ -23,7 +23,7 @@ if [[ "$main" != "$worktree" ]]; then
   while IFS= read -r dir; do
     seed "${dir#"$main"/}"
   done < <(find "$main" \
-      \( -name .claude -o -name 'bazel-*' -o -name .git \) -prune -o \
+      \( -name .claude -o -name .git \) -prune -o \
       -type d -name node_modules -print -prune)
 
   # Rust (Tauri) build cache

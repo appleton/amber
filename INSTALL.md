@@ -36,7 +36,7 @@ from source.
 
 ### Prerequisites
 
-1. Install the versions of Node.js, pnpm, Go, Bazelisk, just, and golangci-lint
+1. Install the versions of Node.js, pnpm, Go, just, and golangci-lint
    listed in [`.tool-versions`](./.tool-versions).
 
    You can install them manually, or install `asdf` and let `make setup` install
@@ -102,13 +102,13 @@ local `amber-helper`.
 To build the helper service, run:
 
 ```sh
-bazelisk build //cmd/amber-helper
+scripts/build-helper.sh bin/amber-helper
 ```
 
 To test the helper service, run:
 
 ```sh
-bazelisk test //pkg/camber-helper/...
+go test -tags=fts5 ./pkg/camber-helper/...
 ```
 
 For more details, see the
@@ -125,7 +125,7 @@ pnpm test
 To run helper tests, run:
 
 ```sh
-bazelisk test //pkg/camber-helper/...
+go test -tags=fts5 ./pkg/camber-helper/...
 ```
 
 To run tests for only one package, scope the command to that package:

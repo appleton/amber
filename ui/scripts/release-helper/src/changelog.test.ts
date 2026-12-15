@@ -146,7 +146,7 @@ describe("filterUserFacing", () => {
           "ui/apps/desktop/readme.md",
           "docs/getting-started.md",
         ]),
-        record("2".repeat(40), "Ada", "Bump deps (#548)", ["pnpm-lock.yaml", "MODULE.bazel.lock"]),
+        record("2".repeat(40), "Ada", "Bump deps (#548)", ["pnpm-lock.yaml"]),
         record("3".repeat(40), "Ada", "Add licenses to About (#539)", [
           "THIRD-PARTY-DEPENDENCIES.md",
           "ui/apps/desktop-assistant/src-tauri/src/lib.rs",

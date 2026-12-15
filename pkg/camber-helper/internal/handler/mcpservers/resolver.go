@@ -72,9 +72,6 @@ func (s *Server) Resolve(ctx context.Context, params ResolveParams) ResolveResul
 	defer cancel()
 
 	for i, e := range enabled {
-		// Loop variables passed as arguments (not captured) to appease nogo's
-		// loopclosure analyzer, which cannot see the Go language version under
-		// rules_go and assumes pre-1.22 capture semantics.
 		go func(i int, e methods.MCPServerEntry) {
 			defer wg.Done()
 			outcomes[i] = resolveOne(resolveCtx, e, caps)

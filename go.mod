@@ -14,7 +14,6 @@ replace github.com/tliron/kutil v0.3.11 => github.com/tliron/kutil v0.3.26
 replace github.com/tliron/glsp v0.2.2 => github.com/poolsideai/glsp v0.0.8
 
 require (
-	github.com/BurntSushi/toml v1.5.0 // indirect
 	github.com/adrg/xdg v0.5.3
 	github.com/danielgtaylor/huma/v2 v2.34.1
 	github.com/go-chi/chi/v5 v5.2.4
@@ -46,12 +45,10 @@ require (
 require (
 	github.com/coder/acp-go-sdk v0.13.0
 	github.com/creack/pty v1.1.24
-	github.com/gordonklaus/ineffassign v0.2.0
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/sahilm/fuzzy v0.1.1
 	github.com/zalando/go-keyring v0.2.6
 	golang.org/x/image v0.41.0
-	honnef.co/go/tools v0.7.0
 )
 
 require (
@@ -79,7 +76,6 @@ require (
 	github.com/tliron/commonlog v0.2.18 // indirect
 	github.com/tliron/kutil v0.3.25 // indirect
 	github.com/xanzy/ssh-agent v0.3.3 // indirect
-	golang.org/x/exp/typeparams v0.0.0-20240314144324-c7f7c6466f7f // indirect
 	golang.org/x/text v0.37.0 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 )

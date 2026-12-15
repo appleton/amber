@@ -21,6 +21,12 @@ optional MLX sidecar included in earlier Camber and Amber releases.
 If an unpublished helper release needs that sidecar, rerun its original
 workflow so it builds the complete asset set for the reserved source.
 
+The macOS release workflow and local desktop packaging both use
+`scripts/build-helper.sh <output> [version]`. A version stamps the helper with
+the checked-out commit and build time. The script enables SQLite FTS5 and
+targets macOS 14.4 for both Intel and Apple Silicon. Embed the mobile UI before
+building a release helper.
+
 Build the macOS development assets from a clean committed tree on Apple Silicon.
 
 ```sh

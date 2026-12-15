@@ -1,10 +1,5 @@
 ##@ Running
 
-run: ## Run a command. Usage: make run ACMD=foo ARGS="--bar --baz" -> bazel run //cmd:foo -- --bar --baz
-	@if [ -z "$(CMD)" ]; then \
-	  echo 'usage:   make run ACMD=foo ARGS="--bar --baz"'; \
-	  echo 'same as: bazel run //cmd:foo -- --bar --baz'; \
-	  echo ; \
-	  exit 1; \
-	fi
-	$(BAZEL_RUN) //cmd/$(CMD) -- $(ARGS)
+run: ## Run a command. Usage: make run CMD=amber-helper ARGS=--help
+	@test -n "$(CMD)" || { echo 'Specify CMD=amber-helper or CMD=amber'; exit 1; }
+	go run -tags=fts5 ./cmd/$(CMD) $(ARGS)

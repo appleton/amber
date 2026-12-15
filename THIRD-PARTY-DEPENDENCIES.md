@@ -3,9 +3,9 @@
 Generated from the patched Syft SBOM and evaluated by Grant against `grant.yaml`.
 
 - Grant result: `compliant`
-- SBOM package records: `1893`
-- Grant packages evaluated: `1689`
-- Allowed: `1689`
+- SBOM package records: `1889`
+- Grant packages evaluated: `1685`
+- Allowed: `1685`
 - Denied: `0`
 - Ignored: `0`
 - Unlicensed: `0`
@@ -16,7 +16,6 @@ The table preserves every unique ecosystem, package, and version record from the
 | --- | --- | --- | --- |
 | go-module | al.essio.dev/pkg/shellescape | v1.5.1 | MIT |
 | go-module | dario.cat/mergo | v1.0.2 | BSD-3-Clause |
-| go-module | github.com/BurntSushi/toml | v1.5.0 | MIT |
 | go-module | github.com/Microsoft/go-winio | v0.6.2 | MIT |
 | go-module | github.com/ProtonMail/go-crypto | v1.1.6 | BSD-3-Clause |
 | go-module | github.com/adrg/xdg | v0.5.3 | MIT |
@@ -44,7 +43,6 @@ The table preserves every unique ecosystem, package, and version record from the
 | go-module | github.com/golang/groupcache | v0.0.0-20241129210726-2c02b8208cf8 | Apache-2.0 |
 | go-module | github.com/google/go-cmp | v0.7.0 | BSD-3-Clause |
 | go-module | github.com/google/uuid | v1.6.0 | BSD-3-Clause |
-| go-module | github.com/gordonklaus/ineffassign | v0.2.0 | MIT |
 | go-module | github.com/gorilla/websocket | v1.5.4-0.20250319132907-e064f32e3674 | BSD-2-Clause |
 | go-module | github.com/hashicorp/errwrap | v1.1.0 | MPL-2.0 |
 | go-module | github.com/hashicorp/go-multierror | v1.1.1 | MPL-2.0 |
@@ -92,7 +90,6 @@ The table preserves every unique ecosystem, package, and version record from the
 | go-module | go.uber.org/atomic | v1.11.0 | MIT |
 | go-module | go.yaml.in/yaml/v3 | v3.0.4 | Apache-2.0, MIT |
 | go-module | golang.org/x/crypto | v0.52.0 | BSD-3-Clause |
-| go-module | golang.org/x/exp/typeparams | v0.0.0-20240314144324-c7f7c6466f7f | BSD-3-Clause |
 | go-module | golang.org/x/image | v0.41.0 | BSD-3-Clause |
 | go-module | golang.org/x/mod | v0.35.0 | BSD-3-Clause |
 | go-module | golang.org/x/net | v0.55.0 | BSD-3-Clause |
@@ -106,7 +103,6 @@ The table preserves every unique ecosystem, package, and version record from the
 | go-module | gopkg.in/check.v1 | v1.0.0-20201130134442-10cb98267c6c | BSD-2-Clause |
 | go-module | gopkg.in/warnings.v0 | v0.1.2 | BSD-2-Clause |
 | go-module | gopkg.in/yaml.v3 | v3.0.1 | Apache-2.0, MIT |
-| go-module | honnef.co/go/tools | v0.7.0 | BSD-3-Clause, MIT |
 | npm | @adobe/css-tools | 4.5.0 | MIT |
 | npm | @agentclientprotocol/sdk | 0.28.1 | Apache-2.0 |
 | npm | @ampproject/remapping | 2.3.0 | Apache-2.0 |
