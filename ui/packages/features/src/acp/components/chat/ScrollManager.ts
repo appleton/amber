@@ -81,10 +81,10 @@ export class ScrollManager extends SharedScrollManager {
       if (!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
         element.querySelector("[data-user-message]")?.animate?.(
           [
-            { opacity: 0, transform: "translateY(12px)" },
+            { opacity: 0, transform: "translateY(40px)" },
             { opacity: 1, transform: "translateY(0)" },
           ],
-          { duration: 200, easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
+          { duration: 320, easing: "ease" },
         );
       }
     }
