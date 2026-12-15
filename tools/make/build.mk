@@ -1,29 +1,14 @@
 ##@ Build
 
-build: ## Build executables
-	$(BAZEL_BUILD) //...
+build: build-helper ## Build the helper and CLI in bin/
+	CGO_ENABLED=0 go build -o bin/amber ./cmd/amber
 
-build-target: ## Build a specific target. Usage: make build-target TARGET=//cmd/amber-helper:amber-helper
-	@if [ -z "$(TARGET)" ]; then \
-	  echo 'usage: make build-target TARGET=//cmd/amber-helper:amber-helper'; \
-	  exit 1; \
-	fi
-	$(BAZEL_BUILD) $(TARGET)
+build-helper: ## Build the local helper in bin/
+	scripts/build-helper.sh bin/amber-helper
 
-publish-target: ## Run a specific publish target. Usage: make publish-target TARGET=//path/to:publish
-	@if [ -z "$(TARGET)" ]; then \
-	  echo 'usage: make publish-target TARGET=//path/to:publish'; \
-	  exit 1; \
-	fi
-	$(BAZEL_RUN) $(TARGET)
+build-target: ## Build a Go package. Usage: make build-target TARGET=./cmd/amber-helper
+	@test -n "$(TARGET)" || { echo 'Specify TARGET=./cmd/amber-helper'; exit 1; }
+	go build -tags=fts5 -o bin/ $(TARGET)
 
-build-and-profile-bazel:
-	$(MAKE) build BAZEL_CMD_ARGS='$(BAZEL_CMD_ARGS) --profile=/tmp/bazel-prof.gz'
-	$(BAZEL) analyze-profile /tmp/bazel-prof.gz
-
-clean: ## Clean
-	$(BAZEL) clean
-
-expunge: ## Clean everything and shutdown Bazel server
-	$(BAZEL) clean --expunge
-	$(BAZEL) shutdown
+clean: ## Remove locally built executables
+	rm -f bin/amber-helper bin/amber

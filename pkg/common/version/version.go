@@ -1,6 +1,4 @@
 // The version package exposes version information stamped at build/release time.
-//
-// Bazel will set these only when built with `--stamp` which is enabled also with `--config publish`
 package version
 
 import (

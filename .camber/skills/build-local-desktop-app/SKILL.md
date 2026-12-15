@@ -1,6 +1,6 @@
 ---
 name: build-local-desktop-app
-description: Build and install a local macOS Amber desktop app from the current assistant repository, with the UI rebuilt and a freshly Bazel-built amber-helper embedded. Use when asked for a fresh or current local desktop build, an Amber.app bundle, or a build copied to the user's Desktop.
+description: Build and install a local macOS Amber desktop app from the current assistant repository, with the UI rebuilt and a freshly Go-built amber-helper embedded. Use when asked for a fresh or current local desktop build, an Amber.app bundle, or a build copied to the user's Desktop.
 ---
 
 # Build Local Desktop App
@@ -20,7 +20,7 @@ Run:
 git status --short
 uname -m
 pnpm --version
-command -v bazelisk
+go version
 rustc --version
 cargo --version
 ```
@@ -48,14 +48,6 @@ Running only the app's `build:web` script can consume stale shared-package
 
 ## 3. Build the local helper and desktop app
 
-Make the previous generated helper writable before the installer replaces it:
-
-```sh
-chmod u+w \
-  ui/apps/desktop-assistant/src-tauri/binaries/amber-helper-aarch64-apple-darwin \
-  2>/dev/null || true
-```
-
 Install a helper built from the checkout plus the pinned Whisper sidecar:
 
 ```sh
@@ -63,12 +55,9 @@ env CAMBER_DESKTOP_LOCAL_HELPER=1 \
   pnpm -F @camber/desktop-assistant download:binaries
 ```
 
-Run this command with filesystem escalation when Bazel uses its existing output
-base under `/var/tmp`. It:
-
-1. Bazel-builds `//cmd/amber-helper:amber-helper` from the checkout.
-2. Copies it to Tauri as `amber-helper-aarch64-apple-darwin`.
-3. Downloads the pinned Whisper release sidecar if needed.
+The installer builds the helper from this checkout with `scripts/build-helper.sh`,
+installs it as `amber-helper-aarch64-apple-darwin`, and downloads the pinned
+Whisper sidecar if needed.
 
 Then compile and bundle the desktop app:
 
@@ -78,20 +67,6 @@ pnpm -F @camber/desktop-assistant tauri build
 
 Tauri runs the app-level Vite frontend and isolation build again through its
 `beforeBuildCommand`, now consuming the freshly rebuilt shared-package outputs.
-
-If copying the local helper fails with `EACCES`, the existing generated sidecar
-is read-only. Make it writable and rerun the full build:
-
-```sh
-chmod u+w \
-  ui/apps/desktop-assistant/src-tauri/binaries/amber-helper-aarch64-apple-darwin
-```
-
-Do not edit source files to work around this generated-file permission issue.
-If escalation for the installer is unavailable, build only Bazel with
-escalation, copy
-`bazel-bin/cmd/amber-helper/amber-helper_/amber-helper` over the Tauri
-helper binary, and run `tauri build` as above.
 
 ## 4. Handle post-app bundle failures
 
@@ -203,6 +178,6 @@ git status --short
 ```
 
 Report the destination, version, architecture, successful signature check,
-and that the embedded helper matched the fresh Bazel output. Mention that the
+and that the embedded helper matched the fresh Go build. Mention that the
 result is ad-hoc signed and not a notarized release build. Flag any unexpected
 source-tree changes.

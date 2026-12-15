@@ -297,9 +297,6 @@ func TestJSONRPC_Cancellation(t *testing.T) {
 		wg := sync.WaitGroup{}
 		for _, rid := range rids {
 			wg.Add(1)
-			// Loop variable passed as an argument (not captured) to appease
-			// nogo's loopclosure analyzer, which cannot see the Go language
-			// version under rules_go and assumes pre-1.22 capture semantics.
 			go func(rid int) {
 				defer wg.Done()
 				_, validMethod, _, _ := h.Handle(lsptest.NewGLSPTestCtxForMethodWithRequestID(t,

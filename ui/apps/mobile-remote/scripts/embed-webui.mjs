@@ -3,8 +3,7 @@
 // directory (pkg/camber-helper/internal/handler/remoteaccess/webui/dist) so
 // `//go:embed` bakes the UI into the helper binary. Run this before building
 // the helper whenever the mobile UI changes. Helper release builds run this
-// via the embed_mobile_webui input of reusable-bazel-build.yml; the webui
-// BUILD.bazel globs dist/, so no Bazel file needs regenerating afterwards.
+// once and share the resulting bundle between both macOS architectures.
 
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -71,7 +70,7 @@ function compressTree(dir) {
 }
 
 console.log("embedded. Rebuild the helper to bake it in:");
-console.log("  go build ./cmd/amber-helper");
+console.log("  scripts/build-helper.sh bin/amber-helper");
 console.log("  # or, for the desktop app:");
 console.log(
   "  CAMBER_DESKTOP_LOCAL_HELPER=1 pnpm --dir ui/apps/desktop-assistant download:binaries",

@@ -129,8 +129,7 @@ cat >"$FIRST_PARTY_PACKAGES" <<'JSON'
   "./.github/actions/ui-setup",
   "./.github/workflows/helper-build.yml",
   "./.github/workflows/helper-release.yml",
-  "./.github/workflows/release-helper-runtime.yml",
-  "./.github/workflows/reusable-bazel-build.yml"
+  "./.github/workflows/release-helper-runtime.yml"
 ]
 JSON
 

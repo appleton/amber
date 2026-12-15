@@ -13,8 +13,6 @@ on:
       - docs/license-checks.md
       - go.mod
       - go.sum
-      - MODULE.bazel
-      - MODULE.bazel.lock
       - package.json
       - pnpm-lock.yaml
       - ui/**/package.json

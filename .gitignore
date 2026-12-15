@@ -24,7 +24,6 @@ __debug_bin*
 /logs/*
 resources/VERSION
 **/bin/*
-/bazel-*
 *sublime-project
 *sublime-workspace
 .gstack/

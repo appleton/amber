@@ -11,6 +11,8 @@ on:
       - "pkg/**"
       - "cmd/**"
       - "ui/packages/camberqa/scripts/owned-parity/cases/**"
+      - ".golangci.yml"
+      - "scripts/build-helper.sh"
       - "scripts/build-linux-helper-runtime.sh"
       - "scripts/check-glibc-baseline.sh"
       - "scripts/test-helper-linux.sh"
@@ -49,20 +51,126 @@ on:
         required: true
         default: true
 
+env:
+  MOBILE_WEBUI_DIST: pkg/camber-helper/internal/handler/remoteaccess/webui/dist
+
 jobs:
-  build:
+  mobile-web:
+    name: Build embedded mobile UI
     if: github.event_name != 'pull_request' || inputs.ref != '' || inputs.tag != '' || inputs.version != ''
-    uses: ./.github/workflows/reusable-bazel-build.yml
-    with:
-      bazel_target: //cmd/amber-helper:amber-helper
-      binary_name: amber-helper
-      tag: ${{ inputs.tag || github.ref_name }}
-      version: ${{ inputs.version }}
-      tag_prefix: helper/
-      ref: ${{ inputs.ref || github.sha }}
-      sign_darwin: ${{ inputs.sign }}
-      embed_mobile_webui: true
-    secrets: inherit
+    runs-on: ubuntu-latest
+    outputs:
+      artifact_id: ${{ steps.mobile_artifact.outputs.artifact-id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@85e6279cec87321a52edac9c87bce653a07cf6c2 # v4.2.2
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Setup pnpm
+        uses: ./.github/actions/ui-setup
+        with:
+          pnpm_install_args: "--filter @camber/mobile-remote..."
+
+      - name: Build and compress mobile UI
+        shell: bash
+        env:
+          NODE_OPTIONS: "--max-old-space-size=4096"
+        run: |
+          set -euo pipefail
+          pnpm --filter @camber/mobile-remote embed
+          test -s "${MOBILE_WEBUI_DIST}/index.html.gz"
+
+      - name: Upload embedded mobile UI
+        id: mobile_artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: helper-mobile-webui-${{ github.run_attempt }}
+          path: ${{ env.MOBILE_WEBUI_DIST }}/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  macos-helper:
+    name: Build macOS ${{ matrix.arch }} helper
+    needs: mobile-web
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-latest
+          - arch: amd64
+            runner: macos-15-intel
+    env:
+      BINARY: amber-helper-darwin-${{ matrix.arch }}
+    steps:
+      - name: Checkout helper source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      # Recovery can select a source commit older than the build script.
+      - name: Checkout build script
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: release-tools
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Download embedded mobile UI
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          artifact-ids: ${{ needs.mobile-web.outputs.artifact_id }}
+          path: ${{ env.MOBILE_WEBUI_DIST }}
+
+      - name: Build and verify macOS helper
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          VERSION: ${{ inputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test -s "$MOBILE_WEBUI_DIST/index.html.gz"
+          test "$(go env GOARCH)" = "$ARCH"
+          version=${VERSION:-${TAG#helper/v}}
+          release-tools/scripts/build-helper.sh "dist/$BINARY" "$version"
+          otool -l "dist/$BINARY" | grep -E 'minos 14\.4(\.0)?$'
+          "dist/$BINARY" --help 2>&1 | grep -F "$version ($(git rev-parse HEAD))"
+
+      - name: Sign and notarize macOS helper
+        if: inputs.sign
+        uses: ./.github/actions/sign-darwin-binary
+        with:
+          BINARY_PATH: dist/${{ env.BINARY }}
+          ASC_ISSUER_ID: ${{ vars.APPLE_API_ISSUER }}
+          ASC_KEY_ID: ${{ vars.APPLE_API_KEY }}
+          MACOS_DEVID_P12_B64: ${{ secrets.MACOS_DEVID_P12_B64 }}
+          MACOS_DEVID_P12_PASSWORD: ${{ secrets.MACOS_DEVID_P12_PASSWORD }}
+          ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}
+
+      - name: Package macOS helper
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          tar -czf "$BINARY.tar.gz" "$BINARY"
+          shasum -a 256 "$BINARY.tar.gz" > "$BINARY.checksum"
+
+      - name: Upload macOS helper artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: artifact-${{ env.BINARY }}
+          path: |
+            dist/${{ env.BINARY }}.tar.gz
+            dist/${{ env.BINARY }}.checksum
+          if-no-files-found: error
+          retention-days: 7
 
   macos-cli:
     name: Build macOS ${{ matrix.arch }} CLI
@@ -187,6 +295,24 @@ jobs:
             dist/amber-whisper-server-darwin-arm64.checksum
           retention-days: 7
 
+  go-lint:
+    name: Go static analysis
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: Read pinned linter version
+        id: lint
+        run: awk '$1 == "golangci-lint" { print "version=v" $2 }' .tool-versions >> "$GITHUB_OUTPUT"
+      - uses: golangci/golangci-lint-action@4afd733a84b1f43292c63897423277bb7f4313a9 # v8.0.0
+        with:
+          version: ${{ steps.lint.outputs.version }}
+
   process-tests:
     if: github.event_name == 'pull_request' && inputs.ref == '' && inputs.tag == '' && inputs.version == ''
     runs-on: macos-15
@@ -209,7 +335,9 @@ jobs:
         run: |
           node --test ui/packages/camberqa/scripts/owned-parity/cases/suite.test.mjs
           export CAMBER_HELPER_BIN="$RUNNER_TEMP/amber-helper"
-          go build -tags=fts5 -o "$CAMBER_HELPER_BIN" ./cmd/amber-helper
+          scripts/build-helper.sh "$CAMBER_HELPER_BIN" 0.0.0
+          otool -l "$CAMBER_HELPER_BIN" | grep -E 'minos 14\.4(\.0)?$'
+          "$CAMBER_HELPER_BIN" --help 2>&1 | grep -F "0.0.0 ($(git rev-parse HEAD))"
           go test -tags=fts5,integration -count=1 ./pkg/camber-helper/internal/handler/... ./pkg/camber-cli -run '^Test(Owned|DaemonPairedConversation|DesktopUpgrade|Storage|ServePreparesStorage|Initialize(ConfigDirectoryUpgrades|MigratesDefaultPairingStateBeforeRead|StopsBeforeSeedingWhenConfigMigrationFails|AlwaysElectsConversationWriter)|PairedRejectsIncompatibleConversationVersion|Standalone(V1Exchange|RejectsExplicitDesktopSource)|AttachEndToEnd)'
           go test -tags=fts5 -count=1 ./pkg/camber-helper/internal/handler/acpnav -run '^Test(NewWorktreeAlongsideLegacyWorktree|WorktreeStorage|PrepareWorktree|CreateWorktree|WorktreeBranchCustomPrefix)'
           go test -tags=fts5 -count=1 -v ./pkg/common/userconfig ./pkg/common/secrets ./pkg/camber-helper/internal/mcp ./pkg/camber-helper/internal/handler/ownedwriter ./pkg/camber-cli/testdata/owned-agent

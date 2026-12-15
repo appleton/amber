@@ -53,7 +53,8 @@ the area touched.
 
 Common entry points:
 
-- Helper: `bazelisk test //pkg/camber-helper/...`
+- Helper: `scripts/build-helper.sh bin/amber-helper`, `go test -tags=fts5 ./pkg/camber-helper/...`
+- Go static analysis: `golangci-lint run ./...`
 - UI workspace: `pnpm test`, `pnpm build`
 - Desktop unit tests: `pnpm -F @camber/desktop-assistant test:unit`
 - Desktop assistant: `pnpm -F @camber/desktop-assistant check:types`

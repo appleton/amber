@@ -242,8 +242,6 @@ func (s *Store) closeArchivedSessions(ctx context.Context, sessions []archivedSe
 		for _, session := range sessions {
 			sem <- struct{}{}
 			wg.Add(1)
-			// Pass session explicitly: rules_go nogo's loopclosure flags the
-			// (legal since Go 1.22) per-iteration capture.
 			go func(session archivedSession) {
 				defer wg.Done()
 				defer func() { <-sem }()

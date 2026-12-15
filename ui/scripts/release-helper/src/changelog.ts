@@ -29,7 +29,7 @@ const EXCLUDED_TYPES = new Set(["chore", "ci", "docs", "test", "build", "refacto
  * README tweak inside an owned app directory is dropped while a commit that
  * also touches code is kept.
  */
-const NOISE_FILE_RE = /(^|\/)(?:[^/]+\.md|pnpm-lock\.yaml|MODULE\.bazel\.lock)$/iu;
+const NOISE_FILE_RE = /(^|\/)(?:[^/]+\.md|pnpm-lock\.yaml)$/iu;
 
 const NO_CHANGES_LINE = "_No user-facing changes in this release._";
 const INITIAL_RELEASE_LINE = "_Initial release._";

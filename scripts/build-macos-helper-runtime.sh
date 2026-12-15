@@ -10,7 +10,6 @@ root="$(git rev-parse --show-toplevel)"
 cd "$root"
 [[ -z "$(git status --porcelain)" ]] || { echo "Commit source changes before building a release" >&2; exit 1; }
 source_sha="$(git rev-parse HEAD)"
-build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 mkdir -p "$output"
 output="$(cd "$output" && pwd)"
 [[ -z "$(ls -A "$output")" ]] || { echo "Use an empty output directory" >&2; exit 1; }
@@ -19,9 +18,7 @@ mkdir -p "$build_dir"
 pnpm -F @camber/mobile-remote embed
 for arch in arm64 amd64; do
   name="amber-helper-darwin-$arch"
-  CGO_ENABLED=1 GOOS=darwin GOARCH="$arch" go build -tags=fts5 -trimpath \
-    -ldflags "-s -w -X github.com/appleton/camber/pkg/common/version.Tag=$version -X github.com/appleton/camber/pkg/common/version.Commit=$source_sha -X github.com/appleton/camber/pkg/common/version.BuildTime=$build_time" \
-    -o "$build_dir/$name" ./cmd/amber-helper
+  GOARCH="$arch" scripts/build-helper.sh "$build_dir/$name" "$version"
   codesign --force --sign - "$build_dir/$name"
   tar -C "$build_dir" -czf "$output/$name.tar.gz" "$name"
 

@@ -129,14 +129,13 @@ func HasTool(tool string) error {
 		}
 
 	case "diff":
-		// Check that diff is the GNU version, needed for the -u argument and
-		// to report missing newlines at the end of files.
-		out, err := exec.Command(tool, "-version").Output()
+		// Unified diffs must report missing newlines at the end of files.
+		out, err := exec.Command(tool, "--version").Output()
 		if err != nil {
 			return err
 		}
-		if !bytes.Contains(out, []byte("GNU diffutils")) {
-			return fmt.Errorf("diff is not the GNU version")
+		if !bytes.Contains(out, []byte("GNU diffutils")) && !bytes.Contains(out, []byte("Apple diff")) {
+			return fmt.Errorf("expected GNU or Apple diff")
 		}
 	}
 

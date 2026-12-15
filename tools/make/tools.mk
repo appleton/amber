@@ -37,13 +37,13 @@ STRINGER_VERSION ?= latest
 
 define install_tool
 @if [ ! -x $(TOOLSBIN)/$(1) ]; then \
-	GOBIN=$(TOOLSBIN) bazelisk run @rules_go//go -- install $(2)@$(3); \
+	GOBIN=$(TOOLSBIN) go install $(2)@$(3); \
 fi
 endef
 
 define install_tool_version
 @if [ ! -x $(TOOLSBIN)/$(1) ] || [ "$(shell $(TOOLSBIN)/$(1) $(4) 2>/dev/null | grep -o 'v[0-9]\+\.[0-9]\+\.[0-9]\+')" != "$(3)" ]; then \
-	GOBIN=$(TOOLSBIN) bazelisk run @rules_go//go -- install $(2)@$(3); \
+	GOBIN=$(TOOLSBIN) go install $(2)@$(3); \
 fi
 endef
 

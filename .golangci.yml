@@ -1,0 +1,17 @@
+version: "2"
+
+run:
+  build-tags: [fts5]
+
+linters:
+  default: none
+  enable: [govet, staticcheck, ineffassign]
+  exclusions:
+    paths:
+      - ^pkg/camber-helper/(internal/)?gopls/
+    rules:
+      - linters: [staticcheck]
+        text: '^QF1003:' # Allow if/else chains instead of tagged switches.
+      - linters: [staticcheck]
+        path: '(_test|_for_test)\.go$'
+        text: '^SA1019: runtime\.GOROOT'

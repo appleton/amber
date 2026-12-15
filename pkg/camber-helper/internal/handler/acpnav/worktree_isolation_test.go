@@ -507,7 +507,7 @@ func TestCreateWorktreeIsolatedRefusesLFSDownloadWithRepoSSHCommand(t *testing.T
 
 // isolationEnv points worktree storage and git's global config at temp files
 // and returns the global config path. xdg resolves StateHome at init from the
-// process environment, and Bazel's test sandbox has no writable home.
+// process environment.
 func isolationEnv(t *testing.T) string {
 	t.Helper()
 	t.Cleanup(xdg.Reload) // registered first so it runs after Setenv restores the env
