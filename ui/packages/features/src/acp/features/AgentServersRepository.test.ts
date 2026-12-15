@@ -328,21 +328,24 @@ describe("ACPAgentServersRepository", () => {
     expect(repo.defaultAgentServerPinned).toBe(false);
   });
 
-  it("keeps the local agent when the Desktop helper advertises it", async () => {
+  it("drops the retired local agent an older helper still advertises", async () => {
     const appStore = createAppStore({
       environment: { assistantHost: "desktop" },
       userSettings: { acpAgentServers: {} },
     });
     const { camberAcpNavListAgentServers } = await import("@camber/helperapi");
     vi.mocked(camberAcpNavListAgentServers).mockResolvedValue({
-      agentServers: { local: { type: "local" } },
+      agentServers: { local: { type: "local" } as never, "codex-acp": { command: "codex-acp" } },
+      defaultAgentServer: "local",
+      default_agent_server_pinned: true,
     });
     const { repo, sessionRepo } = createRepo(appStore);
 
     await repo.refresh();
 
+    expect(repo.agentServers).not.toHaveProperty("local");
     expect(sessionRepo.agents.configureAgentServers).toHaveBeenCalledWith(
-      ["local"],
+      ["codex-acp"],
       undefined,
       false,
     );

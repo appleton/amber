@@ -117,14 +117,10 @@
     position: absolute;
     inset: -12% 22% 47%;
     pointer-events: auto;
-    cursor: grab;
     touch-action: none;
     user-select: none;
   }
   .drag-handle.unavailable {
     pointer-events: none;
-  }
-  .drag-handle:active {
-    cursor: grabbing;
   }
 </style>

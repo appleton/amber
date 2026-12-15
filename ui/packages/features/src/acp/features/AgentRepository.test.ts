@@ -1,9 +1,5 @@
 import type { SessionConfigOption } from "@agentclientprotocol/sdk";
-import type {
-  ConversationAgentStateResult,
-  LocalInferenceModel,
-  LocalInferenceState,
-} from "@camber/helperapi/schemas";
+import type { ConversationAgentStateResult } from "@camber/helperapi/schemas";
 import type { ACPAgentServers } from "@camber/rpc";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1267,150 +1263,6 @@ describe("ACPAgentRepository", () => {
     expect(core).toHaveBeenCalledTimes(2);
   });
 
-  it("merges downloaded local inference models into the cached model config option", async () => {
-    const repo = new ACPAgentRepository();
-    repo.configCacheByAgentServer = {
-      local: {
-        agentServer: "local",
-        configOptions: [
-          {
-            id: "mode",
-            type: "select",
-            name: "Mode",
-            category: "mode",
-            options: [{ name: "Default", value: "default" }],
-            currentValue: "default",
-          },
-          {
-            id: "model",
-            type: "select",
-            name: "Model",
-            category: "model",
-            options: [{ name: "old-model", value: "old-model" }],
-            currentValue: "old-model",
-          },
-        ],
-        availableCommands: [{ name: "help", description: "Help" }],
-        modes: { currentModeId: "default", availableModes: [] },
-        promptCapabilities: null,
-        agentInfo: null,
-        cachedAt: "2026-06-22T00:00:00.000Z",
-      },
-    };
-
-    await repo.upsertLocalInferenceModelConfigOptions(
-      "local",
-      localInferenceState([
-        localInferenceModel({
-          id: "mlx-community/Laguna-XS-2.1-4bit",
-          name: "Laguna XS 2.1 4-bit",
-          downloaded: true,
-          recommended: true,
-          default: true,
-        }),
-        localInferenceModel({
-          id: "mlx-community/Qwen3.6-35B-A3B-OptiQ-4bit",
-          name: "Qwen3.6 35B A3B OptiQ 4-bit",
-          downloaded: true,
-          recommended: true,
-        }),
-        localInferenceModel({
-          id: "custom/Downloaded-From-Search-4bit",
-          name: "Downloaded From Search 4bit",
-          downloaded: true,
-          recommended: false,
-        }),
-        localInferenceModel({
-          id: "custom/Disabled-4bit",
-          name: "Disabled 4bit",
-          downloaded: true,
-          disabled: true,
-        }),
-        localInferenceModel({
-          id: "mlx-community/gemma-4-e4b-it-qat-OptiQ-4bit",
-          name: "Gemma 4 E4B IT QAT OptiQ 4-bit",
-          downloaded: false,
-          recommended: true,
-        }),
-      ]),
-    );
-
-    expect(repo.configCacheByAgentServer.local.configOptions).toEqual([
-      expect.objectContaining({ id: "mode", currentValue: "default" }),
-      {
-        id: "model",
-        type: "select",
-        name: "Model",
-        category: "model",
-        currentValue: "mlx-community/Qwen3.6-35B-A3B-OptiQ-4bit",
-        options: [
-          {
-            name: "mlx-community/Laguna-XS-2.1-4bit",
-            value: "mlx-community/Laguna-XS-2.1-4bit",
-            description: "mlx-community/Laguna-XS-2.1-4bit",
-          },
-          {
-            name: "mlx-community/Qwen3.6-35B-A3B-OptiQ-4bit",
-            value: "mlx-community/Qwen3.6-35B-A3B-OptiQ-4bit",
-            description: "mlx-community/Qwen3.6-35B-A3B-OptiQ-4bit",
-          },
-          {
-            name: "custom/Downloaded-From-Search-4bit",
-            value: "custom/Downloaded-From-Search-4bit",
-            description: "custom/Downloaded-From-Search-4bit",
-          },
-        ],
-      },
-    ]);
-  });
-
-  it("removes stale local model config options when no models are downloaded", async () => {
-    const repo = new ACPAgentRepository();
-    repo.configCacheByAgentServer = {
-      local: {
-        agentServer: "local",
-        configOptions: [
-          {
-            id: "mode",
-            type: "select",
-            name: "Mode",
-            category: "mode",
-            options: [{ name: "Default", value: "default" }],
-            currentValue: "default",
-          },
-          {
-            id: "model",
-            type: "select",
-            name: "Model",
-            category: "model",
-            options: [{ name: "old-model", value: "old-model" }],
-            currentValue: "old-model",
-          },
-        ],
-        availableCommands: [],
-        modes: null,
-        promptCapabilities: null,
-        agentInfo: null,
-        cachedAt: "2026-06-22T00:00:00.000Z",
-      },
-    };
-
-    await repo.upsertLocalInferenceModelConfigOptions(
-      "local",
-      localInferenceState([
-        localInferenceModel({
-          id: "custom/Not-Downloaded-4bit",
-          name: "Not Downloaded 4bit",
-          downloaded: false,
-        }),
-      ]),
-    );
-
-    expect(repo.configCacheByAgentServer.local.configOptions).toEqual([
-      expect.objectContaining({ id: "mode" }),
-    ]);
-  });
-
   it("updates the cached mode and option from helper state", () => {
     const repo = new ACPAgentRepository();
     repo.applyOwnedOverviewState(
@@ -1448,34 +1300,6 @@ function snapshot(
     modes: null,
     authMethods: [],
     ...overrides,
-  };
-}
-
-function localInferenceState(catalog: LocalInferenceModel[]): LocalInferenceState {
-  return {
-    catalog,
-    modelsDirectory: "/tmp/models",
-    runtime: {
-      supported: true,
-      status: "running",
-      agentServer: "local",
-      defaultModelId: "mlx-community/Qwen3.6-35B-A3B-OptiQ-4bit",
-    },
-  };
-}
-
-function localInferenceModel(
-  model: Partial<LocalInferenceModel> & { id: string },
-): LocalInferenceModel {
-  return {
-    id: model.id,
-    repoId: model.repoId ?? model.id,
-    name: model.name ?? model.id,
-    provider: model.provider ?? "provider",
-    downloaded: model.downloaded ?? false,
-    recommended: model.recommended,
-    default: model.default,
-    disabled: model.disabled,
   };
 }
 

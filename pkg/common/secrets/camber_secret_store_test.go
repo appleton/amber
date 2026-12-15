@@ -35,6 +35,47 @@ func TestCamberSecretStore_AddAndList(t *testing.T) {
 	}, secrets[0])
 }
 
+func TestCamberSecretStoreUpgradeDowngradeSharesCredentials(t *testing.T) {
+	useMockKeyring(t)
+	index := newCamberSecretsIndexStoreAtPath(filepath.Join(t.TempDir(), "secrets-index.json"))
+	// Model the older client with its literal service name. Construct Amber via
+	// the production factory, then redirect its index before any file access.
+	legacy := newCamberSecretStore(NewRawStringKeyringStore[camberSecretStoreKey]("ai.poolside.secrets"), index)
+	current, ok := NewCamberSecretStore().(*keyringCamberSecretStore)
+	require.True(t, ok)
+	current.indexStore = index
+	ctx := t.Context()
+	read := func(store CamberSecretStore, want string) {
+		t.Helper()
+		got, err := store.Get(ctx, "API_KEY")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, want, got.Value.Expose())
+	}
+	for _, step := range []struct {
+		writer, reader CamberSecretStore
+		value          string
+	}{
+		{legacy, current, "saved before upgrade"},
+		{current, legacy, "updated in Amber"},
+		{legacy, current, "updated after downgrade"},
+	} {
+		require.NoError(t, step.writer.Upsert(ctx, UpsertSecretParams{Name: "API_KEY", Value: step.value}))
+		read(step.reader, step.value)
+	}
+	require.NoError(t, legacy.Delete(ctx, "API_KEY"))
+	got, err := current.Get(ctx, "API_KEY")
+	require.NoError(t, err)
+	assert.Nil(t, got, "re-upgrading must not resurrect a deleted credential")
+
+	require.NoError(t, current.Upsert(ctx, UpsertSecretParams{Name: "API_KEY", Value: "created in Amber"}))
+	read(legacy, "created in Amber")
+	require.NoError(t, current.Delete(ctx, "API_KEY"))
+	got, err = legacy.Get(ctx, "API_KEY")
+	require.NoError(t, err)
+	assert.Nil(t, got)
+}
+
 func TestCamberSecretStore_OverwriteValueForExistingName(t *testing.T) {
 	store := newTestCamberSecretStore(t)
 	ctx := context.Background()

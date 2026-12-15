@@ -315,24 +315,6 @@ func TestOwnedSettingsProbeInvalidated(t *testing.T) {
 	assert.Equal(t, "idle", cached.Readiness)
 }
 
-func TestOwnedSettingsLocalCatalog(t *testing.T) {
-	var opts []acpsdk.SessionConfigOption
-	require.NoError(t, json.Unmarshal(testOptions, &opts))
-	local := methods.LocalInferenceState{Runtime: methods.LocalInferenceRuntimeState{DefaultModelID: "installed"}, Catalog: []methods.LocalInferenceModel{{ID: "installed", Downloaded: true}, {ID: "disabled", Downloaded: true, Disabled: true}, {ID: "cloud"}, {ID: "installed", Downloaded: true}}}
-	configured := ownedLocalOptions(opts, local)
-	require.Len(t, configured, 3)
-	s := configured[0].Select
-	require.NotNil(t, s)
-	require.NotNil(t, s.Options.Ungrouped)
-	assert.Len(t, *s.Options.Ungrouped, 1)
-	assert.Equal(t, "installed", string(s.CurrentValue))
-	assert.Equal(t, "small", string(opts[0].Select.CurrentValue))
-	local.Catalog = nil
-	assert.Len(t, ownedLocalOptions(opts, local), 2)
-	local.Runtime.Status = methods.LocalInferenceRuntimeExternal
-	assert.Equal(t, opts, ownedLocalOptions(opts, local))
-}
-
 func TestOwnedSettingsGoal(t *testing.T) {
 	d, a, _ := settingsFixture(t)
 	ctx := t.Context()
@@ -476,47 +458,15 @@ func TestOwnedSettingsDraftConfiguration(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"sessionId":"target","configOptions":[],"modes":{"currentModeId":"plan","availableModes":[{"id":"plan","name":"Plan"},{"id":"default","name":"Build"}]}}`), &response))
 	view := View{}
 	view.ConfigOptions, view.Modes = captureConfig(&response)
-	require.NoError(t, d.prepareDraftConfig(t.Context(), &view, &response, nil, Args{}))
+	require.NoError(t, d.prepareDraftConfig(&view, &response, nil, Args{}))
 	choices, found, err := savedConfiguration(view.Metadata)
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, "default", choices.Mode)
-	require.NoError(t, d.prepareDraftConfig(t.Context(), &view, &response, nil, Args{Mode: "plan"}))
+	require.NoError(t, d.prepareDraftConfig(&view, &response, nil, Args{Mode: "plan"}))
 	choices, _, err = savedConfiguration(view.Metadata)
 	require.NoError(t, err)
 	assert.Equal(t, "plan", choices.Mode)
-}
-
-type settingsLocalCatalog struct{ LocalInferenceTools }
-
-func (settingsLocalCatalog) GetState(context.Context, *methods.LocalInferenceGetStateParams, *glsp.Context) (methods.LocalInferenceState, error) {
-	return methods.LocalInferenceState{Catalog: []methods.LocalInferenceModel{{ID: "large", Downloaded: true}}}, nil
-}
-
-func TestOwnedSettingsSyncLocalCatalog(t *testing.T) {
-	d, a, db := settingsFixture(t)
-	_, err := db.Exec("UPDATE conversations SET agent_server='local' WHERE id='legacy-native'")
-	require.NoError(t, err)
-	p := boundConfig(t, d)
-	ctx := t.Context()
-	d.s.SetTools(Tools{LocalInference: settingsLocalCatalog{}})
-	draft := methods.ConversationCommand{ConversationID: "legacy-sessionless", CommandID: uuid.NewString()}
-	_, applied, err := d.SyncLocalModel(ctx, draft, "")
-	require.NoError(t, err)
-	assert.False(t, applied)
-	d.s.owned.live.Store(p.ConversationID, &ownedTurn{id: "running"})
-	_, applied, err = d.SyncLocalModel(ctx, p.ConversationCommand, p.ExpectedLeg)
-	require.NoError(t, err)
-	assert.False(t, applied)
-	assert.Empty(t, a.calls)
-	d.s.owned.live.Delete(p.ConversationID)
-	ack, applied, err := d.SyncLocalModel(ctx, p.ConversationCommand, p.ExpectedLeg)
-	require.NoError(t, err)
-	assert.True(t, applied)
-	again, _, err := d.SyncLocalModel(ctx, p.ConversationCommand, p.ExpectedLeg)
-	require.NoError(t, err)
-	assert.Equal(t, ack, again)
-	assert.Equal(t, []string{"set:model"}, a.calls)
 }
 
 func TestOwnedSettingsLiveCommands(t *testing.T) {

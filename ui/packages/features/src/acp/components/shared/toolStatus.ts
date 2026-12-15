@@ -9,6 +9,10 @@ type ToolDisplayFields = {
   kind?: ACPToolCall["kind"] | null;
 };
 
+export function isToolFinished(tool: ToolCall): boolean {
+  return tool.status !== undefined && tool.status !== "pending" && tool.status !== "in_progress";
+}
+
 export function isPermissionDeniedToolCall(tool: Pick<ToolCall, "rawOutput" | "status">): boolean {
   const observation = getPermissionDeniedObservation(tool);
   return typeof observation === "string" && observation.startsWith("user denied ");

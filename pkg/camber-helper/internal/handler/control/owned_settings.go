@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	acpsdk "github.com/coder/acp-go-sdk"
-	"github.com/google/uuid"
 	"log/slog"
 	"maps"
 	"math"
@@ -164,13 +163,8 @@ type settingsAction func(settingTarget) (settingsProjection, error)
 
 func (d *OwnedSettings) mutate(ctx context.Context, c methods.ConversationCommand, method, leg, caller string, params any, apply settingsAction) (methods.ConversationAck, error) {
 	return d.withSettingTarget(ctx, c, method, leg, caller, params, func(r *ownedReceipt, t settingTarget) (methods.ConversationAck, error) {
-		if method == "syncLocalModel" {
-			if _, busy := d.s.owned.live.Load(t.view.ID); busy || ownedBusy(t.view) {
-				return methods.ConversationAck{}, nil
-			}
-		}
 		ack, err := d.settleSetting(ctx, r, method, func() (settingsProjection, error) { return apply(t) })
-		if err == nil && (method == "configure" || method == "syncLocalModel") {
+		if err == nil && method == "configure" {
 			finish := context.WithoutCancel(ctx)
 			if err := d.cacheConfiguredSession(finish, t); err != nil {
 				d.AgentInvalidated(finish, t.view.AgentServer)
@@ -305,45 +299,14 @@ func (d *OwnedSettings) Configure(ctx context.Context, p methods.ConversationCon
 	if err := d.validateAction(&p); err != nil {
 		return methods.ConversationAck{}, err
 	}
-	return d.configure(ctx, p, false)
-}
-
-// SyncLocalModel reconciles a catalog change on a warm, bound local session.
-// Return applied=false for a draft, a cold session or a busy conversation.
-// On idle, retry a deferred catalog change with the same command identity.
-func (d *OwnedSettings) SyncLocalModel(ctx context.Context, c methods.ConversationCommand, expectedLeg string) (methods.ConversationAck, bool, error) {
-	b, _, err := d.s.nav.OwnedImportBinding(ctx, c.ConversationID)
-	if err != nil {
-		return methods.ConversationAck{}, false, err
-	}
-	if b == nil || b.AgentServer != "local" || !d.isWarm(c.ConversationID, *b) {
-		return methods.ConversationAck{}, false, nil
-	}
-	if expectedLeg == "" || b.LegID != expectedLeg {
-		return methods.ConversationAck{}, false, ownedError("STALE_REVISION", "Local session changed")
-	}
-	p := methods.ConversationConfigure{ConversationCommand: c, ExpectedLeg: expectedLeg}
-	ack, err := d.configure(ctx, p, true)
-	return ack, err == nil && ack.CommandID != "", err
-}
-
-func (d *OwnedSettings) configure(ctx context.Context, p methods.ConversationConfigure, machine bool) (methods.ConversationAck, error) {
-	method := "configure"
-	if machine {
-		method = "syncLocalModel"
-	}
-	return d.mutate(ctx, p.ConversationCommand, method, p.ExpectedLeg, p.ConversationID, p, func(t settingTarget) (settingsProjection, error) {
+	return d.mutate(ctx, p.ConversationCommand, "configure", p.ExpectedLeg, p.ConversationID, p, func(t settingTarget) (settingsProjection, error) {
 		v := t.view
 		if opts, modes, ok := d.s.liveConfiguration(v); ok {
 			v.ConfigOptions, v.Modes = opts, modes
 		}
 		agentState := d.agentState(t.open.Binding.AgentServer)
 		epoch := agentState.generation.Load()
-		if machine {
-			if err := d.syncLocalCatalog(ctx, &v, p); err != nil {
-				return nil, err
-			}
-		} else if err := d.changeSetting(ctx, &v, p); err != nil {
+		if err := d.changeSetting(ctx, &v, p); err != nil {
 			return nil, err
 		}
 		if agentState.generation.Load() != epoch || !d.isWarm(v.ID, t.open.Binding.ConversationBindingIdentity) {
@@ -363,7 +326,7 @@ func (d *OwnedSettings) configure(ctx context.Context, p methods.ConversationCon
 		if err := d.s.nav.ReadControlState(ctx, "ownedCommands/"+v.ID, &config.AvailableCommands); err != nil {
 			return nil, err
 		}
-		if !machine && p.OptionID != nil {
+		if p.OptionID != nil {
 			var options []ownedNamedOption
 			if err := json.Unmarshal(v.ConfigOptions, &options); err != nil {
 				return nil, err
@@ -483,10 +446,6 @@ func (d *OwnedSettings) cacheConfiguredSession(ctx context.Context, t settingTar
 	if err != nil {
 		return err
 	}
-	options, err = d.optionsWithLocalModels(ctx, name, options)
-	if err != nil {
-		return err
-	}
 	state.Options = ownedDraftOptions(options, defaults, nil)
 	state.Modes = ownedDraftModes(state.Modes, state.Options, "")
 	state.Capabilities = t.open.State.Capabilities
@@ -507,104 +466,26 @@ func (d *OwnedSettings) cacheConfiguredSession(ctx context.Context, t settingTar
 	return nil
 }
 
-func localOptionSelection(options []acpsdk.SessionConfigOption) string {
-	for _, o := range options {
-		if o.Select != nil && (o.Select.Id == "model" || o.Select.Category != nil && *o.Select.Category == "model") {
-			return string(o.Select.CurrentValue)
-		}
-	}
-	return ""
-}
-
-func (d *OwnedSettings) syncLocalCatalog(ctx context.Context, v *View, p methods.ConversationConfigure) error {
-	if v.AgentServer != "local" {
-		return ownedError("STALE_REVISION", "Local session changed")
-	}
-	var reported []acpsdk.SessionConfigOption
-	if len(v.ConfigOptions) > 0 {
-		if err := json.Unmarshal(v.ConfigOptions, &reported); err != nil {
-			return err
-		}
-	}
-	service := d.s.currentTools().LocalInference
-	if service == nil {
-		return ownedError("UNSUPPORTED", "Local model catalog unavailable")
-	}
-	local, err := service.GetState(ctx, &methods.LocalInferenceGetStateParams{}, d.s.owned.g)
-	if err != nil {
-		return err
-	}
-	previous := localOptionSelection(reported)
-	resolved := ownedLocalOptions(reported, local)
-	v.ConfigOptions, err = json.Marshal(resolved)
-	if err != nil {
-		return err
-	}
-	next := localOptionSelection(resolved)
-	if next != "" && next != previous {
-		id := "model"
-		value, _ := json.Marshal(next)
-		typed := methods.ConversationConfigValue(value)
-		p.OptionID = &id
-		p.Value = &typed
-		if err := d.changeSetting(ctx, v, p); err != nil {
-			return err
-		}
-		var updated []acpsdk.SessionConfigOption
-		if err := json.Unmarshal(v.ConfigOptions, &updated); err != nil {
-			return err
-		}
-		v.ConfigOptions, err = json.Marshal(ownedLocalOptions(updated, local))
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// WatchSettingsChanges serializes background reconfiguration outside turn,
-// transport and storage locks. Coalesce catalog changes while a turn runs.
-func (d *OwnedSettings) WatchSettingsChanges(ctx context.Context, connectors, models <-chan struct{}, idle <-chan struct{}) {
-	pending := map[string]methods.ConversationCommand{}
+// WatchSettingsChanges refreshes connectors outside turn, transport and storage locks.
+func (d *OwnedSettings) WatchSettingsChanges(ctx context.Context, connectors, idle <-chan struct{}) {
 	for {
-		var refresh, model bool
+		refresh := false
 		select {
 		case <-ctx.Done():
 			return
 		case <-connectors:
 			refresh = true
-		case <-models:
-			model = true
 		case <-idle:
 		}
 		d.mu.Lock()
 		warm := maps.Clone(d.warm)
 		d.mu.Unlock()
-		for id := range pending {
-			if _, ok := warm[id]; !ok {
-				delete(pending, id)
-			}
-		}
-		for id, w := range warm {
+		for id := range warm {
 			if _, err := d.RefreshConnectors(ctx, id, refresh); err != nil && ctx.Err() == nil {
 				slog.Warn("owned connector refresh failed", "error", err)
-			}
-			if w.binding.AgentServer != "local" {
-				continue
-			}
-			if model {
-				pending[id] = methods.ConversationCommand{ConversationID: id, CommandID: uuid.NewString()}
-			}
-			if c, ok := pending[id]; ok {
-				_, applied, err := d.SyncLocalModel(ctx, c, w.binding.LegID)
-				if applied || err != nil {
-					delete(pending, id)
-				}
-				if err != nil && ctx.Err() == nil {
-					slog.Warn("owned local model refresh failed", "error", err)
-				}
 			}
 		}
 	}
 }
+
 func (d *OwnedSessions) OnTurnIdle(f func(string)) { d.s.owned.onIdle = f }

@@ -46,6 +46,7 @@
     openPathWithOpener,
     promptSaveFile,
     readTextFile,
+    readVideoFile,
     revealPathInFinder,
     writeImageDataToPasteboard,
     writeImageToPasteboard,
@@ -71,7 +72,7 @@
   }: DesktopFileViewerPanelProps = $props();
 
   type LoadState = "idle" | "loading" | "ready" | "error";
-  type ViewerMode = "text" | "markdown" | "image";
+  type ViewerMode = "text" | "markdown" | "image" | "video";
 
   const DEFAULT_CODE_FONT_FAMILY = "Menlo";
   const DEFAULT_CODE_FONT_SIZE = 13;
@@ -88,6 +89,8 @@
   let editError = $state("");
   let neovimError = $state<{ message: string }>();
   let imageSrc = $state("");
+  let videoSrc = $state("");
+  let video = $state<HTMLVideoElement>();
   let codeContent = $state("");
   let dirty = $state(false);
   let useNeovim = $state(false);
@@ -185,11 +188,16 @@
   });
 
   $effect(() => {
+    if (!active) video?.pause();
+  });
+
+  $effect(() => {
     const nextPath = path;
     const root = cwd;
     untrack(() => void loadFile(nextPath, root));
     return () => {
       ++loadVersion;
+      releaseVideo();
     };
   });
 
@@ -210,7 +218,13 @@
   });
 
   $effect(() => {
-    if (!editorSettingsLoaded || loadState !== "ready" || viewerMode === "image") return;
+    if (
+      !editorSettingsLoaded ||
+      loadState !== "ready" ||
+      viewerMode === "image" ||
+      viewerMode === "video"
+    )
+      return;
     if ((useNeovim && !dirty) || (dirty && editSession.neovimID)) {
       untrack(() => void startNeovim());
     } else if (!useNeovim && !dirty) {
@@ -269,6 +283,18 @@
       .finally(() => (editorSettingsLoaded = true));
 
     try {
+      const videoType = videoMimeType(nextPath);
+      if (videoType) {
+        const bytes = await readVideoFile(nextPath);
+        if (version !== loadVersion) return;
+        codeContent = "";
+        imageSrc = "";
+        videoSrc = URL.createObjectURL(new Blob([bytes], { type: videoType }));
+        viewerMode = "video";
+        loadState = "ready";
+        return;
+      }
+
       if (isPreviewableImagePath(nextPath)) {
         const image = await getImageFileData(nextPath, root);
         if (version !== loadVersion) return;
@@ -731,6 +757,23 @@
     return nextPath.toLowerCase().endsWith(".txt");
   }
 
+  function releaseVideo() {
+    if (videoSrc) URL.revokeObjectURL(videoSrc);
+    videoSrc = "";
+  }
+
+  function videoMimeType(path: string): string | undefined {
+    switch (path.slice(path.lastIndexOf(".")).toLowerCase()) {
+      case ".mp4":
+      case ".m4v":
+        return "video/mp4";
+      case ".mov":
+        return "video/quicktime";
+      case ".webm":
+        return "video/webm";
+    }
+  }
+
   function isMarkdownPath(nextPath: string): boolean {
     const lowerPath = nextPath.toLowerCase();
     return lowerPath.endsWith(".md") || lowerPath.endsWith(".markdown");
@@ -820,8 +863,25 @@
         />
       </div>
     {:else if loadState === "ready" && viewerMode === "image"}
-      <div class="desktop-file-viewer-image-frame">
+      <div class="desktop-file-viewer-media-frame">
         <img src={imageSrc} alt={displayPath} oncontextmenu={openImageContextMenu} />
+      </div>
+    {:else if loadState === "ready" && viewerMode === "video"}
+      <div class="desktop-file-viewer-media-frame">
+        <!-- User-provided files may not have a caption track. -->
+        <!-- svelte-ignore a11y_media_has_caption -->
+        <video
+          bind:this={video}
+          src={videoSrc}
+          aria-label={displayPath}
+          controls
+          playsinline
+          onerror={() => {
+            releaseVideo();
+            errorMessage = "Amber couldn’t play this video. Try opening it in the default app.";
+            loadState = "error";
+          }}
+        ></video>
       </div>
     {:else if loadState === "ready" && viewerMode === "markdown"}
       <div class="desktop-file-viewer-markdown-frame">
@@ -949,7 +1009,7 @@
     height: 100%;
   }
 
-  .desktop-file-viewer-image-frame {
+  .desktop-file-viewer-media-frame {
     position: absolute;
     inset: 0;
     display: flex;
@@ -960,7 +1020,8 @@
     background: var(--psx-editor-background);
   }
 
-  .desktop-file-viewer-image-frame img {
+  .desktop-file-viewer-media-frame img,
+  .desktop-file-viewer-media-frame video {
     max-height: 100%;
     max-width: 100%;
     object-fit: contain;

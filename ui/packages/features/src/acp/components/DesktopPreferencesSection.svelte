@@ -1,5 +1,6 @@
 <script lang="ts">
   import { isAppleUser } from "@camber/components";
+  import Tooltip from "./ui/Tooltip.svelte";
   import { Switch } from "@camber/components/switch";
   import { camberEditorNeovimStatus } from "@camber/helperapi";
   import { onMount } from "svelte";
@@ -22,7 +23,7 @@
   type UpdateChannel = "stable" | "nightly";
 
   interface DesktopStableSwitchResult {
-    status: "alreadyStable" | "noUpdate" | "cancelled" | "staged";
+    status: "alreadyStable" | "noUpdate" | "cancelled" | "available";
     currentVersion: string;
     version?: string;
   }
@@ -45,7 +46,6 @@
     windowVibrancy: boolean;
     appIconVariant?: AppIconVariant;
     updateChannel?: UpdateChannel;
-    autoInstallUpdates?: boolean;
     fileOpenerId: string;
     fileOpeners: DesktopFileOpener[];
   }
@@ -70,7 +70,6 @@
     setDesktopWindowVibrancy(windowVibrancy: boolean): Promise<DesktopSettings>;
     setDesktopAppIconVariant(appIconVariant: AppIconVariant): Promise<DesktopSettings>;
     setDesktopUpdateChannel(updateChannel: UpdateChannel): Promise<DesktopSettings>;
-    setDesktopAutoInstallUpdates(autoInstallUpdates: boolean): Promise<DesktopSettings>;
     switchDesktopToStable(): Promise<DesktopStableSwitchResult>;
     setDesktopFileOpener(fileOpenerId: string): Promise<DesktopSettings>;
     getDesktopAppVersion(): Promise<string>;
@@ -135,8 +134,6 @@
   let appIconVariant = $state<AppIconVariant>("default");
   let pendingAppIconVariant = $state<AppIconVariant>();
   let updateChannel = $state<UpdateChannel>("stable");
-  let autoInstallUpdates = $state(true);
-  let persistedAutoInstallUpdates = $state(true);
   let persistedUpdateChannel = $state<UpdateChannel>("stable");
   let appVersion = $state("");
   let appChannelLabel = $derived(persistedUpdateChannel === "nightly" ? "Preview" : "Stable");
@@ -171,9 +168,6 @@
   let windowVibrancySaveToken = 0;
   let windowVibrancySavesPending = 0;
   let windowVibrancySaveQueue: Promise<void> = Promise.resolve();
-  let autoInstallUpdatesSaveToken = 0;
-  let autoInstallUpdatesSavesPending = 0;
-  let autoInstallUpdatesSaveQueue: Promise<void> = Promise.resolve();
   let loading = $derived(
     themeStatus === "loading" ||
       chatStatus === "loading" ||
@@ -620,36 +614,17 @@
     }
   }
 
-  async function persistAutoInstallUpdates(value: boolean) {
-    const token = ++autoInstallUpdatesSaveToken;
-    autoInstallUpdatesSavesPending += 1;
-    const operation = autoInstallUpdatesSaveQueue.then(async () => {
-      await desktopRpc.setDesktopAutoInstallUpdates(value);
-    });
-    autoInstallUpdatesSaveQueue = operation.catch(() => undefined);
-    try {
-      await operation;
-      persistedAutoInstallUpdates = value;
-    } catch (err) {
-      if (token !== autoInstallUpdatesSaveToken) return;
-      autoInstallUpdates = persistedAutoInstallUpdates;
-      error = toErrorMessage(err);
-    } finally {
-      autoInstallUpdatesSavesPending = Math.max(0, autoInstallUpdatesSavesPending - 1);
-    }
-  }
-
   async function offerStableSwitch() {
     let restorePreviewMessage =
       "The Stable switch did not complete, so Preview remains selected. Select Stable to try again.";
     try {
       const result = await desktopRpc.switchDesktopToStable();
       switch (result.status) {
-        case "staged":
+        case "available":
           desktopRpc.showInfoMessage(
             result.version
-              ? `Stable ${result.version} is ready — use the Update button to restart.`
-              : "A Stable update is ready — use the Update button to restart.",
+              ? `Stable ${result.version} is available. Click Update available to download it.`
+              : "A Stable update is available. Click Update available to download it.",
           );
           return;
         case "alreadyStable":
@@ -824,10 +799,6 @@
     appIconVariant = settings.appIconVariant ?? "default";
     updateChannel = normalizeUpdateChannel(settings.updateChannel);
     persistedUpdateChannel = normalizeUpdateChannel(settings.updateChannel);
-    if (autoInstallUpdatesSavesPending === 0) {
-      autoInstallUpdates = settings.autoInstallUpdates ?? true;
-      persistedAutoInstallUpdates = settings.autoInstallUpdates ?? true;
-    }
   }
 
   function shouldPreserveLocalChatPreferences(settings: DesktopSettings): boolean {
@@ -1247,22 +1218,6 @@
 
 <SettingsSection title="Updates channel">
   <div class="flex flex-col items-start gap-2 px-3 pb-3 pt-3">
-    <div class="flex items-center gap-2">
-      <Switch
-        id="desktop-auto-install-updates-switch"
-        checked={autoInstallUpdates}
-        onCheckedChange={(value: boolean) => {
-          autoInstallUpdates = value;
-          void persistAutoInstallUpdates(value);
-        }}
-      />
-      <label class="cursor-pointer text-[13px]/[18px]" for="desktop-auto-install-updates-switch">
-        Install updates automatically
-      </label>
-    </div>
-    <p class="text-psx-foreground-secondary text-[12px]/[16px]">
-      Amber waits for all conversations to finish, then installs and restarts automatically.
-    </p>
     <div class="flex w-full max-w-[360px] items-center justify-between gap-3">
       <select
         class="border-psx-border bg-psx-input-background text-psx-foreground-primary focus:border-psx-focus h-8 w-full min-w-0 rounded-[5px] border px-2 text-[13px]/[18px] outline-none"
@@ -1272,7 +1227,7 @@
           updateChannelStatus === "saving" ||
           stableSwitchInFlight ||
           $desktopUpdate.busy ||
-          $desktopUpdate.available}
+          ($desktopUpdate.available && $desktopUpdate.readyToRestart)}
         onchange={() => void persistUpdateChannel()}
       >
         <option value="stable">Stable (recommended)</option>
@@ -1285,15 +1240,20 @@
       {/if}
     </div>
     {#if $desktopUpdate.available}
-      <p class="text-psx-foreground-secondary text-[12px]/[16px]">
-        {$desktopUpdate.version
-          ? `Update ${$desktopUpdate.version} is ready.`
-          : "An update is ready."}
-        Use the Update button to restart before changing release channels.
-      </p>
+      <div class="text-psx-foreground-secondary text-[12px]/[16px]">
+        {#if $desktopUpdate.applying}
+          Restarting Amber…
+        {:else if $desktopUpdate.waitingForIdle}
+          <Tooltip text="Waiting for conversations to settle">Restart Pending…</Tooltip>
+        {:else if $desktopUpdate.readyToRestart}
+          Click Restart to Update before changing release channels.
+        {:else}
+          Update {$desktopUpdate.version} is available. Click Update available to download it.
+        {/if}
+      </div>
     {:else if $desktopUpdate.busy}
       <p class="text-psx-foreground-secondary text-[12px]/[16px]">
-        Checking for updates. Release channels are temporarily unavailable.
+        {$desktopUpdate.downloading ? "Downloading the update…" : "Checking for updates…"}
       </p>
     {:else if updateChannel === "nightly"}
       <p class="text-psx-foreground-secondary text-[12px]/[16px]">

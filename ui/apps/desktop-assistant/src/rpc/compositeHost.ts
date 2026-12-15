@@ -62,7 +62,6 @@ export const desktopRoutes = {
   setDesktopWindowVibrancy: "presentation",
   setDesktopAppIconVariant: "presentation",
   setDesktopUpdateChannel: "presentation",
-  setDesktopAutoInstallUpdates: "presentation",
   switchDesktopToStable: "presentation",
   setDesktopFileOpener: "presentation",
   openPathWithOpener: "workspace",

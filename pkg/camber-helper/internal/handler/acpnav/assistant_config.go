@@ -21,7 +21,11 @@ const assistantConfigSchemaURL = "https://raw.githubusercontent.com/appleton/amb
 const assistantRegistryInstallsFilename = "assistant-registry-installs.json"
 const assistantConfigAgentServerTypeRegistry = "registry"
 const assistantConfigAgentServerTypeCustom = "custom"
-const assistantConfigAgentServerTypeLocal = "local"
+
+// retiredLocalAgentServerName and Type identify the removed built-in local
+// inference agent. Stale configs may still carry it; it is dropped on read.
+const retiredLocalAgentServerName = "local"
+const retiredLocalAgentServerType = "local"
 
 type AgentServerStore interface {
 	ListAgentServers(context.Context) (methods.ACPAgentServers, error)
@@ -130,13 +134,12 @@ func (s *AssistantConfigAgentServerStore) SetAgentServers(_ context.Context, age
 	if err != nil {
 		return err
 	}
-	// Agent mutations round-trip the runnable map. Keep preferences from legacy
-	// placeholders even while those agents are unavailable.
+	// Agent mutations round-trip the runnable map. Keep preferences from the legacy
+	// Poolside placeholder while the agent is unavailable.
 	for name, previous := range cfg.AgentServers {
 		name = normalizeAgentServerName(name)
 		isImplicitPoolside := name == defaultAgentServerName && implicitPoolsideConfig(previous)
-		isLocalPlaceholder := name == methods.LocalAgentServerName && previous.Command == "" && len(previous.Binary) == 0
-		if !isImplicitPoolside && !isLocalPlaceholder {
+		if !isImplicitPoolside {
 			continue
 		}
 		if next, ok := normalized[name]; ok {
@@ -355,7 +358,40 @@ func (s *AssistantConfigAgentServerStore) loadLocked() (assistantConfig, map[str
 	if cfg.AgentServers == nil {
 		cfg.AgentServers = methods.ACPAgentServers{}
 	}
+	dropRetiredLocalAgentServer(&cfg)
 	return cfg, raw, nil
+}
+
+// dropRetiredLocalAgentServer removes the stale built-in "local" agent from a
+// loaded config. The old helper supplied that agent itself, so a config may
+// name it as the (possibly pinned) default without any entry for it; such a
+// default is cleared together with its pin so it falls back to Poolside.
+func dropRetiredLocalAgentServer(cfg *assistantConfig) {
+	localConfigured := false
+	for name, entry := range cfg.AgentServers {
+		normalized := normalizeAgentServerName(name)
+		if isRetiredLocalAgentServer(normalized, entry) {
+			delete(cfg.AgentServers, name)
+		} else if normalized == retiredLocalAgentServerName {
+			localConfigured = true
+		}
+	}
+	if !localConfigured && normalizeAgentServerName(cfg.DefaultAgentServer) == retiredLocalAgentServerName {
+		cfg.DefaultAgentServer = ""
+		cfg.DefaultAgentServerPinned = false
+	}
+}
+
+// isRetiredLocalAgentServer reports whether an entry is the stale built-in
+// "local" agent: named "local", typed "local" or untyped, and without an
+// explicit command or binary of its own.
+func isRetiredLocalAgentServer(name string, cfg methods.ACPAgentServerConfig) bool {
+	entryType := strings.TrimSpace(cfg.Type)
+	command := strings.TrimSpace(cfg.Command)
+	return name == retiredLocalAgentServerName &&
+		(entryType == retiredLocalAgentServerType || entryType == "") &&
+		(command == "" || command == "{{SELF}}" || command == "{{$SELF}}") &&
+		len(cfg.Binary) == 0
 }
 
 func (s *AssistantConfigAgentServerStore) saveLocked(cfg assistantConfig, raw map[string]json.RawMessage) error {
@@ -511,11 +547,7 @@ func normalizeAssistantConfigAgentServers(agentServers methods.ACPAgentServers) 
 			normalized[name] = cfg
 			continue
 		}
-		if name == methods.LocalAgentServerName {
-			if cfg.Type == "" {
-				cfg.Type = assistantConfigAgentServerTypeLocal
-			}
-			normalized[name] = cfg
+		if isRetiredLocalAgentServer(name, cfg) {
 			continue
 		}
 		cfg.Type = assistantConfigAgentServerTypeCustom
@@ -550,14 +582,6 @@ func compactAssistantConfigAgentServers(agentServers methods.ACPAgentServers) me
 	for name, cfg := range agentServers {
 		cfg = cloneAgentServerConfig(cfg)
 		name = normalizeAgentServerName(name)
-		if name == methods.LocalAgentServerName && cfg.Command == "" && len(cfg.Binary) == 0 {
-			compacted[name] = methods.ACPAgentServerConfig{
-				Type:                 assistantConfigAgentServerTypeLocal,
-				DefaultConfigOptions: cfg.DefaultConfigOptions,
-				PinnedConfigOptions:  cfg.PinnedConfigOptions,
-			}
-			continue
-		}
 		if cfg.Type == assistantConfigAgentServerTypeRegistry || len(cfg.Binary) > 0 {
 			compacted[name] = methods.ACPAgentServerConfig{
 				Type:                 assistantConfigAgentServerTypeRegistry,
@@ -596,16 +620,6 @@ func resolveAssistantConfigAgentServers(agentServers, installedAgentServers meth
 		installed.DefaultConfigOptions = cloneStringMap(cfg.DefaultConfigOptions)
 		installed.PinnedConfigOptions = cloneStringSlice(cfg.PinnedConfigOptions)
 		resolved[name] = installed
-	}
-	// Amber Local uses the same installed binary with a local model endpoint.
-	local := resolved[methods.LocalAgentServerName]
-	if local.Command == "" && len(local.Binary) == 0 {
-		if installedAssistantRegistryBinaryAvailable(defaultAgentServerName, resolved[defaultAgentServerName].Binary) {
-			local.Type = assistantConfigAgentServerTypeLocal
-			resolved[methods.LocalAgentServerName] = local
-		} else {
-			delete(resolved, methods.LocalAgentServerName)
-		}
 	}
 	return resolved
 }

@@ -76,6 +76,7 @@ pub const NAVIGATE_FORWARD_MENU_ID: &str = "camber-navigate-forward";
 
 const SETTINGS_FILE_NAME: &str = "settings.json";
 const MAX_TEXT_FILE_BYTES: u64 = 5 * 1024 * 1024;
+const MAX_VIDEO_FILE_BYTES: u64 = 64 * 1024 * 1024;
 // Matches VS Code's binary sniff window: NUL bytes past this offset can occur
 // in legitimate source files (e.g. NUL used as a string-literal separator).
 const BINARY_SNIFF_BYTES: usize = 512;
@@ -137,8 +138,6 @@ pub struct DesktopSettings {
     app_icon_variant: AppIconVariant,
     #[serde(default)]
     update_channel: DesktopUpdateChannel,
-    #[serde(default = "default_auto_install_updates", alias = "autoUpdateOnLoad")]
-    auto_install_updates: bool,
     /// Last installed version announced by the post-update toast; None until
     /// the first launch records a baseline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -185,7 +184,6 @@ pub struct DesktopSettingsResponse {
     window_vibrancy: bool,
     app_icon_variant: AppIconVariant,
     update_channel: DesktopUpdateChannel,
-    auto_install_updates: bool,
     file_opener_id: String,
     file_openers: Vec<DesktopFileOpener>,
     desktop_openers: Vec<DesktopFileOpener>,
@@ -315,7 +313,6 @@ impl Default for DesktopSettings {
             window_vibrancy: true,
             app_icon_variant: AppIconVariant::Default,
             update_channel: DesktopUpdateChannel::Stable,
-            auto_install_updates: true,
             last_seen_changelog_version: None,
         }
     }
@@ -528,22 +525,14 @@ pub async fn set_desktop_update_channel(
     // channel disagree with the build that will launch after restart.
     let _operation = updater_state.operation.lock().await;
     updater_state.ensure_no_pending_update()?;
-    let settings = set_update_channel(read_settings(&app_handle)?, update_channel);
-    write_and_emit_settings(&app_handle, settings).await
-}
-
-#[tauri::command]
-pub async fn set_desktop_auto_install_updates(
-    app_handle: AppHandle,
-    auto_install_updates: bool,
-) -> Result<DesktopSettingsResponse, String> {
-    let mut settings = read_settings(&app_handle)?;
-    settings.auto_install_updates = auto_install_updates;
-    write_and_emit_settings(&app_handle, settings).await
-}
-
-fn default_auto_install_updates() -> bool {
-    true
+    let settings = read_settings(&app_handle)?;
+    let changed = settings.update_channel() != update_channel;
+    let settings = set_update_channel(settings, update_channel);
+    let response = write_and_emit_settings(&app_handle, settings).await?;
+    if changed {
+        updater_state.clear_offer_locked().await;
+    }
+    Ok(response)
 }
 
 #[tauri::command]
@@ -895,6 +884,48 @@ pub fn get_image_file_data(path: String) -> Result<Option<ImageFileData>, String
         mime_type: mime_type.to_string(),
         path,
     }))
+}
+
+#[tauri::command]
+pub async fn read_video_file(path: String) -> Result<tauri::ipc::Response, String> {
+    use tokio::io::AsyncReadExt;
+
+    let path = validate_existing_file_path(&path)?;
+    let extension = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    if !matches!(
+        extension.to_ascii_lowercase().as_str(),
+        "mp4" | "m4v" | "mov" | "webm"
+    ) {
+        return Err("Unsupported video file type.".to_string());
+    }
+
+    // The webview holds the whole clip in a Blob. Bound the read even if a
+    // screen recording is still growing after we check its size.
+    let file = tokio::fs::File::open(path)
+        .await
+        .map_err(|err| err.to_string())?;
+    let size = file.metadata().await.map_err(|err| err.to_string())?.len();
+    let too_large = || {
+        format!(
+            "Video is too large to preview in Amber (max {} MiB).",
+            MAX_VIDEO_FILE_BYTES / 1024 / 1024
+        )
+    };
+    if size > MAX_VIDEO_FILE_BYTES {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(MAX_VIDEO_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|err| err.to_string())?;
+    if bytes.len() as u64 > MAX_VIDEO_FILE_BYTES {
+        return Err(too_large());
+    }
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 pub fn build_menu<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
@@ -1963,7 +1994,6 @@ fn settings_response_with_openers(
         window_vibrancy: settings.window_vibrancy,
         app_icon_variant: settings.app_icon_variant,
         update_channel: settings.update_channel,
-        auto_install_updates: settings.auto_install_updates,
         file_opener_id,
         file_openers,
         desktop_openers,
@@ -2986,6 +3016,33 @@ mod tests {
             Some("image/svg+xml")
         );
         assert_eq!(image_mime_type("/tmp/camber.txt"), None);
+    }
+
+    #[tokio::test]
+    async fn video_preview_returns_binary_data_and_limits_file_size() {
+        use tauri::ipc::IpcResponse;
+
+        let file = tempfile::Builder::new().suffix(".MP4").tempfile().unwrap();
+        let path = file.path().to_string_lossy().into_owned();
+        let clip = b"\0\0\0\x18ftypmp42\xff";
+        fs::write(&path, clip).unwrap();
+        let response = read_video_file(path.clone()).await.unwrap();
+        let bytes: Vec<u8> = response.body().unwrap().deserialize().unwrap();
+        assert_eq!(bytes, clip);
+
+        file.as_file().set_len(MAX_VIDEO_FILE_BYTES + 1).unwrap();
+        assert!(matches!(read_video_file(path).await, Err(e) if e.contains("too large")));
+    }
+
+    #[tokio::test]
+    async fn video_preview_rejects_non_video_paths() {
+        let file = tempfile::Builder::new().suffix(".txt").tempfile().unwrap();
+        assert!(read_video_file(file.path().to_string_lossy().into_owned())
+            .await
+            .is_err());
+        assert!(read_video_file("https://example.org/movie.mp4".into())
+            .await
+            .is_err());
     }
 
     #[test]

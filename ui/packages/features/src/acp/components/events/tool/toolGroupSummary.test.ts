@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ToolCall } from "../../../types";
 import type { SessionEventGroupItem } from "../../SessionEventsState.svelte";
 import { summarizeLiveToolGroup, summarizeToolGroup } from "./toolGroupSummary";
 
@@ -117,6 +118,18 @@ describe("summarizeToolGroup", () => {
 });
 
 describe("summarizeLiveToolGroup", () => {
+  it("counts folded in-flight calls separately from finished commands", () => {
+    const active = kindTool("run-1", "execute");
+    const review = kindTool("review-1", "think");
+    active.event.status = "in_progress";
+    review.event.status = "pending";
+
+    expect(summarizeLiveToolGroup([active])).toBe("1 active step");
+    expect(summarizeLiveToolGroup([kindTool("done", "execute"), active, review])).toBe(
+      "Ran 1 command, 2 active steps",
+    );
+  });
+
   it("joins per-kind counts in a stable order", () => {
     const events: SessionEventGroupItem[] = [
       kindTool("run-1", "execute", { cmd: "pnpm test" }),
@@ -260,7 +273,7 @@ function kindTool(
   toolCallId: string,
   kind: "read" | "edit" | "search" | "execute" | "other" | "think",
   rawInput?: Record<string, unknown>,
-): SessionEventGroupItem {
+): { index: number; event: ToolCall } {
   return {
     index: 0,
     event: {

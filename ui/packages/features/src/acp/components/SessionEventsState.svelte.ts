@@ -1,6 +1,9 @@
 import { getContext, setContext } from "svelte";
 import type { TurnMetadata } from "../TurnMaterializer";
 import type { SessionEvent, ToolCall } from "../types";
+import { isToolFinished } from "./shared/toolStatus";
+
+const COMPACT_ACTIVITY_ROWS = 3;
 
 export type SessionEventGroupItem = { event: SessionEvent; index: number };
 
@@ -88,9 +91,9 @@ export function isInsideToolCallGroup(): boolean {
  * whatever their kind, errors included — into one collapsed group, so only
  * agent messages and the tools still running break the transcript up (a
  * markdown reply renders in full and a fresh group starts beneath it), and
- * keeps a two-row tail. "compact" folds finished tools and interim messages
- * into a summary above the three most recent real tool calls. The user-facing
- * setting stores this mode
+ * keeps a two-row tail. "compact" folds older tools and interim messages
+ * into a summary above the three most recent activity rows, including
+ * reasoning. The user-facing setting stores this mode
  * string directly (VS Code `camber.toolActivity`, desktop
  * `toolActivity`), so future modes are new values, not a settings
  * migration. Finished turns summarize regardless of the mode — except
@@ -413,28 +416,13 @@ export class SessionEventsState {
     return result;
   });
 
-  /**
-   * A tool that is done, however it ended. Status is the only thing that keeps
-   * a tool out of a fold: neither its kind nor its outcome does. A turn that
-   * alternates reads, shells, MCP calls and failures reads as one collapsed
-   * group rather than a stack of them, and errors summarize with everything
-   * else — the same rule "compact" and the end-of-turn summary already use.
-   */
-  private isFinishedTool(event: SessionEvent): event is ToolCall {
-    return (
-      event.eventKind === "tool_call" &&
-      event.status !== undefined &&
-      event.status !== "pending" &&
-      event.status !== "in_progress"
-    );
-  }
-
   private groupModeForTool(
     event: SessionEvent,
     index: number,
     latestUserMessageIndex: number,
     liveTail: LiveTail | null,
   ): GroupMode | null {
+    if (event.eventKind !== "tool_call" || !isToolFinished(event)) return null;
     const turn = this.findTurnForIndex(index);
     if (turn) {
       // An interrupted turn keeps its streaming shape rather than compacting
@@ -452,30 +440,28 @@ export class SessionEventsState {
         // "compact" interrupted turns fold membership-wise instead (see
         // `interruptedCompactFoldsFor`); their tools never group here.
         if (this.props.toolActivity !== "grouped") return null;
-        if (!this.isFinishedTool(event)) return null;
         const fold = this.interruptedTurnFolds.get(turn);
         if (fold && !this.foldsBehindTail(event, index, fold)) return null;
         return { turn, live: true };
       }
-      return this.isFinishedTool(event) ? { turn } : null;
+      return { turn };
     }
     if (this.props.isPrompting) {
       // Tools from earlier turns stay summarized while a new reply streams
       // (#171); the current turn's tools render live.
       if (index < latestUserMessageIndex) {
-        return this.isFinishedTool(event) ? {} : null;
+        return {};
       }
       if (
         this.props.toolActivity === "grouped" &&
         liveTail &&
-        this.isFinishedTool(event) &&
         this.foldsBehindTail(event, index, liveTail)
       ) {
         return { live: true };
       }
       return null;
     }
-    return this.isFinishedTool(event) ? {} : null;
+    return {};
   }
 
   /**
@@ -523,7 +509,7 @@ export class SessionEventsState {
   }
 
   /**
-   * Compact advances the boundary only when a new real tool arrives. Grouped
+   * Compact shares three slots between tools and trailing thoughts. Grouped
    * keeps two rows, allowing trailing activity to take the second slot.
    */
   private liveTailFor(
@@ -534,14 +520,6 @@ export class SessionEventsState {
     const mode = this.props.toolActivity;
     if (!isPrompting || (mode !== "grouped" && mode !== "compact")) return null;
     const start = latestUserMessageIndex + 1;
-    // Live-turn tool calls, with "think" pseudo-steps left out: they trail a
-    // real call rather than holding a tail slot of their own.
-    const realToolIndices: number[] = [];
-    for (let i = start; i < events.length; i++) {
-      const event = events[i];
-      if (event.eventKind !== "tool_call" || this.findTurnForIndex(i)) continue;
-      if (event.kind !== "think") realToolIndices.push(i);
-    }
     // Whether a rendered event follows each live-turn index, in one backward
     // pass — the per-"think" checks would otherwise rescan the suffix each
     // time, going quadratic on think-heavy turns. Blank streaming placeholders
@@ -550,18 +528,41 @@ export class SessionEventsState {
     let seenVisible = false;
     for (let i = events.length - 1; i >= start; i--) {
       visibleAfter[i - start] = seenVisible;
-      if (!isBlankAgentMessage(events[i]) && !isSteerMessage(events[i])) seenVisible = true;
+      const event = events[i];
+      if (event.eventKind === "compaction" && event.status === "in_progress") continue;
+      if (!isBlankAgentMessage(event) && !isSteerMessage(event)) seenVisible = true;
     }
-    const lastRealToolIndex = realToolIndices[realToolIndices.length - 1] ?? -1;
+
+    // Count only steps that will render standalone. A completed "think"
+    // (e.g. Guardian Review) folds as soon as another visible event follows.
+    // Until then it occupies a slot, as does a review still in progress.
+    const toolIndices: number[] = [];
+    let trailingThoughts = 0;
+    for (let i = start; i < events.length; i++) {
+      const event = events[i];
+      if (event.eventKind !== "agent_thought" && event.eventKind !== "tool_call") continue;
+      if (this.findTurnForIndex(i)) continue;
+      if (event.eventKind === "agent_thought") {
+        trailingThoughts++;
+        continue;
+      }
+      trailingThoughts = 0;
+      if (event.kind === "think" && mode === "grouped") continue;
+      if (isSettledThink(event) && visibleAfter[i - start]) continue;
+      toolIndices.push(i);
+    }
+    const lastToolIndex = toolIndices.at(-1);
     const trailingActivity =
-      lastRealToolIndex === -1 ? seenVisible : visibleAfter[lastRealToolIndex - start];
-    const keepReals = mode === "compact" ? 3 : trailingActivity ? 1 : 2;
-    const foldBoundary =
-      realToolIndices.length >= keepReals
-        ? realToolIndices[realToolIndices.length - keepReals]
-        : -1;
+      lastToolIndex === undefined ? seenVisible : visibleAfter[lastToolIndex - start];
+    const keepTools =
+      mode === "compact"
+        ? Math.max(0, COMPACT_ACTIVITY_ROWS - trailingThoughts)
+        : trailingActivity
+          ? 1
+          : 2;
+    const foldBoundary = keepTools === 0 ? events.length : (toolIndices.at(-keepTools) ?? -1);
     return {
-      foldBoundary: this.clampFoldBoundaryToPinned(events, realToolIndices, foldBoundary),
+      foldBoundary: this.clampFoldBoundaryToPinned(events, toolIndices, foldBoundary),
       start,
       visibleAfter,
     };
@@ -578,12 +579,12 @@ export class SessionEventsState {
    */
   private clampFoldBoundaryToPinned(
     events: SessionEvent[],
-    realToolIndices: number[],
+    toolIndices: number[],
     foldBoundary: number,
   ): number {
     const pinned = this.expansion.pinnedToolCallIds;
     if (foldBoundary === -1 || pinned.size === 0) return foldBoundary;
-    for (const index of realToolIndices) {
+    for (const index of toolIndices) {
       if (index >= foldBoundary) break;
       const event = events[index];
       if (event.eventKind === "tool_call" && pinned.has(event.toolCallId)) return index;
@@ -592,19 +593,13 @@ export class SessionEventsState {
   }
 
   /**
-   * Whether a live-turn tool has left the tail and may fold. A "think" step
-   * folds once anything visible follows it; real calls fold once they leave the
-   * visible tail.
+   * Settled "think" steps fold when superseded. All other visible tools
+   * (including in-flight reviews in compact mode) use the row boundary.
    */
   private foldsBehindTail(event: ToolCall, index: number, tail: LiveTail): boolean {
-    // A pinned tool never folds: the user expanded it standalone and is
-    // reading it. Real calls are already covered by the boundary clamp; this
-    // check also keeps a pinned "think" step out, since those fold by
-    // trailing visibility rather than the boundary.
     if (this.expansion.pinnedToolCallIds.has(event.toolCallId)) return false;
-    return event.kind === "think"
-      ? tail.visibleAfter[index - tail.start]
-      : index < tail.foldBoundary;
+    if (isSettledThink(event)) return tail.visibleAfter[index - tail.start];
+    return index < tail.foldBoundary;
   }
 
   /**
@@ -689,46 +684,48 @@ export class SessionEventsState {
     start: number,
     end: number,
   ): void {
+    const foldedTools = new Set<number>();
+    let firstToolIndex: number | undefined;
     let lastToolIndex = -1;
+    let hasPinnedTool = false;
+    let visibleTools = 0;
+    let thoughts = 0;
     for (let i = start; i <= end; i++) {
+      if (this.findTurnForIndex(i)) continue;
       const event = events[i];
-      // Earlier turns keep their own rendering (a summary, or expanded when
-      // interrupted); only the live turn folds here.
-      if (event.eventKind !== "tool_call" || this.findTurnForIndex(i)) continue;
+      if (event.eventKind === "agent_thought") thoughts++;
+      if (event.eventKind !== "tool_call") continue;
+      firstToolIndex ??= i;
       lastToolIndex = i;
+      if (this.expansion.pinnedToolCallIds.has(event.toolCallId)) hasPinnedTool = true;
+      if (this.foldsBehindTail(event, i, liveTail)) foldedTools.add(i);
+      else visibleTools++;
     }
-    if (lastToolIndex === -1) return;
+
+    // Before any tool folds, interleaved thoughts can already overflow the
+    // three rows. Keep the newest ones that fit and make the rest expandable.
+    // Explicitly pinned tools may stretch the tail while the user reads.
+    const overflow = hasPinnedTool ? 0 : thoughts + visibleTools - COMPACT_ACTIVITY_ROWS;
+    if (!foldedTools.size && overflow <= 0) return;
+
     const items: SessionEventGroupItem[] = [];
-    const indices = new Set<number>();
+    let thoughtNumber = 0;
     for (let i = start; i <= end; i++) {
       if (this.findTurnForIndex(i)) continue;
       const event = events[i];
-      if (event.eventKind !== "tool_call" || !this.isFinishedTool(event)) continue;
-      if (!this.foldsBehindTail(event, i, liveTail)) continue;
-      items.push({ event, index: i });
-      indices.add(i);
-    }
-    // Unlike other groups, even a single folded tool renders as the line:
-    // the stable tail matters more than the group-size nicety.
-    if (items.length === 0) return;
-    // The group id anchors on the first folded tool so it survives messages
-    // joining the fold below.
-    const idIndex = items[0].index;
-    // Interim narration and reasoning fold too — matching how the end-of-turn
-    // summary absorbs them — as soon as any tool call follows them, kept or
-    // folded. Only trailing activity after every tool stays out: it is the
-    // current thought or streaming/final reply. Agents narrate and reason
-    // constantly between tools, which otherwise buries the summary line.
-    for (let i = start; i <= end; i++) {
-      const event = events[i];
-      if (i >= lastToolIndex) continue;
-      if (!SessionEventsState.isBufferable(event)) continue;
+      if (event.eventKind === "agent_thought") thoughtNumber++;
+      // A tool summary also absorbs interim narration and reasoning. Keep
+      // trailing replies and the current thought outside it.
+      const interim =
+        foldedTools.size > 0 && i < lastToolIndex && SessionEventsState.isBufferable(event);
+      const olderThought = event.eventKind === "agent_thought" && thoughtNumber <= overflow;
+      if (!foldedTools.has(i) && !interim && !olderThought) continue;
       if (isBlankAgentMessage(event)) continue;
-      if (this.findTurnForIndex(i)) continue;
       items.push({ event, index: i });
-      indices.add(i);
     }
-    items.sort((a, b) => a.index - b.index);
+    if (items.length === 0) return;
+    // Keep an open reasoning fold mounted when the first tool joins it.
+    const idIndex = firstToolIndex ?? items[0].index;
     const fold = {
       item: {
         id: `group-${this.rowId(idIndex)}`,
@@ -738,7 +735,7 @@ export class SessionEventsState {
       },
       pushed: false,
     };
-    for (const i of indices) folds.set(i, fold);
+    for (const { index } of items) folds.set(index, fold);
   }
 
   /**
@@ -847,7 +844,7 @@ export class SessionEventsState {
     const items: SessionEventGroupItem[] = [];
     for (let i = start; i <= end; i++) {
       const event = events[i];
-      if (event.eventKind !== "tool_call" || !this.isFinishedTool(event)) continue;
+      if (event.eventKind !== "tool_call" || !isToolFinished(event)) continue;
       if (!this.foldsBehindTail(event, i, foldPlan)) continue;
       items.push({ event, index: i });
     }
@@ -940,6 +937,10 @@ export class SessionEventsState {
     }
     return -1;
   }
+}
+
+function isSettledThink(event: ToolCall): boolean {
+  return event.kind === "think" && isToolFinished(event);
 }
 
 function isTranscriptBoundary(event: SessionEvent): boolean {

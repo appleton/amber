@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,23 +65,16 @@ func TestOverviewIncludesVisibleRowsAtReportedRevision(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, nav.Close()) })
 	require.NoError(t, nav.EnableOwnedProjections(ctx))
 	h := &CamberHandler{acpNavHandler: nav, config: &Config{}}
-	require.NoError(t, store.UpsertConversation(ctx, methods.ACPNavConversation{ID: "hidden", AgentServer: methods.LocalAgentServerName, WorkspacePath: "/repo"}))
-	visible := 0
-	nav.SetStateFilter(func(state methods.ACPNavState) methods.ACPNavState {
-		// Commit a visible row immediately after each separate navigation list.
-		visible++
-		require.NoError(t, store.UpsertConversation(ctx, methods.ACPNavConversation{ID: fmt.Sprint("chat-", visible), AgentServer: "fixture", WorkspacePath: "/repo"}))
-		return h.acpNavStateForHost(state)
-	})
-	_, err = nav.List(ctx, nil, nil)
-	require.NoError(t, err)
+	for _, id := range []string{"chat-1", "chat-2"} {
+		require.NoError(t, store.UpsertConversation(ctx, methods.ACPNavConversation{ID: id, AgentServer: "fixture", WorkspacePath: "/repo"}))
+	}
 	_, result, err := h.handleDesktopConversation(ctx, &desktopConversations{}, &glsp.Context{Method: methods.ConversationOverviewMethod, Params: []byte("{}")}, "remote:test")
 	require.NoError(t, err)
 	page := result.(methods.ConversationOverviewResult)
 	revision, err := nav.OwnedOverviewRevision(ctx)
 	require.NoError(t, err)
 	require.Equal(t, revision, page.Revision)
-	require.Len(t, page.Summaries, visible)
+	require.Len(t, page.Summaries, 2)
 	for _, row := range page.Summaries {
 		assert.Equal(t, "fixture", row.AgentServer)
 	}

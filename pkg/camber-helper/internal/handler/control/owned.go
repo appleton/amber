@@ -27,7 +27,6 @@ import (
 func (s *Service) SetupOwned(ctx context.Context) {
 	// Standalone provisioning needs to see every row, including rows hidden
 	// by the desktop host filter, to reject seed ID collisions.
-	s.nav.SetStateFilter(nil)
 	g := &glsp.Context{Context: ctx, Notify: func(context.Context, string, any) error { return nil },
 		Call: func(context.Context, string, any, any) error {
 			return errors.New("standalone client calls are unavailable")

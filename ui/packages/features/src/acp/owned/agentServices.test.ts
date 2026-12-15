@@ -1,12 +1,10 @@
-import type { ConversationAgentStateResult, LocalInferenceState } from "@camber/helperapi/schemas";
+import type { ConversationAgentStateResult } from "@camber/helperapi/schemas";
 import { get, writable } from "svelte/store";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { agentServerConfigFromRegistryAgent } from "../agentRegistry";
 import { ACPAgentRepository } from "../features/AgentRepository.svelte";
 import { ACPAgentUpdateRepository } from "../features/AgentUpdateRepository.svelte";
 import { AggregatedSessionListSource } from "../features/HistoryRepository.svelte";
-import { LocalInferenceAgentSync } from "../features/LocalInferenceAgentSync";
-import { LocalInferenceRepository } from "../features/LocalInferenceRepository.svelte";
 import { ACPMCPSettingsRepositoryWriter } from "../features/MCPSettingsRepository.svelte";
 import { appState } from "../hostAdapter";
 import { ownedAgentServices, type OwnedAgentServices } from "./agentServices";
@@ -246,41 +244,6 @@ it.each([true, false])(
     });
   },
 );
-
-it("refreshes the local draft catalog without issuing a second bound model change", async () => {
-  const service = port();
-  service.refreshConfig.mockResolvedValue({ ...snapshot(), agentServer: "local" });
-  const agents = new ACPAgentRepository(service);
-  const local = new LocalInferenceRepository();
-  const sessions = {
-    agents,
-    applyCachedConfigToLocalSessionsForAgent: vi.fn(),
-    applyLocalInferenceModelConfigToSessionsForAgent: vi.fn(),
-  };
-  const sync = new LocalInferenceAgentSync(local, sessions);
-  const state: LocalInferenceState = {
-    catalog: [
-      { id: "model-a", name: "model-a", repoId: "a", provider: "fixture", downloaded: true },
-    ],
-    modelsDirectory: "/models",
-    runtime: {
-      agentServer: "local",
-      supported: true,
-      status: "running",
-      defaultModelId: "model-a",
-    },
-  };
-  local.applyDidChange({ state });
-  await vi.waitFor(() =>
-    expect(sessions.applyCachedConfigToLocalSessionsForAgent).toHaveBeenCalledTimes(2),
-  );
-  expect(agents.cachedConfigFor("local")?.configOptions[0]?.currentValue).toBe("model-a");
-  expect(service.refreshConfig).toHaveBeenCalledExactlyOnceWith({ agentServer: "local", cwd: "/" });
-  expect(sessions.applyLocalInferenceModelConfigToSessionsForAgent).not.toHaveBeenCalled();
-  sync.dispose();
-  local.applyDidChange({ state: { ...state, catalog: [] } });
-  expect(sessions.applyCachedConfigToLocalSessionsForAgent).toHaveBeenCalledTimes(2);
-});
 
 it("keeps the restart update available until the helper reports the installed version", async () => {
   const service = port();

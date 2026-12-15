@@ -74,7 +74,7 @@ type SecretsServerStore interface {
 }
 
 func NewKeyringSecretsServerStore() SecretsServerStore {
-	return secrets.NewKeyringStore[ServerKey, ServerSecrets]("io.github.appleton.amber.agent.mcp", "ai.poolside.agent.mcp")
+	return secrets.NewKeyringStore[ServerKey, ServerSecrets]("ai.poolside.agent.mcp")
 }
 
 // RegisterOAuthClient performs Dynamic Client Registration (RFC 7591). Scopes

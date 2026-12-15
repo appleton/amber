@@ -63,12 +63,10 @@ first. Existing writer leases protect state/cache moves, and the navigation DB
 updates structural paths transactionally. Explicit overrides keep their paths.
 See [storage compatibility](../../docs/amber-rebrand.md#state-and-caches).
 
-`pkg/common/secrets` reads both keychain namespaces, writes Amber plus legacy
-aliases on updates, and deletes both on removal. Legacy-only credentials are
-promoted on their next save. Tests use mock keyrings or private encrypted files.
-The local-model metadata compatibility test compiles `Catalog.swift` alongside
-`cmd/amber-mlx-sidecar/Tests/ModelMetadataCompatibility/main.swift`; it needs
-Foundation only, without a model runtime or downloads.
+`pkg/common/secrets` keeps the stable `ai.poolside.secrets` and
+`ai.poolside.agent.mcp` keychain service names. Older and newer clients share
+one credential per account, so updates and deletions remain visible across
+upgrades and downgrades. Tests use mock keyrings or private encrypted files.
 
 Runtime-install repair already runs in the background. Do not defer migrations
 past this boundary or serve partially initialized stores.

@@ -3,7 +3,6 @@
   import type { ACPAuthMethod } from "../authMethods";
   import type { ACPRegistryAgent } from "../agentRegistry";
   import { agentServerIconUrl } from "../localAgentIcon";
-  import { LOCAL_AGENT_SERVER } from "../agentServers";
   import RegistryAgentIcon from "./RegistryAgentIcon.svelte";
 
   interface Props {
@@ -43,9 +42,7 @@
     onTryAgain,
   }: Props = $props();
 
-  let agentName = $derived(
-    agent?.name ?? (agentServer === LOCAL_AGENT_SERVER ? "Amber Local" : agentServer),
-  );
+  let agentName = $derived(agent?.name ?? agentServer);
   let iconUrl = $derived(agentServerIconUrl(agentServer, agent));
 </script>
 

@@ -164,7 +164,6 @@
     onNewConversation: (cwd?: string) => string | null | void | Promise<string | null | void>;
     onAddProject: () => Promise<void> | void;
     onShowAgentSettings: () => void;
-    onShowModelSettings?: () => void;
     desktopFileViewerPanel?: Component<DesktopFileViewerPanelProps>;
     promptBanners?: Snippet;
     promptCommandItems?: Snippet;
@@ -268,7 +267,6 @@
     onNewConversation,
     onAddProject,
     onShowAgentSettings,
-    onShowModelSettings,
     desktopFileViewerPanel,
     promptBanners,
     promptCommandItems,
@@ -4336,7 +4334,6 @@
         {onNewConversation}
         {onAddProject}
         {onShowAgentSettings}
-        {onShowModelSettings}
       />
     {:else if descriptor?.kind === "subagent-chat"}
       <SubagentChatPane subagentKey={descriptor.subagentKey} />
@@ -4467,7 +4464,7 @@
                       class={[
                         "desktop-tab-bar-traffic-light-spacer",
                         sidebarCollapsed ? "" : "desktop-tab-bar-traffic-light-spacer--hidden",
-                        sidebarCollapsed && $desktopUpdate.available
+                        sidebarCollapsed && ($desktopUpdate.available || $desktopUpdate.downloading)
                           ? "desktop-tab-bar-traffic-light-spacer--with-update"
                           : "",
                       ]}
@@ -5425,11 +5422,10 @@
     }
   }
 
-  /* Collapsed sidebar + a downloaded update: reserve extra room so the sidebar
-     "Update" pill doesn't overlap the first chat tab. */
+  /* Keep the first chat tab clear of the collapsed sidebar update controls. */
   .desktop-tab-bar-traffic-light-spacer--with-update {
-    width: calc(var(--desktop-window-controls-space, 88px) + 24px + 72px);
-    min-width: calc(var(--desktop-window-controls-space, 88px) + 24px + 72px);
+    width: calc(var(--desktop-window-controls-space, 88px) + 24px + 200px);
+    min-width: calc(var(--desktop-window-controls-space, 88px) + 24px + 200px);
   }
 
   :global(body.desktop-window-fullscreen) .desktop-tab-bar-traffic-light-spacer {
@@ -5438,8 +5434,8 @@
   }
 
   :global(body.desktop-window-fullscreen) .desktop-tab-bar-traffic-light-spacer--with-update {
-    width: calc(var(--desktop-fullscreen-sidebar-icon-offset, 5px) + 22px + 4px + 72px);
-    min-width: calc(var(--desktop-fullscreen-sidebar-icon-offset, 5px) + 22px + 4px + 72px);
+    width: calc(var(--desktop-fullscreen-sidebar-icon-offset, 5px) + 22px + 4px + 200px);
+    min-width: calc(var(--desktop-fullscreen-sidebar-icon-offset, 5px) + 22px + 4px + 200px);
   }
 
   :global(body.desktop-window-fullscreen) .desktop-tab-bar-traffic-light-spacer--hidden {

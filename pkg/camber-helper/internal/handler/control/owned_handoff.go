@@ -350,7 +350,7 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 			}
 			return setOwnedSeedConfig(target)
 		}
-		return d.prepareDraftConfig(ctx, target, resp, defaults, selections)
+		return d.prepareDraftConfig(target, resp, defaults, selections)
 	}, func(target View, frames []json.RawMessage) error {
 		binding.SessionID = target.SessionID
 		out := boundResult(binding, target.Cwd, target.WorkingDirectories, revision+1)

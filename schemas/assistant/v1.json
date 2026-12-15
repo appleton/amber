@@ -51,9 +51,6 @@
         },
         {
           "$ref": "#/$defs/registryAgentServer"
-        },
-        {
-          "$ref": "#/$defs/localAgentServer"
         }
       ]
     },
@@ -111,20 +108,6 @@
         },
         "pinned_config_options": {
           "$ref": "#/$defs/pinnedConfigOptions"
-        }
-      },
-      "required": [
-        "type"
-      ],
-      "additionalProperties": true
-    },
-    "localAgentServer": {
-      "title": "Amber Local agent server",
-      "description": "Reserved for the Amber Local on-device runtime configured by the desktop app.",
-      "type": "object",
-      "properties": {
-        "type": {
-          "const": "local"
         }
       },
       "required": [

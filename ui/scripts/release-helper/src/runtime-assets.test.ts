@@ -10,12 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 const verifier = fileURLToPath(
   new URL("../../../../scripts/verify-helper-runtime.sh", import.meta.url),
 );
-const legacy = [
-  "helper-darwin-amd64",
-  "helper-darwin-arm64",
-  "mlx-sidecar-darwin-arm64",
-  "whisper-server-darwin-arm64",
-];
+const legacy = ["helper-darwin-amd64", "helper-darwin-arm64", "whisper-server-darwin-arm64"];
 const macos = [...legacy, "cli-darwin-amd64", "cli-darwin-arm64"];
 const full = [
   ...macos,
@@ -53,10 +48,10 @@ describe("helper runtime assets", () => {
     return spawnSync("bash", [verifier, assets, mode], { encoding: "utf8" });
   }
 
-  it.each([legacy, full].map((targets) => ({ targets, count: targets.length })))(
+  it.each([legacy, full].map((targets) => ({ targets, count: targets.length + 1 })))(
     "accepts $count Camber pairs only for published reuse",
     ({ targets }) => {
-      addAssets("camber", targets);
+      addAssets("camber", [...targets, "mlx-sidecar-darwin-arm64"]);
       const published = verify("published");
       expect(published.status, published.stderr).toBe(0);
       expect(verify("release").status).toBe(1);
@@ -69,6 +64,16 @@ describe("helper runtime assets", () => {
       const result = verify(mode);
       expect(result.status, result.stderr).toBe(0);
     }
+  });
+
+  it("verifies the old Amber MLX pair for published reuse", () => {
+    addAssets("amber", full);
+    addAssets("amber", ["mlx-sidecar-darwin-arm64"]);
+    const published = verify("published");
+    expect(published.status, published.stderr).toBe(0);
+    expect(verify("release").status).toBe(1);
+    rmSync(join(assets, "amber-mlx-sidecar-darwin-arm64.checksum"));
+    expect(verify("published").status).toBe(1);
   });
 
   it("accepts the macOS-only Amber development build only in macos mode", () => {

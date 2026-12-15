@@ -12,10 +12,9 @@ import (
 )
 
 const (
-	camberSecretsServiceName       = "io.github.appleton.amber.secrets"
-	legacyCamberSecretsServiceName = "ai.poolside.secrets"
-	camberSecretKeyPrefix          = "ps-secret:"
-	camberSecretMinValueSize       = 4
+	camberSecretsServiceName = "ai.poolside.secrets"
+	camberSecretKeyPrefix    = "ps-secret:"
+	camberSecretMinValueSize = 4
 	// Windows Credential Manager caps each credential blob at 2560 bytes
 	// (CRED_MAX_CREDENTIAL_BLOB_SIZE / 2 for Unicode). We use that as the
 	// cross-platform ceiling so secrets stay portable across OSes.
@@ -70,7 +69,7 @@ func NewCamberSecretStore() CamberSecretStore {
 		return files
 	}
 	return newCamberSecretStore(
-		NewRawStringKeyringStore[camberSecretStoreKey](camberSecretsServiceName, legacyCamberSecretsServiceName),
+		NewRawStringKeyringStore[camberSecretStoreKey](camberSecretsServiceName),
 		newCamberSecretsIndexStore(),
 	)
 }

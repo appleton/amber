@@ -99,7 +99,7 @@
           class={[
             "desktop-settings-traffic-light-spacer",
             sidebarCollapsed ? "" : "desktop-settings-traffic-light-spacer--hidden",
-            sidebarCollapsed && $desktopUpdate.available
+            sidebarCollapsed && ($desktopUpdate.available || $desktopUpdate.downloading)
               ? "desktop-settings-traffic-light-spacer--with-update"
               : "",
           ]}
@@ -252,11 +252,10 @@
     }
   }
 
-  /* Collapsed sidebar + a downloaded update: reserve extra room so the sidebar
-     "Update" pill doesn't overlap the header. */
+  /* Keep the header clear of the collapsed sidebar update controls. */
   .desktop-settings-traffic-light-spacer--with-update {
-    width: calc(var(--desktop-window-controls-space, 88px) + 24px + 72px);
-    min-width: calc(var(--desktop-window-controls-space, 88px) + 24px + 72px);
+    width: calc(var(--desktop-window-controls-space, 88px) + 24px + 200px);
+    min-width: calc(var(--desktop-window-controls-space, 88px) + 24px + 200px);
   }
 
   :global(body.desktop-window-fullscreen) .desktop-settings-traffic-light-spacer {
@@ -265,8 +264,8 @@
   }
 
   :global(body.desktop-window-fullscreen) .desktop-settings-traffic-light-spacer--with-update {
-    width: calc(var(--desktop-fullscreen-sidebar-icon-offset, 5px) + 22px + 4px + 72px);
-    min-width: calc(var(--desktop-fullscreen-sidebar-icon-offset, 5px) + 22px + 4px + 72px);
+    width: calc(var(--desktop-fullscreen-sidebar-icon-offset, 5px) + 22px + 4px + 200px);
+    min-width: calc(var(--desktop-fullscreen-sidebar-icon-offset, 5px) + 22px + 4px + 200px);
   }
 
   :global(body.desktop-window-fullscreen) .desktop-settings-traffic-light-spacer--hidden {

@@ -81,44 +81,18 @@ func migrateDirectory(home string, extraLeaseRoots ...string) error {
 			defer release()
 		}
 	}
-	return migrateEntryLocked(home, "poolside", "amber", true)
+	return migrateEntryLocked(home, "poolside", "amber")
 }
 
-// MigrateFile gives Amber-owned metadata its new filename while preserving a
-// legacy alias. The directory must exist. Neither an existing destination nor
-// an independent legacy file is overwritten. Missing files stay missing.
-func MigrateFile(home, legacyName, currentName string) error {
-	for _, name := range []string{legacyName, currentName} {
-		if name == "" || name == "." || filepath.Base(name) != name {
-			return errors.New("migration requires filenames")
-		}
-	}
-	if legacyName == currentName {
-		return errors.New("migration requires distinct filenames")
-	}
-	unlock, err := lockConfigHome(home)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	return migrateEntryLocked(home, legacyName, currentName, false)
-}
-
-func migrateEntryLocked(home, legacyName, currentName string, directory bool) error {
+func migrateEntryLocked(home, legacyName, currentName string) error {
 	legacy := filepath.Join(home, legacyName)
 	current := filepath.Join(home, currentName)
-	allowMissingFile := false
 	if _, err := os.Lstat(current); errors.Is(err, os.ErrNotExist) {
 		_, legacyErr := os.Lstat(legacy)
-		target, _ := os.Readlink(legacy)
-		if legacyErr == nil && (!directory && target == currentName) {
-			// Our compatibility link can dangle after a marker is removed.
-			legacyErr = os.ErrNotExist
-		}
 		if err := legacyErr; err == nil {
 			// Validate symlink targets as well, without rewriting or following
 			// them during the move. Both names have the same parent.
-			if err := requireEntry(legacy, directory); err != nil {
+			if err := requireDirectory(legacy); err != nil {
 				return err
 			}
 			// Reserve the absent destination without replacing anything. This
@@ -127,11 +101,8 @@ func migrateEntryLocked(home, legacyName, currentName string, directory bool) er
 				return err
 			}
 		} else if errors.Is(err, os.ErrNotExist) {
-			allowMissingFile = !directory
-			if directory {
-				if err := os.Mkdir(current, 0o700); err != nil {
-					return err
-				}
+			if err := os.Mkdir(current, 0o700); err != nil {
+				return err
 			}
 		} else {
 			return err
@@ -140,7 +111,7 @@ func migrateEntryLocked(home, legacyName, currentName string, directory bool) er
 		return err
 	}
 	if target, err := os.Readlink(current); err == nil && target == currentName {
-		if err := requireEntry(legacy, directory); err != nil {
+		if err := requireDirectory(legacy); err != nil {
 			return err
 		}
 		// Exchange the entry and our reserved link atomically. Legacy
@@ -150,7 +121,7 @@ func migrateEntryLocked(home, legacyName, currentName string, directory bool) er
 			return fmt.Errorf("migrate storage entry: %w", err)
 		}
 	}
-	if err := requireEntry(current, directory); err != nil && (!allowMissingFile || !errors.Is(err, os.ErrNotExist)) {
+	if err := requireDirectory(current); err != nil {
 		return err
 	}
 	// An existing Amber directory is authoritative; never merge or overwrite
@@ -161,16 +132,13 @@ func migrateEntryLocked(home, legacyName, currentName string, directory bool) er
 	return nil
 }
 
-func requireEntry(path string, directory bool) error {
+func requireDirectory(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return err
 	}
-	if directory && !info.IsDir() {
+	if !info.IsDir() {
 		return fmt.Errorf("storage path is not a directory: %s", path)
-	}
-	if !directory && !info.Mode().IsRegular() {
-		return fmt.Errorf("metadata path is not a regular file: %s", path)
 	}
 	return nil
 }

@@ -1,13 +1,13 @@
 use std::{
     collections::HashSet,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex,
     },
     time::Duration,
 };
 
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{async_runtime, AppHandle, Emitter, ExitRequestApi, Manager, State, WebviewWindow};
 use tokio::sync::{oneshot, MutexGuard};
 
 const CONFIRM_EXIT_EVENT: &str = "camber:confirm-app-exit";
@@ -15,6 +15,7 @@ const CONFIRM_EXIT_EVENT: &str = "camber:confirm-app-exit";
 #[derive(Default)]
 pub struct AppExitState {
     exit: tokio::sync::Mutex<()>,
+    shutdown_complete: AtomicBool,
     windows: Mutex<HashSet<String>>,
     next_request: AtomicU64,
     reply: Mutex<Option<(String, u64, oneshot::Sender<bool>)>>,
@@ -24,7 +25,7 @@ pub struct AppExitState {
 /// Keep the guard through install or restart so a second exit cannot interrupt it.
 pub async fn confirm(app: &AppHandle) -> Result<Option<MutexGuard<'_, ()>>, String> {
     let state = app.state::<AppExitState>().inner();
-    let Ok(exit) = state.exit.try_lock() else {
+    let Some(exit) = try_lock_lifecycle(app) else {
         return Ok(None);
     };
     let registered = state.windows.lock().unwrap().clone();
@@ -106,12 +107,59 @@ pub fn respond_to_desktop_exit(
     }
 }
 
+/// Serialize restarts, shutdown and explicit helper replacement.
+pub fn try_lock_lifecycle(app: &AppHandle) -> Option<MutexGuard<'_, ()>> {
+    let state = app.state::<AppExitState>().inner();
+    let guard = state.exit.try_lock().ok()?;
+    (!state.shutdown_complete.load(Ordering::Acquire)).then_some(guard)
+}
+
 #[tauri::command]
-pub async fn restart_desktop(app: AppHandle) -> Result<(), String> {
-    if let Some(_exit) = confirm(&app).await? {
-        app.restart();
+pub async fn restart_desktop(app: AppHandle) -> Result<bool, String> {
+    let Some(_exit) = confirm(&app).await? else {
+        return Ok(false);
+    };
+    restart(&app).await;
+    Ok(true)
+}
+
+/// Call with the exit guard held. Tauri restart events cannot be deferred, so
+/// finish cleanup before asking Tauri to restart.
+pub async fn restart(app: &AppHandle) {
+    finish_shutdown(app).await;
+    app.request_restart();
+}
+
+pub fn on_exit_requested(app: &AppHandle, code: Option<i32>, api: ExitRequestApi) {
+    if app
+        .state::<AppExitState>()
+        .shutdown_complete
+        .load(Ordering::Acquire)
+    {
+        return;
     }
-    Ok(())
+
+    // Closing the last window can request exit without passing through Quit.
+    // Return from the event callback before waiting for the helper.
+    api.prevent_exit();
+    let app = app.clone();
+    async_runtime::spawn(async move {
+        let state = app.state::<AppExitState>().inner();
+        let _exit = state.exit.lock().await;
+        if !state.shutdown_complete.load(Ordering::Acquire) {
+            finish_shutdown(&app).await;
+            app.exit(code.unwrap_or(0));
+        }
+    });
+}
+
+async fn finish_shutdown(app: &AppHandle) {
+    app.state::<crate::remote::State>().shutdown();
+    app.state::<crate::control::ControlState>().shutdown();
+    app.state::<crate::helper::HelperState>().shutdown().await;
+    app.state::<AppExitState>()
+        .shutdown_complete
+        .store(true, Ordering::Release);
 }
 
 #[cfg(target_os = "macos")]
@@ -166,11 +214,12 @@ mod native {
             if let Err(error) = &result {
                 eprintln!("Unable to quit: {error}");
             }
-            let allow = matches!(result, Ok(Some(_)));
+            let exit = result.ok().flatten();
+            let allow = exit.is_some();
+            if allow {
+                super::finish_shutdown(app).await;
+            }
             let _ = app.run_on_main_thread(move || {
-                if allow {
-                    crate::shutdown_on_exit(app);
-                }
                 // SAFETY: AppKit requested a deferred termination reply and this runs on the main thread.
                 unsafe {
                     let native: *mut AnyObject =

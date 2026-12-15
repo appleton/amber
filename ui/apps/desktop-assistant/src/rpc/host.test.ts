@@ -386,7 +386,7 @@ it("shows each message once across duplicate delivery, a gap and late delivery t
 });
 
 it("routes viewer imports through the window helper and keeps exports on the Mac", async () => {
-  const { DesktopHost, readTextFile, openPathWithOpener } = await import("./host");
+  const { DesktopHost, readTextFile, readVideoFile, openPathWithOpener } = await import("./host");
   const host = new DesktopHost({ ...state, environment: { isRemote: true } }, vi.fn());
   invoke.mockImplementation(async (command, args) => {
     if (command === "save_remote_text_export") return "/client/export.txt";
@@ -401,6 +401,7 @@ it("routes viewer imports through the window helper and keeps exports on the Mac
     contents: "server copy",
   });
   await readTextFile("/project/.config/nvim/init.lua", "/project");
+  await expect(readVideoFile("/identical/clip.mp4")).rejects.toThrow("unavailable");
   const event = vi.fn();
   window.addEventListener("camber:desktop-open-file-tab", event, { once: true });
   await expect(openPathWithOpener("/identical/file.txt", "default")).rejects.toThrow("unavailable");

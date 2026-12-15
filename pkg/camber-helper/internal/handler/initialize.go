@@ -48,7 +48,6 @@ func (h *CamberHandler) initialize(gCtx *glsp.Context, params *protocol.Initiali
 	// Start config readers only after directory migration, agent import and
 	// seeding have finished. Construction must not observe an unmigrated tree.
 	h.cleanupFns = append(h.cleanupFns, h.mcpServersHandler.WatchStoreForExternalChanges())
-	h.cleanupFns = append(h.cleanupFns, h.localInferenceHandler.WatchModelsDirectory())
 
 	// Serve passes its process-lifetime context here, before recovery, seeding or listen.
 	if h.serveOptions != nil {
@@ -369,7 +368,6 @@ func (h *CamberHandler) SetACPNavAgentServers(ctx context.Context, req *methods.
 	if err != nil {
 		return methods.ACPNavAgentServersState{}, err
 	}
-	state = h.agentServersForHost(state)
 	after := toProxyAgentServers(state.AgentServers)
 
 	if err := h.acpProxyHandler.StopChangedAgentServers(before, after); err != nil {
@@ -424,15 +422,11 @@ func (h *CamberHandler) activeACPAgentServers(ctx context.Context) map[string]ac
 	if h.acpNavHandler != nil && h.acpNavHandler.HasStore() {
 		agentServers, err := h.acpNavHandler.AgentServers(ctx)
 		if err == nil {
-			state := h.agentServersForHost(methods.ACPNavAgentServersState{AgentServers: agentServers})
-			return toProxyAgentServers(state.AgentServers)
+			return toProxyAgentServers(agentServers)
 		}
 		slog.Warn("failed to load ACP agent servers from assistant config; falling back to config", "err", err)
 	}
-	state := h.agentServersForHost(methods.ACPNavAgentServersState{
-		AgentServers: toMethodsAgentServers(h.config.ACPAgentServers),
-	})
-	return toProxyAgentServers(state.AgentServers)
+	return toProxyAgentServers(toMethodsAgentServers(h.config.ACPAgentServers))
 }
 
 func toMethodsAgentServers(agentServers map[string]acpproxy.AgentServerConfig) methods.ACPAgentServers {
@@ -627,7 +621,7 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, versi
 				}
 			}
 		}()
-		connectors, models, settled := make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)
+		connectors, settled := make(chan struct{}, 1), make(chan struct{}, 1)
 		wake := func(ch chan struct{}) {
 			select {
 			case ch <- struct{}{}:
@@ -636,9 +630,8 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, versi
 		}
 		mode.connectorChanges.Store(&connectors)
 		sessions.OnTurnIdle(func(string) { wake(settled) })
-		h.localInferenceHandler.SetOwnedCatalogNotifier(func() { wake(models) })
 		refreshDone := make(chan struct{})
-		go func() { defer close(refreshDone); settings.WatchSettingsChanges(idle, connectors, models, settled) }()
+		go func() { defer close(refreshDone); settings.WatchSettingsChanges(idle, connectors, settled) }()
 		idleDone := make(chan struct{})
 		go func() {
 			defer close(idleDone)
@@ -695,9 +688,7 @@ func (h *CamberHandler) initializeDesktopConversations(host *glsp.Context, versi
 			changes, err := h.acpNavHandler.OwnedAgentChanges(lifetime, lastAgentRevision, change.Revision)
 			if err == nil {
 				for _, agent := range changes {
-					if len(h.acpNavStateForHost(methods.ACPNavState{Conversations: []methods.ACPNavConversation{{AgentServer: agent.AgentServer}}}).Conversations) > 0 {
-						h.remoteHub.NotifyAll(methods.ConversationAgentDidChangeMethod, agent)
-					}
+					h.remoteHub.NotifyAll(methods.ConversationAgentDidChangeMethod, agent)
 				}
 				lastAgentRevision = change.Revision
 			} else if lifetime.Err() == nil {

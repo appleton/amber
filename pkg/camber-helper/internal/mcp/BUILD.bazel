@@ -24,12 +24,15 @@ go_test(
         "callback_broker_test.go",
         "oauth_flow_test.go",
         "oauth_guard_test.go",
+        "store_test.go",
         "token_test.go",
     ],
     embed = [":mcp"],
     deps = [
+        "//pkg/common/secrets",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+        "@com_github_zalando_go_keyring//:go-keyring",
         "@org_golang_x_oauth2//:oauth2",
     ],
 )

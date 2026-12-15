@@ -3,7 +3,7 @@
   import Icon from "@camber/components/icon";
   import { formatError } from "@camber/lib/errors";
   import { InfoMessageType } from "@camber/rpc";
-  import { onDestroy, onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick, type Snippet } from "svelte";
   import { appState } from "../hostAdapter";
   import type { WorkspaceFolder } from "@camber/rpc";
   import { camberRemoteAccessStatus } from "@camber/helperapi";
@@ -79,8 +79,6 @@
   import { acpLogCaptureMenuAction, type ACPLogCaptureTarget } from "./sidebar/acpLogCapture";
   import SidebarNavButton from "./sidebar/SidebarNavButton.svelte";
   import SidebarIconButton from "./sidebar/SidebarIconButton.svelte";
-  import SidebarLocalDownloads from "./sidebar/SidebarLocalDownloads.svelte";
-  import SidebarLocalRuntime from "./sidebar/SidebarLocalRuntime.svelte";
   import SidebarToasts from "./sidebar/SidebarToasts.svelte";
   import { sidebarToasts } from "./sidebar/sidebarToastsState.svelte";
   import { sidebarInlineRenameLabel, sidebarOpensViewLabel } from "./sidebar/menuLabels";
@@ -109,7 +107,6 @@
       | "agents"
       | "settings"
       | "shortcuts"
-      | "models"
       | "voice"
       | "connectors"
       | "hosts"
@@ -130,7 +127,6 @@
     onNewChat?: () => string | null | void | Promise<string | null | void>;
     onShowSettings: () => void;
     onShowShortcuts?: () => void;
-    onShowModels?: () => void;
     onShowVoice?: () => void;
     onShowConnectors?: () => void;
     /** Opens the remote Hosts panel; omitted on hosts that cannot enrol remote hosts. */
@@ -203,7 +199,6 @@
     onNewChat,
     onShowSettings,
     onShowShortcuts,
-    onShowModels,
     onShowVoice,
     onShowConnectors,
     onShowHosts,
@@ -616,7 +611,6 @@
   const settingsViewActive = $derived(
     currentView === "settings" ||
       currentView === "shortcuts" ||
-      currentView === "models" ||
       currentView === "voice" ||
       currentView === "github" ||
       currentView === "agents" ||
@@ -1860,9 +1854,6 @@
       case "shortcuts":
         onShowShortcuts?.();
         break;
-      case "models":
-        onShowModels?.();
-        break;
       case "voice":
         onShowVoice?.();
         break;
@@ -1882,14 +1873,6 @@
         onShowRemote?.();
         break;
     }
-  }
-
-  function showLocalInferenceSettings() {
-    if (onShowModels) {
-      onShowModels();
-      return;
-    }
-    onShowSettings();
   }
 
   function setCollapsed(nextCollapsed: boolean) {
@@ -1954,7 +1937,10 @@
   onCollapsedChange={setCollapsed}
   {onResizeStart}
   onResizeKeydown={handleResizeKeydown}
->
+  children={sidebarContent}
+/>
+
+{#snippet sidebarContent(updateControls: Snippet<[boolean]>)}
   <DesktopSidebarViewSlider view={sidebarView}>
     {#snippet main()}
       <div
@@ -2423,23 +2409,16 @@
            translate off-screen. -->
       <SidebarToasts class="flex shrink-0 flex-col px-1.5 pb-1" />
 
-      <SidebarLocalRuntime
-        class="flex shrink-0 flex-col gap-1 p-1.5 pt-0"
-        onShowSettings={showLocalInferenceSettings}
-      />
-
-      <SidebarLocalDownloads
-        class="flex shrink-0 flex-col gap-1 p-1.5 pt-0"
-        onShowSettings={showLocalInferenceSettings}
-      />
-
-      <div class="relative shrink-0 p-1.5">
+      <div class="flex shrink-0 flex-col items-start gap-1 p-1.5">
+        {#if !settingsViewActive}
+          <div class="empty:hidden">
+            {@render updateControls(false)}
+          </div>
+        {/if}
         <SidebarNavButton
           icon="gear"
           label="Settings"
           ariaLabel="Settings"
-          pill={hasAgentUpdate ? "Update" : undefined}
-          pillAppearance="vibrant"
           onclick={onShowSettings}
         />
       </div>
@@ -2468,26 +2447,16 @@
             />
           {/each}
         </nav>
-        <!-- One bottom container: toasts and downloads must share a single
-             mt-auto, or flex would split the free space between their two
-             auto margins and float the toasts mid-sidebar. -->
         <div class="mt-auto flex shrink-0 flex-col">
           <SidebarToasts class="flex shrink-0 flex-col px-1.5 pb-1" />
-          {#if currentView !== "models"}
-            <SidebarLocalRuntime
-              class="flex shrink-0 flex-col gap-1 p-1.5"
-              onShowSettings={showLocalInferenceSettings}
-            />
-            <SidebarLocalDownloads
-              class="flex shrink-0 flex-col gap-1 p-1.5"
-              onShowSettings={showLocalInferenceSettings}
-            />
-          {/if}
+          <div class="self-start p-1.5 empty:hidden">
+            {@render updateControls(false)}
+          </div>
         </div>
       {/if}
     {/snippet}
   </DesktopSidebarViewSlider>
-</DesktopSidebarChrome>
+{/snippet}
 
 <ConversationPreview />
 

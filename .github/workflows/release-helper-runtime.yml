@@ -58,9 +58,15 @@ jobs:
             --ref "${SOURCE_REF}" \
             --main-ref origin/main \
             > "$RUNNER_TEMP/helper-release-plan.json"
+          action=$(jq -r '.action' "$RUNNER_TEMP/helper-release-plan.json")
+          source_sha=$(jq -r '.sourceSha' "$RUNNER_TEMP/helper-release-plan.json")
+          if [[ "${action}" != reuse ]] && [[ -n "$(git ls-tree --name-only "${source_sha}" -- cmd/amber-mlx-sidecar cmd/camber-mlx-sidecar)" ]]; then
+            echo "::error::Source ${source_sha} requires an MLX sidecar. Rerun the original release workflow to build its historical asset set."
+            exit 1
+          fi
           {
-            echo "action=$(jq -r '.action' "$RUNNER_TEMP/helper-release-plan.json")"
-            echo "source_sha=$(jq -r '.sourceSha' "$RUNNER_TEMP/helper-release-plan.json")"
+            echo "action=${action}"
+            echo "source_sha=${source_sha}"
             echo "tag=$(jq -r '.tag' "$RUNNER_TEMP/helper-release-plan.json")"
             echo "tag_annotation_base64=$(jq -r '.tagAnnotation | @base64' "$RUNNER_TEMP/helper-release-plan.json")"
             echo "version=$(jq -r '.version' "$RUNNER_TEMP/helper-release-plan.json")"

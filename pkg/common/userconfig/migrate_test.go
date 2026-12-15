@@ -246,63 +246,6 @@ func TestPrepareStoragePreservesStateAndCache(t *testing.T) {
 	assert.Equal(t, filepath.Join(cacheHome, "amber"), cache)
 }
 
-func TestMigrateFilePreservesLegacyReadersAndMissingMarkers(t *testing.T) {
-	home := t.TempDir()
-	oldName, newName := ".poolside-model.json", ".amber-model.json"
-	oldPath, newPath := filepath.Join(home, oldName), filepath.Join(home, newName)
-	require.NoError(t, os.WriteFile(oldPath, []byte("opaque metadata"), 0o600))
-	before, err := os.Stat(oldPath)
-	require.NoError(t, err)
-	for range 2 {
-		require.NoError(t, MigrateFile(home, oldName, newName))
-	}
-	after, err := os.Stat(newPath)
-	require.NoError(t, err)
-	assert.True(t, os.SameFile(before, after))
-	require.NoError(t, os.WriteFile(oldPath, []byte("legacy update"), 0o600))
-	data, err := os.ReadFile(newPath)
-	require.NoError(t, err)
-	assert.Equal(t, "legacy update", string(data))
-	require.NoError(t, os.Remove(newPath))
-	require.NoError(t, MigrateFile(home, oldName, newName))
-	_, err = os.Stat(oldPath)
-	assert.ErrorIs(t, err, os.ErrNotExist, "removed download markers must stay absent through their alias")
-}
-
-func TestMigrateFileConflictsAndInterruptedReservation(t *testing.T) {
-	for _, scenario := range []string{"both", "reserved", "invalid"} {
-		t.Run(scenario, func(t *testing.T) {
-			home := t.TempDir()
-			oldPath, newPath := filepath.Join(home, "old"), filepath.Join(home, "new")
-			require.NoError(t, os.WriteFile(oldPath, []byte("legacy"), 0o600))
-			switch scenario {
-			case "both":
-				require.NoError(t, os.WriteFile(newPath, []byte("current"), 0o600))
-			case "reserved":
-				require.NoError(t, os.Symlink("new", newPath))
-			case "invalid":
-				require.NoError(t, os.Symlink("missing", newPath))
-			}
-			err := MigrateFile(home, "old", "new")
-			if scenario == "invalid" {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-			data, err := os.ReadFile(newPath)
-			require.NoError(t, err)
-			if scenario == "both" {
-				assert.Equal(t, "current", string(data))
-			} else {
-				assert.Equal(t, "legacy", string(data))
-			}
-			data, err = os.ReadFile(oldPath)
-			require.NoError(t, err)
-			assert.Equal(t, "legacy", string(data))
-		})
-	}
-}
-
 func TestMigrateLeavesLiveWriterStorageInPlace(t *testing.T) {
 	home := t.TempDir()
 	owned := filepath.Join(home, "poolside", "acp-nav-v1.db.owned-v2")
@@ -317,6 +260,37 @@ func TestMigrateLeavesLiveWriterStorageInPlace(t *testing.T) {
 	require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_UN))
 	require.NoError(t, migrateDirectory(home))
 	assert.DirExists(t, filepath.Join(home, "amber", "acp-nav-v1.db.owned-v2"))
+}
+
+func TestMigrateFindsWriterLeasesInLiteralPaths(t *testing.T) {
+	for _, name := range []string{"[profile]", "profile*", "profile?", `profile\name`} {
+		for _, layout := range []string{"direct", "owned-v2"} {
+			t.Run(name+"/"+layout, func(t *testing.T) {
+				home := filepath.Join(t.TempDir(), name)
+				legacy := filepath.Join(home, "poolside")
+				owned := legacy
+				if layout == "owned-v2" {
+					owned = filepath.Join(legacy, "[nav]*.db.owned-v2")
+				}
+				require.NoError(t, os.MkdirAll(owned, 0o700))
+				lock, err := os.OpenFile(filepath.Join(owned, "[nav]*.owned.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+				require.NoError(t, err)
+				defer lock.Close()
+				require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
+
+				require.ErrorContains(t, migrateDirectory(home), "close other Amber instances")
+				assert.NoDirExists(t, filepath.Join(home, "amber"))
+				info, err := os.Lstat(legacy)
+				require.NoError(t, err)
+				assert.True(t, info.IsDir(), "the live storage must remain in place")
+
+				require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_UN))
+				require.NoError(t, migrateDirectory(home))
+				assert.FileExists(t, filepath.Join(owned, "[nav]*.owned.lock"))
+				assert.DirExists(t, filepath.Join(home, "amber"))
+			})
+		}
+	}
 }
 
 func TestPrepareStorageDoesNotMoveStateUnderLiveCacheWriter(t *testing.T) {

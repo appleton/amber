@@ -34,16 +34,15 @@ while the repository is still named `camber`, set
 - The upstream `poolside` ACP registry entry, `pool` executable, upstream model
   IDs (`poolside/Laguna-*`), download URLs, provider account descriptions, and the `POOLSIDE_STANDALONE_*` /
   `POOLSIDE_API_KEY` environment variables passed to that external agent.
-  Poolside is available through the ACP registry. Amber Local uses its installed
-  binary for on-device conversations. The legacy `default` ID still identifies
-  Poolside in saved conversations.
+  Poolside is available through the ACP registry. The legacy `default` ID still
+  identifies Poolside in saved conversations.
 - `_poolside/*` ACP extension methods understood by the upstream agent. Amber's
   own helper methods use `camber/*`; embedded upstream extension names stay intact.
 - External `github.com/poolsideai/acp-go-sdk` and `github.com/poolsideai/glsp`
   dependencies and their checksums/licenses. These require a separate dependency
   replacement or fork if upstream distribution becomes unavailable.
-- Legacy storage paths, keychain services, model metadata filenames, viewer IDs,
-  and skill roots remain readable through the migrations below. Historical
+- Legacy storage paths, viewer IDs, and skill roots remain readable through
+  the migrations below. Historical
   transcripts and user metadata keep their original text. Project checkouts
   outside Amber-managed storage are never moved.
 - Historical performance measurements and test cases exercising those contracts.
@@ -65,9 +64,9 @@ On first use, Amber moves the entire sibling `poolside` config directory to
 `amber` if `amber` does not already exist. It preserves file contents (including
 unknown or malformed settings), permissions, nested files, and symlinks. This
 includes `assistant.json`, registry install metadata, `connectors.json`,
-`settings.yaml`, voice and local inference settings, skills, and models stored
-inside the config directory. It leaves `poolside` as a relative symlink to
-`amber`, so older helpers and saved absolute config/model paths still reach the
+`settings.yaml`, voice settings, skills, and any other files stored inside the
+config directory, including data left by older releases. It leaves `poolside`
+as a relative symlink to `amber`, so older helpers and saved absolute config/model paths still reach the
 same files. Fresh installs start in `amber` and receive the same compatibility
 link.
 
@@ -124,24 +123,13 @@ Conversation events, user metadata, and arbitrary project checkouts stay intact.
 The navigation DB, pairing credentials, registry installs, and npm caches move
 with the cache root; they are not reconstructed from defaults.
 
-## Secrets and local model metadata
+## Keychain compatibility
 
-New secret writes use `io.github.appleton.amber.secrets` and
-`io.github.appleton.amber.agent.mcp`. Reads prefer those services and fall back
-to `ai.poolside.secrets` and `ai.poolside.agent.mcp`. Existing legacy-only
-credentials move into the Amber namespace on their next update; reads never
-copy over a concurrently created Amber credential. Saves mirror the value to
-the legacy service for downgrade compatibility, and deletion clears both
-namespaces so old credentials cannot reappear. The explicit encrypted-file
-backend applies alias updates in one transaction. OS keychain service updates
-are separate operations; a failure is returned to the caller for retry.
-
-Local models now use `.amber-local-model.json` and
-`.amber-download-in-progress`. The helper migrates existing metadata on discovery
-or download, preserving bytes and legacy filename aliases. Both the helper and
-Swift sidecar read old manifests and check both marker names, including when an
-older runtime is paired with a newer one. An existing Amber manifest wins.
-External model IDs such as `poolside/Laguna-*` do not change.
+Keychain service names stay `ai.poolside.secrets` and `ai.poolside.agent.mcp`.
+These are persistent storage identifiers shared with older clients. Keeping one
+credential per account makes updates and deletions visible across upgrades and
+downgrades without mirrored copies that can become stale. The `ps-secret:` key
+prefix and explicit encrypted-file credential format also remain unchanged.
 
 ## Internal identifiers and skills
 

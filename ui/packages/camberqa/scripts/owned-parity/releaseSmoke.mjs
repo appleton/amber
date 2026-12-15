@@ -20,7 +20,6 @@ const env = {
   CAMBER_ACP_NAV_DB_PATH: path("nav.db"),
   CAMBER_ASSISTANT_CONFIG_PATH: path("assistant.json"),
   CAMBER_REMOTE_ACCESS_STATE: path("remote.json"),
-  CAMBER_LOCAL_INFERENCE_MODELS_DIR: path("models"),
   CAMBER_SHELL_ENV_CACHE_PATH: path("shell.json"),
 };
 

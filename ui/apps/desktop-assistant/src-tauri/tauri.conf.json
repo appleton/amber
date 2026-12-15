@@ -66,13 +66,11 @@
     "externalBin": [
       "binaries/amber",
       "binaries/amber-helper",
-      "binaries/amber-mlx-sidecar",
       "binaries/amber-whisper-server"
     ],
     "resources": {
       "../../../../LICENSE": "LICENSE",
       "Credits.html": "Credits.html",
-      "binaries/default.metallib": "default.metallib",
       "binaries/remote-helper-runtime.json": "remote-helper-runtime.json"
     },
     "icon": [
