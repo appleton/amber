@@ -322,6 +322,25 @@ describe("DesktopSideBar sub-agent nesting", () => {
   });
 });
 
+describe("DesktopSideBar empty states", () => {
+  it("keeps empty sections visible while a project conversation exits", async () => {
+    render(Harness, {
+      props: {
+        projects: [project("/empty"), project("/repo")],
+        conversations: [conv("a", "/repo"), conv("b", "/repo")],
+      },
+    });
+    const noChats = await screen.findByText("No chats");
+    const emptyProject = screen.getByText("No conversations");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Archive Title a" }));
+
+    expect(screen.getByText("Archiving conversation...")).toBeInTheDocument();
+    expect(noChats).toBeVisible();
+    expect(emptyProject).toBeVisible();
+  });
+});
+
 describe("DesktopSideBar composer conversation actions", () => {
   const registered = () => {
     const actions = getConversationActions();

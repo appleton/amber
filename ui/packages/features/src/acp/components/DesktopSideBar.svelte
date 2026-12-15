@@ -57,6 +57,7 @@
   import DesktopProjectSection from "./sidebar/DesktopProjectSection.svelte";
   import { suppressContextMenu } from "./sidebar/contextMenuHelpers";
   import ConversationGroup from "./sidebar/ConversationGroup.svelte";
+  import SidebarEmptyState from "./sidebar/SidebarEmptyState.svelte";
   import {
     buildConversationTree,
     hasAttentionDescendant,
@@ -2112,14 +2113,16 @@
                       aria-hidden={!chatsSectionContentVisible}
                     >
                       <div class="min-h-0 overflow-hidden">
-                        {#if chatSessions.length === 0 && !rowExitAnimating && searchQuery.trim() === "" && conversations.refreshState.status === "success"}
-                          <div class="pb-1 pl-1 pt-0.5">
-                            <div
-                              class="text-psx-foreground-tertiary flex min-w-0 select-none items-center py-1.5 pl-7 pr-2 text-[13px]/[16px]"
-                            >
-                              No chats
+                        {#if chatSessions.length === 0 && searchQuery.trim() === "" && conversations.refreshState.status === "success"}
+                          <SidebarEmptyState {rowExitAnimating}>
+                            <div class="pb-1 pl-1 pt-0.5">
+                              <div
+                                class="text-psx-foreground-tertiary flex min-w-0 select-none items-center py-1.5 pl-7 pr-2 text-[13px]/[16px]"
+                              >
+                                No chats
+                              </div>
                             </div>
-                          </div>
+                          </SidebarEmptyState>
                         {:else if chatSessions.length > 0}
                           <div class="pb-1 pl-1 pt-0.5">
                             <ConversationGroup

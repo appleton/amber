@@ -259,7 +259,12 @@ describe("DesktopProjectSection", () => {
 
     await rerender({ ...emptyWorktreeProps, rowExitAnimating: false });
 
-    expect(screen.getByText("No conversations")).toBeInTheDocument();
+    const emptyState = screen.getByText("No conversations");
+    expect(emptyState).toBeInTheDocument();
+
+    // A later exit in another section must leave this worktree alone.
+    await rerender({ ...emptyWorktreeProps, rowExitAnimating: true });
+    expect(emptyState).toBeInTheDocument();
   });
 
   it("hoists the active worktree's Open badge to a collapsed project header", () => {
