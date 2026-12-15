@@ -213,12 +213,12 @@ it("holds the paragraph inside a tall reading row when an earlier image grows", 
 it.each([
   { count: 0, source: "local", long: true },
   { count: 1, source: "local" },
-  { count: 30, source: "local" },
+  { count: 30, source: "local", reducedMotion: true },
   { count: 90, source: "local", long: true },
   { count: 90, source: "observed" },
 ])(
   "keeps the $source prompt at the top with $count previous messages",
-  async ({ count, source, long }) => {
+  async ({ count, source, long, reducedMotion }) => {
     initializeStatefulModule(vi.fn().mockResolvedValue(undefined));
     appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
     const f = ownedSessionFixture();
@@ -234,6 +234,11 @@ it.each([
     }
     for (let i = 0; i < count; i++) f.message("history-" + i, "History " + i, "prior-" + i);
     const session = (await f.open())!;
+    const animate = vi.spyOn(Element.prototype, "animate");
+    const promptAnimations = () =>
+      animate.mock.contexts.filter(
+        (element) => element instanceof Element && element.matches("[data-user-message]"),
+      );
     const conversations = Object.assign(new ACPConversationRepositoryWriter(), { projects: [] });
     conversations.refreshState = { status: "success", value: [] };
     const { container, getByText, getByRole, unmount } = render(Harness, {
@@ -244,6 +249,10 @@ it.each([
       },
     });
     try {
+      if (reducedMotion)
+        await cdp().send("Emulation.setEmulatedMedia", {
+          features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+        });
       const host = container.querySelector<HTMLElement>("[data-chat-transcript-scroller]")!;
       host.style.cssText = "height:400px;flex:none;overflow:auto;width:700px";
       // At this height, publishing the user row after turnStarted brings a
@@ -261,22 +270,31 @@ it.each([
       await frame();
       await frame();
       const applied = (seq: number) => session.stream.waitFor(() => session.stream.cursor >= seq);
+      const topInset = () =>
+        host.querySelector(".virtual-list")!.getBoundingClientRect().top -
+        host.querySelector("[data-chat-transcript-content]")!.getBoundingClientRect().top;
+      expect(promptAnimations()).toHaveLength(0);
       let sent: Promise<unknown> | undefined;
       if (source === "local") {
         sent = f.scope.send("Current prompt", undefined);
       } else {
+        // A remote start can arrive a frame before its prompt. Keep the
+        // previous turn in place until there's a new row to scroll to.
+        const previous = getByText("History " + (count - 1)).closest("[data-vkey]")!;
+        const previousTop = () =>
+          previous.getBoundingClientRect().top - host.getBoundingClientRect().top;
+        await waitFor(() => expect(previousTop()).toBeCloseTo(topInset(), 0));
         await applied(f.append("turnStarted", { turnId: "turn" }));
         await frame();
         await frame();
+        expect(previousTop()).toBeCloseTo(topInset(), 0);
         await applied(f.message("observed", "Current prompt"));
       }
       const prompt = () => getByText("Current prompt");
       const indicator = await waitFor(() => getByRole("status", { name: "Working..." }));
       let wheelCount = 0;
       host.addEventListener("wheel", () => wheelCount++);
-      const inset =
-        host.querySelector(".virtual-list")!.getBoundingClientRect().top -
-        host.querySelector("[data-chat-transcript-content]")!.getBoundingClientRect().top;
+      const inset = topInset();
       const promptTop = () =>
         prompt().closest("[data-user-message]")!.getBoundingClientRect().top -
         host.getBoundingClientRect().top;
@@ -300,6 +318,9 @@ it.each([
         expect(wheelCount - initialWheels, phase).toBe(2);
       };
       if (source === "local") {
+        const bubble = prompt().closest("[data-user-message]")!;
+        expect(promptAnimations()).toEqual(reducedMotion ? [] : [bubble]);
+        await Promise.all(bubble.getAnimations().map((animation) => animation.finished));
         await check("submitted");
         await applied(f.append("turnStarted", { turnId: "turn" }));
         await check("turn started");
@@ -354,7 +375,10 @@ it.each([
       } else {
         await check("finished");
       }
+      expect(promptAnimations()).toHaveLength(source === "local" && !reducedMotion ? 1 : 0);
     } finally {
+      animate.mockRestore();
+      if (reducedMotion) await cdp().send("Emulation.setEmulatedMedia", { features: [] });
       unmount();
       f.repo.dispose();
     }

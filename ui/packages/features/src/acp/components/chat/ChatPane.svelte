@@ -804,12 +804,13 @@
   // The virtual window can show an earlier turn. Identify the prompt by
   // timeline key and keep it through steers and completion.
   const promptKey = $derived.by(() => {
-    // A remote turn can start before its prompt arrives. The first draft
-    // is special: its turn boundary comes just after the initial bubble.
+    // Keep the previous anchor until a remote turn publishes its first row.
+    // The first draft's turn boundary comes just after its initial bubble.
     const start = openingSession?.activeTurnStartIndex;
     if (
       start != null &&
       start > 1 &&
+      start < chatSession.events.length &&
       chatSession.events.findLastIndex(
         (event) => event.eventKind === "user_message" && !event.steer,
       ) < start
@@ -829,7 +830,10 @@
     return manager.trackPrompt(
       content,
       key,
-      untrack(() => isTurnActive || chatSession.isSending),
+      untrack(() => ({
+        live: isTurnActive || chatSession.isSending,
+        animate: chatSession.isSending && !isTurnActive,
+      })),
     );
   });
 

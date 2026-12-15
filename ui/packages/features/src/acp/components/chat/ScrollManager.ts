@@ -1,7 +1,13 @@
 import { ScrollManager as SharedScrollManager } from "@camber/components/assistant-ui";
 import { AT_BOTTOM_THRESHOLD_PX } from "./threadVirtualization";
 
-type PromptAnchor = { content: HTMLElement; list: Element; selector: string; following: boolean };
+type PromptAnchor = {
+  content: HTMLElement;
+  list: Element;
+  selector: string;
+  following: boolean;
+  animate: boolean;
+};
 
 /**
  * Transcript-specific configuration for the shared pinned-scroll behavior.
@@ -29,7 +35,11 @@ export class ScrollManager extends SharedScrollManager {
     });
   }
 
-  trackPrompt(content: HTMLElement, key: string, live: boolean) {
+  trackPrompt(
+    content: HTMLElement,
+    key: string,
+    { live, animate }: { live: boolean; animate: boolean },
+  ) {
     const list = content.querySelector(".virtual-list");
     if (!list) return;
     // A previous reply may have overflowed without any user scrolling.
@@ -39,6 +49,7 @@ export class ScrollManager extends SharedScrollManager {
       list,
       selector: `:scope > [data-vkey="${CSS.escape(key)}"]`,
       following: live && this.attached,
+      animate,
     };
     // The list can resize inside the reserved space without resizing the
     // content box (e.g. when an image in the previous turn finishes loading).
@@ -58,9 +69,25 @@ export class ScrollManager extends SharedScrollManager {
   }
 
   private measurePrompt(prompt: PromptAnchor) {
-    const row = prompt.list.querySelector(prompt.selector)?.getBoundingClientRect();
+    const element = prompt.list.querySelector(prompt.selector);
     // Keep the last measurement when the reader scrolls into virtual history.
-    if (!row?.height) return;
+    if (!element) return;
+    const row = element.getBoundingClientRect();
+    if (!row.height) return;
+
+    // Move only the bubble so the virtual row stays at its final position.
+    if (prompt.animate) {
+      prompt.animate = false;
+      if (!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+        element.querySelector("[data-user-message]")?.animate?.(
+          [
+            { opacity: 0, transform: "translateY(12px)" },
+            { opacity: 1, transform: "translateY(0)" },
+          ],
+          { duration: 200, easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
+        );
+      }
+    }
 
     // A viewport below the previous turns puts the prompt at the normal
     // first-row inset. The reply and any status rows consume this space.
