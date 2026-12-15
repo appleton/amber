@@ -1819,6 +1819,11 @@ export async function getImageFileData(
   return await invokeGetImageFileData(path);
 }
 
+export async function readVideoFile(path: string): Promise<ArrayBuffer> {
+  if (DesktopHost.remoteWorkspace) throw new RemoteActionUnavailable("Video preview");
+  return invoke("read_video_file", { path });
+}
+
 async function openExternalUrl(url: string): Promise<void> {
   await invoke("open_external_url", { url });
 }

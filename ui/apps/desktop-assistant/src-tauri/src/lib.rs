@@ -260,6 +260,7 @@ pub fn run() {
                 settings::list_directory_tree,
                 settings::list_directory_subtree,
                 settings::get_image_file_data,
+                settings::read_video_file,
                 file_tree_context_menu::file_url_pasteboard_has_files,
                 file_tree_context_menu::reveal_path_in_finder,
                 file_tree_context_menu::write_file_url_to_pasteboard,
