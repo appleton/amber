@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { ContentBlock } from "@agentclientprotocol/sdk";
   import Icon from "@camber/components/icon";
-  import ContentRenderer from "../content/ContentRenderer.svelte";
   import Tooltip from "../ui/Tooltip.svelte";
   import UserMessageBubble from "../ui/UserMessageBubble.svelte";
 
@@ -29,9 +28,7 @@
 </script>
 
 <div class="flex flex-col items-end gap-2 overflow-hidden {className}">
-  <UserMessageBubble variant="enqueued" nubbinPosition="bottom-right" collapsible>
-    <ContentRenderer {content} isUser />
-  </UserMessageBubble>
+  <UserMessageBubble {content} variant="enqueued" nubbinPosition="bottom-right" collapsible />
 
   <div class="flex items-center gap-2">
     <span class="text-psx-foreground-secondary text-[0.65rem]">

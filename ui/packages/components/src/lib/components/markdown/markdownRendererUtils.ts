@@ -8,7 +8,7 @@ export const CHIP_HOST_ATTRS = ["data-file-path", "data-skill", "data-command"] 
 /** Matches any chip host element (file/skill/command). */
 export const CHIP_HOST_SELECTOR = CHIP_HOST_ATTRS.map((attr) => `[${attr}]`).join(", ");
 
-export const SKIP_SELECTOR = `code, pre, .highlightedCode, [data-visualization], ${CHIP_HOST_SELECTOR}`;
+export const SKIP_SELECTOR = `a, code, pre, .highlightedCode, [data-visualization], ${CHIP_HOST_SELECTOR}`;
 
 export function collectEligibleTextNodes(root: Element): Text[] {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {

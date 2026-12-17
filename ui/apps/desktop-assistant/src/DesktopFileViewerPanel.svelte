@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isPreviewableImagePath, Tooltip } from "@camber/components/assistant-ui";
+  import { isPreviewableImagePath, Tooltip, videoMimeType } from "@camber/components/assistant-ui";
   import { FileCodeView, type GitGutterDecorations } from "@camber/components/file-diff";
   import Icon from "@camber/components/icon";
   import { MarkdownBlock } from "@camber/components/markdown";
@@ -760,18 +760,6 @@
   function releaseVideo() {
     if (videoSrc) URL.revokeObjectURL(videoSrc);
     videoSrc = "";
-  }
-
-  function videoMimeType(path: string): string | undefined {
-    switch (path.slice(path.lastIndexOf(".")).toLowerCase()) {
-      case ".mp4":
-      case ".m4v":
-        return "video/mp4";
-      case ".mov":
-        return "video/quicktime";
-      case ".webm":
-        return "video/webm";
-    }
   }
 
   function isMarkdownPath(nextPath: string): boolean {

@@ -11,12 +11,13 @@ export function buildACPPromptContent(
   pastedAttachments: ContentBlock[],
   contextContents: ContentBlock[],
   options: PromptContentOptions,
+  mediaSummary = "",
 ): ContentBlock[] {
-  return [
-    { type: "text", text: value },
-    ...promptAttachmentBlocks(pastedAttachments, options),
-    ...contextContents,
-  ];
+  const attachments = promptAttachmentBlocks(pastedAttachments, options);
+  // Retain a text fallback for image-only prompts to agents without image support.
+  const text = value.trim() ? value : attachments.length ? "" : mediaSummary;
+  const content: ContentBlock[] = text ? [{ type: "text", text }] : [];
+  return [...content, ...attachments, ...contextContents];
 }
 
 function promptAttachmentBlocks(

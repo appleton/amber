@@ -138,18 +138,13 @@
     ),
   );
   let prompt: Prompt.Root;
-  let pastedAttachments = $state<
-    | {
-        contentBlocks: () => ContentBlock[];
-        clear: () => void;
-      }
-    | undefined
-  >();
+  let pastedAttachments = $state<PastedAttachments>();
   let activeSessionCwd = $derived(
     chatSession.sessionInfo?.cwd || chatSession.pendingSessionCwd || resolveSessionCwd($appState),
   );
   let promptValue = $state("");
-  let hasPromptContent = $derived(promptValue.trim().length > 0);
+  const mediaSummary = $derived(pastedAttachments?.mediaSummary() ?? "");
+  let hasPromptContent = $derived(promptValue.trim().length > 0 || !!mediaSummary);
   // The phone composer is a single-line pill (see mobile-remote app.css): the
   // field fills the row and the footer shrinks to the compose actions, leaving
   // no room for config controls there. They move to a slim accessory strip
@@ -230,7 +225,10 @@
 
   async function sendPrompt(value: string, { sendNow = false } = {}): Promise<void> {
     if (resolvedSubmitDisabled) return;
+    // The transcript renders the content blocks. Use attachment names only
+    // as the conversation summary when there is no typed text.
     const content = promptContent(value);
+    if (!value.trim()) value = mediaSummary;
     clearDraftSidebarPreview();
     const conversationId = chatSession.pendingConversationId ?? chatSession.conversationId;
     if (conversationId) {
@@ -464,6 +462,7 @@
       pastedAttachments?.contentBlocks() ?? [],
       contextRepo.asPromptContentBlocks(chatSession.promptContentOptions.supportsEmbeddedContext),
       chatSession.promptContentOptions,
+      mediaSummary,
     );
   }
 
@@ -647,7 +646,7 @@
 <Prompt.Root
   onInterrupt={isTurnActive ? onInterrupt : undefined}
   value={draftPrompt}
-  suggestion={isTurnActive || disabled ? null : chatSession.promptSuggestion?.text}
+  suggestion={isTurnActive || disabled || mediaSummary ? null : chatSession.promptSuggestion?.text}
   onSuggestionAccepted={() => chatSession.clearPromptSuggestion()}
   onValueChange={handleDraftPromptChange}
   onSubmit={submit}
@@ -658,7 +657,6 @@
   {...rest}
 >
   <DesktopFilePromptChipInserter enabled={desktopFilePromptChipTarget} />
-  <PastedAttachments bind:this={pastedAttachments} enabled={desktopFilePromptChipTarget} />
   {@render promptBanners?.()}
   <ConfigValueMenus {onConfigureAgents} />
 
@@ -731,6 +729,7 @@
     class:dictation-transcribing={voicePhase === "transcribing"}
   >
     <Prompt.Form.Root>
+      <PastedAttachments bind:this={pastedAttachments} enabled={desktopFilePromptChipTarget} />
       <Prompt.Form.Field.Root>
         <Prompt.Form.Field.Editor.Root id="prompt-editor">
           <Prompt.Form.Field.Editor.Suggestion />

@@ -1,4 +1,9 @@
-import { requestDesktopFilePromptChip, requestDesktopImageAttachment } from "@camber/features/acp";
+import { videoMimeType } from "@camber/components/assistant-ui";
+import {
+  requestDesktopFilePromptChip,
+  requestDesktopImageAttachment,
+  requestDesktopVideoAttachment,
+} from "@camber/features/acp";
 import { onMount } from "svelte";
 
 export interface TauriDragDropCallbacks {
@@ -7,7 +12,7 @@ export interface TauriDragDropCallbacks {
   // Called when the drag leaves the window or is cancelled.
   onDragLeave(): void;
   // Called with the dropped file paths when the user releases.
-  onDrop(paths: string[]): void;
+  onDrop(paths: string[], readVideoFile?: (path: string) => Promise<ArrayBuffer>): void;
 }
 
 // A function that subscribes to native drag-drop events and forwards them to
@@ -59,11 +64,8 @@ export interface TauriDragDropRPC {
   getImageFileData(path: string): Promise<{ data: string; mimeType: string } | undefined>;
 }
 
-// Default callback implementation: drives drag state on the runtime and
-// inserts file chips into the active prompt. Dropped image files are attached
-// as base64 image attachments (like pasted images) when an rpc is provided;
-// non-image files and paths whose type cannot be determined fall back to a
-// file-path chip.
+// Send images as inline data and videos as paths with a lazy preview.
+// Ordinary files keep the inline file chip.
 export function makeTauriDragDropCallbacks(
   runtime: { setIsDragging(value: boolean): void },
   { rpc }: { rpc?: TauriDragDropRPC } = {},
@@ -75,12 +77,23 @@ export function makeTauriDragDropCallbacks(
     onDragLeave() {
       runtime.setIsDragging(false);
     },
-    onDrop(paths) {
+    onDrop(paths, readVideoFile) {
       runtime.setIsDragging(false);
       // Process asynchronously so the drag-state reset is not blocked, but
       // sequential to preserve drop order.
       void (async () => {
         for (const path of paths) {
+          const mimeType = videoMimeType(path);
+          if (mimeType && readVideoFile) {
+            // Keep the path as the attachment. Only the receiving prompt loads a preview.
+            if (
+              requestDesktopVideoAttachment({
+                path,
+                load: async () => new Blob([await readVideoFile(path)], { type: mimeType }),
+              })
+            )
+              continue;
+          }
           if (rpc) {
             const image = await rpc.getImageFileData(path);
             if (image) {
