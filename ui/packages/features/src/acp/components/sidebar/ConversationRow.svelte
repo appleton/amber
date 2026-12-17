@@ -62,13 +62,20 @@
   // Waiting for user input (elicitation / permission prompt) shows an amber dot
   // rather than the working spinner: the agent is blocked on the user, not busy.
   const showTimeColumnIndicator = $derived(working && !waitingForUser);
+  const hasStatus = $derived(
+    shortcutHint || waitingForUser || working || unread || (!desktop && updatedAtLabel),
+  );
   const actionButtonClass =
     "text-psx-foreground-secondary hover:text-psx-foreground-primary outline-hidden focus-visible:outline-psx-focus flex size-6 shrink-0 items-center justify-center rounded-[5px] focus-visible:outline-2 transition-colors duration-200 ease-out";
+
+  let viewport = $state<DOMRectReadOnly>();
+  let text = $state<DOMRectReadOnly>();
+  const overflow = $derived(text && viewport ? Math.max(0, text.width - viewport.width) : 0);
 </script>
 
 <div
   class={[
-    "relative flex min-w-0 flex-1 select-none items-center gap-2 rounded-[6px] pr-2",
+    "conversation-row relative flex min-w-0 flex-1 select-none items-center rounded-[6px] pr-2",
     leadingPaddingClass,
   ]}
 >
@@ -122,13 +129,23 @@
         {#if showDraftIcon}
           <Icon name="pencil" size={12} class="shrink-0" aria-hidden="true" />
         {/if}
-        <span class="min-w-0 truncate">{title}</span>
+        <span
+          class="min-w-0 overflow-hidden whitespace-nowrap"
+          bind:contentRect={viewport}
+          class:truncated={overflow > 0}
+          style:--overflow-px={overflow || undefined}
+        >
+          <span class="block w-max" bind:contentRect={text}>{title}</span>
+        </span>
       </span>
     </button>
 
-    <!-- Keep the action gutter stable so hovering never relayouts the row. -->
+    <!-- The archive button replaces any status in the same space. Idle titles use the full row. -->
     <div
-      class="pointer-events-none relative z-10 flex min-w-[2rem] shrink-0 items-center justify-end"
+      class={[
+        "pointer-events-none relative z-10 flex shrink-0 items-center justify-end group-focus-within:min-w-6 group-hover:min-w-6",
+        hasStatus && "min-w-6 pl-1",
+      ]}
     >
       {#if shortcutHint}
         <Kbd
@@ -183,6 +200,44 @@
 </div>
 
 <style lang="postcss">
+  .truncated {
+    --title-fade: 12px;
+    mask-image: linear-gradient(to left, transparent, black var(--title-fade));
+  }
+
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .conversation-row:hover .truncated {
+      /* Keep the reading speed at 32px/s, regardless of the hidden length. */
+      --title-timing: calc(var(--overflow-px) * 1s / 32) 500ms forwards;
+      animation: title-edges step-end var(--title-timing);
+    }
+
+    .conversation-row:hover .truncated > span {
+      animation: slide-title linear var(--title-timing);
+    }
+  }
+
+  @keyframes slide-title {
+    to {
+      transform: translateX(calc(-1px * var(--overflow-px)));
+    }
+  }
+
+  @keyframes title-edges {
+    from {
+      mask-image: linear-gradient(
+        to right,
+        transparent,
+        black var(--title-fade),
+        black calc(100% - var(--title-fade)),
+        transparent
+      );
+    }
+    to {
+      mask-image: linear-gradient(to right, transparent, black var(--title-fade));
+    }
+  }
+
   .sidebar-agent-icon-slot {
     display: inline-flex;
     width: var(--sidebar-agent-icon-slot-size, var(--sidebar-agent-icon-size));

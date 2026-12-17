@@ -3,6 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ACPConversationSummary } from "../../navTypes";
 import ConversationRowPopover from "./ConversationRowPopover.svelte";
 
+vi.stubGlobal(
+  "ResizeObserver",
+  vi.fn(() => ({ observe: vi.fn(), unobserve: vi.fn() })),
+);
+
 const sidebar = vi.hoisted(() => ({
   renameTarget: null,
   reviewSessionKey: vi.fn(() => "camber:conversation-1"),
@@ -83,25 +88,6 @@ describe("ConversationRowPopover", () => {
     await fireEvent.click(archiveButton);
 
     expect(onArchive).toHaveBeenCalledOnce();
-  });
-
-  it("reserves the action gutter before hover", () => {
-    render(ConversationRowPopover, {
-      props: {
-        session,
-        agentName: "Amber",
-        onOpen: vi.fn(),
-        onArchive: vi.fn(),
-      },
-    });
-
-    const archiveButton = screen.getByRole("button", {
-      name: "Archive Conversation title",
-    });
-    const actionGutter = archiveButton.parentElement?.parentElement;
-
-    expect(actionGutter).toHaveClass("min-w-[2rem]");
-    expect(actionGutter?.className).not.toContain("group-hover:min-w");
   });
 
   it("delegates mouse entry to the shared preview controller", async () => {
