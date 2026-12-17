@@ -13,6 +13,11 @@ function animationDurations(animate: MockInstance<Element["animate"]>): number[]
   );
 }
 
+vi.stubGlobal(
+  "ResizeObserver",
+  vi.fn(() => ({ observe: vi.fn(), unobserve: vi.fn() })),
+);
+
 const sidebar = vi.hoisted(() => ({
   renameTarget: null,
   reviewSessionKey: vi.fn(() => "camber:conversation-1"),
