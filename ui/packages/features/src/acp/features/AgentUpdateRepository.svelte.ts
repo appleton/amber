@@ -8,7 +8,7 @@ import {
 } from "../agentRegistry";
 import { normalizeAgentServerName, resolveAgentServers } from "../agentServers";
 import { isOlderStableVersion, versionFromConfig } from "../agentVersions";
-import { extractErrorMessage } from "../errors";
+import { extractErrorMessage, isMethodNotFoundError } from "../errors";
 import type { AppStore } from "../hostAdapter";
 import { getHostScope, type HostScope } from "../hostScope";
 import type { AcpAgentRegistryRepository } from "./AgentRegistryRepository.svelte";
@@ -317,12 +317,24 @@ export class ACPAgentUpdateRepository {
   }
 }
 
-export function remoteAgentSettingsCall(
+export async function remoteAgentSettingsCall(
   rpc: HostScope["rpc"],
   action: "updateAgentServer" | "saveCustomAgentServer",
   params: object,
 ): Promise<object> {
-  return (rpc as HostClient).jsonrpc(`camber/app/${action}`, params);
+  const method = `camber/app/${action}`;
+  try {
+    return await (rpc as HostClient).jsonrpc(method, params);
+  } catch (error) {
+    // Older helpers can return only the message across the desktop bridge.
+    if (
+      isMethodNotFoundError(error) ||
+      extractErrorMessage(error, "") === `method not supported: ${method}`
+    ) {
+      throw new Error("Update Amber Helper on the remote host, then try again.", { cause: error });
+    }
+    throw error;
+  }
 }
 
 function remoteRegistryConfig(config: ACPAgentServerConfig): ACPAgentServerConfig {

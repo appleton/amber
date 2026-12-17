@@ -1,5 +1,11 @@
 <script lang="ts">
   import type { ComponentProps } from "svelte";
+  import { fly } from "svelte/transition";
+  import {
+    handleWorktreeOutroEnd,
+    handleWorktreeOutroStart,
+    worktreeExit,
+  } from "../sidebar/rowExitAnimation.svelte";
   import WorkspaceRow from "../sidebar/WorkspaceRow.svelte";
   import type { FederatedWorkspaces } from "./FederatedWorkspaces.svelte";
   import type { HostedWorkspace } from "./federatedProjects";
@@ -10,6 +16,7 @@
       workspace: HostedWorkspace,
     ) => ComponentProps<typeof WorkspaceRow>["conversations"];
     isVisible: (workspace: HostedWorkspace) => boolean;
+    isExiting: (workspace: HostedWorkspace) => boolean;
     onToggle: (workspace: HostedWorkspace) => void;
     model: FederatedWorkspaces;
     onContextMenu: (workspace: HostedWorkspace, event: MouseEvent) => void;
@@ -25,6 +32,7 @@
     onRemoveWorktree,
     conversationsFor,
     isVisible,
+    isExiting,
     onToggle,
     activeRemote,
     onNewConversation,
@@ -38,6 +46,9 @@
     {@const visible = isVisible(workspace)}
     <div
       role="group"
+      out:fly|global={worktreeExit(isExiting(workspace))}
+      onoutrostart={(event) => isExiting(workspace) && handleWorktreeOutroStart(event)}
+      onoutroend={handleWorktreeOutroEnd}
       aria-label={`${host.name} · ${project.path}`}
       class={[
         "desktop-conversation-connector before:border-psx-border relative before:pointer-events-none before:absolute before:-left-[14px] before:top-0 before:content-['']",

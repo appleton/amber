@@ -411,6 +411,7 @@
   interface SelectionRollback {
     conversationId: string;
     replacementConversationId: string | null;
+    remote?: HostedWorkspace;
   }
   const conversationSelectionRollbacks = new Map<string, SelectionRollback>();
   const worktreeSelectionRollbacks = new Map<string, SelectionRollback>();
@@ -448,6 +449,7 @@
   const collapsedRemote = new SvelteMap<string, boolean>();
   const expandedRemoteParents = new SvelteSet<string>();
   const exitingRemote = new SvelteSet<string>();
+  const exitingRemoteWorktrees = new SvelteSet<string>();
   const openingRemote = new Set<string>();
   let collapsedRemoteParent = $state<string>();
 
@@ -535,6 +537,8 @@
       return group.all.length ? [group] : [];
     }),
   );
+  // Keep the group available to the outgoing row until its animation finishes.
+  // Only visible rows, shortcuts and search exclude pending deletions.
   const remoteWorkspaceGroups = $derived(
     new Map(
       (federation?.projects ?? []).flatMap((group) =>
@@ -549,13 +553,15 @@
     ),
   );
   const remoteItems = $derived(
-    [...remoteChatGroups, ...remoteWorkspaceGroups.values()].flatMap(({ all, remote, workspace }) =>
-      all.map((session) => ({
-        session,
-        remote,
-        project: workspace && projectDisplayName(workspace.project),
-      })),
-    ),
+    [...remoteChatGroups, ...remoteWorkspaceGroups.values()]
+      .filter(({ workspace }) => !workspace || !exitingRemoteWorktrees.has(workspace.key))
+      .flatMap(({ all, remote, workspace }) =>
+        all.map((session) => ({
+          session,
+          remote,
+          project: workspace && projectDisplayName(workspace.project),
+        })),
+      ),
   );
 
   const remoteArchive = $derived.by((): RemoteSearchItem[] => {
@@ -789,7 +795,7 @@
             }
           }
           if (group)
-            for (const workspace of remoteWorkspacesFor(group)) {
+            for (const workspace of visibleRemoteWorkspacesFor(group)) {
               if (remoteVisible(workspace)) appendRemote(remoteWorkspaceGroups.get(workspace.key));
             }
         }
@@ -1052,6 +1058,7 @@
     conversationArchiveCountdown.destroy();
     for (const key of exitingRemote) sidebarToasts.dismiss(conversationArchiveToastId(key));
     worktreeRemovalCountdown.destroy();
+    for (const key of exitingRemoteWorktrees) sidebarToasts.dismiss(worktreeDeleteToastId(key));
     for (const conversationId of exitingConversationIds) {
       sidebarToasts.dismiss(conversationArchiveToastId(conversationId));
     }
@@ -1144,6 +1151,10 @@
 
   function remoteWorkspacesFor(project: FederatedProject) {
     return project.workspaces.filter(({ host }) => host.id !== LOCAL_WORKSPACE_HOST);
+  }
+
+  function visibleRemoteWorkspacesFor(project: FederatedProject) {
+    return remoteWorkspacesFor(project).filter(({ key }) => !exitingRemoteWorktrees.has(key));
   }
 
   function shouldInterruptSelectedSession(sessionId: string | null, agentServer: string): boolean {
@@ -1247,8 +1258,15 @@
     // Let the replacement draft propagate back through the parent before
     // deciding whether the user has navigated somewhere else in the meantime.
     await tick();
-    if (activeConversationId !== rollback.replacementConversationId) return;
-    onActiveConversationIdChange?.(rollback.conversationId);
+    if (federation?.activeRemote || activeConversationId !== rollback.replacementConversationId)
+      return;
+    if (rollback.remote) {
+      if (currentView !== "chat") return;
+      const workspace = rollback.remote;
+      await runRemoteAction(async () => {
+        await federation?.openConversation(workspace, rollback.conversationId);
+      });
+    } else onActiveConversationIdChange?.(rollback.conversationId);
   }
 
   async function performRemoveWorktree(
@@ -1256,11 +1274,7 @@
     sessionToCancel: ACPSession | null = null,
     selectionRollback?: SelectionRollback,
   ) {
-    worktreeRemovalCountdown.cancel(path);
     setWorktreeExiting(path, true);
-    sidebarToasts.updateProgressToast(worktreeDeleteToastId(path), "Running teardown script", {
-      kind: "indeterminate",
-    });
     const busy = projects.getWorktreeBusy(path);
     if (busy === "creating" || busy === "running_setup") {
       projects.requestDelete(path);
@@ -1314,47 +1328,95 @@
     }
   }
 
-  function handleRemoveWorktree(path: string) {
-    const activeWorktreeSession = selectedSessionInWorkspace(path);
-    const sessionToCancel =
-      activeWorktreeSession &&
-      shouldInterruptSelectedSession(
-        activeWorktreeSession.sessionId,
-        getSessionAgentServer(activeWorktreeSession),
+  function handleRemoveWorktree(path: string, remote?: HostedWorkspace) {
+    const key = remote?.key ?? path;
+    if (remote) {
+      if (
+        !remote.host.online ||
+        !remote.project.isWorktree ||
+        !canDeleteWorktree(remote.project) ||
+        exitingRemoteWorktrees.has(key)
       )
+        return;
+      exitingRemoteWorktrees.add(key);
+      rowExitAnimation.hold();
+    } else {
+      if (exitingWorktreePaths.has(path)) return;
+      setWorktreeExiting(path, true);
+    }
+    const active = federation?.activeRemote;
+    const localSession = remote ? undefined : selectedSessionInWorkspace(path);
+    const activeWorktreeSession = remote
+      ? remote.conversations.find(
+          (session) => active?.hostId === remote.host.id && active.conversationId === session.id,
+        )
+      : localSession;
+    const sessionToCancel =
+      localSession &&
+      shouldInterruptSelectedSession(localSession.sessionId, getSessionAgentServer(localSession))
         ? activeSession
         : null;
-    setWorktreeExiting(path, true);
     if (activeWorktreeSession) {
       // Deselecting uses the stable root-project default, so the replacement
       // draft cannot be created inside the worktree that is pending deletion.
       const replacementConversationId = onActiveConversationIdChange?.(null);
       if (replacementConversationId !== undefined) {
-        worktreeSelectionRollbacks.set(path, {
+        worktreeSelectionRollbacks.set(key, {
           conversationId: activeWorktreeSession.id,
           replacementConversationId,
+          remote,
         });
       }
     }
     sidebarToasts.addProgressToast(
-      worktreeDeleteToastId(path),
+      worktreeDeleteToastId(key),
       "Deleting worktree...",
       { kind: "countdown", durationMs: UNDO_COUNTDOWN_SECONDS * 1000 },
-      { label: "Cancel", onClick: () => undoRemoveWorktree(path) },
+      { label: "Cancel", onClick: () => undoRemoveWorktree(key, remote) },
     );
-    const selectionRollback = worktreeSelectionRollbacks.get(path);
-    worktreeRemovalCountdown.start(
-      path,
-      () => void performRemoveWorktree(path, sessionToCancel, selectionRollback),
-    );
+    worktreeRemovalCountdown.start(key, () => {
+      sidebarToasts.updateProgressToast(worktreeDeleteToastId(key), "Running teardown script", {
+        kind: "indeterminate",
+      });
+      const rollback = worktreeSelectionRollbacks.get(key);
+      if (remote) void performRemoteWorktreeRemoval(remote, rollback);
+      else void performRemoveWorktree(path, sessionToCancel, rollback);
+    });
   }
 
-  function undoRemoveWorktree(path: string) {
-    worktreeRemovalCountdown.cancel(path);
-    sidebarToasts.dismiss(worktreeDeleteToastId(path));
-    setWorktreeExiting(path, false);
-    const selectionRollback = worktreeSelectionRollbacks.get(path);
-    worktreeSelectionRollbacks.delete(path);
+  async function performRemoteWorktreeRemoval(
+    workspace: HostedWorkspace,
+    rollback?: SelectionRollback,
+  ) {
+    const { key, host, conversations } = workspace;
+    const toastId = worktreeDeleteToastId(key);
+    try {
+      if (!federation) throw new Error("Remote host unavailable.");
+      await federation.model.editWorkspace(workspace, { remove: true });
+      sidebarToasts.dismiss(toastId);
+      leaveRemoteIfSelected(
+        host,
+        conversations.map((session) => session.id),
+      );
+    } catch (error) {
+      sidebarToasts.showProgressError(
+        toastId,
+        formatError(error, { prefix: "Could not delete worktree" }),
+      );
+      void restoreSelectionIfUnchanged(rollback);
+    } finally {
+      exitingRemoteWorktrees.delete(key);
+      worktreeSelectionRollbacks.delete(key);
+    }
+  }
+
+  function undoRemoveWorktree(key: string, remote?: HostedWorkspace) {
+    worktreeRemovalCountdown.cancel(key);
+    sidebarToasts.dismiss(worktreeDeleteToastId(key));
+    if (remote) exitingRemoteWorktrees.delete(key);
+    else setWorktreeExiting(key, false);
+    const selectionRollback = worktreeSelectionRollbacks.get(key);
+    worktreeSelectionRollbacks.delete(key);
     void restoreSelectionIfUnchanged(selectionRollback);
   }
 
@@ -2123,7 +2185,9 @@
             ? { path: workspace.project.path, name: projectDisplayName(workspace.project) }
             : null,
         deleteWorktree: (path) => {
-          if (workspace?.project.path === path) requestDeleteWorktree(workspace.project, workspace);
+          if (workspace?.project.path !== path || exitingRemoteWorktrees.has(workspace.key)) return;
+          if (collapsed) onCollapsedChange(false);
+          requestDeleteWorktree(workspace.project, workspace);
         },
       });
     }
@@ -2483,8 +2547,9 @@
       model={federation.model}
       onContextMenu={(workspace, event) =>
         openWorktreeContextMenu(workspace.project, event, workspace)}
-      onRemoveWorktree={(workspace) => requestDeleteWorktree(workspace.project, workspace)}
+      onRemoveWorktree={(workspace) => handleRemoveWorktree(workspace.project.path, workspace)}
       isVisible={remoteVisible}
+      isExiting={(workspace) => exitingRemoteWorktrees.has(workspace.key)}
       onToggle={(workspace) => setRemoteCollapsed(workspace, remoteVisible(workspace))}
       conversationsFor={(workspace) =>
         remoteConversationProps(remoteWorkspaceGroups.get(workspace.key)!)}
@@ -2973,7 +3038,7 @@
                             {#each projectRows as row (row.key)}
                               {@const { project, roots, group: federatedProject, remoteRoot } = row}
                               {@const remoteWorkspaces = federatedProject
-                                ? remoteWorkspacesFor(federatedProject).filter(
+                                ? visibleRemoteWorkspacesFor(federatedProject).filter(
                                     (w) => w.key !== remoteRoot?.key,
                                   )
                                 : []}
@@ -3218,19 +3283,7 @@
     onConfirm={() => {
       const target = deleteWorktreeTarget;
       if (!target) return;
-      if (target.remote) {
-        const workspace = target.remote;
-        void runRemoteAction(async () => {
-          await federation?.model.editWorkspace(workspace, { remove: true });
-          if (
-            federation?.activeRemote?.hostId === workspace.host.id &&
-            workspace.conversations.some(
-              (session) => session.id === federation?.activeRemote?.conversationId,
-            )
-          )
-            onShowChat();
-        });
-      } else handleRemoveWorktree(target.path);
+      handleRemoveWorktree(target.path, target.remote);
       deleteWorktreeTarget = null;
     }}
   />

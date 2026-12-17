@@ -14,12 +14,14 @@
   import ReorderDragPreview from "./ReorderDragPreview.svelte";
   import { ReorderMotion } from "./ReorderMotion.svelte";
   import ReorderMotionItem from "./ReorderMotionItem.svelte";
-  import { cubicIn } from "svelte/easing";
   import { fly } from "svelte/transition";
   import type { Snippet } from "svelte";
   import type { Attachment } from "svelte/attachments";
-  import { rowExitAnimation } from "./rowExitAnimation.svelte";
-  import { rowExitDurationMs } from "./rowExitTransition";
+  import {
+    handleWorktreeOutroEnd,
+    handleWorktreeOutroStart,
+    worktreeExit,
+  } from "./rowExitAnimation.svelte";
   import ProjectIcon from "../ui/ProjectIcon.svelte";
 
   import type { WorkspaceHost } from "../hosts/federatedProjects";
@@ -114,30 +116,6 @@
     (worktree) => worktree.path,
     28,
   );
-  // Unlike conversation rows, worktree rows are never filtered by the search
-  // box, so a row leaving this list always means it was deleted.
-  function exitDuration(): number {
-    return rowExitDurationMs(true);
-  }
-
-  // Svelte can start the same element's outro twice in one removal (observed
-  // in the desktop webview), and only the surviving animation dispatches
-  // outroend — so each row's exit is counted at most once, keyed by element
-  // because every worktree row shares this component scope.
-  const countedWorktreeExits = new WeakSet<EventTarget>();
-
-  function handleWorktreeOutroStart(event: Event) {
-    const target = event.currentTarget;
-    if (!target || countedWorktreeExits.has(target)) return;
-    countedWorktreeExits.add(target);
-    rowExitAnimation.outroStarted();
-  }
-
-  function handleWorktreeOutroEnd(event: Event) {
-    const target = event.currentTarget;
-    if (!target || !countedWorktreeExits.delete(target)) return;
-    rowExitAnimation.outroEnded();
-  }
 
   let showEmptyProjectConversations = $derived(
     searchQuery.trim() === "" &&
@@ -428,7 +406,7 @@
               {@const worktreeSessions = sessionsFor(worktree.path)}
               <div
                 data-reorderable-item
-                out:fly={{ x: -32, opacity: 0, duration: exitDuration(), easing: cubicIn }}
+                out:fly={worktreeExit(true)}
                 onoutrostart={handleWorktreeOutroStart}
                 onoutroend={handleWorktreeOutroEnd}
                 class={[

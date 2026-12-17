@@ -183,22 +183,26 @@ describe("federated sidebar", () => {
         deleteState: { status: "success" },
       },
     } as unknown as Parameters<typeof model.runtimes.set>[1]);
-    render(Harness, {
-      props: {
-        projects: [project("/repo")],
-        conversations: [conv("same", "/repo")],
-        federation: {
-          model,
-          projects: model.projects,
-          activeRemote,
-          openConversation,
-          chooseWorkspace: vi.fn(),
-          showProjectSettings,
-          createWorktree,
-        },
+    const editWorkspace = vi.spyOn(model, "editWorkspace").mockResolvedValue(undefined);
+    const props = {
+      projects: [project("/repo")],
+      conversations: [conv("same", "/repo")],
+      onActiveConversationIdChange: vi.fn(() => "replacement"),
+      federation: {
+        model,
+        projects: model.projects,
+        activeRemote,
+        openConversation,
+        chooseWorkspace: vi.fn(),
+        showProjectSettings,
+        createWorktree,
       },
-    });
+    };
+    const view = render(Harness, { props });
     return {
+      view,
+      props,
+      editWorkspace,
       open,
       openConversation,
       showProjectSettings,
@@ -210,6 +214,98 @@ describe("federated sidebar", () => {
       refresh,
     };
   }
+
+  describe("remote worktree deletion", () => {
+    afterEach(() => vi.useRealTimers());
+
+    const remove = () => screen.getByRole("button", { name: "Delete worktree wt" });
+
+    it.each(["replacement", "another-chat"])(
+      "undo respects the current selection (%s)",
+      async (activeConversationId) => {
+        const { view, props, openConversation, editWorkspace } = setup({
+          hostId: "server",
+          conversationId: "branch",
+        });
+        await fireEvent.click(remove());
+        expect(props.onActiveConversationIdChange).toHaveBeenCalledWith(null);
+        await view.rerender({
+          activeConversationId,
+          federation: { ...props.federation, activeRemote: undefined },
+        });
+        await fireEvent.keyDown(window, { metaKey: true, key: "z" });
+        expect(remove()).toBeVisible();
+        expect(editWorkspace).not.toHaveBeenCalled();
+        if (activeConversationId === "replacement") {
+          expect(openConversation).toHaveBeenCalledWith(
+            expect.objectContaining({ host: expect.objectContaining({ id: "server" }) }),
+            "branch",
+          );
+        } else expect(openConversation).not.toHaveBeenCalled();
+      },
+    );
+
+    it("hides the row immediately and lets Cancel undo deletion without a confirmation", async () => {
+      const { editWorkspace } = setup();
+      vi.useFakeTimers();
+      await fireEvent.click(remove());
+      expect(screen.queryByText("Delete worktree?")).toBeNull();
+      expect(screen.queryByText("Title branch")).toBeNull();
+      expect(screen.getByText("Remote parent")).toBeVisible();
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel deleting worktree..." }));
+      expect(remove()).toBeVisible();
+      expect(screen.getByText("Title branch")).toBeVisible();
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(editWorkspace).not.toHaveBeenCalled();
+    });
+
+    it("waits for the full undo window before deleting on the original host", async () => {
+      const { editWorkspace } = setup();
+      vi.useFakeTimers();
+      await fireEvent.click(remove());
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(editWorkspace).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(editWorkspace).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          host: expect.objectContaining({ id: "server" }),
+          project: expect.objectContaining({ path: "/wt" }),
+        }),
+        { remove: true },
+      );
+      expect(screen.queryByText("Deleting worktree...")).toBeNull();
+    });
+
+    it("also allows undo after confirming the composer's delete command", async () => {
+      const { editWorkspace } = setup({ hostId: "server", conversationId: "branch" });
+      getConversationActions()?.deleteWorktree("/wt");
+      const confirm = await screen.findByRole("button", { name: "Delete Worktree" });
+      await fireEvent.click(confirm);
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel deleting worktree..." }));
+      expect(editWorkspace).not.toHaveBeenCalled();
+      expect(remove()).toBeVisible();
+    });
+
+    it("restores the remote row if teardown fails", async () => {
+      const { editWorkspace } = setup();
+      editWorkspace.mockRejectedValueOnce(new Error("Host offline"));
+      vi.useFakeTimers();
+      await fireEvent.click(remove());
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(remove()).toBeVisible();
+      expect(screen.getAllByText(/Host offline/).length).toBeGreaterThan(0);
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+
+    it("cancels pending work on unmount", async () => {
+      const { editWorkspace, view } = setup();
+      vi.useFakeTimers();
+      await fireEvent.click(remove());
+      view.unmount();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(editWorkspace).not.toHaveBeenCalled();
+    });
+  });
 
   it("numbers remote chats, expanded children and worktrees in visible order", async () => {
     const { open, openConversation } = setup();

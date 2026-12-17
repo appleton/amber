@@ -11,6 +11,9 @@
     projects: ACPNavProject[];
     conversations: ACPNavConversation[];
     activeConversationId?: string | null;
+    onActiveConversationIdChange?: ComponentProps<
+      typeof DesktopSideBar
+    >["onActiveConversationIdChange"];
     collapsed?: boolean;
     onCollapsedChange?: (collapsed: boolean) => void;
     expandedSubAgents?: string[];
@@ -23,6 +26,7 @@
     projects,
     conversations,
     activeConversationId = null,
+    onActiveConversationIdChange,
     collapsed = false,
     onCollapsedChange,
     expandedSubAgents = [],
@@ -47,6 +51,7 @@
       currentView="chat"
       currentWorkspaceFolders={[]}
       {activeConversationId}
+      {onActiveConversationIdChange}
       onCollapsedChange={onCollapsedChange ?? noop}
       onNewConversation={noop}
       onShowSettings={noop}
