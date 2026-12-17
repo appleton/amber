@@ -21,9 +21,10 @@ it("loads on first press, applies pending motion and releases the scene on unmou
   expect(loadAmberScene).not.toHaveBeenCalled();
   const [handle, drag] = vi.mocked(attachLogoDrag).mock.lastCall!;
   handle.dispatchEvent(new PointerEvent("pointerdown", { button: 0 }));
-  drag(0.25, 0.5);
+  drag(0.2, 0.4);
+  drag(0.25, 0.5, 0.9);
   await waitFor(() => expect(container.querySelector("img")).toBeNull());
-  expect(rotate).toHaveBeenCalledWith(0.25, 0.5);
+  expect(rotate).toHaveBeenCalledWith(0.25, 0.5, 0.9);
   const [canvas, signal] = vi.mocked(loadAmberScene).mock.lastCall!;
   expect(canvas).toBe(container.querySelector("canvas"));
   unmount();
