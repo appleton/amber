@@ -4,7 +4,7 @@
   import darkAmberUrl from "./amber-dark.webp?url";
   import type { loadAmberScene } from "./amberScene.js";
   import amberUrl from "./amber.webp?url";
-  import { attachLogoDrag } from "./logoTilt.js";
+  import { attachLogoDrag, type LogoPose } from "./logoTilt.js";
 
   let { modelScale = 1 }: { modelScale?: number } = $props();
   let canvas: HTMLCanvasElement;
@@ -27,14 +27,10 @@
     const media = window.matchMedia?.("(prefers-color-scheme: dark)");
     media?.addEventListener("change", syncTheme);
     syncTheme();
-    let pendingPitch = 0;
-    let pendingYaw = 0;
-    const detach = attachLogoDrag(handle, (pitch, yaw) => {
-      if (scene) scene.rotate(pitch, yaw);
-      else {
-        pendingPitch += pitch;
-        pendingYaw += yaw;
-      }
+    let pending: LogoPose | undefined;
+    const detach = attachLogoDrag(handle, (...pose) => {
+      if (scene) scene.rotate(...pose);
+      else pending = pose;
     });
 
     function dispose() {
@@ -54,7 +50,7 @@
         scene = await loadAmberScene(canvas, controller.signal, dark);
         if (scene && !controller.signal.aborted) {
           scene.setDark(dark);
-          scene.rotate(pendingPitch, pendingYaw);
+          if (pending) scene.rotate(...pending);
           ready = true;
         }
       } catch {
