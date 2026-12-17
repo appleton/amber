@@ -89,6 +89,32 @@ describe("makeTauriDragDropCallbacks", () => {
     expect(chipEvents).toEqual(["/workspace/main.ts"]);
   });
 
+  it("offers native videos as lazy previews without inserting a file chip", async () => {
+    const callbacks = makeTauriDragDropCallbacks({ setIsDragging: vi.fn() });
+    const path = "/workspace/clip.MOV";
+    const reader = vi.fn(async () => new ArrayBuffer(4));
+    const chip = vi.fn();
+    const video = vi.fn((event: Event) => event.preventDefault());
+    window.addEventListener("camber:desktop-video-attachment", video, { once: true });
+    window.addEventListener("camber:desktop-file-prompt-chip", chip);
+    try {
+      callbacks.onDrop([path], reader);
+      expect(chip).not.toHaveBeenCalled();
+      expect(reader).not.toHaveBeenCalled();
+      expect(video).toHaveBeenCalledOnce();
+      const { detail } = video.mock.calls[0][0] as CustomEvent<{
+        path: string;
+        load: () => Promise<Blob>;
+      }>;
+      expect(detail.path).toBe(path);
+      expect((await detail.load()).type).toBe("video/quicktime");
+      expect(reader).toHaveBeenCalledWith(path);
+    } finally {
+      window.removeEventListener("camber:desktop-file-prompt-chip", chip);
+      window.removeEventListener("camber:desktop-video-attachment", video);
+    }
+  });
+
   it("falls back to chip event when rpc returns undefined for a path", async () => {
     const runtime = { setIsDragging: vi.fn() };
     const rpc: TauriDragDropRPC = {

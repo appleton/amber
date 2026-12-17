@@ -10,7 +10,6 @@
     type CodexSubagentEntry,
   } from "../../subagents";
   import type { ToolCall } from "../../types";
-  import ContentRenderer from "../content/ContentRenderer.svelte";
   import SessionEventsRenderer from "../SessionEventsRenderer.svelte";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
   import UserMessageBubble from "../ui/UserMessageBubble.svelte";
@@ -110,9 +109,7 @@
             <div class="text-psx-foreground-tertiary text-[11px] font-medium uppercase">
               Delegated task
             </div>
-            <UserMessageBubble>
-              <ContentRenderer content={delegatedTaskContent(reference.prompt)} isUser />
-            </UserMessageBubble>
+            <UserMessageBubble content={delegatedTaskContent(reference.prompt)} />
           </section>
         {/if}
 

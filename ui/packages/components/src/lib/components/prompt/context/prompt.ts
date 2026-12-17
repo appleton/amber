@@ -71,6 +71,9 @@ export interface PromptContext {
    */
   isDirty: Writable<boolean>;
 
+  /** Attachments displayed outside the editor also enable submission. */
+  hasAttachments: Writable<boolean>;
+
   /**
    * Indicates whether a submission is in progress.
    * Used to prevent chip onRemove callbacks from firing during submit.
@@ -663,6 +666,7 @@ export function createPrompt({
 
   const imeIsComposing = writable(false);
   const isDirty = writable(false);
+  const hasAttachments = writable(false);
   const isSubmitting = writable(false);
   let currentValue = value;
   let suppressValueChange = false;
@@ -742,9 +746,9 @@ export function createPrompt({
   // would only leave the button stuck when the composing flag goes stale
   // (e.g. macOS predictive text at the end of the prompt, PE-2456).
   const canSubmit = derived(
-    [isDirty, menu, submitDisabled],
-    ([$isDirty, $menu, $submitDisabled]) => {
-      return $isDirty && !$menu && !$submitDisabled;
+    [isDirty, hasAttachments, menu, submitDisabled, disabled],
+    ([$isDirty, $hasAttachments, $menu, $submitDisabled, $disabled]) => {
+      return ($isDirty || $hasAttachments) && !$menu && !$submitDisabled && !$disabled;
     },
   );
 
@@ -791,6 +795,7 @@ export function createPrompt({
     elements,
     imeIsComposing,
     isDirty,
+    hasAttachments,
     isSubmitting,
     disabled,
     canSubmit,
