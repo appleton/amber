@@ -167,7 +167,7 @@
         const target = decodeFilePathTarget(encodedTarget);
         const { path, line, column } = element.hasAttribute("data-file-link-literal")
           ? { path: target, line: undefined, column: undefined }
-          : parseFilePathWithLine(decodeFilePathTarget(target));
+          : parseFilePathWithLine(target);
         allCandidates.push(path);
         linkHits.push({ element, path, line, column, label: element.textContent ?? "" });
       }
@@ -175,7 +175,7 @@
 
     // Code elements whose entire textContent is a file path.
     const elements = root.querySelectorAll(
-      `code:not(.highlightedCode code):not(.${PROCESSED_CLASS})`,
+      `code:not(a code):not(.highlightedCode code):not(.${PROCESSED_CLASS})`,
     );
     const codeHits = [...elements].map((element): CodeHit => {
       const word = element.textContent ?? "";
@@ -312,10 +312,6 @@
       // Reuse tokens lexed in link context. Re-lexing the label can discover
       // nested file citations or recursively rediscover bare URL autolinks.
       const text = this.parser.parseInline(token.tokens);
-
-      if (isFilePathLinkingSupported && isFilePath(href)) {
-        return `<a data-file-link-target="${encodeURIComponent(href)}"${title}>${text}</a>`;
-      }
 
       return `<a href="${escape(href)}"${title}>${text}</a>`;
     };
@@ -507,7 +503,7 @@
         // component's API.
         const parsedMarkdown = md.parse(processedContent);
         const markdown = typeof parsedMarkdown === "string" ? parsedMarkdown : await parsedMarkdown;
-        html = sanitizeMarkdownHtml(markdown);
+        html = sanitizeMarkdownHtml(markdown, isFilePathLinkingSupported);
         if (cacheHtml) {
           setCachedMarkdownHtml(cacheVariant, processedContent, html);
         }

@@ -4,7 +4,6 @@
   import UserMessageContext from "./UserMessageContext.svelte";
   import Tooltip from "../ui/Tooltip.svelte";
   import Icon from "@camber/components/icon";
-  import ContentRenderer from "../content/ContentRenderer.svelte";
   import { CopyToClipboard } from "../ui";
 
   interface Props {
@@ -35,9 +34,7 @@
   data-steer-message={event.steer ? "" : undefined}
   class="group/message relative flex flex-col items-end"
 >
-  <UserMessageBubble variant={event.steer ? "steer" : "default"}>
-    <ContentRenderer content={event.content} isUser />
-  </UserMessageBubble>
+  <UserMessageBubble content={event.content} variant={event.steer ? "steer" : "default"} />
 
   {#if textContent || hasContext}
     <div class="flex -translate-y-2 justify-end">

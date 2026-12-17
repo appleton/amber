@@ -346,6 +346,11 @@ body {
   box-shadow: 0 6px 24px -10px rgb(0 0 0 / 35%);
 }
 
+/* Media takes a full row above the field and footer. */
+.mobile-app .mobile-chat form:has(> [data-prompt-media]) {
+  flex-wrap: wrap;
+}
+
 /* Single-line composer: fully round the ends (the fixed radius above would
    leave a flat run down the sides). The shared Form tracks its own height
    and flips small-height/large-height at 62px. */

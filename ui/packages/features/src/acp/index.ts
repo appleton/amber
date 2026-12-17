@@ -33,6 +33,7 @@ export {
 export {
   requestDesktopFilePromptChip,
   requestDesktopImageAttachment,
+  requestDesktopVideoAttachment,
   type DesktopImageAttachmentEventDetail,
 } from "./components/chat/desktopFilePromptChip";
 export {
@@ -363,14 +364,14 @@ export { createOwnedConnectionPoolHandle } from "./owned/debugReady";
 export { OWNED_OVERVIEW_DID_CHANGE, OwnedOverview, ownedApprovalId } from "./owned/overview";
 
 export {
-  IN_APP_FILE_OPENER_ID,
-  isInAppFileOpenerId,
-} from "./components/sidebar/desktopConversationSearchFileOpen";
-export {
   RejectedFirstPrompt,
   createFirstPromptRouter,
   type FirstPromptSubmission,
 } from "./components/hosts/firstPromptRouter";
+export {
+  IN_APP_FILE_OPENER_ID,
+  isInAppFileOpenerId,
+} from "./components/sidebar/desktopConversationSearchFileOpen";
 export {
   getHostScope,
   getHostView,

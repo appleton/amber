@@ -160,18 +160,13 @@
     ),
   );
   let prompt: Prompt.Root;
-  let pastedAttachments = $state<
-    | {
-        contentBlocks: () => ContentBlock[];
-        clear: () => void;
-      }
-    | undefined
-  >();
+  let pastedAttachments = $state<PastedAttachments>();
   let activeSessionCwd = $derived(
     chatSession.sessionInfo?.cwd || chatSession.pendingSessionCwd || resolveSessionCwd($appState),
   );
   let promptValue = $state("");
-  let hasPromptContent = $derived(promptValue.trim().length > 0);
+  const mediaSummary = $derived(pastedAttachments?.mediaSummary() ?? "");
+  let hasPromptContent = $derived(promptValue.trim().length > 0 || !!mediaSummary);
   // The phone composer is a single-line pill (see mobile-remote app.css): the
   // field fills the row and the footer shrinks to the compose actions, leaving
   // no room for config controls there. They move to a slim accessory strip
@@ -252,7 +247,10 @@
 
   async function sendPrompt(value: string, { sendNow = false } = {}): Promise<void> {
     if (resolvedSubmitDisabled) return;
+    // The transcript renders the content blocks. Use attachment names only
+    // as the conversation summary when there is no typed text.
     const content = promptContent(value);
+    if (!value.trim()) value = mediaSummary;
     clearDraftSidebarPreview();
     const conversationId = chatSession.pendingConversationId ?? chatSession.conversationId;
     if (conversationId) {
@@ -302,7 +300,7 @@
       const id = chatSession.pendingConversationId;
       const attachments = pastedAttachments;
       const submission: FirstPromptSubmission = {
-        text: value,
+        text: value.trim() ? value : mediaSummary,
         content: promptContent(value, { supportsEmbeddedContext: true, supportsImages: true }),
         ...(remoteAgent?.id
           ? { agentServer: remoteAgent.id, config: {} }
@@ -328,7 +326,7 @@
             editor.clear();
             contextRepo.reset();
             attachments?.clear();
-            onSubmit?.(value);
+            onSubmit?.(submission.text);
           }
         } catch (error) {
           routeError = { key, message: extractErrorMessage(error, "Could not send the prompt.") };
@@ -538,6 +536,7 @@
       pastedAttachments?.contentBlocks() ?? [],
       contextRepo.asPromptContentBlocks(options.supportsEmbeddedContext),
       options,
+      mediaSummary,
     );
   }
 
@@ -723,7 +722,7 @@
 <Prompt.Root
   onInterrupt={isTurnActive ? onInterrupt : undefined}
   value={previewingSubmission ? "" : draftPrompt}
-  suggestion={remoteAgent || isTurnActive || resolvedDisabled
+  suggestion={remoteAgent || isTurnActive || resolvedDisabled || mediaSummary
     ? null
     : chatSession.promptSuggestion?.text}
   onSuggestionAccepted={() => chatSession.clearPromptSuggestion()}
@@ -736,10 +735,6 @@
   {...rest}
 >
   <DesktopFilePromptChipInserter enabled={desktopFilePromptChipTarget && !routing} />
-  <PastedAttachments
-    bind:this={pastedAttachments}
-    enabled={desktopFilePromptChipTarget && !routing}
-  />
   {#if routeError && routeError.key === draftKey}
     <p role="alert" class="text-psx-error-foreground">{routeError.message}</p>
   {/if}
@@ -817,6 +812,10 @@
     class:dictation-transcribing={voicePhase === "transcribing"}
   >
     <Prompt.Form.Root>
+      <PastedAttachments
+        bind:this={pastedAttachments}
+        enabled={desktopFilePromptChipTarget && !routing}
+      />
       <Prompt.Form.Field.Root>
         <Prompt.Form.Field.Editor.Root id="prompt-editor">
           <Prompt.Form.Field.Editor.Suggestion />

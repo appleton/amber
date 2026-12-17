@@ -6,6 +6,25 @@ describe("buildACPPromptContent", () => {
   const embedded = { supportsEmbeddedContext: true, supportsImages: true };
   const baseline = { supportsEmbeddedContext: false, supportsImages: false };
 
+  it("keeps attachment labels out of message text, including media-only prompts", () => {
+    const image = { type: "image", mimeType: "image/png", data: "YWJj" } as const;
+    const video = {
+      type: "resource_link",
+      name: "Screen Recording.mov",
+      uri: "/tmp/Screen Recording.mov",
+    } as const;
+    const summary = "Screenshot.png, Screen Recording.mov";
+    const media = [image, video];
+    expect(buildACPPromptContent("nevermind", media, [], embedded, summary)).toEqual([
+      { type: "text", text: "nevermind" },
+      ...media,
+    ]);
+    expect(buildACPPromptContent("", media, [], embedded, summary)).toEqual(media);
+    expect(buildACPPromptContent("", [image], [], baseline, "Screenshot.png")).toEqual([
+      { type: "text", text: "Screenshot.png" },
+    ]);
+  });
+
   it("prefixes the text block, then pasted attachments, then context content blocks", () => {
     const pasted: ContentBlock[] = [
       {

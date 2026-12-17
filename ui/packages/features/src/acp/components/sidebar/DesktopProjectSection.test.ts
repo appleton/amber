@@ -3,6 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ACPConversationSummary, ACPNavProject } from "../../navTypes";
 import DesktopProjectSection from "./DesktopProjectSection.svelte";
 
+vi.stubGlobal(
+  "ResizeObserver",
+  vi.fn(() => ({ observe: vi.fn(), unobserve: vi.fn() })),
+);
+
 const sidebar = vi.hoisted(() => ({
   isLoading: false,
   isRenamingWorkspace: vi.fn(() => false),

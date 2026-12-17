@@ -4,6 +4,7 @@ import {
   MeshPhysicalMaterial,
   OrthographicCamera,
   PlaneGeometry,
+  Quaternion,
   Scene,
   ShaderMaterial,
   Vector3,
@@ -181,11 +182,31 @@ export async function loadAmberScene(
   observer.observe(canvas);
   resize();
   const axis = new Vector3();
-  function rotate(pitch: number, yaw: number) {
+  const rest = model.quaternion.clone();
+  const twist = rest.clone();
+  const rotation = new Quaternion();
+  let lastPitch = 0;
+  let lastYaw = 0;
+
+  function screenRotation(pitch: number, yaw: number) {
     const angle = Math.hypot(pitch, yaw);
-    if (angle === 0) return;
+    if (!angle) return rotation.identity();
     axis.set(pitch, yaw, 0).divideScalar(angle).applyQuaternion(camera.quaternion);
-    model.rotateOnWorldAxis(axis, angle);
+    return rotation.setFromAxisAngle(axis, angle);
+  }
+
+  function rotate(pitch: number, yaw: number, springWeight?: number) {
+    if (springWeight === undefined) {
+      // Follow each drag delta in screen space. A curved drag can also leave a
+      // twist that the two accumulated angles alone cannot represent.
+      model.quaternion.premultiply(screenRotation(pitch - lastPitch, yaw - lastYaw));
+      twist.copy(screenRotation(pitch, yaw)).invert().multiply(model.quaternion);
+    } else {
+      model.quaternion.slerpQuaternions(rest, twist, springWeight);
+      model.quaternion.premultiply(screenRotation(pitch, yaw));
+    }
+    lastPitch = pitch;
+    lastYaw = yaw;
     reflection.quaternion.copy(model.quaternion);
     renderer.render(scene, camera);
   }

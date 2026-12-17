@@ -135,9 +135,9 @@
       ((callbacks) =>
         tauriDragDropSubscriber!({
           ...callbacks,
-          onDrop(paths) {
+          onDrop(paths, readVideoFile) {
             if (visibleHost) dropRemoteFiles.get(visibleHost)?.();
-            else callbacks.onDrop(paths);
+            else callbacks.onDrop(paths, readVideoFile);
           },
         })),
     onNavigationChange: () => {

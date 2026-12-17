@@ -1,11 +1,22 @@
 <script lang="ts">
   import type { ContentBlock } from "@agentclientprotocol/sdk";
+  import { videoMimeType } from "@camber/components/assistant-ui";
   import { getChips, getPrompt, type ChipNodeAttrs } from "@camber/components/prompt";
+  import { basename } from "@camber/lib/path";
   import { generateId } from "@camber/lib/string";
   import { onMount } from "svelte";
   import { get } from "svelte/store";
+  import MediaThumbnail from "../content/MediaThumbnail.svelte";
+  import {
+    createVideoFrame,
+    rememberVideoFrame,
+    VIDEO_PREVIEW_ID,
+    type VideoFrame,
+  } from "../content/videoFrame";
   import {
     DESKTOP_IMAGE_ATTACHMENT_EVENT,
+    DESKTOP_VIDEO_ATTACHMENT_EVENT,
+    type DesktopVideoAttachmentEventDetail,
     type DesktopImageAttachmentEventDetail,
   } from "./desktopFilePromptChip";
 
@@ -34,14 +45,42 @@
         id: string;
         name: string;
         fingerprint: string;
+        kind: "video";
+        path: string;
+        video: VideoFrame;
+      }
+    | {
+        id: string;
+        name: string;
+        fingerprint: string;
         kind: "blob";
+        video?: VideoFrame;
         blob: string;
         mimeType: string;
       };
 
   let pastedAttachments = $state<PastedAttachment[]>([]);
 
-  const { editor } = getPrompt();
+  const { editor, attachmentState } = getPrompt();
+  let pendingReads = $state(0);
+  const media = $derived(pastedAttachments.filter(isMedia));
+
+  function isMedia(attachment: PastedAttachment) {
+    return (
+      attachment.kind === "image" ||
+      attachment.kind === "video" ||
+      (attachment.kind === "blob" && !!attachment.video)
+    );
+  }
+
+  $effect(() => {
+    $attachmentState = pendingReads ? "loading" : media.length ? "ready" : "empty";
+  });
+
+  export function mediaSummary(): string {
+    return media.map((item) => item.name).join(", ");
+  }
+
   const chips = getChips();
 
   // When true, this instance is the active prompt target for programmatic image
@@ -59,8 +98,21 @@
         };
       }
 
+      if (attachment.kind === "video") {
+        rememberVideoFrame(attachment.id, attachment.video);
+        return {
+          type: "resource_link",
+          _meta: { [VIDEO_PREVIEW_ID]: attachment.id },
+          uri: attachment.path,
+          title: attachment.path,
+          name: attachment.name,
+        };
+      }
+
+      const uri = `clipboard://${attachment.id}/${attachment.name}`;
+      if (attachment.kind === "blob" && attachment.video) rememberVideoFrame(uri, attachment.video);
       const resource = {
-        uri: `clipboard://${attachment.id}/${attachment.name}`,
+        uri,
         mimeType: attachment.mimeType,
         ...(attachment.kind === "text" ? { text: attachment.text } : { blob: attachment.blob }),
       };
@@ -88,15 +140,25 @@
       if (event.defaultPrevented) return;
       const detail = event.detail as DesktopImageAttachmentEventDetail;
       if ((detail?.hostId ?? "local") !== hostId) return;
-      const attachment = imageAttachmentFromDetail(detail);
-      const seen = new Set(pastedAttachments.map((a) => a.fingerprint));
-      if (seen.has(attachment.fingerprint)) {
-        event.preventDefault();
-        return;
-      }
-      pastedAttachments.push(attachment);
-      insertAttachmentChip(attachment);
+      addAttachment(imageAttachmentFromDetail(detail));
       event.preventDefault();
+    };
+
+    const handleVideoAttachment = (event: Event) => {
+      if (hostId !== "local") return;
+      if (!enabled || event.defaultPrevented || !(event instanceof CustomEvent) || !get(editor))
+        return;
+      event.preventDefault();
+      const { path, load } = event.detail as DesktopVideoAttachmentEventDetail;
+      if (pastedAttachments.some((item) => item.fingerprint === path)) return;
+      addAttachment({
+        id: generateId<string>(),
+        kind: "video",
+        path,
+        name: basename(path),
+        fingerprint: path,
+        video: createVideoFrame(load),
+      });
     };
 
     const events = hostEvents ?? window;
@@ -111,10 +173,12 @@
     events.addEventListener("camber:desktop-client-files", handleClientFiles);
     window.addEventListener("paste", handlePaste, { capture: true });
     window.addEventListener(DESKTOP_IMAGE_ATTACHMENT_EVENT, handleImageAttachment);
+    window.addEventListener(DESKTOP_VIDEO_ATTACHMENT_EVENT, handleVideoAttachment);
     return () => {
       events.removeEventListener("camber:desktop-client-files", handleClientFiles);
       window.removeEventListener("paste", handlePaste, { capture: true });
       window.removeEventListener(DESKTOP_IMAGE_ATTACHMENT_EVENT, handleImageAttachment);
+      window.removeEventListener(DESKTOP_VIDEO_ATTACHMENT_EVENT, handleVideoAttachment);
     };
   });
 
@@ -127,16 +191,22 @@
   }
 
   async function attachFiles(files: File[]) {
-    const seen = new Set(pastedAttachments.map((attachment) => attachment.fingerprint));
-
-    for (const file of files) {
-      const attachment = await fileAttachment(file);
-      if (seen.has(attachment.fingerprint)) continue;
-
-      seen.add(attachment.fingerprint);
-      pastedAttachments.push(attachment);
-      insertAttachmentChip(attachment);
+    pendingReads++;
+    try {
+      for (const file of files) {
+        const attachment = await fileAttachment(file);
+        if (!get(editor)) return;
+        addAttachment(attachment);
+      }
+    } finally {
+      pendingReads--;
     }
+  }
+
+  function addAttachment(attachment: PastedAttachment) {
+    if (pastedAttachments.some((item) => item.fingerprint === attachment.fingerprint)) return;
+    pastedAttachments.push(attachment);
+    if (!isMedia(attachment)) insertAttachmentChip(attachment);
   }
 
   function clipboardFiles(event: ClipboardEvent): File[] {
@@ -158,7 +228,10 @@
 
   async function fileAttachment(file: File): Promise<PastedAttachment> {
     const name = file.name || fallbackFileName(file);
-    const mimeType = file.type || "application/octet-stream";
+    const mimeType =
+      !file.type || file.type === "application/octet-stream"
+        ? (videoMimeType(name) ?? "application/octet-stream")
+        : file.type;
     const base = {
       id: generateId<string>(),
       name,
@@ -190,6 +263,7 @@
       ...base,
       fingerprint: attachmentFingerprint(mimeType, blob),
       kind: "blob",
+      video: mimeType.startsWith("video/") ? createVideoFrame(file) : undefined,
       blob,
     };
   }
@@ -227,9 +301,7 @@
   }
 
   function isPromptPasteTarget(): boolean {
-    const activeElement = document.activeElement;
-    if (!(activeElement instanceof HTMLElement)) return false;
-    return Boolean(activeElement.closest("[data-editor]"));
+    return get(editor)?.hasFocus() ?? false;
   }
 
   function isTextFile(file: File): boolean {
@@ -259,6 +331,7 @@
 
   function fallbackFileName(file: File): string {
     if (file.type.startsWith("image/")) return "Pasted image";
+    if (file.type.startsWith("video/")) return "Pasted video";
     return "Pasted file";
   }
 
@@ -279,3 +352,24 @@
     };
   }
 </script>
+
+{#if media.length}
+  <div
+    data-prompt-media
+    class="flex w-full min-w-0 shrink-0 gap-3 overflow-x-auto px-3 pb-1 pt-3"
+    role="group"
+    aria-label="Media attachments"
+  >
+    {#each media as item (item.id)}
+      <MediaThumbnail
+        name={item.name}
+        image={item.kind === "image" ? `data:${item.mimeType};base64,${item.data}` : undefined}
+        video={"video" in item ? item.video : undefined}
+        onRemove={() => {
+          removeAttachment(item.id);
+          get(editor)?.focus();
+        }}
+      />
+    {/each}
+  </div>
+{/if}

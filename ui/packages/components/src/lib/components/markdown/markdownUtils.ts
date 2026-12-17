@@ -1,5 +1,6 @@
 import DOMPurify from "dompurify";
 import { encode } from "html-entities";
+import { localFileLinkTarget } from "./filePaths.js";
 
 export function encodeMarkdownHtmlEntries(markdown: string) {
   const parts = markdown.split(
@@ -16,8 +17,26 @@ export function encodeMarkdownHtmlEntries(markdown: string) {
     .join("");
 }
 
-export function sanitizeMarkdownHtml(html: string): string {
-  return DOMPurify.sanitize(html, {
+// Use a private sanitizer so other HTML consumers keep their own link policy.
+function createFileLinkSanitizer() {
+  const sanitizer = DOMPurify(window);
+  sanitizer.addHook("beforeSanitizeAttributes", (node) => {
+    if (!(node instanceof HTMLAnchorElement)) return;
+    const href = node.getAttribute("href");
+    if (!href) return;
+    const target = localFileLinkTarget(href);
+    if (!target) return;
+    node.removeAttribute("href");
+    node.dataset["fileLinkTarget"] = encodeURIComponent(target);
+  });
+  return sanitizer;
+}
+
+let fileLinkSanitizer: ReturnType<typeof createFileLinkSanitizer> | undefined;
+
+export function sanitizeMarkdownHtml(html: string, linkFiles = false): string {
+  const sanitizer = linkFiles ? (fileLinkSanitizer ??= createFileLinkSanitizer()) : DOMPurify;
+  return sanitizer.sanitize(html, {
     FORBID_TAGS: [
       "script",
       "noscript",
