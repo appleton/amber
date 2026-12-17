@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
+import { VIDEO_PREVIEW_ID } from "../content/videoFrame";
 import {
   requestDesktopImageAttachment,
   requestDesktopVideoAttachment,
@@ -47,11 +48,42 @@ describe("Prompt attachments", () => {
     await screen.findByText("clip.mov");
     expect(component.mediaSummary()).toBe("clip.mov");
     expect(component.blocks()).toEqual([
-      { type: "resource_link", name: "clip.mov", uri: path, title: path },
+      {
+        type: "resource_link",
+        name: "clip.mov",
+        uri: path,
+        title: path,
+        _meta: { [VIDEO_PREVIEW_ID]: expect.any(String) },
+      },
     ]);
     await fireEvent.click(screen.getByRole("button", { name: "Remove clip.mov" }));
     expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
     expect(component.blocks()).toEqual([]);
+  });
+
+  it("waits for a second attachment to finish reading before sending", async () => {
+    const { component } = render(Fixture);
+    const submit = screen.getByRole("button", { name: "Submit" });
+    requestDesktopImageAttachment({ name: "a.png", mimeType: "image/png", data: "YWJj" });
+    await waitFor(() => expect(submit).toBeEnabled());
+    const editor = screen.getByTestId("prompt-input");
+    editor.focus();
+    const video = new File(["xyz"], "clip.mov", { type: "video/quicktime" });
+    let resume!: () => void;
+    const read = vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementationOnce(function (
+      this: FileReader,
+    ) {
+      resume = () => this.readAsDataURL(video);
+    });
+    try {
+      await fireEvent.paste(editor, { clipboardData: { files: [video], items: [] } });
+      expect(submit).toBeDisabled();
+      resume();
+      await waitFor(() => expect(submit).toBeEnabled());
+      expect(component.blocks()).toHaveLength(2);
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it("keeps ordinary files inline on a mixed client drop", async () => {

@@ -7,7 +7,12 @@
   import { onMount } from "svelte";
   import { get } from "svelte/store";
   import MediaThumbnail from "../content/MediaThumbnail.svelte";
-  import { createVideoFrame, rememberVideoFrame, type VideoFrame } from "../content/videoFrame";
+  import {
+    createVideoFrame,
+    rememberVideoFrame,
+    VIDEO_PREVIEW_ID,
+    type VideoFrame,
+  } from "../content/videoFrame";
   import {
     DESKTOP_IMAGE_ATTACHMENT_EVENT,
     DESKTOP_VIDEO_ATTACHMENT_EVENT,
@@ -52,7 +57,8 @@
 
   let pastedAttachments = $state<PastedAttachment[]>([]);
 
-  const { editor, hasAttachments } = getPrompt();
+  const { editor, attachmentState } = getPrompt();
+  let pendingReads = $state(0);
   const media = $derived(pastedAttachments.filter(isMedia));
 
   function isMedia(attachment: PastedAttachment) {
@@ -64,7 +70,7 @@
   }
 
   $effect(() => {
-    $hasAttachments = media.length > 0;
+    $attachmentState = pendingReads ? "loading" : media.length ? "ready" : "empty";
   });
 
   export function mediaSummary(): string {
@@ -89,9 +95,10 @@
       }
 
       if (attachment.kind === "video") {
-        rememberVideoFrame(attachment.path, attachment.video);
+        rememberVideoFrame(attachment.id, attachment.video);
         return {
           type: "resource_link",
+          _meta: { [VIDEO_PREVIEW_ID]: attachment.id },
           uri: attachment.path,
           title: attachment.path,
           name: attachment.name,
@@ -177,8 +184,15 @@
   }
 
   async function attachFiles(files: File[]) {
-    for (const file of files) {
-      addAttachment(await fileAttachment(file));
+    pendingReads++;
+    try {
+      for (const file of files) {
+        const attachment = await fileAttachment(file);
+        if (!get(editor)) return;
+        addAttachment(attachment);
+      }
+    } finally {
+      pendingReads--;
     }
   }
 

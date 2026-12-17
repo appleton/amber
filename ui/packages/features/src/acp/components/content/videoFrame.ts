@@ -2,29 +2,38 @@ import type { ContentBlock } from "@agentclientprotocol/sdk";
 
 export type VideoFrame = Promise<string | undefined>;
 
-// A local drop or a non-embedded clipboard attachment reaches the transcript as
-// a link. Reuse the small still without opening files named by transcript data.
+// Never open paths supplied by the transcript. A path can also be reused,
+// so key each still by its attachment ID or unique clipboard URI.
+export const VIDEO_PREVIEW_ID = "camber.dev/videoPreviewId";
 const sentFrames = new Map<string, VideoFrame>();
 
-export function rememberVideoFrame(uri: string, frame: VideoFrame) {
-  sentFrames.delete(uri);
-  sentFrames.set(uri, frame);
+export function rememberVideoFrame(key: string, frame: VideoFrame) {
+  sentFrames.delete(key);
+  sentFrames.set(key, frame);
   if (sentFrames.size > 32) sentFrames.delete(sentFrames.keys().next().value!);
 }
 
 export function messageVideoFrame(block: ContentBlock): VideoFrame | undefined {
-  if (block.type === "resource_link") return sentFrames.get(block.uri);
+  if (block.type === "resource_link") {
+    const id = block._meta?.[VIDEO_PREVIEW_ID];
+    const clipboard = block.uri.startsWith("clipboard://") && block.mimeType?.startsWith("video/");
+    const key = clipboard ? block.uri : id;
+    if (typeof key !== "string") return;
+    // On a cold start or cache eviction the thumbnail still shows the filename.
+    return sentFrames.get(key) ?? Promise.resolve(undefined);
+  }
   if (block.type !== "resource") return;
   const resource = block.resource;
   const mimeType = resource.mimeType;
   if (!mimeType?.startsWith("video/") || !("blob" in resource)) return;
-  const cached = sentFrames.get(resource.uri);
+  const clipboard = resource.uri.startsWith("clipboard://");
+  const cached = clipboard && sentFrames.get(resource.uri);
   if (cached) return cached;
   const frame = createVideoFrame(async () => {
     const bytes = Uint8Array.from(atob(resource.blob), (char) => char.charCodeAt(0));
     return new Blob([bytes], { type: mimeType });
   });
-  rememberVideoFrame(resource.uri, frame);
+  if (clipboard) rememberVideoFrame(resource.uri, frame);
   return frame;
 }
 

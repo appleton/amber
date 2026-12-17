@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/svelte";
 import { describe, expect, it } from "vitest";
-import { rememberVideoFrame } from "../content/videoFrame";
+import { rememberVideoFrame, VIDEO_PREVIEW_ID } from "../content/videoFrame";
 import UserMessageBubble from "./UserMessageBubble.svelte";
 
 const image = {
@@ -16,13 +16,15 @@ describe("User message media", () => {
     async (variant) => {
       const uri = "/workspace/demo.mp4";
       const src = "data:image/png;base64,ZWZn";
-      rememberVideoFrame(uri, Promise.resolve(src));
+      rememberVideoFrame("first", Promise.resolve(src));
+      rememberVideoFrame("second", Promise.resolve("different frame"));
       const { container } = render(UserMessageBubble, {
         variant,
         content: [
           { type: "text", text: "Compare these files" },
           image,
-          { type: "resource_link", name: "demo.mp4", uri },
+          { type: "resource_link", name: "demo.mp4", uri, _meta: { [VIDEO_PREVIEW_ID]: "first" } },
+          { type: "resource_link", name: "ordinary link", uri },
         ],
       });
       const row = screen.getByRole("group", { name: "Media attachments" });
@@ -32,11 +34,35 @@ describe("User message media", () => {
       expect(bubble.querySelector("img")).toBeNull();
       expect(within(row).queryByRole("button")).toBeNull();
       expect(await within(row).findByAltText("demo.mp4")).toHaveAttribute("src", src);
+      expect(within(row).queryByTitle("ordinary link")).toBeNull();
       const [first, second] = within(row).getAllByRole("img");
       expect(first).toHaveAttribute("data-camber-image-path", image.uri);
       expect(second).toHaveAttribute("alt", "demo.mp4");
     },
   );
+
+  it("keeps video-only messages visible after the frame cache is lost", async () => {
+    const { container } = render(UserMessageBubble, {
+      content: [
+        {
+          type: "resource_link",
+          name: "drop.mov",
+          uri: "/tmp/drop.mov",
+          _meta: { [VIDEO_PREVIEW_ID]: "expired" },
+        },
+        {
+          type: "resource_link",
+          name: "paste.mp4",
+          uri: "clipboard://expired/paste.mp4",
+          mimeType: "video/mp4",
+        },
+      ],
+    });
+    const row = screen.getByRole("group", { name: "Media attachments" });
+    expect(await within(row).findByText("drop.mov")).toBeInTheDocument();
+    expect(await within(row).findByText("paste.mp4")).toBeInTheDocument();
+    expect(container.querySelector(".user-bubble")).toBeNull();
+  });
 
   it("avoids an empty bubble on image-only messages", () => {
     const { container } = render(UserMessageBubble, {
