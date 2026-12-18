@@ -21,7 +21,12 @@ export type AgentMessage = {
   content: ContentBlock[];
   _meta?: Record<string, unknown> | null;
 };
-export type AgentNotice = { eventKind: "agent_notice"; text: string; source: AgentMessage };
+export type AgentNotice = {
+  eventKind: "agent_notice";
+  text: string;
+  details?: string;
+  source: AgentMessage;
+};
 export type AgentThought = {
   eventKind: "agent_thought";
   messageId: string | null;
@@ -44,6 +49,7 @@ export type ModeChange = {
 
 export type SessionHandoff = {
   eventKind: "handoff";
+  pending?: boolean;
   sourceAgentServer: string;
   sourceSessionId: string;
   targetAgentServer: string;

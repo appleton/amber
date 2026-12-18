@@ -120,7 +120,7 @@ func (d *OwnedSessions) prepareActionLocked(ctx context.Context, r *ownedReceipt
 	s := d.s
 	p.sessions = d
 	p.origin = methods.ClientOriginFromContext(ctx)
-	opened, err := d.openLocked(ctx, methods.ConversationOpen{ConversationID: p.ConversationID, Intent: "view"}, p.caller)
+	opened, err := d.openConversationLocked(ctx, methods.ConversationOpen{ConversationID: p.ConversationID, Intent: "view"}, p.caller, openForSend)
 	if err != nil {
 		return r.ack, err
 	}

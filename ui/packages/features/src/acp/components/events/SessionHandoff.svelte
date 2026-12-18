@@ -24,7 +24,7 @@
   <Tooltip
     placement="top"
     gutter={4}
-    text={`Conversation handed off from ${agentName(registry, event.sourceAgentServer)} to ${agentName(registry, event.targetAgentServer)}`}
+    text={`${event.pending ? "Handoff pending" : "Conversation handed off"} from ${agentName(registry, event.sourceAgentServer)} to ${agentName(registry, event.targetAgentServer)}`}
   >
     <div
       class="handoff-pill text-psx-foreground-secondary border-psx-border flex cursor-default items-center gap-2 rounded-full px-3 py-1 text-xs dark:border-white/20"
@@ -38,7 +38,11 @@
         <RegistryAgentIcon iconUrl={iconUrl(event.targetAgentServer)} size={13} />
         <span>{agentName(registry, event.targetAgentServer)}</span>
       </span>
-      <span class="sr-only">Session handed off</span>
+      {#if event.pending}
+        <span>Handoff pending</span>
+      {:else}
+        <span class="sr-only">Session handed off</span>
+      {/if}
     </div>
   </Tooltip>
   <span class="handoff-divider border-psx-border flex-1 dark:border-white/20" aria-hidden="true"

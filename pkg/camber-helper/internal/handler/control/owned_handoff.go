@@ -44,6 +44,48 @@ type ownedHandoff struct {
 	CreatedAt string
 }
 
+// Reopening a staged conversation can mark it read or refresh the source
+// configuration. Accept only a contiguous, fully inspected page of those
+// events. Content, new turns, rebases and leg changes invalidate the snapshot.
+func (p *ownedHandoff) acceptsHead(head int64, rows []methods.ConversationEvent) bool {
+	if head-p.StageSeq != int64(len(rows)) {
+		return false
+	}
+	for i, row := range rows {
+		if row.Seq != p.StageSeq+int64(i)+1 {
+			return false
+		}
+		switch row.Kind {
+		case "summaryChanged":
+			var summary methods.ConversationSummaryChanged
+			if json.Unmarshal(row.Data, &summary) != nil || len(summary.ChangedFields) != 1 ||
+				summary.ChangedFields[0] != "unreadThrough" || summary.UnreadThrough == nil {
+				return false
+			}
+		case "configState":
+			var config struct{ LegID string }
+			if json.Unmarshal(row.Data, &config) != nil || config.LegID != p.Source.LegID {
+				return false
+			}
+		case "acp":
+			var frame struct {
+				Method string
+				Params struct {
+					SessionID string
+					Update    struct{ SessionUpdate string }
+				}
+			}
+			if json.Unmarshal(row.Data, &frame) != nil || frame.Method != "session/update" ||
+				frame.Params.SessionID != p.Source.SessionID || frame.Params.Update.SessionUpdate != "config_option_update" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func (d *OwnedSessions) StageHandoff(ctx context.Context, p methods.ConversationStageHandoff) (methods.ConversationAck, error) {
 	// Establish host visibility before looking up even a duplicate receipt.
 	v, err := d.s.view(ctx, p.ConversationID)
@@ -87,7 +129,12 @@ func (d *OwnedSessions) StageHandoff(ctx context.Context, p methods.Conversation
 	_, busy := d.s.owned.live.Load(v.ID)
 	target := acpproxy.NormalizeAgentServerName(p.TargetAgentServer)
 	err = d.s.nav.OwnedWrite(ctx, v.ID, func(tx *acpnav.OwnedTx) error {
-		head, _, err := tx.HeadPage(0, 1)
+		var after int64
+		limit := 1
+		if old != nil {
+			after, limit = old.StageSeq, methods.ConversationPageSize
+		}
+		head, rows, err := tx.HeadPage(after, limit)
 		if err != nil {
 			return err
 		}
@@ -96,7 +143,7 @@ func (d *OwnedSessions) StageHandoff(ctx context.Context, p methods.Conversation
 			r.rejection = ownedError("READ_ONLY", "Read-only conversation")
 		case busy || ownedBusy(v):
 			r.rejection = ownedError("BUSY", "Conversation is active")
-		case b == nil || b.LegID != p.ExpectedLeg || head != p.SourceHeadSeq || (old != nil && (old.Source != *b || (target != b.AgentServer && old.StageSeq != head))):
+		case b == nil || b.LegID != p.ExpectedLeg || head != p.SourceHeadSeq || (old != nil && (old.Source != *b || (target != b.AgentServer && !old.acceptsHead(head, rows)))):
 			r.rejection = ownedError("STALE_REVISION", "Source leg or head changed")
 		case old == nil && (target == b.AgentServer || p.Snapshot == nil || p.Snapshot.SchemaVersion != 1):
 			r.rejection = ownedError("STALE_REVISION", "A frozen source snapshot is required")
@@ -181,7 +228,7 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 		// The caller already witnessed the restore failure under the conversation lock.
 		err = d.s.nav.ReadControlState(ctx, "ownedOpen/"+id, &out)
 	} else {
-		out, err = d.openLocked(ctx, methods.ConversationOpen{ConversationID: id, Intent: "view"}, caller)
+		out, err = d.openConversationLocked(ctx, methods.ConversationOpen{ConversationID: id, Intent: "view"}, caller, openForSend)
 	}
 	if err != nil {
 		return err
@@ -214,11 +261,11 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 		return ownedError("BUSY", "Conversation is active")
 	}
 	if pending != nil {
-		head, _, err := d.s.nav.OwnedHeadPage(ctx, id, pending.StageSeq, 1)
+		head, rows, err := d.s.nav.OwnedHeadPage(ctx, id, pending.StageSeq, methods.ConversationPageSize)
 		if err != nil {
 			return err
 		}
-		if out.Binding == nil || pending.Source != out.Binding.ConversationBindingIdentity || head != pending.StageSeq {
+		if out.Binding == nil || pending.Source != out.Binding.ConversationBindingIdentity || !pending.acceptsHead(head, rows) {
 			return acpnav.ErrOwnedImportStale
 		}
 	}
@@ -461,11 +508,13 @@ func (d *OwnedSessions) prepareSendLocked(ctx context.Context, id, caller string
 
 func writeOwnedSuccessor(ctx context.Context, tx *acpnav.OwnedTx, db *sql.Tx, v View, out methods.ConversationOpenResult, p *ownedHandoff) error {
 	if p != nil {
-		var head int64
-		if err := db.QueryRowContext(ctx, "SELECT coalesce(max(seq),0) FROM conversation_events WHERE conversation_id=?", v.ID).Scan(&head); err != nil {
+		// Recheck inside the write transaction in case the source changed
+		// while the target provider was starting.
+		head, rows, err := tx.HeadPage(p.StageSeq, methods.ConversationPageSize)
+		if err != nil {
 			return err
 		}
-		if head != p.StageSeq {
+		if !p.acceptsHead(head, rows) {
 			return acpnav.ErrOwnedImportStale
 		}
 	}

@@ -124,7 +124,6 @@ export class OwnedChatSession implements PublicSession {
   private configRequest = 0;
   private failedDraft: string | null = null;
   private echoes = $state.raw<UserMessage[]>([]);
-  private mergeFailedPrompt = false;
   private retryUnsent: (() => Promise<string | null>) | null = null;
 
   private uncertain: (() => Promise<void>) | null = null;
@@ -159,7 +158,6 @@ export class OwnedChatSession implements PublicSession {
         // Same-store replay must still correlate pending commands with their rows.
         if (storeChanged) {
           this.echoes = [];
-          this.mergeFailedPrompt = false;
           this.retryUnsent = null;
           this.uncertain = null;
           this.localTurn = null;
@@ -251,6 +249,16 @@ export class OwnedChatSession implements PublicSession {
         ("messageId" in row.data && row.data.messageId === lastEcho.messageId));
     model.reduce(row, live && !this.staging, confirmsEcho ? this.echoes : undefined, !live);
     if (confirmsEcho) this.echoes = [];
+    if (
+      live &&
+      this.retryUnsent &&
+      (row.kind === "turnStarted" ||
+        row.kind === "sessionBound" ||
+        previousTarget !== model.pendingHandoff?.targetAgentServer)
+    ) {
+      this.retryUnsent = null;
+      this.echoes = [];
+    }
 
     if (row.kind === "sessionState") {
       this.suspended = row.data.loadState === "idle";
@@ -641,6 +649,7 @@ export class OwnedChatSession implements PublicSession {
           ...this.model.events,
           {
             eventKind: "handoff" as const,
+            pending: true,
             sourceAgentServer: staged.sourceAgentServer,
             sourceSessionId: staged.sourceSessionId,
             targetAgentServer: staged.targetAgentServer,
@@ -772,26 +781,21 @@ export class OwnedChatSession implements PublicSession {
     if (this.closed || this.localDebug || this.model.readOnly || this.stream.error) return null;
     const draft = !this.sessionId;
     const displayContent = withoutHostContextBlocks(content);
-    const failed = this.promptError;
-    const merging =
-      !routed && this.mergeFailedPrompt && failed && !this.model.interrupted && !this.uncertain;
-    this.mergeFailedPrompt = false;
-    if (merging) {
-      text = failed.prompt ? failed.prompt + "\n\n" + text : text;
-      content = [...(failed.content ?? []), ...content];
-    }
     const cmd = routed
       ? { conversationId: this.conversationId, commandId: routed.commandId }
       : this.command();
     this.echoes = [
-      ...(merging ? this.echoes : []),
       { eventKind: "user_message", messageId: cmd.commandId, content: displayContent },
     ];
+    const store = this.services.port.storeId;
+    const leg = this.model.binding?.legId;
+    const target = this.pendingHandoff?.targetAgentServer;
+    let submit: (() => Promise<unknown>) | undefined;
     const send = async (): Promise<string | null> => {
       this.isSending = true;
       this.setup = draft;
       this.retryUnsent = null;
-      let submitted = false;
+
       this.model.promptError = null;
       this.model.promptSuggestion = null;
       try {
@@ -812,49 +816,54 @@ export class OwnedChatSession implements PublicSession {
           }
           return this.conversationId;
         }
-        const first = draft
-          ? await firstPrompt(
-              this.services,
-              this.services.agents,
-              this.services.isClaudeAgent,
-              this,
-              content,
-              newSessionMeta,
-            )
-          : { content, newSessionMeta };
-        const payload = await prepareContent(
-          this.services.port,
-          this.conversationId,
-          first.content,
-          this.services.appState,
-        );
-        const args = {
-          ...cmd,
-          ...payload,
-          text,
-          dispatch: "start" as const,
-          draftTitleReset:
-            !draft && !this.isChat
-              ? this.services.draftTitleReset?.(this.conversationId)
-              : undefined,
-          cwd: cwd || this.cwd,
-          sandboxDefinitionId,
-          newSessionMeta: first.newSessionMeta,
-          ...(draft && (this.selected.size || this.selectedMode)
-            ? {
-                draftConfig: {
-                  selections: Object.fromEntries(this.selected),
-                  ...(this.selectedMode ? { modeId: this.selectedMode } : {}),
-                },
-              }
-            : {}),
+        if (
+          store !== this.services.port.storeId ||
+          leg !== this.model.binding?.legId ||
+          target !== this.pendingHandoff?.targetAgentServer
+        )
+          throw new Error("Conversation changed. Send a new message to continue.");
+        if (!submit) {
+          const first = draft
+            ? await firstPrompt(
+                this.services, this.services.agents,
+                this.services.isClaudeAgent,
+                this,
+                content,
+                newSessionMeta,
+              )
+            : { content, newSessionMeta };
+          const payload = await prepareContent(
+            this.services.port,
+            this.conversationId,
+            first.content,this.services.appState,
+          );
+          const args = {
+            ...cmd,
+            ...payload,
+            text,
+            dispatch: "start" as const,
+            draftTitleReset:
+              !draft && !this.isChat
+                ? this.services.draftTitleReset?.(this.conversationId)
+                : undefined,
+            cwd: cwd || this.cwd,
+            sandboxDefinitionId,
+            newSessionMeta: first.newSessionMeta,
+            ...(draft && (this.selected.size || this.selectedMode)
+              ? {
+                  draftConfig: {
+                    selections: Object.fromEntries(this.selected),
+                    ...(this.selectedMode ? { modeId: this.selectedMode } : {}),
+                  },
+                }
+              : {}),
           ...(routed && { draftConfig: routed.draftConfig }),
-        };
+          };
+          submit = () => this.sendPrepared(args, first.content, !routed);
+        }
         this.setup = false;
-        submitted = true;
-        await this.sendPrepared(args, first.content, !routed);
+        await submit();
         this.failedDraft = null;
-        this.mergeFailedPrompt = !!this.model.promptError && !this.model.interrupted;
         return routed ? this.conversationId : draft ? this.sessionId : null;
       } catch (error) {
         if (routed && ownedErrorReason(error) === "AGENT_REJECTED") {
@@ -866,8 +875,11 @@ export class OwnedChatSession implements PublicSession {
           this.model.promptError = null;
           return null;
         }
-        this.mergeFailedPrompt = !this.uncertain;
-        if (!submitted) this.retryUnsent = send;
+        // A cold provider can reject resume before the helper admits a turn.
+        // Retry that exact command only on explicit resend. Unknown delivery
+        // and admitted turns have their own receipt-based recovery paths.
+        if (!submit || (!draft && !this.uncertain && isRpcReply(error) && !this.model.failedTurnId))
+          this.retryUnsent = send;
         else if (!this.uncertain && draft) this.failedDraft = cmd.commandId;
         this.model.promptError = { error: normalizeACPError(error), prompt: text, content };
         return null;
