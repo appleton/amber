@@ -9,7 +9,7 @@
 
   type Status = "loading" | "idle" | "saving" | "error";
 
-  // The helper owns the default ("camber/") and validates the prefix with git,
+  // The helper owns the default ("amber/") and validates the prefix with git,
   // so this field only trims, saves on commit, and reports the helper's error.
   let prefix = $state("");
   let savedPrefix = $state("");
@@ -95,8 +95,7 @@
       />
     </label>
     <span class="text-psx-foreground-tertiary text-[11px]/[15px]">
-      Prefix for branches created for new worktrees, e.g. camber/. Renaming a worktree renames its
-      branch too.
+      Amber adds this prefix to branches it creates for new workspaces, e.g. amber/.
     </span>
     {#if error}
       <span class="text-psx-error-foreground text-[12px]/[16px]" role="alert">{error}</span>

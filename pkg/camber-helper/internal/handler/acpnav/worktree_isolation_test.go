@@ -74,7 +74,7 @@ func TestCreateWorktreeIsolatedRefusesRequiredSmudgeDriver(t *testing.T) {
 }
 
 func TestCreateWorktreeIsolatedSeesIncludeIfFilterDrivers(t *testing.T) {
-	for _, condition := range []string{"onbranch:camber/**", "gitdir:**/worktrees/**"} {
+	for _, condition := range []string{"onbranch:amber/**", "gitdir:**/worktrees/**"} {
 		t.Run(condition, func(t *testing.T) {
 			isolationEnv(t)
 			ctx := context.Background()

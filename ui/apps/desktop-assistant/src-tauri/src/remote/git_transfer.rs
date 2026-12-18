@@ -22,7 +22,7 @@ use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
 
 const PREPARE_SOURCE: &str = "camber/acpNav/prepareGitSource";
-const PREPARE_DESTINATION: &str = "camber/acpNav/prepareGitDestination";
+pub(super) const PREPARE_DESTINATION: &str = "camber/acpNav/prepareGitDestination";
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(90);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -156,6 +156,7 @@ impl Host {
         }
         let result = timeout(PREPARE_TIMEOUT, async {
             if let Some(socket) = rpc {
+                let params = project::with_branch_prefix(app, method, params).await?;
                 prepare_remote(socket, method, params).await
             } else {
                 send_helper_request(app, method, params).await

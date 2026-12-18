@@ -190,7 +190,7 @@ export async function camberAcpNavSetGithubColorMode(params: {
 
 // The prefix for branches the helper creates for new worktrees (and follows
 // when a worktree is renamed), persisted in the acpNav settings DB. The helper
-// defaults it to "camber/"; an empty prefix is a valid explicit choice.
+// defaults it to "amber/". An empty prefix is a valid explicit choice.
 export interface ACPNavWorktreeBranchPrefixState {
   prefix: string;
 }

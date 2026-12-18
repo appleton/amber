@@ -187,8 +187,9 @@ type ACPNavSetProjectCollapsedParams struct {
 }
 
 type ACPNavRenameProjectParams struct {
-	Path string `json:"path"`
-	Name string `json:"name"`
+	BranchPrefix *string `json:"branchPrefix,omitempty"`
+	Path         string  `json:"path"`
+	Name         string  `json:"name"`
 }
 
 type ACPNavReorderProjectsParams struct {
@@ -223,12 +224,14 @@ type ACPNavSetProjectSettingsParams struct {
 }
 
 type ACPNavCreateWorktreeParams struct {
-	ProjectPath  string `json:"projectPath"`
-	WorktreeName string `json:"worktreeName"`
+	BranchPrefix *string `json:"branchPrefix,omitempty"`
+	ProjectPath  string  `json:"projectPath"`
+	WorktreeName string  `json:"worktreeName"`
 }
 
 type ACPNavPrepareWorktreeParams struct {
-	ProjectPath string `json:"projectPath"`
+	BranchPrefix *string `json:"branchPrefix,omitempty"`
+	ProjectPath  string  `json:"projectPath"`
 }
 
 type ACPNavReleasePreparedWorktreeParams struct {
@@ -390,7 +393,7 @@ type ACPNavSetWorktreeBranchPrefixParams struct {
 
 // ACPNavWorktreeBranchPrefixState carries the prefix for branches created for
 // new worktrees (and followed when a worktree is renamed). It defaults to
-// "camber/"; an empty Prefix means the user chose no prefix.
+// "amber/"; an empty Prefix means the user chose no prefix.
 type ACPNavWorktreeBranchPrefixState struct {
 	Prefix string `json:"prefix"`
 }
@@ -481,12 +484,13 @@ type ACPNavWriteWorkspaceBundleOutput struct {
 const ACPNavImportWorkspaceMethod = acpNavMethodPrefix + "importWorkspace"
 
 type ACPNavImportWorkspaceParams struct {
-	CheckoutPath string `json:"checkoutPath,omitempty"`
-	RequestID    string `json:"requestId"`
-	ProjectID    string `json:"projectId"`
-	Commit       string `json:"commit"`
-	ProjectName  string `json:"projectName"`
-	Size         int64  `json:"size"`
+	BranchPrefix *string `json:"branchPrefix,omitempty"`
+	CheckoutPath string  `json:"checkoutPath,omitempty"`
+	RequestID    string  `json:"requestId"`
+	ProjectID    string  `json:"projectId"`
+	Commit       string  `json:"commit"`
+	ProjectName  string  `json:"projectName"`
+	Size         int64   `json:"size"`
 }
 
 const ACPNavReleaseWorkspaceBundleMethod = acpNavMethodPrefix + "releaseWorkspaceBundle"
@@ -515,11 +519,12 @@ type ACPNavPrepareGitSourceOutput struct {
 }
 
 type ACPNavPrepareGitDestinationParams struct {
-	CheckoutPath string `json:"checkoutPath,omitempty"`
-	RequestID    string `json:"requestId"`
-	ProjectID    string `json:"projectId"`
-	ProjectName  string `json:"projectName"`
-	Commit       string `json:"commit"`
+	BranchPrefix *string `json:"branchPrefix,omitempty"`
+	CheckoutPath string  `json:"checkoutPath,omitempty"`
+	RequestID    string  `json:"requestId"`
+	ProjectID    string  `json:"projectId"`
+	ProjectName  string  `json:"projectName"`
+	Commit       string  `json:"commit"`
 }
 
 type ACPNavPrepareGitDestinationOutput struct {

@@ -8,6 +8,7 @@
 export interface ACPNavRenameProjectParams {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  branchPrefix?: string;
   name: string;
   path: string;
 }

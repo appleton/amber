@@ -351,11 +351,11 @@ func (s *Store) GetWorktreeBranchPrefix(ctx context.Context) (string, error) {
 // trimmed and may be empty, but it must form a valid branch name when followed
 // by a worktree name.
 func (s *Store) SetWorktreeBranchPrefix(ctx context.Context, prefix string) error {
-	prefix = strings.TrimSpace(prefix)
-	if err := s.validateBranchName(ctx, worktreeBranch(prefix, "worktree")); err != nil {
-		return fmt.Errorf("invalid worktree branch prefix %q: %w", prefix, err)
+	prefix, err := s.workspaceBranchPrefix(ctx, &prefix)
+	if err != nil {
+		return err
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err = s.db.ExecContext(ctx, `
 INSERT INTO metadata(key, value)
 VALUES (?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value
@@ -364,6 +364,19 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value
 		return fmt.Errorf("setting workspace branch prefix: %w", err)
 	}
 	return nil
+}
+
+// A desktop can supply its own prefix without changing the preferences of
+// other clients using this helper. An explicit empty prefix means no prefix.
+func (s *Store) workspaceBranchPrefix(ctx context.Context, override *string) (string, error) {
+	if override == nil {
+		return s.GetWorktreeBranchPrefix(ctx)
+	}
+	prefix := strings.TrimSpace(*override)
+	if err := s.validateBranchName(ctx, worktreeBranch(prefix, "worktree")); err != nil {
+		return "", fmt.Errorf("invalid workspace branch prefix %q: %w", prefix, err)
+	}
+	return prefix, nil
 }
 
 // validateBranchName reports whether git accepts branch as a branch name.
@@ -646,6 +659,10 @@ WHERE path = ?
 }
 
 func (s *Store) RenameProject(ctx context.Context, path, name string) error {
+	return s.renameProject(ctx, path, name, nil)
+}
+
+func (s *Store) renameProject(ctx context.Context, path, name string, branchPrefix *string) error {
 	path = cleanPath(path)
 	name = strings.TrimSpace(name)
 	if path == "" {
@@ -695,7 +712,7 @@ func (s *Store) RenameProject(ctx context.Context, path, name string) error {
 		if currentNickname.Valid && strings.TrimSpace(currentNickname.String) != "" {
 			displayName = currentNickname.String
 		}
-		branchRename, gitEnv, err = s.renameWorktreeBranch(ctx, path, displayName, name)
+		branchRename, gitEnv, err = s.renameWorktreeBranch(ctx, path, displayName, name, branchPrefix)
 		if err != nil {
 			return err
 		}
@@ -854,6 +871,10 @@ WHERE path = ?
 // CreateWorktree or ReleasePreparedWorktree. No DB row is written here, so a
 // process crash before CreateWorktree cannot leave behind an orphan project.
 func (s *Store) PrepareWorktree(ctx context.Context, projectPath string) (methods.ACPNavProject, error) {
+	return s.prepareWorktree(ctx, projectPath, nil)
+}
+
+func (s *Store) prepareWorktree(ctx context.Context, projectPath string, branchPrefix *string) (methods.ACPNavProject, error) {
 	s.worktreeMu.Lock()
 	defer s.worktreeMu.Unlock()
 
@@ -865,7 +886,7 @@ func (s *Store) PrepareWorktree(ctx context.Context, projectPath string) (method
 	if err != nil {
 		return methods.ACPNavProject{}, fmt.Errorf("creating workspace storage dir: %w", err)
 	}
-	prefix, err := s.GetWorktreeBranchPrefix(ctx)
+	prefix, err := s.workspaceBranchPrefix(ctx, branchPrefix)
 	if err != nil {
 		return methods.ACPNavProject{}, err
 	}
@@ -897,16 +918,16 @@ func (s *Store) ReleasePreparedWorktree(path string) {
 }
 
 func (s *Store) CreateWorktree(ctx context.Context, projectPath, worktreeName string) (methods.ACPNavProject, error) {
-	return s.createWorktree(ctx, projectPath, worktreeName, false)
+	return s.createWorktree(ctx, projectPath, worktreeName, false, nil)
 }
 
 // CreateWorktreeIsolated is CreateWorktree for automation: git runs with repo
 // hooks and fsmonitor disabled so repo-controlled code is not executed.
 func (s *Store) CreateWorktreeIsolated(ctx context.Context, projectPath, worktreeName string) (methods.ACPNavProject, error) {
-	return s.createWorktree(ctx, projectPath, worktreeName, true)
+	return s.createWorktree(ctx, projectPath, worktreeName, true, nil)
 }
 
-func (s *Store) createWorktree(ctx context.Context, projectPath, worktreeName string, isolated bool) (methods.ACPNavProject, error) {
+func (s *Store) createWorktree(ctx context.Context, projectPath, worktreeName string, isolated bool, branchPrefix *string) (methods.ACPNavProject, error) {
 	projectPath = cleanPath(projectPath)
 	if projectPath == "" {
 		return methods.ACPNavProject{}, fmt.Errorf("project path is required")
@@ -922,7 +943,7 @@ func (s *Store) createWorktree(ctx context.Context, projectPath, worktreeName st
 	if err != nil {
 		return methods.ACPNavProject{}, fmt.Errorf("creating workspace storage dir: %w", err)
 	}
-	prefix, err := s.GetWorktreeBranchPrefix(ctx)
+	prefix, err := s.workspaceBranchPrefix(ctx, branchPrefix)
 	if err != nil {
 		return methods.ACPNavProject{}, err
 	}
@@ -1056,7 +1077,7 @@ func (r *worktreeBranchRename) undo(ctx context.Context, s *Store, env []string)
 // The returned env is the isolated environment, for undoing the rename.
 //
 // Must be called with the parent repo's repoLock held.
-func (s *Store) renameWorktreeBranch(ctx context.Context, worktreePath, currentName, newName string) (*worktreeBranchRename, []string, error) {
+func (s *Store) renameWorktreeBranch(ctx context.Context, worktreePath, currentName, newName string, branchPrefix *string) (*worktreeBranchRename, []string, error) {
 	if !pathExists(worktreePath) {
 		return nil, nil, nil
 	}
@@ -1072,7 +1093,7 @@ func (s *Store) renameWorktreeBranch(ctx context.Context, worktreePath, currentN
 		return nil, nil, nil
 	}
 	current := strings.TrimSpace(string(out))
-	prefix, err := s.GetWorktreeBranchPrefix(ctx)
+	prefix, err := s.workspaceBranchPrefix(ctx, branchPrefix)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1187,13 +1208,13 @@ func (s *Store) branchNameTaken(ctx context.Context, env []string, dir, candidat
 
 // ownedWorktreeBranch reports whether branch is one the helper created for a
 // worktree, so renaming the worktree may rename it too. It must equal P+base
-// or P+base+"-"+digits, where P is the configured prefix, the default prefix
+// or P+base+"-"+digits, where P is the configured prefix, a default prefix
 // (worktrees created before the prefix changed) or, only when the configured
 // prefix is empty, nothing; and base is the worktree's directory name or the
 // slug of its current display name. A branch the user created or checked out
 // elsewhere under the same prefix is therefore left alone.
 func ownedWorktreeBranch(branch, prefix, dirName, displayName string) bool {
-	prefixes := []string{prefix, defaultWorktreeBranchPrefix}
+	prefixes := []string{prefix, defaultWorktreeBranchPrefix, "camber/"}
 	for _, base := range []string{dirName, branchSlug(displayName)} {
 		if base == "" {
 			continue

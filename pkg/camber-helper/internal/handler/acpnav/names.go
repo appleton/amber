@@ -295,7 +295,7 @@ func uniqueWorktreeName(name string, exists func(string) bool) string {
 
 // defaultWorktreeBranchPrefix prefixes the branches created for new worktrees
 // until the user configures another prefix (see Store.GetWorktreeBranchPrefix).
-const defaultWorktreeBranchPrefix = "camber/"
+const defaultWorktreeBranchPrefix = "amber/"
 
 func worktreeBranch(prefix, name string) string {
 	return prefix + name

@@ -50,6 +50,7 @@ func TestNativeGitTransfer(t *testing.T) {
 	src, err := source.gitSource(ctx, params)
 	require.NoError(t, err)
 	commit(root) // The live branch can advance after Prepare.
+	prefix := "andy/"
 	transfer := func(src gitSource, dst *Store, id string) (methods.ACPNavProject, int64) {
 		t.Helper()
 		fromSrc, toDst := io.Pipe()
@@ -65,7 +66,7 @@ func TestNativeGitTransfer(t *testing.T) {
 			toDst.CloseWithError(err)
 			sourceDone <- err
 		}()
-		out, err := dst.importGit(ctx, methods.ACPNavPrepareGitDestinationParams{CheckoutPath: "~/code/my-project", RequestID: id, ProjectID: src.metadata.ProjectID, ProjectName: src.metadata.ProjectName, Commit: src.metadata.Commit}, gitTestStream{io.TeeReader(fromSrc, &total), toSrc})
+		out, err := dst.importGit(ctx, methods.ACPNavPrepareGitDestinationParams{BranchPrefix: &prefix, CheckoutPath: "~/code/my-project", RequestID: id, ProjectID: src.metadata.ProjectID, ProjectName: src.metadata.ProjectName, Commit: src.metadata.Commit}, gitTestStream{io.TeeReader(fromSrc, &total), toSrc})
 		toSrc.CloseWithError(err)
 		fromSrc.Close()
 		require.NoError(t, err)
@@ -78,12 +79,16 @@ func TestNativeGitTransfer(t *testing.T) {
 		io.Reader
 		io.Writer
 	}{iotest.ErrReader(io.ErrUnexpectedEOF), io.Discard}
-	_, err = dest.importGit(ctx, methods.ACPNavPrepareGitDestinationParams{CheckoutPath: "~/code/my-project", RequestID: id, ProjectID: project.ProjectID, ProjectName: src.metadata.ProjectName, Commit: first}, dropped)
+	_, err = dest.importGit(ctx, methods.ACPNavPrepareGitDestinationParams{BranchPrefix: &prefix, CheckoutPath: "~/code/my-project", RequestID: id, ProjectID: project.ProjectID, ProjectName: src.metadata.ProjectName, Commit: first}, dropped)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	state, err := dest.List(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, state.Projects)
 	imported, n := transfer(src, dest, id)
+	assert.Equal(t, "andy/"+imported.Name, currentBranch(t, imported.Path))
+	saved, err := dest.GetWorktreeBranchPrefix(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "amber/", saved)
 	require.Greater(t, n, int64(len(payload)))
 	require.NotNil(t, imported.ParentPath)
 	assert.Equal(t, filepath.Join(os.Getenv("HOME"), "code", "my-project"), *imported.ParentPath)
@@ -116,7 +121,9 @@ func TestNativeGitTransfer(t *testing.T) {
 	git(destRoot, "config", "url.file:///nonexistent.insteadOf", "fd::")
 	next, err := source.gitSource(ctx, params)
 	require.NoError(t, err)
+	prefix = "updated/"
 	second, n := transfer(next, dest, params.RequestID)
+	assert.Equal(t, "updated/"+second.Name, currentBranch(t, second.Path))
 	assert.Less(t, n, int64(32<<10), "should negotiate away the original pack")
 	assert.Equal(t, next.metadata.Commit, gitOutput(t, second.Path, "rev-parse", "HEAD"))
 	assert.Equal(t, first, gitOutput(t, destRoot, "rev-parse", "HEAD"))

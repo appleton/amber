@@ -122,7 +122,7 @@ func (s *Store) gitSource(ctx context.Context, p methods.ACPNavPrepareGitSourceP
 }
 
 func (s *Store) importGit(ctx context.Context, p methods.ACPNavPrepareGitDestinationParams, stream io.ReadWriter) (methods.ACPNavProject, error) {
-	params := methods.ACPNavImportWorkspaceParams{CheckoutPath: p.CheckoutPath, RequestID: p.RequestID, ProjectID: p.ProjectID, ProjectName: p.ProjectName, Commit: p.Commit}
+	params := methods.ACPNavImportWorkspaceParams{BranchPrefix: p.BranchPrefix, CheckoutPath: p.CheckoutPath, RequestID: p.RequestID, ProjectID: p.ProjectID, ProjectName: p.ProjectName, Commit: p.Commit}
 	return s.importWorkspace(ctx, params, 0, func(ctx context.Context, repo string) error { return fetchGit(ctx, repo, p.Commit, stream) })
 }
 

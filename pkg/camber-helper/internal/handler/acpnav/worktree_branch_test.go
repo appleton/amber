@@ -26,17 +26,17 @@ func TestRenameWorktreeRenamesCreatedBranch(t *testing.T) {
 
 	wt, err := store.CreateWorktree(ctx, repo, "bubbly-buoy")
 	require.NoError(t, err)
-	require.Equal(t, "camber/bubbly-buoy", currentBranch(t, wt.Path))
+	require.Equal(t, "amber/bubbly-buoy", currentBranch(t, wt.Path))
 
 	require.NoError(t, store.RenameProject(ctx, wt.Path, "Fix Login: Bug!"))
 
-	assert.Equal(t, "camber/fix-login-bug", currentBranch(t, wt.Path))
-	assert.False(t, localBranchExists(ctx, repo, "camber/bubbly-buoy"))
+	assert.Equal(t, "amber/fix-login-bug", currentBranch(t, wt.Path))
+	assert.False(t, localBranchExists(ctx, repo, "amber/bubbly-buoy"))
 	assert.Equal(t, "Fix Login: Bug!", projectByPath(t, store, wt.Path).Nickname)
 
 	// Renaming again follows the new name, and an unchanged slug is a no-op.
 	require.NoError(t, store.RenameProject(ctx, wt.Path, "fix login bug"))
-	assert.Equal(t, "camber/fix-login-bug", currentBranch(t, wt.Path))
+	assert.Equal(t, "amber/fix-login-bug", currentBranch(t, wt.Path))
 	assert.Equal(t, "fix login bug", projectByPath(t, store, wt.Path).Nickname)
 }
 
@@ -53,7 +53,7 @@ func TestRenameWorktreeLeavesForeignBranchAlone(t *testing.T) {
 	require.NoError(t, store.RenameProject(ctx, wt.Path, "Review PR"))
 
 	assert.Equal(t, "feature/pr-123", currentBranch(t, wt.Path))
-	assert.False(t, localBranchExists(ctx, repo, "camber/review-pr"))
+	assert.False(t, localBranchExists(ctx, repo, "amber/review-pr"))
 	assert.Equal(t, "Review PR", projectByPath(t, store, wt.Path).Nickname)
 }
 
@@ -69,8 +69,8 @@ func TestRenameWorktreeLeavesDetachedHeadAlone(t *testing.T) {
 
 	require.NoError(t, store.RenameProject(ctx, wt.Path, "Detached"))
 
-	assert.True(t, localBranchExists(ctx, repo, "camber/bubbly-buoy"))
-	assert.False(t, localBranchExists(ctx, repo, "camber/detached"))
+	assert.True(t, localBranchExists(ctx, repo, "amber/bubbly-buoy"))
+	assert.False(t, localBranchExists(ctx, repo, "amber/detached"))
 	assert.Equal(t, "Detached", projectByPath(t, store, wt.Path).Nickname)
 }
 
@@ -79,20 +79,20 @@ func TestRenameWorktreeUniquifiesCollidingBranch(t *testing.T) {
 	ctx := context.Background()
 	repo, git := gitRepo(t, nil)
 	store := isolationStore(t, repo)
-	git(repo, "branch", "camber/fix-login")
+	git(repo, "branch", "amber/fix-login")
 
 	wt, err := store.CreateWorktree(ctx, repo, "bubbly-buoy")
 	require.NoError(t, err)
 
 	require.NoError(t, store.RenameProject(ctx, wt.Path, "Fix login"))
 
-	assert.Equal(t, "camber/fix-login-2", currentBranch(t, wt.Path))
-	assert.True(t, localBranchExists(ctx, repo, "camber/fix-login"), "existing branch must be kept")
+	assert.Equal(t, "amber/fix-login-2", currentBranch(t, wt.Path))
+	assert.True(t, localBranchExists(ctx, repo, "amber/fix-login"), "existing branch must be kept")
 
 	// Renaming to the same name keeps the uniquified branch rather than
 	// cycling to another suffix.
 	require.NoError(t, store.RenameProject(ctx, wt.Path, "Fix login"))
-	assert.Equal(t, "camber/fix-login-2", currentBranch(t, wt.Path))
+	assert.Equal(t, "amber/fix-login-2", currentBranch(t, wt.Path))
 }
 
 func TestRenameWorktreeLeavesPushedBranchAlone(t *testing.T) {
@@ -106,13 +106,13 @@ func TestRenameWorktreeLeavesPushedBranchAlone(t *testing.T) {
 
 	wt, err := store.CreateWorktree(ctx, repo, "bubbly-buoy")
 	require.NoError(t, err)
-	git(wt.Path, "push", "-q", "-u", "origin", "camber/bubbly-buoy")
+	git(wt.Path, "push", "-q", "-u", "origin", "amber/bubbly-buoy")
 
 	require.NoError(t, store.RenameProject(ctx, wt.Path, "Pushed work"))
 
-	assert.Equal(t, "camber/bubbly-buoy", currentBranch(t, wt.Path))
+	assert.Equal(t, "amber/bubbly-buoy", currentBranch(t, wt.Path))
 	assert.Equal(t, "Pushed work", projectByPath(t, store, wt.Path).Nickname)
-	assert.False(t, localBranchExists(ctx, repo, "camber/pushed-work"))
+	assert.False(t, localBranchExists(ctx, repo, "amber/pushed-work"))
 }
 
 func TestRenameWorktreeLeavesBranchWithRemoteTrackingRefAlone(t *testing.T) {
@@ -127,13 +127,13 @@ func TestRenameWorktreeLeavesBranchWithRemoteTrackingRefAlone(t *testing.T) {
 	wt, err := store.CreateWorktree(ctx, repo, "bubbly-buoy")
 	require.NoError(t, err)
 	// Pushed without -u: no upstream config, but origin/<branch> exists.
-	git(wt.Path, "push", "-q", "origin", "camber/bubbly-buoy")
-	require.Error(t, exec.Command("git", "-C", wt.Path, "config", "--get", "branch.camber/bubbly-buoy.remote").Run())
-	require.NotEmpty(t, gitOutput(t, wt.Path, "for-each-ref", "refs/remotes/origin/camber/bubbly-buoy"))
+	git(wt.Path, "push", "-q", "origin", "amber/bubbly-buoy")
+	require.Error(t, exec.Command("git", "-C", wt.Path, "config", "--get", "branch.amber/bubbly-buoy.remote").Run())
+	require.NotEmpty(t, gitOutput(t, wt.Path, "for-each-ref", "refs/remotes/origin/amber/bubbly-buoy"))
 
 	require.NoError(t, store.RenameProject(ctx, wt.Path, "Pushed work"))
 
-	assert.Equal(t, "camber/bubbly-buoy", currentBranch(t, wt.Path))
+	assert.Equal(t, "amber/bubbly-buoy", currentBranch(t, wt.Path))
 	assert.Equal(t, "Pushed work", projectByPath(t, store, wt.Path).Nickname)
 }
 
@@ -150,19 +150,19 @@ func TestPickWorktreeBranchName(t *testing.T) {
 		}
 	}
 
-	got, err := pickWorktreeBranchName(ctx, "camber/a", "camber/old", takenSet("camber/a", "camber/a-2"))
+	got, err := pickWorktreeBranchName(ctx, "amber/a", "amber/old", takenSet("amber/a", "amber/a-2"))
 	require.NoError(t, err)
-	assert.Equal(t, "camber/a-3", got)
+	assert.Equal(t, "amber/a-3", got)
 
-	got, err = pickWorktreeBranchName(ctx, "camber/a", "camber/a", takenSet("camber/a"))
+	got, err = pickWorktreeBranchName(ctx, "amber/a", "amber/a", takenSet("amber/a"))
 	require.NoError(t, err)
-	assert.Equal(t, "camber/a", got, "the current branch is never taken")
+	assert.Equal(t, "amber/a", got, "the current branch is never taken")
 }
 
 func TestPickWorktreeBranchNameStopsOnCheckError(t *testing.T) {
 	boom := errors.New("git exploded")
 	calls := 0
-	_, err := pickWorktreeBranchName(context.Background(), "camber/a", "camber/old", func(string) (bool, error) {
+	_, err := pickWorktreeBranchName(context.Background(), "amber/a", "amber/old", func(string) (bool, error) {
 		calls++
 		return false, boom
 	})
@@ -174,7 +174,7 @@ func TestPickWorktreeBranchNameStopsOnCheckError(t *testing.T) {
 func TestPickWorktreeBranchNameStopsOnCancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	calls := 0
-	_, err := pickWorktreeBranchName(ctx, "camber/a", "camber/old", func(string) (bool, error) {
+	_, err := pickWorktreeBranchName(ctx, "amber/a", "amber/old", func(string) (bool, error) {
 		calls++
 		cancel()
 		return true, nil
@@ -185,7 +185,7 @@ func TestPickWorktreeBranchNameStopsOnCancelledContext(t *testing.T) {
 
 func TestPickWorktreeBranchNameIsBounded(t *testing.T) {
 	calls := 0
-	_, err := pickWorktreeBranchName(context.Background(), "camber/a", "camber/old", func(string) (bool, error) {
+	_, err := pickWorktreeBranchName(context.Background(), "amber/a", "amber/old", func(string) (bool, error) {
 		calls++
 		return true, nil
 	})
@@ -202,11 +202,11 @@ func TestRenameWorktreeRenamesBranchWithLocalAutoSetupMergeUpstream(t *testing.T
 
 	wt, err := store.CreateWorktree(ctx, repo, "bubbly-buoy")
 	require.NoError(t, err)
-	require.Equal(t, ".", strings.TrimSpace(gitOutput(t, wt.Path, "config", "--get", "branch.camber/bubbly-buoy.remote")))
+	require.Equal(t, ".", strings.TrimSpace(gitOutput(t, wt.Path, "config", "--get", "branch.amber/bubbly-buoy.remote")))
 
 	require.NoError(t, store.RenameProject(ctx, wt.Path, "Local upstream"))
 
-	assert.Equal(t, "camber/local-upstream", currentBranch(t, wt.Path))
+	assert.Equal(t, "amber/local-upstream", currentBranch(t, wt.Path))
 }
 
 func TestRenameWorktreeAvoidsBranchNameOfRemoteTrackingRef(t *testing.T) {
@@ -218,9 +218,9 @@ func TestRenameWorktreeAvoidsBranchNameOfRemoteTrackingRef(t *testing.T) {
 	git(repo, "remote", "add", "origin", remote)
 	// An old PR branch lives on origin; no local branch of that name remains.
 	git(repo, "branch", "old-pr")
-	git(repo, "push", "-q", "origin", "old-pr:camber/fix-login")
+	git(repo, "push", "-q", "origin", "old-pr:amber/fix-login")
 	git(repo, "fetch", "-q", "origin")
-	require.NotEmpty(t, gitOutput(t, repo, "for-each-ref", "refs/remotes/origin/camber/fix-login"))
+	require.NotEmpty(t, gitOutput(t, repo, "for-each-ref", "refs/remotes/origin/amber/fix-login"))
 	store := isolationStore(t, repo)
 
 	wt, err := store.CreateWorktree(ctx, repo, "bubbly-buoy")
@@ -228,7 +228,7 @@ func TestRenameWorktreeAvoidsBranchNameOfRemoteTrackingRef(t *testing.T) {
 
 	require.NoError(t, store.RenameProject(ctx, wt.Path, "Fix login"))
 
-	assert.Equal(t, "camber/fix-login-2", currentBranch(t, wt.Path))
+	assert.Equal(t, "amber/fix-login-2", currentBranch(t, wt.Path))
 }
 
 func TestRenameWorktreeAvoidsDirectoryRefConflict(t *testing.T) {
@@ -236,15 +236,15 @@ func TestRenameWorktreeAvoidsDirectoryRefConflict(t *testing.T) {
 	ctx := context.Background()
 	repo, git := gitRepo(t, nil)
 	store := isolationStore(t, repo)
-	git(repo, "branch", "camber/fix-login/extra")
+	git(repo, "branch", "amber/fix-login/extra")
 
 	wt, err := store.CreateWorktree(ctx, repo, "bubbly-buoy")
 	require.NoError(t, err)
 
 	require.NoError(t, store.RenameProject(ctx, wt.Path, "Fix login"))
 
-	assert.Equal(t, "camber/fix-login-2", currentBranch(t, wt.Path))
-	assert.True(t, localBranchExists(ctx, repo, "camber/fix-login/extra"))
+	assert.Equal(t, "amber/fix-login-2", currentBranch(t, wt.Path))
+	assert.True(t, localBranchExists(ctx, repo, "amber/fix-login/extra"))
 }
 
 func TestRenameWorktreeBranchSkipsRepoHooks(t *testing.T) {
@@ -274,7 +274,7 @@ func TestRenameWorktreeBranchSkipsRepoHooks(t *testing.T) {
 
 			require.NoError(t, store.RenameProject(ctx, wt.Path, "Hook test"))
 
-			assert.Equal(t, "camber/hook-test", currentBranch(t, wt.Path))
+			assert.Equal(t, "amber/hook-test", currentBranch(t, wt.Path))
 			assert.NoFileExists(t, marker)
 		})
 	}
@@ -291,7 +291,7 @@ func TestRenameWorktreeBranchSkippedWhenRepoRefusedIsolation(t *testing.T) {
 
 	require.NoError(t, store.RenameProject(ctx, wt.Path, "Refused"))
 
-	assert.Equal(t, "camber/bubbly-buoy", currentBranch(t, wt.Path))
+	assert.Equal(t, "amber/bubbly-buoy", currentBranch(t, wt.Path))
 	assert.Equal(t, "Refused", projectByPath(t, store, wt.Path).Nickname)
 }
 
@@ -303,7 +303,7 @@ func TestWorktreeBranchCustomPrefix(t *testing.T) {
 
 	legacy, err := store.CreateWorktree(ctx, repo, "legacy-one")
 	require.NoError(t, err)
-	require.Equal(t, "camber/legacy-one", currentBranch(t, legacy.Path))
+	require.Equal(t, "amber/legacy-one", currentBranch(t, legacy.Path))
 
 	require.NoError(t, store.SetWorktreeBranchPrefix(ctx, "  andy/  "))
 	prefix, err := store.GetWorktreeBranchPrefix(ctx)
@@ -328,6 +328,34 @@ func TestWorktreeBranchCustomPrefix(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, prepared.Path, created.Path)
 	assert.Equal(t, "andy/"+prepared.Name, currentBranch(t, created.Path))
+}
+
+func TestWorktreeBranchPrefixFromDesktop(t *testing.T) {
+	isolationEnv(t)
+	ctx := context.Background()
+	repo, _ := gitRepo(t, nil)
+	store := isolationStore(t, repo)
+	require.NoError(t, store.SetWorktreeBranchPrefix(ctx, "host/"))
+
+	prefix := "andy/"
+	prepared, err := store.prepareWorktree(ctx, repo, &prefix)
+	require.NoError(t, err)
+	created, err := store.createWorktree(ctx, repo, prepared.Name, false, &prefix)
+	require.NoError(t, err)
+	assert.Equal(t, "andy/"+prepared.Name, currentBranch(t, created.Path))
+	require.NoError(t, store.renameProject(ctx, created.Path, "Fresh name", &prefix))
+	assert.Equal(t, "andy/fresh-name", currentBranch(t, created.Path))
+
+	prefix = ""
+	plain, err := store.createWorktree(ctx, repo, "plain", false, &prefix)
+	require.NoError(t, err)
+	assert.Equal(t, "plain", currentBranch(t, plain.Path))
+	prefix = "-bad/"
+	_, err = store.prepareWorktree(ctx, repo, &prefix)
+	require.ErrorContains(t, err, "invalid workspace branch prefix")
+	saved, err := store.GetWorktreeBranchPrefix(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "host/", saved)
 }
 
 func TestWorktreeBranchEmptyPrefix(t *testing.T) {
@@ -389,7 +417,7 @@ func TestConcurrentRenamesLeaveBranchMatchingFinalName(t *testing.T) {
 
 		final := projectByPath(t, store, wt.Path).Nickname
 		require.Contains(t, []string{fmt.Sprintf("First %d", i), fmt.Sprintf("Second %d", i)}, final)
-		assert.Equal(t, "camber/"+branchSlug(final), currentBranch(t, wt.Path))
+		assert.Equal(t, "amber/"+branchSlug(final), currentBranch(t, wt.Path))
 	}
 }
 
@@ -401,17 +429,17 @@ func TestBranchRenameUndoSurvivesCancelledContext(t *testing.T) {
 
 	wt, err := store.CreateWorktree(ctx, repo, "undo-me")
 	require.NoError(t, err)
-	require.Equal(t, "camber/undo-me", currentBranch(t, wt.Path))
+	require.Equal(t, "amber/undo-me", currentBranch(t, wt.Path))
 
-	rename, env, err := store.renameWorktreeBranch(ctx, wt.Path, "undo-me", "Renamed")
+	rename, env, err := store.renameWorktreeBranch(ctx, wt.Path, "undo-me", "Renamed", nil)
 	require.NoError(t, err)
 	require.NotNil(t, rename)
-	require.Equal(t, "camber/renamed", currentBranch(t, wt.Path))
+	require.Equal(t, "amber/renamed", currentBranch(t, wt.Path))
 
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	rename.undo(cancelled, store, env)
-	assert.Equal(t, "camber/undo-me", currentBranch(t, wt.Path))
+	assert.Equal(t, "amber/undo-me", currentBranch(t, wt.Path))
 }
 
 func TestSetWorktreeBranchPrefixValidates(t *testing.T) {
@@ -424,7 +452,7 @@ func TestSetWorktreeBranchPrefixValidates(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, defaultWorktreeBranchPrefix, prefix)
 
-	for _, invalid := range []string{"a b/", "-x/", "foo//", "bad..", "x~", "camber/:"} {
+	for _, invalid := range []string{"a b/", "-x/", "foo//", "bad..", "x~", "amber/:"} {
 		assert.Error(t, store.SetWorktreeBranchPrefix(ctx, invalid), invalid)
 	}
 	prefix, err = store.GetWorktreeBranchPrefix(ctx)
@@ -456,12 +484,13 @@ func TestBranchSlug(t *testing.T) {
 }
 
 func TestOwnedWorktreeBranch(t *testing.T) {
+	assert.True(t, ownedWorktreeBranch("camber/dir", "andy/", "dir", "Name"), "recognize the legacy default")
 	assert.True(t, ownedWorktreeBranch("andy/dir", "andy/", "dir", "Name"))
 	assert.True(t, ownedWorktreeBranch("andy/name-2", "andy/", "dir", "Name"))
-	assert.True(t, ownedWorktreeBranch("camber/dir", "andy/", "dir", "Name"), "default prefix is always ours")
-	assert.True(t, ownedWorktreeBranch("camber/my-name-3", "andy/", "dir", "My name"))
+	assert.True(t, ownedWorktreeBranch("amber/dir", "andy/", "dir", "Name"), "default prefix is always ours")
+	assert.True(t, ownedWorktreeBranch("amber/my-name-3", "andy/", "dir", "My name"))
 	assert.False(t, ownedWorktreeBranch("andy/my-own-feature", "andy/", "dir", "Name"))
-	assert.False(t, ownedWorktreeBranch("camber/other", "camber/", "dir", "Name"))
+	assert.False(t, ownedWorktreeBranch("amber/other", "amber/", "dir", "Name"))
 	assert.False(t, ownedWorktreeBranch("andy/name-x", "andy/", "dir", "Name"))
 	assert.False(t, ownedWorktreeBranch("andy/name-", "andy/", "dir", "Name"))
 	assert.False(t, ownedWorktreeBranch("pr-branch", "andy/", "dir", "pr-branch"), "no empty prefix when one is configured")

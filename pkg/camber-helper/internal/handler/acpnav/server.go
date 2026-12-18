@@ -339,7 +339,7 @@ func (s *Server) RenameProject(ctx context.Context, req *methods.ACPNavRenamePro
 	if s.store == nil {
 		return methods.ACPNavState{}, sql.ErrConnDone
 	}
-	if err := s.store.RenameProject(ctx, req.Path, req.Name); err != nil {
+	if err := s.store.renameProject(ctx, req.Path, req.Name, req.BranchPrefix); err != nil {
 		return methods.ACPNavState{}, err
 	}
 	return s.notifyCurrentState(ctx, gCtx)
@@ -392,7 +392,7 @@ func (s *Server) PrepareWorktree(ctx context.Context, req *methods.ACPNavPrepare
 	if s.store == nil {
 		return methods.ACPNavProject{}, sql.ErrConnDone
 	}
-	return s.store.PrepareWorktree(ctx, req.ProjectPath)
+	return s.store.prepareWorktree(ctx, req.ProjectPath, req.BranchPrefix)
 }
 
 func (s *Server) ReleasePreparedWorktree(_ context.Context, req *methods.ACPNavReleasePreparedWorktreeParams, _ *glsp.Context) (methods.ACPNavReleasePreparedWorktreeOutput, error) {
@@ -417,11 +417,7 @@ func (s *Server) createWorktree(ctx context.Context, req *methods.ACPNavCreateWo
 	if s.store == nil {
 		return methods.ACPNavProject{}, sql.ErrConnDone
 	}
-	create := s.store.CreateWorktree
-	if isolated {
-		create = s.store.CreateWorktreeIsolated
-	}
-	project, err := create(ctx, req.ProjectPath, req.WorktreeName)
+	project, err := s.store.createWorktree(ctx, req.ProjectPath, req.WorktreeName, isolated, req.BranchPrefix)
 	if err != nil {
 		return methods.ACPNavProject{}, err
 	}

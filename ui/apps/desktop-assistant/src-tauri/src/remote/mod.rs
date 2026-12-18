@@ -694,6 +694,7 @@ pub async fn request(
                 }
                 bridge.sender.clone()
             };
+            let params = project::with_branch_prefix(window.app_handle(), &method, params).await?;
             bridge::call(sender, method, params, notify).await
         })
         .await

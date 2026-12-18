@@ -556,6 +556,11 @@ WHERE imports.request_id = ?
 		} else {
 			plan.ACPNavImportWorkspaceParams = p
 		}
+		// Pin the initiating desktop's prefix before publishing a checkout.
+		prefix, err := s.workspaceBranchPrefix(ctx, plan.BranchPrefix)
+		if err != nil {
+			return out, err
+		}
 		file := filepath.Join(s.transferRoot, "pending", p.RequestID, "in.bundle")
 		if p.Size > 0 {
 			info, err := os.Stat(file)
@@ -636,10 +641,6 @@ WHERE imports.request_id = ?
 			return out, err
 		}
 		if plan.Name == "" {
-			prefix, err := s.GetWorktreeBranchPrefix(ctx)
-			if err != nil {
-				return out, err
-			}
 			s.worktreeMu.Lock()
 			plan.Name, err = s.generateAvailableWorktreeName(ctx, repo, dir, prefix)
 			s.worktreeMu.Unlock()

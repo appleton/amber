@@ -28,6 +28,46 @@ const LIST_AGENT_SERVERS: &str = "camber/acpNav/listAgentServers";
 const AGENT_STATE: &str = "camber/conversation/agent/state";
 const REFRESH_AGENT_CONFIG: &str = "camber/conversation/agent/refreshConfig";
 
+// The branch prefix belongs to the initiating desktop. Scope it to this
+// operation so other clients of the remote helper retain their own settings.
+pub(super) async fn with_branch_prefix(
+    app: &AppHandle,
+    method: &str,
+    params: Value,
+) -> Result<Value, Error> {
+    apply_branch_prefix(
+        method,
+        params,
+        send_helper_request(app, "camber/acpNav/getWorktreeBranchPrefix", json!({})),
+    )
+    .await
+}
+
+async fn apply_branch_prefix(
+    method: &str,
+    mut params: Value,
+    preference: impl std::future::Future<Output = Result<Value, Error>>,
+) -> Result<Value, Error> {
+    if matches!(
+        method,
+        "camber/acpNav/prepareWorktree"
+            | "camber/acpNav/createWorktree"
+            | "camber/acpNav/renameProject"
+            | "camber/acpNav/importWorkspace"
+            | super::git_transfer::PREPARE_DESTINATION
+    ) {
+        let state = preference.await?;
+        let prefix = state["prefix"]
+            .as_str()
+            .ok_or_else(|| Error::transport("Could not read the workspace branch prefix"))?;
+        params
+            .as_object_mut()
+            .ok_or_else(|| Error::transport("Invalid workspace parameters"))?
+            .insert("branchPrefix".into(), json!(prefix));
+    }
+    Ok(params)
+}
+
 #[derive(Clone)]
 struct Connection {
     store: String,
@@ -126,6 +166,7 @@ pub async fn project_host_call(
     let background = method == "camber/github/worktreeStatuses"
         || (method == "camber/acpNav/list" && !request_keychain_access.unwrap_or(false));
     let connection = project_connection(app, id, background).await?;
+    let params = with_branch_prefix(app, &method, params).await?;
     let list = method == "camber/acpNav/list";
     let request = tokio::time::timeout(
         Duration::from_secs(210),
@@ -471,6 +512,34 @@ fn pin_store(previous: &mut Option<String>, store: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn remote_branches_use_the_desktop_preference_only_when_needed() {
+        for method in [
+            "prepareWorktree",
+            "createWorktree",
+            "renameProject",
+            "importWorkspace",
+            "prepareGitDestination",
+        ] {
+            for prefix in ["andy/", ""] {
+                let result = apply_branch_prefix(
+                    &format!("camber/acpNav/{method}"),
+                    json!({"path":"repo", "branchPrefix":"old/"}),
+                    async { Ok(json!({"prefix":prefix})) },
+                )
+                .await
+                .unwrap();
+                assert_eq!(result, json!({"path":"repo", "branchPrefix":prefix}));
+            }
+        }
+        let unchanged = apply_branch_prefix("camber/acpNav/list", json!({}), async {
+            panic!("unrelated RPC read the local preference")
+        })
+        .await
+        .unwrap();
+        assert_eq!(unchanged, json!({}));
+    }
 
     #[test]
     fn pin_store_and_fence_forgotten_connections() {
