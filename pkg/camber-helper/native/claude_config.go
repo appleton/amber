@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -17,10 +18,10 @@ type claudeInit struct {
 }
 
 type claudeModel struct {
-	Value, DisplayName                 string
-	SupportedEffortLevels              []string
-	SupportsEffort                     *bool
-	SupportsFastMode, SupportsAutoMode bool
+	Value, DisplayName, Description, ResolvedModel string
+	SupportedEffortLevels                          []string
+	SupportsEffort                                 *bool
+	SupportsFastMode, SupportsAutoMode             bool
 }
 
 type claudeConfig struct {
@@ -33,7 +34,7 @@ func newClaudeConfig() claudeConfig {
 	// Older CLI versions may omit model capabilities in initialize.
 	c := claudeConfig{values: map[string]string{"model": "default", "mode": "default", "effort": "default", "fast": "off", "ultracode": "off", "agent": "default"}}
 	for _, id := range []string{"default", "sonnet", "opus", "haiku"} {
-		c.models = append(c.models, claudeModel{Value: id, SupportedEffortLevels: []string{"low", "medium", "high", "xhigh", "max"}})
+		c.models = append(c.models, claudeModel{Value: id, DisplayName: strings.ToUpper(id[:1]) + id[1:], SupportedEffortLevels: []string{"low", "medium", "high", "xhigh", "max"}})
 	}
 	return c
 }
@@ -41,9 +42,13 @@ func newClaudeConfig() claudeConfig {
 func (c *claudeConfig) discover(info claudeInit) {
 	if len(info.Models) > 0 {
 		c.models = info.Models
+		for i, m := range c.models {
+			c.models[i].DisplayName = m.pickerName()
+		}
 		if !slices.ContainsFunc(c.models, func(m claudeModel) bool { return m.Value == "default" }) {
 			def := c.models[0]
 			def.Value, def.DisplayName = "default", "Default"
+			def.Description, def.ResolvedModel = "", ""
 			c.models = append([]claudeModel{def}, c.models...)
 		}
 	}
@@ -59,9 +64,40 @@ func (c *claudeConfig) discover(info claudeInit) {
 	}
 }
 
+var (
+	claudeShortName     = regexp.MustCompile(`(?i)^(?:Claude )?([a-z]+)( \(\d+[mk] context\))?$`)
+	claudeFamilyVersion = regexp.MustCompile(`(?i)\b([a-z]+)[ -](\d{1,2})(?:[.-](\d{1,2}))?\b`)
+)
+
+// Claude returns short labels such as "Opus" even when the resolved model
+// is versioned. Only expand the matching family, keeping custom labels intact.
+func (m claudeModel) pickerName() string {
+	name := strings.TrimSpace(m.DisplayName)
+	if name == "" {
+		return m.Value
+	}
+	short := claudeShortName.FindStringSubmatch(name)
+	if short == nil || m.Value == "default" {
+		return name
+	}
+	for _, source := range []string{m.ResolvedModel, m.Description, m.Value} {
+		match := claudeFamilyVersion.FindStringSubmatch(source)
+		if match == nil || !strings.EqualFold(short[1], match[1]) {
+			continue
+		}
+		version := match[2]
+		if match[3] != "" {
+			version += "." + match[3]
+		}
+		return strings.TrimSuffix(name, short[2]) + " " + version + short[2]
+	}
+	return name
+}
+
 type claudeChoice struct {
-	Value string `json:"value"`
-	Name  string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Value       string `json:"value"`
+	Name        string `json:"name"`
 }
 type claudeOption struct {
 	ID           string         `json:"id"`
@@ -87,18 +123,14 @@ func (c *claudeConfig) options() []claudeOption {
 			case "bypassPermissions":
 				label = "Bypass permissions"
 			}
-			o.Options = append(o.Options, claudeChoice{v, label})
+			o.Options = append(o.Options, claudeChoice{Value: v, Name: label})
 		}
 		options = append(options, o)
 	}
 	add("model", "Model", "model")
 	var current claudeModel
 	for _, m := range c.models {
-		name := m.DisplayName
-		if name == "" {
-			name = m.Value
-		}
-		options[0].Options = append(options[0].Options, claudeChoice{m.Value, name})
+		options[0].Options = append(options[0].Options, claudeChoice{Value: m.Value, Name: m.DisplayName, Description: m.Description})
 		if m.Value == c.values["model"] {
 			current = m
 		}
@@ -141,7 +173,11 @@ func (c *claudeConfig) response(id string) claudeJSON {
 		case "model":
 			var models []claudeJSON
 			for _, m := range o.Options {
-				models = append(models, claudeJSON{"modelId": m.Value, "name": m.Name})
+				model := claudeJSON{"modelId": m.Value, "name": m.Name}
+				if m.Description != "" {
+					model["description"] = m.Description
+				}
+				models = append(models, model)
 			}
 			resp["models"] = claudeJSON{"currentModelId": o.CurrentValue, "availableModels": models}
 		}

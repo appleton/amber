@@ -39,6 +39,15 @@ func TestCodexInitializeProbeAndAuth(t *testing.T) {
 	require.NotEmpty(t, result.ConfigOptions)
 	require.NotNil(t, result.ConfigOptions[0].Select)
 	assert.Equal(t, acpsdk.SessionConfigValueId("b"), result.ConfigOptions[0].Select.CurrentValue)
+	require.NotNil(t, result.ConfigOptions[0].Select.Options.Ungrouped)
+	models := *result.ConfigOptions[0].Select.Options.Ungrouped
+	require.Len(t, models, 2)
+	assert.Equal(t, "a", models[0].Name)
+	assert.Nil(t, models[0].Description)
+	assert.Equal(t, acpsdk.SessionConfigValueId("b"), models[1].Value)
+	assert.Equal(t, "Model B", models[1].Name)
+	require.NotNil(t, models[1].Description)
+	assert.Equal(t, "Everyday tasks", *models[1].Description)
 	id := string(result.SessionId)
 	codexHandle(t, d, ctx, "session/set_config_option", `{"sessionId":"`+id+`","configId":"model","value":"a"}`)
 	_, err := d.Handle(ctx, "session/prompt", json.RawMessage(`{"sessionId":"`+id+`","prompt":[{"type":"text","text":"probe"}]}`))
@@ -360,7 +369,7 @@ func TestCodexFakeCLI(t *testing.T) {
 			}
 			reply(codexObject{"requiresOpenaiAuth": scenario == "logged-out" || account != nil, "account": account})
 		case "model/list":
-			reply(json.RawMessage(`{"data":[{"id":"a","isDefault":true},{"id":"b","model":"actual-b","additionalSpeedTiers":["fast"],"supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"high"}],"defaultReasoningEffort":"low"}]}`))
+			reply(json.RawMessage(`{"data":[{"id":"a","isDefault":true},{"id":"b","model":"actual-b","displayName":"Model B","description":"Everyday tasks","additionalSpeedTiers":["fast"],"supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"high"}],"defaultReasoningEffort":"low"}]}`))
 		case "config/read":
 			reply(json.RawMessage(`{"config":{"model":"b"}}`))
 		case "thread/start", "thread/resume":

@@ -25,17 +25,21 @@ type claudeMessage struct {
 	TotalCost                    *float64 `json:"total_cost_usd"`
 	ModelUsage                   map[string]struct{ ContextWindow int }
 	Message                      claudeChatMessage
-	Event                        struct {
-		Type    string
-		Index   int
-		Message struct {
-			Model string
-			Usage *claudeUsage
-		}
-		Block claudePart `json:"content_block"`
-		Delta claudePart
+	// System notifications such as ui_invalidate use a string here.
+	// Only stream_event carries a content delta.
+	Event json.RawMessage
+}
+
+type claudeStreamEvent struct {
+	Type    string
+	Index   int
+	Message struct {
+		Model string
 		Usage *claudeUsage
 	}
+	Block claudePart `json:"content_block"`
+	Delta claudePart
+	Usage *claudeUsage
 }
 
 type claudeChatMessage struct {
@@ -111,7 +115,10 @@ func (st *claudeStream) handle(m claudeMessage) error {
 func (st *claudeStream) handleMessage(m claudeMessage) error {
 	switch m.Type {
 	case "stream_event":
-		e := m.Event
+		var e claudeStreamEvent
+		if err := json.Unmarshal(m.Event, &e); err != nil {
+			return fmt.Errorf("decode Claude stream event: %w", err)
+		}
 		switch e.Type {
 		case "message_start":
 			st.text.Reset()
