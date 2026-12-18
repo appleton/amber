@@ -142,6 +142,34 @@ function draftFixture() {
   return { api, model, target, deferVerification, submitLocal: vi.fn() };
 }
 
+it.each(["CHAT", "/srv/work"])("sends in the prepared remote tab for %s", async (workspacePath) => {
+  const { api, model, submitLocal } = draftFixture();
+  const id = model.unboundDraftId;
+  const workspace = model.projects
+    .flatMap((p) => p.workspaces)
+    .find((w) => w.host.id === first.id)!;
+  const target =
+    workspacePath === "CHAT"
+      ? { hostId: first.id, chat: true as const }
+      : { hostId: first.id, workspace };
+  model.draftTargets.set(id, target);
+  if (workspacePath !== "CHAT")
+    model.transferProgress.set(id, { stage: "open", output: "Workspace ready" });
+  api.open.mockRejectedValueOnce(new Error("Disconnected"));
+  await expect(model.submitDraft(id, prompt, submitLocal)).rejects.toThrow("Disconnected");
+  expect(model.draftTargets.get(id)).toBe(target);
+  if (workspacePath !== "CHAT")
+    expect(model.transferProgress.get(id)?.output).toBe("Workspace ready");
+  await model.submitDraft(id, prompt, submitLocal);
+  expect(model.transferProgress.has(id)).toBe(false);
+  expect(api.open.mock.calls).toEqual([
+    [first.id, { workspacePath, conversationId: id, firstPrompt: prompt }],
+    [first.id, { workspacePath, conversationId: id, firstPrompt: prompt }],
+  ]);
+  expect(model.draftTargets.has(id)).toBe(false);
+  expect(model.unboundDraftId).not.toBe(id);
+});
+
 it("keeps a failed verification retryable and verifies before transfer and open", async () => {
   const { api, model, target, deferVerification, submitLocal } = draftFixture();
   const failure = {

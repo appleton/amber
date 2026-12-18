@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { createDropdownMenu, melt } from "@melt-ui/svelte";
-  import Icon from "@camber/components/icon";
+  import Icon, { type IconName } from "@camber/components/icon";
   import { appState } from "../../hostAdapter";
   import { supportsNativeMenus } from "../chat/desktopContextMenu";
   import "../chat/desktopEmptyStateControl.css";
@@ -27,6 +27,8 @@
     label: string;
     missingLabel?: string;
     compact?: boolean;
+    /** Run an action even when the user picks the default host. */
+    actionButton?: { icon: IconName; class: string; title: string };
     disabled?: boolean;
     onAddHost: () => void;
     onchange: (id: string) => void;
@@ -45,6 +47,7 @@
     label,
     missingLabel = "Unavailable host",
     compact = false,
+    actionButton,
     disabled = false,
     onAddHost,
     onchange,
@@ -94,7 +97,13 @@
   const {
     elements: { trigger, menu, item },
     states: { open },
-  } = createDropdownMenu({ positioning: { placement: "bottom-start" }, forceVisible: true });
+  } = createDropdownMenu({
+    // Center the first row over the 24px sidebar button (12px + 4px padding + 16px).
+    positioning: untrack(() => actionButton)
+      ? { placement: "bottom", gutter: -32, flip: false, fitViewport: true }
+      : { placement: "bottom-start" },
+    forceVisible: true,
+  });
   let nativeOpen = $state(false);
 
   const ADD_HOST = "action:add-host";
@@ -103,7 +112,10 @@
     $open = false;
     if (disabled) return;
     if (id === ADD_HOST) onAddHost();
-    else if (id !== value && choices.some((choice) => choice.id === id && !choice.unavailable))
+    else if (
+      (actionButton || id !== value) &&
+      choices.some((choice) => choice.id === id && !choice.unavailable)
+    )
       onchange(id);
   }
 
@@ -111,6 +123,13 @@
     if (nativeOpen || disabled) return;
     const button = event.currentTarget as HTMLButtonElement;
     const rect = button.getBoundingClientRect();
+    // Leave the pointer inside the first native row (28pt plus menu insets).
+    const anchor = actionButton
+      ? {
+          x: (event.detail ? event.clientX : rect.left + rect.width / 2) - 24,
+          y: (event.detail ? event.clientY : rect.top + rect.height / 2) - 20,
+        }
+      : { x: rect.left, y: rect.bottom + 4 };
     nativeOpen = true;
     try {
       const rows = await Promise.all(
@@ -133,40 +152,48 @@
         { kind: "separator" },
         { kind: "action", id: ADD_HOST, label: "Add host…", icon: "plus" },
       );
-      const id = await presentNativeMenu(
-        rows,
-        { x: rect.left, y: rect.bottom + 4 },
-        { highlightStyle: "themed" },
-      );
+      const id = await presentNativeMenu(rows, anchor, { highlightStyle: "themed" });
       if (button.isConnected && id !== undefined) choose(id);
     } finally {
       nativeOpen = false;
     }
   }
 
-  const triggerClass = $derived([
-    compact
-      ? "bg-psx-button-secondary-background text-psx-foreground-primary flex max-w-44 items-center gap-1.5 rounded-md px-2 py-1 text-xs"
-      : "desktop-empty-state-control",
-    "min-w-0 cursor-default focus-visible:outline-2 focus-visible:outline-psx-focus",
-  ]);
+  const triggerLabel = $derived(actionButton ? label : `${label}: ${selected.label}`);
+  const triggerClass = $derived(
+    actionButton?.class ?? [
+      compact
+        ? "bg-psx-button-secondary-background text-psx-foreground-primary flex max-w-44 items-center gap-1.5 rounded-md px-2 py-1 text-xs"
+        : "desktop-empty-state-control",
+      "min-w-0 cursor-default focus-visible:outline-2 focus-visible:outline-psx-focus",
+    ],
+  );
 </script>
 
 {#snippet triggerContent()}
-  <HostAppIcon icon={selected.icon} color={selected.color} size={compact ? 14 : 16} />
-  <span class="truncate" class:self-baseline={!compact}>{selected.label}</span>
-  <Icon name="chevron" size={12} class="shrink-0 opacity-60" aria-hidden="true" />
+  {#if actionButton}
+    <Icon name={actionButton.icon} size={14} aria-hidden="true" />
+  {:else}
+    <HostAppIcon icon={selected.icon} color={selected.color} size={compact ? 14 : 16} />
+    <span class="truncate" class:self-baseline={!compact}>{selected.label}</span>
+    <Icon name="chevron" size={12} class="shrink-0 opacity-60" aria-hidden="true" />
+  {/if}
 {/snippet}
 
 <div
-  class={compact ? "min-w-0" : "desktop-empty-state-control-wrap min-w-0 max-w-[200px]"}
+  class={actionButton
+    ? "contents"
+    : compact
+      ? "min-w-0"
+      : "desktop-empty-state-control-wrap min-w-0 max-w-[200px]"}
   data-tauri-drag-region="false"
 >
   {#if native}
     <button
       type="button"
       class={triggerClass}
-      aria-label={`${label}: ${selected.label}`}
+      aria-label={triggerLabel}
+      title={actionButton?.title}
       aria-haspopup="menu"
       aria-expanded={nativeOpen}
       data-tauri-drag-region="false"
@@ -180,7 +207,8 @@
       type="button"
       use:melt={$trigger}
       class={triggerClass}
-      aria-label={`${label}: ${selected.label}`}
+      aria-label={triggerLabel}
+      title={actionButton?.title}
       data-tauri-drag-region="false"
       {disabled}
     >

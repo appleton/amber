@@ -104,6 +104,34 @@ describe("ACP Prompt submission", () => {
     vi.useRealTimers();
   });
 
+  it.each([false, true])(
+    "persists the first input on the owning host (routed=%s)",
+    async (routed) => {
+      render(Prompt, {
+        props: {
+          draftKey: "first-input",
+          onRouteFirstSubmit: routed ? vi.fn() : undefined,
+          persistDraftOnInput: true,
+        },
+      });
+      expect(mocks.chatSession.ensureDraftPersisted).not.toHaveBeenCalled();
+      await fireEvent.input(screen.getByTestId("prompt-input"), { target: { value: "x" } });
+      expect(mocks.chatSession.ensureDraftPersisted).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("does not create a draft on the source host before a transfer", async () => {
+    render(Prompt, {
+      props: {
+        draftKey: "transfer-input",
+        onRouteFirstSubmit: vi.fn(),
+        persistDraftOnInput: false,
+      },
+    });
+    await fireEvent.input(screen.getByTestId("prompt-input"), { target: { value: "x" } });
+    expect(mocks.chatSession.ensureDraftPersisted).not.toHaveBeenCalled();
+  });
+
   it("keeps an idle draft subscribed across a burst of composer edits", async () => {
     const f = ownedSessionFixture();
     try {
@@ -173,6 +201,17 @@ describe("ACP Prompt submission", () => {
     );
     expect(screen.getByTestId("prompt-input")).toHaveValue("");
     expect(mocks.chatSession.send).not.toHaveBeenCalled();
+  });
+
+  it("clears the editor when the host starts the session in the same tab before acknowledging", async () => {
+    const onRouteFirstSubmit = async () => {
+      mocks.chatSession.pendingConversationId = null;
+    };
+    render(Prompt, { props: { draftKey: "conversation-1", onRouteFirstSubmit } });
+    await fireEvent.input(screen.getByTestId("prompt-input"), { target: { value: "Hello" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(screen.getByTestId("prompt-input")).toHaveValue("");
+    expect(mocks.context.reset).toHaveBeenCalledOnce();
   });
 
   it("keeps local config and mode when routing to a workspace on this host", async () => {

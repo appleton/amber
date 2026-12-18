@@ -741,28 +741,97 @@ describe("AcpChatPane", () => {
     api.listAgents.mockResolvedValue({ agents: [{ id: "codex", name: "Codex" }] });
     api.transfer.mockResolvedValue({ workspacePath: "/worktrees/new" });
     const workspace = federation.projects[0].workspaces[0];
-    federation.draftTargets.set(federation.unboundDraftId, { hostId: "other", workspace });
+    const draftId = federation.unboundDraftId;
+    federation.draftTargets.set(draftId, { hostId: workspace.host.id, workspace });
     render(Harness, { props });
-    expect(await screen.findByText("~/projects/Remote project")).toBeVisible();
-    await fireEvent.click(screen.getByRole("button", { name: "Change…" }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Host: / }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Other Mac" }));
+    const listFolders = vi.fn(async (_host: string, root: string) =>
+      root === "/home/a" ? [{ name: "src/", path: "/home/a/src/" }] : [],
+    );
+    listFolders.mockRejectedValueOnce(new Error("Folder does not exist"));
+    federation.api.listFolders = listFolders;
+    federation.catalogs = federation.catalogs.map((catalog) => ({
+      ...catalog,
+      host: { ...catalog.host, icon: catalog.host.id === "other" ? "server" : "laptop" },
+      state: { ...catalog.state!, homeDirectory: "/home/a" },
+    }));
+    const card = await screen.findByRole("group", { name: "Push workspace to Other Mac" });
+    expect(card.querySelector('[data-icon="server"]')).toBeInTheDocument();
+    const link = await screen.findByRole("button", { name: "~/projects/Remote project" });
+    expect(screen.getByTestId("prompt-input")).toHaveAttribute("contenteditable", "false");
+    expect(screen.getByTestId("prompt-interaction-container")).toHaveProperty("inert", true);
+    expect(screen.getByTestId("prompt-interaction-container")).not.toContainElement(link);
+    expect(screen.queryByRole("button", { name: "Change…" })).toBeNull();
+    await fireEvent.click(link);
+    expect(
+      await screen.findByRole("dialog", { name: "Choose location on Other Mac" }),
+    ).toBeVisible();
+    expect(listFolders).toHaveBeenCalledWith("other", "/home/a/projects");
+    expect(await screen.findByText("Folder does not exist")).toBeVisible();
+    await fireEvent.click(screen.getByRole("button", { name: "Parent folder" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "src" }));
+    expect(listFolders).toHaveBeenCalledWith("other", "/home/a/src");
     const input = screen.getByRole("textbox", { name: "Checkout path on Other Mac" });
     expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    expect(input).toHaveValue("~/src/Remote project");
     await fireEvent.input(input, { target: { value: "~/../oops" } });
     expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
     await fireEvent.input(input, { target: { value: "~/src/my-project" } });
     await fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(await screen.findByText("~/src/my-project")).toBeVisible();
-    await fireEvent.click(screen.getByRole("button", { name: "Change…" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await fireEvent.click(await screen.findByRole("button", { name: "~/src/my-project" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Home" }));
     await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     const submit = screen.getByRole("button", { name: "Submit" });
-    await waitFor(() => expect(submit).toBeEnabled());
-    await fireEvent.click(submit);
+    expect(submit).toBeDisabled();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("button", { name: "~/src/my-project" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: /Set up Remote project/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(api.transfer).not.toHaveBeenCalled();
+    api.list.mockResolvedValue({
+      projects: [
+        { ...workspace.project, path: "/src/my-project", workspaceId: "main" },
+        {
+          ...workspace.project,
+          name: "topic",
+          path: "/worktrees/new",
+          workspaceId: "new",
+          isWorktree: true,
+          parentPath: "/src/my-project",
+        },
+      ],
+      conversations: [],
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Push" }));
     await waitFor(() =>
       expect(api.transfer).toHaveBeenCalledWith(
         expect.objectContaining({ checkoutPath: "~/src/my-project", destinationHostId: "other" }),
         expect.any(Function),
+        expect.any(AbortSignal),
       ),
     );
+    await screen.findByText("Workspace ready.");
+    expect(card).toHaveTextContent("Pushed to ~/src/my-project");
+    expect(screen.getByTestId("prompt-interaction-container")).toHaveProperty("inert", false);
+    expect(screen.getByTestId("prompt-input")).toHaveAttribute("contenteditable", "true");
+    expect(screen.queryByRole("button", { name: "Push" })).toBeNull();
+    expect(api.open).not.toHaveBeenCalled();
+    expect(federation.draftTargets.get(draftId)?.workspace?.project.path).toBe("/worktrees/new");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled());
+    await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    await waitFor(() =>
+      expect(api.open).toHaveBeenCalledWith(
+        "other",
+        expect.objectContaining({
+          conversationId: draftId,
+          workspacePath: "/worktrees/new",
+          firstPrompt: expect.objectContaining({ text: "hello" }),
+        }),
+      ),
+    );
+    expect(api.transfer).toHaveBeenCalledOnce();
   });
 
   it("sends Chat on a host without projects and shows the prompt inline during delivery", async () => {
@@ -816,7 +885,7 @@ describe("AcpChatPane", () => {
     expect(agentPicker).toHaveTextContent(/^Drift$/);
     expect(screen.queryByRole("button", { name: /Manage agents on/ })).toBeNull();
     expect(
-      screen.getByRole("button", { name: /Change chat, project, or worktree/ }),
+      screen.getByRole("button", { name: /Change chat, project, or workspace/ }),
     ).toHaveTextContent("Chat");
     expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
     expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveAttribute(
@@ -825,7 +894,7 @@ describe("AcpChatPane", () => {
     );
 
     await fireEvent.click(
-      screen.getByRole("button", { name: /Change chat, project, or worktree/ }),
+      screen.getByRole("button", { name: /Change chat, project, or workspace/ }),
     );
     await fireEvent.click(screen.getByRole("menuitem", { name: "Remote project" }));
     expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
@@ -3032,7 +3101,7 @@ EOF
     });
 
     const projectPicker = screen.getByRole("button", {
-      name: /Change chat, project, or worktree — current: Chat/,
+      name: /Change chat, project, or workspace — current: Chat/,
     });
     await fireEvent.click(projectPicker);
     await fireEvent.click(screen.getByRole("menuitem", { name: /project-a/ }));

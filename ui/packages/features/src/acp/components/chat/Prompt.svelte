@@ -83,6 +83,7 @@
   interface Props extends ComponentProps<typeof Prompt.Root> {
     previewingSubmission?: boolean;
     onRouteFirstSubmit?: (submission: FirstPromptSubmission) => Promise<void | false>;
+    persistDraftOnInput?: boolean;
     fileContextAvailable?: boolean;
     remoteAgent?: { id?: string; name?: string };
     onConfigureAgents?: () => void;
@@ -97,6 +98,7 @@
     promptMenus?: Snippet;
     footerLeading?: Snippet;
     desktopFilePromptChipTarget?: boolean;
+    shortcutsActive?: boolean;
     showConfigControls?: boolean;
     /** Focus the editor once it mounts (e.g. a freshly opened conversation). */
     autofocus?: boolean;
@@ -105,6 +107,7 @@
   let {
     previewingSubmission = false,
     onRouteFirstSubmit,
+    persistDraftOnInput = !onRouteFirstSubmit,
     fileContextAvailable = true,
     remoteAgent,
     onConfigureAgents,
@@ -119,6 +122,7 @@
     promptMenus,
     footerLeading,
     desktopFilePromptChipTarget = true,
+    shortcutsActive = true,
     showConfigControls = true,
     autofocus = false,
     ...rest
@@ -176,7 +180,7 @@
   const isDesktop = $derived($appState.environment.assistantHost === "desktop");
 
   $effect(() => {
-    if (!isTurnActive || !onInterrupt) return;
+    if (!shortcutsActive || !isTurnActive || !onInterrupt) return;
     return keybindings?.register("interrupt", onInterrupt);
   });
 
@@ -322,7 +326,8 @@
           if (key) draftPrompts.delete(key);
           if (pendingDraftSidebarPreview?.conversationId === id) clearDraftSidebarPreview();
           if (id) conversations.setDraftTitle(id, "");
-          if (prompt === editor && key === draftKey && id === chatSession.pendingConversationId) {
+          // The same tab may already have a live session when the host acknowledges the draft.
+          if (prompt === editor && key === draftKey && id === chatSession.conversationId) {
             clearDraftSidebarPreview();
             editor.clear();
             contextRepo.reset();
@@ -682,7 +687,7 @@
 
   function handleDraftPromptChange(value: string): void {
     promptValue = value;
-    if (value && !onRouteFirstSubmit) {
+    if (value && persistDraftOnInput) {
       // Surface a draft in the sidebar as soon as the user starts composing, so
       // it can be left and returned to (no send required).
       chatSession.ensureDraftPersisted();
@@ -822,7 +827,7 @@
         enabled={desktopFilePromptChipTarget && !routing}
       />
       <Prompt.Form.Field.Root>
-        <Prompt.Form.Field.Editor.Root id="prompt-editor">
+        <Prompt.Form.Field.Editor.Root id={shortcutsActive ? "prompt-editor" : undefined}>
           <Prompt.Form.Field.Editor.Suggestion />
           <Prompt.Form.Field.Editor.Placeholder>
             {#if remoteAgent}

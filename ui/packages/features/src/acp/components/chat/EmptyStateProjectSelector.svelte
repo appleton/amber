@@ -39,11 +39,18 @@
     underlineLabel?: boolean;
     /** Larger label sizing for the desktop centered new-conversation empty state. */
     emptyStateDesktop?: boolean;
+    disabled?: boolean;
     /** A federated draft owns its selection and supplies the rows for its destination. */
     picker?: ProjectPicker;
   }
 
-  let { onAddProject, underlineLabel = false, emptyStateDesktop = false, picker }: Props = $props();
+  let {
+    onAddProject,
+    underlineLabel = false,
+    emptyStateDesktop = false,
+    disabled = false,
+    picker,
+  }: Props = $props();
 
   const draft = untrack(() =>
     picker ? undefined : { projects: getACPProjectRepo(), chat: getACPChatSessionScope() },
@@ -83,7 +90,7 @@
   const isChat = $derived(picker?.isChat ?? draft?.chat.isChat ?? false);
   const showChat = $derived(!picker || picker.onSelectChat !== undefined);
   const currentLabel = $derived(isChat ? "Chat" : (currentProject?.label ?? "Select project"));
-  const buttonLabel = $derived(`Change chat, project, or worktree — current: ${currentLabel}`);
+  const buttonLabel = $derived(`Change chat, project, or workspace — current: ${currentLabel}`);
 
   const shouldRender = $derived(
     (isDesktop || isMobile) &&
@@ -120,6 +127,7 @@
   });
 
   async function handleMenuSelect(id: string): Promise<void> {
+    if (disabled) return;
     if (id === ADD_PROJECT) {
       $open = false;
       onAddProject?.();
@@ -253,6 +261,7 @@
     {#if isMobile}
       <button
         type="button"
+        {disabled}
         aria-label={buttonLabel}
         class={triggerButtonClass}
         onpointerdown={(event) => event.preventDefault()}
@@ -262,7 +271,7 @@
       </button>
       {#if sheetOpen}
         <MobileSelectSheet
-          title="Chat, project, or worktree"
+          title="Chat, project, or workspace"
           options={sheetOptions}
           onSelect={handleMenuSelect}
           onClose={() => (sheetOpen = false)}
@@ -272,6 +281,7 @@
       <button
         type="button"
         bind:this={triggerButtonEl}
+        {disabled}
         aria-label={buttonLabel}
         aria-haspopup="menu"
         aria-expanded={nativeMenuOpen}
@@ -289,6 +299,7 @@
       <button
         type="button"
         use:melt={$trigger}
+        {disabled}
         aria-label={buttonLabel}
         class={[
           triggerButtonClass,

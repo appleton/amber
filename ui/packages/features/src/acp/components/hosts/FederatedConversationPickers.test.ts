@@ -129,7 +129,7 @@ function hostPicker() {
 }
 
 function projectPicker() {
-  return screen.getByRole("button", { name: /Change chat, project, or worktree/ });
+  return screen.getByRole("button", { name: /Change chat, project, or workspace/ });
 }
 
 async function chooseHost(label: string) {

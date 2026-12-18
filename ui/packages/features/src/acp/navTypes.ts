@@ -37,6 +37,19 @@ export type ACPConversationSummary = Omit<ACPResolvedSessionInfo, "sessionId"> &
   rootId?: string;
 };
 
+// Older helpers recorded "/" or HOME for both standalone chats and project
+// sessions. A registered checkout at the session cwd disambiguates them.
+export function remoteConversationWorkspace(
+  { workspacePath, cwd }: Pick<ACPConversationSummary, "workspacePath" | "cwd">,
+  projects: readonly ACPNavProject[],
+  home?: string,
+) {
+  if (workspacePath === "/" || (home && workspacePath === home)) {
+    return projects.some((project) => project.path === cwd) ? cwd : ACP_CHAT_WORKSPACE_PATH;
+  }
+  return workspacePath || cwd;
+}
+
 export function isACPChatConversation(
   conversation: Pick<ACPConversationSummary, "workspacePath">,
 ): boolean {

@@ -10,15 +10,12 @@ import { newConversationID, type ACPNavProject, type ACPNavState } from "../../n
 import {
   groupFederatedProjects,
   LOCAL_WORKSPACE_HOST,
+  needsWorkspacePush,
   type FederatedConversationTarget,
   type HostedWorkspace,
   type RemoteWorkspaceCatalog,
 } from "./federatedProjects";
-import {
-  createFirstPromptRouter,
-  type FirstPromptSubmission,
-  type WorkspaceTransferProgress,
-} from "./firstPromptRouter";
+import { createFirstPromptRouter, type FirstPromptSubmission } from "./firstPromptRouter";
 import {
   canLinkClones,
   PROJECT_LINKS_KEY,
@@ -26,6 +23,8 @@ import {
   type ProjectLink,
 } from "./projectLinks";
 import type { RemoteHostsApi, RemoteWorkspacesApi, RemoteWorkspaceState } from "./remoteHosts";
+import { WorkspacePush } from "./WorkspaceCreation.svelte";
+import type { WorkspaceTransferProgress } from "./workspaceProgress";
 
 import { RemoteComposerAgents } from "./RemoteComposerAgents.svelte";
 import { readWorkspaceCache, saveWorkspaceCache } from "./workspaceCatalogCache";
@@ -83,6 +82,90 @@ export class FederatedWorkspaces {
   readonly transferProgress = new SvelteMap<string, WorkspaceTransferProgress>();
   private readonly draftRouters = new Map<string, ReturnType<typeof createFirstPromptRouter>>();
 
+  // The draft survives the move from the source checkout to the new workspace.
+  // Keep the transfer here so navigating away never changes the foreground tab.
+  readonly workspacePushes = new SvelteMap<string, WorkspacePush>();
+
+  async startWorkspacePush(id: string, path: string) {
+    const target = this.draftTargets.get(id);
+    if (
+      !target?.workspace ||
+      !needsWorkspacePush(target) ||
+      this.workspacePushes.has(id) ||
+      this.submittingDrafts.has(id)
+    )
+      return;
+    const { hostId, workspace: source } = target;
+    const { project } = source;
+    const creation = new WorkspacePush(project.nickname || project.name);
+    creation.prepare(
+      project.path,
+      false,
+      source.host.id === LOCAL_WORKSPACE_HOST ? "push" : "betweenHosts",
+    );
+    creation.progress = { ...creation.progress, pushPath: path };
+    this.workspacePushes.set(id, creation);
+    try {
+      if (!this.catalogs.some((c) => c.host.id === hostId && c.online))
+        throw new Error("The selected host is offline.");
+      const current = this.projects
+        .flatMap((group) => group.workspaces)
+        .find(
+          (w) =>
+            w.key === source.key &&
+            w.project.workspaceId === project.workspaceId &&
+            w.project.projectId === project.projectId,
+        );
+      if (
+        !current?.host.online ||
+        current.project.isWorktree ||
+        current.project.busy ||
+        current.project.deleteRequested ||
+        !project.workspaceId
+      )
+        throw new Error("The main checkout is unavailable.");
+      const { workspacePath } = await this.api.transfer(
+        {
+          sourceHostId: source.host.id,
+          sourcePath: project.path,
+          sourceWorkspaceId: project.workspaceId,
+          destinationHostId: hostId,
+          checkoutPath: path,
+          requestId: creation.id,
+        },
+        creation.report,
+        creation.controller.signal,
+      );
+      creation.finishing = true;
+      if (!workspacePath?.trim()) throw new Error("The import returned no workspace path.");
+      creation.report({
+        stage: creation.progress.stage === "setup" ? "setup" : "create",
+        output: "\nRefreshing projects…\n",
+      });
+      await this.refreshCatalog(hostId, { force: true });
+      const workspace = this.projects
+        .flatMap((group) => group.workspaces)
+        .find((w) => w.host.id === hostId && w.project.path === workspacePath);
+      if (!workspace?.host.online) throw new Error("Could not open the imported workspace.");
+      const selected = this.draftTargets.get(id);
+      if (selected?.hostId === hostId && selected.workspace?.key === source.key) {
+        const next = { hostId, workspace };
+        this.draftWorkspaceSelections.set(id, next);
+        this.draftTargets.set(id, next);
+        this.transferProgress.set(id, creation.completedProgress(workspacePath));
+      }
+      this.workspacePushes.delete(id);
+    } catch (cause) {
+      if (creation.cancelling && cause === creation.controller.signal.reason) {
+        this.workspacePushes.delete(id);
+        void this.refreshCatalog(hostId, { force: true });
+        return;
+      }
+      creation.error =
+        "Failed to create workspace: " + extractErrorMessage(cause, "Could not push the project.");
+    }
+  }
+
   async submitDraft(
     id: string,
     submission: FirstPromptSubmission,
@@ -97,7 +180,7 @@ export class FederatedWorkspaces {
     try {
       const route =
         this.draftRouters.get(id) ??
-        createFirstPromptRouter((progress) => {
+        createFirstPromptRouter(id, (progress) => {
           if (progress) this.transferProgress.set(id, progress);
           else this.transferProgress.delete(id);
         });
@@ -108,6 +191,13 @@ export class FederatedWorkspaces {
         }
       });
       this.draftRouters.delete(id);
+      this.transferProgress.delete(id);
+      if (remote && this.draftTargets.get(id) === target) {
+        this.draftTargets.delete(id);
+        this.draftAgentSelections.delete(id);
+        this.draftWorkspaceSelections.delete(id);
+        if (this.unboundDraftId === id) this.unboundDraftId = newConversationID();
+      }
       if (remote) void this.refreshCatalog(target.hostId, { force: true });
     } finally {
       this.submittingDrafts.delete(id);
@@ -199,12 +289,12 @@ export class FederatedWorkspaces {
       if (!this.api.renameProject) throw new Error("This host cannot rename workspaces.");
       await this.api.renameProject(host.id, project.path, change.name.trim());
     } else {
-      if (!current.isWorktree) throw new Error("Only worktrees can be deleted.");
+      if (!current.isWorktree) throw new Error("The main checkout can’t be deleted.");
       await this.withHost(host.id, async (core) => {
         if (core.host.hostId !== host.id) throw new Error("This host is unavailable.");
         const { path } = current;
         const projectRepo = core.acpProjectRepo;
-        if (projectRepo.getWorktreeBusy(path)) throw new Error("This worktree is busy.");
+        if (projectRepo.getWorktreeBusy(path)) throw new Error("This workspace is busy.");
         projectRepo.setWorktreeBusy(path, "tearing_down");
         try {
           await core.acpWorktreeRepo.removeWorktree(path, (kind) =>

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import Tooltip from "../ui/Tooltip.svelte";
+  import { untrack, type Snippet } from "svelte";
   import { getHostScope } from "../../hostScope";
   import { flattenProjectsWithWorktrees } from "../../navTypes";
   import EmptyStateProjectSelector, {
@@ -18,7 +19,7 @@
     federation: FederatedWorkspaces;
     onAddHost: () => void;
     draftId?: string;
-    disabled?: boolean;
+    disabledReason?: string;
     cwd: string;
     isChat: boolean;
     initialTarget?: FederatedConversationTarget;
@@ -32,7 +33,7 @@
   let {
     federation,
     draftId,
-    disabled = false,
+    disabledReason,
     cwd,
     isChat,
     initialTarget,
@@ -45,15 +46,20 @@
   }: Props = $props();
 
   const LOCAL = LOCAL_WORKSPACE_HOST;
+  const disabled = $derived(!!disabledReason);
   const scope = getHostScope();
-  // The parent keys this component by draft ID. A published target can flow back
-  // through initialTarget without replacing the selection mid-interaction.
-  let selection = $state.raw<DraftWorkspaceSelection | undefined>(
-    untrack(() => (draftId && federation.draftWorkspaceSelections.get(draftId)) || initialTarget),
+  // Setup can move a mounted draft to the imported workspace. Follow that
+  // selection without treating every published target as a picker change.
+  let fallback = $state.raw<DraftWorkspaceSelection | undefined>(untrack(() => initialTarget));
+  const selection = $derived(
+    (draftId && federation.draftWorkspaceSelections.get(draftId)) || fallback,
   );
   function select(next: DraftWorkspaceSelection | undefined) {
-    selection = next;
+    fallback = next;
     if (!draftId) return;
+    if (federation.transferProgress.get(draftId)?.stage === "open")
+      federation.transferProgress.delete(draftId);
+    if (federation.workspacePushes.get(draftId)?.error) federation.workspacePushes.delete(draftId);
     if (next) federation.draftWorkspaceSelections.set(draftId, next);
     else federation.draftWorkspaceSelections.delete(draftId);
   }
@@ -213,6 +219,7 @@
   }
 
   function chooseHost(destination: string) {
+    if (disabled) return;
     if (chat) {
       select({ hostId: destination, chat: true });
       return;
@@ -314,29 +321,46 @@
   }
 </script>
 
+{#snippet control(children: Snippet)}
+  {#if disabledReason}
+    <Tooltip class="min-w-0 opacity-50" text={disabledReason} openDelay={300} gutter={6}>
+      <span class="pointer-events-none flex min-w-0">{@render children()}</span>
+    </Tooltip>
+  {:else}
+    {@render children()}
+  {/if}
+{/snippet}
+
 {#if federation.catalogs.length > 0 || hostId !== LOCAL}
   <span class="text-psx-foreground-secondary shrink-0 text-xl leading-tight">on</span>
-  <HostPicker
-    catalogs={federation.catalogs}
-    value={hostId}
-    label="Host"
-    missingLabel={`${selected?.host.id === hostId ? selected.host.name : "Host"} (unavailable)`}
-    {disabled}
-    {onAddHost}
-    onchange={chooseHost}
-  />
+  {#snippet hostPicker()}
+    <HostPicker
+      catalogs={federation.catalogs}
+      value={hostId}
+      label="Host"
+      missingLabel={`${selected?.host.id === hostId ? selected.host.name : "Host"} (unavailable)`}
+      {disabled}
+      {onAddHost}
+      onchange={chooseHost}
+    />
+  {/snippet}
+  {@render control(hostPicker)}
 {/if}
 <span class="text-psx-foreground-secondary shrink-0 text-xl leading-tight">in</span>
-<div class="flex min-w-0" inert={disabled}>
-  <EmptyStateProjectSelector
-    emptyStateDesktop
-    onAddProject={hostId === LOCAL ? onAddProject : undefined}
-    picker={{
-      options: pickerOptions,
-      selected: pickedProject,
-      isChat: chat,
-      onSelectProject: chooseProject,
-      onSelectChat: chooseChat,
-    }}
-  />
-</div>
+{#snippet projectPicker()}
+  <div class="flex min-w-0">
+    <EmptyStateProjectSelector
+      {disabled}
+      emptyStateDesktop
+      onAddProject={hostId === LOCAL ? onAddProject : undefined}
+      picker={{
+        options: pickerOptions,
+        selected: pickedProject,
+        isChat: chat,
+        onSelectProject: chooseProject,
+        onSelectChat: chooseChat,
+      }}
+    />
+  </div>
+{/snippet}
+{@render control(projectPicker)}

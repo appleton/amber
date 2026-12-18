@@ -1,5 +1,6 @@
 import {
   compareWorktreesByDisplayOrder,
+  remoteConversationWorkspace,
   type ACPNavConversation,
   type ACPNavProject,
 } from "../../navTypes";
@@ -58,6 +59,15 @@ export interface FederatedProjectTarget {
   workspace: HostedWorkspace;
 }
 
+export function needsWorkspacePush(target?: FederatedConversationTarget) {
+  return (
+    !!target?.workspace &&
+    target.hostId !== LOCAL_WORKSPACE_HOST &&
+    target.workspace.host.id !== target.hostId &&
+    !target.destinationProjectId
+  );
+}
+
 export interface FederatedProject {
   key: string;
   project: ACPNavProject;
@@ -94,9 +104,13 @@ export function groupFederatedProjects(
     const byWorkspace = new Map<string, ACPNavConversation[]>();
     for (const conversation of conversations) {
       if (conversation.archived || !conversation.active) continue;
-      const list = byWorkspace.get(conversation.workspacePath) ?? [];
+      const path =
+        host.id === LOCAL_WORKSPACE_HOST
+          ? conversation.workspacePath
+          : remoteConversationWorkspace(conversation, projects, host.homeDirectory);
+      const list = byWorkspace.get(path) ?? [];
       list.push(conversation);
-      byWorkspace.set(conversation.workspacePath, list);
+      byWorkspace.set(path, list);
     }
     const ordered = [
       ...projects.filter((project) => !project.isWorktree),

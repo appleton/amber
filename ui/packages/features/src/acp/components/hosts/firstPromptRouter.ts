@@ -2,9 +2,10 @@ import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { newConversationID } from "../../navTypes";
 import { isRecord } from "../../owned/wire";
 import { ACP_CHAT_WORKSPACE_PATH } from "../../workspaceScope";
-import type { FederatedWorkspaces } from "./FederatedWorkspaces.svelte";
 import { checkoutPath } from "./checkoutPath";
 import { LOCAL_WORKSPACE_HOST, type FederatedConversationTarget } from "./federatedProjects";
+import type { FederatedWorkspaces } from "./FederatedWorkspaces.svelte";
+import { updateWorkspaceProgress, type WorkspaceTransferProgress } from "./workspaceProgress";
 
 export interface FirstPromptSubmission {
   text: string;
@@ -49,18 +50,15 @@ export class RejectedFirstPrompt extends Error {
   }
 }
 
-export interface WorkspaceTransferProgress {
-  stage: "check" | "transfer" | "open";
-  direction: "push" | "pull" | "betweenHosts";
-}
-
-type Attempt = { conversationId: string; requestId: string; path?: string; commandId?: string };
+type Attempt = { conversationId?: string; requestId: string; path?: string; commandId?: string };
 
 /** Keep one router per source draft so retries address the same import and helper command. */
 export function createFirstPromptRouter(
+  draftId: string,
   onProgress?: (progress: WorkspaceTransferProgress | null) => void,
 ) {
   const attempts = new Map<string, Attempt>();
+  let draftClaimed = false;
   let sending = false;
   return async (
     target: FederatedConversationTarget,
@@ -87,17 +85,8 @@ export function createFirstPromptRouter(
         : hostId === LOCAL_WORKSPACE_HOST
           ? "pull"
           : "betweenHosts";
-    const report = (stage: WorkspaceTransferProgress["stage"]) =>
-      onProgress?.({ stage, direction });
+    let progress: WorkspaceTransferProgress = { stage: "check", direction };
     try {
-      if (hostId !== LOCAL_WORKSPACE_HOST) {
-        const isOnline = () =>
-          federation.catalogs.some(({ host, online }) => host.id === hostId && online);
-        if (!isOnline()) throw new Error("The selected host is offline.");
-        await federation.api.verifyAgent(hostId, submission.agentServer);
-        if (!isOnline()) throw new Error("The selected host is offline.");
-        afterAgentVerification?.();
-      }
       const path =
         target.workspace && crossHost && !destinationProjectId ? checkoutPath(target) : undefined;
       const key = JSON.stringify([
@@ -108,10 +97,15 @@ export function createFirstPromptRouter(
         path,
         destinationProjectId,
       ]);
-      const attempt = attempts.get(key) ?? {
-        conversationId: newConversationID(),
-        requestId: crypto.randomUUID(),
-      };
+      const attempt: Attempt = attempts.get(key) ?? { requestId: crypto.randomUUID() };
+      if (hostId !== LOCAL_WORKSPACE_HOST) {
+        const isOnline = () =>
+          federation.catalogs.some(({ host, online }) => host.id === hostId && online);
+        if (!isOnline()) throw new Error("The selected host is offline.");
+        await federation.api.verifyAgent(hostId, submission.agentServer);
+        if (!isOnline()) throw new Error("The selected host is offline.");
+        afterAgentVerification?.();
+      }
       attempts.set(key, attempt);
       if (workspace && !attempt.path) {
         const { project, host } = workspace;
@@ -153,7 +147,13 @@ export function createFirstPromptRouter(
               linked.project.deleteRequested)
           )
             throw new Error("The selected checkout is unavailable.");
-          report("check");
+          progress = {
+            stage: "check",
+            direction,
+            hasSetup: !!linked?.project.setupScript?.trim(),
+            output: "Checking main checkout " + project.path + "\n",
+          };
+          onProgress?.(progress);
           const imported = await federation.api.transfer(
             {
               sourceHostId: host.id,
@@ -163,7 +163,10 @@ export function createFirstPromptRouter(
               ...(destinationProjectId ? { destinationProjectId } : { checkoutPath: path }),
               requestId: attempt.requestId,
             },
-            () => report("transfer"),
+            (event) => {
+              progress = updateWorkspaceProgress(progress, event);
+              onProgress?.(progress);
+            },
           );
           if (!imported.workspacePath?.trim())
             throw new Error("The import returned no workspace path.");
@@ -171,8 +174,15 @@ export function createFirstPromptRouter(
           if (linked) federation.linkProjects?.(current, linked);
         }
       }
-      if (crossHost) report("open");
+      if (crossHost) onProgress?.({ ...progress, stage: "open" });
       const workspacePath = attempt.path ?? workspace?.project.path ?? ACP_CHAT_WORKSPACE_PATH;
+      // The remote composer already owns a tab and working directory under the draft ID.
+      // After an ambiguous send, a different destination must get its own command identity.
+      if (!attempt.conversationId) {
+        const useDraft = hostId !== LOCAL_WORKSPACE_HOST && !draftClaimed;
+        attempt.conversationId = useDraft ? draftId : newConversationID();
+        if (useDraft) draftClaimed = true;
+      }
       const firstPrompt = attempt.commandId
         ? { ...submission, commandId: attempt.commandId }
         : submission;

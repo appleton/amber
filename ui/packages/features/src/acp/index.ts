@@ -126,6 +126,7 @@ export type {
   RemoteWorkspacesApi,
   SshHostSuggestion,
 } from "./components/hosts/remoteHosts";
+export { WorkspaceCreation } from "./components/hosts/WorkspaceCreation.svelte";
 export type { WorkspaceProgressEvent } from "./components/hosts/workspaceProgress";
 export { default as IDESideBar } from "./components/IDESideBar.svelte";
 export { default as MobileConversationActions } from "./components/MobileConversationActions.svelte";
@@ -328,6 +329,7 @@ export {
   countAttentionConversations,
   isACPChatConversation,
   newConversationID,
+  remoteConversationWorkspace,
 } from "./navTypes";
 export type {
   ACPConversationSummary,

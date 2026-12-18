@@ -1,5 +1,8 @@
 import { fromPromise, success, waiting, type AsyncState } from "@camber/lib/async-state";
 import { createContext } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
+import type { WorkspaceCreation } from "../components/hosts/WorkspaceCreation.svelte";
+import type { WorkspaceTransferProgress } from "../components/hosts/workspaceProgress";
 import { normalizeACPError, type ACPRequestError } from "../errors";
 import { getHostScope } from "../hostScope";
 import {
@@ -27,6 +30,9 @@ export class ACPProjectRepositoryWriter {
   // unmerged server snapshot so that overlay changes re-merge from a clean
   // baseline rather than re-merging an already-decorated list.
   private serverProjects: ACPNavProject[] = [];
+  readonly workspaceCreations = new SvelteMap<string, WorkspaceCreation>();
+  // Once the workspace is ready, only the draft opened for it should show the log.
+  readonly draftWorkspaceProgress = new SvelteMap<string, WorkspaceTransferProgress>();
   private pendingWorktrees = new Map<string, ACPNavProject>();
   private busyWorktrees = new Map<string, WorktreeBusyKind>();
   private deleteRequested = new Set<string>();
@@ -203,7 +209,12 @@ export class ACPProjectRepositoryWriter {
 
   // Adds a placeholder worktree row that is rendered until the matching
   // server-side row appears. Used between prepareWorktree and createWorktree.
-  addPendingWorktree(worktree: ACPNavProject, kind: WorktreeBusyKind = "creating"): string {
+  addPendingWorktree(
+    worktree: ACPNavProject,
+    kind: WorktreeBusyKind = "creating",
+    creation?: WorkspaceCreation,
+  ): string {
+    if (creation) this.workspaceCreations.set(worktree.path, creation);
     this.pendingWorktrees.set(worktree.path, worktree);
     this.busyWorktrees.set(worktree.path, kind);
     this.reapplyOverlays();
@@ -229,6 +240,7 @@ export class ACPProjectRepositoryWriter {
   }
 
   clearWorktreeBusy(path: string): void {
+    this.workspaceCreations.delete(path);
     this.busyWorktrees.delete(path);
     this.pendingWorktrees.delete(path);
     this.deleteRequested.delete(path);
@@ -262,7 +274,7 @@ export class ACPProjectRepositoryWriter {
     } catch (error) {
       finish();
       this.reapplyOverlays();
-      console.error("Failed to apply worktree rename after creation", error);
+      console.error("Failed to apply workspace rename after creation", error);
       waiter?.reject(error);
     }
   }

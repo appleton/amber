@@ -42,7 +42,7 @@ function setup(sourceHost: string, destination: string, isWorktree = false) {
   };
   const local = vi.fn();
   const progress = vi.fn();
-  const route = createFirstPromptRouter(progress);
+  const route = createFirstPromptRouter("conversation:draft", progress);
   const target = { hostId: destination, workspace: projects[0].workspaces[0] };
   const send = () => route(target, prompt, { projects, catalogs, api }, local);
   return { send, api, local, catalogs, progress };
@@ -51,7 +51,7 @@ function setup(sourceHost: string, destination: string, isWorktree = false) {
 describe("first submission routing", () => {
   it("sends a project-free chat directly to the remote agent and reuses its ID on retry", async () => {
     const { api, catalogs, local, progress } = setup("local", "remote");
-    const route = createFirstPromptRouter(progress);
+    const route = createFirstPromptRouter("conversation:draft", progress);
     const send = () =>
       route({ hostId: "remote", chat: true }, prompt, { api, catalogs, projects: [] }, local);
     api.open.mockRejectedValueOnce(new Error("Disconnected"));
@@ -60,13 +60,32 @@ describe("first submission routing", () => {
     expect(api.verifyAgent).toHaveBeenCalledWith("remote", "codex");
     expect(api.open).toHaveBeenCalledWith("remote", {
       workspacePath: "CHAT",
-      conversationId: expect.stringMatching(/^conversation:/),
+      conversationId: "conversation:draft",
       firstPrompt: prompt,
     });
     expect(api.open.mock.calls[1]).toEqual(api.open.mock.calls[0]);
     expect(local).not.toHaveBeenCalled();
     expect(api.transfer).not.toHaveBeenCalled();
     expect(progress).not.toHaveBeenCalled();
+  });
+
+  it("isolates a different destination after losing a remote acknowledgement", async () => {
+    const { api, catalogs, local } = setup("remote", "remote");
+    const projects = groupFederatedProjects([], catalogs);
+    const route = createFirstPromptRouter("conversation:draft");
+    const federation = { api, catalogs, projects };
+    const chat = { hostId: "remote", chat: true } as const;
+    api.open.mockRejectedValueOnce(new Error("Disconnected"));
+    await expect(route(chat, prompt, federation, local)).rejects.toThrow("Disconnected");
+    await route(
+      { hostId: "remote", workspace: projects[0].workspaces[0] },
+      prompt,
+      federation,
+      local,
+    );
+    expect(api.open.mock.calls[1][1].conversationId).not.toBe("conversation:draft");
+    await route(chat, prompt, federation, local);
+    expect(api.open.mock.calls[2]).toEqual(api.open.mock.calls[0]);
   });
 
   it("links a selected registered clone after a successful transfer", async () => {
@@ -82,7 +101,7 @@ describe("first submission routing", () => {
       destinationProjectId: "existing",
       checkoutPath: dest.path,
     };
-    const route = createFirstPromptRouter();
+    const route = createFirstPromptRouter("conversation:draft");
     api.transfer.mockRejectedValueOnce(new Error("interrupted"));
     await expect(
       route(target, prompt, { api, catalogs, projects, linkProjects }, local),
@@ -100,7 +119,7 @@ describe("first submission routing", () => {
     expect(f.api.open).toHaveBeenCalledWith("remote", {
       workspacePath: "/src",
       firstPrompt: prompt,
-      conversationId: expect.any(String),
+      conversationId: "conversation:draft",
     });
     expect(f.api.transfer).not.toHaveBeenCalled();
     expect(f.api.verifyAgent).toHaveBeenCalledExactlyOnceWith("remote", "codex");
@@ -153,16 +172,26 @@ describe("first submission routing", () => {
     ["remote", "local", "pull"],
   ])("reports the %s to %s transfer until the conversation opens", async (from, to, direction) => {
     const f = setup(from, to);
-    f.api.transfer.mockImplementationOnce(async (_input, onSourceChecked) => {
-      expect(f.progress).toHaveBeenLastCalledWith({ stage: "check", direction });
-      onSourceChecked();
+    f.api.transfer.mockImplementationOnce(async (_input, report) => {
+      expect(f.progress).toHaveBeenLastCalledWith(
+        expect.objectContaining({ stage: "check", direction }),
+      );
+      report({ stage: "transfer", output: "Counting objects: 1" });
       await expect(f.send()).rejects.toThrow("already being sent");
-      expect(f.progress).toHaveBeenLastCalledWith({ stage: "transfer", direction });
+      expect(f.progress).toHaveBeenLastCalledWith(
+        expect.objectContaining({ stage: "transfer", direction, output: "Counting objects: 1" }),
+      );
+      report({ stage: "create", output: "Creating branch test" });
+      expect(f.progress).toHaveBeenLastCalledWith(
+        expect.objectContaining({ stage: "create", output: "Creating branch test" }),
+      );
       return { workspacePath: "/imported" };
     });
     const dispatch = to === "local" ? f.local : f.api.open;
     dispatch.mockImplementationOnce(() => {
-      expect(f.progress).toHaveBeenLastCalledWith({ stage: "open", direction });
+      expect(f.progress).toHaveBeenLastCalledWith(
+        expect.objectContaining({ stage: "open", direction, output: "Creating branch test" }),
+      );
       throw new Error("agent unavailable");
     });
     await expect(f.send()).rejects.toThrow("agent unavailable");
