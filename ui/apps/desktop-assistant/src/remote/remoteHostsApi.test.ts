@@ -134,10 +134,15 @@ describe("host project transfers", () => {
     const expectedCommit = "b".repeat(40);
     const destinationProjectId = "linked-clone";
     const result = { workspacePath: "/worktrees/imported" };
-    const onSourceChecked = vi.fn(() => expect(invoke).toHaveBeenCalledTimes(1));
+    const onProgress = vi.fn();
     vi.mocked(invoke)
       .mockResolvedValueOnce({ projects: [checkout] })
-      .mockResolvedValueOnce(result);
+      .mockImplementationOnce(async (_name, args) => {
+        const { onProgress: channel } = args as { onProgress: Channel<unknown> };
+        channel.onmessage({ stage: "check", output: "Connecting to the destination helper…" });
+        channel.onmessage({ stage: "transfer", output: "Counting objects: 42" });
+        return result;
+      });
     await expect(
       workspaces.transfer(
         {
@@ -148,15 +153,23 @@ describe("host project transfers", () => {
           expectedCommit,
           requestId,
         },
-        onSourceChecked,
+        onProgress,
       ),
     ).resolves.toEqual(result);
-    expect(onSourceChecked).toHaveBeenCalledOnce();
+    expect(onProgress).toHaveBeenCalledTimes(2);
+    const { onProgress: channel } = vi.mocked(invoke).mock.calls[1][1] as {
+      onProgress: Channel<unknown>;
+    };
+    const event = { stage: "transfer", output: "Counting objects: 42" };
+    expect(onProgress).toHaveBeenLastCalledWith(event);
+    channel.onmessage(event);
+    expect(onProgress).toHaveBeenCalledTimes(2);
     expect(vi.mocked(invoke).mock.calls).toEqual([
       ["project_host_call", { hostId: sourceHostId, method: "camber/acpNav/list", params: {} }],
       [
         "transfer_git_workspace",
         {
+          onProgress: expect.any(Channel),
           sourceHostId,
           destinationHostId,
           destinationProjectId,
@@ -167,6 +180,55 @@ describe("host project transfers", () => {
       ],
     ]);
   });
+
+  it("returns immediately on cancellation while waiting for the source host", async () => {
+    const controller = new AbortController();
+    let respond!: (value: unknown) => void;
+    vi.mocked(invoke).mockReturnValueOnce(new Promise((resolve) => (respond = resolve)));
+    const transfer = workspaces.transfer(
+      { sourceHostId: "local", destinationHostId: "remote", sourcePath: checkout.path, requestId },
+      undefined,
+      controller.signal,
+    );
+    controller.abort();
+    await expect(transfer).rejects.toMatchObject({ name: "AbortError" });
+    respond({ projects: [checkout] });
+    await Promise.resolve();
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["early", "active"])(
+    "cancels a single %s native transfer after registration",
+    async (when) => {
+      const controller = new AbortController();
+      vi.mocked(invoke)
+        .mockResolvedValueOnce({ projects: [checkout] })
+        .mockImplementationOnce(async (_name, args) => {
+          const { onProgress } = args as { onProgress: Channel<unknown> };
+          if (when === "early") controller.abort();
+          expect(invoke).toHaveBeenCalledTimes(2);
+          onProgress.onmessage({ stage: "check", output: "Connecting…" });
+          if (when === "active") controller.abort();
+          onProgress.onmessage({ stage: "transfer", output: "Pending…" });
+          return null;
+        })
+        .mockResolvedValueOnce(undefined);
+      await expect(
+        workspaces.transfer(
+          {
+            sourceHostId: "local",
+            destinationHostId: "remote",
+            sourcePath: checkout.path,
+            requestId,
+          },
+          undefined,
+          controller.signal,
+        ),
+      ).rejects.toMatchObject({ name: "AbortError" });
+      expect(invoke).toHaveBeenCalledTimes(3);
+      expect(invoke).toHaveBeenLastCalledWith("cancel_git_workspace_transfer", { requestId });
+    },
+  );
 
   it("sends the destination checkout to the native transfer and lists only folders for browsing", async () => {
     vi.mocked(invoke).mockResolvedValueOnce({

@@ -519,12 +519,13 @@ type ACPNavPrepareGitSourceOutput struct {
 }
 
 type ACPNavPrepareGitDestinationParams struct {
-	BranchPrefix *string `json:"branchPrefix,omitempty"`
-	CheckoutPath string  `json:"checkoutPath,omitempty"`
-	RequestID    string  `json:"requestId"`
-	ProjectID    string  `json:"projectId"`
-	ProjectName  string  `json:"projectName"`
-	Commit       string  `json:"commit"`
+	BranchPrefix   *string `json:"branchPrefix,omitempty"`
+	ReportProgress bool    `json:"reportProgress,omitempty"`
+	CheckoutPath   string  `json:"checkoutPath,omitempty"`
+	RequestID      string  `json:"requestId"`
+	ProjectID      string  `json:"projectId"`
+	ProjectName    string  `json:"projectName"`
+	Commit         string  `json:"commit"`
 }
 
 type ACPNavPrepareGitDestinationOutput struct {

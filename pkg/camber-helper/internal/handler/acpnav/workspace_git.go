@@ -121,7 +121,29 @@ func (s *Store) gitSource(ctx context.Context, p methods.ACPNavPrepareGitSourceP
 	return src, err
 }
 
+type workspaceProgress interface {
+	WriteProgress(stage, output string)
+}
+
+type progressKey struct{}
+
+func reportWorkspaceProgress(ctx context.Context, stage, output string) {
+	if progress, ok := ctx.Value(progressKey{}).(workspaceProgress); ok {
+		progress.WriteProgress(stage, output)
+	}
+}
+
+type gitProgressWriter struct{ workspaceProgress }
+
+func (w gitProgressWriter) Write(data []byte) (int, error) {
+	w.WriteProgress("transfer", string(data))
+	return len(data), nil
+}
+
 func (s *Store) importGit(ctx context.Context, p methods.ACPNavPrepareGitDestinationParams, stream io.ReadWriter) (methods.ACPNavProject, error) {
+	if progress, ok := stream.(workspaceProgress); ok && p.ReportProgress {
+		ctx = context.WithValue(ctx, progressKey{}, progress)
+	}
 	params := methods.ACPNavImportWorkspaceParams{BranchPrefix: p.BranchPrefix, CheckoutPath: p.CheckoutPath, RequestID: p.RequestID, ProjectID: p.ProjectID, ProjectName: p.ProjectName, Commit: p.Commit}
 	return s.importWorkspace(ctx, params, 0, func(ctx context.Context, repo string) error { return fetchGit(ctx, repo, p.Commit, stream) })
 }
@@ -297,8 +319,11 @@ func runGitFetch(ctx context.Context, view, objects, commit string, stream io.Re
 	// Git's built-in remote-fd connects only the two inherited pipe ends.
 	cmd := viewCommand(ctx, view, objects,
 		"-c", "protocol.version=0", "-c", "fetch.fsckObjects=true", "-c", "fetch.unpackLimit=1",
-		"fetch", "--no-auto-maintenance", "--no-tags", "--no-recurse-submodules",
+		"fetch", "--progress", "--no-auto-maintenance", "--no-tags", "--no-recurse-submodules",
 		"fd::3,4", commit+":refs/heads/received")
+	if progress, ok := ctx.Value(progressKey{}).(workspaceProgress); ok {
+		cmd.Stderr = gitProgressWriter{progress}
+	}
 	cmd.ExtraFiles = []*os.File{fromPeer, toPeer}
 	if err = cmd.Start(); err != nil {
 		return err

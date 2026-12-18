@@ -3,6 +3,7 @@ package workspacegit
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,35 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestStreamProgressAfterGitEOF(t *testing.T) {
+	output := strings.Repeat("progress…\x1b[0m\r", 4000)
+	token, port, err := Prepare(func(_ context.Context, wire io.ReadWriter) (any, error) {
+		s := wire.(*stream)
+		if err := s.CloseWrite(); err != nil {
+			return nil, err
+		}
+		s.WriteProgress("setup", output)
+		return "done", nil
+	})
+	require.NoError(t, err)
+	socket := dialStream(t, loopbackURL(port), token)
+	readStreamEOF(t, socket)
+	var got strings.Builder
+	for got.Len() < len(output) {
+		kind, data := readStreamMessage(t, socket)
+		require.Equal(t, websocket.TextMessage, kind)
+		require.LessOrEqual(t, len(data), maxMessageBytes)
+		var update struct{ Stage, Output string }
+		require.NoError(t, json.Unmarshal(data, &update))
+		require.Equal(t, "setup", update.Stage)
+		require.NotEmpty(t, update.Output)
+		got.WriteString(update.Output)
+	}
+	assert.Equal(t, output, got.String())
+	_, status := readStreamMessage(t, socket)
+	assert.JSONEq(t, `{"result":"done"}`, string(status))
+}
 
 func TestStreamHalfCloseAndResult(t *testing.T) {
 	payload := bytes.Repeat([]byte{0, 127, 255}, maxMessageBytes)

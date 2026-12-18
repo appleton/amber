@@ -635,6 +635,7 @@ WHERE imports.request_id = ?
 			}
 		}
 
+		reportWorkspaceProgress(ctx, "create", "Using checkout "+repo+"\n")
 		// Keep path and branch components independent of remote display names.
 		dir, err := worktreeStorageDir(repo)
 		if err != nil {
@@ -658,6 +659,7 @@ WHERE imports.request_id = ?
 		}
 		name := plan.Name
 		path := filepath.Join(dir, name)
+		reportWorkspaceProgress(ctx, "create", fmt.Sprintf("Creating branch %s at %.12s\nChecking out %s\n", plan.Branch, p.Commit, path))
 		if err = s.transferWorktree(ctx, repo, path, plan.Branch, p.Commit, checkoutCap); err != nil {
 			return out, err
 		}
@@ -722,7 +724,12 @@ WHERE imports.request_id = ?
 
 	// The receipt owns this attempt. Run outside the transfer lock so other
 	// workspace operations can continue while setup runs.
-	setupErr := remoteterminal.RunWorktreeScript(ctx, project.Path, setupScript)
+	var output func(string)
+	if progress, ok := ctx.Value(progressKey{}).(workspaceProgress); ok {
+		progress.WriteProgress("setup", "Running setup in "+project.Path+"\n")
+		output = func(data string) { progress.WriteProgress("setup", data) }
+	}
+	setupErr := remoteterminal.RunWorktreeScriptWithOutput(ctx, project.Path, setupScript, output)
 	if errors.Is(setupErr, context.Canceled) || errors.Is(setupErr, context.DeadlineExceeded) {
 		return project, pkgerrors.Wrapf(setupErr, "destination setup was interrupted. Inspect the preserved workspace and finish setup manually at %s", project.Path)
 	}
@@ -787,12 +794,14 @@ func (s *Store) createTransferRoot(ctx context.Context, repo, commit, requestID 
 	if _, err := s.runGit(ctx, env, "init", "--quiet", "--initial-branch=main", "--object-format="+format, tmp); err != nil {
 		return err
 	}
+	reportWorkspaceProgress(ctx, "transfer", fmt.Sprintf("Fetching %.12s into %s\n", commit, repo))
 	if err := receive(ctx, tmp); err != nil {
 		return err
 	}
 	if _, err := s.runGit(ctx, env, "-C", tmp, "update-ref", "HEAD", commit); err != nil {
 		return err
 	}
+	reportWorkspaceProgress(ctx, "transfer", "\nChecking out "+repo+"\n")
 	if err := s.populateTransferCheckout(ctx, tmp, checkoutCap); err != nil {
 		return err
 	}

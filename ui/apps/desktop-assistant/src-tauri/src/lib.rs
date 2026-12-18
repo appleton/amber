@@ -166,6 +166,7 @@ pub fn run() {
         .manage(main_events::MainEvents::default())
         .manage(remote::State::default())
         .manage(remote::ssh_setup::SetupState::default())
+        .manage(remote::git_transfer::ActiveTransfers::default())
         .manage(helper::HelperState::default())
         .manage(control::ControlState::default())
         .manage(terminal::TerminalState::default())
@@ -196,6 +197,7 @@ pub fn run() {
                 remote::close_remote_session,
                 remote::project::project_host_call,
                 remote::git_transfer::transfer_git_workspace,
+                remote::git_transfer::cancel_git_workspace_transfer,
                 remote::remove_remote_server,
                 remote::update_remote_server,
                 desktop_notification::cancel_clickable_notification,

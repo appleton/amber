@@ -463,6 +463,26 @@ describe("ACPWorktreeRepositoryWriter", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("streams setup to workspace progress without opening a second panel", async () => {
+    const onProgress = vi.fn();
+    const runCommandAndWait = vi.fn(async (_path, _command, _signal, options) => {
+      options.onOutput("Installing dependencies");
+      return 0;
+    });
+    const runner = createAssistantTerminalCommandRunner(
+      { runCommandAndWait } as unknown as AssistantTerminalRepository,
+      undefined,
+      { setupInVisibleTerminal: true },
+    );
+    await runner.runSetup("/repo/topic", "setup", undefined, { onProgress });
+    expect(onProgress).toHaveBeenCalledWith({ stage: "setup", output: "Installing dependencies" });
+    expect(runCommandAndWait.mock.calls[0][3].visible).toBeUndefined();
+    runCommandAndWait.mockResolvedValueOnce(3);
+    await expect(
+      runner.runSetup("/repo/topic", "setup", undefined, { onProgress }),
+    ).rejects.toThrow("exited with code 3");
+  });
+
   it("runs setup scripts in a visible interactive terminal when configured", async () => {
     const assistantTerminals = {
       createTab: vi.fn().mockResolvedValue(undefined),

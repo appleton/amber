@@ -1,4 +1,5 @@
 import { createContext } from "svelte";
+import type { WorkspaceProgressEvent } from "../components/hosts/workspaceProgress";
 import { getHostScope, type HostScope } from "../hostScope";
 import type { ACPNavProject, WorktreeBusyKind } from "../navTypes";
 import type {
@@ -6,6 +7,11 @@ import type {
   AssistantTerminalRepository,
 } from "./AssistantTerminalRepository.svelte";
 import type { AcpSetupScriptOutputRepository } from "./SetupScriptOutputRepository.svelte";
+
+interface WorkspaceRunOptions {
+  terminalLayoutKey?: string | null;
+  onProgress?: (event: WorkspaceProgressEvent) => void;
+}
 
 export interface ACPWorktreeCommandRunner {
   createTab(path: string, command: string): Promise<void>;
@@ -15,7 +21,7 @@ export interface ACPWorktreeCommandRunner {
     path: string,
     command: string,
     signal?: AbortSignal,
-    options?: { terminalLayoutKey?: string | null },
+    options?: WorkspaceRunOptions,
   ): Promise<void>;
   runTeardown(path: string, command: string, signal?: AbortSignal): Promise<void>;
 }
@@ -48,6 +54,21 @@ export function createAssistantTerminalCommandRunner(
       await assistantTerminals.closeWorktree(path);
     },
     runSetup: async (path, command, signal, runOptions) => {
+      // The creation page owns the live log. Avoid opening a second terminal panel.
+      if (runOptions?.onProgress) {
+        const report = runOptions.onProgress;
+        const code = await assistantTerminals.runCommandAndWait(path, command, signal, {
+          onOutput: (output) => report({ stage: "setup", output }),
+        });
+        if (!signal?.aborted && code !== 0) {
+          throw new Error(
+            code === undefined
+              ? "Setup script did not start."
+              : "Setup script exited with code " + code + ".",
+          );
+        }
+        return;
+      }
       // Federated worktree actions can run in a host runtime with no terminal pane.
       const setupInVisibleTerminal = hostId === "local" && options.setupInVisibleTerminal === true;
       setupScriptOutputs?.start(path, command, {
@@ -109,7 +130,7 @@ export interface ACPWorktreeRepository {
     prepared: ACPNavProject,
     onStatus?: WorktreeStatusCallback,
     deleteSignal?: AbortSignal,
-    options?: { terminalLayoutKey?: string | null },
+    options?: WorkspaceRunOptions,
   ): Promise<ACPNavProject | undefined>;
   closeProject(path: string): Promise<void>;
   discardPreparedWorktree(path: string): Promise<void>;
@@ -122,7 +143,7 @@ export class ACPWorktreeRepositoryWriter implements ACPWorktreeRepository {
     private readonly host: HostScope = getHostScope(),
   ) {
     if (!commandRunner && host.hostId !== "local") {
-      throw new Error("Remote worktree repositories require a host command runner.");
+      throw new Error("Remote workspace repositories require a host command runner.");
     }
   }
 
@@ -139,10 +160,14 @@ export class ACPWorktreeRepositoryWriter implements ACPWorktreeRepository {
     prepared: ACPNavProject,
     onStatus?: WorktreeStatusCallback,
     deleteSignal?: AbortSignal,
-    options?: { terminalLayoutKey?: string | null },
+    options?: WorkspaceRunOptions,
   ): Promise<ACPNavProject | undefined> {
     if (deleteSignal?.aborted) return undefined;
 
+    options?.onProgress?.({
+      stage: "create",
+      output: "Creating workspace " + prepared.name + "\nChecking out " + prepared.path + "\n",
+    });
     const created = await this.api.camberAcpNavCreateWorktree({
       projectPath,
       worktreeName: prepared.name,
@@ -160,11 +185,9 @@ export class ACPWorktreeRepositoryWriter implements ACPWorktreeRepository {
 
     if (created && setupScript) {
       onStatus?.("running_setup");
-      const setupOptions = options?.terminalLayoutKey
-        ? { terminalLayoutKey: options.terminalLayoutKey }
-        : undefined;
-      if (setupOptions) {
-        await this.commandRunner?.runSetup(created.path, setupScript, deleteSignal, setupOptions);
+      options?.onProgress?.({ stage: "setup", output: "Running setup in " + created.path + "\n" });
+      if (options) {
+        await this.commandRunner?.runSetup(created.path, setupScript, deleteSignal, options);
       } else {
         await this.commandRunner?.runSetup(created.path, setupScript, deleteSignal);
       }

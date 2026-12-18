@@ -13,6 +13,10 @@ import (
 // RunWorktreeScript uses the same login shell, environment, PTY, bounded
 // output and process cleanup as the helper's existing worktree terminal path.
 func RunWorktreeScript(ctx context.Context, path, script string) error {
+	return RunWorktreeScriptWithOutput(ctx, path, script, nil)
+}
+
+func RunWorktreeScriptWithOutput(ctx context.Context, path, script string, output func(string)) error {
 	if strings.TrimSpace(script) == "" {
 		return nil
 	}
@@ -29,11 +33,19 @@ func RunWorktreeScript(ctx context.Context, path, script string) error {
 	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
+	var seq int64
 	for {
-		result := manager.Attach("control", []methods.RemoteTerminalAttachSession{{TerminalID: tab.ID}})
+		result := manager.Attach("control", []methods.RemoteTerminalAttachSession{{TerminalID: tab.ID, SinceSeq: seq}})
+		if output != nil && len(result) > 0 && result[0].Data != "" {
+			output(result[0].Data)
+			seq = result[0].Seq
+		}
 		if len(result) > 0 && result[0].ExitCode != nil {
 			if *result[0].ExitCode != 0 {
-				return pkgerrors.Errorf("worktree script failed in %s (exit %d): %s", path, *result[0].ExitCode, strings.TrimSpace(result[0].Data))
+				if output != nil {
+					return pkgerrors.Errorf("workspace script failed in %s (exit %d)", path, *result[0].ExitCode)
+				}
+				return pkgerrors.Errorf("workspace script failed in %s (exit %d): %s", path, *result[0].ExitCode, strings.TrimSpace(result[0].Data))
 			}
 			return nil
 		}

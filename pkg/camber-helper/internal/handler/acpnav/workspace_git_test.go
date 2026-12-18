@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/iotest"
@@ -23,6 +24,15 @@ type gitTestStream struct {
 }
 
 func (s gitTestStream) CloseWrite() error { return s.Close() }
+
+type reportingGitStream struct {
+	gitTestStream
+	progress *strings.Builder
+}
+
+func (s reportingGitStream) WriteProgress(stage, output string) {
+	s.progress.WriteString(stage + ": " + output)
+}
 
 func TestNativeGitTransfer(t *testing.T) {
 	isolationEnv(t)
@@ -50,6 +60,7 @@ func TestNativeGitTransfer(t *testing.T) {
 	src, err := source.gitSource(ctx, params)
 	require.NoError(t, err)
 	commit(root) // The live branch can advance after Prepare.
+	var progress strings.Builder
 	prefix := "andy/"
 	transfer := func(src gitSource, dst *Store, id string) (methods.ACPNavProject, int64) {
 		t.Helper()
@@ -66,7 +77,7 @@ func TestNativeGitTransfer(t *testing.T) {
 			toDst.CloseWithError(err)
 			sourceDone <- err
 		}()
-		out, err := dst.importGit(ctx, methods.ACPNavPrepareGitDestinationParams{BranchPrefix: &prefix, CheckoutPath: "~/code/my-project", RequestID: id, ProjectID: src.metadata.ProjectID, ProjectName: src.metadata.ProjectName, Commit: src.metadata.Commit}, gitTestStream{io.TeeReader(fromSrc, &total), toSrc})
+		out, err := dst.importGit(ctx, methods.ACPNavPrepareGitDestinationParams{BranchPrefix: &prefix, ReportProgress: true, CheckoutPath: "~/code/my-project", RequestID: id, ProjectID: src.metadata.ProjectID, ProjectName: src.metadata.ProjectName, Commit: src.metadata.Commit}, reportingGitStream{gitTestStream{io.TeeReader(fromSrc, &total), toSrc}, &progress})
 		toSrc.CloseWithError(err)
 		fromSrc.Close()
 		require.NoError(t, err)
@@ -90,6 +101,9 @@ func TestNativeGitTransfer(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "amber/", saved)
 	require.Greater(t, n, int64(len(payload)))
+	assert.Contains(t, progress.String(), "Counting objects:")
+	assert.Contains(t, progress.String(), "Receiving objects:")
+	assert.Contains(t, progress.String(), "create: Creating branch")
 	require.NotNil(t, imported.ParentPath)
 	assert.Equal(t, filepath.Join(os.Getenv("HOME"), "code", "my-project"), *imported.ParentPath)
 	assert.Equal(t, filepath.Join(os.Getenv("HOME"), ".amber", "worktrees", "my-project", imported.Name), imported.Path)
@@ -121,9 +135,14 @@ func TestNativeGitTransfer(t *testing.T) {
 	git(destRoot, "config", "url.file:///nonexistent.insteadOf", "fd::")
 	next, err := source.gitSource(ctx, params)
 	require.NoError(t, err)
+	_, err = dest.SetProjectSettings(ctx, methods.ACPNavSetProjectSettingsParams{Path: destRoot, SetupScript: "echo amber-progress-test"})
+	require.NoError(t, err)
+	progress.Reset()
 	prefix = "updated/"
 	second, n := transfer(next, dest, params.RequestID)
 	assert.Equal(t, "updated/"+second.Name, currentBranch(t, second.Path))
+	assert.Contains(t, progress.String(), "setup: Running setup")
+	assert.Contains(t, progress.String(), "amber-progress-test")
 	assert.Less(t, n, int64(32<<10), "should negotiate away the original pack")
 	assert.Equal(t, next.metadata.Commit, gitOutput(t, second.Path, "rev-parse", "HEAD"))
 	assert.Equal(t, first, gitOutput(t, destRoot, "rev-parse", "HEAD"))

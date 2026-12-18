@@ -7,15 +7,17 @@ use futures_util::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
+    future::Future,
     sync::{
         atomic::{AtomicBool, Ordering},
         Mutex,
     },
     time::Duration,
 };
-use tauri::{AppHandle, Manager, Webview};
+use tauri::{ipc::Channel, AppHandle, Manager, Webview};
 use tokio::{
-    sync::{mpsc, Mutex as AsyncMutex},
+    sync::{mpsc, watch, Mutex as AsyncMutex},
     time::{sleep_until, timeout, Instant},
 };
 use tokio_tungstenite::tungstenite::Message;
@@ -46,6 +48,24 @@ struct Source {
     commit: String,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Stage {
+    Check,
+    Transfer,
+    Create,
+    Setup,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TransferProgress {
+    stage: Stage,
+    output: String,
+}
+
+type Report<'a> = &'a (dyn Fn(TransferProgress) + Sync);
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferResult {
@@ -56,9 +76,62 @@ pub(crate) fn is_prepare_method(method: &str) -> bool {
     matches!(method, PREPARE_SOURCE | PREPARE_DESTINATION)
 }
 
+#[derive(Default)]
+pub(crate) struct ActiveTransfers(Mutex<HashMap<String, watch::Sender<()>>>);
+
+impl ActiveTransfers {
+    async fn run(
+        &self,
+        id: &str,
+        transfer: impl Future<Output = Result<TransferResult, Error>>,
+    ) -> Result<Option<TransferResult>, Error> {
+        let (stop, mut cancelled) = watch::channel(());
+        {
+            let mut active = self.0.lock().unwrap();
+            if active.contains_key(id) {
+                return Err(Error::transport(
+                    "This workspace transfer is already running.",
+                ));
+            }
+            active.insert(id.to_owned(), stop);
+        }
+        // Dropping the relay closes both sockets. The helpers monitor them
+        // even after Git EOF, while checking out the workspace or running setup.
+        let result = tokio::select! {
+            biased;
+            result = transfer => result.map(Some),
+            _ = cancelled.changed() => Ok(None),
+        };
+        self.0.lock().unwrap().remove(id);
+        result
+    }
+
+    fn cancel(&self, id: &str) {
+        if let Some(stop) = self.0.lock().unwrap().get(id) {
+            let _ = stop.send(());
+        }
+    }
+}
+
 #[tauri::command]
-pub async fn transfer_git_workspace(
+pub(crate) fn cancel_git_workspace_transfer(
     window: Webview,
+    transfers: tauri::State<'_, ActiveTransfers>,
+    request_id: String,
+) -> Result<(), Error> {
+    if window.label() != "main" {
+        return Err(Error::transport(
+            "Git workspace transfer requires the local main window",
+        ));
+    }
+    transfers.cancel(&request_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn transfer_git_workspace(
+    window: Webview,
+    transfers: tauri::State<'_, ActiveTransfers>,
     source_host_id: String,
     destination_host_id: String,
     source_workspace_id: String,
@@ -66,62 +139,87 @@ pub async fn transfer_git_workspace(
     checkout_path: Option<String>,
     expected_commit: Option<String>,
     request_id: String,
-) -> Result<TransferResult, Error> {
+    on_progress: Channel<TransferProgress>,
+) -> Result<Option<TransferResult>, Error> {
     if window.label() != "main" {
         return Err(Error::transport(
             "Git workspace transfer requires the local main window",
         ));
     }
-    let app = window.app_handle();
-    let ((source, source_rpc), (destination, destination_rpc)) = tokio::try_join!(
-        Host::connect(app, &source_host_id),
-        Host::connect(app, &destination_host_id),
-    )?;
+    let transfer = async {
+        // First event acknowledges registration so an early Cancel cannot be lost.
+        let report = |event| {
+            let _ = on_progress.send(event);
+        };
+        report(TransferProgress {
+            stage: Stage::Check,
+            output: "Connecting to the destination helper…\n".into(),
+        });
+        let app = window.app_handle();
+        let ((source, source_rpc), (destination, destination_rpc)) = tokio::try_join!(
+            Host::connect(app, &source_host_id),
+            Host::connect(app, &destination_host_id),
+        )?;
 
-    let mut params = json!({"workspaceId": source_workspace_id, "requestId": request_id});
-    if let Some(commit) = expected_commit {
-        params["expectedCommit"] = json!(commit);
-    }
-    let source_info: Source = source
-        .prepare(app, source_rpc, Peer::Source, PREPARE_SOURCE, params)
-        .await?;
-    let destination_stream: Stream = destination
-        .prepare(
-            app,
-            destination_rpc,
-            Peer::Destination,
-            PREPARE_DESTINATION,
-            json!({
-                "requestId": request_id,
-                "projectId": destination_project_id.unwrap_or(source_info.project_id),
-                "projectName": source_info.project_name,
-                "checkoutPath": checkout_path,
-                "commit": source_info.commit,
-            }),
+        let mut params = json!({"workspaceId": source_workspace_id, "requestId": request_id});
+        if let Some(commit) = expected_commit {
+            params["expectedCommit"] = json!(commit);
+        }
+        let source_info: Source = source
+            .prepare(app, source_rpc, Peer::Source, PREPARE_SOURCE, params)
+            .await?;
+        report(TransferProgress {
+            stage: Stage::Check,
+            output: format!(
+                "Source commit {:.12}\nPreparing destination…\n",
+                source_info.commit
+            ),
+        });
+        let destination_stream: Stream = destination
+            .prepare(
+                app,
+                destination_rpc,
+                Peer::Destination,
+                PREPARE_DESTINATION,
+                json!({
+                    "requestId": request_id,
+                    "projectId": destination_project_id.unwrap_or(source_info.project_id),
+                    "projectName": source_info.project_name,
+                    "checkoutPath": checkout_path,
+                    "reportProgress": true,
+                    "commit": source_info.commit,
+                }),
+            )
+            .await?;
+
+        if checkout_path.is_some() && !destination_stream.supports_checkout_path {
+            return Err(Error::transport(
+                "Update Amber or the helper on the destination host to choose where projects are saved.",
+            ));
+        }
+        let (source_socket, destination_socket) = tokio::try_join!(
+            source.stream(app, Peer::Source, &source_info.stream),
+            destination.stream(app, Peer::Destination, &destination_stream),
+        )?;
+        // Keep both host sessions (including their SSH leases) alive for the relay.
+        report(TransferProgress {
+            stage: Stage::Transfer,
+            output: format!("Negotiating Git objects for {:.12}…\n", source_info.commit),
+        });
+        let result = relay(
+            source_socket,
+            destination_socket,
+            [
+                &source_info.stream.stream_token,
+                &destination_stream.stream_token,
+            ],
+            &report,
         )
-        .await?;
-
-    if checkout_path.is_some() && !destination_stream.supports_checkout_path {
-        return Err(Error::transport(
-            "Update Amber or the helper on the destination host to choose where projects are saved.",
-        ));
-    }
-    let (source_socket, destination_socket) = tokio::try_join!(
-        source.stream(app, Peer::Source, &source_info.stream),
-        destination.stream(app, Peer::Destination, &destination_stream),
-    )?;
-    // Keep both host sessions (including their SSH leases) alive for the relay.
-    let result = relay(
-        source_socket,
-        destination_socket,
-        [
-            &source_info.stream.stream_token,
-            &destination_stream.stream_token,
-        ],
-    )
-    .await;
-    drop((source, destination));
-    result
+        .await;
+        drop((source, destination));
+        result
+    };
+    transfers.run(&request_id, transfer).await
 }
 
 enum Host {
@@ -272,6 +370,7 @@ async fn relay(
     source: client::GitConnection,
     destination: client::GitConnection,
     secrets: [&str; 2],
+    report: Report<'_>,
 ) -> Result<TransferResult, Error> {
     let (source_writer, source_reader) = source.socket.split();
     let (destination_writer, destination_reader) = destination.socket.split();
@@ -286,7 +385,8 @@ async fn relay(
                 &source_writer,
                 &destination_writer,
                 &progress,
-                secrets
+                secrets,
+                report
             ),
             forward(
                 Peer::Destination,
@@ -294,7 +394,8 @@ async fn relay(
                 &destination_writer,
                 &source_writer,
                 &progress,
-                secrets
+                secrets,
+                report
             ),
         )?;
         let workspace_path = destination_path
@@ -315,6 +416,7 @@ async fn forward(
     other: &Writer,
     progress: &Mutex<Instant>,
     secrets: [&str; 2],
+    report: Report<'_>,
 ) -> Result<Option<String>, Error> {
     let mut eof = false;
     while let Some(message) = reader.next().await {
@@ -341,6 +443,18 @@ async fn forward(
                 }
             }
             Message::Text(status) => {
+                // Destination progress can arrive after Git EOF during checkout and setup.
+                // Never forward terminal output into the source's Git stream.
+                if let Peer::Destination = peer {
+                    if let Ok(mut event) = serde_json::from_str::<TransferProgress>(&status) {
+                        for secret in secrets.into_iter().filter(|secret| !secret.is_empty()) {
+                            event.output = event.output.replace(secret, "[redacted]");
+                        }
+                        report(event);
+                        *progress.lock().unwrap() = Instant::now();
+                        continue;
+                    }
+                }
                 let result = peer.status(&status, secrets)?;
                 if !eof {
                     return Err(peer.error("completed before sending end of stream"));
@@ -437,6 +551,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancellation_closes_only_the_requested_transfer() {
+        let transfers = ActiveTransfers::default();
+        let (source, mut sender) = pair(SOURCE_TOKEN).await;
+        let (destination, mut receiver) = pair(DESTINATION_TOKEN).await;
+        let git = async {
+            binary(&mut sender, vec![1]).await;
+            assert_eq!(receive(&mut receiver).await, Message::binary(vec![1]));
+            transfers.cancel("another");
+            binary(&mut sender, vec![2]).await;
+            assert_eq!(receive(&mut receiver).await, Message::binary(vec![2]));
+            transfers.cancel("push");
+            assert_closed(&mut sender).await;
+            assert_closed(&mut receiver).await;
+        };
+        let (result, _) = timeout(TEST_TIMEOUT, async {
+            tokio::join!(
+                transfers.run(
+                    "push",
+                    relay(
+                        source,
+                        destination,
+                        [SOURCE_TOKEN, DESTINATION_TOKEN],
+                        &|_| {}
+                    )
+                ),
+                git
+            )
+        })
+        .await
+        .unwrap();
+        assert!(matches!(result, Ok(None)));
+        assert!(transfers.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn native_prepare_reports_an_actionable_error_from_an_old_helper() {
         let (socket, mut server) = socket_pair(SOURCE_TOKEN).await;
         let params =
@@ -515,8 +664,18 @@ mod tests {
                 receive(&mut destination_server).await,
                 Message::Pong(b"destination".as_slice().into())
             );
+            status(
+                &mut destination_server,
+                json!({"stage": "transfer", "output":"Counting objects"}),
+            )
+            .await;
             binary(&mut destination_server, b"want".to_vec()).await;
             binary(&mut destination_server, vec![]).await;
+            status(
+                &mut destination_server,
+                json!({"stage": "create", "output":DESTINATION_TOKEN}),
+            )
+            .await;
             status(
                 &mut destination_server,
                 json!({"result": {"path": "/worktrees/import"}}),
@@ -524,9 +683,16 @@ mod tests {
             .await;
             assert_closed(&mut destination_server).await;
         };
+        let output = Mutex::new(Vec::new());
+        let report = |event: TransferProgress| output.lock().unwrap().push(event.output);
         let (result, _, _) = timeout(TEST_TIMEOUT, async {
             tokio::join!(
-                relay(source, destination, [SOURCE_TOKEN, DESTINATION_TOKEN]),
+                relay(
+                    source,
+                    destination,
+                    [SOURCE_TOKEN, DESTINATION_TOKEN],
+                    &report
+                ),
                 source_git,
                 destination_git
             )
@@ -534,6 +700,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(result.unwrap().workspace_path, "/worktrees/import");
+        assert_eq!(*output.lock().unwrap(), ["Counting objects", "[redacted]"]);
     }
 
     #[tokio::test]
@@ -558,7 +725,12 @@ mod tests {
         };
         let (result, _) = timeout(TEST_TIMEOUT, async {
             tokio::join!(
-                relay(source, destination, [SOURCE_TOKEN, DESTINATION_TOKEN]),
+                relay(
+                    source,
+                    destination,
+                    [SOURCE_TOKEN, DESTINATION_TOKEN],
+                    &|_| {}
+                ),
                 git
             )
         })
@@ -587,7 +759,12 @@ mod tests {
         };
         let (result, _) = timeout(TEST_TIMEOUT, async {
             tokio::join!(
-                relay(source, destination, [SOURCE_TOKEN, DESTINATION_TOKEN]),
+                relay(
+                    source,
+                    destination,
+                    [SOURCE_TOKEN, DESTINATION_TOKEN],
+                    &|_| {}
+                ),
                 git
             )
         })
@@ -620,7 +797,12 @@ mod tests {
             drop(source_server);
             assert!(timeout(
                 TEST_TIMEOUT,
-                relay(source, destination, [SOURCE_TOKEN, DESTINATION_TOKEN])
+                relay(
+                    source,
+                    destination,
+                    [SOURCE_TOKEN, DESTINATION_TOKEN],
+                    &|_| {}
+                )
             )
             .await
             .unwrap()

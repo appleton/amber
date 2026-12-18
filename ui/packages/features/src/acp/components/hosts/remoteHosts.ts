@@ -6,6 +6,7 @@ import type {
 } from "@camber/helperapi";
 
 import type { ACPNavState } from "../../navTypes";
+import type { WorkspaceProgressEvent } from "./workspaceProgress";
 
 export type RemoteHostTransport = "tailscale" | "ssh";
 
@@ -154,7 +155,8 @@ export interface RemoteWorkspacesApi {
   revision?(hostId: string, workspaceId: string): Promise<{ branch?: string; commit: string }>;
   transfer(
     input: RemoteWorkspaceTransfer,
-    onSourceChecked?: () => void,
+    onProgress?: (event: WorkspaceProgressEvent) => void,
+    signal?: AbortSignal,
   ): Promise<{ workspacePath: string }>;
   open(hostId: string, target: RemoteWorkspaceTarget): Promise<void>;
 }

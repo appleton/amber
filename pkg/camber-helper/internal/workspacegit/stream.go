@@ -131,6 +131,27 @@ func (s *stream) CloseWrite() error {
 	return s.writeMessageLocked(websocket.BinaryMessage, nil)
 }
 
+// WriteProgress is opt-in for newer clients. Text frames stay on the desktop
+// side of the relay and can follow Git EOF while checkout or setup is running.
+func (s *stream) WriteProgress(stage, output string) {
+	for len(output) > 0 {
+		// Leave room for JSON escaping even for binary terminal output.
+		n := min(len(output), maxMessageBytes/8)
+		for n < len(output) && n > 0 && output[n]&0xc0 == 0x80 {
+			n--
+		}
+		if n == 0 {
+			n = min(len(output), maxMessageBytes/8)
+		}
+		payload, _ := json.Marshal(map[string]string{"stage": stage, "output": output[:n]})
+		if s.writeMessage(websocket.TextMessage, payload) != nil {
+			return
+		}
+		s.recordActivity()
+		output = output[n:]
+	}
+}
+
 func (s *stream) writeMessage(kind int, payload []byte) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

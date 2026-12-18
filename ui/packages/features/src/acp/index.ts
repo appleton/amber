@@ -126,6 +126,7 @@ export type {
   RemoteWorkspacesApi,
   SshHostSuggestion,
 } from "./components/hosts/remoteHosts";
+export type { WorkspaceProgressEvent } from "./components/hosts/workspaceProgress";
 export { default as IDESideBar } from "./components/IDESideBar.svelte";
 export { default as MobileConversationActions } from "./components/MobileConversationActions.svelte";
 export { default as MobileSideBar } from "./components/MobileSideBar.svelte";
