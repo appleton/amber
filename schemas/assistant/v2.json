@@ -64,6 +64,10 @@
       "properties": {
         "type": { "const": "native" },
         "command": { "enum": ["claude", "codex"] },
+        "native_preview_alias": {
+          "type": "boolean",
+          "description": "Migration recorded that the preview provider ID belongs to this same profile."
+        },
         "env": { "$ref": "#/$defs/stringMap" },
         "default_config_options": { "$ref": "#/$defs/stringMap" },
         "pinned_config_options": { "$ref": "#/$defs/pinnedConfigOptions" }

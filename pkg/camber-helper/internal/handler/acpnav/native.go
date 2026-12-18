@@ -41,10 +41,17 @@ func (s *AssistantConfigAgentServerStore) discoverProvidersLocked(cfg *assistant
 					cfg.DefaultAgentServer = oldID
 					migrated = next
 				}
+				migrated.NativePreviewAlias = true
 				delete(cfg.AgentServers, newID)
 			}
 			cfg.AgentServers[oldID] = migrated
 			changed[oldID] = migrated
+		case old.NativePreviewAlias && explicit:
+			// A separately configured profile owns this ID, even when its
+			// executable is missing and it is filtered from the runnable map.
+			old.NativePreviewAlias = false
+			cfg.AgentServers[oldID] = old
+			changed[oldID] = old
 		case explicit || hasNativeProfile(cfg.AgentServers, provider):
 			continue
 		case s.nativeAvailable(provider, nil):
@@ -104,7 +111,7 @@ func (s *AssistantConfigAgentServerStore) saveDiscoveredLocked(cfg assistantConf
 			if err := json.Unmarshal(previous, &fields); err != nil {
 				return err
 			}
-			for _, key := range []string{"args", "binary", "env", "default_config_options", "pinned_config_options"} {
+			for _, key := range []string{"args", "binary", "env", "native_preview_alias", "default_config_options", "pinned_config_options"} {
 				delete(fields, key)
 			}
 			if err := json.Unmarshal(data, &fields); err != nil {
@@ -130,7 +137,8 @@ func knownAdapter(provider string, cfg methods.ACPAgentServerConfig) bool {
 		return true
 	}
 	command := filepath.Base(cfg.Command)
-	if command == provider+"-acp" && len(cfg.Args) == 0 {
+	if len(cfg.Args) == 0 && (command == provider+"-acp" ||
+		provider == "claude" && (command == "claude-agent-acp" || command == "claude-code-acp")) {
 		return true
 	}
 	if command != "npx" {

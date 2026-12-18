@@ -31,6 +31,8 @@ func TestUpgradeKeepsOriginalAndStableBindings(t *testing.T) {
 	agents, err := s.ListAgentServers(ctx)
 	require.NoError(t, err)
 	require.Len(t, agents, 3)
+	assert.True(t, agents["codex-acp"].NativePreviewAlias)
+	assert.True(t, agents["claude-acp"].NativePreviewAlias)
 	assert.Equal(t, "native", agents["codex-acp"].Type)
 	assert.Equal(t, "new", agents["codex-acp"].DefaultConfigOptions["model"])
 	assert.Equal(t, "/work", agents["codex-acp"].Env["CODEX_HOME"])
@@ -96,4 +98,9 @@ func TestUpgradeKeepsSeparateProfiles(t *testing.T) {
 	require.Len(t, got, 2)
 	assert.Equal(t, "work", got["codex-acp"].Env["CODEX_HOME"])
 	assert.Equal(t, "personal", got["codex-native"].Env["CODEX_HOME"])
+	s.SetNativeDiscovery(func(_ string, env map[string]string) bool { return env["CODEX_HOME"] == "work" })
+	visible, err := s.ListAgentServers(t.Context())
+	require.NoError(t, err)
+	assert.NotContains(t, visible, "codex-native")
+	assert.False(t, visible["codex-acp"].NativePreviewAlias)
 }

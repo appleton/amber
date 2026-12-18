@@ -117,7 +117,7 @@ func (d *claudeDriver) Handle(ctx context.Context, method string, raw json.RawMe
 		return claudeJSON{}, nil
 	}
 	if s == nil {
-		return nil, acpsdk.NewInvalidParams("unknown Claude session")
+		return nil, errors.New("native Claude session not found")
 	}
 	switch method {
 	case "session/cancel":
@@ -174,13 +174,28 @@ func (d *claudeDriver) open(ctx context.Context, p claudeParams, method string) 
 		}
 	}
 	d.mu.Lock()
-	if _, ok := d.sessions[s.id]; ok {
-		d.mu.Unlock()
-		return nil, errors.New("native Claude session already open")
+	// A connector refresh must restart the idle CLI with the new MCP
+	// arguments. A prompt holding an old pointer may not start after this.
+	old, exists := d.sessions[s.id]
+	if exists {
+		if old == nil || !resume {
+			d.mu.Unlock()
+			return nil, errors.New("native Claude session already opening")
+		}
+		old.mu.Lock()
+		if old.turn != nil {
+			old.mu.Unlock()
+			d.mu.Unlock()
+			return nil, acpsdk.NewInvalidRequest("Claude turn is still running")
+		}
+		old.retired = true
+		old.mu.Unlock()
 	}
-	// Reserve the ID while the CLI initializes.
 	d.sessions[s.id] = nil
 	d.mu.Unlock()
+	if old != nil {
+		old.close()
+	}
 	err := s.start(ctx, p, resume)
 	if err == nil && method == "session/load" {
 		err = s.replay(ctx)
@@ -192,6 +207,8 @@ func (d *claudeDriver) open(ctx context.Context, p claudeParams, method string) 
 	}
 	if d.ctx.Err() != nil {
 		err = context.Canceled
+	} else if err == nil && s.ctx.Err() != nil {
+		err = errors.New("native Claude session exited during startup")
 	}
 	if err != nil {
 		delete(d.sessions, s.id)

@@ -97,6 +97,10 @@ config, including the versioned Codex npx command. It keeps the keys
 `claude-acp` and `codex-acp`, environment overrides, defaults and pins. Only
 options supported by the CLI apply. Arbitrary wrappers stay separate.
 Fresh installs may use the keys `claude-native` and `codex-native`.
+If a preview build created two entries for the same CLI and environment,
+Amber records the merge so chats using either key still open. If a separate
+profile becomes unavailable, restore it to continue its chats. Amber won’t
+redirect them to another account.
 
 Both versions share the chat database. Existing chats keep their agent and
 session IDs. Opening a chat asks the CLI to resume that session in the
@@ -112,16 +116,18 @@ and skip discovery.
 
 Each open native session runs its own CLI process. Resume uses Amber’s event
 log and the corresponding CLI session ID. Removing CLI history or changing
-the profile or project path can prevent resume. Amber does not automatically
-import CLI history or convert ACP sessions. Provider-side listing, deletion,
-forking and Claude title changes are unavailable in these drivers.
+the profile or project path can prevent resume. Amber can load history from
+the provider for an existing chat. It does not import unrelated CLI chats.
+Provider-side listing, deletion, forking and Claude title changes are
+unavailable in these drivers.
 
 [Codex approval decisions](https://developers.openai.com/codex/app-server/)
 and [Claude permission suggestions](https://code.claude.com/docs/en/agent-sdk/user-input)
-come from the CLI. A session grant expires with that session. A saved rule
-can affect other tools using the same profile. Only select a persistent
-option after reviewing its rule and destination. Unsupported requests and
-unknown responses grant nothing.
+come from the CLI. Change Codex permissions between turns. A session grant
+expires with the CLI process, including when Amber restarts an idle process
+to refresh MCP connectors. A saved rule can affect other tools using the
+same profile. Only select a persistent option after reviewing its rule and
+destination. Unsupported requests and unknown responses grant nothing.
 
 Amber presents the settings it can map from each CLI. Model, speed, effort,
 mode, quota and usage reporting depend on the CLI version and account.

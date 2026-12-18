@@ -460,6 +460,7 @@ func resolveACPRegistryAgentServerConfig(ctx context.Context, agentServer string
 
 func toMethodsAgentServerConfig(cfg acpproxy.AgentServerConfig) methods.ACPAgentServerConfig {
 	return methods.ACPAgentServerConfig{
+		NativePreviewAlias:   cfg.NativePreviewAlias,
 		Type:                 cfg.Type,
 		Command:              cfg.Command,
 		Args:                 cfg.Args,
@@ -473,6 +474,7 @@ func toProxyAgentServers(agentServers methods.ACPAgentServers) map[string]acppro
 	converted := map[string]acpproxy.AgentServerConfig{}
 	for name, cfg := range agentServers {
 		converted[name] = acpproxy.AgentServerConfig{
+			NativePreviewAlias:   cfg.NativePreviewAlias,
 			Type:                 cfg.Type,
 			Command:              cfg.Command,
 			Args:                 cfg.Args,

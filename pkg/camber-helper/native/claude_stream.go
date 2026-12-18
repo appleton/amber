@@ -76,6 +76,8 @@ type claudePart struct {
 
 type claudeStream struct {
 	session               *claudeSession
+	parent                string
+	children              map[string]*claudeStream
 	text, thought         strings.Builder
 	printed               bool
 	model, stop, apiError string
@@ -90,6 +92,23 @@ type claudePartialTool struct {
 }
 
 func (st *claudeStream) handle(m claudeMessage) error {
+	// Each child has independent content indices and snapshot prefixes.
+	// Interleaved child events must never reset or consume the main reply.
+	if m.Parent != "" {
+		if st.children == nil {
+			st.children = map[string]*claudeStream{}
+		}
+		child := st.children[m.Parent]
+		if child == nil {
+			child = &claudeStream{session: st.session, parent: m.Parent}
+			st.children[m.Parent] = child
+		}
+		st = child
+	}
+	return st.handleMessage(m)
+}
+
+func (st *claudeStream) handleMessage(m claudeMessage) error {
 	switch m.Type {
 	case "stream_event":
 		e := m.Event
@@ -108,7 +127,7 @@ func (st *claudeStream) handle(m claudeMessage) error {
 					st.partial = map[int]*claudePartialTool{}
 				}
 				st.partial[e.Index] = &claudePartialTool{part: b}
-				return st.tool(b, m.Parent)
+				return st.tool(b)
 			case "text", "thinking":
 				return st.chunk(b, false)
 			}
@@ -126,7 +145,7 @@ func (st *claudeStream) handle(m claudeMessage) error {
 				if t.input.Len() > 0 {
 					t.part.Input = json.RawMessage(t.input.String())
 					if json.Valid(t.part.Input) {
-						return st.tool(t.part, m.Parent)
+						return st.tool(t.part)
 					}
 				}
 			}
@@ -178,7 +197,7 @@ func (st *claudeStream) handle(m claudeMessage) error {
 					err = st.chunk(b, true)
 				}
 			case "tool_use", "server_tool_use":
-				err = st.tool(b, m.Parent)
+				err = st.tool(b)
 			default:
 				if b.ToolID != "" {
 					err = st.toolResult(b)
@@ -217,7 +236,24 @@ func (st *claudeStream) chunk(b claudePart, snapshot bool) error {
 	if kind == "agent_message_chunk" {
 		st.printed = true
 	}
-	return st.session.update(claudeJSON{"sessionUpdate": kind, "content": claudeText(text)})
+	return st.update(claudeJSON{"sessionUpdate": kind, "content": claudeText(text)}, "")
+}
+
+func (st *claudeStream) update(update claudeJSON, toolName string) error {
+	if st.parent != "" || toolName != "" {
+		meta := claudeJSON{}
+		if st.parent != "" {
+			meta["parentToolUseId"] = st.parent
+		}
+		if toolName != "" {
+			meta["toolName"] = toolName
+		}
+		if toolName == "Agent" || toolName == "Task" {
+			meta["subagent"] = true
+		}
+		update["_meta"] = claudeJSON{"claudeCode": meta}
+	}
+	return st.session.update(update)
 }
 
 func claudeTool(id, name string, input json.RawMessage) claudeJSON {
@@ -252,7 +288,7 @@ func claudeTool(id, name string, input json.RawMessage) claudeJSON {
 	return tool
 }
 
-func (st *claudeStream) tool(b claudePart, parent string) error {
+func (st *claudeStream) tool(b claudePart) error {
 	if b.ID == "" {
 		return errors.New("native Claude tool use missing ID")
 	}
@@ -266,10 +302,7 @@ func (st *claudeStream) tool(b claudePart, parent string) error {
 		tool["sessionUpdate"] = "tool_call"
 		st.tools[b.ID] = true
 	}
-	if parent != "" {
-		tool["_meta"] = claudeJSON{"parentToolCallId": parent}
-	}
-	return st.session.update(tool)
+	return st.update(tool, b.Name)
 }
 
 func (st *claudeStream) toolResult(b claudePart) error {
@@ -292,7 +325,7 @@ func (st *claudeStream) toolResult(b claudePart) error {
 	if text != "" {
 		update["content"] = []claudeJSON{{"type": "content", "content": claudeText(text)}}
 	}
-	return st.session.update(update)
+	return st.update(update, "")
 }
 
 func (st *claudeStream) finish(m claudeMessage) (any, error) {

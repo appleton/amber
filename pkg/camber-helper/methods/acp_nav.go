@@ -112,6 +112,8 @@ type ACPNavConversationLiveStatus struct {
 }
 
 type ACPAgentServerConfig struct {
+	// Set by migration only when both provider entries used the same profile.
+	NativePreviewAlias   bool                                        `json:"native_preview_alias,omitempty"`
 	Type                 string                                      `json:"type,omitempty"`
 	Command              string                                      `json:"command,omitempty"`
 	Args                 []string                                    `json:"args,omitempty"`

@@ -142,6 +142,10 @@ func TestClaudePermissionAndCancel(t *testing.T) {
 	}
 	_, err = d.Handle(t.Context(), "session/prompt", raw)
 	assert.ErrorContains(t, err, "running prompt")
+	reload, err := json.Marshal(claudeJSON{"sessionId": opened.SessionId, "cwd": dir})
+	require.NoError(t, err)
+	_, err = d.Handle(t.Context(), "session/resume", reload)
+	require.ErrorContains(t, err, "still running")
 	claudeHandle(t, d, "session/cancel", claudeJSON{"sessionId": opened.SessionId}, nil)
 	select {
 	case r := <-done:
@@ -211,7 +215,7 @@ func TestClaudeUnsupported(t *testing.T) {
 		"session/prompt":            {"prompt": []claudeJSON{{"type": "audio"}}},
 		"session/set_config_option": {"configId": "unknown", "value": "x"},
 		"session/set_mode":          {"modeId": "invalid"},
-		"session/load":              {},
+		"session/load":              {"sessionId": "bad-id"},
 		"session/resume":            {"sessionId": "--bad"},
 		"session/new":               {"cwd": dir, "mcpServers": []claudeJSON{{"name": "test", "type": "acp"}}},
 	} {
@@ -437,4 +441,88 @@ func TestClaudeMissingHistoryNeverStartsReplacement(t *testing.T) {
 	require.ErrorContains(t, err, "transcript not found")
 	assert.NotContains(t, claudeLog(t, dir), "--session-id")
 	claudeHandle(t, d, "session/resume", claudeJSON{"sessionId": id, "cwd": dir}, nil)
+}
+
+func TestClaudeRefreshAndRecoverExitedSession(t *testing.T) {
+	d, _, dir := claudeFixture(t)
+	var opened acpsdk.NewSessionResponse
+	claudeHandle(t, d, "session/new", claudeJSON{"cwd": dir}, &opened)
+	id := string(opened.SessionId)
+	params := claudeJSON{"sessionId": id, "cwd": dir, "mcpServers": []claudeJSON{{"name": "fresh", "command": "new-connector"}}}
+	claudeHandle(t, d, "session/resume", params, nil)
+	assert.Contains(t, claudeLog(t, dir), "new-connector")
+	driver := d.(*claudeDriver)
+	driver.mu.Lock()
+	s := driver.sessions[id]
+	driver.mu.Unlock()
+	require.NotNil(t, s)
+	s.stop()
+	<-s.done
+	prompt := claudeJSON{"sessionId": id, "prompt": []claudeJSON{claudeText("fixture")}}
+	raw, err := json.Marshal(prompt)
+	require.NoError(t, err)
+	_, err = d.Handle(t.Context(), "session/prompt", raw)
+	require.ErrorContains(t, err, "session not found")
+	claudeHandle(t, d, "session/resume", params, nil)
+	claudeHandle(t, d, "session/prompt", prompt, nil)
+	log := claudeLog(t, dir)
+	assert.Equal(t, 1, strings.Count(log, "--session-id "+id))
+	assert.Equal(t, 2, strings.Count(log, "--resume "+id))
+	assert.Equal(t, 1, strings.Count(log, `"text":"fixture"`))
+}
+
+func TestClaudeInterleavedChildStreams(t *testing.T) {
+	h := &claudeHostFixture{}
+	stream := claudeStream{session: &claudeSession{driver: &claudeDriver{host: h}, id: "session"}}
+	for _, line := range []string{
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"root","name":"Agent","input":{"description":"test"}}]}}`,
+		`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"main"}}}`,
+		`{"type":"stream_event","parent_tool_use_id":"root","event":{"type":"message_start"}}`,
+		`{"type":"stream_event","parent_tool_use_id":"root","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"child"}}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"main"}]}}`,
+		`{"type":"assistant","parent_tool_use_id":"root","message":{"content":[{"type":"text","text":"child"},{"type":"thinking","thinking":"thought"},{"type":"tool_use","id":"nested","name":"Task","input":{}}]}}`,
+		`{"type":"user","parent_tool_use_id":"root","message":{"content":[{"type":"tool_result","tool_use_id":"nested","content":"completed"}]}}`,
+	} {
+		var msg claudeMessage
+		require.NoError(t, json.Unmarshal([]byte(line), &msg))
+		require.NoError(t, stream.handle(msg))
+	}
+	lines := strings.Split(strings.TrimSpace(h.transcript()), "\n")
+	require.Len(t, lines, 6)
+	assert.Contains(t, lines[0], `"subagent":true`)
+	assert.Contains(t, lines[0], `"toolName":"Agent"`)
+	assert.Contains(t, lines[1], `"text":"main"`)
+	assert.NotContains(t, lines[1], "parentToolUseId")
+	assert.Contains(t, lines[2], `"text":"child"`)
+	for _, line := range lines[2:] {
+		assert.Contains(t, line, `"claudeCode":{"parentToolUseId":"root"`)
+	}
+	assert.Contains(t, lines[4], `"subagent":true`)
+}
+
+func TestClaudeImportAcrossCompactions(t *testing.T) {
+	d, h, dir := claudeFixture(t)
+	id := uuid.NewString()
+	project := filepath.Join(dir, "projects", "-project")
+	require.NoError(t, os.MkdirAll(project, 0700))
+	data := `{"type":"user","uuid":"a","message":{"content":"first question"}}
+{"type":"assistant","uuid":"b","parentUuid":"a","message":{"content":"first answer"}}
+{"type":"assistant","uuid":"discarded","parentUuid":"a","message":{"content":"not selected"}}
+{"type":"system","subtype":"compact_boundary","uuid":"c","parentUuid":null,"logicalParentUuid":"b"}
+{"type":"user","uuid":"d","parentUuid":"c","isCompactSummary":true,"message":{"content":"first summary"}}
+{"type":"assistant","uuid":"e","parentUuid":"d","message":{"content":"middle answer"}}
+{"type":"system","subtype":"compact_boundary","uuid":"f","logicalParentUuid":"missing","compactMetadata":{"preservedSegment":{"tailUuid":"e"}}}
+{"type":"user","isMeta":true,"isCompactSummary":true,"uuid":"g","parentUuid":"f","message":{"content":[{"type":"text","text":"second summary"}]}}
+{"type":"assistant","uuid":"h","parentUuid":"g","message":{"content":"latest answer"}}`
+	require.NoError(t, os.WriteFile(filepath.Join(project, id+".jsonl"), []byte(data), 0600))
+	claudeHandle(t, d, "session/load", claudeJSON{"sessionId": id, "cwd": dir}, nil)
+	history := h.transcript()
+	assert.NotContains(t, history, "not selected")
+	assert.Equal(t, 1, strings.Count(history, "user_message_chunk"))
+	assert.Equal(t, 2, strings.Count(history, "compaction_update"))
+	for _, msg := range []string{"first question", "first answer", "first summary", "middle answer", "second summary", "latest answer"} {
+		_, rest, ok := strings.Cut(history, msg)
+		require.True(t, ok, msg)
+		history = rest
+	}
 }

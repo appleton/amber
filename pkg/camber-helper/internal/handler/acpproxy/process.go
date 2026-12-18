@@ -205,6 +205,7 @@ type startConfig struct {
 }
 
 type AgentServerConfig struct {
+	NativePreviewAlias   bool                                     `json:"native_preview_alias,omitempty"`
 	Type                 string                                   `json:"type,omitempty"`
 	Command              string                                   `json:"command,omitempty"`
 	Args                 []string                                 `json:"args,omitempty"`
@@ -251,7 +252,7 @@ func NormalizeAgentServers(agentServers map[string]AgentServerConfig) map[string
 	// only exist in the launch map, never in the picker or persisted defaults.
 	for _, provider := range []string{"claude", "codex"} {
 		legacy := normalized[provider+"-acp"]
-		if _, exists := normalized[provider+"-native"]; !exists && legacy.Type == "native" && legacy.Command == provider {
+		if _, exists := normalized[provider+"-native"]; !exists && legacy.NativePreviewAlias && legacy.Type == "native" && legacy.Command == provider {
 			normalized[provider+"-native"] = legacy
 		}
 	}
@@ -874,7 +875,14 @@ func (p *process) failActivePromptsFor(cmd *exec.Cmd, err error) {
 func buildProcessEnv(cfg startConfig) ([]string, error) {
 	env := os.Environ()
 	env = shellenv.Merge(env, userShellEnvProvider())
-	env = filterThirdPartyEnv(env)
+	if cfg.native && cfg.binary == "claude" {
+		// Keep provider selection and login settings. Strip only the parent
+		// session and SDK markers that would make this a nested launch.
+		env = filterEnvKeys(env, "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_SDK_TRANSPORT", "CLAUDE_CODE_REMOTE", "CLAUDE_CODE_REMOTE_SESSION_ID")
+		env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "CLAUDE_AGENT_SDK_") })
+	} else {
+		env = filterThirdPartyEnv(env)
+	}
 	if shouldUseCamberNPMCache(cfg) {
 		cacheDir, err := camberNPMCacheDir()
 		if err != nil {
