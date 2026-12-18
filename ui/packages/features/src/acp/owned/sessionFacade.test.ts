@@ -1496,6 +1496,36 @@ describe("owned repository and pane", () => {
 });
 
 describe("owned session recovery and presentation", () => {
+  it.each(["retry", "new"])(
+    "keeps a rejected resume separate from the next send (%s)",
+    async (action) => {
+      const f = fixture();
+      await f.open();
+      f.methods.sendBlocks.mockRejectedValueOnce({ code: -32603, message: "no rollout found" });
+      await f.scope.send("original", undefined);
+      expect(f.scope.promptError?.prompt).toBe("original");
+      const original = f.methods.sendBlocks.mock.calls[0]![0];
+      f.methods.sendBlocks.mockImplementationOnce(async (p) => {
+        f.append("turnStarted", { turnId: "turn" });
+        const seq = f.message(p.commandId, p.text);
+        f.append("turnEnded", { turnId: "turn", status: "completed" });
+        return { seq, commandId: p.commandId };
+      });
+      if (action === "retry") await f.scope.retryLastPrompt();
+      else await f.scope.send("replacement", undefined);
+      expect(f.methods.sendBlocks).toHaveBeenCalledTimes(2);
+      const next = f.methods.sendBlocks.mock.calls[1]![0];
+      if (action === "retry") expect(next).toEqual(original);
+      else {
+        expect(next.text).toBe("replacement");
+        expect(JSON.stringify(next.content)).not.toContain("original");
+      }
+      expect(f.scope.promptError).toBeNull();
+      expect(f.scope.events).toHaveLength(1);
+      f.repo.dispose();
+    },
+  );
+
   it("retries a lost reply with the identical payload and command ID", async () => {
     const f = fixture();
     await f.open();

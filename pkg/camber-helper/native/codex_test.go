@@ -474,3 +474,15 @@ func TestCodexApprovalBeforeTurnStart(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexConnectorFailureIsSessionInfo(t *testing.T) {
+	h := &codexTestHost{}
+	s := &codexSession{host: h, id: "native"}
+	require.NoError(t, s.event(codexFrame{Method: "mcpServer/startupStatus/updated", Params: json.RawMessage(`{"threadId":"native","name":"calendar","status":"failed","error":"unavailable"}`)}))
+	events := h.events()
+	assert.Contains(t, events, "session_info_update")
+	assert.Contains(t, events, "mcpStartupFailure")
+	assert.Contains(t, events, "calendar")
+	assert.Contains(t, events, "unavailable")
+	assert.NotContains(t, events, "agent_message_chunk")
+}

@@ -66,6 +66,15 @@ function summarizeUpstreamPayload(message: string): string {
   // check runs before the pattern so a colon inside nested JSON cannot be
   // mistaken for the prose/payload boundary.
   if (/^[{[]/.test(message.trim())) return message;
+  // Proxies sometimes return an HTML error document instead of JSON.
+  // Keep the original response in the existing diagnostic tooltip.
+  const page = /<!doctype\s+html\b|<html(?:\s|>)/i.exec(message);
+  if (page) {
+    const status =
+      /\b(?:status|http(?:\/\d(?:\.\d)?)?|error code)[:\s]+([45]\d\d)\b/i.exec(message) ??
+      /<(?:title|h1)>\s*([45]\d\d)\b/i.exec(message);
+    return status ? `server error ${status[1]}` : "Server returned an HTML error page";
+  }
   const payload = upstreamPayloadPattern.exec(message);
   if (!payload) return message;
   const prose = message.slice(0, payload.index).trim();

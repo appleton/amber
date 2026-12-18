@@ -87,9 +87,13 @@ describe("DesktopSplitsPane subagent tabs", () => {
       appState.set({ ...previous, environment: { ...previous.environment, isRemote: true } });
       const splitsCache = new DesktopSplitsCache();
       const view = render(Harness, { props: { events: [], splitsCache } });
-      expect(await screen.findByRole("tab", { name: "Chatting with Claude" })).toBeInTheDocument();
+      expect(
+        await screen.findByRole("tab", { name: "Chatting with Claude Code" }),
+      ).toBeInTheDocument();
       await view.rerender({ title: "Review the build" });
-      expect(await screen.findByRole("tab", { name: "Chatting with Claude" })).toBeInTheDocument();
+      expect(
+        await screen.findByRole("tab", { name: "Chatting with Claude Code" }),
+      ).toBeInTheDocument();
     } finally {
       appState.set(previous);
     }
@@ -110,7 +114,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
       expect(screen.getByTestId("chat-mark-read")).toHaveAttribute("data-mark-read", "false"),
     );
 
-    await fireEvent.click(screen.getByRole("tab", { name: "Chatting with Claude" }));
+    await fireEvent.click(screen.getByRole("tab", { name: "Chatting with Claude Code" }));
     await waitFor(() =>
       expect(screen.getByTestId("chat-mark-read")).toHaveAttribute("data-mark-read", "true"),
     );
@@ -193,7 +197,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(visibleIcon).toHaveClass("text-[#d97757]");
     expect(screen.getByRole("button", { name: "Close Auth researcher" })).toBeInTheDocument();
 
-    await fireEvent.click(screen.getByRole("tab", { name: "Chatting with Claude" }));
+    await fireEvent.click(screen.getByRole("tab", { name: "Chatting with Claude Code" }));
     await fireEvent.click(
       screen.getByRole("button", {
         name: "Open subagent transcript: Auth researcher, Running",
@@ -202,7 +206,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(screen.getAllByRole("tab", { name: "Auth researcher" })).toHaveLength(1);
     expect(subagentDescriptors(splitsCache)).toHaveLength(1);
 
-    await fireEvent.click(screen.getByRole("tab", { name: "Chatting with Claude" }));
+    await fireEvent.click(screen.getByRole("tab", { name: "Chatting with Claude Code" }));
     await view.rerender({ events: claudeEvents("in_progress", true) });
     await waitFor(() =>
       expect(screen.getByTestId("desktop-subagent-tab-status")).toHaveAttribute(

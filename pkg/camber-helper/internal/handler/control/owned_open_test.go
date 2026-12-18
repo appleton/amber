@@ -517,3 +517,71 @@ func (d *OwnedSessions) withSendSession(ctx context.Context, id, caller string, 
 	defer release()
 	return d.prepareSendLocked(ctx, id, caller, nil, nil, admit)
 }
+
+func TestOwnedColdHandoffSend(t *testing.T) {
+	for _, kind := range []string{"clean", "configState", "summaryChanged", "turnStarted"} {
+		t.Run(kind, func(t *testing.T) {
+			d, a, _ := openFixture(t)
+			ctx := t.Context()
+			const id = "legacy-native"
+			out, err := d.Open(ctx, methods.ConversationOpen{ConversationID: id, Intent: "view"}, "")
+			require.NoError(t, err)
+			require.NotNil(t, out.Binding)
+			head, _, err := d.s.nav.OwnedHeadPage(ctx, id, 0, 1)
+			require.NoError(t, err)
+			_, err = d.StageHandoff(ctx, methods.ConversationStageHandoff{
+				ConversationCommand: methods.ConversationCommand{ConversationID: id, CommandID: uuid.NewString()},
+				ExpectedLeg:         out.Binding.LegID, SourceHeadSeq: head, TargetAgentServer: "target",
+				Snapshot: &methods.ConversationHandoffSnapshot{ConversationMaterializedHistory: methods.ConversationMaterializedHistory{SchemaVersion: 1, Events: []json.RawMessage{}, Turns: []json.RawMessage{}}},
+			})
+			require.NoError(t, err)
+			if kind != "clean" {
+				require.NoError(t, d.s.nav.OwnedWrite(ctx, id, func(tx *acpnav.OwnedTx) error {
+					var data any = methods.ConversationConfigState{LegID: out.Binding.LegID}
+					if kind == "summaryChanged" {
+						data = map[string]any{"changedFields": []string{"unreadThrough"}, "unreadThrough": 0}
+					}
+					if kind == "turnStarted" {
+						data = map[string]string{"turnId": uuid.NewString()}
+					}
+					_, err := tx.Append(kind, data)
+					return err
+				}))
+			}
+			reopened := NewOwnedSessions(d.s, d.initialize)
+			close(a.finish)
+			send := actionSend("start", "continue")
+			send.ConversationID = id
+			_, err = reopened.SendBlocks(ctx, send, "")
+			d.s.WaitOwnedTurns()
+			assert.Equal(t, []bool{false}, a.loads)
+			if kind == "turnStarted" {
+				require.Error(t, err)
+				assert.NotContains(t, a.calls, "prompt")
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, a.calls, "prompt")
+			v, err := d.s.view(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, "target", v.AgentServer)
+		})
+	}
+}
+
+func TestHandoffHeadRejectsTranscriptAndUnrelatedChanges(t *testing.T) {
+	p := ownedHandoff{StageSeq: 3, Source: methods.ConversationBindingIdentity{LegID: "leg", SessionID: "session"}}
+	rows := []methods.ConversationEvent{{Seq: 4, Kind: "acp", Data: json.RawMessage(`{"method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"config_option_update"}}}`)}}
+	assert.True(t, p.acceptsHead(4, rows))
+	assert.False(t, p.acceptsHead(5, rows))
+	p.Source.SessionID = "different"
+	assert.False(t, p.acceptsHead(4, rows))
+	rows[0].Kind = "configState"
+	rows[0].Data = json.RawMessage(`{"legId":"other"}`)
+	assert.False(t, p.acceptsHead(4, rows))
+	rows[0].Kind = "summaryChanged"
+	rows[0].Data = json.RawMessage(`{"changedFields":["unreadThrough","liveStatus"],"unreadThrough":0,"liveStatus":"running"}`)
+	assert.False(t, p.acceptsHead(4, rows))
+	rows[0].Kind = "userMessage"
+	assert.False(t, p.acceptsHead(4, rows))
+}

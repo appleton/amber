@@ -89,7 +89,12 @@ func (s *codexSession) event(f codexFrame) error {
 			return err
 		}
 		if m.Status == "failed" {
-			return s.chunk("agent_message_chunk", "", "MCP server "+m.Name+" failed to start: "+m.Error+"\n")
+			return s.notify(codexObject{
+				"sessionUpdate": "session_info_update",
+				"_meta": codexObject{"codex": codexObject{
+					"mcpStartupFailure": codexObject{"name": m.Name, "error": m.Error},
+				}},
+			})
 		}
 	}
 	if t == nil || t.finished {

@@ -8,7 +8,11 @@
   import { getACPLocalHistoryRepo } from "../features/LocalHistoryRepository.svelte";
   import { getACPProjectRepo } from "../features/ProjectRepository.svelte";
   import { rpc } from "../hostRpc";
-  import { isACPChatConversation, type ACPConversationSummary } from "../navTypes";
+  import {
+    ACP_SESSION_CLOSE_EVENT,
+    isACPChatConversation,
+    type ACPConversationSummary,
+  } from "../navTypes";
   import { ACP_CHAT_WORKSPACE_PATH } from "../workspaceScope";
   import {
     findVisibleNavSession,
@@ -63,7 +67,11 @@
   );
 
   onMount(() => {
-    void refreshHistory(selectedProjectPath);
+    // Undoable archives commit after the settings pane may already be open.
+    const refresh = () => void refreshHistory(selectedProjectPath);
+    conversations.emitter.addEventListener(ACP_SESSION_CLOSE_EVENT, refresh);
+    refresh();
+    return () => conversations.emitter.removeEventListener(ACP_SESSION_CLOSE_EVENT, refresh);
   });
 
   async function refreshHistory(path: string): Promise<void> {

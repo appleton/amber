@@ -24,6 +24,31 @@ import {
 } from "./TurnMaterializer";
 
 describe("Codex adapter warnings", () => {
+  it("keeps failed connector details separate from replies, including on replay", () => {
+    const m = new TurnMaterializer("complete", "codex-native");
+    m.apply(textChunk("agent_message_chunk", "Actual reply"));
+    m.apply({
+      sessionUpdate: "session_info_update",
+      _meta: { codex: { mcpStartupFailure: { name: "calendar", error: "timeout" } } },
+    });
+    expect(m.events).toMatchObject([
+      { eventKind: "agent_message", content: [{ text: "Actual reply" }] },
+      {
+        eventKind: "agent_notice",
+        text: "MCP server calendar failed to start",
+        details: "timeout",
+      },
+    ]);
+    const old = new TurnMaterializer("complete", "codex-native");
+    old.apply(textChunk("agent_message_chunk", "MCP server calendar failed to start: timeout\n"));
+    expect(old.events).toEqual(m.events.slice(1));
+    old.apply({
+      ...textChunk("agent_message_chunk", "MCP server calendar failed to start: timeout\n"),
+      messageId: "real",
+    } as SessionUpdate);
+    expect(old.events[1]?.eventKind).toBe("agent_message");
+  });
+
   const prefix = "Warning: Falling back from WebSockets to HTTPS transport. ";
   const warnings = [
     prefix + "request timed out",
