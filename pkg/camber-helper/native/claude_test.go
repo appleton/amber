@@ -68,7 +68,31 @@ func TestClaudeProbe(t *testing.T) {
 	require.NotEmpty(t, result.ConfigOptions)
 	require.NotNil(t, result.ConfigOptions[0].Select)
 	require.NotNil(t, result.ConfigOptions[0].Select.Options.Ungrouped)
-	assert.Len(t, *result.ConfigOptions[0].Select.Options.Ungrouped, 2)
+	models := *result.ConfigOptions[0].Select.Options.Ungrouped
+	require.Len(t, models, 2)
+	assert.Equal(t, "Default", models[0].Name)
+	assert.Nil(t, models[0].Description)
+	assert.Equal(t, acpsdk.SessionConfigValueId("opus"), models[1].Value)
+	assert.Equal(t, "Opus 5.5", models[1].Name)
+	require.NotNil(t, models[1].Description)
+	assert.Equal(t, "Opus 5.5 · Complex tasks", *models[1].Description)
+}
+
+func TestClaudePickerNames(t *testing.T) {
+	for _, tc := range []struct {
+		model claudeModel
+		want  string
+	}{
+		{claudeModel{DisplayName: "Fable", Description: "Fable 5.2 · Complex tasks"}, "Fable 5.2"},
+		{claudeModel{DisplayName: "Claude Sonnet (1M context)", ResolvedModel: "claude-sonnet-4-6[1m]"}, "Claude Sonnet 4.6 (1M context)"},
+		{claudeModel{DisplayName: "Opus 5", ResolvedModel: "claude-opus-5"}, "Opus 5"},
+		{claudeModel{DisplayName: "Haiku", ResolvedModel: "claude-haiku-5-20260101"}, "Haiku 5"},
+		{claudeModel{DisplayName: "Default (recommended)", ResolvedModel: "claude-opus-5"}, "Default (recommended)"},
+		{claudeModel{DisplayName: "Work", ResolvedModel: "claude-opus-5"}, "Work"},
+		{claudeModel{Value: "custom-id"}, "custom-id"},
+	} {
+		assert.Equal(t, tc.want, tc.model.pickerName())
+	}
 }
 
 func TestClaudeSession(t *testing.T) {
@@ -359,7 +383,8 @@ func TestClaudeChild(t *testing.T) {
 				fmt.Println(`{"type":"result","subtype":"success"}`)
 				continue
 			}
-			fmt.Printf(`{"type":"control_response","response":{"request_id":%q,"subtype":"success","response":{"models":[{"value":"opus","displayName":"Opus","supportsFastMode":true,"supportedEffortLevels":["high"]}],"agents":[{"name":"custom"}],"commands":[{"name":"compact"}]}}}`+"\n", m.RequestID)
+			fmt.Println(`{"type":"system","subtype":"ui_invalidate","event":"models"}`)
+			fmt.Printf(`{"type":"control_response","response":{"request_id":%q,"subtype":"success","response":{"models":[{"value":"opus","displayName":"Opus","resolvedModel":"claude-opus-5-5","description":"Opus 5.5 · Complex tasks","supportsFastMode":true,"supportedEffortLevels":["high"]}],"agents":[{"name":"custom"}],"commands":[{"name":"compact"}]}}}`+"\n", m.RequestID)
 		case "user":
 			switch {
 			case strings.Contains(sc.Text(), "wait for cancellation"):

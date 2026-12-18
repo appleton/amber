@@ -9,11 +9,11 @@ import (
 )
 
 type codexModel struct {
-	ID, Model, DisplayName, DefaultReasoningEffort string
-	IsDefault, Hidden                              bool
-	SupportedReasoningEfforts                      []struct{ ReasoningEffort, Description string }
-	AdditionalSpeedTiers                           []string
-	ServiceTiers                                   []struct{ ID string }
+	ID, Model, DisplayName, Description, DefaultReasoningEffort string
+	IsDefault, Hidden                                           bool
+	SupportedReasoningEfforts                                   []struct{ ReasoningEffort, Description string }
+	AdditionalSpeedTiers                                        []string
+	ServiceTiers                                                []struct{ ID string }
 }
 
 type codexThread struct {
@@ -196,7 +196,11 @@ func (c codexConfig) snapshot() codexObject {
 		}
 	}
 	for _, m := range c.models {
-		models = append(models, codexChoice(m.ID, m.DisplayName))
+		choice := codexChoice(m.ID, m.DisplayName)
+		if m.Description != "" {
+			choice["description"] = m.Description
+		}
+		models = append(models, choice)
 	}
 	add("model", "Model", "model", c.model, models)
 	add("reasoning_effort", "Reasoning effort", "thought_level", c.effort, c.efforts())
