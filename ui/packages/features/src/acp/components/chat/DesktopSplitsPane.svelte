@@ -1,5 +1,7 @@
 <script lang="ts">
+  import StreamingSequenceLoader from "../ui/StreamingSequenceLoader.svelte";
   import type { FederatedComposer } from "../hosts/FederatedWorkspaces.svelte";
+  import type { WorkspaceCreation } from "../hosts/WorkspaceCreation.svelte";
   import Icon, { type IconName } from "@camber/components/icon";
   import { getUnknownErrorMessage } from "@camber/lib/errors";
   import { basename } from "@camber/lib/path";
@@ -16,18 +18,19 @@
     type TabID,
   } from "@camber/splits";
   import { onDestroy, tick, untrack, type Component, type Snippet } from "svelte";
+  import { ACP_CHAT_WORKSPACE_PATH } from "../../workspaceScope";
+  import { remoteConversationWorkspace } from "../../navTypes";
   import { DEFAULT_AGENT_SERVER } from "../../agentServers";
-  import {
-    agentName as configuredAgentName,
-    agentPickerIconProps,
-    agentPickerIconUrl,
-  } from "./menus/config/agentConfig";
+  import { agentPickerIconProps, agentPickerIconUrl } from "./menus/config/agentConfig";
   import { desktopPanelCorners } from "../../desktopPanelCorners";
   import { desktopUpdate } from "../../desktopUpdate";
   import { getContextRepoContext } from "../../../context";
   import { shortcutHint } from "../../../keybindings";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
-  import { setACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
+  import {
+    ACPChatSessionScopeWriter,
+    setACPChatSessionScope,
+  } from "../../features/ChatSessionScope.svelte";
   import { getACPConversationRepo } from "../../features/ConversationRepository.svelte";
   import { getACPContext } from "../../features/SessionRepository.svelte";
   import { getACPProjectRepo } from "../../features/ProjectRepository.svelte";
@@ -47,7 +50,6 @@
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
   import AcpChatPane from "./ChatPane.svelte";
   import SubagentChatPane from "./SubagentChatPane.svelte";
-  import AcpTrajectoryViewer from "./TrajectoryViewer.svelte";
   import DesktopFilesTree from "./DesktopFilesTree.svelte";
   import DesktopDiffPanel from "./DesktopDiffPanel.svelte";
   import DesktopGithubControl from "./DesktopGithubControl.svelte";
@@ -82,6 +84,8 @@
   import { defaultTabForDesktopAuxiliarySurface } from "./desktopAuxiliarySurfaceDefault";
   import {
     type ClosedDesktopTab,
+    desktopWorkspaceLayoutKey,
+    isWorkspaceDraft,
     type DesktopSplitsCache,
     type DesktopSplitsEntry,
     type DesktopSplitSurface,
@@ -96,10 +100,8 @@
   } from "./desktopTabContentPool";
   import {
     captureDesktopSplitsLayout,
-    isDesktopDefaultLayoutCandidate,
     readStoredDefaultDesktopLayout,
     readStoredDesktopLayout,
-    renameStoredDesktopLayout,
     restorableTerminalCwd,
     shouldApplyStoredDefaultDesktopLayout,
     writeStoredDefaultDesktopLayout,
@@ -142,7 +144,6 @@
   const DESKTOP_SELECT_NEXT_TAB_EVENT = "camber:desktop-select-next-tab";
   const DESKTOP_SPLIT_RIGHT_EVENT = "camber:desktop-split-right";
   const DESKTOP_SPLIT_DOWN_EVENT = "camber:desktop-split-down";
-  const DESKTOP_CLOSE_WINDOW_EVENT = "camber:desktop-close-window";
   const DESKTOP_SAVE_LAYOUT_AS_DEFAULT_EVENT = "camber:desktop-save-layout-as-default";
   const DESKTOP_LAYOUT_PERSIST_DELAY_MS = 150;
 
@@ -170,6 +171,7 @@
     onBottomPanelResizeStart?: (event: MouseEvent) => void;
     onBottomPanelHeightChange?: (height: number) => void;
     workspaceComposer?: FederatedComposer;
+    workspaceCreation?: WorkspaceCreation;
     onNewConversation: (cwd?: string) => string | null | void | Promise<string | null | void>;
     onAddProject: () => Promise<void> | void;
     onShowAgentSettings: (hostId?: string) => void;
@@ -179,6 +181,9 @@
     promptMenus?: Snippet;
     promptFooterLeading?: Snippet;
     activeConversationId?: string | null;
+    conversationFocusToken?: number;
+    restoreWorkspace?: boolean;
+    onNewWorkspaceDraft?: () => unknown;
     onActiveConversationIdChange?: (key: string | null) => void;
     onNewTabAvailabilityChange?: (availability: DesktopNewTabAvailability) => void;
     navigationRequest?: DesktopSplitNavigationRequest;
@@ -275,6 +280,7 @@
     onBottomPanelHeightChange,
     onNewConversation,
     workspaceComposer,
+    workspaceCreation,
     onAddProject,
     onShowAgentSettings,
     desktopFileViewerPanel,
@@ -283,6 +289,9 @@
     promptMenus,
     promptFooterLeading,
     activeConversationId = null,
+    conversationFocusToken = 0,
+    restoreWorkspace = false,
+    onNewWorkspaceDraft = () => onNewConversation(terminalWorktreePath),
     onActiveConversationIdChange,
     onNewTabAvailabilityChange,
     navigationRequest,
@@ -292,14 +301,33 @@
   const acp = getACPContext();
   const registry = getACPAgentRegistryRepo();
   const projects = getACPProjectRepo();
+  const conversations = getACPConversationRepo();
   const desktopChatSession = setACPChatSessionScope(
     acp,
     () => activeConversationId,
     (id) => onActiveConversationIdChange?.(id),
-    getACPConversationRepo(),
+    conversations,
     () => toolActivityFrom($appState),
   );
   setSubagentTranscriptNavigation({ open: openDesktopSubagentTranscript });
+  const transcriptSources = $derived.by(() => {
+    const sources = new Map<string, ACPChatSessionScopeWriter>();
+    for (const d of Object.values(descriptors)) {
+      if (d.kind === "subagent-chat" && !sources.has(d.conversationId)) {
+        sources.set(
+          d.conversationId,
+          new ACPChatSessionScopeWriter(
+            acp,
+            () => d.conversationId,
+            undefined,
+            conversations,
+            () => toolActivityFrom($appState),
+          ),
+        );
+      }
+    }
+    return sources;
+  });
   const assistantTerminals = getCurrentAssistantTerminalRepo();
   const contextRepo = getContextRepoContext();
   const disposeVisibleTerminalOpener =
@@ -329,16 +357,16 @@
     didCreateTab(controller, tab, paneId) {
       const targetEntry = splitsCache.entryForController(controller);
       if (!targetEntry || targetEntry.descriptors[tab.id]) return;
+      if (pendingChatId) {
+        setDescriptor(targetEntry, tab.id, { kind: "chat", conversationId: pendingChatId });
+        return;
+      }
       if (pendingFilesCreateOptions) {
         createFilesForTab(targetEntry, controller, tab, pendingFilesCreateOptions);
         return;
       }
       if (pendingFileCreateOptions) {
         createFileForTab(targetEntry, controller, tab, pendingFileCreateOptions);
-        return;
-      }
-      if (pendingTrajectoryCreate) {
-        createTrajectoryForTab(targetEntry, controller, tab);
         return;
       }
       if (pendingGithubCreateOptions) {
@@ -373,6 +401,28 @@
         targetEntry.lastClosedTab = closedTab;
       }
       removeDescriptor(targetEntry, tabId);
+      if (descriptor?.kind === "chat" && pendingChatClose !== targetEntry) {
+        pendingChatClose = targetEntry;
+        // A move between surfaces closes and recreates the tab synchronously.
+        queueMicrotask(() => {
+          pendingChatClose = undefined;
+          if (entry !== targetEntry || targetEntry.disposed || targetEntry.cacheKey !== layoutKey)
+            return;
+          if (activeConversationId && chatTabFor(targetEntry, activeConversationId)) return;
+          const remaining = allDesktopTabIds(targetEntry).filter(
+            (id) => targetEntry.descriptors[id]?.kind === "chat",
+          );
+          if (!remaining.length) {
+            void onNewWorkspaceDraft();
+          } else {
+            const selected = remaining.find((id) => {
+              const owner = controllerForTab(targetEntry, id);
+              return owner?.allPaneIds.some((pane) => owner.selectedTab(pane)?.id === id);
+            });
+            focusWorkspaceTab(targetEntry, selected ?? remaining[0]!);
+          }
+        });
+      }
       if (descriptor?.kind === "terminal" && descriptor.terminalId) {
         void deleteTerminal(descriptor.terminalId);
       }
@@ -438,10 +488,14 @@
     return session;
   }
 
-  function closeApprovedFileTab(controller: SplitsController, tabId: TabID): boolean {
+  function closeApprovedFileTab(
+    controller: SplitsController,
+    tabId: TabID,
+    reason: "user" | "cleanup",
+  ): boolean {
     approvedFileCloses.add(tabId);
     try {
-      return controller.closeTab(tabId);
+      return controller.closeTab(tabId, undefined, reason);
     } finally {
       approvedFileCloses.delete(tabId);
     }
@@ -460,7 +514,7 @@
         if (!(await edit.confirmClose?.())) return;
         const controller = controllerForTab(targetEntry, tabId);
         if (!controller) return;
-        closeApprovedFileTab(controller, tabId);
+        closeApprovedFileTab(controller, tabId, "user");
       })
       .catch((error) => console.error("Unable to close file tab", error))
       .finally(() => pendingFileCloses.delete(edit));
@@ -470,6 +524,7 @@
   onDestroy(() => {
     if (desktopLayoutPersistTimer) {
       clearTimeout(desktopLayoutPersistTimer);
+      if (entry) persistDesktopLayout(entry);
     }
     if (paneShapeAnimatingTimer) {
       clearTimeout(paneShapeAnimatingTimer);
@@ -618,9 +673,10 @@
   let pendingTerminalCreateOptions: TerminalCreateOptions | undefined;
   let pendingFilesCreateOptions: FilesCreateOptions | undefined;
   let pendingFileCreateOptions: FileCreateOptions | undefined;
-  let pendingTrajectoryCreate = false;
   let pendingGithubCreateOptions: GithubCreateOptions | undefined;
   let pendingDiffCreateOptions: DiffCreateOptions | undefined;
+  let pendingChatId: string | undefined;
+  let pendingChatClose: DesktopSplitsEntry | undefined;
   let pendingSubagentCreateOptions: SubagentCreateOptions | undefined;
   let diffOpenRequest = $state.raw<DiffOpenRequest>();
   let fileOpenToken = 0;
@@ -635,37 +691,111 @@
   onDestroy(() => gitViewAvailability.dispose());
   let activeSession = $derived(acp.getSessionByConversationId(activeConversationId));
   let filesRootPath = $derived(
-    ($appState.environment.isRemote && activeSession?.cwd) ||
+    terminalWorktreePath ||
+      ($appState.environment.isRemote && activeSession?.cwd) ||
       (activeSession?.sessionInfo?.cwd ?? activeSession?.pendingCwd ?? activeSession?.cwd ?? ""),
   );
-  // The GitHub panel only needs the worktree path, not a loaded ACP session, so
-  // fall back to terminalWorktreePath (the workspace root, resolved from the
-  // selected conversation + projects). This keeps GitHub available even while a
-  // conversation is still connecting/loading.
-  let githubWorktreePath = $derived(filesRootPath || terminalWorktreePath);
+  let githubWorktreePath = $derived(filesRootPath);
   let diffViewDisabledReason = $derived(
     gitViewDisabledReason(githubWorktreePath || undefined, gitViewAvailability.status),
   );
   let changesViewDisabledReason = $derived(
     gitViewDisabledReason(filesRootPath || undefined, gitViewAvailability.status),
   );
-  let agentServer = $derived(
-    activeSession?.agentServer ?? acp.agents.defaultAgentServer ?? DEFAULT_AGENT_SERVER,
-  );
-  let agentName = $derived(configuredAgentName(registry, agentServer));
-  let hasChatAgent = $derived(activeSession != null || acp.agents.agentServerNames.length > 0);
-  let chatTabTitle = $derived(hasChatAgent ? `Chatting with ${agentName}` : "New conversation");
-  let chatTabIconUrl = $derived(
-    hasChatAgent ? agentPickerIconUrl(registry, agentServer) : undefined,
-  );
-  let chatTabIconProps = $derived(agentPickerIconProps(registry, agentServer));
-  let chatTabStatus = $derived.by(() => {
-    const status = desktopChatLiveStatusForSession(activeSession, (sessionId, statusAgentServer) =>
-      acp.getConversationStatus(sessionId, statusAgentServer),
-    );
-    if (activeSession?.waitingAfterInteraction) return "waiting";
-    return desktopChatTabStatusKind(status);
+  // Workspace restoration can bring several visible transcripts back at once.
+  // Load each one through its own host repository without changing selection.
+  $effect(() => {
+    const current = entry;
+    if (!current || current.cacheKey !== layoutKey) return;
+    selectionRevision;
+    // Older layouts can contain multiple unsent chats. Keep the selected
+    // draft, leaving the others available from the conversation list.
+    const draft = workspaceDraftTab(current, activeConversationId);
+    for (const [tabId, d] of Object.entries(descriptors)) {
+      if ((d.kind !== "chat" && d.kind !== "subagent-chat") || !d.conversationId) continue;
+      const controller = controllerForTab(current, tabId);
+      const row = chatSummary(d.conversationId);
+      // A draft can move via the global project picker while its old layout is cached.
+      if (
+        d.conversationId !== activeConversationId &&
+        (!belongsToWorkspace(current.cacheKey, d.conversationId) ||
+          (draft && draft !== tabId && d.kind === "chat" && isDraft(d.conversationId)))
+      ) {
+        untrack(() => controller?.closeTab(tabId, undefined, "cleanup"));
+        continue;
+      }
+      if (!controller?.allPaneIds.some((pane) => controller.selectedTab(pane)?.id === tabId))
+        continue;
+      if (!row || acp.getSessionByConversationId(row.id)) continue;
+      untrack(() => {
+        const isChat =
+          current.cacheKey === desktopWorkspaceLayoutKey(hostId, ACP_CHAT_WORKSPACE_PATH);
+        if (row.sessionId) {
+          void acp
+            .loadSessionRecord(
+              row.sessionId,
+              row.cwd,
+              { ...row, sessionId: row.sessionId, conversationId: row.id },
+              row.agentServer,
+              { isChat },
+            )
+            .catch(console.error);
+        } else {
+          acp.createSession(row.cwd, row.agentServer, row.id, {
+            isChat,
+            isPendingConversationPersisted: true,
+          });
+        }
+      });
+    }
   });
+
+  function belongsToWorkspace(key: string, id: string) {
+    const row = chatSummary(id);
+    const session = acp.getSessionByConversationId(id);
+    const path =
+      row && $appState.environment.isRemote
+        ? remoteConversationWorkspace(
+            row,
+            projects.projects,
+            $appState.homeDirectory || $appState.defaultCwd,
+          )
+        : (row?.workspacePath ?? (session?.isChat ? ACP_CHAT_WORKSPACE_PATH : session?.pendingCwd));
+    if (path) return desktopWorkspaceLayoutKey(hostId, path) === key;
+    return !!row || !!session || conversations.refreshState?.status === "loading";
+  }
+
+  function chatSummary(id?: string) {
+    return conversations.sessions.find((row) => row.id === id);
+  }
+  function chatTitle(id?: string) {
+    const row = chatSummary(id);
+    return (
+      row?.nickname ||
+      row?.title ||
+      acp.getSessionByConversationId(id)?.sessionInfo?.title ||
+      "New conversation"
+    );
+  }
+  function chatAgent(id?: string) {
+    return (
+      acp.getSessionByConversationId(id)?.agentServer ??
+      chatSummary(id)?.agentServer ??
+      acp.agents.defaultAgentServer ??
+      DEFAULT_AGENT_SERVER
+    );
+  }
+  function chatStatus(id?: string) {
+    const session = acp.getSessionByConversationId(id);
+    if (session?.waitingAfterInteraction) return "waiting";
+    return desktopChatTabStatusKind(
+      desktopChatLiveStatusForSession(
+        session,
+        (sessionId, server) => acp.getConversationStatus(sessionId, server),
+        chatSummary(id),
+      ),
+    );
+  }
   let desktopOpenTargetKind = $derived(desktopTargetKind(terminalWorktreePath));
   let desktopCodeFontFamily = $derived($appState.environment.desktopCodeFontFamily);
   let desktopCodeFontSize = $derived($appState.environment.desktopCodeFontSize);
@@ -694,7 +824,7 @@
     for (const [tabId, descriptor] of Object.entries(currentDescriptors)) {
       if (descriptor.kind !== "subagent-chat") continue;
       const revision = subagentTranscriptRevision(
-        desktopChatSession.subagents,
+        transcriptSources.get(descriptor.conversationId)!.subagents,
         descriptor.subagentKey,
       );
       nextRevisions[tabId] = revision;
@@ -736,6 +866,7 @@
   $effect(() => {
     const key = layoutKey;
     untrack(() => {
+      if (entry && entry.cacheKey !== key) persistDesktopLayout(entry);
       const nextEntry = entryForLayout(key);
       if (entry === nextEntry) return;
       entry = nextEntry;
@@ -832,24 +963,19 @@
 
   $effect(() => {
     const currentEntry = entry;
-    const sessionId = activeSession?.sessionId;
-    if (!currentEntry || !sessionId || !currentEntry.pendingDefaultLayoutHydration) return;
-    untrack(() => applyingDesktopTabFocus(false, () => hydratePendingDefaultLayout(currentEntry)));
-  });
 
-  $effect(() => {
-    const currentEntry = entry;
-    const title = chatTabTitle;
     if (!currentEntry) return;
 
-    for (const [tabId, descriptor] of Object.entries(currentEntry.descriptors)) {
+    for (const [tabId, descriptor] of Object.entries(descriptors)) {
       if (descriptor.kind === "chat") {
         controllerForTab(currentEntry, tabId)?.updateTab(tabId, {
-          title,
+          title: chatTitle(descriptor.conversationId),
           icon: "agent",
         });
       } else if (descriptor.kind === "subagent-chat") {
-        const reference = desktopChatSession.subagents.referenceForKey(descriptor.subagentKey);
+        const reference = transcriptSources
+          .get(descriptor.conversationId)!
+          .subagents.referenceForKey(descriptor.subagentKey);
         controllerForTab(currentEntry, tabId)?.updateTab(tabId, {
           ...desktopSubagentTabOptions(reference?.title ?? descriptor.title),
         });
@@ -874,7 +1000,7 @@
 
       const terminal = terminalsById.get(descriptor.terminalId);
       if (!terminal || terminal.exitCode !== undefined) {
-        controllerForTab(currentEntry, tabId)?.closeTab(tabId);
+        controllerForTab(currentEntry, tabId)?.closeTab(tabId, undefined, "cleanup");
       }
     }
   });
@@ -908,6 +1034,7 @@
 
   $effect(() => {
     onNewTabAvailabilityChange?.({
+      chat: { disabled: false },
       terminal: { disabled: false },
       files: {
         disabled: !filesRootPath,
@@ -920,9 +1047,6 @@
       changes: {
         disabled: changesViewDisabledReason !== undefined,
         disabledReason: changesViewDisabledReason,
-      },
-      trajectory: {
-        disabled: false,
       },
       github: {
         disabled: !githubWorktreePath,
@@ -1001,10 +1125,18 @@
 
   $effect(() => {
     window.addEventListener("keydown", handleDesktopTabKeydown, true);
+    window.addEventListener(DESKTOP_CLOSE_TAB_EVENT, handleDesktopCloseTabEvent);
+    return () => {
+      window.removeEventListener("keydown", handleDesktopTabKeydown, true);
+      window.removeEventListener(DESKTOP_CLOSE_TAB_EVENT, handleDesktopCloseTabEvent);
+    };
+  });
+
+  $effect(() => {
+    if (workspaceCreation) return;
     window.addEventListener(DESKTOP_NEW_TAB_EVENT, handleDesktopNewTabEvent);
     window.addEventListener(DESKTOP_OPEN_CHANGES_EVENT, handleDesktopOpenChangesEvent);
     window.addEventListener(DESKTOP_OPEN_CHANGES_VIEW_EVENT, handleDesktopOpenChangesViewEvent);
-    window.addEventListener(DESKTOP_CLOSE_TAB_EVENT, handleDesktopCloseTabEvent);
     window.addEventListener(DESKTOP_REOPEN_CLOSED_TAB_EVENT, handleDesktopReopenClosedTabEvent);
     window.addEventListener(DESKTOP_OPEN_FILE_TAB_EVENT, handleDesktopOpenFileTabEvent);
     host.events?.addEventListener(DESKTOP_OPEN_FILE_TAB_EVENT, handleDesktopOpenFileTabEvent);
@@ -1019,14 +1151,12 @@
     );
 
     return () => {
-      window.removeEventListener("keydown", handleDesktopTabKeydown, true);
       window.removeEventListener(DESKTOP_NEW_TAB_EVENT, handleDesktopNewTabEvent);
       window.removeEventListener(DESKTOP_OPEN_CHANGES_EVENT, handleDesktopOpenChangesEvent);
       window.removeEventListener(
         DESKTOP_OPEN_CHANGES_VIEW_EVENT,
         handleDesktopOpenChangesViewEvent,
       );
-      window.removeEventListener(DESKTOP_CLOSE_TAB_EVENT, handleDesktopCloseTabEvent);
       window.removeEventListener(
         DESKTOP_REOPEN_CLOSED_TAB_EVENT,
         handleDesktopReopenClosedTabEvent,
@@ -1478,9 +1608,11 @@
       const active = document.activeElement;
       if (active && active !== document.body && active !== previousElement) return;
 
-      const chatTab = Object.keys(targetEntry.descriptors).find(
-        (id) => targetEntry.descriptors[id]?.kind === "chat",
-      );
+      const chatTab =
+        targetEntry.lastChatTab ??
+        Object.keys(targetEntry.descriptors).find(
+          (id) => targetEntry.descriptors[id]?.kind === "chat",
+        );
       for (const tabId of [targetEntry.lastFocusedTab, chatTab]) {
         if (!tabId) continue;
         const descriptor = targetEntry.descriptors[tabId];
@@ -1535,13 +1667,9 @@
     const tabId = contentElement.dataset.desktopTabContentTabId;
     const kind = tabId ? currentEntry.descriptors[tabId]?.kind : undefined;
     const reachedContent = event.target !== contentElement;
-    if (reachedContent) {
-      currentEntry.lastFocusedTab =
-        kind === "chat" ||
-        kind === "file" ||
-        (kind === "terminal" && event.target.matches(".xterm-helper-textarea"))
-          ? tabId
-          : undefined;
+    if (reachedContent && tabId) {
+      currentEntry.lastFocusedTab = tabId;
+      if (kind === "chat") currentEntry.lastChatTab = tabId;
     }
 
     // DOM focus is authoritative. Programmatic focus (notably focusPrompt)
@@ -1649,7 +1777,9 @@
 
   function createDesktopSplitsController() {
     return new SplitsController({
-      allowCrossControllerTabMove: true,
+      allowSplits: !workspaceCreation,
+      allowCloseLastTab: false,
+      allowCrossControllerTabMove: !workspaceCreation,
       contentViewLifecycle: "keepAllAlive",
       newTabPosition: "end",
       appearance: {
@@ -1666,28 +1796,24 @@
     const controller = createDesktopSplitsController();
     const initialTabId = controller.allTabIds[0];
     if (initialTabId) {
-      controller.closeTab(initialTabId);
+      controller.closeTab(initialTabId, undefined, "cleanup");
     }
     return controller;
   }
 
   function createDesktopSplitsEntry(key: string): DesktopSplitsEntry {
-    const shouldDeferDefaultHydration = shouldDeferDefaultLayoutHydration(key);
-    if (!shouldDeferDefaultHydration) {
-      const restoredEntry = createDesktopSplitsEntryFromStoredLayout(key);
-      if (restoredEntry) {
-        return restoredEntry;
-      }
-    }
-
+    const restoredEntry = workspaceCreation
+      ? undefined
+      : createDesktopSplitsEntryFromStoredLayout(key);
+    if (restoredEntry) return restoredEntry;
     const mainController = createDesktopSplitsController();
     const rightSidebarController = createEmptyDesktopSplitsController();
     const bottomPanelController = createEmptyDesktopSplitsController();
     const chatTabId = mainController.allTabIds[0]!;
     mainController.updateTab(chatTabId, {
-      title: chatTabTitle,
+      title: chatTitle(activeConversationId ?? undefined),
       icon: "agent",
-      isClosable: false,
+      isClosable: true,
     });
 
     const nextEntry: DesktopSplitsEntry = {
@@ -1696,10 +1822,13 @@
       rightSidebarController,
       bottomPanelController,
       descriptors: {
-        [chatTabId]: { kind: "chat" },
+        [chatTabId]: {
+          kind: "chat",
+          conversationId: key === layoutKey ? (activeConversationId ?? undefined) : undefined,
+        },
       },
       terminalPromises: new Map(),
-      pendingDefaultLayoutHydration: shouldDeferDefaultHydration,
+
       dispose: () => {},
     };
     mainController.delegate = delegate;
@@ -1709,7 +1838,14 @@
   }
 
   function createDesktopSplitsEntryFromStoredLayout(key: string): DesktopSplitsEntry | undefined {
-    const layout = readStoredDesktopLayout(key);
+    const saved = readStoredDesktopLayout(key);
+    const layout =
+      saved ??
+      (shouldApplyStoredDefaultDesktopLayout(
+        key === desktopWorkspaceLayoutKey(hostId, ACP_CHAT_WORKSPACE_PATH),
+      )
+        ? readStoredDefaultDesktopLayout()
+        : undefined);
     if (!layout) return undefined;
 
     const mainController = createDesktopSplitsController();
@@ -1728,51 +1864,22 @@
     rightSidebarController.delegate = delegate;
     bottomPanelController.delegate = delegate;
 
-    if (!restoreDesktopLayoutIntoEntry(restoredEntry, layout)) {
+    if (
+      !restoreDesktopLayoutIntoEntry(
+        restoredEntry,
+        layout,
+        saved ? undefined : terminalWorktreePath,
+      )
+    ) {
       return undefined;
     }
     return restoredEntry;
   }
 
-  function shouldDeferDefaultLayoutHydration(key: string): boolean {
-    if (activeSession?.sessionId) return false;
-    if (!shouldApplyStoredDefaultDesktopLayout(activeSession?.isChat === true)) return false;
-    return isDesktopDefaultLayoutCandidate(key, activeSession?.pendingConversationId);
-  }
-
-  function hydratePendingDefaultLayout(targetEntry: DesktopSplitsEntry) {
-    targetEntry.pendingDefaultLayoutHydration = false;
-    // Tabs may already exist by the time the session id arrives — a worktree
-    // setup script opens its terminal into this entry while the session is
-    // still connecting. Restoring the default layout would wipe those
-    // descriptors and kill the live terminals behind them, so keep what the
-    // user can already see instead.
-    if (desktopEntryHasLiveContent(targetEntry)) {
-      schedulePersistDesktopLayout();
-      return;
-    }
-    const layout = readStoredDefaultDesktopLayout();
-    if (!layout) {
-      schedulePersistDesktopLayout();
-      return;
-    }
-
-    closeRestoredOverDesktopTabs(targetEntry);
-    if (!restoreDesktopLayoutIntoEntry(targetEntry, layout, terminalWorktreePath)) {
-      schedulePersistDesktopLayout();
-      return;
-    }
-    if (entry === targetEntry) {
-      descriptors = targetEntry.descriptors;
-    }
-    invalidateDesktopFileContext();
-    schedulePersistDesktopLayout();
-  }
-
   function restoreDesktopLayoutIntoEntry(
     targetEntry: DesktopSplitsEntry,
     layout: PersistedDesktopLayout,
-    // Set when restoring a shared *default* layout into a fresh conversation:
+    // Set when restoring a default layout into a new workspace:
     // the persisted terminal worktree/cwd came from whichever conversation the
     // template was captured in, so anchor restored terminals to the current
     // worktree instead of spawning them in that foreign one.
@@ -1787,6 +1894,8 @@
     }
 
     targetEntry.descriptors = {};
+    targetEntry.lastChatTab = layout.lastChatTab;
+    targetEntry.lastFocusedTab = layout.lastFocusedTab;
     targetEntry.lastClosedTab = undefined;
     targetEntry.pendingClosedTab = undefined;
     targetEntry.terminalPromises.clear();
@@ -1798,28 +1907,6 @@
     applyPersistedDesktopPanelState(targetEntry, layout);
     syncDescriptors(targetEntry);
     return true;
-  }
-
-  function desktopEntryHasLiveContent(targetEntry: DesktopSplitsEntry): boolean {
-    return Object.values(targetEntry.descriptors).some((descriptor) => {
-      if (descriptor.kind === "chat") return false;
-      // A terminal that failed to open leaves a dead descriptor behind until the
-      // user closes it; it must not masquerade as live content and suppress
-      // restoring the saved layout.
-      if (descriptor.kind === "terminal" && descriptor.status === "failed") return false;
-      return true;
-    });
-  }
-
-  function closeRestoredOverDesktopTabs(targetEntry: DesktopSplitsEntry) {
-    for (const [tabId, descriptor] of Object.entries(targetEntry.descriptors)) {
-      if (descriptor.kind === "terminal" && descriptor.terminalId) {
-        void deleteTerminal(descriptor.terminalId);
-      }
-      if (descriptor.kind === "file") {
-        removeDesktopFileViewOrder(tabId);
-      }
-    }
   }
 
   function restorePersistedDesktopDescriptors(
@@ -1853,6 +1940,15 @@
     }
 
     for (const { controller, tab, descriptor } of restorations) {
+      if (
+        (descriptor.kind === "chat" || descriptor.kind === "subagent-chat") &&
+        descriptor.conversationId &&
+        descriptor.conversationId !== activeConversationId &&
+        !belongsToWorkspace(targetEntry.cacheKey, descriptor.conversationId)
+      ) {
+        controller.closeTab(tab.id, undefined, "cleanup");
+        continue;
+      }
       restorePersistedDesktopDescriptor(
         targetEntry,
         controller,
@@ -1874,12 +1970,17 @@
   ) {
     switch (descriptor.kind) {
       case "chat":
-        setDescriptor(targetEntry, tab.id, { kind: "chat" });
+        setDescriptor(targetEntry, tab.id, {
+          kind: "chat",
+          conversationId:
+            descriptor.conversationId ??
+            (targetEntry.cacheKey === layoutKey ? (activeConversationId ?? undefined) : undefined),
+        });
         controller.updateTab(tab.id, {
-          title: chatTabTitle,
+          title: chatTitle(activeConversationId ?? undefined),
           icon: "agent",
           isDirty: false,
-          isClosable: false,
+          isClosable: true,
         });
         return;
       case "subagent-chat":
@@ -1914,16 +2015,13 @@
           "worktreePath" in descriptor ? descriptor.worktreePath : undefined,
         );
         return;
-      case "trajectory":
-        setTrajectoryDescriptorForTab(targetEntry, tab.id);
-        controller.updateTab(tab.id, trajectoryTabOptions());
-        return;
       case "files": {
         // Older remote layouts could save "/" before the daemon home was known.
         const rootPath =
-          $appState.environment.isRemote && descriptor.rootPath === "/" && filesRootPath
+          terminalWorktreeAnchor ||
+          ($appState.environment.isRemote && descriptor.rootPath === "/" && filesRootPath
             ? filesRootPath
-            : descriptor.rootPath || filesRootPath;
+            : descriptor.rootPath || filesRootPath);
         setFilesDescriptorForTab(targetEntry, tab.id, { rootPath });
         controller.updateTab(tab.id, filesTabOptions(rootPath));
         // A layout saved while the tree showed its changes view restores in
@@ -1950,7 +2048,7 @@
         setGithubDescriptorForTab(
           targetEntry,
           tab.id,
-          descriptor.worktreePath || githubWorktreePath,
+          terminalWorktreeAnchor || descriptor.worktreePath || githubWorktreePath,
         );
         controller.updateTab(tab.id, githubTabOptions());
         return;
@@ -1973,7 +2071,7 @@
         // fallback above, an empty persisted path (shape-only default
         // layouts) anchors to the current worktree.
         setDiffDescriptorForTab(targetEntry, tab.id, {
-          worktreePath: descriptor.worktreePath || githubWorktreePath,
+          worktreePath: terminalWorktreeAnchor || descriptor.worktreePath || githubWorktreePath,
           openToken: ++diffOpenToken,
         });
         controller.updateTab(tab.id, diffTabOptions());
@@ -1991,15 +2089,18 @@
     targetEntry.mainController.delegate = undefined;
     try {
       tabId = targetEntry.mainController.createTab({
-        title: chatTabTitle,
+        title: chatTitle(activeConversationId ?? undefined),
         icon: "agent",
-        isClosable: false,
+        isClosable: true,
       });
     } finally {
       targetEntry.mainController.delegate = previousDelegate;
     }
     if (tabId) {
-      setDescriptor(targetEntry, tabId, { kind: "chat" });
+      setDescriptor(targetEntry, tabId, {
+        kind: "chat",
+        conversationId: activeConversationId ?? undefined,
+      });
     }
   }
 
@@ -2033,6 +2134,7 @@
   }
 
   function handleDesktopTabKeydown(event: KeyboardEvent) {
+    if (workspaceCreation && (event.shiftKey || event.key.toLowerCase() !== "w")) return;
     if (event.metaKey && event.altKey && !event.ctrlKey && !event.shiftKey) {
       if (event.key === "ArrowLeft") {
         event.preventDefault();
@@ -2190,6 +2292,9 @@
     controller.focusPane(target.paneId);
 
     switch (kind) {
+      case "chat":
+        newWorkspaceChat();
+        return true;
       case "files":
         return createDesktopFilesTab(target.surface, target.paneId);
       case "diff":
@@ -2206,8 +2311,6 @@
         // changes view is the review surface now.
         requestDesktopChangesView(filesRootPath || undefined, hostId);
         return true;
-      case "trajectory":
-        return createDesktopTrajectoryTab(target.surface, target.paneId);
       case "github":
         return createDesktopGithubTab(target.surface, target.paneId);
       case "terminal":
@@ -2509,7 +2612,7 @@
 
     // Keep a file's draft in the source tab until its destination exists.
     const preserveEdit = edit?.draft || edit?.neovimID;
-    if (!preserveEdit && !sourceCtrl.closeTab(tabId, sourcePaneId)) return false;
+    if (!preserveEdit && !sourceCtrl.closeTab(tabId, sourcePaneId, "cleanup")) return false;
 
     // Make the target surface visible
     if (targetSurface === "rightSidebar") {
@@ -2535,7 +2638,7 @@
         targetEntry.fileEdits?.set(newTabId, edit);
         targetEntry.fileEdits?.delete(tabId);
         targetCtrl.updateTab(newTabId, { isDirty: Boolean(edit.draft) });
-        closeApprovedFileTab(sourceCtrl, tabId);
+        closeApprovedFileTab(sourceCtrl, tabId, "cleanup");
       }
       targetCtrl.selectTab(newTabId);
       return true;
@@ -2566,7 +2669,7 @@
     const tab = controller.tab(tabId);
     if (!tab) return;
 
-    const allowClose = controller.configuration.allowCloseTabs;
+    const allowClose = controller.canCloseTabsInPane(paneId);
     const tabClosable = tab.isClosable !== false;
     const canCloseThisTab = allowClose && tabClosable;
 
@@ -2620,14 +2723,11 @@
       if (!ctrl) return;
 
       if (actionId === "close-tab") {
-        const t = ctrl.tab(tabId);
-        if (t && ctrl.configuration.allowCloseTabs && t.isClosable !== false) {
-          ctrl.closeTab(tabId, paneId);
-        }
+        ctrl.closeTab(tabId, paneId);
       } else if (actionId === "close-other-tabs") {
         const currentPaneTabs = ctrl.tabs(paneId);
         for (const t of currentPaneTabs) {
-          if (t.id !== tabId && t.isClosable !== false && ctrl.configuration.allowCloseTabs) {
+          if (t.id !== tabId) {
             ctrl.closeTab(t.id, paneId);
           }
         }
@@ -3104,76 +3204,17 @@
     if ((detail?.hostId ?? "local") === hostId) openDesktopDiffTab(detail);
   }
 
-  function createDesktopTrajectoryTab(
-    surface: DesktopSplitSurface = activeSurface,
-    paneId?: PaneID,
-  ): boolean {
-    const currentEntry = entry;
-    if (!currentEntry) return false;
-    const controller = controllerForSurface(currentEntry, surface);
-    return Boolean(createTrajectoryTab(currentEntry, controller, paneId));
-  }
-
-  function createTrajectoryTab(
-    targetEntry: DesktopSplitsEntry,
-    controller: SplitsController,
-    paneId?: PaneID,
-  ): TabID | undefined {
-    pendingTrajectoryCreate = true;
-    try {
-      const tabId = controller.createTab("ACP Events", {
-        icon: "output",
-        inPane: paneId,
-      });
-      if (tabId) {
-        setTrajectoryDescriptorForTab(targetEntry, tabId);
-        controller.selectTab(tabId);
-      }
-      return tabId;
-    } finally {
-      pendingTrajectoryCreate = false;
-    }
-  }
-
-  function createTrajectoryForTab(
-    targetEntry: DesktopSplitsEntry,
-    controller: SplitsController,
-    tab: Tab,
-  ) {
-    setTrajectoryDescriptorForTab(targetEntry, tab.id);
-    controller.updateTab(tab.id, trajectoryTabOptions());
-  }
-
-  function setTrajectoryDescriptorForTab(targetEntry: DesktopSplitsEntry, tabId: TabID) {
-    setDescriptor(targetEntry, tabId, {
-      kind: "trajectory",
-    });
-  }
-
-  function trajectoryTabOptions(): Pick<Tab, "title" | "icon"> {
-    return {
-      title: "ACP Events",
-      icon: "output",
-    };
-  }
-
   function closeActiveDesktopTab(): boolean {
     const currentEntry = entry;
     if (!currentEntry) return false;
     const controller = activeDesktopController(currentEntry);
-
-    if (allDesktopTabIds(currentEntry).length <= 1) {
-      requestDesktopWindowClose();
-      return true;
-    }
 
     const paneId = controller.focusedPaneId;
     if (!paneId) return false;
 
     const selectedTab = controller.selectedTab(paneId);
     if (!selectedTab) return false;
-    if (selectedTab.isClosable === false) return true;
-
+    // Consume the shortcut even when the last tab is protected, so the window stays open.
     controller.closeTab(selectedTab.id, paneId);
     return true;
   }
@@ -3184,6 +3225,15 @@
     if (!currentEntry || !closedTab) return false;
 
     currentEntry.lastClosedTab = undefined;
+    if (closedTab.descriptor.kind === "chat") {
+      const id = closedTab.descriptor.conversationId;
+      const existing =
+        chatTabFor(currentEntry, id) ?? (isDraft(id) ? workspaceDraftTab(currentEntry) : undefined);
+      if (existing) {
+        focusWorkspaceTab(currentEntry, existing);
+        return true;
+      }
+    }
     if (closedTab.surface === "rightSidebar") {
       setRightSidebarVisible(true);
     } else if (closedTab.surface === "bottomPanel") {
@@ -3225,6 +3275,14 @@
     tabOptions: Pick<Tab, "title" | "icon" | "isDirty" | "isClosable">,
     createTab: (opts: Pick<Tab, "title" | "icon" | "isDirty" | "isClosable">) => TabID | undefined,
   ): TabID | undefined {
+    if (closedTab.descriptor.kind === "chat") {
+      pendingChatId = closedTab.descriptor.conversationId;
+      try {
+        return createTab(tabOptions);
+      } finally {
+        pendingChatId = undefined;
+      }
+    }
     if (closedTab.descriptor.kind === "terminal") {
       pendingTerminalCreateOptions = terminalCreateOptionsForClosedTab(closedTab);
       try {
@@ -3242,17 +3300,6 @@
         return tabId;
       } finally {
         pendingSubagentCreateOptions = undefined;
-      }
-    } else if (closedTab.descriptor.kind === "trajectory") {
-      pendingTrajectoryCreate = true;
-      try {
-        const tabId = createTab(tabOptions);
-        if (tabId) {
-          setTrajectoryDescriptorForTab(targetEntry, tabId);
-        }
-        return tabId;
-      } finally {
-        pendingTrajectoryCreate = false;
       }
     } else if (closedTab.descriptor.kind === "files") {
       const opts = { rootPath: closedTab.descriptor.rootPath };
@@ -3382,6 +3429,14 @@
 
     const surface = surfaceForController(targetEntry, controller);
     if (!surface || entry !== targetEntry) return;
+    targetEntry.lastFocusedTab = tabId;
+    const descriptor = targetEntry.descriptors[tabId];
+    if (descriptor?.kind === "chat" && descriptor.conversationId) {
+      targetEntry.lastChatTab = tabId;
+      if (activeConversationId && descriptor.conversationId !== activeConversationId)
+        onActiveConversationIdChange?.(descriptor.conversationId);
+    }
+    schedulePersistDesktopLayout();
     desktopTabFocusRequest = {
       surface,
       paneId,
@@ -3591,23 +3646,110 @@
     ];
   }
 
-  function requestDesktopWindowClose() {
-    window.dispatchEvent(new CustomEvent(DESKTOP_CLOSE_WINDOW_EVENT));
+  function isDraft(id: string) {
+    return (
+      !workspaceComposer?.federation.submittingDrafts.has(id) &&
+      isWorkspaceDraft(acp.getSessionByConversationId(id), chatSummary(id))
+    );
   }
 
-  function handleChatActiveConversationIdChange(conversationId: string | null) {
-    if (conversationId && conversationId !== activeConversationId) {
-      const nextKey = hostId === "local" ? conversationId : hostId + ":" + conversationId;
-      const renamedEntry = splitsCache.rename(layoutKey, nextKey);
-      try {
-        renameStoredDesktopLayout(layoutKey, nextKey);
-      } catch (error) {
-        console.debug("Unable to rename persisted desktop layout", error);
+  function workspaceDraftTab(target: DesktopSplitsEntry, preferred?: string | null) {
+    let found: TabID | undefined;
+    for (const [tabId, d] of Object.entries(target.descriptors)) {
+      if (
+        d.kind !== "chat" ||
+        !d.conversationId ||
+        !isDraft(d.conversationId) ||
+        !belongsToWorkspace(target.cacheKey, d.conversationId)
+      )
+        continue;
+      if (d.conversationId === preferred) return tabId;
+      if (!found || target.lastChatTab === tabId) found = tabId;
+    }
+    return found;
+  }
+
+  function newWorkspaceChat() {
+    const target = entry;
+    const draft = target && workspaceDraftTab(target, activeConversationId);
+    if (target && draft) focusWorkspaceTab(target, draft);
+    else void onNewWorkspaceDraft();
+  }
+
+  function chatTabFor(target: DesktopSplitsEntry, id: string) {
+    return Object.keys(target.descriptors).find((tabId) => {
+      const descriptor = target.descriptors[tabId];
+      return descriptor?.kind === "chat" && descriptor.conversationId === id;
+    });
+  }
+
+  function focusWorkspaceTab(target: DesktopSplitsEntry, tabId: TabID) {
+    const controller = controllerForTab(target, tabId);
+    if (!controller) return;
+    const surface = surfaceForController(target, controller);
+    const pane = controller.layoutSnapshot().panes.find((p) => p.tabIds.includes(tabId));
+    if (surface && pane)
+      applyDesktopNavigationRequest(target, { layoutKey, surface, paneId: pane.paneId, tabId });
+  }
+
+  function openWorkspaceChat(target: DesktopSplitsEntry, id: string) {
+    let tabId = chatTabFor(target, id);
+    if (!tabId) {
+      // Selecting a different saved draft reuses the draft slot in its split.
+      tabId =
+        (isDraft(id) && workspaceDraftTab(target)) ||
+        Object.keys(target.descriptors).find((key) => {
+          const d = target.descriptors[key];
+          return d?.kind === "chat" && !d.conversationId;
+        });
+      if (tabId) setDescriptor(target, tabId, { kind: "chat", conversationId: id });
+      else {
+        pendingChatId = id;
+        try {
+          tabId = target.mainController.createTab({
+            title: chatTitle(id),
+            icon: "agent",
+            isClosable: true,
+            inPane: target.mainController.allPaneIds[0],
+          });
+        } finally {
+          pendingChatId = undefined;
+        }
       }
-      if (renamedEntry && entry === renamedEntry) {
-        entry = renamedEntry;
-        descriptors = renamedEntry.descriptors;
+    }
+    if (tabId) focusWorkspaceTab(target, tabId);
+  }
+
+  let previousTarget: DesktopSplitsEntry | undefined;
+  $effect(() => {
+    const target = entry;
+    const id = activeConversationId;
+    const key = layoutKey;
+    const token = conversationFocusToken;
+    if (!target || !id || target.cacheKey !== key) return;
+    untrack(() => {
+      const switched = previousTarget !== target;
+      const requested = splitsCache.lastConversationFocusToken !== token;
+      previousTarget = target;
+      splitsCache.lastConversationFocusToken = token;
+      const tab = chatTabFor(target, id);
+      if (
+        tab &&
+        !requested &&
+        switched &&
+        (!target.lastChatTab || target.lastChatTab === tab || restoreWorkspace)
+      ) {
+        target.lastChatTab = tab;
+        return;
       }
+      if (tab && !requested && target.lastFocusedTab === tab) return;
+      openWorkspaceChat(target, id);
+    });
+  });
+
+  function handleChatActiveConversationIdChange(tabId: TabID, conversationId: string | null) {
+    if (entry && conversationId && !chatTabFor(entry, conversationId)) {
+      setDescriptor(entry, tabId, { kind: "chat", conversationId });
     }
     onActiveConversationIdChange?.(conversationId);
   }
@@ -3655,13 +3797,11 @@
   function restorableDesktopTabDescriptor(
     descriptor: DesktopTabDescriptor | undefined,
   ): RestorableDesktopTabDescriptor | undefined {
+    if (descriptor?.kind === "chat" && descriptor.conversationId) {
+      return { kind: "chat", conversationId: descriptor.conversationId };
+    }
     if (descriptor?.kind === "subagent-chat") {
       return { ...descriptor };
-    }
-    if (descriptor?.kind === "trajectory") {
-      return {
-        kind: "trajectory",
-      };
     }
     if (descriptor?.kind === "files") {
       return {
@@ -3736,18 +3876,6 @@
     // background open only wants the tab on screen.
     const takeFocus = options.focus !== false;
     const tabId = applyingDesktopTabFocus(takeFocus, () => {
-      // A worktree setup terminal can arrive before the conversation's session
-      // id does. Apply the deferred default layout now, before adding the tab;
-      // otherwise the later hydration would restore over it (killing the
-      // terminal mid-setup via the requestId guard in createTerminalForTab).
-      // Inside the span: hydration can open a persisted sidebar, and a
-      // background open must not let that hand the sidebar focus. Only the
-      // active entry can be hydrated safely here: hydration persists via the
-      // module-level active entry, and a background entry is already protected
-      // by the live-content check when it later hydrates on becoming active.
-      if (targetEntry === entry && targetEntry.pendingDefaultLayoutHydration) {
-        hydratePendingDefaultLayout(targetEntry);
-      }
       const controller = surface
         ? controllerForSurface(targetEntry, surface)
         : activeDesktopController(targetEntry);
@@ -3970,7 +4098,7 @@
   }
 
   function persistDesktopLayout(targetEntry: DesktopSplitsEntry) {
-    if (targetEntry.disposed || targetEntry.pendingDefaultLayoutHydration) return;
+    if (workspaceCreation || targetEntry.disposed) return;
 
     try {
       const layout = captureCurrentDesktopLayout(targetEntry);
@@ -4027,11 +4155,11 @@
     }
   }
 
-  function desktopTargetKind(path: string): "project" | "worktree" {
+  function desktopTargetKind(path: string): "project" | "workspace" {
     const target = projects.projects.find(
       (project) => normalizeWorkspacePath(project.path) === normalizeWorkspacePath(path),
     );
-    return target?.isWorktree ? "worktree" : "project";
+    return target?.isWorktree ? "workspace" : "project";
   }
 
   function normalizeWorkspacePath(path: string): string {
@@ -4118,6 +4246,11 @@
   ): DesktopNewTabAction[] {
     return [
       {
+        label: "New conversation",
+        icon: "new",
+        onSelect: newWorkspaceChat,
+      },
+      {
         label: "Terminal",
         icon: "terminal",
         onSelect: () => createDesktopTerminalTab(surface, paneId),
@@ -4148,36 +4281,21 @@
           createDesktopGithubTab(surface, paneId);
         },
       },
-      {
-        label: "ACP Events",
-        icon: "output",
-        onSelect: () => {
-          activeSurface = surface;
-          createDesktopTrajectoryTab(surface, paneId);
-        },
-      },
     ];
   }
 </script>
 
 {#snippet desktopTabIcon(tab: Tab)}
   {@const descriptor = descriptors[tab.id]}
-  {#if descriptor?.kind === "chat"}
+  {#if descriptor?.kind === "chat" || descriptor?.kind === "subagent-chat"}
+    {@const agent = chatAgent(descriptor.conversationId)}
+    {@const iconProps = agentPickerIconProps(registry, agent)}
     <span class="desktop-chat-tab-icon" aria-hidden="true">
       <RegistryAgentIcon
-        iconUrl={chatTabIconUrl}
+        iconUrl={agentPickerIconUrl(registry, agent)}
         size={14}
-        {...chatTabIconProps}
-        class={chatTabIconProps.class}
-      />
-    </span>
-  {:else if descriptor?.kind === "subagent-chat"}
-    <span class="desktop-chat-tab-icon" aria-hidden="true">
-      <RegistryAgentIcon
-        iconUrl={chatTabIconUrl}
-        size={14}
-        {...chatTabIconProps}
-        class={chatTabIconProps.class}
+        {...iconProps}
+        class={iconProps.class}
       />
     </span>
   {:else if descriptor?.kind === "terminal"}
@@ -4197,33 +4315,42 @@
       class="opacity-80"
       aria-hidden="true"
     />
-  {:else if descriptor?.kind === "trajectory"}
-    <Icon name="output" size={14} class="opacity-80" aria-hidden="true" />
   {/if}
 {/snippet}
 
 {#snippet desktopTabTrailing(tab: Tab)}
   {@const descriptor = descriptors[tab.id]}
-  {#if descriptor?.kind === "chat" && chatTabStatus !== "default"}
+  {@const status =
+    descriptor?.kind === "chat"
+      ? chatStatus(descriptor.conversationId)
+      : descriptor?.kind === "subagent-chat"
+        ? desktopSubagentTabStatusKind(
+            transcriptSources
+              .get(descriptor.conversationId)!
+              .subagents.referenceForKey(descriptor.subagentKey)?.status,
+            unreadSubagentTabIds.has(tab.id),
+          )
+        : "default"}
+  {#if status !== "default"}
     <span
       aria-hidden="true"
-      class={["desktop-chat-tab-status", `desktop-chat-tab-status--${chatTabStatus}`]}
-      data-testid="desktop-chat-tab-status"
-      data-status={chatTabStatus}
-    ></span>
-  {:else if descriptor?.kind === "subagent-chat"}
-    {@const subagentStatus = desktopChatSession.subagents.referenceForKey(
-      descriptor.subagentKey,
-    )?.status}
-    {@const status = desktopSubagentTabStatusKind(subagentStatus, unreadSubagentTabIds.has(tab.id))}
-    {#if status !== "default"}
-      <span
-        aria-hidden="true"
-        class={["desktop-chat-tab-status", `desktop-chat-tab-status--${status}`]}
-        data-testid="desktop-subagent-tab-status"
-        data-status={status}
-      ></span>
-    {/if}
+      class="desktop-chat-tab-status"
+      data-testid={descriptor?.kind === "chat"
+        ? "desktop-chat-tab-status"
+        : "desktop-subagent-tab-status"}
+      data-status={status}
+    >
+      {#if status === "working"}
+        <StreamingSequenceLoader size={16} ariaLabel="Conversation responding" />
+      {:else}
+        <span
+          class={[
+            "size-[7px] rounded-full",
+            status === "waiting" ? "bg-psx-warning-foreground" : "bg-psx-info-foreground",
+          ]}
+        ></span>
+      {/if}
+    </span>
   {/if}
 {/snippet}
 
@@ -4341,6 +4468,10 @@
   <div
     class="desktop-tab-content"
     tabindex="-1"
+    data-desktop-chat-active={descriptor?.kind === "chat" &&
+    descriptor.conversationId === activeConversationId
+      ? "true"
+      : undefined}
     data-desktop-tab-content-surface={surface}
     data-desktop-tab-content-pane-id={paneId}
     data-desktop-tab-content-tab-id={tabId}
@@ -4361,16 +4492,22 @@
         {promptCommandItems}
         {promptMenus}
         {promptFooterLeading}
-        {activeConversationId}
-        markReadWhenVisible={isSelected}
-        onActiveConversationIdChange={handleChatActiveConversationIdChange}
+        activeConversationId={descriptor.conversationId ?? null}
+        shortcutsActive={(descriptor.conversationId ?? null) === activeConversationId && isSelected}
+        markReadWhenVisible={isSelected &&
+          (surface === "main" || isDesktopAuxiliarySurfaceVisible(surface))}
+        onActiveConversationIdChange={(id) => handleChatActiveConversationIdChange(tabId, id)}
         {onNewConversation}
         {workspaceComposer}
+        {workspaceCreation}
         {onAddProject}
         {onShowAgentSettings}
       />
     {:else if descriptor?.kind === "subagent-chat"}
-      <SubagentChatPane subagentKey={descriptor.subagentKey} />
+      <SubagentChatPane
+        conversationId={descriptor.conversationId}
+        subagentKey={descriptor.subagentKey}
+      />
     {:else if descriptor?.kind === "terminal"}
       <div class="desktop-terminal-split-content">
         {#if descriptor?.status === "failed"}
@@ -4429,15 +4566,13 @@
             controllerForTab(targetEntry, tabId)?.updateTab(tabId, { isDirty })}
           onNeovimExit={() => {
             const controller = controllerForTab(targetEntry, tabId);
-            if (controller) closeApprovedFileTab(controller, tabId);
+            if (controller) closeApprovedFileTab(controller, tabId, "cleanup");
           }}
           onFileContextChange={(file) => handleDesktopFileContextChange(tabId, file)}
         />
       {:else}
         <div class="desktop-terminal-message">File viewer is unavailable.</div>
       {/if}
-    {:else if descriptor?.kind === "trajectory"}
-      <AcpTrajectoryViewer sidebarCollapsed={false} embedded />
     {:else}
       <div class="desktop-terminal-message">This view is unavailable.</div>
     {/if}
@@ -4490,7 +4625,7 @@
                 tabBarWindowDrag
                 usePaneShape
                 paneShapeAnimating={paneShapesAnimating}
-                onTabContextMenu={handleTabContextMenu}
+                onTabContextMenu={workspaceCreation ? undefined : handleTabContextMenu}
               >
                 {#snippet tabBarLeading(paneId)}
                   {#if paneId === mainTopLeftPaneId}
@@ -4517,11 +4652,11 @@
                 {/snippet}
 
                 {#snippet newTabButton(paneId)}
-                  {@render desktopNewTabButton("main", paneId)}
+                  {#if !workspaceCreation}{@render desktopNewTabButton("main", paneId)}{/if}
                 {/snippet}
 
                 {#snippet tabBarActions(paneId)}
-                  {@render desktopTabBarActions("main", paneId)}
+                  {#if !workspaceCreation}{@render desktopTabBarActions("main", paneId)}{/if}
                 {/snippet}
 
                 {#snippet children(tab, paneId)}
@@ -5487,23 +5622,18 @@
   }
 
   .desktop-chat-tab-status {
-    --desktop-chat-tab-status-blue: #3794ff;
-    --desktop-chat-tab-status-yellow: #cca700;
-    display: inline-block;
-    box-sizing: border-box;
-    width: 7px;
-    height: 7px;
+    display: inline-flex;
+    width: var(--splits-tab-close-size);
+    height: var(--splits-tab-close-size);
     flex: 0 0 auto;
-    border-radius: 999px;
+    align-items: center;
+    justify-content: center;
+    transform: translateX(2px);
     pointer-events: none;
   }
 
-  .desktop-chat-tab-status--waiting {
-    background: var(--desktop-chat-tab-status-yellow);
-  }
-
-  .desktop-chat-tab-status--unread {
-    background: var(--desktop-chat-tab-status-blue);
+  :global(.splits-tab:has(.splits-close):is(:hover, :focus-visible)) .desktop-chat-tab-status {
+    display: none;
   }
 
   .desktop-tab-content {

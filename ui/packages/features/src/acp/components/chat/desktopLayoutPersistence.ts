@@ -52,6 +52,7 @@ function normalizeWorktreeSetupSurface(value: unknown): DesktopWorktreeSetupSurf
 export type PersistedDesktopTabDescriptor =
   | {
       kind: "chat";
+      conversationId?: string;
     }
   | {
       kind: "subagent-chat";
@@ -71,9 +72,6 @@ export type PersistedDesktopTabDescriptor =
        */
       kind: "review";
       selectedVersionId?: string;
-    }
-  | {
-      kind: "trajectory";
     }
   | {
       kind: "files";
@@ -112,6 +110,8 @@ export type PersistedDesktopTabDescriptor =
     };
 
 export interface PersistedDesktopLayout {
+  lastFocusedTab?: TabID;
+  lastChatTab?: TabID;
   version: 1;
   surfaces: Record<DesktopSplitSurface, SerializedSplitsState>;
   descriptors: Record<TabID, PersistedDesktopTabDescriptor>;
@@ -183,6 +183,8 @@ export function captureDesktopSplitsLayout(
     rightSidebarVisible: options.rightSidebarVisible,
     bottomPanelVisible: options.bottomPanelVisible,
     activeSurface: options.activeSurface,
+    lastChatTab: options.excludeConversationSpecificTabs ? undefined : entry.lastChatTab,
+    lastFocusedTab: options.excludeConversationSpecificTabs ? undefined : entry.lastFocusedTab,
   };
 }
 
@@ -191,7 +193,12 @@ function excludedDesktopLayoutTabIds(
   options: CaptureDesktopLayoutOptions,
 ): Set<TabID> {
   const excluded = new Set<TabID>();
+  let hasChat = false;
   for (const [tabId, descriptor] of Object.entries(entry.descriptors)) {
+    if (descriptor.kind === "chat" && options.excludeConversationSpecificTabs) {
+      if (hasChat) excluded.add(tabId);
+      hasChat = true;
+    }
     // File tabs are transient views, not layout structure. (Diff tabs are
     // persisted: the diff view re-opens its helper session on restore.)
     if (
@@ -311,19 +318,6 @@ export function clearStoredDefaultDesktopLayout(): void {
   dispatchDesktopDefaultLayoutChanged();
 }
 
-export function isDesktopDefaultLayoutCandidate(
-  key: string,
-  pendingConversationId?: string | null,
-): boolean {
-  const stableKey = stableDesktopSplitsKey(key);
-  if (stableKey.startsWith("new:")) return true;
-  return (
-    typeof pendingConversationId === "string" &&
-    pendingConversationId.length > 0 &&
-    stableKey === stableDesktopSplitsKey(pendingConversationId)
-  );
-}
-
 /**
  * A persisted cwd is only meaningful inside the worktree the terminal is being
  * restored into; a stale path (e.g. a default layout captured in another
@@ -360,7 +354,7 @@ function persistedDescriptorForDesktopTab(
 
   switch (descriptor.kind) {
     case "chat":
-      return { kind: "chat" };
+      return options.excludeConversationSpecificTabs ? { kind: "chat" } : { ...descriptor };
     case "subagent-chat":
       return { ...descriptor };
     case "terminal":
@@ -372,8 +366,6 @@ function persistedDescriptorForDesktopTab(
         worktreePath: descriptor.worktreePath,
         cwd: descriptor.terminalId ? options.terminalCwd?.(descriptor.terminalId) : undefined,
       };
-    case "trajectory":
-      return { kind: "trajectory" };
     case "files":
       return {
         kind: "files",
@@ -477,35 +469,26 @@ function normalizeDesktopLayout(value: unknown): PersistedDesktopLayout | undefi
   const main = normalizeSerializedSplitsState(surfaces?.main);
   const rightSidebar = normalizeSerializedSplitsState(surfaces?.rightSidebar);
   const bottomPanel = normalizeSerializedSplitsState(surfaces?.bottomPanel);
-  const descriptors = normalizePersistedDescriptors(value.descriptors);
+  const unsupportedTabIds = new Set<string>();
+  const descriptors = normalizePersistedDescriptors(value.descriptors, unsupportedTabIds);
   if (!main || !rightSidebar || !bottomPanel || !descriptors) {
     return undefined;
   }
 
-  const unsupportedSubagentTabIds = new Set(
-    Object.entries(descriptors)
-      .filter(
-        ([, descriptor]) =>
-          descriptor.kind === "subagent-chat" &&
-          !subagentKeyProvidesTranscript(descriptor.subagentKey),
-      )
-      .map(([tabId]) => tabId),
-  );
-  const supportedDescriptors = Object.fromEntries(
-    Object.entries(descriptors).filter(([tabId]) => !unsupportedSubagentTabIds.has(tabId)),
-  );
   const activeSurface = normalizeDesktopSplitSurface(value.activeSurface);
   return {
     version: DESKTOP_LAYOUT_VERSION,
     surfaces: {
-      main: sanitizeSerializedSplitsState(main, unsupportedSubagentTabIds),
-      rightSidebar: sanitizeSerializedSplitsState(rightSidebar, unsupportedSubagentTabIds),
-      bottomPanel: sanitizeSerializedSplitsState(bottomPanel, unsupportedSubagentTabIds),
+      main: sanitizeSerializedSplitsState(main, unsupportedTabIds),
+      rightSidebar: sanitizeSerializedSplitsState(rightSidebar, unsupportedTabIds),
+      bottomPanel: sanitizeSerializedSplitsState(bottomPanel, unsupportedTabIds),
     },
-    descriptors: supportedDescriptors,
+    descriptors,
     rightSidebarVisible: value.rightSidebarVisible === true,
     bottomPanelVisible: value.bottomPanelVisible === true,
     activeSurface,
+    lastChatTab: typeof value.lastChatTab === "string" ? value.lastChatTab : undefined,
+    lastFocusedTab: typeof value.lastFocusedTab === "string" ? value.lastFocusedTab : undefined,
   };
 }
 
@@ -519,6 +502,7 @@ function normalizeSerializedSplitsState(value: unknown): SerializedSplitsState |
 
 function normalizePersistedDescriptors(
   value: unknown,
+  unsupportedTabIds: Set<string>,
 ): Record<TabID, PersistedDesktopTabDescriptor> | undefined {
   if (!isRecord(value)) {
     return undefined;
@@ -526,9 +510,20 @@ function normalizePersistedDescriptors(
 
   const descriptors: Record<TabID, PersistedDesktopTabDescriptor> = {};
   for (const [tabId, descriptor] of Object.entries(value)) {
+    if (isRecord(descriptor) && descriptor.kind === "trajectory") {
+      unsupportedTabIds.add(tabId);
+      continue;
+    }
     const normalized = normalizePersistedDescriptor(descriptor);
     if (!tabId || !normalized) {
       return undefined;
+    }
+    if (
+      normalized.kind === "subagent-chat" &&
+      !subagentKeyProvidesTranscript(normalized.subagentKey)
+    ) {
+      unsupportedTabIds.add(tabId);
+      continue;
     }
     descriptors[tabId] = normalized;
   }
@@ -542,7 +537,9 @@ function normalizePersistedDescriptor(value: unknown): PersistedDesktopTabDescri
 
   switch (value.kind) {
     case "chat":
-      return { kind: "chat" };
+      return typeof value.conversationId === "string"
+        ? { kind: "chat", conversationId: value.conversationId }
+        : { kind: "chat" };
     case "subagent-chat":
       if (
         typeof value.conversationId !== "string" ||
@@ -565,8 +562,6 @@ function normalizePersistedDescriptor(value: unknown): PersistedDesktopTabDescri
       return value.selectedVersionId === undefined || typeof value.selectedVersionId === "string"
         ? { kind: "review", selectedVersionId: value.selectedVersionId }
         : undefined;
-    case "trajectory":
-      return { kind: "trajectory" };
     case "files":
       if (typeof value.rootPath !== "string") return undefined;
       return {

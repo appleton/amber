@@ -38,7 +38,12 @@
   import FileViewer from "./DesktopSplitsPane.file.mock.svelte";
 
   interface Props {
+    draftIds?: string[];
     layoutKey?: string;
+    activeConversationId?: string;
+    conversationFocusToken?: number;
+    onActiveConversationIdChange?: (id: string | null) => void;
+    onNewWorkspaceDraft?: () => void;
     title?: string;
     showFiles?: boolean;
     remote?: { state: AppStore; send: HostMessageSender };
@@ -48,11 +53,16 @@
 
   let {
     events,
+    draftIds = [],
     splitsCache,
     title,
     showFiles = false,
     remote,
     layoutKey = "conversation-test",
+    activeConversationId = "conversation-test",
+    conversationFocusToken,
+    onActiveConversationIdChange,
+    onNewWorkspaceDraft,
   }: Props = $props();
   if (remote) provideHostScope("remote-test", remote.state, remote.send, new EventTarget());
 
@@ -102,7 +112,10 @@
     distribution: {},
   } satisfies ACPRegistryAgent;
   const sessionRepo = {
-    getSessionByConversationId: () => session,
+    getSessionByConversationId: (id: string) =>
+      draftIds.includes(id)
+        ? { ...session, conversationId: id, sessionId: null, pendingConversationId: id }
+        : session,
     getConversationStatus: () => ({
       working: session.isPrompting,
       waitingForUser: false,
@@ -134,7 +147,10 @@
             {splitsCache}
             rightSidebarVisible={showFiles}
             terminalWorktreePath="/workspace"
-            activeConversationId="conversation-test"
+            {activeConversationId}
+            {conversationFocusToken}
+            {onActiveConversationIdChange}
+            {onNewWorkspaceDraft}
             onNewConversation={vi.fn()}
             onAddProject={vi.fn()}
             onShowAgentSettings={vi.fn()}

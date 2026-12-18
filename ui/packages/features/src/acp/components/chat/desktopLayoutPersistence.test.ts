@@ -5,7 +5,6 @@ import {
   clearStoredDefaultDesktopLayout,
   DESKTOP_DEFAULT_LAYOUT_CHANGED_EVENT,
   DESKTOP_LAYOUT_CONVERSATION_LIMIT,
-  isDesktopDefaultLayoutCandidate,
   readStoredApplyDefaultDesktopLayoutToChats,
   readStoredDefaultDesktopLayout,
   readStoredDesktopLayout,
@@ -20,11 +19,36 @@ import {
   writeStoredWorktreeSetupSurface,
   type PersistedDesktopLayout,
 } from "./desktopLayoutPersistence";
-import type { DesktopSplitsEntry } from "./desktopSplitsCache";
+import { desktopWorkspaceLayoutKey, type DesktopSplitsEntry } from "./desktopSplitsCache";
 
 describe("desktop layout persistence", () => {
   beforeEach(() => {
     window.localStorage.clear();
+  });
+
+  it("keeps chat identities and focus per host and workspace, with a single anonymous chat in templates", () => {
+    const key = desktopWorkspaceLayoutKey("local", "/repo");
+    const entry = createEntry(key);
+    const first = entry.mainController.allTabIds[0]!;
+    const second = entry.mainController.createTab("Second")!;
+    entry.descriptors[first] = { kind: "chat", conversationId: "one" };
+    entry.descriptors[second] = { kind: "chat", conversationId: "two" };
+    entry.lastFocusedTab = entry.lastChatTab = second;
+    const options = { rightSidebarVisible: false, bottomPanelVisible: false };
+    writeStoredDesktopLayout(key, captureDesktopSplitsLayout(entry, options)!);
+    expect(readStoredDesktopLayout(key)).toMatchObject({
+      descriptors: entry.descriptors,
+      lastChatTab: second,
+      lastFocusedTab: second,
+    });
+    expect(readStoredDesktopLayout(desktopWorkspaceLayoutKey("other", "/repo"))).toBeUndefined();
+    expect(readStoredDesktopLayout(desktopWorkspaceLayoutKey("local", "/other"))).toBeUndefined();
+    const template = captureDesktopSplitsLayout(entry, {
+      ...options,
+      excludeConversationSpecificTabs: true,
+    })!;
+    expect(Object.values(template.descriptors)).toEqual([{ kind: "chat" }]);
+    expect(template.lastChatTab).toBeUndefined();
   });
 
   it("captures restorable descriptors without live terminal or file preview state", () => {
@@ -363,13 +387,6 @@ describe("desktop layout persistence", () => {
     expect(restorableTerminalCwd("C:\\repo", "C:/repo")).toBeUndefined();
     // Different drive is not contained.
     expect(restorableTerminalCwd("D:/other/src", "C:/repo")).toBeUndefined();
-  });
-
-  it("treats persisted pending conversations as default-layout candidates", () => {
-    expect(isDesktopDefaultLayoutCandidate("new:camber:/repo")).toBe(true);
-    expect(isDesktopDefaultLayoutCandidate("conversation-1", "conversation-1")).toBe(true);
-    expect(isDesktopDefaultLayoutCandidate("conversation-1", null)).toBe(false);
-    expect(isDesktopDefaultLayoutCandidate("conversation-1", "conversation-2")).toBe(false);
   });
 
   it("round-trips the worktree setup surface and normalizes unknown values", () => {

@@ -157,6 +157,13 @@
       aliases: ["shell", "console"],
     },
     {
+      kind: "chat",
+      label: "New conversation",
+      detail: "Start a conversation in this workspace",
+      icon: "new",
+      aliases: ["chat"],
+    },
+    {
       kind: "files",
       label: "Files",
       detail: "Open file tree",
@@ -186,13 +193,6 @@
     //   icon: "review",
     //   aliases: ["task", "diff"],
     // },
-    {
-      kind: "trajectory",
-      label: "ACP Events",
-      detail: "Inspect ACP events",
-      icon: "output",
-      aliases: ["events", "trajectory", "log"],
-    },
     {
       kind: "github",
       label: "GitHub",

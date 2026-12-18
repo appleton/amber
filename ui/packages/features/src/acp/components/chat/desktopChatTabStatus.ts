@@ -1,6 +1,6 @@
-import type { ACPConversationLiveStatus } from "../../navTypes";
+import type { ACPConversationLiveStatus, ACPConversationSummary } from "../../navTypes";
 
-export type DesktopChatTabStatusKind = "default" | "unread" | "waiting";
+export type DesktopChatTabStatusKind = "default" | "unread" | "waiting" | "working";
 
 export interface DesktopChatStatusSession {
   sessionId: string | null;
@@ -24,24 +24,28 @@ export const emptyDesktopChatLiveStatus: ACPConversationLiveStatus = {
 export function desktopChatLiveStatusForSession(
   session: DesktopChatStatusSession | null | undefined,
   getConversationStatus: DesktopChatConversationStatusGetter,
+  row?: Pick<ACPConversationSummary, "sessionId" | "agentServer" | "liveStatus">,
 ): ACPConversationLiveStatus {
-  if (!session) return emptyDesktopChatLiveStatus;
-  const localStatus = {
-    working: session.isPrompting || session.isSending,
-    waitingForUser: session.pendingPermissionRequests.length > 0,
-  };
-  if (session.sessionId) {
-    const repositoryStatus = getConversationStatus(session.sessionId, session.agentServer);
-    return {
-      working: repositoryStatus.working || localStatus.working,
-      waitingForUser: repositoryStatus.waitingForUser || localStatus.waitingForUser,
-      unread: repositoryStatus.unread,
-    };
-  }
-
+  if (!session && !row) return emptyDesktopChatLiveStatus;
+  // An unselected restored tab may only have the helper's navigation row.
+  // This also covers prompts started from a different device.
+  const source = session?.sessionId ? session : row;
+  const repository = source?.sessionId
+    ? getConversationStatus(source.sessionId, source.agentServer)
+    : emptyDesktopChatLiveStatus;
   return {
-    ...localStatus,
-    unread: false,
+    working: !!(
+      row?.liveStatus?.working ||
+      repository.working ||
+      session?.isPrompting ||
+      session?.isSending
+    ),
+    waitingForUser: !!(
+      row?.liveStatus?.waitingForUser ||
+      repository.waitingForUser ||
+      session?.pendingPermissionRequests.length
+    ),
+    unread: row?.liveStatus?.unread ?? repository.unread,
   };
 }
 
@@ -50,6 +54,7 @@ export function desktopChatTabStatusKind(
 ): DesktopChatTabStatusKind {
   const liveStatus = status ?? emptyDesktopChatLiveStatus;
   if (liveStatus.waitingForUser) return "waiting";
+  if (liveStatus.working) return "working";
   if (liveStatus.unread) return "unread";
   return "default";
 }

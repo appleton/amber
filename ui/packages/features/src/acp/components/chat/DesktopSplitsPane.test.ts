@@ -23,6 +23,11 @@ describe("DesktopSplitsPane subagent tabs", () => {
       reverse: vi.fn(),
     }));
     HTMLElement.prototype.scrollTo = vi.fn();
+    vi.stubGlobal("matchMedia", () => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
     vi.stubGlobal(
       "ResizeObserver",
       vi.fn().mockImplementation(() => ({
@@ -56,6 +61,100 @@ describe("DesktopSplitsPane subagent tabs", () => {
       }),
       jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
     });
+  });
+
+  it("protects the last tab in each split and allows closing a sibling chat", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const onNewWorkspaceDraft = vi.fn();
+    const onActiveConversationIdChange = vi.fn();
+    const view = render(Harness, {
+      props: { events: [], splitsCache, onActiveConversationIdChange, onNewWorkspaceDraft },
+    });
+    const entry = splitsCache.get("conversation-test")!;
+    const controller = entry.mainController;
+    const first = controller.allTabIds[0]!;
+    const closeButtons = () => view.container.querySelectorAll(".splits-close");
+    expect(closeButtons()).toHaveLength(0);
+    await view.rerender({ activeConversationId: "second" });
+    await waitFor(() => expect(closeButtons()).toHaveLength(2));
+    const second = controller.allTabIds[1]!;
+    expect(entry.descriptors[second]).toEqual({ kind: "chat", conversationId: "second" });
+    await view.rerender({ activeConversationId: "conversation-test" });
+    expect(controller.allTabIds).toHaveLength(2);
+    const main = controller.allPaneIds[0]!;
+    expect(controller.selectedTab(main)?.id).toBe(first);
+    const other = controller.splitPane({ orientation: "horizontal", withTab: false })!;
+    expect(controller.moveTab(second, main, other)).toBe(true);
+    controller.focusPane(main);
+    controller.focusPane(other);
+    expect(onActiveConversationIdChange).toHaveBeenCalledWith("second");
+    await view.rerender({ activeConversationId: "second" });
+    await waitFor(() =>
+      expect(
+        screen.getAllByTestId("chat-mark-read").filter((el) => el.dataset.markRead === "true"),
+      ).toHaveLength(2),
+    );
+    expect(closeButtons()).toHaveLength(0);
+    const shortcut = new KeyboardEvent("keydown", { key: "w", metaKey: true, cancelable: true });
+    window.dispatchEvent(shortcut);
+    expect(shortcut.defaultPrevented).toBe(true);
+    expect(controller.tabs(other).map((tab) => tab.id)).toEqual([second]);
+    expect(controller.moveTab(second, other, main)).toBe(true);
+    controller.selectTab(second);
+    expect(controller.closeTab(second)).toBe(true);
+    await waitFor(() =>
+      expect(onActiveConversationIdChange).toHaveBeenLastCalledWith("conversation-test"),
+    );
+    expect(onNewWorkspaceDraft).not.toHaveBeenCalled();
+    await view.rerender({ activeConversationId: "conversation-test" });
+    expect(controller.closeTab(first)).toBe(false);
+    expect(closeButtons()).toHaveLength(0);
+    expect(onNewWorkspaceDraft).not.toHaveBeenCalled();
+
+    window.dispatchEvent(
+      new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/workspace/main.ts" } }),
+    );
+    await screen.findByText("/workspace/main.ts");
+    expect(controller.closeTab(first)).toBe(true);
+    await waitFor(() => expect(onNewWorkspaceDraft).toHaveBeenCalledTimes(1));
+    await view.rerender({ activeConversationId: "fresh" });
+    expect(Object.values(entry.descriptors).filter((d) => d.kind === "chat")).toEqual([
+      { kind: "chat", conversationId: "fresh" },
+    ]);
+  });
+
+  it("focuses the one draft in its split and reuses that slot for a saved draft", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const onNewWorkspaceDraft = vi.fn();
+    const onActiveConversationIdChange = vi.fn();
+    const view = render(Harness, {
+      props: {
+        events: [],
+        draftIds: ["draft", "other"],
+        splitsCache,
+        onNewWorkspaceDraft,
+        onActiveConversationIdChange,
+      },
+    });
+    const entry = splitsCache.get("conversation-test")!;
+    const controller = entry.mainController;
+    await view.rerender({ activeConversationId: "draft" });
+    const draftTab = controller.allTabIds[1]!;
+    const main = controller.allPaneIds[0]!;
+    const split = controller.splitPane({ orientation: "horizontal", withTab: false })!;
+    controller.moveTab(draftTab, main, split);
+    controller.focusPane(main);
+    await view.rerender({ activeConversationId: "conversation-test" });
+    for (let i = 0; i < 2; i++) {
+      window.dispatchEvent(new CustomEvent("camber:desktop-new-tab", { detail: { kind: "chat" } }));
+    }
+    await waitFor(() => expect(controller.focusedPaneId).toBe(split));
+    expect(onActiveConversationIdChange).toHaveBeenLastCalledWith("draft");
+    expect(onNewWorkspaceDraft).not.toHaveBeenCalled();
+    await view.rerender({ activeConversationId: "other" });
+    expect(controller.allTabIds).toHaveLength(2);
+    expect(entry.descriptors[draftTab]).toEqual({ kind: "chat", conversationId: "other" });
+    expect(controller.selectedTab(split)?.id).toBe(draftTab);
   });
 
   it("opens remote Files at the bound working directory when session info reports root", async () => {
@@ -92,15 +191,15 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(localCall).not.toHaveBeenCalledWith("camber/git/status", expect.anything());
   });
 
-  it("keeps the standard chat tab label when a remote conversation title changes", async () => {
+  it("updates a remote tab when its conversation is named", async () => {
     const previous = get(appState);
     try {
       appState.set({ ...previous, environment: { ...previous.environment, isRemote: true } });
       const splitsCache = new DesktopSplitsCache();
       const view = render(Harness, { props: { events: [], splitsCache } });
-      expect(await screen.findByRole("tab", { name: "Chatting with Claude" })).toBeInTheDocument();
+      expect(await screen.findByRole("tab", { name: "New conversation" })).toBeInTheDocument();
       await view.rerender({ title: "Review the build" });
-      expect(await screen.findByRole("tab", { name: "Chatting with Claude" })).toBeInTheDocument();
+      expect(await screen.findByRole("tab", { name: "Review the build" })).toBeInTheDocument();
     } finally {
       appState.set(previous);
     }
@@ -121,7 +220,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
       expect(screen.getByTestId("chat-mark-read")).toHaveAttribute("data-mark-read", "false"),
     );
 
-    await fireEvent.click(screen.getByRole("tab", { name: "Chatting with Claude" }));
+    await fireEvent.click(screen.getByRole("tab", { name: "New conversation" }));
     await waitFor(() =>
       expect(screen.getByTestId("chat-mark-read")).toHaveAttribute("data-mark-read", "true"),
     );
@@ -149,6 +248,32 @@ describe("DesktopSplitsPane subagent tabs", () => {
     } finally {
       appState.set(previous);
     }
+  });
+
+  it("honors a sidebar chat click once when switching back to a mounted host's cache", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const mount = (conversationFocusToken: number) =>
+      render(Harness, { props: { events: [], splitsCache, conversationFocusToken } });
+    const openFile = async () => {
+      window.dispatchEvent(
+        new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/workspace/main.ts" } }),
+      );
+      await screen.findByText("/workspace/main.ts");
+    };
+    const first = mount(0);
+    await openFile();
+    first.unmount();
+    const next = mount(1);
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "New conversation" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      ),
+    );
+    await openFile();
+    next.unmount();
+    mount(1);
+    expect(await screen.findByText("/workspace/main.ts")).toBeInTheDocument();
   });
 
   it("waits for confirmation before closing a modified file tab", async () => {
@@ -191,11 +316,12 @@ describe("DesktopSplitsPane subagent tabs", () => {
       }),
     );
 
+    expect(screen.getByTestId("desktop-chat-tab-status")).toHaveAttribute("data-status", "working");
     let subagentTab = await screen.findByRole("tab", { name: "Auth researcher" });
     expect(subagentTab).toHaveAttribute("aria-selected", "true");
     expect(within(subagentTab).getByTestId("desktop-subagent-tab-status")).toHaveAttribute(
       "data-status",
-      "waiting",
+      "working",
     );
     const visibleIcon = subagentTab.querySelector<HTMLElement>(
       '.desktop-chat-tab-icon > span[style*="claude.svg"]',
@@ -204,7 +330,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(visibleIcon).toHaveClass("text-[#d97757]");
     expect(screen.getByRole("button", { name: "Close Auth researcher" })).toBeInTheDocument();
 
-    await fireEvent.click(screen.getByRole("tab", { name: "Chatting with Claude" }));
+    await fireEvent.click(screen.getByRole("tab", { name: "New conversation" }));
     await fireEvent.click(
       screen.getByRole("button", {
         name: "Open subagent transcript: Auth researcher, Running",
@@ -213,12 +339,12 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(screen.getAllByRole("tab", { name: "Auth researcher" })).toHaveLength(1);
     expect(subagentDescriptors(splitsCache)).toHaveLength(1);
 
-    await fireEvent.click(screen.getByRole("tab", { name: "Chatting with Claude" }));
+    await fireEvent.click(screen.getByRole("tab", { name: "New conversation" }));
     await view.rerender({ events: claudeEvents("in_progress", true) });
     await waitFor(() =>
       expect(screen.getByTestId("desktop-subagent-tab-status")).toHaveAttribute(
         "data-status",
-        "waiting",
+        "working",
       ),
     );
 

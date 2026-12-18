@@ -540,11 +540,11 @@
     right: DesktopNewTabAvailability,
   ): boolean {
     for (const kind of [
+      "chat",
       "terminal",
       "files",
       "diff",
       "review",
-      "trajectory",
       "github",
       "changes",
     ] as const) {

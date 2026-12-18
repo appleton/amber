@@ -61,6 +61,7 @@ export {
   type PerformDesktopImageContextMenuActionOptions,
 } from "./components/chat/desktopImageContextMenu";
 export {
+  readStoredDesktopLayout,
   readStoredWorktreeSetupSurface,
   terminalPlacementForWorktreeSetupSurface,
   writeStoredWorktreeSetupSurface,
@@ -84,6 +85,8 @@ export {
 export {
   DESKTOP_SPLITS_CACHE_LIMIT,
   DesktopSplitsCache,
+  desktopWorkspaceLayoutKey,
+  isWorkspaceDraft,
   terminalIdsForDesktopSplitsEntry,
   type DesktopSplitsEntry,
 } from "./components/chat/desktopSplitsCache";

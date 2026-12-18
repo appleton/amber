@@ -239,12 +239,6 @@
           label: "Review",
           icon: { type: "product", name: "review" },
         };
-      case "trajectory":
-        return {
-          kind: "trajectory",
-          label: "Events",
-          icon: { type: "product", name: "output" },
-        };
       case "files":
         return {
           kind: "files",
@@ -359,7 +353,7 @@
     </div>
     {#if !layout}
       <p class="text-psx-foreground-tertiary text-[12px]/[16px]">
-        No default set — new conversations open a single chat panel.
+        New workspaces open with a single conversation tab.
       </p>
     {/if}
 
@@ -385,7 +379,7 @@
 
     <label class="flex min-w-0 flex-col gap-1">
       <span class="text-psx-foreground-primary text-[13px]/[18px]">
-        Run worktree setup scripts in
+        Run workspace setup scripts in
       </span>
       <select
         class="border-psx-border bg-psx-input-background text-psx-foreground-primary focus:border-psx-focus h-8 w-full min-w-0 max-w-[180px] rounded-[5px] border px-2 text-[13px]/[18px] outline-none"
@@ -398,7 +392,7 @@
         {/each}
       </select>
       <span class="text-psx-foreground-tertiary text-[12px]/[16px]">
-        Setup runs in an existing terminal there when one is open for the worktree.
+        Setup runs in an existing terminal there when one is open for the workspace.
       </span>
     </label>
 

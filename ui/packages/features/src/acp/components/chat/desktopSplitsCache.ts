@@ -8,9 +8,29 @@ import type { DesktopFileEditSession } from "./desktopFileViewerPanel";
 
 export const DESKTOP_SPLITS_CACHE_LIMIT = 10;
 
+export function desktopWorkspaceLayoutKey(hostId: string, path: string): string {
+  return "workspace:" + JSON.stringify([hostId, path]);
+}
+
+// A restored tab may only have a navigation row. A live prompt can already
+// be running while the helper is still assigning its first session ID.
+export function isWorkspaceDraft(
+  session:
+    | { pendingConversationId: string | null; isSending: boolean; events: readonly unknown[] }
+    | null
+    | undefined,
+  row?: { sessionId: string | null },
+): boolean {
+  if (row?.sessionId) return false;
+  return session
+    ? !!session.pendingConversationId && !session.isSending && !session.events.length
+    : row?.sessionId === null;
+}
+
 export type DesktopTabDescriptor =
   | {
       kind: "chat";
+      conversationId?: string;
     }
   | {
       kind: "subagent-chat";
@@ -25,9 +45,6 @@ export type DesktopTabDescriptor =
       terminalId?: string;
       requestId: string;
       error?: string;
-    }
-  | {
-      kind: "trajectory";
     }
   | {
       kind: "files";
@@ -74,6 +91,7 @@ export interface TerminalCreateOptions {
 }
 
 export type RestorableDesktopTabDescriptor =
+  | { kind: "chat"; conversationId: string }
   | {
       kind: "subagent-chat";
       conversationId: string;
@@ -84,9 +102,6 @@ export type RestorableDesktopTabDescriptor =
       kind: "terminal";
       worktreePath: string;
       cwd?: string;
-    }
-  | {
-      kind: "trajectory";
     }
   | {
       kind: "files";
@@ -123,13 +138,13 @@ export interface DesktopSplitsEntry {
   bottomPanelController: SplitsController;
   descriptors: Record<TabID, DesktopTabDescriptor>;
   fileEdits?: Map<TabID, DesktopFileEditSession>;
+  lastChatTab?: TabID;
   lastFocusedTab?: TabID;
   subagentRevisionByTab?: Record<TabID, string>;
   unreadSubagentTabIds?: Set<TabID>;
   terminalPromises: Map<TabID, Promise<AssistantTerminalTab | undefined>>;
   lastClosedTab?: ClosedDesktopTab;
   pendingClosedTab?: ClosedDesktopTab;
-  pendingDefaultLayoutHydration?: boolean;
   disposed?: boolean;
   dispose: () => void;
 }
@@ -142,6 +157,8 @@ export interface DesktopSplitsCacheOptions {
 }
 
 export class DesktopSplitsCache {
+  // Host switches remount the pane. Remember which chat click it already handled.
+  lastConversationFocusToken = 0;
   private readonly maxEntries: number;
   private readonly onEvictEntry?: DesktopSplitsCacheOptions["onEvictEntry"];
   private readonly entries = new Map<string, DesktopSplitsEntry>();

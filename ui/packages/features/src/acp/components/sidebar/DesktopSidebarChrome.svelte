@@ -398,6 +398,20 @@
     );
   }
 
+  /* Only the top-left pane has the traffic-light spacer. When its first tab
+     is inactive, the panel edge starts below the tab strip. Keep the full
+     resize target and shorten just the highlight. */
+  :global(
+      .desktop-app-surface:has(
+        .desktop-tab-bar-traffic-light-spacer
+          ~ .splits-tabs-frame
+          [data-splits-tab-index="0"][aria-selected="false"]
+      )
+    )
+    .desktop-sidebar-resize-handle::before {
+    inset-block-start: 40px; /* 6px top margin + 34px tab bar */
+  }
+
   .desktop-sidebar-resize-handle:hover::before,
   .desktop-sidebar-resize-handle:focus-visible::before {
     background: var(--psx-focus);
