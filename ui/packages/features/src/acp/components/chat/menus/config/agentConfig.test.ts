@@ -66,6 +66,24 @@ describe("agent config menu helpers", () => {
     ).toBe("codex-native");
   });
 
+  it.each([
+    ["codex", "Codex"],
+    ["claude", "Claude Code"],
+  ])("distinguishes separate %s profiles only when both are available", (provider, label) => {
+    const agents = registry({});
+    const original = provider + "-acp";
+    const preview = provider + "-native";
+    const config = { type: "native", command: provider } as const;
+    const servers = {
+      [original]: config,
+      [preview]: { ...config, env: { HOME: "/private/profile" } },
+    };
+    expect(agentName(agents, original, servers)).toBe(label + " · Original profile");
+    expect(agentName(agents, preview, servers)).toBe(label + " · Additional profile");
+    expect(agentName(agents, original, { [original]: config })).toBe(label);
+    expect(agentName(agents, preview, { [preview]: config })).toBe(label);
+  });
+
   it("shows the provider names without suffixes even when the registry is offline", () => {
     const agents = registry({});
     expect(agentName(agents, "claude-acp")).toBe("Claude Code");

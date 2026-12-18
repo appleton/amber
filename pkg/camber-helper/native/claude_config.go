@@ -194,7 +194,36 @@ func (c *claudeConfig) valid(id, value string) bool {
 	return false
 }
 
+func (s *claudeSession) configResponse() claudeJSON {
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	return s.config.response(s.id)
+}
+
+// Claude can change mode itself, e.g. after an approved ExitPlanMode.
+// Reflect its status without sending a second set_permission_mode request.
+func (s *claudeSession) observeMode(mode string) error {
+	if mode == "manual" {
+		mode = "default"
+	}
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	if s.config.values["mode"] == mode || !s.config.valid("mode", mode) {
+		return nil
+	}
+	s.config.values["mode"] = mode
+	if err := s.update(claudeJSON{"sessionUpdate": "config_option_update", "configOptions": s.config.options()}); err != nil {
+		return err
+	}
+	return s.update(claudeJSON{
+		"sessionUpdate": "current_mode_update", "currentModeId": mode,
+		"_meta": claudeJSON{"claudeCode": claudeJSON{"permissionModeChanged": true}},
+	})
+}
+
 func (s *claudeSession) configure(ctx context.Context, id string, raw any) (any, error) {
+	s.configureMu.Lock()
+	defer s.configureMu.Unlock()
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
 	value, _ := raw.(string)
@@ -208,8 +237,13 @@ func (s *claudeSession) configure(ctx context.Context, id string, raw any) (any,
 	if !c.valid(id, value) {
 		return nil, acpsdk.NewInvalidParams(fmt.Sprintf("unsupported Claude %s value %v", id, raw))
 	}
-	if err := s.apply(ctx, id, value); err != nil {
+	previous := c.values[id]
+	if err := s.applyLocked(ctx, id, value); err != nil {
 		return nil, err
+	}
+	if id == "mode" && previous != value && c.values[id] == value {
+		// The status arrived before the control reply and already published it.
+		return claudeJSON{"configOptions": c.options()}, nil
 	}
 	c.values[id] = value
 	if id == "model" {
@@ -222,7 +256,7 @@ func (s *claudeSession) configure(ctx context.Context, id string, raw any) (any,
 			if current == "on" {
 				reset = "off"
 			}
-			if err := s.apply(ctx, other, reset); err != nil {
+			if err := s.applyLocked(ctx, other, reset); err != nil {
 				s.stop()
 				return nil, err
 			}
@@ -241,7 +275,14 @@ func (s *claudeSession) configure(ctx context.Context, id string, raw any) (any,
 	return claudeJSON{"configOptions": opts}, nil
 }
 
-func (s *claudeSession) apply(ctx context.Context, id, value string) error {
+func (s *claudeSession) applyLocked(ctx context.Context, id, value string) error {
+	// The stream reader may get a status notification before the control
+	// response. Never block it on the lock held by the waiting caller.
+	control := func(request claudeJSON, result any) error {
+		s.cfgMu.Unlock()
+		defer s.cfgMu.Lock()
+		return s.control(ctx, request, result)
+	}
 	var pin any = value
 	if value == "default" {
 		pin = nil
@@ -250,7 +291,7 @@ func (s *claudeSession) apply(ctx context.Context, id, value string) error {
 	switch id {
 	case "mode":
 		var result struct{ Mode string }
-		if err := s.control(ctx, claudeJSON{"subtype": "set_permission_mode", "mode": value}, &result); err != nil {
+		if err := control(claudeJSON{"subtype": "set_permission_mode", "mode": value}, &result); err != nil {
 			return err
 		}
 		if result.Mode == "manual" {
@@ -262,7 +303,7 @@ func (s *claudeSession) apply(ctx context.Context, id, value string) error {
 		}
 		return nil
 	case "model":
-		return s.control(ctx, claudeJSON{"subtype": "set_model", "model": pin}, nil)
+		return control(claudeJSON{"subtype": "set_model", "model": pin}, nil)
 	case "effort":
 		settings["effortLevel"] = pin
 		if s.config.values["ultracode"] == "on" {
@@ -275,5 +316,5 @@ func (s *claudeSession) apply(ctx context.Context, id, value string) error {
 	case "ultracode":
 		settings["ultracode"] = value == "on"
 	}
-	return s.control(ctx, claudeJSON{"subtype": "apply_flag_settings", "settings": settings}, nil)
+	return control(claudeJSON{"subtype": "apply_flag_settings", "settings": settings}, nil)
 }

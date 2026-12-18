@@ -33,13 +33,14 @@ type claudeSession struct {
 
 	// Control requests and turns have independent lifetimes. Keep reading
 	// the stream while waiting for an answer to an interactive request.
-	cfgMu   sync.Mutex
-	config  claudeConfig
-	mu      sync.Mutex
-	replies map[string]chan claudeReply
-	calls   map[string]context.CancelFunc
-	turn    *claudeTurn
-	retired bool
+	configureMu sync.Mutex // serializes outgoing changes across control calls
+	cfgMu       sync.Mutex // protects config, also updated by the stream reader
+	config      claudeConfig
+	mu          sync.Mutex
+	replies     map[string]chan claudeReply
+	calls       map[string]context.CancelFunc
+	turn        *claudeTurn
+	retired     bool
 }
 
 type claudeReply struct {
@@ -156,7 +157,9 @@ func (s *claudeSession) start(ctx context.Context, p claudeParams, resume bool) 
 	if err = s.control(ctx, initRequest, &info); err != nil {
 		return err
 	}
+	s.cfgMu.Lock()
 	s.config.discover(info)
+	s.cfgMu.Unlock()
 	if p.Meta.Probe {
 		return nil
 	}
@@ -319,6 +322,12 @@ func (s *claudeSession) read(stdout io.Reader) error {
 		turn := s.turn
 		s.mu.Unlock()
 		switch msg.Type {
+		case "system":
+			if msg.Subtype == "status" && msg.Parent == "" && msg.PermissionMode != "" {
+				if err := s.observeMode(msg.PermissionMode); err != nil {
+					return err
+				}
+			}
 		case "control_response":
 			s.mu.Lock()
 			if ch := s.replies[msg.Response.ID]; ch != nil {

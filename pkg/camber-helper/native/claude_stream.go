@@ -12,6 +12,7 @@ import (
 type claudeMessage struct {
 	Type, Subtype, Result, Error string
 	UUID, State                  string
+	PermissionMode               string `json:"permissionMode"`
 	CommandUUID                  string `json:"command_uuid"`
 	StartupFailure               string `json:"startup_failure_reason"`
 	Errors                       []string

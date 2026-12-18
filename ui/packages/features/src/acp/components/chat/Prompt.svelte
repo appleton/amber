@@ -151,7 +151,9 @@
   const currentAgentServer = $derived(
     chatSession.sessionAgentServer ?? chatSession.activeAgentServer ?? DEFAULT_AGENT_SERVER,
   );
-  const currentAgentName = $derived(getAgentName(registry, currentAgentServer));
+  const currentAgentName = $derived(
+    getAgentName(registry, currentAgentServer, $appState.userSettings.acpAgentServers),
+  );
   let routing = $state(false);
   let routeError = $state<{ key: typeof draftKey; message: string }>();
   const resolvedDisabled = $derived(disabled || routing);

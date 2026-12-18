@@ -585,3 +585,81 @@ func TestHandoffHeadRejectsTranscriptAndUnrelatedChanges(t *testing.T) {
 	rows[0].Kind = "userMessage"
 	assert.False(t, p.acceptsHead(4, rows))
 }
+
+func TestStagedHandoffViewDefersCodexTitleRestore(t *testing.T) {
+	d, agent, db := openFixture(t)
+	ctx := t.Context()
+	const id = "legacy-native"
+	_, err := db.Exec("UPDATE conversations SET agent_server='codex-acp' WHERE id=?", id)
+	require.NoError(t, err)
+	require.NoError(t, d.s.nav.EnableOwnedProjections(ctx))
+	d.s.nav.SetOwnedProjectionHooks(acpnav.OwnedProjectionHooks{CompletionViewed: func(string) bool { return false }})
+	p := methods.ConversationOpen{ConversationID: id, Intent: "view"}
+	out, err := d.Open(ctx, p, "")
+	require.NoError(t, err)
+	require.NotNil(t, out.Binding)
+	_, err = db.Exec("UPDATE conversations SET title=? WHERE id=?", strings.Repeat("a", 77)+"...", id)
+	require.NoError(t, err)
+	head, _, err := d.s.nav.OwnedHeadPage(ctx, id, 0, 1)
+	require.NoError(t, err)
+	_, err = d.StageHandoff(ctx, methods.ConversationStageHandoff{
+		ConversationCommand: methods.ConversationCommand{ConversationID: id, CommandID: uuid.NewString()},
+		ExpectedLeg:         out.Binding.LegID, SourceHeadSeq: head, TargetAgentServer: "target",
+		Snapshot: &methods.ConversationHandoffSnapshot{ConversationMaterializedHistory: methods.ConversationMaterializedHistory{SchemaVersion: 1, Events: []json.RawMessage{}, Turns: []json.RawMessage{}}},
+	})
+	require.NoError(t, err)
+	restarted := NewOwnedSessions(d.s, d.initialize)
+	agent.restoreTitle = strings.Repeat("a", 100)
+	_, err = restarted.Open(ctx, p, "")
+	require.NoError(t, err)
+	close(agent.finish)
+	send := actionSend("start", "continue")
+	send.ConversationID = id
+	_, err = restarted.SendBlocks(ctx, send, "")
+	d.s.WaitOwnedTurns()
+	require.NoError(t, err)
+	assert.Equal(t, []bool{false}, agent.loads)
+	v, err := d.s.view(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, "target", v.AgentServer)
+}
+
+func TestClaudeStatusPersistsPlanExitForRestore(t *testing.T) {
+	d, _, db := openFixture(t)
+	ctx := t.Context()
+	const id = "legacy-native"
+	_, err := db.Exec("UPDATE conversations SET agent_server='claude-acp' WHERE id=?", id)
+	require.NoError(t, err)
+	require.NoError(t, d.s.nav.EnableOwnedProjections(ctx))
+	d.s.nav.SetOwnedProjectionHooks(acpnav.OwnedProjectionHooks{CompletionViewed: func(string) bool { return false }})
+	_, err = d.Open(ctx, methods.ConversationOpen{ConversationID: id, Intent: "view"}, "")
+	require.NoError(t, err)
+	_, err = db.Exec(`UPDATE conversations SET metadata_json='{"sessionConfig":{"modeId":"plan","selections":{"mode":"plan","model":"opus"}},"other":42}' WHERE id=?`, id)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		session, mode string
+		marked        bool
+		want          string
+	}{
+		{"wrong", "default", true, "plan"},
+		{"native-17", "default", false, "plan"},
+		{"native-17", "default", true, "default"},
+		{"native-17", "bypassPermissions", true, "default"},
+		{"native-17", "plan", true, "plan"},
+	} {
+		frame := json.RawMessage(fmt.Sprintf(`{"method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":"current_mode_update","currentModeId":%q,"_meta":{"claudeCode":{"permissionModeChanged":%t}}}}}`, tc.session, tc.mode, tc.marked))
+		require.NoError(t, d.s.nav.OwnedWrite(ctx, id, func(tx *acpnav.OwnedTx) error {
+			_, err := tx.Append("acp", frame)
+			return err
+		}))
+		v, err := d.s.view(ctx, id)
+		require.NoError(t, err)
+		saved, found, err := savedConfiguration(v.Metadata)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, tc.want, saved.Mode)
+		assert.Equal(t, tc.want, saved.Config["mode"])
+		assert.Equal(t, "opus", saved.Config["model"])
+		assert.Contains(t, string(v.Metadata), `"other":42`)
+	}
+}

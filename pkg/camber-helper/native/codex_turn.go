@@ -91,6 +91,10 @@ func (s *codexSession) prompt(ctx context.Context, p codexParams) (any, error) {
 		s.mu.Unlock()
 		return nil, acpsdk.NewInvalidRequest("Codex turn already running")
 	}
+	if s.disconnected {
+		s.mu.Unlock()
+		return nil, errCodexSessionNotFound
+	}
 	s.active = t
 	s.config.apply(params)
 	s.mu.Unlock()

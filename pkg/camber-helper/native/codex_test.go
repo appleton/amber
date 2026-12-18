@@ -486,3 +486,26 @@ func TestCodexConnectorFailureIsSessionInfo(t *testing.T) {
 	assert.Contains(t, events, "unavailable")
 	assert.NotContains(t, events, "agent_message_chunk")
 }
+
+func TestCodexDeadThreadSignalsRestoreBeforeSending(t *testing.T) {
+	d, h, ctx := codexFake(t, "normal")
+	codexHandle(t, d, ctx, "session/new", "{}")
+	s := d.(*codexDriver).sessions["native"]
+	require.NotNil(t, s)
+	require.NoError(t, s.rpc.cmd.Process.Kill())
+	select {
+	case <-s.rpc.done:
+	case <-ctx.Done():
+		require.NoError(t, ctx.Err())
+	}
+	const prompt = `{"sessionId":"native","prompt":[{"type":"text","text":"new message"}]}`
+	_, err := d.Handle(ctx, "session/prompt", json.RawMessage(prompt))
+	require.ErrorContains(t, err, "session not found")
+	assert.NotContains(t, h.trace(t), "turn/start")
+	codexHandle(t, d, ctx, "session/resume", `{"sessionId":"native"}`)
+	codexHandle(t, d, ctx, "session/prompt", prompt)
+	assert.Equal(t, 1, strings.Count(h.trace(t), "turn/start"))
+	codexHandle(t, d, ctx, "session/close", `{"sessionId":"native"}`)
+	_, err = d.Handle(ctx, "session/prompt", json.RawMessage(prompt))
+	require.ErrorContains(t, err, "session not found")
+}

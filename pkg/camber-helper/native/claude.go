@@ -163,7 +163,7 @@ func (d *claudeDriver) open(ctx context.Context, p claudeParams, method string) 
 		if err != nil {
 			return nil, fmt.Errorf("native Claude model discovery: %w", err)
 		}
-		return s.config.response(s.id), nil
+		return s.configResponse(), nil
 	}
 	for _, m := range p.Meta.ClaudeCode.EmitRawSDKMessages {
 		switch m.Type {
@@ -201,7 +201,7 @@ func (d *claudeDriver) open(ctx context.Context, p claudeParams, method string) 
 		err = s.replay(ctx)
 	}
 	d.mu.Lock()
-	response := s.config.response(s.id)
+	response := s.configResponse()
 	if resume {
 		delete(response, "sessionId")
 	}

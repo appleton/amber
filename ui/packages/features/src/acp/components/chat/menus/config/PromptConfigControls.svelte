@@ -102,7 +102,7 @@
     hostAgents ? (hostAgents.selectedId ?? "") : selectedAgentServer(chatSession, agentServers.agentServers),
   );
   function pickerAgentName(id: string): string {
-    return agentName(registry, id, hostAgents?.options.find((agent) => agent.id === id)?.name);
+    return agentName(registry, id, agentServers.agentServers, hostAgents?.options.find((agent) => agent.id === id)?.name);
   }
   const serverName = $derived(currentAgent ? pickerAgentName(currentAgent) : "Choose an agent");
 

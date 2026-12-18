@@ -63,6 +63,7 @@ func (s *codexSession) start(binary, cwd string) error {
 	go func() {
 		err := s.read(out)
 		s.mu.Lock()
+		s.disconnected = true
 		if s.active != nil {
 			s.active.cancel()
 		}
