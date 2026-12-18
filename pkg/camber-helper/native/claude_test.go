@@ -1,0 +1,440 @@
+package native
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	acpsdk "github.com/coder/acp-go-sdk"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestClaudeProbe(t *testing.T) {
+	d, h, dir := claudeFixture(t)
+	var info acpsdk.InitializeResponse
+	claudeHandle(t, d, "initialize", claudeJSON{}, &info)
+	require.NotNil(t, info.AgentInfo)
+	assert.Equal(t, "amber-claude", info.AgentInfo.Name)
+	require.Len(t, info.AuthMethods, 1)
+	require.NotNil(t, info.AuthMethods[0].Terminal)
+	assert.Equal(t, d.(*claudeDriver).binary, info.AuthMethods[0].Terminal.Meta["command"])
+	assert.True(t, info.AgentCapabilities.PromptCapabilities.EmbeddedContext)
+	assert.NotNil(t, info.AgentCapabilities.SessionCapabilities.Resume)
+	assert.NotNil(t, info.AgentCapabilities.SessionCapabilities.Close)
+	params := claudeJSON{"cwd": dir, "_meta": claudeJSON{"camber/configProbe": true}, "mcpServers": []claudeJSON{{"name": "never", "command": "unused"}}}
+	var result acpsdk.NewSessionResponse
+	claudeHandle(t, d, "session/new", params, &result)
+	assert.NotEmpty(t, result.ConfigOptions)
+	claudeHandle(t, d, "session/close", claudeJSON{"sessionId": result.SessionId}, nil)
+	t.Chdir(dir)
+	login := claudeJSON{"methodId": "camber-claude-account"}
+	claudeHandle(t, d, "authenticate", login, nil)
+	t.Setenv("AMBER_FAKE_AUTH", `{"loggedIn":false,"apiProvider":"firstParty"}`)
+	raw, err := json.Marshal(params)
+	require.NoError(t, err)
+	_, err = d.Handle(t.Context(), "session/new", raw)
+	var rpc *acpsdk.RequestError
+	require.ErrorAs(t, err, &rpc)
+	assert.Equal(t, -32000, rpc.Code)
+	_, err = d.Handle(t.Context(), "authenticate", json.RawMessage(`{"methodId":"camber-claude-account"}`))
+	require.ErrorAs(t, err, &rpc)
+	assert.Equal(t, -32000, rpc.Code)
+	t.Setenv("AMBER_FAKE_AUTH", `{"loggedIn":false,"apiProvider":"bedrock"}`)
+	claudeHandle(t, d, "session/new", params, &result)
+	t.Setenv("AMBER_FAKE_AUTH", `{}`)
+	_, err = d.Handle(t.Context(), "session/new", raw)
+	require.ErrorContains(t, err, "Claude auth status")
+	log := claudeLog(t, dir)
+	assert.Equal(t, 6, strings.Count(log, "auth status\n"))
+	assert.Equal(t, 2, strings.Count(log, "--safe-mode --no-session-persistence --strict-mcp-config"))
+	assert.Empty(t, h.transcript())
+	assert.NotContains(t, log, `"type":"user"`)
+	assert.Contains(t, log, `--settings {"disableAllHooks":true}`)
+	assert.NotContains(t, log, "unused")
+	assert.NotContains(t, log, "--session-id")
+	assert.NotContains(t, log, "--resume")
+	assert.NotContains(t, log, "--allow-dangerously-skip-permissions")
+	require.NotEmpty(t, result.ConfigOptions)
+	require.NotNil(t, result.ConfigOptions[0].Select)
+	require.NotNil(t, result.ConfigOptions[0].Select.Options.Ungrouped)
+	assert.Len(t, *result.ConfigOptions[0].Select.Options.Ungrouped, 2)
+}
+
+func TestClaudeSession(t *testing.T) {
+	d, h, dir := claudeFixture(t)
+	params := claudeJSON{"cwd": dir, "_meta": claudeJSON{"claudeCode": claudeJSON{
+		"options":            claudeJSON{"promptSuggestions": true, "appendSystemPrompt": "project context"},
+		"emitRawSDKMessages": []claudeJSON{{"type": "active_goal"}, {"type": "prompt_suggestion"}},
+	}}, "mcpServers": []claudeJSON{
+		{"name": "local", "command": "fixture", "env": []claudeJSON{{"name": "X", "value": "opaque"}}},
+		{"type": "http", "name": "remote", "url": "https://example.invalid", "headers": []claudeJSON{{"name": "X-Key", "value": "test"}}},
+	}}
+	var opened acpsdk.NewSessionResponse
+	claudeHandle(t, d, "session/new", params, &opened)
+	id := string(opened.SessionId)
+	require.NoError(t, uuid.Validate(id))
+	require.NotEmpty(t, opened.ConfigOptions)
+	for _, p := range [][2]string{{"model", "opus"}, {"mode", "plan"}, {"effort", "high"}, {"fast", "on"}, {"agent", "custom"}} {
+		claudeHandle(t, d, "session/set_config_option", claudeJSON{"sessionId": id, "configId": p[0], "value": p[1]}, nil)
+	}
+	var result acpsdk.PromptResponse
+	claudeHandle(t, d, "session/prompt", claudeJSON{"sessionId": id, "prompt": []claudeJSON{
+		claudeText("fixture"),
+		{"type": "resource", "resource": claudeJSON{"uri": "camber://host-context.md", "text": "private context"}},
+		{"type": "image", "mimeType": "image/png", "data": "YQ=="},
+	}}, &result)
+	assert.Equal(t, acpsdk.StopReasonEndTurn, result.StopReason)
+	require.NotNil(t, result.Usage)
+	assert.Equal(t, 19, result.Usage.TotalTokens)
+	claudeHandle(t, d, "session/close", claudeJSON{"sessionId": id}, nil)
+	log := claudeLog(t, dir)
+	for _, text := range []string{"--session-id " + id, "--permission-prompt-tool stdio", "--include-partial-messages", `"X":"opaque"`, `"X-Key":"test"`, `"promptSuggestions":true`, "project context", `"model":"opus"`, `"mode":"plan"`, `"effortLevel":"high"`, `"fastMode":true`, `"agent":"custom"`, "private context", "camber://host-context.md", `"media_type":"image/png"`, `"behavior":"allow"`, `"command":"pwd"`} {
+		assert.Contains(t, log, text)
+	}
+	for _, line := range strings.Split(log, "\n") {
+		if strings.Contains(line, "--mcp-config ") {
+			_, path, _ := strings.Cut(line, "--mcp-config ")
+			assert.NoFileExists(t, path)
+		}
+	}
+	updates := h.transcript()
+	assert.Equal(t, 1, strings.Count(updates, `"text":"hello"`))
+	assert.Equal(t, 1, strings.Count(updates, `"text":"thinking"`))
+	for _, text := range []string{"agent_thought_chunk", "tool_call", "completed", "usage_update", `"size":200000`, "active_goal", "prompt_suggestion", "available_commands_update", "session/request_permission"} {
+		assert.Contains(t, updates, text)
+	}
+	claudeHandle(t, d, "session/resume", claudeJSON{"sessionId": id, "cwd": dir}, nil)
+	assert.Contains(t, claudeLog(t, dir), "--resume "+id)
+	claudeHandle(t, d, "session/close", claudeJSON{"sessionId": id}, nil)
+}
+
+func TestClaudePermissionAndCancel(t *testing.T) {
+	d, h, dir := claudeFixture(t)
+	var opened acpsdk.NewSessionResponse
+	claudeHandle(t, d, "session/new", claudeJSON{"cwd": dir}, &opened)
+	prompt := claudeJSON{"sessionId": opened.SessionId, "prompt": []claudeJSON{claudeText("fixture")}}
+	for _, reply := range []string{"error", "cancelled", "unrecognized", "reject"} {
+		h.setReply(reply)
+		claudeHandle(t, d, "session/prompt", prompt, nil)
+	}
+	assert.Equal(t, 4, strings.Count(claudeLog(t, dir), `"behavior":"deny"`))
+	h.setReply("wait")
+	prompt["prompt"] = []claudeJSON{claudeText("wait for cancellation")}
+	raw, err := json.Marshal(prompt)
+	require.NoError(t, err)
+	done := make(chan claudeResult, 1)
+	go func() { r, e := d.Handle(t.Context(), "session/prompt", raw); done <- claudeResult{r, e} }()
+	select {
+	case <-h.waiting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("permission was not requested")
+	}
+	_, err = d.Handle(t.Context(), "session/prompt", raw)
+	assert.ErrorContains(t, err, "running prompt")
+	claudeHandle(t, d, "session/cancel", claudeJSON{"sessionId": opened.SessionId}, nil)
+	select {
+	case r := <-done:
+		require.NoError(t, r.err)
+		assert.Equal(t, claudeJSON{"stopReason": "cancelled"}, r.response)
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancel hung")
+	}
+	assert.Contains(t, claudeLog(t, dir), `"subtype":"interrupt"`)
+	h.setReply("allow-once")
+	var result acpsdk.PromptResponse
+	claudeHandle(t, d, "session/prompt", claudeJSON{"sessionId": opened.SessionId, "prompt": []claudeJSON{claudeText("after cancel")}}, &result)
+	assert.Equal(t, acpsdk.StopReasonMaxTokens, result.StopReason)
+	require.NotNil(t, result.Usage)
+	assert.Equal(t, 13, result.Usage.TotalTokens)
+	assert.NotContains(t, h.transcript(), `"used":13`, "no context window was supplied for this model")
+}
+
+func TestClaudeSteer(t *testing.T) {
+	d, h, dir := claudeFixture(t)
+	var opened acpsdk.NewSessionResponse
+	claudeHandle(t, d, "session/new", claudeJSON{"cwd": dir}, &opened)
+	steer := claudeJSON{"sessionId": opened.SessionId, "prompt": []claudeJSON{claudeText("follow-up")}}
+	var status struct{ Outcome string }
+	claudeHandle(t, d, "_session/steering", steer, &status)
+	assert.Equal(t, "promptRequired", status.Outcome)
+	raw, err := json.Marshal(claudeJSON{"sessionId": opened.SessionId, "prompt": []claudeJSON{claudeText("await steer")}})
+	require.NoError(t, err)
+	done := make(chan claudeResult, 1)
+	go func() { r, e := d.Handle(t.Context(), "session/prompt", raw); done <- claudeResult{r, e} }()
+	require.Eventually(t, func() bool { return strings.Contains(h.transcript(), "initial") }, 5*time.Second, 5*time.Millisecond)
+	claudeHandle(t, d, "_session/steering", steer, &status)
+	require.Equal(t, "injected", status.Outcome)
+	select {
+	case r := <-done:
+		require.NoError(t, r.err)
+		assert.Equal(t, claudeJSON{"stopReason": "end_turn"}, r.response)
+		assert.Contains(t, h.transcript(), "continuation")
+	case <-time.After(5 * time.Second):
+		t.Fatal("steered turn hung")
+	}
+}
+
+func TestClaudeErrors(t *testing.T) {
+	d, _, dir := claudeFixture(t)
+	t.Setenv("AMBER_FAKE_INIT_ERROR", "1")
+	raw, err := json.Marshal(claudeJSON{"cwd": dir, "sessionId": uuid.NewString()})
+	require.NoError(t, err)
+	_, err = d.Handle(t.Context(), "session/resume", raw)
+	require.ErrorContains(t, err, "resume_target_not_found")
+	t.Setenv("AMBER_FAKE_INIT_ERROR", "")
+	var opened acpsdk.NewSessionResponse
+	claudeHandle(t, d, "session/new", claudeJSON{"cwd": dir}, &opened)
+	raw, err = json.Marshal(claudeJSON{"sessionId": opened.SessionId, "prompt": []claudeJSON{claudeText("auth failure")}})
+	require.NoError(t, err)
+	_, err = d.Handle(t.Context(), "session/prompt", raw)
+	var rpc *acpsdk.RequestError
+	require.ErrorAs(t, err, &rpc)
+	assert.Equal(t, -32000, rpc.Code)
+}
+
+func TestClaudeUnsupported(t *testing.T) {
+	d, _, dir := claudeFixture(t)
+	var opened acpsdk.NewSessionResponse
+	claudeHandle(t, d, "session/new", claudeJSON{"cwd": dir}, &opened)
+	for method, params := range map[string]claudeJSON{
+		"session/prompt":            {"prompt": []claudeJSON{{"type": "audio"}}},
+		"session/set_config_option": {"configId": "unknown", "value": "x"},
+		"session/set_mode":          {"modeId": "invalid"},
+		"session/load":              {},
+		"session/resume":            {"sessionId": "--bad"},
+		"session/new":               {"cwd": dir, "mcpServers": []claudeJSON{{"name": "test", "type": "acp"}}},
+	} {
+		if params["sessionId"] == nil {
+			params["sessionId"] = opened.SessionId
+		}
+		raw, err := json.Marshal(params)
+		require.NoError(t, err)
+		_, err = d.Handle(t.Context(), method, raw)
+		assert.Error(t, err, method)
+	}
+}
+
+func claudeFixture(t *testing.T) (Driver, *claudeHostFixture, string) {
+	t.Helper()
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "claude")
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	t.Setenv("AMBER_FAKE_CLAUDE", exe)
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	t.Setenv("AMBER_FAKE_AUTH", "")
+	require.NoError(t, os.WriteFile(binary, []byte("#!/bin/sh\nexec \"$AMBER_FAKE_CLAUDE\" -test.run '^TestClaudeChild$' -- \"$@\"\n"), 0700))
+	h := &claudeHostFixture{reply: "allow-once", waiting: make(chan struct{})}
+	d := NewClaude(h, binary)
+	t.Cleanup(d.Close)
+	return d, h, dir
+}
+
+func claudeHandle(t *testing.T, d Driver, method string, p any, out any) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	raw, err := json.Marshal(p)
+	require.NoError(t, err)
+	result, err := d.Handle(ctx, method, raw)
+	require.NoError(t, err)
+	if out != nil {
+		data, err := json.Marshal(result)
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(data, out))
+	}
+}
+
+func claudeLog(t *testing.T, dir string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "log"))
+	require.NoError(t, err)
+	return string(b)
+}
+
+type claudeHostFixture struct {
+	mu      sync.Mutex
+	log     strings.Builder
+	reply   string
+	waiting chan struct{}
+}
+
+func (h *claudeHostFixture) transcript() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.log.String()
+}
+func (h *claudeHostFixture) Notify(method string, p any) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	if method == "session/update" {
+		var n acpsdk.SessionNotification
+		if err = json.Unmarshal(raw, &n); err != nil {
+			return err
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	fmt.Fprintln(&h.log, method, string(raw))
+	return nil
+}
+
+func (h *claudeHostFixture) setReply(value string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.reply = value
+}
+
+func (h *claudeHostFixture) Call(ctx context.Context, method string, p any, out any) error {
+	if err := h.Notify(method, p); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	reply := h.reply
+	h.mu.Unlock()
+	switch reply {
+	case "error":
+		return errors.New("host disconnected")
+	case "wait":
+		close(h.waiting)
+		<-ctx.Done()
+		return ctx.Err()
+	case "cancelled":
+		return json.Unmarshal([]byte(`{"outcome":{"outcome":"cancelled"}}`), out)
+	}
+	return json.Unmarshal([]byte(fmt.Sprintf(`{"outcome":{"outcome":"selected","optionId":%q}}`, reply)), out)
+}
+
+// TestClaudeChild is a stream-json fixture run in a separate process.
+func TestClaudeChild(t *testing.T) {
+	if os.Getenv("AMBER_FAKE_CLAUDE") == "" {
+		return
+	}
+	args := os.Args[slices.Index(os.Args, "--")+1:]
+	log, err := os.OpenFile(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "log"), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)
+	require.NoError(t, err)
+	fmt.Fprintln(log, strings.Join(args, " "))
+	if args[0] == "auth" {
+		if auth := os.Getenv("AMBER_FAKE_AUTH"); auth != "" {
+			fmt.Println(auth)
+			os.Exit(1)
+		}
+		fmt.Println(`{"loggedIn":true}`)
+		os.Exit(0)
+	}
+	if i := slices.Index(args, "--mcp-config"); i >= 0 && !slices.Contains(args, "--safe-mode") {
+		data, err := os.ReadFile(args[i+1])
+		require.NoError(t, err)
+		fmt.Fprintln(log, string(data))
+	}
+	sc := bufio.NewScanner(os.Stdin)
+	for sc.Scan() {
+		fmt.Fprintln(log, sc.Text())
+		var m claudeMessage
+		require.NoError(t, json.Unmarshal(sc.Bytes(), &m))
+		switch m.Type {
+		case "control_request":
+			if os.Getenv("AMBER_FAKE_INIT_ERROR") != "" {
+				fmt.Println(`{"type":"result","subtype":"error_during_execution","startup_failure_reason":"resume_target_not_found","is_error":true}`)
+				os.Exit(1)
+			}
+			if m.Request.Subtype == "interrupt" {
+				fmt.Println(`{"type":"result","subtype":"success"}`)
+				continue
+			}
+			fmt.Printf(`{"type":"control_response","response":{"request_id":%q,"subtype":"success","response":{"models":[{"value":"opus","displayName":"Opus","supportsFastMode":true,"supportedEffortLevels":["high"]}],"agents":[{"name":"custom"}],"commands":[{"name":"compact"}]}}}`+"\n", m.RequestID)
+		case "user":
+			switch {
+			case strings.Contains(sc.Text(), "wait for cancellation"):
+				fmt.Println(`{"type":"control_request","request_id":"pending","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"b","input":{"command":"pwd"}}}`)
+				continue
+			case strings.Contains(sc.Text(), "after cancel"):
+				fmt.Println(`{"type":"stream_event","event":{"type":"message_start","message":{"model":"opus","usage":{"input_tokens":9}}}}
+{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":4}}}
+{"type":"result","subtype":"success"}`)
+				continue
+			case strings.Contains(sc.Text(), "await steer"):
+				fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":"initial"}]}}`)
+				continue
+			case strings.Contains(sc.Text(), "follow-up"):
+				fmt.Printf(`{"type":"result","subtype":"success","stop_reason":"max_tokens"}
+{"type":"command_lifecycle","state":"started","command_uuid":%q}
+{"type":"user","uuid":%q,"message":{"content":"follow-up"}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"continuation"}]}}
+{"type":"result","subtype":"success","stop_reason":"end_turn"}
+{"type":"command_lifecycle","state":"completed","command_uuid":%q}
+`, m.UUID, m.UUID, m.UUID)
+				continue
+			case strings.Contains(sc.Text(), "auth failure"):
+				fmt.Println(`{"type":"assistant","error":"authentication_failed","message":{"content":[{"type":"text","text":"Sign in"}]}}
+{"type":"result","subtype":"success","is_error":true}`)
+				continue
+			}
+			fmt.Println(`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"thinking"}}}
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"hello"}}}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"thinking"},{"type":"text","text":"hello"},{"type":"tool_use","id":"a","name":"Bash","input":{"command":"pwd"}}]}}
+{"type":"control_request","request_id":"p","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"a","input":{"command":"pwd"}}}`)
+		case "control_response":
+			if m.Response.ID == "pending" {
+				continue
+			} // The interrupt settles this turn.
+			fmt.Println(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"ok"}]}}
+{"type":"active_goal","value":null}
+{"type":"prompt_suggestion","suggestion":"more"}
+{"type":"result","subtype":"success","result":"hello","usage":{"input_tokens":10,"output_tokens":4,"cache_read_input_tokens":3,"cache_creation_input_tokens":2},"modelUsage":{"opus":{"contextWindow":200000}}}`)
+		}
+	}
+	os.Exit(0)
+}
+
+func TestClaudeLoadLegacySession(t *testing.T) {
+	d, h, dir := claudeFixture(t)
+	id := uuid.NewString()
+	project := filepath.Join(dir, "projects", "-original-project")
+	require.NoError(t, os.MkdirAll(project, 0700))
+	data := `{"type":"user","uuid":"u","message":{"content":"question<context ref=\"camber://host-context.md\">private"}}
+{"type":"assistant","uuid":"discard","parentUuid":"u","message":{"content":"discarded"}}
+{"type":"assistant","uuid":"a","parentUuid":"u","message":{"content":[{"type":"tool_use","id":"call","name":"Read","input":{"file_path":"a"}}]}}
+{"type":"user","uuid":"r","parentUuid":"a","message":{"content":[{"type":"tool_result","tool_use_id":"call","content":"tool result"}]}}
+{"type":"user","uuid":"b","parentUuid":"r","message":{"content":[{"type":"text","text":"follow up"},{"type":"image","source":{"media_type":"image/png","data":"YQ=="}}]}}
+{"type":"assistant","uuid":"c","parentUuid":"b","message":{"content":[{"type":"text","text":"answer"}]}}
+{"type":"assistant","uuid":"side","parentUuid":"c","isSidechain":true,"message":{"content":"subthread"}}`
+	require.NoError(t, os.WriteFile(filepath.Join(project, id+".jsonl"), []byte(data), 0600))
+	claudeHandle(t, d, "session/load", claudeJSON{"sessionId": id, "cwd": dir}, nil)
+	log := claudeLog(t, dir)
+	assert.Contains(t, log, "--resume "+id)
+	assert.NotContains(t, log, "--session-id")
+	history := h.transcript()
+	for _, want := range []string{"question", "tool_call", "tool result", "follow up", "image/png", "answer"} {
+		assert.Contains(t, history, want)
+	}
+	for _, hidden := range []string{"private", "discarded", "subthread", "camber://"} {
+		assert.NotContains(t, history, hidden)
+	}
+	claudeHandle(t, d, "session/close", claudeJSON{"sessionId": id}, nil)
+}
+
+func TestClaudeMissingHistoryNeverStartsReplacement(t *testing.T) {
+	d, _, dir := claudeFixture(t)
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "projects"), 0700))
+	id := uuid.NewString()
+	raw, err := json.Marshal(claudeJSON{"sessionId": id, "cwd": dir})
+	require.NoError(t, err)
+	_, err = d.Handle(t.Context(), "session/load", raw)
+	require.ErrorContains(t, err, "transcript not found")
+	assert.NotContains(t, claudeLog(t, dir), "--session-id")
+	claudeHandle(t, d, "session/resume", claudeJSON{"sessionId": id, "cwd": dir}, nil)
+}

@@ -99,7 +99,7 @@
 
   const canChangeAgent = $derived(chatSession.canChangeAgent);
   const currentAgent = $derived(
-    hostAgents ? (hostAgents.selectedId ?? "") : selectedAgentServer(chatSession),
+    hostAgents ? (hostAgents.selectedId ?? "") : selectedAgentServer(chatSession, agentServers.agentServers),
   );
   function pickerAgentName(id: string): string {
     return agentName(registry, id, hostAgents?.options.find((agent) => agent.id === id)?.name);
@@ -695,7 +695,7 @@
   function canSelectAgent(agentServer: string): boolean {
     if (hostAgents) return !hostAgents.disabled && availableAgents.includes(agentServer);
     return (
-      !shouldResetSessionForAgentSelection(chatSession, agentServer) ||
+      !shouldResetSessionForAgentSelection(chatSession, agentServer, agentServers.agentServers) ||
       canChangeAgent ||
       chatSession.canHandoff
     );
@@ -704,7 +704,7 @@
   function agentSelectionLabel(agentServer: string): string {
     const name = pickerAgentName(agentServer);
     if (hostAgents) return name;
-    return chatSession.hasSession && shouldResetSessionForAgentSelection(chatSession, agentServer)
+    return chatSession.hasSession && shouldResetSessionForAgentSelection(chatSession, agentServer, agentServers.agentServers)
       ? `${name} (handoff)`
       : name;
   }
@@ -716,7 +716,7 @@
       if (canSelectAgent(agentServer)) hostAgents.onSelect(agentServer);
       return;
     }
-    if (!shouldResetSessionForAgentSelection(chatSession, agentServer)) return;
+    if (!shouldResetSessionForAgentSelection(chatSession, agentServer, agentServers.agentServers)) return;
     if (chatSession.hasSession || chatSession.hasPendingHandoff) {
       if (chatSession.hasSession && !chatSession.canHandoff) return;
       const conversationId = chatSession.conversationId;

@@ -272,7 +272,7 @@ func (h *CamberHandler) ensureNavStore(ctx context.Context, path string, open fu
 			h.acpNavHandler.SetStore(store)
 		}
 		h.acpNavHandler.SetAgentServerStore(readOnlyAgentConfig{
-			acpnav.NewAssistantConfigAgentServerStore(acpnav.AssistantConfigPath()),
+			acpnav.SharedConfigStore(),
 		})
 		return nil
 	}
@@ -290,7 +290,11 @@ func (h *CamberHandler) ensureNavStore(ctx context.Context, path string, open fu
 			return err
 		}
 		h.acpNavHandler.SetStore(acpNavStore)
-		assistantConfigStore = acpnav.NewAssistantConfigAgentServerStore(acpnav.AssistantConfigPath())
+		if h.daemon || os.Getenv("AMBER_NATIVE_PROVIDERS") == "0" {
+			assistantConfigStore = acpnav.NewAssistantConfigAgentServerStore(acpnav.AssistantConfigPath())
+		} else {
+			assistantConfigStore = acpnav.DesktopConfigStore()
+		}
 		h.acpNavHandler.SetAgentServerStore(assistantConfigStore)
 		if err := initializePhase(ctx, "agent_config_migration", func() error { return assistantConfigStore.MigrateFromDB(ctx, acpNavStore) }); err != nil {
 			if !acpnav.IsAssistantConfigParseError(err) {
@@ -312,6 +316,12 @@ func (h *CamberHandler) ensureNavStore(ctx context.Context, path string, open fu
 		}
 	}
 	if !h.daemon && assistantConfigUsable && assistantConfigStore != nil {
+		if os.Getenv("AMBER_NATIVE_PROVIDERS") != "0" {
+			assistantConfigStore.SetNativeDiscovery(acpproxy.NativeAvailable)
+			if _, err := assistantConfigStore.ListAgentServers(ctx); err != nil {
+				slog.Warn("native provider discovery skipped", "err", err)
+			}
+		}
 		repairACPRegistryAgentServerInstalls(ctx, assistantConfigStore)
 	}
 	return nil
@@ -403,6 +413,9 @@ func (h *CamberHandler) CheckACPNavAgentRuntimes(_ context.Context, _ *methods.A
 }
 
 func (h *CamberHandler) InstallACPNavAgentServer(ctx context.Context, req *methods.ACPNavInstallAgentServerParams, _ *glsp.Context) (methods.ACPNavInstallAgentServerOutput, error) {
+	if req.Config.Type == "native" {
+		return methods.ACPNavInstallAgentServerOutput{}, errors.New("local providers are detected automatically after CLI installation")
+	}
 	if len(req.Config.Binary) == 0 {
 		if err := h.acpNavHandler.RecordInstalledRegistryAgentServer(ctx, req.AgentServer, req.Config); err != nil {
 			return methods.ACPNavInstallAgentServerOutput{}, err

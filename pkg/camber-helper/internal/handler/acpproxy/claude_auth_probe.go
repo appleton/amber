@@ -21,6 +21,18 @@ func (h *Handler) LoginCommand(agent string) (*exec.Cmd, error) {
 	proc := h.procs[normalizeServerName(agent)]
 	h.mu.Unlock()
 	if proc != nil {
+		for _, provider := range []string{"claude", "codex"} {
+			if binary, env, dir, ok := proc.nativeSnapshot(provider); ok {
+				args := []string{"auth", "login", "--claudeai"}
+				if provider == "codex" {
+					args = []string{"login", "--device-auth"}
+				}
+				cmd := exec.Command(binary, args...)
+				cmd.Dir = dir
+				cmd.Env = append(env, "BROWSER=/usr/bin/false")
+				return cmd, nil
+			}
+		}
 		for _, provider := range []struct{ names, args []string }{
 			{[]string{claudeAgentPackageName, "claude-acp", "claude-code-acp"}, []string{"--cli", "auth", "login", "--claudeai"}},
 			{[]string{"@agentclientprotocol/codex-acp"}, []string{"cli", "login", "--device-auth"}},

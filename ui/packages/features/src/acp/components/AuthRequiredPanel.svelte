@@ -3,6 +3,7 @@
   import { Spinner } from "@camber/components/spinner";
   import type { ACPAuthMethod } from "../authMethods";
   import type { ACPRegistryAgent } from "../agentRegistry";
+  import { nativeProvider } from "../nativeProviders";
   import { agentServerIconUrl } from "../localAgentIcon";
   import RegistryAgentIcon from "./RegistryAgentIcon.svelte";
 
@@ -47,7 +48,7 @@
     onTryAgain,
   }: Props = $props();
 
-  let agentName = $derived(agent?.name ?? agentServer);
+  let agentName = $derived(nativeProvider(agentServer)?.name ?? agent?.name ?? agentServer);
   let iconUrl = $derived(agentServerIconUrl(agentServer, agent));
 </script>
 

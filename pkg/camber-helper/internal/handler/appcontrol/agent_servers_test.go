@@ -296,3 +296,16 @@ func TestUpdateAgentServerPreservesPreferences(t *testing.T) {
 	require.ErrorContains(t, err, "configured registry agent")
 	assert.Equal(t, []string{"codex"}, store.installed)
 }
+
+func TestNativeProviderCannotBeManuallyDisabled(t *testing.T) {
+	store := newFakeAgentServerStore()
+	store.state.AgentServers["codex-native"] = methods.ACPAgentServerConfig{Type: "native", Command: "codex"}
+	a := NewAgentServers(store.surface(), nil)
+	_, err := a.RemoveAgentServer(t.Context(), &methods.AppRemoveAgentServerParams{AgentServer: "codex-native"}, nil)
+	require.ErrorContains(t, err, "managed automatically")
+	assert.Zero(t, store.sets)
+	assert.Contains(t, store.state.AgentServers, "codex-native")
+	_, err = a.InstallAgentServer(t.Context(), &methods.AppInstallAgentServerParams{AgentServer: "claude-native"}, nil)
+	require.ErrorContains(t, err, "detected automatically")
+	assert.Zero(t, store.sets)
+}

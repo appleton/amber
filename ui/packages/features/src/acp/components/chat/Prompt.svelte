@@ -20,6 +20,7 @@
   import { getACPConversationRepo } from "../../features/ConversationRepository.svelte";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
   import { resolveSessionCwd } from "../../hostAdapter";
+  import { nativeProvider } from "../../nativeProviders";
   import { DEFAULT_AGENT_SERVER } from "../../agentServers";
   import { enableClaudeSessionFeatures } from "../../claudePromptSuggestions";
   import { agentName as getAgentName, isClaudeAgent } from "./menus/config/agentConfig";
@@ -893,7 +894,7 @@
             </div>
           {/if}
           <div class="ml-1 flex shrink-0 items-center gap-1">
-            {#if !remoteAgent && (currentAgentServer === "claude-acp" || currentAgentServer === "codex-acp")}
+            {#if !remoteAgent && nativeProvider(currentAgentServer)}
               {#key currentAgentServer}
                 <QuotaUsageButton
                   agentServer={currentAgentServer}

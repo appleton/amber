@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isFailure, isLoading } from "@camber/lib/async-state";
+  import { isFailure, isLoading, isSuccess } from "@camber/lib/async-state";
   import { type ACPAgentServerConfig, type ACPAgentServers } from "@camber/rpc";
   import { ASSISTANT_CONFIG_DISPLAY_PATH, openAssistantConfigFile } from "../assistantConfig";
   import { registryAgentRequirements, registryAgentRuntimeWarning } from "../agentRequirements";
@@ -21,6 +21,7 @@
     registryIconUrl,
     type ACPRegistryAgent,
   } from "../agentRegistry";
+  import { nativeProviders } from "../nativeProviders";
   import { LEGACY_DEFAULT_AGENT_SERVER, resolveAgentServers } from "../agentServers";
   import { versionFromConfig } from "../agentVersions";
   import { agentPickerIconProps } from "./chat/menus/config/agentConfig";
@@ -74,7 +75,6 @@
   // null until the helper answers; failures leave it null so agents never
   // show a runtime warning the check could not back up.
   let npxAvailable = $state<boolean | null>(null);
-  let savedAgentServers = $state<ACPAgentServers | null>(null);
   // Disabling archives the agent's conversations, so it goes through a
   // confirmation dialog first.
   let customDraft = $state<{
@@ -102,6 +102,12 @@
     };
   }
 
+  let configPath = $derived(
+    $appState.environment.assistantHost === "desktop"
+      ? ASSISTANT_CONFIG_DISPLAY_PATH
+      : "~/.config/camber/assistant.json",
+  );
+  let configName = $derived(configPath.split("/").at(-1));
   let configuredAgentServers = $derived(
     pendingHostAgents ? {} : ($appState.userSettings.acpAgentServers ?? {}),
   );
@@ -122,16 +128,23 @@
       .filter((name) =>
         remoteAgentSettings && !pendingHostAgents
           ? resolvedAgentServers[name]?.type !== "registry"
-          : !registry.getAgent(name),
+          : !registry.getAgent(name) && resolvedAgentServers[name].type !== "native",
       )
       .sort((left, right) => left.localeCompare(right)),
   );
   let configurableRegistryAgents = $derived(
-    registry.agents.filter((agent) => agentServerConfigFromRegistryAgent(agent) != null),
+    registry.agents.filter(
+      (agent) =>
+        resolvedAgentServers[agent.id]?.type !== "native" &&
+        agentServerConfigFromRegistryAgent(agent) != null,
+    ),
   );
   let popularAgents = $derived(
     sortRegistrySectionAgents(
-      configurableRegistryAgents.filter((agent) => registryAgentCategory(agent) === "popular"),
+      configurableRegistryAgents.filter(
+        (agent) =>
+          registryAgentCategory(agent) === "popular" && configuredRegistryIds.has(agent.id),
+      ),
     ),
   );
   let thirdPartyAgents = $derived(
@@ -199,6 +212,8 @@
       void registry.load();
       return;
     }
+    const recheck = () => void agentServers.handleDidChange();
+    if (!remoteAgentSettings) window.addEventListener("focus", recheck);
     void loadAgentRuntimes();
     void Promise.allSettled([registry.load(), agentServers.refresh()]).then(() => {
       if (onHostLoaded) {
@@ -209,9 +224,11 @@
       // So installed versions show for agents that are not currently connected.
       for (const name of Object.keys(resolvedAgentServers)) {
         if (remoteAgentSettings) void acp.agents.readOwnedAgentState(name).catch(() => {});
+        else if (resolvedAgentServers[name].type === "native") void acp.agents.refreshCachedConfig(name);
         else void acp.agents.loadCachedConfigFromStore(name);
       }
     });
+    return () => window.removeEventListener("focus", recheck);
   });
 
   $effect(() => {
@@ -435,7 +452,7 @@
     try {
       await openAssistantConfigFile({ appState, rpc });
     } catch (error) {
-      saveError = errorMessage(error, "Failed to open assistant.json");
+      saveError = errorMessage(error, "Failed to open agent configuration");
     }
   }
 
@@ -568,6 +585,77 @@
   </p>
 {/snippet}
 
+<SettingsSection title="Local agents" subtitle="Use your existing CLI sign-in and settings.">
+  <div class="agent-catalog px-3 pb-4 pt-3">
+    <div class="agent-catalog-grid">
+      {#each nativeProviders as provider (provider.id)}
+        {@const agentId = Object.keys(resolvedAgentServers).find((name) => {
+          const config = resolvedAgentServers[name];
+          return config.type === "native" && config.command === provider.command;
+        })}
+        {@const conflict = !agentId && resolvedAgentServers[provider.id]}
+        {@const legacy = registry.getAgent(provider.registryId)}
+        <article
+          class={`${catalogCardClass} agent-card flex min-w-0 cursor-default flex-col rounded-xl p-4`}
+        >
+          <div class="agent-card-header flex min-w-0 items-center gap-2">
+            <div class="agent-card-identity flex min-w-0 items-center gap-2">
+              <span
+                class="border-psx-border bg-psx-panel inline-grid size-8 shrink-0 place-items-center rounded-[9px] border dark:border-black/10 dark:bg-white"
+              >
+                <RegistryAgentIcon
+                  iconUrl={legacy && registryIconUrl(legacy)}
+                  size={20}
+                  class={agentPickerIconProps(registry, provider.id).class ||
+                    "text-psx-icon dark:text-neutral-500"}
+                />
+              </span>
+              <h3 class="text-psx-foreground-primary text-[13px]/[18px] font-medium">
+                {provider.name}
+              </h3>
+            </div>
+            {#if !agentId && !conflict && isSuccess(agentServers.state)}
+              <button
+                type="button"
+                class="text-psx-foreground-secondary ml-auto text-xs underline-offset-2 hover:underline"
+                onclick={() => rpc.openExternalURL(provider.guide)}>Setup guide</button
+              >
+            {/if}
+          </div>
+          <p class="text-psx-foreground-secondary mt-1.5 text-sm">
+            {#if isFailure(agentServers.state)}
+              Couldn’t check CLI availability.
+            {:else if !isSuccess(agentServers.state)}
+              Checking CLI…
+            {:else if agentId}
+              {#if acp.agents.authRequiredForAgent(agentId)}
+                Sign in from a new chat.
+              {:else if acp.agents.nonSessionErrorFor(agentId)}
+                Couldn’t connect. Check the CLI and your profile.
+                <button
+                  type="button"
+                  class="underline"
+                  onclick={() => acp.agents.refreshCachedConfig(agentId)}>Retry</button
+                >
+              {:else if acp.agents.isConnectedTo(agentId)}
+                Connected
+              {:else if acp.agents.isConfigCacheLoadingFor(agentId)}
+                Checking CLI…
+              {:else}
+                Enabled
+              {/if}
+            {:else if conflict}
+              This name is already used by a custom agent.
+            {:else}
+              CLI not found. Amber will detect it after installation.
+            {/if}
+          </p>
+        </article>
+      {/each}
+    </div>
+  </div>
+</SettingsSection>
+
 {#if isLoading(registry.state)}
   <SettingsSection title="ACP Agents" subtitle="Registry agents made by other publishers.">
     <div class="text-psx-foreground-secondary px-3 py-10 text-center text-[13px]/[18px]">
@@ -582,7 +670,10 @@
   </SettingsSection>
 {:else}
   {#if popularAgents.length > 0}
-    <SettingsSection title="Most popular">
+    <SettingsSection
+      title="Existing ACP adapters"
+      subtitle="Keep these enabled to continue older chats."
+    >
       <div class="agent-catalog px-3 pb-4 pt-3">
         <div class="agent-catalog-grid">
           {#each popularAgents as agent (agent.id)}
@@ -779,8 +870,8 @@
     Run a custom {@render acpTerm()} command on the selected host.
   {:else}
     Custom {@render acpTerm()} agents are managed in
-    <Tooltip text={ASSISTANT_CONFIG_DISPLAY_PATH} placement="bottom" gutter={4} openDelay={200}>
-      <code class="cursor-help">assistant.json</code>
+    <Tooltip text={configPath} placement="bottom" gutter={4} openDelay={200}>
+      <code class="cursor-help">{configName}</code>
     </Tooltip>.
   {/if}
   <button
@@ -961,7 +1052,7 @@
             {#if remoteAgentSettings}
               Choose the command and arguments to run on this host.
             {:else}
-              Run your own ACP agent by adding an entry to <code>assistant.json</code>.
+              Run your own ACP agent by adding an entry to <code>{configName}</code>.
             {/if}
           </p>
           {@render likelyRequirements(["ACP-compatible command and any credentials it needs"])}

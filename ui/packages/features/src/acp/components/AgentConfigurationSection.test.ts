@@ -1,104 +1,102 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
-import { get } from "svelte/store";
-import { afterEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { appState } from "../hostAdapter";
+import { nativeProviders } from "../nativeProviders";
 import AgentConfigurationSection from "./AgentConfigurationSection.svelte";
 
-const { call, openLocalConfig, refresh } = vi.hoisted(() => ({
-  call: vi.fn(async () => ({})),
-  openLocalConfig: vi.fn(),
-  refresh: vi.fn(async () => {}),
+const { openExternalURL, recheck, refreshCachedConfig } = vi.hoisted(() => ({
+  openExternalURL: vi.fn(),
+  recheck: vi.fn(),
+  refreshCachedConfig: vi.fn(),
 }));
 
-vi.mock("../hostScope", async (original) => {
-  const actual = await original<typeof import("../hostScope")>();
-  return {
-    ...actual,
-    getHostScope: () => ({
-      ...actual.getHostScope(),
-      hostId: "remote",
-      api: { camberAcpNavCheckAgentRuntimes: async () => ({ npx: { available: true } }) },
-      rpc: { jsonrpc: call },
-    }),
-  };
-});
-vi.mock("../assistantConfig", () => ({
-  ASSISTANT_CONFIG_DISPLAY_PATH: "assistant.json",
-  openAssistantConfigFile: openLocalConfig,
+vi.mock("../hostRpc", () => ({ rpc: { openExternalURL } }));
+vi.mock("@camber/helperapi", () => ({
+  camberAcpNavCheckAgentRuntimes: async () => ({ npx: { available: true } }),
 }));
 vi.mock("../features/AgentRegistryRepository.svelte", () => ({
   getACPAgentRegistryRepo: () => ({
-    agents: [],
-    state: { status: "success", value: [] },
-    getAgent: () => undefined,
-    load: async () => {},
+    state: { status: "loading" },
+    agents: ["claude-acp", "codex-acp"].map((id) => ({
+      id,
+      name: "Old adapter",
+      version: "1",
+      distribution: { npx: { package: id } },
+    })),
+    load: vi.fn(),
+    getAgent: vi.fn(),
   }),
 }));
-vi.mock("../features/AgentUpdateRepository.svelte", async (original) => ({
-  ...(await original<typeof import("../features/AgentUpdateRepository.svelte")>()),
-  getACPAgentUpdateRepo: () => ({ refresh: vi.fn(), busyAgentServer: null, error: null }),
-}));
-vi.mock("../features/AgentServersRepository.svelte", () => ({
-  getACPAgentServersRepo: () => ({ refresh }),
-}));
-vi.mock("../features/SessionRepository.svelte", () => ({
-  getACPSessionRepo: () => ({
-    agents: {
-      installedVersionFor: () => null,
-      loadCachedConfigFromStore: async () => {},
-      readOwnedAgentState: async () => {},
-    },
-  }),
+vi.mock("../features/AgentUpdateRepository.svelte", () => ({
+  getACPAgentUpdateRepo: () => ({ refresh: vi.fn() }),
 }));
 vi.mock("../features/ConversationRepository.svelte", () => ({
   getACPConversationRepo: () => ({}),
 }));
+vi.mock("../features/AgentServersRepository.svelte", () => ({
+  getACPAgentServersRepo: () => ({
+    state: { status: "success" },
+    refresh: vi.fn(),
+    handleDidChange: recheck,
+  }),
+}));
+vi.mock("../features/SessionRepository.svelte", () => ({
+  getACPSessionRepo: () => ({
+    agents: { refreshCachedConfig, authRequiredForAgent: () => true },
+  }),
+}));
 
-const initial = get(appState);
 afterEach(() => {
-  appState.set(initial);
+  cleanup();
   vi.clearAllMocks();
 });
 
-it("creates and edits a custom agent on the selected helper without displaying stored launch details", async () => {
-  appState.set({
-    ...initial,
-    userSettings: {
-      ...initial.userSettings,
-      acpAgentServers: {
-        custom: { type: "custom", command: "private-command", args: ["private-token"] },
+describe("Local agents", () => {
+  it("shows upgraded provider keys only as local agents", () => {
+    appState.update((state) => ({
+      ...state,
+      userSettings: {
+        ...state.userSettings,
+        acpAgentServers: {
+          "claude-acp": { type: "native", command: "claude" },
+          "codex-acp": { type: "native", command: "codex" },
+        },
       },
+    }));
+    render(AgentConfigurationSection);
+    expect(screen.getAllByText("Sign in from a new chat.")).toHaveLength(2);
+    expect(screen.queryByText("Old adapter")).toBeNull();
+    expect(screen.queryByText("Existing ACP adapters")).toBeNull();
+    expect(screen.queryByText("claude-acp")).toBeNull();
+    expect(screen.queryByText("codex-acp")).toBeNull();
+  });
+  it.each(nativeProviders)(
+    "only offers the $name guide when its CLI is missing",
+    async (provider) => {
+      appState.update((state) => ({
+        ...state,
+        userSettings: { ...state.userSettings, acpAgentServers: {} },
+      }));
+      const view = render(AgentConfigurationSection);
+      const card = within(screen.getByRole("heading", { name: provider.name }).closest("article")!);
+      expect(card.queryByRole("button", { name: "Enable" })).toBeNull();
+      await fireEvent.click(card.getByRole("button", { name: "Setup guide" }));
+      expect(openExternalURL).toHaveBeenCalledWith(provider.guide);
+      await fireEvent(window, new Event("focus"));
+      expect(recheck).toHaveBeenCalledOnce();
+
+      appState.update((state) => ({
+        ...state,
+        userSettings: {
+          ...state.userSettings,
+          acpAgentServers: { [provider.id]: { type: "native", command: provider.command } },
+        },
+      }));
+      expect(await card.findByText("Sign in from a new chat.")).toBeInTheDocument();
+      expect(card.queryByRole("button")).toBeNull();
+      view.unmount();
+      await fireEvent(window, new Event("focus"));
+      expect(recheck).toHaveBeenCalledOnce();
     },
-  });
-  render(AgentConfigurationSection, { remoteAgentSettings: true });
-  expect(screen.queryByText("private-command")).toBeNull();
-  expect(screen.queryByText("Amber Local")).toBeNull();
-
-  await fireEvent.click(screen.getByRole("button", { name: "Edit..." }));
-  await fireEvent.input(screen.getByLabelText("Command"), { target: { value: "/opt/new-acp" } });
-  await fireEvent.click(screen.getByRole("button", { name: "Save agent" }));
-  await waitFor(() =>
-    expect(call).toHaveBeenCalledExactlyOnceWith("camber/app/saveCustomAgentServer", {
-      agentServer: "custom",
-      create: false,
-      command: "/opt/new-acp",
-    }),
   );
-
-  await fireEvent.click(screen.getByRole("button", { name: "Add..." }));
-  await fireEvent.input(screen.getByLabelText("Agent ID"), { target: { value: "new-agent" } });
-  await fireEvent.input(screen.getByLabelText("Command"), { target: { value: "new-acp" } });
-  await fireEvent.input(screen.getByLabelText("Arguments (one per line)"), {
-    target: { value: "--stdio\n--quiet" },
-  });
-  await fireEvent.click(screen.getByRole("button", { name: "Save agent" }));
-  await waitFor(() =>
-    expect(call).toHaveBeenLastCalledWith("camber/app/saveCustomAgentServer", {
-      agentServer: "new-agent",
-      create: true,
-      command: "new-acp",
-      args: ["--stdio", "--quiet"],
-    }),
-  );
-  expect(openLocalConfig).not.toHaveBeenCalled();
 });
