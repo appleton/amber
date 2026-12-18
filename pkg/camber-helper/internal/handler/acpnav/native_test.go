@@ -174,3 +174,43 @@ func TestUpgradeRejectsSymlinkToOriginal(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, original, string(got))
 }
+
+func TestDirectClaudeAdapterMigration(t *testing.T) {
+	for _, exe := range []string{"claude-agent-acp", "claude-code-acp"} {
+		t.Run(exe, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "assistant.json")
+			s := NewAssistantConfigAgentServerStore(path)
+			old := methods.ACPAgentServerConfig{Type: "custom", Command: "/opt/bin/" + exe, Env: map[string]string{"CLAUDE_CONFIG_DIR": "/profile"}}
+			require.NoError(t, s.SetAgentServers(t.Context(), methods.ACPAgentServers{"claude-acp": old}, nil, nil))
+			s.SetNativeDiscovery(func(command string, _ map[string]string) bool { return command == "claude" })
+			got, err := s.ListAgentServers(t.Context())
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "native", got["claude-acp"].Type)
+			assert.Equal(t, old.Env, got["claude-acp"].Env)
+			assert.False(t, got["claude-acp"].NativePreviewAlias)
+			old.Args = []string{"--custom"}
+			assert.False(t, knownAdapter("claude", old))
+		})
+	}
+}
+
+func TestNativeAliasClearedBeforeFilteringUnavailableProfile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "assistant.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"agent_servers":{"codex-acp":{"command":"codex","type":"native","native_preview_alias":true,"env":{"CODEX_HOME":"work"}},"codex-native":{"type":"native","command":"codex","env":{"CODEX_HOME":"personal"}}}}`), 0600))
+	s := NewAssistantConfigAgentServerStore(path)
+	s.SetNativeDiscovery(func(command string, env map[string]string) bool {
+		return command == "codex" && env["CODEX_HOME"] == "work"
+	})
+	for range 2 {
+		got, err := s.ListAgentServers(t.Context())
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "work", got["codex-acp"].Env["CODEX_HOME"])
+		assert.False(t, got["codex-acp"].NativePreviewAlias)
+	}
+	s.SetNativeDiscovery(func(command string, _ map[string]string) bool { return command == "codex" })
+	both, err := s.ListAgentServers(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "personal", both["codex-native"].Env["CODEX_HOME"])
+}

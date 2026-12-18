@@ -37,6 +37,7 @@ type codexSession struct {
 	config   codexConfig
 	probe    bool
 	active   *codexTurn
+	retired  bool
 	requests map[string]context.CancelFunc
 }
 
@@ -67,19 +68,13 @@ func (d *codexDriver) Handle(ctx context.Context, method string, raw json.RawMes
 		d.mu.Unlock()
 		return nil, errors.New("native Codex driver closed")
 	}
-	s := d.sessions[p.SessionID]
+	s, exists := d.sessions[p.SessionID]
+	if exists && s == nil {
+		d.mu.Unlock()
+		return nil, acpsdk.NewInvalidRequest("Codex thread is reopening")
+	}
 	switch method {
-	case "session/new", "session/resume", "session/load":
-		if method != "session/new" && s != nil {
-			select {
-			case <-s.rpc.done:
-			default:
-				d.mu.Unlock()
-				return nil, acpsdk.NewInvalidRequest("Codex thread already open")
-			}
-		}
-		d.opening.Add(1)
-	case "authenticate":
+	case "session/new", "session/resume", "session/load", "authenticate":
 		d.opening.Add(1)
 	case "session/close":
 		delete(d.sessions, p.SessionID)
@@ -165,12 +160,43 @@ func (d *codexDriver) Close() {
 	d.mu.Unlock()
 	var wg sync.WaitGroup
 	for _, s := range sessions {
-		if !s.probe {
+		if s != nil && !s.probe {
 			wg.Go(s.rpc.close)
 		}
 	}
 	d.opening.Wait()
 	wg.Wait()
+}
+
+// A connector refresh reloads the same thread with a new MCP set. Reserve
+// the ID before closing its old app-server, without blocking other threads.
+func (d *codexDriver) reserveResume(id string) error {
+	d.mu.Lock()
+	if err := d.ctx.Err(); err != nil {
+		d.mu.Unlock()
+		return err
+	}
+	old, exists := d.sessions[id]
+	if exists {
+		if old == nil || old.probe {
+			d.mu.Unlock()
+			return acpsdk.NewInvalidRequest("Codex thread cannot be reopened")
+		}
+		old.mu.Lock()
+		if old.active != nil {
+			old.mu.Unlock()
+			d.mu.Unlock()
+			return acpsdk.NewInvalidRequest("Codex turn is still running")
+		}
+		old.retired = true
+		old.mu.Unlock()
+	}
+	d.sessions[id] = nil
+	d.mu.Unlock()
+	if old != nil {
+		old.rpc.close()
+	}
+	return nil
 }
 
 func (d *codexDriver) open(ctx context.Context, p codexParams, operation string) (any, error) {
@@ -205,6 +231,21 @@ func (d *codexDriver) open(ctx context.Context, p codexParams, operation string)
 		}
 		params["config"] = codexObject{"mcp_servers": mcp}
 	}
+	keep := false
+	if resume {
+		if err := d.reserveResume(p.SessionID); err != nil {
+			return nil, err
+		}
+		defer func() {
+			// Successful publication transfers the reservation to the session.
+			// A later reload may already have reserved the same ID again.
+			if !keep {
+				d.mu.Lock()
+				delete(d.sessions, p.SessionID)
+				d.mu.Unlock()
+			}
+		}()
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(d.ctx, cancel)
 	defer stop()
@@ -213,7 +254,6 @@ func (d *codexDriver) open(ctx context.Context, p codexParams, operation string)
 	if err := s.start(d.binary, p.Cwd); err != nil {
 		return nil, fmt.Errorf("start Codex: %w", err)
 	}
-	keep := false
 	defer func() {
 		if !keep {
 			s.rpc.close()
@@ -278,12 +318,8 @@ func (d *codexDriver) open(ctx context.Context, p codexParams, operation string)
 	if err := d.ctx.Err(); err != nil {
 		return nil, err
 	}
-	if old := d.sessions[id]; old != nil {
-		select {
-		case <-old.rpc.done:
-		default:
-			return nil, errors.New("native Codex thread already open")
-		}
+	if _, exists := d.sessions[id]; !resume && exists {
+		return nil, errors.New("native Codex thread already open")
 	}
 	d.sessions[id] = s
 	keep = !probe

@@ -68,9 +68,9 @@ func (s *claudeSession) replay(ctx context.Context) error {
 }
 
 type claudeRecord struct {
-	UUID, Type string
-	IsMeta     bool
-	Message    claudeChatMessage
+	UUID, Type               string
+	IsMeta, IsCompactSummary bool
+	Message                  claudeChatMessage
 }
 
 func (s *claudeSession) replayTranscript(ctx context.Context, f *os.File) error {
@@ -78,9 +78,9 @@ func (s *claudeSession) replayTranscript(ctx context.Context, f *os.File) error 
 	// show discarded turns after a rewind. Index offsets instead of retaining
 	// all prior message payloads and attachments in memory.
 	type record struct {
-		parent string
-		offset int64
-		size   int
+		parent, preservedTail string
+		offset                int64
+		size                  int
 	}
 	records := map[string]record{}
 	var leaf string
@@ -104,14 +104,22 @@ func (s *claudeSession) replayTranscript(ctx context.Context, f *os.File) error 
 		}
 		line := scanner.Bytes()
 		var header struct {
-			UUID, ParentUUID, Type, SessionID string
-			IsSidechain                       bool
+			UUID, ParentUUID, LogicalParentUUID, Type, Subtype, SessionID string
+			CompactMetadata                                               struct{ PreservedSegment struct{ TailUUID string } }
+			IsSidechain                                                   bool
 		}
 		if err := json.Unmarshal(line, &header); err != nil {
 			return fmt.Errorf("invalid Claude transcript: %w", err)
 		}
 		if header.UUID != "" && !header.IsSidechain && (header.SessionID == s.id || header.SessionID == "") {
-			records[header.UUID] = record{header.ParentUUID, offset, len(line)}
+			rec := record{parent: header.ParentUUID, offset: offset, size: len(line)}
+			// A compaction starts a new model context, but its logical
+			// predecessor is still part of the visible conversation.
+			if rec.parent == "" && header.Type == "system" && header.Subtype == "compact_boundary" {
+				rec.parent = header.LogicalParentUUID
+				rec.preservedTail = header.CompactMetadata.PreservedSegment.TailUUID
+			}
+			records[header.UUID] = rec
 			if header.Type == "user" || header.Type == "assistant" {
 				leaf = header.UUID
 			}
@@ -135,6 +143,13 @@ func (s *claudeSession) replayTranscript(ctx context.Context, f *os.File) error 
 		}
 		chain = append(chain, r)
 		leaf = r.parent
+		if _, ok := records[leaf]; !ok && r.preservedTail != "" {
+			// A fork may list preserved messages after the boundary. Do not
+			// follow a forward tail that could lead back to the summary.
+			if tail, ok := records[r.preservedTail]; ok && tail.offset < r.offset {
+				leaf = r.preservedTail
+			}
+		}
 	}
 	slices.Reverse(chain)
 	stream := claudeStream{session: s}
@@ -150,6 +165,12 @@ func (s *claudeSession) replayTranscript(ctx context.Context, f *os.File) error 
 		if err := json.Unmarshal(data, &m); err != nil {
 			return err
 		}
+		if m.Type == "user" && m.IsCompactSummary {
+			if err := s.replayCompaction(m); err != nil {
+				return err
+			}
+			continue
+		}
 		if m.IsMeta || (m.Type != "assistant" && m.Type != "user") {
 			continue
 		}
@@ -163,6 +184,29 @@ func (s *claudeSession) replayTranscript(ctx context.Context, f *os.File) error 
 		}
 	}
 	return nil
+}
+
+func (s *claudeSession) replayCompaction(m claudeRecord) error {
+	update := claudeJSON{"sessionUpdate": "compaction_update", "compactionId": m.UUID, "status": "completed"}
+	var summary []claudeJSON
+	var parts []claudePart
+	var text string
+	if json.Unmarshal(m.Message.Content, &text) == nil {
+		parts = []claudePart{{Type: "text", Text: text}}
+	} else if err := json.Unmarshal(m.Message.Content, &parts); err != nil {
+		return err
+	}
+	for _, part := range parts {
+		if part.Type == "text" {
+			if visible := visibleClaudeText(part.Text); strings.TrimSpace(visible) != "" {
+				summary = append(summary, claudeText(visible))
+			}
+		}
+	}
+	if len(summary) > 0 {
+		update["summary"] = summary
+	}
+	return s.update(update)
 }
 
 func (s *claudeSession) replayUser(m claudeRecord) error {
@@ -204,10 +248,15 @@ func (s *claudeSession) replayUser(m claudeRecord) error {
 	return nil
 }
 
-func (s *claudeSession) replayText(id, text string) error {
+func visibleClaudeText(text string) string {
 	text, _, _ = strings.Cut(text, `<context ref="camber://host-context.md">`)
 	text, _, _ = strings.Cut(text, "camber://host-context.md")
 	text, _, _ = strings.Cut(text, "<camber-system-instructions>")
+	return text
+}
+
+func (s *claudeSession) replayText(id, text string) error {
+	text = visibleClaudeText(text)
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}

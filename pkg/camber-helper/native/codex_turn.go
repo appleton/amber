@@ -83,6 +83,10 @@ func (s *codexSession) prompt(ctx context.Context, p codexParams) (any, error) {
 	t.amberID, _ = p.Meta["camber/turnId"].(string)
 	params := codexObject{"threadId": s.id, "input": input}
 	s.mu.Lock()
+	if s.retired {
+		s.mu.Unlock()
+		return nil, acpsdk.NewInvalidRequest("Codex thread is reopening")
+	}
 	if s.active != nil {
 		s.mu.Unlock()
 		return nil, acpsdk.NewInvalidRequest("Codex turn already running")

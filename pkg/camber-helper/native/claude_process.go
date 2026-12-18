@@ -39,6 +39,7 @@ type claudeSession struct {
 	replies map[string]chan claudeReply
 	calls   map[string]context.CancelFunc
 	turn    *claudeTurn
+	retired bool
 }
 
 type claudeReply struct {
@@ -129,6 +130,13 @@ func (s *claudeSession) start(ctx context.Context, p claudeParams, resume bool) 
 	s.calls = make(map[string]context.CancelFunc)
 	s.driver.work.Go(func() {
 		defer close(s.done)
+		defer func() {
+			s.driver.mu.Lock()
+			if s.driver.sessions[s.id] == s {
+				delete(s.driver.sessions, s.id)
+			}
+			s.driver.mu.Unlock()
+		}()
 		// Descendants may hold pipes open after the CLI exits.
 		defer context.AfterFunc(life, func() { stdout.Close(); stdin.Close() })()
 		readErr := s.read(stdout)
@@ -228,6 +236,12 @@ func (s *claudeSession) prompt(ctx context.Context, blocks []claudeBlock, amberI
 		return nil, err
 	}
 	s.mu.Lock()
+	// Signal a definite pre-write failure so Amber can resume once.
+	// Never retry an ambiguous failure after handing a prompt to the CLI.
+	if s.retired || s.ctx.Err() != nil {
+		s.mu.Unlock()
+		return nil, errors.New("native Claude session not found")
+	}
 	if s.turn != nil {
 		s.mu.Unlock()
 		return nil, errors.New("native Claude session already has a running prompt")

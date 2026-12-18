@@ -16,7 +16,9 @@ function pickerKey(id: string, servers?: ACPAgentServers): string {
   const provider = nativeProvider(id);
   if (!provider || provider.id !== id || !servers || servers[id]) return id;
   const migrated = servers[provider.registryId];
-  return migrated?.type === "native" && migrated.command === provider.command
+  return migrated?.type === "native" &&
+    migrated.command === provider.command &&
+    migrated.native_preview_alias
     ? provider.registryId
     : id;
 }

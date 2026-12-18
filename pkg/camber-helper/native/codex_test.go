@@ -134,6 +134,7 @@ func TestCodexImport(t *testing.T) {
 func TestCodexPermissionAndCancellation(t *testing.T) {
 	d, h, ctx := codexFake(t, "blocking")
 	codexHandle(t, d, ctx, "session/new", `{}`)
+	codexHandle(t, d, ctx, "session/set_mode", `{"sessionId":"native","modeId":"agent-full-access"}`)
 	done := make(chan error, 1)
 	go func() {
 		out, err := d.Handle(ctx, "session/prompt", json.RawMessage(`{"sessionId":"native","prompt":[{"type":"text","text":"start"}]}`))
@@ -149,11 +150,25 @@ func TestCodexPermissionAndCancellation(t *testing.T) {
 	}
 	_, err := d.Handle(ctx, "session/prompt", json.RawMessage(`{"sessionId":"native","prompt":[{"type":"text","text":"busy"}]}`))
 	require.Error(t, err)
+	before := h.events()
+	for method, params := range map[string]string{
+		"session/set_mode":          `{"sessionId":"native","modeId":"read-only"}`,
+		"session/set_config_option": `{"sessionId":"native","configId":"mode","value":"read-only"}`,
+		"session/resume":            `{"sessionId":"native"}`,
+		"session/load":              `{"sessionId":"native"}`,
+	} {
+		_, err = d.Handle(ctx, method, json.RawMessage(params))
+		require.ErrorContains(t, err, "turn")
+	}
+	assert.Equal(t, before, h.events())
+	assert.Contains(t, h.trace(t), "dangerFullAccess")
 	codexHandle(t, d, ctx, "_session/steering", `{"sessionId":"native","prompt":[{"type":"text","text":"steer"}]}`)
 	codexHandle(t, d, ctx, "session/cancel", `{"sessionId":"native"}`)
 	require.NoError(t, <-done)
 	assert.Contains(t, h.trace(t), `"expectedTurnId":"turn"`)
 	assert.Contains(t, h.trace(t), `"method":"turn/interrupt"`)
+	codexHandle(t, d, ctx, "session/set_mode", `{"sessionId":"native","modeId":"read-only"}`)
+	assert.Contains(t, h.events(), `"currentModeId":"read-only"`)
 }
 
 func TestCodexApprovalAndErrors(t *testing.T) {
@@ -177,13 +192,15 @@ func TestCodexApprovalAndErrors(t *testing.T) {
 
 func TestCodexApprovalScope(t *testing.T) {
 	h := &codexTestHost{scenario: "accept", called: make(chan struct{}, 4)}
-	turn := &codexTurn{id: "turn", ctx: t.Context()}
+	turn := &codexTurn{id: "turn", ctx: t.Context(), ready: make(chan struct{})}
+	close(turn.ready)
 	s := &codexSession{host: h, id: "native", active: turn}
 	for _, tc := range []struct{ method, params, want string }{
 		{"item/fileChange/requestApproval", `{"threadId":"native","turnId":"turn","itemId":"item"}`, `{"decision":"accept"}`},
 		{"item/permissions/requestApproval", `{"threadId":"native","turnId":"turn","itemId":"item","permissions":{"network":{"enabled":true}}}`, `{"permissions":{"network":{"enabled":true}},"scope":"turn"}`},
 		{"item/permissions/requestApproval", `{"threadId":"native","turnId":"old","itemId":"item","permissions":{"network":{"enabled":true}}}`, `{"permissions":{},"scope":"turn"}`},
 		{"item/commandExecution/requestApproval", `{"threadId":"native","turnId":"turn","itemId":"item","availableDecisions":["decline","cancel"]}`, `{"decision":"decline"}`},
+		{"item/commandExecution/requestApproval", `{"threadId":"native","itemId":"item"}`, `{"decision":"decline"}`},
 		{"item/commandExecution/requestApproval", `{"threadId":"foreign","turnId":"turn","itemId":"item"}`, `{"decision":"decline"}`},
 	} {
 		result, err := s.answer(t.Context(), turn, codexFrame{Method: tc.method, Params: json.RawMessage(tc.params)})
@@ -398,5 +415,53 @@ func TestCodexFakeCLI(t *testing.T) {
 		default:
 			send(codexObject{"id": f.ID, "error": acpsdk.NewMethodNotFound(f.Method)})
 		}
+	}
+}
+
+func TestCodexRefreshReplacesIdleSession(t *testing.T) {
+	d, h, ctx := codexFake(t, "normal")
+	codexHandle(t, d, ctx, "session/new", `{}`)
+	for _, method := range []string{"session/resume", "session/load"} {
+		codexHandle(t, d, ctx, method, `{"sessionId":"native","mcpServers":[{"name":"changed","command":"new-connector"}]}`)
+	}
+	trace := h.trace(t)
+	assert.Equal(t, 1, strings.Count(trace, `"method":"thread/start"`))
+	assert.Equal(t, 2, strings.Count(trace, `"method":"thread/resume"`))
+	assert.Equal(t, 2, strings.Count(trace, "new-connector"))
+	codexHandle(t, d, ctx, "session/prompt", `{"sessionId":"native","prompt":[{"type":"text","text":"after refresh"}]}`)
+}
+
+func TestCodexApprovalBeforeTurnStart(t *testing.T) {
+	for _, id := range []string{"previous", "current"} {
+		t.Run(id, func(t *testing.T) {
+			h := &codexTestHost{scenario: "accept", called: make(chan struct{}, 1)}
+			turn := &codexTurn{ctx: t.Context(), ready: make(chan struct{})}
+			s := &codexSession{host: h, id: "native", active: turn}
+			done := make(chan any, 1)
+			go func() {
+				got, _ := s.answer(t.Context(), turn, codexFrame{Method: "item/fileChange/requestApproval", Params: json.RawMessage(`{"threadId":"native","turnId":"` + id + `","itemId":"item"}`)})
+				done <- got
+			}()
+			select {
+			case <-h.called:
+				t.Fatal("presented an unverified approval")
+			case <-time.After(20 * time.Millisecond):
+			}
+			s.mu.Lock()
+			turn.id = "current"
+			close(turn.ready)
+			s.mu.Unlock()
+			select {
+			case result := <-done:
+				if id == "previous" {
+					assert.Equal(t, codexObject{"decision": "decline"}, result)
+					assert.Empty(t, h.called)
+				} else {
+					assert.Equal(t, codexObject{"decision": "accept"}, result)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("approval blocked")
+			}
+		})
 	}
 }

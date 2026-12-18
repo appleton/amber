@@ -272,6 +272,11 @@ func (c *codexConfig) set(key string, value any) error {
 func (s *codexSession) configure(key string, value any) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// turn/steer continues the original sandbox. Publishing a new mode
+	// before that turn finishes would mislead both the UI and caller checks.
+	if key == "mode" && s.active != nil {
+		return nil, acpsdk.NewInvalidRequest("Wait for this Codex turn to finish before changing permissions.")
+	}
 	if err := s.config.set(key, value); err != nil {
 		return nil, err
 	}

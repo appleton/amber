@@ -57,7 +57,7 @@ func TestAssistantConfigSchemaContract(t *testing.T) {
 		)
 	}
 	native := schemaMap(t, schemaMap(t, defs, "nativeAgentServer"), "properties")
-	assert.Equal(t, []string{"command", "default_config_options", "env", "pinned_config_options", "type"}, sortedSchemaKeys(native))
+	assert.Equal(t, []string{"command", "default_config_options", "env", "native_preview_alias", "pinned_config_options", "type"}, sortedSchemaKeys(native))
 	assert.Equal(t, []any{"claude", "codex"}, schemaMap(t, native, "command")["enum"])
 	assert.Equal(t,
 		[]string{"args", "command", "default_config_options", "env", "pinned_config_options", "type"},

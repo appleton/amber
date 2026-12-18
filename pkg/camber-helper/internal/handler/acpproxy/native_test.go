@@ -74,3 +74,44 @@ func TestNativeExecutableOverride(t *testing.T) {
 	_, _, err = nativeLaunch("codex", append(env, "CODEX_PATH=./other"), nil)
 	require.Error(t, err)
 }
+
+func TestNativeLaunchAliasRequiresConfirmedMigration(t *testing.T) {
+	for _, provider := range []string{"claude", "codex"} {
+		key, alias := provider+"-acp", provider+"-native"
+		work := AgentServerConfig{Type: "native", Command: provider, Env: map[string]string{"HOME": "/work"}}
+		configured := map[string]AgentServerConfig{key: work}
+		assert.NotContains(t, NormalizeAgentServers(configured), alias)
+		work.NativePreviewAlias = true
+		configured[key] = work
+		assert.Equal(t, work, NormalizeAgentServers(configured)[alias])
+		personal := AgentServerConfig{Type: "native", Command: provider, Env: map[string]string{"HOME": "/personal"}}
+		configured[alias] = personal
+		assert.Equal(t, personal, NormalizeAgentServers(configured)[alias])
+	}
+}
+
+func TestNativeClaudeKeepsProfileEnvironment(t *testing.T) {
+	t.Setenv("CAMBER_SKIP_LOGIN_SHELL", "1")
+	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic")
+	t.Setenv("CLAUDECODE", "1")
+	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "parent")
+	t.Setenv("CLAUDE_AGENT_SDK_TEST", "1")
+	for _, cfg := range []startConfig{{native: true, binary: "claude"}, {native: true, binary: "codex"}, {binary: "wrapper"}} {
+		env, err := buildProcessEnv(cfg)
+		require.NoError(t, err)
+		for _, key := range []string{"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_AGENT_SDK_TEST"} {
+			assert.Empty(t, envValue(env, key))
+		}
+		if cfg.binary == "claude" {
+			assert.Equal(t, "1", envValue(env, "CLAUDE_CODE_USE_BEDROCK"))
+			assert.Equal(t, "synthetic", envValue(env, "CLAUDE_CODE_OAUTH_TOKEN"))
+		} else {
+			assert.Empty(t, envValue(env, "CLAUDE_CODE_USE_BEDROCK"))
+			assert.Empty(t, envValue(env, "CLAUDE_CODE_OAUTH_TOKEN"))
+		}
+	}
+	env, err := buildProcessEnv(startConfig{native: true, binary: "claude", env: map[string]string{"CLAUDE_CODE_USE_BEDROCK": "0"}})
+	require.NoError(t, err)
+	assert.Equal(t, "0", envValue(env, "CLAUDE_CODE_USE_BEDROCK"))
+}

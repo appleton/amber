@@ -53,6 +53,24 @@ func (s *codexSession) request(f codexFrame) {
 	}()
 }
 
+// Approval requests may arrive before the turn/start response. Only the
+// request goroutine waits here, so the reader can still deliver that response.
+func (s *codexSession) approvalTarget(ctx context.Context, t *codexTurn, p codexRequest) bool {
+	if t == nil || p.ItemID == "" || p.ThreadID == "" || p.TurnID == "" {
+		return false
+	}
+	select {
+	case <-t.ready:
+	case <-ctx.Done():
+		return false
+	case <-t.ctx.Done():
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.active == t && s.id == p.ThreadID && t.id == p.TurnID && t.ctx.Err() == nil && ctx.Err() == nil
+}
+
 func (s *codexSession) answer(ctx context.Context, t *codexTurn, f codexFrame) (any, *acpsdk.RequestError) {
 	var p codexRequest
 	if err := json.Unmarshal(f.Params, &p); err != nil {
@@ -64,8 +82,11 @@ func (s *codexSession) answer(ctx context.Context, t *codexTurn, f codexFrame) (
 	switch f.Method {
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval":
 		var decision any
-		if live && p.ItemID != "" {
+		if live && s.approvalTarget(ctx, t, p) {
 			decision = s.approve(ctx, f, p)
+			if !s.approvalTarget(ctx, t, p) {
+				decision = nil
+			}
 		}
 		if f.Method == "item/permissions/requestApproval" {
 			scope, ok := decision.(string)

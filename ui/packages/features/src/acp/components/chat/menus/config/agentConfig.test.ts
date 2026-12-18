@@ -49,7 +49,12 @@ describe("agent config menu helpers", () => {
       activeAgentServer: "codex-native",
       sessionAgentServer: "codex-native",
     });
-    const migrated = { "codex-acp": { type: "native", command: "codex" } } as const;
+    const migrated = {
+      "codex-acp": { type: "native", command: "codex", native_preview_alias: true },
+    } as const;
+    const other = { "codex-acp": { type: "native", command: "codex" } } as const;
+    expect(selectedAgentServer(current, other)).toBe("codex-native");
+    expect(shouldResetSessionForAgentSelection(current, "codex-acp", other)).toBe(true);
     expect(selectedAgentServer(current, migrated)).toBe("codex-acp");
     expect(shouldResetSessionForAgentSelection(current, "codex-acp", migrated)).toBe(false);
     expect(shouldResetSessionForAgentSelection(current, "claude-acp", migrated)).toBe(true);
