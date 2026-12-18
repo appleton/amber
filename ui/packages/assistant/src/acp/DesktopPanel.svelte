@@ -16,7 +16,11 @@
     FederatedWorkspaces,
     newConversationID,
     type HostedWorkspace,
+    type WorkspaceCreation,
     DesktopSplitsCache,
+    desktopWorkspaceLayoutKey,
+    isWorkspaceDraft,
+    readStoredDesktopLayout,
     getCurrentAssistantTerminalRepo,
     IDE_SETTINGS_SECTIONS,
     IDESideBar,
@@ -113,7 +117,18 @@
   let remoteReady = $state(false);
 
   let remoteSelection = $state<DesktopNavigationEntry["remote"]>();
+  let pendingCreation = $state.raw<WorkspaceCreation>();
+  const workspaceCreation = $derived(pendingCreation?.dismissed ? undefined : pendingCreation);
+
+  function beginWorkspaceCreation(creation: WorkspaceCreation) {
+    if (desktop.view !== "chat") desktop.showChat();
+    if (pendingCreation) pendingCreation.dismissed = true;
+    pendingCreation = creation;
+  }
+
   function closeWorkspace() {
+    if (pendingCreation) pendingCreation.dismissed = true;
+    pendingCreation = undefined;
     request?.cancel();
     request = undefined;
     remoteReady = false;
@@ -188,11 +203,13 @@
     if (target && target.hostId !== "local") return { id: draftId, target };
   });
   const visibleHost = $derived(
-    remoteReady
-      ? request?.hostId
-      : draft && preparedDrafts.get(draft.target.hostId) === draft.id
-        ? draft.target.hostId
-        : undefined,
+    workspaceCreation
+      ? undefined
+      : remoteReady
+        ? request?.hostId
+        : draft && preparedDrafts.get(draft.target.hostId) === draft.id
+          ? draft.target.hostId
+          : undefined,
   );
   const onlineHosts = $derived(
     connectHost ? (federation?.catalogs.filter((c) => c.online).map((c) => c.host.id) ?? []) : [],
@@ -225,13 +242,47 @@
     if (error) untrack(() => void current.target.acknowledge?.(error));
   });
 
-  function chooseWorkspace(workspace: HostedWorkspace) {
-    return chooseTarget({ hostId: workspace.host.id, workspace });
+  function chooseWorkspace(workspace: HostedWorkspace, creation?: WorkspaceCreation) {
+    return chooseTarget({ hostId: workspace.host.id, workspace }, false, creation);
   }
-  async function chooseTarget(target: FederatedConversationTarget) {
+  async function chooseTarget(
+    target: FederatedConversationTarget,
+    restoring = false,
+    creation?: WorkspaceCreation,
+  ) {
     if (!federation) return;
+    const path = target.chat
+      ? ACP_CHAT_WORKSPACE_PATH
+      : target.workspace?.host.id === target.hostId
+        ? target.workspace.project.path
+        : undefined;
+    const view = views.get(target.hostId);
+    const existing = path && view?.workspaceDraftId(path);
+    if (view && existing && path && !federation.submittingDrafts.has(existing)) {
+      if (federation.draftTargets.get(existing)?.hostId === target.hostId) {
+        if (creation) federation.transferProgress.set(existing, creation.completedProgress(path));
+        if (!restoring) {
+          restoreWorkspace = undefined;
+          view.conversationFocusToken++;
+        }
+        if (!core.acpRepo.agents.agentServerNames.length) {
+          federation.unboundDraftId = existing;
+          desktop.showChat();
+          desktop.handleActiveConversationIdChange(null);
+        } else if (core.acpRepo.getSessionByConversationId(existing)) {
+          desktop.openConversation(existing);
+        } else {
+          await desktop.createHostedDraft(existing);
+        }
+        if (!restoring && view.activeConversationId === existing)
+          view.activeSession?.requestPromptFocus();
+        return;
+      }
+      return openWorkspace(target.hostId, { workspacePath: path, conversationId: existing });
+    }
     const id = newConversationID();
     federation.draftTargets.set(id, target);
+    if (creation && path) federation.transferProgress.set(id, creation.completedProgress(path));
     if (
       target.hostId !== "local" &&
       !core.acpRepo.agents.agentServerNames.length &&
@@ -243,10 +294,14 @@
       desktop.handleActiveConversationIdChange(null);
       return;
     }
-    if (!(await desktop.createHostedDraft(id))) federation.draftTargets.delete(id);
+    if (!(await desktop.createHostedDraft(id))) {
+      federation.draftTargets.delete(id);
+      federation.transferProgress.delete(id);
+    }
   }
 
   function newWorkspaceConversation(cwd?: string) {
+    if (workspaceCreation) workspaceCreation.dismissed = true;
     const current = remoteSelection;
     if (current && onlineHosts.includes(current.hostId)) {
       const path = cwd ?? current.workspacePath;
@@ -259,6 +314,8 @@
     }
     if (draft && onlineHosts.includes(draft.target.hostId)) {
       if (!cwd && desktop.view === "chat") {
+        restoreWorkspace = undefined;
+        desktop.visibleWorkspace.conversationFocusToken++;
         desktop.visibleWorkspace.activeSession?.requestPromptFocus();
         return;
       }
@@ -271,24 +328,81 @@
     }
     return desktop.handleNewConversation(current ? undefined : cwd);
   }
-  function newChat() {
-    const hostId = remoteSelection?.hostId ?? draft?.target.hostId;
-    return hostId && onlineHosts.includes(hostId)
-      ? chooseTarget({ hostId, chat: true })
-      : desktop.handleNewChat();
+  let restoreWorkspace = $state<string>();
+
+  async function selectWorkspace(hostId: string, path: string, ids: string[]) {
+    if (workspaceCreation) workspaceCreation.dismissed = true;
+    const key = desktopWorkspaceLayoutKey(hostId, path);
+    const local = hostId === "local";
+    const view = local ? desktop : views.get(hostId);
+    if (
+      desktop.view === "chat" &&
+      (visibleHost ?? "local") === hostId &&
+      view?.workspaceLayoutKey === key &&
+      view.activeConversationId
+    )
+      return;
+    const saved =
+      (local ? desktopSplitsCache : caches.get(hostId))?.get(key) ?? readStoredDesktopLayout(key);
+    const last = saved?.lastChatTab && saved.descriptors[saved.lastChatTab];
+    const remembered = last && last.kind === "chat" ? last.conversationId : undefined;
+    splitNavigationRequest = undefined;
+    try {
+      // A draft can own the last chat tab before it appears in the host's sidebar data.
+      const draftId = view?.workspaceDraftId(path);
+      if (draftId && (remembered === draftId || !remembered)) {
+        const target = federation?.draftTargets.get(draftId);
+        if (!local && target?.hostId === hostId && !federation?.submittingDrafts.has(draftId)) {
+          restoreWorkspace = key;
+          await chooseTarget(target, true);
+          return;
+        }
+        if (local && core.acpRepo.getSessionByConversationId(draftId)) {
+          restoreWorkspace = key;
+          desktop.openConversation(draftId);
+          return;
+        }
+      }
+      const id = remembered && ids.includes(remembered) ? remembered : ids[0];
+      if (!id) {
+        restoreWorkspace = undefined;
+        if (local) await desktop.newWorkspaceDraft(path);
+        else if (path === ACP_CHAT_WORKSPACE_PATH) await chooseTarget({ hostId, chat: true });
+        else {
+          const workspace = federation?.projects
+            .flatMap((p) => p.workspaces)
+            .find((w) => w.host.id === hostId && w.project.path === path);
+          if (workspace) await chooseWorkspace(workspace);
+        }
+        return;
+      }
+      restoreWorkspace = saved && remembered === id ? key : undefined;
+      if (local) await desktop.openWorkspaceTarget({ workspacePath: path, conversationId: id });
+      else await openWorkspace(hostId, { workspacePath: path, conversationId: id }, true);
+    } catch (error) {
+      desktop.workspaceTargetError = extractErrorMessage(error, "Could not open workspace.");
+    }
   }
-  async function createWorktree(hostId: string, path: string) {
+
+  function newChat(hostId: string) {
+    if (hostId === "local") return desktop.handleNewChat();
+    if (onlineHosts.includes(hostId)) return chooseTarget({ hostId, chat: true });
+  }
+  async function createWorktree(hostId: string, path: string, creation: WorkspaceCreation) {
     const view = views.get(hostId);
     if (!view || !federation) throw new Error("The host is still connecting.");
-    const created = await view.createProjectWorktree(path);
-    if (!created) return;
+    const created = await view.createProjectWorktree(path, creation);
+    if (!created) throw new Error("Could not create the workspace.");
     await federation.refreshCatalog(hostId, { force: true });
     const workspace = federation.projects
       .flatMap((p) => p.workspaces)
       .find((w) => w.host.id === hostId && w.project.path === created);
-    if (workspace) await chooseWorkspace(workspace);
+    if (creation?.dismissed) return;
+    if (!workspace) throw new Error("Could not open the new workspace.");
+    await chooseWorkspace(workspace, creation);
   }
 
+  desktop.onWorkspaceCreation = beginWorkspaceCreation;
   desktop.newConversationShortcut = () => void newWorkspaceConversation();
   desktop.nextUnreadShortcut = () => {
     const local = core.acpConversationRepo.sessions.map((c) => ({
@@ -359,11 +473,28 @@
     target: RemoteWorkspaceTarget,
     restoring = false,
   ): Promise<void> {
+    if (workspaceCreation) workspaceCreation.dismissed = true;
     if (!connectHost || !target.conversationId)
       return Promise.reject(new Error("The workspace is unavailable."));
     if (desktop.view !== "chat") desktop.showChat();
+    // Keep the mounted host and live panels when the user selects a sibling tab.
+    const current = remoteReady && request?.hostId === hostId ? views.get(hostId) : undefined;
+    if (
+      current &&
+      !target.firstPrompt &&
+      !target.newChat &&
+      current.workspacePath === target.workspacePath
+    ) {
+      if (!restoring) {
+        restoreWorkspace = undefined;
+        splitNavigationRequest = undefined;
+        current.conversationFocusToken++;
+      }
+      return current.openWorkspaceTarget(target, () => request?.hostId === hostId);
+    }
     closeWorkspace();
     if (!restoring) {
+      restoreWorkspace = undefined;
       activeSplitNavigation = undefined;
       splitNavigationRequest = undefined;
     }
@@ -383,6 +514,8 @@
           scheduleDesktopNavigationRecord();
           return;
         }
+        const view = views.get(hostId);
+        if (view && !restoring) view.conversationFocusToken++;
         remoteReady = true;
         resolve();
       };
@@ -430,15 +563,37 @@
     maxEntries: DESKTOP_SPLITS_CACHE_LIMIT,
     onEvictEntry: closeDesktopSplitsEntryTerminals,
   });
+  desktop.splitsCache = desktopSplitsCache;
   onDestroy(installPinchZoomBlocker());
+
+  const newConversationSelected = $derived.by(() => {
+    if (desktop.view !== "chat") return false;
+    if (workspaceCreation) return true;
+    const view = desktop.visibleWorkspace;
+    // A terminal or review tab can have focus while a blank chat is still open.
+    const focus = activeSplitNavigation;
+    if (focus?.tabId && focus.layoutKey === view.workspaceLayoutKey) {
+      const tab = view.splitsCache?.get(focus.layoutKey)?.descriptors[focus.tabId];
+      if (tab && tab.kind !== "chat") return false;
+    }
+    const session = view.activeSession;
+    if (!session) return !view.activeConversationId && !remoteSelection;
+    if (!isWorkspaceDraft(session) || session.pendingHandoff) return false;
+    const id = session.conversationId;
+    if (visibleHost) {
+      const catalog = federation?.catalogs.find((c) => c.host.id === visibleHost);
+      return !catalog?.state?.conversations.some((row) => row.id === id);
+    }
+    return !core.acpConversationRepo.sessions.some((row) => row.id === id);
+  });
 
   function currentDesktopNavigationEntry(): DesktopNavigationEntry {
     const split =
       desktop.view === "chat" &&
       activeSplitNavigation?.layoutKey ===
         (remoteSelection
-          ? remoteSelection.hostId + ":" + remoteSelection.conversationId
-          : desktop.visibleWorkspace.desktopChatLayoutKey)
+          ? desktopWorkspaceLayoutKey(remoteSelection.hostId, remoteSelection.workspacePath)
+          : desktop.visibleWorkspace.workspaceLayoutKey)
         ? activeSplitNavigation
         : undefined;
     return {
@@ -486,6 +641,7 @@
     if (!entry) return;
     closeWorkspace();
     desktop.restoreNavigation(entry);
+    restoreWorkspace = undefined;
     agentSettingsHost = entry.agentSettingsHost ?? "local";
     returnToDraft = entry.returnToDraft ?? false;
     archiveHostId = entry.archiveHostId ?? "local";
@@ -821,10 +977,14 @@
           onNewConversation={(cwd) =>
             cwd ? desktop.handleNewConversation(cwd) : newWorkspaceConversation()}
           onNewChat={newChat}
+          onWorkspaceCreation={beginWorkspaceCreation}
+          onSelectWorkspace={selectWorkspace}
           federation={federation && {
             projects: federation.projects,
             model: federation,
-            chooseWorkspace,
+            onAddHost: openAddHost,
+            chooseWorkspace: (workspace, hostId) =>
+              hostId ? chooseTarget({ hostId, workspace }) : chooseWorkspace(workspace),
             createWorktree,
             showProjectSettings: (hostId, path) => {
               desktop.showProjectSettings(path);
@@ -852,10 +1012,21 @@
             desktop.showProjectSettings(path);
           }}
           onShowChat={desktop.showChat}
+          {newConversationSelected}
+          activeWorkspace={newConversationSelected
+            ? undefined
+            : (remoteSelection ?? {
+                hostId: visibleHost ?? "local",
+                workspacePath: desktop.visibleWorkspace.workspacePath,
+              })}
           activeConversationId={remoteSelection ? null : desktop.activeConversationId}
           activeSession={desktop.activeSession}
           newTabAvailability={desktopNewTabAvailability}
-          onActiveConversationIdChange={desktop.handleActiveConversationIdChange}
+          onActiveConversationIdChange={(id) => {
+            restoreWorkspace = undefined;
+            if (id) desktop.conversationFocusToken++;
+            return desktop.handleActiveConversationIdChange(id);
+          }}
         />
       {:else if !desktop.isDesktop}
         <IDESideBar
@@ -894,7 +1065,7 @@
       {/snippet}
       {#snippet workspace(view: DesktopRuntime, cache: DesktopSplitsCache)}
         <AcpDesktopSplitsPane
-          layoutKey={view.desktopChatLayoutKey}
+          layoutKey={view.workspaceLayoutKey}
           splitsCache={cache}
           terminalWorktreePath={view.terminalWorktreePath}
           sidebarCollapsed={desktop.sidebarCollapsed}
@@ -911,7 +1082,29 @@
           bottomPanelResizing={desktop.desktopBottomPanelResizing}
           {desktopFileViewerPanel}
           activeConversationId={view.activeConversationId}
-          onActiveConversationIdChange={view.handleActiveConversationIdChange}
+          conversationFocusToken={view.conversationFocusToken}
+          restoreWorkspace={restoreWorkspace === view.workspaceLayoutKey}
+          onNewWorkspaceDraft={() => {
+            restoreWorkspace = undefined;
+            if (view !== desktop && draft) return chooseTarget(draft.target);
+            return view.newWorkspaceDraft();
+          }}
+          onActiveConversationIdChange={(id) => {
+            restoreWorkspace = undefined;
+            if (view !== desktop && draft && id && id !== draft.id) {
+              void openWorkspace(draft.target.hostId, {
+                workspacePath: view.workspacePath,
+                conversationId: id,
+              }).catch((error) => {
+                desktop.workspaceTargetError = extractErrorMessage(
+                  error,
+                  "Could not open conversation.",
+                );
+              });
+              return;
+            }
+            return view.handleActiveConversationIdChange(id);
+          }}
           onNewTabAvailabilityChange={handleDesktopNewTabAvailabilityChange}
           navigationRequest={splitNavigationRequest}
           onNavigationChange={handleSplitNavigationChange}
@@ -1022,6 +1215,24 @@
             desktopFrame={desktop.isDesktop}
           />
         </div>
+      {:else if workspaceCreation}
+        {#key workspaceCreation.id}
+          <!-- The destination has no path yet. Keep its tab out of saved workspace layouts. -->
+          {@const creationCache = new DesktopSplitsCache()}
+          {@const creation = untrack(() => workspaceCreation!)}
+          <AcpDesktopSplitsPane
+            workspaceCreation={creation}
+            layoutKey={creation.id}
+            splitsCache={creationCache}
+            terminalWorktreePath=""
+            sidebarCollapsed={desktop.sidebarCollapsed}
+            desktopSidebarWidth={desktop.desktopSidebarWidth}
+            onExpandSidebar={desktop.expandSidebar}
+            onNewConversation={newWorkspaceConversation}
+            onAddProject={desktop.handleAddProject}
+            onShowAgentSettings={(id) => showAgentsForHost(id, true)}
+          />
+        {/key}
       {:else if desktop.isDesktop}
         {#if !visibleHost}
           {@render workspace(desktop, desktopSplitsCache)}

@@ -3,19 +3,24 @@ import {
   ACP_DEBUG_DUMP_LOADED_EVENT,
   DESKTOP_OPEN_CONVERSATION_SEARCH_EVENT,
   RejectedFirstPrompt,
+  WorkspaceCreation,
   acpWorkspaceFolders,
   createACPChatWorkingDirectory,
+  desktopWorkspaceLayoutKey,
   extractErrorMessage,
   getACPGithubRepo,
   getACPWorktreeRepo,
   getHostScope,
-  isACPChatConversation,
+  isWorkspaceDraft,
   newConversationID,
+  readStoredDesktopLayout,
+  remoteConversationWorkspace,
   wireACPSessionSync,
   type ACPDebugDumpLoadedEventDetail,
   type ACPGithubRepository,
   type ACPWorktreeRepository,
   type DesktopOpenerInfo,
+  type DesktopSplitsCache,
   type FirstPromptSubmission,
   type RemoteWorkspaceTarget,
 } from "@camber/features/acp";
@@ -48,9 +53,9 @@ import type { Runtime } from "./shared/types";
 
 const DESKTOP_OPEN_SETTINGS_PANEL_EVENT = "camber:desktop-open-settings-panel";
 const DESKTOP_OPEN_TARGET_OPENER_STORAGE_KEY = "camber:desktop-open-target-opener-id";
-const DESKTOP_CONVERSATION_PANEL_STATE_STORAGE_KEY = "camber.desktop.conversationPanelState.v1";
+const DESKTOP_WORKSPACE_PANEL_STATE_STORAGE_KEY = "camber.desktop.workspacePanelState.v1";
 
-interface DesktopConversationPanelState {
+interface DesktopWorkspacePanelState {
   rightSidebarVisible: boolean;
   bottomPanelVisible: boolean;
 }
@@ -59,7 +64,7 @@ export type DesktopWorkspaceTarget = RemoteWorkspaceTarget & {
   acknowledge?: (error?: string) => Promise<void>;
 };
 
-const DEFAULT_CONVERSATION_PANEL_STATE: DesktopConversationPanelState = {
+const DEFAULT_WORKSPACE_PANEL_STATE: DesktopWorkspacePanelState = {
   rightSidebarVisible: false,
   bottomPanelVisible: false,
 };
@@ -85,8 +90,8 @@ export class DesktopRuntime {
   #viewState = new DesktopViewState();
   #isDesktop = $derived(this.#appStateSnapshot.environment.assistantHost === "desktop");
   #desktopSidebar = new DesktopSidebarResize({ isDesktop: () => this.#isDesktop });
-  #conversationPanelStates = $state<Record<string, DesktopConversationPanelState>>(
-    readStoredDesktopConversationPanelStates(),
+  #workspacePanelStates = $state<Record<string, DesktopWorkspacePanelState>>(
+    readStoredDesktopWorkspacePanelStates(),
   );
   #desktopRightSidebar = new DesktopRightSidebar({
     isDesktop: () => this.#isDesktop,
@@ -208,6 +213,7 @@ export class DesktopRuntime {
   showChat = () => this.#showView(this.#viewState.showChat);
   expandSidebar = this.#viewState.expandSidebar;
 
+  onWorkspaceCreation?: (creation: WorkspaceCreation) => void;
   newConversationShortcut?: () => void;
   nextUnreadShortcut?: () => void;
   #tauriDragDropSubscriber?: TauriDragDropSubscriber;
@@ -353,7 +359,10 @@ export class DesktopRuntime {
           (this.nextUnreadShortcut ?? this.handleNextUnreadConversation)(),
         ),
         keybindings.register("newProject", () => void this.handleAddProject()),
-        keybindings.register("newWorktree", () => void this.visibleWorkspace.handleAddWorktree()),
+        keybindings.register(
+          "newWorktree",
+          () => void this.visibleWorkspace.handleAddWorktree(this.onWorkspaceCreation),
+        ),
         keybindings.register("openInIde", () => this.visibleWorkspace.handleOpenInIde()),
         keybindings.register("focusInput", () => focusPrompt()),
         keybindings.register(
@@ -460,7 +469,7 @@ export class DesktopRuntime {
     return this.#desktopSidebar.resizing;
   }
   get desktopRightSidebarVisible() {
-    return this.#currentConversationPanelState().rightSidebarVisible;
+    return this.#currentWorkspacePanelState().rightSidebarVisible;
   }
   get desktopRightSidebarWidth() {
     return this.#desktopRightSidebar.width;
@@ -469,7 +478,7 @@ export class DesktopRuntime {
     return this.#desktopRightSidebar.resizing;
   }
   get desktopBottomPanelVisible() {
-    return this.#currentConversationPanelState().bottomPanelVisible;
+    return this.#currentWorkspacePanelState().bottomPanelVisible;
   }
   get desktopBottomPanelHeight() {
     return this.#desktopBottomPanel.height;
@@ -568,13 +577,36 @@ export class DesktopRuntime {
   get currentACPWorkspaceFolders() {
     return this.#currentACPWorkspaceFolders;
   }
-  get desktopChatLayoutKey() {
-    const key =
-      this.#core.activeConversationId ??
-      `new:${this.#activeConversationAgentServer()}:${this.#currentConversationCwd}`;
-    return this.#host.hostId === "local" ? key : this.#host.hostId + ":" + key;
+  #storedWorkspace(row: { workspacePath?: string; cwd: string }) {
+    return this.#appStateSnapshot.environment.isRemote
+      ? remoteConversationWorkspace(
+          row,
+          this.#core.acpProjectRepo.projects,
+          this.#appStateSnapshot.homeDirectory || this.#appStateSnapshot.defaultCwd,
+        )
+      : row.workspacePath || row.cwd;
   }
+
+  get workspacePath() {
+    const row = this.#core.acpConversationRepo.sessions.find(
+      (row) => row.id === this.#core.activeConversationId,
+    );
+    if (row?.workspacePath) return this.#storedWorkspace(row);
+    if (this.#activeSession?.isChat) return ACP_CHAT_WORKSPACE_PATH;
+    return resolveDesktopWorkspaceRoot(
+      row?.cwd ||
+        (this.#appStateSnapshot.environment.isRemote && this.#activeSession?.cwd) ||
+        this.#currentConversationCwd,
+      this.#core.acpProjectRepo.projects,
+    );
+  }
+
+  get workspaceLayoutKey() {
+    return desktopWorkspaceLayoutKey(this.#host.hostId, this.workspacePath);
+  }
+
   get terminalWorktreePath() {
+    if (this.workspacePath !== ACP_CHAT_WORKSPACE_PATH) return this.workspacePath;
     const session = this.#activeSession;
     const cwd = this.#appStateSnapshot.environment.isRemote && session?.cwd;
     if (cwd && session?.isChat) return cwd;
@@ -591,9 +623,61 @@ export class DesktopRuntime {
     this.#core.activeConversationId = entry.conversationId;
   };
 
+  splitsCache?: DesktopSplitsCache;
+  conversationFocusToken = $state(0);
+
+  // Only reuse an open tab. Closing the last chat must still produce a fresh draft.
+  workspaceDraftId(path: string) {
+    if (!this.splitsCache) return;
+    const key = desktopWorkspaceLayoutKey(this.#host.hostId, path);
+    const layout = this.splitsCache.get(key) ?? readStoredDesktopLayout(key);
+    if (!layout) return;
+    for (const tab of Object.values(layout.descriptors)) {
+      if (tab.kind !== "chat" || !tab.conversationId) continue;
+      const id = tab.conversationId;
+      const row = this.#core.acpConversationRepo.sessions.find((row) => row.id === id);
+      const session = this.#core.acpRepo.getSessionByConversationId(id);
+      if (!isWorkspaceDraft(session, row)) continue;
+      const current = row
+        ? this.#storedWorkspace(row)
+        : session?.isChat
+          ? ACP_CHAT_WORKSPACE_PATH
+          : session?.pendingCwd;
+      if (current === path) return id;
+    }
+  }
+
+  #focusWorkspaceDraft(path: string) {
+    const id = this.workspaceDraftId(path);
+    if (!id) return;
+    const sessions = this.#core.acpRepo;
+    let session = sessions.getSessionByConversationId(id);
+    if (!session) {
+      const row = this.#core.acpConversationRepo.sessions.find((row) => row.id === id);
+      if (!row) return;
+      session = sessions.createSession(row.cwd, row.agentServer, id, {
+        isChat: path === ACP_CHAT_WORKSPACE_PATH,
+        isPendingConversationPersisted: true,
+      });
+    }
+    this.#newConversationGeneration++;
+    this.conversationFocusToken++;
+    this.openConversation(id);
+    session.requestPromptFocus();
+    return id;
+  }
+
+  newWorkspaceDraft = async (path = this.workspacePath) => {
+    if (path === ACP_CHAT_WORKSPACE_PATH) return this.handleNewChat();
+    return (
+      this.#focusWorkspaceDraft(path) ??
+      this.#createNewConversation(path, { conversationId: newConversationID() })
+    );
+  };
+
   handleNewConversation = async (cwd = this.#newConversationDefaultCwd()) => {
     if (this.#isRemoteChat(cwd)) return await this.handleNewChat();
-    return await this.#createNewConversation(cwd);
+    return this.#focusWorkspaceDraft(cwd) ?? this.#createNewConversation(cwd);
   };
 
   // A remote sidebar entry opens the same composer, but its destination owns
@@ -602,7 +686,6 @@ export class DesktopRuntime {
     if (!this.#hasNoProjectsOnDesktop)
       return this.#createNewConversation(this.#newConversationDefaultCwd(), {
         conversationId,
-        ephemeral: true,
       });
     const isCurrent = this.#captureNewConversationRequest();
     const cwd = await createACPChatWorkingDirectory(
@@ -610,7 +693,7 @@ export class DesktopRuntime {
       this.#host.api.camberAcpNavCreateChat,
     );
     if (!isCurrent()) return null;
-    return this.#createNewConversation(cwd, { conversationId, ephemeral: true, isChat: true });
+    return this.#createNewConversation(cwd, { conversationId, isChat: true });
   };
 
   #isRemoteChat(cwd: string) {
@@ -622,9 +705,7 @@ export class DesktopRuntime {
     );
   }
 
-  // Seeds an ephemeral chat for the no-projects launch. Unlike handleNewChat it does not persist
-  // the pending conversation, so an untouched draft never clutters the sidebar (matching the
-  // project-scoped bootstrap); the first prompt persists it like any other conversation.
+  // Seed a chat for the no-projects launch without stealing focus during startup.
   async #bootstrapLaunchChat() {
     if (this.#core.acpAgentServers.state.status !== "success") return;
     if (!this.#core.acpRepo.agents.agentServerNames.length) return;
@@ -657,6 +738,8 @@ export class DesktopRuntime {
     if (this.#isNavigationLoading) {
       return null;
     }
+    const existing = this.#focusWorkspaceDraft(ACP_CHAT_WORKSPACE_PATH);
+    if (existing) return existing;
     const isCurrent = this.#captureNewConversationRequest();
     const conversationId = newConversationID();
     const cwd = await createACPChatWorkingDirectory(
@@ -669,7 +752,7 @@ export class DesktopRuntime {
 
   async #createNewConversation(
     cwd: string,
-    options: { conversationId?: string; isChat?: boolean; ephemeral?: boolean } = {},
+    options: { conversationId?: string; isChat?: boolean } = {},
   ) {
     if (this.#isNavigationLoading) {
       return null;
@@ -687,8 +770,9 @@ export class DesktopRuntime {
 
     const activeSession = this.#activeSession;
     if (
-      !options.ephemeral &&
+      !options.conversationId &&
       activeSession?.sessionId === null &&
+      !activeSession.isSending &&
       (activeSession.events?.length ?? 0) === 0 &&
       (!this.#appStateSnapshot.environment.isRemote ||
         Boolean(activeSession.isChat) === Boolean(options.isChat)) &&
@@ -700,16 +784,12 @@ export class DesktopRuntime {
     }
 
     this.#bootstrap.markPrepared(agentServer, cwd);
-    // Surface the draft in the sidebar immediately — don't wait for the first
-    // keystroke. "New conversation" (and worktree creation, which routes here)
-    // then gives instant visible feedback, and the draft is a real conversation
-    // its terminal / setup-script output can attach to.
+    // The tab needs a stable ID now. The prompt persists the draft on first input.
     const session = options.isChat
       ? this.#core.acpRepo.createSession(cwd, agentServer, options.conversationId ?? null, {
           isChat: true,
         })
       : this.#core.acpRepo.createSession(cwd, agentServer, options.conversationId ?? null);
-    if (!options.ephemeral) session.persistPendingConversation();
     session.requestPromptFocus();
     this.#core.activeConversationId = session.conversationId;
     this.#onNavigationChange?.();
@@ -784,15 +864,31 @@ export class DesktopRuntime {
   // project owning the visible conversation, then open a conversation in it. No-ops
   // when that project is unknown or not a git repository. The sidebar button keeps
   // the richer optimistic/abortable flow.
-  handleAddWorktree = async () => {
+  handleAddWorktree = async (show?: (creation: WorkspaceCreation) => void) => {
     if (this.#addingWorktree) return;
     const project = this.#currentProject;
     if (!project) return;
-    const path = await this.createProjectWorktree(project.path);
-    if (path) await this.handleNewConversation(path);
+    const creation = new WorkspaceCreation(project.nickname || project.name);
+    creation.prepare(project.path, !!project.setupScript?.trim());
+    show?.(creation);
+    try {
+      const path = await this.createProjectWorktree(project.path, show ? creation : undefined);
+      if (path && !creation.dismissed) {
+        const id = await this.handleNewConversation(path);
+        if (id && show)
+          this.#core.acpProjectRepo.draftWorkspaceProgress.set(
+            id,
+            creation.completedProgress(path),
+          );
+      }
+      creation.dismissed = true;
+    } catch (error) {
+      if (!show) throw error;
+      creation.error = extractErrorMessage(error, "Failed to create workspace");
+    }
   };
 
-  createProjectWorktree = async (projectPath: string) => {
+  createProjectWorktree = async (projectPath: string, creation?: WorkspaceCreation) => {
     if (this.#addingWorktree) return;
     const worktrees = this.#worktreeRepo;
     if (!worktrees) return;
@@ -807,7 +903,13 @@ export class DesktopRuntime {
       // if creation throws or yields nothing, so failed shortcut presses don't leak.
       let created: Awaited<ReturnType<typeof worktrees.createWorktree>>;
       try {
-        created = await worktrees.createWorktree(projectPath, prepared);
+        created = await worktrees.createWorktree(
+          projectPath,
+          prepared,
+          undefined,
+          undefined,
+          creation ? { onProgress: creation.report } : undefined,
+        );
       } catch (error) {
         await worktrees.discardPreparedWorktree(prepared.path).catch(() => {});
         throw error;
@@ -931,13 +1033,23 @@ export class DesktopRuntime {
     if (!acpRepo.agents.agentServerNames.includes(prompt.agentServer))
       throw new Error("The selected agent is unavailable on the destination host.");
 
+    const existing = acpRepo.getSessionByConversationId(conversationId);
     const cwd = isChat
-      ? await createACPChatWorkingDirectory(conversationId, this.#host.api.camberAcpNavCreateChat)
+      ? ((existing?.isChat ? existing.pendingCwd : undefined) ??
+        (await createACPChatWorkingDirectory(
+          conversationId,
+          this.#host.api.camberAcpNavCreateChat,
+        )))
       : workspacePath;
     if (!isCurrent()) throw new Error("The destination conversation changed.");
-    const session = isChat
-      ? acpRepo.createSession(cwd, prompt.agentServer, conversationId, { isChat: true })
-      : acpRepo.createSession(cwd, prompt.agentServer, conversationId);
+    const session =
+      existing?.pendingCwd === cwd &&
+      existing.agentServer === prompt.agentServer &&
+      !!existing.isChat === isChat
+        ? existing
+        : isChat
+          ? acpRepo.createSession(cwd, prompt.agentServer, conversationId, { isChat: true })
+          : acpRepo.createSession(cwd, prompt.agentServer, conversationId);
     if (
       session.agentServer !== prompt.agentServer ||
       session.cwd !== cwd ||
@@ -982,12 +1094,12 @@ export class DesktopRuntime {
       const conversation = this.#core.acpConversationRepo.sessions.find(
         ({ id }) => id === conversationId,
       );
-      if (conversation?.workspacePath !== workspacePath) {
+      if (!conversation || this.#storedWorkspace(conversation) !== workspacePath) {
         throw new Error("The requested conversation is no longer in this workspace.");
       }
       // Resolve the sidebar selection against the destination helper’s session records.
       const { sessionId, cwd, agentServer } = conversation;
-      const options = isACPChatConversation(conversation) ? { isChat: true } : {};
+      const options = workspacePath === ACP_CHAT_WORKSPACE_PATH ? { isChat: true } : {};
       const sessions = this.#core.acpRepo;
       if (sessionId) {
         const load = sessions.loadSessionRecord(
@@ -1051,7 +1163,7 @@ export class DesktopRuntime {
   };
 
   setDesktopRightSidebarVisible = (visible: boolean) => {
-    this.#setConversationPanelState({ rightSidebarVisible: visible });
+    this.#setWorkspacePanelState({ rightSidebarVisible: visible });
   };
 
   toggleDesktopRightSidebarVisible = () => {
@@ -1059,31 +1171,31 @@ export class DesktopRuntime {
   };
 
   setDesktopBottomPanelVisible = (visible: boolean) => {
-    this.#setConversationPanelState({ bottomPanelVisible: visible });
+    this.#setWorkspacePanelState({ bottomPanelVisible: visible });
   };
 
   toggleDesktopBottomPanelVisible = () => {
     this.setDesktopBottomPanelVisible(!this.desktopBottomPanelVisible);
   };
 
-  #currentConversationPanelState(): DesktopConversationPanelState {
+  #currentWorkspacePanelState(): DesktopWorkspacePanelState {
     return (
-      this.#conversationPanelStates[this.visibleWorkspace.desktopChatLayoutKey] ??
-      DEFAULT_CONVERSATION_PANEL_STATE
+      this.#workspacePanelStates[this.visibleWorkspace.workspaceLayoutKey] ??
+      DEFAULT_WORKSPACE_PANEL_STATE
     );
   }
 
-  #setConversationPanelState(next: Partial<DesktopConversationPanelState>) {
-    const key = this.visibleWorkspace.desktopChatLayoutKey;
-    const current = this.#currentConversationPanelState();
-    this.#conversationPanelStates = {
-      ...this.#conversationPanelStates,
+  #setWorkspacePanelState(next: Partial<DesktopWorkspacePanelState>) {
+    const key = this.visibleWorkspace.workspaceLayoutKey;
+    const current = this.#currentWorkspacePanelState();
+    this.#workspacePanelStates = {
+      ...this.#workspacePanelStates,
       [key]: {
         ...current,
         ...next,
       },
     };
-    writeStoredDesktopConversationPanelStates(this.#conversationPanelStates);
+    writeStoredDesktopWorkspacePanelStates(this.#workspacePanelStates);
   }
 
   #showView(show: () => void) {
@@ -1159,22 +1271,22 @@ function readStoredDesktopOpenTargetOpenerId(): string | null {
   }
 }
 
-function readStoredDesktopConversationPanelStates(): Record<string, DesktopConversationPanelState> {
+function readStoredDesktopWorkspacePanelStates(): Record<string, DesktopWorkspacePanelState> {
   try {
-    const value = globalThis.localStorage?.getItem(DESKTOP_CONVERSATION_PANEL_STATE_STORAGE_KEY);
+    const value = globalThis.localStorage?.getItem(DESKTOP_WORKSPACE_PANEL_STATE_STORAGE_KEY);
     if (!value) return {};
 
     const parsed = JSON.parse(value);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
 
-    const states: Record<string, DesktopConversationPanelState> = {};
+    const states: Record<string, DesktopWorkspacePanelState> = {};
     for (const [key, state] of Object.entries(parsed)) {
       if (!key || !state || typeof state !== "object" || Array.isArray(state)) continue;
       states[key] = {
         rightSidebarVisible:
-          (state as Partial<DesktopConversationPanelState>).rightSidebarVisible === true,
+          (state as Partial<DesktopWorkspacePanelState>).rightSidebarVisible === true,
         bottomPanelVisible:
-          (state as Partial<DesktopConversationPanelState>).bottomPanelVisible === true,
+          (state as Partial<DesktopWorkspacePanelState>).bottomPanelVisible === true,
       };
     }
     return states;
@@ -1183,12 +1295,12 @@ function readStoredDesktopConversationPanelStates(): Record<string, DesktopConve
   }
 }
 
-function writeStoredDesktopConversationPanelStates(
-  states: Record<string, DesktopConversationPanelState>,
+function writeStoredDesktopWorkspacePanelStates(
+  states: Record<string, DesktopWorkspacePanelState>,
 ) {
   try {
     globalThis.localStorage?.setItem(
-      DESKTOP_CONVERSATION_PANEL_STATE_STORAGE_KEY,
+      DESKTOP_WORKSPACE_PANEL_STATE_STORAGE_KEY,
       JSON.stringify(states),
     );
   } catch {

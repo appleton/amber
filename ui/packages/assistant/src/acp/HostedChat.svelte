@@ -60,6 +60,7 @@
         void terminals.deleteTab(id).catch(console.error);
     },
   });
+  desktop.splitsCache = cache;
   onDestroy(() => cache.disposeAll());
   $effect(() => {
     const federation = model;
@@ -121,19 +122,21 @@
     let cancelled = false;
     untrack(() => {
       const prepare = async () => {
+        const existing = acpRepo.getSessionByConversationId(id);
         const root =
-          cwd ?? (await createACPChatWorkingDirectory(id, host.api.camberAcpNavCreateChat));
+          cwd ??
+          (existing?.isChat ? existing.pendingCwd : undefined) ??
+          (await createACPChatWorkingDirectory(id, host.api.camberAcpNavCreateChat));
         if (cancelled) return;
-        const agent =
-          desktop.activeSession?.pendingConversationId === id
-            ? desktop.activeSession.agentServer
-            : undefined;
-        const session = acpRepo.createSession(
-          root,
-          agent ?? acpRepo.agents.defaultAgentServer,
-          id,
-          { isChat },
-        );
+        const session =
+          existing?.pendingCwd === root && !!existing.isChat === isChat
+            ? existing
+            : acpRepo.createSession(
+                root,
+                existing?.agentServer ?? acpRepo.agents.defaultAgentServer,
+                id,
+                { isChat },
+              );
         core.activeConversationId = session.conversationId;
         onDraftReady(id);
         session.requestPromptFocus();

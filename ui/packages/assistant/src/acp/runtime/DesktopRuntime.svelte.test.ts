@@ -46,7 +46,7 @@ describe("DesktopRuntime", () => {
       expect(runtime.terminalWorktreePath).toBe(path);
       expect(
         core.acpRepo.getSessionByConversationId(id!)!.persistPendingConversation,
-      ).toHaveBeenCalledOnce();
+      ).not.toHaveBeenCalled();
     },
   );
 
@@ -74,6 +74,25 @@ describe("DesktopRuntime", () => {
       [],
       expect.objectContaining({ commandId: "chat-id" }),
     );
+    expect(core.activeConversationId).toBe(id);
+  });
+
+  it("sends the first prompt in the remote draft's existing chat directory", async () => {
+    const id = "conversation:prepared";
+    const path = "/remote/chats/prepared";
+    const jsonrpcCall = vi.fn();
+    initializeHelperApi({ jsonrpcCall, jsonrpcNotify: vi.fn() });
+    const core = createCore();
+    const runtime = new DesktopRuntime(core);
+    const draft = core.acpRepo.createSession(path, "codex", id, { isChat: true });
+    await runtime.openWorkspaceTarget({
+      workspacePath: "CHAT",
+      conversationId: id,
+      firstPrompt: { text: "hello", agentServer: "codex", content: [], config: {} },
+    });
+    expect(jsonrpcCall).not.toHaveBeenCalledWith("camber/acpNav/createChat", expect.anything());
+    expect(core.acpRepo.createSession).toHaveBeenCalledOnce();
+    expect(draft.send).toHaveBeenCalledOnce();
     expect(core.activeConversationId).toBe(id);
   });
 
@@ -164,7 +183,7 @@ describe("DesktopRuntime", () => {
     },
   );
 
-  it("opens a draft conversation and surfaces it in the sidebar immediately", async () => {
+  it("opens and focuses a draft without adding it to the sidebar before typing", async () => {
     const core = createCore({ projects: [project("/repo")] });
     const runtime = new DesktopRuntime(core);
 
@@ -173,10 +192,9 @@ describe("DesktopRuntime", () => {
     expect(core.acpAgentServers.refresh).not.toHaveBeenCalled();
     expect(core.acpConversationRepo.createPendingConversation).not.toHaveBeenCalled();
     expect(core.acpRepo.createSession).toHaveBeenCalledWith("/repo/packages/app", "codex", null);
-    // Persisted on create (not on first keystroke), so the draft shows right away.
     expect(
       core.acpRepo.getSessionByConversationId("conversation-1")!.persistPendingConversation,
-    ).toHaveBeenCalled();
+    ).not.toHaveBeenCalled();
     // Ready to type: the prompt editor is asked to grab focus.
     expect(
       core.acpRepo.getSessionByConversationId("conversation-1")!.requestPromptFocus,
@@ -236,7 +254,7 @@ describe("DesktopRuntime", () => {
     );
     expect(
       core.acpRepo.getSessionByConversationId(conversationId)!.persistPendingConversation,
-    ).toHaveBeenCalled();
+    ).not.toHaveBeenCalled();
     expect(core.activeConversationId).toBe(conversationId);
   });
 
@@ -436,7 +454,7 @@ describe("DesktopRuntime", () => {
     expect(core.activeConversationId).toBe(selected);
     const session = core.acpRepo.getSessionByConversationId(selected)!;
     expect(session.cwd).toBe("/state/camber/requested");
-    expect(session.persistPendingConversation).toHaveBeenCalledTimes(1);
+    expect(session.persistPendingConversation).not.toHaveBeenCalled();
     expect(session.requestPromptFocus).toHaveBeenCalledTimes(1);
   });
 
@@ -497,14 +515,27 @@ describe("DesktopRuntime", () => {
     expect(core.acpRepo.createSession).not.toHaveBeenCalled();
   });
 
-  it("scopes right sidebar and bottom panel visibility per conversation while left sidebar stays global", () => {
+  it("scopes right sidebar and bottom panel visibility per workspace while left sidebar stays global", () => {
     const core = createCore();
     const runtime = new DesktopRuntime(core);
 
+    Object.assign(core.acpConversationRepo, {
+      sessions: [
+        { id: "conversation-a", workspacePath: "/first" },
+        { id: "conversation-b", workspacePath: "/second" },
+        { id: "conversation-c", workspacePath: "/first" },
+      ],
+    });
     core.activeConversationId = "conversation-a";
     runtime.setSidebarCollapsed(true);
     runtime.setDesktopRightSidebarVisible(true);
     runtime.setDesktopBottomPanelVisible(true);
+
+    const first = runtime.workspaceLayoutKey;
+    core.activeConversationId = "conversation-c";
+    expect(runtime.workspaceLayoutKey).toBe(first);
+    expect(runtime.desktopRightSidebarVisible).toBe(true);
+    expect(runtime.desktopBottomPanelVisible).toBe(true);
 
     core.activeConversationId = "conversation-b";
 
@@ -555,7 +586,7 @@ describe("DesktopRuntime", () => {
     expect(core.acpRepo.createSession).toHaveBeenCalledWith("/new-project", "codex", null);
     expect(
       core.acpRepo.getSessionByConversationId("conversation-1")!.persistPendingConversation,
-    ).toHaveBeenCalled();
+    ).not.toHaveBeenCalled();
     // Adding a project lands in a ready-to-type conversation: prompt focus requested.
     expect(
       core.acpRepo.getSessionByConversationId("conversation-1")!.requestPromptFocus,
