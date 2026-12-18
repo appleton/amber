@@ -1526,11 +1526,11 @@
     return resolveDesktopWorkspaceRoot(cwd);
   }
 
-  function desktopTargetKind(path: string): "project" | "worktree" {
+  function desktopTargetKind(path: string): "project" | "workspace" {
     const target = projects.projects.find(
       (project) => normalizeWorkspacePath(project.path) === normalizeWorkspacePath(path),
     );
-    return target?.isWorktree ? "worktree" : "project";
+    return target?.isWorktree ? "workspace" : "project";
   }
 
   function resolveDesktopWorkspaceRoot(cwd: string): string {

@@ -230,7 +230,7 @@ func validateRepoFile(root, file string) error {
 	}
 	clean := filepath.ToSlash(filepath.Clean(file))
 	if clean == ".." || strings.HasPrefix(clean, "../") {
-		return pkgerrors.Errorf("file path escapes the worktree: %q", file)
+		return pkgerrors.Errorf("file path escapes the workspace: %q", file)
 	}
 	_ = root
 	return nil

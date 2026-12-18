@@ -23,7 +23,7 @@
     newConversationDisabled?: boolean;
     supportsTerminalPanel?: boolean;
     terminalPanelOpen?: boolean;
-    desktopOpenTargetKind?: "project" | "worktree";
+    desktopOpenTargetKind?: "project" | "workspace";
     desktopOpenTargetPath?: string;
     desktopInstanceWorktreeName?: string;
     editorSurface?: boolean;

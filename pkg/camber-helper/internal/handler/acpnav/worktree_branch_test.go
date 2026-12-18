@@ -167,7 +167,7 @@ func TestPickWorktreeBranchNameStopsOnCheckError(t *testing.T) {
 		return false, boom
 	})
 	require.ErrorIs(t, err, boom)
-	assert.Contains(t, err.Error(), "checking worktree branch name")
+	assert.Contains(t, err.Error(), "checking workspace branch name")
 	assert.Equal(t, 1, calls)
 }
 

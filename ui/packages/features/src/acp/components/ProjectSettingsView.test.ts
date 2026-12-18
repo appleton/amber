@@ -170,7 +170,7 @@ it("opens the requested linked checkout and switches between hosts with the same
     federatedProjects,
   });
 
-  const script = await screen.findByRole("textbox", { name: "Worktree setup script" });
+  const script = await screen.findByRole("textbox", { name: "Workspace setup script" });
   await waitFor(() => expect(script).toHaveValue("remote setup"));
   expect(local.getProjectSettings).not.toHaveBeenCalled();
   await fireEvent.input(script, { target: { value: "updated remote setup" } });
@@ -181,7 +181,7 @@ it("opens the requested linked checkout and switches between hosts with the same
     target: { value: JSON.stringify(["local", PROJECT_PATH]) },
   });
   await waitFor(() =>
-    expect(screen.getByRole("textbox", { name: "Worktree setup script" })).toHaveValue(
+    expect(screen.getByRole("textbox", { name: "Workspace setup script" })).toHaveValue(
       "local setup",
     ),
   );
@@ -212,7 +212,7 @@ it("lists remote-only roots and opens their settings without a local project", a
   });
   await fireEvent.click(screen.getByRole("button", { name: "Show settings for Project" }));
   await waitFor(() =>
-    expect(screen.getByRole("textbox", { name: "Worktree teardown script" })).toHaveValue(
+    expect(screen.getByRole("textbox", { name: "Workspace teardown script" })).toHaveValue(
       "remote teardown",
     ),
   );
@@ -237,7 +237,7 @@ describe("ProjectSettingsView setup script editing", () => {
     render(Harness, { projects: repo, projectPath: PROJECT_PATH });
 
     const textarea = (await vi.waitFor(() =>
-      screen.getByLabelText("Worktree setup script"),
+      screen.getByLabelText("Workspace setup script"),
     )) as HTMLTextAreaElement;
     await vi.waitFor(() => expect(textarea.value).toBe("pnpm install"));
 
@@ -259,7 +259,7 @@ describe("ProjectSettingsView setup script editing", () => {
     render(Harness, { projects: repo, projectPath: PROJECT_PATH });
 
     const textarea = (await vi.waitFor(() =>
-      screen.getByLabelText("Worktree setup script"),
+      screen.getByLabelText("Workspace setup script"),
     )) as HTMLTextAreaElement;
     await vi.waitFor(() => expect(textarea.value).toBe("pnpm install"));
 
@@ -276,7 +276,7 @@ describe("ProjectSettingsView setup script editing", () => {
     render(Harness, { projects: repo, projectPath: PROJECT_PATH });
 
     const textarea = (await vi.waitFor(() =>
-      screen.getByLabelText("Worktree setup script"),
+      screen.getByLabelText("Workspace setup script"),
     )) as HTMLTextAreaElement;
     await vi.waitFor(() => expect(textarea.value).toBe("pnpm install"));
 

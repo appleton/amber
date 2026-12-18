@@ -17,7 +17,7 @@
     disabled?: boolean;
     hasDesktopInstanceColor?: boolean;
     openers: DesktopTargetOpener[];
-    targetKind: "project" | "worktree";
+    targetKind: "project" | "workspace";
     value: string;
     onOpen: (opener: DesktopTargetOpener) => void;
   }

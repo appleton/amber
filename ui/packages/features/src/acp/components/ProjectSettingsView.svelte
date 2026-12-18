@@ -273,8 +273,8 @@
     </SettingsSection>
 
     <SettingsSection
-      title="Worktree Setup Script"
-      subtitle="Runs in each new worktree of this project, right after the worktree is created."
+      title="Workspace Setup Script"
+      subtitle="Runs in each new workspace right after Amber creates it."
     >
       <div class="px-3 pb-3 pt-3">
         {@render setupScriptControl()}
@@ -282,8 +282,8 @@
     </SettingsSection>
 
     <SettingsSection
-      title="Worktree Teardown Script"
-      subtitle="Runs in a worktree of this project, right before the worktree is deleted."
+      title="Workspace Teardown Script"
+      subtitle="Runs in the workspace just before Amber deletes it."
     >
       <div class="px-3 pb-3 pt-3">
         {@render teardownScriptControl()}
@@ -347,10 +347,10 @@
     <section class="border-psx-border border-t py-3">
       <div class="mb-2">
         <h3 class="text-psx-foreground-primary text-[13px]/[18px] font-medium">
-          Worktree Setup Script
+          Workspace Setup Script
         </h3>
         <p class="text-psx-foreground-secondary text-[12px]/[17px]">
-          Runs in each new worktree of this project, right after the worktree is created.
+          Runs in each new workspace right after Amber creates it.
         </p>
       </div>
       {@render setupScriptControl()}
@@ -359,10 +359,10 @@
     <section class="border-psx-border border-t py-3">
       <div class="mb-2">
         <h3 class="text-psx-foreground-primary text-[13px]/[18px] font-medium">
-          Worktree Teardown Script
+          Workspace Teardown Script
         </h3>
         <p class="text-psx-foreground-secondary text-[12px]/[17px]">
-          Runs in a worktree of this project, right before the worktree is deleted.
+          Runs in the workspace just before Amber deletes it.
         </p>
       </div>
       {@render teardownScriptControl()}
@@ -428,7 +428,7 @@
 {#snippet setupScriptControl()}
   <textarea
     class="border-psx-border bg-psx-input-background text-psx-foreground-primary outline-hidden focus:border-psx-focus min-h-28 w-full max-w-3xl resize-y rounded-[6px] border px-3 py-2 font-mono text-[12px]/[18px]"
-    aria-label="Worktree setup script"
+    aria-label="Workspace setup script"
     bind:value={setupScript}
     oninput={scheduleSettingsSave}
     disabled={loading}
@@ -440,7 +440,7 @@
 {#snippet teardownScriptControl()}
   <textarea
     class="border-psx-border bg-psx-input-background text-psx-foreground-primary outline-hidden focus:border-psx-focus min-h-28 w-full max-w-3xl resize-y rounded-[6px] border px-3 py-2 font-mono text-[12px]/[18px]"
-    aria-label="Worktree teardown script"
+    aria-label="Workspace teardown script"
     bind:value={teardownScript}
     oninput={scheduleSettingsSave}
     disabled={loading}

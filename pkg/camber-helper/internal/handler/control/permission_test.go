@@ -406,7 +406,7 @@ func TestWorktreeCreateRequiresRegisteredRootProject(t *testing.T) {
 			assert.Regexp(t, "not a registered root project|projectPath is required", err.Error())
 			err = dispatchErr(s, "chat.spawn", Args{AgentServer: "test", ProjectPath: path, WorkspacePath: root, WorktreeName: "x", Text: "task"})
 			require.Error(t, err)
-			assert.Regexp(t, "not a registered root project|projectPath is required|not a registered project or worktree", err.Error())
+			assert.Regexp(t, "not a registered root project|projectPath is required|not a registered project or workspace", err.Error())
 		})
 	}
 	assert.Empty(t, agent.callList())
@@ -416,7 +416,7 @@ func TestProbeWorkspaceMustBeRegistered(t *testing.T) {
 	s, agent := driftFixture(t, `{}`)
 	for _, command := range []string{"agents.inspect", "agents.config.options"} {
 		err := dispatchErr(s, command, Args{AgentServer: "test", WorkspacePath: t.TempDir()})
-		require.ErrorContains(t, err, "not a registered project or worktree")
+		require.ErrorContains(t, err, "not a registered project or workspace")
 	}
 	assert.Empty(t, agent.callList())
 }
@@ -433,7 +433,7 @@ func TestSpawnRejectedUnderArchivedParent(t *testing.T) {
 func TestSpawnWorkspaceMustBeRegistered(t *testing.T) {
 	s, agent := driftFixture(t, `{}`)
 	err := dispatchErr(s, "chat.spawn", Args{AgentServer: "test", WorkspacePath: t.TempDir(), Text: "task"})
-	require.ErrorContains(t, err, "not a registered project or worktree")
+	require.ErrorContains(t, err, "not a registered project or workspace")
 	assert.Empty(t, agent.callList())
 
 	root := t.TempDir()

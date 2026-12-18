@@ -342,7 +342,7 @@ func (s *Store) GetWorktreeBranchPrefix(ctx context.Context) (string, error) {
 		return defaultWorktreeBranchPrefix, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("getting worktree branch prefix: %w", err)
+		return "", fmt.Errorf("getting workspace branch prefix: %w", err)
 	}
 	return prefix, nil
 }
@@ -361,7 +361,7 @@ VALUES (?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value
 `, worktreeBranchPrefixKey, prefix)
 	if err != nil {
-		return fmt.Errorf("setting worktree branch prefix: %w", err)
+		return fmt.Errorf("setting workspace branch prefix: %w", err)
 	}
 	return nil
 }
@@ -765,7 +765,7 @@ func (s *Store) ReorderWorktrees(ctx context.Context, parentPath string, paths [
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("starting worktree reorder: %w", err)
+		return fmt.Errorf("starting workspace reorder: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -773,7 +773,7 @@ func (s *Store) ReorderWorktrees(ctx context.Context, parentPath string, paths [
 	for index, path := range paths {
 		path = cleanPath(path)
 		if path == "" {
-			return fmt.Errorf("worktree path is required")
+			return fmt.Errorf("workspace path is required")
 		}
 		result, err := tx.ExecContext(ctx, `
 UPDATE projects
@@ -781,19 +781,19 @@ SET display_order = ?, updated_at = ?
 WHERE path = ? AND is_worktree = 1 AND parent_path = ?
 `, index, now, path, parentPath)
 		if err != nil {
-			return fmt.Errorf("reordering worktree: %w", err)
+			return fmt.Errorf("reordering workspace: %w", err)
 		}
 		affected, err := result.RowsAffected()
 		if err != nil {
-			return fmt.Errorf("checking worktree reorder: %w", err)
+			return fmt.Errorf("checking workspace reorder: %w", err)
 		}
 		if affected == 0 {
-			return fmt.Errorf("worktree not found: %s", path)
+			return fmt.Errorf("workspace not found: %s", path)
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("committing worktree reorder: %w", err)
+		return fmt.Errorf("committing workspace reorder: %w", err)
 	}
 	return nil
 }
@@ -863,7 +863,7 @@ func (s *Store) PrepareWorktree(ctx context.Context, projectPath string) (method
 	}
 	parent, err := worktreeStorageDir(projectPath)
 	if err != nil {
-		return methods.ACPNavProject{}, fmt.Errorf("creating worktree storage dir: %w", err)
+		return methods.ACPNavProject{}, fmt.Errorf("creating workspace storage dir: %w", err)
 	}
 	prefix, err := s.GetWorktreeBranchPrefix(ctx)
 	if err != nil {
@@ -871,7 +871,7 @@ func (s *Store) PrepareWorktree(ctx context.Context, projectPath string) (method
 	}
 	worktreeName, err := s.generateAvailableWorktreeName(ctx, projectPath, parent, prefix)
 	if err != nil {
-		return methods.ACPNavProject{}, fmt.Errorf("generating worktree name: %w", err)
+		return methods.ACPNavProject{}, fmt.Errorf("generating workspace name: %w", err)
 	}
 	worktreePath := filepath.Join(parent, worktreeName)
 	s.preparedWorktrees[worktreePath] = struct{}{}
@@ -913,14 +913,14 @@ func (s *Store) createWorktree(ctx context.Context, projectPath, worktreeName st
 	}
 	worktreeName = strings.TrimSpace(worktreeName)
 	if worktreeName == "." || worktreeName == ".." {
-		return methods.ACPNavProject{}, fmt.Errorf("invalid worktree name")
+		return methods.ACPNavProject{}, fmt.Errorf("invalid workspace name")
 	}
 	if worktreeName != "" && worktreeName != filepath.Base(worktreeName) {
-		return methods.ACPNavProject{}, fmt.Errorf("worktree name must not contain path separators")
+		return methods.ACPNavProject{}, fmt.Errorf("workspace name must not contain path separators")
 	}
 	parent, err := worktreeStorageDir(projectPath)
 	if err != nil {
-		return methods.ACPNavProject{}, fmt.Errorf("creating worktree storage dir: %w", err)
+		return methods.ACPNavProject{}, fmt.Errorf("creating workspace storage dir: %w", err)
 	}
 	prefix, err := s.GetWorktreeBranchPrefix(ctx)
 	if err != nil {
@@ -932,7 +932,7 @@ func (s *Store) createWorktree(ctx context.Context, projectPath, worktreeName st
 		worktreeName, err = s.generateAvailableWorktreeName(ctx, projectPath, parent, prefix)
 		if err != nil {
 			s.worktreeMu.Unlock()
-			return methods.ACPNavProject{}, fmt.Errorf("generating worktree name: %w", err)
+			return methods.ACPNavProject{}, fmt.Errorf("generating workspace name: %w", err)
 		}
 		worktreePath := filepath.Join(parent, worktreeName)
 		s.preparedWorktrees[worktreePath] = struct{}{}
@@ -1096,10 +1096,10 @@ func (s *Store) renameWorktreeBranch(ctx context.Context, worktreePath, currentN
 		return nil, nil, nil
 	}
 	if err := s.validateBranchName(ctx, branch); err != nil {
-		return nil, nil, fmt.Errorf("renaming worktree branch: %w", err)
+		return nil, nil, fmt.Errorf("renaming workspace branch: %w", err)
 	}
 	if out, err := s.runGit(ctx, env, "-C", worktreePath, "branch", "-m", current, branch); err != nil {
-		return nil, nil, fmt.Errorf("renaming worktree branch %s to %s: %w: %s", current, branch, err, strings.TrimSpace(string(out)))
+		return nil, nil, fmt.Errorf("renaming workspace branch %s to %s: %w: %s", current, branch, err, strings.TrimSpace(string(out)))
 	}
 	return &worktreeBranchRename{worktreePath: worktreePath, from: current, to: branch}, env, nil
 }
@@ -1115,7 +1115,7 @@ const maxWorktreeBranchSuffix = 1000
 func pickWorktreeBranchName(ctx context.Context, base, current string, taken func(string) (bool, error)) (string, error) {
 	for suffix := 1; suffix <= maxWorktreeBranchSuffix; suffix++ {
 		if err := ctx.Err(); err != nil {
-			return "", fmt.Errorf("checking worktree branch name: %w", err)
+			return "", fmt.Errorf("checking workspace branch name: %w", err)
 		}
 		candidate := base
 		if suffix > 1 {
@@ -1126,13 +1126,13 @@ func pickWorktreeBranchName(ctx context.Context, base, current string, taken fun
 		}
 		isTaken, err := taken(candidate)
 		if err != nil {
-			return "", fmt.Errorf("checking worktree branch name: %w", err)
+			return "", fmt.Errorf("checking workspace branch name: %w", err)
 		}
 		if !isTaken {
 			return candidate, nil
 		}
 	}
-	return "", fmt.Errorf("checking worktree branch name: no free name for %s after %d attempts", base, maxWorktreeBranchSuffix)
+	return "", fmt.Errorf("checking workspace branch name: no free name for %s after %d attempts", base, maxWorktreeBranchSuffix)
 }
 
 // branchPublished reports whether branch has an upstream remote configured
@@ -1254,7 +1254,7 @@ func worktreeStorageDir(projectPath string) (string, error) {
 			return dir, nil
 		}
 	}
-	return "", fmt.Errorf("worktree directories for %s are already in use", projectPath)
+	return "", fmt.Errorf("workspace directories for %s are already in use", projectPath)
 }
 
 func claimWorktreeDir(dir, projectPath string) (bool, error) {
@@ -1856,7 +1856,7 @@ WHERE workspace_path = ?
 	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE parent_path = ?`, path); err != nil {
-		return fmt.Errorf("deleting worktrees for project: %w", err)
+		return fmt.Errorf("deleting workspaces for project: %w", err)
 	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE path = ?`, path); err != nil {
@@ -1882,14 +1882,14 @@ func (s *Store) RemoveWorktreeSafely(ctx context.Context, path string) error {
 func (s *Store) removeWorktree(ctx context.Context, path string, force bool) error {
 	path = cleanPath(path)
 	if path == "" {
-		return fmt.Errorf("worktree path is required")
+		return fmt.Errorf("workspace path is required")
 	}
 	var parent sql.NullString
 	if err := s.db.QueryRowContext(ctx, `SELECT parent_path FROM projects WHERE path = ? AND is_worktree = 1`, path).Scan(&parent); err != nil {
 		if stderrors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("worktree not found: %s", path)
+			return fmt.Errorf("workspace not found: %s", path)
 		}
-		return fmt.Errorf("looking up worktree: %w", err)
+		return fmt.Errorf("looking up workspace: %w", err)
 	}
 
 	if parent.Valid && parent.String != "" {
@@ -1911,7 +1911,7 @@ func (s *Store) removeWorktree(ctx context.Context, path string, force bool) err
 		output, removeErr := s.runGit(ctx, env, args...)
 		rl.Unlock()
 		if !force && removeErr != nil {
-			return fmt.Errorf("removing worktree: %w: %s", removeErr, strings.TrimSpace(string(output)))
+			return fmt.Errorf("removing workspace: %w: %s", removeErr, strings.TrimSpace(string(output)))
 		}
 	}
 
@@ -1954,7 +1954,7 @@ WHERE workspace_path = ?3 AND session_id != ''
       AND other.session_id = conversations.session_id
   )
 `, cleanPath(parent.String), nowString(), path); err != nil {
-			return fmt.Errorf("archiving worktree conversations: %w", err)
+			return fmt.Errorf("archiving workspace conversations: %w", err)
 		}
 	}
 	for _, id := range archivedRoots {
@@ -1967,10 +1967,10 @@ WHERE workspace_path = ?3 AND session_id != ''
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM conversations WHERE workspace_path = ?`, path); err != nil {
-		return fmt.Errorf("deleting worktree conversations: %w", err)
+		return fmt.Errorf("deleting workspace conversations: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE path = ?`, path); err != nil {
-		return fmt.Errorf("deleting worktree: %w", err)
+		return fmt.Errorf("deleting workspace: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return err

@@ -362,7 +362,7 @@ func (s *Service) projects(ctx context.Context, command string, a Args, g *glsp.
 	}
 	if command == "worktrees.inspect" {
 		if len(out) != 1 {
-			return nil, pkgerrors.Errorf("worktree selection must match exactly one worktree")
+			return nil, pkgerrors.Errorf("select exactly one workspace")
 		}
 		return out[0], nil
 	}
@@ -823,7 +823,7 @@ func checkCreateArgs(a Args, mode createMode) error {
 			return pkgerrors.Errorf("parentId is required: chat.subagent creates a sub-agent of an existing conversation (usually your own conversationId)")
 		}
 		if a.WorkspacePath != "" || a.ProjectPath != "" || a.WorktreeName != "" {
-			return pkgerrors.Errorf("chat.subagent always runs in the parent's workspace and does not accept workspacePath, projectPath or worktreeName (CLI --workspace, --project, --new-worktree); use chat.new (amber chat new) to start a separate conversation elsewhere, for example in its own worktree")
+			return pkgerrors.Errorf("chat.subagent always runs in the parent's workspace and does not accept workspacePath, projectPath or worktreeName (CLI --workspace, --project, --new-worktree); use chat.new (amber chat new) to start a separate conversation elsewhere, for example in its own workspace")
 		}
 	case createIndependent:
 		if a.ParentID != "" {
@@ -836,7 +836,7 @@ func checkCreateArgs(a Args, mode createMode) error {
 			return pkgerrors.Errorf("pass workspacePath or projectPath, not both (CLI --workspace or --project)")
 		}
 		if a.WorktreeName != "" && a.ProjectPath == "" {
-			return pkgerrors.Errorf("worktreeName needs projectPath, the registered root project to create the worktree in (CLI --project with --new-worktree)")
+			return pkgerrors.Errorf("worktreeName needs projectPath, the registered root project to create the workspace in (CLI --project with --new-worktree)")
 		}
 	}
 	return nil

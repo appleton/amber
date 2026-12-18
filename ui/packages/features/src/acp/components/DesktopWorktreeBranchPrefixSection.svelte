@@ -27,7 +27,7 @@
       savedPrefix = result.prefix;
       status = "idle";
     } catch (loadError) {
-      error = formatError(loadError, { prefix: "Failed to load worktree branch prefix" });
+      error = formatError(loadError, { prefix: "Failed to load workspace branch prefix" });
       status = "error";
     }
   }
@@ -74,10 +74,10 @@
   }
 </script>
 
-<SettingsSection title="Worktrees">
+<SettingsSection title="Workspaces">
   <div class="flex flex-col items-start gap-2 px-3 pb-3 pt-3">
     <label class="flex w-full min-w-0 max-w-[360px] flex-col gap-1">
-      <span class="text-psx-foreground-primary text-[13px]/[18px]">Worktree branch prefix</span>
+      <span class="text-psx-foreground-primary text-[13px]/[18px]">Workspace branch prefix</span>
       <input
         class="border-psx-border bg-psx-input-background text-psx-foreground-primary focus:border-psx-focus h-8 w-full min-w-0 rounded-[5px] border px-2 font-mono text-[13px]/[18px] outline-none"
         type="text"

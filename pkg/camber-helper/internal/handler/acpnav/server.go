@@ -427,7 +427,7 @@ func (s *Server) createWorktree(ctx context.Context, req *methods.ACPNavCreateWo
 	}
 	s.notifyProjectsChanged()
 	if !pathExists(project.Path) {
-		return methods.ACPNavProject{}, fmt.Errorf("created worktree path does not exist: %s", project.Path)
+		return methods.ACPNavProject{}, fmt.Errorf("created workspace path does not exist: %s", project.Path)
 	}
 	s.NotifyDidChange(ctx, gCtx)
 	return project, nil

@@ -363,7 +363,7 @@ func TestReorderWorktreesIsScopedToParent(t *testing.T) {
 	// Reordering under parent /a must not accept a worktree owned by /b.
 	err = store.ReorderWorktrees(ctx, pathA, []string{"/b/wt"})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "worktree not found")
+	assert.Contains(t, err.Error(), "workspace not found")
 }
 
 // Guards the 20260619 migration: legacy worktrees (all display_order 0) must be

@@ -34,6 +34,7 @@
   import {
     AcpSlashCommand,
     bareSlashCommand,
+    legacyDeleteWorktree,
     isSlashCommandOnlyPrompt,
   } from "./menus/command/commands";
   import {
@@ -403,7 +404,7 @@
         break;
       }
 
-      case AcpSlashCommand.deleteWorktree: {
+      case AcpSlashCommand.deleteWorkspace: {
         deleteConversationWorktree();
         break;
       }
@@ -437,7 +438,11 @@
   function handleTypedLocalCommand(value: string): boolean {
     const command = slashCommandName(value);
     // Amber's conversation commands win over a same-named config option.
-    if (command === AcpSlashCommand.archive || command === AcpSlashCommand.deleteWorktree) {
+    if (
+      command === AcpSlashCommand.archive ||
+      command === AcpSlashCommand.deleteWorkspace ||
+      command === legacyDeleteWorktree
+    ) {
       if (bareSlashCommand(value) === command && handleConversationCommand(command)) return true;
     }
     if (command === AGENT_CONFIG_OPTION_LABEL) {
@@ -479,9 +484,9 @@
     }
   }
 
-  // Where it doesn't apply, a bare /archive or /delete-worktree is still kept
+  // Where it doesn't apply, a bare /archive or /delete-workspace is still kept
   // from the agent unless the agent publishes that command itself: an agent
-  // with shell access could act on "/delete-worktree" without Amber's
+  // with shell access could act on "/delete-workspace" without Amber's
   // confirmation or conversation cleanup.
   function handleConversationCommand(command: string): boolean {
     const ran =

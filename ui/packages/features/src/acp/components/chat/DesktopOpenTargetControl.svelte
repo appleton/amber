@@ -22,7 +22,7 @@
   interface Props {
     compact?: boolean;
     hasDesktopInstanceColor?: boolean;
-    targetKind?: "project" | "worktree";
+    targetKind?: "project" | "workspace";
     targetPath?: string;
   }
 

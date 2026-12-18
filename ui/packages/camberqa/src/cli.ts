@@ -425,13 +425,13 @@ Session config:
 
 Projects (desktop):
   listProjects                               list projects in the sidebar
-  listWorktrees [--project NAME]             list worktrees per project (filter optional)
+  listWorktrees [--project NAME]             list workspaces per project (filter optional)
   openProject "name"                         expand the project section
   closeProject "name"                        collapse the project section (if supported)
   removeProject "name"                       remove via kebab menu (no confirmation)
-  createWorktree [--project NAME]            click "Add worktree for X"; name is server-assigned
-  removeWorktree "name"                      hover row, click "Delete worktree X"
-  openWorktree "name"                        click worktree row to switch workspace
+  createWorktree [--project NAME]            click "Add workspace for X"; name is server-assigned
+  removeWorktree "name"                      hover row, click "Delete workspace X"
+  openWorktree "name"                        click workspace row
 
 Debug / ACP:
   getACPDump [output.json] | loadACPDump "path-or-json"

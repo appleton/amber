@@ -546,9 +546,9 @@ WHERE imports.request_id = ?
 				case "complete":
 					return out, nil
 				case "failed":
-					return out, pkgerrors.Errorf("destination setup failed. Inspect and finish setup manually in the preserved worktree at %s", out.Path)
+					return out, pkgerrors.Errorf("destination setup failed. Inspect and finish setup manually in the preserved workspace at %s", out.Path)
 				default:
-					return out, pkgerrors.Errorf("destination setup at %s may still be running or may have been interrupted. Retry this same import to check for completion. If setup stopped, inspect the preserved worktree and finish setup manually", out.Path)
+					return out, pkgerrors.Errorf("destination setup at %s may still be running or may have been interrupted. Retry this same import to check for completion. If setup stopped, inspect the preserved workspace and finish setup manually", out.Path)
 				}
 			}
 		} else if !errors.Is(err, sql.ErrNoRows) {
@@ -723,7 +723,7 @@ WHERE imports.request_id = ?
 	// workspace operations can continue while setup runs.
 	setupErr := remoteterminal.RunWorktreeScript(ctx, project.Path, setupScript)
 	if errors.Is(setupErr, context.Canceled) || errors.Is(setupErr, context.DeadlineExceeded) {
-		return project, pkgerrors.Wrapf(setupErr, "destination setup was interrupted. Inspect the preserved worktree and finish setup manually at %s", project.Path)
+		return project, pkgerrors.Wrapf(setupErr, "destination setup was interrupted. Inspect the preserved workspace and finish setup manually at %s", project.Path)
 	}
 	setupState := "complete"
 	if setupErr != nil {
@@ -732,10 +732,10 @@ WHERE imports.request_id = ?
 	finishCtx, finish := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer finish()
 	if _, err := s.db.ExecContext(finishCtx, "UPDATE workspace_import_setup SET state=? WHERE request_id=?", setupState, p.RequestID); err != nil {
-		return project, pkgerrors.Wrapf(errors.Join(setupErr, err), "could not record the destination setup outcome. Verify setup in the preserved worktree at %s", project.Path)
+		return project, pkgerrors.Wrapf(errors.Join(setupErr, err), "could not record the destination setup outcome. Verify setup in the preserved workspace at %s", project.Path)
 	}
 	if setupErr != nil {
-		return project, pkgerrors.Wrapf(setupErr, "destination setup failed. Inspect and finish setup manually in the preserved worktree at %s", project.Path)
+		return project, pkgerrors.Wrapf(setupErr, "destination setup failed. Inspect and finish setup manually in the preserved workspace at %s", project.Path)
 	}
 	return project, nil
 }
@@ -854,7 +854,7 @@ func (s *Store) transferWorktree(ctx context.Context, repo, path, branch, commit
 		return err
 	}
 	if out, err := s.runGit(ctx, env, "-C", repo, "worktree", "add", "--no-checkout", "-b", branch, tmp, commit); err != nil {
-		return fmt.Errorf("creating transfer worktree: %w: %.1024s", err, out)
+		return fmt.Errorf("creating transfer workspace: %w: %.1024s", err, out)
 	}
 	published := false
 	defer func() {
