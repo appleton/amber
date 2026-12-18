@@ -122,9 +122,9 @@ func (d *OwnedSessions) openConversationLocked(ctx context.Context, p methods.Co
 		if out.Binding != nil && (out.Binding.ConversationBindingIdentity != *b || out.Revision != revision) {
 			return out, acpnav.ErrOwnedImportStale
 		}
-		// A staged send creates the successor. Reattaching the source here
-		// would emit configuration updates after the frozen handoff snapshot.
-		if purpose == openForSend && out.Binding != nil {
+		// Until a handoff is committed or reverted, views and sends use the
+		// frozen source. Even loading a truncated title can invalidate its head.
+		if (purpose == openForSend || purpose == openForView) && !inspect && out.Binding != nil {
 			var pending *struct {
 				Source methods.ConversationBindingIdentity
 			}

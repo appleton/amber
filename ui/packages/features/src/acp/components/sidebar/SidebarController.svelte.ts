@@ -204,7 +204,11 @@ export class AcpSidebarController {
   }
 
   getAgentName(agentServer: string): string {
-    return agentName(this.registry, agentServer);
+    return agentName(
+      this.registry,
+      agentServer,
+      currentACPHostState().userSettings.acpAgentServers,
+    );
   }
 
   // Brand tint for an agent's roundel in the row hover preview, reusing the

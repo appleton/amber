@@ -3,6 +3,7 @@
   import type { ToolCall } from "../../types";
   import { insideModalOverlay, isAppleUser } from "@camber/components";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
+  import { isRecord } from "../../owned/wire";
   import { DEFAULT_AGENT_SERVER } from "../../agentServers";
   import { agentName as getAgentName } from "../chat/menus/config/agentConfig";
   import { Button } from "@camber/components/button";
@@ -57,7 +58,9 @@
   // Keyboard hints are noise on a touch surface with no hardware keyboard.
   const showKeyHints = $derived($appState.environment.assistantHost !== "mobile");
   const currentAgentServer = request.agentServer ?? DEFAULT_AGENT_SERVER;
-  const currentAgentName = $derived(getAgentName(registry, currentAgentServer));
+  const currentAgentName = $derived(
+    getAgentName(registry, currentAgentServer, $appState.userSettings.acpAgentServers),
+  );
 
   let isSubmitting = $state(false);
   let containerDiv: HTMLDivElement | undefined = $state();
@@ -67,10 +70,51 @@
   let alwaysAllowOption = $derived(findOptionByKinds(["allow_always"]));
   let suggestedRules = $derived(alwaysAllowOption ? getSuggestedRules(alwaysAllowOption) : []);
   let showAllSubCommandsButton = $derived(suggestedRules.length > 4);
+  // A Codex permission grant can reference an existing shell tool. Show
+  // the requested access itself even if the tool has a command or preview.
+  const grant = $derived.by(() => {
+    const input = request.toolCall.rawInput;
+    if (request.toolCall.kind !== "other" || !isRecord(input) || !isRecord(input.permissions))
+      return;
+    return {
+      reason: typeof input.reason === "string" ? input.reason : undefined,
+      permissions: Object.entries(input.permissions).flatMap(([key, value]) => {
+        if (
+          key === "network" &&
+          isRecord(value) &&
+          Object.keys(value).length === 1 &&
+          value.enabled === true
+        )
+          return [{ label: "Network access", detail: "Enabled" }];
+        if (key === "fileSystem" && isRecord(value) && Object.keys(value).length) {
+          return Object.entries(value).map(([scope, paths]) => {
+            if (
+              (scope === "read" || scope === "write") &&
+              Array.isArray(paths) &&
+              paths.length &&
+              paths.every((path) => typeof path === "string")
+            ) {
+              return {
+                label: scope === "read" ? "Read files" : "Write files",
+                detail: paths.map((path) => JSON.stringify(path)).join("\n"),
+              };
+            }
+            return {
+              label: `File system access · ${scope}`,
+              detail: JSON.stringify(paths, null, 2),
+            };
+          });
+        }
+        return { label: key, detail: JSON.stringify(value, null, 2) };
+      }),
+    };
+  });
   let displayToolCall = $derived(toolCallContext ?? request.toolCall);
   let command = $derived(getToolCommand(displayToolCall));
   let hasContent = $derived((displayToolCall.content?.length ?? 0) > 0);
-  let actionLabel = $derived(command ? "execute" : getActionLabel(request.toolCall.kind));
+  let actionLabel = $derived(
+    grant ? "request permissions" : command ? "execute" : getActionLabel(request.toolCall.kind),
+  );
   let description = $derived(getToolDescription(displayToolCall));
   let headerSubject = $derived(
     getToolCommandLabel(request.toolCall) ??
@@ -280,7 +324,7 @@
       <span class="flex min-w-0 items-baseline gap-1 truncate">
         <span class="shrink-0">{currentAgentName} wants to</span>
         <span class="shrink-0">{actionLabel}</span>
-        {#if headerSubject}
+        {#if headerSubject && !grant}
           <span class="bg-psx-chrome truncate rounded-sm px-1 py-0.5 font-mono">
             {headerSubject}
           </span>
@@ -289,7 +333,24 @@
     </div>
   </div>
 
-  {#if command}
+  {#if grant}
+    <div
+      class="border-psx-border flex max-h-56 flex-col gap-2 overflow-auto overscroll-contain border-t px-3 py-2 text-sm"
+      data-testid="acp-permission-grant"
+    >
+      {#if grant.reason}<p class="text-psx-foreground-secondary whitespace-pre-wrap break-words">
+          {grant.reason}
+        </p>{/if}
+      {#each grant.permissions as entry}
+        <div>
+          <div class="font-medium">{entry.label}</div>
+          <pre class="select-text whitespace-pre-wrap break-all text-xs">{entry.detail}</pre>
+        </div>
+      {:else}
+        <pre class="select-text whitespace-pre-wrap break-all text-xs">{rawInput}</pre>
+      {/each}
+    </div>
+  {:else if command}
     <div
       class="border-psx-border text-psx-foreground-primary flex max-h-56 max-w-full flex-col overflow-auto overscroll-contain border-t"
       data-testid="acp-permission-command"

@@ -95,6 +95,27 @@ func TestClaudePickerNames(t *testing.T) {
 	}
 }
 
+func TestClaudeStatusRestoresModeAfterPlanApproval(t *testing.T) {
+	t.Setenv("AMBER_FAKE_MODE_STATUS", "1")
+	d, h, dir := claudeFixture(t)
+	var opened acpsdk.NewSessionResponse
+	claudeHandle(t, d, "session/new", claudeJSON{"cwd": dir}, &opened)
+	id := string(opened.SessionId)
+	claudeHandle(t, d, "session/set_mode", claudeJSON{"sessionId": id, "modeId": "plan"}, nil)
+	before := h.transcript()
+	assert.Equal(t, 1, strings.Count(before, `"sessionUpdate":"current_mode_update"`))
+	claudeHandle(t, d, "session/prompt", claudeJSON{"sessionId": id, "prompt": []claudeJSON{claudeText("exit plan mode")}}, nil)
+	events := strings.TrimPrefix(h.transcript(), before)
+	assert.Contains(t, events, `"currentModeId":"default"`)
+	assert.Contains(t, events, `"permissionModeChanged":true`)
+	assert.Equal(t, 1, strings.Count(events, `"sessionUpdate":"current_mode_update"`))
+	assert.Contains(t, events, `"sessionUpdate":"config_option_update"`)
+	assert.Equal(t, 1, strings.Count(claudeLog(t, dir), `"subtype":"set_permission_mode"`))
+	var response struct{ ConfigOptions []claudeOption }
+	claudeHandle(t, d, "session/set_config_option", claudeJSON{"sessionId": id, "configId": "effort", "value": "high"}, &response)
+	require.True(t, slices.ContainsFunc(response.ConfigOptions, func(o claudeOption) bool { return o.ID == "mode" && o.CurrentValue == "default" }))
+}
+
 func TestClaudeSession(t *testing.T) {
 	d, h, dir := claudeFixture(t)
 	params := claudeJSON{"cwd": dir, "_meta": claudeJSON{"claudeCode": claudeJSON{
@@ -383,10 +404,19 @@ func TestClaudeChild(t *testing.T) {
 				fmt.Println(`{"type":"result","subtype":"success"}`)
 				continue
 			}
+			if m.Request.Subtype == "set_permission_mode" && os.Getenv("AMBER_FAKE_MODE_STATUS") != "" {
+				fmt.Println(`{"type":"system","subtype":"status","permissionMode":"plan"}`)
+			}
 			fmt.Println(`{"type":"system","subtype":"ui_invalidate","event":"models"}`)
 			fmt.Printf(`{"type":"control_response","response":{"request_id":%q,"subtype":"success","response":{"models":[{"value":"opus","displayName":"Opus","resolvedModel":"claude-opus-5-5","description":"Opus 5.5 · Complex tasks","supportsFastMode":true,"supportedEffortLevels":["high"]}],"agents":[{"name":"custom"}],"commands":[{"name":"compact"}]}}}`+"\n", m.RequestID)
 		case "user":
 			switch {
+			case strings.Contains(sc.Text(), "exit plan mode"):
+				fmt.Println(`{"type":"system","subtype":"status","parent_tool_use_id":"child","permissionMode":"acceptEdits"}
+{"type":"system","subtype":"status","status":null,"permissionMode":"default"}
+{"type":"system","subtype":"status","permissionMode":"manual"}
+{"type":"result","subtype":"success"}`)
+				continue
 			case strings.Contains(sc.Text(), "wait for cancellation"):
 				fmt.Println(`{"type":"control_request","request_id":"pending","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"b","input":{"command":"pwd"}}}`)
 				continue

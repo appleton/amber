@@ -775,15 +775,27 @@ export class OwnedChatSession implements PublicSession {
     if (this.closed || this.localDebug || this.model.readOnly || this.stream.error) return null;
     const draft = !this.sessionId;
     const displayContent = withoutHostContextBlocks(content);
-    const cmd = this.command();
-    this.echoes = [
-      { eventKind: "user_message", messageId: cmd.commandId, content: displayContent },
-    ];
     const store = this.services.port.storeId;
     const leg = this.model.binding?.legId;
     const target = this.pendingHandoff?.targetAgentServer;
-    let submit: (() => Promise<unknown>) | undefined;
+    const checkDestination = () => {
+      if (
+        store !== this.services.port.storeId ||
+        leg !== this.model.binding?.legId ||
+        target !== this.pendingHandoff?.targetAgentServer
+      )
+        throw new Error("Conversation changed. Send a new message to continue.");
+    };
     const send = async (): Promise<string | null> => {
+      // A definitive rejection can have a durable error receipt and an
+      // expired upload. An explicit resend starts a fresh command for the
+      // same content. Unknown delivery still replays the original receipt.
+      const cmd = this.command();
+      this.echoes = [
+        { eventKind: "user_message", messageId: cmd.commandId, content: displayContent },
+      ];
+      let submitted = false;
+      this.failedDraft = null;
       this.isSending = true;
       this.setup = draft;
       this.retryUnsent = null;
@@ -792,53 +804,46 @@ export class OwnedChatSession implements PublicSession {
       this.model.promptSuggestion = null;
       try {
         await this.writable();
-        if (
-          store !== this.services.port.storeId ||
-          leg !== this.model.binding?.legId ||
-          target !== this.pendingHandoff?.targetAgentServer
-        )
-          throw new Error("Conversation changed. Send a new message to continue.");
-        if (!submit) {
-          const first = draft
-            ? await firstPrompt(
-                this.services.agents,
-                this.services.isClaudeAgent,
-                this,
-                content,
-                newSessionMeta,
-              )
-            : { content, newSessionMeta };
-          const payload = await prepareContent(
-            this.services.port,
-            this.conversationId,
-            first.content,
-          );
-          const args = {
-            ...cmd,
-            ...payload,
-            text,
-            dispatch: "start" as const,
-            draftTitleReset:
-              !draft && !this.isChat
-                ? this.services.draftTitleReset?.(this.conversationId)
-                : undefined,
-            cwd: cwd || this.cwd,
-            sandboxDefinitionId,
-            newSessionMeta: first.newSessionMeta,
-            ...(draft && (this.selected.size || this.selectedMode)
-              ? {
-                  draftConfig: {
-                    selections: Object.fromEntries(this.selected),
-                    ...(this.selectedMode ? { modeId: this.selectedMode } : {}),
-                  },
-                }
-              : {}),
-          };
-          submit = () => this.sendPrepared(args, first.content, true);
-        }
+        checkDestination();
+        const first = draft
+          ? await firstPrompt(
+              this.services.agents,
+              this.services.isClaudeAgent,
+              this,
+              content,
+              newSessionMeta,
+            )
+          : { content, newSessionMeta };
+        const payload = await prepareContent(
+          this.services.port,
+          this.conversationId,
+          first.content,
+        );
+        checkDestination();
+        const args = {
+          ...cmd,
+          ...payload,
+          text,
+          dispatch: "start" as const,
+          draftTitleReset:
+            !draft && !this.isChat
+              ? this.services.draftTitleReset?.(this.conversationId)
+              : undefined,
+          cwd: cwd || this.cwd,
+          sandboxDefinitionId,
+          newSessionMeta: first.newSessionMeta,
+          ...(draft && (this.selected.size || this.selectedMode)
+            ? {
+                draftConfig: {
+                  selections: Object.fromEntries(this.selected),
+                  ...(this.selectedMode ? { modeId: this.selectedMode } : {}),
+                },
+              }
+            : {}),
+        };
         this.setup = false;
-        await submit();
-        this.failedDraft = null;
+        submitted = true;
+        await this.sendPrepared(args, first.content, true);
         return draft ? this.sessionId : null;
       } catch (error) {
         if (isAuthRequiredError(normalizeACPError(error))) {
@@ -846,10 +851,10 @@ export class OwnedChatSession implements PublicSession {
           this.model.promptError = null;
           return null;
         }
-        // A cold provider can reject resume before the helper admits a turn.
-        // Retry that exact command only on explicit resend. Unknown delivery
-        // and admitted turns have their own receipt-based recovery paths.
-        if (!submit || (!draft && !this.uncertain && isRpcReply(error) && !this.model.failedTurnId))
+        // An earlier failed turn may still be in the ledger. Only an echo
+        // confirmed for this command proves that this prompt was admitted.
+        const unconfirmed = this.echoes.some((e) => e.messageId === cmd.commandId);
+        if (!submitted || (!draft && unconfirmed && !this.uncertain && isRpcReply(error)))
           this.retryUnsent = send;
         else if (!this.uncertain && draft) this.failedDraft = cmd.commandId;
         this.model.promptError = { error: normalizeACPError(error), prompt: text, content };
@@ -1132,7 +1137,7 @@ export class OwnedChatSession implements PublicSession {
     const params = {
       ...cmd,
       intent,
-      ...(failedTurnId ? { failedTurnId } : { draftAttemptId: draftAttemptId! }),
+      ...(draftAttemptId ? { draftAttemptId } : { failedTurnId: failedTurnId! }),
     };
     await this.promptAttempt(
       cmd.commandId,

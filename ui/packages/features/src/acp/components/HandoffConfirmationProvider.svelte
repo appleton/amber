@@ -24,7 +24,9 @@
   const agentServers = getACPAgentServersRepo();
   let confirmation = $state<ACPHandoffConfirmationRequest | null>(null);
   const targetAgentName = $derived(
-    confirmation ? agentName(registry, confirmation.targetAgentServer) : "",
+    confirmation
+      ? agentName(registry, confirmation.targetAgentServer, agentServers.agentServers)
+      : "",
   );
 
   setACPHandoffConfirmationContext({

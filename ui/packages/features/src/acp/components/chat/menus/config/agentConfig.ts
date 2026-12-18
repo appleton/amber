@@ -27,9 +27,21 @@ export function selectedAgentServer(scope: ACPChatSessionScope, servers?: ACPAge
   return pickerKey(scope.activeAgentServer || DEFAULT_AGENT_SERVER, servers);
 }
 
-export function agentName(registry: AcpAgentRegistryRepository, agentServer: string): string {
+export function agentName(
+  registry: AcpAgentRegistryRepository,
+  agentServer: string,
+  servers?: ACPAgentServers,
+): string {
   const native = nativeProvider(agentServer);
-  if (native) return native.name;
+  if (native) {
+    // Only two separately configured entries need a qualifier. Never use
+    // profile paths, account details or other environment values as labels.
+    if (servers?.[native.registryId] && servers[native.id]) {
+      const profile = agentServer === native.registryId ? "Original profile" : "Additional profile";
+      return `${native.name} · ${profile}`;
+    }
+    return native.name;
+  }
   return registry.getAgent(agentServer)?.name ?? agentServer;
 }
 

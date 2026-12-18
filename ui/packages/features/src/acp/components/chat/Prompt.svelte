@@ -130,7 +130,9 @@
   const currentAgentServer = $derived(
     chatSession.sessionAgentServer ?? chatSession.activeAgentServer ?? DEFAULT_AGENT_SERVER,
   );
-  const currentAgentName = $derived(getAgentName(registry, currentAgentServer));
+  const currentAgentName = $derived(
+    getAgentName(registry, currentAgentServer, $appState.userSettings.acpAgentServers),
+  );
   const resolvedSubmitDisabled = $derived(
     Boolean(
       submitDisabled ||

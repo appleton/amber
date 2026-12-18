@@ -36,6 +36,50 @@ describe("PermissionRequest always-allow alternatives", () => {
     setEnvironment("", undefined);
   });
 
+  it("shows the full Codex grant instead of treating its title as a command", () => {
+    const request = makeRequest();
+    request.agentServer = "codex-acp";
+    request.toolCall = {
+      toolCallId: "item",
+      kind: "other",
+      status: "pending",
+      title: "Grant requested permissions",
+      rawInput: {
+        reason: "Download dependencies",
+        threadId: "native",
+        turnId: "turn",
+        itemId: "item",
+        permissions: {
+          network: { enabled: true },
+          fileSystem: {
+            read: ["/tmp/qa-read"],
+            write: ["/tmp/qa-work"],
+            future: { path: "/tmp/extra" },
+          },
+          extra: { access: "future grant" },
+        },
+      },
+    };
+    request.options = [
+      { optionId: "allow-once", name: "Allow for this turn", kind: "allow_once" },
+      { optionId: "allow-session", name: "Allow for this session", kind: "allow_always" },
+      { optionId: "reject", name: "Deny", kind: "reject_once" },
+    ];
+    render(Harness, { props: { request, selectPermissionOption: vi.fn() } });
+    const grant = screen.getByTestId("acp-permission-grant");
+    expect(grant).toHaveTextContent("Download dependencies");
+    expect(grant).toHaveTextContent("Network access");
+    expect(grant).toHaveTextContent("Enabled");
+    expect(grant).toHaveTextContent("Read files");
+    expect(grant).toHaveTextContent("/tmp/qa-read");
+    expect(grant).toHaveTextContent("Write files");
+    expect(grant).toHaveTextContent("/tmp/extra");
+    expect(grant).toHaveTextContent("/tmp/qa-work");
+    expect(grant).toHaveTextContent("future grant");
+    expect(screen.queryByTestId("acp-permission-command")).toBeNull();
+    expect(screen.getByText("Allow for this session")).toBeVisible();
+  });
+
   it("keeps session grants, policy changes and turn cancellation distinct", async () => {
     const request = makeRequest();
     request.options = [

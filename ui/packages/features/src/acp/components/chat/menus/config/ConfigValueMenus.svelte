@@ -174,7 +174,7 @@
           {/snippet}
           {#snippet accessories()}
             <DefaultStarButton
-              label="Use {agentName(registry, agentServer)} by default"
+              label="Use {agentName(registry, agentServer, agentServers.agentServers)} by default"
               pressed={agentPinned}
               onPress={() => void handleAgentStar(agentServer, !agentPinned)}
             />
@@ -183,7 +183,7 @@
             {/if}
           {/snippet}
           <Prompt.Menu.Popup.Item
-            title={agentName(registry, agentServer)}
+            title={agentName(registry, agentServer, agentServers.agentServers)}
             keywords={[AGENT_CONFIG_OPTION_LABEL, "agents", agentServer]}
             icon={agentIcon}
             class="group"

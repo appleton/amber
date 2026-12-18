@@ -85,7 +85,7 @@
 
   const canChangeAgent = $derived(chatSession.canChangeAgent);
   const currentAgent = $derived(selectedAgentServer(chatSession, agentServers.agentServers));
-  const serverName = $derived(agentName(registry, currentAgent));
+  const serverName = $derived(agentName(registry, currentAgent, agentServers.agentServers));
 
   const availableAgents = $derived(agentServerOptions(repo));
   const showAgentOption = $derived(
@@ -677,7 +677,7 @@
   }
 
   function agentSelectionLabel(agentServer: string): string {
-    const name = agentName(registry, agentServer);
+    const name = agentName(registry, agentServer, agentServers.agentServers);
     return chatSession.hasSession &&
       shouldResetSessionForAgentSelection(chatSession, agentServer, agentServers.agentServers)
       ? `${name} (handoff)`
@@ -1903,7 +1903,7 @@
     {/if}
 
     {#if activeSub === "agent"}
-      {#each rankBySearch( availableAgents, (server) => agentName(registry, server), ) as server (server)}
+      {#each rankBySearch( availableAgents, (server) => agentName(registry, server, agentServers.agentServers), ) as server (server)}
         {@const selectable = canSelectAgent(server)}
         {@const pinned = isPinnedDefaultAgent(server)}
         <div
@@ -1923,7 +1923,7 @@
           <span class="truncate">{agentSelectionLabel(server)}</span>
           <span class="ml-auto flex shrink-0 items-center gap-1">
             <DefaultStarButton
-              label="Use {agentName(registry, server)} by default"
+              label="Use {agentName(registry, server, agentServers.agentServers)} by default"
               pressed={pinned}
               onPress={() => void setPinnedAgent(server, !pinned)}
             />
