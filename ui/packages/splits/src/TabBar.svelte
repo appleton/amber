@@ -141,7 +141,10 @@
     return controller.focusedPaneId === pane.id;
   });
 
-  const canCloseTabs = $derived(controller.configuration.allowCloseTabs);
+  const canCloseTabs = $derived.by(() => {
+    version;
+    return controller.canCloseTabsInPane(pane.id);
+  });
   const canDragTabs = $derived(controller.configuration.allowTabReordering);
   const activeSourceIndex = $derived.by(() => {
     if (

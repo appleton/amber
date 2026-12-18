@@ -82,6 +82,24 @@ describe("SplitsController", () => {
     expect(controller.closeTab(pinned)).toBe(true);
   });
 
+  it("protects the last tab in each pane without blocking moves or cleanup", () => {
+    const controller = new SplitsController({ allowCloseLastTab: false });
+    const main = controller.allPaneIds[0]!;
+    const first = controller.allTabIds[0]!;
+    const second = controller.createTab("Second")!;
+    expect(controller.canCloseTabsInPane(main)).toBe(true);
+    const split = controller.splitPane({ orientation: "horizontal", withTab: false })!;
+    expect(controller.moveTab(second, main, split)).toBe(true);
+    expect(controller.canCloseTabsInPane(main)).toBe(false);
+    expect(controller.closeTab(first)).toBe(false);
+    expect(controller.closeTab(second, split)).toBe(false);
+    expect(controller.closeTab(second, split, "cleanup")).toBe(true);
+    expect(controller.allPaneIds).toEqual([main]);
+    const third = controller.createTab("Third")!;
+    expect(controller.closeTab(third)).toBe(true);
+    expect(controller.closeTab(first)).toBe(false);
+  });
+
   it("inserts new tabs next to the selected tab by default", () => {
     const controller = new SplitsController();
     const first = controller.allTabIds[0]!;

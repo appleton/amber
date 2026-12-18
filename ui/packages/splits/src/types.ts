@@ -111,6 +111,7 @@ export interface SplitsAppearance {
 export interface SplitsConfiguration {
   allowSplits: boolean;
   allowCloseTabs: boolean;
+  allowCloseLastTab: boolean;
   allowCloseLastPane: boolean;
   allowTabReordering: boolean;
   allowCrossPaneTabMove: boolean;
