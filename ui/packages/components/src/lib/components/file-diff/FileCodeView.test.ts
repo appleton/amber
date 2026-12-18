@@ -239,6 +239,61 @@ describe("FileCodeView", () => {
     });
   });
 
+  it("leaves Find input to Pierre while forwarding file input to the external editor", async () => {
+    const onKeyDown = vi.fn();
+    const onPaste = vi.fn();
+    render(FileCodeView, {
+      props: {
+        content: "",
+        editing: true,
+        externalEditor: {
+          contents: "",
+          cursorLine: 1,
+          number: true,
+          relative: false,
+          selections: [],
+          onKeyDown,
+          onPaste,
+          onPickCursor: vi.fn(),
+        },
+      },
+    });
+    await waitFor(() => expect(pierreMocks.setup).toHaveBeenCalled());
+    const [root] = pierreMocks.setup.mock.lastCall as [HTMLElement];
+    const panel = document.createElement("div");
+    const input = document.createElement("input");
+    panel.attachShadow({ mode: "open" }).append(input);
+    const file = document.createElement("div");
+    const content = document.createElement("div");
+    content.dataset.content = "";
+    file.attachShadow({ mode: "open" }).append(content);
+    root.append(panel, file);
+
+    const options = { bubbles: true, composed: true, cancelable: true };
+    for (const event of [
+      new KeyboardEvent("keydown", { ...options, key: "i" }),
+      new InputEvent("beforeinput", { ...options, data: "i" }),
+      new Event("paste", options),
+      new Event("cut", options),
+      new CompositionEvent("compositionend", { ...options, data: "é" }),
+    ]) {
+      const received = vi.fn();
+      input.addEventListener(event.type, received);
+      expect(input.dispatchEvent(event)).toBe(true);
+      expect(received).toHaveBeenCalledOnce();
+    }
+    expect(onKeyDown).not.toHaveBeenCalled();
+    expect(onPaste).not.toHaveBeenCalled();
+
+    const key = new KeyboardEvent("keydown", { ...options, key: "i" });
+    content.dispatchEvent(key);
+    expect(onKeyDown).toHaveBeenCalledWith(key);
+    expect(content.dispatchEvent(new InputEvent("beforeinput", { ...options, data: "a" }))).toBe(
+      false,
+    );
+    expect(onPaste).toHaveBeenCalledWith("a");
+  });
+
   it("forwards final composition text once even when WebKit also emits beforeinput", async () => {
     const onPaste = vi.fn();
     render(FileCodeView, {
