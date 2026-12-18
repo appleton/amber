@@ -84,7 +84,7 @@
   }
 
   const canChangeAgent = $derived(chatSession.canChangeAgent);
-  const currentAgent = $derived(selectedAgentServer(chatSession));
+  const currentAgent = $derived(selectedAgentServer(chatSession, agentServers.agentServers));
   const serverName = $derived(agentName(registry, currentAgent));
 
   const availableAgents = $derived(agentServerOptions(repo));
@@ -670,7 +670,7 @@
 
   function canSelectAgent(agentServer: string): boolean {
     return (
-      !shouldResetSessionForAgentSelection(chatSession, agentServer) ||
+      !shouldResetSessionForAgentSelection(chatSession, agentServer, agentServers.agentServers) ||
       canChangeAgent ||
       chatSession.canHandoff
     );
@@ -678,7 +678,8 @@
 
   function agentSelectionLabel(agentServer: string): string {
     const name = agentName(registry, agentServer);
-    return chatSession.hasSession && shouldResetSessionForAgentSelection(chatSession, agentServer)
+    return chatSession.hasSession &&
+      shouldResetSessionForAgentSelection(chatSession, agentServer, agentServers.agentServers)
       ? `${name} (handoff)`
       : name;
   }
@@ -686,7 +687,8 @@
   function selectAgent(agentServer: string): void {
     closeAll();
     mobileSheet = null;
-    if (!shouldResetSessionForAgentSelection(chatSession, agentServer)) return;
+    if (!shouldResetSessionForAgentSelection(chatSession, agentServer, agentServers.agentServers))
+      return;
     if (chatSession.hasSession || chatSession.hasPendingHandoff) {
       if (chatSession.hasSession && !chatSession.canHandoff) return;
       const conversationId = chatSession.conversationId;

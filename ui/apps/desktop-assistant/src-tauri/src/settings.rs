@@ -26,9 +26,9 @@ use tauri::{
 
 use crate::updater::DesktopUpdaterState;
 
-const ASSISTANT_CONFIG_FILE_NAME: &str = "assistant.json";
+const ASSISTANT_CONFIG_FILE_NAME: &str = "assistant-v2.json";
 const ASSISTANT_CONFIG_SCHEMA_URL: &str =
-    "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v1.json";
+    "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v2.json";
 pub const SETTINGS_CHANGED_EVENT: &str = "camber:desktop-settings-changed";
 pub const OPEN_SETTINGS_PANEL_EVENT: &str = "camber:desktop-open-settings-panel";
 pub const NEW_CONVERSATION_EVENT: &str = "camber:desktop-new-conversation";
@@ -651,16 +651,24 @@ pub fn open_path_with_opener(
 }
 
 fn assistant_config_path() -> Result<PathBuf, String> {
-    if let Ok(path) = env::var("CAMBER_ASSISTANT_CONFIG_PATH") {
-        if !path.is_empty() {
-            return Ok(PathBuf::from(path));
-        }
+    let original = match env::var("CAMBER_ASSISTANT_CONFIG_PATH") {
+        Ok(path) if !path.is_empty() => PathBuf::from(path),
+        _ => crate::config_directory::prepare(&default_config_home()?)
+            .map_err(|err| format!("Unable to prepare config directory: {err}"))?
+            .join("assistant.json"),
+    };
+    if original.file_name().and_then(|s| s.to_str()) != Some("assistant.json")
+        || env::var("AMBER_NATIVE_PROVIDERS").as_deref() == Ok("0")
+    {
+        return Ok(original);
     }
-
-    let config_home = default_config_home()?;
-    Ok(crate::config_directory::prepare(&config_home)
-        .map_err(|err| format!("Unable to prepare config directory: {err}"))?
-        .join(ASSISTANT_CONFIG_FILE_NAME))
+    // The helper imports v1. If parsing failed, open the file to repair
+    // instead of seeding an empty v2 that would prevent a retry.
+    let current = original.with_file_name(ASSISTANT_CONFIG_FILE_NAME);
+    if original.exists() && !current.exists() {
+        return Ok(original);
+    }
+    Ok(current)
 }
 
 fn default_config_home() -> Result<PathBuf, String> {
@@ -3988,8 +3996,9 @@ mod tests {
 
     static CONFIG_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    const CONFIG_ENV_VARS: [&str; 4] = [
+    const CONFIG_ENV_VARS: [&str; 5] = [
         "CAMBER_ASSISTANT_CONFIG_PATH",
+        "AMBER_NATIVE_PROVIDERS",
         "XDG_CONFIG_HOME",
         "HOME",
         "USERPROFILE",
@@ -4039,7 +4048,16 @@ mod tests {
         let config_home = root.path().join("config");
         env::set_var("CAMBER_ASSISTANT_CONFIG_PATH", &custom);
         env::set_var("XDG_CONFIG_HOME", &config_home);
+        let current = custom.with_file_name(ASSISTANT_CONFIG_FILE_NAME);
+        assert_eq!(assistant_config_path().unwrap(), current);
+        fs::create_dir_all(custom.parent().unwrap()).unwrap();
+        fs::write(&custom, "{").unwrap();
         assert_eq!(assistant_config_path().unwrap(), custom);
+        fs::write(&current, "{}").unwrap();
+        assert_eq!(assistant_config_path().unwrap(), current);
+        env::set_var("AMBER_NATIVE_PROVIDERS", "0");
+        assert_eq!(assistant_config_path().unwrap(), custom);
+        env::remove_var("AMBER_NATIVE_PROVIDERS");
         assert!(
             !config_home.exists(),
             "explicit override must not trigger migration"

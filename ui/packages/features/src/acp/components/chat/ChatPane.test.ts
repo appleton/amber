@@ -2523,6 +2523,75 @@ EOF
     );
   });
 
+  it.each([
+    {
+      provider: "codex",
+      id: "camber-codex-device",
+      args: ["login", "--device-auth"],
+      profileVariable: "CODEX_HOME",
+    },
+    {
+      provider: "claude",
+      id: "camber-claude-account",
+      args: ["auth", "login"],
+      profileVariable: "CLAUDE_CONFIG_DIR",
+    },
+  ])(
+    "logs in through the resolved native $provider CLI with the configured profile",
+    async ({ provider, id, args, profileVariable }) => {
+      const env = { [profileVariable]: "/custom/profile" };
+      const agent = provider + "-native";
+      appState.update((s) => ({
+        ...s,
+        userSettings: {
+          ...s.userSettings,
+          acpAgentServers: { [agent]: { type: "native", command: provider, env } },
+        },
+      }));
+      hostMessageSender.mockImplementation(async (method: string) =>
+        method === "createAssistantTerminal"
+          ? { id: "login-tab", worktreePath: "/workspace", createdAt: "now" }
+          : undefined,
+      );
+      const sessionRepo = makeSessionRepo({
+        sessionAgentServer: agent,
+        agents: {
+          defaultAgentServer: agent,
+          authRequiredForAgent: vi.fn(() => true),
+          authMethodsForAgent: vi.fn(() => [
+            {
+              type: "terminal",
+              id,
+              name: "Provider sign-in",
+              command: "/custom path/" + provider,
+              args,
+            },
+          ]),
+        },
+      });
+      render(Harness, { props: { sessionRepo, conversationRepo: makeConversationRepo() } });
+      expect(screen.getByRole("heading", { name: /requires authentication/ })).toHaveTextContent(
+        provider === "claude" ? "Claude Code requires" : "Codex requires",
+      );
+      await fireEvent.click(screen.getByRole("button", { name: "Provider sign-in" }));
+      await waitFor(() =>
+        expect(hostMessageSender).toHaveBeenCalledWith("writeAssistantTerminal", [
+          "login-tab",
+          "'/custom path/" + provider + "' " + args.join(" ") + "\n",
+        ]),
+      );
+      expect(hostMessageSender).toHaveBeenCalledWith("createAssistantTerminal", [
+        "/workspace",
+        undefined,
+        env,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    },
+  );
+
   it("runs terminal auth through the configured agent command when available", async () => {
     const previousAppState = get(appState);
     appState.set({
@@ -2773,7 +2842,7 @@ EOF
 
     const agentMenu = screen.getByRole("menu", { name: "agent options" });
     expect(agentMenu).not.toHaveTextContent("(handoff)");
-    expect(within(agentMenu).getByText("codex-acp")).toBeInTheDocument();
+    expect(within(agentMenu).getByText("Codex")).toBeInTheDocument();
   });
 
   it("confirms an active-session handoff selected from the prompt config picker", async () => {
@@ -2809,20 +2878,20 @@ EOF
     const agentMenu = screen.getByRole("menu", { name: "agent options" });
     expect(within(agentMenu).getByText("poolside")).toBeInTheDocument();
     expect(within(agentMenu).queryByText("poolside (handoff)")).toBeNull();
-    expect(within(agentMenu).getByText("codex-acp (handoff)")).toBeInTheDocument();
+    expect(within(agentMenu).getByText("Codex (handoff)")).toBeInTheDocument();
     await fireEvent.click(
       within(agentMenu).getByRole("menuitem", {
-        name: /codex-acp/,
+        name: /Codex/,
       }),
     );
 
-    let dialog = screen.getByRole("dialog", { name: "Hand off to codex-acp?" });
-    expect(dialog).toHaveTextContent("codex-acp will take over when you send your next message.");
+    let dialog = screen.getByRole("dialog", { name: "Hand off to Codex?" });
+    expect(dialog).toHaveTextContent("Codex will take over when you send your next message.");
     expect(handoffSession).not.toHaveBeenCalled();
 
     await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Hand off to codex-acp?" })).toBeNull(),
+      expect(screen.queryByRole("dialog", { name: "Hand off to Codex?" })).toBeNull(),
     );
 
     await fireEvent.click(picker);
@@ -2833,14 +2902,14 @@ EOF
     );
     await fireEvent.click(
       within(screen.getByRole("menu", { name: "agent options" })).getByRole("menuitem", {
-        name: /codex-acp/,
+        name: /Codex/,
       }),
     );
-    dialog = screen.getByRole("dialog", { name: "Hand off to codex-acp?" });
+    dialog = screen.getByRole("dialog", { name: "Hand off to Codex?" });
     await fireEvent.click(within(dialog).getByRole("button", { name: "Hand Off" }));
 
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Hand off to codex-acp?" })).toBeNull(),
+      expect(screen.queryByRole("dialog", { name: "Hand off to Codex?" })).toBeNull(),
     );
     expect(handoffSession).toHaveBeenCalledWith("conversation-current", "codex-acp");
 

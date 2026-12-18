@@ -157,6 +157,13 @@
   }
 
   function optionLabel(option: PermissionOption): string {
+    // Preserve the provider's scope and distinguish cancelling a turn from denying an action.
+    if (
+      option.optionId === "cancel-turn" ||
+      option.optionId.startsWith("policy-") ||
+      option.name === "Allow for this turn"
+    )
+      return option.name;
     switch (option.kind) {
       case "allow_once":
         return "Allow Once";
@@ -402,9 +409,9 @@
           onclick={() => selectOption(option.optionId)}
           prominence={option.kind === "allow_once" ? "increased" : "standard"}
           disabled={isSubmitting}
-          class="justify-between text-start"
+          class="h-auto min-h-7 justify-between whitespace-normal text-start"
         >
-          <span>{optionLabel(option)}</span>
+          <span class="min-w-0 break-all">{optionLabel(option)}</span>
           {#if showKeyHints && allowShortcutOption && option.optionId === allowShortcutOption.optionId}
             <Kbd label={approveHint} />
           {:else if showKeyHints && denyShortcutOption && option.optionId === denyShortcutOption.optionId}

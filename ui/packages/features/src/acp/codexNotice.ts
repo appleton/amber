@@ -1,7 +1,7 @@
 import type { AgentMessage, AgentNotice, SessionEvent } from "./types";
 
 export function isCodexServer(server?: string) {
-  return server === "codex" || server === "codex-acp";
+  return server === "codex-native" || server === "codex" || server === "codex-acp";
 }
 
 export function codexResumeWarningModel(text: string) {

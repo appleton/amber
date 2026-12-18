@@ -1,9 +1,8 @@
 <script lang="ts">
   import Icon from "@camber/components/icon";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
-  import { agentServerIconUrl } from "../../localAgentIcon";
   import type { SessionHandoff } from "../../types";
-  import { agentName } from "../chat/menus/config/agentConfig";
+  import { agentIconUrl, agentName } from "../chat/menus/config/agentConfig";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
   import Tooltip from "../ui/Tooltip.svelte";
 
@@ -15,7 +14,7 @@
   const registry = getACPAgentRegistryRepo();
 
   function iconUrl(agentServer: string): string | undefined {
-    return agentServerIconUrl(agentServer, registry.getAgent(agentServer));
+    return agentIconUrl(registry, agentServer);
   }
 </script>
 

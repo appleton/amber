@@ -36,6 +36,26 @@ describe("PermissionRequest always-allow alternatives", () => {
     setEnvironment("", undefined);
   });
 
+  it("keeps session grants, policy changes and turn cancellation distinct", async () => {
+    const request = makeRequest();
+    request.options = [
+      { optionId: "allow-session", name: "Allow for this session", kind: "allow_always" },
+      {
+        optionId: "policy-1",
+        name: "Always deny network access to example.org",
+        kind: "reject_always",
+      },
+      { optionId: "reject", name: "Deny", kind: "reject_once" },
+      { optionId: "cancel-turn", name: "Cancel turn", kind: "reject_once" },
+    ];
+    const selectPermissionOption = vi.fn();
+    render(Harness, { props: { request, selectPermissionOption } });
+    expect(screen.getByText("Allow for this session")).toBeInTheDocument();
+    expect(screen.getByText("Always deny network access to example.org")).toBeInTheDocument();
+    await fireEvent.click(screen.getByText("Cancel turn"));
+    expect(selectPermissionOption.mock.calls[0]?.slice(0, 2)).toEqual(["perm-1", "cancel-turn"]);
+  });
+
   describe("DOM fallback", () => {
     it("lists the broader glob variants and reports the selected override", async () => {
       const selectPermissionOption = vi.fn();

@@ -7,11 +7,11 @@ import type { ACPSession } from "../../features/Session.svelte";
 import { getACPSessionRepo } from "../../features/SessionRepository.svelte";
 import { currentACPHostState, isSplitACPHost } from "../../hostAdapter";
 import { rpc } from "../../hostRpc";
-import { agentServerIconUrl } from "../../localAgentIcon";
 import { isACPChatConversation, type ACPConversationSummary } from "../../navTypes";
 import { matchesViewport, presentSidebarViewport } from "../../owned/viewportPreview";
 import type { ACPResolvedSessionInfo } from "../../sessionInfo";
 import {
+  agentIconUrl,
   agentName,
   agentPickerIconProps,
   agentPickerIconUrl,
@@ -225,7 +225,7 @@ export class AcpSidebarController {
   }
 
   getAgentIconUrl(agentServer: string): string | undefined {
-    return agentServerIconUrl(agentServer, this.registry.getAgent(agentServer));
+    return agentIconUrl(this.registry, agentServer);
   }
 
   getLiveStatus(sessionId: string, agentServer: string): SidebarLiveStatus {

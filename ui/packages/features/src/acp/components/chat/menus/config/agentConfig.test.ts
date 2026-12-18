@@ -33,7 +33,7 @@ function scope(overrides: Partial<ACPChatSessionScope> = {}): ACPChatSessionScop
 }
 
 function registry(
-  agents: Record<string, { id?: string; name: string } | string>,
+  agents: Record<string, { id?: string; name: string; icon?: string } | string>,
 ): AcpAgentRegistryRepository {
   return {
     getAgent: (id: string) => {
@@ -44,6 +44,47 @@ function registry(
 }
 
 describe("agent config menu helpers", () => {
+  it("does not offer a handoff to the same migrated profile from a preview chat", () => {
+    const current = scope({
+      activeAgentServer: "codex-native",
+      sessionAgentServer: "codex-native",
+    });
+    const migrated = { "codex-acp": { type: "native", command: "codex" } } as const;
+    expect(selectedAgentServer(current, migrated)).toBe("codex-acp");
+    expect(shouldResetSessionForAgentSelection(current, "codex-acp", migrated)).toBe(false);
+    expect(shouldResetSessionForAgentSelection(current, "claude-acp", migrated)).toBe(true);
+    expect(
+      selectedAgentServer(current, {
+        ...migrated,
+        "codex-native": { type: "native", command: "codex" },
+      }),
+    ).toBe("codex-native");
+  });
+
+  it("shows the provider names without suffixes even when the registry is offline", () => {
+    const agents = registry({});
+    expect(agentName(agents, "claude-acp")).toBe("Claude Code");
+    expect(agentName(agents, "codex-acp")).toBe("Codex");
+    expect(agentName(agents, "codex-native")).toBe("Codex");
+    expect(agentName(agents, "claude-native")).toBe("Claude Code");
+    expect(isClaudeAgent(agents, "claude-native")).toBe(true);
+    expect(isCodexAgent(agents, "codex-native")).toBe(true);
+    expect(isClaudeAgent(agents, "codex-native")).toBe(false);
+  });
+
+  it.each(["claude", "codex"])(
+    "uses the same %s branding across native and ACP surfaces",
+    (provider) => {
+      const legacy = provider + "-acp";
+      const native = provider + "-native";
+      const icon = "https://example.com/" + provider + ".svg";
+      const agents = registry({ [legacy]: { id: legacy, name: provider, icon } });
+      expect(agentIconUrl(agents, native)).toBe(icon);
+      expect(agentPickerIconUrl(agents, native)).toBe(icon);
+      expect(agentPickerIconProps(agents, native)).toEqual(agentPickerIconProps(agents, legacy));
+    },
+  );
+
   it("offers no agent options when no agent servers are configured", () => {
     expect(agentServerOptions(repo({ agents: { agentServerNames: [] } }))).toEqual([]);
     expect(selectedAgentServer(scope({ activeAgentServer: "" }))).toBe("poolside");

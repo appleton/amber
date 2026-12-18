@@ -41,7 +41,8 @@ export function parseClaudePromptSuggestion(
 export function withClaudeSessionFeatures(
   agentServer: string,
   meta?: Record<string, unknown>,
-  isClaude = normalizeAgentServerName(agentServer) === CLAUDE_AGENT_SERVER,
+  isClaude = agentServer === "claude-native" ||
+    normalizeAgentServerName(agentServer) === CLAUDE_AGENT_SERVER,
 ): Record<string, unknown> | undefined {
   if (!isClaude) return meta;
   return enableClaudeSessionFeatures(meta);

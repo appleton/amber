@@ -156,7 +156,7 @@ func (d *OwnedSessions) openConversationLocked(ctx context.Context, p methods.Co
 // Codex resume omits the replay title. When the visible label still has the
 // truncated composer fallback, use one load instead of resume on recovery.
 func needsCodexLoadTitle(v View) bool {
-	return (v.AgentServer == "codex-acp" || v.AgentServer == "codex") && v.Nickname == "" && strings.HasSuffix(v.Title, "...") && len(utf16.Encode([]rune(v.Title))) == 80
+	return (v.AgentServer == "codex-native" || v.AgentServer == "codex-acp" || v.AgentServer == "codex") && v.Nickname == "" && strings.HasSuffix(v.Title, "...") && len(utf16.Encode([]rune(v.Title))) == 80
 }
 
 func emptyOwnedDraft(inspect bool) methods.ConversationOpenResult {
@@ -572,7 +572,7 @@ func saveOpenProjection(tx *acpnav.OwnedTx, v View, out methods.ConversationOpen
 }
 
 func isClaudeAdapter(agent string, info *acpsdk.Implementation) bool {
-	return agent == "claude-acp" || (info != nil && info.Name == "@agentclientprotocol/claude-agent-acp")
+	return agent == "claude-native" || agent == "claude-acp" || (info != nil && (info.Name == "@agentclientprotocol/claude-agent-acp" || info.Name == "amber-claude"))
 }
 
 func ownedSessionMeta(agent string, info *acpsdk.Implementation) map[string]any {

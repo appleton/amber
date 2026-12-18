@@ -529,3 +529,97 @@ func TestServePreparesStorageBeforeTakingItsOwnWriterLease(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.FileExists(t, filepath.Join(xdg.StateHome, "amber", "saved"))
 }
+
+func TestNativeProviderDiscoveryOnStartup(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "assistant.json")
+	bin := filepath.Join(root, "bin")
+	require.NoError(t, os.MkdirAll(bin, 0700))
+	for _, provider := range []string{"claude", "codex"} {
+		require.NoError(t, os.WriteFile(filepath.Join(bin, provider), []byte("#!/bin/sh\ntouch "+filepath.Join(root, "invoked")+"\nexit 1\n"), 0700))
+	}
+	t.Setenv("CAMBER_SKIP_LOGIN_SHELL", "1")
+	t.Setenv("CAMBER_ASSISTANT_CONFIG_PATH", config)
+	t.Setenv("CAMBER_ACP_NAV_DB_PATH", filepath.Join(root, "nav.db"))
+	t.Setenv("CAMBER_REMOTE_ACCESS_STATE", filepath.Join(root, "remote.json"))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, enabled := range []string{"0", "", ""} {
+		t.Setenv("AMBER_NATIVE_PROVIDERS", enabled)
+		h := New()
+		h.pprofStarted.Do(func() {})
+		g := lsptest.NewDefaultGLSPTestCtx(t)
+		_, err := h.initialize(g, &protocol.InitializeParams{})
+		require.NoError(t, err)
+		agents, err := h.acpNavHandler.AgentServers(t.Context())
+		require.NoError(t, err)
+		require.NoError(t, h.shutdown(g))
+		require.NoFileExists(t, filepath.Join(root, "invoked"))
+		for _, provider := range []string{"claude", "codex"} {
+			if enabled == "0" {
+				require.NotContains(t, agents, provider+"-native")
+				continue
+			}
+			agent := agents[provider+"-native"]
+			require.Equal(t, "native", agent.Type)
+			require.Equal(t, provider, agent.Command)
+		}
+	}
+}
+
+func TestNativeStartupUsesConfiguredCodexExecutable(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "assistant.json")
+	exe := filepath.Join(root, "provider")
+	require.NoError(t, os.WriteFile(exe, []byte("#!/bin/sh\nexit 1\n"), 0700))
+	legacy := methods.ACPAgentServerConfig{Type: "custom", Command: "npx", Args: []string{"-y", "@agentclientprotocol/codex-acp@2.6.0"}, Env: map[string]string{"CODEX_PATH": exe, "CODEX_HOME": root}, PinnedConfigOptions: []string{"model"}, DefaultConfigOptions: map[string]string{"model": "test"}}
+	original := methods.ACPAgentServers{"codex-acp": legacy}
+	name, pin := "codex-acp", true
+	store := acpnav.NewAssistantConfigAgentServerStore(config)
+	require.NoError(t, store.SetAgentServers(t.Context(), original, &name, &pin))
+	t.Setenv("CAMBER_SKIP_LOGIN_SHELL", "1")
+	t.Setenv("AMBER_NATIVE_PROVIDERS", "1")
+	t.Setenv("CAMBER_ASSISTANT_CONFIG_PATH", config)
+	t.Setenv("CAMBER_ACP_NAV_DB_PATH", filepath.Join(root, "nav.db"))
+	t.Setenv("CAMBER_REMOTE_ACCESS_STATE", filepath.Join(root, "remote.json"))
+	t.Setenv("CODEX_PATH", filepath.Join(root, "not-found"))
+	t.Setenv("CLAUDE_PATH", filepath.Join(root, "not-found"))
+	h := New()
+	h.pprofStarted.Do(func() {})
+	g := lsptest.NewDefaultGLSPTestCtx(t)
+	_, err := h.initialize(g, &protocol.InitializeParams{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, h.shutdown(g)) })
+	agents, err := h.acpNavHandler.AgentServers(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "native", agents[name].Type)
+	require.Equal(t, legacy.Env, agents[name].Env)
+	require.NotContains(t, agents, "codex-native")
+	unchanged, err := store.ListAgentServers(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, original, unchanged)
+	store = acpnav.DesktopConfigStore()
+	require.NotContains(t, agents, "claude-native")
+	def, err := store.GetDefaultAgentServer(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, name, def)
+	pinned, err := store.GetDefaultAgentServerPinned(t.Context())
+	require.NoError(t, err)
+	require.True(t, pinned)
+	_, err = h.InstallACPNavAgentServer(t.Context(), &methods.ACPNavInstallAgentServerParams{AgentServer: "claude-native", Config: methods.ACPAgentServerConfig{Type: "native", Command: "claude"}}, nil)
+	require.ErrorContains(t, err, "detected automatically")
+
+	require.NoError(t, os.Remove(exe))
+	state, err := h.ACPNavListAgentServers(t.Context(), nil, nil)
+	require.NoError(t, err)
+	require.NotContains(t, state.AgentServers, "codex-native")
+	require.NotContains(t, state.AgentServers, name)
+	require.Empty(t, state.DefaultAgentServer)
+	require.False(t, state.DefaultAgentServerPinned)
+
+	require.NoError(t, os.WriteFile(exe, []byte("#!/bin/sh\nexit 1\n"), 0700))
+	state, err = h.ACPNavListAgentServers(t.Context(), nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, legacy.Env, state.AgentServers[name].Env)
+	require.Equal(t, name, state.DefaultAgentServer)
+	require.True(t, state.DefaultAgentServerPinned)
+}

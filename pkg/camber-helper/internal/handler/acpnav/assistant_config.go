@@ -17,10 +17,12 @@ import (
 )
 
 const assistantConfigFilename = "assistant.json"
-const assistantConfigSchemaURL = "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v1.json"
+const previousAssistantConfigSchemaURL = "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v1.json"
+const assistantConfigSchemaURL = "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v2.json"
 const assistantRegistryInstallsFilename = "assistant-registry-installs.json"
 const assistantConfigAgentServerTypeRegistry = "registry"
 const assistantConfigAgentServerTypeCustom = "custom"
+const assistantConfigAgentServerTypeNative = "native"
 
 // retiredLocalAgentServerName and Type identify the removed built-in local
 // inference agent. Stale configs may still carry it; it is dropped on read.
@@ -36,8 +38,10 @@ type AgentServerStore interface {
 }
 
 type AssistantConfigAgentServerStore struct {
-	path string
-	mu   sync.Mutex
+	path            string
+	mu              sync.Mutex
+	previousPath    string
+	nativeAvailable func(string, map[string]string) bool
 }
 
 type AssistantRegistryAgentServerResolver func(context.Context, string) (methods.ACPAgentServerConfig, error)
@@ -85,8 +89,11 @@ func (s *AssistantConfigAgentServerStore) ListAgentServers(context.Context) (met
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	cfg, _, err := s.loadLocked()
+	cfg, raw, err := s.loadLocked()
 	if err != nil {
+		return nil, err
+	}
+	if err := s.discoverProvidersLocked(&cfg, raw); err != nil {
 		return nil, err
 	}
 	if cfg.AgentServers == nil {
@@ -138,6 +145,12 @@ func (s *AssistantConfigAgentServerStore) SetAgentServers(_ context.Context, age
 	// Poolside placeholder while the agent is unavailable.
 	for name, previous := range cfg.AgentServers {
 		name = normalizeAgentServerName(name)
+		// A missing CLI can disappear from the runnable map between reads.
+		// Do not lose its profile when saving changes to another agent.
+		if _, kept := normalized[name]; !kept && previous.Type == assistantConfigAgentServerTypeNative && s.nativeAvailable != nil {
+			normalized[name] = previous
+			continue
+		}
 		isImplicitPoolside := name == defaultAgentServerName && implicitPoolsideConfig(previous)
 		if !isImplicitPoolside {
 			continue
@@ -339,6 +352,9 @@ func (s *AssistantConfigAgentServerStore) loadLocked() (assistantConfig, map[str
 	if s.path == "" {
 		return assistantConfig{}, map[string]json.RawMessage{}, nil
 	}
+	if err := s.importPreviousLocked(); err != nil {
+		return assistantConfig{}, nil, err
+	}
 	data, err := os.ReadFile(s.path)
 	if err != nil {
 		if stderrors.Is(err, os.ErrNotExist) {
@@ -401,6 +417,11 @@ func (s *AssistantConfigAgentServerStore) saveLocked(cfg assistantConfig, raw ma
 	if raw == nil {
 		raw = map[string]json.RawMessage{}
 	}
+	return s.writeAgentsLocked(cfg, raw, compactAssistantConfigAgentServers(cfg.AgentServers))
+}
+
+func (s *AssistantConfigAgentServerStore) writeAgentsLocked(cfg assistantConfig, raw map[string]json.RawMessage, agents any) error {
+	delete(raw, "native_providers_seen") // Obsolete manual disable state.
 	if _, ok := raw["$schema"]; !ok {
 		schemaJSON, err := json.Marshal(assistantConfigSchemaURL)
 		if err != nil {
@@ -409,7 +430,7 @@ func (s *AssistantConfigAgentServerStore) saveLocked(cfg assistantConfig, raw ma
 		raw["$schema"] = schemaJSON
 	}
 
-	agentServersJSON, err := json.Marshal(compactAssistantConfigAgentServers(cfg.AgentServers))
+	agentServersJSON, err := json.Marshal(agents)
 	if err != nil {
 		return fmt.Errorf("assistant config: encoding agent_servers: %w", err)
 	}
@@ -440,7 +461,7 @@ func (s *AssistantConfigAgentServerStore) saveLocked(cfg assistantConfig, raw ma
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return fmt.Errorf("assistant config: creating directory: %w", err)
 	}
-	if err := writePrivateConfig(s.path, data); err != nil {
+	if err := s.writeConfigLocked(data); err != nil {
 		return fmt.Errorf("assistant config: writing %s: %w", s.path, err)
 	}
 	return nil
@@ -543,6 +564,13 @@ func normalizeAssistantConfigAgentServers(agentServers methods.ACPAgentServers) 
 		name = normalizeAgentServerName(name)
 		cfg.Type = strings.TrimSpace(cfg.Type)
 		cfg.Command = strings.TrimSpace(cfg.Command)
+		if cfg.Type == assistantConfigAgentServerTypeNative {
+			if (cfg.Command != "claude" && cfg.Command != "codex") || len(cfg.Args) != 0 || len(cfg.Binary) != 0 {
+				return nil, fmt.Errorf("invalid native provider configuration for %q", name)
+			}
+			normalized[name] = cfg
+			continue
+		}
 		if cfg.Type == assistantConfigAgentServerTypeRegistry {
 			normalized[name] = cfg
 			continue
@@ -569,7 +597,7 @@ func normalizeMigratedAgentServers(agentServers methods.ACPAgentServers) methods
 				DefaultConfigOptions: cfg.DefaultConfigOptions,
 				PinnedConfigOptions:  cfg.PinnedConfigOptions,
 			}
-		} else {
+		} else if cfg.Type != assistantConfigAgentServerTypeNative {
 			cfg.Type = assistantConfigAgentServerTypeCustom
 		}
 		normalized[name] = cfg
