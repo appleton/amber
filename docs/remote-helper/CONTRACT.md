@@ -97,4 +97,13 @@ The desktop allocates one UUID per transfer and keeps it across retries. Both he
 4. Relay binary messages in both directions with backpressure. An empty binary message ends the sender’s Git data. Each helper sends its own final text message containing either `result` or `error`. The desktop consumes these locally and returns the destination worktree path after both helpers succeed.
 5. On interruption, prepare new streams using the original request ID. A completed import returns its existing worktree. Git negotiates against the objects available at the destination.
 
+For Tailscale profiles created over SSH, Amber tries the saved SSH target for the
+Git WebSocket only. The remote command uses `nc` or Python 3 to reach the
+helper on its own Tailscale address. The desktop still verifies the paired TLS
+origin before sending the ticket or stream token. If SSH or TLS setup fails or
+takes longer than five seconds, Amber uses the normal Tailscale route. Once
+the WebSocket upgrade starts, the ticket may already be spent, so switching
+routes requires a fresh transfer attempt. Chat and preparation RPCs keep
+using the configured connection throughout.
+
 Older desktop clients can still use the bundle RPCs with helpers that support them.

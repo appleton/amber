@@ -1,6 +1,6 @@
 use super::{
     bridge,
-    client::{ClientOrigin, Socket},
+    client::{ClientOrigin, GitConnection, Socket},
     profiles,
     tunnel::Tunnel,
     State,
@@ -334,6 +334,7 @@ pub(super) struct Session {
     slot: Slot,
     client: ClientOrigin,
     tunnel: Option<Arc<Tunnel>>,
+    git_ssh_target: Option<String>,
     cookie: String,
     store: String,
 }
@@ -395,6 +396,10 @@ impl Session {
                 slot,
                 client,
                 tunnel,
+                git_ssh_target: match profile.transport {
+                    profiles::Transport::Tailscale => profile.ssh_target,
+                    profiles::Transport::Ssh => None,
+                },
                 cookie,
                 store,
             },
@@ -406,11 +411,15 @@ impl Session {
         &self,
         app: &AppHandle,
         stream_token: &str,
-    ) -> Result<Socket, Error> {
+    ) -> Result<GitConnection, Error> {
         self.verify_current(app).await?;
+        let proxy = self
+            .git_ssh_target
+            .as_deref()
+            .and_then(|target| super::ssh_setup::ssh::git_proxy(target).ok());
         let socket = self
             .client
-            .connect_git(&self.cookie, &self.store, stream_token)
+            .connect_git(&self.cookie, &self.store, stream_token, proxy)
             .await?;
         self.verify_current(app).await?;
         Ok(socket)

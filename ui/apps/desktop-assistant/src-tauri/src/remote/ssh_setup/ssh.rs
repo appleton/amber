@@ -66,6 +66,24 @@ pub(super) fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+// Only the saved setup alias reaches ssh. No credentials or checkout
+// details are interpolated into the remote command.
+pub(in crate::remote) fn git_proxy(target: &str) -> Result<Command, String> {
+    validate_target(target)?;
+    let script = shell_quote(include_str!("git-proxy.sh"));
+    let mut command = Ssh::base_command();
+    command.args([
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ForkAfterAuthentication=no",
+        "--",
+        target,
+        &format!("exec sh -c {script}"),
+    ]);
+    Ok(command)
+}
+
 pub(super) struct Ssh {
     target: String,
     control_dir: TempDir,

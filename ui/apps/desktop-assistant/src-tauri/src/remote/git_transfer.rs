@@ -173,13 +173,14 @@ impl Host {
         app: &AppHandle,
         peer: Peer,
         stream: &Stream,
-    ) -> Result<client::Socket, Error> {
+    ) -> Result<client::GitConnection, Error> {
         if stream.stream_token.is_empty() {
             return Err(peer.error("omitted the Git stream token"));
         }
         match self {
             Self::Local => client::connect_local_git(stream.local_port, &stream.stream_token)
                 .await
+                .map(Into::into)
                 .map_err(|message| peer.error(message)),
             Self::Remote(session) => session
                 .connect_git(app, &stream.stream_token)
@@ -253,12 +254,12 @@ impl Peer {
 }
 
 struct Writer {
-    sink: AsyncMutex<SplitSink<client::Socket, Message>>,
+    sink: AsyncMutex<SplitSink<client::GitSocket, Message>>,
     completed: AtomicBool,
 }
 
 impl Writer {
-    fn new(sink: SplitSink<client::Socket, Message>) -> Self {
+    fn new(sink: SplitSink<client::GitSocket, Message>) -> Self {
         Self {
             sink: AsyncMutex::new(sink),
             completed: AtomicBool::new(false),
@@ -267,12 +268,12 @@ impl Writer {
 }
 
 async fn relay(
-    source: client::Socket,
-    destination: client::Socket,
+    source: client::GitConnection,
+    destination: client::GitConnection,
     secrets: [&str; 2],
 ) -> Result<TransferResult, Error> {
-    let (source_writer, source_reader) = source.split();
-    let (destination_writer, destination_reader) = destination.split();
+    let (source_writer, source_reader) = source.socket.split();
+    let (destination_writer, destination_reader) = destination.socket.split();
     let source_writer = Writer::new(source_writer);
     let destination_writer = Writer::new(destination_writer);
     let progress = Mutex::new(Instant::now());
@@ -308,7 +309,7 @@ async fn relay(
 
 async fn forward(
     peer: Peer,
-    mut reader: SplitStream<client::Socket>,
+    mut reader: SplitStream<client::GitSocket>,
     own: &Writer,
     other: &Writer,
     progress: &Mutex<Instant>,
@@ -387,7 +388,12 @@ mod tests {
     const TEST_TIMEOUT: Duration = Duration::from_secs(5);
     type Server = WebSocketStream<TcpStream>;
 
-    async fn pair(token: &str) -> (client::Socket, Server) {
+    async fn pair(token: &str) -> (client::GitConnection, Server) {
+        let (client, server) = socket_pair(token).await;
+        (client.into(), server)
+    }
+
+    async fn socket_pair(token: &str) -> (client::Socket, Server) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let accept = async {
@@ -431,7 +437,7 @@ mod tests {
 
     #[tokio::test]
     async fn native_prepare_reports_an_actionable_error_from_an_old_helper() {
-        let (socket, mut server) = pair(SOURCE_TOKEN).await;
+        let (socket, mut server) = socket_pair(SOURCE_TOKEN).await;
         let params =
             json!({"workspaceId": "checkout", "requestId": "transfer", "expectedCommit": "HEAD"});
         let rpc_server = async {

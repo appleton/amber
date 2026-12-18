@@ -1,11 +1,13 @@
 //! Native clients never follow redirects. Credentials and the optional trust
 //! anchor belong to a single immutable origin for the lifetime of a connection.
 use super::tunnel::{Route, LOOPBACK_ORIGIN};
+use futures_util::future::Either;
 use native_tls::TlsConnector;
 use reqwest::{header, Client, Method, RequestBuilder, Response, Url};
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::net::TcpStream;
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio_tungstenite::{
     client_async_tls_with_config, connect_async_tls_with_config,
     tungstenite::{client::IntoClientRequest, http::Request, protocol::WebSocketConfig},
@@ -17,6 +19,25 @@ use tokio_tungstenite::{
 const MAX_MESSAGE_BYTES: usize = 6 * (20 << 20) + (64 << 10);
 
 pub(super) type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+type ProxyTls = tokio_native_tls::TlsStream<tokio::io::Join<ChildStdout, ChildStdin>>;
+pub(super) type GitSocket = Either<Socket, WebSocketStream<ProxyTls>>;
+
+// Keep the SSH process tied to the relay lifetime, including cancellation.
+#[derive(Debug)]
+pub(super) struct GitConnection {
+    pub socket: GitSocket,
+    _proxy: Option<Child>,
+}
+
+impl From<Socket> for GitConnection {
+    fn from(socket: Socket) -> Self {
+        Self {
+            socket: Either::Left(socket),
+            _proxy: None,
+        }
+    }
+}
+
 pub(super) struct ClientOrigin {
     url: Url,
     http: Client,
@@ -180,7 +201,8 @@ impl ClientOrigin {
         cookie: &str,
         store: &str,
         stream_token: &str,
-    ) -> Result<Socket, String> {
+        proxy: Option<Command>,
+    ) -> Result<GitConnection, String> {
         // Authorize the ticket for the actual stream upgrade, including when
         // the daemon was replaced after the prepare RPC.
         let (ticket, capability) = self.ws_ticket(cookie).await?;
@@ -189,7 +211,49 @@ impl ClientOrigin {
         }
         let url = self.websocket_url(GIT_STREAM_PATH, &ticket);
         let request = git_request(&url, stream_token)?;
-        self.upgrade(request, git_config()).await
+        if let Some(proxy) = proxy {
+            // Only fall back before presenting the single-use ticket. Once
+            // the upgrade starts the remote may already have claimed it.
+            if let Ok(Ok((tls, child))) =
+                tokio::time::timeout(Duration::from_secs(5), self.git_proxy_tls(proxy)).await
+            {
+                let (socket, _) = tokio::time::timeout(
+                    Duration::from_secs(15),
+                    tokio_tungstenite::client_async_with_config(request, tls, Some(git_config())),
+                )
+                .await
+                .map_err(|_| "Git WebSocket connection timed out")?
+                .map_err(|_| "Secure Git WebSocket upgrade failed")?;
+                return Ok(GitConnection {
+                    socket: Either::Right(socket),
+                    _proxy: Some(child),
+                });
+            }
+        }
+        self.upgrade(request, git_config()).await.map(Into::into)
+    }
+
+    async fn git_proxy_tls(&self, mut command: Command) -> Result<(ProxyTls, Child), String> {
+        use std::process::Stdio;
+        let mut child = command
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "SSH unavailable")?;
+        let pipe = tokio::io::join(
+            child.stdout.take().expect("piped SSH stdout"),
+            child.stdin.take().expect("piped SSH stdin"),
+        );
+        // Same origin and trust roots as the paired connection. An alias
+        // pointing at a different machine must never receive the ticket.
+        let host = self.url.host_str().ok_or("Missing Git host")?;
+        let tls = tokio_native_tls::TlsConnector::from(self.tls.clone())
+            .connect(host, pipe)
+            .await
+            .map_err(|_| "SSH route could not verify the helper")?;
+        Ok((tls, child))
     }
 
     async fn ws_ticket(&self, cookie: &str) -> Result<(String, Value), String> {
@@ -452,16 +516,44 @@ mod tests {
         let other_store = "04a38d63-c06b-45dd-af4c-beac227751e6";
         assert_eq!(
             client
-                .connect_git(&cookie, other_store, "wrong-stream")
+                .connect_git(&cookie, other_store, "wrong-stream", None)
                 .await
                 .unwrap_err(),
             "Remote store changed. Open the host to reconnect."
         );
+        let store = cap["storeId"].as_str().unwrap();
+        // A failed SSH subprocess must leave the ticket usable on the paired route.
+        let failed = tokio::process::Command::new("/usr/bin/false");
         let mut git = client
-            .connect_git(&cookie, cap["storeId"].as_str().unwrap(), "fixture-stream")
+            .connect_git(&cookie, store, "fixture-stream", Some(failed))
             .await
             .unwrap();
-        assert_eq!(git.get_config().max_frame_size, Some(GIT_FRAME_LIMIT));
-        assert_eq!(git.next().await.unwrap().unwrap().into_data(), b"git"[..]);
+        let Either::Left(socket) = &mut git.socket else {
+            panic!("expected fallback")
+        };
+        assert_eq!(socket.get_config().max_frame_size, Some(GIT_FRAME_LIMIT));
+        assert_eq!(
+            socket.next().await.unwrap().unwrap().into_data(),
+            b"git"[..]
+        );
+        drop(git);
+        if !tunneled {
+            let mut proxy = tokio::process::Command::new("sh");
+            let script = include_str!("ssh_setup/git-proxy.sh");
+            let (_, forward) = script.split_once("# Forward TLS").unwrap();
+            proxy.args(["-c", &format!("ip=127.0.0.1; port={port}; {forward}")]);
+            let mut git = client
+                .connect_git(&cookie, store, "fixture-stream", Some(proxy))
+                .await
+                .unwrap();
+            let Either::Right(socket) = &mut git.socket else {
+                panic!("expected SSH route")
+            };
+            assert_eq!(socket.get_config().max_frame_size, Some(GIT_FRAME_LIMIT));
+            assert_eq!(
+                socket.next().await.unwrap().unwrap().into_data(),
+                b"git"[..]
+            );
+        }
     }
 }
