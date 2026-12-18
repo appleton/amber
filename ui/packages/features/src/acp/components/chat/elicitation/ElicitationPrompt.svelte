@@ -139,8 +139,9 @@
          each question but the flex gap falls below it, so the matching padding
          goes on the same elements the rule does — otherwise the line hugs the
          question above it instead of sitting mid-gutter. -->
+    <!-- Extend the scroll area into the form padding for the 2px focus outline. -->
     <div
-      class="divide-psx-border flex min-h-0 flex-1 flex-col gap-3 divide-y overflow-y-auto overscroll-contain [&>*:not(:last-child)]:pb-3"
+      class="divide-psx-border -m-0.5 flex min-h-0 flex-1 scroll-p-0.5 flex-col gap-3 divide-y overflow-y-auto overscroll-contain p-0.5 [&>*:not(:last-child)]:pb-3"
     >
       {#each model.fieldGroups as group (group[0].name)}
         <!-- A group is one question: its options plus the free-text "Other"

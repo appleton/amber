@@ -379,6 +379,43 @@ describe("AcpChatPane", () => {
     expect(enqueued.compareDocumentPosition(changesSummary)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
+  it("shows questions above the desktop git bar and keeps the bar above the composer", async () => {
+    const previous = get(appState);
+    appState.set({
+      ...previous,
+      environment: { ...previous.environment, assistantHost: "desktop" },
+    });
+    const { component } = render(Harness, {
+      props: {
+        sessionRepo: makeSessionRepo({
+          plan: { entries: [{ content: "Pick a branch", priority: "medium", status: "pending" }] },
+        }),
+        conversationRepo: makeConversationRepo(),
+      },
+    });
+    const plan = await screen.findByRole("button", { name: "Dismiss todo list" });
+    const overlays = plan.closest("[data-conversation-overlays]");
+    expect(overlays).toContainElement(await screen.findByTestId("desktop-git-changes-summary"));
+    void component.elicitation.register({
+      elicitationId: "question",
+      mode: "form",
+      message: "Which branch?",
+      requestedSchema: { type: "object", properties: { branch: { type: "string" } } },
+    });
+
+    const answer = await screen.findByPlaceholderText("Type your answer...");
+    const bar = screen.getByTestId("desktop-git-changes-summary");
+    const composer = screen.getByTestId("prompt-interaction-container");
+    expect(overlays).not.toContainElement(answer);
+    expect(overlays).not.toContainElement(bar);
+    expect(answer.compareDocumentPosition(bar)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(bar.compareDocumentPosition(composer)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    component.elicitation.decline("question");
+    await tick();
+    expect(overlays).toContainElement(screen.getByTestId("desktop-git-changes-summary"));
+  });
+
   it("layers prompt menus above the desktop todo and review stack", async () => {
     const previous = get(appState);
     appState.set({

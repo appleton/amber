@@ -95,7 +95,7 @@
     () => true,
   );
   setACPConversationStatusContext(notificationRepo.publicAPI());
-  setElicitationContext();
+  export const elicitation = setElicitationContext();
   _setContextRepoContextForTests();
 </script>
 

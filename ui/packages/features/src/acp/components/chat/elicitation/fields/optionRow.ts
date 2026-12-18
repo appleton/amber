@@ -22,7 +22,7 @@
 export const optionRowClass = [
   "text-psx-foreground-primary flex w-full cursor-default select-none flex-col gap-0.5",
   "rounded-md border px-2.5 py-1.5 text-left transition-colors",
-  "outline-hidden focus-visible:outline-psx-focus focus-visible:outline-2",
+  "focus-visible:outline-psx-focus focus-visible:outline-2",
 ].join(" ");
 
 export const optionSelectedClass = "bg-psx-highlight-background border-psx-highlight-border";
