@@ -395,6 +395,33 @@ describe("DesktopPanel integration", () => {
     },
   );
 
+  it("keeps New conversation in Chats when the desktop has no projects", async () => {
+    let count = 0;
+    initializeHelperApi({
+      jsonrpcCall: vi
+        .fn()
+        .mockImplementation(async (method: string) =>
+          method === "camber/acpNav/createChat" ? { path: `/state/camber/chat-${++count}` } : {},
+        ),
+      jsonrpcNotify: vi.fn(),
+    });
+    const repositories = new TestRepositories();
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/" }),
+    });
+    await waitFor(() => expect(repositories.acpRepo.createSession).toHaveBeenCalledOnce());
+    await fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    await waitFor(() =>
+      expect(repositories.acpRepo.createSession).toHaveBeenLastCalledWith(
+        "/state/camber/chat-2",
+        "poolside",
+        expect.stringMatching(/^conversation:/),
+        { isChat: true },
+      ),
+    );
+  });
+
   it("offers agent setup without opening a draft when no agents are configured", async () => {
     const repositories = new TestRepositories();
     repositories.acpRepo.agents.agentServerNames = [];
