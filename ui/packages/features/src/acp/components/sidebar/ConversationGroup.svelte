@@ -14,25 +14,14 @@
 
   import SidebarEmptyState from "./SidebarEmptyState.svelte";
   import {
+    remoteConversationKey,
     remoteNeedsAttention,
     remoteRowState,
     type RemoteConversationTarget,
   } from "./remoteConversations";
 
-  interface Props {
+  interface RowOptions {
     remote?: RemoteConversationTarget;
-    showEmpty?: boolean;
-    rowExitAnimating?: boolean;
-    sessions: ACPConversationSummary[];
-    workspacePath: string;
-    searchQuery: string;
-    expanded: boolean;
-    visibleLimit: number;
-    indent?: boolean;
-    desktop?: boolean;
-    rowIconSlotSize?: number;
-    rowLeadingPaddingClass?: string;
-    onToggleExpanded: (workspacePath: string) => void;
     onArchiveSession?: (session: ACPConversationSummary, event: MouseEvent) => void | Promise<void>;
     onArchiveSessionNow?: (
       session: ACPConversationSummary,
@@ -47,9 +36,25 @@
     onToggleSubAgents?: (session: ACPConversationSummary) => void;
   }
 
+  interface Props extends RowOptions {
+    remoteRows?: WeakMap<ACPConversationSummary, RowOptions>;
+    showEmpty?: boolean;
+    rowExitAnimating?: boolean;
+    sessions: ACPConversationSummary[];
+    workspacePath: string;
+    searchQuery: string;
+    expanded: boolean;
+    visibleLimit: number;
+    indent?: boolean;
+    desktop?: boolean;
+    rowIconSlotSize?: number;
+    rowLeadingPaddingClass?: string;
+    onToggleExpanded: (workspacePath: string) => void;
+  }
+
   let {
     sessions,
-    remote,
+    remoteRows,
     showEmpty = false,
     rowExitAnimating = false,
     workspacePath,
@@ -61,30 +66,33 @@
     rowIconSlotSize,
     rowLeadingPaddingClass = "pl-2",
     onToggleExpanded,
-    onArchiveSession,
-    onArchiveSessionNow,
-    onSessionContextMenu,
-    sessionShortcutHint,
-    isSessionExiting,
-    descendantsFor,
-    isSubAgentsExpanded,
-    onToggleSubAgents,
+    ...defaultRows
   }: Props = $props();
 
   const sidebar = getAcpSidebarController();
 
-  // Past the limit, a parent still shows when a descendant is running, waiting,
-  // unread or open (same rule as the sidebar's ⌘1–9 ordering).
+  function rowsFor(session: ACPConversationSummary) {
+    return remoteRows?.get(session) ?? defaultRows;
+  }
+
+  function rowKey(session: ACPConversationSummary) {
+    const host = rowsFor(session).remote?.host;
+    return host
+      ? remoteConversationKey(host.id, session.id)
+      : `${sidebar.getSessionAgentServer(session)}:${session.id}`;
+  }
+
+  // Past the limit, a parent still shows when a descendant needs attention.
   let visibleSessions = $derived(
     expanded
       ? sessions
-      : sliceVisibleSessions(sessions, visibleLimit, (session) =>
-          remote
-            ? remoteNeedsAttention(session, visibleDescendants(session), remote.activeId)
-            : hasAttentionDescendant(visibleDescendants(session), (child) =>
-                sidebar.rowState(child),
-              ),
-        ),
+      : sliceVisibleSessions(sessions, visibleLimit, (session) => {
+          const { remote } = rowsFor(session);
+          const children = visibleDescendants(session);
+          return remote
+            ? remoteNeedsAttention(session, children, remote.activeId)
+            : hasAttentionDescendant(children, (child) => sidebar.rowState(child));
+        }),
   );
   // Hidden rows include the visible descendants of hidden parents.
   let hiddenSessionCount = $derived.by(() => {
@@ -98,6 +106,7 @@
   });
 
   function visibleDescendants(session: ACPConversationSummary): ACPConversationSummary[] {
+    const { descendantsFor, isSessionExiting } = rowsFor(session);
     return (descendantsFor?.(session) ?? []).filter((child) => isSessionExiting?.(child) !== true);
   }
 
@@ -109,7 +118,8 @@
   // connector past it. A "Show more" row below keeps them inside.
   let trailingParent = $derived.by(() => {
     const last = visibleSessions.at(-1);
-    if (!last || showMoreVisible || isSubAgentsExpanded?.(last) !== true) return undefined;
+    if (!last || showMoreVisible || rowsFor(last).isSubAgentsExpanded?.(last) !== true)
+      return undefined;
     return visibleDescendants(last).length > 0 ? last : undefined;
   });
 
@@ -121,9 +131,10 @@
   );
 
   function summarize(descendants: readonly ACPConversationSummary[]): DescendantSummary {
-    return summarizeDescendants(descendants, (child) =>
-      remote ? remoteRowState(child, remote.activeId) : sidebar.rowState(child),
-    );
+    return summarizeDescendants(descendants, (child) => {
+      const { remote } = rowsFor(child);
+      return remote ? remoteRowState(child, remote.activeId) : sidebar.rowState(child);
+    });
   }
 
   function desktopAgentIconSize(agentServer: string): number {
@@ -135,6 +146,14 @@
   session: ACPConversationSummary,
   options: { descendants?: DescendantSummary; collapsed?: boolean },
 )}
+  {@const {
+    remote,
+    sessionShortcutHint,
+    isSessionExiting,
+    onArchiveSession,
+    onArchiveSessionNow,
+    onSessionContextMenu,
+  } = rowsFor(session)}
   {@const row = remote
     ? {
         ...remoteRowState(session, remote.activeId),
@@ -164,6 +183,7 @@
     {desktop}
     isExiting={() => isSessionExiting?.(session) === true}
     host={remote?.host}
+    showHostIcon={!!remoteRows && !!remote}
     disabled={remote && !remote.host.online}
     onOpen={() => (remote ? remote.onOpen(session.id) : sidebar.openSession(session))}
     onArchive={remote && !remote.host.online
@@ -182,7 +202,7 @@
     class="desktop-conversation-connector before:border-psx-border relative pl-[14px] before:pointer-events-none before:absolute before:bottom-[14px] before:left-0 before:top-0 before:w-[10px] before:rounded-bl-[5px] before:border-b before:border-l before:content-['']"
     style={`margin-left: ${subAgentConnectorOffset}px`}
   >
-    {#each descendants as child (`${sidebar.getSessionAgentServer(child)}:${child.id}`)}
+    {#each descendants as child (rowKey(child))}
       {@render sessionRow(child, {})}
     {/each}
   </div>
@@ -194,7 +214,8 @@
       ? "desktop-conversation-connector before:border-psx-border relative ml-[11.5px] pl-[14px] before:pointer-events-none before:absolute before:bottom-[14px] before:left-0 before:top-0 before:w-[10px] before:rounded-bl-[5px] before:border-b before:border-l before:content-['']"
       : ""}
   >
-    {#each visibleSessions as session (`${remote ? session.agentServer : sidebar.getSessionAgentServer(session)}:${session.id}`)}
+    {#each visibleSessions as session (rowKey(session))}
+      {@const { isSubAgentsExpanded, onToggleSubAgents } = rowsFor(session)}
       {@const descendants = visibleDescendants(session)}
       {@const subAgentsExpanded = isSubAgentsExpanded?.(session) === true}
       {@const summary = descendants.length > 0 ? summarize(descendants) : undefined}

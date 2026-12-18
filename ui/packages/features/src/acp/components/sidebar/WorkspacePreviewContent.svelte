@@ -20,6 +20,7 @@
     kind: "project" | "worktree";
     host?: WorkspaceHost;
     cachedBranch?: string;
+    remoteGitStatus?: typeof camberGitStatus;
     pullRequest?: SidebarPullRequest;
     path: string;
     name: string;
@@ -27,7 +28,8 @@
     iconDataUrl?: string;
   }
 
-  let { kind, path, name, host, cachedBranch, pullRequest, iconDataUrl }: Props = $props();
+  let { kind, path, name, host, cachedBranch, remoteGitStatus, pullRequest, iconDataUrl }: Props =
+    $props();
 
   const github = getACPGithubRepo();
 
@@ -39,8 +41,9 @@
     const currentPath = path;
     let cancelled = false;
     git = null;
-    if (host) return;
-    camberGitStatus({ path: currentPath })
+    const getStatus = host ? host.online && remoteGitStatus : camberGitStatus;
+    if (!getStatus) return;
+    getStatus({ path: currentPath })
       .then((status) => {
         if (!cancelled) git = status;
       })
@@ -53,9 +56,11 @@
   });
 
   const branch = $derived.by(() => {
+    if (git && !git.isRepo) return;
     if (git?.isRepo) return git.detached ? "(detached)" : git.branch;
     return host ? cachedBranch : github.branchFor(path);
   });
+  const workspaceBranch = $derived(kind === "worktree" && branch);
   const additions = $derived(git?.isRepo ? (git.additions ?? 0) : 0);
   const deletions = $derived(git?.isRepo ? (git.deletions ?? 0) : 0);
   const displayPath = $derived(
@@ -64,24 +69,7 @@
   const clean = $derived(git?.isRepo === true && additions === 0 && deletions === 0);
 </script>
 
-{#if kind === "worktree" || host}
-  <div class="text-psx-foreground-primary flex min-w-0 items-center gap-2">
-    <HostAppIcon icon={host ? host.icon : "laptop"} color={host?.color} size={16} />
-    <span class="truncate"
-      >{host?.name ?? "This Mac"}{host && !host.online ? " (offline)" : ""}</span
-    >
-  </div>
-{/if}
-
-<div class="text-psx-foreground-primary flex min-w-0 items-center gap-2">
-  <span class="text-psx-foreground-secondary mr-1 inline-flex shrink-0" aria-hidden="true">
-    {#if kind === "project"}
-      <ProjectIcon dataUrl={iconDataUrl} />
-    {:else}
-      <Icon name="git-branch" size={14} />
-    {/if}
-  </span>
-  <span class="min-w-0 truncate">{name}</span>
+{#snippet diffStats()}
   {#if git?.isRepo}
     <span class="ml-auto flex shrink-0 items-center gap-1">
       <DiffLineCount count={additions} type="addition" size="xs" />
@@ -91,10 +79,37 @@
       {/if}
     </span>
   {/if}
+{/snippet}
+
+{#if kind === "worktree" || host}
+  <div class="text-psx-foreground-primary flex min-w-0 items-center gap-2">
+    <HostAppIcon icon={host ? host.icon : "laptop"} color={host?.color} size={16} />
+    <span class="truncate"
+      >{host?.name ?? "This Mac"}{host && !host.online ? " (offline)" : ""}</span
+    >
+    {#if kind === "worktree" && !clean}{@render diffStats()}{/if}
+  </div>
+{/if}
+
+<div class="text-psx-foreground-primary flex min-w-0 items-center gap-2">
+  <span class="text-psx-foreground-secondary mr-1 inline-flex shrink-0" aria-hidden="true">
+    {#if workspaceBranch}
+      <Icon name="git-branch" size={14} />
+    {:else}
+      <ProjectIcon dataUrl={iconDataUrl} />
+    {/if}
+  </span>
+  <span
+    class={["min-w-0", workspaceBranch ? "[overflow-wrap:anywhere]" : "truncate"]}
+    title={workspaceBranch || undefined}
+  >
+    {workspaceBranch || name}
+  </span>
+  {#if kind === "project"}{@render diffStats()}{/if}
 </div>
 
 <div class="-mt-1 flex min-w-0 flex-col text-[12px]/[16px]">
-  {#if branch}
+  {#if kind === "project" && branch}
     <span class="text-psx-foreground-secondary min-w-0 truncate font-mono" title={branch}>
       {branch}
     </span>

@@ -1,53 +1,51 @@
 <script lang="ts">
-  import { Badge } from "@camber/components/badge";
   import Icon from "@camber/components/icon";
   import { type ACPConversationSummary, type ACPNavProject } from "../../navTypes";
   import WorkspaceRow from "./WorkspaceRow.svelte";
-  import ConversationGroup from "./ConversationGroup.svelte";
-  import SidebarEmptyState from "./SidebarEmptyState.svelte";
   import RenamableLabel from "./RenamableLabel.svelte";
   import { getAcpSidebarController } from "./SidebarController.svelte";
   import { getACPGithubRepo } from "../../features/GithubRepository.svelte";
   import { withShortcut } from "../../../keybindings";
-  import { reorderable } from "@camber/dnd";
+  import WorkspaceList from "./WorkspaceList.svelte";
   import { suppressContextMenu } from "./contextMenuHelpers";
-  import ReorderDragPreview from "./ReorderDragPreview.svelte";
-  import { ReorderMotion } from "./ReorderMotion.svelte";
-  import ReorderMotionItem from "./ReorderMotionItem.svelte";
-  import { fly } from "svelte/transition";
   import type { Snippet } from "svelte";
   import type { Attachment } from "svelte/attachments";
-  import {
-    handleWorktreeOutroEnd,
-    handleWorktreeOutroStart,
-    worktreeExit,
-  } from "./rowExitAnimation.svelte";
   import ProjectIcon from "../ui/ProjectIcon.svelte";
 
-  import type { WorkspaceHost } from "../hosts/federatedProjects";
+  import type { SidebarWorkspace } from "./workspaceOrder";
+  import HostPicker from "../hosts/HostPicker.svelte";
+  import {
+    LOCAL_WORKSPACE_HOST,
+    type HostedWorkspace,
+    type RemoteWorkspaceCatalog,
+    type WorkspaceHost,
+  } from "../hosts/federatedProjects";
 
   interface Props {
     host?: WorkspaceHost;
-    remoteActive?: boolean;
+    activeWorkspaceKey?: string;
     canCreateRemoteWorktree?: boolean;
     project: ACPNavProject;
     projectSessions: ACPConversationSummary[];
-    worktrees: ACPNavProject[];
+    workspaces: SidebarWorkspace[];
     searchQuery: string;
     sessionVisibleLimit: number;
     projectContentVisible: boolean;
     projectCollapsed: boolean;
     projectSessionsExpanded: boolean;
-    canOpenWorkspace: boolean;
-    isCurrentWorkspace: (path: string) => boolean;
+    checkoutVisible?: boolean;
+    onToggleCheckout?: () => void;
     sessionsFor: (workspacePath: string) => ACPConversationSummary[];
     isSessionGroupExpanded: (workspacePath: string) => boolean;
     onToggleProjectCollapsed: (project: ACPNavProject) => void;
     onToggleSessionsExpanded: (workspacePath: string) => void;
     onNewConversation?: (path: string, event: MouseEvent) => void;
-    remoteWorkspaces?: Snippet;
+    isWorkspaceExiting?: (row: SidebarWorkspace) => boolean;
+    remoteWorkspace?: Snippet<[HostedWorkspace]>;
     nestedCheckout?: boolean;
-    onAddWorktree: (project: { path: string }) => void | Promise<void>;
+    worktreeHosts?: readonly RemoteWorkspaceCatalog[];
+    onAddHost?: () => void;
+    onAddWorktree: (project: ACPNavProject, hostId: string) => void | Promise<void>;
     onOpenWorkspace: (path: string) => void | Promise<void>;
     onRemoveWorktree: (path: string) => void | Promise<void>;
     onArchiveSession: (session: ACPConversationSummary, event: MouseEvent) => void | Promise<void>;
@@ -66,31 +64,39 @@
     descendantsFor?: (session: ACPConversationSummary) => readonly ACPConversationSummary[];
     isSubAgentsExpanded?: (session: ACPConversationSummary) => boolean;
     onToggleSubAgents?: (session: ACPConversationSummary) => void;
-    onReorderWorktrees: (parentPath: string, from: number, to: number) => void | Promise<void>;
+    onReorderWorktrees: (
+      rows: SidebarWorkspace[],
+      from: number,
+      to: number,
+    ) => void | Promise<void>;
     onWorktreeDragActiveChange: (active: boolean) => void;
   }
 
   let {
     project,
     host,
-    remoteActive,
+    activeWorkspaceKey,
     canCreateRemoteWorktree,
     projectSessions,
-    worktrees,
+    workspaces,
     searchQuery,
     sessionVisibleLimit,
     projectContentVisible,
     projectCollapsed,
     projectSessionsExpanded,
-    canOpenWorkspace,
-    isCurrentWorkspace,
+    checkoutVisible = true,
+    onToggleCheckout,
+
     sessionsFor,
     isSessionGroupExpanded,
     onToggleProjectCollapsed,
     onToggleSessionsExpanded,
     onNewConversation = (path, event) => void sidebar.newConversation(path, event),
-    remoteWorkspaces,
+    remoteWorkspace,
+    isWorkspaceExiting,
     nestedCheckout = false,
+    worktreeHosts,
+    onAddHost,
     onAddWorktree,
     onOpenWorkspace,
     onRemoveWorktree,
@@ -111,26 +117,6 @@
 
   const sidebar = getAcpSidebarController();
   const github = getACPGithubRepo();
-  const worktreeReorderMotion = new ReorderMotion(
-    () => worktrees,
-    (worktree) => worktree.path,
-    28,
-  );
-
-  let showEmptyProjectConversations = $derived(
-    searchQuery.trim() === "" &&
-      projectContentVisible &&
-      !remoteWorkspaces &&
-      projectSessions.length === 0 &&
-      worktrees.length === 0,
-  );
-  let hasProjectContent = $derived(
-    !!remoteWorkspaces ||
-      projectSessions.length !== 0 ||
-      worktrees.length !== 0 ||
-      showEmptyProjectConversations,
-  );
-
   let projectName = $derived(project.nickname || project.name);
 
   // Worktrees only make sense in a git repo. Undefined (status not loaded
@@ -138,28 +124,29 @@
   let projectIsGitRepo = $derived(
     host ? host.online && canCreateRemoteWorktree : github.isRepoFor(project.path) !== false,
   );
-
-  // A collapsed row's nested sub-agent counts: the open chat lives under it.
-  function isSessionOrNestedSelected(session: ACPConversationSummary): boolean {
-    return (
-      sidebar.rowState(session).selected ||
-      (descendantsFor?.(session) ?? []).some((child) => sidebar.rowState(child).selected)
-    );
-  }
-
-  // the project owning the open chat directly (not through a worktree)
-  let ownsActiveChat = $derived(
-    host ? remoteActive : projectSessions.some(isSessionOrNestedSelected),
-  );
-  // the project owning the open chat, directly or through one of its worktrees
-  let containsActiveChat = $derived(
-    ownsActiveChat ||
-      worktrees.some((worktree) => sessionsFor(worktree.path).some(isSessionOrNestedSelected)),
+  let creatingWorktree = $state(false);
+  const worktreeButtonClass =
+    "text-psx-icon outline-hidden focus-visible:outline-psx-focus hover:bg-psx-menu-hover-background hidden size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-50 group-focus-within/project:flex group-hover/project:flex aria-expanded:flex";
+  const worktreeLabel = $derived(`Add workspace for ${projectName}`);
+  const worktreeTitle = $derived(
+    projectIsGitRepo
+      ? withShortcut("New workspace", "newWorktree")
+      : "Workspaces require a git repository",
   );
 
-  function handleWorktreeReorder(from: number, to: number) {
-    return onReorderWorktrees(project.path, from, to);
+  async function addWorktree(hostId: string) {
+    if (creatingWorktree || !projectIsGitRepo) return;
+    creatingWorktree = true;
+    try {
+      await onAddWorktree(project, hostId);
+    } finally {
+      creatingWorktree = false;
+    }
   }
+
+  const containsActiveWorkspace = $derived(
+    workspaces.some((row) => row.key === activeWorkspaceKey),
+  );
 
   function workspacePreviewKey(kind: "project" | "worktree", path: string): string {
     return host ? JSON.stringify([kind, host.id, path]) : `${kind}:${path}`;
@@ -210,7 +197,7 @@
       <span
         class={[
           "inline-flex size-4 shrink-0 items-center justify-center transition-colors duration-200",
-          containsActiveChat ? "text-(--psx-brand)" : "text-psx-foreground-secondary",
+          containsActiveWorkspace ? "text-(--psx-brand)" : "text-psx-foreground-secondary",
         ]}
         aria-hidden="true"
       >
@@ -267,17 +254,6 @@
         </span>
       </button>
 
-      {#if ownsActiveChat || (containsActiveChat && !projectContentVisible)}
-        <Badge
-          intent="emphasis"
-          radius="full"
-          size="xs"
-          class="ml-4 mr-1 shrink-0 px-1.5 pb-0.5 text-xs group-focus-within/project:hidden group-hover/project:hidden"
-        >
-          Open
-        </Badge>
-      {/if}
-
       <button
         type="button"
         class={[
@@ -293,22 +269,29 @@
         <Icon name="new" size={14} />
       </button>
 
-      <button
-        type="button"
-        class={[
-          "text-psx-icon outline-hidden focus-visible:outline-psx-focus size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-50",
-          "hover:bg-psx-menu-hover-background hidden group-focus-within/project:flex group-hover/project:flex",
-        ]}
-        aria-label={`Add worktree for ${projectName}`}
-        title={projectIsGitRepo
-          ? withShortcut("New worktree", "newWorktree")
-          : "Worktrees require a git repository"}
-        disabled={!projectIsGitRepo}
-        onclick={() => onAddWorktree(project)}
-        oncontextmenu={suppressContextMenu}
-      >
-        <Icon name="git-branch" size={14} />
-      </button>
+      {#if worktreeHosts?.length && onAddHost}
+        <HostPicker
+          catalogs={worktreeHosts}
+          value={LOCAL_WORKSPACE_HOST}
+          label={worktreeLabel}
+          actionButton={{ icon: "git-branch", class: worktreeButtonClass, title: worktreeTitle }}
+          disabled={!projectIsGitRepo || creatingWorktree}
+          {onAddHost}
+          onchange={addWorktree}
+        />
+      {:else}
+        <button
+          type="button"
+          class={worktreeButtonClass}
+          aria-label={worktreeLabel}
+          title={worktreeTitle}
+          disabled={!projectIsGitRepo || creatingWorktree}
+          onclick={() => addWorktree(host?.id ?? LOCAL_WORKSPACE_HOST)}
+          oncontextmenu={suppressContextMenu}
+        >
+          <Icon name="git-branch" size={14} />
+        </button>
+      {/if}
 
       <button
         type="button"
@@ -333,138 +316,52 @@
     aria-hidden={!projectContentVisible}
   >
     <div class="min-h-0 overflow-hidden">
-      <div class={hasProjectContent ? "pb-1 pl-1 pt-0.5" : ""}>
-        {#if showEmptyProjectConversations}
-          <SidebarEmptyState {rowExitAnimating}>
-            <div
-              class="text-psx-foreground-tertiary flex min-w-0 select-none items-center rounded-[6px] py-1.5 pl-8 pr-2 text-[13px]/[16px]"
-            >
-              No conversations
-            </div>
-          </SidebarEmptyState>
-        {/if}
-
-        <div
-          class={projectSessions.length !== 0 || worktrees.length !== 0
-            ? "ml-[11.5px] pl-[14px]"
-            : ""}
-        >
-          {#if projectSessions.length !== 0}
-            <div
-              class={[
-                "desktop-conversation-connector before:border-psx-border relative before:pointer-events-none before:absolute before:-left-[14px] before:top-0 before:content-['']",
-                worktrees.length !== 0 || remoteWorkspaces
-                  ? "before:bottom-0 before:border-l"
-                  : "before:bottom-[14px] before:w-[10px] before:rounded-bl-[5px] before:border-b before:border-l",
-                worktrees.length !== 0 &&
-                searchQuery.trim() === "" &&
-                projectSessions.length > sessionVisibleLimit
-                  ? "pb-1"
-                  : "",
-              ]}
-            >
-              <ConversationGroup
-                sessions={projectSessions}
-                workspacePath={project.path}
-                {searchQuery}
-                expanded={projectSessionsExpanded}
-                visibleLimit={sessionVisibleLimit}
-                rowIconSlotSize={16}
-                rowLeadingPaddingClass="pl-1"
-                desktop
-                onToggleExpanded={onToggleSessionsExpanded}
-                {onArchiveSession}
-                {onArchiveSessionNow}
-                {onSessionContextMenu}
-                {isSessionExiting}
-                {sessionShortcutHint}
-                {descendantsFor}
-                {isSubAgentsExpanded}
-                {onToggleSubAgents}
-              />
-            </div>
+      <WorkspaceList
+        isExiting={isWorkspaceExiting}
+        {workspaces}
+        {onReorderWorktrees}
+        {onWorktreeDragActiveChange}
+      >
+        {#snippet children(row)}
+          {@const worktree = row.project}
+          {@const main = !worktree.isWorktree}
+          {#if row.remote}
+            {@render remoteWorkspace?.(row.remote)}
+          {:else}
+            {@const worktreeSessions = main ? projectSessions : sessionsFor(worktree.path)}
+            <WorkspaceRow
+              {worktree}
+              visible={main
+                ? projectContentVisible && checkoutVisible
+                : searchQuery.trim() !== "" || !worktree.collapsed}
+              active={row.key === activeWorkspaceKey}
+              onToggle={() => (main ? onToggleCheckout?.() : onToggleProjectCollapsed(worktree))}
+              onOpenWorkspace={() => onOpenWorkspace(worktree.path)}
+              onNewConversation={(event) => onNewConversation(worktree.path, event)}
+              onRemoveWorktree={() => onRemoveWorktree(worktree.path)}
+              oncontextmenu={(event) => onWorktreeContextMenu(worktree, event)}
+              {rowExitAnimating}
+              conversations={{
+                sessions: worktreeSessions,
+                searchQuery,
+                expanded: main
+                  ? projectSessionsExpanded
+                  : searchQuery.trim() !== "" || isSessionGroupExpanded(worktree.path),
+                visibleLimit: sessionVisibleLimit,
+                onToggleExpanded: onToggleSessionsExpanded,
+                onArchiveSession,
+                onArchiveSessionNow,
+                onSessionContextMenu,
+                isSessionExiting,
+                sessionShortcutHint,
+                descendantsFor,
+                isSubAgentsExpanded,
+                onToggleSubAgents,
+              }}
+            />
           {/if}
-
-          <div
-            use:reorderable={{
-              handleSelector: "[data-reorderable-handle]",
-              onReorder: handleWorktreeReorder,
-              onDragStart: (index) => {
-                worktreeReorderMotion.handleDragStart(index);
-                onWorktreeDragActiveChange(true);
-              },
-              onDragMove: (detail) => worktreeReorderMotion.handleDragMove(detail),
-              onDragEnd: () => {
-                worktreeReorderMotion.handleDragEnd();
-                onWorktreeDragActiveChange(false);
-              },
-              onTargetChange: (target) => worktreeReorderMotion.handleTargetChange(target),
-            }}
-          >
-            {#each worktrees as worktree, worktreeIndex (worktree.path)}
-              {@const worktreeCurrent = isCurrentWorkspace(worktree.path)}
-              {@const worktreeSessions = sessionsFor(worktree.path)}
-              <div
-                data-reorderable-item
-                out:fly={worktreeExit(true)}
-                onoutrostart={handleWorktreeOutroStart}
-                onoutroend={handleWorktreeOutroEnd}
-                class={[
-                  "desktop-conversation-connector before:border-psx-border relative before:pointer-events-none before:absolute before:-left-[14px] before:top-0 before:content-['']",
-                  worktreeIndex === worktrees.length - 1 && !remoteWorkspaces
-                    ? "before:h-[14px] before:w-[10px] before:rounded-bl-[5px] before:border-b before:border-l"
-                    : "before:bottom-0 before:border-l",
-                ]}
-              >
-                <ReorderMotionItem
-                  active={worktreeReorderMotion.active}
-                  source={worktreeReorderMotion.isSource(worktree)}
-                  style={worktreeReorderMotion.contentStyle(worktree)}
-                >
-                  <WorkspaceRow
-                    {worktree}
-                    visible={searchQuery.trim() !== "" || !worktree.collapsed}
-                    active={worktreeSessions.some(isSessionOrNestedSelected)}
-                    onToggle={() => onToggleProjectCollapsed(worktree)}
-                    onOpenWorkspace={!worktreeCurrent && canOpenWorkspace
-                      ? () => onOpenWorkspace(worktree.path)
-                      : undefined}
-                    onNewConversation={(event) => onNewConversation(worktree.path, event)}
-                    onRemoveWorktree={() => onRemoveWorktree(worktree.path)}
-                    oncontextmenu={(event) => onWorktreeContextMenu(worktree, event)}
-                    {rowExitAnimating}
-                    conversations={{
-                      sessions: worktreeSessions,
-                      searchQuery,
-                      expanded: searchQuery.trim() !== "" || isSessionGroupExpanded(worktree.path),
-                      visibleLimit: sessionVisibleLimit,
-                      onToggleExpanded: onToggleSessionsExpanded,
-                      onArchiveSession,
-                      onArchiveSessionNow,
-                      onSessionContextMenu,
-                      isSessionExiting,
-                      sessionShortcutHint,
-                      descendantsFor,
-                      isSubAgentsExpanded,
-                      onToggleSubAgents,
-                    }}
-                  />
-                </ReorderMotionItem>
-              </div>
-            {/each}
-          </div>
-        </div>
-
-        {@render remoteWorkspaces?.()}
-
-        {#if worktreeReorderMotion.preview}
-          {@const preview = worktreeReorderMotion.preview}
-          <ReorderDragPreview style={worktreeReorderMotion.previewStyle()}>
-            <Icon name="git-branch" size={13} class="text-psx-foreground-secondary shrink-0" />
-            <span class="min-w-0 truncate">{preview.item.nickname || preview.item.name}</span>
-          </ReorderDragPreview>
-        {/if}
-      </div>
+        {/snippet}
+      </WorkspaceList>
     </div>
   </div>
 </section>

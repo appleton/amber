@@ -1,4 +1,6 @@
+import type { camberGitStatus } from "@camber/helperapi";
 import { createContext } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
 import { DEFAULT_AGENT_SERVER } from "../../agentServers";
 import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
 import { getACPConversationRepo } from "../../features/ConversationRepository.svelte";
@@ -71,6 +73,7 @@ export interface SidebarWorkspacePreviewTarget extends ConversationPreviewAnchor
   name: string;
   host?: WorkspaceHost;
   branch?: string;
+  remoteGitStatus?: typeof camberGitStatus;
   pullRequest?: SidebarPullRequest;
   iconDataUrl?: string;
   desktop: boolean;
@@ -121,6 +124,19 @@ export class AcpSidebarController {
   // whose history load resolves after the user has already switched elsewhere
   // cannot steal the active conversation back.
   private openSessionGeneration = 0;
+
+  // Main checkouts share a project record. Keep their display names independent
+  // of the project nickname, scoped to the same host/path pair as the layout.
+  private checkoutNames = new SvelteMap<string, string>();
+  checkoutName(path: string, hostId = "local") {
+    const key = "amber:checkout:" + JSON.stringify([hostId, path]);
+    return this.checkoutNames.get(key) || localStorage.getItem(key) || "Main checkout";
+  }
+  renameCheckout(path: string, name: string, hostId = "local") {
+    const key = "amber:checkout:" + JSON.stringify([hostId, path]);
+    localStorage.setItem(key, name);
+    this.checkoutNames.set(key, name);
+  }
   // Inline rename: the row matching renameTarget swaps its label for a
   // RenamableLabel input. The submit callback is captured at beginRename time
   // so row components stay ignorant of the mutation behind each kind.

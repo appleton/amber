@@ -815,7 +815,6 @@
             desktop.view === "chat" ||
             desktop.view === "project-settings" ||
             desktop.isBlockingSessionLoading}
-          currentWorkspaceFolders={desktop.currentACPWorkspaceFolders}
           onCollapsedChange={desktop.setSidebarCollapsed}
           onResizeStart={desktop.startDesktopSidebarResize}
           onWidthChange={desktop.setDesktopSidebarWidth}

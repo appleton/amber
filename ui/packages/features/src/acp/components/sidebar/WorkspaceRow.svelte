@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { ComponentProps } from "svelte";
-  import { Badge } from "@camber/components/badge";
   import Icon from "@camber/components/icon";
   import { Spinner } from "@camber/components/spinner";
   import { worktreeBlocksUI, worktreeBusyLabel, type ACPNavProject } from "../../navTypes";
@@ -30,7 +29,7 @@
       "workspacePath" | "desktop" | "indent" | "showEmpty" | "rowExitAnimating"
     >;
     onToggle: () => void;
-    onOpenWorkspace?: () => void;
+    onOpenWorkspace: () => void;
     onNewConversation: (event: MouseEvent) => void;
     onRemoveWorktree: () => void;
     oncontextmenu: (event: MouseEvent) => void;
@@ -49,8 +48,12 @@
     onRemoveWorktree,
     oncontextmenu,
   }: Props = $props();
-  const worktreeName = $derived(worktree.nickname || worktree.name);
-  const hasWorktreeSessions = $derived(conversations.sessions.length > 0);
+  const sidebar = getAcpSidebarController();
+  const worktreeName = $derived(
+    worktree.isWorktree
+      ? worktree.nickname || worktree.name
+      : sidebar.checkoutName(worktree.path, host?.id),
+  );
   const offline = $derived(!!host && !host.online);
   const github = getACPGithubRepo();
   const githubStatus = $derived(
@@ -59,7 +62,7 @@
   const githubDot = $derived(
     githubDotColorClass(githubStatusCategory(githubStatus?.status, github.colorMode)),
   );
-  const sidebar = getAcpSidebarController();
+
   const key = $derived(
     host ? JSON.stringify(["worktree", host.id, worktree.path]) : `worktree:${worktree.path}`,
   );
@@ -114,7 +117,8 @@
 <div class:opacity-50={offline}>
   <div
     class={[
-      "group/wthead flex items-center gap-0.5 px-1",
+      "desktop-sidebar-workspace group/wthead hover:bg-psx-menu-hover-background relative flex items-center gap-0.5 rounded-[6px] px-1",
+      active && "desktop-sidebar-row-selected",
       worktree.deleteRequested && "opacity-60",
     ]}
     role="presentation"
@@ -133,6 +137,9 @@
           path: worktree.path,
           name: worktreeName,
           branch: githubStatus?.branch,
+          remoteGitStatus: host?.online
+            ? model?.runtimes.get(host.id)?.host.api.camberGitStatus
+            : undefined,
           pullRequest,
           host,
           desktop: true,
@@ -167,20 +174,19 @@
         />
       </div>
     {:else}
+      <!-- Stretch the hit area over the heading. The later positioned controls
+           stay above it so disclosure and actions remain independent. -->
       <button
         type="button"
-        data-reorderable-handle={!host || undefined}
+        data-reorderable-handle
+        aria-current={active ? "true" : undefined}
         class={[
-          "outline-hidden focus-visible:outline-psx-focus flex min-w-0 select-none items-center gap-2 rounded-[6px] px-0 py-1.5 text-left focus-visible:outline-2 disabled:cursor-not-allowed",
-          !host ? "cursor-grab active:cursor-grabbing" : "cursor-default",
-          worktreeBlocked
-            ? "text-psx-foreground-secondary"
-            : !onOpenWorkspace
-              ? "text-psx-foreground-primary"
-              : "text-psx-foreground-secondary hover:text-psx-foreground-primary",
+          "outline-hidden focus-visible:outline-psx-focus flex min-w-0 select-none items-center gap-2 rounded-[6px] px-0 py-1.5 text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-2 disabled:cursor-not-allowed",
+          offline || worktreeBlocked ? "cursor-default" : "cursor-grab active:cursor-grabbing",
+          worktreeBlocked ? "text-psx-foreground-secondary" : "text-psx-foreground-primary",
         ]}
-        disabled={worktreeBlocked}
-        onclick={onOpenWorkspace ?? (hasWorktreeSessions ? onToggle : undefined)}
+        disabled={offline || worktreeBlocked}
+        onclick={onOpenWorkspace}
         title={worktreeBusyTooltip}
       >
         <span
@@ -215,27 +221,25 @@
           </span>
         </span>
       </button>
-      {#if hasWorktreeSessions}
-        <button
-          type="button"
-          class="text-psx-foreground-tertiary outline-hidden hover:text-psx-foreground-primary focus-visible:outline-psx-focus flex size-4 shrink-0 items-center justify-center rounded-[4px] focus-visible:outline-2"
-          aria-label={visible ? `Collapse ${worktreeName}` : `Expand ${worktreeName}`}
-          aria-expanded={visible}
-          onclick={onToggle}
+      <button
+        type="button"
+        class="text-psx-foreground-tertiary outline-hidden hover:text-psx-foreground-primary focus-visible:outline-psx-focus relative flex w-4 shrink-0 items-center justify-center self-stretch rounded-[4px] focus-visible:outline-2"
+        aria-label={visible ? `Collapse ${worktreeName}` : `Expand ${worktreeName}`}
+        aria-expanded={visible}
+        onclick={onToggle}
+      >
+        <span
+          class={["inline-flex transition-transform", visible ? "" : "-rotate-90"]}
+          aria-hidden="true"
         >
-          <span
-            class={["inline-flex transition-transform", visible ? "" : "-rotate-90"]}
-            aria-hidden="true"
-          >
-            <Icon name="chevron" size={12} />
-          </span>
-        </button>
-      {/if}
+          <Icon name="chevron" size={12} />
+        </span>
+      </button>
       <div class="min-w-0 flex-1"></div>
 
       <button
         type="button"
-        class="text-psx-icon outline-hidden hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus hidden size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-50 group-hover/wthead:flex"
+        class="text-psx-icon outline-hidden hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus relative hidden size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-50 group-hover/wthead:flex"
         aria-label={`New conversation in ${worktreeName}${host ? " on " + host.name : ""}`}
         title="New Conversation"
         disabled={offline || (!host && sidebar.isLoading) || worktreeBlocked}
@@ -249,11 +253,11 @@
         <button
           type="button"
           class={[
-            "text-psx-icon outline-hidden hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:opacity-50",
+            "text-psx-icon outline-hidden hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus relative size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:opacity-50",
             worktree.deleteRequested ? "flex" : "hidden group-hover/wthead:flex",
           ]}
-          aria-label={`Delete worktree ${worktreeName}`}
-          title="Delete worktree"
+          aria-label={`Delete workspace ${worktreeName}`}
+          title="Delete workspace"
           disabled={!canDelete}
           onclick={() => onRemoveWorktree()}
           oncontextmenu={suppressContextMenu}
@@ -264,16 +268,6 @@
             <Icon name="trash" size={14} />
           {/if}
         </button>
-      {/if}
-      {#if active}
-        <Badge
-          intent="emphasis"
-          radius="full"
-          size="xs"
-          class="ml-4 mr-1 shrink-0 px-1.5 pb-0.5 text-xs group-focus-within/wthead:hidden group-hover/wthead:hidden"
-        >
-          Open
-        </Badge>
       {/if}
     {/if}
   </div>
@@ -290,7 +284,8 @@
       <ConversationGroup
         {...conversations}
         {rowExitAnimating}
-        showEmpty={conversations.searchQuery.trim() === "" &&
+        showEmpty={visible &&
+          conversations.searchQuery.trim() === "" &&
           !worktreeBusy &&
           !worktree.deleteRequested}
         workspacePath={worktree.path}

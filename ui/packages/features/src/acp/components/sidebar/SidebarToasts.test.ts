@@ -70,11 +70,11 @@ describe("SidebarToasts", () => {
     );
     sidebarToasts.addProgressToast(
       "worktree:keyboard-test",
-      "Deleting worktree...",
+      "Deleting workspace...",
       { kind: "countdown", durationMs: 3000 },
       { label: "Cancel", onClick: cancelWorktreeDelete },
     );
-    expect(await screen.findByText("Deleting worktree...")).toBeInTheDocument();
+    expect(await screen.findByText("Deleting workspace...")).toBeInTheDocument();
 
     const undoWorktreeDelete = new KeyboardEvent("keydown", {
       key: "z",
@@ -139,15 +139,15 @@ describe("SidebarToasts", () => {
 
     sidebarToasts.addProgressToast(
       "worktree:test",
-      "Deleting worktree...",
+      "Deleting workspace...",
       { kind: "countdown", durationMs: 3000 },
       { label: "Cancel", onClick: onCancel },
     );
     expect(
-      await screen.findByRole("button", { name: "Cancel deleting worktree..." }),
+      await screen.findByRole("button", { name: "Cancel deleting workspace..." }),
     ).toBeInTheDocument();
     const progress = screen.getByRole("progressbar", {
-      name: "Deleting worktree... progress",
+      name: "Deleting workspace... progress",
     });
     const fill = progress.firstElementChild;
     expect(fill).toHaveClass("sidebar-toast-progress-countdown");

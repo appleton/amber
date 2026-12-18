@@ -3,6 +3,8 @@
   import Kbd from "@camber/components/kbd";
   import { formatRelativeTimeWithoutAgo } from "../../shared/time";
   import type { ACPConversationSummary } from "../../navTypes";
+  import type { WorkspaceHost } from "../hosts/federatedProjects";
+  import HostAppIcon from "../hosts/HostAppIcon.svelte";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
   import StreamingSequenceLoader from "../ui/StreamingSequenceLoader.svelte";
   import RenamableLabel from "./RenamableLabel.svelte";
@@ -18,7 +20,8 @@
     iconSlotSize?: number;
     leadingPaddingClass?: string;
     desktop?: boolean;
-    hostId?: string;
+    host?: WorkspaceHost;
+    showHostIcon?: boolean;
     disabled?: boolean;
     working?: boolean;
     waitingForUser?: boolean;
@@ -41,7 +44,8 @@
     iconSlotSize = iconSize,
     leadingPaddingClass = "pl-2",
     desktop = false,
-    hostId,
+    host,
+    showHostIcon = false,
     disabled = false,
     working = false,
     waitingForUser = false,
@@ -54,7 +58,7 @@
   }: Props = $props();
 
   const sidebar = getAcpSidebarController();
-  const renaming = $derived(sidebar.isRenamingConversation(session.id, hostId));
+  const renaming = $derived(sidebar.isRenamingConversation(session.id, host?.id));
   const title = $derived(session.title || "Untitled Conversation");
   // A draft (not-yet-started) conversation has no session id yet.
   const isDraft = $derived(session.sessionId === null);
@@ -92,6 +96,11 @@
       <RegistryAgentIcon {iconUrl} size={iconSize} class={iconClass} />
     </span>
   {/snippet}
+  {#if showHostIcon && host}
+    <span class="mr-1.5 inline-flex shrink-0" title={host.name}>
+      <HostAppIcon icon={host?.icon} color={host?.color} size={13} />
+    </span>
+  {/if}
   {#if renaming}
     <!-- py compensates for the input's border box so the row keeps its height. -->
     <div class="flex min-w-0 flex-1 items-center gap-2 py-[5px] text-left">
@@ -111,7 +120,11 @@
       type="button"
       data-testid="acp-conversation-row"
       class="outline-hidden focus-visible:outline-psx-focus flex min-w-0 flex-1 select-none items-center gap-2 rounded-[6px] py-1.5 text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-2"
-      aria-label={hostId ? title : `${title} - ${agentName}`}
+      aria-label={host
+        ? showHostIcon
+          ? `${title} on ${host.name}`
+          : title
+        : `${title} - ${agentName}`}
       {disabled}
       onclick={() => onOpen()}
       onauxclick={(event) => {

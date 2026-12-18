@@ -137,7 +137,7 @@
     aria-label={target.kind === "project"
       ? "Project details"
       : target.kind === "worktree"
-        ? "Worktree details"
+        ? "Workspace details"
         : "Conversation details"}
     onpointerenter={() => sidebar.enterConversationPreview()}
     onpointerleave={() => sidebar.leaveOpenConversationPreview()}
@@ -156,6 +156,7 @@
         kind={workspaceTarget.kind}
         host={workspaceTarget.host}
         cachedBranch={workspaceTarget.branch}
+        remoteGitStatus={workspaceTarget.remoteGitStatus}
         pullRequest={workspaceTarget.pullRequest}
         path={workspaceTarget.path}
         name={workspaceTarget.name}

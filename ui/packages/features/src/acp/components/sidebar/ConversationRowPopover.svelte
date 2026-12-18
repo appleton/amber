@@ -29,6 +29,7 @@
     shortcutHint?: string;
     desktop?: boolean;
     host?: WorkspaceHost;
+    showHostIcon?: boolean;
     disabled?: boolean;
     // Read when the row leaves the list, so the exit animation is reserved for
     // rows the user archived rather than rows a search or collapse filtered out.
@@ -55,6 +56,7 @@
     shortcutHint,
     desktop = false,
     host,
+    showHostIcon = false,
     disabled = false,
     isExiting,
     onOpen,
@@ -146,8 +148,7 @@
   onpointerdown={() => reviewKey && sidebar.cancelConversationPreviewOpen(reviewKey)}
   class={[
     "outline-hidden hover:bg-psx-menu-hover-background group relative flex w-full min-w-0 items-center rounded-[6px]",
-    // Source-list selection, styled in the desktop stylesheet off this class
-    // rather than here: the fill and its ring are desktop-only — see app.css.
+    showHostIcon && disabled && "opacity-50",
     selected && desktop ? "desktop-sidebar-row-selected" : "",
     "text-psx-foreground-primary",
   ]}
@@ -155,7 +156,8 @@
   <ConversationRow
     {session}
     {agentName}
-    hostId={host?.id}
+    {host}
+    {showHostIcon}
     {disabled}
     {iconUrl}
     {iconClass}

@@ -39,14 +39,16 @@ describe("WorkspacePreviewContent", () => {
     github.branchFor.mockReturnValue("");
   });
 
-  it("shows the worktree name, branch and diff stats", async () => {
+  it("labels the worktree with its checked-out branch and keeps diff stats on the host row", async () => {
     helperapi.camberGitStatus.mockResolvedValue(gitStatus({ additions: 12, deletions: 3 }));
 
     render(WorkspacePreviewContent, { props: { kind: "worktree", path, name: "sidebar" } });
 
-    expect(screen.getByText("sidebar")).toBeInTheDocument();
     expect(screen.getByTitle(path)).toBeInTheDocument();
-    expect(await screen.findByText("aa/sidebar")).toBeInTheDocument();
+    const branch = await screen.findByText("aa/sidebar");
+    expect(branch).toHaveAttribute("title", "aa/sidebar");
+    expect(screen.getByText("This Mac").parentElement).toHaveTextContent("12 additions");
+    expect(screen.queryByText("sidebar")).not.toBeInTheDocument();
     expect(await screen.findByText("additions", { exact: false })).toBeInTheDocument();
     expect(screen.getByText("deletions", { exact: false })).toBeInTheDocument();
     expect(helperapi.camberGitStatus).toHaveBeenCalledWith({ path });
@@ -64,11 +66,39 @@ describe("WorkspacePreviewContent", () => {
       props: { kind: "worktree", path, name: "sidebar", host, cachedBranch: "build/sidebar" },
     });
     expect(screen.getByText("build/sidebar")).toBeVisible();
+    expect(screen.queryByText("sidebar")).not.toBeInTheDocument();
     const hostRow = screen.getByText("Build Mac").parentElement!;
     expect(hostRow.querySelector('[data-icon="cloud"]')).toHaveStyle("--host-color: #8844cc");
     expect(screen.getByTitle(path)).toBeVisible();
     expect(helperapi.camberGitStatus).not.toHaveBeenCalled();
     expect(github.branchFor).not.toHaveBeenCalled();
+  });
+
+  it("refreshes a main checkout branch on the destination host", async () => {
+    const remoteGitStatus = vi.fn().mockResolvedValue(gitStatus({ branch: "feature/new" }));
+    const host = { id: "build", name: "Build Mac", online: true };
+    render(WorkspacePreviewContent, {
+      props: {
+        kind: "worktree",
+        path,
+        name: "Main checkout",
+        host,
+        cachedBranch: "main",
+        remoteGitStatus,
+      },
+    });
+    expect(await screen.findByText("feature/new")).toBeVisible();
+    expect(screen.queryByText("main")).toBeNull();
+    expect(screen.queryByText("Main checkout")).toBeNull();
+    expect(remoteGitStatus).toHaveBeenCalledWith({ path });
+    expect(helperapi.camberGitStatus).not.toHaveBeenCalled();
+  });
+
+  it("labels detached HEAD without showing a stale branch", async () => {
+    helperapi.camberGitStatus.mockResolvedValue(gitStatus({ detached: true }));
+    render(WorkspacePreviewContent, { props: { kind: "worktree", path, name: "sidebar" } });
+    expect(await screen.findByText("(detached)")).toBeVisible();
+    expect(screen.queryByText("aa/sidebar")).toBeNull();
   });
 
   it("marks an offline host next to its name in the workspace preview", () => {
@@ -113,12 +143,14 @@ describe("WorkspacePreviewContent", () => {
     expect(screen.queryByText("PR #12")).toBeNull();
   });
 
-  it("says there are no changes for a clean worktree", async () => {
+  it("omits the diff summary for a clean worktree", async () => {
     helperapi.camberGitStatus.mockResolvedValue(gitStatus());
 
     render(WorkspacePreviewContent, { props: { kind: "worktree", path, name: "sidebar" } });
 
-    expect(await screen.findByText("No changes")).toBeInTheDocument();
+    expect(await screen.findByText("aa/sidebar")).toBeVisible();
+    expect(screen.queryByText("No changes")).toBeNull();
+    expect(screen.queryByText(/additions|deletions/)).toBeNull();
   });
 
   it("falls back to the cached branch when git status fails", async () => {

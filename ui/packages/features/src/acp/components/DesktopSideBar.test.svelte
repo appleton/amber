@@ -7,9 +7,12 @@
   import SidebarStoryHarness from "./SidebarStoryHarness.svelte";
 
   interface Props {
+    onWorkspaceCreation?: ComponentProps<typeof DesktopSideBar>["onWorkspaceCreation"];
+    onNewChat?: ComponentProps<typeof DesktopSideBar>["onNewChat"];
     federation?: ComponentProps<typeof DesktopSideBar>["federation"];
     projects: ACPNavProject[];
     conversations: ACPNavConversation[];
+    activeWorkspace?: ComponentProps<typeof DesktopSideBar>["activeWorkspace"];
     activeConversationId?: string | null;
     onActiveConversationIdChange?: ComponentProps<
       typeof DesktopSideBar
@@ -22,9 +25,12 @@
   }
 
   let {
+    onWorkspaceCreation,
+    onNewChat,
     federation,
     projects,
     conversations,
+    activeWorkspace,
     activeConversationId = null,
     onActiveConversationIdChange,
     collapsed = false,
@@ -46,10 +52,12 @@
     {onConversationRepo}
   >
     <DesktopSideBar
+      {onWorkspaceCreation}
+      {onNewChat}
       {federation}
       {collapsed}
       currentView="chat"
-      currentWorkspaceFolders={[]}
+      {activeWorkspace}
       {activeConversationId}
       {onActiveConversationIdChange}
       onCollapsedChange={onCollapsedChange ?? noop}

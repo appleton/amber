@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ACPConversationSummary, ACPNavProject } from "../../navTypes";
 import DesktopProjectSection from "./DesktopProjectSection.svelte";
+import { orderedWorkspaces } from "./workspaceOrder";
 
 vi.stubGlobal(
   "ResizeObserver",
@@ -10,6 +11,7 @@ vi.stubGlobal(
 
 const sidebar = vi.hoisted(() => ({
   isLoading: false,
+  checkoutName: () => "Main checkout",
   isRenamingWorkspace: vi.fn(() => false),
   isRenamingConversation: vi.fn(() => false),
   rowState: vi.fn((_session: { id: string }) => ({ selected: false })),
@@ -88,27 +90,27 @@ describe("DesktopProjectSection", () => {
     sidebar.rowState.mockReturnValue({ selected: false });
   });
 
-  it("invokes the delete action from the worktree row", async () => {
+  it("opens the workspace from the heading and keeps disclosure and delete separate", async () => {
     const onRemoveWorktree = vi.fn();
+    const onOpenWorkspace = vi.fn();
+    const onToggleProjectCollapsed = vi.fn();
 
     render(DesktopProjectSection, {
       props: {
         project,
         projectSessions: [],
-        worktrees: [worktree],
+        workspaces: orderedWorkspaces([project, worktree], [], new Map()),
         searchQuery: "",
         sessionVisibleLimit: 5,
         projectContentVisible: true,
         projectCollapsed: false,
         projectSessionsExpanded: true,
-        canOpenWorkspace: false,
-        isCurrentWorkspace: () => false,
-        sessionsFor: () => [],
+        sessionsFor: (path) => (path === worktree.path ? [activeWorktreeSession] : []),
         isSessionGroupExpanded: () => true,
-        onToggleProjectCollapsed: vi.fn(),
+        onToggleProjectCollapsed,
         onToggleSessionsExpanded: vi.fn(),
         onAddWorktree: vi.fn(),
-        onOpenWorkspace: vi.fn(),
+        onOpenWorkspace,
         onRemoveWorktree,
         onArchiveSession: vi.fn(),
         onArchiveSessionNow: vi.fn(),
@@ -120,13 +122,22 @@ describe("DesktopProjectSection", () => {
       },
     });
 
+    await fireEvent.click(screen.getByRole("button", { name: "Main checkout" }));
+    await fireEvent.click(screen.getByRole("button", { name: "feature" }));
+    expect(onOpenWorkspace.mock.calls).toEqual([[project.path], [worktree.path]]);
+    expect(onToggleProjectCollapsed).not.toHaveBeenCalled();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Collapse feature" }));
+    expect(onToggleProjectCollapsed).toHaveBeenCalledWith(worktree);
+
     const deleteButton = screen.getByRole("button", {
-      name: "Delete worktree feature",
+      name: "Delete workspace feature",
     });
 
     await fireEvent.click(deleteButton);
 
     expect(onRemoveWorktree).toHaveBeenCalledWith("/repo/worktrees/feature");
+    expect(onOpenWorkspace).toHaveBeenCalledTimes(2);
   });
 
   it("opens project and worktree hover cards and closes them on press", async () => {
@@ -137,14 +148,12 @@ describe("DesktopProjectSection", () => {
       props: {
         project,
         projectSessions: [],
-        worktrees: [worktree],
+        workspaces: orderedWorkspaces([project, worktree], [], new Map()),
         searchQuery: "",
         sessionVisibleLimit: 5,
         projectContentVisible: true,
         projectCollapsed: false,
         projectSessionsExpanded: true,
-        canOpenWorkspace: false,
-        isCurrentWorkspace: () => false,
         sessionsFor: () => [],
         isSessionGroupExpanded: () => true,
         onToggleProjectCollapsed: vi.fn(),
@@ -191,14 +200,12 @@ describe("DesktopProjectSection", () => {
     const emptyProjectProps = {
       project,
       projectSessions: [],
-      worktrees: [],
+      workspaces: orderedWorkspaces([project], [], new Map()),
       searchQuery: "",
       sessionVisibleLimit: 5,
       projectContentVisible: true,
       projectCollapsed: false,
       projectSessionsExpanded: true,
-      canOpenWorkspace: false,
-      isCurrentWorkspace: () => false,
       sessionsFor: () => [],
       isSessionGroupExpanded: () => true,
       onToggleProjectCollapsed: vi.fn(),
@@ -232,14 +239,12 @@ describe("DesktopProjectSection", () => {
     const emptyWorktreeProps = {
       project,
       projectSessions: [],
-      worktrees: [worktree],
+      workspaces: orderedWorkspaces([project, worktree], [], new Map()),
       searchQuery: "",
       sessionVisibleLimit: 5,
       projectContentVisible: true,
       projectCollapsed: false,
       projectSessionsExpanded: true,
-      canOpenWorkspace: false,
-      isCurrentWorkspace: () => false,
       sessionsFor: () => [],
       isSessionGroupExpanded: () => true,
       onToggleProjectCollapsed: vi.fn(),
@@ -264,15 +269,15 @@ describe("DesktopProjectSection", () => {
 
     await rerender({ ...emptyWorktreeProps, rowExitAnimating: false });
 
-    const emptyState = screen.getByText("No conversations");
-    expect(emptyState).toBeInTheDocument();
+    const emptyStates = screen.getAllByText("No conversations");
+    expect(emptyStates).toHaveLength(2);
 
     // A later exit in another section must leave this worktree alone.
     await rerender({ ...emptyWorktreeProps, rowExitAnimating: true });
-    expect(emptyState).toBeInTheDocument();
+    for (const emptyState of emptyStates) expect(emptyState).toBeInTheDocument();
   });
 
-  it("hoists the active worktree's Open badge to a collapsed project header", () => {
+  it("keeps the collapsed project header free of Open chips", () => {
     sidebar.rowState.mockImplementation((session: { id: string }) => ({
       selected: session.id === activeWorktreeSession.id,
     }));
@@ -280,15 +285,14 @@ describe("DesktopProjectSection", () => {
     render(DesktopProjectSection, {
       props: {
         project,
+        activeWorkspaceKey: JSON.stringify(["local", worktree.path]),
         projectSessions: [],
-        worktrees: [worktree],
+        workspaces: orderedWorkspaces([project, worktree], [], new Map()),
         searchQuery: "",
         sessionVisibleLimit: 5,
         projectContentVisible: false,
         projectCollapsed: true,
         projectSessionsExpanded: true,
-        canOpenWorkspace: false,
-        isCurrentWorkspace: () => false,
         sessionsFor: (path) => (path === worktree.path ? [activeWorktreeSession] : []),
         isSessionGroupExpanded: () => true,
         onToggleProjectCollapsed: vi.fn(),
@@ -307,46 +311,71 @@ describe("DesktopProjectSection", () => {
     });
 
     const projectHeader = screen.getByRole("button", { name: "Expand Repo" }).parentElement;
-    expect(projectHeader).toHaveTextContent("Open");
+    expect(projectHeader).not.toHaveTextContent("Open");
   });
 
-  it("marks a worktree open when its collapsed row hides the selected sub-agent", () => {
-    const nested = { ...activeWorktreeSession, id: "nested", conversationId: "nested" };
-    sidebar.rowState.mockImplementation((session: { id: string }) => ({
-      selected: session.id === "nested",
-    }));
+  it.each([
+    { selectedId: activeWorktreeSession.id, collapsed: false },
+    { selectedId: activeWorktreeSession.id, collapsed: true },
+    { selectedId: "nested", collapsed: false },
+  ])(
+    "keeps workspace and conversation highlights separate for $selectedId (collapsed=$collapsed)",
+    ({ selectedId, collapsed }) => {
+      const nested = { ...activeWorktreeSession, id: "nested", conversationId: "nested" };
+      sidebar.rowState.mockImplementation((session: { id: string }) => ({
+        selected: session.id === selectedId,
+      }));
 
-    render(DesktopProjectSection, {
-      props: {
-        project,
-        projectSessions: [],
-        worktrees: [worktree],
-        searchQuery: "",
-        sessionVisibleLimit: 5,
-        projectContentVisible: true,
-        projectCollapsed: false,
-        projectSessionsExpanded: true,
-        canOpenWorkspace: false,
-        isCurrentWorkspace: () => false,
-        sessionsFor: (path: string) => (path === worktree.path ? [activeWorktreeSession] : []),
-        descendantsFor: (session: ACPConversationSummary) =>
-          session.id === activeWorktreeSession.id ? [nested] : [],
-        isSessionGroupExpanded: () => true,
-        onToggleProjectCollapsed: vi.fn(),
-        onToggleSessionsExpanded: vi.fn(),
-        onAddWorktree: vi.fn(),
-        onOpenWorkspace: vi.fn(),
-        onRemoveWorktree: vi.fn(),
-        onArchiveSession: vi.fn(),
-        onArchiveSessionNow: vi.fn(),
-        onProjectContextMenu: vi.fn(),
-        onWorktreeContextMenu: vi.fn(),
-        onSessionContextMenu: vi.fn(),
-        onReorderWorktrees: vi.fn(),
-        onWorktreeDragActiveChange: vi.fn(),
-      },
-    });
+      render(DesktopProjectSection, {
+        props: {
+          project,
+          activeWorkspaceKey: JSON.stringify(["local", worktree.path]),
+          projectSessions: [],
+          workspaces: orderedWorkspaces([project, { ...worktree, collapsed }], [], new Map()),
+          searchQuery: "",
+          sessionVisibleLimit: 5,
+          projectContentVisible: true,
+          projectCollapsed: false,
+          projectSessionsExpanded: true,
+          sessionsFor: (path: string) => (path === worktree.path ? [activeWorktreeSession] : []),
+          descendantsFor: (session: ACPConversationSummary) =>
+            session.id === activeWorktreeSession.id ? [nested] : [],
+          isSessionGroupExpanded: () => true,
+          onToggleProjectCollapsed: vi.fn(),
+          onToggleSessionsExpanded: vi.fn(),
+          onAddWorktree: vi.fn(),
+          onOpenWorkspace: vi.fn(),
+          onRemoveWorktree: vi.fn(),
+          onArchiveSession: vi.fn(),
+          onArchiveSessionNow: vi.fn(),
+          onProjectContextMenu: vi.fn(),
+          onWorktreeContextMenu: vi.fn(),
+          onSessionContextMenu: vi.fn(),
+          onReorderWorktrees: vi.fn(),
+          onWorktreeDragActiveChange: vi.fn(),
+        },
+      });
 
-    expect(screen.getAllByText("Open").length).toBeGreaterThan(0);
-  });
+      expect(screen.queryByText("Open")).toBeNull();
+      const workspace = screen.getByRole("button", { name: "feature", current: true });
+      expect(screen.getByRole("button", { name: "Main checkout" })).not.toHaveAttribute(
+        "aria-current",
+      );
+      const hover = ".hover\\:bg-psx-menu-hover-background";
+      const heading = workspace.closest(hover);
+      expect(heading).not.toBeNull();
+      const conversation = screen.getByText("Active conversation");
+      const row = conversation.closest(hover);
+      expect(row).not.toBeNull();
+      expect(heading).not.toContainElement(conversation);
+      if (selectedId === activeWorktreeSession.id) {
+        expect(row).toHaveClass("desktop-sidebar-row-selected");
+      } else {
+        expect(row).not.toHaveClass("desktop-sidebar-row-selected");
+      }
+      expect(
+        screen.getByRole("button", { name: /^(Expand|Collapse) feature$/, expanded: !collapsed }),
+      ).toBeInTheDocument();
+    },
+  );
 });
