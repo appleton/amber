@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack, type Snippet } from "svelte";
   import {
-    ACP_CHAT_WORKSPACE_PATH,
     createACPChatWorkingDirectory,
     DesktopSplitsCache,
     DESKTOP_SPLITS_CACHE_LIMIT,
@@ -167,8 +166,8 @@
     const id = desktop.activeConversationId;
     const session = desktop.activeSession;
     if (id && !session) return;
-    const cwd = session?.isChat ? ACP_CHAT_WORKSPACE_PATH : session?.cwd;
-    if (cwd || !id) untrack(() => onNavigate(id, cwd ?? ""));
+    const path = desktop.workspacePath;
+    if (path || !id) untrack(() => onNavigate(id, path));
   });
 </script>
 

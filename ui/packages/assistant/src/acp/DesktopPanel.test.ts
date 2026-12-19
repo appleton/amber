@@ -314,7 +314,11 @@ describe("DesktopPanel integration", () => {
 
     const remoteDraft = activePromptKey()!.textContent!;
     const newConversation = screen.getByRole("button", { name: "New conversation" });
-    expect(newConversation).toHaveAttribute("aria-current", "page");
+    expect(newConversation).not.toHaveAttribute("aria-current");
+    expect(remoteGroup.getByRole("button", { name: "build/branch on Build Mac" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
     await fireEvent.click(remoteChat);
     await waitFor(() => expect(activePromptKey()).toHaveTextContent("same-chat-id"));
     expect(newConversation).not.toHaveAttribute("aria-current");
@@ -661,7 +665,7 @@ describe("DesktopPanel integration", () => {
     expect(repositories.acpProjectRepo.setProjectCollapsed).not.toHaveBeenCalled();
   });
 
-  it("selects New conversation until the draft appears in the workspace", async () => {
+  it("keeps the workspace selected before and after a draft appears in its conversation list", async () => {
     const path = "/tmp/repo";
     const repositories = new TestRepositories({ projects: [project(path)] });
     await renderDesktopPanel({
@@ -671,8 +675,8 @@ describe("DesktopPanel integration", () => {
     const newConversation = screen.getByRole("button", { name: "New conversation" });
     const workspace = await screen.findByRole("button", { name: "Main checkout" });
     await fireEvent.click(newConversation);
-    await waitFor(() => expect(newConversation).toHaveAttribute("aria-current", "page"));
-    expect(workspace).not.toHaveAttribute("aria-current");
+    await waitFor(() => expect(workspace).toHaveAttribute("aria-current", "true"));
+    expect(newConversation).not.toHaveAttribute("aria-current");
     expect(screen.getByText("No conversations")).toBeVisible();
     const id = activePromptKey()!.textContent!;
     const repo = repositories.acpConversationRepo;
@@ -2664,10 +2668,18 @@ Workspace: \`/tmp/project-a\`
       new CustomEvent("camber:desktop-new-tab", { detail: { kind: "terminal" } }),
     );
     await screen.findByRole("tab", { name: "Terminal" });
+    expect(screen.getByRole("button", { name: "Main checkout" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
     const newConversation = screen.getByRole("button", { name: "New conversation" });
     await waitFor(() => expect(newConversation).not.toHaveAttribute("aria-current"));
     await fireEvent.click(screen.getByRole("tab", { name: "New conversation" }));
-    await waitFor(() => expect(newConversation).toHaveAttribute("aria-current", "page"));
+    expect(newConversation).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("button", { name: "Main checkout" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
     const composer = screen.getByRole("textbox", { name: "Prompt" });
     await waitFor(() => expect(composer).toHaveFocus());
 

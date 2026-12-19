@@ -566,9 +566,31 @@
   desktop.splitsCache = desktopSplitsCache;
   onDestroy(installPinchZoomBlocker());
 
+  // The layout owns selection even while its focused tab has no saved conversation.
+  const sidebarWorkspace = $derived.by(() => {
+    if (desktop.view !== "chat" || workspaceCreation) return;
+    if (draft) {
+      const { hostId, workspace } = draft.target;
+      // A push preview still points at the source project until the destination exists.
+      if (workspace?.host.id !== hostId) return;
+      return { hostId, workspacePath: workspace.project.path };
+    }
+    if (remoteSelection && !remoteReady) return remoteSelection;
+    const view = desktop.visibleWorkspace;
+    const workspacePath = view.workspacePath;
+    if (workspacePath === ACP_CHAT_WORKSPACE_PATH) return;
+    if (
+      !visibleHost &&
+      !core.acpProjectRepo.projects.some((project) => project.path === workspacePath)
+    )
+      return;
+    return { hostId: visibleHost ?? "local", workspacePath };
+  });
+
   const newConversationSelected = $derived.by(() => {
     if (desktop.view !== "chat") return false;
     if (workspaceCreation) return true;
+    if (sidebarWorkspace) return false;
     const view = desktop.visibleWorkspace;
     // A terminal or review tab can have focus while a blank chat is still open.
     const focus = activeSplitNavigation;
@@ -1013,12 +1035,7 @@
           }}
           onShowChat={desktop.showChat}
           {newConversationSelected}
-          activeWorkspace={newConversationSelected
-            ? undefined
-            : (remoteSelection ?? {
-                hostId: visibleHost ?? "local",
-                workspacePath: desktop.visibleWorkspace.workspacePath,
-              })}
+          activeWorkspace={sidebarWorkspace}
           activeConversationId={remoteSelection ? null : desktop.activeConversationId}
           activeSession={desktop.activeSession}
           newTabAvailability={desktopNewTabAvailability}
