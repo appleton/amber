@@ -603,7 +603,9 @@
     };
 
     for (const surface of POOLED_SURFACES) {
-      visit(controllerForSurface(currentEntry, surface).treeSnapshot(), surface);
+      const controller = controllerForSurface(currentEntry, surface);
+      selection += `${surface}:${controller.focusedPaneId ?? ""};`;
+      visit(controller.treeSnapshot(), surface);
     }
     return { placements, signature, selection };
   }
@@ -3524,6 +3526,15 @@
       : 0;
   }
 
+  function isFocusedDesktopPane(surface: DesktopSplitSurface, paneId: PaneID): boolean {
+    selectionRevision;
+    return (
+      surface === activeSurface &&
+      !!entry &&
+      controllerForSurface(entry, surface).focusedPaneId === paneId
+    );
+  }
+
   function isSelectedDesktopTab(
     surface: DesktopSplitSurface,
     paneId: PaneID,
@@ -4507,7 +4518,9 @@
         {promptMenus}
         {promptFooterLeading}
         activeConversationId={descriptor.conversationId ?? null}
-        shortcutsActive={(descriptor.conversationId ?? null) === activeConversationId && isSelected}
+        shortcutsActive={(descriptor.conversationId ?? null) === activeConversationId &&
+          isSelected &&
+          isFocusedDesktopPane(surface, paneId)}
         markReadWhenVisible={isSelected &&
           (surface === "main" || isDesktopAuxiliarySurfaceVisible(surface))}
         onActiveConversationIdChange={(id) => handleChatActiveConversationIdChange(tabId, id)}

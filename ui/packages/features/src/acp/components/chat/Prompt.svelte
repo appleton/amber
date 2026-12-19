@@ -667,6 +667,7 @@
 
   $effect(() =>
     voiceInputStore.registerSink({
+      active: () => shortcutsActive,
       onDictationStart: () => {
         dictationBase = promptValue.trimEnd();
       },
@@ -678,7 +679,8 @@
           // programmatic draft swaps). Run the draft handler ourselves so the
           // dictated text counts as composed input — otherwise the next
           // dictation would read a stale base and overwrite this one.
-          prompt?.restore(value);
+          if (shortcutsActive) prompt?.restore(value);
+          else prompt?.setValue(value);
           handleDraftPromptChange(value);
         }
       },
@@ -897,7 +899,7 @@
                 />
               {/key}
             {/if}
-            <SpeechButton disabled={resolvedDisabled} />
+            <SpeechButton disabled={resolvedDisabled} {shortcutsActive} />
             {#if isTurnActive}
               {#if chatSession.canEnqueuePrompt && hasPromptContent}
                 <ActivePromptSubmit

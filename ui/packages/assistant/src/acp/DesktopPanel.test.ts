@@ -302,6 +302,7 @@ describe("DesktopPanel integration", () => {
     await fireEvent.click(remoteChat);
     expect(connectHost).toHaveBeenCalledWith("build");
     await waitFor(() => expect(activePromptKey()).toHaveTextContent("same-chat-id"));
+    expect(activePromptKey()?.textContent).toBe(JSON.stringify(["build", "same-chat-id"]));
     expect(remote.acpRepo.loadSessionRecord).toHaveBeenCalledOnce();
     expect(repositories.acpRepo.loadSessionRecord).not.toHaveBeenCalled();
     expect(get(acpAppState).environment.isRemote).toBeFalsy();

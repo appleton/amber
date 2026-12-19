@@ -13,9 +13,10 @@
   interface Props {
     /** The composer is not accepting input (e.g. its agent needs authentication). */
     disabled?: boolean;
+    shortcutsActive?: boolean;
   }
 
-  let { disabled = false }: Props = $props();
+  let { disabled = false, shortcutsActive = true }: Props = $props();
 
   const { customUI } = getDisplay();
   const keybindings = getKeybindingService();
@@ -49,6 +50,10 @@
   onMount(() => {
     if (!mediaSupported) return;
     void voiceInputStore.ensureLoaded();
+  });
+
+  $effect(() => {
+    if (!mediaSupported || disabled || !shortcutsActive) return;
     return keybindings?.register("toggleDictation", () => void voiceInputStore.activate());
   });
 </script>

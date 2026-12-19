@@ -508,11 +508,18 @@
   );
   const draftId = $derived(chatSession.pendingConversationId ?? unboundDraftId);
   let promptDraftKey = $derived(
-    workspaceCreation?.id ??
-      chatSession.conversationId ??
-      activeConversationId ??
-      unboundDraftId ??
-      `new:${currentConversationCwd}`,
+    JSON.stringify([
+      // A new-conversation picker draft follows the user across hosts until
+      // submission. Persisted conversations belong to their own host.
+      draftId && federation && federation.draftTargets.get(draftId)?.hostId === hostId
+        ? LOCAL_WORKSPACE_HOST
+        : hostId,
+      workspaceCreation?.id ??
+        chatSession.conversationId ??
+        activeConversationId ??
+        unboundDraftId ??
+        `new:${currentConversationCwd}`,
+    ]),
   );
   const draftPush = $derived(draftId ? federation?.workspacePushes.get(draftId) : undefined);
   const creationStatus = $derived(workspaceCreation ?? draftPush);
@@ -2184,7 +2191,7 @@
                   </div>
                 {/if}
                 <CompactionBanner />
-                {#each chatSession.pendingPermissionRequests as request (request.id)}
+                {#each chatSession.pendingPermissionRequests as request, index (request.id)}
                   <Boundary name={`ACPPermissionRequest:${request.id}`}>
                     {@const toolCallContext = toolCallForPermission(request.toolCall.toolCallId)}
                     {#snippet failed(_error, _reset)}
@@ -2195,7 +2202,11 @@
                       </div>
                     {/snippet}
 
-                    <PermissionRequest {request} {toolCallContext} />
+                    <PermissionRequest
+                      {request}
+                      {toolCallContext}
+                      shortcutsActive={shortcutsActive && index === 0}
+                    />
                   </Boundary>
                 {/each}
                 <AssistantLiveRegion {isTurnActive} {hasPendingPermissionRequests} />

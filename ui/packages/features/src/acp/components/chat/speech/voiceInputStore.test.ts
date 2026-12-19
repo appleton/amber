@@ -135,6 +135,22 @@ describe("voiceInputStore dictation", () => {
     expect(final).toBe("hello there");
   });
 
+  it("delivers dictation to the initially focused prompt across tab switches", async () => {
+    const store = await freshStore();
+    let first = true;
+    const a = { active: () => first, onDictationStart: vi.fn(), onDictationEnd: vi.fn() };
+    const b = { active: () => !first, onDictationStart: vi.fn(), onDictationEnd: vi.fn() };
+    store.registerSink(a);
+    store.registerSink(b);
+    helperApi.transcribe.mockResolvedValue({ text: "hello" });
+    await store.activate();
+    first = false;
+    await store.activate();
+    expect(a.onDictationStart).toHaveBeenCalledOnce();
+    expect(a.onDictationEnd).toHaveBeenCalledWith("hello");
+    expect(b.onDictationEnd).not.toHaveBeenCalled();
+  });
+
   it("reports null for recordings below the accidental-tap threshold", async () => {
     const store = await freshStore();
     let final: string | null | undefined;
