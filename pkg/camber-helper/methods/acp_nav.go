@@ -44,6 +44,7 @@ type ACPNavProject struct {
 	WorkspaceID    string             `json:"workspaceId,omitempty"`
 	Path           string             `json:"path"`
 	Name           string             `json:"name"`
+	Branch         string             `json:"branch,omitempty"`
 	Nickname       string             `json:"nickname,omitempty"`
 	IsWorktree     bool               `json:"isWorktree"`
 	ParentPath     *string            `json:"parentPath,omitempty"`

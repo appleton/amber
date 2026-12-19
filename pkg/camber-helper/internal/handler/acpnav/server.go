@@ -692,6 +692,11 @@ func (s *Server) listWithLiveStatus(ctx context.Context) (methods.ACPNavState, e
 	if err != nil {
 		return methods.ACPNavState{}, err
 	}
+	// Include branch labels in the first snapshot, before GitHub polling starts.
+	// Keep this outside the DB query and the live status lock.
+	for i := range state.Projects {
+		state.Projects[i].Branch = checkoutBranch(state.Projects[i].Path)
+	}
 	state = s.overlayLiveStatus(state)
 	if s.ownedProjections.Load() {
 		if err := s.ownedNavStatuses(ctx, state); err != nil {

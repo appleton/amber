@@ -2456,25 +2456,58 @@ func detectLinkedGitWorktreeFromMetadata(path string) (linkedGitWorktreeInfo, bo
 	return linkedGitWorktreeInfo{}, false
 }
 
-func parseLinkedGitWorktreeFile(worktreePath, dotGitPath string) (linkedGitWorktreeInfo, bool) {
-	content, err := os.ReadFile(dotGitPath)
+// checkoutBranch reads just the symbolic HEAD for sidebar display. Git status
+// remains authoritative for detached HEADs and non-standard repository layouts.
+// Never spawn one Git process per project on the navigation path.
+func checkoutBranch(path string) string {
+	dir := filepath.Join(path, ".git")
+	info, err := os.Lstat(dir)
 	if err != nil {
-		return linkedGitWorktreeInfo{}, false
+		return ""
 	}
-	const gitDirPrefix = "gitdir: "
-	gitDirLine := strings.TrimSpace(string(content))
-	if !strings.HasPrefix(gitDirLine, gitDirPrefix) {
-		return linkedGitWorktreeInfo{}, false
+	if !info.IsDir() {
+		dir = linkedGitDir(path, dir)
+		if dir == "" {
+			return ""
+		}
 	}
+	head := readGitMetadataLine(filepath.Join(dir, "HEAD"))
+	branch, ok := strings.CutPrefix(head, "ref: refs/heads/")
+	if !ok {
+		return ""
+	}
+	return branch
+}
 
-	gitDir := strings.TrimSpace(strings.Split(strings.TrimPrefix(gitDirLine, gitDirPrefix), "\n")[0])
-	if gitDir == "" {
-		return linkedGitWorktreeInfo{}, false
+// Only read small, regular files on the navigation path. Both gitfiles
+// and symbolic HEADs are single-line records.
+func readGitMetadataLine(path string) string {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 8192 {
+		return ""
 	}
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(worktreePath, gitDir)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
 	}
-	gitDir = cleanPath(gitDir)
+	line, _, _ := strings.Cut(string(data), "\n")
+	return strings.TrimSpace(line)
+}
+
+func linkedGitDir(worktreePath, dotGitPath string) string {
+	dir, ok := strings.CutPrefix(readGitMetadataLine(dotGitPath), "gitdir: ")
+	dir = strings.TrimSpace(dir)
+	if !ok || dir == "" {
+		return ""
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(worktreePath, dir)
+	}
+	return cleanPath(dir)
+}
+
+func parseLinkedGitWorktreeFile(worktreePath, dotGitPath string) (linkedGitWorktreeInfo, bool) {
+	gitDir := linkedGitDir(worktreePath, dotGitPath)
 	if filepath.Base(filepath.Dir(gitDir)) != "worktrees" {
 		return linkedGitWorktreeInfo{}, false
 	}
