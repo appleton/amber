@@ -1958,7 +1958,9 @@
     return chord ? chordToNativeAccelerator(chord) : undefined;
   }
 
+  let menuRequest = 0;
   function openContextMenu(event: MouseEvent, actions: SidebarMenuItem[]) {
+    menuRequest++;
     event.preventDefault();
     event.stopPropagation();
     window.getSelection()?.removeAllRanges();
@@ -2381,6 +2383,59 @@
     );
   }
 
+  async function branchMenuItems(
+    path: string,
+    remote?: HostedWorkspace,
+  ): Promise<ContextMenuItem[]> {
+    const items: ContextMenuItem[] = [];
+    const prefix = (
+      await localHost.api.camberAcpNavGetWorktreeBranchPrefix().catch(() => undefined)
+    )?.prefix;
+    let suggestedBranch: string | undefined;
+    try {
+      const result = remote
+        ? await federation?.model.withHost(remote.host.id, (core) =>
+            core.host.api.camberGitBranches({ path, createPrefix: prefix }),
+          )
+        : await localHost.api.camberGitBranches({ path, createPrefix: prefix });
+      suggestedBranch = result?.suggestedBranch;
+      for (const { name, inUse } of result?.branches ?? []) {
+        items.push({
+          name: inUse ? `${name} (checked out in another workspace)` : name,
+          icon: "git-branch",
+          disabled: inUse,
+          callback: () =>
+            changeBranch(path, name, remote, (host) =>
+              host.api.camberGitSwitchBranch({ path, branch: name }),
+            ),
+        });
+      }
+    } catch (error) {
+      console.debug("Unable to list workspace branches", error);
+      items.push({
+        name: "Unable to load branches",
+        icon: "git-branch",
+        disabled: true,
+        callback: () => {},
+      });
+    }
+    if (items.length) items.push({ kind: "separator" });
+    items.push({
+      name: "New Branch…",
+      icon: "new",
+      callback: () =>
+        changeBranch(path, suggestedBranch, remote, async (host) => {
+          if (suggestedBranch)
+            return host.api.camberGitSwitchBranch({ path, createBranch: suggestedBranch });
+          // Older helpers generate the name during checkout.
+          const createPrefix =
+            prefix ?? (await localHost.api.camberAcpNavGetWorktreeBranchPrefix()).prefix;
+          return host.api.camberGitSwitchBranch({ path, createPrefix });
+        }),
+    });
+    return items;
+  }
+
   async function openWorktreeContextMenu(
     worktree: ACPNavProject,
     event: MouseEvent,
@@ -2388,6 +2443,7 @@
   ) {
     event.preventDefault();
     event.stopPropagation();
+    const request = ++menuRequest;
     const model = federation?.model;
     const offline = !!remote && !remote.host.online;
     const status = remote
@@ -2398,6 +2454,9 @@
     const currentBranch = change?.name ?? status?.branch ?? worktree.branch;
     const blocked = offline || workspaceBlocked(worktree);
     const canDelete = !offline && worktree.isWorktree && canDeleteWorktree(worktree);
+    const canSwitch = !pending && !blocked && !worktree.busy && status?.isRepo !== false;
+    const branches = canSwitch ? await branchMenuItems(worktree.path, remote) : [];
+    if (request !== menuRequest) return;
     const actions: SidebarMenuItem[] = [
       {
         name: "New Conversation",
@@ -2467,6 +2526,7 @@
           if (currentBranch) beginBranchRename(worktree.path, currentBranch, remote);
         },
       },
+      { kind: "submenu", name: "Switch Branch", disabled: !canSwitch, items: branches },
       { kind: "separator" },
       {
         name: sidebarOpensViewLabel("Delete Workspace"),

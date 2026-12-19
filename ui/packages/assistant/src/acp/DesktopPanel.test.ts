@@ -114,7 +114,11 @@ describe("DesktopPanel integration", () => {
       jsonrpcCall: vi
         .fn()
         .mockImplementation(async (method: string) =>
-          method === "camber/acpNav/createChat" ? { path: "/state/camber/chat" } : {},
+          method === "camber/acpNav/createChat"
+            ? { path: "/state/camber/chat" }
+            : method === "camber/acpNav/getWorktreeBranchPrefix"
+              ? { prefix: "desktop/" }
+              : {},
         ),
       jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
     });
@@ -247,6 +251,17 @@ describe("DesktopPanel integration", () => {
       expect(hostMessageSender).toHaveBeenCalledWith("jsonrpc", [
         "camber/git/renameBranch",
         { path: remotePath, branch: "build/branch", newBranch: "build/renamed" },
+      ]),
+    );
+    await selectFromNativeContextMenu(await remoteGroup.findByText("build/branch"), "New Branch…");
+    expect(hostMessageSender).toHaveBeenCalledWith("jsonrpc", [
+      "camber/git/branches",
+      { path: remotePath, createPrefix: "desktop/" },
+    ]);
+    await waitFor(() =>
+      expect(hostMessageSender).toHaveBeenCalledWith("jsonrpc", [
+        "camber/git/switchBranch",
+        { path: remotePath, createPrefix: "desktop/" },
       ]),
     );
     expect(linkedProject.getByRole("button", { name: "Build discussion" })).toBeVisible();
@@ -4419,6 +4434,82 @@ Workspace: \`/tmp/project-a\`
     );
     expect(repositories.acpWorktreeRepo.closeProject).toHaveBeenCalledWith("/tmp/project-a");
     expect(repositories.acpConversationRepo.refresh).toHaveBeenCalled();
+  });
+
+  it("switches local branches and creates a generated branch in the same workspace", async () => {
+    const path = "/tmp/project-a";
+    let branch = "main";
+    let finishSwitch!: () => void;
+    const jsonrpcCall = vi.fn().mockImplementation(async (method, params) => {
+      if (method === "camber/github/worktreeStatuses") {
+        return {
+          configured: false,
+          statuses: [{ path, branch, isRepo: true, supported: false, status: { state: "none" } }],
+        };
+      }
+      if (method === "camber/git/branches")
+        return {
+          suggestedBranch: "happy-hatch",
+          branches: [
+            { name: "busy", inUse: true },
+            { name: branch === "main" ? "team/topic" : "main", inUse: false },
+          ],
+        };
+      if (method === "camber/acpNav/getWorktreeBranchPrefix") return { prefix: "" };
+      if (method === "camber/git/switchBranch") {
+        await new Promise<void>((resolve) => {
+          finishSwitch = resolve;
+        });
+        branch = params.branch ?? params.createBranch;
+        return { branch };
+      }
+      return {};
+    });
+    initializeHelperApi({ jsonrpcCall, jsonrpcNotify: vi.fn() });
+    await renderDesktopPanel({
+      repositories: new TestRepositories({ projects: [project(path)] }),
+      initialState: state({ assistantHost: "desktop", defaultCwd: path }),
+    });
+    await selectFromNativeContextMenu(
+      await screen.findByRole("button", { name: "main" }),
+      "team/topic",
+      (items) => {
+        expect(items).toContainEqual({
+          kind: "submenu",
+          label: "Switch Branch",
+          enabled: true,
+          items: [
+            expect.objectContaining({
+              label: "busy (checked out in another workspace)",
+              enabled: false,
+            }),
+            expect.objectContaining({ label: "team/topic", enabled: true }),
+            { kind: "separator" },
+            expect.objectContaining({ label: "New Branch…", enabled: true }),
+          ],
+        });
+      },
+    );
+    expect(await screen.findByRole("button", { name: "team/topic" })).toBeVisible();
+    expect(branch).toBe("main");
+    finishSwitch();
+    await waitFor(() => expect(branch).toBe("team/topic"));
+    await selectFromNativeContextMenu(
+      await screen.findByRole("button", { name: "team/topic" }),
+      "New Branch…",
+    );
+    expect(await screen.findByRole("button", { name: "happy-hatch" })).toBeVisible();
+    expect(jsonrpcCall).toHaveBeenCalledWith("camber/git/switchBranch", {
+      path,
+      branch: "team/topic",
+    });
+    expect(jsonrpcCall).toHaveBeenCalledWith("camber/git/switchBranch", {
+      path,
+      createBranch: "happy-hatch",
+    });
+    expect(branch).toBe("team/topic");
+    finishSwitch();
+    await waitFor(() => expect(branch).toBe("happy-hatch"));
   });
 
   it("edits the checked-out branch inline and refreshes its heading after rename", async () => {
