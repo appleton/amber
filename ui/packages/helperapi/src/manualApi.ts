@@ -626,3 +626,35 @@ export interface GitCommitParams {
 export async function camberGitCommit(params: GitCommitParams): Promise<GitStatusOutput> {
   return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/commit"), params);
 }
+
+export interface GitRenameBranchParams {
+  path: string;
+  branch: string;
+  newBranch: string;
+}
+
+export async function camberGitRenameBranch(params: GitRenameBranchParams): Promise<void> {
+  await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/renameBranch"), params);
+}
+
+export interface GitBranch {
+  name: string;
+  inUse: boolean;
+}
+
+export async function camberGitBranches(params: {
+  path: string;
+  createPrefix?: string;
+}): Promise<{ branches: GitBranch[]; suggestedBranch?: string }> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/branches"), params);
+}
+
+export async function camberGitSwitchBranch(
+  params: { path: string } & (
+    | { branch: string }
+    | { createBranch: string }
+    | { createPrefix: string }
+  ),
+): Promise<{ branch: string }> {
+  return await runtime.jsonrpcCall(toJsonrpcMethod("/camber/git/switchBranch"), params);
+}

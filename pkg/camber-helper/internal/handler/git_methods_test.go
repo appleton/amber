@@ -46,6 +46,24 @@ func TestGitMethodsSchemaValidation(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("rename branch", func(t *testing.T) {
+		_, err := call(t, methods.GitRenameBranchMethod, map[string]any{
+			"path": dir, "branch": "main", "newBranch": "feature/sidebar",
+		})
+		require.NoError(t, err)
+	})
+
+	t.Run("list, create and switch branches", func(t *testing.T) {
+		_, err := call(t, methods.GitBranchesMethod, map[string]any{"path": dir, "createPrefix": "team/"})
+		require.NoError(t, err)
+		_, err = call(t, methods.GitSwitchBranchMethod, map[string]any{"path": dir, "createBranch": "team/suggestion"})
+		require.NoError(t, err)
+		_, err = call(t, methods.GitSwitchBranchMethod, map[string]any{"path": dir, "createPrefix": "team/"})
+		require.NoError(t, err)
+		_, err = call(t, methods.GitSwitchBranchMethod, map[string]any{"path": dir, "branch": "feature/sidebar"})
+		require.NoError(t, err)
+	})
+
 	t.Run("diffFile without optional flags", func(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("changed\n"), 0o644))
 		_, err := call(t, methods.GitDiffFileMethod, map[string]any{

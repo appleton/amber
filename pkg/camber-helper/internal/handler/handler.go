@@ -364,6 +364,21 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 	}, handler.gitHandler.Commit)
 
 	registerExtensionMethod(handler, JSONRPCOperation{
+		Method:      methods.GitRenameBranchParams{}.MethodName(),
+		Description: methods.GitRenameBranchParams{}.Description(),
+	}, handler.gitHandler.RenameBranch)
+
+	registerExtensionMethod(handler, JSONRPCOperation{
+		Method:      methods.GitBranchesParams{}.MethodName(),
+		Description: methods.GitBranchesParams{}.Description(),
+	}, handler.gitHandler.Branches)
+
+	registerExtensionMethod(handler, JSONRPCOperation{
+		Method:      methods.GitSwitchBranchParams{}.MethodName(),
+		Description: methods.GitSwitchBranchParams{}.Description(),
+	}, handler.gitHandler.SwitchBranch)
+
+	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.MCPServersListParams{}.MethodName(),
 		Description: "list user MCP servers",
 	}, handler.mcpServersHandler.List)
