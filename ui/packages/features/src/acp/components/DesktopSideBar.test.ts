@@ -569,8 +569,16 @@ describe("federated sidebar", () => {
 
   it("uses the draft preview from the workspace's own host", () => {
     setup(undefined, conv("same", "/repo", { sessionId: undefined, title: "New conversation" }));
-    expect(screen.getByRole("button", { name: "On the server" })).toBeVisible();
+    const remote = screen.getByRole("button", { name: "On the server" });
+    expect(within(remote).getByLabelText("Unsent draft")).toBeVisible();
     expect(screen.getByRole("button", { name: /^Title same -/ })).toBeVisible();
+  });
+
+  it("marks an unsent remote reply without changing the saved title or the matching local row", () => {
+    setup(undefined, conv("same", "/repo", { title: "Saved title" }));
+    const remote = screen.getByRole("button", { name: "Saved title" });
+    expect(within(remote).getByLabelText("Unsent draft")).toBeVisible();
+    expect(screen.getAllByLabelText("Unsent draft")).toHaveLength(1);
   });
 
   it("highlights only the active host's checkout for an open workspace", async () => {
@@ -1008,6 +1016,21 @@ describe("DesktopSideBar workspace conversations", () => {
 });
 
 describe("Workspace conversation rows", () => {
+  it("shows the draft pencil only while a prompt is pending", async () => {
+    let repo: Parameters<NonNullable<ComponentProps<typeof Harness>["onConversationRepo"]>>[0];
+    render(Harness, {
+      props: {
+        projects: [project("/repo")],
+        conversations: [conv("a", "/repo")],
+        onConversationRepo: (value) => (repo = value),
+      },
+    });
+    repo!.setDraftPromptPresence("a", true);
+    expect(await screen.findByLabelText("Unsent draft")).toBeVisible();
+    repo!.setDraftPromptPresence("a", false);
+    await waitFor(() => expect(screen.queryByLabelText("Unsent draft")).toBeNull());
+  });
+
   it("shows each conversation’s activity on its own row", () => {
     render(Harness, {
       props: {

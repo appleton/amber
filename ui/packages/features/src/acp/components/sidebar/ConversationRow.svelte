@@ -151,7 +151,7 @@
         ]}
       >
         {#if showDraftIcon}
-          <Icon name="pencil" size={12} class="shrink-0" aria-hidden="true" />
+          <Icon name="pencil" size={12} class="shrink-0" role="img" aria-label="Unsent draft" />
         {/if}
         <span
           class="min-w-0 overflow-hidden whitespace-nowrap"

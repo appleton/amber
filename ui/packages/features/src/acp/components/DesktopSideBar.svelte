@@ -466,6 +466,19 @@
       .catch((error) => console.debug("Could not save workspace expansion", error));
   }
 
+  // Unsent prompts live in the editor, outside the host's saved catalog.
+  const remoteDrafts = $derived.by(() => {
+    const drafts = new Map<string, ACPConversationSummary>();
+    for (const [hostId, runtime] of federation?.model.runtimes ?? []) {
+      for (const session of runtime.acpConversationRepo.sessions) {
+        if (session.draftPromptPresent !== undefined) {
+          drafts.set(remoteConversationKey(hostId, session.id), session);
+        }
+      }
+    }
+    return drafts;
+  });
+
   function remoteGroup(
     host: WorkspaceHost,
     key: string,
@@ -478,13 +491,13 @@
     const sessions = conversations
       .map((row) => {
         const summary = navToConversationSummary(row);
-        // Draft titles are editor previews. The helper catalog only has the saved label.
-        if (row.sessionId || row.nickname) return summary;
-        const preview = federation?.model.runtimes
-          .get(host.id)
-          ?.acpConversationRepo.sessions.find((item) => item.id === row.id);
-        if (preview?.draftPromptPresent === undefined || preview.sessionId) return summary;
-        return { ...summary, title: preview.title, draftPromptPresent: preview.draftPromptPresent };
+        const draft = remoteDrafts.get(idFor(summary));
+        if (!draft) return summary;
+        return {
+          ...summary,
+          title: row.sessionId || row.nickname || draft.sessionId ? summary.title : draft.title,
+          draftPromptPresent: draft.draftPromptPresent,
+        };
       })
       .filter((session) => !exitingRemote.has(idFor(session)) && sessionMatchesSearch(session))
       .sort(sortConversationSummaries);
