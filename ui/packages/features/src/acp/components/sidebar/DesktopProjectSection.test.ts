@@ -37,7 +37,6 @@ const github = vi.hoisted(() => ({
     isRepo: true,
   })),
   categoryFor: vi.fn(() => "none"),
-  prDetail: vi.fn(),
 }));
 
 vi.mock("./SidebarController.svelte", () => ({
@@ -152,7 +151,7 @@ describe("DesktopProjectSection", () => {
     expect(onOpenWorkspace).toHaveBeenCalledTimes(2);
   });
 
-  it("opens project and worktree hover cards and closes them on press", async () => {
+  it("opens a hover card only for the project and dismisses it on workspace press", async () => {
     sidebar.openConversationPreview.mockClear();
     sidebar.closeConversationPreview.mockClear();
 
@@ -187,6 +186,7 @@ describe("DesktopProjectSection", () => {
     const worktreeHeader = screen.getByRole("button", { name: /^team\/feature/ }).parentElement!;
 
     await fireEvent.pointerEnter(projectHeader);
+    await fireEvent.pointerEnter(screen.getByRole("button", { name: "main" }).parentElement!);
     await fireEvent.pointerEnter(worktreeHeader);
 
     expect(sidebar.openConversationPreview).toHaveBeenNthCalledWith(
@@ -194,11 +194,7 @@ describe("DesktopProjectSection", () => {
       expect.objectContaining({ kind: "project", path: "/repo", name: "Repo" }),
       expect.anything(),
     );
-    expect(sidebar.openConversationPreview).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ kind: "worktree", path: worktree.path, name: "team/feature" }),
-      expect.anything(),
-    );
+    expect(sidebar.openConversationPreview).toHaveBeenCalledTimes(1);
 
     // Pressing a header (a click, a menu button, or the start of a drag)
     // dismisses the card rather than leaving it beside a menu or drag.

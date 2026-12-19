@@ -156,7 +156,7 @@
   >
     {#if workspace}
       <ul
-        class="desktop-conversation-connector before:border-psx-border relative ml-1.5 mt-0.5 pl-4 before:pointer-events-none before:absolute before:bottom-3 before:left-0 before:top-0 before:w-[10px] before:rounded-bl-[5px] before:border-b before:border-l before:content-['']"
+        class="desktop-conversation-connector before:border-psx-border relative ml-2 mt-0.5 pl-4 before:pointer-events-none before:absolute before:-left-[0.5px] before:bottom-3 before:top-0 before:w-[10px] before:rounded-bl-[5px] before:border-b before:border-l before:content-['']"
       >
         {#each visibleSessions as session (rowKey(session))}
           <li class="py-0.5">{@render sessionRow(session)}</li>

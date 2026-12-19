@@ -1,4 +1,3 @@
-import type { camberGitStatus } from "@camber/helperapi";
 import { createContext } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { DEFAULT_AGENT_SERVER } from "../../agentServers";
@@ -7,7 +6,7 @@ import { getACPConversationRepo } from "../../features/ConversationRepository.sv
 import { supportsSessionDelete } from "../../features/HistoryRepository.svelte";
 import type { ACPSession } from "../../features/Session.svelte";
 import { getACPSessionRepo } from "../../features/SessionRepository.svelte";
-import type { GitHubPRStatus, GitHubWorktreeStatus } from "../../github/githubStatus";
+import type { GitHubWorktreeStatus } from "../../github/githubStatus";
 import { currentACPHostState, isSplitACPHost } from "../../hostAdapter";
 import { rpc } from "../../hostRpc";
 import { agentServerIconUrl } from "../../localAgentIcon";
@@ -60,28 +59,18 @@ export interface SidebarConversationPreviewTarget extends ConversationPreviewAnc
   desktop: boolean;
 }
 
-/** The sidebar has a summary immediately. Fetch full check and review counts on hover. */
-export interface SidebarPullRequest {
-  status: GitHubPRStatus;
-  loadDetail?: () => Promise<GitHubPRStatus | undefined>;
-}
-
-/** Hover card for a project or worktree header. */
-export interface SidebarWorkspacePreviewTarget extends ConversationPreviewAnchorTarget {
-  kind: "project" | "worktree";
+export interface SidebarProjectPreviewTarget extends ConversationPreviewAnchorTarget {
+  kind: "project";
   path: string;
   name: string;
   host?: WorkspaceHost;
-  branch?: string;
-  remoteGitStatus?: typeof camberGitStatus;
-  pullRequest?: SidebarPullRequest;
   iconDataUrl?: string;
   desktop: boolean;
 }
 
-// Conversations, projects and worktrees share one coordinator, so moving the pointer
+// Conversations and projects share one coordinator, so moving the pointer
 // between rows retargets the open card instead of stacking two.
-export type SidebarPreviewTarget = SidebarConversationPreviewTarget | SidebarWorkspacePreviewTarget;
+export type SidebarPreviewTarget = SidebarConversationPreviewTarget | SidebarProjectPreviewTarget;
 
 export type SidebarRenameTarget =
   | { kind: "branch"; path: string; hostId?: string; branch: string }

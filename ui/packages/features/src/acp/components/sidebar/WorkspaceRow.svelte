@@ -12,14 +12,13 @@
     githubDotColorClass,
     githubStatusCategory,
     githubStatusSummary,
-    type GitHubPRStatus,
   } from "../../github/githubStatus";
   import RenamableLabel from "./RenamableLabel.svelte";
   import SidebarEmptyState from "./SidebarEmptyState.svelte";
   import type { FederatedWorkspaces } from "../hosts/FederatedWorkspaces.svelte";
   import ConversationGroup from "./ConversationGroup.svelte";
   import { workspaceBlocked, workspaceHeading, workspaceTitle } from "./workspaceOrder";
-  import { getAcpSidebarController, type SidebarPullRequest } from "./SidebarController.svelte";
+  import { getAcpSidebarController } from "./SidebarController.svelte";
   import { suppressContextMenu } from "./contextMenuHelpers";
 
   interface Props {
@@ -75,35 +74,7 @@
   const workspaceLabel = $derived(branchChange?.name ?? workspaceTitle(worktree, githubStatus));
   const heading = $derived(workspaceHeading(workspaceLabel, host?.name));
   const sessions = $derived(conversations.sessions);
-  const key = $derived(
-    host ? JSON.stringify(["worktree", host.id, worktree.path]) : `worktree:${worktree.path}`,
-  );
   const worktreeBusy = $derived(worktree.busy);
-  const pullRequest = $derived.by((): SidebarPullRequest | undefined => {
-    const status = githubStatus?.status;
-    if (worktreeBusy || !status || status.state === "none") return;
-    if (offline) return { status };
-
-    // Share a request across hovers until this row's GitHub status changes.
-    const { path } = worktree;
-    const remote = host;
-    let request: Promise<GitHubPRStatus | undefined> | undefined;
-    const fetchDetail = async () => {
-      try {
-        const result = remote
-          ? await model?.api.prDetail?.(remote.id, path)
-          : await github.prDetail(path);
-        if (result?.detail?.number === status.number) return result.detail;
-      } catch {
-        // Keep the summary and retry next time the preview opens.
-      }
-      request = undefined;
-    };
-    return {
-      status,
-      loadDetail: () => (request ??= fetchDetail()),
-    };
-  });
   const worktreeBlocked = $derived(workspaceBlocked(worktree));
   const worktreeBusyTooltip = $derived(
     worktreeBusy === "running_setup"
@@ -139,41 +110,18 @@
   <div
     role="presentation"
     class="flex h-6 min-w-0 items-center"
-    onpointerenter={(event) =>
-      sidebar.openConversationPreview(
-        {
-          kind: "worktree",
-          key,
-          anchor: event.currentTarget,
-          path: worktree.path,
-          name: workspaceLabel,
-          branch: branchChange?.name ?? githubStatus?.branch ?? worktree.branch,
-          remoteGitStatus: host?.online
-            ? model?.runtimes.get(host.id)?.host.api.camberGitStatus
-            : undefined,
-          pullRequest,
-          host,
-          desktop: true,
-        },
-        event,
-      )}
-    onpointerleave={() => sidebar.leaveConversationPreview(key)}
     onpointerdown={() => sidebar.closeConversationPreview()}
-    {@attach (element) => {
-      const mountedKey = key;
-      return () => sidebar.unmountConversationPreviewRow(mountedKey, element as HTMLElement);
-    }}
   >
     {#snippet titleRow()}
-      <span class="flex h-[18px] w-full items-center gap-1.5 text-[13px]/[16px] font-medium">
-        <span class="relative inline-flex shrink-0">
-          <Icon name={githubStatus?.isRepo === false ? "folder" : "git-branch"} size={13} />
+      <span class="flex h-[18px] w-full items-center gap-2 text-[13px]/[16px] font-medium">
+        <span class="relative inline-flex size-4 shrink-0 items-center justify-center">
+          <Icon name={githubStatus?.isRepo === false ? "folder" : "git-branch"} size={14} />
           {#if githubDot}
             <span
               role="img"
               aria-label={githubStatusSummary(githubStatus?.status)}
               class={[
-                "ring-psx-panel absolute -bottom-px -right-0.5 size-1.5 rounded-full ring-[1.5px]",
+                "ring-psx-panel absolute -right-px bottom-0 size-1.5 rounded-full ring-[1.5px]",
                 githubDot,
               ]}
             ></span>
@@ -238,18 +186,6 @@
       >
         {@render titleRow()}
       </button>
-      <button
-        type="button"
-        class="text-psx-icon outline-hidden hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus relative hidden size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-50 group-hover/wthead:flex"
-        aria-label={`New conversation in ${heading}`}
-        title="New Conversation"
-        disabled={offline || (!host && sidebar.isLoading) || worktreeBlocked}
-        onclick={onNewConversation}
-        oncontextmenu={suppressContextMenu}
-      >
-        <Icon name="new" size={14} />
-      </button>
-
       {#if worktree.isWorktree}
         <button
           type="button"
@@ -270,6 +206,17 @@
           {/if}
         </button>
       {/if}
+      <button
+        type="button"
+        class="text-psx-icon outline-hidden hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus relative -mr-1 hidden size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-50 group-hover/wthead:flex"
+        aria-label={`New conversation in ${heading}`}
+        title="New Conversation"
+        disabled={offline || (!host && sidebar.isLoading) || worktreeBlocked}
+        onclick={onNewConversation}
+        oncontextmenu={suppressContextMenu}
+      >
+        <Icon name="new" size={14} />
+      </button>
     {/if}
   </div>
 

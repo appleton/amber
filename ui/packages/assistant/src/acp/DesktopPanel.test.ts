@@ -179,16 +179,7 @@ describe("DesktopPanel integration", () => {
             },
           ],
         })),
-        prDetail: vi.fn().mockResolvedValue({
-          detail: {
-            state: "open",
-            number: 42,
-            title: "Build the project",
-            commentCount: 3,
-            reviewDecision: "approved",
-            checks: { status: "success", passed: 5, total: 5 },
-          },
-        }),
+        prDetail: vi.fn(),
         verifyAgent: vi.fn().mockResolvedValue(undefined),
         listAgents: vi.fn(async () => ({ agents: [{ id: "codex", name: "Codex" }] })),
         transfer: vi.fn(),
@@ -223,19 +214,12 @@ describe("DesktopPanel integration", () => {
     );
     const workspaceTitle = await remoteGroup.findByText("build/branch");
     const prDot = await remoteGroup.findByLabelText(/PR #42 open/);
-    expect(remoteHosts.workspaces.prDetail).not.toHaveBeenCalled();
     const header = workspaceTitle.closest('[role="presentation"]')!;
     await fireEvent.pointerEnter(header, { pointerType: "mouse", buttons: 0 });
     await fireEvent.pointerEnter(prDot.parentElement!, { pointerType: "mouse", buttons: 0 });
-    const card = within(await screen.findByRole("dialog", { name: "Workspace details" }));
-    expect(await card.findByText("5/5 checks passing")).toBeVisible();
-    expect(card.getByText("PR #42")).toBeVisible();
-    expect(card.getByText("Build the project")).toBeVisible();
-    expect(card.getByText("3 comments")).toBeVisible();
-    expect(card.getByText("approved")).toBeVisible();
-    expect(card.getByText("build/branch")).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "Workspace details" })).toBeNull();
     expect(screen.queryByRole("tooltip")).toBeNull();
-    expect(remoteHosts.workspaces.prDetail).toHaveBeenCalledExactlyOnceWith("build", remotePath);
+    expect(remoteHosts.workspaces.prDetail).not.toHaveBeenCalled();
     await selectFromNativeContextMenu(workspaceTitle, "Copy Workspace Path", (items) =>
       expectNativeMenuSection(items, ["Copy Workspace Path", "Copy Branch Name"]),
     );

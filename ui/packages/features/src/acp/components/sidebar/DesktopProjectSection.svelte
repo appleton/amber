@@ -9,7 +9,6 @@
   import WorkspaceList from "./WorkspaceList.svelte";
   import { suppressContextMenu } from "./contextMenuHelpers";
   import type { Snippet } from "svelte";
-  import type { Attachment } from "svelte/attachments";
   import ProjectIcon from "../ui/ProjectIcon.svelte";
 
   import type { SidebarWorkspace } from "./workspaceOrder";
@@ -140,19 +139,9 @@
     workspaces.some((row) => row.key === activeWorkspaceKey),
   );
 
-  function workspacePreviewKey(kind: "project" | "worktree", path: string): string {
-    return host ? JSON.stringify([kind, host.id, path]) : `${kind}:${path}`;
-  }
-
-  // Closes the header's hover card as soon as the header leaves the DOM (a
-  // removed project, a deleted worktree) instead of after its exit animation.
-  function workspacePreviewAnchor(kind: "project" | "worktree", path: string): Attachment {
-    return (element) => () =>
-      sidebar.unmountConversationPreviewRow(
-        workspacePreviewKey(kind, path),
-        element as HTMLElement,
-      );
-  }
+  const projectPreviewKey = $derived(
+    host ? JSON.stringify(["project", host.id, project.path]) : `project:${project.path}`,
+  );
 </script>
 
 <section
@@ -172,7 +161,7 @@
         {
           kind: "project",
           host,
-          key: workspacePreviewKey("project", project.path),
+          key: projectPreviewKey,
           anchor: event.currentTarget,
           path: project.path,
           name: projectName,
@@ -181,10 +170,12 @@
         },
         event,
       )}
-    onpointerleave={() =>
-      sidebar.leaveConversationPreview(workspacePreviewKey("project", project.path))}
+    onpointerleave={() => sidebar.leaveConversationPreview(projectPreviewKey)}
     onpointerdown={() => sidebar.closeConversationPreview()}
-    {@attach workspacePreviewAnchor("project", project.path)}
+    {@attach (element) => {
+      const key = projectPreviewKey;
+      return () => sidebar.unmountConversationPreviewRow(key, element as HTMLElement);
+    }}
   >
     {#snippet projectIcon()}
       <span

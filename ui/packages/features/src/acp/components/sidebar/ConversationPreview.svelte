@@ -2,11 +2,7 @@
   import { onDestroy, tick } from "svelte";
   import type { Attachment } from "svelte/attachments";
   import ConversationRowPopoverContent from "./ConversationRowPopoverContent.svelte";
-  import {
-    getAcpSidebarController,
-    type SidebarConversationPreviewTarget,
-    type SidebarWorkspacePreviewTarget,
-  } from "./SidebarController.svelte";
+  import { getAcpSidebarController } from "./SidebarController.svelte";
   import WorkspacePreviewContent from "./WorkspacePreviewContent.svelte";
 
   import type { FederatedWorkspaces } from "../hosts/FederatedWorkspaces.svelte";
@@ -14,15 +10,6 @@
 
   const sidebar = getAcpSidebarController();
   const target = $derived(sidebar.conversationPreviewTarget);
-  const workspaceTarget = $derived.by((): SidebarWorkspacePreviewTarget | null => {
-    const current = target;
-    return current?.kind === "project" || current?.kind === "worktree" ? current : null;
-  });
-  const conversationTarget = $derived.by((): SidebarConversationPreviewTarget | null => {
-    const current = target;
-    return current?.kind === "conversation" ? current : null;
-  });
-
   const VIEWPORT_MARGIN = 8;
   // Measure from the outer edge, including the archive button and row padding.
   const DESKTOP_GUTTER = 4;
@@ -134,11 +121,7 @@
     data-testid="conversation-preview"
     role="dialog"
     tabindex="-1"
-    aria-label={target.kind === "project"
-      ? "Project details"
-      : target.kind === "worktree"
-        ? "Workspace details"
-        : "Conversation details"}
+    aria-label={target.kind === "project" ? "Project details" : "Conversation details"}
     onpointerenter={() => sidebar.enterConversationPreview()}
     onpointerleave={() => sidebar.leaveOpenConversationPreview()}
     class={[
@@ -151,29 +134,25 @@
     style:left={`${left}px`}
     style:top={`${top}px`}
   >
-    {#if workspaceTarget}
+    {#if target.kind === "project"}
       <WorkspacePreviewContent
-        kind={workspaceTarget.kind}
-        host={workspaceTarget.host}
-        cachedBranch={workspaceTarget.branch}
-        remoteGitStatus={workspaceTarget.remoteGitStatus}
-        pullRequest={workspaceTarget.pullRequest}
-        path={workspaceTarget.path}
-        name={workspaceTarget.name}
-        iconDataUrl={workspaceTarget.iconDataUrl}
+        host={target.host}
+        path={target.path}
+        name={target.name}
+        iconDataUrl={target.iconDataUrl}
       />
-    {:else if conversationTarget}
+    {:else}
       <ConversationRowPopoverContent
-        session={conversationTarget.session}
+        session={target.session}
         {model}
-        host={conversationTarget.host}
-        agentName={conversationTarget.agentName}
-        iconUrl={conversationTarget.iconUrl}
-        iconSize={conversationTarget.iconSize}
-        iconClass={conversationTarget.desktop
-          ? sidebar.agentIconColorClass(sidebar.getSessionAgentServer(conversationTarget.session))
-          : conversationTarget.iconClass}
-        desktop={conversationTarget.desktop}
+        host={target.host}
+        agentName={target.agentName}
+        iconUrl={target.iconUrl}
+        iconSize={target.iconSize}
+        iconClass={target.desktop
+          ? sidebar.agentIconColorClass(sidebar.getSessionAgentServer(target.session))
+          : target.iconClass}
+        desktop={target.desktop}
       />
     {/if}
   </div>
