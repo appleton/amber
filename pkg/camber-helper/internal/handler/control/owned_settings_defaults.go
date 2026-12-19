@@ -75,7 +75,7 @@ func (d *OwnedSessions) agentDefaults(ctx context.Context, name string) (map[str
 		return nil, nil
 	}
 	servers, err := list(ctx, &methods.ACPNavListAgentServersParams{}, d.s.owned.g)
-	return servers.AgentServers[name].DefaultConfigOptions, err
+	return servers.AgentServers[servers.AgentServers.ConfigKey(name)].DefaultConfigOptions, err
 }
 
 func ownedDraftOptions(options []acpsdk.SessionConfigOption, defaults map[string]string, explicit map[string]any) []methods.ConversationConfigOption {

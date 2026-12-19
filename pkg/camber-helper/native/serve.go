@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 
 	acp "github.com/coder/acp-go-sdk"
+
+	protocol "github.com/appleton/camber/pkg/acp"
 )
 
 // Serve runs inside an amber-helper child, preserving the helper's existing
@@ -37,22 +39,36 @@ func serve(input io.Reader, output io.Writer, create func(Host) Driver) {
 	conn := acp.NewConnection(func(ctx context.Context, method string, params json.RawMessage) (any, *acp.RequestError) {
 		<-ready
 		result, err := driver.Handle(ctx, method, params)
-		if err == nil {
-			return result, nil
-		}
-		var rpc *acp.RequestError
-		if errors.As(err, &rpc) {
-			return nil, rpc
-		}
-		if errors.Is(err, context.Canceled) {
-			return nil, acp.NewRequestCancelled(nil)
-		}
-		return nil, &acp.RequestError{Code: -32603, Message: err.Error()}
+		return result, driverError(method, err)
 	}, output, input)
 	driver = create(connectionHost{conn})
 	close(ready)
 	<-conn.Done()
 	driver.Close()
+}
+
+var errSessionNotFound = errors.New("native session not found")
+
+func driverError(method string, err error) *acp.RequestError {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) {
+		return acp.NewRequestCancelled(nil)
+	}
+	if method == "session/prompt" && errors.Is(err, errSessionNotFound) {
+		return &acp.RequestError{Code: protocol.NativeSessionUnavailable, Message: err.Error()}
+	}
+	var rpc *acp.RequestError
+	if !errors.As(err, &rpc) {
+		rpc = &acp.RequestError{Code: -32603, Message: err.Error()}
+	}
+	// Legacy adapters use these codes with free-form text to request
+	// recovery. A CLI can return the same codes or words after tool effects.
+	if method == "session/prompt" && (rpc.Code == -32603 || rpc.Code == -32002 || rpc.Code == protocol.NativeSessionUnavailable) {
+		return &acp.RequestError{Code: protocol.NativePromptFailed, Message: rpc.Message, Data: rpc.Data}
+	}
+	return rpc
 }
 
 type connectionHost struct{ conn *acp.Connection }

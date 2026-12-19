@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"testing"
 	"time"
@@ -10,7 +11,27 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	protocol "github.com/appleton/camber/pkg/acp"
 )
+
+func TestPromptRecoveryRequiresLocalPreDispatchError(t *testing.T) {
+	const prompt = "session/prompt"
+	assert.Equal(t, protocol.NativeSessionUnavailable, driverError(prompt, errSessionNotFound).Code)
+	for _, err := range []error{
+		errors.New("native session not found"),
+		&acp.RequestError{Code: -32603, Message: "session not found", Data: "agent_session_pkey"},
+		&acp.RequestError{Code: -32002, Message: "resource not found"},
+		&acp.RequestError{Code: protocol.NativeSessionUnavailable, Message: "provider error"},
+	} {
+		got := driverError(prompt, err)
+		require.NotNil(t, got)
+		assert.Equal(t, protocol.NativePromptFailed, got.Code)
+		assert.NotEmpty(t, got.Message)
+	}
+	assert.Equal(t, -32000, driverError(prompt, acp.NewAuthRequired(nil)).Code)
+	assert.Equal(t, -32603, driverError("session/load", errSessionNotFound).Code)
+}
 
 func TestTransportRoundTrip(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

@@ -55,10 +55,6 @@ type codexParams struct {
 	AdditionalDirectories []string
 }
 
-// The helper can resume and retry a missing session once. Only signal
-// this before dispatch, never on a lost response to turn/start.
-var errCodexSessionNotFound = errors.New("native Codex session not found")
-
 const codexGoalControl = "_codex/session/goal_control"
 
 func (d *codexDriver) Handle(ctx context.Context, method string, raw json.RawMessage) (any, error) {
@@ -126,7 +122,7 @@ func (d *codexDriver) Handle(ctx context.Context, method string, raw json.RawMes
 		return codexObject{}, nil
 	case "session/set_config_option", "session/set_mode", "session/set_model", "session/prompt", "session/cancel", "_session/steering", codexGoalControl, "_poolside/rename_session":
 		if s == nil {
-			return nil, errCodexSessionNotFound
+			return nil, errSessionNotFound
 		}
 	default:
 		return nil, acpsdk.NewMethodNotFound(method)

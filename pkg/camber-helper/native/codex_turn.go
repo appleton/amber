@@ -93,7 +93,7 @@ func (s *codexSession) prompt(ctx context.Context, p codexParams) (any, error) {
 	}
 	if s.disconnected {
 		s.mu.Unlock()
-		return nil, errCodexSessionNotFound
+		return nil, errSessionNotFound
 	}
 	s.active = t
 	s.config.apply(params)

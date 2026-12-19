@@ -4,27 +4,14 @@ import type { AcpAgentRegistryRepository } from "../../../../features/AgentRegis
 import type { ACPChatSessionScope } from "../../../../features/ChatSessionScope.svelte";
 import type { ACPSessionRepository } from "../../../../features/SessionRepository.svelte";
 import { agentServerIconUrl } from "../../../../localAgentIcon";
-import { nativeProvider } from "../../../../nativeProviders";
+import { agentConfigKey, nativeProvider } from "../../../../nativeProviders";
 
 export function agentServerOptions(repo: ACPSessionRepository): string[] {
   return repo.agents.agentServerNames;
 }
 
-// The early preview used a separate key. Only collapse the selection if the
-// helper now resolves that key to a migrated native entry.
-function pickerKey(id: string, servers?: ACPAgentServers): string {
-  const provider = nativeProvider(id);
-  if (!provider || provider.id !== id || !servers || servers[id]) return id;
-  const migrated = servers[provider.registryId];
-  return migrated?.type === "native" &&
-    migrated.command === provider.command &&
-    migrated.native_preview_alias
-    ? provider.registryId
-    : id;
-}
-
 export function selectedAgentServer(scope: ACPChatSessionScope, servers?: ACPAgentServers): string {
-  return pickerKey(scope.activeAgentServer || DEFAULT_AGENT_SERVER, servers);
+  return agentConfigKey(scope.activeAgentServer || DEFAULT_AGENT_SERVER, servers);
 }
 
 export function agentName(
@@ -116,6 +103,6 @@ export function shouldResetSessionForAgentSelection(
 ): boolean {
   return (
     selectedAgentServer(scope, servers) !== agentServer ||
-    pickerKey(scope.sessionAgentServer ?? "", servers) !== agentServer
+    agentConfigKey(scope.sessionAgentServer ?? "", servers) !== agentServer
   );
 }

@@ -117,7 +117,7 @@ func (d *claudeDriver) Handle(ctx context.Context, method string, raw json.RawMe
 		return claudeJSON{}, nil
 	}
 	if s == nil {
-		return nil, errors.New("native Claude session not found")
+		return nil, errSessionNotFound
 	}
 	switch method {
 	case "session/cancel":
