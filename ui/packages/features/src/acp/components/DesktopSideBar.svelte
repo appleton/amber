@@ -2088,18 +2088,28 @@
     }
   }
 
-  /**
-   * Converts sidebar menu items into system-menu items and a
-   * callback map keyed by id.  Disabled items produce `enabled: false`.
-   */
-  function actionsToSystemMenu(actions: ContextMenuItem[]): {
-    items: DesktopSystemContextMenuItem[];
-    callbacks: Map<string, () => void | Promise<void>>;
-  } {
+  type SidebarMenuItem =
+    | ContextMenuItem
+    | {
+        kind: "submenu";
+        name: string;
+        disabled: boolean;
+        items: ContextMenuItem[];
+      };
+
+  function actionsToSystemMenu(actions: SidebarMenuItem[]) {
     const callbacks = new Map<string, () => void | Promise<void>>();
-    const items = actions.map((action, i): DesktopSystemContextMenuItem => {
+    function convert(action: SidebarMenuItem): DesktopSystemContextMenuItem {
       if (action.kind === "separator") return { kind: "separator" };
-      const id = String(i);
+      if (action.kind === "submenu") {
+        return {
+          kind: "submenu",
+          label: action.name,
+          enabled: !action.disabled,
+          items: action.items.map(convert),
+        };
+      }
+      const id = String(callbacks.size);
       callbacks.set(id, action.callback);
       return {
         kind: "action",
@@ -2108,8 +2118,8 @@
         enabled: !action.disabled,
         accelerator: action.accelerator,
       };
-    });
-    return { items, callbacks };
+    }
+    return { items: actions.map(convert), callbacks };
   }
 
   function nativeMenuAccelerator(commandId: CommandId): string | undefined {

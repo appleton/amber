@@ -4606,7 +4606,10 @@ type SystemMenuAction = {
   accelerator?: string;
 };
 
-type SystemMenuItem = SystemMenuAction | { kind: "separator" };
+type SystemMenuItem =
+  | SystemMenuAction
+  | { kind: "separator" }
+  | { kind: "submenu"; label: string; enabled: boolean; items: SystemMenuItem[] };
 
 async function selectFromSystemMenu(
   openMenu: () => void | Promise<unknown>,
@@ -4684,9 +4687,14 @@ async function selectFromNativeClickMenu(
 }
 
 function systemMenuAction(items: SystemMenuItem[], label: string): SystemMenuAction | undefined {
-  return items.find(
-    (item): item is SystemMenuAction => item.kind === "action" && item.label === label,
-  );
+  for (const item of items) {
+    if (item.kind === "action" && item.label === label) return item;
+    if (item.kind === "submenu" && item.enabled) {
+      const child = systemMenuAction(item.items, label);
+      if (child) return child;
+    }
+  }
+  return undefined;
 }
 
 function expectNativeMenuSection(items: SystemMenuItem[], labels: string[]) {

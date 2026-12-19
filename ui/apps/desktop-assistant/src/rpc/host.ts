@@ -1212,6 +1212,14 @@ function tauriMenuItemsForDesktopSystemContextMenu(
       return { item: "Separator" };
     }
 
+    if (item.kind === "submenu") {
+      return {
+        text: item.label,
+        enabled: item.enabled,
+        items: tauriMenuItemsForDesktopSystemContextMenu(item.items, select),
+      };
+    }
+
     return {
       text: item.label,
       enabled: item.enabled,

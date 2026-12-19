@@ -10,6 +10,7 @@ export type DesktopSystemContextMenuItem =
       enabled?: boolean;
       accelerator?: string;
     }
+  | { kind: "submenu"; label: string; enabled?: boolean; items: DesktopSystemContextMenuItem[] }
   | { kind: "separator" };
 
 export interface DesktopSystemContextMenuRequest {
