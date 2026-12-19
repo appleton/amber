@@ -125,7 +125,7 @@ describe("DesktopPanel integration", () => {
     window.localStorage.clear();
   });
 
-  it("groups linked projects and opens host-aware drafts directly in the conversation view", async () => {
+  async function renderLinkedProjects() {
     const localPath = "/tmp/main/repo";
     const remotePath = localPath;
     const repositories = new TestRepositories({
@@ -212,6 +212,21 @@ describe("DesktopPanel integration", () => {
     const remoteGroup = within(
       await linkedProject.findByRole("group", { name: `Build Mac · ${remotePath}` }),
     );
+    return {
+      localPath,
+      remotePath,
+      repositories,
+      remoteHosts,
+      remote,
+      dispose,
+      connectHost,
+      linkedProject,
+      remoteGroup,
+    };
+  }
+
+  it("shows remote PR status and routes branch actions to the selected workspace", async () => {
+    const { remotePath, remoteHosts, linkedProject, remoteGroup } = await renderLinkedProjects();
     const workspaceTitle = await remoteGroup.findByText("build/branch");
     const prDot = await remoteGroup.findByLabelText(/PR #42 open/);
     const header = workspaceTitle.closest('[role="presentation"]')!;
@@ -249,6 +264,11 @@ describe("DesktopPanel integration", () => {
       ]),
     );
     expect(linkedProject.getByRole("button", { name: "Build discussion" })).toBeVisible();
+  });
+
+  it("opens local chat and project drafts without a transfer or dialog", async () => {
+    const { localPath, repositories, remoteHosts, connectHost, linkedProject } =
+      await renderLinkedProjects();
     await fireEvent.click(screen.getByRole("button", { name: "New chat" }));
     await fireEvent.click(await screen.findByRole("menuitem", { name: "This Mac" }));
     await waitFor(() =>
@@ -271,7 +291,11 @@ describe("DesktopPanel integration", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "New conversation" })).toBeNull(),
     );
+  });
 
+  it("opens the linked host's conversation and reuses its existing workspace draft", async () => {
+    const { remotePath, repositories, remote, dispose, connectHost, linkedProject, remoteGroup } =
+      await renderLinkedProjects();
     const remoteChat = await linkedProject.findByRole("button", { name: "Build discussion" });
     expect(await screen.findByRole("button", { name: "Other discussion" })).toBeInTheDocument();
     expect(linkedProject.queryByRole("button", { name: "Other discussion" })).toBeNull();
@@ -310,7 +334,11 @@ describe("DesktopPanel integration", () => {
     await fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
     await waitFor(() => expect(activePromptKey()).toHaveTextContent(remoteDraft));
     expect(remote.acpRepo.createSession).not.toHaveBeenCalled();
+  });
 
+  it("links another clone, sets up its agent and restores the project after unlinking", async () => {
+    const { localPath, remotePath, remoteHosts, connectHost, linkedProject } =
+      await renderLinkedProjects();
     expect(screen.queryByRole("button", { name: /Manage clone links for/ })).toBeNull();
     await selectFromNativeClickMenu(
       linkedProject.getByRole("button", { name: "More actions for repo" }),
