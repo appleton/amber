@@ -64,13 +64,15 @@ it("waits for a superseding catalog refresh before opening a successful push", a
   api.list
     .mockImplementationOnce(() => new Promise((resolve) => (finishFirst = resolve)))
     .mockImplementationOnce(() => new Promise((resolve) => (finishLatest = resolve)));
-  api.transfer.mockResolvedValue({ workspacePath: "/imported" });
+  const acknowledge = vi.fn();
+  api.transfer.mockResolvedValue({ workspacePath: "/imported", acknowledge });
   const pushing = model.startWorkspacePush("draft", "~/code/work");
   await waitFor(() => expect(api.list).toHaveBeenCalledOnce());
   const refreshing = model.refreshCatalog(first.id, { force: true });
   finishFirst({ projects: [], conversations: [] });
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(model.workspacePushes.get("draft")?.error).toBeUndefined();
+  expect(acknowledge).not.toHaveBeenCalled();
   finishLatest({
     projects: [
       { ...source, path: "/code/work", workspaceId: "main" },
@@ -86,7 +88,24 @@ it("waits for a superseding catalog refresh before opening a successful push", a
   });
   await Promise.all([refreshing, pushing]);
   expect(model.workspacePushes.has("draft")).toBe(false);
+  expect(acknowledge).toHaveBeenCalledOnce();
   expect(model.draftTargets.get("draft")?.workspace?.project.path).toBe("/imported");
+});
+
+it("keeps the import receipt while a failed refresh leaves the draft on the source", async () => {
+  const { api, create } = fixture();
+  const source = { ...snapshot.projects[0]!, workspaceId: "checkout", projectId: "project" };
+  const model = create([source]);
+  model.catalogs = [{ host: first, online: true, state: { projects: [], conversations: [] } }];
+  const workspace = model.projects[0]!.workspaces[0]!;
+  model.draftTargets.set("draft", { hostId: first.id, workspace });
+  const acknowledge = vi.fn();
+  api.transfer.mockResolvedValue({ workspacePath: "/imported", acknowledge });
+  api.list.mockRejectedValueOnce(new Error("Disconnected"));
+  await model.startWorkspacePush("draft", "~/code/work");
+  expect(model.workspacePushes.get("draft")?.error).toBeTruthy();
+  expect(model.draftTargets.get("draft")?.workspace?.key).toBe(workspace.key);
+  expect(acknowledge).not.toHaveBeenCalled();
 });
 
 it("edits a worktree only on its host and refuses to remove its replacement", async () => {

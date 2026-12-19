@@ -1329,8 +1329,11 @@ export async function readTextFile(path: string, _root?: string): Promise<Deskto
   return await invoke("read_text_file", { path });
 }
 
-export function promptSaveFile(filename: string): Promise<"save" | "discard" | "cancel"> {
-  return invoke("prompt_save_file", { filename });
+export function promptSaveFile(
+  filename: string,
+  recover = false,
+): Promise<"save" | "discard" | "cancel"> {
+  return invoke("prompt_save_file", { filename, recover });
 }
 
 export async function writeTextFile(

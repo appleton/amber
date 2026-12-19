@@ -48,9 +48,7 @@ export class VoiceInputStore {
   #pollTimer: ReturnType<typeof setTimeout> | null = null;
   #maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(
-    private readonly host: Pick<HostScope, "appState" | "rpc" | "api"> = { appState, rpc, api },
-  ) {}
+  constructor(private readonly host: HostScope = { hostId: "local", appState, rpc, api }) {}
 
   get downloading(): boolean {
     return this.state?.download?.status === "downloading";
@@ -97,7 +95,10 @@ export class VoiceInputStore {
    * without walking to the desktop — so the button downloads directly.
    */
   get setupViaSettings(): boolean {
-    return get(this.host.appState).environment.assistantHost === "desktop";
+    return (
+      this.host.hostId === "local" &&
+      get(this.host.appState).environment.assistantHost === "desktop"
+    );
   }
 
   /**
@@ -288,9 +289,7 @@ export class VoiceInputStore {
 export const voiceInputStore = new VoiceInputStore();
 const voiceInputByAPI = new WeakMap<HostScope["api"], VoiceInputStore>([[api, voiceInputStore]]);
 
-export function getVoiceInputStore(
-  host: Pick<HostScope, "appState" | "rpc" | "api">,
-): VoiceInputStore {
+export function getVoiceInputStore(host: HostScope): VoiceInputStore {
   let store = voiceInputByAPI.get(host.api);
   if (!store) {
     store = new VoiceInputStore(host);

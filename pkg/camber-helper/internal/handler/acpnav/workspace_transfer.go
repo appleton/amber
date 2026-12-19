@@ -469,7 +469,7 @@ func (s *Store) ImportWorkspace(ctx context.Context, p methods.ACPNavImportWorks
 	ctx, cancel := context.WithTimeout(ctx, transferTimeout)
 	defer cancel()
 	file := filepath.Join(s.transferRoot, "pending", p.RequestID, "in.bundle")
-	return s.importWorkspace(ctx, p, uint64(maxBundle), func(ctx context.Context, repo string) error {
+	return s.importWorkspace(ctx, p, uint64(maxBundle), false, func(ctx context.Context, repo string) error {
 		return s.receiveCommit(ctx, repo, file, p.Commit, p.Size > 0)
 	})
 }
@@ -517,7 +517,7 @@ func validCheckoutName(name string) bool {
 		!strings.ContainsAny(name, "/\\\x00\r\n") && len(name) <= 255
 }
 
-func (s *Store) importWorkspace(ctx context.Context, p methods.ACPNavImportWorkspaceParams, checkoutCap uint64, receive receiveWorkspaceCommit) (methods.ACPNavProject, error) {
+func (s *Store) importWorkspace(ctx context.Context, p methods.ACPNavImportWorkspaceParams, checkoutCap uint64, requireExisting bool, receive receiveWorkspaceCommit) (methods.ACPNavProject, error) {
 	var setupScript string
 	project, err := withTransferLock(ctx, s, func(ctx context.Context) (methods.ACPNavProject, error) {
 		var out methods.ACPNavProject
@@ -545,6 +545,19 @@ WHERE imports.request_id = ?
 				}
 				switch setupState {
 				case "complete":
+					// An acknowledgement can be lost and retried long after deletion
+					// or reuse of the path. The saved path alone is not an identity.
+					var exists bool
+					err = s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM projects WHERE path=? AND workspace_id=?)", out.Path, out.WorkspaceID).Scan(&exists)
+					if err != nil {
+						return methods.ACPNavProject{}, err
+					}
+					if !exists {
+						return methods.ACPNavProject{}, errors.New("the imported workspace was removed or replaced. Refresh projects before retrying")
+					}
+					if err := s.requireCheckoutRoot(ctx, out.Path); err != nil {
+						return methods.ACPNavProject{}, err
+					}
 					return out, nil
 				case "failed":
 					return out, pkgerrors.Errorf("destination setup failed. Inspect and finish setup manually in the preserved workspace at %s", out.Path)
@@ -575,6 +588,9 @@ WHERE imports.request_id = ?
 		var repo string
 		err = s.db.QueryRowContext(ctx, "SELECT path FROM projects WHERE project_id=? AND is_worktree=0", p.ProjectID).Scan(&repo)
 		newRoot := errors.Is(err, sql.ErrNoRows)
+		if newRoot && requireExisting {
+			return out, errors.New("the selected destination checkout is no longer registered")
+		}
 		if newRoot {
 			repo = plan.Root
 			if repo == "" {

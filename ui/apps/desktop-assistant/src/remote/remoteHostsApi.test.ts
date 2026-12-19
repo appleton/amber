@@ -256,7 +256,7 @@ describe("host project transfers", () => {
   });
 
   it("recovers an interrupted checkout across drafts only at the same revision", async () => {
-    const attempt = async (commit: string, path: string, success = false) => {
+    const attempt = async (commit: string, path: string, success = false, adopt = true) => {
       const mock = vi.mocked(invoke);
       mock.mockResolvedValueOnce({ projects: [checkout] }).mockResolvedValueOnce({ commit });
       if (success) mock.mockResolvedValueOnce({ workspacePath: "/worktrees/new" });
@@ -268,8 +268,10 @@ describe("host project transfers", () => {
         sourcePath: checkout.path,
         requestId: crypto.randomUUID(),
       });
-      if (success) await result;
-      else await expect(result).rejects.toThrow("interrupted");
+      if (success) {
+        const imported = await result;
+        if (adopt) imported.acknowledge?.();
+      } else await expect(result).rejects.toThrow("interrupted");
       const params = mock.mock.calls.at(-1)?.[1] as { requestId: string; expectedCommit: string };
       expect(params.expectedCommit).toBe(commit);
       return params.requestId;
@@ -278,6 +280,7 @@ describe("host project transfers", () => {
     const original = await attempt(head, "~/code/project");
     expect(await attempt(head, "~/other/project", true)).not.toBe(original);
     expect(await attempt("c".repeat(40), "~/code/project", true)).not.toBe(original);
+    expect(await attempt(head, "~/code/project", true, false)).toBe(original);
     expect(await attempt(head, "~/code/project", true)).toBe(original);
     expect(await attempt(head, "~/code/project", true)).not.toBe(original);
   });

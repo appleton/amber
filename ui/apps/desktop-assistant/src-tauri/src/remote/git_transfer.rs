@@ -36,6 +36,8 @@ struct Stream {
     local_port: u16,
     #[serde(default)]
     supports_checkout_path: bool,
+    #[serde(default)]
+    supports_require_existing: bool,
 }
 
 #[derive(Deserialize)]
@@ -175,6 +177,7 @@ pub(crate) async fn transfer_git_workspace(
                 source_info.commit
             ),
         });
+        let require_existing = destination_project_id.is_some();
         let destination_stream: Stream = destination
             .prepare(
                 app,
@@ -183,6 +186,7 @@ pub(crate) async fn transfer_git_workspace(
                 PREPARE_DESTINATION,
                 json!({
                     "requestId": request_id,
+                    "requireExisting": require_existing,
                     "projectId": destination_project_id.unwrap_or(source_info.project_id),
                     "projectName": source_info.project_name,
                     "checkoutPath": checkout_path,
@@ -192,6 +196,11 @@ pub(crate) async fn transfer_git_workspace(
             )
             .await?;
 
+        if require_existing && !destination_stream.supports_require_existing {
+            return Err(Error::transport(
+                "Update the destination helper to transfer into a linked checkout safely.",
+            ));
+        }
         if checkout_path.is_some() && !destination_stream.supports_checkout_path {
             return Err(Error::transport(
                 "Update Amber or the helper on the destination host to choose where projects are saved.",

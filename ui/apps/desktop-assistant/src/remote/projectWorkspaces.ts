@@ -173,8 +173,16 @@ export const projectWorkspaces: WorkspaceApi = {
       });
       // A successful checkout can finish just before cancellation wins the race.
       if (!result) throw signal?.reason ?? new Error("Workspace transfer cancelled.");
-      if (receipt) localStorage.removeItem(receipt);
-      return result;
+      if (!receipt) return result;
+      // A catalog refresh can fail after import. Keep the same request ID until
+      // the caller has adopted the workspace, even across a desktop restart.
+      const key = receipt;
+      return {
+        ...result,
+        acknowledge() {
+          if (localStorage.getItem(key) === requestId) localStorage.removeItem(key);
+        },
+      };
     } finally {
       signal?.removeEventListener("abort", cancel);
       // Late channel deliveries must not restore a dismissed progress panel.

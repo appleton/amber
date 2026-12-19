@@ -135,6 +135,26 @@ describe("DesktopSplitsPane subagent tabs", () => {
     expect(onNewWorkspaceDraft).not.toHaveBeenCalled();
   });
 
+  it("keeps the chat as a prompt target while a file split owns keyboard focus", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    render(Harness, { props: { events: [], splitsCache } });
+    const controller = splitsCache.get("conversation-test")!.mainController;
+    const main = controller.allPaneIds[0]!;
+    window.dispatchEvent(
+      new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/workspace/main.ts" } }),
+    );
+    await screen.findByText("/workspace/main.ts");
+    const file = controller.selectedTab(main)!.id;
+    const split = controller.splitPane({ orientation: "horizontal", withTab: false })!;
+    expect(controller.moveTab(file, main, split)).toBe(true);
+    controller.focusPane(split);
+    await waitFor(() => {
+      const chat = screen.getByTestId("chat-mark-read");
+      expect(chat.dataset.promptTarget).toBe("true");
+      expect(chat.dataset.shortcutsActive).toBe("false");
+    });
+  });
+
   it("lets the close button remove the original split when another split has a chat", async () => {
     const splitsCache = new DesktopSplitsCache();
     const view = render(Harness, { props: { events: [], splitsCache } });

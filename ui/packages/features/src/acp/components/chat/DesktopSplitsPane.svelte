@@ -171,6 +171,7 @@
     onBottomPanelResizeStart?: (event: MouseEvent) => void;
     onBottomPanelHeightChange?: (height: number) => void;
     workspaceComposer?: FederatedComposer;
+    pickerDraftTargets?: FederatedComposer["federation"]["draftTargets"];
     workspaceCreation?: WorkspaceCreation;
     onNewConversation: (cwd?: string) => string | null | void | Promise<string | null | void>;
     onAddProject: () => Promise<void> | void;
@@ -280,6 +281,7 @@
     onBottomPanelHeightChange,
     onNewConversation,
     workspaceComposer,
+    pickerDraftTargets,
     workspaceCreation,
     onAddProject,
     onShowAgentSettings,
@@ -4526,6 +4528,8 @@
         onActiveConversationIdChange={(id) => handleChatActiveConversationIdChange(tabId, id)}
         {onNewConversation}
         {workspaceComposer}
+        {pickerDraftTargets}
+        promptTarget={(descriptor.conversationId ?? null) === activeConversationId && isSelected}
         {workspaceCreation}
         {onAddProject}
         {onShowAgentSettings}

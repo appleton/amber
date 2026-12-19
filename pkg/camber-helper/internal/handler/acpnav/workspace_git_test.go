@@ -208,3 +208,16 @@ func TestNativeGitSourceRejectsDifferentCheckout(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "main checkout")
 }
+
+func TestLinkedGitDestinationMustStillExist(t *testing.T) {
+	isolationEnv(t)
+	root, git := gitRepo(t, map[string]string{"file": "test"})
+	store := isolationStore(t, root)
+	git(root, "branch", "amber/existing")
+	t.Setenv("GIT_DIR", t.TempDir())
+	assert.True(t, localBranchExists(t.Context(), root, "amber/existing"))
+	_, err := store.importGit(t.Context(), methods.ACPNavPrepareGitDestinationParams{
+		RequireExisting: true, ProjectID: uuid.NewString(), RequestID: uuid.NewString(), Commit: strings.Repeat("1", 40),
+	}, &cachedCommitStream{})
+	require.ErrorContains(t, err, "no longer registered")
+}

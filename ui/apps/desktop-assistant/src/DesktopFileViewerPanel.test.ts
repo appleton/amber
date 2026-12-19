@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   getImageFileData: vi.fn(),
   showDesktopContextMenu: vi.fn(),
   promptSaveFile: vi.fn(),
+  saveTextFile: vi.fn(),
   markdown: vi.fn(() => ({})),
   fileCodeView: vi.fn(
     (
@@ -27,6 +28,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@camber/features/acp", () => ({
   getHostScope: mocks.getHostScope,
+  acpHostRpc: { saveTextFile: mocks.saveTextFile },
   IN_APP_FILE_OPENER_ID: "amber",
   DESKTOP_OPEN_DIFF_TAB_EVENT: "camber:desktop-open-diff-tab",
   parseGitGutterDecorations: vi.fn(),
@@ -423,3 +425,32 @@ async function openVideo(path: string) {
   const video = await vi.waitUntil(() => target.querySelector("video"));
   return { panel, target, video, create, revoke };
 }
+
+it("recovers an inactive expired draft locally and preserves it if the save panel is cancelled", async () => {
+  const view = mountViewer("src/notes.txt");
+  (await editor()).onContentChange?.("offline changes");
+  await view.dispose();
+  view.editSession.expired = true;
+  mocks.promptSaveFile.mockResolvedValue("save");
+  mocks.saveTextFile.mockResolvedValueOnce(undefined).mockResolvedValueOnce("/chosen/notes.txt");
+  expect(await view.editSession.confirmClose?.()).toBe(false);
+  expect(view.editSession.draft?.contents).toBe("offline changes");
+  expect(await view.editSession.confirmClose?.()).toBe(true);
+  expect(mocks.saveTextFile).toHaveBeenCalledWith({
+    title: "Save a local copy",
+    defaultFileName: "notes.txt",
+    contents: "offline changes",
+  });
+  expect(view.api.camberWorkspaceFilesWrite).not.toHaveBeenCalled();
+  expect(view.editSession.draft).toBeUndefined();
+});
+
+it("does not query a retired Neovim backend to confirm close", async () => {
+  const view = mountViewer("notes.txt", true);
+  await editor();
+  await view.dispose();
+  view.editSession.expired = true;
+  view.api.camberEditorWatch.mockClear();
+  expect(await view.editSession.confirmClose?.()).toBe(true);
+  expect(view.api.camberEditorWatch).not.toHaveBeenCalled();
+});

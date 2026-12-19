@@ -231,6 +231,14 @@
     // to that overlay: Escape there closes it, it must not reject the request.
     if (!shortcutsActive || e.defaultPrevented || e.repeat || insideModalOverlay(e.target)) return;
 
+    // Window capture runs before a sidebar rename can handle Escape.
+    if (
+      e.target instanceof Element &&
+      e.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])') &&
+      !e.target.closest("#prompt-editor")
+    )
+      return;
+
     if (denyShortcutOption && matchesChord(e, rejectChord, platform)) {
       e.preventDefault();
       e.stopImmediatePropagation();

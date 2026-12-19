@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"strings"
 	"unicode"
+
+	"github.com/appleton/camber/pkg/camber-helper/internal/gitenv"
 )
 
 type alliterativeWordSet struct {
@@ -346,5 +348,6 @@ func branchSlug(name string) string {
 
 func localBranchExists(ctx context.Context, projectPath, branch string) bool {
 	cmd := exec.CommandContext(ctx, "git", "-C", projectPath, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	cmd.Env = gitenv.WithoutOverrides(cmd.Environ())
 	return cmd.Run() == nil
 }

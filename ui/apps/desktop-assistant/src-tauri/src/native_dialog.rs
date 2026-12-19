@@ -90,9 +90,19 @@ pub async fn show_error_dialog(
 pub async fn prompt_save_file(
     app: tauri::AppHandle,
     filename: String,
+    recover: Option<bool>,
 ) -> Result<&'static str, String> {
-    let title = format!("Do you want to save the changes you made to {filename}?");
-    let description = "Your changes will be lost if you don’t save them.";
+    let (title, description) = if recover.unwrap_or(false) {
+        (
+            format!("Save a local copy of {filename}?"),
+            "The remote store changed. Amber can save the last edits it received to this computer.",
+        )
+    } else {
+        (
+            format!("Do you want to save the changes you made to {filename}?"),
+            "Your changes will be lost if you don’t save them.",
+        )
+    };
     #[cfg(target_os = "macos")]
     {
         run_alert_on_main_thread(app, move || unsafe {

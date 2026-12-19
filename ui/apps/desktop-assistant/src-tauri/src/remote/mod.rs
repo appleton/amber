@@ -275,12 +275,14 @@ async fn enroll_profile(
     let registry = app.state::<State>();
     let _lock = registry.lifecycle.lock().await;
     let mut previous_token = None;
+    let mut ca_changed = false;
     if profile.ssh_target.is_some() {
         if let Some(existing) = profiles::list(app)?
             .into_iter()
             .find(|existing| same_setup(existing, &profile))
         {
             previous_token = profiles::get(app, &existing).ok();
+            ca_changed = existing.ca_pem != profile.ca_pem;
             profile.id = existing.id;
             // The saved credential is bound to the stored literal URL.
             profile.url = existing.url;
@@ -327,7 +329,7 @@ async fn enroll_profile(
     }
     registry.projects.forget(profile.id);
     registry.homes.lock().unwrap().remove(&profile.id);
-    if !already_paired || previous_store != profile.store_id {
+    if !already_paired || ca_changed || previous_store != profile.store_id {
         registry.refresh_session_auth(&profile, &client).await;
     }
     Ok((profile, already_paired))

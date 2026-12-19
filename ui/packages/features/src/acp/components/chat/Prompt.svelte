@@ -58,7 +58,7 @@
   import { buildACPPromptContent } from "./promptContent";
   import { normalizeDumpEntries } from "../../debugDump";
   import { scopeTrajectoryToConversation } from "../../trajectory";
-  import { getContextRepoContext } from "../../../context";
+  import { setPromptContextRepo } from "../../../context";
   import { getInstalledSkills } from "./menus/command/InstalledSkillsRepository.svelte";
   import { showDesktopContextMenu } from "./desktopContextMenu";
   import {
@@ -140,7 +140,7 @@
   const acpConnectionPool = getOptionalACPConnectionPoolContext();
   const chatSession = getACPChatSessionScope();
   const conversations = getACPConversationRepo();
-  const contextRepo = getContextRepoContext();
+  const contextRepo = setPromptContextRepo();
   const registry = getACPAgentRegistryRepo();
   const keybindings = getKeybindingService();
   const isTurnActive = $derived(chatSession.isPrompting || chatSession.isRemoteWorking);
@@ -829,7 +829,9 @@
         enabled={desktopFilePromptChipTarget && !routing}
       />
       <Prompt.Form.Field.Root>
-        <Prompt.Form.Field.Editor.Root id={shortcutsActive ? "prompt-editor" : undefined}>
+        <Prompt.Form.Field.Editor.Root
+          id={desktopFilePromptChipTarget ? "prompt-editor" : undefined}
+        >
           <Prompt.Form.Field.Editor.Suggestion />
           <Prompt.Form.Field.Editor.Placeholder>
             {#if remoteAgent}

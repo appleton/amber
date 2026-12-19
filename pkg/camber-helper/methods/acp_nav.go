@@ -520,17 +520,19 @@ type ACPNavPrepareGitSourceOutput struct {
 }
 
 type ACPNavPrepareGitDestinationParams struct {
-	BranchPrefix   *string `json:"branchPrefix,omitempty"`
-	ReportProgress bool    `json:"reportProgress,omitempty"`
-	CheckoutPath   string  `json:"checkoutPath,omitempty"`
-	RequestID      string  `json:"requestId"`
-	ProjectID      string  `json:"projectId"`
-	ProjectName    string  `json:"projectName"`
-	Commit         string  `json:"commit"`
+	RequireExisting bool    `json:"requireExisting,omitempty"`
+	BranchPrefix    *string `json:"branchPrefix,omitempty"`
+	ReportProgress  bool    `json:"reportProgress,omitempty"`
+	CheckoutPath    string  `json:"checkoutPath,omitempty"`
+	RequestID       string  `json:"requestId"`
+	ProjectID       string  `json:"projectId"`
+	ProjectName     string  `json:"projectName"`
+	Commit          string  `json:"commit"`
 }
 
 type ACPNavPrepareGitDestinationOutput struct {
-	SupportsCheckoutPath bool   `json:"supportsCheckoutPath"`
-	StreamToken          string `json:"streamToken"`
-	LocalPort            int    `json:"localPort"`
+	SupportsRequireExisting bool   `json:"supportsRequireExisting"`
+	SupportsCheckoutPath    bool   `json:"supportsCheckoutPath"`
+	StreamToken             string `json:"streamToken"`
+	LocalPort               int    `json:"localPort"`
 }

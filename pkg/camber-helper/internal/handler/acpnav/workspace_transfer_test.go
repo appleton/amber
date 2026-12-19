@@ -333,6 +333,11 @@ func TestWorkspaceImportSetupConcurrentRetry(t *testing.T) {
 	assert.Equal(t, project, replay)
 	assert.Equal(t, inProgress, replay)
 	assertSetupRanOnce(t)
+	_, err = dest.db.ExecContext(ctx, "DELETE FROM projects WHERE path=?", project.Path)
+	require.NoError(t, err)
+	stale, err := peer.ImportWorkspace(ctx, params)
+	require.ErrorContains(t, err, "removed or replaced")
+	assert.Empty(t, stale.Path)
 }
 
 func TestWorkspaceImportSetupFailureAndInterruption(t *testing.T) {

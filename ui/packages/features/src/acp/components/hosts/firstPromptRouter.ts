@@ -171,6 +171,7 @@ export function createFirstPromptRouter(
           if (!imported.workspacePath?.trim())
             throw new Error("The import returned no workspace path.");
           attempt.path = imported.workspacePath;
+          imported.acknowledge?.();
           if (linked) federation.linkProjects?.(current, linked);
         }
       }

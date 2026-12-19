@@ -348,6 +348,10 @@ describe("DesktopPanel integration", () => {
     await fireEvent.click(remoteChat);
     await waitFor(() => expect(activePromptKey()).toHaveTextContent("same-chat-id"));
     expect(newConversation).not.toHaveAttribute("aria-current");
+    await fireEvent.click(await screen.findByRole("tab", { name: "New conversation" }));
+    await waitFor(() => expect(activePromptKey()?.textContent).toBe(remoteDraft));
+    await fireEvent.click(remoteChat);
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent("same-chat-id"));
     remote.acpRepo.createSession.mockClear();
     await fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
     await waitFor(() => expect(activePromptKey()).toHaveTextContent(remoteDraft));

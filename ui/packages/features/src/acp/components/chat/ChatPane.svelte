@@ -112,6 +112,7 @@
     /** Affordances the host surface supplies around the pane; see ChatPaneChrome. */
     chrome?: ChatPaneChrome;
     workspaceComposer?: FederatedComposer;
+    pickerDraftTargets?: FederatedComposer["federation"]["draftTargets"];
     workspaceCreation?: WorkspaceCreation;
     onNewConversation: (cwd?: string) => string | null | void | Promise<string | null | void>;
     onAddProject: () => Promise<void> | void;
@@ -125,6 +126,7 @@
     onActiveConversationIdChange?: (key: string | null) => void;
     markReadWhenVisible?: boolean;
     shortcutsActive?: boolean;
+    promptTarget?: boolean;
     /** Focus the composer when the pane opens (mobile new-conversation flow). */
     autofocusPrompt?: boolean;
     /** Transcript-only presentation for modal inspection of archived conversations. */
@@ -135,6 +137,7 @@
     chrome,
     onNewConversation,
     workspaceComposer,
+    pickerDraftTargets,
     workspaceCreation,
     onAddProject,
     onShowAgentSettings,
@@ -147,6 +150,7 @@
     onActiveConversationIdChange,
     markReadWhenVisible = true,
     shortcutsActive = true,
+    promptTarget = shortcutsActive,
     autofocusPrompt = false,
     readOnlyPreview = false,
   }: Props = $props();
@@ -511,7 +515,7 @@
     JSON.stringify([
       // A new-conversation picker draft follows the user across hosts until
       // submission. Persisted conversations belong to their own host.
-      draftId && federation && federation.draftTargets.get(draftId)?.hostId === hostId
+      draftId && (pickerDraftTargets ?? federation?.draftTargets)?.get(draftId)?.hostId === hostId
         ? LOCAL_WORKSPACE_HOST
         : hostId,
       workspaceCreation?.id ??
@@ -2702,7 +2706,7 @@
                     footerLeading={promptFooterLeading}
                     {shortcutsActive}
                     desktopFilePromptChipTarget={markReadWhenVisible &&
-                      shortcutsActive &&
+                      promptTarget &&
                       !workspaceSetupPending}
                     autofocus={autofocusPrompt &&
                       !workspaceSetupPending &&

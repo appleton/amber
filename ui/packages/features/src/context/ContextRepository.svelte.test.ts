@@ -3,6 +3,25 @@ import { describe, expect, it } from "vitest";
 import { ContextRepositoryWriter } from "./ContextRepository.svelte";
 
 describe("ContextRepositoryWriter", () => {
+  it("isolates attachments and resets across composers sharing workspace files", () => {
+    const workspace = new ContextRepositoryWriter();
+    const a = new ContextRepositoryWriter(workspace);
+    const b = new ContextRepositoryWriter(workspace);
+    a.attachFile({ path: "/private" });
+    b.attachUrl({ status: "loading", url: "https://example.com" });
+    workspace.setActiveFiles([{ path: "/active" }]);
+    expect(b.asPromptContentBlocks(false)).toEqual([
+      expect.objectContaining({ uri: "/active" }),
+      expect.objectContaining({ uri: "https://example.com" }),
+    ]);
+    b.reset();
+    expect(a.asPromptContentBlocks(false)).toEqual([
+      expect.objectContaining({ uri: "/active" }),
+      expect.objectContaining({ uri: "/private" }),
+    ]);
+    expect(a.attachedUrls).toEqual([]);
+  });
+
   describe("asPromptContentBlocks", () => {
     it("returns an empty array when no files or urls are attached", () => {
       const repo = new ContextRepositoryWriter();

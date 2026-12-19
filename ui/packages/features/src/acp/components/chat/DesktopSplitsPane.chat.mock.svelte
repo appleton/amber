@@ -5,9 +5,11 @@
 
   interface Props {
     markReadWhenVisible?: boolean;
+    promptTarget?: boolean;
+    shortcutsActive?: boolean;
   }
 
-  let { markReadWhenVisible = true }: Props = $props();
+  let { markReadWhenVisible = true, promptTarget, shortcutsActive }: Props = $props();
   const chatSession = getACPChatSessionScope();
   let subagentTool = $derived(
     chatSession.events.find(
@@ -17,7 +19,12 @@
   );
 </script>
 
-<div data-testid="chat-mark-read" data-mark-read={markReadWhenVisible ? "true" : "false"}></div>
+<div
+  data-testid="chat-mark-read"
+  data-prompt-target={promptTarget}
+  data-shortcuts-active={shortcutsActive}
+  data-mark-read={markReadWhenVisible ? "true" : "false"}
+></div>
 {#if subagentTool}
   <SubagentToolCall event={subagentTool} workspaceFolders={[]} />
 {/if}

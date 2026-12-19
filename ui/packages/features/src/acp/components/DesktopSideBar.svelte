@@ -2086,7 +2086,7 @@
         throw new Error("The main checkout is unavailable.");
       const { model } = target;
       const path = checkoutPath({ hostId, workspace: source });
-      const { workspacePath } = await model.api.transfer(
+      const { workspacePath, acknowledge } = await model.api.transfer(
         {
           sourceHostId: sourceId,
           sourcePath: source.project.path,
@@ -2107,6 +2107,7 @@
         const id = await handleNewSession(workspacePath);
         if (id) projects.draftWorkspaceProgress.set(id, creation.completedProgress(workspacePath));
       }
+      acknowledge?.();
     } catch (error) {
       creation.error = formatError(error, { prefix: "Failed to create workspace" });
     } finally {

@@ -790,9 +790,9 @@
     return true;
   }
 
-  async function releaseFileEditors() {
+  async function releaseFileEditors(hostId?: string) {
     await Promise.allSettled(
-      fileEditSessions().map(async (edit) => {
+      fileEditSessions(hostId).map(async (edit) => {
         edit.closingWindow = true;
         await edit.pendingBackend?.catch(() => {});
         await edit.closeBackend?.();
@@ -1137,6 +1137,7 @@
           onBottomPanelResizeStart={desktop.startDesktopBottomPanelResize}
           onBottomPanelHeightChange={desktop.setDesktopBottomPanelHeight}
           onNewConversation={newWorkspaceConversation}
+          pickerDraftTargets={federation?.draftTargets}
           workspaceComposer={(view === desktop || draft) && federation
             ? {
                 federation,
@@ -1161,6 +1162,13 @@
             hostId={id}
             reconnect
             onStoreChanged={async (retry) => {
+              // The old transport is gone. Only the mirrored buffers are recoverable.
+              for (const edit of fileEditSessions(id)) {
+                edit.expired = true;
+                delete edit.neovimID;
+                delete edit.closeBackend;
+                edit.detachEditor?.();
+              }
               if (!(await confirmFileEdits(id))) {
                 pendingReconnects.set(id, retry);
                 desktop.workspaceTargetError =
@@ -1236,7 +1244,12 @@
             else void federation?.refreshCatalog(id, { force: true });
           }}
           sidebarCollapsed={desktop.sidebarCollapsed}
-          confirmForget={confirmFileEdits}
+          confirmForget={async (id) => {
+            if (!(await confirmFileEdits(id))) return false;
+            // Forgetting retires the session needed to close the remote backends.
+            await releaseFileEditors(id);
+            return true;
+          }}
           onProfilesChange={federation?.profilesChanged}
         />
       {:else if desktop.view === "project-settings" && desktop.isDesktop}

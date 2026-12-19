@@ -28,7 +28,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { derived, get } from "svelte/store";
 
-  import { confirmInactiveDesktopFileClose } from "./desktopFileClose";
+  import { confirmInactiveDesktopFileClose, recoverRemoteDraft } from "./desktopFileClose";
   import {
     cursorToNeovim,
     neovimHistoryAction,
@@ -248,8 +248,15 @@
     const write = fileWriter(target, cwd);
     const setDirty = untrack(() => onDirtyChange);
     session.confirmClose = confirmClose;
+    session.detachEditor = () => {
+      ++loadVersion;
+      remoteNeovimAvailable = false;
+      startingNeovim = false;
+      if (neovim) stopNeovim();
+    };
     return () => {
       if (session.confirmClose !== confirmClose) return;
+      delete session.detachEditor;
       session.confirmClose = confirmInactiveDesktopFileClose.bind(
         undefined,
         target,
@@ -327,6 +334,14 @@
     gitDecorations = emptyGitDecorations();
     hasGitChanges = false;
     onFileContextChange?.({ path: nextPath });
+    if (editSession.expired && editSession.draft) {
+      savedContent = editSession.draft.original;
+      codeContent = editSession.draft.contents;
+      dirty = true;
+      viewerMode = "text";
+      loadState = "ready";
+      return;
+    }
     const imagePath = isPreviewableImagePath(nextPath);
     if (!isRemote || !imagePath) {
       editorSettings ??= (isRemote ? settingsRpc.getDesktopSettings() : getDesktopSettings())
@@ -435,7 +450,7 @@
 
   function startNeovim(initial = false): Promise<void> | undefined {
     const session = editSession;
-    if (session.closingWindow) return;
+    if (session.closingWindow || session.expired) return;
     if (session.pendingBackend) return session.pendingBackend;
     session.pendingBackend = openNeovim(initial).finally(() => delete session.pendingBackend);
     return session.pendingBackend;
@@ -619,6 +634,7 @@
   async function confirmClose(): Promise<boolean> {
     try {
       await editSession.pendingSave;
+      if (editSession.expired) return await recoverRemoteDraft(path, editSession, true);
       if (neovim && !(await syncNeovim())) return false;
       if (!editSession.draft) return true;
       const choice = await promptSaveFile(path.split(/[\\/]/).pop() || path);
@@ -703,6 +719,13 @@
     const notifyDirtyChange = onDirtyChange;
     editError = "";
     try {
+      if (session.expired) {
+        if (!(await recoverRemoteDraft(target, session, false))) return false;
+        savedContent = contents;
+        dirty = false;
+        notifyDirtyChange(false);
+        return true;
+      }
       await fileWriter(target, cwd)(original, contents);
       const current = session.draft?.contents ?? original;
       session.draft = current === contents ? undefined : { original: contents, contents: current };

@@ -53,6 +53,18 @@ describe("PermissionRequest always-allow alternatives", () => {
     expect(inactive).not.toHaveBeenCalled();
   });
 
+  it("leaves Escape with the sidebar rename input", async () => {
+    const selectPermissionOption = vi.fn();
+    render(Harness, { props: { request: makeRequest(), selectPermissionOption } });
+    const input = document.body.appendChild(document.createElement("input"));
+    try {
+      expect(await fireEvent.keyDown(input, { key: "Escape", code: "Escape" })).toBe(true);
+      expect(selectPermissionOption).not.toHaveBeenCalled();
+    } finally {
+      input.remove();
+    }
+  });
+
   describe("DOM fallback", () => {
     it("lists the broader glob variants and reports the selected override", async () => {
       const selectPermissionOption = vi.fn();

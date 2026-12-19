@@ -124,7 +124,7 @@ export class FederatedWorkspaces {
         !project.workspaceId
       )
         throw new Error("The main checkout is unavailable.");
-      const { workspacePath } = await this.api.transfer(
+      const { workspacePath, acknowledge } = await this.api.transfer(
         {
           sourceHostId: source.host.id,
           sourcePath: project.path,
@@ -153,6 +153,7 @@ export class FederatedWorkspaces {
         this.draftWorkspaceSelections.set(id, next);
         this.draftTargets.set(id, next);
         this.transferProgress.set(id, creation.completedProgress(workspacePath));
+        acknowledge?.();
       }
       this.workspacePushes.delete(id);
     } catch (cause) {

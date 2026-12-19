@@ -218,6 +218,20 @@ describe("voiceInputStore model setup", () => {
     expect(helperApi.downloadModel).not.toHaveBeenCalled();
   });
 
+  it("downloads through the remote helper on desktop", async () => {
+    await withHost("desktop");
+    const { VoiceInputStore } = await import("./voiceInputStore.svelte");
+    const { appState } = await import("../../../hostAdapter");
+    const { rpc } = await import("../../../hostRpc");
+    const api = await import("@camber/helperapi");
+    const store = new VoiceInputStore({ hostId: "remote", appState, rpc, api });
+    helperApi.getState.mockResolvedValue(voiceState({ ready: false }));
+    helperApi.downloadModel.mockResolvedValue(voiceState());
+    await store.activate();
+    expect(helperApi.downloadModel).toHaveBeenCalledOnce();
+    expect(rpcMock.openSettings).not.toHaveBeenCalled();
+  });
+
   it("downloads directly on the mobile remote, where no settings page is in reach", async () => {
     await withHost("mobile");
     helperApi.getState.mockResolvedValue(voiceState({ ready: false }));

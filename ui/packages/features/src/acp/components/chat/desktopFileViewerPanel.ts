@@ -14,6 +14,9 @@ export interface DesktopFileEditSession {
   neovimID?: string;
   pendingBackend?: Promise<void>;
   closingWindow?: boolean;
+  /** The helper store was replaced. Never write this buffer to its replacement. */
+  expired?: boolean;
+  detachEditor?: () => void;
   closeBackend?: () => Promise<void>;
 }
 

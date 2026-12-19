@@ -41,6 +41,7 @@ func (s *Server) PrepareGitDestination(_ context.Context, req *methods.ACPNavPre
 	}
 	p := *req
 	out.SupportsCheckoutPath = true
+	out.SupportsRequireExisting = true
 	if !canonicalUUID(p.RequestID) || !canonicalUUID(p.ProjectID) || !commitID.MatchString(p.Commit) || len(p.ProjectName) > 1024 {
 		return out, errors.New("invalid destination metadata")
 	}
@@ -145,7 +146,7 @@ func (s *Store) importGit(ctx context.Context, p methods.ACPNavPrepareGitDestina
 		ctx = context.WithValue(ctx, progressKey{}, progress)
 	}
 	params := methods.ACPNavImportWorkspaceParams{BranchPrefix: p.BranchPrefix, CheckoutPath: p.CheckoutPath, RequestID: p.RequestID, ProjectID: p.ProjectID, ProjectName: p.ProjectName, Commit: p.Commit}
-	return s.importWorkspace(ctx, params, 0, func(ctx context.Context, repo string) error {
+	return s.importWorkspace(ctx, params, 0, p.RequireExisting, func(ctx context.Context, repo string) error {
 		if !s.hasTransferCommit(ctx, repo, p.Commit) {
 			return fetchGit(ctx, repo, p.Commit, stream)
 		}
