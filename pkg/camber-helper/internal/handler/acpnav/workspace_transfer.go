@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/appleton/camber/pkg/camber-helper/internal/gitenv"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteterminal"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 	"github.com/google/uuid"
@@ -246,7 +247,7 @@ func (s *Store) writeGitBundle(ctx context.Context, path string, env, args []str
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(withoutGitOverrides(os.Environ()), env...)
+	cmd.Env = append(gitenv.WithoutOverrides(os.Environ()), env...)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return 0, err
@@ -972,7 +973,7 @@ func checkTransferTree(ctx context.Context, path string, checkoutCap uint64) err
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "-C", path, "ls-tree", "-rt", "--format=%(objectsize)", "HEAD")
-	cmd.Env = append(withoutGitOverrides(os.Environ()), transferGitEnv()...)
+	cmd.Env = append(gitenv.WithoutOverrides(os.Environ()), transferGitEnv()...)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

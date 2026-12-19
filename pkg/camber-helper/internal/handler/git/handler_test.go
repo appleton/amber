@@ -43,6 +43,26 @@ func writeFile(t *testing.T, dir, name, contents string) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o644))
 }
 
+func TestBranchOperationsIgnoreInheritedRepository(t *testing.T) {
+	ctx := t.Context()
+	server := NewServer()
+	target, other := newTestRepo(t), newTestRepo(t)
+	for _, repo := range []string{target, other} {
+		runGitT(t, repo, "branch", "next")
+	}
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	_, err := server.SwitchBranch(ctx, &methods.GitSwitchBranchParams{Path: target, Branch: "next"}, nil)
+	require.NoError(t, err)
+	_, err = server.RenameBranch(ctx, &methods.GitRenameBranchParams{Path: target, Branch: "next", NewBranch: "renamed"}, nil)
+	require.NoError(t, err)
+	for repo, branch := range map[string]string{target: "renamed", other: "main"} {
+		head, err := os.ReadFile(filepath.Join(repo, ".git", "HEAD"))
+		require.NoError(t, err)
+		assert.Equal(t, "ref: refs/heads/"+branch, strings.TrimSpace(string(head)))
+	}
+}
+
 func TestSwitchBranch(t *testing.T) {
 	ctx := context.Background()
 	server := NewServer()

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/dbmigrate"
+	"github.com/appleton/camber/pkg/camber-helper/internal/gitenv"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 	"github.com/appleton/camber/pkg/common/userconfig"
 	_ "github.com/mattn/go-sqlite3"
@@ -166,7 +167,7 @@ func openNavStore(uri string) (*Store, error) {
 func runGitCommand(ctx context.Context, env []string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	if env != nil {
-		cmd.Env = append(withoutGitOverrides(os.Environ()), env...)
+		cmd.Env = append(gitenv.WithoutOverrides(os.Environ()), env...)
 	}
 	return cmd.CombinedOutput()
 }
