@@ -228,7 +228,8 @@
       <ConversationGroup {...conversations} workspacePath={worktree.path} desktop workspace />
     {:else if !conversations.searchQuery.trim() && !worktreeBusy && !worktree.deleteRequested}
       <SidebarEmptyState {rowExitAnimating}>
-        <span class="text-psx-foreground-tertiary flex h-5 items-center">No conversations</span>
+        <span class="text-psx-foreground-tertiary flex h-5 items-center pl-6">No conversations</span
+        >
       </SidebarEmptyState>
     {/if}
   </div>
