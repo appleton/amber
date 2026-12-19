@@ -47,8 +47,8 @@ vi.mock("./rpc/host", () => ({
   writeToClipboard: vi.fn(),
   DESKTOP_SETTINGS_CHANGED_EVENT: "camber:desktop-settings-changed",
 }));
-vi.mock("@camber/components/assistant-ui", () => ({
-  isPreviewableImagePath: (path: string) => path.endsWith(".png"),
+vi.mock("@camber/components/assistant-ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@camber/components/assistant-ui")>()),
   Tooltip: (anchor: Node, props: { children: (anchor: Node) => void }) => {
     props.children(anchor);
     return {};
