@@ -356,7 +356,7 @@ function isModelEffort(value: unknown): value is StringSelectSessionConfigOption
     value.options.every(
       (o) => isRecord(o) && typeof o.name === "string" && typeof o.value === "string",
     ) &&
-    value.options.some((o) => o.value === value.currentValue)
+    value.options.some((o) => isRecord(o) && o.value === value.currentValue)
   );
 }
 
