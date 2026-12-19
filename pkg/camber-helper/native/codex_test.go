@@ -73,6 +73,34 @@ func TestCodexInitializeProbeAndAuth(t *testing.T) {
 	assert.NotContains(t, h.trace(t), "thread/")
 }
 
+func TestCodexModelLabels(t *testing.T) {
+	for _, tc := range []struct{ id, displayName, want string }{
+		{"gpt-6.3-astra", "GPT-6.3-Astra", "GPT-6.3 Astra"},
+		{"gpt-6.2-sol", "GPT-6.2-Sol", "GPT-6.2 Sol"},
+		{"gpt-6.1-terra", "GPT-6.1 Terra", "GPT-6.1 Terra"},
+		{"gpt-6-luna", "GPT-6-Luna", "GPT-6 Luna"},
+		{"gpt-5-codex-mini", "GPT-5-Codex-Mini", "GPT-5 Codex-Mini"},
+		{"gpt-5", "GPT-5", "GPT-5"},
+		{"custom", "Custom-GPT-5-Test", "Custom-GPT-5-Test"},
+		{"gpt-6-test", "gpt-6-test", "gpt-6-test"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			c := codexConfig{model: tc.id, models: []codexModel{{ID: tc.id, DisplayName: tc.displayName}}}
+			var result acpsdk.NewSessionResponse
+			codexDecode(t, c.snapshot(), &result)
+			require.NotEmpty(t, result.ConfigOptions)
+			model := result.ConfigOptions[0].Select
+			require.NotNil(t, model)
+			require.NotNil(t, model.Options.Ungrouped)
+			choices := *model.Options.Ungrouped
+			require.Len(t, choices, 1)
+			assert.Equal(t, tc.want, choices[0].Name)
+			assert.Equal(t, acpsdk.SessionConfigValueId(tc.id), choices[0].Value)
+			assert.Equal(t, choices[0].Value, model.CurrentValue)
+		})
+	}
+}
+
 func TestCodexThreadAndStreaming(t *testing.T) {
 	d, h, ctx := codexFake(t, "normal")
 	var session acpsdk.NewSessionResponse
