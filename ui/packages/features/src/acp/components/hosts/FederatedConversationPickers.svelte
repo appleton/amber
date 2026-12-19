@@ -78,7 +78,7 @@
   const direct = $derived(selected?.host.id === hostId);
   const group = $derived(groupFor(selected));
   const workspace = $derived(
-    selected && direct
+    selected && (direct || !selected.project.isWorktree)
       ? group?.workspaces.find((workspace) => sameWorkspace(workspace, selected))
       : transferSource(group, hostId),
   );
@@ -194,6 +194,19 @@
   }
 
   function transferSource(group: FederatedProject | undefined, destination: string) {
+    // A linked project can contain multiple clones at different revisions.
+    // Keep the chosen checkout (or its parent) even if another host is online.
+    if (group && group === groupFor(selected) && selected && selected.host.id !== destination) {
+      if (!selected.project.isWorktree) return selected;
+      if (selected.project.parentPath) {
+        return group.workspaces.find(
+          (candidate) =>
+            candidate.host.id === selected.host.id &&
+            !candidate.project.isWorktree &&
+            candidate.project.path === selected.project.parentPath,
+        );
+      }
+    }
     return group?.workspaces
       .filter(
         ({ host, project }) =>

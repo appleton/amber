@@ -51,6 +51,28 @@ function fixture() {
 
 afterEach(() => localStorage.clear());
 
+it("reuses a cancelled push receipt only for the same draft, checkout and destination", async () => {
+  const { api, create } = fixture();
+  const source = { ...snapshot.projects[0]!, workspaceId: "checkout", projectId: "project" };
+  const model = create([source]);
+  api.list.mockResolvedValue({ projects: [], conversations: [] });
+  model.catalogs = [{ host: first, online: true, state: { projects: [], conversations: [] } }];
+  const workspace = model.projects[0]!.workspaces[0]!;
+  model.draftTargets.set("draft", { hostId: first.id, workspace });
+  api.transfer.mockImplementation((_params, _report, signal: AbortSignal) => {
+    model.workspacePushes.get("draft")!.cancel();
+    return Promise.reject(signal.reason);
+  });
+  for (const path of ["~/code/work", "~/code/work", "~/other/work"]) {
+    await model.startWorkspacePush("draft", path);
+    expect(model.workspacePushes.has("draft")).toBe(false);
+  }
+  const ids = api.transfer.mock.calls.map(([params]) => params.requestId);
+  expect(ids).toHaveLength(3);
+  expect(ids[1]).toEqual(ids[0]);
+  expect(ids[2]).not.toEqual(ids[0]);
+});
+
 it("edits a worktree only on its host and refuses to remove its replacement", async () => {
   const { api, create } = fixture();
   const parent = { ...snapshot.projects[0]!, teardownScript: "remote cleanup" };

@@ -279,6 +279,40 @@ it("uses the local main checkout for a push and a deterministic online main chec
   expect(onUnavailable).toHaveBeenLastCalledWith(false);
 });
 
+it("pushes the chosen clone and never switches sources when it goes offline", async () => {
+  const remote = catalog("remote", [remoteMain]);
+  const builder = catalog("builder", []);
+  const { onPendingTarget, federation, onUnavailable } = fixture([remote, builder]);
+  await chooseHost("remote");
+  await chooseHost("builder");
+  expect(onPendingTarget).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      hostId: "builder",
+      workspace: expect.objectContaining({ project: remoteMain }),
+    }),
+  );
+  onPendingTarget.mockClear();
+  federation.catalogs = [{ ...remote, online: false }, builder];
+  await tick();
+  expect(onUnavailable).toHaveBeenLastCalledWith(true);
+  expect(onPendingTarget).not.toHaveBeenCalled();
+});
+
+it("keeps the selected local checkout when a linked clone sorts first", async () => {
+  const clone = project("/local/AAA", "amber");
+  const { onPendingTarget, rerender } = fixture([catalog("builder", [])], {
+    localProjects: [clone, main, worktree],
+  });
+  await rerender({ cwd: main.path });
+  await chooseHost("builder");
+  expect(onPendingTarget).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      hostId: "builder",
+      workspace: expect.objectContaining({ project: main }),
+    }),
+  );
+});
+
 it("round-trips a cross-host selection while awaiting an available main checkout", async () => {
   const tree = project("/server/Orphan", "orphan", { isWorktree: true });
   const onlyWorktree = catalog("remote", [tree]);
