@@ -167,6 +167,7 @@ impl DesktopSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopSettingsResponse {
+    native_providers_enabled: bool,
     theme_preference: DesktopThemePreference,
     chat_font_size: u16,
     code_font_family: String,
@@ -650,6 +651,10 @@ pub fn open_path_with_opener(
     }
 }
 
+fn native_providers_enabled() -> bool {
+    env::var("AMBER_NATIVE_PROVIDERS").as_deref() != Ok("0")
+}
+
 fn assistant_config_path() -> Result<PathBuf, String> {
     let original = match env::var("CAMBER_ASSISTANT_CONFIG_PATH") {
         Ok(path) if !path.is_empty() => PathBuf::from(path),
@@ -658,7 +663,7 @@ fn assistant_config_path() -> Result<PathBuf, String> {
             .join("assistant.json"),
     };
     if original.file_name().and_then(|s| s.to_str()) != Some("assistant.json")
-        || env::var("AMBER_NATIVE_PROVIDERS").as_deref() == Ok("0")
+        || !native_providers_enabled()
     {
         return Ok(original);
     }
@@ -693,9 +698,13 @@ fn ensure_assistant_config_file(path: &Path) -> Result<(), String> {
     }
     match OpenOptions::new().write(true).create_new(true).open(path) {
         Ok(mut file) => {
-            let config = format!(
-                "{{\n  \"$schema\": \"{ASSISTANT_CONFIG_SCHEMA_URL}\",\n  \"agent_servers\": {{}}\n}}\n"
-            );
+            let schema = if native_providers_enabled() {
+                ASSISTANT_CONFIG_SCHEMA_URL
+            } else {
+                "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v1.json"
+            };
+            let config =
+                format!("{{\n  \"$schema\": \"{schema}\",\n  \"agent_servers\": {{}}\n}}\n");
             file.write_all(config.as_bytes()).map_err(|err| {
                 // Drop the partially written file so a later attempt does not
                 // treat it as an already initialized config.
@@ -1985,6 +1994,7 @@ fn settings_response_with_openers(
     };
 
     DesktopSettingsResponse {
+        native_providers_enabled: native_providers_enabled(),
         theme_preference: settings.theme_preference,
         chat_font_size: settings.chat_font_size,
         code_font_families: code_font_families_for_setting(&settings.code_font_family),
@@ -4057,7 +4067,14 @@ mod tests {
         assert_eq!(assistant_config_path().unwrap(), current);
         env::set_var("AMBER_NATIVE_PROVIDERS", "0");
         assert_eq!(assistant_config_path().unwrap(), custom);
+        assert!(!native_providers_enabled());
+        let fresh = root.path().join("fresh/assistant.json");
+        ensure_assistant_config_file(&fresh).unwrap();
+        assert!(fs::read_to_string(fresh)
+            .unwrap()
+            .contains("schemas/assistant/v1.json"));
         env::remove_var("AMBER_NATIVE_PROVIDERS");
+        assert!(native_providers_enabled());
         assert!(
             !config_home.exists(),
             "explicit override must not trigger migration"
@@ -4128,6 +4145,10 @@ mod tests {
 
     #[test]
     fn ensure_assistant_config_file_seeds_valid_empty_config() {
+        let _lock = CONFIG_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let _guard = ConfigEnvGuard::clear();
         let temp_root = unique_temp_root("assistant-config-seed");
         let path = temp_root.join("poolside").join(ASSISTANT_CONFIG_FILE_NAME);
 

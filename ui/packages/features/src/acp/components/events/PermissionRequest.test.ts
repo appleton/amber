@@ -36,6 +36,36 @@ describe("PermissionRequest always-allow alternatives", () => {
     setEnvironment("", undefined);
   });
 
+  it("includes access details even without a matching shell event", () => {
+    const request = makeRequest();
+    request.agentServer = "custom-codex";
+    request.toolCall.rawInput = {
+      itemId: "tc-1",
+      threadId: "native",
+      turnId: "turn",
+      command: "pwd",
+      cwd: "/work",
+      reason: "Read the current directory",
+      additionalPermissions: {
+        fileSystem: { read: ["/tmp/shared"] },
+        other: { scope: "new permission" },
+      },
+      networkApprovalContext: { host: "api.example.org", protocol: "https" },
+    };
+    render(Harness, { props: { request, selectPermissionOption: vi.fn() } });
+    const panel = screen.getByTestId("acp-permission-command");
+    for (const detail of [
+      "pwd",
+      "/work",
+      "Read the current directory",
+      "/tmp/shared",
+      "new permission",
+      "api.example.org",
+      "https",
+    ])
+      expect(panel).toHaveTextContent(detail);
+  });
+
   it("shows the full Codex grant instead of treating its title as a command", () => {
     const request = makeRequest();
     request.agentServer = "codex-acp";

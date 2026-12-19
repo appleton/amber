@@ -69,9 +69,12 @@
     };
   }
 
+  const nativeEnabled = $derived($appState.environment.nativeProvidersEnabled !== false);
   let configPath = $derived(
     $appState.environment.assistantHost === "desktop"
-      ? ASSISTANT_CONFIG_DISPLAY_PATH
+      ? nativeEnabled
+        ? ASSISTANT_CONFIG_DISPLAY_PATH
+        : "~/.config/amber/assistant.json"
       : "~/.config/camber/assistant.json",
   );
   let configName = $derived(configPath.split("/").at(-1));
@@ -94,7 +97,8 @@
     sortRegistrySectionAgents(
       configurableRegistryAgents.filter(
         (agent) =>
-          registryAgentCategory(agent) === "popular" && configuredRegistryIds.has(agent.id),
+          registryAgentCategory(agent) === "popular" &&
+          (!nativeEnabled || configuredRegistryIds.has(agent.id)),
       ),
     ),
   );
@@ -429,76 +433,78 @@
   </p>
 {/snippet}
 
-<SettingsSection title="Local agents" subtitle="Use your existing CLI sign-in and settings.">
-  <div class="agent-catalog px-3 pb-4 pt-3">
-    <div class="agent-catalog-grid">
-      {#each nativeProviders as provider (provider.id)}
-        {@const agentId = Object.keys(resolvedAgentServers).find((name) => {
-          const config = resolvedAgentServers[name];
-          return config.type === "native" && config.command === provider.command;
-        })}
-        {@const conflict = !agentId && resolvedAgentServers[provider.id]}
-        {@const legacy = registry.getAgent(provider.registryId)}
-        <article
-          class={`${catalogCardClass} agent-card flex min-w-0 cursor-default flex-col rounded-xl p-4`}
-        >
-          <div class="agent-card-header flex min-w-0 items-center gap-2">
-            <div class="agent-card-identity flex min-w-0 items-center gap-2">
-              <span
-                class="border-psx-border bg-psx-panel inline-grid size-8 shrink-0 place-items-center rounded-[9px] border dark:border-black/10 dark:bg-white"
-              >
-                <RegistryAgentIcon
-                  iconUrl={legacy && registryIconUrl(legacy)}
-                  size={20}
-                  class={agentPickerIconProps(registry, provider.id).class ||
-                    "text-psx-icon dark:text-neutral-500"}
-                />
-              </span>
-              <h3 class="text-psx-foreground-primary text-[13px]/[18px] font-medium">
-                {provider.name}
-              </h3>
-            </div>
-            {#if !agentId && !conflict && isSuccess(agentServers.state)}
-              <button
-                type="button"
-                class="text-psx-foreground-secondary ml-auto text-xs underline-offset-2 hover:underline"
-                onclick={() => rpc.openExternalURL(provider.guide)}>Setup guide</button
-              >
-            {/if}
-          </div>
-          <p class="text-psx-foreground-secondary mt-1.5 text-sm">
-            {#if isFailure(agentServers.state)}
-              Couldn’t check CLI availability.
-            {:else if !isSuccess(agentServers.state)}
-              Checking CLI…
-            {:else if agentId}
-              {#if acp.agents.authRequiredForAgent(agentId)}
-                Sign in from a new chat.
-              {:else if acp.agents.nonSessionErrorFor(agentId)}
-                Couldn’t connect. Check the CLI and your profile.
+{#if nativeEnabled}
+  <SettingsSection title="Local agents" subtitle="Use your existing CLI sign-in and settings.">
+    <div class="agent-catalog px-3 pb-4 pt-3">
+      <div class="agent-catalog-grid">
+        {#each nativeProviders as provider (provider.id)}
+          {@const agentId = Object.keys(resolvedAgentServers).find((name) => {
+            const config = resolvedAgentServers[name];
+            return config.type === "native" && config.command === provider.command;
+          })}
+          {@const conflict = !agentId && resolvedAgentServers[provider.id]}
+          {@const legacy = registry.getAgent(provider.registryId)}
+          <article
+            class={`${catalogCardClass} agent-card flex min-w-0 cursor-default flex-col rounded-xl p-4`}
+          >
+            <div class="agent-card-header flex min-w-0 items-center gap-2">
+              <div class="agent-card-identity flex min-w-0 items-center gap-2">
+                <span
+                  class="border-psx-border bg-psx-panel inline-grid size-8 shrink-0 place-items-center rounded-[9px] border dark:border-black/10 dark:bg-white"
+                >
+                  <RegistryAgentIcon
+                    iconUrl={legacy && registryIconUrl(legacy)}
+                    size={20}
+                    class={agentPickerIconProps(registry, provider.id).class ||
+                      "text-psx-icon dark:text-neutral-500"}
+                  />
+                </span>
+                <h3 class="text-psx-foreground-primary text-[13px]/[18px] font-medium">
+                  {provider.name}
+                </h3>
+              </div>
+              {#if !agentId && !conflict && isSuccess(agentServers.state)}
                 <button
                   type="button"
-                  class="underline"
-                  onclick={() => acp.agents.refreshCachedConfig(agentId)}>Retry</button
+                  class="text-psx-foreground-secondary ml-auto text-xs underline-offset-2 hover:underline"
+                  onclick={() => rpc.openExternalURL(provider.guide)}>Setup guide</button
                 >
-              {:else if acp.agents.isConnectedTo(agentId)}
-                Connected
-              {:else if acp.agents.isConfigCacheLoadingFor(agentId)}
-                Checking CLI…
-              {:else}
-                Enabled
               {/if}
-            {:else if conflict}
-              This name is already used by a custom agent.
-            {:else}
-              CLI not found. Amber will detect it after installation.
-            {/if}
-          </p>
-        </article>
-      {/each}
+            </div>
+            <p class="text-psx-foreground-secondary mt-1.5 text-sm">
+              {#if isFailure(agentServers.state)}
+                Couldn’t check CLI availability.
+              {:else if !isSuccess(agentServers.state)}
+                Checking CLI…
+              {:else if agentId}
+                {#if acp.agents.authRequiredForAgent(agentId)}
+                  Sign in from a new chat.
+                {:else if acp.agents.nonSessionErrorFor(agentId)}
+                  Couldn’t connect. Check the CLI and your profile.
+                  <button
+                    type="button"
+                    class="underline"
+                    onclick={() => acp.agents.refreshCachedConfig(agentId)}>Retry</button
+                  >
+                {:else if acp.agents.isConnectedTo(agentId)}
+                  Connected
+                {:else if acp.agents.isConfigCacheLoadingFor(agentId)}
+                  Checking CLI…
+                {:else}
+                  Enabled
+                {/if}
+              {:else if conflict}
+                This name is already used by a custom agent.
+              {:else}
+                CLI not found. Amber will detect it after installation.
+              {/if}
+            </p>
+          </article>
+        {/each}
+      </div>
     </div>
-  </div>
-</SettingsSection>
+  </SettingsSection>
+{/if}
 
 {#if isLoading(registry.state)}
   <SettingsSection title="ACP Agents" subtitle="Registry agents made by other publishers.">
@@ -515,8 +521,8 @@
 {:else}
   {#if popularAgents.length > 0}
     <SettingsSection
-      title="Existing ACP adapters"
-      subtitle="Keep these enabled to continue older chats."
+      title={nativeEnabled ? "Existing ACP adapters" : "Most popular"}
+      subtitle={nativeEnabled ? "Keep these enabled to continue older chats." : undefined}
     >
       <div class="agent-catalog px-3 pb-4 pt-3">
         <div class="agent-catalog-grid">

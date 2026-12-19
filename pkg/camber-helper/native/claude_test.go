@@ -70,6 +70,9 @@ func TestClaudeProbe(t *testing.T) {
 	require.NotNil(t, result.ConfigOptions[0].Select.Options.Ungrouped)
 	models := *result.ConfigOptions[0].Select.Options.Ungrouped
 	require.Len(t, models, 2)
+	effort, ok := models[0].Meta[modelEffortKey].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "default", effort["currentValue"])
 	assert.Equal(t, "Default", models[0].Name)
 	assert.Nil(t, models[0].Description)
 	assert.Equal(t, acpsdk.SessionConfigValueId("opus"), models[1].Value)

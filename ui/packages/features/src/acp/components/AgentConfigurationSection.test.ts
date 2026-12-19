@@ -16,7 +16,7 @@ vi.mock("@camber/helperapi", () => ({
 }));
 vi.mock("../features/AgentRegistryRepository.svelte", () => ({
   getACPAgentRegistryRepo: () => ({
-    state: { status: "loading" },
+    state: { status: "success" },
     agents: ["claude-acp", "codex-acp"].map((id) => ({
       id,
       name: "Old adapter",
@@ -28,7 +28,12 @@ vi.mock("../features/AgentRegistryRepository.svelte", () => ({
   }),
 }));
 vi.mock("../features/AgentUpdateRepository.svelte", () => ({
-  getACPAgentUpdateRepo: () => ({ refresh: vi.fn() }),
+  getACPAgentUpdateRepo: () => ({
+    refresh: vi.fn(),
+    updateFor: vi.fn(),
+    hasUpdate: vi.fn(),
+    progressFor: vi.fn(),
+  }),
 }));
 vi.mock("../features/ConversationRepository.svelte", () => ({
   getACPConversationRepo: () => ({}),
@@ -42,16 +47,40 @@ vi.mock("../features/AgentServersRepository.svelte", () => ({
 }));
 vi.mock("../features/SessionRepository.svelte", () => ({
   getACPSessionRepo: () => ({
-    agents: { refreshCachedConfig, authRequiredForAgent: () => true },
+    agents: { installedVersionFor: vi.fn(), refreshCachedConfig, authRequiredForAgent: () => true },
   }),
 }));
 
 afterEach(() => {
   cleanup();
+  appState.update((state) => ({
+    ...state,
+    environment: { ...state.environment, nativeProvidersEnabled: undefined, assistantHost: "" },
+  }));
   vi.clearAllMocks();
 });
 
 describe("Local agents", () => {
+  it("restores both registry installs and the original file in rollback mode", () => {
+    appState.update((state) => ({
+      ...state,
+      environment: {
+        ...state.environment,
+        assistantHost: "desktop",
+        nativeProvidersEnabled: false,
+      },
+      userSettings: { ...state.userSettings, acpAgentServers: {} },
+    }));
+    render(AgentConfigurationSection);
+    expect(screen.queryByText("Local agents")).toBeNull();
+    expect(screen.queryByText("Setup guide")).toBeNull();
+    expect(screen.getByText("Most popular")).toBeVisible();
+    expect(screen.getAllByText("Old adapter")).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Install" })).toHaveLength(2);
+    expect(screen.getAllByText("assistant.json").length).toBeGreaterThan(0);
+    expect(screen.queryByText("assistant-v2.json")).toBeNull();
+  });
+
   it("shows upgraded provider keys only as local agents", () => {
     appState.update((state) => ({
       ...state,

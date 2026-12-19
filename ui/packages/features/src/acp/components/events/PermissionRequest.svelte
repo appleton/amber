@@ -70,56 +70,92 @@
   let alwaysAllowOption = $derived(findOptionByKinds(["allow_always"]));
   let suggestedRules = $derived(alwaysAllowOption ? getSuggestedRules(alwaysAllowOption) : []);
   let showAllSubCommandsButton = $derived(suggestedRules.length > 4);
-  // A Codex permission grant can reference an existing shell tool. Show
-  // the requested access itself even if the tool has a command or preview.
-  const grant = $derived.by(() => {
-    const input = request.toolCall.rawInput;
-    if (request.toolCall.kind !== "other" || !isRecord(input) || !isRecord(input.permissions))
-      return;
-    return {
-      reason: typeof input.reason === "string" ? input.reason : undefined,
-      permissions: Object.entries(input.permissions).flatMap(([key, value]) => {
-        if (
-          key === "network" &&
-          isRecord(value) &&
-          Object.keys(value).length === 1 &&
-          value.enabled === true
-        )
-          return [{ label: "Network access", detail: "Enabled" }];
-        if (key === "fileSystem" && isRecord(value) && Object.keys(value).length) {
-          return Object.entries(value).map(([scope, paths]) => {
-            if (
-              (scope === "read" || scope === "write") &&
-              Array.isArray(paths) &&
-              paths.length &&
-              paths.every((path) => typeof path === "string")
-            ) {
-              return {
-                label: scope === "read" ? "Read files" : "Write files",
-                detail: paths.map((path) => JSON.stringify(path)).join("\n"),
-              };
-            }
-            return {
-              label: `File system access · ${scope}`,
-              detail: JSON.stringify(paths, null, 2),
-            };
-          });
-        }
-        return { label: key, detail: JSON.stringify(value, null, 2) };
-      }),
-    };
+  // A single Codex tool can have several approval requests. Each request
+  // describes its own command and scope, even when the item IDs match.
+  const input = $derived(
+    isRecord(request.toolCall.rawInput) ? request.toolCall.rawInput : undefined,
+  );
+  const grant = $derived(request.toolCall.kind === "other" && isRecord(input?.permissions));
+  const execution = $derived(
+    request.toolCall.kind === "execute" && typeof input?.itemId === "string" ? input : undefined,
+  );
+  const requestedCommand = $derived(
+    typeof execution?.command === "string" && execution.command ? execution.command : undefined,
+  );
+  const permissions = $derived.by(() => {
+    const details = grant ? input?.permissions : execution?.additionalPermissions;
+    const entries = isRecord(details) ? permissionEntries(details) : [];
+    const network = execution?.networkApprovalContext;
+    if (network != null) {
+      entries.push({
+        label: "Network request",
+        detail:
+          isRecord(network) &&
+          typeof network.host === "string" &&
+          typeof network.protocol === "string" &&
+          Object.keys(network).length === 2
+            ? `${network.protocol}://${network.host}`
+            : JSON.stringify(network, null, 2),
+      });
+    }
+    if (typeof execution?.cwd === "string") {
+      entries.unshift({ label: "Working directory", detail: execution.cwd });
+    }
+    return entries;
   });
+  const reason = $derived(
+    (grant || execution) && typeof input?.reason === "string" ? input.reason : undefined,
+  );
+
+  function permissionEntries(permissions: Record<string, unknown>) {
+    return Object.entries(permissions).flatMap(([key, value]) => {
+      if (
+        key === "network" &&
+        isRecord(value) &&
+        Object.keys(value).length === 1 &&
+        value.enabled === true
+      )
+        return [{ label: "Network access", detail: "Enabled" }];
+      if (key === "fileSystem" && isRecord(value) && Object.keys(value).length) {
+        return Object.entries(value).map(([scope, paths]) => {
+          if (
+            (scope === "read" || scope === "write") &&
+            Array.isArray(paths) &&
+            paths.length &&
+            paths.every((path) => typeof path === "string")
+          ) {
+            return {
+              label: scope === "read" ? "Read files" : "Write files",
+              detail: paths.map((path) => JSON.stringify(path)).join("\n"),
+            };
+          }
+          return {
+            label: `File system access · ${scope}`,
+            detail: JSON.stringify(paths, null, 2),
+          };
+        });
+      }
+      return { label: key, detail: JSON.stringify(value, null, 2) };
+    });
+  }
+
   let displayToolCall = $derived(toolCallContext ?? request.toolCall);
-  let command = $derived(getToolCommand(displayToolCall));
+  let command = $derived(
+    execution
+      ? (requestedCommand ?? (toolCallContext && getToolCommand(toolCallContext)))
+      : getToolCommand(displayToolCall),
+  );
   let hasContent = $derived((displayToolCall.content?.length ?? 0) > 0);
   let actionLabel = $derived(
     grant ? "request permissions" : command ? "execute" : getActionLabel(request.toolCall.kind),
   );
-  let description = $derived(getToolDescription(displayToolCall));
+  let description = $derived(execution ? reason : getToolDescription(displayToolCall));
   let headerSubject = $derived(
-    getToolCommandLabel(request.toolCall) ??
-      getToolCommandLabel(displayToolCall) ??
-      request.toolCall.title,
+    execution
+      ? command?.split(/\s+/).find(Boolean)
+      : (getToolCommandLabel(request.toolCall) ??
+          getToolCommandLabel(displayToolCall) ??
+          request.toolCall.title),
   );
   let rawInput = $derived(
     request.toolCall.rawInput == null
@@ -333,22 +369,26 @@
     </div>
   </div>
 
-  {#if grant}
+  {#snippet accessDetails()}
+    {#each permissions as entry}
+      <div>
+        <div class="font-medium">{entry.label}</div>
+        <pre class="select-text whitespace-pre-wrap break-all text-xs">{entry.detail}</pre>
+      </div>
+    {:else}
+      <pre class="select-text whitespace-pre-wrap break-all text-xs">{rawInput}</pre>
+    {/each}
+  {/snippet}
+
+  {#if grant || (execution && !command)}
     <div
       class="border-psx-border flex max-h-56 flex-col gap-2 overflow-auto overscroll-contain border-t px-3 py-2 text-sm"
       data-testid="acp-permission-grant"
     >
-      {#if grant.reason}<p class="text-psx-foreground-secondary whitespace-pre-wrap break-words">
-          {grant.reason}
+      {#if reason}<p class="text-psx-foreground-secondary whitespace-pre-wrap break-words">
+          {reason}
         </p>{/if}
-      {#each grant.permissions as entry}
-        <div>
-          <div class="font-medium">{entry.label}</div>
-          <pre class="select-text whitespace-pre-wrap break-all text-xs">{entry.detail}</pre>
-        </div>
-      {:else}
-        <pre class="select-text whitespace-pre-wrap break-all text-xs">{rawInput}</pre>
-      {/each}
+      {@render accessDetails()}
     </div>
   {:else if command}
     <div
@@ -356,15 +396,22 @@
       data-testid="acp-permission-command"
     >
       {#if description}
-        <div class="text-psx-foreground-secondary px-2.5 pt-2 text-xs italic">
+        <div
+          class="text-psx-foreground-secondary whitespace-pre-wrap break-words px-2.5 pt-2 text-xs italic"
+        >
           {description}
         </div>
       {/if}
-      <div class="font-(family-name:--editor-font-size) block min-h-4 px-2.5 py-2 text-sm">
+      <div class="font-(family-name:--editor-font-size) block min-h-4 shrink-0 px-2.5 py-2 text-sm">
         <pre class="whitespace-pre-wrap break-all"><span
             class="text-psx-foreground-secondary select-none"
             >$ </span><HighlightedShellCommand {command} /></pre>
       </div>
+      {#if permissions.length}
+        <div class="flex flex-col gap-2 px-3 pb-2 text-sm">
+          {@render accessDetails()}
+        </div>
+      {/if}
     </div>
   {:else if hasContent}
     <div

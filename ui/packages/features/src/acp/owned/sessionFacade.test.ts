@@ -1639,6 +1639,60 @@ describe("owned session recovery and presentation", () => {
     f.repo.dispose();
   });
 
+  it("switches draft effort choices with the model before first send", async () => {
+    const f = fixture();
+    const effort = (currentValue: string, extra: string) => ({
+      id: "reasoning_effort",
+      name: "Reasoning effort",
+      category: "thought_level" as const,
+      type: "select" as const,
+      currentValue,
+      options: [currentValue, extra].map((value) => ({ value, name: value })),
+    });
+    const luna = effort("medium", "low");
+    const astra = effort("high", "ultra");
+    vi.spyOn(f.repo.agents, "cachedConfigFor").mockReturnValue({
+      agentServer: "codex",
+      modes: null,
+      availableCommands: [],
+      promptCapabilities: null,
+      agentInfo: null,
+      cachedAt: "",
+      configOptions: [
+        {
+          id: "model",
+          name: "Model",
+          type: "select",
+          category: "model",
+          currentValue: "luna",
+          options: [
+            { value: "luna", name: "Luna", _meta: { "camber/modelEffort": luna } },
+            { value: "astra", name: "Astra", _meta: { "camber/modelEffort": astra } },
+            { value: "none", name: "None", _meta: { "camber/modelEffort": null } },
+          ],
+        },
+        luna,
+      ],
+    });
+    vi.spyOn(f.repo.agents, "defaultConfigOptionsFor").mockReturnValue({
+      model: "astra",
+      reasoning_effort: "ultra",
+    });
+    vi.spyOn(f.repo.agents, "recordUserConfigSelection").mockImplementation(() => {});
+    const s = f.repo.createSession("/repo", "codex", "a");
+    const selected = () => s.configOptions.find((o) => o.id === "reasoning_effort");
+    expect(selected()).toEqual({ ...astra, currentValue: "ultra" });
+    await s.setConfigOption("reasoning_effort", "high");
+    await s.setConfigOption("model", "luna");
+    expect(selected()).toEqual(luna);
+    await s.setConfigOption("model", "none");
+    expect(selected()).toBeUndefined();
+    await s.setConfigOption("model", "astra");
+    expect(selected()).toEqual({ ...astra, currentValue: "ultra" });
+    expect(f.methods.open).not.toHaveBeenCalled();
+    f.repo.dispose();
+  });
+
   it("carries explicit draft selections into first-send admission without creating a session on selection", async () => {
     const f = fixture();
     const s = f.repo.createSession("/repo", "codex", "a");

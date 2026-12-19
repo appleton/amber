@@ -42,6 +42,11 @@ func TestCodexInitializeProbeAndAuth(t *testing.T) {
 	require.NotNil(t, result.ConfigOptions[0].Select.Options.Ungrouped)
 	models := *result.ConfigOptions[0].Select.Options.Ungrouped
 	require.Len(t, models, 2)
+	require.Contains(t, models[0].Meta, modelEffortKey)
+	assert.Nil(t, models[0].Meta[modelEffortKey])
+	effort, ok := models[1].Meta[modelEffortKey].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "low", effort["currentValue"])
 	assert.Equal(t, "a", models[0].Name)
 	assert.Nil(t, models[0].Description)
 	assert.Equal(t, acpsdk.SessionConfigValueId("b"), models[1].Value)

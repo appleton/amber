@@ -1324,6 +1324,64 @@ describe("AcpChatPane", () => {
     });
   });
 
+  it.each(["git status --porcelain", null])(
+    "shows Codex access and uses the parent command only when the requested command is absent (%s)",
+    (command) => {
+      const sessionRepo = makeSessionRepo({
+        events: [
+          {
+            eventKind: "tool_call",
+            toolCallId: "tool-1",
+            title: "make check",
+            kind: "execute",
+            status: "in_progress",
+            rawInput: { command: "make check" },
+            content: [],
+          },
+        ],
+        pendingPermissionRequests: [
+          {
+            id: "permission-1",
+            agentServer: "codex-acp",
+            sessionId: "s-current",
+            toolCall: {
+              toolCallId: "tool-1",
+              kind: "execute",
+              status: "pending",
+              title: `${command ?? "Run command"} — Check state`,
+              rawInput: {
+                threadId: "native",
+                turnId: "turn",
+                itemId: "tool-1",
+                approvalId: "child",
+                command,
+                cwd: "/tmp/work",
+                reason: "Check state",
+                additionalPermissions: {
+                  fileSystem: { write: ["/tmp/extra"] },
+                  network: { enabled: true },
+                },
+                networkApprovalContext: { host: "example.org", protocol: "https" },
+              },
+            },
+            options: [
+              { optionId: "allow-once", kind: "allow_once", name: "Allow once" },
+              { optionId: "reject", kind: "reject_once", name: "Deny" },
+            ],
+          },
+        ],
+      });
+      render(Harness, { props: { sessionRepo, conversationRepo: makeConversationRepo() } });
+      const el = screen.getByTestId("acp-permission-request");
+      if (command) expect(el).not.toHaveTextContent("make check");
+      expect(el).toHaveTextContent("Check state");
+      expect(el).toHaveTextContent("/tmp/work");
+      expect(el).toHaveTextContent(command ?? "make check");
+      expect(el).toHaveTextContent("/tmp/extra");
+      expect(el).toHaveTextContent("https://example.org");
+    },
+  );
+
   it("renders pending ACP permission requests and submits the selected option", async () => {
     const toolCallContext = {
       eventKind: "tool_call",
