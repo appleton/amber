@@ -14,6 +14,7 @@ export interface ACPAgentServerConfig {
   command?: string;
   default_config_options?: ACPAgentServerConfigDefaultConfigOptions;
   env?: ACPAgentServerConfigEnv;
+  native_preview_alias?: boolean;
   pinned_config_options?: string[];
   type?: string;
 }

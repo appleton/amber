@@ -318,7 +318,16 @@
           <SessionHandoff {event} />
         {:else if event.eventKind === "agent_notice"}
           <div role="status">
-            <TranscriptStatusLabel label={event.text.trimEnd()} />
+            {#if event.details}
+              <details class="text-psx-foreground-secondary text-xs">
+                <summary class="cursor-pointer">{event.text}</summary>
+                <div class="mt-1 select-text whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  {event.details}
+                </div>
+              </details>
+            {:else}
+              <TranscriptStatusLabel label={event.text.trimEnd()} />
+            {/if}
           </div>
         {:else if event.eventKind === "compaction"}
           <SessionCompaction {event} />

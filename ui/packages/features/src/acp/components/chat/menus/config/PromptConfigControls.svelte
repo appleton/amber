@@ -84,8 +84,8 @@
   }
 
   const canChangeAgent = $derived(chatSession.canChangeAgent);
-  const currentAgent = $derived(selectedAgentServer(chatSession));
-  const serverName = $derived(agentName(registry, currentAgent));
+  const currentAgent = $derived(selectedAgentServer(chatSession, agentServers.agentServers));
+  const serverName = $derived(agentName(registry, currentAgent, agentServers.agentServers));
 
   const availableAgents = $derived(agentServerOptions(repo));
   const showAgentOption = $derived(
@@ -670,15 +670,16 @@
 
   function canSelectAgent(agentServer: string): boolean {
     return (
-      !shouldResetSessionForAgentSelection(chatSession, agentServer) ||
+      !shouldResetSessionForAgentSelection(chatSession, agentServer, agentServers.agentServers) ||
       canChangeAgent ||
       chatSession.canHandoff
     );
   }
 
   function agentSelectionLabel(agentServer: string): string {
-    const name = agentName(registry, agentServer);
-    return chatSession.hasSession && shouldResetSessionForAgentSelection(chatSession, agentServer)
+    const name = agentName(registry, agentServer, agentServers.agentServers);
+    return chatSession.hasSession &&
+      shouldResetSessionForAgentSelection(chatSession, agentServer, agentServers.agentServers)
       ? `${name} (handoff)`
       : name;
   }
@@ -686,7 +687,8 @@
   function selectAgent(agentServer: string): void {
     closeAll();
     mobileSheet = null;
-    if (!shouldResetSessionForAgentSelection(chatSession, agentServer)) return;
+    if (!shouldResetSessionForAgentSelection(chatSession, agentServer, agentServers.agentServers))
+      return;
     if (chatSession.hasSession || chatSession.hasPendingHandoff) {
       if (chatSession.hasSession && !chatSession.canHandoff) return;
       const conversationId = chatSession.conversationId;
@@ -1901,7 +1903,7 @@
     {/if}
 
     {#if activeSub === "agent"}
-      {#each rankBySearch( availableAgents, (server) => agentName(registry, server), ) as server (server)}
+      {#each rankBySearch( availableAgents, (server) => agentName(registry, server, agentServers.agentServers), ) as server (server)}
         {@const selectable = canSelectAgent(server)}
         {@const pinned = isPinnedDefaultAgent(server)}
         <div
@@ -1921,7 +1923,7 @@
           <span class="truncate">{agentSelectionLabel(server)}</span>
           <span class="ml-auto flex shrink-0 items-center gap-1">
             <DefaultStarButton
-              label="Use {agentName(registry, server)} by default"
+              label="Use {agentName(registry, server, agentServers.agentServers)} by default"
               pressed={pinned}
               onPress={() => void setPinnedAgent(server, !pinned)}
             />

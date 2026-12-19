@@ -51,7 +51,12 @@
   import { isToolCall, type ToolCall } from "../../types";
   import StreamingIndicator from "../ui/StreamingIndicator.svelte";
   import AssistantLiveRegion from "../ui/AssistantLiveRegion.svelte";
-  import { agentBrandTint, agentIconUrl, agentPickerIconProps } from "./menus/config/agentConfig";
+  import {
+    agentBrand,
+    agentBrandTint,
+    agentIconUrl,
+    agentPickerIconProps,
+  } from "./menus/config/agentConfig";
   import ElicitationPrompt from "./elicitation/ElicitationPrompt.svelte";
   import { getElicitationContext } from "../../../elicitation";
   import AssistantTerminalPanel from "../AssistantTerminalPanel.svelte";
@@ -61,6 +66,7 @@
     acpWorkspaceFolders,
   } from "../../workspaceScope";
   import { resolveAgentServers } from "../../agentServers";
+  import { agentConfigKey } from "../../nativeProviders";
   import Icon from "@camber/components/icon";
   import { InfoMessageType } from "@camber/rpc";
   import type { ACPAuthMethodTerminal } from "../../authMethods";
@@ -1683,8 +1689,10 @@
     method: ACPAuthMethodTerminal,
     agentServer: string,
   ): { command: string; env?: Record<string, string> } | null {
-    const configured = resolveAgentServers($appState.userSettings.acpAgentServers)[agentServer];
-    const command = configured?.command || method.command;
+    const servers = resolveAgentServers($appState.userSettings.acpAgentServers);
+    const configured = servers[agentConfigKey(agentServer, servers)];
+    const command =
+      configured?.type === "native" ? method.command : configured?.command || method.command;
     if (!command) return null;
 
     const args = configured?.command
@@ -2137,7 +2145,7 @@
               {#if acp.agents.authRequiredForAgent(chatSession.activeAgentServer)}
                 <AcpAuthRequiredPanel
                   agentServer={chatSession.activeAgentServer}
-                  agent={registry.getAgent(chatSession.activeAgentServer) ?? null}
+                  agent={agentBrand(registry, chatSession.activeAgentServer) ?? null}
                   methods={acp.agents.authMethodsForAgent(chatSession.activeAgentServer)}
                   inProgress={acp.agents.authInProgressForAgent(chatSession.activeAgentServer)}
                   pendingTerminalAuthMethodId={pendingTerminalAuthMethodByAgent[

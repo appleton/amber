@@ -13,7 +13,7 @@ import (
 )
 
 func TestAssistantConfigSchemaContract(t *testing.T) {
-	data := readRepositoryTestFile(t, "schemas/assistant/v1.json")
+	data := readRepositoryTestFile(t, "schemas/assistant/v2.json")
 	var schema map[string]any
 	require.NoError(t, json.Unmarshal(data, &schema))
 
@@ -36,6 +36,7 @@ func TestAssistantConfigSchemaContract(t *testing.T) {
 		[]string{
 			"agentServer",
 			"customAgentServer",
+			"nativeAgentServer",
 			"pinnedConfigOptions",
 			"registryAgentServer",
 			"stringMap",
@@ -44,6 +45,7 @@ func TestAssistantConfigSchemaContract(t *testing.T) {
 	)
 	for _, definition := range []string{
 		"customAgentServer",
+		"nativeAgentServer",
 		"registryAgentServer",
 	} {
 		assert.Equalf(
@@ -54,6 +56,9 @@ func TestAssistantConfigSchemaContract(t *testing.T) {
 			definition,
 		)
 	}
+	native := schemaMap(t, schemaMap(t, defs, "nativeAgentServer"), "properties")
+	assert.Equal(t, []string{"command", "default_config_options", "env", "native_preview_alias", "pinned_config_options", "type"}, sortedSchemaKeys(native))
+	assert.Equal(t, []any{"claude", "codex"}, schemaMap(t, native, "command")["enum"])
 	assert.Equal(t,
 		[]string{"args", "command", "default_config_options", "env", "pinned_config_options", "type"},
 		sortedSchemaKeys(schemaMap(t, schemaMap(t, defs, "customAgentServer"), "properties")),

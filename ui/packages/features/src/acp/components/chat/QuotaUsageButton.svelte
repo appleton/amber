@@ -3,6 +3,7 @@
   import Icon from "@camber/components/icon";
   import { onDestroy, tick, untrack } from "svelte";
   import { get } from "svelte/store";
+  import { nativeProvider } from "../../nativeProviders";
   import { getAccountQuota } from "../../accountQuota";
   import { getOptionalACPConnectionPoolContext } from "../../connectionPoolContext";
   import { appState } from "../../hostAdapter";
@@ -31,7 +32,7 @@
     "claude-acp": "https://claude.ai/settings/usage",
     "codex-acp": "https://chatgpt.com/settings/usage?tab=overview",
   };
-  const usagePage = $derived(usagePages[agentServer]);
+  const usagePage = $derived(usagePages[nativeProvider(agentServer)?.registryId ?? agentServer]);
   const quota = $derived(getAccountQuota(agentServer, connectionPool));
 
   const {

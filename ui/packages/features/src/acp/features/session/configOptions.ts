@@ -4,6 +4,7 @@ import type {
   SessionConfigSelectOption,
   SessionModeState,
 } from "@agentclientprotocol/sdk";
+import { isRecord } from "../../owned/wire";
 import {
   ACP_COLLABORATION_MODE_CATEGORY,
   ACP_DEFAULT_MODE_ID,
@@ -327,12 +328,44 @@ function matchesLabel(pattern: RegExp, value: SessionConfigSelectOption): boolea
   return pattern.test(value.value.toLowerCase()) || pattern.test(value.name.toLowerCase());
 }
 
+// The initial CLI model can differ from the draft model. Native drivers
+// include each model's effort selector so switching needs no live session.
+function withModelEffort(options: SessionConfigOption[], value: unknown): SessionConfigOption[] {
+  if (typeof value !== "string") return options;
+  const model = options.find((o) => o.id === "model");
+  if (!model || model.currentValue === value) return options;
+  const choice = selectOptionValues(model).find((o) => o.value === value);
+  const effort = choice?._meta?.["camber/modelEffort"];
+  if (effort !== null && !isModelEffort(effort)) return options;
+  const next = options.filter(
+    (o) => !(o.category === "thought_level" && (o.id === "effort" || o.id === "reasoning_effort")),
+  );
+  if (effort) next.splice(next.indexOf(model) + 1, 0, effort);
+  return next;
+}
+
+function isModelEffort(value: unknown): value is StringSelectSessionConfigOption {
+  return (
+    isRecord(value) &&
+    value.type === "select" &&
+    value.category === "thought_level" &&
+    (value.id === "effort" || value.id === "reasoning_effort") &&
+    typeof value.name === "string" &&
+    typeof value.currentValue === "string" &&
+    Array.isArray(value.options) &&
+    value.options.every(
+      (o) => isRecord(o) && typeof o.name === "string" && typeof o.value === "string",
+    ) &&
+    value.options.some((o) => isRecord(o) && o.value === value.currentValue)
+  );
+}
+
 export function applyDefaultConfigOptions(
   configOptions: SessionConfigOption[],
   defaults: Record<string, string>,
 ): SessionConfigOption[] {
   if (Object.keys(defaults).length === 0) return configOptions;
-  return configOptions.map((option) => {
+  return withModelEffort(configOptions, defaults.model).map((option) => {
     const value = defaults[option.id];
     if (!value) return option;
     if (option.type === "select") {
@@ -384,7 +417,7 @@ export function mergeConfigSelections(
   selections: Map<string, string | boolean>,
 ): SessionConfigOption[] {
   if (selections.size === 0) return configOptions;
-  return configOptions.map((option) => {
+  return withModelEffort(configOptions, selections.get("model")).map((option) => {
     const value = selections.get(option.id);
     if (value === undefined || option.currentValue === value) return option;
     if (option.type === "select" && typeof value === "string" && optionHasValue(option, value)) {

@@ -204,7 +204,7 @@ export class Repositories {
       agents.resetOwnedAgentState();
       this.notificationRepo.syncOwnedAttention([], false);
     });
-    this.acpConversationRepo = setACPConversationContext(overview, windowBinding);
+    this.acpConversationRepo = setACPConversationContext(overview);
     // Renaming a worktree renames its git branch: refresh the cached branch
     // whichever surface (UI, deferred rename, CLI) performed the rename.
     onDestroy(

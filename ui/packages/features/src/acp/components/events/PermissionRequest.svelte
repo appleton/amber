@@ -3,6 +3,7 @@
   import type { ToolCall } from "../../types";
   import { insideModalOverlay, isAppleUser } from "@camber/components";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
+  import { isRecord } from "../../owned/wire";
   import { DEFAULT_AGENT_SERVER } from "../../agentServers";
   import { agentName as getAgentName } from "../chat/menus/config/agentConfig";
   import { Button } from "@camber/components/button";
@@ -57,7 +58,9 @@
   // Keyboard hints are noise on a touch surface with no hardware keyboard.
   const showKeyHints = $derived($appState.environment.assistantHost !== "mobile");
   const currentAgentServer = request.agentServer ?? DEFAULT_AGENT_SERVER;
-  const currentAgentName = $derived(getAgentName(registry, currentAgentServer));
+  const currentAgentName = $derived(
+    getAgentName(registry, currentAgentServer, $appState.userSettings.acpAgentServers),
+  );
 
   let isSubmitting = $state(false);
   let containerDiv: HTMLDivElement | undefined = $state();
@@ -67,15 +70,92 @@
   let alwaysAllowOption = $derived(findOptionByKinds(["allow_always"]));
   let suggestedRules = $derived(alwaysAllowOption ? getSuggestedRules(alwaysAllowOption) : []);
   let showAllSubCommandsButton = $derived(suggestedRules.length > 4);
+  // A single Codex tool can have several approval requests. Each request
+  // describes its own command and scope, even when the item IDs match.
+  const input = $derived(
+    isRecord(request.toolCall.rawInput) ? request.toolCall.rawInput : undefined,
+  );
+  const grant = $derived(request.toolCall.kind === "other" && isRecord(input?.permissions));
+  const execution = $derived(
+    request.toolCall.kind === "execute" && typeof input?.itemId === "string" ? input : undefined,
+  );
+  const requestedCommand = $derived(
+    typeof execution?.command === "string" && execution.command ? execution.command : undefined,
+  );
+  const permissions = $derived.by(() => {
+    const details = grant ? input?.permissions : execution?.additionalPermissions;
+    const entries = isRecord(details) ? permissionEntries(details) : [];
+    const network = execution?.networkApprovalContext;
+    if (network != null) {
+      entries.push({
+        label: "Network request",
+        detail:
+          isRecord(network) &&
+          typeof network.host === "string" &&
+          typeof network.protocol === "string" &&
+          Object.keys(network).length === 2
+            ? `${network.protocol}://${network.host}`
+            : JSON.stringify(network, null, 2),
+      });
+    }
+    if (typeof execution?.cwd === "string") {
+      entries.unshift({ label: "Working directory", detail: execution.cwd });
+    }
+    return entries;
+  });
+  const reason = $derived(
+    (grant || execution) && typeof input?.reason === "string" ? input.reason : undefined,
+  );
+
+  function permissionEntries(permissions: Record<string, unknown>) {
+    return Object.entries(permissions).flatMap(([key, value]) => {
+      if (
+        key === "network" &&
+        isRecord(value) &&
+        Object.keys(value).length === 1 &&
+        value.enabled === true
+      )
+        return [{ label: "Network access", detail: "Enabled" }];
+      if (key === "fileSystem" && isRecord(value) && Object.keys(value).length) {
+        return Object.entries(value).map(([scope, paths]) => {
+          if (
+            (scope === "read" || scope === "write") &&
+            Array.isArray(paths) &&
+            paths.length &&
+            paths.every((path) => typeof path === "string")
+          ) {
+            return {
+              label: scope === "read" ? "Read files" : "Write files",
+              detail: paths.map((path) => JSON.stringify(path)).join("\n"),
+            };
+          }
+          return {
+            label: `File system access · ${scope}`,
+            detail: JSON.stringify(paths, null, 2),
+          };
+        });
+      }
+      return { label: key, detail: JSON.stringify(value, null, 2) };
+    });
+  }
+
   let displayToolCall = $derived(toolCallContext ?? request.toolCall);
-  let command = $derived(getToolCommand(displayToolCall));
+  let command = $derived(
+    execution
+      ? (requestedCommand ?? (toolCallContext && getToolCommand(toolCallContext)))
+      : getToolCommand(displayToolCall),
+  );
   let hasContent = $derived((displayToolCall.content?.length ?? 0) > 0);
-  let actionLabel = $derived(command ? "execute" : getActionLabel(request.toolCall.kind));
-  let description = $derived(getToolDescription(displayToolCall));
+  let actionLabel = $derived(
+    grant ? "request permissions" : command ? "execute" : getActionLabel(request.toolCall.kind),
+  );
+  let description = $derived(execution ? reason : getToolDescription(displayToolCall));
   let headerSubject = $derived(
-    getToolCommandLabel(request.toolCall) ??
-      getToolCommandLabel(displayToolCall) ??
-      request.toolCall.title,
+    execution
+      ? command?.split(/\s+/).find(Boolean)
+      : (getToolCommandLabel(request.toolCall) ??
+          getToolCommandLabel(displayToolCall) ??
+          request.toolCall.title),
   );
   let rawInput = $derived(
     request.toolCall.rawInput == null
@@ -157,6 +237,13 @@
   }
 
   function optionLabel(option: PermissionOption): string {
+    // Preserve the provider's scope and distinguish cancelling a turn from denying an action.
+    if (
+      option.optionId === "cancel-turn" ||
+      option.optionId.startsWith("policy-") ||
+      option.name === "Allow for this turn"
+    )
+      return option.name;
     switch (option.kind) {
       case "allow_once":
         return "Allow Once";
@@ -273,7 +360,7 @@
       <span class="flex min-w-0 items-baseline gap-1 truncate">
         <span class="shrink-0">{currentAgentName} wants to</span>
         <span class="shrink-0">{actionLabel}</span>
-        {#if headerSubject}
+        {#if headerSubject && !grant}
           <span class="bg-psx-chrome truncate rounded-sm px-1 py-0.5 font-mono">
             {headerSubject}
           </span>
@@ -282,21 +369,49 @@
     </div>
   </div>
 
-  {#if command}
+  {#snippet accessDetails()}
+    {#each permissions as entry}
+      <div>
+        <div class="font-medium">{entry.label}</div>
+        <pre class="select-text whitespace-pre-wrap break-all text-xs">{entry.detail}</pre>
+      </div>
+    {:else}
+      <pre class="select-text whitespace-pre-wrap break-all text-xs">{rawInput}</pre>
+    {/each}
+  {/snippet}
+
+  {#if grant || (execution && !command)}
+    <div
+      class="border-psx-border flex max-h-56 flex-col gap-2 overflow-auto overscroll-contain border-t px-3 py-2 text-sm"
+      data-testid="acp-permission-grant"
+    >
+      {#if reason}<p class="text-psx-foreground-secondary whitespace-pre-wrap break-words">
+          {reason}
+        </p>{/if}
+      {@render accessDetails()}
+    </div>
+  {:else if command}
     <div
       class="border-psx-border text-psx-foreground-primary flex max-h-56 max-w-full flex-col overflow-auto overscroll-contain border-t"
       data-testid="acp-permission-command"
     >
       {#if description}
-        <div class="text-psx-foreground-secondary px-2.5 pt-2 text-xs italic">
+        <div
+          class="text-psx-foreground-secondary whitespace-pre-wrap break-words px-2.5 pt-2 text-xs italic"
+        >
           {description}
         </div>
       {/if}
-      <div class="font-(family-name:--editor-font-size) block min-h-4 px-2.5 py-2 text-sm">
+      <div class="font-(family-name:--editor-font-size) block min-h-4 shrink-0 px-2.5 py-2 text-sm">
         <pre class="whitespace-pre-wrap break-all"><span
             class="text-psx-foreground-secondary select-none"
             >$ </span><HighlightedShellCommand {command} /></pre>
       </div>
+      {#if permissions.length}
+        <div class="flex flex-col gap-2 px-3 pb-2 text-sm">
+          {@render accessDetails()}
+        </div>
+      {/if}
     </div>
   {:else if hasContent}
     <div
@@ -402,9 +517,9 @@
           onclick={() => selectOption(option.optionId)}
           prominence={option.kind === "allow_once" ? "increased" : "standard"}
           disabled={isSubmitting}
-          class="justify-between text-start"
+          class="h-auto min-h-7 justify-between whitespace-normal text-start"
         >
-          <span>{optionLabel(option)}</span>
+          <span class="min-w-0 break-all">{optionLabel(option)}</span>
           {#if showKeyHints && allowShortcutOption && option.optionId === allowShortcutOption.optionId}
             <Kbd label={approveHint} />
           {:else if showKeyHints && denyShortcutOption && option.optionId === denyShortcutOption.optionId}

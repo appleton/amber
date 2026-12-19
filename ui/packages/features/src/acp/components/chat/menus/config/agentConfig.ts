@@ -1,26 +1,48 @@
+import type { ACPAgentServers } from "@camber/rpc";
 import { DEFAULT_AGENT_SERVER } from "../../../../agentServers";
 import type { AcpAgentRegistryRepository } from "../../../../features/AgentRegistryRepository.svelte";
 import type { ACPChatSessionScope } from "../../../../features/ChatSessionScope.svelte";
 import type { ACPSessionRepository } from "../../../../features/SessionRepository.svelte";
 import { agentServerIconUrl } from "../../../../localAgentIcon";
+import { agentConfigKey, nativeProvider } from "../../../../nativeProviders";
 
 export function agentServerOptions(repo: ACPSessionRepository): string[] {
   return repo.agents.agentServerNames;
 }
 
-export function selectedAgentServer(scope: ACPChatSessionScope): string {
-  return scope.activeAgentServer || DEFAULT_AGENT_SERVER;
+export function selectedAgentServer(scope: ACPChatSessionScope, servers?: ACPAgentServers): string {
+  return agentConfigKey(scope.activeAgentServer || DEFAULT_AGENT_SERVER, servers);
 }
 
-export function agentName(registry: AcpAgentRegistryRepository, agentServer: string): string {
+export function agentName(
+  registry: AcpAgentRegistryRepository,
+  agentServer: string,
+  servers?: ACPAgentServers,
+): string {
+  const native = nativeProvider(agentServer);
+  if (native) {
+    // Only two separately configured entries need a qualifier. Never use
+    // profile paths, account details or other environment values as labels.
+    if (servers?.[native.registryId] && servers[native.id]) {
+      const profile = agentServer === native.registryId ? "Original profile" : "Additional profile";
+      return `${native.name} · ${profile}`;
+    }
+    return native.name;
+  }
   return registry.getAgent(agentServer)?.name ?? agentServer;
+}
+
+// Local CLIs share provider artwork with the registry entries. Keep this
+// mapping presentation-only so installs and session routing retain their IDs.
+export function agentBrand(registry: AcpAgentRegistryRepository, agentServer: string) {
+  return registry.getAgent(nativeProvider(agentServer)?.registryId ?? agentServer);
 }
 
 export function agentIconUrl(
   registry: AcpAgentRegistryRepository,
   agentServer: string,
 ): string | undefined {
-  return agentServerIconUrl(agentServer, registry.getAgent(agentServer));
+  return agentServerIconUrl(agentServer, agentBrand(registry, agentServer));
 }
 
 // Picker icons carry provider identity; other surfaces (notably the sidebar)
@@ -35,11 +57,19 @@ export function agentPickerIconUrl(
 // Matched by both the agent-server key and the registry agent id, so aliased
 // server keys pointing at the Claude registry entry still count.
 export function isClaudeAgent(registry: AcpAgentRegistryRepository, agentServer: string): boolean {
-  return agentServer === "claude-acp" || registry.getAgent(agentServer)?.id === "claude-acp";
+  return (
+    agentServer === "claude-native" ||
+    agentServer === "claude-acp" ||
+    registry.getAgent(agentServer)?.id === "claude-acp"
+  );
 }
 
 export function isCodexAgent(registry: AcpAgentRegistryRepository, agentServer: string): boolean {
-  return agentServer === "codex-acp" || registry.getAgent(agentServer)?.id === "codex-acp";
+  return (
+    agentServer === "codex-native" ||
+    agentServer === "codex-acp" ||
+    registry.getAgent(agentServer)?.id === "codex-acp"
+  );
 }
 
 export function agentPickerIconProps(
@@ -69,6 +99,10 @@ export function agentBrandTint(
 export function shouldResetSessionForAgentSelection(
   scope: ACPChatSessionScope,
   agentServer: string,
+  servers?: ACPAgentServers,
 ): boolean {
-  return scope.activeAgentServer !== agentServer || scope.sessionAgentServer !== agentServer;
+  return (
+    selectedAgentServer(scope, servers) !== agentServer ||
+    agentConfigKey(scope.sessionAgentServer ?? "", servers) !== agentServer
+  );
 }

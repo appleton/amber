@@ -413,6 +413,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       assistantVersion,
       assistantProduct: "desktop-assistant",
       desktopInstance,
+      nativeProvidersEnabled: desktopSettings.nativeProvidersEnabled,
       desktopFileOpenerId: desktopSettings.fileOpenerId,
       desktopCodeFontFamily: desktopSettings.codeFontFamily,
       desktopCodeFontSize: desktopSettings.codeFontSize,

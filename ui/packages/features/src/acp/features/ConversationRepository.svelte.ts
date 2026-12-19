@@ -31,7 +31,6 @@ import {
 } from "../navTypes";
 import { inspectProviderHistory } from "../owned/history";
 import type { OwnedOverview } from "../owned/overview";
-import { noopWindowBinding, type WindowBindingPort } from "../windowBinding";
 import { titleFromPrompt } from "./session/content";
 
 type NoSetters<T> = { readonly [K in keyof T]: T[K] };
@@ -58,10 +57,7 @@ export class ACPConversationRepositoryWriter {
     this.refreshState.status === "success" ? this.refreshState.value : [],
   );
 
-  constructor(
-    private owned?: Pick<OwnedOverview, "snapshot" | "refresh">,
-    private readonly windowBinding: WindowBindingPort = noopWindowBinding,
-  ) {}
+  constructor(private owned?: Pick<OwnedOverview, "snapshot" | "refresh">) {}
 
   async refresh({ showLoading = true }: ACPRefreshOptions = {}): Promise<void> {
     const result = await fromPromise(
@@ -167,12 +163,7 @@ export class ACPConversationRepositoryWriter {
     const session = this.sessions.find((candidate) => candidate.id === conversationId);
     const draftPromptPresent = text.trim().length > 0;
     this.draftPromptPresence.set(conversationId, draftPromptPresent);
-    if (
-      !draftPromptPresent &&
-      session?.sessionId &&
-      session.workspacePath === "CHAT" &&
-      this.windowBinding.isRemote()
-    ) {
+    if (!draftPromptPresent && session?.sessionId && session.workspacePath === "CHAT") {
       // An editor clear can arrive after the first turn binds. Keep its server-derived label.
       this.setDraftPromptPresence(conversationId, false);
       return;
@@ -499,9 +490,8 @@ export { getACPConversationContext };
 
 export function setACPConversationContext(
   owned?: Pick<OwnedOverview, "snapshot" | "refresh">,
-  windowBinding?: WindowBindingPort,
 ): ACPConversationRepositoryWriter {
-  const repo = new ACPConversationRepositoryWriter(owned, windowBinding);
+  const repo = new ACPConversationRepositoryWriter(owned);
   setACPConversationRepositoryContext(repo.publicAPI());
   return repo;
 }

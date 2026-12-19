@@ -32,3 +32,23 @@ test("the shipped JavaScript excludes the CamberQA command bridge", async () => 
     }
   }
 });
+
+test("the shipped UI recognizes both native provider IDs", async () => {
+  // Vite resolves @camber/features to its packaged output in production.
+  // A stale package can pass source tests and still ship a generic picker.
+  const dist =
+    process.env.CAMBER_RELEASE_DIST ?? fileURLToPath(new URL("../dist", import.meta.url));
+  const missing = new Set(["claude-native", "codex-native"]);
+  for await (const asset of glob("assets/**/*.js", { cwd: dist })) {
+    const code = await readFile(join(dist, asset), "utf8");
+    for (const id of missing) {
+      if (code.includes(id)) missing.delete(id);
+    }
+    if (missing.size === 0) break;
+  }
+  assert.equal(
+    missing.size,
+    0,
+    `Missing ${[...missing].join(", ")}. Rebuild @camber/features before building the desktop UI.`,
+  );
+});
