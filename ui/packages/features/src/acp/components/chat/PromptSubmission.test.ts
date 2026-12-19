@@ -11,7 +11,8 @@ const mocks = vi.hoisted(() => {
     canChangeAgent: false,
     canEnqueuePrompt: false,
     canSteerPrompt: false,
-    configOptions: [],
+    configOptions: [] as { id: string; currentValue: string | boolean }[],
+    draftModeId: undefined as string | undefined,
     conversationId: "conversation-1",
     ensureDraftPersisted: vi.fn(),
     isChat: false,
@@ -37,7 +38,9 @@ const mocks = vi.hoisted(() => {
     chatSession,
     context: {
       activeFiles: [],
-      asPromptContentBlocks: vi.fn(() => []),
+      asPromptContentBlocks: vi.fn<() => import("@agentclientprotocol/sdk").ContentBlock[]>(
+        () => [],
+      ),
       reset: vi.fn(),
     },
     conversations: {
@@ -79,6 +82,9 @@ describe("ACP Prompt submission", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     vi.clearAllMocks();
     mocks.chatSession.activeAgentServer = "poolside";
+    mocks.chatSession.configOptions = [];
+    mocks.chatSession.draftModeId = undefined;
+    mocks.chatSession.isSessionSetupPending = false;
     mocks.chatSession.isChat = false;
     mocks.chatSession.canEnqueuePrompt = false;
     mocks.chatSession.canSteerPrompt = false;
@@ -96,6 +102,34 @@ describe("ACP Prompt submission", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it.each([false, true])(
+    "persists the first input on the owning host (routed=%s)",
+    async (routed) => {
+      render(Prompt, {
+        props: {
+          draftKey: "first-input",
+          onRouteFirstSubmit: routed ? vi.fn() : undefined,
+          persistDraftOnInput: true,
+        },
+      });
+      expect(mocks.chatSession.ensureDraftPersisted).not.toHaveBeenCalled();
+      await fireEvent.input(screen.getByTestId("prompt-input"), { target: { value: "x" } });
+      expect(mocks.chatSession.ensureDraftPersisted).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("does not create a draft on the source host before a transfer", async () => {
+    render(Prompt, {
+      props: {
+        draftKey: "transfer-input",
+        onRouteFirstSubmit: vi.fn(),
+        persistDraftOnInput: false,
+      },
+    });
+    await fireEvent.input(screen.getByTestId("prompt-input"), { target: { value: "x" } });
+    expect(mocks.chatSession.ensureDraftPersisted).not.toHaveBeenCalled();
   });
 
   it("keeps an idle draft subscribed across a burst of composer edits", async () => {
@@ -133,6 +167,69 @@ describe("ACP Prompt submission", () => {
     expect(mocks.conversations.setDraftTitle).toHaveBeenCalledWith("conversation-1", "");
   });
 
+  it("retains remote text through settings and failed send, routing with the destination agent only", async () => {
+    mocks.chatSession.configOptions = [{ id: "model", currentValue: "local-only" }];
+    mocks.chatSession.draftModeId = "local-mode";
+    mocks.chatSession.isSessionSetupPending = true;
+    const route = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Connection lost"))
+      .mockResolvedValueOnce(undefined);
+    const props = { draftKey: "remote-settings-draft", onRouteFirstSubmit: route };
+    const composing = render(Prompt, { props: { ...props, remoteAgent: {} } });
+    await fireEvent.input(screen.getByTestId("prompt-input"), {
+      target: { value: "/model is a literal message on this host" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(route).not.toHaveBeenCalled();
+    expect(mocks.chatSession.send).not.toHaveBeenCalled();
+    composing.unmount();
+
+    render(Prompt, {
+      props: { ...props, remoteAgent: { id: "vakna-agent", name: "Remote Agent" } },
+    });
+    const text = "/model is a literal message on this host";
+    expect(screen.getByTestId("prompt-input")).toHaveValue(text);
+    await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(route).toHaveBeenCalledOnce();
+    expect(screen.getByTestId("prompt-input")).toHaveValue(text);
+    await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(route.mock.calls).toEqual(
+      Array.from({ length: 2 }, () => [
+        { text, content: [{ type: "text", text }], agentServer: "vakna-agent", config: {} },
+      ]),
+    );
+    expect(screen.getByTestId("prompt-input")).toHaveValue("");
+    expect(mocks.chatSession.send).not.toHaveBeenCalled();
+  });
+
+  it("clears the editor when the host starts the session in the same tab before acknowledging", async () => {
+    const onRouteFirstSubmit = async () => {
+      mocks.chatSession.pendingConversationId = null;
+    };
+    render(Prompt, { props: { draftKey: "conversation-1", onRouteFirstSubmit } });
+    await fireEvent.input(screen.getByTestId("prompt-input"), { target: { value: "Hello" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(screen.getByTestId("prompt-input")).toHaveValue("");
+    expect(mocks.context.reset).toHaveBeenCalledOnce();
+  });
+
+  it("keeps local config and mode when routing to a workspace on this host", async () => {
+    mocks.chatSession.configOptions = [{ id: "model", currentValue: "local-model" }];
+    mocks.chatSession.draftModeId = "local-mode";
+    const onRouteFirstSubmit = vi.fn().mockResolvedValue(undefined);
+    render(Prompt, { props: { onRouteFirstSubmit } });
+    await fireEvent.input(screen.getByTestId("prompt-input"), { target: { value: "Hello" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(onRouteFirstSubmit).toHaveBeenCalledExactlyOnceWith({
+      text: "Hello",
+      content: [{ type: "text", text: "Hello" }],
+      agentServer: "poolside",
+      config: { model: "local-model" },
+      mode: "local-mode",
+    });
+  });
+
   it("clears the draft indicator when a pending conversation is submitted", async () => {
     render(Prompt, { props: { draftKey: "conversation-1" } });
 
@@ -152,6 +249,47 @@ describe("ACP Prompt submission", () => {
       "conversation-1",
       false,
     );
+  });
+
+  it("retains a routed draft through failure and suppresses concurrent local and remote sends", async () => {
+    mocks.chatSession.configOptions = [{ id: "fast", currentValue: true }];
+    const context = {
+      type: "resource" as const,
+      resource: { uri: "file:///source.ts", text: "const source = 1" },
+    };
+    mocks.context.asPromptContentBlocks.mockReturnValueOnce([context]);
+    let fail!: (reason: Error) => void;
+    const route = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_, reject) => {
+            fail = reject;
+          }),
+      )
+      .mockResolvedValue(undefined);
+    render(Prompt, { props: { draftKey: "route-retry", onRouteFirstSubmit: route } });
+    const input = screen.getByTestId("prompt-input");
+    await fireEvent.input(input, { target: { value: "Keep my draft" } });
+    const submit = screen.getByRole("button", { name: "Submit" });
+    await fireEvent.click(submit);
+    await fireEvent.click(submit);
+    expect(route).toHaveBeenCalledExactlyOnceWith({
+      text: "Keep my draft",
+      agentServer: "poolside",
+      config: { fast: true },
+      content: [{ type: "text", text: "Keep my draft" }, context],
+      mode: undefined,
+    });
+    fail(new Error("Remote host unavailable"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(input).toHaveValue("Keep my draft");
+    expect(mocks.context.reset).not.toHaveBeenCalled();
+    await fireEvent.click(submit);
+    expect(route).toHaveBeenCalledTimes(2);
+    expect(input).toHaveValue("");
+    expect(mocks.context.reset).toHaveBeenCalledOnce();
+    expect(mocks.chatSession.send).not.toHaveBeenCalled();
   });
 
   it("enables native prompt suggestions for an aliased Claude agent", async () => {

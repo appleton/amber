@@ -1,15 +1,11 @@
 <script lang="ts">
   import Icon from "@camber/components/icon";
   import { Spinner } from "@camber/components/spinner";
-  import {
-    camberGitDiffClose,
-    camberGitDiffOpen,
-    camberGitDiffStats,
-    camberGitStatus,
-    type GitDiffOpenOutput,
-    type GitDiffScope,
-    type GitDiffStats as GitDiffStatsValue,
-    type GitStatusOutput,
+  import type {
+    GitDiffOpenOutput,
+    GitDiffScope,
+    GitDiffStats as GitDiffStatsValue,
+    GitStatusOutput,
   } from "@camber/helperapi";
   import { onDestroy, untrack } from "svelte";
   import { extractErrorMessage } from "../../errors";
@@ -27,6 +23,12 @@
   import GitBranchTrackingLabel from "./GitBranchTrackingLabel.svelte";
   import DesktopDiffDocument from "./DesktopDiffDocument.svelte";
   import DesktopDiffEmptyState from "./DesktopDiffEmptyState.svelte";
+  import { getHostScope } from "../../hostScope";
+  import { desktopHostEvents } from "./desktopHostEvents";
+
+  const host = getHostScope();
+  const hostEvents = desktopHostEvents(host);
+  const { api, hostId, retainWorkspace } = host;
 
   /**
    * All-files git diff shown in the main zone's singleton Diff tab. File
@@ -44,7 +46,10 @@
   type DiffDocumentController = ReturnType<typeof DesktopDiffDocument>;
 
   let { worktreePath, relativePath, openToken }: Props = $props();
-  $effect(() => retainWorkspaceWatch(worktreePath));
+  $effect(() => {
+    if (hostId === "local") return retainWorkspaceWatch(worktreePath);
+    if (worktreePath) return retainWorkspace?.(worktreePath);
+  });
 
   /** Which changes the combined diff covers. */
   let scope = $state<GitDiffScope>("uncommitted");
@@ -127,7 +132,8 @@
   function loadBranch(): void {
     const path = worktreePath;
     if (!path) return;
-    void camberGitStatus({ path })
+    void api
+      .camberGitStatus({ path })
       .then((git) => {
         if (path !== worktreePath) return;
         gitStatus = git;
@@ -186,7 +192,7 @@
       closeAllEntries();
     }
     try {
-      const result = await camberGitDiffOpen({
+      const result = await api.camberGitDiffOpen({
         path: worktreePath,
         scope,
         targetPath: relativePath,
@@ -268,7 +274,7 @@
     statsPollTimer = setTimeout(async () => {
       statsPollTimer = undefined;
       try {
-        const result = await camberGitDiffStats({ sessionId });
+        const result = await api.camberGitDiffStats({ sessionId });
         if (token !== diffToken || diffState.status !== "ready") return;
         if (diffState.diff.sessionId !== sessionId) return;
         if (result.ready && result.stats) {
@@ -283,7 +289,7 @@
   }
 
   function closeSession(sessionId: string): void {
-    void camberGitDiffClose({ sessionId }).catch(() => undefined);
+    void api.camberGitDiffClose({ sessionId }).catch(() => undefined);
   }
 
   /**
@@ -374,12 +380,12 @@
       scheduleFileRefresh();
     };
     const onWindowFocus = () => scheduleFileRefresh();
-    window.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
-    window.addEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
+    hostEvents.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
+    hostEvents.addEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
     window.addEventListener("focus", onWindowFocus);
     return () => {
-      window.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
-      window.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
+      hostEvents.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
+      hostEvents.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
       window.removeEventListener("focus", onWindowFocus);
     };
   });
@@ -419,7 +425,7 @@
     const root = worktreePath.endsWith("/") ? worktreePath.slice(0, -1) : worktreePath;
     window.dispatchEvent(
       new CustomEvent(DESKTOP_OPEN_FILE_TAB_EVENT, {
-        detail: { path: `${root}/${path}` },
+        detail: { hostId, path: `${root}/${path}` },
       }),
     );
   }
@@ -543,7 +549,7 @@
         type="button"
         class="diff-panel-footer-button diff-panel-footer-button--primary"
         title="Stage and Commit..."
-        onclick={() => requestDesktopChangesView(worktreePath)}
+        onclick={() => requestDesktopChangesView(worktreePath, hostId)}
       >
         Stage and Commit...
       </button>

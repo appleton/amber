@@ -141,7 +141,12 @@
     return controller.focusedPaneId === pane.id;
   });
 
-  const canCloseTabs = $derived(controller.configuration.allowCloseTabs);
+  const closableTabIds = $derived.by(() => {
+    version;
+    return new Set(
+      pane.tabs.filter((tab) => controller.canCloseTab(tab, pane.id)).map((tab) => tab.id),
+    );
+  });
   const canDragTabs = $derived(controller.configuration.allowTabReordering);
   const activeSourceIndex = $derived.by(() => {
     if (
@@ -336,7 +341,7 @@
   }
 
   function tabAuxClick(event: MouseEvent, tab: Tab) {
-    if (event.button !== 1 || !canCloseTabs || tab.isClosable === false) {
+    if (event.button !== 1 || !closableTabIds.has(tab.id)) {
       return;
     }
 
@@ -360,6 +365,8 @@
   }
 
   function tabKeydown(event: KeyboardEvent, tab: Tab) {
+    // Let the close button handle its own Enter and Space activation.
+    if (event.target !== event.currentTarget) return;
     if (event.key !== "Enter" && event.key !== " ") {
       return;
     }
@@ -1014,7 +1021,7 @@
                 {@render tabTrailing(item.tab)}
               </span>
             {/if}
-            {@const closable = canCloseTabs && item.tab.isClosable !== false}
+            {@const closable = closableTabIds.has(item.tab.id)}
             {#if item.tab.isDirty && !closable}
               <span class="splits-dirty-indicator" aria-label="Modified"></span>
             {/if}
@@ -1493,6 +1500,7 @@
 
   .splits-tab:hover .splits-close,
   .splits-close:hover,
+  .splits-close:focus-visible,
   .splits-close-dirty,
   .splits-tab:focus-visible .splits-close {
     display: inline-flex;

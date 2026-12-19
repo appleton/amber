@@ -1,5 +1,4 @@
-import { camberAcpNavInstallAgentServer } from "@camber/helperapi";
-import type { ACPAgentServerConfig, ACPAgentServers } from "@camber/rpc";
+import type { ACPAgentServerConfig, ACPAgentServers, HostClient } from "@camber/rpc";
 import { createContext } from "svelte";
 import { get } from "svelte/store";
 import {
@@ -9,9 +8,9 @@ import {
 } from "../agentRegistry";
 import { normalizeAgentServerName, resolveAgentServers } from "../agentServers";
 import { isOlderStableVersion, versionFromConfig } from "../agentVersions";
-import { extractErrorMessage } from "../errors";
+import { extractErrorMessage, isMethodNotFoundError } from "../errors";
 import type { AppStore } from "../hostAdapter";
-import { rpc } from "../hostRpc";
+import { getHostScope, type HostScope } from "../hostScope";
 import type { AcpAgentRegistryRepository } from "./AgentRegistryRepository.svelte";
 import type { PublicSessionRepository } from "./session/public";
 
@@ -37,22 +36,33 @@ export interface ACPAgentUpdateProgress {
 }
 
 export interface ACPAgentUpdateRepositoryOptions {
-  appState: AppStore;
+  appState?: AppStore;
   registryRepo: Pick<AcpAgentRegistryRepository, "agents">;
   sessionRepo: Pick<PublicSessionRepository, "agents" | "hasActiveConversationsForAgent">;
 }
 
 export class ACPAgentUpdateRepository {
+  private readonly api: HostScope["api"];
+  private readonly appState: AppStore;
+  private readonly rpc: HostScope["rpc"];
+  private readonly remote: boolean;
   updates = $state<ACPAgentUpdate[]>([]);
   busyAgentServer = $state<string | null>(null);
   stage = $state<ACPAgentUpdateStage | null>(null);
   error = $state<string | null>(null);
   private restartRetries = new Map<string, ACPAgentUpdate>();
 
-  constructor(private readonly options: ACPAgentUpdateRepositoryOptions) {}
+  constructor(private readonly options: ACPAgentUpdateRepositoryOptions) {
+    const scope = getHostScope();
+    this.api = scope.api;
+    this.appState =
+      scope.hostId === "local" ? (options.appState ?? scope.appState) : scope.appState;
+    this.rpc = scope.rpc;
+    this.remote = scope.hostId !== "local";
+  }
 
   refresh(): ACPAgentUpdate[] {
-    const configured = get(this.options.appState).userSettings.acpAgentServers ?? {};
+    const configured = get(this.appState).userSettings.acpAgentServers ?? {};
     const resolved = resolveAgentServers(configured);
     const nextUpdates = this.options.registryRepo.agents.flatMap((agent) =>
       this.updateForAgent(agent, resolved),
@@ -145,9 +155,19 @@ export class ACPAgentUpdateRepository {
         this.refresh();
         return;
       }
+      if (this.remote) {
+        const mode = installMode(update.agent, update.nextConfig);
+        this.stage = mode === "binary" ? "downloading" : "installing";
+        await remoteAgentSettingsCall(this.rpc, "updateAgentServer", { agentServer: normalized });
+        const state = await this.api.camberAcpNavListAgentServers({});
+        this.applyAgentServers((state.agentServers ?? {}) as ACPAgentServers);
+        await this.options.sessionRepo.agents.refreshCachedConfig(normalized, "/", { fresh: true });
+        this.refresh();
+        return;
+      }
       await this.install(update.agent, update.nextConfig);
       this.stage = "enabling";
-      const configured = get(this.options.appState).userSettings.acpAgentServers ?? {};
+      const configured = get(this.appState).userSettings.acpAgentServers ?? {};
       const resolved = resolveAgentServers(configured);
       const nextAgentServers = {
         ...configured,
@@ -159,15 +179,8 @@ export class ACPAgentUpdateRepository {
       };
 
       const snapshot = $state.snapshot(nextAgentServers) as ACPAgentServers;
-      await rpc.setACPAgentServers(snapshot);
-      this.options.appState.update((state) => ({
-        ...state,
-        userSettings: {
-          ...state.userSettings,
-          acpAgentServers: snapshot,
-        },
-      }));
-      this.refresh();
+      await this.rpc.setACPAgentServers(snapshot);
+      this.applyAgentServers(snapshot);
 
       await this.options.sessionRepo.agents.refreshCachedConfig(normalized);
       this.refresh();
@@ -184,14 +197,24 @@ export class ACPAgentUpdateRepository {
     }
   }
 
+  private applyAgentServers(agentServers: ACPAgentServers): void {
+    this.appState.update((state) => ({
+      ...state,
+      userSettings: { ...state.userSettings, acpAgentServers: agentServers },
+    }));
+    this.refresh();
+  }
+
   private updateForAgent(agent: ACPRegistryAgent, resolved: ACPAgentServers): ACPAgentUpdate[] {
-    const nextConfig = agentServerConfigFromRegistryAgent(agent);
-    if (!nextConfig) return [];
+    const config = agentServerConfigFromRegistryAgent(agent);
+    if (!config) return [];
+    const nextConfig = this.remote ? remoteRegistryConfig(config) : config;
 
     const agentServer = normalizeAgentServerName(agent.id);
     const configuredConfig = resolved[agentServer];
     if (!configuredConfig) return [];
     if (configuredConfig.type !== "registry") {
+      if (this.remote) return [];
       // Older Assistant releases stored registry-installed npm agents without
       // provenance. The assistant.json migration conservatively marks those
       // entries as custom, so recognize the unmodified command shape as a
@@ -282,7 +305,7 @@ export class ACPAgentUpdateRepository {
 
     try {
       await Promise.all([
-        camberAcpNavInstallAgentServer({
+        this.api.camberAcpNavInstallAgentServer({
           agentServer: agent.id,
           config: $state.snapshot(config) as ACPAgentServerConfig,
         }),
@@ -292,6 +315,47 @@ export class ACPAgentUpdateRepository {
       timers.forEach((timer) => clearTimeout(timer));
     }
   }
+}
+
+export async function remoteAgentSettingsCall(
+  rpc: HostScope["rpc"],
+  action: "updateAgentServer" | "saveCustomAgentServer",
+  params: object,
+): Promise<object> {
+  const method = `camber/app/${action}`;
+  try {
+    return await (rpc as HostClient).jsonrpc(method, params);
+  } catch (error) {
+    // Older helpers can return only the message across the desktop bridge.
+    if (
+      isMethodNotFoundError(error) ||
+      extractErrorMessage(error, "") === `method not supported: ${method}`
+    ) {
+      throw new Error("Update Amber Helper on the remote host, then try again.", { cause: error });
+    }
+    throw error;
+  }
+}
+
+function remoteRegistryConfig(config: ACPAgentServerConfig): ACPAgentServerConfig {
+  return {
+    ...config,
+    env: undefined,
+    binary:
+      config.binary &&
+      Object.fromEntries(
+        Object.entries(config.binary).map(([target, distribution]) => [
+          target,
+          {
+            ...distribution,
+            archive: distribution.archive
+              .replace(/^(https?:\/\/)[^/]*@/i, "$1")
+              .split(/[?#]/, 1)[0],
+            env: undefined,
+          },
+        ]),
+      ),
+  };
 }
 
 function hasRunnableAgentServerConfig(config: ACPAgentServerConfig | undefined): boolean {

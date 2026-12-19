@@ -2,8 +2,18 @@ import { InfoMessageType } from "@camber/rpc";
 import type { ACPDumpEntry } from "./debugDump";
 import { rpc } from "./hostRpc";
 
-export async function saveACPConversationDump(data: string, assistantHost: string): Promise<void> {
-  await saveJsonFile(`acp-dump-${timestampForFilename()}.json`, data, assistantHost, "ACP dump");
+export async function saveACPConversationDump(
+  data: string,
+  assistantHost: string,
+  client = rpc,
+): Promise<void> {
+  await saveJsonFile(
+    `acp-dump-${timestampForFilename()}.json`,
+    data,
+    assistantHost,
+    "ACP dump",
+    client,
+  );
 }
 
 /** Save a (typically conversation-scoped) ACP trajectory as a JSON file. */
@@ -11,10 +21,17 @@ export async function saveACPTrajectory(
   entries: ACPDumpEntry[],
   sessionId: string | null,
   assistantHost: string,
+  client = rpc,
 ): Promise<void> {
   const stem = sessionId && sessionId.length > 0 ? sanitizeFileStem(sessionId) : "current";
   const filename = `acp-trajectory-${stem}-${timestampForFilename()}.json`;
-  await saveJsonFile(filename, JSON.stringify(entries, null, 2), assistantHost, "ACP trajectory");
+  await saveJsonFile(
+    filename,
+    JSON.stringify(entries, null, 2),
+    assistantHost,
+    "ACP trajectory",
+    client,
+  );
 }
 
 async function saveJsonFile(
@@ -22,22 +39,23 @@ async function saveJsonFile(
   data: string,
   assistantHost: string,
   label: string,
+  client: typeof rpc,
 ): Promise<void> {
   try {
-    const savedPath = await rpc.saveTextFile({
+    const savedPath = await client.saveTextFile({
       title: `Save ${label}`,
       defaultFileName: filename,
       contents: data,
       filters: [{ name: "JSON", extensions: ["json"] }],
     });
     if (savedPath) {
-      rpc.showInfoMessage(`${label} saved to ${savedPath}`, InfoMessageType.info);
+      client.showInfoMessage(`${label} saved to ${savedPath}`, InfoMessageType.info);
     }
     return;
   } catch (error) {
     if (assistantHost === "desktop") {
       console.error(`Failed to save ${label}`, error);
-      rpc.showInfoMessage(`Failed to save ${label}`, InfoMessageType.error);
+      client.showInfoMessage(`Failed to save ${label}`, InfoMessageType.error);
       return;
     }
     console.debug("Host saveTextFile unavailable; falling back to browser download", error);
@@ -50,7 +68,7 @@ async function saveJsonFile(
   link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
-  rpc.showInfoMessage(`${label} saved`, InfoMessageType.info);
+  client.showInfoMessage(`${label} saved`, InfoMessageType.info);
 }
 
 function sanitizeFileStem(value: string): string {

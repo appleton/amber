@@ -244,6 +244,31 @@ func TestDeleteChatInServerHome(t *testing.T) {
 	require.Equal(t, "home contents", string(data))
 }
 
+func TestServerListIncludesCheckoutBranches(t *testing.T) {
+	ctx := context.Background()
+	server := newTestServer(t, ctx)
+	root, git := gitRepo(t, nil)
+	git(root, "branch", "-m", "team/base")
+	linked := filepath.Join(t.TempDir(), "random-workspace-name")
+	git(root, "worktree", "add", "-b", "team/topic", linked)
+	_, err := server.store.UpsertProject(ctx, methods.ACPNavUpsertProjectParams{Path: linked})
+	require.NoError(t, err)
+	snapshot := func() map[string]string {
+		t.Helper()
+		state, err := server.List(ctx, &methods.ACPNavListParams{}, nil)
+		require.NoError(t, err)
+		branches := map[string]string{}
+		for _, project := range state.Projects {
+			branches[project.Path] = project.Branch
+		}
+		return branches
+	}
+	assert.Equal(t, map[string]string{cleanPath(root): "team/base", cleanPath(linked): "team/topic"}, snapshot())
+	git(linked, "switch", "--detach")
+	assert.Equal(t, map[string]string{cleanPath(root): "team/base", cleanPath(linked): ""}, snapshot())
+	assert.Empty(t, checkoutBranch(t.TempDir()))
+}
+
 func TestServerLiveStatusOverlay(t *testing.T) {
 	ctx := context.Background()
 	server := newTestServer(t, ctx)

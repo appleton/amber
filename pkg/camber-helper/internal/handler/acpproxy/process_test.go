@@ -199,8 +199,12 @@ func TestExitDrainsAfterSlowCapture(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "event\n", string(first))
 	exited, drained, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	p := &process{}
-	go func() { defer close(done); p.watchExit("fixture", cmd, exited, pipe, drained, nil) }()
+	p := &process{cmd: cmd}
+	var exitErr error
+	go func() {
+		defer close(done)
+		p.watchExit("fixture", cmd, exited, pipe, drained, func(_ string, err error) { exitErr = err })
+	}()
 	<-exited
 	time.Sleep(1200 * time.Millisecond) // An earlier frame is still in its synchronous capture callback.
 	data, err := io.ReadAll(pipe)
@@ -208,6 +212,7 @@ func TestExitDrainsAfterSlowCapture(t *testing.T) {
 	<-done
 	require.NoError(t, err)
 	assert.Equal(t, "final reply\n", string(data))
+	assert.Error(t, exitErr, "a clean exit without a stop request is still unexpected")
 }
 
 func TestMarkExited(t *testing.T) {

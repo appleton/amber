@@ -14,20 +14,12 @@ export function activeConversationSidebarSection(
   return isChat ? "chats" : "projects";
 }
 
-export function shouldShowSidebarSectionOpenBadge(
-  section: DesktopSidebarSection,
-  collapsed: boolean,
-  activeSection: DesktopSidebarSection | null,
-): boolean {
-  return collapsed && section === activeSection;
-}
-
 export function sidebarSectionToggleLabel(
   section: DesktopSidebarSection,
   collapsed: boolean,
-  containsOpenConversation: boolean,
+  activeSection: DesktopSidebarSection | null,
 ): string {
   const action = collapsed ? "Expand" : "Collapse";
   const sectionLabel = section === "chats" ? "Chats" : "Projects";
-  return `${action} ${sectionLabel}${containsOpenConversation ? ", contains open conversation" : ""}`;
+  return `${action} ${sectionLabel}${collapsed && section === activeSection ? ", contains open conversation" : ""}`;
 }

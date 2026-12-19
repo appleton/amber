@@ -1,3 +1,4 @@
+import type { HostScope } from "../../hostScope";
 import {
   NATIVE_MENU_SET_DEFAULT_EVENT,
   showDesktopContextMenu,
@@ -58,6 +59,8 @@ export type MenuSpecItem =
       kind: "separator";
       /** When present the separator renders as a section header. */
       label?: string;
+      /** Set to false for a section heading at the top of the menu. */
+      line?: boolean;
     }
   | {
       kind: "submenu";
@@ -138,6 +141,7 @@ export interface NativeMenuAnchor {
 }
 
 export interface NativeMenuOptions {
+  host?: Pick<HostScope, "appState" | "rpc">;
   /** Use the app's outlined highlight for dropdowns that retain their themed appearance. */
   highlightStyle?: DesktopContextMenuRequest["highlightStyle"];
   /**
@@ -185,6 +189,7 @@ export async function presentNativeMenu(
   });
   const position = { x: anchor.x, y: anchor.y };
   const showOptions = {
+    host: options?.host,
     align: anchor.align,
     highlightStyle: options?.highlightStyle,
     theme,

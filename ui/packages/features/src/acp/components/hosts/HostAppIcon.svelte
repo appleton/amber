@@ -14,19 +14,39 @@
     color?: string;
     /** Tile edge in px; the glyph scales with it. */
     size?: number;
+    upload?: boolean;
   }
 
-  let { icon = HOST_DEFAULT_ICON, color = HOST_DEFAULT_COLOR, size = 20 }: Props = $props();
+  let {
+    icon = HOST_DEFAULT_ICON,
+    color = HOST_DEFAULT_COLOR,
+    size = 20,
+    upload = false,
+  }: Props = $props();
 </script>
 
 <span
   class="host-app-icon"
+  class:relative={upload}
   style:--host-color={color}
   style:--host-size="{size}px"
   data-icon={icon}
   aria-hidden="true"
 >
   <SystemSymbol name={hostIconSymbol(icon)} fallback={icon} size={Math.round(size * 0.6)} />
+  {#if upload}
+    {@const arrow = "M22 27V19.5M18.5 23L22 19.5L25.5 23"}
+    <svg
+      class="absolute inset-0 size-full"
+      viewBox="0 0 32 32"
+      fill="none"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <path stroke={color} d={arrow} stroke-width="4.75" />
+      <path stroke="currentColor" d={arrow} stroke-width="1.2" />
+    </svg>
+  {/if}
 </span>
 
 <style>

@@ -66,6 +66,24 @@ pub(super) fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+// Only the saved setup alias reaches ssh. No credentials or checkout
+// details are interpolated into the remote command.
+pub(in crate::remote) fn git_proxy(target: &str) -> Result<Command, String> {
+    validate_target(target)?;
+    let script = shell_quote(include_str!("git-proxy.sh"));
+    let mut command = Ssh::base_command();
+    command.args([
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ForkAfterAuthentication=no",
+        "--",
+        target,
+        &format!("exec sh -c {script}"),
+    ]);
+    Ok(command)
+}
+
 pub(super) struct Ssh {
     target: String,
     control_dir: TempDir,
@@ -88,7 +106,7 @@ impl Ssh {
         &self.target
     }
 
-    fn command(&self) -> Command {
+    fn base_command() -> Command {
         let mut ssh = Command::new(SSH);
         ssh.env("SSH_ASKPASS_REQUIRE", "never");
         ssh.args([
@@ -104,17 +122,18 @@ impl Ssh {
             "RemoteCommand=none",
             "-o",
             "PermitLocalCommand=no",
-            "-o",
-            "ControlMaster=auto",
-            "-o",
-            "ControlPersist=60",
-            "-o",
-        ])
-        .arg(format!(
-            "ControlPath={}/%C",
-            self.control_dir.path().display()
-        ))
-        .arg("-T");
+            "-T",
+        ]);
+        ssh
+    }
+
+    fn command(&self) -> Command {
+        let mut ssh = Self::base_command();
+        ssh.args(["-o", "ControlMaster=auto", "-o", "ControlPersist=60", "-o"])
+            .arg(format!(
+                "ControlPath={}/%C",
+                self.control_dir.path().display()
+            ));
         ssh
     }
 
@@ -138,7 +157,7 @@ impl Ssh {
     pub async fn upload(&self, script: &str, args: &[&str], file: &Path) -> Result<Output, String> {
         let file = tokio::fs::File::open(file)
             .await
-            .map_err(|_| "Could not read the bundled sidecar")?;
+            .map_err(|_| "Could not read the local Amber binary")?;
         let command = format!(
             "sh -c {} sh",
             shell_quote(&format!("{REMOTE_PATH}\n{script}"))
@@ -167,6 +186,78 @@ impl Ssh {
         let mut ssh = self.command();
         ssh.args(["-O", "exit", "--", self.target()]);
         let _ = run(ssh, io::empty(), Duration::from_secs(2)).await;
+    }
+}
+
+// A fix can outlive the original setup connection. Use a standalone session
+// so cancelling it drops the SSH process without leaving a control master.
+pub(super) fn fix_command(target: &str, command: &str) -> Command {
+    let mut ssh = Ssh::base_command();
+    let script = format!("exec 2>&1\n{REMOTE_PATH}\n{command}");
+    ssh.args([
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ControlMaster=no",
+        "--",
+        target,
+    ])
+    .arg(format!("sh -ec {}", shell_quote(&script)));
+    ssh
+}
+
+pub(super) async fn stream(
+    mut command: Command,
+    emit: impl Fn(String) + Sync,
+) -> Result<(), String> {
+    let mut child = command
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| "Could not start the setup command")?;
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let (status, (), ()) = timeout(Duration::from_secs(600), async {
+        tokio::try_join!(
+            child.wait(),
+            stream_output(stdout, &emit),
+            stream_output(stderr, &emit),
+        )
+    })
+    .await
+    .map_err(|_| "Setup command timed out")?
+    .map_err(|_| "Could not read setup command output")?;
+    if !status.success() {
+        return Err(format!("Command failed ({status})"));
+    }
+    Ok(())
+}
+
+async fn stream_output(
+    mut reader: impl AsyncRead + Unpin,
+    emit: &impl Fn(String),
+) -> io::Result<()> {
+    let mut buffer = [0; 4096];
+    let mut pending = 0;
+    loop {
+        let count = reader.read(&mut buffer[pending..]).await?;
+        let bytes = &buffer[..pending + count];
+        // Keep an incomplete UTF-8 character for the next read. Do not wait
+        // for a newline, as a login prompt can be the last thing printed.
+        let end = match std::str::from_utf8(bytes) {
+            Err(err) if count != 0 && err.error_len().is_none() => err.valid_up_to(),
+            _ => bytes.len(),
+        };
+        if end > 0 {
+            emit(String::from_utf8_lossy(&bytes[..end]).into_owned());
+        }
+        if count == 0 {
+            return Ok(());
+        }
+        pending = bytes.len() - end;
+        buffer.copy_within(end..end + pending, 0);
     }
 }
 
@@ -298,6 +389,45 @@ mod tests {
             .output()
             .unwrap();
         assert_eq!(output.stdout, value.as_bytes());
+    }
+
+    #[tokio::test]
+    async fn streams_before_exit_and_reports_stderr_and_failure() {
+        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+        let dir = tempfile::tempdir().unwrap();
+        let mut command = Command::new("sh");
+        command.current_dir(dir.path()).args([
+            "-c",
+            "printf 'login'; while ! test -e ready; do sleep 0.02; done; echo failed >&2; exit 7",
+        ]);
+        let task = tokio::spawn(stream(command, move |text| send.send(text).unwrap()));
+        let first = timeout(Duration::from_secs(5), receive.recv())
+            .await
+            .unwrap();
+        assert_eq!(first.as_deref(), Some("login"));
+        assert!(!task.is_finished());
+        std::fs::write(dir.path().join("ready"), "").unwrap();
+        assert!(task.await.unwrap().unwrap_err().contains('7'));
+        assert_eq!(receive.recv().await.as_deref(), Some("failed\n"));
+    }
+
+    #[test]
+    fn fix_uses_a_standalone_ssh_session_and_quotes_multiline_commands() {
+        let command = fix_command("build", "echo 'hello'\necho \"$USER\"");
+        let args: Vec<_> = command
+            .as_std()
+            .get_args()
+            .map(|a| a.to_str().unwrap())
+            .collect();
+        assert!(args.contains(&"StrictHostKeyChecking=yes"));
+        assert!(args.contains(&"ControlPath=none"));
+        assert_eq!(&args[args.len() - 3..args.len() - 1], ["--", "build"]);
+        let output = std::process::Command::new("sh")
+            .env("USER", "tester")
+            .args(["-c", args.last().unwrap()])
+            .output()
+            .unwrap();
+        assert_eq!(output.stdout, b"hello\ntester\n");
     }
 
     #[tokio::test]

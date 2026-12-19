@@ -52,7 +52,6 @@
   import { Dropdown, DropdownItem, DropdownSeparator } from "../../../ui";
   import MobileSelectSheet, { type MobileSelectOption } from "../../../ui/MobileSelectSheet.svelte";
   import { presentNativeMenu } from "../../../ui/menuSpec";
-  import { appState } from "../../../../hostAdapter";
   import { getACPSessionRepo } from "../../../../features/SessionRepository.svelte";
   import { getACPChatSessionScope } from "../../../../features/ChatSessionScope.svelte";
   import { supportsNativeMenus } from "../../desktopContextMenu";
@@ -67,6 +66,10 @@
     type SelectOptionGroup,
   } from "./configOptions";
   import DefaultStarButton from "./DefaultStarButton.svelte";
+  import { getHostScope } from "../../../../hostScope";
+
+  const host = getHostScope();
+  const { appState } = host;
 
   interface Props {
     option: SessionConfigOption;
@@ -279,6 +282,7 @@
           align,
         },
         {
+          host,
           minWidth: nativeMinWidth,
           // Same pin handler the DOM star calls; `starred` is the row's NEW
           // state (the native star is a radio-with-toggle).

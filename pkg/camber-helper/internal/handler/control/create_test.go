@@ -132,8 +132,8 @@ func TestNewWorkspaceChecks(t *testing.T) {
 		"parent":                   {Args{ParentID: "parent", WorkspacePath: project}, "chat.subagent"},
 		"workspace and project":    {Args{WorkspacePath: project, ProjectPath: project}, "not both"},
 		"worktree without project": {Args{WorkspacePath: project, WorktreeName: "task"}, "worktreeName needs projectPath"},
-		"unregistered workspace":   {Args{WorkspacePath: t.TempDir()}, "not a registered project or worktree"},
-		"unregistered project":     {Args{ProjectPath: t.TempDir()}, "not a registered project or worktree"},
+		"unregistered workspace":   {Args{WorkspacePath: t.TempDir()}, "not a registered project or workspace"},
+		"unregistered project":     {Args{ProjectPath: t.TempDir()}, "not a registered project or workspace"},
 		"relative workspace":       {Args{WorkspacePath: "relative/path"}, "must be an absolute path"},
 	} {
 		tc.args.Text = "task"

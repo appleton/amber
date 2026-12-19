@@ -334,7 +334,8 @@
     async ({ canvas, userEvent }) => {
       await userEvent.click(await canvas.findByText("CLI fixture conversation"));
       await expect(await canvas.findByText("Started from CLI")).toBeVisible();
-      const editor = await canvas.findByTestId("prompt-input");
+      // Background workspace tabs keep their editors mounted. Target the visible composer.
+      const editor = await canvas.findByRole("combobox");
       const text = desktopSteerWithEnter ? "Steer from desktop" : "Queue from desktop";
       await userEvent.type(editor, text);
       const submit = await canvas.findByRole("button", {

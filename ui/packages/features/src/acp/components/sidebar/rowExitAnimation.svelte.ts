@@ -1,3 +1,4 @@
+import { cubicIn } from "svelte/easing";
 import { ROW_EXIT_DURATION_MS, rowExitDurationMs } from "./rowExitTransition";
 
 // Covers scheduling slop between marking a row as exiting and its outro
@@ -57,3 +58,24 @@ class RowExitAnimationState {
 }
 
 export const rowExitAnimation = new RowExitAnimationState();
+
+export function worktreeExit(exiting: boolean) {
+  return { x: -32, opacity: 0, duration: rowExitDurationMs(exiting), easing: cubicIn };
+}
+
+// Svelte can start the same element's outro twice in one removal, but only
+// the surviving animation dispatches outroend. Count each row at most once.
+const countedWorktreeExits = new WeakSet<EventTarget>();
+
+export function handleWorktreeOutroStart(event: Event) {
+  const target = event.currentTarget;
+  if (!target || countedWorktreeExits.has(target)) return;
+  countedWorktreeExits.add(target);
+  rowExitAnimation.outroStarted();
+}
+
+export function handleWorktreeOutroEnd(event: Event) {
+  const target = event.currentTarget;
+  if (!target || !countedWorktreeExits.delete(target)) return;
+  rowExitAnimation.outroEnded();
+}

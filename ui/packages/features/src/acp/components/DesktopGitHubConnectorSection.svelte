@@ -77,7 +77,7 @@
 
 <SettingsSection
   title="GitHub Awareness"
-  subtitle="Surfaces pull-request status, checks, and comments for your worktrees. Uses the GitHub CLI when available, otherwise a personal access token."
+  subtitle="Surfaces pull-request status, checks, and comments for your workspaces. Uses the GitHub CLI when available, otherwise a personal access token."
 >
   <div class="px-3 pb-3 pt-3">
     <div class="flex items-start gap-2.5">
@@ -168,8 +168,8 @@
 </SettingsSection>
 
 <SettingsSection
-  title="Worktree Status Color"
-  subtitle="When a worktree's branch icon should turn green."
+  title="Workspace Status Color"
+  subtitle="When a workspace's branch icon should turn green."
 >
   <div class="flex flex-col gap-1.5 px-3 pb-3 pt-3">
     {#each GITHUB_COLOR_MODES as mode (mode.value)}

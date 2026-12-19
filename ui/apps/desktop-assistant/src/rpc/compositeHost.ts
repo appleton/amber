@@ -1,17 +1,19 @@
 import { RemoteTerminals } from "@camber/remote-client";
+import type { ACPAgentServerConfig, ACPAgentServers, OpenAcpChatOptions } from "@camber/rpc";
+import type { RemoteSession } from "./helperBridge";
 import type { DesktopFileTree, DesktopHost } from "./host";
 
 export class RemoteActionUnavailable extends Error {
   readonly code = "UNAVAILABLE";
   constructor(method: string) {
-    super(`${method} is unavailable in a remote window`);
+    super(`${method} is unavailable in a remote workspace`);
   }
 }
 
 type Route = "presentation" | "helper" | "workspace" | "terminal" | "unavailable";
 
 // Compile-time coverage of the public DesktopHost surface. Private transport
-// entry points are not callable by name from a remote webview.
+// entry points are unavailable to remote workspaces.
 export const desktopRoutes = {
   handleHostRequest: "unavailable",
   handleHelperRequest: "unavailable",
@@ -46,24 +48,24 @@ export const desktopRoutes = {
   saveTextFile: "presentation",
   getDesktopSettings: "presentation",
   getDesktopAppVersion: "presentation",
-  openDesktopChangelog: "presentation",
+  openDesktopChangelog: "unavailable",
   ready: "presentation",
   reportError: "presentation",
   reportEvent: "presentation",
   setColorTheme: "presentation",
-  setDesktopThemePreference: "presentation",
-  setDesktopChatPreferences: "presentation",
-  setDesktopCodePreferences: "presentation",
-  setDesktopUseNeovim: "presentation",
-  setDesktopCursorBlink: "presentation",
-  setDesktopTerminalPreferences: "presentation",
-  setDesktopToolActivity: "presentation",
-  setDesktopSteerWithEnter: "presentation",
-  setDesktopWindowVibrancy: "presentation",
-  setDesktopAppIconVariant: "presentation",
-  setDesktopUpdateChannel: "presentation",
-  switchDesktopToStable: "presentation",
-  setDesktopFileOpener: "presentation",
+  setDesktopThemePreference: "unavailable",
+  setDesktopChatPreferences: "unavailable",
+  setDesktopCodePreferences: "unavailable",
+  setDesktopUseNeovim: "unavailable",
+  setDesktopCursorBlink: "unavailable",
+  setDesktopTerminalPreferences: "unavailable",
+  setDesktopToolActivity: "unavailable",
+  setDesktopSteerWithEnter: "unavailable",
+  setDesktopWindowVibrancy: "unavailable",
+  setDesktopAppIconVariant: "unavailable",
+  setDesktopUpdateChannel: "unavailable",
+  switchDesktopToStable: "unavailable",
+  setDesktopFileOpener: "unavailable",
   openPathWithOpener: "workspace",
   openAssistantConfigWithOpener: "unavailable",
   showDesktopFileTreeContextMenu: "presentation",
@@ -83,7 +85,7 @@ export const desktopRoutes = {
   pasteFilesIntoDirectory: "workspace",
   listDirectoryTree: "workspace",
   listDirectorySubtree: "workspace",
-  setACPAgentServers: "helper",
+  setACPAgentServers: "unavailable",
   openAcpChat: "presentation",
   closeAcpChat: "unavailable",
   setWebviewFocus: "presentation",
@@ -109,9 +111,60 @@ export interface RemoteWindowPort {
   // adapter can return these directly, without exposing client paths on RPC.
   clipboardFiles(): Promise<File[]>;
   homeDirectory: string;
+  webview?: { events: EventTarget; remoteSession: RemoteSession; ready(): void };
 }
 
 const prefix = "camber/workspaceFiles/";
+
+const listAgentServers = "camber/acpNav/listAgentServers";
+
+function remoteAgentConfig(config: ACPAgentServerConfig): ACPAgentServerConfig {
+  if (config.type !== "registry") {
+    return {
+      type: config.type,
+      default_config_options: config.default_config_options,
+      pinned_config_options: config.pinned_config_options,
+    };
+  }
+  return {
+    ...config,
+    env: undefined,
+    binary:
+      config.binary &&
+      Object.fromEntries(
+        Object.entries(config.binary).map(([target, distribution]) => [
+          target,
+          {
+            ...distribution,
+            archive: distribution.archive
+              .replace(/^(https?:\/\/)[^/]*@/i, "$1")
+              .split(/[?#]/, 1)[0],
+            env: undefined,
+          },
+        ]),
+      ),
+  };
+}
+
+function remoteAgentSettings(state: {
+  agentServers?: ACPAgentServers;
+  defaultAgentServer?: string;
+  default_agent_server_pinned?: boolean;
+}) {
+  const agentServers = Object.fromEntries(
+    Object.entries(state.agentServers ?? {})
+      .filter(([id]) => id !== "local")
+      .map(([id, config]) => [id, remoteAgentConfig(config)]),
+  );
+  return {
+    ...state,
+    agentServers,
+    ...(state.defaultAgentServer === "local" && {
+      defaultAgentServer: Object.keys(agentServers).sort()[0],
+      default_agent_server_pinned: false,
+    }),
+  };
+}
 
 function parent(path: string): string {
   return path.slice(0, path.lastIndexOf("/")) || "/";
@@ -120,6 +173,7 @@ function parent(path: string): string {
 export class CompositeHost {
   readonly terminals: RemoteTerminals;
   private generation = 0;
+  private disposed = false;
   private watches = new Map<
     string,
     {
@@ -137,6 +191,7 @@ export class CompositeHost {
   }
 
   retain(root: string): () => void {
+    if (this.disposed) return () => {};
     let watch = this.watches.get(root);
     if (!watch) {
       watch = { consumers: 0, registered: false, pending: Promise.resolve() };
@@ -145,6 +200,7 @@ export class CompositeHost {
     watch.consumers++;
     if (watch.consumers === 1) this.syncWatch(root);
     return () => {
+      if (this.disposed) return;
       if (--watch.consumers === 0) this.syncWatch(root);
     };
   }
@@ -200,6 +256,7 @@ export class CompositeHost {
   }
 
   async reattach() {
+    if (this.disposed) return;
     this.generation++;
     const roots: string[] = [];
     for (const [root, watch] of this.watches) {
@@ -217,13 +274,34 @@ export class CompositeHost {
     await this.terminals.reattach();
   }
 
+  dispose(): void {
+    this.disposed = true;
+    this.generation++;
+    for (const watch of this.watches.values()) clearTimeout(watch.timer);
+    this.watches.clear();
+  }
+
+  handleNotification(method: string, params: unknown): boolean {
+    if (this.disposed) return false;
+    if (this.terminals.notification(method, params)) return true;
+    if (method !== "camber/workspaceFiles/didChange") return false;
+    this.events.dispatchEvent(
+      new CustomEvent("camber:desktop-file-tree-changed", { detail: params }),
+    );
+    return true;
+  }
+
+  private get events(): EventTarget {
+    return this.remote.webview?.events ?? window;
+  }
+
   private refreshRoots(roots: string[]) {
-    window.dispatchEvent(
+    this.events.dispatchEvent(
       new CustomEvent("camber:desktop-file-tree-changed", {
         detail: { resync: true, changes: roots.map((path) => ({ path, type: 2 })) },
       }),
     );
-    window.dispatchEvent(new Event("camber:desktop-git-changed"));
+    this.events.dispatchEvent(new Event("camber:desktop-git-changed"));
   }
 
   private file(path: string, viewerRoot?: unknown) {
@@ -281,14 +359,13 @@ export class CompositeHost {
   }
 
   async handleHostRequest(method: string, args: unknown[]): Promise<unknown> {
+    if (this.disposed) throw new Error("Conversation window has expired");
     if (!Object.hasOwn(desktopRoutes, method)) throw new RemoteActionUnavailable(method);
     switch (desktopRoutes[method as keyof typeof desktopRoutes]) {
       case "unavailable":
         throw new RemoteActionUnavailable(method);
-      case "presentation": {
-        const fn = this.local[method as keyof DesktopHost] as (...args: unknown[]) => unknown;
-        return fn.apply(this.local, args);
-      }
+      case "presentation":
+        return this.presentation(method, args);
       case "terminal":
         return this.terminals.handle(method, args);
       case "helper":
@@ -298,15 +375,60 @@ export class CompositeHost {
     }
   }
 
+  private presentation(method: string, args: unknown[]): unknown {
+    if (this.remote.webview) {
+      const { remoteSession, events } = this.remote.webview;
+      switch (method) {
+        case "ready":
+          return this.remote.webview.ready();
+        case "setColorTheme":
+          return this.remote.emit("setTheme", args);
+        case "setWebviewFocus":
+          return this.remote.emit("setEditorFocused", args);
+        case "openAcpChat": {
+          const options = args[0] as OpenAcpChatOptions | undefined;
+          if (options?.conversationId)
+            this.remote.emit("setCurrentConversation", [options.conversationId]);
+          return;
+        }
+        case "fileUrlPasteboardHasFiles":
+          return this.local.fileUrlPasteboardHasFiles(remoteSession);
+        case "selectProjectIconFile":
+          return this.local.selectProjectIconFile(
+            args[0] as Parameters<DesktopHost["selectProjectIconFile"]>[0],
+            remoteSession,
+          );
+        case "saveTextFile":
+          return this.local.saveTextFile(
+            args[0] as Parameters<DesktopHost["saveTextFile"]>[0],
+            remoteSession,
+          );
+        case "showDesktopContextMenu":
+          return this.local.showDesktopContextMenu(
+            args[0] as Parameters<DesktopHost["showDesktopContextMenu"]>[0],
+            remoteSession,
+          );
+        case "showDesktopFileTreeContextMenu":
+          return this.local.showDesktopFileTreeContextMenu(
+            args[0] as Parameters<DesktopHost["showDesktopFileTreeContextMenu"]>[0],
+            { remoteSession, events },
+          );
+      }
+    }
+    const fn = this.local[method as keyof DesktopHost] as (...args: unknown[]) => unknown;
+    return fn.apply(this.local, args);
+  }
+
   private async helper(method: string, args: unknown[]) {
     switch (method) {
       case "getConversationCapability":
         return this.remote.capability();
       case "getConfiguration": {
-        const { agentServers } = (await this.remote.request(
-          "camber/acpNav/listAgentServers",
-          {},
-        )) as { agentServers: unknown };
+        const { agentServers } = remoteAgentSettings(
+          (await this.remote.request(listAgentServers, {})) as Parameters<
+            typeof remoteAgentSettings
+          >[0],
+        );
         const settings = await this.local.getConfiguration();
         return { ...settings, agentServers, acpAgentServers: agentServers };
       }
@@ -324,12 +446,37 @@ export class CompositeHost {
       case "jsonrpc": {
         const name = args[0] as string;
         const params = (args[1] ?? {}) as Record<string, unknown>;
-        return this.remote.request(name, params);
+        if (
+          name === "camber/acpNav/setAgentServers" ||
+          name === "camber/acpNav/installAgentServer"
+        ) {
+          throw new RemoteActionUnavailable(name);
+        }
+        const result = await this.remote.request(name, params);
+        // Older helpers may return stored definitions with credentials.
+        if (name === listAgentServers) {
+          return remoteAgentSettings(result as Parameters<typeof remoteAgentSettings>[0]);
+        }
+        if (
+          name === "camber/app/installAgentServer" ||
+          name === "camber/app/removeAgentServer" ||
+          name === "camber/app/setDefaultAgentServer" ||
+          name === "camber/app/setAgentDefaultConfigOption"
+        ) {
+          const { state, config, ...fields } = result as {
+            state: Parameters<typeof remoteAgentSettings>[0];
+            config?: ACPAgentServerConfig;
+          };
+          return {
+            ...fields,
+            state: remoteAgentSettings(state),
+            ...(config && { config: remoteAgentConfig(config) }),
+          };
+        }
+        return result;
       }
       case "mcpOAuthCallback":
         return this.remote.request("camber/mcpOAuthCallback", { url: args[0] });
-      case "setACPAgentServers":
-        return this.remote.request("camber/acpNav/setAgentServers", { agentServers: args[0] });
       default:
         return this.remote.request("camber/" + method, args[0] as object);
     }
@@ -392,7 +539,7 @@ export class CompositeHost {
         if (method === "openPathWithOpener" && args[1] !== "amber" && args[1] !== "poolside")
           throw new RemoteActionUnavailable(method);
         const i = method === "openPathWithOpener" ? 2 : 1;
-        window.dispatchEvent(
+        this.events.dispatchEvent(
           new CustomEvent("camber:desktop-open-file-tab", {
             detail: { path, line: args[i], column: args[i + 1] },
             cancelable: true,

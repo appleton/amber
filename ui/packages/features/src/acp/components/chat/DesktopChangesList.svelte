@@ -8,9 +8,14 @@
   const lastKnownStatusByWorktree = new Map<string, CachedGitStatusOutput>();
   const MAX_CACHED_WORKTREES = 20;
 
-  function cacheStatus(path: string, git: CachedGitStatusOutput): void {
-    lastKnownStatusByWorktree.delete(path);
-    lastKnownStatusByWorktree.set(path, git);
+  function statusCacheKey(hostId: string, path: string): string {
+    return JSON.stringify([hostId, path]);
+  }
+
+  function cacheStatus(hostId: string, path: string, git: CachedGitStatusOutput): void {
+    const key = statusCacheKey(hostId, path);
+    lastKnownStatusByWorktree.delete(key);
+    lastKnownStatusByWorktree.set(key, git);
     for (const key of lastKnownStatusByWorktree.keys()) {
       if (lastKnownStatusByWorktree.size <= MAX_CACHED_WORKTREES) break;
       lastKnownStatusByWorktree.delete(key);
@@ -21,15 +26,7 @@
 <script lang="ts">
   import Icon from "@camber/components/icon";
   import { Spinner } from "@camber/components/spinner";
-  import {
-    camberGitCommit,
-    camberGitDiscard,
-    camberGitStage,
-    camberGitStatus,
-    camberGitUnstage,
-    type GitFileChange,
-    type GitStatusOutput,
-  } from "@camber/helperapi";
+  import type { GitFileChange, GitStatusOutput } from "@camber/helperapi";
   import { untrack } from "svelte";
   import { extractErrorMessage } from "../../errors";
   import {
@@ -44,7 +41,7 @@
   } from "../../features/DesktopGitChangesState.svelte";
   import { getUnknownErrorMessage } from "@camber/lib/errors";
   import { InfoMessageType } from "@camber/rpc";
-  import { rpc, type RPCClient } from "../../hostRpc";
+  import type { RPCClient } from "../../hostRpc";
   import {
     DESKTOP_OPEN_DIFF_TAB_EVENT,
     DESKTOP_OPEN_FILE_TAB_EVENT,
@@ -59,6 +56,12 @@
   } from "./desktopFilesTreeContextMenu";
   import GitBranchTrackingLabel from "./GitBranchTrackingLabel.svelte";
   import ConfirmationDialog from "../ui/ConfirmationDialog.svelte";
+  import { getHostScope } from "../../hostScope";
+  import { desktopHostEvents } from "./desktopHostEvents";
+
+  const host = getHostScope();
+  const hostEvents = desktopHostEvents(host);
+  const { rpc, api, hostId, retainWorkspace } = host;
 
   /**
    * Changes view for the desktop file-tree sidebar: a flat list of the
@@ -76,7 +79,10 @@
   }
 
   let { worktreePath, onChangedCountChange, focusRequest = 0 }: Props = $props();
-  $effect(() => retainWorkspaceWatch(worktreePath));
+  $effect(() => {
+    if (hostId === "local") return retainWorkspaceWatch(worktreePath);
+    if (worktreePath) return retainWorkspace?.(worktreePath);
+  });
 
   // Desktop-only RPC surface used by the context menu (same helpers the file
   // tree's native menu uses).
@@ -190,7 +196,7 @@
 
   function applyStatus(git: GitStatusOutput): void {
     loadState = { status: "ready", git };
-    cacheStatus(worktreePath, git);
+    cacheStatus(hostId, worktreePath, git);
     onChangedCountChange?.(git.isRepo ? totalChanges(git) : 0);
     consumePendingSelection(git);
   }
@@ -217,7 +223,7 @@
       loadState = { status: "loading" };
     }
     try {
-      const git = await camberGitStatus({ path });
+      const git = await api.camberGitStatus({ path });
       if (token !== loadToken) return;
       applyStatus(git);
     } catch (error) {
@@ -247,10 +253,10 @@
       actionError = undefined;
       pendingMenuDiscard = undefined;
       selectedPath = undefined;
-      pendingSelection = takePendingDesktopChangesFileSelection();
+      pendingSelection = takePendingDesktopChangesFileSelection(hostId);
       // Render the last known status immediately (no spinner flash on
       // remount) and refresh silently underneath.
-      const cached = lastKnownStatusByWorktree.get(path);
+      const cached = lastKnownStatusByWorktree.get(statusCacheKey(hostId, path));
       if (cached) {
         loadState = { status: "ready", git: cached };
         void load(path, { silent: true });
@@ -265,16 +271,16 @@
     const onFileTreeChanged = () => scheduleSilentRefresh();
     const onSelectFile = (event: Event) => {
       const detail = (event as CustomEvent<DesktopChangesSelectFileEventDetail>).detail;
-      if (!detail?.relativePath) return;
+      if (!detail?.relativePath || (detail.hostId ?? "local") !== hostId) return;
       pendingSelection = detail.relativePath;
       if (loadState.status === "ready") consumePendingSelection(loadState.git);
     };
-    window.addEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
-    window.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
+    hostEvents.addEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
+    hostEvents.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
     window.addEventListener(DESKTOP_CHANGES_SELECT_FILE_EVENT, onSelectFile);
     return () => {
-      window.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
-      window.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
+      hostEvents.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
+      hostEvents.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
       window.removeEventListener(DESKTOP_CHANGES_SELECT_FILE_EVENT, onSelectFile);
       if (refreshTimer !== undefined) clearTimeout(refreshTimer);
     };
@@ -318,6 +324,7 @@
     window.dispatchEvent(
       new CustomEvent<DesktopOpenDiffTabEventDetail>(DESKTOP_OPEN_DIFF_TAB_EVENT, {
         detail: {
+          ...(hostId === "local" ? {} : { hostId }),
           worktreePath,
           relativePath: file?.path,
         },
@@ -332,7 +339,7 @@
     try {
       applyStatus(await action());
       // Other surfaces (footer summary, Changes panel, Diff tab) refresh too.
-      window.dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
+      hostEvents.dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
     } catch (error) {
       actionError = extractErrorMessage(error, "Git operation failed");
     } finally {
@@ -341,11 +348,11 @@
   }
 
   function stageFile(file: GitFileChange): void {
-    void runAction(() => camberGitStage({ path: worktreePath, files: [file.path] }));
+    void runAction(() => api.camberGitStage({ path: worktreePath, files: [file.path] }));
   }
 
   function unstageFile(file: GitFileChange): void {
-    void runAction(() => camberGitUnstage({ path: worktreePath, files: [file.path] }));
+    void runAction(() => api.camberGitUnstage({ path: worktreePath, files: [file.path] }));
   }
 
   function performDiscard(file: GitFileChange, staged: boolean): void {
@@ -354,9 +361,9 @@
       // A staged file is unstaged first so the discard restores the last
       // committed state, not the staged snapshot.
       if (staged) {
-        await camberGitUnstage({ path: worktreePath, files: [file.path] });
+        await api.camberGitUnstage({ path: worktreePath, files: [file.path] });
       }
-      return camberGitDiscard({
+      return api.camberGitDiscard({
         path: worktreePath,
         files: untracked ? [] : [file.path],
         untrackedFiles: untracked ? [file.path] : [],
@@ -367,13 +374,13 @@
   function stageAll(git: GitStatusOutput): void {
     const files = [...git.unstaged, ...git.untracked].map((file) => file.path);
     if (files.length === 0) return;
-    void runAction(() => camberGitStage({ path: worktreePath, files }));
+    void runAction(() => api.camberGitStage({ path: worktreePath, files }));
   }
 
   function unstageAll(git: GitStatusOutput): void {
     const files = git.staged.map((file) => file.path);
     if (files.length === 0) return;
-    void runAction(() => camberGitUnstage({ path: worktreePath, files }));
+    void runAction(() => api.camberGitUnstage({ path: worktreePath, files }));
   }
 
   function commit(git: GitStatusOutput): void {
@@ -382,7 +389,7 @@
     // the message textarea.
     if (!message || git.staged.length === 0 || actionBusy) return;
     void runAction(async () => {
-      const refreshed = await camberGitCommit({ path: worktreePath, message });
+      const refreshed = await api.camberGitCommit({ path: worktreePath, message });
       commitMessage = "";
       return refreshed;
     });
@@ -396,7 +403,7 @@
   function openFile(file: GitFileChange): void {
     window.dispatchEvent(
       new CustomEvent(DESKTOP_OPEN_FILE_TAB_EVENT, {
-        detail: { path: absolutePath(file) },
+        detail: { hostId, path: absolutePath(file) },
       }),
     );
   }
@@ -434,11 +441,11 @@
     const cleanup = () => {
       menuCleanups.delete(cleanup);
       window.clearTimeout(timeout);
-      window.removeEventListener(DESKTOP_FILE_TREE_CONTEXT_MENU_ACTION_EVENT, onAction);
+      hostEvents.removeEventListener(DESKTOP_FILE_TREE_CONTEXT_MENU_ACTION_EVENT, onAction);
     };
     menuCleanups.add(cleanup);
     const timeout = window.setTimeout(cleanup, 30_000);
-    window.addEventListener(DESKTOP_FILE_TREE_CONTEXT_MENU_ACTION_EVENT, onAction);
+    hostEvents.addEventListener(DESKTOP_FILE_TREE_CONTEXT_MENU_ACTION_EVENT, onAction);
 
     try {
       const settings = await desktopRpc.getDesktopSettings();
@@ -493,10 +500,10 @@
           await desktopRpc.trashPath(absolutePath(file));
           // Other git surfaces (footer summary, Diff tab) and this list
           // refresh to drop / re-status the trashed file.
-          window.dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
+          hostEvents.dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
           return;
         case "addFileToChat":
-          requestDesktopFilePromptChip(absolutePath(file));
+          requestDesktopFilePromptChip(absolutePath(file), hostId);
           return;
         case "revealInFinder":
           await desktopRpc.revealPathInFinder(absolutePath(file));

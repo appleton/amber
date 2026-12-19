@@ -205,6 +205,29 @@ describe("middle-click tab close", () => {
     element.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, button }));
   }
 
+  it("leaves Enter and Space on the close button to the button instead of selecting its tab", () => {
+    const controller = new SplitsController({ allowCloseLastTab: false });
+    const first = controller.allTabIds[0]!;
+    const second = controller.createTab("Second")!;
+    const pane = controller.allPaneIds[0]!;
+    controller.selectTab(second);
+    const component = mountController(controller);
+    const button = target.querySelector<HTMLButtonElement>(
+      `[data-splits-tab-id="${first}"] .splits-close`,
+    )!;
+    for (const key of ["Enter", " "]) {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      button.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(controller.selectedTab(pane)?.id).toBe(second);
+    }
+    button.click();
+    flushSync();
+    expect(controller.allTabIds).toEqual([second]);
+    expect(target.querySelector(".splits-close")).toBeNull();
+    void unmount(component);
+  });
+
   it("middle-click on a closable tab closes it", () => {
     const controller = new SplitsController({ allowCloseTabs: true });
     // Add a second tab so there is still a tab after closing the first.

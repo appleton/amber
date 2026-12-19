@@ -5,6 +5,9 @@
   import type { Attachment } from "svelte/attachments";
   import { extractErrorMessage } from "../../errors";
   import { nativeConfirmationRpc, type NativeConfirmationRPC } from "./nativeConfirmation";
+  import { getHostScope } from "../../hostScope";
+
+  const { appState, rpc } = getHostScope();
 
   // Modal overlays must escape the caller's stacking and containing context:
   // a transformed or filtered ancestor (e.g. the sidebar's view slider or the
@@ -48,7 +51,7 @@
   // On hosts with native OS confirmation dialogs (the desktop app), delegate
   // to the host instead of rendering the DOM modal. Read once on mount: the
   // capability cannot change while the dialog is open.
-  const nativeRpc = nativeConfirmationRpc();
+  const nativeRpc = nativeConfirmationRpc({ appState, rpc });
   let useNative = $state(nativeRpc !== undefined);
 
   onMount(() => {

@@ -1,9 +1,9 @@
 import type { SessionId } from "@agentclientprotocol/sdk";
-import { camberAcpNavList } from "@camber/helperapi";
 import { failure, success, waiting, type AsyncState } from "@camber/lib/async-state";
 import { createContext } from "svelte";
 import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "../agentServers";
 import { normalizeACPError, type ACPRequestError } from "../errors";
+import { getHostScope } from "../hostScope";
 import {
   navToConversationSummary,
   sortConversationSummaries,
@@ -27,6 +27,8 @@ export type ACPLocalHistoryRepository = NoSetters<ACPLocalHistoryRepositoryWrite
 const RECONCILE_CACHE_TTL_MS = 30_000;
 
 export class ACPLocalHistoryRepositoryWriter {
+  private readonly api = getHostScope().api;
+
   private source: ConversationListSource | null = null;
   private reconcileCache: { fetchedAt: number; result: AggregatedSessionList } | null = null;
   private refreshGeneration = 0;
@@ -57,7 +59,7 @@ export class ACPLocalHistoryRepositoryWriter {
 
     let navState: ArchiveNavState;
     try {
-      navState = await camberAcpNavList({});
+      navState = await this.api.camberAcpNavList({});
     } catch (error) {
       // The archive shows ONLY conversations present in the archived nav set,
       // so a failed nav call must surface as the pane's error state — not a

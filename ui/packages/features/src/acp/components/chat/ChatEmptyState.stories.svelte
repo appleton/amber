@@ -37,7 +37,7 @@
   {/snippet}
 </Story>
 
-<Story name="Long worktree name">
+<Story name="Long workspace name">
   {#snippet template()}
     <div class="bg-psx-editor-background h-screen">
       <AcpChatEmptyState adjacentHeaderControls title="Start a new conversation in">
@@ -49,7 +49,7 @@
             >
               <Icon name="git-branch" size={14} class="shrink-0" aria-hidden="true" />
               <span class="min-w-0 truncate text-left">
-                very-long-worktree-name-that-should-truncate
+                very-long-workspace-name-that-should-truncate
               </span>
               <Icon name="chevron" class="shrink-0" aria-hidden="true" />
             </button>

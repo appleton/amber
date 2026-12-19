@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from "@camber/components/icon";
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
+  import { extractErrorMessage } from "../errors";
   import { getACPProjectRepo } from "../features/ProjectRepository.svelte";
   import { getACPConversationRepo } from "../features/ConversationRepository.svelte";
   import { getACPWorktreeRepo } from "../features/WorktreeRepository";
@@ -19,6 +20,7 @@
     sidebarWidth?: number;
     onDone?: () => void;
     onBackToIndex?: () => void;
+    onProjectRemoved?: () => void;
     desktopFrame?: boolean;
     embeddedDesktopContent?: boolean;
   }
@@ -30,6 +32,7 @@
     sidebarWidth = 260,
     onDone,
     onBackToIndex,
+    onProjectRemoved,
     desktopFrame = false,
     embeddedDesktopContent = false,
   }: Props = $props();
@@ -38,7 +41,7 @@
   const worktrees = getACPWorktreeRepo();
   const projectSettingsNavItem = SETTINGS_NAV_ITEMS["project-settings"];
 
-  let projectNameInput = $state(projectName ?? projectPath);
+  let projectNameInput = $state(untrack(() => projectName ?? projectPath));
   let setupScript = $state("");
   let teardownScript = $state("");
   let userPrompt = $state("");
@@ -52,6 +55,14 @@
   let lastSavedSignature = $state<string | null>(null);
   let renameGeneration = 0;
   let saveGeneration = 0;
+  let renameSave: Promise<boolean> | undefined;
+  let settingsSave: Promise<boolean> | undefined;
+  let pendingRename: {
+    timeout: ReturnType<typeof setTimeout>;
+    path: string;
+    name: string;
+    generation: number;
+  } | null = null;
   let pendingSettingsSave: {
     timeout: ReturnType<typeof setTimeout>;
     path: string;
@@ -85,15 +96,35 @@
     }
     if (trimmed === lastSavedProjectName) return;
 
+    const path = projectPath;
     const generation = ++renameGeneration;
-    const timeout = setTimeout(() => {
-      void autoRenameProject(projectPath, trimmed, generation);
-    }, 350);
-
-    return () => clearTimeout(timeout);
+    const timeout = setTimeout(() => void flushPendingRename(), 350);
+    pendingRename = { timeout, path, name: trimmed, generation };
+    return () => {
+      if (pendingRename?.generation !== generation) return;
+      clearTimeout(timeout);
+      pendingRename = null;
+    };
   });
 
   onDestroy(() => flushPendingSettingsSave({ applyResponse: false }));
+
+  export async function savePendingChanges(): Promise<boolean> {
+    const results = await Promise.all([flushPendingSettingsSave(), flushPendingRename()]);
+    return results.every((saved) => saved !== false);
+  }
+
+  function flushPendingRename() {
+    if (!pendingRename) return renameSave;
+    const { timeout, path, name, generation } = pendingRename;
+    clearTimeout(timeout);
+    pendingRename = null;
+    const save = (renameSave = autoRenameProject(path, name, generation));
+    void save.then(() => {
+      if (renameSave === save) renameSave = undefined;
+    });
+    return save;
+  }
 
   async function loadSettings(path: string) {
     if (!path) return;
@@ -109,7 +140,7 @@
       lastSavedSignature = settingsSignature(path);
     } catch (e) {
       if (path === projectPath) {
-        error = e instanceof Error ? e.message : String(e);
+        error = extractErrorMessage(e, "Could not load project settings.");
       }
     } finally {
       if (path === projectPath) {
@@ -122,12 +153,13 @@
     renameError = null;
     try {
       await projects.renameProject(path, name);
-      if (generation !== renameGeneration || path !== projectPath) return;
-      lastSavedProjectName = name;
+      if (generation === renameGeneration && path === projectPath) lastSavedProjectName = name;
+      return true;
     } catch (e) {
       if (generation === renameGeneration && path === projectPath) {
-        renameError = e instanceof Error ? e.message : String(e);
+        renameError = extractErrorMessage(e, "Could not rename this project.");
       }
+      return false;
     }
   }
 
@@ -136,24 +168,26 @@
     generation: number,
     { applyResponse = true }: { applyResponse?: boolean } = {},
   ) {
-    if (!path) return;
+    if (!path) return true;
     const signature = settingsSignature(path);
-    if (loading || loadedPath !== path || lastSavedSignature === null) return;
-    if (signature === lastSavedSignature) return;
+    if (loading || loadedPath !== path || lastSavedSignature === null) return true;
+    if (signature === lastSavedSignature) return true;
     if (applyResponse) {
       error = null;
     }
     try {
       await projects.setProjectSettings(settingsPayload(path));
-      if (!applyResponse || generation !== saveGeneration || path !== projectPath) return;
+      if (!applyResponse || generation !== saveGeneration || path !== projectPath) return true;
       // The helper trims the saved scripts; applying the echoed response here
       // would rewrite the textarea mid-edit and delete a just-typed leading or
       // trailing newline. Keep the local text authoritative while editing.
       lastSavedSignature = signature;
+      return true;
     } catch (e) {
       if (applyResponse && generation === saveGeneration && path === projectPath) {
-        error = e instanceof Error ? e.message : String(e);
+        error = extractErrorMessage(e, "Could not save project settings.");
       }
+      return false;
     }
   }
 
@@ -180,17 +214,12 @@
     cancelPendingSettingsSave();
     const path = projectPath;
     const generation = ++saveGeneration;
-    const timeout = setTimeout(() => {
-      if (pendingSettingsSave?.generation === generation) {
-        pendingSettingsSave = null;
-      }
-      void autoSaveSettings(path, generation);
-    }, 350);
+    const timeout = setTimeout(() => void flushPendingSettingsSave(), 350);
     pendingSettingsSave = { timeout, path, generation };
   }
 
   function cancelPendingSettingsSave() {
-    if (!pendingSettingsSave) return;
+    if (!pendingSettingsSave) return settingsSave;
     clearTimeout(pendingSettingsSave.timeout);
     pendingSettingsSave = null;
   }
@@ -200,13 +229,20 @@
     const pending = pendingSettingsSave;
     clearTimeout(pending.timeout);
     pendingSettingsSave = null;
-    void autoSaveSettings(pending.path, pending.generation, { applyResponse });
+    const save = (settingsSave = autoSaveSettings(pending.path, pending.generation, {
+      applyResponse,
+    }));
+    void save.then(() => {
+      if (settingsSave === save) settingsSave = undefined;
+    });
+    return save;
   }
 
   async function removeProject() {
     cancelPendingSettingsSave();
     await removeProjectFromApp({ projects, worktrees, conversations }, projectPath);
     removeConfirmOpen = false;
+    onProjectRemoved?.();
   }
 </script>
 
@@ -237,8 +273,8 @@
     </SettingsSection>
 
     <SettingsSection
-      title="Worktree Setup Script"
-      subtitle="Runs in each new worktree of this project, right after the worktree is created."
+      title="Workspace Setup Script"
+      subtitle="Runs in each new workspace right after Amber creates it."
     >
       <div class="px-3 pb-3 pt-3">
         {@render setupScriptControl()}
@@ -246,8 +282,8 @@
     </SettingsSection>
 
     <SettingsSection
-      title="Worktree Teardown Script"
-      subtitle="Runs in a worktree of this project, right before the worktree is deleted."
+      title="Workspace Teardown Script"
+      subtitle="Runs in the workspace just before Amber deletes it."
     >
       <div class="px-3 pb-3 pt-3">
         {@render teardownScriptControl()}
@@ -311,10 +347,10 @@
     <section class="border-psx-border border-t py-3">
       <div class="mb-2">
         <h3 class="text-psx-foreground-primary text-[13px]/[18px] font-medium">
-          Worktree Setup Script
+          Workspace Setup Script
         </h3>
         <p class="text-psx-foreground-secondary text-[12px]/[17px]">
-          Runs in each new worktree of this project, right after the worktree is created.
+          Runs in each new workspace right after Amber creates it.
         </p>
       </div>
       {@render setupScriptControl()}
@@ -323,10 +359,10 @@
     <section class="border-psx-border border-t py-3">
       <div class="mb-2">
         <h3 class="text-psx-foreground-primary text-[13px]/[18px] font-medium">
-          Worktree Teardown Script
+          Workspace Teardown Script
         </h3>
         <p class="text-psx-foreground-secondary text-[12px]/[17px]">
-          Runs in a worktree of this project, right before the worktree is deleted.
+          Runs in the workspace just before Amber deletes it.
         </p>
       </div>
       {@render teardownScriptControl()}
@@ -392,7 +428,7 @@
 {#snippet setupScriptControl()}
   <textarea
     class="border-psx-border bg-psx-input-background text-psx-foreground-primary outline-hidden focus:border-psx-focus min-h-28 w-full max-w-3xl resize-y rounded-[6px] border px-3 py-2 font-mono text-[12px]/[18px]"
-    aria-label="Worktree setup script"
+    aria-label="Workspace setup script"
     bind:value={setupScript}
     oninput={scheduleSettingsSave}
     disabled={loading}
@@ -404,7 +440,7 @@
 {#snippet teardownScriptControl()}
   <textarea
     class="border-psx-border bg-psx-input-background text-psx-foreground-primary outline-hidden focus:border-psx-focus min-h-28 w-full max-w-3xl resize-y rounded-[6px] border px-3 py-2 font-mono text-[12px]/[18px]"
-    aria-label="Worktree teardown script"
+    aria-label="Workspace teardown script"
     bind:value={teardownScript}
     oninput={scheduleSettingsSave}
     disabled={loading}

@@ -20,7 +20,12 @@
   import { getAcpSidebarController } from "./SidebarController.svelte";
   import { extractBranch, getRepositoryName, isValidUsage, truncate } from "./popoverHelpers";
 
+  import type { WorkspaceHost } from "../hosts/federatedProjects";
+
+  import type { FederatedWorkspaces } from "../hosts/FederatedWorkspaces.svelte";
   interface Props {
+    model?: FederatedWorkspaces;
+    host?: WorkspaceHost;
     session: ACPConversationSummary;
     agentName: string;
     iconUrl?: string;
@@ -30,6 +35,8 @@
   }
 
   let {
+    host,
+    model,
     session,
     agentName,
     iconUrl,
@@ -42,7 +49,11 @@
   const github = getACPGithubRepo();
   const TIMELINE_VALUE_LIMIT = 5;
 
-  const liveSession = $derived(sidebar.liveSessionFor(session));
+  const liveSession = $derived(
+    host
+      ? (model?.runtimes.get(host.id)?.acpRepo.getSessionByConversationId(session.id) ?? null)
+      : sidebar.liveSessionFor(session),
+  );
 
   const modelLabel = $derived.by(() => {
     if (!liveSession) return null;
@@ -77,7 +88,8 @@
   // Full working directory, shown in a tooltip on the folder row.
   const directoryPath = $derived.by(() => {
     const cwd = session.cwd.trim();
-    return cwd ? shortenHomeDirectoryInText(cwd, $appState.homeDirectory) : null;
+    const home = host ? host.homeDirectory : $appState.homeDirectory;
+    return cwd && home ? shortenHomeDirectoryInText(cwd, home) : cwd || null;
   });
 
   let projectDetailsOpen = $state(false);
@@ -87,6 +99,7 @@
   // Reset target-local disclosure state instead of carrying it to the next row.
   $effect(() => {
     session.id;
+    host?.id;
     projectDetailsOpen = false;
     branch = undefined;
   });
@@ -96,6 +109,10 @@
   $effect(() => {
     const currentSession = liveSession;
     if (!currentSession || !projectDetailsOpen) return;
+    if (host) {
+      branch = model?.statusFor(host.id, session.workspacePath ?? session.cwd)?.branch ?? null;
+      return;
+    }
     let cancelled = false;
     rpc
       .getPromptContext()
@@ -137,7 +154,11 @@
 
   // Non-resident sessions cannot ask the host for a branch; the sidebar's
   // GitHub status cache covers tracked worktrees, so show it when known.
-  const pastBranch = $derived(github.branchFor(session.cwd) || null);
+  const pastBranch = $derived(
+    host
+      ? (model?.statusFor(host.id, session.workspacePath ?? session.cwd)?.branch ?? null)
+      : github.branchFor(session.cwd) || null,
+  );
 
   const pastFields = $derived(
     [
@@ -242,7 +263,7 @@
 <div class="text-psx-foreground-primary flex items-center justify-between gap-2">
   <div class="flex min-w-0 items-center gap-3">
     <RegistryAgentIcon {iconUrl} size={iconSize} class={iconClass} />
-    <span class="truncate">{modelLabel || agentName}</span>
+    <span class="truncate">{modelLabel || agentName}{host ? " · " + host.name : ""}</span>
   </div>
   {#if usage}
     <span use:melt={$gaugeTooltipTrigger} class="inline-flex">

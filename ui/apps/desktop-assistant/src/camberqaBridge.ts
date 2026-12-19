@@ -1110,7 +1110,7 @@ function collectBridgeProjects(): BridgeProjectInfo[] {
     const header = section.querySelector<HTMLButtonElement>("button[aria-label]");
     if (!header) continue;
     const addWorktreeBtn = section.querySelector<HTMLButtonElement>(
-      `button[aria-label^="Add worktree for "]`,
+      `button[aria-label^="Add workspace for "]`,
     );
     if (!addWorktreeBtn) continue;
     const label = header.getAttribute("aria-label") ?? "";
@@ -1165,7 +1165,7 @@ async function listProjects(): Promise<string> {
   return projects
     .map(
       (p) =>
-        `${p.expanded ? "▼" : "▶"} ${p.name}  (${p.worktrees.length} worktree${p.worktrees.length === 1 ? "" : "s"})`,
+        `${p.expanded ? "▼" : "▶"} ${p.name}  (${p.worktrees.length} workspace${p.worktrees.length === 1 ? "" : "s"})`,
     )
     .join("\n");
 }
@@ -1180,7 +1180,7 @@ async function listWorktrees(args: string[]): Promise<string> {
   const lines: string[] = [];
   for (const p of filtered) {
     lines.push(p.name);
-    if (p.worktrees.length === 0) lines.push("  (no worktrees)");
+    if (p.worktrees.length === 0) lines.push("  (no workspaces)");
     else for (const wt of p.worktrees) lines.push(`  ${wt.name}`);
   }
   return lines.length > 0 ? lines.join("\n") : "(no projects)";
@@ -1282,9 +1282,9 @@ async function createWorktree(args: string[]): Promise<string> {
   }
   const before = new Set(target.worktrees.map((w) => w.name));
   const addBtn = target.section.querySelector<HTMLButtonElement>(
-    `button[aria-label="Add worktree for ${target.name}"]`,
+    `button[aria-label="Add workspace for ${target.name}"]`,
   );
-  if (!addBtn) throw new Error(`"Add worktree for ${target.name}" button not found`);
+  if (!addBtn) throw new Error(`"Add workspace for ${target.name}" button not found`);
   addBtn.click();
 
   const deadline = Date.now() + 15000;
@@ -1293,13 +1293,13 @@ async function createWorktree(args: string[]): Promise<string> {
     if (fresh) {
       const created = fresh.worktrees.find((w) => !before.has(w.name));
       if (created) {
-        return `Created worktree: ${created.name} (project: ${target.name})`;
+        return `Created workspace: ${created.name} (project: ${target.name})`;
       }
     }
     await sleep(300);
   }
   throw new Error(
-    `createWorktree clicked but no new worktree appeared in "${target.name}" within 15s`,
+    `createWorktree clicked but no new workspace appeared in "${target.name}" within 15s`,
   );
 }
 
@@ -1320,10 +1320,10 @@ function findBridgeWorktree(projects: BridgeProjectInfo[], needle: string): Brid
       }
     }
   }
-  if (matches.length === 0) throw new Error(`No worktree matching "${needle}"`);
+  if (matches.length === 0) throw new Error(`No workspace matching "${needle}"`);
   if (matches.length > 1) {
     throw new Error(
-      `"${needle}" matches multiple worktrees: ${matches.map((m) => `${m.project.name}/${m.name}`).join(", ")}`,
+      `"${needle}" matches multiple workspaces: ${matches.map((m) => `${m.project.name}/${m.name}`).join(", ")}`,
     );
   }
   return matches[0];
@@ -1337,12 +1337,12 @@ async function removeWorktree(args: string[]): Promise<string> {
     await sleep(200);
   }
   const deleteBtn = target.project.section.querySelector<HTMLButtonElement>(
-    `button[aria-label="Delete worktree ${target.name}"]`,
+    `button[aria-label="Delete workspace ${target.name}"]`,
   );
-  if (!deleteBtn) throw new Error(`"Delete worktree ${target.name}" button not found`);
+  if (!deleteBtn) throw new Error(`"Delete workspace ${target.name}" button not found`);
   deleteBtn.click();
   await sleep(5500);
-  return `Removed worktree: ${target.name} (project: ${target.project.name})`;
+  return `Removed workspace: ${target.name} (project: ${target.project.name})`;
 }
 
 async function openWorktree(args: string[]): Promise<string> {
@@ -1352,10 +1352,10 @@ async function openWorktree(args: string[]): Promise<string> {
     target.project.headerButton.click();
     await sleep(200);
   }
-  if (!target.mainButton) throw new Error(`Worktree row button for "${target.name}" not found`);
+  if (!target.mainButton) throw new Error(`Workspace row button for "${target.name}" not found`);
   target.mainButton.click();
   await sleep(500);
-  return `Opened worktree: ${target.name} (project: ${target.project.name})`;
+  return `Opened workspace: ${target.name} (project: ${target.project.name})`;
 }
 
 async function archiveConversation(args: string[]): Promise<string> {

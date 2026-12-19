@@ -1,14 +1,23 @@
-import type { DesktopFileViewerPanelProps } from "@camber/features/acp";
-import { camberEditorAction, camberEditorWatch } from "@camber/helperapi";
+import {
+  DESKTOP_GIT_CHANGED_EVENT,
+  type DesktopFileViewerPanelProps,
+  type HostScope,
+} from "@camber/features/acp";
 import { getUnknownErrorMessage } from "@camber/lib/errors";
 import { invoke } from "@tauri-apps/api/core";
 import { message } from "@tauri-apps/plugin-dialog";
-import { promptSaveFile, writeTextFile } from "./rpc/host";
+import { promptSaveFile } from "./rpc/host";
 
 export async function confirmInactiveDesktopFileClose(
   path: string,
   session: DesktopFileViewerPanelProps["editSession"],
   setDirty: (dirty: boolean) => void,
+  {
+    camberEditorAction,
+    camberEditorWatch,
+  }: Pick<HostScope["api"], "camberEditorAction" | "camberEditorWatch">,
+  writeDraft: (original: string, contents: string) => Promise<void>,
+  hostEvents: EventTarget,
 ): Promise<boolean> {
   const filename = path.split(/[\\/]/).pop() || path;
   try {
@@ -35,10 +44,11 @@ export async function confirmInactiveDesktopFileClose(
         throw new Error(state?.error ?? "The file still has unsaved changes.");
       }
     } else if (draft) {
-      await writeTextFile(path, draft.original, draft.contents);
+      await writeDraft(draft.original, draft.contents);
     }
     delete session.draft;
     setDirty(false);
+    hostEvents.dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
     return true;
   } catch (error) {
     const title = `Unable to close ${filename}`;

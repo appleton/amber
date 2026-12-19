@@ -12,8 +12,12 @@ export function selectedAgentServer(scope: ACPChatSessionScope): string {
   return scope.activeAgentServer || DEFAULT_AGENT_SERVER;
 }
 
-export function agentName(registry: AcpAgentRegistryRepository, agentServer: string): string {
-  return registry.getAgent(agentServer)?.name ?? agentServer;
+export function agentName(
+  registry: AcpAgentRegistryRepository,
+  agentServer: string,
+  fallbackName?: string,
+): string {
+  return registry.getAgent(agentServer)?.name ?? fallbackName ?? agentServer;
 }
 
 export function agentIconUrl(

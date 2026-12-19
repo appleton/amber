@@ -22,7 +22,7 @@ function deferred<T>() {
 describe("DesktopWorktreeBranchPrefixSection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    api.get.mockResolvedValue({ prefix: "camber/" });
+    api.get.mockResolvedValue({ prefix: "amber/" });
   });
 
   it("saves a commit made while an earlier save is in flight", async () => {
@@ -30,7 +30,7 @@ describe("DesktopWorktreeBranchPrefixSection", () => {
     api.set.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ prefix: "b/" });
     render(DesktopWorktreeBranchPrefixSection);
     const input = (await screen.findByPlaceholderText("No prefix")) as HTMLInputElement;
-    await waitFor(() => expect(input.value).toBe("camber/"));
+    await waitFor(() => expect(input.value).toBe("amber/"));
 
     await fireEvent.input(input, { target: { value: "a/" } });
     await fireEvent.change(input);
@@ -51,7 +51,7 @@ describe("DesktopWorktreeBranchPrefixSection", () => {
     api.set.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ prefix: "good/" });
     render(DesktopWorktreeBranchPrefixSection);
     const input = (await screen.findByPlaceholderText("No prefix")) as HTMLInputElement;
-    await waitFor(() => expect(input.value).toBe("camber/"));
+    await waitFor(() => expect(input.value).toBe("amber/"));
 
     await fireEvent.input(input, { target: { value: "bad" } });
     await fireEvent.change(input);
@@ -69,7 +69,7 @@ describe("DesktopWorktreeBranchPrefixSection", () => {
     api.set.mockRejectedValueOnce(new Error("invalid prefix"));
     render(DesktopWorktreeBranchPrefixSection);
     const input = (await screen.findByPlaceholderText("No prefix")) as HTMLInputElement;
-    await waitFor(() => expect(input.value).toBe("camber/"));
+    await waitFor(() => expect(input.value).toBe("amber/"));
 
     await fireEvent.input(input, { target: { value: "bad" } });
     await fireEvent.change(input);

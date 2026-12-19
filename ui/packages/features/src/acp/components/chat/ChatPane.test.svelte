@@ -9,6 +9,7 @@
   import { _setContextRepoContextForTests } from "../../../context";
   import { setElicitationContext } from "../../../elicitation";
   import AcpChatPane from "./ChatPane.svelte";
+  import type { FederatedComposer } from "../hosts/FederatedWorkspaces.svelte";
   import {
     _setACPContextForTests,
     type ACPSessionRepository,
@@ -42,7 +43,8 @@
     readOnlyPreview?: boolean;
     onNewConversation?: () => void;
     onAddProject?: () => void;
-    onShowAgentSettings?: () => void;
+    onShowAgentSettings?: (hostId?: string) => void;
+    workspaceComposer?: FederatedComposer;
   }
 
   let {
@@ -57,6 +59,7 @@
     onNewConversation = vi.fn(),
     onAddProject = vi.fn(),
     onShowAgentSettings = vi.fn(),
+    workspaceComposer,
   }: Props = $props();
 
   let currentConversationId = $state(activeConversationId);
@@ -112,6 +115,7 @@
             {onNewConversation}
             {onAddProject}
             {onShowAgentSettings}
+            {workspaceComposer}
           >
             {#snippet promptBanners()}
               {#if promptBannerText}

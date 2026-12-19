@@ -1,7 +1,10 @@
+import * as api from "@camber/helperapi";
 import { describe, expect, it, vi } from "vitest";
-import { installedSkills } from "./InstalledSkillsRepository.svelte";
+import { getInstalledSkills } from "./InstalledSkillsRepository.svelte";
 
 vi.mock("@camber/helperapi", () => ({}));
+
+const installedSkills = getInstalledSkills(api);
 
 describe("InstalledSkillsRepository", () => {
   it("treats a missing helper method as unavailable", async () => {

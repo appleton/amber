@@ -1,13 +1,12 @@
-import { camberAcpNavList } from "@camber/helperapi";
 import type { ACPConversationRepositoryWriter } from "./ConversationRepository.svelte";
 import type { ACPProjectRepositoryWriter } from "./ProjectRepository.svelte";
 
 export async function refreshACPNavState(
-  projects: Pick<ACPProjectRepositoryWriter, "applyNavState" | "refresh">,
+  projects: Pick<ACPProjectRepositoryWriter, "applyNavState" | "readNavState" | "refresh">,
   conversations: Pick<ACPConversationRepositoryWriter, "applyNavState" | "refresh">,
 ): Promise<void> {
   try {
-    const state = await camberAcpNavList({});
+    const state = await projects.readNavState();
     projects.applyNavState(state);
     conversations.applyNavState(state);
   } catch {

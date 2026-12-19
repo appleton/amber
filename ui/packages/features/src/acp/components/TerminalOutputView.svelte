@@ -4,6 +4,9 @@
   import { onDestroy, onMount, tick } from "svelte";
   import { installTerminalLinks } from "./terminalLinks";
   import "@xterm/xterm/css/xterm.css";
+  import { getHostScope } from "../hostScope";
+
+  const { rpc } = getHostScope();
 
   interface Props {
     buffer?: string;
@@ -90,7 +93,7 @@
     });
     const nextFit = new FitAddon();
     nextTerm.loadAddon(nextFit);
-    installTerminalLinks(nextTerm);
+    installTerminalLinks(nextTerm, (url) => void rpc.openExternalURL(url));
     nextTerm.open(container);
     term = nextTerm;
     fit = nextFit;

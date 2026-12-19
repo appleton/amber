@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ACPConversationSummary } from "../../navTypes";
 import { ACP_CHAT_WORKSPACE_PATH } from "../../workspaceScope";
-import {
-  activeConversationSidebarSection,
-  shouldShowSidebarSectionOpenBadge,
-  sidebarSectionToggleLabel,
-} from "./sidebarSectionOpenBadge";
+import { activeConversationSidebarSection, sidebarSectionToggleLabel } from "./sidebarSection";
 
 function conversation(id: string, workspacePath?: string): ACPConversationSummary {
   const cwd = workspacePath ?? "";
@@ -29,7 +25,7 @@ function conversation(id: string, workspacePath?: string): ACPConversationSummar
   };
 }
 
-describe("sidebar section Open badges", () => {
+describe("sidebar section labels", () => {
   it("identifies whether the selected conversation belongs to Chats or Projects", () => {
     const chats = conversation("chat", ACP_CHAT_WORKSPACE_PATH);
     const project = conversation("project", "/repo");
@@ -55,17 +51,12 @@ describe("sidebar section Open badges", () => {
     ).toBe("chats");
   });
 
-  it("shows Open only on the collapsed section containing the active conversation", () => {
-    expect(shouldShowSidebarSectionOpenBadge("projects", true, "projects")).toBe(true);
-    expect(shouldShowSidebarSectionOpenBadge("projects", false, "projects")).toBe(false);
-    expect(shouldShowSidebarSectionOpenBadge("chats", true, "projects")).toBe(false);
-    expect(shouldShowSidebarSectionOpenBadge("projects", true, null)).toBe(false);
-  });
-
   it("includes the open status in the collapsed section toggle label", () => {
-    expect(sidebarSectionToggleLabel("chats", true, true)).toBe(
+    expect(sidebarSectionToggleLabel("chats", true, "chats")).toBe(
       "Expand Chats, contains open conversation",
     );
-    expect(sidebarSectionToggleLabel("projects", false, false)).toBe("Collapse Projects");
+    expect(sidebarSectionToggleLabel("projects", false, "projects")).toBe("Collapse Projects");
+    expect(sidebarSectionToggleLabel("projects", true, "chats")).toBe("Expand Projects");
+    expect(sidebarSectionToggleLabel("chats", true, null)).toBe("Expand Chats");
   });
 });

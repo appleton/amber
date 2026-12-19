@@ -41,8 +41,8 @@ describe("desktopSubagentTabs", () => {
   });
 
   it.each([
-    ["running", false, "waiting"],
-    ["in_progress", true, "waiting"],
+    ["running", false, "working"],
+    ["in_progress", true, "working"],
     ["completed", true, "unread"],
     ["completed", false, "default"],
   ] as const)("maps %s with unread=%s to %s", (status, unread, expected) => {

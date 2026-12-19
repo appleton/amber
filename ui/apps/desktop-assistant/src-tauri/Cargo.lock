@@ -874,6 +874,7 @@ dependencies = [
  "tauri-plugin-window-state",
  "tempfile",
  "tokio",
+ "tokio-native-tls",
  "tokio-tungstenite",
  "uuid",
  "x509-parser",

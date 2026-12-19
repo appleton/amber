@@ -1,77 +1,120 @@
+<script module lang="ts">
+  export interface ProjectPickerOption {
+    id: string;
+    label: string;
+    depth: number;
+    isWorktree: boolean;
+    /** Only paths on the viewing Mac can supply a Finder icon. */
+    fileIconPath?: string;
+  }
+
+  interface ProjectPicker {
+    options: ProjectPickerOption[];
+    selected?: ProjectPickerOption;
+    isChat: boolean;
+    onSelectProject: (id: string) => void;
+    onSelectChat?: () => void;
+  }
+</script>
+
 <script lang="ts">
+  import { untrack } from "svelte";
   import { createDropdownMenu, melt } from "@melt-ui/svelte";
   import Icon from "@camber/components/icon";
   import { Badge } from "@camber/components/badge";
-  import { createACPChatWorkingDirectory } from "../../chatWorkspaces";
-  import { appState } from "../../hostAdapter";
   import { getACPProjectRepo } from "../../features/ProjectRepository.svelte";
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
-  import { flattenProjectsWithWorktrees } from "../../navTypes";
+  import { flattenProjectsWithWorktrees, type ACPNavProject } from "../../navTypes";
   import MobileSelectSheet, { type MobileSelectOption } from "../ui/MobileSelectSheet.svelte";
   import { presentNativeMenu, type MenuSpecItem } from "../ui/menuSpec";
   import { supportsNativeMenus } from "./desktopContextMenu";
   import { fileIconDataUri } from "./fileIconDataUri";
   import "./desktopEmptyStateControl.css";
+  import { getHostScope } from "../../hostScope";
+
+  const { appState } = getHostScope();
 
   interface Props {
     onAddProject?: () => void;
     underlineLabel?: boolean;
     /** Larger label sizing for the desktop centered new-conversation empty state. */
     emptyStateDesktop?: boolean;
+    disabled?: boolean;
+    /** A federated draft owns its selection and supplies the rows for its destination. */
+    picker?: ProjectPicker;
   }
 
-  let { onAddProject, underlineLabel = false, emptyStateDesktop = false }: Props = $props();
+  let {
+    onAddProject,
+    underlineLabel = false,
+    emptyStateDesktop = false,
+    disabled = false,
+    picker,
+  }: Props = $props();
 
-  // Lets a not-yet-started (draft) conversation pick which project / worktree it
-  // will run in, mirroring the agent selector. Switching re-creates the pending
-  // session in the chosen workspace, preserving the draft conversation id.
-  const projectsRepo = getACPProjectRepo();
-  const chatSession = getACPChatSessionScope();
+  const draft = untrack(() =>
+    picker ? undefined : { projects: getACPProjectRepo(), chat: getACPChatSessionScope() },
+  );
+  const CHAT = "__chat__";
+  const ADD_PROJECT = "__add_project__";
 
   const isDesktop = $derived($appState.environment.assistantHost === "desktop");
   // On the phone the same picker opens as a bottom sheet, and "Add Project…"
   // is not offered: there is no folder picker to open a new project with.
   const isMobile = $derived($appState.environment.assistantHost === "mobile");
-  const allProjects = $derived(projectsRepo.projects);
+  const allProjects = $derived(draft?.projects.projects ?? []);
 
-  // Render order: each root project followed by its worktrees (indented).
-  const options = $derived(flattenProjectsWithWorktrees(allProjects));
+  function localOption(project: ACPNavProject, depth: number): ProjectPickerOption {
+    return {
+      id: project.path,
+      label: project.nickname ?? project.name,
+      depth,
+      isWorktree: project.isWorktree,
+      fileIconPath: project.isWorktree || $appState.environment.isRemote ? undefined : project.path,
+    };
+  }
 
-  const currentCwd = $derived(chatSession.pendingSessionCwd);
+  const options = $derived(
+    picker?.options ??
+      flattenProjectsWithWorktrees(allProjects).map(({ project, depth }) =>
+        localOption(project, depth),
+      ),
+  );
+
+  const localProject = $derived(
+    allProjects.find((project) => project.path === draft?.chat.pendingSessionCwd),
+  );
   const currentProject = $derived(
-    allProjects.find((project) => project.path === currentCwd) ?? null,
+    picker ? picker.selected : localProject && localOption(localProject, 0),
   );
-  const currentLabel = $derived(
-    chatSession.isChat
-      ? "Chat"
-      : currentProject
-        ? (currentProject.nickname ?? currentProject.name)
-        : "Select project",
-  );
+  const isChat = $derived(picker?.isChat ?? draft?.chat.isChat ?? false);
+  const showChat = $derived(!picker || picker.onSelectChat !== undefined);
+  const currentLabel = $derived(isChat ? "Chat" : (currentProject?.label ?? "Select project"));
+  const buttonLabel = $derived(`Change chat, project, or workspace — current: ${currentLabel}`);
 
-  // Only offered for a pending draft, and only when there is at least one
-  // project to anchor the conversation to.
   const shouldRender = $derived(
     (isDesktop || isMobile) &&
-      allProjects.length > 0 &&
-      chatSession.canChangeAgent &&
-      chatSession.pendingConversationId !== null,
+      (picker !== undefined ||
+        (allProjects.length > 0 &&
+          draft?.chat.canChangeAgent &&
+          draft.chat.pendingConversationId !== null)),
   );
 
   let sheetOpen = $state(false);
+  const chatOption: MobileSelectOption = $derived({
+    id: CHAT,
+    label: "Chat",
+    icon: "chats",
+    selected: isChat,
+  });
   const sheetOptions = $derived<MobileSelectOption[]>([
-    {
-      id: "__chat__",
-      label: "Chat",
-      icon: "chats",
-      selected: chatSession.isChat,
-    },
-    ...options.map(({ project, depth }) => ({
-      id: project.path,
-      label: project.nickname ?? project.name,
-      icon: project.isWorktree ? ("git-branch" as const) : ("folder" as const),
+    ...(showChat ? [chatOption] : []),
+    ...options.map(({ id, label, isWorktree, depth }) => ({
+      id,
+      label,
+      icon: isWorktree ? ("git-branch" as const) : ("folder" as const),
       indent: depth > 0,
-      selected: project.path === currentCwd,
+      selected: !isChat && id === currentProject?.id,
     })),
   ]);
 
@@ -83,66 +126,53 @@
     forceVisible: true,
   });
 
-  function selectProject(path: string): void {
-    if (path === "__chat__") {
-      void selectChat();
-      return;
-    }
-    if (path !== currentCwd) {
-      chatSession.createSession(
-        path,
-        chatSession.selectedAgentServer,
-        chatSession.pendingConversationId,
-        { isChat: false },
-      );
-    }
-    $open = false;
-  }
-
-  async function selectChat(): Promise<void> {
-    const conversationId = chatSession.pendingConversationId;
-    if (!conversationId || chatSession.isChat) {
+  async function handleMenuSelect(id: string): Promise<void> {
+    if (disabled) return;
+    if (id === ADD_PROJECT) {
       $open = false;
+      onAddProject?.();
       return;
+    } else if (id === CHAT) {
+      if (picker) picker.onSelectChat?.();
+      else await draft?.chat.selectPendingChat();
+    } else if (picker) {
+      picker.onSelectProject(id);
+    } else {
+      draft?.chat.selectPendingProject(id);
     }
-    const cwd = await createACPChatWorkingDirectory(conversationId);
-    chatSession.createSession(cwd, chatSession.selectedAgentServer, conversationId, {
-      isChat: true,
-    });
     $open = false;
   }
 
   const triggerButtonClass = $derived(
     emptyStateDesktop
-      ? "desktop-empty-state-control focus:outline-psx-focus focus-visible:outline-2 active:outline-0"
-      : "text-psx-foreground-primary hover:bg-psx-chrome-hover focus:outline-psx-focus flex h-7 min-w-0 max-w-full items-center gap-1 rounded-md px-1.5 text-sm transition-colors focus-visible:outline-2 active:outline-0",
+      ? "desktop-empty-state-control focus:outline-psx-focus cursor-default focus-visible:outline-2 active:outline-0"
+      : "text-psx-foreground-primary hover:bg-psx-chrome-hover focus:outline-psx-focus flex h-7 min-w-0 max-w-full cursor-default items-center gap-1 rounded-md px-1.5 text-sm transition-colors focus-visible:outline-2 active:outline-0",
   );
 
+  // The viewing desktop presents both the menu and its trigger icon, even
+  // when the draft session belongs to a remote helper.
   // Native menu path, built from the same rows/affordances the DOM dropdown
   // below renders: the "Chat" row, one row per project/worktree, and (when
   // offered) the "Add Project…" affordance after a separator.
   const nativeMenus = $derived(supportsNativeMenus($appState.environment));
   const projectMenuItems = $derived<MenuSpecItem[]>([
-    {
-      kind: "action",
-      id: "__chat__",
-      label: "Chat",
-      icon: "chats",
-      checked: chatSession.isChat,
-    },
-    { kind: "separator", label: "Projects" },
+    ...(showChat
+      ? ([
+          { kind: "action", id: CHAT, label: "Chat", icon: "chats", checked: isChat },
+        ] satisfies MenuSpecItem[])
+      : []),
+    { kind: "separator", label: "Projects", ...(!showChat && { line: false }) },
     // Each root project followed by its worktrees (`options` is already
     // flattened that way): the root shows the OS's own icon for the folder at
-    // its path (the real macOS folder icon, resolved natively), worktrees
-    // show our git-branch glyph indented one level under their parent.
+    // its path when local, and worktrees show the git-branch glyph.
     ...options.map(
-      ({ project, depth }): MenuSpecItem => ({
+      ({ id, label, isWorktree, fileIconPath, depth }): MenuSpecItem => ({
         kind: "action",
-        id: project.path,
-        label: project.nickname ?? project.name,
-        icon: project.isWorktree ? "git-branch" : { file: project.path },
+        id,
+        label,
+        icon: isWorktree ? "git-branch" : fileIconPath ? { file: fileIconPath } : { folder: true },
         indent: depth > 0 ? depth : undefined,
-        checked: project.path === currentCwd,
+        checked: !isChat && id === currentProject?.id,
       }),
     ),
     ...(onAddProject
@@ -150,21 +180,13 @@
           { kind: "separator" },
           {
             kind: "action",
-            id: "__add_project__",
+            id: ADD_PROJECT,
             label: "Add Project…",
             icon: "folder-plus",
           },
         ] satisfies MenuSpecItem[])
       : []),
   ]);
-
-  function handleMenuSelect(id: string): void {
-    if (id === "__add_project__") {
-      onAddProject?.();
-      return;
-    }
-    selectProject(id);
-  }
 
   let triggerButtonEl: HTMLButtonElement | undefined = $state();
   let nativeMenuOpen = $state(false);
@@ -176,8 +198,8 @@
   // glyph; the glyph also stays while the icon loads or when the host yields
   // nothing.
   const triggerIconPath = $derived(
-    nativeMenus && !chatSession.isChat && currentProject !== null && !currentProject.isWorktree
-      ? currentProject.path
+    nativeMenus && !isChat && currentProject && !currentProject.isWorktree
+      ? (currentProject.fileIconPath ?? null)
       : undefined,
   );
   let triggerIconDataUri = $state<string | undefined>();
@@ -204,7 +226,7 @@
         { x: rect.left, y: rect.bottom + 4 },
         { highlightStyle: "themed" },
       );
-      if (id !== undefined) handleMenuSelect(id);
+      if (id !== undefined) void handleMenuSelect(id);
     } finally {
       nativeMenuOpen = false;
     }
@@ -216,7 +238,7 @@
     <img src={triggerIconDataUri} alt="" class="size-4 shrink-0" aria-hidden="true" />
   {:else}
     <Icon
-      name={chatSession.isChat ? "chats" : currentProject?.isWorktree ? "git-branch" : "folder"}
+      name={isChat ? "chats" : currentProject?.isWorktree ? "git-branch" : "folder"}
       size={15}
       class="shrink-0 translate-y-px"
       aria-hidden="true"
@@ -225,6 +247,7 @@
   <span
     class={[
       "min-w-0 truncate text-left",
+      emptyStateDesktop && "self-baseline",
       underlineLabel && !emptyStateDesktop && "underline decoration-dotted underline-offset-2",
     ]}
   >
@@ -238,8 +261,9 @@
     {#if isMobile}
       <button
         type="button"
-        aria-label={`Change chat, project, or worktree — current: ${currentLabel}`}
-        class="text-psx-foreground-primary hover:bg-psx-chrome-hover focus:outline-psx-focus flex h-7 min-w-0 max-w-full items-center gap-1 rounded-md px-1.5 text-sm transition-colors focus-visible:outline-2 active:outline-0"
+        {disabled}
+        aria-label={buttonLabel}
+        class={triggerButtonClass}
         onpointerdown={(event) => event.preventDefault()}
         onclick={() => (sheetOpen = true)}
       >
@@ -247,9 +271,9 @@
       </button>
       {#if sheetOpen}
         <MobileSelectSheet
-          title="Chat, project, or worktree"
+          title="Chat, project, or workspace"
           options={sheetOptions}
-          onSelect={selectProject}
+          onSelect={handleMenuSelect}
           onClose={() => (sheetOpen = false)}
         />
       {/if}
@@ -257,7 +281,8 @@
       <button
         type="button"
         bind:this={triggerButtonEl}
-        aria-label={`Change chat, project, or worktree — current: ${currentLabel}`}
+        {disabled}
+        aria-label={buttonLabel}
         aria-haspopup="menu"
         aria-expanded={nativeMenuOpen}
         class={[
@@ -274,7 +299,8 @@
       <button
         type="button"
         use:melt={$trigger}
-        aria-label={`Change chat, project, or worktree — current: ${currentLabel}`}
+        {disabled}
+        aria-label={buttonLabel}
         class={[
           triggerButtonClass,
           $open && !emptyStateDesktop ? "bg-psx-chrome-hover text-psx-foreground-primary" : "",
@@ -288,40 +314,41 @@
           use:melt={$menu}
           class="menu-surface z-50 max-h-[300px] w-[300px] max-w-[calc(100vw-2rem)] overflow-y-auto p-1"
         >
-          <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <div
-            use:melt={$item}
-            class="text-psx-foreground-primary outline-hidden hover:bg-psx-menu-hover-background data-[highlighted]:bg-psx-menu-hover-background group flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left"
-            onclick={() => void selectChat()}
-          >
-            <Icon name="chats" size={16} class="shrink-0" aria-hidden="true" />
-            <span class="min-w-0 truncate">Chat</span>
-            {#if chatSession.isChat}
-              <Badge size="xs" class="ml-auto uppercase">Selected</Badge>
-            {/if}
-          </div>
-
-          <div role="separator" class="menu-separator"></div>
+          {#if showChat}
+            <!-- svelte-ignore a11y_click_events_have_key_events -->
+            <div
+              use:melt={$item}
+              class="text-psx-foreground-primary outline-hidden hover:bg-psx-menu-hover-background data-[highlighted]:bg-psx-menu-hover-background group flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left"
+              onclick={() => void handleMenuSelect(CHAT)}
+            >
+              <Icon name="chats" size={16} class="shrink-0" aria-hidden="true" />
+              <span class="min-w-0 truncate">Chat</span>
+              {#if isChat}
+                <Badge size="xs" class="ml-auto uppercase">Selected</Badge>
+              {/if}
+            </div>
+            <div role="separator" class="menu-separator"></div>
+          {/if}
           <div class="text-psx-foreground-tertiary px-2 pb-1 pt-0.5 text-xs font-medium">
             Projects
           </div>
 
-          {#each options as { project, depth } (project.path)}
+          {#each options as { id, label, depth, isWorktree } (id)}
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <div
               use:melt={$item}
               class="text-psx-foreground-primary outline-hidden hover:bg-psx-menu-hover-background data-[highlighted]:bg-psx-menu-hover-background group flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left"
               style:padding-left={depth > 0 ? "1.75rem" : "0.5rem"}
-              onclick={() => selectProject(project.path)}
+              onclick={() => void handleMenuSelect(id)}
             >
               <Icon
-                name={project.isWorktree ? "git-branch" : "folder"}
+                name={isWorktree ? "git-branch" : "folder"}
                 size={16}
                 class="shrink-0"
                 aria-hidden="true"
               />
-              <span class="min-w-0 truncate">{project.nickname ?? project.name}</span>
-              {#if project.path === currentCwd}
+              <span class="min-w-0 truncate">{label}</span>
+              {#if !isChat && id === currentProject?.id}
                 <Badge size="xs" class="ml-auto uppercase">Selected</Badge>
               {/if}
             </div>
@@ -333,10 +360,7 @@
             <div
               use:melt={$item}
               class="text-psx-foreground-primary outline-hidden hover:bg-psx-menu-hover-background data-[highlighted]:bg-psx-menu-hover-background flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left"
-              onclick={() => {
-                $open = false;
-                onAddProject?.();
-              }}
+              onclick={() => void handleMenuSelect(ADD_PROJECT)}
             >
               <Icon name="folder-plus" size={16} class="shrink-0" aria-hidden="true" />
               <span class="min-w-0 truncate">Add Project…</span>

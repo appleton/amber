@@ -27,12 +27,14 @@ pub struct DesktopFilePasteResult {
 }
 
 #[tauri::command]
-pub fn file_url_pasteboard_has_files(
+pub async fn file_url_pasteboard_has_files(
     app_handle: AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
+    remote_session: Option<crate::remote::RemoteSessionId>,
 ) -> Result<bool, String> {
-    if crate::remote::is_remote(window.label()) {
-        if !window.is_focused().unwrap_or(false) {
+    if let Some(session) = remote_session {
+        crate::remote::require_session(&window, session)?;
+        if !crate::remote::imports::has_paste_focus(&window).await? {
             return Ok(false);
         }
         return Ok(crate::remote::imports::can_import(&clipboard_paths(

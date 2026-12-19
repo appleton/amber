@@ -3,7 +3,8 @@
   import Icon from "@camber/components/icon";
   import { Spinner } from "@camber/components/spinner";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
-  import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
+  import { getACPContext } from "../../features/SessionRepository.svelte";
+  import { setACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
   import {
     subagentStatusIsRunning,
     subagentStatusLabel,
@@ -16,11 +17,12 @@
   import { agentPickerIconProps, agentPickerIconUrl } from "./menus/config/agentConfig";
 
   interface Props {
+    conversationId: string;
     subagentKey: string;
   }
 
-  let { subagentKey }: Props = $props();
-  const chatSession = getACPChatSessionScope();
+  let { conversationId, subagentKey }: Props = $props();
+  const chatSession = setACPChatSessionScope(getACPContext(), () => conversationId);
   const registry = getACPAgentRegistryRepo();
 
   let reference = $derived(chatSession.subagents.referenceForKey(subagentKey));

@@ -303,7 +303,7 @@
   }
 
   // The chat composer's /archive runs the same undoable archive as the row
-  // button. The IDE has no worktree management, so /delete-worktree is never
+  // button. The IDE has no worktree management, so /delete-workspace is never
   // offered here.
   onMount(() =>
     registerConversationActions({

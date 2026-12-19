@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 // eslint-disable-next-line no-restricted-imports -- Render the internal row without exposing it in the public ACP API.
 import ConversationRow from "../src/acp/components/sidebar/ConversationRow.svelte";
 
-vi.mock("../src/acp/components/sidebar/SidebarController.svelte", () => ({
+vi.mock("../src/acp/components/sidebar/SidebarController.svelte.ts", () => ({
   getAcpSidebarController: () => ({ isRenamingConversation: () => false }),
 }));
 
@@ -22,7 +22,14 @@ it.each([
   const title = "Research automatic Tailscale integration for the desktop application";
   const session = { id: "one", sessionId: "one", title } as ACPConversationSummary;
   const { container, getByRole, getByText } = render(ConversationRow, {
-    props: { ...status, session, desktop: true, agentName: "Amber", onOpen: vi.fn() },
+    props: {
+      ...status,
+      session,
+      desktop: true,
+      agentName: "Amber",
+      onOpen: vi.fn(),
+      onArchive: vi.fn(),
+    },
   });
   container.classList.add("group"); // ConversationRowPopover owns the row's hover and focus state.
   container.style.width = "240px";
@@ -59,7 +66,7 @@ it("reveals a title that only overflows when the archive button appears", async 
   const title = "Preview the new sidebar";
   const session = { id: "one", sessionId: "one", title } as ACPConversationSummary;
   const { container, getByTestId, getByText } = render(ConversationRow, {
-    props: { session, desktop: true, agentName: "Amber", onOpen: vi.fn() },
+    props: { session, desktop: true, agentName: "Amber", onOpen: vi.fn(), onArchive: vi.fn() },
   });
   container.classList.add("group");
   const button = getByTestId("acp-conversation-row");

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { Button } from "@camber/components/button";
   import Icon from "@camber/components/icon";
   import { Spinner } from "@camber/components/spinner";
   import { onDestroy, onMount, tick } from "svelte";
@@ -8,6 +7,7 @@
   import HostAppIcon from "./HostAppIcon.svelte";
   import HostColorPicker from "./HostColorPicker.svelte";
   import HostIconPicker from "./HostIconPicker.svelte";
+  import HostSetupCommand from "./HostSetupCommand.svelte";
   import SshHostInput from "./SshHostInput.svelte";
   import { startHostSetup, type HostSetupAttempt } from "./hostSetup";
   import {
@@ -30,7 +30,6 @@
     setup: RemoteHostSetupApi;
     onClose: () => void;
     onReady: () => void;
-    onOpen: (host: RemoteHost) => Promise<void>;
     /** Saves the chosen icon and colour once setup has created the host. */
     onCustomise: (id: string, settings: RemoteHostSettings) => Promise<RemoteHost>;
     /** Bindable so the dialog header can preview the icon. */
@@ -42,7 +41,6 @@
     setup,
     onClose,
     onReady,
-    onOpen,
     onCustomise,
     icon = $bindable(HOST_DEFAULT_ICON),
     color = $bindable(HOST_DEFAULT_COLOR),
@@ -113,8 +111,8 @@
   let announcement = $state("");
   let error = $state("");
   let host = $state<RemoteHost>();
-  let opening = $state(false);
-  let copyFeedback = $state<{ command: string; text: string }>();
+  let runningStep = $state<RemoteHostSetupStepId>();
+  let rechecking = $state<RemoteHostSetupStepId>();
   let attempt: HostSetupAttempt | undefined;
   // The config alias the field names, to confirm what it resolves to.
   const resolved = $derived(suggestions.find((host) => host.alias === target.trim()));
@@ -131,10 +129,24 @@
   function receive(event: RemoteHostSetupEvent) {
     switch (event.kind) {
       case "step": {
-        updates[event.step] = event;
-        if (event.status === "failed" || event.status === "blocked") phase = "fix";
+        // A fresh SSH attempt repeats earlier checks. Keep the spinner on
+        // the step we just fixed unless an earlier check fails.
+        const checkingFix = event.step === rechecking;
+        if (rechecking && !checkingFix && event.status === "running") return;
+        const stopped = event.status === "failed" || event.status === "blocked";
+        if (stopped) phase = "fix";
+        if (stopped || (checkingFix && event.status !== "running")) rechecking = undefined;
+        const update: StepEvent =
+          stopped && checkingFix
+            ? {
+                ...event,
+                status: "failed",
+                message: event.message || "The command finished, but this check still failed.",
+              }
+            : event;
+        updates[event.step] = update;
         const label = steps.find(([id]) => id === event.step)?.[1];
-        announcement = [label, statusLabels[event.status], event.message]
+        announcement = [label, statusLabels[update.status], update.message]
           .filter(Boolean)
           .join(". ");
         break;
@@ -153,14 +165,15 @@
     }
   }
 
-  function begin() {
-    if (closed || !target.trim() || (progress && phase === "running")) return;
+  function begin(recheck?: RemoteHostSetupStepId) {
+    if (closed || runningStep || !target.trim() || (progress && phase === "running")) return;
     progress = true;
     phase = "running";
-    updates = {};
+    rechecking = recheck;
+    if (recheck) delete updates[recheck];
+    else updates = {};
     error = "";
-    copyFeedback = undefined;
-    announcement = "Starting setup";
+    announcement = recheck ? "Checking again" : "Starting setup";
     attempt = startHostSetup(
       setup,
       target.trim(),
@@ -173,6 +186,14 @@
       },
     );
     void tick().then(() => heading?.focus());
+  }
+
+  function commandSucceeded(update: StepEvent) {
+    // SSH authentication opens an interactive Terminal window. Its launch
+    // doesn't tell us when the user finishes. Ready hosts also have optional commands.
+    if (update.step === "connect" || (update.status !== "blocked" && update.status !== "failed"))
+      return;
+    begin(update.step);
   }
 
   // Setup creates the host with the default look; apply the chosen icon and
@@ -196,7 +217,7 @@
 
   /** The SSH target while a setup attempt is running, so closing can confirm first. */
   export function runningTarget(): string | undefined {
-    return progress && phase === "running" ? target.trim() : undefined;
+    return progress && (phase === "running" || runningStep) ? target.trim() : undefined;
   }
 
   export function stop() {
@@ -208,15 +229,6 @@
 
   onDestroy(stop);
 
-  async function copyCommand(command: string) {
-    try {
-      await navigator.clipboard.writeText(command);
-      copyFeedback = { command, text: "Copied" };
-    } catch {
-      copyFeedback = { command, text: "Could not copy to the clipboard." };
-    }
-  }
-
   function fixLink(value?: string) {
     if (!value) return;
     try {
@@ -226,20 +238,44 @@
       // Ignore malformed links.
     }
   }
-
-  async function openHost(readyHost: RemoteHost) {
-    opening = true;
-    error = "";
-    try {
-      await onOpen(readyHost);
-      if (!closed) onClose();
-    } catch (cause) {
-      error = extractErrorMessage(cause, "Could not open the host.");
-    } finally {
-      opening = false;
-    }
-  }
 </script>
+
+{#snippet fixPanel(update: StepEvent | undefined)}
+  {#if update?.fix}
+    {@const { title, text, url } = update.fix}
+    {@const command = update.fix.command ?? update.fix.copyCommand}
+    {@const href = fixLink(url)}
+    <div
+      class="border-psx-border bg-psx-panel mt-2 flex flex-col gap-2 rounded-lg border p-2.5 text-[12px]/[16px]"
+    >
+      <p class="text-psx-foreground-primary break-words font-medium">{title}</p>
+      <p class="text-psx-foreground-secondary whitespace-pre-wrap break-words">{text}</p>
+      {#if command}
+        {#key update.setupId}
+          <HostSetupCommand
+            runFix={update.fix.command ? setup.runFix : undefined}
+            setupId={update.setupId}
+            step={update.step}
+            {command}
+            disabled={phase === "running"}
+            bind:runningStep
+            onSuccess={() => commandSucceeded(update)}
+          />
+        {/key}
+      {/if}
+      {#if href}
+        <a
+          {href}
+          target="_blank"
+          rel="noreferrer"
+          class="text-psx-link inline-flex items-center gap-1 self-start underline underline-offset-2"
+        >
+          Open link <Icon name="arrow-up-right" size={12} aria-hidden="true" />
+        </a>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
 
 <p class="sr-only" aria-live="polite" aria-atomic="true">{announcement}</p>
 
@@ -355,22 +391,12 @@
     {#if error}
       <p class="text-psx-error-foreground break-words text-[12px]/[16px]" role="alert">{error}</p>
     {/if}
-    <div class="flex justify-end gap-2">
-      <button
-        type="button"
-        class={[secondaryPillButtonClass, "cursor-default"]}
-        disabled={opening}
-        onclick={onClose}
-      >
+    {#each steps as [step] (step)}
+      {@render fixPanel(updates[step])}
+    {/each}
+    <div class="flex justify-end">
+      <button type="button" class={[primaryPillButtonClass, "cursor-default"]} onclick={onClose}>
         Done
-      </button>
-      <button
-        type="button"
-        class={[primaryPillButtonClass, "cursor-default"]}
-        disabled={opening}
-        onclick={() => host && openHost(host)}
-      >
-        Open
       </button>
     </div>
   </div>
@@ -385,7 +411,8 @@
     >
       {#each steps as [step, label] (step)}
         {@const update = updates[step]}
-        {@const status = update?.status ?? "pending"}
+        {@const status =
+          update?.status ?? (phase === "running" && rechecking === step ? "running" : "pending")}
         {@const color = status === "pending" ? undefined : statusColors[status]}
         <li class="flex min-w-0 items-start gap-2 px-3 py-2">
           <span
@@ -404,7 +431,17 @@
               <span class={["text-psx-foreground-secondary", color]}>{statusLabels[status]}</span>
             </div>
             {#if update?.message}
-              <p class="text-psx-foreground-secondary mt-0.5 break-words">{update.message}</p>
+              <p
+                class={[
+                  "mt-0.5 break-words",
+                  status === "failed"
+                    ? "text-psx-error-foreground"
+                    : "text-psx-foreground-secondary",
+                ]}
+                role={status === "failed" ? "alert" : undefined}
+              >
+                {update.message}
+              </p>
             {/if}
             {#if update?.detail}
               <details class="text-psx-foreground-secondary mt-1">
@@ -413,45 +450,7 @@
                   class="border-psx-border bg-psx-input-background mt-1 max-h-32 overflow-auto rounded-md border p-2 font-mono">{update.detail}</pre>
               </details>
             {/if}
-            {#if update?.fix}
-              {@const { title, text, command, url } = update.fix}
-              {@const href = fixLink(url)}
-              <div
-                class="border-psx-border bg-psx-panel mt-2 flex flex-col gap-2 rounded-lg border p-2.5"
-              >
-                <p class="text-psx-foreground-primary break-words font-medium">{title}</p>
-                <p class="text-psx-foreground-secondary whitespace-pre-wrap break-words">{text}</p>
-                {#if command}
-                  <div class="flex items-start gap-2">
-                    <code
-                      class="border-psx-border bg-psx-input-background min-w-0 flex-1 select-text whitespace-pre-wrap break-all rounded-md border px-2 py-1 font-mono"
-                      >{command}</code
-                    >
-                    <Button
-                      size="xs"
-                      appearance="outline"
-                      class="cursor-default"
-                      onclick={() => copyCommand(command)}
-                    >
-                      Copy
-                    </Button>
-                  </div>
-                  {#if copyFeedback?.command === command}
-                    <p class="text-psx-foreground-secondary" role="status">{copyFeedback.text}</p>
-                  {/if}
-                {/if}
-                {#if href}
-                  <a
-                    {href}
-                    target="_blank"
-                    rel="noreferrer"
-                    class="text-psx-link inline-flex items-center gap-1 self-start underline underline-offset-2"
-                  >
-                    Open link <Icon name="arrow-up-right" size={12} aria-hidden="true" />
-                  </a>
-                {/if}
-              </div>
-            {/if}
+            {@render fixPanel(update)}
           </div>
         </li>
       {/each}
@@ -464,7 +463,12 @@
         Cancel
       </button>
       {#if phase === "fix" || phase === "error"}
-        <button type="button" class={[primaryPillButtonClass, "cursor-default"]} onclick={begin}>
+        <button
+          type="button"
+          class={[primaryPillButtonClass, "cursor-default"]}
+          disabled={!!runningStep}
+          onclick={() => begin()}
+        >
           {phase === "fix" ? "Check Again" : "Try Again"}
         </button>
       {/if}

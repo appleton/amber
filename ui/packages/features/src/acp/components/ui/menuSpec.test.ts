@@ -29,7 +29,9 @@ vi.mock("../chat/nativeMenuIcons", () => ({
     if ("url" in icon) return { pngBase64: `png:${icon.url}:${icon.color ?? color}` };
     if ("image" in icon) return { pngBase64: `png:image:${icon.image}:${icon.scale ?? 1}` };
     if ("svg" in icon) return { pngBase64: `png:svg:${icon.color ?? color}` };
+    if ("tile" in icon) return { pngBase64: `tile:${icon.tile}:${icon.background}` };
     if ("file" in icon) return { filePath: icon.file };
+    if ("folder" in icon) return { folder: true };
     return { pngBase64: `png:${icon.name}:${icon.color ?? color}` };
   }),
   starIconsFor: vi.fn(async (colors: { pinned: string; normal: string; hover: string }) => ({

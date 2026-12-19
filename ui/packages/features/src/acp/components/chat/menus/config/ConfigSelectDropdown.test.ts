@@ -143,7 +143,11 @@ describe("ConfigSelectDropdown", () => {
       expect(anchor).toMatchObject({ align: "start" });
       // Described values render in the DOM's wide (450px) dropdown; the
       // native menu takes the same width as its minimum so sublabels wrap.
-      expect(options).toEqual({ minWidth: 450, onSetDefault: expect.any(Function) });
+      expect(options).toMatchObject({
+        host: { appState },
+        minWidth: 450,
+        onSetDefault: expect.any(Function),
+      });
     });
 
     it("shows no filled star when the default value is not pinned", async () => {
@@ -183,6 +187,7 @@ describe("ConfigSelectDropdown", () => {
       await waitFor(() => expect(presentNativeMenuMock).toHaveBeenCalledTimes(1));
 
       expect(presentNativeMenuMock.mock.calls[0][2]).toEqual({
+        host: expect.objectContaining({ appState }),
         minWidth: 300,
         onSetDefault: expect.any(Function),
       });
@@ -235,7 +240,11 @@ describe("ConfigSelectDropdown", () => {
         },
       ]);
       expect(anchor).toMatchObject({ align: "end" });
-      expect(options).toEqual({ minWidth: 450, onSetDefault: expect.any(Function) });
+      expect(options).toMatchObject({
+        host: { appState },
+        minWidth: 450,
+        onSetDefault: expect.any(Function),
+      });
     });
 
     it("dispatches the selected id to the session config option", async () => {

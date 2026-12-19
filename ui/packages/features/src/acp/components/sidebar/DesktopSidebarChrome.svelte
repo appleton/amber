@@ -95,9 +95,11 @@
 
 <svelte:window onpointerdown={closeNotesOnOutsidePointerDown} onkeydown={closeNotesOnEscape} />
 
+<!-- The panel shadow paints over the sidebar. Only the resize handle and
+     title bar controls need to sit above the adjacent panel. -->
 <aside
   class={[
-    "desktop-sidebar-panel text-psx-foreground-primary relative z-20 shrink-0 select-none",
+    "desktop-sidebar-panel text-psx-foreground-primary relative shrink-0 select-none",
     collapsed ? "" : "desktop-sidebar-panel--visible",
     resizing ? "desktop-sidebar-panel--resizing" : "",
   ]}
@@ -233,6 +235,11 @@
 
 <style lang="postcss">
   .desktop-sidebar-panel {
+    --sidebar-leading-inset: var(
+      --desktop-sidebar-compensated-inset,
+      calc(var(--desktop-main-panel-inset, 8px) - 0.375rem)
+    );
+    --sidebar-trailing-inset: var(--desktop-main-panel-sidebar-gap, 8px);
     width: 0;
     margin: 0 0
       var(
@@ -252,10 +259,7 @@
 
   .desktop-sidebar-panel--visible {
     width: var(--desktop-sidebar-width);
-    margin-left: var(
-      --desktop-sidebar-compensated-inset,
-      calc(var(--desktop-main-panel-inset, 8px) - 0.375rem)
-    );
+    margin-left: var(--sidebar-leading-inset);
   }
 
   .desktop-sidebar-panel--resizing {
@@ -323,14 +327,10 @@
   }
 
   .desktop-sidebar-clip {
-    /* Wider than the panel: the conversation list scroller extends 4px into
-       the sidebar→panel gap so the OS scrollbar paints beside the rows
-       (DesktopSideBar's .desktop-sidebar-scroll), and the clip runs another
-       4px past that so the thumb's anti-aliased edge isn't shaved at a flush
-       clip boundary. The overhang band only ever contains the scrollbar, and
-       while collapsed the clip's leftmost 8px show nothing but the list's
-       leading padding, so the collapse animation is unaffected. */
-    width: calc(100% + 8px);
+    /* Let pinned titles paint into the gutters without moving the rows. */
+    margin-left: calc(-1 * var(--sidebar-leading-inset));
+    padding-left: var(--sidebar-leading-inset);
+    width: calc(100% + var(--sidebar-leading-inset) + var(--sidebar-trailing-inset));
     height: 100%;
     min-width: 0;
     min-height: 0;
@@ -372,11 +372,8 @@
   }
 
   .desktop-sidebar-resize-handle {
-    /* 4px further out than the gap's centre: the conversation list's OS
-       scrollbar paints in the inner half of the gap, and the handle would
-       otherwise sit on top of the thumb and steal its pointer events. The
-       outer overhang lies over the main panel's inert padding. */
-    right: calc(-0.5 * var(--desktop-main-panel-sidebar-gap, 8px) - 0.25rem - 4px);
+    /* Keep the whole resize target in the gap beside the native scrollbar. */
+    right: calc(-0.5 * var(--sidebar-trailing-inset) - 0.25rem);
     opacity: 0;
     pointer-events: none;
   }
@@ -396,6 +393,20 @@
       #000 calc(100% - 40px),
       transparent
     );
+  }
+
+  /* Only the top-left pane has the traffic-light spacer. When its first tab
+     is inactive, the panel edge starts below the tab strip. Keep the full
+     resize target and shorten just the highlight. */
+  :global(
+      .desktop-app-surface:has(
+        .desktop-tab-bar-traffic-light-spacer
+          ~ .splits-tabs-frame
+          [data-splits-tab-index="0"][aria-selected="false"]
+      )
+    )
+    .desktop-sidebar-resize-handle::before {
+    inset-block-start: 40px; /* 6px top margin + 34px tab bar */
   }
 
   .desktop-sidebar-resize-handle:hover::before,

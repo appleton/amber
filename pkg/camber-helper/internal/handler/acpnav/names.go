@@ -253,6 +253,17 @@ var alliterativeWorktreeWords = []alliterativeWordSet{
 	},
 }
 
+// GenerateBranchName uses the workspace naming scheme without reserving or creating a worktree.
+func GenerateBranchName(ctx context.Context, path, prefix string) (string, error) {
+	name, err := randomAlliterativeWorktreeName()
+	if err != nil {
+		return "", err
+	}
+	return uniqueWorktreeName(worktreeBranch(prefix, name), func(candidate string) bool {
+		return localBranchExists(ctx, path, candidate)
+	}), nil
+}
+
 func randomAlliterativeWorktreeName() (string, error) {
 	setIdx, err := randomIndex(len(alliterativeWorktreeWords))
 	if err != nil {
@@ -295,7 +306,7 @@ func uniqueWorktreeName(name string, exists func(string) bool) string {
 
 // defaultWorktreeBranchPrefix prefixes the branches created for new worktrees
 // until the user configures another prefix (see Store.GetWorktreeBranchPrefix).
-const defaultWorktreeBranchPrefix = "camber/"
+const defaultWorktreeBranchPrefix = "amber/"
 
 func worktreeBranch(prefix, name string) string {
 	return prefix + name

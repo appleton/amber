@@ -5,7 +5,10 @@
   import { onMount } from "svelte";
   import { getKeybindingService, withShortcut } from "../../../../keybindings";
   import { SpeechRecorder } from "./recorder";
-  import { voiceInputStore } from "./voiceInputStore.svelte";
+  import { getHostScope } from "../../../hostScope";
+  import { getVoiceInputStore } from "./voiceInputStore.svelte";
+
+  const voiceInputStore = getVoiceInputStore(getHostScope());
 
   interface Props {
     /** The composer is not accepting input (e.g. its agent needs authentication). */

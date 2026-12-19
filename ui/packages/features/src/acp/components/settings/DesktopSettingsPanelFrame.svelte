@@ -2,6 +2,7 @@
   import Icon, { type IconName } from "@camber/components/icon";
   import type { Snippet } from "svelte";
   import { desktopPanelCorners } from "../../desktopPanelCorners";
+  import DesktopSettingsPane from "./DesktopSettingsPane.svelte";
   import { desktopUpdate } from "../../desktopUpdate";
 
   interface DesktopSettingsBreadcrumb {
@@ -17,68 +18,26 @@
     // Standalone panels such as Connectors pass their own root label.
     rootLabel?: string;
     breadcrumbs?: readonly DesktopSettingsBreadcrumb[];
+    trailingBreadcrumb?: Snippet;
     // Only standalone panels (Connectors) can collapse the sidebar; settings
     // sections pin it open and leave this undefined. When defined, the header
     // reserves room for the macOS traffic lights while the sidebar is
     // collapsed, mirroring the chat tab bar's spacer.
     sidebarCollapsed?: boolean;
+    headerActions?: Snippet;
     children?: Snippet;
   }
 
-  let { title, rootLabel = "Settings", breadcrumbs, sidebarCollapsed, children }: Props = $props();
+  let {
+    title,
+    rootLabel = "Settings",
+    breadcrumbs,
+    trailingBreadcrumb,
+    sidebarCollapsed,
+    headerActions,
+    children,
+  }: Props = $props();
   let headerBreadcrumbs = $derived(breadcrumbs ?? [{ label: title }]);
-  let hasPaneTopOverflow = $state(false);
-  let hasPaneBottomOverflow = $state(false);
-
-  function updatePaneOverflow(element: HTMLDivElement): void {
-    const nextTopOverflow = element.scrollTop > 1;
-    const nextBottomOverflow = element.scrollHeight - element.scrollTop - element.clientHeight > 1;
-    if (hasPaneTopOverflow !== nextTopOverflow) hasPaneTopOverflow = nextTopOverflow;
-    if (hasPaneBottomOverflow !== nextBottomOverflow) {
-      hasPaneBottomOverflow = nextBottomOverflow;
-    }
-  }
-
-  // Install observers as a node action so overflow-state DOM updates cannot
-  // invalidate their own lifecycle and repeatedly recreate the observers.
-  function observePaneOverflow(element: HTMLDivElement) {
-    updatePaneOverflow(element);
-
-    let animationFrame: number | undefined;
-    const scheduleOverflowUpdate = () => {
-      if (animationFrame !== undefined) return;
-      animationFrame = requestAnimationFrame(() => {
-        animationFrame = undefined;
-        updatePaneOverflow(element);
-      });
-    };
-    const resizeObserver = new ResizeObserver(scheduleOverflowUpdate);
-    resizeObserver.observe(element);
-    let observedContent = element.firstElementChild;
-    if (observedContent) resizeObserver.observe(observedContent);
-
-    const mutationObserver = new MutationObserver(() => {
-      const nextContent = element.firstElementChild;
-      if (nextContent !== observedContent) {
-        if (observedContent) resizeObserver.unobserve(observedContent);
-        observedContent = nextContent;
-        if (observedContent) resizeObserver.observe(observedContent);
-      }
-      scheduleOverflowUpdate();
-    });
-    // Content and text changes can affect scroll height. Attribute changes are
-    // deliberately excluded: this pane writes its own overflow data attributes,
-    // and observing those writes creates a render-observer feedback cycle.
-    mutationObserver.observe(element, { childList: true, subtree: true, characterData: true });
-
-    return {
-      destroy() {
-        if (animationFrame !== undefined) cancelAnimationFrame(animationFrame);
-        resizeObserver.disconnect();
-        mutationObserver.disconnect();
-      },
-    };
-  }
 </script>
 
 <section
@@ -134,17 +93,20 @@
             </span>
           {/if}
         {/each}
+        {#if trailingBreadcrumb}
+          <span class="text-psx-foreground-tertiary" aria-hidden="true">→</span>
+          <div class="flex min-w-0 items-center" data-tauri-drag-region="false">
+            {@render trailingBreadcrumb()}
+          </div>
+        {/if}
+        {#if headerActions}
+          <div class="ml-auto flex min-w-0 items-center gap-2" data-tauri-drag-region="false">
+            {@render headerActions()}
+          </div>
+        {/if}
       </div>
     </div>
-    <div
-      use:observePaneOverflow
-      class="desktop-settings-pane"
-      data-overflow-top={hasPaneTopOverflow}
-      data-overflow-bottom={hasPaneBottomOverflow}
-      onscroll={(event) => updatePaneOverflow(event.currentTarget)}
-    >
-      {@render children?.()}
-    </div>
+    <DesktopSettingsPane>{@render children?.()}</DesktopSettingsPane>
   </div>
 </section>
 
@@ -152,11 +114,6 @@
   .desktop-settings-panel {
     --desktop-splits-tab-top-margin: 6px;
     --desktop-splits-shadow-gutter: 6px;
-    --settings-section-stack-inline-padding: 0px;
-    /* Keep the settings card's soft, layered lift aligned with the chat pane. */
-    --desktop-splits-pane-shadow:
-      0 4px 12px rgba(0, 0, 0, 0.05), 0 1px 6px rgba(0, 0, 0, 0.025),
-      0 0.5px 2px rgba(0, 0, 0, 0.05);
     --desktop-splits-panel-top-inset: max(
       0px,
       calc(var(--desktop-splits-tab-top-margin) - var(--desktop-splits-shadow-gutter))
@@ -191,12 +148,7 @@
     height: var(--desktop-splits-tab-top-margin);
   }
 
-  :global(.vscode-dark) .desktop-settings-panel {
-    --desktop-splits-pane-shadow: 0 4px 12px rgba(0, 0, 0, 0.1), 0 1px 6px rgba(0, 0, 0, 0.2);
-  }
-
-  .desktop-settings-frame,
-  .desktop-settings-pane {
+  .desktop-settings-frame {
     border-radius: var(--desktop-main-panel-radius, 10px);
     border-bottom-right-radius: var(
       --desktop-settings-bottom-right-radius,
@@ -217,7 +169,7 @@
     min-height: 0;
     flex-direction: column;
     overflow: visible;
-    padding: var(--desktop-splits-shadow-gutter);
+    padding-block: var(--desktop-splits-shadow-gutter);
     background: var(--psx-panel);
   }
 
@@ -227,6 +179,7 @@
     height: 34px;
     min-height: 34px;
     align-items: center;
+    margin-inline: var(--desktop-splits-shadow-gutter);
     padding: 0 16px;
   }
 
@@ -271,45 +224,5 @@
   :global(body.desktop-window-fullscreen) .desktop-settings-traffic-light-spacer--hidden {
     width: 0;
     min-width: 0;
-  }
-
-  .desktop-settings-pane {
-    --desktop-settings-overflow-fade-height: 28px;
-    --desktop-settings-overflow-mask-top: #000;
-    --desktop-settings-overflow-mask-bottom: #000;
-
-    box-sizing: border-box;
-    min-width: 0;
-    min-height: 0;
-    flex: 1 1 0;
-    margin-inline: calc(var(--desktop-splits-shadow-gutter) * -1);
-    padding-inline: var(--desktop-splits-shadow-gutter);
-    overflow-x: hidden;
-    overflow-y: auto;
-    -webkit-mask-image: linear-gradient(
-      to bottom,
-      var(--desktop-settings-overflow-mask-top) 0,
-      #000 var(--desktop-settings-overflow-fade-height),
-      #000 calc(100% - var(--desktop-settings-overflow-fade-height)),
-      var(--desktop-settings-overflow-mask-bottom) 100%
-    );
-    mask-image: linear-gradient(
-      to bottom,
-      var(--desktop-settings-overflow-mask-top) 0,
-      #000 var(--desktop-settings-overflow-fade-height),
-      #000 calc(100% - var(--desktop-settings-overflow-fade-height)),
-      var(--desktop-settings-overflow-mask-bottom) 100%
-    );
-    -webkit-mask-mode: alpha;
-    mask-mode: alpha;
-    scrollbar-gutter: stable;
-  }
-
-  .desktop-settings-pane[data-overflow-top="true"] {
-    --desktop-settings-overflow-mask-top: transparent;
-  }
-
-  .desktop-settings-pane[data-overflow-bottom="true"] {
-    --desktop-settings-overflow-mask-bottom: transparent;
   }
 </style>

@@ -97,7 +97,7 @@ describe("MobileConversationActions", () => {
       },
     });
     registered().deleteWorktree("/wt");
-    await fireEvent.click(await screen.findByRole("button", { name: "Delete Worktree" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Delete Workspace" }));
     expect(await screen.findByText(/teardown failed/)).toBeInTheDocument();
     expect(onLeaveConversation).not.toHaveBeenCalled();
   });
@@ -118,11 +118,11 @@ describe("MobileConversationActions", () => {
     };
     const { rerender } = render(Harness, { props });
     registered().deleteWorktree("/wt");
-    await fireEvent.click(await screen.findByRole("button", { name: "Delete Worktree" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Delete Workspace" }));
     await rerender({ ...props, activeConversationId: "other" });
     finishRemoval();
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Delete Worktree" })).toBeNull(),
+      expect(screen.queryByRole("button", { name: "Delete Workspace" })).toBeNull(),
     );
     expect(onLeaveConversation).not.toHaveBeenCalled();
   });
@@ -155,7 +155,7 @@ describe("MobileConversationActions", () => {
       },
     });
     registered().deleteWorktree("/wt");
-    await fireEvent.click(await screen.findByRole("button", { name: "Delete Worktree" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Delete Workspace" }));
     await waitFor(() => expect(order).toEqual(["cancel", "remove"]));
   });
 
@@ -219,7 +219,7 @@ describe("MobileConversationActions", () => {
       },
     });
     registered().deleteWorktree("/wt");
-    await fireEvent.click(await screen.findByRole("button", { name: "Delete Worktree" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Delete Workspace" }));
     expect(await screen.findByText(/connection lost/)).toBeInTheDocument();
     expect(onLeaveConversation).not.toHaveBeenCalled();
   });
@@ -247,7 +247,7 @@ describe("MobileConversationActions", () => {
       },
     });
     registered().deleteWorktree("/wt");
-    const confirm = await screen.findByRole("button", { name: "Delete Worktree" });
+    const confirm = await screen.findByRole("button", { name: "Delete Workspace" });
     component.failConversationList();
     await fireEvent.click(confirm);
     await waitFor(() => expect(order).toEqual(["cancel", "remove", "leave"]));
@@ -277,7 +277,7 @@ describe("MobileConversationActions", () => {
       },
     });
     registered().deleteWorktree("/wt");
-    const confirm = await screen.findByRole("button", { name: "Delete Worktree" });
+    const confirm = await screen.findByRole("button", { name: "Delete Workspace" });
     component.failConversationList();
     await fireEvent.click(confirm);
     await waitFor(() => expect(order).toEqual(["cancel", "remove", "leave"]));
@@ -299,8 +299,8 @@ describe("MobileConversationActions", () => {
       },
     });
     registered().deleteWorktree("/wt");
-    await fireEvent.click(await screen.findByRole("button", { name: "Delete Worktree" }));
-    expect(await screen.findByText(/still working in this worktree/)).toBeInTheDocument();
+    await fireEvent.click(await screen.findByRole("button", { name: "Delete Workspace" }));
+    expect(await screen.findByText(/still working in this workspace/)).toBeInTheDocument();
     expect(removeWorktree).not.toHaveBeenCalled();
   });
 });

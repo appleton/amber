@@ -7,8 +7,11 @@ use std::{
     io::Read,
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Instant,
 };
-use tauri::{DragDropEvent, Manager, WebviewEvent, WebviewWindow, WindowEvent};
+use tauri::{DragDropEvent, Manager, Webview, WebviewWindow, WindowEvent};
+
+use super::RemoteSessionId;
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Serialize)]
@@ -19,29 +22,58 @@ pub struct ImportedFile {
     data: String,
 }
 
-pub(super) type DropSelection = Arc<Mutex<Vec<PathBuf>>>;
+pub(super) type DropSelection = Arc<Mutex<Option<(Instant, Vec<PathBuf>)>>>;
+
 pub(super) fn watch(window: &WebviewWindow, selection: DropSelection) {
-    let window_selection = selection.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-            *window_selection.lock().unwrap() = paths.clone();
+    // A top-level WebviewWindow receives drag and drop as a window event.
+    window.on_window_event(move |event| match event {
+        WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+            *selection.lock().unwrap() = Some((Instant::now(), paths.clone()));
         }
-    });
-    window.on_webview_event(move |event| {
-        if let WebviewEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-            *selection.lock().unwrap() = paths.clone();
+        WindowEvent::DragDrop(DragDropEvent::Enter { .. }) => {
+            selection.lock().unwrap().take();
         }
+        _ => {}
     });
+}
+
+pub(crate) async fn has_paste_focus(view: &Webview) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::NSView;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        view.with_webview(move |native| {
+            // WKWebView is an NSView, borrowed here on the AppKit main thread.
+            let view = unsafe { &*native.inner().cast::<NSView>() };
+            let focused = view.window().is_some_and(|win| {
+                win.isKeyWindow()
+                    && win
+                        .firstResponder()
+                        .and_then(|r| r.downcast::<NSView>().ok())
+                        .is_some_and(|responder| responder.isDescendantOf(view))
+            });
+            let _ = tx.send(focused);
+        })
+        .map_err(|e| e.to_string())?;
+        rx.await.map_err(|_| "The window closed".into())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = view;
+        Ok(false)
+    }
 }
 
 #[tauri::command]
 pub async fn read_clipboard_file_contents(
-    window: WebviewWindow,
+    window: Webview,
+    remote_session: RemoteSessionId,
 ) -> Result<Vec<ImportedFile>, String> {
-    super::bound(&window)?;
-    if !window.is_focused().unwrap_or(false) {
+    super::require_session(&window, remote_session)?;
+    if !has_paste_focus(&window).await? {
         return Err("Focus this window to paste files".into());
     }
+    super::require_session(&window, remote_session)?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         read(crate::file_tree_context_menu::clipboard_paths(&app)?)
@@ -51,11 +83,11 @@ pub async fn read_clipboard_file_contents(
 }
 #[tauri::command]
 pub async fn take_dropped_file_contents(
-    window: WebviewWindow,
+    window: Webview,
+    remote_session: RemoteSessionId,
 ) -> Result<Vec<ImportedFile>, String> {
-    let state = super::bound(&window)?;
-    let selection = state.lock().await.drops.clone();
-    let paths = std::mem::take(&mut *selection.lock().unwrap());
+    super::require_main(&window)?;
+    let paths = window.state::<super::State>().take_drop(remote_session)?;
     tauri::async_runtime::spawn_blocking(move || read(paths))
         .await
         .map_err(|_| "File import interrupted")?
@@ -138,13 +170,14 @@ pub struct ProjectIconFile {
 
 #[tauri::command]
 pub async fn select_project_icon_file(
-    window: WebviewWindow,
+    window: Webview,
     project_path: Option<PathBuf>,
+    remote_session: Option<RemoteSessionId>,
 ) -> Result<Option<ProjectIconFile>, String> {
-    let remote = super::is_remote(window.label());
-    if remote {
-        super::bound(&window)?;
+    if let Some(session) = remote_session {
+        super::require_session(&window, session)?;
     }
+    let remote = remote_session.is_some();
     if crate::bundle_guard::bundle_replaced() {
         return Err("Restart Camber to open the file picker".into());
     }
@@ -152,7 +185,7 @@ pub async fn select_project_icon_file(
     let mut dialog = window
         .dialog()
         .file()
-        .set_parent(&window)
+        .set_parent(&window.window())
         .set_title("Choose Project Icon")
         .add_filter(
             "Images",

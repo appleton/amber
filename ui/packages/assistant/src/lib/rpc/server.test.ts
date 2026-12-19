@@ -8,6 +8,7 @@ import {
 
 describe("client", () => {
   let server: WebviewRPCServer;
+  const settings = { reloadMCPServers: vi.fn(), reloadAgentServers: vi.fn() };
   let conversationStream: Record<keyof NonNullable<WebviewRPCServer["conversationStream"]>, Mock>;
   let addEventListener: Mock;
   let removeEventListener: Mock;
@@ -56,6 +57,7 @@ describe("client", () => {
       { replaceConversations: vi.fn() } as any,
       undefined,
       conversationStream,
+      settings,
     );
 
     send = vi.spyOn(server, "sendMessage");
@@ -140,18 +142,16 @@ describe("client", () => {
       expect(conversationStream.conversationResyncRequired).toHaveBeenCalledWith(reset);
     });
 
-    it("hands agent server store changes to the runtime's subscribers", async () => {
-      const { onACPAgentServersDidChange } = await import("@camber/features/acp");
-      const listener = vi.fn();
-      const stop = onACPAgentServersDidChange(listener);
-      try {
-        await server.route({
-          data: { command: "acpAgentServersDidChange", payload: [], requestId: "agent-servers" },
-        });
-      } finally {
-        stop();
-      }
-      expect(listener).toHaveBeenCalledTimes(1);
+    it("reloads only the connected helper's agent and MCP settings", async () => {
+      await server.route({
+        data: { command: "acpAgentServersDidChange", payload: [], requestId: "agent-servers" },
+      });
+      expect(settings.reloadAgentServers).toHaveBeenCalledOnce();
+      expect(settings.reloadMCPServers).not.toHaveBeenCalled();
+      await server.route({
+        data: { command: "mcpServersDidChange", payload: [], requestId: "mcp-servers" },
+      });
+      expect(settings.reloadMCPServers).toHaveBeenCalledOnce();
     });
 
     it("routes terminal metadata updates to the injected terminal repository", async () => {

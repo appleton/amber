@@ -3,9 +3,11 @@
   import MediaThumbnail from "./MediaThumbnail.svelte";
   import Icon from "@camber/components/icon";
   import { imageFilePathFromUri } from "../../shared/imagePreview";
-  import { appState } from "../../hostAdapter";
   import { getReadableFileInfo, shortenDirectoryPathsInText } from "../../shared/paths";
   import type { WorkspaceFolder } from "@camber/rpc";
+  import { getHostScope } from "../../hostScope";
+
+  const { appState } = getHostScope();
 
   type Props = ImageContent & {
     alt?: string;

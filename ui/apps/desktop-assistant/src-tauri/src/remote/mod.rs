@@ -1,8 +1,10 @@
 mod bridge;
 mod client;
 pub mod export;
+pub(crate) mod git_transfer;
 pub mod imports;
 mod profiles;
+pub(crate) mod project;
 pub(crate) mod ssh_setup;
 mod tunnel;
 
@@ -15,31 +17,75 @@ use std::{
     collections::HashMap,
     future::Future,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
-use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent};
-use tokio::sync::{oneshot, Mutex as AsyncMutex};
+use tauri::{AppHandle, Manager, Webview};
+use tokio::sync::{oneshot, watch, Mutex as AsyncMutex};
 use tunnel::{Tunnel, Tunnels};
 use uuid::Uuid;
 
-pub const MENU_ID: &str = "camber-open-remote-server";
-/// Sent to the main window by File > Open Remote Server…; it shows the Hosts page.
+pub const MENU_ID: &str = "camber-manage-hosts";
+/// Sent to the main window by File > Manage Hosts…; it shows the Hosts page.
 pub const OPEN_HOSTS_EVENT: &str = "camber:desktop-open-hosts";
-pub fn is_remote(label: &str) -> bool {
-    label.starts_with("remote-")
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteSessionId {
+    id: Uuid,
+    pane_id: Uuid,
 }
 
 #[derive(Default)]
 pub struct State {
-    windows: Mutex<HashMap<String, RegisteredWindow>>,
+    sessions: Mutex<Sessions>,
     lifecycle: AsyncMutex<()>,
     tunnels: Tunnels,
+    projects: project::Connections,
+    homes: Mutex<HashMap<Uuid, SharedHomeDirectory>>,
+    drops: imports::DropSelection,
 }
-struct RegisteredWindow {
-    state: Arc<AsyncMutex<Window>>,
+
+#[derive(Default)]
+struct Sessions {
+    closed: bool,
+    active: HashMap<RemoteSessionId, RegisteredSession>,
+}
+
+struct RegisteredSession {
+    connection: Arc<AsyncMutex<RemoteConnection>>,
+    opened: Instant,
+    retired: watch::Sender<()>,
     _tunnel: Option<Arc<Tunnel>>,
 }
-struct Window {
+
+struct Session {
+    connection: Arc<AsyncMutex<RemoteConnection>>,
+    retired: watch::Receiver<()>,
+}
+
+impl Session {
+    async fn run<T>(
+        mut self,
+        operation: impl AsyncFnOnce(Arc<AsyncMutex<RemoteConnection>>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        tokio::select! {
+            biased;
+            _ = self.retired.changed() => Err(expired()),
+            result = operation(self.connection) => result,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct CachedHomeDirectory {
+    path: String,
+    store_id: Option<String>,
+    checked: Instant,
+}
+type SharedHomeDirectory = Arc<AsyncMutex<Option<CachedHomeDirectory>>>;
+
+struct RemoteConnection {
+    home: SharedHomeDirectory,
     profile: Profile,
     client: ClientOrigin,
     cookie: Option<String>,
@@ -47,21 +93,84 @@ struct Window {
     failures: u32,
     revoked: bool,
     store_change_pending: bool,
-    drops: imports::DropSelection,
 }
 
-fn bound(window: &WebviewWindow) -> Result<Arc<AsyncMutex<Window>>, String> {
-    window
-        .state::<State>()
-        .windows
-        .lock()
-        .unwrap()
-        .get(window.label())
-        .map(|entry| entry.state.clone())
-        .ok_or_else(|| "Remote window has expired".into())
+fn bound(window: &Webview, id: RemoteSessionId) -> Result<Session, String> {
+    require_main(window)?;
+    window.state::<State>().bound(id)
+}
+
+pub(crate) fn require_session(window: &Webview, id: RemoteSessionId) -> Result<(), String> {
+    bound(window, id).map(|_| ())
 }
 
 impl State {
+    pub fn watch_drops(&self, main: &tauri::WebviewWindow) {
+        imports::watch(main, self.drops.clone());
+    }
+
+    fn take_drop(&self, id: RemoteSessionId) -> Result<Vec<std::path::PathBuf>, String> {
+        let sessions = self.sessions.lock().unwrap();
+        let session = sessions.active.get(&id).ok_or_else(expired_message)?;
+        let mut selection = self.drops.lock().unwrap();
+        if selection
+            .as_ref()
+            .is_some_and(|(dropped, _)| *dropped >= session.opened)
+        {
+            return Ok(selection.take().unwrap().1);
+        }
+        Err("No file drop is available for this remote session".into())
+    }
+
+    fn bound(&self, id: RemoteSessionId) -> Result<Session, String> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .active
+            .get(&id)
+            .map(|entry| Session {
+                connection: entry.connection.clone(),
+                retired: entry.retired.subscribe(),
+            })
+            .ok_or_else(expired_message)
+    }
+
+    // Enrolling the same SSH target preserves its ID and mounted panes. Refresh
+    // their authentication only after both profile and credential were saved.
+    async fn refresh_session_auth(&self, profile: &Profile, client: &ClientOrigin) {
+        let connections: Vec<_> = self
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .iter()
+            .filter(|(key, _)| key.id == profile.id)
+            .map(|(_, session)| session.connection.clone())
+            .collect();
+        for connection in connections {
+            let mut state = connection.lock().await;
+            state.client = client.clone();
+            state.profile = profile.clone();
+            state.cookie = None;
+            state.revoked = false;
+            state.failures = 0;
+            state.home = self
+                .homes
+                .lock()
+                .unwrap()
+                .entry(profile.id)
+                .or_default()
+                .clone();
+        }
+    }
+
+    // A main-document reload loses its session controllers and channels.
+    pub async fn reset_sessions(&self) {
+        let _guard = self.lifecycle.lock().await;
+        self.sessions.lock().unwrap().active.clear();
+        self.drops.lock().unwrap().take();
+    }
+
     async fn connection(
         &self,
         profile: &Profile,
@@ -87,7 +196,15 @@ impl State {
         ))
     }
 
+    pub fn retire_sessions(&self) {
+        let mut sessions = self.sessions.lock().unwrap();
+        sessions.closed = true;
+        sessions.active.clear();
+        self.drops.lock().unwrap().take();
+    }
+
     pub fn shutdown(&self) {
+        self.retire_sessions();
         self.tunnels.shutdown();
     }
 }
@@ -156,9 +273,9 @@ async fn enroll_profile(
             .into_iter()
             .find(|existing| same_setup(existing, &profile))
         {
-            previous_token = profiles::get(&existing).ok();
+            previous_token = profiles::get(app, &existing).ok();
             profile.id = existing.id;
-            // The Keychain account includes the stored literal URL.
+            // The saved credential is bound to the stored literal URL.
             profile.url = existing.url;
             profile.store_id = existing.store_id;
             profile.last_connected = existing.last_connected;
@@ -173,7 +290,7 @@ async fn enroll_profile(
     if !already_paired {
         let code = code.await?;
         let token = client.enroll(code.trim(), &device_name()).await?;
-        profiles::save(&profile, &token)?;
+        profiles::save(app, &profile, &token)?;
     }
     if let Err(error) = profiles::update(app, |profiles| {
         if let Some(existing) = profiles.iter_mut().find(|p| p.id == profile.id) {
@@ -185,11 +302,16 @@ async fn enroll_profile(
     }) {
         if !already_paired {
             match previous_token {
-                Some(token) => profiles::save(&profile, &token)?,
-                None => profiles::remove(&profile)?,
+                Some(token) => profiles::save(app, &profile, &token)?,
+                None => profiles::remove(app, &profile)?,
             }
         }
         return Err(error);
+    }
+    registry.projects.forget(profile.id);
+    registry.homes.lock().unwrap().remove(&profile.id);
+    if !already_paired {
+        registry.refresh_session_auth(&profile, &client).await;
     }
     Ok((profile, already_paired))
 }
@@ -246,34 +368,26 @@ pub async fn remove_remote_server(app: AppHandle, id: Uuid) -> Result<(), String
             .iter()
             .position(|p| p.id == id)
             .ok_or("Unknown server")?;
-        profiles::remove(&profiles[index])?;
+        profiles::remove(&app, &profiles[index])?;
         profiles.remove(index);
         Ok(())
     })?;
-    let prefix = format!("remote-{id}-");
+    registry.projects.forget(id);
+    registry.homes.lock().unwrap().remove(&id);
     registry
-        .windows
+        .sessions
         .lock()
         .unwrap()
-        .retain(|label, _| !label.starts_with(&prefix));
-    let mut result = Ok(());
-    for window in app
-        .webview_windows()
-        .into_values()
-        .filter(|w| w.label().starts_with(&prefix))
-    {
-        if let Err(e) = window.destroy() {
-            result = Err(e.to_string());
-        }
-    }
+        .active
+        .retain(|key, _| key.id != id);
     #[cfg(target_os = "macos")]
     if objc2::available!(macos = 14.0) {
         schedule_store_cleanup(&app, id);
     }
-    result
+    Ok(())
 }
-// Keep only the UUID of explicitly forgotten stores. WebKit may still own
-// the store after destroy() returns, including until this process exits.
+// Clean up stores created by older versions that used separate webviews.
+// Persist the UUID so cleanup can be retried if WebKit still owns the store.
 #[cfg(target_os = "macos")]
 fn cleanup_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
     Some(
@@ -332,21 +446,34 @@ pub fn retry_store_cleanup(app: &AppHandle) {
     });
 }
 
-#[tauri::command]
-pub async fn open_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    if !objc2::available!(macos = 14.0) {
-        return Err("Remote windows require macOS 14 for separate website data stores".into());
+fn require_main(view: &Webview) -> Result<(), String> {
+    if view.label() != "main" {
+        return Err("Only the main view can use remote sessions".into());
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_remote_session(
+    window: Webview,
+    id: Uuid,
+    pane_id: Uuid,
+) -> Result<String, String> {
+    require_main(&window)?;
+    let app = window.app_handle();
     let registry = app.state::<State>();
-    let _lock = registry.lifecycle.lock().await;
-    // Stable ordinal per profile lets the window-state plugin restore geometry
-    // without conflating two simultaneously open windows for the same server.
-    let label = (1..)
-        .map(|n| format!("remote-{id}-{n}"))
-        .find(|label| !registry.windows.lock().unwrap().contains_key(label))
-        .expect("unbounded window ordinal");
-    let profile = profiles::list(&app)?
+    let _guard = registry.lifecycle.lock().await;
+    let key = RemoteSessionId { id, pane_id };
+    {
+        let sessions = registry.sessions.lock().unwrap();
+        if sessions.closed {
+            return Err(expired_message());
+        }
+        if sessions.active.contains_key(&key) {
+            return Err("Remote session is already open".into());
+        }
+    }
+    let profile = profiles::list(app)?
         .into_iter()
         .find(|p| p.id == id)
         .ok_or("Unknown remote server")?;
@@ -354,39 +481,15 @@ pub async fn open_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> 
     if tunnel.is_some() {
         client.check_unauthenticated().await?;
     }
-    let title = format!("Amber — {} (connecting)", profile.name);
-    let mut config = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|w| w.label == "main")
-        .ok_or("Missing window configuration")?
+    let home = registry
+        .homes
+        .lock()
+        .unwrap()
+        .entry(id)
+        .or_default()
         .clone();
-    config.label = label.clone();
-    config.title = title;
-    config.hidden_title = false;
-    config.title_bar_style = tauri::TitleBarStyle::Visible;
-
-    let dev_url = app.config().build.dev_url.clone();
-    #[cfg(target_os = "macos")]
-    {
-        config.transparent = true;
-        if crate::settings::read_settings(&app)
-            .map(|s| s.window_vibrancy())
-            .unwrap_or(true)
-        {
-            config.window_effects = Some(crate::navigation::vibrancy_effects_config());
-        }
-    }
-    let builder = WebviewWindowBuilder::from_config(&app, &config)
-        .map_err(|e| e.to_string())?
-        .data_store_identifier(*id.as_bytes())
-        .on_navigation(move |url| crate::navigation::is_allowed_navigation(url, dev_url.as_ref()))
-        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
-    let drops = imports::DropSelection::default();
-    let state = Arc::new(AsyncMutex::new(Window {
-        drops: drops.clone(),
+    let mut connection = RemoteConnection {
+        home,
         profile,
         client,
         cookie: None,
@@ -394,43 +497,47 @@ pub async fn open_remote_server(app: AppHandle, id: Uuid) -> Result<(), String> 
         failures: 0,
         revoked: false,
         store_change_pending: false,
-    }));
-    registry.windows.lock().unwrap().insert(
-        label.clone(),
-        RegisteredWindow {
-            state,
+    };
+    let path = connection.home_directory(app).await?;
+    let mut sessions = registry.sessions.lock().unwrap();
+    if sessions.closed {
+        return Err(expired_message());
+    }
+    sessions.active.insert(
+        key,
+        RegisteredSession {
+            connection: Arc::new(AsyncMutex::new(connection)),
+            opened: Instant::now(),
+            retired: watch::channel(()).0,
             _tunnel: tunnel,
         },
     );
-    let win = builder.build().map_err(|e| {
-        app.state::<State>().windows.lock().unwrap().remove(&label);
-        e.to_string()
-    })?;
-    imports::watch(&win, drops);
-    crate::window_state::save_on_bounds_changes(&win);
-    let event_app = app.clone();
-    win.on_window_event(move |event| {
-        if matches!(event, WindowEvent::Destroyed) {
-            event_app
-                .state::<State>()
-                .windows
-                .lock()
-                .unwrap()
-                .remove(&label);
-        }
-    });
+    Ok(path)
+}
+
+#[tauri::command]
+pub async fn close_remote_session(window: Webview, id: Uuid, pane_id: Uuid) -> Result<(), String> {
+    require_main(&window)?;
+    let registry = window.state::<State>();
+    let _guard = registry.lifecycle.lock().await;
+    registry
+        .sessions
+        .lock()
+        .unwrap()
+        .active
+        .remove(&RemoteSessionId { id, pane_id });
     Ok(())
 }
 
-impl Window {
-    async fn cookie(&mut self) -> Result<String, String> {
+impl RemoteConnection {
+    async fn cookie(&mut self, app: &AppHandle) -> Result<String, String> {
         if let Some(cookie) = &self.cookie {
             return Ok(cookie.clone());
         }
         if self.revoked {
             return Err("Device credential rejected. Enrol this Mac again.".into());
         }
-        let token = profiles::get(&self.profile)?;
+        let token = profiles::get(app, &self.profile)?;
         let cookie = match self.client.session(&token).await {
             Err(e) if e == "Server returned HTTP 401" => {
                 self.revoked = true;
@@ -441,261 +548,403 @@ impl Window {
         self.cookie = Some(cookie.clone());
         Ok(cookie)
     }
-    async fn connect(&mut self) -> Result<(client::Socket, Value), String> {
-        let cookie = self.cookie().await?;
+    async fn connect(&mut self, app: &AppHandle) -> Result<(client::Socket, Value), String> {
+        let cookie = self.cookie(app).await?;
         match self.client.connect(&cookie).await {
             Err(e) if e == "Server returned HTTP 401" => {
                 self.cookie = None;
-                let cookie = self.cookie().await?;
+                let cookie = self.cookie(app).await?;
                 self.client.connect(&cookie).await
             }
             result => result,
         }
     }
-}
-#[tauri::command]
-pub async fn remote_home_directory(window: WebviewWindow) -> Result<String, String> {
-    let state = bound(&window)?;
-    let mut state = state.lock().await;
-    let home = async {
-        let cookie = state.cookie().await?;
-        let me = match state.client.me(&cookie).await {
+
+    async fn home_directory(&mut self, app: &AppHandle) -> Result<String, String> {
+        let home = self.home.clone();
+        let mut cached = home.lock().await;
+        if let Some(entry) = cached.as_ref() {
+            if entry.store_id == self.profile.store_id
+                && entry.checked.elapsed() < Duration::from_secs(300)
+            {
+                return Ok(entry.path.clone());
+            }
+        }
+        let cookie = self.cookie(app).await?;
+        let me = match self.client.me(&cookie).await {
             Err(e) if e == "Server returned HTTP 401" => {
-                state.cookie = None;
-                let cookie = state.cookie().await?;
-                state.client.me(&cookie).await?
+                self.cookie = None;
+                let cookie = self.cookie(app).await?;
+                self.client.me(&cookie).await?
             }
             result => result?,
         };
-        me["homeDirectory"]
+        let path = me["homeDirectory"]
             .as_str()
             .map(str::to_owned)
-            .ok_or_else(|| "Server home directory unavailable".to_owned())
+            .ok_or_else(|| "Server home directory unavailable".to_owned())?;
+        *cached = Some(CachedHomeDirectory {
+            path: path.clone(),
+            store_id: self.profile.store_id.clone(),
+            checked: Instant::now(),
+        });
+        Ok(path)
     }
-    .await;
-    if home.is_err() {
-        let status = if state.revoked {
-            "enrol again"
-        } else {
-            "disconnected"
-        };
-        let _ = window.set_title(&format!("Amber — {} ({status})", state.profile.name));
-    }
-    home
 }
 
 pub async fn attach(
-    window: WebviewWindow,
+    window: Webview,
+    session: RemoteSessionId,
     endpoint: Option<String>,
     channel: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<Value, Error> {
-    let state = bound(&window).map_err(Error::transport)?;
-    let mut state = state.lock().await;
-    if let Some(channel) = channel {
-        let bridge = state
-            .bridge
-            .as_ref()
-            .filter(|b| Some(&b.endpoint) == endpoint.as_ref())
-            .ok_or_else(expired)?;
-        let (ready, rx) = oneshot::channel();
-        bridge
-            .sender
-            .send(Command::Bind(
-                channel.channel_on(window.as_ref().clone()),
-                ready,
-            ))
-            .await
-            .map_err(|_| expired())?;
-        rx.await.map_err(|_| expired())?;
-        let descriptor = bridge.descriptor();
-        state.profile.store_id = descriptor["capability"]["storeId"]
-            .as_str()
-            .map(str::to_owned);
-        state.store_change_pending = false;
-        return Ok(descriptor);
-    }
-    state.bridge = None;
-    if state.failures > 0 {
-        tokio::time::sleep(Duration::from_millis(500u64 << state.failures.min(5))).await;
-    }
-    let name = state.profile.name.clone();
-    let (ws, cap) = state.connect().await.map_err(|e| {
-        state.failures = state.failures.saturating_add(1);
-        let status = if state.revoked {
-            "enrol again"
-        } else {
-            "disconnected"
-        };
-        let _ = window.set_title(&format!("Amber — {name} ({status})"));
-        Error::transport(e)
-    })?;
-    profiles::update(window.app_handle(), |profiles| {
-        let profile = profiles
-            .iter_mut()
-            .find(|p| p.id == state.profile.id)
-            .ok_or("Remote server removed")?;
-        profile.store_id = cap["storeId"].as_str().map(str::to_owned);
-        profile.last_connected = Some(chrono::Utc::now().to_rfc3339());
-        Ok(())
-    })
-    .map_err(Error::transport)?;
-    // The JS handshake reloads on store replacement. Fence even generic
-    // requests from the old document until the new one binds its channel.
-    state.store_change_pending = state
-        .profile
-        .store_id
-        .as_deref()
-        .is_some_and(|id| cap["storeId"] != id);
-    state.failures = 0;
-    let _ = window.set_title(&format!("Amber — {name} (connected)"));
-    let bridge = Bridge::start(window, name, ws, cap);
-    let result = bridge.descriptor();
-    state.bridge = Some(bridge);
-    Ok(result)
+    bound(&window, session)
+        .map_err(Error::transport)?
+        .run(async move |state| {
+            let mut state = state.lock().await;
+            if let Some(channel) = channel {
+                let bridge = state
+                    .bridge
+                    .as_ref()
+                    .filter(|b| Some(&b.endpoint) == endpoint.as_ref())
+                    .ok_or_else(expired)?;
+                let (ready, rx) = oneshot::channel();
+                bridge
+                    .sender
+                    .send(Command::Bind(channel.channel_on(window.clone()), ready))
+                    .await
+                    .map_err(|_| expired())?;
+                rx.await.map_err(|_| expired())?;
+                let descriptor = bridge.descriptor();
+                state.profile.store_id = descriptor["capability"]["storeId"]
+                    .as_str()
+                    .map(str::to_owned);
+                state.store_change_pending = false;
+                return Ok(descriptor);
+            }
+            state.bridge = None;
+            if state.failures > 0 {
+                tokio::time::sleep(Duration::from_millis(500u64 << state.failures.min(5))).await;
+            }
+            let (ws, cap) = state.connect(window.app_handle()).await.map_err(|e| {
+                state.failures = state.failures.saturating_add(1);
+                Error::transport(e)
+            })?;
+            profiles::update(window.app_handle(), |profiles| {
+                let profile = profiles
+                    .iter_mut()
+                    .find(|p| p.id == state.profile.id)
+                    .ok_or("Remote server removed")?;
+                profile.store_id = cap["storeId"].as_str().map(str::to_owned);
+                profile.last_connected = Some(chrono::Utc::now().to_rfc3339());
+                Ok(())
+            })
+            .map_err(Error::transport)?;
+            // Fence generic requests until the client accepts the new store by
+            // binding this endpoint.
+            state.store_change_pending = state
+                .profile
+                .store_id
+                .as_deref()
+                .is_some_and(|id| cap["storeId"] != id);
+            state.failures = 0;
+            let bridge = Bridge::start(window, ws, cap);
+            let result = bridge.descriptor();
+            state.bridge = Some(bridge);
+            Ok(result)
+        })
+        .await
 }
+
+fn expired_message() -> String {
+    "Remote session has expired".into()
+}
+
 fn expired() -> Error {
-    Error::transport("Remote conversation window has expired")
+    Error::transport(expired_message())
 }
 pub async fn ack(
-    window: &WebviewWindow,
+    window: &Webview,
+    session: RemoteSessionId,
     endpoint: Option<String>,
     id: u64,
     applied: Option<usize>,
 ) -> Result<(), Error> {
-    let state = bound(window).map_err(Error::transport)?;
-    let state = state.lock().await;
-    let bridge = state
-        .bridge
-        .as_ref()
-        .filter(|b| Some(&b.endpoint) == endpoint.as_ref())
-        .ok_or_else(expired)?;
-    bridge
-        .sender
-        .send(Command::Ack(id, applied.unwrap_or(0)))
+    bound(window, session)
+        .map_err(Error::transport)?
+        .run(async move |state| {
+            let state = state.lock().await;
+            let bridge = state
+                .bridge
+                .as_ref()
+                .filter(|b| Some(&b.endpoint) == endpoint.as_ref())
+                .ok_or_else(expired)?;
+            bridge
+                .sender
+                .send(Command::Ack(id, applied.unwrap_or(0)))
+                .await
+                .map_err(|_| expired())
+        })
         .await
-        .map_err(|_| expired())
 }
 pub async fn request(
-    window: &WebviewWindow,
+    window: &Webview,
+    session: RemoteSessionId,
     endpoint: Option<String>,
     method: String,
     params: Value,
     notify: bool,
 ) -> Result<Value, Error> {
-    let state = bound(window).map_err(Error::transport)?;
-    if !notify
-        && matches!(
-            method.as_str(),
-            "camber/acpNav/getKeybindings" | "camber/acpNav/setKeybindings"
-        )
-    {
-        // The desktop shortcut editor persists viewer preferences in the local
-        // sidecar's settings repository. These methods accept no filesystem paths.
-        return crate::helper::send_helper_request(window.app_handle(), &method, params).await;
-    }
-    let sender = {
-        let mut state = state.lock().await;
-        if state.store_change_pending {
-            return Err(Error::transport("Remote conversation store changed"));
-        }
-        let bridge = state.bridge.as_ref().ok_or_else(expired)?;
-        if method.starts_with("camber/primary/") || method.starts_with("camber/conversation/") {
-            if notify || Some(&bridge.endpoint) != endpoint.as_ref() {
-                return Err(expired());
-            }
-            if method == "camber/primary/detach" {
-                state.bridge = None;
-                return Ok(json!(null));
-            }
-            if method.starts_with("camber/primary/") {
-                return Err(Error::method_not_found());
-            }
-        }
-        bridge.sender.clone()
-    };
-    drop(state);
-    bridge::call(sender, method, params, notify).await
+    bound(window, session)
+        .map_err(Error::transport)?
+        .run(async move |state| {
+            let sender = {
+                let mut state = state.lock().await;
+                if state.store_change_pending {
+                    return Err(Error::transport("Remote conversation store changed"));
+                }
+                let bridge = state.bridge.as_ref().ok_or_else(expired)?;
+                if endpoint
+                    .as_ref()
+                    .is_some_and(|endpoint| endpoint != &bridge.endpoint)
+                {
+                    return Err(expired());
+                }
+                if method.starts_with("camber/primary/")
+                    || method.starts_with("camber/conversation/")
+                {
+                    if notify || Some(&bridge.endpoint) != endpoint.as_ref() {
+                        return Err(expired());
+                    }
+                    if method == "camber/primary/detach" {
+                        state.bridge = None;
+                        return Ok(json!(null));
+                    }
+                    if method.starts_with("camber/primary/") {
+                        return Err(Error::method_not_found());
+                    }
+                }
+                bridge.sender.clone()
+            };
+            let params = project::with_branch_prefix(window.app_handle(), &method, params).await?;
+            bridge::call(sender, method, params, notify).await
+        })
+        .await
 }
 
-// Enforce machine ownership at native dispatch, including direct invoke callers.
-pub fn allowed_command(cmd: &str) -> bool {
-    matches!(
-        cmd,
-        "helper_jsonrpc"
-            | "helper_jsonrpc_notify"
-            | "helper_jsonrpc_notification_batch_ack"
-            | "helper_jsonrpc_notification_bridge_ready"
-            | "save_remote_text_export"
-            | "select_project_icon_file"
-            | "read_clipboard_file_contents"
-            | "take_dropped_file_contents"
-            | "remote_home_directory"
-            | "cancel_clickable_notification"
-            | "send_clickable_notification"
-            | "show_confirm_dialog"
-            | "prompt_save_file"
-            | "complete_desktop_window_close"
-            | "register_desktop_exit_handler"
-            | "respond_to_desktop_exit"
-            | "show_error_dialog"
-            | "show_native_menu"
-            | "close_native_quota_popover"
-            | "show_native_quota_popover"
-            | "update_native_quota_popover"
-            | "open_changelog"
-            | "open_third_party_licenses"
-            | "get_desktop_settings"
-            | "refresh_desktop_openers_cache"
-            | "set_desktop_theme_preference"
-            | "set_desktop_chat_preferences"
-            | "set_desktop_code_preferences"
-            | "set_desktop_use_neovim"
-            | "set_desktop_cursor_blink"
-            | "set_desktop_terminal_preferences"
-            | "set_desktop_tool_activity"
-            | "set_desktop_steer_with_enter"
-            | "set_desktop_window_vibrancy"
-            | "set_desktop_app_icon_variant"
-            | "set_desktop_file_opener"
-            | "set_navigation_menu_enabled"
-            | "get_system_accent_colors"
-            | "get_desktop_window_corners"
-            | "desktop_bundle_replaced"
-            | "open_external_url"
-            | "file_url_pasteboard_has_files"
-            | "write_text_to_pasteboard"
-            | "write_image_data_to_pasteboard"
-    )
+// The shared view is trusted to select the destination. Reject scoped calls
+// to local-only commands before Tauri can discard unknown arguments.
+pub(crate) fn check_invoke_scope(
+    label: &str,
+    command: &str,
+    payload: &tauri::ipc::InvokeBody,
+) -> Result<(), &'static str> {
+    if let tauri::ipc::InvokeBody::Json(payload) = payload {
+        if let Some(scope) = payload.get("remoteSession") {
+            if !matches!(
+                command,
+                "helper_jsonrpc"
+                    | "helper_jsonrpc_notify"
+                    | "helper_jsonrpc_notification_batch_ack"
+                    | "helper_jsonrpc_notification_bridge_ready"
+                    | "read_clipboard_file_contents"
+                    | "take_dropped_file_contents"
+                    | "file_url_pasteboard_has_files"
+                    | "select_project_icon_file"
+                    | "show_native_menu"
+                    | "save_remote_text_export"
+            ) {
+                return Err("This command does not accept a remote session");
+            }
+            if scope.is_null() {
+                return Err("Invalid remote session");
+            }
+        }
+    }
+    if label != "main"
+        && matches!(
+            command,
+            "list_assistant_terminals"
+                | "create_assistant_terminal"
+                | "write_assistant_terminal"
+                | "clear_assistant_terminal"
+                | "resize_assistant_terminal"
+                | "delete_assistant_terminal"
+                | "close_assistant_terminals_for_worktree"
+                | "close_assistant_terminals_for_project"
+        )
+    {
+        return Err("Only the main view can use local terminals");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
-mod command_tests {
-    #[test]
-    fn remote_commands_require_explicit_access() {
-        for cmd in [
-            "future_command",
-            "helper_logs",
-            "list_remote_servers",
-            "enroll_remote_server",
-            "open_remote_server",
-            "remove_remote_server",
-            "update_remote_server",
-            "list_ssh_hosts",
-            "start_remote_host_setup",
-            "cancel_remote_host_setup",
-            "install_staged_desktop_update",
-            "restart_desktop",
-            "bind_main_events",
-            "get_image_file_data",
-        ] {
-            assert!(!super::allowed_command(cmd));
+mod tests {
+    use super::*;
+
+    fn register(state: &State, key: RemoteSessionId) {
+        let profile: Profile = serde_json::from_value(json!({
+            "id": key.id, "name": "test", "url": "https://localhost",
+        }))
+        .unwrap();
+        let connection = RemoteConnection {
+            home: SharedHomeDirectory::default(),
+            client: ClientOrigin::new(&profile.url, None).unwrap(),
+            profile,
+            cookie: None,
+            bridge: None,
+            failures: 0,
+            revoked: false,
+            store_change_pending: false,
+        };
+        state.sessions.lock().unwrap().active.insert(
+            key,
+            RegisteredSession {
+                connection: Arc::new(AsyncMutex::new(connection)),
+                opened: Instant::now(),
+                retired: watch::channel(()).0,
+                _tunnel: None,
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn re_enrollment_refreshes_only_the_matching_hosts_mounted_panes() {
+        let state = State::default();
+        let first = RemoteSessionId {
+            id: Uuid::new_v4(),
+            pane_id: Uuid::new_v4(),
+        };
+        let second = RemoteSessionId {
+            pane_id: Uuid::new_v4(),
+            ..first
+        };
+        let other = RemoteSessionId {
+            id: Uuid::new_v4(),
+            ..first
+        };
+        for key in [first, second, other] {
+            register(&state, key);
+            let session = state.bound(key).unwrap();
+            let mut connection = session.connection.lock().await;
+            connection.revoked = true;
+            connection.failures = 3;
         }
-        assert!(super::allowed_command("helper_jsonrpc"));
-        assert!(super::allowed_command("select_project_icon_file"));
-        assert!(super::allowed_command("prompt_save_file"));
-        assert!(super::allowed_command("complete_desktop_window_close"));
-        assert!(super::allowed_command("register_desktop_exit_handler"));
-        assert!(super::allowed_command("respond_to_desktop_exit"));
+        let profile = state
+            .bound(first)
+            .unwrap()
+            .connection
+            .lock()
+            .await
+            .profile
+            .clone();
+        let client = ClientOrigin::new(&profile.url, None).unwrap();
+        state.refresh_session_auth(&profile, &client).await;
+        for key in [first, second] {
+            let session = state.bound(key).unwrap();
+            let connection = session.connection.lock().await;
+            assert!(!connection.revoked);
+            assert_eq!(connection.failures, 0);
+        }
+        assert!(state.bound(other).unwrap().connection.lock().await.revoked);
+    }
+
+    #[tokio::test]
+    async fn closing_a_session_cancels_its_work_and_leaves_other_connections_live() {
+        let registry = State::default();
+        let first = RemoteSessionId {
+            id: Uuid::new_v4(),
+            pane_id: Uuid::new_v4(),
+        };
+        let same_host = RemoteSessionId {
+            pane_id: Uuid::new_v4(),
+            ..first
+        };
+        let same_pane = RemoteSessionId {
+            id: Uuid::new_v4(),
+            ..first
+        };
+        for key in [first, same_host, same_pane] {
+            register(&registry, key);
+        }
+        let session = registry.bound(first).unwrap();
+        session.connection.lock().await.cookie = Some("first-cookie".into());
+        let (started, running) = oneshot::channel();
+        let task = tokio::spawn(session.run(async move |_| {
+            started.send(()).unwrap();
+            std::future::pending::<Result<(), Error>>().await
+        }));
+        running.await.unwrap();
+        registry.sessions.lock().unwrap().active.remove(&first);
+        assert!(registry.bound(first).is_err());
+        assert!(task.await.unwrap().is_err());
+
+        register(&registry, first);
+        for key in [first, same_host, same_pane] {
+            let connection = registry.bound(key).unwrap().connection;
+            let connection = connection.lock().await;
+            assert_eq!(connection.profile.id, key.id);
+            assert!(connection.cookie.is_none());
+        }
+        let old_session = registry.bound(same_host).unwrap();
+        registry.reset_sessions().await;
+        assert!(registry.bound(same_host).is_err());
+        assert!(old_session.run(async |_| Ok(())).await.is_err());
+    }
+
+    #[test]
+    fn a_native_drop_is_consumed_once_and_only_by_a_session_open_at_the_time() {
+        let registry = State::default();
+        let first = RemoteSessionId {
+            id: Uuid::new_v4(),
+            pane_id: Uuid::new_v4(),
+        };
+        let second = RemoteSessionId {
+            pane_id: Uuid::new_v4(),
+            ..first
+        };
+        register(&registry, first);
+        register(&registry, second);
+        let path = std::path::PathBuf::from("/test/selected.png");
+        let opened = registry.sessions.lock().unwrap().active[&second].opened;
+        *registry.drops.lock().unwrap() = Some((opened, vec![path.clone()]));
+        assert_eq!(registry.take_drop(first).unwrap(), vec![path.clone()]);
+        assert!(registry.take_drop(second).is_err());
+
+        *registry.drops.lock().unwrap() = Some((opened - Duration::from_secs(1), vec![path]));
+        assert!(registry.take_drop(second).is_err());
+        registry.retire_sessions();
+        assert!(registry.drops.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn scoped_invokes_cannot_reach_local_terminals_or_fall_back_from_null() {
+        use tauri::ipc::InvokeBody;
+        let payload = InvokeBody::Json(json!({
+            "remoteSession": {"id": Uuid::new_v4(), "paneId": Uuid::new_v4()}
+        }));
+        let empty = InvokeBody::default();
+        for command in [
+            "helper_jsonrpc",
+            "helper_jsonrpc_notify",
+            "helper_jsonrpc_notification_bridge_ready",
+            "helper_jsonrpc_notification_batch_ack",
+        ] {
+            assert!(check_invoke_scope("main", command, &empty).is_ok());
+            assert!(check_invoke_scope("main", command, &payload).is_ok());
+            assert!(check_invoke_scope(
+                "main",
+                command,
+                &InvokeBody::Json(json!({"remoteSession": null})),
+            )
+            .is_err());
+        }
+
+        assert!(check_invoke_scope("main", "create_assistant_terminal", &empty).is_ok());
+        assert!(check_invoke_scope("main", "create_assistant_terminal", &payload).is_err());
+        assert!(check_invoke_scope("main", "paste_files_into_directory", &payload).is_err());
+        assert!(check_invoke_scope("changelog", "create_assistant_terminal", &empty).is_err());
     }
 
     #[test]

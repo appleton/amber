@@ -11,6 +11,7 @@
     disabled?: boolean;
     selectTitle?: string;
     compact?: boolean;
+    remote?: boolean;
     titleContent?: Snippet;
     right?: Snippet;
     class?: string;
@@ -23,14 +24,17 @@
     disabled = false,
     selectTitle,
     compact = false,
+    remote = false,
     titleContent,
     right,
     class: className = "",
   }: Props = $props();
 
   const sidebar = getAcpSidebarController();
-  let rowState = $derived(sidebar.rowState(session));
-  let agentIcon = $derived(sidebar.agentPickerIconAppearance(rowState.agentServer));
+  let rowState = $derived(remote ? undefined : sidebar.rowState(session));
+  let agentIcon = $derived(
+    sidebar.agentPickerIconAppearance(rowState?.agentServer ?? session.agentServer),
+  );
   let title = $derived(titleOverride || session.title || "Untitled Conversation");
 </script>
 
@@ -38,7 +42,7 @@
   <RegistryAgentIcon
     iconUrl={agentIcon.iconUrl}
     size={16}
-    class={["desktop-conversation-row-agent-icon", agentIcon.class || rowState.iconClass]
+    class={["desktop-conversation-row-agent-icon", agentIcon.class || rowState?.iconClass]
       .filter(Boolean)
       .join(" ")}
   />
@@ -47,7 +51,7 @@
       class={[
         "desktop-conversation-row-title",
         compact ? "desktop-conversation-row-title-compact" : "",
-        rowState.titleClass,
+        rowState?.titleClass,
       ]}
     >
       {#if titleContent}

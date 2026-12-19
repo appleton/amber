@@ -20,6 +20,10 @@
     type DesktopImageAttachmentEventDetail,
   } from "./desktopFilePromptChip";
 
+  import { getHostScope } from "../../hostScope";
+
+  const { hostId, events: hostEvents } = getHostScope();
+
   type PastedAttachment =
     | {
         id: string;
@@ -135,11 +139,13 @@
       if (!(event instanceof CustomEvent)) return;
       if (event.defaultPrevented) return;
       const detail = event.detail as DesktopImageAttachmentEventDetail;
+      if ((detail?.hostId ?? "local") !== hostId) return;
       addAttachment(imageAttachmentFromDetail(detail));
       event.preventDefault();
     };
 
     const handleVideoAttachment = (event: Event) => {
+      if (hostId !== "local") return;
       if (!enabled || event.defaultPrevented || !(event instanceof CustomEvent) || !get(editor))
         return;
       event.preventDefault();
@@ -155,6 +161,7 @@
       });
     };
 
+    const events = hostEvents ?? window;
     const handleClientFiles = (event: Event) => {
       if (!enabled || event.defaultPrevented || !(event instanceof CustomEvent) || !get(editor))
         return;
@@ -163,12 +170,12 @@
       event.preventDefault();
       void attachFiles(files);
     };
-    window.addEventListener("camber:desktop-client-files", handleClientFiles);
+    events.addEventListener("camber:desktop-client-files", handleClientFiles);
     window.addEventListener("paste", handlePaste, { capture: true });
     window.addEventListener(DESKTOP_IMAGE_ATTACHMENT_EVENT, handleImageAttachment);
     window.addEventListener(DESKTOP_VIDEO_ATTACHMENT_EVENT, handleVideoAttachment);
     return () => {
-      window.removeEventListener("camber:desktop-client-files", handleClientFiles);
+      events.removeEventListener("camber:desktop-client-files", handleClientFiles);
       window.removeEventListener("paste", handlePaste, { capture: true });
       window.removeEventListener(DESKTOP_IMAGE_ATTACHMENT_EVENT, handleImageAttachment);
       window.removeEventListener(DESKTOP_VIDEO_ATTACHMENT_EVENT, handleVideoAttachment);

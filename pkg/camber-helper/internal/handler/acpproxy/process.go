@@ -506,6 +506,9 @@ func (p *process) watchExit(serverName string, cmd *exec.Cmd, exited chan struct
 		slog.Info("acpproxy: subprocess exited", "server", serverName, "error", err)
 	} else {
 		slog.Info("acpproxy: subprocess exited", "server", serverName)
+		// Only onStop reports a nil error. Even a successful exit here was
+		// unexpected: stop clears p.cmd before markExited can claim it.
+		err = errors.New("agent exited unexpectedly")
 	}
 	if onExit != nil {
 		onExit(serverName, err)

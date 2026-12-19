@@ -1,8 +1,10 @@
 <script lang="ts">
   import { CopyToClipboard as SharedCopyToClipboard } from "@camber/components/assistant-ui";
   import { InfoMessageType } from "@camber/rpc";
-  import { appState, trackClick } from "../../hostAdapter";
-  import { rpc } from "../../hostRpc";
+  import { trackClick } from "../../hostAdapter";
+  import { getHostScope } from "../../hostScope";
+
+  const { appState, rpc } = getHostScope();
 
   interface Props {
     text: string;

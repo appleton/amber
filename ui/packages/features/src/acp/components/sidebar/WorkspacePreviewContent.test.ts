@@ -38,32 +38,55 @@ describe("WorkspacePreviewContent", () => {
     github.branchFor.mockReturnValue("");
   });
 
-  it("shows the worktree name, branch and diff stats", async () => {
-    helperapi.camberGitStatus.mockResolvedValue(gitStatus({ additions: 12, deletions: 3 }));
-
-    render(WorkspacePreviewContent, { props: { kind: "worktree", path, name: "sidebar" } });
-
-    expect(screen.getByText("sidebar")).toBeInTheDocument();
-    expect(screen.getByTitle(path)).toBeInTheDocument();
-    expect(await screen.findByText("aa/sidebar")).toBeInTheDocument();
-    expect(await screen.findByText("additions", { exact: false })).toBeInTheDocument();
-    expect(screen.getByText("deletions", { exact: false })).toBeInTheDocument();
-    expect(helperapi.camberGitStatus).toHaveBeenCalledWith({ path });
+  it("identifies the remote host without looking up its path on this Mac", () => {
+    const host = {
+      id: "remote",
+      name: "Build Mac",
+      online: true,
+      icon: "cloud" as const,
+      color: "#8844cc",
+    };
+    render(WorkspacePreviewContent, {
+      props: { path, name: "sidebar", host },
+    });
+    expect(screen.getByText("sidebar")).toBeVisible();
+    const hostRow = screen.getByText("Build Mac").parentElement!;
+    expect(hostRow.querySelector('[data-icon="cloud"]')).toHaveStyle("--host-color: #8844cc");
+    expect(screen.getByTitle(path)).toBeVisible();
+    expect(helperapi.camberGitStatus).not.toHaveBeenCalled();
+    expect(github.branchFor).not.toHaveBeenCalled();
   });
 
-  it("says there are no changes for a clean worktree", async () => {
+  it("labels detached HEAD without showing a stale branch", async () => {
+    helperapi.camberGitStatus.mockResolvedValue(gitStatus({ detached: true }));
+    render(WorkspacePreviewContent, { props: { path, name: "sidebar" } });
+    expect(await screen.findByText("(detached)")).toBeVisible();
+    expect(screen.queryByText("aa/sidebar")).toBeNull();
+  });
+
+  it("marks an offline host next to its name in the project preview", () => {
+    const host = { id: "remote", name: "Build Mac", online: false };
+    render(WorkspacePreviewContent, { props: { path, name: "sidebar", host } });
+    expect(screen.getByText("Build Mac (offline)")).toBeVisible();
+    expect(screen.getByText("sidebar")).toBeVisible();
+    expect(helperapi.camberGitStatus).not.toHaveBeenCalled();
+  });
+
+  it("indicates when the project is clean", async () => {
     helperapi.camberGitStatus.mockResolvedValue(gitStatus());
 
-    render(WorkspacePreviewContent, { props: { kind: "worktree", path, name: "sidebar" } });
+    render(WorkspacePreviewContent, { props: { path, name: "sidebar" } });
 
-    expect(await screen.findByText("No changes")).toBeInTheDocument();
+    expect(await screen.findByText("aa/sidebar")).toBeVisible();
+    expect(screen.getByText("No changes")).toBeVisible();
+    expect(screen.queryByText(/additions|deletions/)).toBeNull();
   });
 
   it("falls back to the cached branch when git status fails", async () => {
     helperapi.camberGitStatus.mockRejectedValue(new Error("helper unavailable"));
     github.branchFor.mockReturnValue("aa/cached");
 
-    render(WorkspacePreviewContent, { props: { kind: "worktree", path, name: "sidebar" } });
+    render(WorkspacePreviewContent, { props: { path, name: "sidebar" } });
 
     expect(screen.getByText("aa/cached")).toBeInTheDocument();
     expect(screen.queryByText("No changes")).not.toBeInTheDocument();
@@ -73,11 +96,12 @@ describe("WorkspacePreviewContent", () => {
     helperapi.camberGitStatus.mockResolvedValue(gitStatus({ branch: "main", additions: 4 }));
 
     render(WorkspacePreviewContent, {
-      props: { kind: "project", path: "/repo", name: "camber" },
+      props: { path: "/repo", name: "camber" },
     });
 
     expect(screen.getByText("camber")).toBeInTheDocument();
     expect(await screen.findByText("main")).toBeInTheDocument();
+    expect(screen.getByText("camber").parentElement).toHaveTextContent("4 additions");
     expect(screen.getByTitle("/repo")).toBeInTheDocument();
     expect(helperapi.camberGitStatus).toHaveBeenCalledWith({ path: "/repo" });
   });

@@ -42,6 +42,16 @@ class Peer(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(json.dumps(value).encode())
 
+    def upgrade(self):
+        assert "Cookie" not in self.headers and "Origin" not in self.headers
+        key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        self.protocol_version = "HTTP/1.1"
+        self.send_response_only(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
+        self.end_headers()
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/api/enroll" and body == {"code":"fixture","deviceName":"Desktop"}:
@@ -60,14 +70,7 @@ class Peer(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/api/ws?"):
             assert self.path == "/api/ws?ticket=fake%2Fticket&conversationProtocol=2"
-            assert "Cookie" not in self.headers and "Origin" not in self.headers
-            key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-            self.protocol_version = "HTTP/1.1"
-            self.send_response_only(101)
-            self.send_header("Upgrade", "websocket")
-            self.send_header("Connection", "Upgrade")
-            self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
-            self.end_headers()
+            self.upgrade()
             msg = b'{"jsonrpc":"2.0","method":"fixture/connected"}'
             self.wfile.write(struct.pack("BB", 129, len(msg)) + msg)
             for method in ("camber/workspaceFiles/read", "camber/workspaceFiles/exists"):
@@ -81,6 +84,11 @@ class Peer(BaseHTTPRequestHandler):
                 header = struct.pack("!BBQ", 129, 127, len(payload)) if len(payload) >= 126 else struct.pack("BB", 129, len(payload))
                 self.wfile.write(header)
                 self.wfile.write(payload)
+        elif self.path == "/api/workspace-git?ticket=fake%2Fticket":
+            assert self.headers.get("X-Amber-Stream") == "fixture-stream"
+            self.upgrade()
+            self.wfile.write(b"\x82\x03git")
+            self.close_connection = True
         elif self.headers.get("Cookie") != "camber_remote_session=fake":
             self.send_error(401)
         elif self.path == "/api/ws-ticket":

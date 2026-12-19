@@ -1,7 +1,7 @@
 //! Keep the path returned by the Mac save panel inside this command. Only a
 //! basename hint can come from the helper and the viewer chooses the actual destination.
 use serde::Deserialize;
-use tauri::WebviewWindow;
+use tauri::Webview;
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Deserialize)]
@@ -20,14 +20,15 @@ struct Filter {
 
 #[tauri::command]
 pub async fn save_remote_text_export(
-    window: WebviewWindow,
+    window: Webview,
     options: Options,
+    remote_session: super::RemoteSessionId,
 ) -> Result<Option<String>, String> {
-    super::bound(&window)?;
+    super::require_session(&window, remote_session)?;
     if crate::bundle_guard::bundle_replaced() {
         return Err("Restart Amber to open the save panel".into());
     }
-    let mut dialog = window.dialog().file().set_parent(&window);
+    let mut dialog = window.dialog().file().set_parent(&window.window());
     if let Some(title) = options.title {
         dialog = dialog.set_title(title)
     }

@@ -97,6 +97,20 @@ func TestFilesCRUD(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestWriteRejectsStaleEditorContents(t *testing.T) {
+	f := newFixture(t)
+	f.ok("create", f.path("notes.md"))
+	p := map[string]string{
+		"root": f.root, "path": "notes.md", "content": "first edit",
+		"expectedSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+	}
+	f.ok("write", p)
+	p["content"] = "stale edit"
+	_, err := f.rpc("write", p)
+	require.ErrorContains(t, err, "changed on disk")
+	assert.Equal(t, "first edit", f.ok("read", f.path("notes.md")).(m.WorkspaceReadOutput).Content)
+}
+
 func TestWriteExistingText(t *testing.T) {
 	f := newFixture(t)
 	path := filepath.Join(f.root, "script")

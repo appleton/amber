@@ -1,7 +1,8 @@
 # Remote helper desktop contract
 
-Bind a window and its credential store to one HTTPS origin. The default origin is
-`https://<machine>.<tailnet>.ts.net:8737`. Tests use
+The desktop uses one window for conversations across local and enrolled remote
+helpers. Bind each enrolled connection and its credentials to one HTTPS origin.
+The default origin is `https://<machine>.<tailnet>.ts.net:8737`. Tests use
 `https://127.0.0.1:<port>` and explicitly trust the server profile's private
 CA. Verify the certificate chain and hostname on every connection. A native
 transport may omit Origin. Browser Origin must match the server. Keep the cookie
@@ -70,4 +71,39 @@ Authenticated paired v2 sockets expose `camber/workspaceFiles/{list,exists,read,
 
 A remote terminal’s create request accepts a cwd and optional worktreePath. Attach takes terminal IDs and exclusive byte cursors. It returns retained data, an absolute end offset and a truncation flag. Disconnect releases subscriptions and leaves the PTY running until it exits, is deleted, or the daemon stops.
 
-For daemon Claude and Codex sign-in, an `authenticationRequired` snapshot can advertise the terminal method `camber-claude-account` or `camber-codex-device`. The initiating window calls `camber/remoteTerminal/createLogin` with `agentServer`, `cwd` and optional worktree and terminal dimensions, and receives the ordinary `{tab}` result. The daemon resolves the CLI and credential environment from the initialized agent. Display `didWrite` output, open its HTTP(S) link on the viewer, and send pasted input with `write`. A fresh `agent/refreshConfig` verifies completion. Display `error.message` for login guidance when `error.data.serverLogin` is true. Login PTYs are private to their creating socket and close on disconnect.
+For daemon Claude and Codex sign-in, an `authenticationRequired` snapshot can advertise the terminal method `camber-claude-account` or `camber-codex-device`. The desktop calls the owning helper’s `camber/remoteTerminal/createLogin` with `agentServer`, `cwd` and optional worktree and terminal dimensions, and receives the ordinary `{tab}` result. The daemon resolves the CLI and credential environment from the initialized agent. Display `didWrite` output, open its HTTP(S) link on the viewer, and send pasted input with `write`. A fresh `agent/refreshConfig` verifies completion. Display `error.message` for login guidance when `error.data.serverLogin` is true. Login PTYs are private to their creating socket and close on disconnect.
+
+## Project transfers
+
+The desktop automatically polls each enrolled helper on startup, on window
+focus, and at regular intervals. The Hosts view uses the catalog’s online state.
+A failed poll marks the host offline and preserves its last successful listing.
+`camber/acpNav/list` returns a stable `workspaceId` for each checkout and a
+`projectId` shared by that project's checkouts. Treat each absolute path as
+belonging to the helper that supplied it. Helpers predating these identifiers
+can still supply a navigation listing.
+
+The inline project and host pickers set the target for the first prompt.
+If the destination already has the selected checkout, route the conversation
+directly to its owning helper. When transferring a project, always export the
+committed HEAD of its main checkout. Use the main checkout’s workspace ID even
+when the source conversation was started in a linked worktree.
+
+The desktop allocates one UUID per transfer and keeps it across retries. Both helpers must support the following `camber/acpNav/` methods.
+
+1. Call `prepareGitSource` on the source with `requestId`, `workspaceId` and optionally the previewed `expectedCommit`. The response identifies the project, display name and exact commit to fetch.
+2. Call `prepareGitDestination` with the same `requestId`, destination `projectId`, `projectName` and `commit`. Use the linked destination project ID when the user has linked independent clones.
+3. Each preparation returns a short-lived, single-use `streamToken` and a `localPort`. The native desktop connects to `/api/workspace-git` with the token in the `X-Amber-Stream` header. For the local helper it uses IPv4 loopback and the returned port. For an enrolled helper it uses the profile’s TLS origin and a fresh authenticated WebSocket ticket, including when the connection runs through an SSH tunnel.
+4. Relay binary messages in both directions with backpressure. An empty binary message ends the sender’s Git data. Each helper sends its own final text message containing either `result` or `error`. The desktop consumes these locally and returns the destination worktree path after both helpers succeed.
+5. On interruption, prepare new streams using the original request ID. A completed import returns its existing worktree. Git negotiates against the objects available at the destination.
+
+For Tailscale profiles created over SSH, Amber tries the saved SSH target for the
+Git WebSocket only. The remote command uses `nc` or Python 3 to reach the
+helper on its own Tailscale address. The desktop still verifies the paired TLS
+origin before sending the ticket or stream token. If SSH or TLS setup fails or
+takes longer than five seconds, Amber uses the normal Tailscale route. Once
+the WebSocket upgrade starts, the ticket may already be spent, so switching
+routes requires a fresh transfer attempt. Chat and preparation RPCs keep
+using the configured connection throughout.
+
+Older desktop clients can still use the bundle RPCs with helpers that support them.

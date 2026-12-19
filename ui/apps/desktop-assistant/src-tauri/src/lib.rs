@@ -59,16 +59,10 @@ pub fn run() {
             .plugin(window_state::plugin())
             .menu(settings::build_menu)
             .on_menu_event(|app, event| {
-                let emit_command = |event| {
-                    let target = app
-                        .webview_windows()
-                        .into_values()
-                        .find(|w| w.is_focused().unwrap_or(false) && remote::is_remote(w.label()));
-                    let label = target.as_ref().map(|w| w.label()).unwrap_or("main");
-                    app.emit_to(tauri::EventTarget::webview_window(label), event, ())
-                };
+                let emit_command =
+                    |event| app.emit_to(tauri::EventTarget::webview_window("main"), event, ());
                 if event.id() == remote::MENU_ID {
-                    if let Some(main) = app.get_webview_window("main") {
+                    if let Some(main) = app.get_window("main") {
                         let _ = main.unminimize();
                         let _ = main.set_focus();
                         let _ = app.emit_to("main", remote::OPEN_HOSTS_EVENT, ());
@@ -172,18 +166,19 @@ pub fn run() {
         .manage(main_events::MainEvents::default())
         .manage(remote::State::default())
         .manage(remote::ssh_setup::SetupState::default())
+        .manage(remote::git_transfer::ActiveTransfers::default())
         .manage(helper::HelperState::default())
         .manage(control::ControlState::default())
         .manage(terminal::TerminalState::default())
         .manage(updater::DesktopUpdaterState::default())
         .manage(window_corners::WindowCornerState::default())
         .invoke_handler(|invoke| {
-            if remote::is_remote(invoke.message.webview_ref().label())
-                && !remote::allowed_command(invoke.message.command())
-            {
-                invoke
-                    .resolver
-                    .reject("This operation requires a local window");
+            if let Err(error) = remote::check_invoke_scope(
+                invoke.message.webview_ref().label(),
+                invoke.message.command(),
+                invoke.message.payload(),
+            ) {
+                invoke.resolver.reject(error);
                 return true;
             }
             let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
@@ -197,10 +192,14 @@ pub fn run() {
                 remote::ssh_setup::list_ssh_hosts,
                 remote::ssh_setup::start_remote_host_setup,
                 remote::ssh_setup::cancel_remote_host_setup,
-                remote::open_remote_server,
+                remote::ssh_setup::run_remote_host_setup_fix,
+                remote::open_remote_session,
+                remote::close_remote_session,
+                remote::project::project_host_call,
+                remote::git_transfer::transfer_git_workspace,
+                remote::git_transfer::cancel_git_workspace_transfer,
                 remote::remove_remote_server,
                 remote::update_remote_server,
-                remote::remote_home_directory,
                 desktop_notification::cancel_clickable_notification,
                 desktop_notification::send_clickable_notification,
                 helper::helper_jsonrpc,
@@ -295,7 +294,8 @@ pub fn run() {
             app.handle()
                 .plugin(tauri_plugin_updater::Builder::new().build())?;
 
-            navigation::create_main_window(app)?;
+            let main = navigation::create_main_window(app)?;
+            app.state::<remote::State>().watch_drops(&main);
             startup_timing::mark("native.windowCreated");
             settings::warm_boot_caches(app.handle());
             settings::sync_theme_menu_items_from_settings(app.handle());
@@ -319,6 +319,13 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app_exit::install_quit_handler(app_handle);
             settings::apply_app_icon_variant_from_settings(app_handle);
+        }
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Destroyed,
+            ..
+        } if label == "main" => {
+            app_handle.state::<remote::State>().retire_sessions();
         }
         tauri::RunEvent::ExitRequested { code, api, .. } => {
             app_exit::on_exit_requested(app_handle, code, api);
@@ -346,7 +353,7 @@ pub fn run() {
             }
 
             if !forwarded_urls.is_empty() {
-                if let Some(window) = app_handle.get_webview_window("main") {
+                if let Some(window) = app_handle.get_window("main") {
                     let _ = window.unminimize();
                     let _ = window.set_focus();
                 }

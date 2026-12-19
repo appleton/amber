@@ -39,6 +39,7 @@ import (
 
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/remoteaccess/webui"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/workspacefiles"
+	"github.com/appleton/camber/pkg/camber-helper/internal/workspacegit"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
@@ -523,6 +524,7 @@ func (s *Server) routes(staticDir, devServerURL string) http.Handler {
 	mux.HandleFunc("GET /api/me", sameOriginGET(s.handleMe))
 	mux.HandleFunc("GET /api/ws-ticket", sameOriginGET(s.handleWSTicket))
 	mux.HandleFunc("GET /api/ws", s.handleWS)
+	mux.HandleFunc("GET "+workspacegit.Path, s.handleWorkspaceGit)
 	mux.HandleFunc("GET /api/file", sameOriginGET(s.handleFile))
 	mux.HandleFunc("GET /ca.crt", s.handleCACert)
 	static := staticHandler(staticDir)

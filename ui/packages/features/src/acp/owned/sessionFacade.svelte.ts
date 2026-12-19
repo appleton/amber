@@ -7,8 +7,11 @@ import type {
   ConversationUpdateQueueDispatchPolicy,
 } from "@camber/helperapi/schemas";
 import { failure, loading, success, waiting } from "@camber/lib/async-state";
+import { isEqual } from "lodash";
 import { SvelteMap } from "svelte/reactivity";
+import { get } from "svelte/store";
 import { handoffSnapshotEvent } from "../codexNotice";
+import { RejectedFirstPrompt } from "../components/hosts/firstPromptRouter";
 import { ACPError, normalizeACPError } from "../errors";
 import {
   applyDefaultConfigOptions,
@@ -43,6 +46,7 @@ import {
   ACP_SESSION_TURN_COMPLETED_EVENT,
   ACP_SESSION_TURN_EVENT,
 } from "../features/session/types";
+import type { HostScope } from "../hostScope";
 import type { UserMessage } from "../types";
 import { ACP_CHAT_WORKSPACE_PATH } from "../workspaceScope";
 import type { OwnedDebug } from "./debug";
@@ -60,7 +64,7 @@ export class OwnedAgentExitError extends ACPError {
   }
 }
 
-export interface SessionServices {
+export interface SessionServices extends Pick<HostScope, "api" | "appState"> {
   draftTitleReset?(
     conversationId: string,
   ): { sessionId: string; expectedTitle: string } | undefined;
@@ -215,6 +219,7 @@ export class OwnedChatSession implements PublicSession {
           },
         };
       },
+      services.appState,
     );
   }
 
@@ -330,7 +335,7 @@ export class OwnedChatSession implements PublicSession {
       cwd: this.cwd,
       workspacePath: this.isChat
         ? ACP_CHAT_WORKSPACE_PATH
-        : draftScope(this.cwd, this.isChat).workspace,
+        : draftScope(get(this.services.appState), this.cwd, this.isChat).workspace,
     };
     const emit = (name: string, extra = {}) =>
       this.services.emitter.dispatchEvent(
@@ -413,7 +418,7 @@ export class OwnedChatSession implements PublicSession {
         params.expectedDraftAgentServer = this.expectedAgent;
       else {
         params.cwd = this.draftCwd;
-        Object.assign(params, draftScope(this.cwd, this.isChat));
+        Object.assign(params, draftScope(get(this.services.appState), this.cwd, this.isChat));
       }
     }
     const reply = await this.services.port.methods.open(params).catch(async (error) => {
@@ -762,18 +767,22 @@ export class OwnedChatSession implements PublicSession {
     newSessionMeta?: Record<string, unknown>,
     cwd = "",
     content = textPromptContent(text),
+    routed?: Parameters<PublicSession["send"]>[5],
   ): Promise<string | null> {
     if (this.closed || this.localDebug || this.model.readOnly || this.stream.error) return null;
     const draft = !this.sessionId;
     const displayContent = withoutHostContextBlocks(content);
     const failed = this.promptError;
-    const merging = this.mergeFailedPrompt && failed && !this.model.interrupted && !this.uncertain;
+    const merging =
+      !routed && this.mergeFailedPrompt && failed && !this.model.interrupted && !this.uncertain;
     this.mergeFailedPrompt = false;
     if (merging) {
       text = failed.prompt ? failed.prompt + "\n\n" + text : text;
       content = [...(failed.content ?? []), ...content];
     }
-    const cmd = this.command();
+    const cmd = routed
+      ? { conversationId: this.conversationId, commandId: routed.commandId }
+      : this.command();
     this.echoes = [
       ...(merging ? this.echoes : []),
       { eventKind: "user_message", messageId: cmd.commandId, content: displayContent },
@@ -787,8 +796,25 @@ export class OwnedChatSession implements PublicSession {
       this.model.promptSuggestion = null;
       try {
         await this.writable();
+        // A disconnected pane may have closed after admission but before its acknowledgement.
+        const prior =
+          routed &&
+          this.model.events.find(
+            (event): event is UserMessage =>
+              event.eventKind === "user_message" && event.messageId === cmd.commandId,
+          );
+        if (prior) {
+          this.echoes = this.echoes.filter((echo) => echo.messageId !== cmd.commandId);
+          if (!isEqual(withoutHostContextBlocks(prior.content), displayContent)) {
+            throw new Error(
+              "The original prompt was accepted. Open the destination conversation to send your edits.",
+            );
+          }
+          return this.conversationId;
+        }
         const first = draft
           ? await firstPrompt(
+              this.services,
               this.services.agents,
               this.services.isClaudeAgent,
               this,
@@ -800,6 +826,7 @@ export class OwnedChatSession implements PublicSession {
           this.services.port,
           this.conversationId,
           first.content,
+          this.services.appState,
         );
         const args = {
           ...cmd,
@@ -821,14 +848,19 @@ export class OwnedChatSession implements PublicSession {
                 },
               }
             : {}),
+          ...(routed && { draftConfig: routed.draftConfig }),
         };
         this.setup = false;
         submitted = true;
-        await this.sendPrepared(args, first.content, true);
+        await this.sendPrepared(args, first.content, !routed);
         this.failedDraft = null;
         this.mergeFailedPrompt = !!this.model.promptError && !this.model.interrupted;
-        return draft ? this.sessionId : null;
+        return routed ? this.conversationId : draft ? this.sessionId : null;
       } catch (error) {
+        if (routed && ownedErrorReason(error) === "AGENT_REJECTED") {
+          this.echoes = this.echoes.filter((echo) => echo.messageId !== cmd.commandId);
+          throw new RejectedFirstPrompt(cmd.commandId, normalizeACPError(error).message);
+        }
         if (isAuthRequiredError(normalizeACPError(error))) {
           this.services.agents.markAuthRequired(this.agentServer);
           this.model.promptError = null;
@@ -858,7 +890,12 @@ export class OwnedChatSession implements PublicSession {
       settle,
       args.uploadHandle
         ? async () => {
-            const upload = await prepareContent(this.services.port, this.conversationId, content);
+            const upload = await prepareContent(
+              this.services.port,
+              this.conversationId,
+              content,
+              this.services.appState,
+            );
             const commandId = crypto.randomUUID();
             this.echoes = this.echoes.map((echo) =>
               echo.messageId === args.commandId ? { ...echo, messageId: commandId } : echo,
@@ -962,7 +999,12 @@ export class OwnedChatSession implements PublicSession {
     try {
       await this.writable();
       const cmd = this.command();
-      const payload = await prepareContent(this.services.port, this.conversationId, p.content);
+      const payload = await prepareContent(
+        this.services.port,
+        this.conversationId,
+        p.content,
+        this.services.appState,
+      );
       const params = {
         ...cmd,
         ...payload,

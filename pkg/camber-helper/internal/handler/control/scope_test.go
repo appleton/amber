@@ -334,7 +334,7 @@ func TestSpawnUnderParentUsesExplicitProject(t *testing.T) {
 	assert.Equal(t, "parent", conversation["parentId"])
 
 	err = dispatchErr(s, "chat.spawn", Args{ParentID: "parent", ProjectPath: t.TempDir(), Text: "task"})
-	require.ErrorContains(t, err, "not a registered project or worktree", "the project is still checked")
+	require.ErrorContains(t, err, "not a registered project or workspace", "the project is still checked")
 }
 
 // relabelSchema has a mode value that is safe ("Auto") until the model

@@ -108,43 +108,119 @@ pub fn update(
 
 #[cfg(target_os = "macos")]
 mod credential {
-    use super::Profile;
+    use super::{AppHandle, Profile};
+    use security_framework::item::{ItemClass, ItemSearchOptions, SearchResult};
+    use security_framework::os::macos::keychain::SecKeychain;
     use security_framework::passwords::*;
+    use std::sync::Mutex;
+
     const SERVICE: &str = "io.github.appleton.camber.remote-device";
+    const UNAVAILABLE: &str = "Device credential unavailable in Keychain";
+    // Legacy login keychain interaction is process-wide. Serialize Amber's
+    // Keychain operations while a catalog query temporarily disables it.
+    static KEYCHAIN_ACCESS: Mutex<()> = Mutex::new(());
+
     fn account(p: &Profile) -> String {
         format!("{}@{}", p.id, p.url)
     }
-    pub fn save(p: &Profile, token: &str) -> Result<(), String> {
+    #[cfg(not(debug_assertions))]
+    pub fn save(_: &AppHandle, p: &Profile, token: &str) -> Result<(), String> {
+        let _access = KEYCHAIN_ACCESS.lock().map_err(|_| UNAVAILABLE)?;
         set_generic_password(SERVICE, &account(p), token.as_bytes())
             .map_err(|_| "Cannot save device credential in Keychain".into())
     }
-    pub fn get(p: &Profile) -> Result<String, String> {
-        let bytes = get_generic_password(SERVICE, &account(p))
-            .map_err(|_| "Device credential unavailable in Keychain")?;
+    pub fn get(_: &AppHandle, p: &Profile) -> Result<String, String> {
+        let _access = KEYCHAIN_ACCESS.lock().map_err(|_| UNAVAILABLE)?;
+        let bytes = get_generic_password(SERVICE, &account(p)).map_err(|e| match e.code() {
+            -25300 => "Saved credential missing. Pair this Mac with the host again.",
+            -128 => "Keychain access was cancelled.",
+            _ => UNAVAILABLE,
+        })?;
         String::from_utf8(bytes).map_err(|_| "Invalid device credential".into())
     }
-    pub fn remove(p: &Profile) -> Result<(), String> {
+    pub fn get_noninteractive(_: &AppHandle, p: &Profile) -> Result<String, String> {
+        // Catalogs refresh concurrently. Wait for another host's lookup before
+        // inspecting this credential; lock contention says nothing about access.
+        let _access = KEYCHAIN_ACCESS.lock().map_err(|_| UNAVAILABLE)?;
+        let _legacy_no_ui = if SecKeychain::user_interaction_allowed().map_err(|_| UNAVAILABLE)? {
+            Some(SecKeychain::disable_user_interaction().map_err(|_| UNAVAILABLE)?)
+        } else {
+            None
+        };
+        let results = ItemSearchOptions::new()
+            .class(ItemClass::generic_password())
+            .service(SERVICE)
+            .account(&account(p))
+            .limit(1)
+            .load_data(true)
+            .skip_authenticated_items(true)
+            .search()
+            .map_err(|_| UNAVAILABLE)?;
+        credential_from_search(results)
+    }
+
+    fn credential_from_search(mut results: Vec<SearchResult>) -> Result<String, String> {
+        if results.len() == 1 {
+            if let Some(SearchResult::Data(bytes)) = results.pop() {
+                return String::from_utf8(bytes).map_err(|_| "Invalid device credential".into());
+            }
+        }
+        Err(UNAVAILABLE.into())
+    }
+
+    #[cfg(not(debug_assertions))]
+    pub fn remove(_: &AppHandle, p: &Profile) -> Result<(), String> {
+        let _access = KEYCHAIN_ACCESS.lock().map_err(|_| UNAVAILABLE)?;
         match delete_generic_password(SERVICE, &account(p)) {
             Ok(()) => Ok(()),
             Err(e) if e.code() == -25300 => Ok(()),
             Err(_) => Err("Cannot remove device credential from Keychain".into()),
         }
     }
+
+    #[cfg(test)]
+    #[test]
+    fn catalog_credential_requires_one_valid_data_result() {
+        use SearchResult::Data;
+
+        assert_eq!(
+            credential_from_search(vec![Data(b"test".to_vec())]).unwrap(),
+            "test"
+        );
+        assert_eq!(credential_from_search(vec![]).unwrap_err(), UNAVAILABLE);
+        assert_eq!(
+            credential_from_search(vec![Data(vec![1]), Data(vec![2])]).unwrap_err(),
+            UNAVAILABLE,
+        );
+        assert_eq!(
+            credential_from_search(vec![Data(vec![0xff])]).unwrap_err(),
+            "Invalid device credential",
+        );
+    }
 }
 #[cfg(not(target_os = "macos"))]
 mod credential {
-    use super::Profile;
-    pub fn save(_: &Profile, _: &str) -> Result<(), String> {
+    use super::{AppHandle, Profile};
+    pub fn save(_: &AppHandle, _: &Profile, _: &str) -> Result<(), String> {
         Err("Requires macOS Keychain".into())
     }
-    pub fn get(_: &Profile) -> Result<String, String> {
+    pub fn get(_: &AppHandle, _: &Profile) -> Result<String, String> {
         Err("Requires macOS Keychain".into())
     }
-    pub fn remove(_: &Profile) -> Result<(), String> {
+    pub fn get_noninteractive(app: &AppHandle, p: &Profile) -> Result<String, String> {
+        get(app, p)
+    }
+    pub fn remove(_: &AppHandle, _: &Profile) -> Result<(), String> {
         Err("Requires macOS Keychain".into())
     }
 }
-pub use credential::{get, remove, save};
+#[cfg(all(debug_assertions, target_os = "macos"))]
+#[path = "dev_credentials.rs"]
+mod dev_credentials;
+#[cfg(not(all(debug_assertions, target_os = "macos")))]
+pub use credential::{get, get_noninteractive, remove, save};
+#[cfg(all(debug_assertions, target_os = "macos"))]
+pub use dev_credentials::{get, get_noninteractive, remove, save};
 
 #[cfg(test)]
 mod tests {

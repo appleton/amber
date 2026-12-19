@@ -20,6 +20,20 @@ function startedChannel(): Channel<RemoteHostSetupEvent> {
 describe("desktop SSH setup API", () => {
   beforeEach(() => vi.resetAllMocks());
 
+  it("runs only by setup ID and step and streams output to the calling wizard", async () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    const receive = vi.fn();
+    await setup.runFix!("first", "prerequisites", receive);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("run_remote_host_setup_fix", {
+      setupId: "first",
+      step: "prerequisites",
+      onOutput: expect.any(Channel),
+    });
+    const { onOutput } = vi.mocked(invoke).mock.calls[0][1] as { onOutput: Channel<string> };
+    onOutput.onmessage("Installing…");
+    expect(receive).toHaveBeenCalledWith("Installing…");
+  });
+
   it("starts setup with a progress channel and fans events out to subscribers", async () => {
     vi.mocked(invoke).mockResolvedValue("setup-id");
     const receive = vi.fn();
@@ -40,5 +54,217 @@ describe("desktop SSH setup API", () => {
     unsubscribe();
     startedChannel().onmessage(event);
     expect(receive).toHaveBeenCalledOnce();
+  });
+});
+
+const workspaces = tauriRemoteHostsApi.workspaces!;
+
+it("reads the remote composer catalog through the narrow native operation", async () => {
+  vi.resetAllMocks();
+  const catalog = {
+    agents: [
+      { id: "codex", name: "Codex", authenticated: false },
+      { id: "custom", name: "custom" },
+    ],
+    defaultAgentServer: "codex",
+  };
+  vi.mocked(invoke).mockResolvedValueOnce(catalog);
+  await expect(workspaces.listAgents("remote")).resolves.toEqual(catalog);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("project_host_call", {
+    hostId: "remote",
+    method: "camber/acpNav/listAgents",
+    params: {},
+  });
+});
+
+it("verifies only the selected agent and preserves the narrow native failure", async () => {
+  vi.resetAllMocks();
+  const failure = {
+    message:
+      "The selected agent needs you to sign in. Open Manage agents on the destination host and try again.",
+    data: { reason: "authenticationRequired" },
+  };
+  vi.mocked(invoke).mockRejectedValueOnce(failure);
+  await expect(workspaces.verifyAgent("remote", "codex")).rejects.toEqual(failure);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("project_host_call", {
+    hostId: "remote",
+    method: "camber/acpNav/verifyAgent",
+    params: { agentServer: "codex" },
+  });
+});
+
+const checkout = { path: "/src", projectId: "project", workspaceId: "checkout" };
+
+const requestId = "de7367fe-11b9-4307-baef-7a299f9d7823";
+
+describe("host project transfers", () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it("asks native Keychain for interactive access only when requested", async () => {
+    vi.mocked(invoke).mockResolvedValue({
+      projects: [],
+      conversations: [],
+      homeDirectory: "/home/build",
+    });
+    await expect(workspaces.list("host")).resolves.toMatchObject({ homeDirectory: "/home/build" });
+    await workspaces.list("host", { requestKeychainAccess: true });
+    const request = { hostId: "host", method: "camber/acpNav/list", params: {} };
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["project_host_call", request],
+      ["project_host_call", { ...request, requestKeychainAccess: true }],
+    ]);
+  });
+
+  it("reads the source checkout's Git revision", async () => {
+    const revision = { branch: "main", commit: "a".repeat(40) };
+    vi.mocked(invoke).mockResolvedValueOnce(revision);
+    await expect(workspaces.revision?.("remote", checkout.workspaceId)).resolves.toEqual(revision);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("project_host_call", {
+      hostId: "remote",
+      method: "camber/acpNav/workspaceRevision",
+      params: { workspaceId: checkout.workspaceId },
+    });
+  });
+
+  it.each([
+    ["local", "remote"],
+    ["remote", "local"],
+    ["remote", "another-remote"],
+  ])("asks the native host to fetch from %s onto %s", async (sourceHostId, destinationHostId) => {
+    const expectedCommit = "b".repeat(40);
+    const destinationProjectId = "linked-clone";
+    const result = { workspacePath: "/worktrees/imported" };
+    const onProgress = vi.fn();
+    vi.mocked(invoke)
+      .mockResolvedValueOnce({ projects: [checkout] })
+      .mockImplementationOnce(async (_name, args) => {
+        const { onProgress: channel } = args as { onProgress: Channel<unknown> };
+        channel.onmessage({ stage: "check", output: "Connecting to the destination helper…" });
+        channel.onmessage({ stage: "transfer", output: "Counting objects: 42" });
+        return result;
+      });
+    await expect(
+      workspaces.transfer(
+        {
+          sourceHostId,
+          destinationHostId,
+          destinationProjectId,
+          sourcePath: checkout.path,
+          expectedCommit,
+          requestId,
+        },
+        onProgress,
+      ),
+    ).resolves.toEqual(result);
+    expect(onProgress).toHaveBeenCalledTimes(2);
+    const { onProgress: channel } = vi.mocked(invoke).mock.calls[1][1] as {
+      onProgress: Channel<unknown>;
+    };
+    const event = { stage: "transfer", output: "Counting objects: 42" };
+    expect(onProgress).toHaveBeenLastCalledWith(event);
+    channel.onmessage(event);
+    expect(onProgress).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["project_host_call", { hostId: sourceHostId, method: "camber/acpNav/list", params: {} }],
+      [
+        "transfer_git_workspace",
+        {
+          onProgress: expect.any(Channel),
+          sourceHostId,
+          destinationHostId,
+          destinationProjectId,
+          sourceWorkspaceId: checkout.workspaceId,
+          expectedCommit,
+          requestId,
+        },
+      ],
+    ]);
+  });
+
+  it("returns immediately on cancellation while waiting for the source host", async () => {
+    const controller = new AbortController();
+    let respond!: (value: unknown) => void;
+    vi.mocked(invoke).mockReturnValueOnce(new Promise((resolve) => (respond = resolve)));
+    const transfer = workspaces.transfer(
+      { sourceHostId: "local", destinationHostId: "remote", sourcePath: checkout.path, requestId },
+      undefined,
+      controller.signal,
+    );
+    controller.abort();
+    await expect(transfer).rejects.toMatchObject({ name: "AbortError" });
+    respond({ projects: [checkout] });
+    await Promise.resolve();
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["early", "active"])(
+    "cancels a single %s native transfer after registration",
+    async (when) => {
+      const controller = new AbortController();
+      vi.mocked(invoke)
+        .mockResolvedValueOnce({ projects: [checkout] })
+        .mockImplementationOnce(async (_name, args) => {
+          const { onProgress } = args as { onProgress: Channel<unknown> };
+          if (when === "early") controller.abort();
+          expect(invoke).toHaveBeenCalledTimes(2);
+          onProgress.onmessage({ stage: "check", output: "Connecting…" });
+          if (when === "active") controller.abort();
+          onProgress.onmessage({ stage: "transfer", output: "Pending…" });
+          return null;
+        })
+        .mockResolvedValueOnce(undefined);
+      await expect(
+        workspaces.transfer(
+          {
+            sourceHostId: "local",
+            destinationHostId: "remote",
+            sourcePath: checkout.path,
+            requestId,
+          },
+          undefined,
+          controller.signal,
+        ),
+      ).rejects.toMatchObject({ name: "AbortError" });
+      expect(invoke).toHaveBeenCalledTimes(3);
+      expect(invoke).toHaveBeenLastCalledWith("cancel_git_workspace_transfer", { requestId });
+    },
+  );
+
+  it("sends the destination checkout to the native transfer and lists only folders for browsing", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({
+      entries: [
+        { path: "/src", relativePath: "src", kind: "directory" },
+        { path: "/file", kind: "file" },
+      ],
+    });
+    expect(await workspaces.listFolders!("remote", "/")).toEqual([{ path: "/src", name: "src" }]);
+    vi.mocked(invoke)
+      .mockResolvedValueOnce({ projects: [checkout] })
+      .mockResolvedValueOnce({ workspacePath: "/worktrees/new" });
+    await workspaces.transfer({
+      sourceHostId: "local",
+      destinationHostId: "remote",
+      checkoutPath: "/src/project",
+      sourcePath: checkout.path,
+      requestId,
+    });
+    expect(invoke).toHaveBeenLastCalledWith(
+      "transfer_git_workspace",
+      expect.objectContaining({ checkoutPath: "/src/project" }),
+    );
+  });
+
+  it("uses a selected workspace ID even if another checkout has since taken its path", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({ projects: [checkout] });
+    await expect(
+      workspaces.transfer({
+        sourceHostId: "remote",
+        destinationHostId: "local",
+        sourcePath: checkout.path,
+        sourceWorkspaceId: "previous-checkout",
+        requestId,
+      }),
+    ).rejects.toThrow("Refresh the project list");
+    expect(invoke).toHaveBeenCalledOnce();
   });
 });

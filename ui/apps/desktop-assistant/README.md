@@ -59,6 +59,14 @@ Tauri bundles as a resource. It records the selected release's helper and CLI
 archive hashes from GitHub or `CAMBER_RUNTIME_ARTIFACT_DIR`. Local helper builds
 write an empty asset list.
 
+When a debug build has no pinned helper release, **Set up over SSH** builds
+`amber-helper` and `amber` on the Mac from the desktop's current checkout,
+including uncommitted changes. Both targets use Go and support amd64 and arm64.
+Linux builds require `zig` on the Mac’s PATH for static cross-compilation.
+macOS builds use Clang.
+The first build can take several minutes. Setup compares SHA-256 checksums
+before uploading the binaries over SSH and verifies each file before replacing it.
+
 The desktop bundle uses the Amber macOS `icon.icns` in `src-tauri/icons`.
 Regenerate the platform assets with the [Amber icon exporter](../../../design/amber/README.md#build),
 then use the following files from `design/amber/exports`. The exporter grades

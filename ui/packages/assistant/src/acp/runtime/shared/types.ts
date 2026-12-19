@@ -4,6 +4,7 @@ import type {
   ACPProjectRepository,
   ACPSessionRepository,
   Notifier,
+  provideHostScope,
   setACPAgentRegistryContext,
   setACPAgentServersContext,
 } from "@camber/features/acp";
@@ -16,6 +17,7 @@ import type { Repositories } from "./Repositories.svelte";
 export type Target = "sidebar-only" | "chat-only" | "desktop";
 
 export interface RuntimeProps {
+  host?: ReturnType<typeof provideHostScope> & { store: import("../../../lib/store").AppStore };
   target: Target;
   rpcWebViewResponseHandler: WebViewRPCResponseSender;
   rpcHostRequestHandler: HostMessageSender;

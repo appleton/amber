@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ACPRegistryAgent } from "../agentRegistry";
 import { appState, type AppState, type AppStore } from "../hostAdapter";
 import type { AcpAgentRegistryRepository } from "./AgentRegistryRepository.svelte";
-import { ACPAgentUpdateRepository } from "./AgentUpdateRepository.svelte";
+import { ACPAgentUpdateRepository, remoteAgentSettingsCall } from "./AgentUpdateRepository.svelte";
 import type { ACPSessionRepository } from "./SessionRepository.svelte";
 
 vi.mock("@camber/helperapi", () => ({
@@ -16,6 +16,14 @@ vi.mock("../hostRpc", () => ({
     setACPAgentServers: vi.fn(async () => undefined),
   },
 }));
+
+const { remoteScope } = vi.hoisted(() => ({
+  remoteScope: { value: undefined as import("../hostScope").HostScope | undefined },
+}));
+vi.mock("../hostScope", async (original) => {
+  const actual = await original<typeof import("../hostScope")>();
+  return { ...actual, getHostScope: () => remoteScope.value ?? actual.getHostScope() };
+});
 
 type AppStateInput = Omit<Partial<AppState>, "environment" | "userSettings"> & {
   environment?: Partial<AppState["environment"]>;
@@ -129,6 +137,7 @@ describe("ACPAgentUpdateRepository", () => {
   });
 
   afterEach(() => {
+    remoteScope.value = undefined;
     vi.useRealTimers();
     vi.clearAllMocks();
   });
@@ -525,6 +534,77 @@ describe("ACPAgentUpdateRepository", () => {
     expect(sessionRepo.agents.restart).not.toHaveBeenCalled();
     expect(sessionRepo.agents.refreshCachedConfig).toHaveBeenCalledWith("poolside");
     expect(repo.hasUpdate("poolside")).toBe(false);
+  });
+
+  it("updates a remote registry agent by ID and reads back its host's configuration", async () => {
+    const { getHostScope } = await import("../hostScope");
+    const scope = getHostScope();
+    const current = camberConfig("1.0.4");
+    const updated = camberConfig("1.0.5");
+    const remoteStore = createAppStore({ userSettings: { acpAgentServers: current } });
+    const jsonrpc = vi.fn(async () => ({}));
+    const listAgentServers = vi.fn(async () => ({ agentServers: updated }));
+    remoteScope.value = {
+      ...scope,
+      hostId: "remote-test",
+      appState: remoteStore,
+      rpc: { ...scope.rpc, jsonrpc } as typeof scope.rpc,
+      api: { ...scope.api, camberAcpNavListAgentServers: listAgentServers },
+    };
+    const { repo, appStore, sessionRepo } = createRepo({});
+    await repo.update("poolside");
+
+    expect(jsonrpc).toHaveBeenCalledExactlyOnceWith("camber/app/updateAgentServer", {
+      agentServer: "poolside",
+    });
+    expect(listAgentServers).toHaveBeenCalledOnce();
+    expect(get(remoteStore).userSettings.acpAgentServers).toEqual(updated);
+    expect(get(appStore).userSettings.acpAgentServers).toEqual({});
+    expect(sessionRepo.agents.refreshCachedConfig).toHaveBeenCalledWith("poolside", "/", {
+      fresh: true,
+    });
+    expect(repo.hasUpdate("poolside")).toBe(false);
+  });
+
+  it.each([
+    "method not supported: camber/app/updateAgentServer",
+    new Error("method not supported: camber/app/updateAgentServer"),
+    { code: -32601, message: "Unknown RPC" },
+  ])("explains how to update an older remote helper for %s", async (error) => {
+    const { getHostScope } = await import("../hostScope");
+    const scope = getHostScope();
+    const current = camberConfig("1.0.4");
+    const remoteStore = createAppStore({ userSettings: { acpAgentServers: current } });
+    const jsonrpc = vi.fn().mockRejectedValue(error);
+    remoteScope.value = {
+      ...scope,
+      hostId: "remote-test",
+      appState: remoteStore,
+      rpc: { ...scope.rpc, jsonrpc } as typeof scope.rpc,
+    };
+    const { repo, sessionRepo } = createRepo({});
+
+    await expect(repo.update("poolside")).rejects.toThrow("Update Amber Helper on the remote host");
+    expect(repo.error).toContain("Update Amber Helper on the remote host");
+    expect(jsonrpc).toHaveBeenCalledOnce();
+    expect(get(remoteStore).userSettings.acpAgentServers).toEqual(current);
+    expect(sessionRepo.agents.refreshCachedConfig).not.toHaveBeenCalled();
+    expect(repo.busyAgentServer).toBeNull();
+  });
+
+  it("distinguishes unsupported custom agent settings from other remote errors", async () => {
+    const { getHostScope } = await import("../hostScope");
+    const scope = getHostScope();
+    const failure = new Error("Could not write agent configuration");
+    const jsonrpc = vi
+      .fn()
+      .mockRejectedValueOnce({ message: "method not supported: camber/app/saveCustomAgentServer" })
+      .mockRejectedValueOnce(failure);
+    const rpc = { ...scope.rpc, jsonrpc } as typeof scope.rpc;
+    await expect(remoteAgentSettingsCall(rpc, "saveCustomAgentServer", {})).rejects.toThrow(
+      "Update Amber Helper on the remote host",
+    );
+    await expect(remoteAgentSettingsCall(rpc, "saveCustomAgentServer", {})).rejects.toBe(failure);
   });
 
   it("preserves diagnostic messages from serialized helper errors", async () => {

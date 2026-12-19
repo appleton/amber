@@ -1,10 +1,12 @@
 import { createContext } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
 import { DEFAULT_AGENT_SERVER } from "../../agentServers";
 import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
 import { getACPConversationRepo } from "../../features/ConversationRepository.svelte";
 import { supportsSessionDelete } from "../../features/HistoryRepository.svelte";
 import type { ACPSession } from "../../features/Session.svelte";
 import { getACPSessionRepo } from "../../features/SessionRepository.svelte";
+import type { GitHubWorktreeStatus } from "../../github/githubStatus";
 import { currentACPHostState, isSplitACPHost } from "../../hostAdapter";
 import { rpc } from "../../hostRpc";
 import { agentServerIconUrl } from "../../localAgentIcon";
@@ -16,6 +18,7 @@ import {
   agentPickerIconProps,
   agentPickerIconUrl,
 } from "../chat/menus/config/agentConfig";
+import type { WorkspaceHost } from "../hosts/federatedProjects";
 import {
   ConversationPreviewCoordinator,
   type ConversationPreviewAnchorTarget,
@@ -47,6 +50,7 @@ export interface ConversationRowState {
 
 export interface SidebarConversationPreviewTarget extends ConversationPreviewAnchorTarget {
   kind: "conversation";
+  host?: WorkspaceHost;
   session: ACPConversationSummary;
   agentName: string;
   iconUrl?: string;
@@ -55,25 +59,23 @@ export interface SidebarConversationPreviewTarget extends ConversationPreviewAnc
   desktop: boolean;
 }
 
-/** Hover card for a project or worktree header: name, diff stats, branch and path. */
-export interface SidebarWorkspacePreviewTarget extends ConversationPreviewAnchorTarget {
-  kind: "project" | "worktree";
+export interface SidebarProjectPreviewTarget extends ConversationPreviewAnchorTarget {
+  kind: "project";
   path: string;
   name: string;
+  host?: WorkspaceHost;
   iconDataUrl?: string;
   desktop: boolean;
 }
 
-// Conversations, projects and worktrees share one coordinator, so moving the pointer
+// Conversations and projects share one coordinator, so moving the pointer
 // between rows retargets the open card instead of stacking two.
-export type SidebarPreviewTarget = SidebarConversationPreviewTarget | SidebarWorkspacePreviewTarget;
+export type SidebarPreviewTarget = SidebarConversationPreviewTarget | SidebarProjectPreviewTarget;
 
-// The sidebar row currently renaming inline (Finder-style). Worktrees are
-// projects in the nav model, but the kind is kept distinct so only the row the
-// menu was opened on enters edit mode.
 export type SidebarRenameTarget =
-  | { kind: "project" | "worktree"; path: string }
-  | { kind: "conversation"; id: string };
+  | { kind: "branch"; path: string; hostId?: string; branch: string }
+  | { kind: "project"; path: string; hostId?: string }
+  | { kind: "conversation"; id: string; hostId?: string };
 
 export interface OpenSessionOptions {
   // Open the session for inspection only: the read-only banner shows and
@@ -98,6 +100,20 @@ interface AcpSidebarControllerOptions {
 }
 
 export class AcpSidebarController {
+  readonly branchChanges = new SvelteMap<
+    string,
+    {
+      name: string;
+      path: string;
+      hostId?: string;
+      confirmedAgainst?: GitHubWorktreeStatus;
+    }
+  >();
+
+  branchChange(path: string, hostId?: string) {
+    return this.branchChanges.get(JSON.stringify([hostId, path]));
+  }
+
   private registry = getACPAgentRegistryRepo();
   private conversations = getACPConversationRepo();
   private repo = getACPSessionRepo();
@@ -109,6 +125,7 @@ export class AcpSidebarController {
   // whose history load resolves after the user has already switched elsewhere
   // cannot steal the active conversation back.
   private openSessionGeneration = 0;
+
   // Inline rename: the row matching renameTarget swaps its label for a
   // RenamableLabel input. The submit callback is captured at beginRename time
   // so row components stay ignorant of the mutation behind each kind.
@@ -186,12 +203,20 @@ export class AcpSidebarController {
     }
   }
 
-  isRenamingWorkspace(kind: "project" | "worktree", path: string): boolean {
-    return this.renameTarget?.kind === kind && this.renameTarget.path === path;
+  isRenamingProject(path: string, hostId?: string): boolean {
+    return (
+      this.renameTarget?.kind === "project" &&
+      this.renameTarget.path === path &&
+      this.renameTarget.hostId === hostId
+    );
   }
 
-  isRenamingConversation(conversationId: string): boolean {
-    return this.renameTarget?.kind === "conversation" && this.renameTarget.id === conversationId;
+  isRenamingConversation(conversationId: string, hostId?: string): boolean {
+    return (
+      this.renameTarget?.kind === "conversation" &&
+      this.renameTarget.id === conversationId &&
+      this.renameTarget.hostId === hostId
+    );
   }
 
   get isLoading(): boolean {

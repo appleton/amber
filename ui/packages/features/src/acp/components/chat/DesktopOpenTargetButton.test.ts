@@ -54,10 +54,10 @@ describe("DesktopOpenTargetButton", () => {
     it("opens the selected opener directly from the main button", async () => {
       const onOpen = vi.fn();
       render(DesktopOpenTargetButton, {
-        props: { openers, targetKind: "worktree", value: "vscode", onOpen },
+        props: { openers, targetKind: "workspace", value: "vscode", onOpen },
       });
 
-      await fireEvent.click(screen.getByRole("button", { name: "Open worktree in..." }));
+      await fireEvent.click(screen.getByRole("button", { name: "Open workspace in..." }));
 
       expect(onOpen).toHaveBeenCalledExactlyOnceWith(openers[1]);
     });

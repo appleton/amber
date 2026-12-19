@@ -13,12 +13,15 @@
   import type { ACPPendingPermissionRequest } from "../../features/Session.svelte";
   import { ACP_PERMISSION_SUGGESTED_RULES_META_KEY } from "../../permissionMeta";
   import { getToolCommand, getToolCommandLabel, getToolDescription } from "../shared/toolStatus";
-  import { appState } from "../../hostAdapter";
   import { getACPContext } from "../../features/SessionRepository.svelte";
   import ToolCallContentRenderer from "../shared/ToolCallContentRenderer.svelte";
   import { getKeybindingService, matchesChord, type Platform } from "../../../keybindings";
   import { supportsNativeMenus } from "../chat/desktopContextMenu";
   import { presentNativeMenu, type MenuSpecItem } from "../ui/menuSpec";
+  import { getHostScope } from "../../hostScope";
+
+  const host = getHostScope();
+  const { appState } = host;
 
   // Approve/Reject chords come from the shared keybindings registry so they're listed
   // in settings and (on desktop) user-configurable. This component owns the dispatch on
@@ -129,11 +132,15 @@
     const rect = alternativesTriggerButton.getBoundingClientRect();
     nativeAlternativesOpen = true;
     try {
-      const variant = await presentNativeMenu(alternativesMenuItems, {
-        x: rect.right,
-        y: rect.bottom + 4,
-        align: "end",
-      });
+      const variant = await presentNativeMenu(
+        alternativesMenuItems,
+        {
+          x: rect.right,
+          y: rect.bottom + 4,
+          align: "end",
+        },
+        { host },
+      );
       if (variant !== undefined) selectOption(optionId, overrideRulesForVariant(variant));
     } finally {
       nativeAlternativesOpen = false;

@@ -9,7 +9,7 @@
   import { agentName, selectedAgentServer } from "../config/agentConfig";
   import { DEFAULT_AGENT_SERVER } from "../../../../agentServers";
   import type { AcpSlashCommand } from "./commands";
-  import { AcpSlashCommand as LocalCommand } from "./commands";
+  import { AcpSlashCommand as LocalCommand, legacyDeleteWorktree } from "./commands";
   import {
     configIcon,
     configValueAppearance,
@@ -132,12 +132,12 @@
       ? conversationActions.worktreeFor(chatSession.conversationId)
       : null,
   );
-  // Amber's /archive and /delete-worktree where they apply. They own the name:
+  // Amber's /archive and /delete-workspace where they apply. They own the name:
   // a same-named agent command or config option would submit as the same text.
   const conversationCommandNames = $derived(
     new Set<string>([
       ...(canArchive ? [LocalCommand.archive] : []),
-      ...(conversationWorktree ? [LocalCommand.deleteWorktree] : []),
+      ...(conversationWorktree ? [LocalCommand.deleteWorkspace, legacyDeleteWorktree] : []),
     ]),
   );
   const shadowedCommandNames = $derived(
@@ -224,12 +224,12 @@
 
       {#if conversationWorktree}
         <Prompt.Menu.Popup.Item
-          title={LocalCommand.deleteWorktree}
-          subtitle={`Delete the ${conversationWorktree.name} worktree`}
+          title={LocalCommand.deleteWorkspace}
+          subtitle={`Delete the ${conversationWorktree.name} workspace`}
           icon="trash"
-          keywords={["remove", "worktree"]}
+          keywords={["remove", "workspace"]}
         >
-          <Prompt.Actions.Action onAction={() => onCommand?.(LocalCommand.deleteWorktree)} />
+          <Prompt.Actions.Action onAction={() => onCommand?.(LocalCommand.deleteWorkspace)} />
         </Prompt.Menu.Popup.Item>
       {/if}
     </Prompt.Menu.Popup.Section>

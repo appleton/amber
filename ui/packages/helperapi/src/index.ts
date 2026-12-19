@@ -1,5 +1,6 @@
 export * from "./gen/api";
 export * from "./manualApi";
+export { bindMethods } from "./orval/clientHelpers";
 import { runtime } from "./orval/clientHelpers";
 
 /**

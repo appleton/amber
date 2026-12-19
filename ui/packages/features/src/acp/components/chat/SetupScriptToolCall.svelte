@@ -20,7 +20,7 @@
     if (output.status === "cancelled") return "cancelled";
     return undefined;
   });
-  let title = $derived(output.status === "running" ? "worktree setup running" : "Setup script");
+  let title = $derived(output.status === "running" ? "workspace setup running" : "Setup script");
   let icon = $derived<IconName>(output.status === "completed" ? "terminal-done" : "terminal");
 </script>
 

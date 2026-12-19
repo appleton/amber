@@ -3,8 +3,11 @@
   import { isAppleUser } from "@camber/components";
   import Icon from "@camber/components/icon";
   import { get } from "svelte/store";
-  import { appState } from "../../hostAdapter";
-  import { markdownHost } from "../../markdownHost";
+  import { getMarkdownHost } from "../../markdownHost";
+  import { getHostScope } from "../../hostScope";
+
+  const host = getHostScope();
+  const markdownHost = getMarkdownHost(host);
 
   interface Props extends ButtonProps {
     path: string;
@@ -24,7 +27,7 @@
   function showContextMenu(event: MouseEvent) {
     if (
       !markdownHost.showFileContextMenu ||
-      get(appState).environment.assistantHost !== "desktop"
+      get(host.appState).environment.assistantHost !== "desktop"
     ) {
       return;
     }

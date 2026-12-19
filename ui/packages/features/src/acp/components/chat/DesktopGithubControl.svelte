@@ -3,10 +3,12 @@
   import type { GitHubLinksOutput } from "@camber/helperapi";
   import { getACPGithubRepo } from "../../features/GithubRepository.svelte";
   import { githubDotColorClass } from "../../github/githubStatus";
-  import { appState } from "../../hostAdapter";
-  import { rpc } from "../../hostRpc";
   import { supportsNativeMenus } from "./desktopContextMenu";
   import { presentNativeMenu, type MenuSpecItem } from "../ui/menuSpec";
+  import { getHostScope } from "../../hostScope";
+
+  const host = getHostScope();
+  const { appState, rpc } = host;
 
   interface Props {
     targetPath?: string;
@@ -138,7 +140,7 @@
       const id = await presentNativeMenu(
         items,
         { x: rect.right, y: rect.bottom + 4, align: "end" },
-        { highlightStyle: "themed" },
+        { host, highlightStyle: "themed" },
       );
       if (id) runGithubMenuAction(id);
     } finally {

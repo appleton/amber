@@ -3,6 +3,8 @@
   import Kbd from "@camber/components/kbd";
   import { formatRelativeTimeWithoutAgo } from "../../shared/time";
   import type { ACPConversationSummary } from "../../navTypes";
+  import type { WorkspaceHost } from "../hosts/federatedProjects";
+  import HostAppIcon from "../hosts/HostAppIcon.svelte";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
   import StreamingSequenceLoader from "../ui/StreamingSequenceLoader.svelte";
   import RenamableLabel from "./RenamableLabel.svelte";
@@ -17,7 +19,11 @@
     iconSize?: number;
     iconSlotSize?: number;
     leadingPaddingClass?: string;
+    compact?: boolean;
     desktop?: boolean;
+    host?: WorkspaceHost;
+    showHostIcon?: boolean;
+    disabled?: boolean;
     working?: boolean;
     waitingForUser?: boolean;
     unread?: boolean;
@@ -38,7 +44,11 @@
     iconSize = 14,
     iconSlotSize = iconSize,
     leadingPaddingClass = "pl-2",
+    compact = false,
     desktop = false,
+    host,
+    showHostIcon = false,
+    disabled = false,
     working = false,
     waitingForUser = false,
     unread = false,
@@ -50,7 +60,7 @@
   }: Props = $props();
 
   const sidebar = getAcpSidebarController();
-  const renaming = $derived(sidebar.isRenamingConversation(session.id));
+  const renaming = $derived(sidebar.isRenamingConversation(session.id, host?.id));
   const title = $derived(session.title || "Untitled Conversation");
   // A draft (not-yet-started) conversation has no session id yet.
   const isDraft = $derived(session.sessionId === null);
@@ -75,7 +85,8 @@
 
 <div
   class={[
-    "conversation-row relative flex min-w-0 flex-1 select-none items-center rounded-[6px] pr-2",
+    "conversation-row relative flex min-w-0 flex-1 select-none items-center rounded-[6px]",
+    !compact && "pr-2",
     leadingPaddingClass,
   ]}
 >
@@ -88,6 +99,11 @@
       <RegistryAgentIcon {iconUrl} size={iconSize} class={iconClass} />
     </span>
   {/snippet}
+  {#if showHostIcon && host}
+    <span class="mr-1.5 inline-flex shrink-0" title={host.name}>
+      <HostAppIcon icon={host?.icon} color={host?.color} size={13} />
+    </span>
+  {/if}
   {#if renaming}
     <!-- py compensates for the input's border box so the row keeps its height. -->
     <div class="flex min-w-0 flex-1 items-center gap-2 py-[5px] text-left">
@@ -106,8 +122,16 @@
     <button
       type="button"
       data-testid="acp-conversation-row"
-      class="outline-hidden focus-visible:outline-psx-focus flex min-w-0 flex-1 select-none items-center gap-2 rounded-[6px] py-1.5 text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-2"
-      aria-label={`${title} - ${agentName}`}
+      class={[
+        "outline-hidden focus-visible:outline-psx-focus flex min-w-0 flex-1 select-none items-center gap-2 rounded-[6px] text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-2",
+        compact ? "h-5 cursor-default" : "py-1.5",
+      ]}
+      aria-label={host
+        ? showHostIcon
+          ? `${title} on ${host.name}`
+          : title
+        : `${title} - ${agentName}`}
+      {disabled}
       onclick={() => onOpen()}
       onauxclick={(event) => {
         if (event.button === 1) onArchiveNow?.(event);
@@ -120,14 +144,14 @@
       <span
         class={[
           "flex min-w-0 flex-1 items-center gap-1",
-          desktop ? "text-[13px]/[16px]" : "text-sm",
+          compact ? "text-[12px]/[16px]" : desktop ? "text-[13px]/[16px]" : "text-sm",
           working && !waitingForUser && !desktop && !titleClass && "font-semibold",
           isDraft && "text-psx-foreground-secondary",
           titleClass,
         ]}
       >
         {#if showDraftIcon}
-          <Icon name="pencil" size={12} class="shrink-0" aria-hidden="true" />
+          <Icon name="pencil" size={12} class="shrink-0" role="img" aria-label="Unsent draft" />
         {/if}
         <span
           class="min-w-0 overflow-hidden whitespace-nowrap"
@@ -182,19 +206,21 @@
           {updatedAtLabel}
         </span>
       {/if}
-      <div
-        class="pointer-events-none absolute inset-y-0 -right-1 flex items-center justify-end gap-0.5 opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
-      >
-        <button
-          type="button"
-          class={actionButtonClass}
-          aria-label={`Archive ${title}`}
-          title="Archive Conversation"
-          onclick={(event: MouseEvent) => onArchive?.(event)}
+      {#if onArchive}
+        <div
+          class="pointer-events-none absolute inset-y-0 -right-1 flex items-center justify-end gap-0.5 opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
         >
-          <Icon name="archive" size={14} />
-        </button>
-      </div>
+          <button
+            type="button"
+            class={actionButtonClass}
+            aria-label={`Archive ${title}`}
+            title="Archive Conversation"
+            onclick={(event: MouseEvent) => onArchive?.(event)}
+          >
+            <Icon name="archive" size={14} />
+          </button>
+        </div>
+      {/if}
     </div>
   {/if}
 </div>

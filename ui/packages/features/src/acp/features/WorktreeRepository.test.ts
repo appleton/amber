@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getHostScope } from "../hostScope";
 import type { ACPNavProject, WorktreeBusyKind } from "../navTypes";
 import type { AssistantTerminalRepository } from "./AssistantTerminalRepository.svelte";
 import type { AcpSetupScriptOutputRepository } from "./SetupScriptOutputRepository.svelte";
@@ -41,6 +42,52 @@ const prepared: ACPNavProject = {
 describe("ACPWorktreeRepositoryWriter", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("reads and mutates only the selected host and blocks removal after failed teardown", async () => {
+    const local = await import("@camber/helperapi");
+    const camberAcpNavCreateWorktree = vi.fn().mockResolvedValue(prepared);
+    const camberAcpNavGetProjectSettings = vi.fn().mockResolvedValue({
+      settings: { path: "/repo", setupScript: "remote setup" },
+    });
+    const camberAcpNavList = vi.fn().mockResolvedValue({
+      projects: [prepared, { path: "/repo", teardownScript: "remote teardown" }],
+    });
+    const camberAcpNavRemoveWorktree = vi.fn().mockResolvedValue({});
+    const scope = getHostScope();
+    const host = {
+      ...scope,
+      hostId: "build-host",
+      api: {
+        ...scope.api,
+        camberAcpNavCreateWorktree,
+        camberAcpNavGetProjectSettings,
+        camberAcpNavList,
+        camberAcpNavRemoveWorktree,
+      },
+    };
+    expect(() => createACPWorktreeRepository(undefined, host)).toThrow("host command runner");
+
+    const runner = commandRunner();
+    const repo = createACPWorktreeRepository(runner, host);
+    await expect(repo.createWorktree("/repo", prepared)).resolves.toEqual(prepared);
+    expect(runner.runSetup).toHaveBeenCalledExactlyOnceWith(
+      prepared.path,
+      "remote setup",
+      undefined,
+    );
+
+    vi.mocked(runner.runTeardown).mockRejectedValueOnce(new Error("teardown failed"));
+    await expect(repo.removeWorktree(prepared.path)).rejects.toThrow("teardown failed");
+    expect(camberAcpNavRemoveWorktree).not.toHaveBeenCalled();
+
+    await repo.removeWorktree(prepared.path);
+    expect(runner.runTeardown).toHaveBeenLastCalledWith(prepared.path, "remote teardown");
+    expect(camberAcpNavRemoveWorktree).toHaveBeenCalledExactlyOnceWith({ path: prepared.path });
+    expect(local.camberAcpNavCreateWorktree).not.toHaveBeenCalled();
+    expect(local.camberAcpNavGetProjectSettings).not.toHaveBeenCalled();
+    expect(local.camberAcpNavList).not.toHaveBeenCalled();
+    expect(local.camberAcpNavRemoveWorktree).not.toHaveBeenCalled();
   });
 
   it("prepares a worktree name before creation", async () => {
@@ -414,6 +461,26 @@ describe("ACPWorktreeRepositoryWriter", () => {
     await expect(
       runner.runTeardown("/repo/worktrees/feature", "cleanup", controller.signal),
     ).resolves.toBeUndefined();
+  });
+
+  it("streams setup to workspace progress without opening a second panel", async () => {
+    const onProgress = vi.fn();
+    const runCommandAndWait = vi.fn(async (_path, _command, _signal, options) => {
+      options.onOutput("Installing dependencies");
+      return 0;
+    });
+    const runner = createAssistantTerminalCommandRunner(
+      { runCommandAndWait } as unknown as AssistantTerminalRepository,
+      undefined,
+      { setupInVisibleTerminal: true },
+    );
+    await runner.runSetup("/repo/topic", "setup", undefined, { onProgress });
+    expect(onProgress).toHaveBeenCalledWith({ stage: "setup", output: "Installing dependencies" });
+    expect(runCommandAndWait.mock.calls[0][3].visible).toBeUndefined();
+    runCommandAndWait.mockResolvedValueOnce(3);
+    await expect(
+      runner.runSetup("/repo/topic", "setup", undefined, { onProgress }),
+    ).rejects.toThrow("exited with code 3");
   });
 
   it("runs setup scripts in a visible interactive terminal when configured", async () => {

@@ -7,6 +7,7 @@ import {
   createAcpDbKeybindingStore,
   createDelegatedKeybindingService,
   createDesktopKeybindingService,
+  getKeybindingService,
   setKeybindingService,
 } from "@camber/features/keybindings";
 import {
@@ -46,6 +47,10 @@ export class CoreRuntime implements Runtime {
   readonly acpProjectRepo: Runtime["acpProjectRepo"];
   readonly acpConversationRepo: Runtime["acpConversationRepo"];
 
+  get overviewRevision() {
+    return this.#repositories.overview?.snapshot?.revision;
+  }
+
   activeConversationId = $state<string | null>(null);
 
   #props: RuntimeProps;
@@ -57,16 +62,18 @@ export class CoreRuntime implements Runtime {
 
   constructor(props: RuntimeProps) {
     const initialState = props.initialState ?? window.CAMBER_INITIAL_STATE;
-    appState.update(appStateUpdates.setInitialState(initialState));
+    if (!props.host) appState.update(appStateUpdates.setInitialState(initialState));
 
     this.target = props.target;
     this.#props = { ...props, initialState };
-    this.#keybindings = this.#createKeybindingService(props.target);
+    this.#keybindings =
+      (props.host && getKeybindingService()) ?? this.#createKeybindingService(props.target);
     this.#repositories =
       typeof props.repositories === "function"
         ? props.repositories()
         : (props.repositories ??
           new Repositories({
+            host: props.host,
             notifier: props.notifier,
             conversationCapability: props.conversationCapability,
             onACPDebugReady: props.onACPDebugReady,
@@ -81,17 +88,21 @@ export class CoreRuntime implements Runtime {
 
   // Registers every effect/onMount this runtime owns. Reads as a manifest of the wiring.
   initialize() {
-    onDestroy(appState.subscribe((value) => (this.#appStateSnapshot = value)));
+    const store = this.#props.host?.store ?? appState;
+    onDestroy(store.subscribe((value) => (this.#appStateSnapshot = value)));
     if (this.#props.skipCoreEffects) return;
-    this.#repositories.initialize();
-    registerAgentEffects(this.#repositories);
-    registerHostEffects();
+    if (!this.#props.host) {
+      this.#repositories.initialize();
+      registerHostEffects();
+    }
+    registerAgentEffects(this.#repositories, store);
     registerSyncEffects({ repositories: this.#repositories });
     registerRpcServer({
       props: this.#props,
       repositories: this.#repositories,
       getActiveConversationId: () => this.activeConversationId,
     });
+    if (this.#props.host) return;
     registerAttentionBadgeEffect(this.#repositories, this.#props.onACPAttentionCountChange);
     this.#initializeKeybindings();
   }

@@ -144,7 +144,7 @@ func (m *desktopConversations) completeCLIHostCall(ctx context.Context, req *gls
 func ownedAgentSettingMethod(method string) bool {
 	switch method {
 	case methods.AppSetDefaultAgentServerMethod, methods.AppSetAgentDefaultConfigOptionMethod,
-		methods.AppInstallAgentServerMethod, methods.ACPNavInstallAgentServerMethod, methods.AppRemoveAgentServerMethod, methods.ACPNavSetAgentServersMethod:
+		methods.AppInstallAgentServerMethod, methods.ACPNavInstallAgentServerMethod, methods.AppRemoveAgentServerMethod, methods.AppUpdateAgentServerMethod, methods.AppSaveCustomAgentServerMethod, methods.ACPNavSetAgentServersMethod:
 		return true
 	}
 	return false
@@ -155,7 +155,7 @@ func ownedAgentSettingMethod(method string) bool {
 // is in progress or a turn still owns a process.
 func (h *CamberHandler) applyOwnedAgentSetting(ctx context.Context, m *desktopConversations, sessions *control.OwnedSettings, host *glsp.Context, r ownedwriter.Request) (json.RawMessage, error) {
 	switch r.Method {
-	case methods.AppRemoveAgentServerMethod, methods.ACPNavSetAgentServersMethod:
+	case methods.AppRemoveAgentServerMethod, methods.AppUpdateAgentServerMethod, methods.AppSaveCustomAgentServerMethod, methods.ACPNavSetAgentServersMethod:
 		if !m.admissions.TryLock() {
 			return nil, conversationError(methods.ConversationReasonBusy)
 		}
@@ -185,6 +185,10 @@ func (h *CamberHandler) applyOwnedAgentSetting(ctx context.Context, m *desktopCo
 		return runOwnedAgentSetting(ctx, r.Params, host, h.appAgentServers.InstallAgentServer)
 	case methods.ACPNavInstallAgentServerMethod:
 		return runOwnedAgentSetting(ctx, r.Params, host, h.InstallACPNavAgentServer)
+	case methods.AppUpdateAgentServerMethod:
+		return runOwnedAgentSetting(ctx, r.Params, host, h.updateAppAgentServer)
+	case methods.AppSaveCustomAgentServerMethod:
+		return runOwnedAgentSetting(ctx, r.Params, host, h.appAgentServers.SaveCustomAgentServer)
 	case methods.AppRemoveAgentServerMethod:
 		return runOwnedAgentSetting(ctx, r.Params, host, h.appAgentServers.RemoveAgentServer)
 	case methods.ACPNavSetAgentServersMethod:
@@ -199,4 +203,19 @@ func runOwnedAgentSetting[P, R any](ctx context.Context, raw json.RawMessage, ho
 		return nil, err
 	}
 	return marshalOwnedResult(apply(ctx, &p, host))
+}
+
+// Recording the new distribution changes the resolved config before the store
+// compares old and new definitions. Stop the existing process explicitly.
+func (h *CamberHandler) updateAppAgentServer(ctx context.Context, p *methods.ACPAgentServerParams, g *glsp.Context) (struct{}, error) {
+	if _, err := h.appAgentServers.UpdateAgentServer(ctx, p, g); err != nil {
+		return struct{}{}, err
+	}
+	if mode := h.desktopOwned.Load(); mode != nil {
+		if settings := mode.settings.Load(); settings != nil {
+			settings.AgentInvalidated(ctx, p.AgentServer)
+		}
+	}
+	_, err := h.acpProxyHandler.RestartServer(ctx, p, g)
+	return struct{}{}, err
 }

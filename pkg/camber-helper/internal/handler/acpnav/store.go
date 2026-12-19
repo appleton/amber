@@ -43,10 +43,11 @@ const ideWorkspacePath = "IDE"
 var migrationsFS embed.FS
 
 type Store struct {
-	db         *sql.DB
-	snapshots  *sql.DB
-	worktreeMu sync.Mutex
-	repoLocks  sync.Map
+	transferRoot string
+	db           *sql.DB
+	snapshots    *sql.DB
+	worktreeMu   sync.Mutex
+	repoLocks    sync.Map
 	// runGit runs git with args. A non-nil env replaces any git config
 	// overrides inherited from the helper's environment and is appended to
 	// it (see runGitCommand).
@@ -108,12 +109,7 @@ func openNavDB(ctx context.Context, uri string) (*Store, error) {
 	}
 
 	migrationRegion := trace.StartRegion(ctx, "acpnav.migrations")
-	_, migrationErr := dbmigrate.Migrate(dbmigrate.Config{
-		DB:              db,
-		MigrationsFS:    migrationsFS,
-		MigrationsDir:   "migrations",
-		MigrationsTable: migrationsTable,
-	})
+	migrationErr := store.migrateNavigation(ctx)
 	migrationRegion.End()
 	if migrationErr != nil {
 		_ = store.Close()
@@ -131,6 +127,22 @@ func openNavDB(ctx context.Context, uri string) (*Store, error) {
 	return store, nil
 }
 
+// Serialize schema checks across desktop helpers, including peers of a writer
+// from an older release. SQLite locks individual migration statements, while
+// the migration runner also needs its version check and application serialized.
+func (s *Store) migrateNavigation(ctx context.Context) error {
+	dir, err := os.Open(filepath.Dir(s.transferRoot))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err = lockFileContext(ctx, dir); err != nil {
+		return err
+	}
+	_, err = dbmigrate.Migrate(dbmigrate.Config{DB: s.db, MigrationsFS: migrationsFS, MigrationsDir: "migrations", MigrationsTable: migrationsTable})
+	return err
+}
+
 // go-sqlite3 configures BEGIN per connection and ignores TxOptions.ReadOnly.
 func openNavStore(uri string) (*Store, error) {
 	db, err := sql.Open("sqlite3", uri+"&_txlock=immediate")
@@ -141,18 +153,20 @@ func openNavStore(uri string) (*Store, error) {
 	if err != nil {
 		return nil, stderrors.Join(err, db.Close())
 	}
-	return &Store{db: db, snapshots: snapshots, preparedWorktrees: map[string]struct{}{}, runGit: runGitCommand}, nil
+	u, err := url.Parse(uri)
+	if err != nil {
+		return nil, err
+	}
+	return &Store{transferRoot: u.Path + ".federation", db: db, snapshots: snapshots, preparedWorktrees: map[string]struct{}{}, runGit: runGitCommand}, nil
 }
 
 // runGitCommand runs git. With a nil env git inherits the helper's
 // environment unchanged. Otherwise env is appended to the helper's
-// environment minus its command-line config (GIT_CONFIG_PARAMETERS,
-// GIT_CONFIG_COUNT and its numbered keys), so the overrides in env are the
-// only command-scope configuration git sees.
+// environment minus inherited repository selectors and command-line config.
 func runGitCommand(ctx context.Context, env []string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	if env != nil {
-		cmd.Env = append(withoutGitConfigEnv(os.Environ()), env...)
+		cmd.Env = append(withoutGitOverrides(os.Environ()), env...)
 	}
 	return cmd.CombinedOutput()
 }
@@ -326,7 +340,7 @@ func (s *Store) GetWorktreeBranchPrefix(ctx context.Context) (string, error) {
 		return defaultWorktreeBranchPrefix, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("getting worktree branch prefix: %w", err)
+		return "", fmt.Errorf("getting workspace branch prefix: %w", err)
 	}
 	return prefix, nil
 }
@@ -335,19 +349,32 @@ func (s *Store) GetWorktreeBranchPrefix(ctx context.Context) (string, error) {
 // trimmed and may be empty, but it must form a valid branch name when followed
 // by a worktree name.
 func (s *Store) SetWorktreeBranchPrefix(ctx context.Context, prefix string) error {
-	prefix = strings.TrimSpace(prefix)
-	if err := s.validateBranchName(ctx, worktreeBranch(prefix, "worktree")); err != nil {
-		return fmt.Errorf("invalid worktree branch prefix %q: %w", prefix, err)
+	prefix, err := s.workspaceBranchPrefix(ctx, &prefix)
+	if err != nil {
+		return err
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err = s.db.ExecContext(ctx, `
 INSERT INTO metadata(key, value)
 VALUES (?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value
 `, worktreeBranchPrefixKey, prefix)
 	if err != nil {
-		return fmt.Errorf("setting worktree branch prefix: %w", err)
+		return fmt.Errorf("setting workspace branch prefix: %w", err)
 	}
 	return nil
+}
+
+// A desktop can supply its own prefix without changing the preferences of
+// other clients using this helper. An explicit empty prefix means no prefix.
+func (s *Store) workspaceBranchPrefix(ctx context.Context, override *string) (string, error) {
+	if override == nil {
+		return s.GetWorktreeBranchPrefix(ctx)
+	}
+	prefix := strings.TrimSpace(*override)
+	if err := s.validateBranchName(ctx, worktreeBranch(prefix, "worktree")); err != nil {
+		return "", fmt.Errorf("invalid workspace branch prefix %q: %w", prefix, err)
+	}
+	return prefix, nil
 }
 
 // validateBranchName reports whether git accepts branch as a branch name.
@@ -566,10 +593,15 @@ func (s *Store) UpsertProject(ctx context.Context, p methods.ACPNavUpsertProject
 	if err := s.upsertProjectTx(ctx, tx, p, now); err != nil {
 		return methods.ACPNavProject{}, err
 	}
+	var projectID, workspaceID string
+	if err := tx.QueryRowContext(ctx, "SELECT project_id, workspace_id FROM nav_workspace_ids WHERE path=?", p.Path).Scan(&projectID, &workspaceID); err != nil {
+		return methods.ACPNavProject{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return methods.ACPNavProject{}, fmt.Errorf("committing project upsert: %w", err)
 	}
 	return methods.ACPNavProject{
+		ProjectID: projectID, WorkspaceID: workspaceID,
 		Path:         p.Path,
 		Name:         p.Name,
 		IsWorktree:   p.IsWorktree,
@@ -625,6 +657,10 @@ WHERE path = ?
 }
 
 func (s *Store) RenameProject(ctx context.Context, path, name string) error {
+	return s.renameProject(ctx, path, name, nil)
+}
+
+func (s *Store) renameProject(ctx context.Context, path, name string, branchPrefix *string) error {
 	path = cleanPath(path)
 	name = strings.TrimSpace(name)
 	if path == "" {
@@ -674,7 +710,7 @@ func (s *Store) RenameProject(ctx context.Context, path, name string) error {
 		if currentNickname.Valid && strings.TrimSpace(currentNickname.String) != "" {
 			displayName = currentNickname.String
 		}
-		branchRename, gitEnv, err = s.renameWorktreeBranch(ctx, path, displayName, name)
+		branchRename, gitEnv, err = s.renameWorktreeBranch(ctx, path, displayName, name, branchPrefix)
 		if err != nil {
 			return err
 		}
@@ -744,7 +780,7 @@ func (s *Store) ReorderWorktrees(ctx context.Context, parentPath string, paths [
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("starting worktree reorder: %w", err)
+		return fmt.Errorf("starting workspace reorder: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -752,7 +788,7 @@ func (s *Store) ReorderWorktrees(ctx context.Context, parentPath string, paths [
 	for index, path := range paths {
 		path = cleanPath(path)
 		if path == "" {
-			return fmt.Errorf("worktree path is required")
+			return fmt.Errorf("workspace path is required")
 		}
 		result, err := tx.ExecContext(ctx, `
 UPDATE projects
@@ -760,19 +796,19 @@ SET display_order = ?, updated_at = ?
 WHERE path = ? AND is_worktree = 1 AND parent_path = ?
 `, index, now, path, parentPath)
 		if err != nil {
-			return fmt.Errorf("reordering worktree: %w", err)
+			return fmt.Errorf("reordering workspace: %w", err)
 		}
 		affected, err := result.RowsAffected()
 		if err != nil {
-			return fmt.Errorf("checking worktree reorder: %w", err)
+			return fmt.Errorf("checking workspace reorder: %w", err)
 		}
 		if affected == 0 {
-			return fmt.Errorf("worktree not found: %s", path)
+			return fmt.Errorf("workspace not found: %s", path)
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("committing worktree reorder: %w", err)
+		return fmt.Errorf("committing workspace reorder: %w", err)
 	}
 	return nil
 }
@@ -833,6 +869,10 @@ WHERE path = ?
 // CreateWorktree or ReleasePreparedWorktree. No DB row is written here, so a
 // process crash before CreateWorktree cannot leave behind an orphan project.
 func (s *Store) PrepareWorktree(ctx context.Context, projectPath string) (methods.ACPNavProject, error) {
+	return s.prepareWorktree(ctx, projectPath, nil)
+}
+
+func (s *Store) prepareWorktree(ctx context.Context, projectPath string, branchPrefix *string) (methods.ACPNavProject, error) {
 	s.worktreeMu.Lock()
 	defer s.worktreeMu.Unlock()
 
@@ -842,15 +882,15 @@ func (s *Store) PrepareWorktree(ctx context.Context, projectPath string) (method
 	}
 	parent, err := worktreeStorageDir(projectPath)
 	if err != nil {
-		return methods.ACPNavProject{}, fmt.Errorf("creating worktree storage dir: %w", err)
+		return methods.ACPNavProject{}, fmt.Errorf("creating workspace storage dir: %w", err)
 	}
-	prefix, err := s.GetWorktreeBranchPrefix(ctx)
+	prefix, err := s.workspaceBranchPrefix(ctx, branchPrefix)
 	if err != nil {
 		return methods.ACPNavProject{}, err
 	}
 	worktreeName, err := s.generateAvailableWorktreeName(ctx, projectPath, parent, prefix)
 	if err != nil {
-		return methods.ACPNavProject{}, fmt.Errorf("generating worktree name: %w", err)
+		return methods.ACPNavProject{}, fmt.Errorf("generating workspace name: %w", err)
 	}
 	worktreePath := filepath.Join(parent, worktreeName)
 	s.preparedWorktrees[worktreePath] = struct{}{}
@@ -876,32 +916,32 @@ func (s *Store) ReleasePreparedWorktree(path string) {
 }
 
 func (s *Store) CreateWorktree(ctx context.Context, projectPath, worktreeName string) (methods.ACPNavProject, error) {
-	return s.createWorktree(ctx, projectPath, worktreeName, false)
+	return s.createWorktree(ctx, projectPath, worktreeName, false, nil)
 }
 
 // CreateWorktreeIsolated is CreateWorktree for automation: git runs with repo
 // hooks and fsmonitor disabled so repo-controlled code is not executed.
 func (s *Store) CreateWorktreeIsolated(ctx context.Context, projectPath, worktreeName string) (methods.ACPNavProject, error) {
-	return s.createWorktree(ctx, projectPath, worktreeName, true)
+	return s.createWorktree(ctx, projectPath, worktreeName, true, nil)
 }
 
-func (s *Store) createWorktree(ctx context.Context, projectPath, worktreeName string, isolated bool) (methods.ACPNavProject, error) {
+func (s *Store) createWorktree(ctx context.Context, projectPath, worktreeName string, isolated bool, branchPrefix *string) (methods.ACPNavProject, error) {
 	projectPath = cleanPath(projectPath)
 	if projectPath == "" {
 		return methods.ACPNavProject{}, fmt.Errorf("project path is required")
 	}
 	worktreeName = strings.TrimSpace(worktreeName)
 	if worktreeName == "." || worktreeName == ".." {
-		return methods.ACPNavProject{}, fmt.Errorf("invalid worktree name")
+		return methods.ACPNavProject{}, fmt.Errorf("invalid workspace name")
 	}
 	if worktreeName != "" && worktreeName != filepath.Base(worktreeName) {
-		return methods.ACPNavProject{}, fmt.Errorf("worktree name must not contain path separators")
+		return methods.ACPNavProject{}, fmt.Errorf("workspace name must not contain path separators")
 	}
 	parent, err := worktreeStorageDir(projectPath)
 	if err != nil {
-		return methods.ACPNavProject{}, fmt.Errorf("creating worktree storage dir: %w", err)
+		return methods.ACPNavProject{}, fmt.Errorf("creating workspace storage dir: %w", err)
 	}
-	prefix, err := s.GetWorktreeBranchPrefix(ctx)
+	prefix, err := s.workspaceBranchPrefix(ctx, branchPrefix)
 	if err != nil {
 		return methods.ACPNavProject{}, err
 	}
@@ -911,7 +951,7 @@ func (s *Store) createWorktree(ctx context.Context, projectPath, worktreeName st
 		worktreeName, err = s.generateAvailableWorktreeName(ctx, projectPath, parent, prefix)
 		if err != nil {
 			s.worktreeMu.Unlock()
-			return methods.ACPNavProject{}, fmt.Errorf("generating worktree name: %w", err)
+			return methods.ACPNavProject{}, fmt.Errorf("generating workspace name: %w", err)
 		}
 		worktreePath := filepath.Join(parent, worktreeName)
 		s.preparedWorktrees[worktreePath] = struct{}{}
@@ -1035,7 +1075,7 @@ func (r *worktreeBranchRename) undo(ctx context.Context, s *Store, env []string)
 // The returned env is the isolated environment, for undoing the rename.
 //
 // Must be called with the parent repo's repoLock held.
-func (s *Store) renameWorktreeBranch(ctx context.Context, worktreePath, currentName, newName string) (*worktreeBranchRename, []string, error) {
+func (s *Store) renameWorktreeBranch(ctx context.Context, worktreePath, currentName, newName string, branchPrefix *string) (*worktreeBranchRename, []string, error) {
 	if !pathExists(worktreePath) {
 		return nil, nil, nil
 	}
@@ -1051,7 +1091,7 @@ func (s *Store) renameWorktreeBranch(ctx context.Context, worktreePath, currentN
 		return nil, nil, nil
 	}
 	current := strings.TrimSpace(string(out))
-	prefix, err := s.GetWorktreeBranchPrefix(ctx)
+	prefix, err := s.workspaceBranchPrefix(ctx, branchPrefix)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1075,10 +1115,10 @@ func (s *Store) renameWorktreeBranch(ctx context.Context, worktreePath, currentN
 		return nil, nil, nil
 	}
 	if err := s.validateBranchName(ctx, branch); err != nil {
-		return nil, nil, fmt.Errorf("renaming worktree branch: %w", err)
+		return nil, nil, fmt.Errorf("renaming workspace branch: %w", err)
 	}
 	if out, err := s.runGit(ctx, env, "-C", worktreePath, "branch", "-m", current, branch); err != nil {
-		return nil, nil, fmt.Errorf("renaming worktree branch %s to %s: %w: %s", current, branch, err, strings.TrimSpace(string(out)))
+		return nil, nil, fmt.Errorf("renaming workspace branch %s to %s: %w: %s", current, branch, err, strings.TrimSpace(string(out)))
 	}
 	return &worktreeBranchRename{worktreePath: worktreePath, from: current, to: branch}, env, nil
 }
@@ -1094,7 +1134,7 @@ const maxWorktreeBranchSuffix = 1000
 func pickWorktreeBranchName(ctx context.Context, base, current string, taken func(string) (bool, error)) (string, error) {
 	for suffix := 1; suffix <= maxWorktreeBranchSuffix; suffix++ {
 		if err := ctx.Err(); err != nil {
-			return "", fmt.Errorf("checking worktree branch name: %w", err)
+			return "", fmt.Errorf("checking workspace branch name: %w", err)
 		}
 		candidate := base
 		if suffix > 1 {
@@ -1105,13 +1145,13 @@ func pickWorktreeBranchName(ctx context.Context, base, current string, taken fun
 		}
 		isTaken, err := taken(candidate)
 		if err != nil {
-			return "", fmt.Errorf("checking worktree branch name: %w", err)
+			return "", fmt.Errorf("checking workspace branch name: %w", err)
 		}
 		if !isTaken {
 			return candidate, nil
 		}
 	}
-	return "", fmt.Errorf("checking worktree branch name: no free name for %s after %d attempts", base, maxWorktreeBranchSuffix)
+	return "", fmt.Errorf("checking workspace branch name: no free name for %s after %d attempts", base, maxWorktreeBranchSuffix)
 }
 
 // branchPublished reports whether branch has an upstream remote configured
@@ -1166,13 +1206,13 @@ func (s *Store) branchNameTaken(ctx context.Context, env []string, dir, candidat
 
 // ownedWorktreeBranch reports whether branch is one the helper created for a
 // worktree, so renaming the worktree may rename it too. It must equal P+base
-// or P+base+"-"+digits, where P is the configured prefix, the default prefix
+// or P+base+"-"+digits, where P is the configured prefix, a default prefix
 // (worktrees created before the prefix changed) or, only when the configured
 // prefix is empty, nothing; and base is the worktree's directory name or the
 // slug of its current display name. A branch the user created or checked out
 // elsewhere under the same prefix is therefore left alone.
 func ownedWorktreeBranch(branch, prefix, dirName, displayName string) bool {
-	prefixes := []string{prefix, defaultWorktreeBranchPrefix}
+	prefixes := []string{prefix, defaultWorktreeBranchPrefix, "camber/"}
 	for _, base := range []string{dirName, branchSlug(displayName)} {
 		if base == "" {
 			continue
@@ -1233,7 +1273,7 @@ func worktreeStorageDir(projectPath string) (string, error) {
 			return dir, nil
 		}
 	}
-	return "", fmt.Errorf("worktree directories for %s are already in use", projectPath)
+	return "", fmt.Errorf("workspace directories for %s are already in use", projectPath)
 }
 
 func claimWorktreeDir(dir, projectPath string) (bool, error) {
@@ -1835,7 +1875,7 @@ WHERE workspace_path = ?
 	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE parent_path = ?`, path); err != nil {
-		return fmt.Errorf("deleting worktrees for project: %w", err)
+		return fmt.Errorf("deleting workspaces for project: %w", err)
 	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE path = ?`, path); err != nil {
@@ -1861,14 +1901,14 @@ func (s *Store) RemoveWorktreeSafely(ctx context.Context, path string) error {
 func (s *Store) removeWorktree(ctx context.Context, path string, force bool) error {
 	path = cleanPath(path)
 	if path == "" {
-		return fmt.Errorf("worktree path is required")
+		return fmt.Errorf("workspace path is required")
 	}
 	var parent sql.NullString
 	if err := s.db.QueryRowContext(ctx, `SELECT parent_path FROM projects WHERE path = ? AND is_worktree = 1`, path).Scan(&parent); err != nil {
 		if stderrors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("worktree not found: %s", path)
+			return fmt.Errorf("workspace not found: %s", path)
 		}
-		return fmt.Errorf("looking up worktree: %w", err)
+		return fmt.Errorf("looking up workspace: %w", err)
 	}
 
 	if parent.Valid && parent.String != "" {
@@ -1890,7 +1930,7 @@ func (s *Store) removeWorktree(ctx context.Context, path string, force bool) err
 		output, removeErr := s.runGit(ctx, env, args...)
 		rl.Unlock()
 		if !force && removeErr != nil {
-			return fmt.Errorf("removing worktree: %w: %s", removeErr, strings.TrimSpace(string(output)))
+			return fmt.Errorf("removing workspace: %w: %s", removeErr, strings.TrimSpace(string(output)))
 		}
 	}
 
@@ -1933,7 +1973,7 @@ WHERE workspace_path = ?3 AND session_id != ''
       AND other.session_id = conversations.session_id
   )
 `, cleanPath(parent.String), nowString(), path); err != nil {
-			return fmt.Errorf("archiving worktree conversations: %w", err)
+			return fmt.Errorf("archiving workspace conversations: %w", err)
 		}
 	}
 	for _, id := range archivedRoots {
@@ -1946,10 +1986,10 @@ WHERE workspace_path = ?3 AND session_id != ''
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM conversations WHERE workspace_path = ?`, path); err != nil {
-		return fmt.Errorf("deleting worktree conversations: %w", err)
+		return fmt.Errorf("deleting workspace conversations: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE path = ?`, path); err != nil {
-		return fmt.Errorf("deleting worktree: %w", err)
+		return fmt.Errorf("deleting workspace: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return err
@@ -2137,8 +2177,8 @@ func (s *Store) listProjects(ctx context.Context) ([]methods.ACPNavProject, erro
 	// display_order (ascending). created_at DESC is a stable tiebreak so freshly
 	// inserted rows that briefly share an order still render newest-first.
 	rows, err := s.db.QueryContext(ctx, `
-SELECT path, name, nickname, is_worktree, parent_path, collapsed, display_order, created_at, updated_at, setup_script, teardown_script, user_prompt, icon_path, icon_data_url, icon_revision
-FROM projects
+SELECT ids.project_id, ids.workspace_id, path, name, nickname, is_worktree, parent_path, collapsed, display_order, created_at, updated_at, setup_script, teardown_script, user_prompt, icon_path, icon_data_url, icon_revision
+FROM projects JOIN nav_workspace_ids ids USING(path)
 ORDER BY
   is_worktree ASC,
   display_order ASC,
@@ -2158,6 +2198,7 @@ ORDER BY
 		var isWorktree, collapsed int
 		var parent sql.NullString
 		if err := rows.Scan(
+			&p.ProjectID, &p.WorkspaceID,
 			&p.Path,
 			&p.Name,
 			&p.Nickname,
@@ -2413,25 +2454,58 @@ func detectLinkedGitWorktreeFromMetadata(path string) (linkedGitWorktreeInfo, bo
 	return linkedGitWorktreeInfo{}, false
 }
 
-func parseLinkedGitWorktreeFile(worktreePath, dotGitPath string) (linkedGitWorktreeInfo, bool) {
-	content, err := os.ReadFile(dotGitPath)
+// checkoutBranch reads just the symbolic HEAD for sidebar display. Git status
+// remains authoritative for detached HEADs and non-standard repository layouts.
+// Never spawn one Git process per project on the navigation path.
+func checkoutBranch(path string) string {
+	dir := filepath.Join(path, ".git")
+	info, err := os.Lstat(dir)
 	if err != nil {
-		return linkedGitWorktreeInfo{}, false
+		return ""
 	}
-	const gitDirPrefix = "gitdir: "
-	gitDirLine := strings.TrimSpace(string(content))
-	if !strings.HasPrefix(gitDirLine, gitDirPrefix) {
-		return linkedGitWorktreeInfo{}, false
+	if !info.IsDir() {
+		dir = linkedGitDir(path, dir)
+		if dir == "" {
+			return ""
+		}
 	}
+	head := readGitMetadataLine(filepath.Join(dir, "HEAD"))
+	branch, ok := strings.CutPrefix(head, "ref: refs/heads/")
+	if !ok {
+		return ""
+	}
+	return branch
+}
 
-	gitDir := strings.TrimSpace(strings.Split(strings.TrimPrefix(gitDirLine, gitDirPrefix), "\n")[0])
-	if gitDir == "" {
-		return linkedGitWorktreeInfo{}, false
+// Only read small, regular files on the navigation path. Both gitfiles
+// and symbolic HEADs are single-line records.
+func readGitMetadataLine(path string) string {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 8192 {
+		return ""
 	}
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(worktreePath, gitDir)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
 	}
-	gitDir = cleanPath(gitDir)
+	line, _, _ := strings.Cut(string(data), "\n")
+	return strings.TrimSpace(line)
+}
+
+func linkedGitDir(worktreePath, dotGitPath string) string {
+	dir, ok := strings.CutPrefix(readGitMetadataLine(dotGitPath), "gitdir: ")
+	dir = strings.TrimSpace(dir)
+	if !ok || dir == "" {
+		return ""
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(worktreePath, dir)
+	}
+	return cleanPath(dir)
+}
+
+func parseLinkedGitWorktreeFile(worktreePath, dotGitPath string) (linkedGitWorktreeInfo, bool) {
+	gitDir := linkedGitDir(worktreePath, dotGitPath)
 	if filepath.Base(filepath.Dir(gitDir)) != "worktrees" {
 		return linkedGitWorktreeInfo{}, false
 	}

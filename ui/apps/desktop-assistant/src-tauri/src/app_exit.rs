@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use tauri::{async_runtime, AppHandle, Emitter, ExitRequestApi, Manager, State, WebviewWindow};
+use tauri::{async_runtime, AppHandle, Emitter, ExitRequestApi, Manager, State, Window};
 use tokio::sync::{oneshot, MutexGuard};
 
 const CONFIRM_EXIT_EVENT: &str = "camber:confirm-app-exit";
@@ -30,7 +30,7 @@ pub async fn confirm(app: &AppHandle) -> Result<Option<MutexGuard<'_, ()>>, Stri
     };
     let registered = state.windows.lock().unwrap().clone();
     let mut windows: Vec<_> = app
-        .webview_windows()
+        .windows()
         .into_values()
         .filter(|window| registered.contains(window.label()))
         .collect();
@@ -68,7 +68,7 @@ pub async fn confirm(app: &AppHandle) -> Result<Option<MutexGuard<'_, ()>>, Stri
 }
 
 #[tauri::command]
-pub fn register_desktop_exit_handler(window: WebviewWindow, state: State<'_, AppExitState>) {
+pub fn register_desktop_exit_handler(window: Window, state: State<'_, AppExitState>) {
     let label = window.label().to_string();
     if !state.windows.lock().unwrap().insert(label.clone()) {
         return;
@@ -91,7 +91,7 @@ pub fn register_desktop_exit_handler(window: WebviewWindow, state: State<'_, App
 
 #[tauri::command]
 pub fn respond_to_desktop_exit(
-    window: WebviewWindow,
+    window: Window,
     state: State<'_, AppExitState>,
     request: u64,
     allow: bool,

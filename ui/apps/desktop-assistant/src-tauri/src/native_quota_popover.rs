@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use tauri::ipc::Channel;
-use tauri::WebviewWindow;
+use tauri::Webview;
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Deserialize)]
@@ -44,7 +44,7 @@ struct QuotaBucket {
 /// Acknowledges presentation. on_closed reports whether the usage link was selected.
 #[tauri::command]
 pub async fn show_native_quota_popover(
-    window: WebviewWindow,
+    window: Webview,
     request: QuotaPopoverRequest,
     on_closed: Channel<bool>,
 ) -> Result<(), String> {
@@ -64,7 +64,7 @@ pub async fn show_native_quota_popover(
 
 #[tauri::command]
 pub async fn update_native_quota_popover(
-    window: WebviewWindow,
+    window: Webview,
     id: String,
     content: QuotaPopoverContent,
 ) -> Result<(), String> {
@@ -84,7 +84,7 @@ pub async fn update_native_quota_popover(
 }
 
 #[tauri::command]
-pub async fn close_native_quota_popover(window: WebviewWindow, id: String) -> Result<(), String> {
+pub async fn close_native_quota_popover(window: Webview, id: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         macos::on_main_thread(window, move |window| {
@@ -123,7 +123,7 @@ mod macos {
     };
     use std::cell::{Cell, RefCell};
     use tauri::ipc::Channel;
-    use tauri::WebviewWindow;
+    use tauri::Webview;
     use tokio::sync::oneshot;
 
     const WIDTH: f64 = 260.0;
@@ -330,8 +330,8 @@ mod macos {
     }
 
     pub async fn on_main_thread(
-        window: WebviewWindow,
-        task: impl FnOnce(&WebviewWindow) -> Result<(), String> + Send + 'static,
+        window: Webview,
+        task: impl FnOnce(&Webview) -> Result<(), String> + Send + 'static,
     ) -> Result<(), String> {
         let (tx, rx) = oneshot::channel();
         let task_window = window.clone();
@@ -408,12 +408,13 @@ mod macos {
     }
 
     pub fn present(
-        window: &WebviewWindow,
+        window: &Webview,
         request: QuotaPopoverRequest,
         on_closed: Channel<bool>,
     ) -> Result<(), String> {
         let mtm = MainThreadMarker::new().ok_or("Popover must run on the main thread")?;
         let view = window
+            .window()
             .ns_view()
             .map_err(|_| "Missing window content view")? as *const NSView;
         // SAFETY: Tauri's content view is borrowed while the window is

@@ -1,6 +1,5 @@
 <script module lang="ts">
   import { defineMeta } from "@storybook/addon-svelte-csf";
-  import type { WorkspaceFolder } from "@camber/rpc";
   import { initializeStatefulModule } from "../hostRpc";
   import DesktopSideBar from "./DesktopSideBar.svelte";
   import SidebarStoryHarness from "./SidebarStoryHarness.svelte";
@@ -195,10 +194,6 @@
     subAgent("conv-1-a-1", assistantPath, "Check unread dot contrast", "conv-1-a"),
   ];
 
-  const currentWorkspaceFolders: WorkspaceFolder[] = [
-    { path: "/Users/poolie/code/assistant", name: "assistant", index: 0 },
-  ];
-
   const desktopCapabilities = {
     openWorkspace: true,
     addFolderToWorkspace: true,
@@ -229,12 +224,7 @@
   {#snippet template()}
     <div class="bg-psx-editor-background flex h-screen">
       <SidebarStoryHarness {projects} {conversations} capabilities={desktopCapabilities}>
-        <DesktopSideBar
-          collapsed={false}
-          currentView="chat"
-          {currentWorkspaceFolders}
-          {...handlers}
-        />
+        <DesktopSideBar collapsed={false} currentView="chat" {...handlers} />
       </SidebarStoryHarness>
     </div>
   {/snippet}
@@ -249,12 +239,7 @@
         conversations={subAgentConversations}
         capabilities={desktopCapabilities}
       >
-        <DesktopSideBar
-          collapsed={false}
-          currentView="chat"
-          {currentWorkspaceFolders}
-          {...handlers}
-        />
+        <DesktopSideBar collapsed={false} currentView="chat" {...handlers} />
       </SidebarStoryHarness>
     </div>
   {/snippet}
@@ -269,12 +254,7 @@
         conversations={subAgentConversations}
         capabilities={desktopCapabilities}
       >
-        <DesktopSideBar
-          collapsed={false}
-          currentView="chat"
-          {currentWorkspaceFolders}
-          {...handlers}
-        />
+        <DesktopSideBar collapsed={false} currentView="chat" {...handlers} />
       </SidebarStoryHarness>
     </div>
   {/snippet}
@@ -284,12 +264,7 @@
   {#snippet template()}
     <div class="bg-psx-editor-background flex h-screen">
       <SidebarStoryHarness projects={[]} conversations={[]} capabilities={desktopCapabilities}>
-        <DesktopSideBar
-          collapsed={false}
-          currentView="chat"
-          {currentWorkspaceFolders}
-          {...handlers}
-        />
+        <DesktopSideBar collapsed={false} currentView="chat" {...handlers} />
       </SidebarStoryHarness>
     </div>
   {/snippet}
@@ -299,13 +274,7 @@
   {#snippet template()}
     <div class="bg-psx-editor-background flex h-screen">
       <SidebarStoryHarness {projects} {conversations} capabilities={desktopCapabilities}>
-        <DesktopSideBar
-          collapsed={true}
-          showCollapsedActions
-          currentView="chat"
-          {currentWorkspaceFolders}
-          {...handlers}
-        />
+        <DesktopSideBar collapsed={true} showCollapsedActions currentView="chat" {...handlers} />
       </SidebarStoryHarness>
     </div>
   {/snippet}
@@ -315,12 +284,7 @@
   {#snippet template()}
     <div class="bg-psx-editor-background flex h-screen">
       <SidebarStoryHarness {projects} {conversations} capabilities={desktopCapabilities}>
-        <DesktopSideBar
-          collapsed={false}
-          currentView="settings"
-          {currentWorkspaceFolders}
-          {...handlers}
-        />
+        <DesktopSideBar collapsed={false} currentView="settings" {...handlers} />
       </SidebarStoryHarness>
     </div>
   {/snippet}
@@ -330,12 +294,7 @@
   {#snippet template()}
     <div class="bg-psx-editor-background flex h-screen">
       <SidebarStoryHarness {projects} {conversations} capabilities={desktopCapabilities}>
-        <DesktopSideBar
-          collapsed={false}
-          currentView="connectors"
-          {currentWorkspaceFolders}
-          {...handlers}
-        />
+        <DesktopSideBar collapsed={false} currentView="connectors" {...handlers} />
       </SidebarStoryHarness>
     </div>
   {/snippet}

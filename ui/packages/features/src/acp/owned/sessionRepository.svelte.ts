@@ -1,4 +1,3 @@
-import { camberAcpNavList } from "@camber/helperapi";
 import { SvelteMap } from "svelte/reactivity";
 import { DEFAULT_AGENT_SERVER, normalizeAgentServerName } from "../agentServers";
 import {
@@ -12,6 +11,7 @@ import type {
 } from "../features/ConversationStatusRepository.svelte";
 import type { OwnedPermissionCoordinator } from "../features/PermissionCoordinator";
 import type { PublicAgentRepository, PublicSessionRepository } from "../features/session/public";
+import { getHostScope, type HostScope } from "../hostScope";
 import { newConversationID, type ACPClosedSession } from "../navTypes";
 import { mergeSeedSessionInfo } from "../sessionInfo";
 import { materializeLocalDebugDump } from "./debugReplay";
@@ -45,10 +45,15 @@ export class OwnedSessionRepository implements PublicSessionRepository {
   private sequence = 0;
   private sessions = new SvelteMap<string, OwnedChatSession>();
   private claims = new Map<string, number>();
+  private readonly api: HostScope["api"];
   private services: SessionServices;
   constructor(private opts: OwnedRepositoryOptions) {
+    const { api, appState } = getHostScope();
+    this.api = api;
     this.agents = opts.agents;
     this.services = {
+      api,
+      appState,
       draftTitleReset: opts.draftTitleReset,
       get debug() {
         return opts.debug;
@@ -167,7 +172,7 @@ export class OwnedSessionRepository implements PublicSessionRepository {
     const id =
       (seedId === sessionId ? undefined : seedId) ??
       this.getSessionById(sessionId, agent)?.conversationId ??
-      (await camberAcpNavList({})).conversations?.find(
+      (await this.api.camberAcpNavList({})).conversations?.find(
         (row) =>
           row.sessionId === sessionId &&
           normalizeAgentServerName(row.agentServer) === normalizeAgentServerName(agent),
@@ -398,9 +403,12 @@ export class OwnedSessionRepository implements PublicSessionRepository {
   }
   handleAgentServerDidExit(agent: string, error?: string) {
     agent = normalizeAgentServerName(agent);
+    // The helper omits the error for a planned stop. Invalidate the old
+    // process and its sessions as usual, without asking the user to reconnect.
     if (
-      this.agents.isConnectedTo(agent) ||
-      [...this.sessions.values()].some((s) => !s.localDebug && s.agentServer === agent)
+      error &&
+      (this.agents.isConnectedTo(agent) ||
+        [...this.sessions.values()].some((s) => !s.localDebug && s.agentServer === agent))
     )
       this.agents.setNonSessionError(agent, new OwnedAgentExitError(agent, error));
     this.agents.invalidateAgentProcess(agent);

@@ -59,7 +59,7 @@ import (
 func (s *Store) CheckWorktreeClean(ctx context.Context, path string) error {
 	path = cleanPath(path)
 	if path == "" {
-		return fmt.Errorf("worktree path is required")
+		return fmt.Errorf("workspace path is required")
 	}
 	env, cfg, err := s.isolatedWorktreeEnv(ctx, path)
 	if err != nil {
@@ -69,14 +69,14 @@ func (s *Store) CheckWorktreeClean(ctx context.Context, path string) error {
 	// git inside them; git worktree remove refuses initialized submodules.
 	out, err := s.runGit(ctx, env, "-C", path, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty")
 	if err != nil {
-		return fmt.Errorf("checking worktree state: %w: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("checking workspace state: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	if strings.TrimSpace(string(out)) == "" {
 		return nil
 	}
-	msg := "worktree contains uncommitted or untracked changes; preserve or commit them before removing it"
+	msg := "workspace contains uncommitted or untracked changes; preserve or commit them before removing it"
 	if len(cfg.cleanDrivers) > 0 {
-		msg += fmt.Sprintf(" (repository filter driver %s was disabled for this check, so filtered files can appear modified; if the worktree is clean, remove it from the desktop app)", strings.Join(cfg.cleanDrivers, ", "))
+		msg += fmt.Sprintf(" (repository filter driver %s was disabled for this check, so filtered files can appear modified; if the workspace is clean, remove it from the desktop app)", strings.Join(cfg.cleanDrivers, ", "))
 	}
 	return stderrors.New(msg)
 }
@@ -173,13 +173,13 @@ func (s *Store) populateWorktreeIsolated(ctx context.Context, worktreePath strin
 		return err
 	}
 	if len(cfg.contentDrivers) > 0 {
-		return fmt.Errorf("repository uses filter driver %s, which automation does not run; create this worktree from the desktop app", strings.Join(cfg.contentDrivers, ", "))
+		return fmt.Errorf("repository uses filter driver %s, which automation does not run; create this workspace from the desktop app", strings.Join(cfg.contentDrivers, ", "))
 	}
 	if len(cfg.customTransfers) > 0 {
-		return fmt.Errorf("repository configures git-lfs custom transfer agent %s, which automation does not run; create this worktree from the desktop app", strings.Join(cfg.customTransfers, ", "))
+		return fmt.Errorf("repository configures git-lfs custom transfer agent %s, which automation does not run; create this workspace from the desktop app", strings.Join(cfg.customTransfers, ", "))
 	}
 	if out, err := s.runGit(ctx, isolatedGitEnv(cfg.overrides...), "-C", worktreePath, "reset", "--quiet", "--hard"); err != nil {
-		return fmt.Errorf("populating worktree failed: %w: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("populating workspace failed: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
@@ -481,12 +481,19 @@ func httpURL(u string) bool {
 	return strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")
 }
 
-// withoutGitConfigEnv drops command-line git config (GIT_CONFIG_PARAMETERS,
-// GIT_CONFIG_COUNT, GIT_CONFIG_KEY_n, GIT_CONFIG_VALUE_n) from env.
-func withoutGitConfigEnv(env []string) []string {
+// Ignore repository selectors inherited from the launching shell or a Git hook.
+// They can redirect even git -C to an unrelated worktree, index or object store.
+// Only the caller's command-line config should apply to isolated operations.
+func withoutGitOverrides(env []string) []string {
 	kept := make([]string, 0, len(env))
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
+		switch name {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+			"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE", "GIT_NAMESPACE",
+			"GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_IMPLICIT_WORK_TREE", "GIT_CONFIG":
+			continue
+		}
 		if name == "GIT_CONFIG_PARAMETERS" || name == "GIT_CONFIG_COUNT" ||
 			strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") {
 			continue

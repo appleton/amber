@@ -39,8 +39,8 @@ func addManageCommands(kit commandKit) {
 		return map[string]any{"projectPath": absPath(args[0])}, nil
 	})
 
-	worktrees := kit.Group("worktrees", "Inspect and manage project worktrees")
-	kit.Add(worktrees, "rename PATH NAME", "Rename a worktree's display name and its helper-created, unpublished branch (directory unchanged; no repo hooks run)", "worktrees.rename", cobra.ExactArgs(2), func(cmd *cobra.Command, args []string) (map[string]any, error) {
+	worktrees := kit.Group("worktrees", "Inspect and manage project workspaces")
+	kit.Add(worktrees, "rename PATH NAME", "Rename a workspace's display name and its helper-created, unpublished branch (directory unchanged; no repo hooks run)", "worktrees.rename", cobra.ExactArgs(2), func(cmd *cobra.Command, args []string) (map[string]any, error) {
 		return map[string]any{"workspacePath": absPath(args[0]), "name": args[1]}, nil
 	})
 }
