@@ -122,7 +122,7 @@ export class OwnedChatSession implements PublicSession {
   private echoes = $state.raw<UserMessage[]>([]);
   private retryUnsent: (() => Promise<string | null>) | null = null;
 
-  private uncertain: (() => Promise<void>) | null = null;
+  private uncertain: { id: string; finish: () => Promise<void> } | null = null;
   private attempts = new Map<string, { turn: string | null; ended: boolean; queued: boolean }>();
   private intent: ConversationOpen["intent"];
   private retryingOpen = $state(false);
@@ -794,6 +794,12 @@ export class OwnedChatSession implements PublicSession {
       this.echoes = [
         { eventKind: "user_message", messageId: cmd.commandId, content: displayContent },
       ];
+      // A new explicit prompt supersedes the previous prompt's retry.
+      // Its delayed receipt must never be replayed for the new echo.
+      if (this.uncertain) {
+        this.attempts.delete(this.uncertain.id);
+        this.uncertain = null;
+      }
       let submitted = false;
       this.failedDraft = null;
       this.isSending = true;
@@ -843,7 +849,13 @@ export class OwnedChatSession implements PublicSession {
         };
         this.setup = false;
         submitted = true;
-        await this.sendPrepared(args, first.content, true);
+        await this.sendPrepared(args, first.content, true, (id) => {
+          // This can be the first reply or a rejection discovered while
+          // recovering a lost reply. Both belong to this prompt alone.
+          if (!this.echoes.some((e) => e.messageId === id)) return;
+          if (draft) this.failedDraft = id;
+          else this.retryUnsent = send;
+        });
         return draft ? this.sessionId : null;
       } catch (error) {
         if (isAuthRequiredError(normalizeACPError(error))) {
@@ -851,12 +863,7 @@ export class OwnedChatSession implements PublicSession {
           this.model.promptError = null;
           return null;
         }
-        // An earlier failed turn may still be in the ledger. Only an echo
-        // confirmed for this command proves that this prompt was admitted.
-        const unconfirmed = this.echoes.some((e) => e.messageId === cmd.commandId);
-        if (!submitted || (!draft && unconfirmed && !this.uncertain && isRpcReply(error)))
-          this.retryUnsent = send;
-        else if (!this.uncertain && draft) this.failedDraft = cmd.commandId;
+        if (!submitted) this.retryUnsent = send;
         this.model.promptError = { error: normalizeACPError(error), prompt: text, content };
         return null;
       } finally {
@@ -871,6 +878,7 @@ export class OwnedChatSession implements PublicSession {
     args: Parameters<typeof sessionMethods.sendBlocks>[0],
     content: Parameters<typeof prepareContent>[2],
     settle: boolean,
+    onRejected?: (id: string) => void,
   ) {
     return this.promptAttempt(
       args.commandId,
@@ -888,9 +896,11 @@ export class OwnedChatSession implements PublicSession {
               { ...args, uploadHandle: undefined, ...upload, commandId },
               content,
               settle,
+              onRejected,
             );
           }
         : undefined,
+      onRejected,
     );
   }
 
@@ -899,6 +909,7 @@ export class OwnedChatSession implements PublicSession {
     call: () => Promise<ConversationAck>,
     settle: boolean,
     renewUpload?: () => Promise<void>,
+    onRejected?: (id: string) => void,
   ) {
     const attempt = { turn: null as string | null, ended: false, queued: false };
     this.attempts.set(id, attempt);
@@ -923,7 +934,7 @@ export class OwnedChatSession implements PublicSession {
         else await ack;
       } catch (error) {
         if (isRpcReply(error) && ownedErrorReason(error) !== "DELIVERY_UNKNOWN") {
-          if (this.uncertain === finish) {
+          if (this.uncertain?.finish === finish) {
             this.attempts.delete(id);
             this.uncertain = null;
             if (
@@ -934,19 +945,23 @@ export class OwnedChatSession implements PublicSession {
             ) {
               // The helper checked the command receipt before looking up the
               // endpoint-owned upload. Only now is a new command safe.
-              this.uncertain = async () => {
-                if (store !== this.services.port.storeId)
-                  throw new Error("Conversation store changed");
-                await renewUpload();
+              this.uncertain = {
+                id,
+                finish: async () => {
+                  if (store !== this.services.port.storeId)
+                    throw new Error("Conversation store changed");
+                  await renewUpload();
+                },
               };
-              await this.uncertain();
+              await this.uncertain.finish();
               return;
             }
           }
+          if (!attempt.turn && !attempt.queued) onRejected?.(id);
           throw error;
         }
         if (!attempt.turn && !attempt.queued) {
-          this.uncertain = finish;
+          this.uncertain = { id, finish };
           throw error;
         }
       } finally {
@@ -956,17 +971,17 @@ export class OwnedChatSession implements PublicSession {
         await this.stream.waitFor(settled);
         if (!attempt.ended) {
           attempt.turn = null;
-          this.uncertain = finish;
+          this.uncertain = { id, finish };
           throw new Error("Conversation history changed before the turn settled");
         }
       }
       this.attempts.delete(id);
-      if (this.uncertain === finish) this.uncertain = null;
+      if (this.uncertain?.finish === finish) this.uncertain = null;
     };
     try {
       await finish();
     } catch (error) {
-      if (this.uncertain !== finish) this.attempts.delete(id);
+      if (this.uncertain?.finish !== finish) this.attempts.delete(id);
       throw error;
     }
     return attempt;
@@ -1123,8 +1138,14 @@ export class OwnedChatSession implements PublicSession {
     }
     await this.writable(true);
     if (this.uncertain) {
-      await this.uncertain();
-      this.model.promptError = null;
+      const previous = this.model.promptError;
+      try {
+        await this.uncertain.finish();
+        if (this.model.promptError === previous) this.model.promptError = null;
+      } catch (error) {
+        if (!previous || this.model.promptError !== previous) throw error;
+        this.model.promptError = { ...previous, error: normalizeACPError(error) };
+      }
       return;
     }
     const failedTurnId = this.model.failedTurnId;

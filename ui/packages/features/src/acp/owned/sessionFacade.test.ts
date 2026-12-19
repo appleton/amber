@@ -1559,6 +1559,46 @@ describe("owned session recovery and presentation", () => {
     }
   });
 
+  it.each(["first", "second"])(
+    "keeps Retry on the second prompt when the %s reply was lost",
+    async (lost) => {
+      const f = fixture();
+      try {
+        if (lost === "second") {
+          f.append("turnStarted", { turnId: "old" });
+          f.message("original", "first", "old");
+          f.append("turnEnded", { turnId: "old", status: "failed", detail: "first failed" });
+        }
+        await f.open();
+        f.methods.sendBlocks.mockRejectedValueOnce(new Error("connection lost"));
+        await f.scope.send(lost, undefined);
+        const rejected = { code: -32040, message: "busy", data: { reason: "BUSY" } };
+        f.methods.sendBlocks.mockRejectedValueOnce(rejected);
+        if (lost === "first") await f.scope.send("second", undefined);
+        else await f.scope.retryLastPrompt();
+        expect(f.scope.promptError?.prompt).toEqual("second");
+        const rejectedCommand = f.methods.sendBlocks.mock.calls[1]![0];
+        expect(rejectedCommand.text).toBe("second");
+        if (lost === "second")
+          expect(rejectedCommand).toEqual(f.methods.sendBlocks.mock.calls[0]![0]);
+        f.methods.sendBlocks.mockImplementationOnce(async (p) => {
+          f.append("turnStarted", { turnId: "next" });
+          const seq = f.message(p.commandId, p.text, "next");
+          f.append("turnEnded", { turnId: "next", status: "completed" });
+          return { seq, commandId: p.commandId };
+        });
+        await f.scope.retryLastPrompt();
+        expect(f.methods.retry).not.toHaveBeenCalled();
+        const retry = f.methods.sendBlocks.mock.calls[2]![0];
+        expect(retry.text).toBe("second");
+        expect(retry.commandId).not.toBe(rejectedCommand.commandId);
+        expect(f.scope.promptError).toBeNull();
+      } finally {
+        f.repo.dispose();
+      }
+    },
+  );
+
   it("retries a lost reply with the identical payload and command ID", async () => {
     const f = fixture();
     await f.open();

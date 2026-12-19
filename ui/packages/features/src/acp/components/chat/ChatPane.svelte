@@ -66,6 +66,7 @@
     acpWorkspaceFolders,
   } from "../../workspaceScope";
   import { resolveAgentServers } from "../../agentServers";
+  import { agentConfigKey } from "../../nativeProviders";
   import Icon from "@camber/components/icon";
   import { InfoMessageType } from "@camber/rpc";
   import type { ACPAuthMethodTerminal } from "../../authMethods";
@@ -1688,7 +1689,8 @@
     method: ACPAuthMethodTerminal,
     agentServer: string,
   ): { command: string; env?: Record<string, string> } | null {
-    const configured = resolveAgentServers($appState.userSettings.acpAgentServers)[agentServer];
+    const servers = resolveAgentServers($appState.userSettings.acpAgentServers);
+    const configured = servers[agentConfigKey(agentServer, servers)];
     const command =
       configured?.type === "native" ? method.command : configured?.command || method.command;
     if (!command) return null;

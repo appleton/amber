@@ -10,6 +10,42 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUnavailableProviderPreservesPinUntilExplicitChange(t *testing.T) {
+	ctx := t.Context()
+	store := NewAssistantConfigAgentServerStore(filepath.Join(t.TempDir(), "assistant-v2.json"))
+	available := false
+	store.SetNativeDiscovery(func(name string, _ map[string]string) bool { return name == "codex" || available })
+	pinned := true
+	original, other := "claude-acp", "codex-native"
+	require.NoError(t, store.SetAgentServers(ctx, methods.ACPAgentServers{
+		original: {Type: "registry"}, other: {Type: "native", Command: "codex"}, "aaa": {Type: "custom", Command: "other"},
+	}, &original, &pinned))
+	nav := NewServer()
+	nav.SetAgentServerStore(store)
+	state, err := nav.ListAgentServers(ctx, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "aaa", state.DefaultAgentServer)
+	assert.False(t, state.DefaultAgentServerPinned)
+	assert.NotContains(t, state.AgentServers, original)
+	for _, explicit := range []bool{false, true} {
+		available = false
+		var pin *bool
+		if explicit {
+			pin = &pinned
+		}
+		require.NoError(t, store.SetAgentServers(ctx, state.AgentServers, &other, pin))
+		available = true
+		restored, err := nav.ListAgentServers(ctx, nil, nil)
+		require.NoError(t, err)
+		assert.True(t, restored.DefaultAgentServerPinned)
+		if explicit {
+			assert.Equal(t, other, restored.DefaultAgentServer)
+		} else {
+			assert.Equal(t, original, restored.DefaultAgentServer)
+		}
+	}
+}
+
 func TestNativeDiscoveryFollowsCLIAvailability(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "assistant.json")
 	store := NewAssistantConfigAgentServerStore(path)

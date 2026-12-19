@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/appleton/camber/pkg/acp"
 	"github.com/appleton/camber/pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpproxy"
@@ -112,12 +113,16 @@ func (d *OwnedSessions) Retry(ctx context.Context, p *methods.ConversationRetry,
 	return d.prepareActionLocked(ctx, &r, prompt, true)
 }
 
-// Match the two definitive ACP errors recognized by SessionPrompting.
+// Native drivers report pre-dispatch failure explicitly. Keep the two
+// legacy ACP error forms for external adapters.
 // Transport failures do not prove that the prompt was rejected.
 func staleOwnedSession(err error) bool {
 	var rpc *jsonrpc2.WireError
 	if !errors.As(err, &rpc) {
 		return false
+	}
+	if rpc.Code == acp.NativeSessionUnavailable {
+		return true
 	}
 	msg := strings.ToLower(rpc.Message)
 	if rpc.Code == -32002 {

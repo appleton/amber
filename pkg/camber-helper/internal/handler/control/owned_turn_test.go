@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tliron/glsp"
 
+	"github.com/appleton/camber/pkg/acp"
 	"github.com/appleton/camber/pkg/camber-helper/internal/gopls/gotoolsinternal/jsonrpc2"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
 	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpproxy"
@@ -341,6 +342,12 @@ func TestOwnedTurnDraftRetry(t *testing.T) {
 	require.Empty(t, a.prompts)
 	retry := methods.ConversationRetry{ConversationCommand: actionCmd(), Intent: "restore", DraftAttemptID: &send.CommandID}
 	retry.ConversationID = p.ConversationID
+	// If setup fails a second time the user still sees the same draft.
+	a.newErr = errors.New("still unavailable")
+	_, err = d.Retry(ctx, &retry, "")
+	require.Error(t, err)
+	a.newErr = nil
+	retry.CommandID = actionCmd().CommandID
 	_, err = d.Retry(ctx, &retry, "")
 	require.NoError(t, err)
 	got := receiveAction(t, a.prompts)
@@ -349,6 +356,25 @@ func TestOwnedTurnDraftRetry(t *testing.T) {
 	d.s.WaitOwnedTurns()
 	_, err = d.Open(ctx, p, "")
 	require.NoError(t, err)
+}
+
+func TestMergedPreviewRetryUsesOriginalProcessKey(t *testing.T) {
+	d, _ := actionFixture(t)
+	agents := newFakeAgentStore()
+	agents.state.AgentServers["codex-acp"] = methods.ACPAgentServerConfig{Type: "native", Command: "codex", NativePreviewAlias: true, DefaultConfigOptions: map[string]string{"model": "custom"}}
+	d.s.SetTools(Tools{AgentServers: agents.tools(d.s)})
+	require.NoError(t, d.restartForRetry(t.Context(), "codex-native"))
+	defaults, err := d.agentDefaults(t.Context(), "codex-native")
+	require.NoError(t, err)
+	assert.Equal(t, "custom", defaults["model"])
+	require.ErrorContains(t, d.restartForRetry(t.Context(), "claude-native"), "not configured")
+}
+
+func TestNativePromptRecoveryCodes(t *testing.T) {
+	assert.True(t, staleOwnedSession(&jsonrpc2.WireError{Code: acp.NativeSessionUnavailable, Message: "pre-dispatch"}))
+	failure := &jsonrpc2.WireError{Code: acp.NativePromptFailed, Message: "session not found after execution"}
+	assert.False(t, staleOwnedSession(failure))
+	assert.False(t, unresumableOwnedSession(failure))
 }
 
 func TestOwnedTurnStaleSessionRestore(t *testing.T) {

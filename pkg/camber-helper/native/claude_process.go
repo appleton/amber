@@ -243,7 +243,7 @@ func (s *claudeSession) prompt(ctx context.Context, blocks []claudeBlock, amberI
 	// Never retry an ambiguous failure after handing a prompt to the CLI.
 	if s.retired || s.ctx.Err() != nil {
 		s.mu.Unlock()
-		return nil, errors.New("native Claude session not found")
+		return nil, errSessionNotFound
 	}
 	if s.turn != nil {
 		s.mu.Unlock()

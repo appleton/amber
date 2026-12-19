@@ -1,6 +1,9 @@
 package methods
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 const acpNavMethodPrefix = "camber/acpNav/"
 
@@ -135,6 +138,19 @@ type ACPAgentServerBinaryDistribution struct {
 }
 
 type ACPAgentServers map[string]ACPAgentServerConfig
+
+// ConfigKey resolves only an explicitly merged preview profile. Keep the
+// conversation's original key for process, session and transcript identity.
+func (servers ACPAgentServers) ConfigKey(name string) string {
+	if _, exists := servers[name]; !exists && (name == "claude-native" || name == "codex-native") {
+		provider := strings.TrimSuffix(name, "-native")
+		key := provider + "-acp"
+		if cfg := servers[key]; cfg.Type == "native" && cfg.Command == provider && cfg.NativePreviewAlias {
+			return key
+		}
+	}
+	return name
+}
 
 type ACPNavAgentServersState struct {
 	AgentServers       ACPAgentServers `json:"agentServers"`

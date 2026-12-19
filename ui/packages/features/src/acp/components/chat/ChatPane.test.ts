@@ -2523,29 +2523,38 @@ EOF
     );
   });
 
-  it.each([
-    {
-      provider: "codex",
-      id: "camber-codex-device",
-      args: ["login", "--device-auth"],
-      profileVariable: "CODEX_HOME",
-    },
-    {
-      provider: "claude",
-      id: "camber-claude-account",
-      args: ["auth", "login"],
-      profileVariable: "CLAUDE_CONFIG_DIR",
-    },
-  ])(
-    "logs in through the resolved native $provider CLI with the configured profile",
-    async ({ provider, id, args, profileVariable }) => {
+  it.each(
+    [
+      {
+        provider: "codex",
+        id: "camber-codex-device",
+        args: ["login", "--device-auth"],
+        profileVariable: "CODEX_HOME",
+      },
+      {
+        provider: "claude",
+        id: "camber-claude-account",
+        args: ["auth", "login"],
+        profileVariable: "CLAUDE_CONFIG_DIR",
+      },
+    ].flatMap((entry) => [false, true].map((merged) => ({ ...entry, merged }))),
+  )(
+    "logs in through the resolved native $provider CLI with the configured profile (merged=$merged)",
+    async ({ provider, id, args, profileVariable, merged }) => {
       const env = { [profileVariable]: "/custom/profile" };
       const agent = provider + "-native";
       appState.update((s) => ({
         ...s,
         userSettings: {
           ...s.userSettings,
-          acpAgentServers: { [agent]: { type: "native", command: provider, env } },
+          acpAgentServers: {
+            [merged ? provider + "-acp" : agent]: {
+              type: "native",
+              command: provider,
+              env,
+              native_preview_alias: merged,
+            },
+          },
         },
       }));
       hostMessageSender.mockImplementation(async (method: string) =>

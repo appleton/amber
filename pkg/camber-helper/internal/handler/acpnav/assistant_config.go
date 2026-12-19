@@ -148,6 +148,11 @@ func (s *AssistantConfigAgentServerStore) SetAgentServers(_ context.Context, age
 		// A missing CLI can disappear from the runnable map between reads.
 		// Do not lose its profile when saving changes to another agent.
 		if _, kept := normalized[name]; !kept && previous.Type == assistantConfigAgentServerTypeNative && s.nativeAvailable != nil {
+			// ListAgentServers presents an unpinned temporary fallback when
+			// a CLI disappears. Last-used writes must respect the stored pin.
+			if cfg.DefaultAgentServerPinned && defaultAgentServerPinned == nil && name == cfg.DefaultAgentServer {
+				defaultAgentServer = nil
+			}
 			normalized[name] = previous
 			continue
 		}

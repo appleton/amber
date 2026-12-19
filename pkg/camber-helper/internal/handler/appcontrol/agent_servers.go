@@ -72,6 +72,7 @@ func (a *AgentServers) SetDefaultAgentServer(ctx context.Context, params *method
 			return false, nil
 		}
 		if name != "" {
+			name = set.AgentServers.ConfigKey(name)
 			if _, exists := set.AgentServers[name]; !exists {
 				return false, pkgerrors.Errorf("agent %q is not configured", name)
 			}
@@ -112,6 +113,7 @@ func (a *AgentServers) SetAgentDefaultConfigOption(ctx context.Context, params *
 	}
 	name := acpproxy.NormalizeAgentServerName(strings.TrimSpace(params.AgentServer))
 	return a.edit(ctx, g, func(_ methods.ACPNavAgentServersState, set *methods.ACPNavSetAgentServersParams) (bool, error) {
+		name = set.AgentServers.ConfigKey(name)
 		cfg, exists := set.AgentServers[name]
 		if !exists {
 			return false, nil

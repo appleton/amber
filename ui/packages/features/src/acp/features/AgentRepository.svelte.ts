@@ -33,6 +33,7 @@ import { parseAuthMethods, type ACPAuthMethod } from "../authMethods";
 import { normalizeACPError, type ACPSessionRepositoryError } from "../errors";
 import { appState } from "../hostAdapter";
 import type { HelperAPIClient } from "../hostRpc";
+import { agentConfigKey, nativeProviders } from "../nativeProviders";
 import {
   ownedAgentServices,
   type OwnedAgentServices,
@@ -468,8 +469,16 @@ export class ACPAgentRepository {
     );
   }
 
+  // Scope aliases to this repository's store. Session and process lookups
+  // continue to use the original conversation key.
+  private profileKeys = $state.raw<Record<string, string>>({});
+  private profileKey(name: string) {
+    const id = normalizeAgentServerName(name);
+    return this.profileKeys[id] ?? id;
+  }
+
   defaultConfigOptionsFor(agentServer = this.defaultAgentServer): Record<string, string> {
-    const normalizedAgentServer = normalizeAgentServerName(agentServer);
+    const normalizedAgentServer = this.profileKey(agentServer);
     const reactiveDefaults = this.defaultConfigOptionsByAgentServer[normalizedAgentServer];
     if (this.storeId || reactiveDefaults) return reactiveDefaults ?? {};
 
@@ -478,7 +487,7 @@ export class ACPAgentRepository {
   }
 
   pinnedConfigOptionsFor(agentServer = this.defaultAgentServer): string[] {
-    const normalizedAgentServer = normalizeAgentServerName(agentServer);
+    const normalizedAgentServer = this.profileKey(agentServer);
     const reactivePinned = this.pinnedConfigOptionsByAgentServer[normalizedAgentServer];
     if (this.storeId || reactivePinned) return reactivePinned ?? [];
 
@@ -659,7 +668,7 @@ export class ACPAgentRepository {
     configId: string,
     value: string,
   ): Promise<void> {
-    agentServer = normalizeAgentServerName(agentServer);
+    agentServer = this.profileKey(agentServer);
     // Optimistic and immediate; the store write serializes behind any other
     // in-flight agent-server persist (see #enqueueAgentServersPersist).
     const previousDefaults = this.defaultConfigOptionsByAgentServer;
@@ -704,7 +713,7 @@ export class ACPAgentRepository {
     configId: string,
     options: { clearValue?: boolean } = {},
   ): Promise<void> {
-    agentServer = normalizeAgentServerName(agentServer);
+    agentServer = this.profileKey(agentServer);
     const clearValue = options.clearValue === true;
     const previousDefaults = this.defaultConfigOptionsByAgentServer;
     const previousPinned = this.pinnedConfigOptionsByAgentServer;
@@ -800,7 +809,11 @@ export class ACPAgentRepository {
   }
 
   syncDefaultConfigOptions(agentServers?: ACPAgentServers): void {
-    const resolved = Object.entries(resolveAgentServers(agentServers));
+    const servers = resolveAgentServers(agentServers);
+    this.profileKeys = Object.fromEntries(
+      nativeProviders.map(({ id }) => [id, agentConfigKey(id, servers)]),
+    );
+    const resolved = Object.entries(servers);
     this.defaultConfigOptionsByAgentServer = Object.fromEntries(
       resolved.map(([agentServer, config]) => [
         agentServer,
@@ -931,7 +944,7 @@ export class ACPAgentRepository {
     selections.set(configId, value);
     this.userConfigSelections.set(agentServer, selections);
     if (options.persist === false) return;
-    this.#persistLastUsedConfigOption(agentServer, configId, String(value));
+    this.#persistLastUsedConfigOption(this.profileKey(agentServer), configId, String(value));
   }
 
   // Every default write to the agent-servers store (a last-used config

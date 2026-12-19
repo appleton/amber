@@ -116,7 +116,7 @@ func (s *Service) rejectAction(ctx context.Context, r *ownedReceipt, reason, det
 	return r.result(s.nav.OwnedWrite(ctx, r.command.ConversationID, func(tx *acpnav.OwnedTx) error { return r.save(tx, 0) }))
 }
 
-func (d *OwnedSessions) prepareActionLocked(ctx context.Context, r *ownedReceipt, p ownedPrompt, reserved bool) (methods.ConversationAck, error) {
+func (d *OwnedSessions) prepareActionLocked(ctx context.Context, r *ownedReceipt, p ownedPrompt, retry bool) (methods.ConversationAck, error) {
 	s := d.s
 	p.sessions = d
 	p.origin = methods.ClientOriginFromContext(ctx)
@@ -189,7 +189,7 @@ func (d *OwnedSessions) prepareActionLocked(ctx context.Context, r *ownedReceipt
 				return err
 			}
 		}
-		if reserved {
+		if retry {
 			return nil
 		}
 		return r.savePending(tx)
@@ -240,6 +240,11 @@ func (d *OwnedSessions) prepareActionLocked(ctx context.Context, r *ownedReceipt
 		r.rejection = ownedError("AGENT_REJECTED", reason.Error())
 	}
 	return r.result(s.nav.OwnedWrite(ctx, v.ID, func(tx *acpnav.OwnedTx) error {
+		// A failed retry has its own receipt, but the original prompt is
+		// still the retry target until a replacement turn is admitted.
+		if retry {
+			return r.save(tx, 0)
+		}
 		attempt := retryAttempt{Prompt: *p.rich, Target: r.command.CommandID, Draft: true, MessageID: p.messageID}
 		if p.hidden != nil {
 			attempt.Context = &firstPromptContext{AgentServer: v.AgentServer, SessionID: v.SessionID, Block: *p.hidden}

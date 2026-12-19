@@ -13,6 +13,24 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
+func TestMergedAgentDefaultsDoNotCrossProfiles(t *testing.T) {
+	store := newFakeAgentServerStore()
+	a := NewAgentServers(store.surface(), nil)
+	store.state.AgentServers["claude-acp"] = methods.ACPAgentServerConfig{Type: "native", Command: "claude", NativePreviewAlias: true}
+	params := &methods.AppSetAgentDefaultConfigOptionParams{AgentServer: "claude-native", OptionID: "model", Value: "opus", Pinned: ptr(true)}
+	res, err := a.SetAgentDefaultConfigOption(t.Context(), params, nil)
+	require.NoError(t, err)
+	require.True(t, res.Applied)
+	assert.NotContains(t, res.State.AgentServers, "claude-native")
+	assert.Equal(t, "opus", res.State.AgentServers["claude-acp"].DefaultConfigOptions["model"])
+	store.state.AgentServers["claude-native"] = methods.ACPAgentServerConfig{Type: "native", Command: "claude"}
+	params.Value = "sonnet"
+	res, err = a.SetAgentDefaultConfigOption(t.Context(), params, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "sonnet", res.State.AgentServers["claude-native"].DefaultConfigOptions["model"])
+	assert.Equal(t, "opus", res.State.AgentServers["claude-acp"].DefaultConfigOptions["model"])
+}
+
 func TestSetDefaultAgentServerPinsUnpinsAndFollows(t *testing.T) {
 	ctx := context.Background()
 	store := newFakeAgentServerStore()
