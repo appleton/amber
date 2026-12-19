@@ -162,13 +162,11 @@ func openNavStore(uri string) (*Store, error) {
 
 // runGitCommand runs git. With a nil env git inherits the helper's
 // environment unchanged. Otherwise env is appended to the helper's
-// environment minus its command-line config (GIT_CONFIG_PARAMETERS,
-// GIT_CONFIG_COUNT and its numbered keys), so the overrides in env are the
-// only command-scope configuration git sees.
+// environment minus inherited repository selectors and command-line config.
 func runGitCommand(ctx context.Context, env []string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	if env != nil {
-		cmd.Env = append(withoutGitConfigEnv(os.Environ()), env...)
+		cmd.Env = append(withoutGitOverrides(os.Environ()), env...)
 	}
 	return cmd.CombinedOutput()
 }

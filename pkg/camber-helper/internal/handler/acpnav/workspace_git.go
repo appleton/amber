@@ -145,7 +145,17 @@ func (s *Store) importGit(ctx context.Context, p methods.ACPNavPrepareGitDestina
 		ctx = context.WithValue(ctx, progressKey{}, progress)
 	}
 	params := methods.ACPNavImportWorkspaceParams{BranchPrefix: p.BranchPrefix, CheckoutPath: p.CheckoutPath, RequestID: p.RequestID, ProjectID: p.ProjectID, ProjectName: p.ProjectName, Commit: p.Commit}
-	return s.importWorkspace(ctx, params, 0, func(ctx context.Context, repo string) error { return fetchGit(ctx, repo, p.Commit, stream) })
+	return s.importWorkspace(ctx, params, 0, func(ctx context.Context, repo string) error {
+		if !s.hasTransferCommit(ctx, repo, p.Commit) {
+			return fetchGit(ctx, repo, p.Commit, stream)
+		}
+		// Release the source before checkout and setup. Otherwise it waits for
+		// the fetch request and its idle timeout can interrupt a healthy setup.
+		if closer, ok := stream.(interface{ CloseWrite() error }); ok {
+			return closer.CloseWrite()
+		}
+		return nil
+	})
 }
 
 // Run transport plumbing with a clean environment. Only the temporary bare

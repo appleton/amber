@@ -246,7 +246,7 @@ func (s *Store) writeGitBundle(ctx context.Context, path string, env, args []str
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(withoutGitConfigEnv(os.Environ()), env...)
+	cmd.Env = append(withoutGitOverrides(os.Environ()), env...)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return 0, err
@@ -600,6 +600,7 @@ WHERE imports.request_id = ?
 		}
 		// New roots have no existing checkout to disturb. Publish their populated
 		// working directory by rename; a failed unpack never becomes navigable.
+		received := false
 		if newRoot {
 			if exists, err := s.projectExists(ctx, cleanPath(repo)); err != nil {
 				return out, err
@@ -612,6 +613,7 @@ WHERE imports.request_id = ?
 				if err = s.createTransferRoot(ctx, repo, p.Commit, p.RequestID, checkoutCap, receive); err != nil {
 					return out, err
 				}
+				received = true
 			case statErr != nil:
 				return out, statErr
 			default:
@@ -627,9 +629,9 @@ WHERE imports.request_id = ?
 		if err = s.requireCheckoutRoot(ctx, repo); err != nil {
 			return out, err
 		}
-		// An initializing checkout already received the objects. A root left by
-		// a prior attempt can also resume without receiving the stream twice.
-		if !s.hasTransferCommit(ctx, repo, p.Commit) {
+		// Existing and resumed checkouts may already have the commit. Let
+		// the transport finish negotiation even when no objects are needed.
+		if !received {
 			if err = receive(ctx, repo); err != nil {
 				return out, err
 			}
@@ -970,7 +972,7 @@ func checkTransferTree(ctx context.Context, path string, checkoutCap uint64) err
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "-C", path, "ls-tree", "-rt", "--format=%(objectsize)", "HEAD")
-	cmd.Env = append(withoutGitConfigEnv(os.Environ()), transferGitEnv()...)
+	cmd.Env = append(withoutGitOverrides(os.Environ()), transferGitEnv()...)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

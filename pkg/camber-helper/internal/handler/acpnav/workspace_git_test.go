@@ -34,6 +34,36 @@ func (s reportingGitStream) WriteProgress(stage, output string) {
 	s.progress.WriteString(stage + ": " + output)
 }
 
+type cachedCommitStream struct {
+	io.ReadWriter
+	closed               bool
+	closedBeforeCheckout bool
+}
+
+func (s *cachedCommitStream) CloseWrite() error {
+	s.closed = true
+	return nil
+}
+
+func (s *cachedCommitStream) WriteProgress(stage, _ string) {
+	if stage == "create" {
+		s.closedBeforeCheckout = s.closed
+	}
+}
+
+func TestCachedCommitReleasesGitSourceBeforeCheckout(t *testing.T) {
+	isolationEnv(t)
+	root, _ := gitRepo(t, map[string]string{"file": "test"})
+	store := isolationStore(t, root)
+	project := projectByPath(t, store, cleanPath(root))
+	stream := &cachedCommitStream{}
+	_, err := store.importGit(t.Context(), methods.ACPNavPrepareGitDestinationParams{
+		ProjectID: project.ProjectID, RequestID: uuid.NewString(), Commit: gitOutput(t, root, "rev-parse", "HEAD"), ReportProgress: true,
+	}, stream)
+	require.NoError(t, err)
+	assert.True(t, stream.closedBeforeCheckout)
+}
+
 func TestNativeGitTransfer(t *testing.T) {
 	isolationEnv(t)
 	t.Chdir(t.TempDir())

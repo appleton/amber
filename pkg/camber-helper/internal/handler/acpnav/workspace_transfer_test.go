@@ -17,6 +17,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestTransferCheckoutIgnoresInheritedGitPaths(t *testing.T) {
+	isolationEnv(t)
+	checkout, _ := gitRepo(t, map[string]string{"tracked": "checkout"})
+	other, git := gitRepo(t, map[string]string{"tracked": "original"})
+	store := isolationStore(t, checkout)
+	require.NoError(t, os.WriteFile(filepath.Join(other, "tracked"), []byte("staged"), 0600))
+	git(other, "add", "tracked")
+	require.NoError(t, os.Remove(filepath.Join(checkout, "tracked")))
+	t.Run("populate", func(t *testing.T) {
+		t.Setenv("GIT_INDEX_FILE", filepath.Join(other, ".git", "index"))
+		t.Setenv("GIT_WORK_TREE", other)
+		require.NoError(t, store.populateTransferCheckout(t.Context(), checkout, 0))
+	})
+	assert.Equal(t, "staged", gitOutput(t, other, "show", ":tracked"))
+	for dir, want := range map[string]string{other: "staged", checkout: "checkout"} {
+		data, err := os.ReadFile(filepath.Join(dir, "tracked"))
+		require.NoError(t, err)
+		assert.Equal(t, want, string(data))
+	}
+}
+
 func TestWorkspaceIdentityUpgrade(t *testing.T) {
 	for _, kind := range []string{"legacy", "owned", "owned-peer"} {
 		t.Run(kind, func(t *testing.T) {
