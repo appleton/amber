@@ -9,6 +9,7 @@ export interface HostConnection
   > {
   webviewRpcListener: EventTarget;
   dropFiles?: () => void;
+  storeChanged?: AbortSignal;
   homeDirectory: string;
   composite: { retain(root: string): () => void };
   dispose(): void;

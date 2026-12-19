@@ -314,6 +314,19 @@ describe("HostsView", () => {
     expect(screen.queryByRole("dialog", { name: saved.name })).toBeNull();
   });
 
+  it("keeps the host when closing its file edits is cancelled", async () => {
+    const api = fakeApi();
+    const confirmForget = vi.fn(async () => false);
+    render(HostsView, { api, confirmForget });
+    const form = within(await showSettings());
+    await fireEvent.click(form.getByRole("button", { name: "Delete Host…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Delete host?" }));
+    await fireEvent.click(dialog.getByRole("button", { name: "Delete Host" }));
+    expect(confirmForget).toHaveBeenCalledWith(saved.id);
+    expect(api.forget).not.toHaveBeenCalled();
+    expect(hostRow(saved.name)).toBeTruthy();
+  });
+
   it("keeps the host when deletion is cancelled", async () => {
     const api = fakeApi();
     render(HostsView, { api });

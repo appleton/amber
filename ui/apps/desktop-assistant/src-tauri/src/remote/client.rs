@@ -257,6 +257,14 @@ impl ClientOrigin {
         Ok((tls, child))
     }
 
+    // Explicit re-enrollment can accept a replacement store, even if the
+    // existing device credential still works. Use the authenticated, validated
+    // capability, never an ID supplied in setup input.
+    pub(super) async fn store_id(&self, cookie: &str) -> Result<String, String> {
+        let (_, capability) = self.ws_ticket(cookie).await?;
+        string(&capability, "storeId")
+    }
+
     async fn ws_ticket(&self, cookie: &str) -> Result<(String, Value), String> {
         let ticket = body(
             self.request(Method::GET, "/api/ws-ticket")
@@ -488,7 +496,9 @@ mod tests {
             client.me(&cookie).await.unwrap()["homeDirectory"],
             "/fixture"
         );
+        let enrolled_store = client.store_id(&cookie).await.unwrap();
         let (mut socket, cap) = client.connect(&cookie).await.unwrap();
+        assert_eq!(cap["storeId"], enrolled_store);
         assert_eq!(cap["protocolVersion"], 2);
         assert_eq!(
             socket.get_config().max_message_size,

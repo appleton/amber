@@ -14,6 +14,7 @@ import type { DesktopHost } from "./host";
 
 export interface RemoteHostConnection {
   homeDirectory: string;
+  storeChanged: AbortSignal;
   conversationCapability: ConversationCapability;
   rpcHostRequestHandler: (method: string, args: unknown[]) => Promise<unknown>;
   webviewRpcListener: EventTarget;
@@ -34,6 +35,7 @@ export async function connectRemoteHost(
   const remoteSession: RemoteSession = { id, paneId: crypto.randomUUID() };
   const homeDirectory = await invoke<string>("open_remote_session", remoteSession);
   const events = new EventTarget();
+  const storeChanged = new AbortController();
   const helper: HelperBridge = new HelperBridge(
     (data) => events.dispatchEvent(new MessageEvent("message", { data })),
     {
@@ -42,7 +44,10 @@ export async function connectRemoteHost(
       onNotification: (method, params) =>
         method === "camber/mcpOAuthURL" || composite.handleNotification(method, params),
       onReconnect: () => void composite.reattach().catch((error) => local.reportError(error)),
-      onStoreChanged: () => void close(),
+      onStoreChanged: () => {
+        storeChanged.abort();
+        void close();
+      },
     },
   );
   const composite = new CompositeHost(local, {
@@ -78,6 +83,7 @@ export async function connectRemoteHost(
   try {
     return {
       homeDirectory,
+      storeChanged: storeChanged.signal,
       conversationCapability: await helper.attach(),
       rpcHostRequestHandler: (method, args) => composite.handleHostRequest(method, args),
       webviewRpcListener: events,

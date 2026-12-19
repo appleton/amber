@@ -114,6 +114,7 @@
   const views = new Map<string, DesktopRuntime>();
   const preparedDrafts = new SvelteMap<string, string>();
   const connectionErrors = new SvelteMap<string, string>();
+  const pendingReconnects = new SvelteMap<string, () => void>();
   let remoteReady = $state(false);
 
   let remoteSelection = $state<DesktopNavigationEntry["remote"]>();
@@ -771,14 +772,17 @@
     );
   }
 
-  function fileEditSessions() {
-    return [desktopSplitsCache, ...caches.values()].flatMap((cache) =>
-      cache.keys().flatMap((key) => [...(cache.get(key)?.fileEdits?.values() ?? [])]),
+  function fileEditSessions(hostId?: string) {
+    const targets =
+      hostId === undefined ? [desktopSplitsCache, ...caches.values()] : [caches.get(hostId)];
+    return targets.flatMap(
+      (cache) =>
+        cache?.keys().flatMap((key) => [...(cache.get(key)?.fileEdits?.values() ?? [])]) ?? [],
     );
   }
 
-  async function confirmFileEdits(): Promise<boolean> {
-    for (const edit of fileEditSessions()) {
+  async function confirmFileEdits(hostId?: string): Promise<boolean> {
+    for (const edit of fileEditSessions(hostId)) {
       if ((edit.draft || edit.pendingSave || edit.neovimID) && !(await edit.confirmClose?.())) {
         return false;
       }
@@ -1156,10 +1160,24 @@
           <HostProvider
             hostId={id}
             reconnect
+            onStoreChanged={async (retry) => {
+              if (!(await confirmFileEdits(id))) {
+                pendingReconnects.set(id, retry);
+                desktop.workspaceTargetError =
+                  "The remote store changed. Resolve unsaved files and retry the connection in Hosts.";
+                return false;
+              }
+              // The old target can include a first prompt. Never replay it
+              // against a replacement conversation store.
+              if (request?.hostId === id) closeWorkspace();
+              void model.refreshCatalog(id, { force: true });
+              return true;
+            }}
             onConnect={(connection) => {
               connectionErrors.delete(id);
               if (connection.dropFiles) dropRemoteFiles.set(id, connection.dropFiles);
               return () => {
+                pendingReconnects.delete(id);
                 dropRemoteFiles.delete(id);
                 connectionErrors.delete(id);
               };
@@ -1211,8 +1229,14 @@
           bind:this={hostsView}
           api={remoteHosts}
           catalogs={federation?.catalogs}
-          onRetryConnection={(id) => federation?.refreshCatalog(id, { force: true })}
+          {pendingReconnects}
+          onRetryConnection={(id) => {
+            const retry = pendingReconnects.get(id);
+            if (retry) retry();
+            else void federation?.refreshCatalog(id, { force: true });
+          }}
           sidebarCollapsed={desktop.sidebarCollapsed}
+          confirmForget={confirmFileEdits}
           onProfilesChange={federation?.profilesChanged}
         />
       {:else if desktop.view === "project-settings" && desktop.isDesktop}

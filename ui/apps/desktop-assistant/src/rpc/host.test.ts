@@ -808,6 +808,7 @@ it("expires only the remote session when its conversation store changes", async 
     ).rejects.toMatchObject({
       message: "Conversation store changed",
     });
+    expect(remote.storeChanged.aborted).toBe(true);
     expect(invoke).toHaveBeenCalledWith(
       "close_remote_session",
       invoke.mock.calls.find(([command]) => command === "open_remote_session")?.[1],

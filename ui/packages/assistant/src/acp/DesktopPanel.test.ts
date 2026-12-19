@@ -197,9 +197,14 @@ describe("DesktopPanel integration", () => {
     const dispose = vi.fn();
     const other = new TestRepositories({ projects: [project(remotePath)] });
     other.acpRepo.agents.agentServerNames = [];
-    const connectHost = vi.fn(async (id: string) =>
-      testConnection(id === "build" ? remote : other, dispose),
-    );
+    const storeChanged = new AbortController();
+    let initial = true;
+    const connectHost = vi.fn(async (id: string) => {
+      const connection = testConnection(id === "build" ? remote : other, dispose);
+      if (id !== "build" || !initial) return connection;
+      initial = false;
+      return { ...connection, storeChanged: storeChanged.signal };
+    });
     await renderDesktopPanel({
       connectHost,
       repositories,
@@ -219,6 +224,7 @@ describe("DesktopPanel integration", () => {
       remoteHosts,
       remote,
       dispose,
+      storeChanged,
       connectHost,
       linkedProject,
       remoteGroup,
@@ -291,6 +297,17 @@ describe("DesktopPanel integration", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "New conversation" })).toBeNull(),
     );
+  });
+
+  it("replaces only the expired host runtime when its store changes", async () => {
+    const { connectHost, dispose, storeChanged, linkedProject } = await renderLinkedProjects();
+    await waitFor(() => expect(connectHost).toHaveBeenCalledTimes(2));
+    storeChanged.abort();
+    await waitFor(() => expect(connectHost).toHaveBeenCalledTimes(3));
+    expect(connectHost).toHaveBeenLastCalledWith("build");
+    expect(dispose).toHaveBeenCalledOnce();
+    await fireEvent.click(await linkedProject.findByRole("button", { name: "Build discussion" }));
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent("same-chat-id"));
   });
 
   it("opens the linked host's conversation and reuses its existing workspace draft", async () => {

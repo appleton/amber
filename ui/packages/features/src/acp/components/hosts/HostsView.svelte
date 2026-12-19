@@ -30,7 +30,9 @@
     catalogs?: readonly (Pick<RemoteWorkspaceCatalog, "online" | "status" | "error"> & {
       host: { id: string };
     })[];
+    pendingReconnects?: ReadonlyMap<string, () => void>;
     onRetryConnection?: (hostId: string) => void;
+    confirmForget?: (id: string) => Promise<boolean>;
     onProfilesChange?: (forgottenId?: string) => void;
     // Drives the panel frame's traffic-light spacer while the sidebar is collapsed.
     sidebarCollapsed?: boolean;
@@ -39,7 +41,9 @@
   let {
     api,
     catalogs,
+    pendingReconnects,
     onRetryConnection,
+    confirmForget,
     onProfilesChange,
     sidebarCollapsed = false,
   }: Props = $props();
@@ -159,6 +163,7 @@
   }
 
   async function deleteHost(id: string) {
+    if (confirmForget && !(await confirmForget(id))) return;
     cancelPendingSave(id);
     await saveQueues.get(id);
     await api.forget(id);
@@ -263,7 +268,7 @@
                   >
                 {/if}
               </span>
-              {#if catalog?.status === "accessFailed" && onRetryConnection}
+              {#if (catalog?.status === "accessFailed" || pendingReconnects?.has(host.id)) && onRetryConnection}
                 <button
                   type="button"
                   class={secondaryPillButtonClass}

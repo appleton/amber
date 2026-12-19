@@ -150,7 +150,14 @@ impl State {
         for connection in connections {
             let mut state = connection.lock().await;
             state.client = client.clone();
+            // A mounted runtime must still observe a store change on reconnect.
+            // Only binding the replacement endpoint can advance its pin.
+            let bound_store = state.profile.store_id.clone();
             state.profile = profile.clone();
+            state.profile.store_id = bound_store;
+            if state.profile.store_id != profile.store_id {
+                state.store_change_pending = true;
+            }
             state.cookie = None;
             state.revoked = false;
             state.failures = 0;
@@ -283,13 +290,23 @@ async fn enroll_profile(
         }
     }
     let (client, _tunnel) = registry.connection(&profile).await?;
-    let already_paired = match &previous_token {
-        Some(token) => client.session(token).await.is_ok(),
-        None => false,
+    let session = match &previous_token {
+        Some(token) => client.session(token).await.ok(),
+        None => None,
     };
-    if !already_paired {
+    let already_paired = session.is_some();
+    let previous_store = profile.store_id.clone();
+    if let Some(cookie) = session {
+        if previous_store.is_some() {
+            profile.store_id = Some(client.store_id(&cookie).await?);
+        }
+    } else {
         let code = code.await?;
         let token = client.enroll(code.trim(), &device_name()).await?;
+        if previous_store.is_some() {
+            let cookie = client.session(&token).await?;
+            profile.store_id = Some(client.store_id(&cookie).await?);
+        }
         profiles::save(app, &profile, &token)?;
     }
     if let Err(error) = profiles::update(app, |profiles| {
@@ -310,7 +327,7 @@ async fn enroll_profile(
     }
     registry.projects.forget(profile.id);
     registry.homes.lock().unwrap().remove(&profile.id);
-    if !already_paired {
+    if !already_paired || previous_store != profile.store_id {
         registry.refresh_session_auth(&profile, &client).await;
     }
     Ok((profile, already_paired))
@@ -831,7 +848,7 @@ mod tests {
             connection.revoked = true;
             connection.failures = 3;
         }
-        let profile = state
+        let mut profile = state
             .bound(first)
             .unwrap()
             .connection
@@ -840,12 +857,16 @@ mod tests {
             .profile
             .clone();
         let client = ClientOrigin::new(&profile.url, None).unwrap();
+        let bound_store = profile.store_id.clone();
+        profile.store_id = Some(Uuid::new_v4().to_string());
         state.refresh_session_auth(&profile, &client).await;
         for key in [first, second] {
             let session = state.bound(key).unwrap();
             let connection = session.connection.lock().await;
             assert!(!connection.revoked);
             assert_eq!(connection.failures, 0);
+            assert!(connection.store_change_pending);
+            assert_eq!(connection.profile.store_id, bound_store);
         }
         assert!(state.bound(other).unwrap().connection.lock().await.revoked);
     }
