@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -188,6 +189,10 @@ func (c *codexConfig) normalize() {
 	}
 }
 
+// Codex mixes "GPT-6.3-Astra" and "GPT-6.1 Terra" in the same catalog.
+// Change only the separator between the version and the family in picker labels.
+var codexModelFamily = regexp.MustCompile(`^(GPT-[0-9]+(?:\.[0-9]+)*)-([A-Za-z])`)
+
 func (c codexConfig) snapshot() codexObject {
 	var options, models, modes, modeOptions []codexObject
 	add := func(id, name, category, current string, choices []codexObject) {
@@ -196,7 +201,8 @@ func (c codexConfig) snapshot() codexObject {
 		}
 	}
 	for _, m := range c.models {
-		choice := codexChoice(m.ID, m.DisplayName)
+		name := codexModelFamily.ReplaceAllString(m.DisplayName, "$1 $2")
+		choice := codexChoice(m.ID, name)
 		if m.Description != "" {
 			choice["description"] = m.Description
 		}
