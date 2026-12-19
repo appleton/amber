@@ -240,6 +240,7 @@ describe("host project transfers", () => {
     expect(await workspaces.listFolders!("remote", "/")).toEqual([{ path: "/src", name: "src" }]);
     vi.mocked(invoke)
       .mockResolvedValueOnce({ projects: [checkout] })
+      .mockResolvedValueOnce({ commit: "a".repeat(40) })
       .mockResolvedValueOnce({ workspacePath: "/worktrees/new" });
     await workspaces.transfer({
       sourceHostId: "local",
@@ -252,6 +253,33 @@ describe("host project transfers", () => {
       "transfer_git_workspace",
       expect.objectContaining({ checkoutPath: "/src/project" }),
     );
+  });
+
+  it("recovers an interrupted checkout across drafts only at the same revision", async () => {
+    const attempt = async (commit: string, path: string, success = false) => {
+      const mock = vi.mocked(invoke);
+      mock.mockResolvedValueOnce({ projects: [checkout] }).mockResolvedValueOnce({ commit });
+      if (success) mock.mockResolvedValueOnce({ workspacePath: "/worktrees/new" });
+      else mock.mockRejectedValueOnce(new Error("interrupted"));
+      const result = workspaces.transfer({
+        sourceHostId: "local",
+        destinationHostId: "remote",
+        checkoutPath: path,
+        sourcePath: checkout.path,
+        requestId: crypto.randomUUID(),
+      });
+      if (success) await result;
+      else await expect(result).rejects.toThrow("interrupted");
+      const params = mock.mock.calls.at(-1)?.[1] as { requestId: string; expectedCommit: string };
+      expect(params.expectedCommit).toBe(commit);
+      return params.requestId;
+    };
+    const head = "b".repeat(40);
+    const original = await attempt(head, "~/code/project");
+    expect(await attempt(head, "~/other/project", true)).not.toBe(original);
+    expect(await attempt("c".repeat(40), "~/code/project", true)).not.toBe(original);
+    expect(await attempt(head, "~/code/project", true)).toBe(original);
+    expect(await attempt(head, "~/code/project", true)).not.toBe(original);
   });
 
   it("uses a selected workspace ID even if another checkout has since taken its path", async () => {

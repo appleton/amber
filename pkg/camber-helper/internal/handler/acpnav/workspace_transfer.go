@@ -586,6 +586,18 @@ WHERE imports.request_id = ?
 		} else if err != nil {
 			return out, err
 		}
+		// A concurrent push can register this project while the user is choosing
+		// a destination. Never silently redirect an explicit checkout or run
+		// setup from a different project directory. Linked clones omit the path.
+		if !newRoot && p.CheckoutPath != "" {
+			requested, err := checkoutDestination(p)
+			if err != nil {
+				return out, err
+			}
+			if cleanPath(requested) != cleanPath(repo) {
+				return out, fmt.Errorf("project already registered at %s instead of %s. Refresh projects and choose the existing checkout", repo, requested)
+			}
+		}
 		if plan.Root != "" && plan.Root != repo {
 			return out, errors.New("destination project changed during transfer")
 		}

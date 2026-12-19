@@ -84,7 +84,6 @@ export class FederatedWorkspaces {
 
   // The draft survives the move from the source checkout to the new workspace.
   // Keep the transfer here so navigating away never changes the foreground tab.
-  private readonly pushRequestIds = new Map<string, string>();
   readonly workspacePushes = new SvelteMap<string, WorkspacePush>();
 
   async startWorkspacePush(id: string, path: string) {
@@ -125,18 +124,6 @@ export class FederatedWorkspaces {
         !project.workspaceId
       )
         throw new Error("The main checkout is unavailable.");
-      // A cancelled import can already own the destination checkout. Only its
-      // original request can resume that checkout, with the same pinned commit.
-      const retryKey = JSON.stringify([
-        id,
-        source.key,
-        project.workspaceId,
-        project.projectId,
-        hostId,
-        path,
-      ]);
-      const requestId = this.pushRequestIds.get(retryKey) ?? creation.id;
-      this.pushRequestIds.set(retryKey, requestId);
       const { workspacePath } = await this.api.transfer(
         {
           sourceHostId: source.host.id,
@@ -144,7 +131,7 @@ export class FederatedWorkspaces {
           sourceWorkspaceId: project.workspaceId,
           destinationHostId: hostId,
           checkoutPath: path,
-          requestId,
+          requestId: creation.id,
         },
         creation.report,
         creation.controller.signal,
@@ -167,7 +154,6 @@ export class FederatedWorkspaces {
         this.draftTargets.set(id, next);
         this.transferProgress.set(id, creation.completedProgress(workspacePath));
       }
-      this.pushRequestIds.delete(retryKey);
       this.workspacePushes.delete(id);
     } catch (cause) {
       if (creation.cancelling && cause === creation.controller.signal.reason) {
@@ -326,7 +312,7 @@ export class FederatedWorkspaces {
     await this.refreshCatalog(host.id, { force: true });
   }
 
-  private requests = new Map<string, symbol>();
+  private requests = new Map<string, { done?: Promise<void> }>();
   private profilesGeneration = 0;
   private loadingProfiles = false;
 
@@ -418,8 +404,18 @@ export class FederatedWorkspaces {
     const existing = this.catalogs.find(({ host }) => host.id === id);
     if (!existing || (this.requests.has(id) && (!force || existing.status === "authorizing")))
       return;
-    const token = Symbol();
+    const token: { done?: Promise<void> } = {};
     this.requests.set(id, token);
+    token.done = this.loadCatalog(existing, force, token);
+    await token.done;
+  }
+
+  private async loadCatalog(
+    existing: RemoteWorkspaceCatalog,
+    force: boolean,
+    token: { done?: Promise<void> },
+  ) {
+    const { id } = existing.host;
     try {
       let state: RemoteWorkspaceState;
       try {
@@ -470,7 +466,11 @@ export class FederatedWorkspaces {
           : catalog,
       );
     } finally {
-      if (this.requests.get(id) === token) this.requests.delete(id);
+      // If a notification superseded this refresh, wait for its catalog
+      // before the caller tries to open a just-imported workspace.
+      const latest = this.requests.get(id);
+      if (latest === token) this.requests.delete(id);
+      else await latest?.done;
     }
   }
 }

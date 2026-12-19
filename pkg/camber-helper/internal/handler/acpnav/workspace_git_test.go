@@ -92,7 +92,7 @@ func TestNativeGitTransfer(t *testing.T) {
 	commit(root) // The live branch can advance after Prepare.
 	var progress strings.Builder
 	prefix := "andy/"
-	transfer := func(src gitSource, dst *Store, id string) (methods.ACPNavProject, int64) {
+	transfer := func(src gitSource, dst *Store, id, checkoutPath string) (methods.ACPNavProject, int64) {
 		t.Helper()
 		fromSrc, toDst := io.Pipe()
 		fromDst, toSrc := io.Pipe()
@@ -107,7 +107,7 @@ func TestNativeGitTransfer(t *testing.T) {
 			toDst.CloseWithError(err)
 			sourceDone <- err
 		}()
-		out, err := dst.importGit(ctx, methods.ACPNavPrepareGitDestinationParams{BranchPrefix: &prefix, ReportProgress: true, CheckoutPath: "~/code/my-project", RequestID: id, ProjectID: src.metadata.ProjectID, ProjectName: src.metadata.ProjectName, Commit: src.metadata.Commit}, reportingGitStream{gitTestStream{io.TeeReader(fromSrc, &total), toSrc}, &progress})
+		out, err := dst.importGit(ctx, methods.ACPNavPrepareGitDestinationParams{BranchPrefix: &prefix, ReportProgress: true, CheckoutPath: checkoutPath, RequestID: id, ProjectID: src.metadata.ProjectID, ProjectName: src.metadata.ProjectName, Commit: src.metadata.Commit}, reportingGitStream{gitTestStream{io.TeeReader(fromSrc, &total), toSrc}, &progress})
 		toSrc.CloseWithError(err)
 		fromSrc.Close()
 		require.NoError(t, err)
@@ -125,7 +125,7 @@ func TestNativeGitTransfer(t *testing.T) {
 	state, err := dest.List(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, state.Projects)
-	imported, n := transfer(src, dest, id)
+	imported, n := transfer(src, dest, id, "~/code/my-project")
 	assert.Equal(t, "andy/"+imported.Name, currentBranch(t, imported.Path))
 	saved, err := dest.GetWorktreeBranchPrefix(ctx)
 	require.NoError(t, err)
@@ -141,7 +141,7 @@ func TestNativeGitTransfer(t *testing.T) {
 	replay, err := source.gitSource(ctx, params)
 	require.NoError(t, err)
 	require.Equal(t, src, replay)
-	again, n := transfer(replay, dest, id)
+	again, n := transfer(replay, dest, id, "~/code/my-project")
 	assert.Equal(t, imported, again)
 	assert.Zero(t, n)
 	params.ExpectedCommit = gitOutput(t, root, "rev-parse", "HEAD")
@@ -169,7 +169,7 @@ func TestNativeGitTransfer(t *testing.T) {
 	require.NoError(t, err)
 	progress.Reset()
 	prefix = "updated/"
-	second, n := transfer(next, dest, params.RequestID)
+	second, n := transfer(next, dest, params.RequestID, "~/code/my-project")
 	assert.Equal(t, "updated/"+second.Name, currentBranch(t, second.Path))
 	assert.Contains(t, progress.String(), "setup: Running setup")
 	assert.Contains(t, progress.String(), "amber-progress-test")
@@ -183,7 +183,8 @@ func TestNativeGitTransfer(t *testing.T) {
 	backID := uuid.NewString()
 	back, err := dest.gitSource(ctx, methods.ACPNavPrepareGitSourceParams{RequestID: backID, WorkspaceID: projectByPath(t, dest, destRoot).WorkspaceID})
 	require.NoError(t, err)
-	returned, _ := transfer(back, source, backID)
+	// Linked destinations already have a checkout and send no new path.
+	returned, _ := transfer(back, source, backID, "")
 	assert.Equal(t, back.metadata.Commit, gitOutput(t, returned.Path, "rev-parse", "HEAD"))
 	assert.Equal(t, next.metadata.Commit, gitOutput(t, root, "rev-parse", "HEAD"))
 }

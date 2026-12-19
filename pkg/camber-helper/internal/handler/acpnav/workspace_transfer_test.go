@@ -545,6 +545,21 @@ func TestCheckoutDestination(t *testing.T) {
 	assert.Equal(t, filepath.Join(os.Getenv("HOME"), "projects", ".dotfiles"), path)
 }
 
+func TestImportRejectsConflictingCheckout(t *testing.T) {
+	isolationEnv(t)
+	ctx := t.Context()
+	repo, _ := gitRepo(t, map[string]string{"tracked": "original"})
+	store := isolationStore(t, repo)
+	checkout := projectByPath(t, store, cleanPath(repo))
+	p := methods.ACPNavImportWorkspaceParams{RequestID: uuid.NewString(), ProjectID: checkout.ProjectID, CheckoutPath: "~/different", Commit: gitOutput(t, repo, "rev-parse", "HEAD")}
+	_, err := store.ImportWorkspace(ctx, p)
+	require.ErrorContains(t, err, "project already registered")
+	state, err := store.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, state.Projects, 1)
+	assert.Equal(t, checkout.Path, state.Projects[0].Path)
+}
+
 func TestImportLeavesExistingCheckoutAlone(t *testing.T) {
 	isolationEnv(t)
 	ctx := t.Context()

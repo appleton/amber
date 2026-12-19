@@ -27,13 +27,13 @@ async function list(
 
 // The source lookup is read-only. Let Cancel return to the draft even if
 // that host hasn't answered yet, without starting a transfer on a late reply.
-async function transferSource(hostId: string, signal?: AbortSignal) {
-  if (!signal) return list(hostId);
+async function readSource<T>(read: () => Promise<T>, signal?: AbortSignal) {
+  if (!signal) return read();
   signal.throwIfAborted();
-  return new Promise<Catalog>((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     const cancel = () => reject(signal.reason);
     signal.addEventListener("abort", cancel, { once: true });
-    void list(hostId)
+    void read()
       .then(resolve, reject)
       .finally(() => signal.removeEventListener("abort", cancel));
   });
@@ -100,7 +100,7 @@ export const projectWorkspaces: WorkspaceApi = {
     signal,
   ) {
     if (sourceHostId === destinationHostId) throw new Error("Choose another destination host.");
-    const catalog = await transferSource(sourceHostId, signal);
+    const catalog = await readSource(() => list(sourceHostId), signal);
     signal?.throwIfAborted();
     const source = catalog.projects.find((project) =>
       sourceWorkspaceId ? project.workspaceId === sourceWorkspaceId : project.path === sourcePath,
@@ -114,6 +114,34 @@ export const projectWorkspaces: WorkspaceApi = {
     if (source.isWorktree) throw new Error("Choose the main checkout to transfer this project.");
     if (source.busy || source.deleteRequested)
       throw new Error("The source workspace is unavailable.");
+
+    // An interrupted import may have published its checkout before registering
+    // it. Only the original request can resume that directory. Keep the receipt
+    // across app restarts, scoped to the exact source revision and destination.
+    let receipt: string | undefined;
+    if (checkoutPath && !destinationProjectId) {
+      const workspaceId = source.workspaceId;
+      expectedCommit ??= (
+        await readSource(
+          () => call<{ commit: string }>(sourceHostId, "workspaceRevision", { workspaceId }),
+          signal,
+        )
+      ).commit;
+      signal?.throwIfAborted();
+      if (!expectedCommit) throw new Error("Could not determine the source commit.");
+      receipt =
+        "amber:pending-push:" +
+        JSON.stringify([
+          sourceHostId,
+          workspaceId,
+          source.projectId,
+          expectedCommit,
+          destinationHostId,
+          checkoutPath,
+        ]);
+      requestId = localStorage.getItem(receipt) ?? crypto.randomUUID();
+      localStorage.setItem(receipt, requestId);
+    }
 
     const channel = new Channel<WorkspaceProgressEvent>();
     const cancel = () => {
@@ -145,6 +173,7 @@ export const projectWorkspaces: WorkspaceApi = {
       });
       // A successful checkout can finish just before cancellation wins the race.
       if (!result) throw signal?.reason ?? new Error("Workspace transfer cancelled.");
+      if (receipt) localStorage.removeItem(receipt);
       return result;
     } finally {
       signal?.removeEventListener("abort", cancel);
