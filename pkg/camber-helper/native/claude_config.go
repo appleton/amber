@@ -95,9 +95,10 @@ func (m claudeModel) pickerName() string {
 }
 
 type claudeChoice struct {
-	Description string `json:"description,omitempty"`
-	Value       string `json:"value"`
-	Name        string `json:"name"`
+	Meta        map[string]any `json:"_meta,omitempty"`
+	Description string         `json:"description,omitempty"`
+	Value       string         `json:"value"`
+	Name        string         `json:"name"`
 }
 type claudeOption struct {
 	ID           string         `json:"id"`
@@ -108,39 +109,51 @@ type claudeOption struct {
 	Options      []claudeChoice `json:"options"`
 }
 
+func claudeSelect(id, name, category, current string, values ...string) claudeOption {
+	o := claudeOption{ID: id, Name: name, Category: category, Type: "select", CurrentValue: current}
+	for _, v := range values {
+		if v == "" {
+			continue
+		}
+		label := strings.ToUpper(v[:1]) + v[1:]
+		switch v {
+		case "acceptEdits":
+			label = "Accept edits"
+		case "bypassPermissions":
+			label = "Bypass permissions"
+		}
+		o.Options = append(o.Options, claudeChoice{Value: v, Name: label})
+	}
+	return o
+}
+
+func (m claudeModel) effortOption(current string) *claudeOption {
+	if m.SupportsEffort != nil && !*m.SupportsEffort {
+		return nil
+	}
+	levels := m.SupportedEffortLevels
+	if len(levels) == 0 {
+		levels = []string{"low", "medium", "high"}
+	}
+	o := claudeSelect("effort", "Effort", "thought_level", current, append([]string{"default"}, levels...)...)
+	return &o
+}
+
 func (c *claudeConfig) options() []claudeOption {
 	var options []claudeOption
 	add := func(id, name, category string, values ...string) {
-		o := claudeOption{ID: id, Name: name, Category: category, Type: "select", CurrentValue: c.values[id]}
-		for _, v := range values {
-			if v == "" {
-				continue
-			}
-			label := strings.ToUpper(v[:1]) + v[1:]
-			switch v {
-			case "acceptEdits":
-				label = "Accept edits"
-			case "bypassPermissions":
-				label = "Bypass permissions"
-			}
-			o.Options = append(o.Options, claudeChoice{Value: v, Name: label})
-		}
-		options = append(options, o)
+		options = append(options, claudeSelect(id, name, category, c.values[id], values...))
 	}
 	add("model", "Model", "model")
 	var current claudeModel
 	for _, m := range c.models {
-		options[0].Options = append(options[0].Options, claudeChoice{Value: m.Value, Name: m.DisplayName, Description: m.Description})
+		options[0].Options = append(options[0].Options, claudeChoice{Value: m.Value, Name: m.DisplayName, Description: m.Description, Meta: map[string]any{modelEffortKey: m.effortOption("default")}})
 		if m.Value == c.values["model"] {
 			current = m
 		}
 	}
-	levels := current.SupportedEffortLevels
-	if current.SupportsEffort == nil || *current.SupportsEffort {
-		if len(levels) == 0 {
-			levels = []string{"low", "medium", "high"}
-		}
-		add("effort", "Effort", "thought_level", append([]string{"default"}, levels...)...)
+	if effort := current.effortOption(c.values["effort"]); effort != nil {
+		options = append(options, *effort)
 	}
 	if current.SupportsFastMode {
 		add("fast", "Fast mode", "", "off", "on")

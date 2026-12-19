@@ -139,9 +139,9 @@ func (c codexConfig) selected() codexModel {
 	return codexModel{}
 }
 
-func (c codexConfig) efforts() []codexObject {
+func (m codexModel) efforts() []codexObject {
 	var opts []codexObject
-	for _, e := range c.selected().SupportedReasoningEfforts {
+	for _, e := range m.SupportedReasoningEfforts {
 		opts = append(opts, codexObject{"value": e.ReasoningEffort, "name": e.ReasoningEffort, "description": e.Description})
 	}
 	return opts
@@ -176,13 +176,17 @@ func codexContains(opts []codexObject, value string) bool {
 	return false
 }
 
+func (m codexModel) defaultEffort(choices []codexObject) string {
+	if codexContains(choices, m.DefaultReasoningEffort) {
+		return m.DefaultReasoningEffort
+	}
+	return choices[0]["value"].(string)
+}
+
 func (c *codexConfig) normalize() {
-	efforts := c.efforts()
-	if len(efforts) > 0 && !codexContains(efforts, c.effort) {
-		c.effort = c.selected().DefaultReasoningEffort
-		if !codexContains(efforts, c.effort) {
-			c.effort = efforts[0]["value"].(string)
-		}
+	m := c.selected()
+	if efforts := m.efforts(); len(efforts) > 0 && !codexContains(efforts, c.effort) {
+		c.effort = m.defaultEffort(efforts)
 	}
 	if !codexContains(c.speeds(), c.speed) {
 		c.speed = "off"
@@ -192,6 +196,21 @@ func (c *codexConfig) normalize() {
 // Codex mixes "GPT-6.3-Astra" and "GPT-6.1 Terra" in the same catalog.
 // Change only the separator between the version and the family in picker labels.
 var codexModelFamily = regexp.MustCompile(`^(GPT-[0-9]+(?:\.[0-9]+)*)-([A-Za-z])`)
+
+// Drafts can select a different model before a session exists. Advertise the
+// effort selector for each model, with null meaning no effort control.
+const modelEffortKey = "camber/modelEffort"
+
+func codexEffortOption(m codexModel, current string) codexObject {
+	choices := m.efforts()
+	if len(choices) == 0 {
+		return nil
+	}
+	if !codexContains(choices, current) {
+		current = m.defaultEffort(choices)
+	}
+	return codexObject{"type": "select", "id": "reasoning_effort", "category": "thought_level", "name": "Reasoning effort", "currentValue": current, "options": choices}
+}
 
 func (c codexConfig) snapshot() codexObject {
 	var options, models, modes, modeOptions []codexObject
@@ -203,13 +222,16 @@ func (c codexConfig) snapshot() codexObject {
 	for _, m := range c.models {
 		name := codexModelFamily.ReplaceAllString(m.DisplayName, "$1 $2")
 		choice := codexChoice(m.ID, name)
+		choice["_meta"] = codexObject{modelEffortKey: codexEffortOption(m, "")}
 		if m.Description != "" {
 			choice["description"] = m.Description
 		}
 		models = append(models, choice)
 	}
 	add("model", "Model", "model", c.model, models)
-	add("reasoning_effort", "Reasoning effort", "thought_level", c.effort, c.efforts())
+	if effort := codexEffortOption(c.selected(), c.effort); effort != nil {
+		options = append(options, effort)
+	}
 	if speeds := c.speeds(); len(speeds) > 1 {
 		add("fast-mode", "Speed", "speed", c.speed, speeds)
 	}
@@ -262,7 +284,7 @@ func (c *codexConfig) set(key string, value any) error {
 	case "model":
 		if c.model != v {
 			c.model = v
-			if len(c.efforts()) == 0 {
+			if len(c.selected().efforts()) == 0 {
 				c.effort = ""
 			}
 			prev := c.speed

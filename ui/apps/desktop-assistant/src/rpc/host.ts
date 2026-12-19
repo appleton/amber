@@ -126,6 +126,7 @@ export interface DesktopSettings {
   windowVibrancy: boolean;
   appIconVariant: AppIconVariant;
   updateChannel: DesktopUpdateChannel;
+  nativeProvidersEnabled?: boolean;
   fileOpenerId: string;
   fileOpeners: DesktopFileOpener[];
   desktopOpeners: DesktopFileOpener[];

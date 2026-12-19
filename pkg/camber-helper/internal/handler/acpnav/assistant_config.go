@@ -428,7 +428,11 @@ func (s *AssistantConfigAgentServerStore) saveLocked(cfg assistantConfig, raw ma
 func (s *AssistantConfigAgentServerStore) writeAgentsLocked(cfg assistantConfig, raw map[string]json.RawMessage, agents any) error {
 	delete(raw, "native_providers_seen") // Obsolete manual disable state.
 	if _, ok := raw["$schema"]; !ok {
-		schemaJSON, err := json.Marshal(assistantConfigSchemaURL)
+		schema := assistantConfigSchemaURL
+		if os.Getenv("AMBER_NATIVE_PROVIDERS") == "0" {
+			schema = previousAssistantConfigSchemaURL
+		}
+		schemaJSON, err := json.Marshal(schema)
 		if err != nil {
 			return fmt.Errorf("assistant config: encoding $schema: %w", err)
 		}

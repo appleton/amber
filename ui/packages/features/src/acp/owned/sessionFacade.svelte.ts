@@ -20,6 +20,8 @@ import {
   exitModeForModes,
   findCollaborationModeConfigOption,
   findModeConfigOption,
+  mergeConfigSelections,
+  optionHasValue,
   planValueForConfigOption,
   shouldPersistConfigSelection,
   syncModeFromConfigOptions,
@@ -1214,16 +1216,13 @@ export class OwnedChatSession implements PublicSession {
   }
 
   private draftConfigOptions(options: PublicSession["configOptions"]) {
-    let opts = applyDefaultConfigOptions(
+    const defaults = this.services.agents.defaultConfigOptionsFor(this.agentServer);
+    const model = this.selected.get("model");
+    const opts = applyDefaultConfigOptions(
       options,
-      this.services.agents.defaultConfigOptionsFor(this.agentServer),
+      typeof model === "string" ? { ...defaults, model } : defaults,
     );
-    for (const [id, v] of this.selected)
-      opts =
-        typeof v === "boolean"
-          ? updateBooleanConfigOptionValue(opts, id, v)
-          : updateConfigOptionValue(opts, id, v);
-    return opts;
+    return mergeConfigSelections(opts, this.selected);
   }
   applyCache() {
     if (this.model.binding) return;
@@ -1308,6 +1307,24 @@ export class OwnedChatSession implements PublicSession {
         this.services.agents.recordUserModeSelection(this.agentServer, String(value));
       if (optionId) {
         this.selected.set(optionId, value);
+        if (optionId === "model" && typeof value === "string") {
+          const defaults = this.services.agents.defaultConfigOptionsFor(this.agentServer);
+          const options = applyDefaultConfigOptions(this.configOptions, {
+            model: value,
+            effort: defaults.effort ?? "",
+            reasoning_effort: defaults.reasoning_effort ?? "",
+          });
+          for (const id of ["effort", "reasoning_effort"]) {
+            const selection = this.selected.get(id);
+            if (
+              typeof selection === "string" &&
+              !options.some((o) => o.id === id && optionHasValue(o, selection))
+            )
+              this.selected.delete(id);
+          }
+          this.model.configOptions = mergeConfigSelections(options, this.selected);
+          return;
+        }
         this.model.configOptions =
           typeof value === "boolean"
             ? updateBooleanConfigOptionValue(this.configOptions, optionId, value)
