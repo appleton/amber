@@ -1,6 +1,6 @@
 import type { ACPConversationSummary } from "../../navTypes";
 import type { WorkspaceHost } from "../hosts/federatedProjects";
-import { hasAttentionDescendant } from "./conversationTree";
+import { needsAttention } from "./conversationTree";
 
 export interface RemoteConversationTarget {
   host: WorkspaceHost;
@@ -27,12 +27,6 @@ export function remoteRowState(session: ACPConversationSummary, activeId?: strin
   };
 }
 
-export function remoteNeedsAttention(
-  session: ACPConversationSummary,
-  descendants: readonly ACPConversationSummary[],
-  activeId?: string,
-) {
-  return hasAttentionDescendant([session, ...descendants], (item) =>
-    remoteRowState(item, activeId),
-  );
+export function remoteNeedsAttention(session: ACPConversationSummary, activeId?: string) {
+  return needsAttention(remoteRowState(session, activeId));
 }

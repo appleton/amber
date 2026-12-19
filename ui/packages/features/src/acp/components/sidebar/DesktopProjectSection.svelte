@@ -28,13 +28,12 @@
     project: ACPNavProject;
     projectSessions: ACPConversationSummary[];
     workspaces: SidebarWorkspace[];
+    workspacePreviewTitle?: (row: SidebarWorkspace) => string;
     searchQuery: string;
     sessionVisibleLimit: number;
     projectContentVisible: boolean;
     projectCollapsed: boolean;
     projectSessionsExpanded: boolean;
-    checkoutVisible?: boolean;
-    onToggleCheckout?: () => void;
     sessionsFor: (workspacePath: string) => ACPConversationSummary[];
     isSessionGroupExpanded: (workspacePath: string) => boolean;
     onToggleProjectCollapsed: (project: ACPNavProject) => void;
@@ -60,10 +59,7 @@
     // True while a row is flying out, so empty-state copy holds back until the
     // animation finishes instead of showing under the leaving row.
     rowExitAnimating?: boolean;
-    sessionShortcutHint?: (session: ACPConversationSummary) => string | undefined;
-    descendantsFor?: (session: ACPConversationSummary) => readonly ACPConversationSummary[];
-    isSubAgentsExpanded?: (session: ACPConversationSummary) => boolean;
-    onToggleSubAgents?: (session: ACPConversationSummary) => void;
+    workspaceShortcutHint?: (key: string) => string | undefined;
     onReorderWorktrees: (
       rows: SidebarWorkspace[],
       from: number,
@@ -79,13 +75,12 @@
     canCreateRemoteWorktree,
     projectSessions,
     workspaces,
+    workspacePreviewTitle,
     searchQuery,
     sessionVisibleLimit,
     projectContentVisible,
     projectCollapsed,
     projectSessionsExpanded,
-    checkoutVisible = true,
-    onToggleCheckout,
 
     sessionsFor,
     isSessionGroupExpanded,
@@ -107,10 +102,7 @@
     onSessionContextMenu,
     isSessionExiting,
     rowExitAnimating = false,
-    sessionShortcutHint,
-    descendantsFor,
-    isSubAgentsExpanded,
-    onToggleSubAgents,
+    workspaceShortcutHint,
     onReorderWorktrees,
     onWorktreeDragActiveChange,
   }: Props = $props();
@@ -205,7 +197,7 @@
         <ProjectIcon dataUrl={project.icon?.dataUrl} expanded={!projectCollapsed} />
       </span>
     {/snippet}
-    {#if sidebar.isRenamingWorkspace("project", project.path, host?.id)}
+    {#if sidebar.isRenamingProject(project.path, host?.id)}
       <!-- py compensates for the input's border box so the row keeps its height. -->
       <div class="flex min-w-0 flex-1 items-center gap-2 py-[3px] pl-0 pr-1 text-left">
         {@render projectIcon()}
@@ -320,6 +312,7 @@
       <WorkspaceList
         isExiting={isWorkspaceExiting}
         {workspaces}
+        previewTitle={workspacePreviewTitle}
         {onReorderWorktrees}
         {onWorktreeDragActiveChange}
       >
@@ -332,11 +325,8 @@
             {@const worktreeSessions = main ? projectSessions : sessionsFor(worktree.path)}
             <WorkspaceRow
               {worktree}
-              visible={main
-                ? projectContentVisible && checkoutVisible
-                : searchQuery.trim() !== "" || !worktree.collapsed}
               active={row.key === activeWorkspaceKey}
-              onToggle={() => (main ? onToggleCheckout?.() : onToggleProjectCollapsed(worktree))}
+              shortcutHint={workspaceShortcutHint?.(row.key)}
               onOpenWorkspace={() => onOpenWorkspace(worktree.path)}
               onNewConversation={(event) => onNewConversation(worktree.path, event)}
               onRemoveWorktree={() => onRemoveWorktree(worktree.path)}
@@ -354,10 +344,6 @@
                 onArchiveSessionNow,
                 onSessionContextMenu,
                 isSessionExiting,
-                sessionShortcutHint,
-                descendantsFor,
-                isSubAgentsExpanded,
-                onToggleSubAgents,
               }}
             />
           {/if}

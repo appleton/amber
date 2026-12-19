@@ -1,8 +1,11 @@
 <script lang="ts">
   import type { ComponentProps } from "svelte";
   import Icon from "@camber/components/icon";
+  import Kbd from "@camber/components/kbd";
   import { Spinner } from "@camber/components/spinner";
-  import { worktreeBlocksUI, worktreeBusyLabel, type ACPNavProject } from "../../navTypes";
+  import { worktreeBusyLabel, type ACPNavProject } from "../../navTypes";
+  import { HOST_DEFAULT_ICON, hostIconSymbol } from "../hosts/remoteHosts";
+  import SystemSymbol from "../ui/SystemSymbol.svelte";
   import type { WorkspaceHost } from "../hosts/federatedProjects";
   import { getACPGithubRepo } from "../../features/GithubRepository.svelte";
   import {
@@ -11,9 +14,11 @@
     githubStatusSummary,
     type GitHubPRStatus,
   } from "../../github/githubStatus";
+  import RenamableLabel from "./RenamableLabel.svelte";
+  import SidebarEmptyState from "./SidebarEmptyState.svelte";
   import type { FederatedWorkspaces } from "../hosts/FederatedWorkspaces.svelte";
   import ConversationGroup from "./ConversationGroup.svelte";
-  import RenamableLabel from "./RenamableLabel.svelte";
+  import { workspaceBlocked, workspaceHeading, workspaceTitle } from "./workspaceOrder";
   import { getAcpSidebarController, type SidebarPullRequest } from "./SidebarController.svelte";
   import { suppressContextMenu } from "./contextMenuHelpers";
 
@@ -21,14 +26,13 @@
     worktree: ACPNavProject;
     host?: WorkspaceHost;
     model?: FederatedWorkspaces;
-    visible: boolean;
     active: boolean;
+    shortcutHint?: string;
     rowExitAnimating?: boolean;
     conversations: Omit<
       ComponentProps<typeof ConversationGroup>,
-      "workspacePath" | "desktop" | "indent" | "showEmpty" | "rowExitAnimating"
+      "workspace" | "workspacePath" | "desktop" | "indent" | "showEmpty" | "rowExitAnimating"
     >;
-    onToggle: () => void;
     onOpenWorkspace: () => void;
     onNewConversation: (event: MouseEvent) => void;
     onRemoveWorktree: () => void;
@@ -38,31 +42,39 @@
     worktree,
     host,
     model,
-    visible,
     active,
+    shortcutHint,
     conversations,
     rowExitAnimating = false,
-    onToggle,
     onOpenWorkspace,
     onNewConversation,
     onRemoveWorktree,
     oncontextmenu,
   }: Props = $props();
   const sidebar = getAcpSidebarController();
-  const worktreeName = $derived(
-    worktree.isWorktree
-      ? worktree.nickname || worktree.name
-      : sidebar.checkoutName(worktree.path, host?.id),
+  const editingBranch = $derived(
+    sidebar.renameTarget?.kind === "branch" &&
+      sidebar.renameTarget.path === worktree.path &&
+      sidebar.renameTarget.hostId === host?.id
+      ? sidebar.renameTarget.branch
+      : undefined,
   );
   const offline = $derived(!!host && !host.online);
   const github = getACPGithubRepo();
+  const branchChange = $derived(sidebar.branchChange(worktree.path, host?.id));
   const githubStatus = $derived(
-    host ? model?.statusFor(host.id, worktree.path) : github.worktreeStatusFor(worktree.path),
+    branchChange
+      ? undefined
+      : host
+        ? model?.statusFor(host.id, worktree.path)
+        : github.worktreeStatusFor(worktree.path),
   );
   const githubDot = $derived(
     githubDotColorClass(githubStatusCategory(githubStatus?.status, github.colorMode)),
   );
-
+  const workspaceLabel = $derived(branchChange?.name ?? workspaceTitle(worktree, githubStatus));
+  const heading = $derived(workspaceHeading(workspaceLabel, host?.name));
+  const sessions = $derived(conversations.sessions);
   const key = $derived(
     host ? JSON.stringify(["worktree", host.id, worktree.path]) : `worktree:${worktree.path}`,
   );
@@ -92,9 +104,7 @@
       loadDetail: () => (request ??= fetchDetail()),
     };
   });
-  const worktreeBlocked = $derived(
-    worktree.deleteRequested || (worktreeBusy !== undefined && worktreeBlocksUI(worktreeBusy)),
-  );
+  const worktreeBlocked = $derived(workspaceBlocked(worktree));
   const worktreeBusyTooltip = $derived(
     worktreeBusy === "running_setup"
       ? "Running setup…"
@@ -105,7 +115,6 @@
   const worktreeBusyLabelText = $derived(
     worktreeBusy && !worktreeBusyTooltip ? worktreeBusyLabel(worktreeBusy) : "",
   );
-  const renaming = $derived(sidebar.isRenamingWorkspace("worktree", worktree.path, host?.id));
   const canDelete = $derived(
     !offline &&
       !worktree.deleteRequested &&
@@ -114,20 +123,22 @@
   );
 </script>
 
-<div class:opacity-50={offline}>
+<div
+  class={[
+    "desktop-sidebar-workspace group/wthead hover:bg-psx-menu-hover-background relative my-0.5 min-w-0 select-none rounded-[7px] px-2 py-1.5",
+    active && "desktop-sidebar-row-selected",
+    offline && "opacity-50",
+    worktree.deleteRequested && "opacity-60",
+  ]}
+  role="presentation"
+  oncontextmenu={(event) => {
+    sidebar.closeConversationPreview();
+    oncontextmenu(event);
+  }}
+>
   <div
-    class={[
-      "desktop-sidebar-workspace group/wthead hover:bg-psx-menu-hover-background relative flex items-center gap-0.5 rounded-[6px] px-1",
-      active && "desktop-sidebar-row-selected",
-      worktree.deleteRequested && "opacity-60",
-    ]}
     role="presentation"
-    oncontextmenu={renaming
-      ? undefined
-      : (event) => {
-          sidebar.closeConversationPreview();
-          oncontextmenu(event);
-        }}
+    class="flex h-6 min-w-0 items-center"
     onpointerenter={(event) =>
       sidebar.openConversationPreview(
         {
@@ -135,8 +146,8 @@
           key,
           anchor: event.currentTarget,
           path: worktree.path,
-          name: worktreeName,
-          branch: githubStatus?.branch,
+          name: workspaceLabel,
+          branch: branchChange?.name ?? githubStatus?.branch ?? worktree.branch,
           remoteGitStatus: host?.online
             ? model?.runtimes.get(host.id)?.host.api.camberGitStatus
             : undefined,
@@ -153,35 +164,71 @@
       return () => sidebar.unmountConversationPreviewRow(mountedKey, element as HTMLElement);
     }}
   >
-    {#if renaming}
-      <!-- py compensates for the input's border box so the row keeps its height. -->
-      <div class="flex min-w-0 flex-1 items-center gap-2 px-0 py-[5px] text-left">
-        <span
-          class={[
-            "relative inline-flex size-4 shrink-0 items-center justify-center",
-            active ? "text-(--psx-brand)" : "text-psx-foreground-secondary",
-          ]}
-          aria-hidden="true"
-        >
-          <Icon name="git-branch" size={13} />
+    {#snippet titleRow()}
+      <span class="flex h-[18px] w-full items-center gap-1.5 text-[13px]/[16px] font-medium">
+        <span class="relative inline-flex shrink-0">
+          <Icon name={githubStatus?.isRepo === false ? "folder" : "git-branch"} size={13} />
+          {#if githubDot}
+            <span
+              role="img"
+              aria-label={githubStatusSummary(githubStatus?.status)}
+              class={[
+                "ring-psx-panel absolute -bottom-px -right-0.5 size-1.5 rounded-full ring-[1.5px]",
+                githubDot,
+              ]}
+            ></span>
+          {/if}
         </span>
-        <RenamableLabel
-          value={worktreeName}
-          ariaLabel={`Rename ${worktreeName}`}
-          class="text-[13px]/[16px]"
-          onSubmit={(name) => sidebar.commitRename(name)}
-          onCancel={() => sidebar.cancelRename()}
-        />
-      </div>
+        {#if editingBranch}
+          <span class="flex min-w-0 flex-1 font-mono text-[12px]">
+            <RenamableLabel
+              value={editingBranch}
+              ariaLabel="Rename branch"
+              onSubmit={(name) => sidebar.commitRename(name)}
+              onCancel={() => sidebar.cancelRename()}
+            />
+          </span>
+        {:else}
+          <span class="truncate font-mono text-[12px]">{workspaceLabel}</span>
+        {/if}
+        {#if host}
+          {@const icon = host.icon ?? HOST_DEFAULT_ICON}
+          <span
+            class="text-psx-foreground-secondary inline-flex max-w-[48%] shrink-0 items-center gap-1 text-[12px] font-normal"
+          >
+            on
+            <SystemSymbol name={hostIconSymbol(icon)} fallback={icon} size={13} class="shrink-0" />
+            <span class="truncate">{host.name}</span>
+          </span>
+        {/if}
+        {#if worktreeBusyLabelText}
+          <span class="text-psx-foreground-tertiary shrink-0">{worktreeBusyLabelText}</span>
+        {/if}
+        {#if shortcutHint && !editingBranch}
+          <Kbd
+            label={shortcutHint}
+            class="text-psx-foreground-secondary ml-auto shrink-0 text-[11px]/[16px] group-focus-within/wthead:hidden group-hover/wthead:hidden"
+            aria-hidden="true"
+          />
+        {:else if worktreeBusy}
+          <span
+            class="text-psx-info-foreground ml-auto flex size-4 shrink-0 items-center justify-center"
+          >
+            <Spinner aria-hidden size={12} />
+          </span>
+        {/if}
+      </span>
+    {/snippet}
+    {#if editingBranch}
+      {@render titleRow()}
     {:else}
-      <!-- Stretch the hit area over the heading. The later positioned controls
-           stay above it so disclosure and actions remain independent. -->
       <button
         type="button"
         data-reorderable-handle
+        aria-label={heading}
         aria-current={active ? "true" : undefined}
         class={[
-          "outline-hidden focus-visible:outline-psx-focus flex min-w-0 select-none items-center gap-2 rounded-[6px] px-0 py-1.5 text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-2 disabled:cursor-not-allowed",
+          "outline-hidden focus-visible:outline-psx-focus flex min-w-0 flex-1 flex-col rounded-[6px] text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-2",
           offline || worktreeBlocked ? "cursor-default" : "cursor-grab active:cursor-grabbing",
           worktreeBlocked ? "text-psx-foreground-secondary" : "text-psx-foreground-primary",
         ]}
@@ -189,58 +236,12 @@
         onclick={onOpenWorkspace}
         title={worktreeBusyTooltip}
       >
-        <span
-          class={[
-            "relative inline-flex size-4 shrink-0 items-center justify-center transition-colors duration-200",
-            active ? "text-(--psx-brand)" : "text-psx-foreground-secondary",
-          ]}
-        >
-          {#if worktreeBusy !== undefined}
-            <Spinner aria-hidden size={12} />
-          {:else}
-            <Icon name="git-branch" size={13} />
-            {#if githubDot}
-              <span
-                class={[
-                  "ring-psx-panel pointer-events-none absolute -bottom-px -right-0.5 size-1.5 rounded-full ring-[1.5px]",
-                  githubDot,
-                ]}
-                aria-label={githubStatusSummary(githubStatus?.status)}
-              ></span>
-            {/if}
-          {/if}
-        </span>
-        <span class="min-w-0">
-          <span class={["flex min-w-0 items-baseline gap-1.5 text-[13px]/[16px]"]}>
-            <span class="truncate text-[13px]/[16px]">{worktreeName}</span>
-            {#if worktreeBusyLabelText}
-              <span class="text-psx-foreground-tertiary shrink-0 text-[13px]/[16px]"
-                >{worktreeBusyLabelText}</span
-              >
-            {/if}
-          </span>
-        </span>
+        {@render titleRow()}
       </button>
-      <button
-        type="button"
-        class="text-psx-foreground-tertiary outline-hidden hover:text-psx-foreground-primary focus-visible:outline-psx-focus relative flex w-4 shrink-0 items-center justify-center self-stretch rounded-[4px] focus-visible:outline-2"
-        aria-label={visible ? `Collapse ${worktreeName}` : `Expand ${worktreeName}`}
-        aria-expanded={visible}
-        onclick={onToggle}
-      >
-        <span
-          class={["inline-flex transition-transform", visible ? "" : "-rotate-90"]}
-          aria-hidden="true"
-        >
-          <Icon name="chevron" size={12} />
-        </span>
-      </button>
-      <div class="min-w-0 flex-1"></div>
-
       <button
         type="button"
         class="text-psx-icon outline-hidden hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus relative hidden size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-50 group-hover/wthead:flex"
-        aria-label={`New conversation in ${worktreeName}${host ? " on " + host.name : ""}`}
+        aria-label={`New conversation in ${heading}`}
         title="New Conversation"
         disabled={offline || (!host && sidebar.isLoading) || worktreeBlocked}
         onclick={onNewConversation}
@@ -256,7 +257,7 @@
             "text-psx-icon outline-hidden hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus relative size-6 shrink-0 items-center justify-center rounded-[6px] focus-visible:flex focus-visible:outline-2 disabled:opacity-50",
             worktree.deleteRequested ? "flex" : "hidden group-hover/wthead:flex",
           ]}
-          aria-label={`Delete workspace ${worktreeName}`}
+          aria-label={`Delete workspace ${heading}`}
           title="Delete workspace"
           disabled={!canDelete}
           onclick={() => onRemoveWorktree()}
@@ -273,25 +274,15 @@
   </div>
 
   <div
-    class={[
-      "grid transition-[grid-template-rows] duration-200 ease-out",
-      visible ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
-    ]}
-    inert={!visible}
-    aria-hidden={!visible}
+    class="text-psx-foreground-primary relative min-h-5 text-[12px]/[16px]"
+    class:pointer-events-none={!sessions.length}
   >
-    <div class="min-h-0 overflow-hidden">
-      <ConversationGroup
-        {...conversations}
-        {rowExitAnimating}
-        showEmpty={visible &&
-          conversations.searchQuery.trim() === "" &&
-          !worktreeBusy &&
-          !worktree.deleteRequested}
-        workspacePath={worktree.path}
-        indent
-        desktop
-      />
-    </div>
+    {#if sessions.length}
+      <ConversationGroup {...conversations} workspacePath={worktree.path} desktop workspace />
+    {:else if !conversations.searchQuery.trim() && !worktreeBusy && !worktree.deleteRequested}
+      <SidebarEmptyState {rowExitAnimating}>
+        <span class="text-psx-foreground-tertiary flex h-5 items-center">No conversations</span>
+      </SidebarEmptyState>
+    {/if}
   </div>
 </div>

@@ -7,6 +7,7 @@
   import SidebarStoryHarness from "./SidebarStoryHarness.svelte";
 
   interface Props {
+    onSelectWorkspace?: ComponentProps<typeof DesktopSideBar>["onSelectWorkspace"];
     onWorkspaceCreation?: ComponentProps<typeof DesktopSideBar>["onWorkspaceCreation"];
     onNewChat?: ComponentProps<typeof DesktopSideBar>["onNewChat"];
     federation?: ComponentProps<typeof DesktopSideBar>["federation"];
@@ -25,6 +26,7 @@
   }
 
   let {
+    onSelectWorkspace,
     onWorkspaceCreation,
     onNewChat,
     federation,
@@ -52,6 +54,7 @@
     {onConversationRepo}
   >
     <DesktopSideBar
+      {onSelectWorkspace}
       {onWorkspaceCreation}
       {onNewChat}
       {federation}

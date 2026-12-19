@@ -8,6 +8,8 @@ export function sidebarRenameLabel(target: "Conversation" | "Project" | "Workspa
 
 // Inline renames edit the sidebar row in place, so unlike dialog-based
 // renames they carry no ellipsis.
-export function sidebarInlineRenameLabel(target: "Conversation" | "Project" | "Workspace"): string {
+export function sidebarInlineRenameLabel(
+  target: "Conversation" | "Project" | "Workspace" | "Branch",
+): string {
   return `Rename ${target}`;
 }

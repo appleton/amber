@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ACPConversationSummary, ACPNavProject } from "../../navTypes";
 import DesktopProjectSection from "./DesktopProjectSection.svelte";
-import { orderedWorkspaces } from "./workspaceOrder";
+import { orderedWorkspaces, workspaceTitle } from "./workspaceOrder";
 
 vi.stubGlobal(
   "ResizeObserver",
@@ -10,9 +10,9 @@ vi.stubGlobal(
 );
 
 const sidebar = vi.hoisted(() => ({
+  branchChange: () => undefined,
   isLoading: false,
-  checkoutName: () => "Main checkout",
-  isRenamingWorkspace: vi.fn(() => false),
+  isRenamingProject: vi.fn(() => false),
   isRenamingConversation: vi.fn(() => false),
   rowState: vi.fn((_session: { id: string }) => ({ selected: false })),
   getSessionAgentServer: vi.fn(
@@ -32,7 +32,10 @@ const sidebar = vi.hoisted(() => ({
 
 const github = vi.hoisted(() => ({
   isRepoFor: vi.fn(() => true),
-  worktreeStatusFor: vi.fn(() => undefined),
+  worktreeStatusFor: vi.fn((path: string) => ({
+    branch: path === "/repo" ? "main" : "team/feature",
+    isRepo: true,
+  })),
   categoryFor: vi.fn(() => "none"),
   prDetail: vi.fn(),
 }));
@@ -58,6 +61,7 @@ const project: ACPNavProject = {
 const worktree: ACPNavProject = {
   path: "/repo/worktrees/feature",
   name: "feature",
+  nickname: "Old workspace label",
   isWorktree: true,
   parentPath: "/repo",
   collapsed: false,
@@ -90,7 +94,15 @@ describe("DesktopProjectSection", () => {
     sidebar.rowState.mockReturnValue({ selected: false });
   });
 
-  it("opens the workspace from the heading and keeps disclosure and delete separate", async () => {
+  it("uses the navigation branch immediately until live Git status takes over", () => {
+    const checkout = { ...worktree, branch: "team/from-head" };
+    expect(workspaceTitle(checkout)).toBe("team/from-head");
+    expect(workspaceTitle({ ...project, branch: "main" })).toBe("main");
+    expect(workspaceTitle(checkout, { branch: "team/switched" })).toBe("team/switched");
+    expect(workspaceTitle(checkout, { branch: "" })).toBe("feature");
+  });
+
+  it("opens the workspace from the heading and keeps delete separate", async () => {
     const onRemoveWorktree = vi.fn();
     const onOpenWorkspace = vi.fn();
     const onToggleProjectCollapsed = vi.fn();
@@ -122,16 +134,16 @@ describe("DesktopProjectSection", () => {
       },
     });
 
-    await fireEvent.click(screen.getByRole("button", { name: "Main checkout" }));
-    await fireEvent.click(screen.getByRole("button", { name: "feature" }));
+    expect(screen.queryByText("Old workspace label")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "main" }));
+    await fireEvent.click(screen.getByRole("button", { name: "team/feature" }));
     expect(onOpenWorkspace.mock.calls).toEqual([[project.path], [worktree.path]]);
     expect(onToggleProjectCollapsed).not.toHaveBeenCalled();
 
-    await fireEvent.click(screen.getByRole("button", { name: "Collapse feature" }));
-    expect(onToggleProjectCollapsed).toHaveBeenCalledWith(worktree);
+    expect(screen.queryByRole("button", { name: "Collapse team/feature" })).toBeNull();
 
     const deleteButton = screen.getByRole("button", {
-      name: "Delete workspace feature",
+      name: "Delete workspace team/feature",
     });
 
     await fireEvent.click(deleteButton);
@@ -172,7 +184,7 @@ describe("DesktopProjectSection", () => {
     });
 
     const projectHeader = screen.getByRole("button", { name: "Collapse Repo" }).parentElement!;
-    const worktreeHeader = screen.getByRole("button", { name: /^feature/ }).parentElement!;
+    const worktreeHeader = screen.getByRole("button", { name: /^team\/feature/ }).parentElement!;
 
     await fireEvent.pointerEnter(projectHeader);
     await fireEvent.pointerEnter(worktreeHeader);
@@ -184,7 +196,7 @@ describe("DesktopProjectSection", () => {
     );
     expect(sidebar.openConversationPreview).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ kind: "worktree", path: worktree.path, name: "feature" }),
+      expect.objectContaining({ kind: "worktree", path: worktree.path, name: "team/feature" }),
       expect.anything(),
     );
 
@@ -319,9 +331,14 @@ describe("DesktopProjectSection", () => {
     { selectedId: activeWorktreeSession.id, collapsed: true },
     { selectedId: "nested", collapsed: false },
   ])(
-    "keeps workspace and conversation highlights separate for $selectedId (collapsed=$collapsed)",
+    "highlights the complete workspace card for $selectedId (collapsed=$collapsed)",
     ({ selectedId, collapsed }) => {
-      const nested = { ...activeWorktreeSession, id: "nested", conversationId: "nested" };
+      const nested = {
+        ...activeWorktreeSession,
+        id: "nested",
+        conversationId: "nested",
+        title: "Other conversation",
+      };
       sidebar.rowState.mockImplementation((session: { id: string }) => ({
         selected: session.id === selectedId,
       }));
@@ -337,9 +354,8 @@ describe("DesktopProjectSection", () => {
           projectContentVisible: true,
           projectCollapsed: false,
           projectSessionsExpanded: true,
-          sessionsFor: (path: string) => (path === worktree.path ? [activeWorktreeSession] : []),
-          descendantsFor: (session: ACPConversationSummary) =>
-            session.id === activeWorktreeSession.id ? [nested] : [],
+          sessionsFor: (path: string) =>
+            path === worktree.path ? [activeWorktreeSession, nested] : [],
           isSessionGroupExpanded: () => true,
           onToggleProjectCollapsed: vi.fn(),
           onToggleSessionsExpanded: vi.fn(),
@@ -357,25 +373,12 @@ describe("DesktopProjectSection", () => {
       });
 
       expect(screen.queryByText("Open")).toBeNull();
-      const workspace = screen.getByRole("button", { name: "feature", current: true });
-      expect(screen.getByRole("button", { name: "Main checkout" })).not.toHaveAttribute(
-        "aria-current",
-      );
-      const hover = ".hover\\:bg-psx-menu-hover-background";
-      const heading = workspace.closest(hover);
-      expect(heading).not.toBeNull();
-      const conversation = screen.getByText("Active conversation");
-      const row = conversation.closest(hover);
-      expect(row).not.toBeNull();
-      expect(heading).not.toContainElement(conversation);
-      if (selectedId === activeWorktreeSession.id) {
-        expect(row).toHaveClass("desktop-sidebar-row-selected");
-      } else {
-        expect(row).not.toHaveClass("desktop-sidebar-row-selected");
-      }
-      expect(
-        screen.getByRole("button", { name: /^(Expand|Collapse) feature$/, expanded: !collapsed }),
-      ).toBeInTheDocument();
+      const workspace = screen.getByRole("button", { name: "team/feature", current: true });
+      expect(screen.getByRole("button", { name: "main" })).not.toHaveAttribute("aria-current");
+      const card = workspace.closest(".desktop-sidebar-workspace");
+      expect(card).toHaveClass("desktop-sidebar-row-selected");
+      expect(card).toContainElement(screen.getByText("Active conversation"));
+      expect(card?.querySelector(".desktop-sidebar-row-selected")).toBeNull();
     },
   );
 });

@@ -7,7 +7,7 @@ import { getACPConversationRepo } from "../../features/ConversationRepository.sv
 import { supportsSessionDelete } from "../../features/HistoryRepository.svelte";
 import type { ACPSession } from "../../features/Session.svelte";
 import { getACPSessionRepo } from "../../features/SessionRepository.svelte";
-import type { GitHubPRStatus } from "../../github/githubStatus";
+import type { GitHubPRStatus, GitHubWorktreeStatus } from "../../github/githubStatus";
 import { currentACPHostState, isSplitACPHost } from "../../hostAdapter";
 import { rpc } from "../../hostRpc";
 import { agentServerIconUrl } from "../../localAgentIcon";
@@ -83,11 +83,9 @@ export interface SidebarWorkspacePreviewTarget extends ConversationPreviewAnchor
 // between rows retargets the open card instead of stacking two.
 export type SidebarPreviewTarget = SidebarConversationPreviewTarget | SidebarWorkspacePreviewTarget;
 
-// The sidebar row currently renaming inline (Finder-style). Worktrees are
-// projects in the nav model, but the kind is kept distinct so only the row the
-// menu was opened on enters edit mode.
 export type SidebarRenameTarget =
-  | { kind: "project" | "worktree"; path: string; hostId?: string }
+  | { kind: "branch"; path: string; hostId?: string; branch: string }
+  | { kind: "project"; path: string; hostId?: string }
   | { kind: "conversation"; id: string; hostId?: string };
 
 export interface OpenSessionOptions {
@@ -113,6 +111,20 @@ interface AcpSidebarControllerOptions {
 }
 
 export class AcpSidebarController {
+  readonly branchChanges = new SvelteMap<
+    string,
+    {
+      name: string;
+      path: string;
+      hostId?: string;
+      confirmedAgainst?: GitHubWorktreeStatus;
+    }
+  >();
+
+  branchChange(path: string, hostId?: string) {
+    return this.branchChanges.get(JSON.stringify([hostId, path]));
+  }
+
   private registry = getACPAgentRegistryRepo();
   private conversations = getACPConversationRepo();
   private repo = getACPSessionRepo();
@@ -125,18 +137,6 @@ export class AcpSidebarController {
   // cannot steal the active conversation back.
   private openSessionGeneration = 0;
 
-  // Main checkouts share a project record. Keep their display names independent
-  // of the project nickname, scoped to the same host/path pair as the layout.
-  private checkoutNames = new SvelteMap<string, string>();
-  checkoutName(path: string, hostId = "local") {
-    const key = "amber:checkout:" + JSON.stringify([hostId, path]);
-    return this.checkoutNames.get(key) || localStorage.getItem(key) || "Main checkout";
-  }
-  renameCheckout(path: string, name: string, hostId = "local") {
-    const key = "amber:checkout:" + JSON.stringify([hostId, path]);
-    localStorage.setItem(key, name);
-    this.checkoutNames.set(key, name);
-  }
   // Inline rename: the row matching renameTarget swaps its label for a
   // RenamableLabel input. The submit callback is captured at beginRename time
   // so row components stay ignorant of the mutation behind each kind.
@@ -214,9 +214,9 @@ export class AcpSidebarController {
     }
   }
 
-  isRenamingWorkspace(kind: "project" | "worktree", path: string, hostId?: string): boolean {
+  isRenamingProject(path: string, hostId?: string): boolean {
     return (
-      this.renameTarget?.kind === kind &&
+      this.renameTarget?.kind === "project" &&
       this.renameTarget.path === path &&
       this.renameTarget.hostId === hostId
     );

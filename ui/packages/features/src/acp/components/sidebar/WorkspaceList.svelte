@@ -1,8 +1,6 @@
 <script lang="ts">
-  import Icon from "@camber/components/icon";
   import { reorderable } from "@camber/dnd";
-  import type { SidebarWorkspace } from "./workspaceOrder";
-  import { getAcpSidebarController } from "./SidebarController.svelte";
+  import { workspaceTitle, type SidebarWorkspace } from "./workspaceOrder";
   import ReorderDragPreview from "./ReorderDragPreview.svelte";
   import { ReorderMotion } from "./ReorderMotion.svelte";
   import ReorderMotionItem from "./ReorderMotionItem.svelte";
@@ -16,6 +14,7 @@
 
   interface Props {
     workspaces: SidebarWorkspace[];
+    previewTitle?: (row: SidebarWorkspace) => string;
     isExiting?: (row: SidebarWorkspace) => boolean;
     children: Snippet<[SidebarWorkspace]>;
     onReorderWorktrees: (
@@ -27,12 +26,12 @@
   }
   let {
     workspaces,
+    previewTitle = (row) => workspaceTitle(row.project),
     children,
     isExiting = () => true,
     onReorderWorktrees,
     onWorktreeDragActiveChange,
   }: Props = $props();
-  const sidebar = getAcpSidebarController();
   const worktreeReorderMotion = new ReorderMotion(
     () => workspaces,
     (row) => row.key,
@@ -40,9 +39,9 @@
   );
 </script>
 
-<div class="pb-1 pl-1 pt-0.5">
+<!-- The 1px guide sits 4px left of the rows, centered under the project icon at 16px. -->
+<div class="pb-1 pl-[19.5px] pt-0.5">
   <div
-    class="ml-[11.5px] pl-[14px]"
     use:reorderable={{
       handleSelector: "[data-reorderable-handle]",
       onReorder: (from, to) => onReorderWorktrees(workspaces, from, to),
@@ -62,10 +61,10 @@
       <div
         data-reorderable-item
         class={[
-          "desktop-conversation-connector before:border-psx-border relative before:pointer-events-none before:absolute before:-left-[14px] before:top-0 before:content-['']",
+          "after:border-psx-border relative flow-root after:pointer-events-none after:absolute after:-left-1 after:top-0 after:border-l after:content-['']",
           index === workspaces.length - 1
-            ? "before:h-[14px] before:w-[10px] before:rounded-bl-[5px] before:border-b before:border-l"
-            : "before:bottom-0 before:border-l",
+            ? "after:h-5 after:w-[9px] after:rounded-bl-[5px] after:border-b"
+            : "after:bottom-0",
         ]}
         out:fly|global={worktreeExit(isExiting(row))}
         onoutrostart={(event) => isExiting(row) && handleWorktreeOutroStart(event)}
@@ -84,14 +83,8 @@
 
   {#if worktreeReorderMotion.preview}
     {@const preview = worktreeReorderMotion.preview}
-    {@const host = preview.item.remote?.host}
     <ReorderDragPreview style={worktreeReorderMotion.previewStyle()}>
-      <Icon name="git-branch" size={13} class="text-psx-foreground-secondary shrink-0" />
-      <span class="min-w-0 truncate"
-        >{preview.item.project.isWorktree
-          ? preview.item.project.nickname || preview.item.project.name
-          : sidebar.checkoutName(preview.item.project.path, host?.id)}</span
-      >
+      <span class="min-w-0 truncate font-mono text-[12px]">{previewTitle(preview.item)}</span>
     </ReorderDragPreview>
   {/if}
 </div>

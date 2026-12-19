@@ -19,6 +19,7 @@
     iconSize?: number;
     iconSlotSize?: number;
     leadingPaddingClass?: string;
+    compact?: boolean;
     desktop?: boolean;
     host?: WorkspaceHost;
     showHostIcon?: boolean;
@@ -43,6 +44,7 @@
     iconSize = 14,
     iconSlotSize = iconSize,
     leadingPaddingClass = "pl-2",
+    compact = false,
     desktop = false,
     host,
     showHostIcon = false,
@@ -83,7 +85,8 @@
 
 <div
   class={[
-    "conversation-row relative flex min-w-0 flex-1 select-none items-center rounded-[6px] pr-2",
+    "conversation-row relative flex min-w-0 flex-1 select-none items-center rounded-[6px]",
+    !compact && "pr-2",
     leadingPaddingClass,
   ]}
 >
@@ -119,7 +122,10 @@
     <button
       type="button"
       data-testid="acp-conversation-row"
-      class="outline-hidden focus-visible:outline-psx-focus flex min-w-0 flex-1 select-none items-center gap-2 rounded-[6px] py-1.5 text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-2"
+      class={[
+        "outline-hidden focus-visible:outline-psx-focus flex min-w-0 flex-1 select-none items-center gap-2 rounded-[6px] text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-2",
+        compact ? "h-5 cursor-default" : "py-1.5",
+      ]}
       aria-label={host
         ? showHostIcon
           ? `${title} on ${host.name}`
@@ -138,7 +144,7 @@
       <span
         class={[
           "flex min-w-0 flex-1 items-center gap-1",
-          desktop ? "text-[13px]/[16px]" : "text-sm",
+          compact ? "text-[12px]/[16px]" : desktop ? "text-[13px]/[16px]" : "text-sm",
           working && !waitingForUser && !desktop && !titleClass && "font-semibold",
           isDraft && "text-psx-foreground-secondary",
           titleClass,

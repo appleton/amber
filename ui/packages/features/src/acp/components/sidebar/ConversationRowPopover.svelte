@@ -14,6 +14,7 @@
   import { rowExitDurationMs } from "./rowExitTransition";
 
   interface Props {
+    compact?: boolean;
     session: ACPConversationSummary;
     agentName: string;
     iconUrl?: string;
@@ -41,6 +42,7 @@
   }
 
   let {
+    compact = false,
     session,
     agentName,
     iconUrl,
@@ -124,6 +126,7 @@
 
   function handleContextMenu(event: MouseEvent) {
     sidebar.closeConversationPreview();
+    event.stopPropagation();
     onContextMenu?.(event);
   }
 
@@ -147,13 +150,15 @@
   onpointerleave={() => reviewKey && sidebar.leaveConversationPreview(reviewKey)}
   onpointerdown={() => reviewKey && sidebar.cancelConversationPreviewOpen(reviewKey)}
   class={[
-    "outline-hidden hover:bg-psx-menu-hover-background group relative flex w-full min-w-0 items-center rounded-[6px]",
+    "outline-hidden group relative flex w-full min-w-0 items-center rounded-[6px]",
+    !compact && "hover:bg-psx-menu-hover-background",
     showHostIcon && disabled && "opacity-50",
-    selected && desktop ? "desktop-sidebar-row-selected" : "",
+    selected && desktop && !compact ? "desktop-sidebar-row-selected" : "",
     "text-psx-foreground-primary",
   ]}
 >
   <ConversationRow
+    {compact}
     {session}
     {agentName}
     {host}

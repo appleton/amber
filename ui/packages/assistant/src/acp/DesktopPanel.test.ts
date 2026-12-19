@@ -217,8 +217,8 @@ describe("DesktopPanel integration", () => {
     const remoteGroup = within(
       await linkedProject.findByRole("group", { name: `Build Mac · ${remotePath}` }),
     );
+    const workspaceTitle = await remoteGroup.findByText("build/branch");
     const prDot = await remoteGroup.findByLabelText(/PR #42 open/);
-    const workspaceTitle = remoteGroup.getByText("Main checkout");
     expect(remoteHosts.workspaces.prDetail).not.toHaveBeenCalled();
     const header = workspaceTitle.closest('[role="presentation"]')!;
     await fireEvent.pointerEnter(header, { pointerType: "mouse", buttons: 0 });
@@ -238,11 +238,17 @@ describe("DesktopPanel integration", () => {
     expect(hostMessageSender).toHaveBeenCalledWith("writeToClipboard", [remotePath]);
     await selectFromNativeContextMenu(workspaceTitle, "Copy Branch Name");
     expect(hostMessageSender).toHaveBeenCalledWith("writeToClipboard", ["build/branch"]);
-    await fireEvent.click(remoteGroup.getByRole("button", { name: "Collapse Main checkout" }));
-    expect(remote.acpProjectRepo.setProjectCollapsed).not.toHaveBeenCalled();
-    expect(repositories.acpProjectRepo.setProjectCollapsed).not.toHaveBeenCalled();
-    expect(linkedProject.queryByRole("button", { name: "Build discussion" })).toBeNull();
-    await fireEvent.click(remoteGroup.getByRole("button", { name: "Expand Main checkout" }));
+    await selectFromNativeContextMenu(workspaceTitle, "Rename Branch");
+    const input = await remoteGroup.findByRole("textbox", { name: "Rename branch" });
+    expect(input).toHaveValue("build/branch");
+    await fireEvent.input(input, { target: { value: "build/renamed" } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(hostMessageSender).toHaveBeenCalledWith("jsonrpc", [
+        "camber/git/renameBranch",
+        { path: remotePath, branch: "build/branch", newBranch: "build/renamed" },
+      ]),
+    );
     expect(linkedProject.getByRole("button", { name: "Build discussion" })).toBeVisible();
     await fireEvent.click(screen.getByRole("button", { name: "New chat" }));
     await fireEvent.click(await screen.findByRole("menuitem", { name: "This Mac" }));
@@ -324,7 +330,7 @@ describe("DesktopPanel integration", () => {
 
     remoteHosts.workspaces.listAgents.mockResolvedValue({ agents: [] });
     await fireEvent.click(
-      linkedProject.getByRole("button", { name: "New conversation in Main checkout on Other Mac" }),
+      linkedProject.getByRole("button", { name: "New conversation in other/branch on Other Mac" }),
     );
     expect(screen.queryByRole("dialog", { name: "New conversation" })).toBeNull();
     const hostPicker = () => screen.getByRole("button", { name: /^Host: / });
@@ -1461,8 +1467,8 @@ describe("DesktopPanel integration", () => {
       "aria-expanded",
       "false",
     );
-    expect(collapsedProject.queryByText("No conversations")).toBeNull();
-    expect(screen.getAllByText("No conversations")).toHaveLength(1);
+    expect(collapsedProject.queryByRole("button", { name: "Main checkout" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Main checkout" })).toHaveLength(1);
   });
 
   it("lists standalone chats in a sidebar section separate from projects", async () => {
@@ -1725,7 +1731,7 @@ describe("DesktopPanel integration", () => {
     expect(items[1]).toHaveTextContent("project-a");
   });
 
-  it("toggles a worktree's conversation list on desktop", async () => {
+  it("highlights the workspace when opening the conversation on its third line", async () => {
     const repositories = new TestRepositories({
       projects: [
         project("/tmp/project-a"),
@@ -1748,14 +1754,16 @@ describe("DesktopPanel integration", () => {
 
     expect(await screen.findByText("Worktree chat")).toBeInTheDocument();
 
-    await fireEvent.click(await screen.findByRole("button", { name: "Collapse worktree" }));
-
-    expect(repositories.acpProjectRepo.setProjectCollapsed).toHaveBeenCalledWith(
-      "/tmp/project-a/worktree",
-      true,
+    await fireEvent.click(screen.getByText("Worktree chat"));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "worktree" })).toHaveAttribute(
+        "aria-current",
+        "true",
+      ),
     );
-    // The chevron flips to the expand affordance once the list is collapsed.
-    expect(await screen.findByRole("button", { name: "Expand worktree" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Main checkout" })).not.toHaveAttribute(
+      "aria-current",
+    );
   });
 
   it("restores the last panel from the workspace heading and focuses a clicked chat", async () => {
@@ -1774,12 +1782,16 @@ describe("DesktopPanel integration", () => {
       initialState: state({ assistantHost: "desktop", defaultCwd: root }),
       desktopFileViewerPanel: FileEditorMock,
     });
-    const clickRow = async (name: RegExp) =>
-      fireEvent.click(await screen.findByRole("button", { name }));
+    const clickRow = async (name: RegExp) => {
+      await fireEvent.click(await screen.findByRole("button", { name }));
+    };
     const selected = (name: string) =>
-      waitFor(() =>
-        expect(screen.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true"),
-      );
+      waitFor(() => {
+        expect(screen.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
+        expect(screen.getByRole("button", { current: true })).toHaveAccessibleName(
+          name === "Main chat" ? "Main checkout" : "feature",
+        );
+      });
 
     await clickRow(/^First chat/);
     await selected("First chat");
@@ -4407,6 +4419,61 @@ Workspace: \`/tmp/project-a\`
     );
     expect(repositories.acpWorktreeRepo.closeProject).toHaveBeenCalledWith("/tmp/project-a");
     expect(repositories.acpConversationRepo.refresh).toHaveBeenCalled();
+  });
+
+  it("edits the checked-out branch inline and refreshes its heading after rename", async () => {
+    const path = "/tmp/project-a";
+    let branch = "team/old";
+    let failRename!: (error: Error) => void;
+    const jsonrpcCall = vi.fn().mockImplementation(async (method, params) => {
+      if (method === "camber/github/worktreeStatuses") {
+        return {
+          configured: false,
+          statuses: [{ path, branch, isRepo: true, supported: false, status: { state: "none" } }],
+        };
+      }
+      if (method === "camber/git/renameBranch") {
+        if (params.newBranch === "taken")
+          return new Promise((_, reject) => {
+            failRename = reject;
+          });
+        branch = params.newBranch;
+      }
+      return {};
+    });
+    initializeHelperApi({ jsonrpcCall, jsonrpcNotify: vi.fn() });
+    await renderDesktopPanel({
+      repositories: new TestRepositories({ projects: [project(path)] }),
+      initialState: state({ assistantHost: "desktop", defaultCwd: path }),
+    });
+    const edit = async () => {
+      await selectFromNativeContextMenu(
+        await screen.findByRole("button", { name: "team/old" }),
+        "Rename Branch",
+      );
+      return screen.findByRole("textbox", { name: "Rename branch" });
+    };
+    const cancelled = await edit();
+    expect(cancelled).toHaveValue(branch);
+    await fireEvent.input(cancelled, { target: { value: "discard" } });
+    await fireEvent.keyDown(cancelled, { key: "Escape" });
+    expect(jsonrpcCall).not.toHaveBeenCalledWith("camber/git/renameBranch", expect.anything());
+    const rejected = await edit();
+    await fireEvent.input(rejected, { target: { value: "taken" } });
+    await fireEvent.blur(rejected);
+    expect(await screen.findByRole("button", { name: "taken" })).toBeVisible();
+    failRename(new Error("Branch already exists"));
+    const input = await edit();
+    await fireEvent.input(input, { target: { value: "team/new" } });
+    await fireEvent.blur(input);
+    await waitFor(() =>
+      expect(jsonrpcCall).toHaveBeenCalledWith("camber/git/renameBranch", {
+        path,
+        branch: "team/old",
+        newBranch: "team/new",
+      }),
+    );
+    expect(await screen.findByRole("button", { name: "team/new" })).toBeVisible();
   });
 
   it("renames a project inline from the sidebar and confirms delete in a dialog", async () => {
