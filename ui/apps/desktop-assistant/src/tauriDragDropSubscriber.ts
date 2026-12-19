@@ -1,6 +1,8 @@
 import type { TauriDragDropCallbacks } from "@camber/assistant/tauri-drag-drop";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
+import { readVideoFile } from "./rpc/host";
+
 // Subscribe to Tauri's native drag-drop events and forward them to the
 // provided callbacks. Returns the Tauri unlisten function for cleanup.
 //
@@ -20,7 +22,7 @@ export async function tauriDragDropSubscriber(
         break;
       case "drop":
         callbacks.onDragLeave();
-        callbacks.onDrop(event.payload.paths);
+        callbacks.onDrop(event.payload.paths, readVideoFile);
         break;
       // "over" events carry no useful information to act on.
     }

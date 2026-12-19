@@ -98,3 +98,19 @@ export function isFilePath(text: string): boolean {
     /^(?:[\w.\-()]+\/)*\.\w[\w.\-]*$/.test(path)
   );
 }
+
+/** Normalize local link destinations before sanitization removes their href. */
+export function localFileLinkTarget(href: string): string | undefined {
+  // Only local file URLs and absolute sandbox paths can name local files.
+  const target = href.replace(/^(?:file:\/\/(?:localhost)?|sandbox:)(?=\/)/i, "");
+  const [path, fragment] = target.split("#", 2);
+  const decoded = decodeFilePathTarget(path);
+  if (
+    !isFilePath(decoded.replaceAll(" ", "%20")) ||
+    /^[/\\]{2}|[\u0000-\u001f\u007f]/.test(decoded)
+  )
+    return;
+
+  const line = /^L(\d+)(?:C(\d+))?(?:-L?\d+)?$/i.exec(fragment ?? "");
+  return line ? `${decoded}:${line[1]}${line[2] ? ":" + line[2] : ""}` : decoded;
+}

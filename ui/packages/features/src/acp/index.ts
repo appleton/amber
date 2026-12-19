@@ -32,6 +32,7 @@ export {
 export {
   requestDesktopFilePromptChip,
   requestDesktopImageAttachment,
+  requestDesktopVideoAttachment,
   type DesktopImageAttachmentEventDetail,
 } from "./components/chat/desktopFilePromptChip";
 export {

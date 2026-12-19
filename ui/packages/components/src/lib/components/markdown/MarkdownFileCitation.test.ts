@@ -100,3 +100,46 @@ describe("Markdown file citations", () => {
     expect(container.querySelector("[data-file-link-target]")).toBeNull();
   });
 });
+
+describe("Local file links in assistant replies", () => {
+  it.each([
+    '<a href="/repo/demo%20page.html"><strong>Preview</strong></a>',
+    '<a href="file:///repo/demo%20page.html">Preview</a>',
+    "[Preview](file:///repo/demo%20page.html)",
+    "[Preview](demo%20page.html)",
+    '<a href="demo page.html">Preview</a>',
+    "[Preview](sandbox:/repo/demo%20page.html)",
+    "[Preview](/repo/demo%20page.html)",
+  ])("opens %s as a file chip", async (content) => {
+    const host = createHost();
+    host.checkFileExists = vi.fn(async (candidate) => candidate === "/repo/demo page.html");
+    render(MarkdownBlock, { content, host });
+    await userEvent.click(await screen.findByRole("button", { name: "Open file Preview" }));
+    expect(host.openFile).toHaveBeenCalledWith("/repo/demo page.html", undefined, undefined, {
+      preferredEditor: false,
+    });
+  });
+
+  it("resolves a relative path with a Codex line fragment", async () => {
+    const host = createHost();
+    host.checkFileExists = vi.fn(async (candidate) => candidate === "/repo/src/main.ts");
+    render(MarkdownBlock, { content: "[Source](src/main.ts#L42C3)", host });
+    await userEvent.click(await screen.findByRole("button", { name: "Open file Source" }));
+    expect(host.openFile).toHaveBeenCalledWith("/repo/src/main.ts", 42, 3, {
+      preferredEditor: false,
+    });
+  });
+});
+
+it("does not turn external destinations or their labels into local files", async () => {
+  const host = createHost();
+  host.checkFileExists = vi.fn(async () => true);
+  const { container } = render(MarkdownBlock, {
+    host,
+    content:
+      '<a href="https://example.org/page.html">src/main.ts</a> [Remote](file://server/share/a.html) [CDN](//cdn.example.org/a.html) <a href="javascript:alert(1)">Unsafe</a>',
+  });
+  expect(await screen.findByRole("link")).toHaveAttribute("href", "https://example.org/page.html");
+  await waitFor(() => expect(container.querySelector("[data-markdown-pending]")).toBeNull());
+  expect(host.checkFileExists).not.toHaveBeenCalled();
+});

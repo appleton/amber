@@ -71,6 +71,9 @@ export interface PromptContext {
    */
   isDirty: Writable<boolean>;
 
+  /** Wait for pending file reads, then allow media-only prompts. */
+  attachmentState: Writable<"empty" | "loading" | "ready">;
+
   /**
    * Indicates whether a submission is in progress.
    * Used to prevent chip onRemove callbacks from firing during submit.
@@ -663,6 +666,7 @@ export function createPrompt({
 
   const imeIsComposing = writable(false);
   const isDirty = writable(false);
+  const attachmentState: PromptContext["attachmentState"] = writable("empty");
   const isSubmitting = writable(false);
   let currentValue = value;
   let suppressValueChange = false;
@@ -706,7 +710,15 @@ export function createPrompt({
   function availableSuggestion(): { editor: Editor; text: string } | undefined {
     const text = get(suggestion);
     const $editor = get(prompt.editor);
-    if (!text || !$editor || get(disabled) || get(imeIsComposing) || get(isDirty) || get(menu)) {
+    if (
+      !text ||
+      !$editor ||
+      get(disabled) ||
+      get(imeIsComposing) ||
+      get(isDirty) ||
+      get(menu) ||
+      get(attachmentState) !== "empty"
+    ) {
       return;
     }
 
@@ -742,9 +754,10 @@ export function createPrompt({
   // would only leave the button stuck when the composing flag goes stale
   // (e.g. macOS predictive text at the end of the prompt, PE-2456).
   const canSubmit = derived(
-    [isDirty, menu, submitDisabled],
-    ([$isDirty, $menu, $submitDisabled]) => {
-      return $isDirty && !$menu && !$submitDisabled;
+    [isDirty, attachmentState, menu, submitDisabled, disabled],
+    ([$isDirty, $attachmentState, $menu, $submitDisabled, $disabled]) => {
+      if ($attachmentState === "loading") return false;
+      return ($isDirty || $attachmentState === "ready") && !$menu && !$submitDisabled && !$disabled;
     },
   );
 
@@ -791,6 +804,7 @@ export function createPrompt({
     elements,
     imeIsComposing,
     isDirty,
+    attachmentState,
     isSubmitting,
     disabled,
     canSubmit,

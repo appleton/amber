@@ -29,3 +29,19 @@ export function requestDesktopImageAttachment(detail: DesktopImageAttachmentEven
     }),
   );
 }
+
+export const DESKTOP_VIDEO_ATTACHMENT_EVENT = "camber:desktop-video-attachment";
+
+export interface DesktopVideoAttachmentEventDetail {
+  path: string;
+  load: () => Promise<Blob>;
+}
+
+export function requestDesktopVideoAttachment(detail: DesktopVideoAttachmentEventDetail): boolean {
+  return !window.dispatchEvent(
+    new CustomEvent<DesktopVideoAttachmentEventDetail>(DESKTOP_VIDEO_ATTACHMENT_EVENT, {
+      cancelable: true,
+      detail,
+    }),
+  );
+}

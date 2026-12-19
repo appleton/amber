@@ -17,3 +17,4 @@ export * from "./shellHighlight.js";
 export * from "./time.js";
 export { default as Tooltip } from "./Tooltip.svelte";
 export { default as UserMessageBubble } from "./UserMessageBubble.svelte";
+export * from "./videoPreview.js";

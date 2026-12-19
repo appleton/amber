@@ -222,6 +222,13 @@ func (s *Service) captureOwned(agent, session string, frame json.RawMessage) err
 			_, err := tx.Append("acp", frame)
 			return err
 		})
+		// Background notifications can outlive a completed turn and arrive
+		// after archival (including worktree removal). OwnedWrite rejects
+		// these atomically; discard them before wire-error conversion hides
+		// ErrOwnedNotFound from the driver's storage-fault handling.
+		if errors.Is(err, acpnav.ErrOwnedNotFound) {
+			return nil
+		}
 		if err != nil {
 			return ownedStorageError(err)
 		}

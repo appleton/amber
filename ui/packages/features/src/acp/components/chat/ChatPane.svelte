@@ -219,7 +219,7 @@
     showConversationOverlayStack
       ? Math.max(
           desktopConversationOverlaysHeight,
-          reserveReviewRow && !hasPendingPermissionRequests ? 32 : 0,
+          reserveReviewRow && !hasPendingPermissionRequests && !hasPendingElicitation ? 32 : 0,
         )
       : 0,
   );
@@ -2165,6 +2165,36 @@
                 />
               {/if}
 
+              {#snippet reviewRow()}
+                <!-- Git-only repository summary. The branch opens Stage and
+                         Commit; diff stats open Review Diff. The legacy
+                         task/version status center has been removed. -->
+                {#if showGitChangesSummary || reserveReviewRow}
+                  <div class={reserveReviewRow ? "h-8" : undefined} data-review-slot>
+                    <!-- Only a repository change within a resolved conversation
+                           enters the local slide block on its own. -->
+                    {#key activeConversationId}
+                      {#if gitChanges.status}
+                        {#if showGitChangesSummary}
+                          <div transition:slide={{ duration: 180, easing: cubicInOut }}>
+                            <DesktopGitChangesSummary
+                              files={gitChanges.changedFileCount}
+                              additions={gitChanges.additions}
+                              deletions={gitChanges.deletions}
+                              branch={gitChanges.branchLabel}
+                              upstream={gitChanges.upstreamLabel}
+                              desktop={isDesktop}
+                              onReview={openReview}
+                              onOpenDiff={openDiff}
+                            />
+                          </div>
+                        {/if}
+                      {/if}
+                    {/key}
+                  </div>
+                {/if}
+              {/snippet}
+
               {#if showConversationOverlayStack}
                 <div
                   bind:clientHeight={desktopConversationOverlaysHeight}
@@ -2212,32 +2242,8 @@
                     </Boundary>
                   {/if}
 
-                  <!-- Git-only repository summary. The branch opens Stage and
-                         Commit; diff stats open Review Diff. The legacy
-                         task/version status center has been removed. -->
-                  {#if showGitChangesSummary || reserveReviewRow}
-                    <div class={reserveReviewRow ? "h-8" : undefined} data-review-slot>
-                      <!-- Only a repository change within a resolved conversation
-                           enters the local slide block on its own. -->
-                      {#key activeConversationId}
-                        {#if gitChanges.status}
-                          {#if showGitChangesSummary}
-                            <div transition:slide={{ duration: 180, easing: cubicInOut }}>
-                              <DesktopGitChangesSummary
-                                files={gitChanges.changedFileCount}
-                                additions={gitChanges.additions}
-                                deletions={gitChanges.deletions}
-                                branch={gitChanges.branchLabel}
-                                upstream={gitChanges.upstreamLabel}
-                                desktop={isDesktop}
-                                onReview={openReview}
-                                onOpenDiff={openDiff}
-                              />
-                            </div>
-                          {/if}
-                        {/if}
-                      {/key}
-                    </div>
+                  {#if !hasPendingElicitation}
+                    {@render reviewRow()}
                   {/if}
                 </div>
               {/if}
@@ -2245,6 +2251,11 @@
                 sessionId={chatSession.sessionId}
                 agentServer={chatSession.sessionAgentServer}
               />
+              <!-- Keep the form and git bar in the height-limited composer while
+                   answering. The queue and plan can still float above both. -->
+              {#if hasPendingElicitation && showConversationOverlayStack}
+                {@render reviewRow()}
+              {/if}
             {/if}
             {#if showReadOnlyBanner}
               <div

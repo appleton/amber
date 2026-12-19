@@ -1,16 +1,19 @@
 const SAMPLE_WINDOW_MS = 90;
-const FRICTION = 1.8; // Exponential decay per second.
+const DECAY = 2.6; // Amplitude decay per second.
+const FREQUENCY = 4.5; // Damped angular frequency, radians per second.
 const MAX_THROW_SPEED = 16; // Radians per second.
 
-export function attachLogoDrag(
-  handle: HTMLElement,
-  rotateBy: (pitch: number, yaw: number) => void,
-) {
+// During a drag the scene follows the pointer. During the return, springWeight
+// also unwinds any extra rotation from changing direction mid-drag.
+export type LogoPose = [pitch: number, yaw: number, springWeight?: number];
+
+export function attachLogoDrag(handle: HTMLElement, setRotation: (...pose: LogoPose) => void) {
   type Sample = { x: number; y: number; time: number };
   let drag: { id: number; scale: number; samples: Sample[] } | undefined;
-  let pitchSpeed = 0;
-  let yawSpeed = 0;
-  let lastFrame = 0;
+  // Keep full turns even when the model passes through its original pose.
+  let pitch = 0;
+  let yaw = 0;
+  let displaced = false;
   let frame = 0;
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 
@@ -19,20 +22,41 @@ export function attachLogoDrag(
     frame = 0;
   }
 
-  function coast(now: number) {
-    const elapsed = Math.max(0, (now - lastFrame) / 1000);
-    lastFrame = now;
-    const decay = Math.exp(-FRICTION * elapsed);
-    const travel = (1 - decay) / FRICTION;
-    rotateBy(pitchSpeed * travel, yawSpeed * travel);
-    pitchSpeed *= decay;
-    yawSpeed *= decay;
-    frame = Math.hypot(pitchSpeed, yawSpeed) > 0.045 ? requestAnimationFrame(coast) : 0;
+  function reset() {
+    stop();
+    pitch = 0;
+    yaw = 0;
+    displaced = false;
+    setRotation(0, 0, 0);
+  }
+
+  function springBack(pitchSpeed: number, yawSpeed: number) {
+    if (reducedMotion?.matches || document.hidden) return reset();
+    const start = performance.now();
+    const initialPitch = pitch;
+    const initialYaw = yaw;
+
+    // Evaluate the underdamped spring from release, independent of frame rate.
+    function tick(now: number) {
+      const t = Math.max(0, (now - start) / 1000);
+      const envelope = Math.exp(-DECAY * t);
+      const travel = (envelope * Math.sin(FREQUENCY * t)) / FREQUENCY;
+      const weight = envelope * Math.cos(FREQUENCY * t) + DECAY * travel;
+      pitch = initialPitch * weight + pitchSpeed * travel;
+      yaw = initialYaw * weight + yawSpeed * travel;
+      if (envelope < 0.001 && Math.hypot(pitch, yaw) < 0.002) return reset();
+      setRotation(pitch, yaw, weight);
+      frame = requestAnimationFrame(tick);
+    }
+    frame = requestAnimationFrame(tick);
   }
 
   function down(event: PointerEvent) {
     if (event.button !== 0 || drag) return;
-    stop();
+    if (frame) {
+      stop();
+      setRotation(pitch, yaw);
+    }
     handle.setPointerCapture(event.pointerId);
     drag = {
       id: event.pointerId,
@@ -49,7 +73,12 @@ export function attachLogoDrag(
     const current = { x: event.clientX, y: event.clientY, time: event.timeStamp };
     const dx = current.x - last.x;
     const dy = current.y - last.y;
-    if (dx || dy) rotateBy(dy * scale, dx * scale);
+    if (dx || dy) {
+      pitch += dy * scale;
+      yaw += dx * scale;
+      displaced = true;
+      setRotation(pitch, yaw);
+    }
     samples.push(current);
     // Keep one sample on the far side of the window for sparse pointer events.
     while (samples.length > 2 && samples[1].time <= current.time - SAMPLE_WINDOW_MS)
@@ -58,6 +87,8 @@ export function attachLogoDrag(
 
   function end(event: PointerEvent) {
     if (!drag || event.pointerId !== drag.id) return;
+    let pitchSpeed = 0;
+    let yawSpeed = 0;
     const lastMove = drag.samples[drag.samples.length - 1];
     if (event.type === "pointerup") {
       move(event);
@@ -66,20 +97,20 @@ export function attachLogoDrag(
       pitchSpeed = ((event.clientY - first.y) * drag.scale) / elapsed;
       yawSpeed = ((event.clientX - first.x) * drag.scale) / elapsed;
       const speed = Math.hypot(pitchSpeed, yawSpeed);
-      if (
-        speed > 0.15 &&
-        event.timeStamp - lastMove.time < SAMPLE_WINDOW_MS &&
-        !reducedMotion?.matches
-      ) {
-        const limit = Math.min(1, MAX_THROW_SPEED / speed);
-        pitchSpeed *= limit;
-        yawSpeed *= limit;
-        lastFrame = performance.now();
-        frame = requestAnimationFrame(coast);
-      }
+      const limit =
+        speed > 0.15 && event.timeStamp - lastMove.time < SAMPLE_WINDOW_MS
+          ? Math.min(1, MAX_THROW_SPEED / speed)
+          : 0;
+      pitchSpeed *= limit;
+      yawSpeed *= limit;
     }
     drag = undefined;
+    if (displaced) springBack(pitchSpeed, yawSpeed);
     if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+  }
+
+  function finishSpring() {
+    if (frame) reset();
   }
 
   const controller = new AbortController();
@@ -89,8 +120,8 @@ export function attachLogoDrag(
   handle.addEventListener("pointerup", end, options);
   handle.addEventListener("pointercancel", end, options);
   handle.addEventListener("lostpointercapture", end, options);
-  reducedMotion?.addEventListener("change", stop, options);
-  document.addEventListener("visibilitychange", stop, options);
+  reducedMotion?.addEventListener("change", finishSpring, options);
+  document.addEventListener("visibilitychange", finishSpring, options);
   return () => {
     stop();
     controller.abort();

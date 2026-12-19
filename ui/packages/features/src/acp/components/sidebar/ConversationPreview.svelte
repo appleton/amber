@@ -21,10 +21,7 @@
   });
 
   const VIEWPORT_MARGIN = 8;
-  // Measured from the row's outer edge. The preview used to hang off the row's
-  // title button, which stops ~48px short of that edge (trailing action gutter
-  // plus row padding), so the equivalent gutter here is small — a larger one
-  // drifts the card away from the item it describes.
+  // Measure from the outer edge, including the archive button and row padding.
   const DESKTOP_GUTTER = 4;
   const IDE_GUTTER = 4;
 

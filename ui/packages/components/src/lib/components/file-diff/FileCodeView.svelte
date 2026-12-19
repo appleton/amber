@@ -473,9 +473,20 @@
   $effect(() => {
     const element = root;
     if (!element) return;
-    const keydown = (event: KeyboardEvent) => externalEditor?.onKeyDown(event);
+    const isFileContent = (event: Event) =>
+      event
+        .composedPath()
+        .some((target) => target instanceof HTMLElement && target.hasAttribute("data-content"));
+    // Pierre's Find panel and file content have separate shadow roots. Only
+    // forward input from the file or the scroller focused before editor attach.
+    const editorForInput = (event: Event) =>
+      externalEditor && (event.target === element || isFileContent(event))
+        ? externalEditor
+        : undefined;
+    const keydown = (event: KeyboardEvent) => editorForInput(event)?.onKeyDown(event);
     const beforeinput = (event: InputEvent) => {
-      if (!externalEditor) return;
+      const editor = editorForInput(event);
+      if (!editor) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       // Forward the composition's final text only from compositionend.
@@ -485,37 +496,32 @@
         event.inputType !== "insertCompositionText" &&
         event.inputType !== "insertFromComposition"
       ) {
-        externalEditor.onPaste(event.data);
+        editor.onPaste(event.data);
       }
     };
     const paste = (event: ClipboardEvent) => {
-      if (!externalEditor) return;
+      const editor = editorForInput(event);
+      if (!editor) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       const text = event.clipboardData?.getData("text/plain");
-      if (text) externalEditor.onPaste(text);
+      if (text) editor.onPaste(text);
     };
     const cut = (event: ClipboardEvent) => {
-      if (externalEditor) {
+      if (editorForInput(event)) {
         event.preventDefault();
         event.stopImmediatePropagation();
       }
     };
     const compositionend = (event: CompositionEvent) => {
-      if (!externalEditor) return;
+      const editor = editorForInput(event);
+      if (!editor) return;
       event.stopImmediatePropagation();
-      if (event.data) externalEditor.onPaste(event.data);
+      if (event.data) editor.onPaste(event.data);
     };
     const pickCursor = (event: PointerEvent) => {
       const current = externalEditor;
-      if (
-        !current ||
-        event.button !== 0 ||
-        !event
-          .composedPath()
-          .some((target) => target instanceof HTMLElement && target.hasAttribute("data-content"))
-      )
-        return;
+      if (!current || event.button !== 0 || !isFileContent(event)) return;
       requestAnimationFrame(() => {
         if (externalEditor !== current) return;
         const selection = attachedEditor?.getViewState().selections?.at(-1);
