@@ -436,6 +436,14 @@ export class SplitsController {
     );
   }
 
+  canCloseTab(tab: Tab, paneId: PaneID): boolean {
+    return (
+      tab.isClosable !== false &&
+      this.canCloseTabsInPane(paneId) &&
+      this.delegate?.canCloseTab?.(this, tab.id, paneId) !== false
+    );
+  }
+
   // Layout moves and cleanup of exited content can still empty a pane.
   closeTab(tabId: TabID, paneId?: PaneID, reason: "user" | "cleanup" = "user"): boolean {
     if (!this.configuration.allowCloseTabs) {
@@ -448,8 +456,9 @@ export class SplitsController {
     }
 
     if (
-      match.tab.isClosable === false ||
-      (reason === "user" && !this.canCloseTabsInPane(match.pane.id))
+      reason === "user"
+        ? !this.canCloseTab(match.tab, match.pane.id)
+        : match.tab.isClosable === false
     ) {
       return false;
     }

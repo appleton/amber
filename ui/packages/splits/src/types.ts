@@ -172,6 +172,8 @@ export interface SplitPaneOptions {
 
 export interface SplitsDelegate<Controller = unknown> {
   shouldCreateTab?: (controller: Controller, tab: Tab, pane: PaneID) => boolean;
+  /** Pure availability check for user close actions. Layout cleanup bypasses it. */
+  canCloseTab?: (controller: Controller, tabId: TabID, pane: PaneID) => boolean;
   shouldCloseTab?: (controller: Controller, tab: Tab, pane: PaneID) => boolean;
   didCreateTab?: (controller: Controller, tab: Tab, pane: PaneID) => void;
   didCloseTab?: (controller: Controller, tabId: TabID, pane: PaneID) => void;

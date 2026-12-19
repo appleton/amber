@@ -63,7 +63,7 @@ describe("DesktopSplitsPane subagent tabs", () => {
     });
   });
 
-  it("protects the last tab in each split and allows closing a sibling chat", async () => {
+  it("closes the only chat in a split with Cmd+W and protects the final workspace chat", async () => {
     const splitsCache = new DesktopSplitsCache();
     const onNewWorkspaceDraft = vi.fn();
     const onActiveConversationIdChange = vi.fn();
@@ -94,14 +94,13 @@ describe("DesktopSplitsPane subagent tabs", () => {
         screen.getAllByTestId("chat-mark-read").filter((el) => el.dataset.markRead === "true"),
       ).toHaveLength(2),
     );
-    expect(closeButtons()).toHaveLength(0);
+    expect(closeButtons()).toHaveLength(2);
     const shortcut = new KeyboardEvent("keydown", { key: "w", metaKey: true, cancelable: true });
     window.dispatchEvent(shortcut);
     expect(shortcut.defaultPrevented).toBe(true);
-    expect(controller.tabs(other).map((tab) => tab.id)).toEqual([second]);
-    expect(controller.moveTab(second, other, main)).toBe(true);
-    controller.selectTab(second);
-    expect(controller.closeTab(second)).toBe(true);
+    expect(controller.allPaneIds).toEqual([main]);
+    expect(controller.focusedPaneId).toBe(main);
+    expect(controller.allTabIds).toEqual([first]);
     await waitFor(() =>
       expect(onActiveConversationIdChange).toHaveBeenLastCalledWith("conversation-test"),
     );
@@ -115,12 +114,94 @@ describe("DesktopSplitsPane subagent tabs", () => {
       new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/workspace/main.ts" } }),
     );
     await screen.findByText("/workspace/main.ts");
-    expect(controller.closeTab(first)).toBe(true);
-    await waitFor(() => expect(onNewWorkspaceDraft).toHaveBeenCalledTimes(1));
-    await view.rerender({ activeConversationId: "fresh" });
-    expect(Object.values(entry.descriptors).filter((d) => d.kind === "chat")).toEqual([
-      { kind: "chat", conversationId: "fresh" },
-    ]);
+    expect(controller.closeTab(first)).toBe(false);
+    expect(closeButtons()).toHaveLength(1);
+    expect(onNewWorkspaceDraft).not.toHaveBeenCalled();
+    await view.rerender({ activeConversationId: "second" });
+    await waitFor(() => expect(closeButtons()).toHaveLength(3));
+    await fireEvent.click(
+      view.container.querySelector(`[data-splits-tab-id="${first}"] .splits-close`)!,
+    );
+    expect(controller.allTabIds).not.toContain(first);
+    expect(closeButtons()).toHaveLength(1);
+    expect(entry.descriptors[controller.selectedTab(main)!.id]).toEqual({
+      kind: "chat",
+      conversationId: "second",
+    });
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "w", metaKey: true, cancelable: true }),
+    );
+    expect(controller.allTabIds).toHaveLength(2);
+    expect(onNewWorkspaceDraft).not.toHaveBeenCalled();
+  });
+
+  it("lets the close button remove the original split when another split has a chat", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const view = render(Harness, { props: { events: [], splitsCache } });
+    const controller = splitsCache.get("conversation-test")!.mainController;
+    const main = controller.allPaneIds[0]!;
+    const first = controller.allTabIds[0]!;
+    await view.rerender({ activeConversationId: "second" });
+    const second = controller.allTabIds[1]!;
+    const split = controller.splitPane({ orientation: "horizontal", withTab: false })!;
+    controller.moveTab(second, main, split);
+    await waitFor(() => expect(controller.tabs(split)).toHaveLength(1));
+    await fireEvent.click(
+      view.container.querySelector(`[data-splits-tab-id="${first}"] .splits-close`)!,
+    );
+    expect(controller.allPaneIds).toEqual([split]);
+    expect(controller.allTabIds).toEqual([second]);
+    expect(view.container.querySelector(".splits-close")).toBeNull();
+    expect(controller.closeTab(second)).toBe(false);
+  });
+
+  it.each(["rightSidebarController", "bottomPanelController"] as const)(
+    "counts chats in %s and refreshes close buttons across surfaces",
+    async (surface) => {
+      const splitsCache = new DesktopSplitsCache();
+      const view = render(Harness, { props: { events: [], splitsCache } });
+      const entry = splitsCache.get("conversation-test")!;
+      const main = entry.mainController;
+      const other = entry[surface];
+      const first = main.allTabIds[0]!;
+      await view.rerender({ activeConversationId: "second" });
+      const second = main.allTabIds[1]!;
+      expect(
+        other.moveTabFromController(main, first, main.allPaneIds[0]!, other.allPaneIds[0]!),
+      ).toBe(true);
+      const closeSecond = () =>
+        view.container.querySelector(`[data-splits-tab-id="${second}"] .splits-close`);
+      await waitFor(() => expect(closeSecond()).not.toBeNull());
+      expect(other.closeTab(first)).toBe(true);
+      await waitFor(() => expect(closeSecond()).toBeNull());
+      expect(main.closeTab(second)).toBe(false);
+    },
+  );
+
+  it("keeps focus in the same split when closing its active conversation with Cmd+W", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const onActiveConversationIdChange = vi.fn();
+    const view = render(Harness, {
+      props: { events: [], splitsCache, onActiveConversationIdChange },
+    });
+    const controller = splitsCache.get("conversation-test")!.mainController;
+    const main = controller.allPaneIds[0]!;
+    await view.rerender({ activeConversationId: "second" });
+    const second = controller.allTabIds[1]!;
+    const other = controller.splitPane({ orientation: "horizontal", withTab: false })!;
+    controller.moveTab(second, main, other);
+    await view.rerender({ activeConversationId: "third" });
+    const third = controller.selectedTab(main)!.id;
+    controller.moveTab(third, main, other);
+    controller.selectTab(third);
+    onActiveConversationIdChange.mockClear();
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "w", metaKey: true, cancelable: true }),
+    );
+    await waitFor(() => expect(onActiveConversationIdChange).toHaveBeenLastCalledWith("second"));
+    expect(controller.focusedPaneId).toBe(other);
+    expect(controller.selectedTab(other)?.id).toBe(second);
+    expect(controller.allTabIds).not.toContain(third);
   });
 
   it("focuses the one draft in its split and reuses that slot for a saved draft", async () => {

@@ -336,6 +336,15 @@
   const pendingFileCloses = new WeakSet<DesktopFileEditSession>();
   let fileCloseQueue = Promise.resolve();
   const delegate: SplitsDelegate<SplitsController> = {
+    canCloseTab(controller, tabId) {
+      const target = splitsCache.entryForController(controller);
+      if (!target) return true;
+      // Read the active layout's reactive descriptors so closing a chat in
+      // another surface also updates this tab bar's close buttons.
+      const tabs = target === entry ? descriptors : target.descriptors;
+      if (tabs[tabId]?.kind !== "chat") return true;
+      return allDesktopTabIds(target).some((id) => id !== tabId && tabs[id]?.kind === "chat");
+    },
     shouldCloseTab(controller, tab, paneId) {
       if (tab.isClosable === false) return false;
 
@@ -390,7 +399,7 @@
         controller.selectTab(tab.id);
       }
     },
-    didCloseTab(controller, tabId) {
+    didCloseTab(controller, tabId, paneId) {
       const targetEntry = splitsCache.entryForController(controller);
       if (!targetEntry) return;
       const descriptor = targetEntry.descriptors[tabId];
@@ -415,10 +424,16 @@
           if (!remaining.length) {
             void onNewWorkspaceDraft();
           } else {
-            const selected = remaining.find((id) => {
-              const owner = controllerForTab(targetEntry, id);
-              return owner?.allPaneIds.some((pane) => owner.selectedTab(pane)?.id === id);
-            });
+            // Prefer the next chat in the pane the user just closed a tab in.
+            // Other splits may also have a selected chat.
+            const sibling = controller.selectedTab(paneId)?.id;
+            const selected =
+              sibling && remaining.includes(sibling)
+                ? sibling
+                : remaining.find((id) => {
+                    const owner = controllerForTab(targetEntry, id);
+                    return owner?.allPaneIds.some((pane) => owner.selectedTab(pane)?.id === id);
+                  });
             focusWorkspaceTab(targetEntry, selected ?? remaining[0]!);
           }
         });
@@ -1778,7 +1793,7 @@
   function createDesktopSplitsController() {
     return new SplitsController({
       allowSplits: !workspaceCreation,
-      allowCloseLastTab: false,
+      allowCloseLastTab: true,
       allowCrossControllerTabMove: !workspaceCreation,
       contentViewLifecycle: "keepAllAlive",
       newTabPosition: "end",
@@ -2669,14 +2684,13 @@
     const tab = controller.tab(tabId);
     if (!tab) return;
 
-    const allowClose = controller.canCloseTabsInPane(paneId);
     const tabClosable = tab.isClosable !== false;
-    const canCloseThisTab = allowClose && tabClosable;
+    const canCloseThisTab = controller.canCloseTab(tab, paneId);
 
     // Determine whether there is at least one other closable tab in the same pane.
     const paneTabs = controller.tabs(paneId);
     const hasOtherClosableTabs = paneTabs.some(
-      (t) => t.id !== tabId && t.isClosable !== false && allowClose,
+      (t) => t.id !== tabId && controller.canCloseTab(t, paneId),
     );
 
     const canSplit = controller.configuration.allowSplits;
@@ -3214,7 +3228,7 @@
 
     const selectedTab = controller.selectedTab(paneId);
     if (!selectedTab) return false;
-    // Consume the shortcut even when the last tab is protected, so the window stays open.
+    // Consume the shortcut even when the last conversation is protected, so the window stays open.
     controller.closeTab(selectedTab.id, paneId);
     return true;
   }
