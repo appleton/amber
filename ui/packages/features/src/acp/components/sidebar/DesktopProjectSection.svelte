@@ -169,6 +169,7 @@
   class="group/project rounded-[8px]"
 >
   <div
+    data-sidebar-project-header={nestedCheckout ? undefined : ""}
     class={[
       "group/projhead flex items-center rounded-[8px] pl-2 pt-1",
       projectContentVisible ? "pb-0" : "hover:bg-psx-menu-hover-background pb-1",

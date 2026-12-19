@@ -292,6 +292,7 @@
   let searchQuery = $state("");
   let addingProject = $state(false);
   let sidebarScrollElement = $state<HTMLDivElement | undefined>(undefined);
+  let pinnedHeaderHeight = $state(0);
   let hasSidebarTopOverflow = $state(false);
   let hasSidebarBottomOverflow = $state(false);
   let navProjects = $state<ACPNavProject[]>([]);
@@ -747,6 +748,31 @@
     $appState.environment.desktopInstance?.color?.trim() || undefined,
   );
 
+  function updatePinnedHeaders(element: HTMLDivElement) {
+    // WebKit lacks scroll-state(stuck). Walk the visible stack from the top
+    // so a project can take over the fade from its section when it pins.
+    const pinned: HTMLElement[] = [];
+    const start = element.getBoundingClientRect().top;
+    let edge = start;
+    if (element.scrollTop > 0 && element.dataset.reordering !== "true") {
+      const headers = element.querySelectorAll<HTMLElement>(
+        "[data-sidebar-section-header], [data-sidebar-project-header]",
+      );
+      for (const header of headers) {
+        const { top, bottom } = header.getBoundingClientRect();
+        if (top > edge + 0.5) break;
+        if (bottom <= edge) continue;
+        pinned.push(header);
+        edge = bottom;
+      }
+    }
+    for (const header of element.querySelectorAll<HTMLElement>("[data-sidebar-pinned]")) {
+      if (!pinned.includes(header)) delete header.dataset.sidebarPinned;
+    }
+    for (const header of pinned) header.toggleAttribute("data-sidebar-pinned", true);
+    pinnedHeaderHeight = edge - start;
+  }
+
   function updateSidebarOverflow(element = sidebarScrollElement): void {
     if (!element) {
       hasSidebarTopOverflow = false;
@@ -756,6 +782,7 @@
 
     const nextTopOverflow = element.scrollTop > 1;
     const nextBottomOverflow = element.scrollHeight - element.scrollTop - element.clientHeight > 1;
+    updatePinnedHeaders(element);
     if (hasSidebarTopOverflow !== nextTopOverflow) hasSidebarTopOverflow = nextTopOverflow;
     if (hasSidebarBottomOverflow !== nextBottomOverflow) {
       hasSidebarBottomOverflow = nextBottomOverflow;
@@ -798,7 +825,12 @@
       syncObservedChildren();
       scheduleOverflowUpdate();
     });
-    mutationObserver.observe(element, { childList: true, subtree: true, characterData: true });
+    mutationObserver.observe(element, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributeFilter: ["data-reordering"],
+    });
 
     return {
       destroy() {
@@ -2967,18 +2999,21 @@
 
       <div
         class="desktop-sidebar-scroll-frame min-h-0 flex-1"
+        style:--sidebar-pinned-height={`${pinnedHeaderHeight}px`}
+        data-pinned={pinnedHeaderHeight > 0}
         data-overflow-top={hasSidebarTopOverflow}
         data-overflow-bottom={hasSidebarBottomOverflow}
       >
         <div
           use:observeSidebarOverflow
           bind:this={sidebarScrollElement}
-          class="desktop-sidebar-scroll h-full overflow-y-auto pb-1.5 pl-1.5 pt-1"
-          data-overflow-top={hasSidebarTopOverflow}
+          class="desktop-sidebar-scroll h-full overflow-y-auto pb-1.5 pl-1.5"
+          data-reordering={sidebarSectionReorderMotion.active || projectReorderMotion.active}
           data-overflow-bottom={hasSidebarBottomOverflow}
           onscroll={(event) => updateSidebarOverflow(event.currentTarget)}
         >
           <div
+            class="pt-1"
             use:reorderable={{
               handleSelector: "[data-sidebar-section-reorder-handle]",
               itemSelector: "[data-sidebar-section-reorder-item]",
@@ -3000,7 +3035,10 @@
                   motion="section"
                 >
                   {#if section === "chats"}
-                    <div class="group/section flex h-6 items-center gap-1 px-1 pr-1 pt-0.5">
+                    <div
+                      data-sidebar-section-header
+                      class="group/section flex h-[var(--sidebar-section-height)] items-center gap-1 px-1 pr-1 pt-0.5"
+                    >
                       <button
                         type="button"
                         data-sidebar-section-reorder-handle
@@ -3101,14 +3139,16 @@
                       </div>
                     </div>
                   {:else}
-                    <div data-sidebar-section-motion-piece>
+                    <div data-sidebar-section-header data-sidebar-section-motion-piece>
                       <ReorderMotionItem
                         active={sidebarSectionReorderMotion.active}
                         source={false}
                         style={sectionMotionStyle}
                         motion="section"
                       >
-                        <div class="group/section flex h-6 items-center gap-1 px-1 pr-1 pt-0.5">
+                        <div
+                          class="group/section flex h-[var(--sidebar-section-height)] items-center gap-1 px-1 pr-1 pt-0.5"
+                        >
                           <button
                             type="button"
                             data-sidebar-section-reorder-handle
@@ -3162,7 +3202,7 @@
                           "min-h-0",
                           sidebarSectionReorderMotion.active
                             ? "overflow-visible"
-                            : "overflow-hidden",
+                            : "overflow-y-clip",
                         ]}
                       >
                         {#if projects.refreshState.status === "failure"}
@@ -3280,6 +3320,7 @@
                                           <div
                                             role="presentation"
                                             data-reorderable-handle
+                                            data-sidebar-project-header
                                             oncontextmenu={(event) =>
                                               federatedProject &&
                                               openProjectLinkMenu(federatedProject, event)}
@@ -3538,31 +3579,22 @@
   }
 
   .desktop-sidebar-scroll {
-    /* Native overlay scrollbars always paint at the container's right edge, so
-       extend the scroller 4px into the sidebar→panel gap and pad the content
-       back out of it: the 8px of padding returns that 4px extension plus the
-       4px of right padding the outermost wrappers inside gave up. Rows and
-       text keep their exact geometry while the OS thumb paints beside them,
-       in the gap. The sidebar chrome widens its clip and nudges the resize
-       handle outward to match (DesktopSidebarChrome.svelte). */
-    margin-right: -4px;
-    padding-right: 8px;
+    /* End the native scrollbar at the sidebar edge. The adjacent panel's
+       transparent shadow gutter also receives pointer events. */
+    padding-right: var(--sidebar-row-end-padding);
+    scrollbar-width: thin;
 
-    --desktop-sidebar-overflow-fade-height: 20px;
-    --desktop-sidebar-overflow-mask-top: #000;
+    --sidebar-section-height: 1.5rem;
+    scroll-padding-top: calc(var(--sidebar-section-height) + 2rem);
     --desktop-sidebar-overflow-mask-bottom: #000;
 
     -webkit-mask-image: linear-gradient(
       to bottom,
-      var(--desktop-sidebar-overflow-mask-top) 0,
-      #000 var(--desktop-sidebar-overflow-fade-height),
       #000 calc(100% - var(--desktop-sidebar-overflow-fade-height)),
       var(--desktop-sidebar-overflow-mask-bottom) 100%
     );
     mask-image: linear-gradient(
       to bottom,
-      var(--desktop-sidebar-overflow-mask-top) 0,
-      #000 var(--desktop-sidebar-overflow-fade-height),
       #000 calc(100% - var(--desktop-sidebar-overflow-fade-height)),
       var(--desktop-sidebar-overflow-mask-bottom) 100%
     );
@@ -3570,8 +3602,26 @@
     mask-mode: alpha;
   }
 
+  /* Paint the entire pinned stack through both gutters. Keep the scroller
+     itself narrower so its native scrollbar stays clear of the resize handle. */
   .desktop-sidebar-scroll-frame {
+    --sidebar-row-end-padding: 4px;
+    --desktop-sidebar-overflow-fade-height: 20px;
+    --sidebar-header-fade: linear-gradient(to bottom, var(--psx-panel), transparent);
     position: relative;
+    margin-inline: calc(-1 * var(--sidebar-leading-inset)) calc(-1 * var(--sidebar-trailing-inset));
+    padding-inline: var(--sidebar-leading-inset) var(--sidebar-trailing-inset);
+  }
+
+  .desktop-sidebar-scroll-frame[data-pinned="true"] {
+    /* Paint the fade behind the scrollbar and in the outer gutters. */
+    background:
+      linear-gradient(var(--psx-panel) 0 0) top / 100% var(--sidebar-pinned-height) no-repeat,
+      var(--sidebar-header-fade) left 0 top var(--sidebar-pinned-height) /
+        var(--sidebar-leading-inset) var(--desktop-sidebar-overflow-fade-height) no-repeat,
+      var(--sidebar-header-fade) right 0 top var(--sidebar-pinned-height) /
+        calc(var(--sidebar-trailing-inset) + var(--sidebar-row-end-padding))
+        var(--desktop-sidebar-overflow-fade-height) no-repeat;
   }
 
   .desktop-sidebar-scroll-frame::before,
@@ -3605,8 +3655,57 @@
     opacity: 1;
   }
 
-  .desktop-sidebar-scroll[data-overflow-top="true"] {
-    --desktop-sidebar-overflow-mask-top: transparent;
+  /* Each sticky title is bounded by its own section or project. Let the
+     reorder animation position the whole group during a drag. */
+  .desktop-sidebar-scroll:not([data-reordering="true"]) [data-sidebar-section-header] {
+    --sidebar-pin-top: 0px;
+    position: sticky;
+    top: var(--sidebar-pin-top);
+    z-index: 30;
+  }
+
+  .desktop-sidebar-scroll:not([data-reordering="true"]) :global([data-sidebar-project-header]) {
+    --sidebar-pin-top: var(--sidebar-section-height);
+    position: sticky;
+    top: var(--sidebar-pin-top);
+    z-index: 20;
+  }
+
+  .desktop-sidebar-scroll:not([data-reordering="true"]) :global([data-sidebar-pinned])::before {
+    position: absolute;
+    inset: 0 0 0 -6px;
+    z-index: -1;
+    content: "";
+    pointer-events: none;
+    background: var(--psx-panel);
+  }
+
+  /* As the next title pushes this one up, the pinned stack shrinks. Grow
+     the fade down from the clipping edge by the distance already hidden. */
+  .desktop-sidebar-scroll:not([data-reordering="true"]) :global([data-sidebar-pinned])::after {
+    --hidden: max(0px, 100% + var(--sidebar-pin-top) - var(--sidebar-pinned-height));
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+      to bottom,
+      var(--psx-panel) var(--hidden),
+      transparent calc(2 * var(--hidden))
+    );
+  }
+
+  /* Keep the fade inside the scrollport so the native thumb paints above it. */
+  .desktop-sidebar-scroll-frame[data-pinned="true"] .desktop-sidebar-scroll::before {
+    content: "";
+    display: block;
+    position: sticky;
+    top: var(--sidebar-pinned-height);
+    z-index: 31;
+    height: var(--desktop-sidebar-overflow-fade-height);
+    margin: 0 0 calc(-1 * var(--desktop-sidebar-overflow-fade-height)) -6px;
+    pointer-events: none;
+    background: var(--sidebar-header-fade);
   }
 
   .desktop-sidebar-scroll[data-overflow-bottom="true"] {
