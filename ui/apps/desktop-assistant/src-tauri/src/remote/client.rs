@@ -38,6 +38,7 @@ impl From<Socket> for GitConnection {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct ClientOrigin {
     url: Url,
     http: Client,

@@ -135,6 +135,35 @@ impl State {
             .ok_or_else(expired_message)
     }
 
+    // Enrolling the same SSH target preserves its ID and mounted panes. Refresh
+    // their authentication only after both profile and credential were saved.
+    async fn refresh_session_auth(&self, profile: &Profile, client: &ClientOrigin) {
+        let connections: Vec<_> = self
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .iter()
+            .filter(|(key, _)| key.id == profile.id)
+            .map(|(_, session)| session.connection.clone())
+            .collect();
+        for connection in connections {
+            let mut state = connection.lock().await;
+            state.client = client.clone();
+            state.profile = profile.clone();
+            state.cookie = None;
+            state.revoked = false;
+            state.failures = 0;
+            state.home = self
+                .homes
+                .lock()
+                .unwrap()
+                .entry(profile.id)
+                .or_default()
+                .clone();
+        }
+    }
+
     // A main-document reload loses its session controllers and channels.
     pub async fn reset_sessions(&self) {
         let _guard = self.lifecycle.lock().await;
@@ -281,6 +310,9 @@ async fn enroll_profile(
     }
     registry.projects.forget(profile.id);
     registry.homes.lock().unwrap().remove(&profile.id);
+    if !already_paired {
+        registry.refresh_session_auth(&profile, &client).await;
+    }
     Ok((profile, already_paired))
 }
 
@@ -775,6 +807,47 @@ mod tests {
                 _tunnel: None,
             },
         );
+    }
+
+    #[tokio::test]
+    async fn re_enrollment_refreshes_only_the_matching_hosts_mounted_panes() {
+        let state = State::default();
+        let first = RemoteSessionId {
+            id: Uuid::new_v4(),
+            pane_id: Uuid::new_v4(),
+        };
+        let second = RemoteSessionId {
+            pane_id: Uuid::new_v4(),
+            ..first
+        };
+        let other = RemoteSessionId {
+            id: Uuid::new_v4(),
+            ..first
+        };
+        for key in [first, second, other] {
+            register(&state, key);
+            let session = state.bound(key).unwrap();
+            let mut connection = session.connection.lock().await;
+            connection.revoked = true;
+            connection.failures = 3;
+        }
+        let profile = state
+            .bound(first)
+            .unwrap()
+            .connection
+            .lock()
+            .await
+            .profile
+            .clone();
+        let client = ClientOrigin::new(&profile.url, None).unwrap();
+        state.refresh_session_auth(&profile, &client).await;
+        for key in [first, second] {
+            let session = state.bound(key).unwrap();
+            let connection = session.connection.lock().await;
+            assert!(!connection.revoked);
+            assert_eq!(connection.failures, 0);
+        }
+        assert!(state.bound(other).unwrap().connection.lock().await.revoked);
     }
 
     #[tokio::test]
