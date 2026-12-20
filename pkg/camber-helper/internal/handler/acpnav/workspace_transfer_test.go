@@ -245,6 +245,12 @@ func TestWorkspaceTransferRoundTrip(t *testing.T) {
 	retry, err := peer.ImportWorkspace(ctx, imp)
 	require.NoError(t, err)
 	assert.Equal(t, imported, retry)
+	// A legacy receipt with a matching checkout remains idempotent after upgrade.
+	_, err = dest.db.ExecContext(ctx, "UPDATE workspace_imports SET params=json_remove(params, '$.marked') WHERE request_id=?", imp.RequestID)
+	require.NoError(t, err)
+	legacy, err := peer.ImportWorkspace(ctx, imp)
+	require.NoError(t, err)
+	assert.Equal(t, imported, legacy)
 	// Transfer back to the existing source project's checkout, including an
 	// incremental bundle based on the commit advertised by the original root.
 	base, err := source.WorkspaceBundleBase(ctx, methods.ACPNavWorkspaceBundleBaseParams{ProjectID: checkout.ProjectID})

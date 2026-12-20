@@ -482,6 +482,7 @@ type importPlan struct {
 	Root   string `json:"root,omitempty"`
 	Name   string `json:"worktreeName,omitempty"`
 	Branch string `json:"branch,omitempty"`
+	Marked bool   `json:"marked,omitempty"`
 }
 
 func checkoutDestination(p methods.ACPNavImportWorkspaceParams) (string, error) {
@@ -585,6 +586,14 @@ func (s *Store) matchesWorkspaceImport(ctx context.Context, requestID string, pl
 	if err != nil || root == project.Path {
 		return err == nil, err
 	}
+	if !plan.Marked {
+		// Older helpers did not write a marker. Never turn an ambiguous
+		// legacy receipt into a fresh import that could repeat setup.
+		if err := s.verifyTransferWorktree(ctx, root, project.Path, plan.Branch, plan.Commit); err != nil {
+			return false, fmt.Errorf("cannot verify earlier import at %s, inspect the existing workspace: %w", project.Path, err)
+		}
+		return true, nil
+	}
 	return s.checkImportMarker(ctx, project.Path, requestID)
 }
 
@@ -643,7 +652,7 @@ WHERE imports.request_id = ?
 					return methods.ACPNavProject{}, err
 				}
 				if !valid {
-					return methods.ACPNavProject{}, errors.New("the imported workspace was removed or replaced. Refresh projects before retrying")
+					return methods.ACPNavProject{}, errStaleImport
 				}
 				switch setupState {
 				case "complete":
@@ -770,6 +779,7 @@ WHERE imports.request_id = ?
 				return out, err
 			}
 			plan.Branch = worktreeBranch(prefix, plan.Name)
+			plan.Marked = true
 			params, err := json.Marshal(plan)
 			if err != nil {
 				return out, err
@@ -781,7 +791,7 @@ WHERE imports.request_id = ?
 		name := plan.Name
 		path := filepath.Join(dir, name)
 		reportWorkspaceProgress(ctx, "create", fmt.Sprintf("Creating branch %s at %.12s\nChecking out %s\n", plan.Branch, p.Commit, path))
-		if err = s.transferWorktree(ctx, repo, path, plan.Branch, p.Commit, p.RequestID, checkoutCap); err != nil {
+		if err = s.transferWorktree(ctx, repo, path, plan, checkoutCap); err != nil {
 			return out, err
 		}
 
@@ -877,6 +887,7 @@ WHERE imports.request_id = ?
 // Refuse to discover an enclosing repository if a registered checkout has
 // disappeared or been replaced by an ordinary folder.
 var (
+	errStaleImport         = errors.New("the imported workspace was removed or replaced. Refresh projects before retrying")
 	errDifferentRepository = errors.New("transfer checkout belongs to another repository")
 	errNotCheckoutRoot     = errors.New("registered path is not the root of a checkout")
 )
@@ -987,21 +998,21 @@ func (s *Store) receiveCommit(ctx context.Context, repo, file, commit string, ha
 	return nil
 }
 
-func (s *Store) transferWorktree(ctx context.Context, repo, path, branch, commit, requestID string, checkoutCap uint64) error {
+func (s *Store) transferWorktree(ctx context.Context, repo, path string, plan importPlan, checkoutCap uint64) error {
+	branch, commit, requestID := plan.Branch, plan.Commit, plan.RequestID
 	env := transferGitEnv()
 	if _, err := os.Lstat(path); err == nil {
 		// Recovery after publishing the checkout but before committing its receipt.
-		if err := s.verifyTransferWorktree(ctx, repo, path, branch, commit); err != nil {
-			return err
+		if plan.Marked {
+			valid, err := s.checkImportMarker(ctx, path, requestID)
+			if err != nil {
+				return err
+			}
+			if !valid {
+				return errStaleImport
+			}
 		}
-		valid, err := s.checkImportMarker(ctx, path, requestID)
-		if err != nil {
-			return err
-		}
-		if !valid {
-			return errors.New("the imported workspace was removed or replaced. Refresh projects before retrying")
-		}
-		return nil
+		return s.verifyTransferWorktree(ctx, repo, path, branch, commit)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

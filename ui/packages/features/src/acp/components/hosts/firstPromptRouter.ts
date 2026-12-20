@@ -120,7 +120,7 @@ export function createFirstPromptRouter(
           (project) =>
             project.path === imported.workspacePath && project.workspaceId === imported.workspaceId,
         );
-        if (!destination || !(await imported.verify())) {
+        if (!destination) {
           imported.acknowledge?.();
           attempts.delete(key);
           throw new Error(
@@ -207,7 +207,12 @@ export function createFirstPromptRouter(
           if (linked) federation.linkProjects?.(current, linked);
         }
       }
-      if (target.workspace && target.verifyImport && !(await target.verifyImport())) {
+      // Setup itself can replace the checkout. Verify on first dispatch as
+      // well as retries, keeping the same receipt on transient failures.
+      const verify = attempt.imported?.verify ?? (target.workspace && target.verifyImport);
+      if (verify && !(await verify())) {
+        attempt.imported?.acknowledge?.();
+        attempts.delete(key);
         throw new Error(
           "The imported workspace was removed or replaced. Refresh projects before retrying.",
         );

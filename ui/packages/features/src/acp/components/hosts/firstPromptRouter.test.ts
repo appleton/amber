@@ -261,7 +261,11 @@ it("never retries a prompt against a replacement at the imported path", async ()
 
 it("checks the actual imported checkout even if the catalog still has the same ID", async () => {
   const f = setup("local", "remote");
-  const verify = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(false);
+  const verify = vi
+    .fn()
+    .mockResolvedValueOnce(true)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue(false);
   const acknowledge = vi.fn();
   f.api.transfer.mockResolvedValueOnce({
     workspacePath: "/imported",
@@ -277,6 +281,17 @@ it("checks the actual imported checkout even if the catalog still has the same I
   expect(f.api.open).toHaveBeenCalledTimes(1);
   expect(f.api.transfer).toHaveBeenCalledTimes(1);
   expect(acknowledge).toHaveBeenCalledOnce();
+});
+
+it("rejects a checkout replaced during setup before the first dispatch", async () => {
+  const f = setup("local", "remote");
+  f.api.transfer.mockResolvedValueOnce({
+    workspacePath: "/imported",
+    workspaceId: "new",
+    verify: async () => false,
+  });
+  await expect(f.send()).rejects.toThrow("removed or replaced");
+  expect(f.api.open).not.toHaveBeenCalled();
 });
 
 it("retires a stale linked transfer ID while preserving it for lost replies", async () => {
