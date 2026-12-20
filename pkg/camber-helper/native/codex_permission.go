@@ -3,7 +3,6 @@ package native
 import (
 	"context"
 	"encoding/json"
-	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 )
@@ -19,7 +18,7 @@ type codexRequest struct {
 	Questions                                            []struct {
 		ID, Header, Question string
 		IsOther, IsSecret    bool
-		Options              []struct{ Label, Description string }
+		Options              []questionOption
 	}
 }
 
@@ -228,23 +227,24 @@ func (s *codexSession) questions(ctx context.Context, p codexRequest) (any, *acp
 			return nil, acpsdk.NewInvalidParams("unsupported secret or invalid Codex question")
 		}
 		field := codexObject{"type": "string", "title": q.Header, "description": q.Question}
-		var labels, hints []string
-		for _, opt := range q.Options {
-			labels = append(labels, opt.Label)
-			hints = append(hints, opt.Label+" "+opt.Description)
-		}
-		if len(labels) > 0 {
+		if choices := questionChoices(q.Options); len(choices) > 0 {
 			if q.IsOther {
-				field["description"] = q.Question + "\n" + strings.Join(hints, "\n")
+				delete(field, "type")
+				field["anyOf"] = []codexObject{{"oneOf": choices}, {"type": "string"}}
 			} else {
-				field["enum"] = labels
+				field["oneOf"] = choices
 			}
 		}
 		props[q.ID] = field
 		required = append(required, q.ID)
 	}
 	schema := codexObject{"type": "object", "properties": props, "required": required}
-	reply := s.elicit(ctx, codexObject{"sessionId": s.id, "mode": "form", "message": "Codex needs your input", "requestedSchema": schema, "toolCallId": p.ItemID})
+	reply := s.elicit(ctx, codexObject{
+		"sessionId": s.id, "mode": "form", "message": "Codex needs your input",
+		"requestedSchema": schema, "toolCallId": p.ItemID,
+		// JSON maps sort question IDs independently of the provider's order.
+		"_meta": codexObject{"camber/field_order": required},
+	})
 	answers := codexObject{}
 	if reply["action"] == "accept" {
 		content, _ := reply["content"].(codexObject)
