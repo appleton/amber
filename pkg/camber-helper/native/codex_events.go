@@ -47,7 +47,7 @@ func (s *codexSession) event(f codexFrame) error {
 	// Unrelated notifications, including legacy codex/event/* frames, can
 	// have the same field names with completely different payload types.
 	switch f.Method {
-	case "thread/name/updated", "thread/goal/updated", "thread/goal/cleared", "mcpServer/startupStatus/updated",
+	case "thread/name/updated", "thread/goal/updated", "thread/goal/cleared",
 		"item/agentMessage/delta", "item/plan/delta", "item/reasoning/summaryTextDelta", "item/reasoning/textDelta",
 		"item/started", "item/completed", "item/commandExecution/outputDelta", "item/fileChange/outputDelta",
 		"item/mcpToolCall/progress", "turn/plan/updated", "thread/tokenUsage/updated", "error", "turn/completed", "serverRequest/resolved":
@@ -83,19 +83,6 @@ func (s *codexSession) event(f codexFrame) error {
 			e.Goal["controlMethod"] = codexGoalControl
 		}
 		return s.notify(codexObject{"sessionUpdate": "session_info_update", "_meta": codexObject{"codex": codexObject{"goal": e.Goal}}})
-	case "mcpServer/startupStatus/updated":
-		var m struct{ Name, Status, Error string }
-		if err := json.Unmarshal(f.Params, &m); err != nil {
-			return err
-		}
-		if m.Status == "failed" {
-			return s.notify(codexObject{
-				"sessionUpdate": "session_info_update",
-				"_meta": codexObject{"codex": codexObject{
-					"mcpStartupFailure": codexObject{"name": m.Name, "error": m.Error},
-				}},
-			})
-		}
 	}
 	if t == nil || t.finished {
 		return nil

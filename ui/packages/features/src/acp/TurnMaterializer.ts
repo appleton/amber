@@ -1,5 +1,5 @@
 import type { ContentBlock, Plan, SessionUpdate } from "@agentclientprotocol/sdk";
-import { codexConnectorNotice, codexNotice } from "./codexNotice";
+import { codexNotice } from "./codexNotice";
 import { isHandoffContextBlock } from "./features/session/handoffContext";
 import { isHostContextBlock, stripInjectedContextBlock } from "./features/session/hostContext";
 import { ACP_USER_MESSAGE_STEER_META_KEY } from "./features/session/steering";
@@ -132,15 +132,8 @@ export class TurnMaterializer {
       case "compaction_update":
         this.applyCompaction(update);
         break;
-      case "session_info_update": {
-        const notice = codexConnectorNotice(update._meta, this.agentServer);
-        if (notice) {
-          this._events.push(notice);
-          this.resetContinuation();
-        }
-        break;
-      }
       case "config_option_update":
+      case "session_info_update":
       case "usage_update":
       case "available_commands_update":
         break;
@@ -392,7 +385,7 @@ export class TurnMaterializer {
       if (message.eventKind === "agent_message") {
         const notice = codexNotice(message, this.agentServer);
         if (notice) {
-          this._events.push(notice);
+          if (notice !== "ignore") this._events.push(notice);
           this.resetContinuation();
           return;
         }
