@@ -94,7 +94,9 @@
     min-width: 0;
     min-height: 0;
     flex: 1 1 0;
-    padding-inline: var(--desktop-splits-shadow-gutter, 6px);
+    /* The leading gutter overlaps the sidebar thumb. Leave it outside the hit area. */
+    margin-inline-start: var(--desktop-splits-shadow-gutter, 6px);
+    padding-inline-end: var(--desktop-splits-shadow-gutter, 6px);
     overflow-x: hidden;
     overflow-y: auto;
     -webkit-mask-image: linear-gradient(

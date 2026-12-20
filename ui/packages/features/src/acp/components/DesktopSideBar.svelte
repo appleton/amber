@@ -752,9 +752,19 @@
     }
   }
 
+  let sidebarScrolling = $state(false);
+
   function observeSidebarOverflow(element: HTMLDivElement) {
     updateSidebarOverflow(element);
 
+    let hideThumb: ReturnType<typeof setTimeout> | undefined;
+    const onScroll = () => {
+      updateSidebarOverflow(element);
+      sidebarScrolling = true;
+      clearTimeout(hideThumb);
+      hideThumb = setTimeout(() => (sidebarScrolling = false), 700);
+    };
+    element.addEventListener("scroll", onScroll);
     let animationFrame: number | undefined;
     const scheduleOverflowUpdate = () => {
       if (animationFrame !== undefined) return;
@@ -798,6 +808,8 @@
     return {
       destroy() {
         if (animationFrame !== undefined) cancelAnimationFrame(animationFrame);
+        clearTimeout(hideThumb);
+        element.removeEventListener("scroll", onScroll);
         mutationObserver.disconnect();
         resizeObserver.disconnect();
       },
@@ -2971,9 +2983,9 @@
           use:observeSidebarOverflow
           bind:this={sidebarScrollElement}
           class="desktop-sidebar-scroll h-full overflow-y-auto pb-1.5 pl-1.5"
+          data-scrolling={sidebarScrolling}
           data-reordering={sidebarSectionReorderMotion.active || projectReorderMotion.active}
           data-overflow-bottom={hasSidebarBottomOverflow}
-          onscroll={(event) => updateSidebarOverflow(event.currentTarget)}
         >
           <div
             class="pt-1"
@@ -3581,12 +3593,17 @@
       width: var(--sidebar-scrollbar-width);
     }
 
-    .desktop-sidebar-scroll:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
-      background: color-mix(in srgb, var(--psx-foreground-primary) 28%, transparent);
+    .desktop-sidebar-scroll::-webkit-scrollbar-thumb {
+      background: transparent;
       border-radius: 9999px;
     }
 
-    .desktop-sidebar-scroll::-webkit-scrollbar-thumb:hover {
+    .desktop-sidebar-scroll[data-scrolling="true"]::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--psx-foreground-primary) 28%, transparent);
+    }
+
+    .desktop-sidebar-scroll::-webkit-scrollbar-thumb:hover,
+    .desktop-sidebar-scroll::-webkit-scrollbar-thumb:active {
       background: color-mix(in srgb, var(--psx-foreground-primary) 48%, transparent);
     }
   }

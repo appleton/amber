@@ -1667,10 +1667,12 @@
     const contentElement = event.target.closest<HTMLElement>(
       "[data-desktop-tab-content-surface][data-desktop-tab-content-pane-id]",
     );
-    if (!contentElement || contentElement.closest("[inert], .desktop-tab-content-pool")) return;
-
-    const surface = contentElement.dataset.desktopTabContentSurface;
-    const paneId = contentElement.dataset.desktopTabContentPaneId;
+    if (event.target.closest("[inert], .desktop-tab-content-pool")) return;
+    const header = event.target.closest<HTMLElement>("[data-splits-tab-list]");
+    const surface =
+      contentElement?.dataset.desktopTabContentSurface ??
+      header?.closest<HTMLElement>("[data-desktop-surface]")?.dataset.desktopSurface;
+    const paneId = contentElement?.dataset.desktopTabContentPaneId ?? header?.dataset.splitsPaneId;
     if (
       (surface !== "main" && surface !== "rightSidebar" && surface !== "bottomPanel") ||
       !paneId
@@ -1683,7 +1685,8 @@
     const controller = controllerForSurface(currentEntry, surface);
     if (!controller.allPaneIds.includes(paneId)) return;
 
-    const tabId = contentElement.dataset.desktopTabContentTabId;
+    const tabId =
+      contentElement?.dataset.desktopTabContentTabId ?? controller.selectedTab(paneId)?.id;
     const kind = tabId ? currentEntry.descriptors[tabId]?.kind : undefined;
     const reachedContent = event.target !== contentElement;
     if (reachedContent && tabId) {
@@ -1708,7 +1711,7 @@
     // surface/pane in sync and cancel any older deferred focus request —
     // unless focus just landed on the wrapper of the requested tab. A view
     // that's still mounting uses the token to finish that hand-off.
-    if (reachedContent || !focusLandedInRequestedDesktopTab(contentElement)) {
+    if (!contentElement || reachedContent || !focusLandedInRequestedDesktopTab(contentElement)) {
       desktopTabFocusRequest = undefined;
     }
     activeSurface = surface;
