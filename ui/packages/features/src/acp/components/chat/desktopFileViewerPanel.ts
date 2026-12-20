@@ -12,6 +12,8 @@ export interface DesktopFileEditSession {
   confirmClose?: () => Promise<boolean>;
   pendingInput?: Promise<void>;
   neovimID?: string;
+  tabNeovim?: boolean;
+  neovimOriginal?: string;
   pendingBackend?: Promise<void>;
   closingWindow?: boolean;
   /** The helper store was replaced. Never write this buffer to its replacement. */

@@ -28,7 +28,12 @@
   import { onMount, tick, untrack } from "svelte";
   import { derived, get } from "svelte/store";
 
-  import { confirmInactiveDesktopFileClose, recoverRemoteDraft } from "./desktopFileClose";
+  import {
+    checkEditorForClose,
+    confirmInactiveDesktopFileClose,
+    editorWithTimeout,
+    recoverRemoteDraft,
+  } from "./desktopFileClose";
   import {
     cursorToNeovim,
     neovimHistoryAction,
@@ -113,7 +118,7 @@
   let codeContent = $state("");
   let dirty = $state(false);
   let preferNeovim = $state(false);
-  let tabNeovim = $state<boolean>();
+  let tabNeovim = $state(untrack(() => editSession.tabNeovim));
   const useNeovim = $derived(tabNeovim ?? preferNeovim);
   let remoteNeovimAvailable = $state(false);
   let remoteNeovimStatus: Promise<boolean> | undefined;
@@ -277,7 +282,6 @@
       untrack(() => {
         attemptedNeovimVersion = 0;
         if (neovim) stopNeovim();
-        else void editSession.closeBackend?.();
       });
     }
   });
@@ -412,7 +416,10 @@
       // Pick the backend before showing the buffer. The very first Neovim
       // snapshot has the cursor and gutter options for the requested line.
       const requestedLine = line;
-      if ((useNeovim && !dirty) || (dirty && session.neovimID)) {
+      // Reattach before a clean local mirror can be mistaken for a clean backend.
+      await session.pendingBackend;
+      if (version !== loadVersion) return;
+      if (session.neovimID || (useNeovim && !dirty)) {
         await startNeovim(true);
         if (version !== loadVersion) return;
       }
@@ -468,7 +475,12 @@
       let id = session.neovimID;
       let state: NeovimSnapshot | undefined;
       if (id) {
-        ({ state } = await api.camberEditorWatch({ id, revision: 0, textVersion: 0 }));
+        await editorWithTimeout(Promise.resolve(session.pendingInput));
+        if (version !== loadVersion || session.neovimID !== id) return;
+        ({ state } = await editorWithTimeout(
+          api.camberEditorWatch({ id, revision: 0, textVersion: 0 }),
+        ));
+        if (!state) throw new Error("Unable to reconnect to the editor.");
       } else {
         const available = await (remoteNeovimStatus ?? checkNeovim());
         if (!available || version !== loadVersion || !useNeovim || session.closingWindow) return;
@@ -487,14 +499,15 @@
           if (session.neovimID !== opened.id) return;
           delete session.neovimID;
           delete session.closeBackend;
-          await api.camberEditorClose({ id: opened.id }).catch(() => {});
+          await editorWithTimeout(api.camberEditorClose({ id: opened.id })).catch(() => {});
         };
         state = opened.state;
       }
       if (!state || session.neovimID !== id || version !== loadVersion) return;
       viewerMode = "text";
       if (initial) {
-        codeContent = state.contents ?? codeContent;
+        neovimContents = state.contents ?? codeContent;
+        codeContent = neovimContents;
         loadState = "ready";
       }
       applyNeovimState(state);
@@ -502,7 +515,9 @@
       void watchNeovim(id, version);
     } catch (error) {
       if (version === loadVersion) {
-        void session.closeBackend?.();
+        // A temporary disconnect must not destroy an unmirrored buffer or
+        // allow another editor to overwrite it.
+        if (session.neovimID && initial) throw error;
         reportNeovimError(error);
       }
     } finally {
@@ -554,10 +569,10 @@
     const hadError = neovim?.error;
     const previousCommandError = neovim?.commandError?.sequence;
     neovim = state;
-    editSession.draft = state.modified
-      ? { original: savedContent, contents: neovimContents }
-      : undefined;
-    dirty = state.modified;
+    // An unexpected exit can carry a final edit, or just an error without
+    // the buffer. Keep the last mirror in the latter case.
+    dirty = state.modified || Boolean(state.exited && state.error && editSession.draft);
+    editSession.draft = dirty ? { original: savedContent, contents: neovimContents } : undefined;
     if (wasDirty !== dirty) onDirtyChange(dirty);
     if (!dirty && !state.error && (state.contents !== undefined || wasDirty)) {
       const savedChanges = wasDirty || savedContent !== neovimContents;
@@ -565,6 +580,7 @@
       onFileContextChange?.({ path, content: savedContent });
       if (savedChanges) hostEvents.dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
     }
+    editSession.neovimOriginal = savedContent;
     if (state.error !== hadError) {
       if (state.error) reportNeovimError(state.error);
       else neovimError = undefined;
@@ -629,13 +645,18 @@
     if (neovim && (!(await syncNeovim()) || dirty)) return;
     attemptedNeovimVersion = 0;
     tabNeovim = !neovim;
+    editSession.tabNeovim = tabNeovim;
   }
 
   async function confirmClose(): Promise<boolean> {
     try {
       await editSession.pendingSave;
       if (editSession.expired) return await recoverRemoteDraft(path, editSession, true);
-      if (neovim && !(await syncNeovim())) return false;
+      if (editSession.neovimID) {
+        const state = await checkEditorForClose(path, editSession, api.camberEditorWatch);
+        if (typeof state === "boolean") return state;
+        applyNeovimState(state);
+      }
       if (!editSession.draft) return true;
       const choice = await promptSaveFile(path.split(/[\\/]/).pop() || path);
       if (choice === "save") return await saveFile();

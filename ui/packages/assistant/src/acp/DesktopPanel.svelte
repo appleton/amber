@@ -219,7 +219,9 @@
   const mountedHosts = $derived(
     connectHost
       ? (federation?.catalogs
-          .filter((c) => c.online || federation?.runtimes.has(c.host.id))
+          .filter(
+            (c) => c.online || c.status === "storeChanged" || federation?.runtimes.has(c.host.id),
+          )
           .map((c) => c.host.id) ?? [])
       : [],
   );
@@ -794,8 +796,13 @@
     await Promise.allSettled(
       fileEditSessions(hostId).map(async (edit) => {
         edit.closingWindow = true;
-        await edit.pendingBackend?.catch(() => {});
-        await edit.closeBackend?.();
+        try {
+          await edit.pendingBackend?.catch(() => {});
+          await edit.closeBackend?.();
+        } finally {
+          // Forget can fail and leave these sessions mounted.
+          if (hostId !== undefined) delete edit.closingWindow;
+        }
       }),
     );
   }
@@ -1183,6 +1190,10 @@
             }}
             onConnect={(connection) => {
               connectionErrors.delete(id);
+              // Only the authenticated attach can replace a pinned store after a cold start.
+              if (model.catalogs.some((c) => c.host.id === id && c.status === "storeChanged")) {
+                void model.refreshCatalog(id, { force: true });
+              }
               if (connection.dropFiles) dropRemoteFiles.set(id, connection.dropFiles);
               return () => {
                 pendingReconnects.delete(id);

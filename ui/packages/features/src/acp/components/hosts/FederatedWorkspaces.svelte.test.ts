@@ -496,3 +496,17 @@ it("persists only the project and conversation fields needed by offline rows", a
     archived: false,
   });
 });
+
+it("signals a replacement store for authenticated attach before listing it again", async () => {
+  const { profiles, api, create } = fixture();
+  profiles.list.mockResolvedValue([first]);
+  api.list.mockRejectedValueOnce({ data: { reason: "storeChanged" } });
+  const model = create();
+  await model.refresh();
+  await waitFor(() => expect(model.catalogs[0]?.status).toBe("storeChanged"));
+  expect(model.catalogs[0]?.online).toBe(false);
+  api.list.mockResolvedValue(snapshot);
+  await model.refreshCatalog(first.id, { force: true });
+  expect(model.catalogs[0]?.online).toBe(true);
+  expect(model.catalogs[0]?.status).toBeUndefined();
+});

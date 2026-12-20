@@ -430,6 +430,13 @@ impl Session {
                 .find(|profile| profile.id == id)
                 .ok_or("Remote server removed")?;
             pin_store(&mut profile.store_id, &store)
+        })
+        .map_err(|message| {
+            if message == STORE_CHANGED {
+                store_changed()
+            } else {
+                Error::from(message)
+            }
         })?;
         Ok((
             Self {
@@ -476,9 +483,7 @@ impl Session {
         registry.projects.ensure_current(self.id, &self.slot)?;
         let profile = lookup_profile(app, self.id)?;
         if profile.store_id.as_deref() != Some(self.store.as_str()) {
-            return Err(Error::transport(
-                "Remote store changed. Open the host to reconnect.",
-            ));
+            return Err(store_changed());
         }
         Ok(())
     }
@@ -498,9 +503,15 @@ fn lookup_profile(app: &AppHandle, id: Uuid) -> Result<profiles::Profile, Error>
         .ok_or_else(|| Error::transport("Unknown remote server"))
 }
 
+const STORE_CHANGED: &str = "Remote store changed. Open the host to reconnect.";
+
+fn store_changed() -> Error {
+    Error::transport(STORE_CHANGED).with_data(serde_json::json!({"reason":"storeChanged"}))
+}
+
 fn pin_store(previous: &mut Option<String>, store: &str) -> Result<(), String> {
     match previous {
-        Some(id) if id != store => Err("Remote store changed. Open the host to reconnect.".into()),
+        Some(id) if id != store => Err(STORE_CHANGED.into()),
         Some(_) => Ok(()),
         None => {
             *previous = Some(store.to_owned());

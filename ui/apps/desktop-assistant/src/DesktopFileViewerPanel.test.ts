@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   writeTextFile: vi.fn(),
   getImageFileData: vi.fn(),
   showDesktopContextMenu: vi.fn(),
+  ask: vi.fn(),
   promptSaveFile: vi.fn(),
   saveTextFile: vi.fn(),
   markdown: vi.fn(() => ({})),
@@ -35,6 +36,7 @@ vi.mock("@camber/features/acp", () => ({
   DESKTOP_GIT_CHANGED_EVENT: "camber:desktop-git-changed",
   showDesktopContextMenu: mocks.showDesktopContextMenu,
 }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: mocks.ask }));
 vi.mock("./rpc/host", () => ({
   getDesktopSettings: mocks.getDesktopSettings,
   promptSaveFile: mocks.promptSaveFile,
@@ -68,7 +70,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mountViewer(file: string, useNeovim = false) {
+function mountViewer(
+  file: string,
+  useNeovim = false,
+  editSession: DesktopFileViewerPanelProps["editSession"] = {},
+) {
   const cwd = "/workspace";
   const path = `${cwd}/${file}`;
   const rpc = {
@@ -111,7 +117,6 @@ function mountViewer(file: string, useNeovim = false) {
   });
   const target = document.createElement("div");
   document.body.append(target);
-  const editSession: DesktopFileViewerPanelProps["editSession"] = {};
   const onFileContextChange = vi.fn();
   const onDirtyChange = vi.fn();
   const viewer = mount(DesktopFileViewerPanel, {
@@ -453,4 +458,88 @@ it("does not query a retired Neovim backend to confirm close", async () => {
   view.api.camberEditorWatch.mockClear();
   expect(await view.editSession.confirmClose?.()).toBe(true);
   expect(view.api.camberEditorWatch).not.toHaveBeenCalled();
+});
+
+it("reattaches a per-tab Neovim buffer before checking whether it is dirty", async () => {
+  const view = mountViewer("notes.txt");
+  await editor();
+  view.target.querySelector<HTMLButtonElement>('[aria-label="Use Neovim for this file"]')?.click();
+  await vi.waitFor(() => expect(view.editSession.neovimID).toBe("remote-id"));
+  await view.dispose();
+  expect(view.editSession.tabNeovim).toBe(true);
+  const next = mountViewer("notes.txt", false, view.editSession);
+  try {
+    next.api.camberEditorWatch.mockResolvedValueOnce({
+      state: {
+        revision: 2,
+        textVersion: 2,
+        contents: "unmirrored",
+        modified: true,
+        mode: "i",
+        cursor: { line: 1, byte: 0 },
+      },
+    });
+    await vi.waitFor(() => expect(next.editSession.draft?.contents).toBe("unmirrored"));
+    expect(view.api.camberEditorClose).not.toHaveBeenCalled();
+    expect(next.api.camberEditorOpen).not.toHaveBeenCalled();
+  } finally {
+    await next.dispose();
+  }
+});
+
+it.each([true, false])(
+  "requires explicit confirmation for an offline editor (mounted %s)",
+  async (mounted) => {
+    const view = mountViewer("notes.txt", true);
+    try {
+      await editor();
+      if (!mounted) await view.dispose();
+      view.api.camberEditorWatch.mockRejectedValue(new Error("offline"));
+      mocks.ask.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      expect(await view.editSession.confirmClose?.()).toBe(false);
+      expect(await view.editSession.confirmClose?.()).toBe(true);
+      view.editSession.draft = { original: "file", contents: "mirror" };
+      mocks.promptSaveFile.mockResolvedValueOnce("save");
+      mocks.saveTextFile.mockResolvedValueOnce("/chosen/notes.txt");
+      expect(await view.editSession.confirmClose?.()).toBe(true);
+      expect(mocks.saveTextFile).toHaveBeenCalledWith(
+        expect.objectContaining({ contents: "mirror" }),
+      );
+      expect(view.api.camberEditorAction).not.toHaveBeenCalled();
+      expect(view.editSession.draft?.contents).toBe("mirror");
+    } finally {
+      await view.dispose();
+    }
+  },
+);
+
+it("recovers a failed Neovim session’s final snapshot on close and remount", async () => {
+  const view = mountViewer("notes.txt", true);
+  await editor();
+  await view.dispose();
+  const final = {
+    state: {
+      revision: 3,
+      textVersion: 2,
+      contents: "last edit",
+      modified: true,
+      exited: true,
+      error: "unexpected exit",
+      mode: "i",
+      cursor: { line: 1, byte: 0 },
+    },
+  };
+  view.api.camberEditorWatch.mockResolvedValueOnce(final);
+  mocks.promptSaveFile.mockResolvedValueOnce("cancel");
+  expect(await view.editSession.confirmClose?.()).toBe(false);
+  expect(view.editSession.draft).toEqual({ original: "Remote file", contents: "last edit" });
+  const next = mountViewer("notes.txt", true, view.editSession);
+  try {
+    next.api.camberEditorWatch.mockResolvedValueOnce(final);
+    await vi.waitFor(() => expect(next.editSession.neovimID).toBeUndefined());
+    expect(next.editSession.draft?.contents).toBe("last edit");
+    expect(next.api.camberEditorOpen).not.toHaveBeenCalled();
+  } finally {
+    await next.dispose();
+  }
 });

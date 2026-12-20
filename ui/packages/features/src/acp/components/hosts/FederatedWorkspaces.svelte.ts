@@ -29,11 +29,9 @@ import type { WorkspaceTransferProgress } from "./workspaceProgress";
 import { RemoteComposerAgents } from "./RemoteComposerAgents.svelte";
 import { readWorkspaceCache, saveWorkspaceCache } from "./workspaceCatalogCache";
 
-function isKeychainUnavailable(cause: unknown): boolean {
+function catalogErrorReason(cause: unknown): unknown {
   const data = cause && typeof cause === "object" && "data" in cause ? cause.data : undefined;
-  return (
-    !!data && typeof data === "object" && "reason" in data && data.reason === "keychainUnavailable"
-  );
+  return data && typeof data === "object" && "reason" in data ? data.reason : undefined;
 }
 
 const REFRESH_INTERVAL_MS = 30_000;
@@ -430,7 +428,8 @@ export class FederatedWorkspaces {
       try {
         state = await this.api.list(id);
       } catch (cause) {
-        if (this.requests.get(id) !== token || !isKeychainUnavailable(cause)) throw cause;
+        if (this.requests.get(id) !== token || catalogErrorReason(cause) !== "keychainUnavailable")
+          throw cause;
         // After a declined prompt, polls still notice newly granted access silently.
         // Only an explicit retry should bring the system dialog back.
         if (existing.status === "accessFailed" && !force) throw cause;
@@ -459,7 +458,8 @@ export class FederatedWorkspaces {
       saveWorkspaceCache(this.catalogs);
     } catch (cause) {
       if (this.requests.get(id) !== token) return;
-      const accessFailed = isKeychainUnavailable(cause);
+      const reason = catalogErrorReason(cause);
+      const accessFailed = reason === "keychainUnavailable";
       const error =
         accessFailed && existing.status === "accessFailed" && !force
           ? existing.error
@@ -469,7 +469,11 @@ export class FederatedWorkspaces {
           ? {
               ...catalog,
               online: false,
-              status: accessFailed ? "accessFailed" : undefined,
+              status: accessFailed
+                ? "accessFailed"
+                : reason === "storeChanged"
+                  ? "storeChanged"
+                  : undefined,
               error,
             }
           : catalog,

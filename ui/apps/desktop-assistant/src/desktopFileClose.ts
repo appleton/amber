@@ -6,7 +6,7 @@ import {
 } from "@camber/features/acp";
 import { getUnknownErrorMessage } from "@camber/lib/errors";
 import { invoke } from "@tauri-apps/api/core";
-import { message } from "@tauri-apps/plugin-dialog";
+import { ask, message } from "@tauri-apps/plugin-dialog";
 import { promptSaveFile } from "./rpc/host";
 
 // The expired remote session cannot open a save panel. Only a basename
@@ -29,8 +29,63 @@ export async function recoverRemoteDraft(
     contents: draft.contents,
   });
   if (!saved || session.draft !== draft) return false;
-  delete session.draft;
+  // A later tab may still veto window close. A local copy does not mark
+  // a live remote buffer as saved.
+  if (!confirm || session.expired) delete session.draft;
   return true;
+}
+
+type EditSession = DesktopFileViewerPanelProps["editSession"];
+
+export async function editorWithTimeout<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("The editor did not respond.")), 5000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// A failed status request is different from a failed save. Only the former
+// offers recovery from the local mirror or an explicit close without checking.
+export async function checkEditorForClose(
+  path: string,
+  session: EditSession,
+  watch: HostScope["api"]["camberEditorWatch"],
+) {
+  const id = session.neovimID;
+  const pending = session.pendingInput;
+  if (!id) return false;
+  try {
+    const { state } = await editorWithTimeout(
+      Promise.resolve(pending).then(() => watch({ id, revision: 0, textVersion: 0 })),
+    );
+    if (id !== session.neovimID || pending !== session.pendingInput) return false;
+    if (state && !(state.exited && state.error)) return state;
+    if (state?.modified && state.contents !== undefined) {
+      session.draft = {
+        original: session.draft?.original ?? session.neovimOriginal ?? "",
+        contents: state.contents,
+      };
+    }
+  } catch {
+    // Offline or no longer attached to this editor.
+  }
+  if (id !== session.neovimID || pending !== session.pendingInput) return false;
+  const confirmed = session.draft
+    ? await recoverRemoteDraft(path, session, true)
+    : (await ask("Amber can’t check this editor for unsaved changes. Closing it may lose edits.", {
+        title: "Close " + (path.split(/[\\/]/).pop() || "file") + " anyway?",
+        kind: "warning",
+        okLabel: "Close Anyway",
+        cancelLabel: "Cancel",
+      })) && !session.draft;
+  return confirmed && id === session.neovimID && pending === session.pendingInput;
 }
 
 export async function confirmInactiveDesktopFileClose(
@@ -48,14 +103,11 @@ export async function confirmInactiveDesktopFileClose(
   try {
     await session.pendingSave;
     if (session.expired) return await recoverRemoteDraft(path, session, true);
-    await session.pendingInput;
     const id = session.neovimID;
     const draft = session.draft;
     if (id) {
-      const { state } = await camberEditorWatch({ id, revision: 0, textVersion: 0 });
-      if (!state || (state.exited && state.error)) {
-        throw new Error(state?.error ?? "Unable to check for unsaved changes.");
-      }
+      const state = await checkEditorForClose(path, session, camberEditorWatch);
+      if (typeof state === "boolean") return state;
       if (!state.modified || state.exited) return true;
     } else if (!draft) {
       return true;

@@ -16,7 +16,7 @@ export const LOCAL_WORKSPACE_HOST = "local";
 
 interface HostAvailability {
   online: boolean;
-  status?: "checking" | "accessFailed" | "authorizing";
+  status?: "checking" | "accessFailed" | "authorizing" | "storeChanged";
 }
 
 export function hostStatusLabel(host?: HostAvailability): string {

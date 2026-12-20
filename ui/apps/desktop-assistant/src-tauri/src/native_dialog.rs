@@ -95,7 +95,7 @@ pub async fn prompt_save_file(
     let (title, description) = if recover.unwrap_or(false) {
         (
             format!("Save a local copy of {filename}?"),
-            "The remote store changed. Amber can save the last edits it received to this computer.",
+            "Amber can’t reach the original editor. Only the last edits received can be saved to this computer.",
         )
     } else {
         (
