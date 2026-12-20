@@ -57,8 +57,10 @@
   }
 
   .desktop-sidebar-view {
+    --sidebar-content-start: calc(var(--sidebar-leading-inset) + 1px);
+    --sidebar-content-end: calc(var(--sidebar-trailing-inset) + 1px);
     display: flex;
-    padding-inline: var(--sidebar-leading-inset) var(--sidebar-trailing-inset);
+    padding-inline: var(--sidebar-content-start) var(--sidebar-content-end);
     width: 100%;
     min-width: 0;
     min-height: 0;

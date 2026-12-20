@@ -240,10 +240,6 @@
       calc(var(--desktop-main-panel-inset, 8px) - 0.375rem)
     );
     --sidebar-trailing-inset: var(--desktop-main-panel-sidebar-gap, 8px);
-    --sidebar-scrollbar-width: 4px;
-    --sidebar-scrollbar-inset: calc(
-      (var(--sidebar-trailing-inset) - var(--sidebar-scrollbar-width)) / 2
-    );
     width: 0;
     margin: 0 0
       var(
@@ -376,8 +372,7 @@
   }
 
   .desktop-sidebar-resize-handle {
-    /* The resize target starts where the scrollbar ends. */
-    left: calc(100% + var(--sidebar-trailing-inset) - var(--sidebar-scrollbar-inset));
+    left: calc(100% + var(--sidebar-trailing-inset));
     opacity: 0;
     pointer-events: none;
   }
@@ -388,7 +383,7 @@
   }
 
   .desktop-sidebar-resize-handle::before {
-    left: var(--sidebar-scrollbar-inset);
+    left: 0;
     width: 1px;
     inset-block: 8px;
     mask-image: linear-gradient(

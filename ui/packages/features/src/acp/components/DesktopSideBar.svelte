@@ -752,18 +752,10 @@
     }
   }
 
-  let sidebarScrolling = $state(false);
-
   function observeSidebarOverflow(element: HTMLDivElement) {
     updateSidebarOverflow(element);
 
-    let hideThumb: ReturnType<typeof setTimeout> | undefined;
-    const onScroll = () => {
-      updateSidebarOverflow(element);
-      sidebarScrolling = true;
-      clearTimeout(hideThumb);
-      hideThumb = setTimeout(() => (sidebarScrolling = false), 700);
-    };
+    const onScroll = () => updateSidebarOverflow(element);
     element.addEventListener("scroll", onScroll);
     let animationFrame: number | undefined;
     const scheduleOverflowUpdate = () => {
@@ -808,7 +800,6 @@
     return {
       destroy() {
         if (animationFrame !== undefined) cancelAnimationFrame(animationFrame);
-        clearTimeout(hideThumb);
         element.removeEventListener("scroll", onScroll);
         mutationObserver.disconnect();
         resizeObserver.disconnect();
@@ -2983,7 +2974,6 @@
           use:observeSidebarOverflow
           bind:this={sidebarScrollElement}
           class="desktop-sidebar-scroll h-full overflow-y-auto pb-1.5 pl-1.5"
-          data-scrolling={sidebarScrolling}
           data-reordering={sidebarSectionReorderMotion.active || projectReorderMotion.active}
           data-overflow-bottom={hasSidebarBottomOverflow}
         >
@@ -3547,8 +3537,10 @@
   }
 
   .desktop-sidebar-scroll {
-    scrollbar-width: thin;
-
+    /* Offset the native thumb within the clipped sidebar without moving the rows. */
+    --scrollbar-offset: 1px;
+    margin-inline-end: calc(-1 * var(--scrollbar-offset));
+    padding-inline-end: calc(var(--sidebar-content-end) + var(--scrollbar-offset));
     --sidebar-section-height: 1.5rem;
     scroll-padding-top: calc(var(--sidebar-section-height) + 2rem);
     --desktop-sidebar-overflow-mask-bottom: #000;
@@ -3572,40 +3564,8 @@
     --desktop-sidebar-overflow-fade-height: 20px;
     --sidebar-header-fade: linear-gradient(to bottom, var(--psx-panel), transparent);
     position: relative;
-    margin-inline: calc(-1 * var(--sidebar-leading-inset)) calc(-1 * var(--sidebar-trailing-inset));
-    padding-inline: var(--sidebar-leading-inset) var(--sidebar-trailing-inset);
-  }
-
-  /* Reserve the track even in short lists so rows stay aligned as they grow.
-     The two equal insets center the thumb between the row and panel edges. */
-  @supports selector(::-webkit-scrollbar) {
-    .desktop-sidebar-scroll-frame {
-      padding-inline-end: var(--sidebar-scrollbar-inset);
-    }
-
-    .desktop-sidebar-scroll {
-      padding-right: var(--sidebar-scrollbar-inset);
-      overflow-y: scroll;
-      scrollbar-width: auto;
-    }
-
-    .desktop-sidebar-scroll::-webkit-scrollbar {
-      width: var(--sidebar-scrollbar-width);
-    }
-
-    .desktop-sidebar-scroll::-webkit-scrollbar-thumb {
-      background: transparent;
-      border-radius: 9999px;
-    }
-
-    .desktop-sidebar-scroll[data-scrolling="true"]::-webkit-scrollbar-thumb {
-      background: color-mix(in srgb, var(--psx-foreground-primary) 28%, transparent);
-    }
-
-    .desktop-sidebar-scroll::-webkit-scrollbar-thumb:hover,
-    .desktop-sidebar-scroll::-webkit-scrollbar-thumb:active {
-      background: color-mix(in srgb, var(--psx-foreground-primary) 48%, transparent);
-    }
+    margin-inline: calc(-1 * var(--sidebar-content-start)) calc(-1 * var(--sidebar-content-end));
+    padding-inline-start: var(--sidebar-content-start);
   }
 
   .desktop-sidebar-scroll-frame[data-pinned="true"] {
@@ -3613,9 +3573,9 @@
     background:
       linear-gradient(var(--psx-panel) 0 0) top / 100% var(--sidebar-pinned-height) no-repeat,
       var(--sidebar-header-fade) left 0 top var(--sidebar-pinned-height) /
-        var(--sidebar-leading-inset) var(--desktop-sidebar-overflow-fade-height) no-repeat,
+        var(--sidebar-content-start) var(--desktop-sidebar-overflow-fade-height) no-repeat,
       var(--sidebar-header-fade) right 0 top var(--sidebar-pinned-height) /
-        var(--sidebar-trailing-inset) var(--desktop-sidebar-overflow-fade-height) no-repeat;
+        var(--sidebar-content-end) var(--desktop-sidebar-overflow-fade-height) no-repeat;
   }
 
   .desktop-sidebar-scroll-frame::before,
