@@ -145,7 +145,7 @@ func (s *claudeSession) questions(ctx context.Context, id string, input map[stri
 	var questions []struct {
 		Question, Header string
 		MultiSelect      bool
-		Options          []struct{ Label, Description string }
+		Options          []questionOption
 	}
 	if json.Unmarshal(input["questions"], &questions) != nil || len(questions) == 0 {
 		return nil, false
@@ -155,14 +155,17 @@ func (s *claudeSession) questions(ctx context.Context, id string, input map[stri
 	for i, q := range questions {
 		key := fmt.Sprintf("q%d", i)
 		keys = append(keys, key)
-		var labels []string
-		for _, opt := range q.Options {
-			labels = append(labels, opt.Label)
-		}
-		field := claudeJSON{"title": q.Header, "description": q.Question, "type": "string", "enum": labels}
+		choices := questionChoices(q.Options)
+		field := claudeJSON{"title": q.Header, "description": q.Question, "type": "string"}
 		if q.MultiSelect {
-			delete(field, "enum")
-			field["type"], field["items"] = "array", claudeJSON{"type": "string", "enum": labels}
+			if len(choices) == 0 {
+				// A required multi-select without choices cannot be submitted.
+				return nil, false
+			}
+			field["type"] = "array"
+			field["items"] = claudeJSON{"type": "string", "anyOf": choices}
+		} else if len(choices) > 0 {
+			field["oneOf"] = choices
 		}
 		props[key] = field
 	}
