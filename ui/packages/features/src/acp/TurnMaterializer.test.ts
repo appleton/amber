@@ -24,30 +24,24 @@ import {
 } from "./TurnMaterializer";
 
 describe("Codex adapter warnings", () => {
-  it("keeps failed connector details separate from replies, including on replay", () => {
-    const m = new TurnMaterializer("complete", "codex-native");
-    m.apply(textChunk("agent_message_chunk", "Actual reply"));
-    m.apply({
-      sessionUpdate: "session_info_update",
-      _meta: { codex: { mcpStartupFailure: { name: "calendar", error: "timeout" } } },
-    });
-    expect(m.events).toMatchObject([
-      { eventKind: "agent_message", content: [{ text: "Actual reply" }] },
-      {
-        eventKind: "agent_notice",
-        text: "MCP server calendar failed to start",
-        details: "timeout",
-      },
-    ]);
-    const old = new TurnMaterializer("complete", "codex-native");
-    old.apply(textChunk("agent_message_chunk", "MCP server calendar failed to start: timeout\n"));
-    expect(old.events).toEqual(m.events.slice(1));
-    old.apply({
-      ...textChunk("agent_message_chunk", "MCP server calendar failed to start: timeout\n"),
-      messageId: "real",
-    } as SessionUpdate);
-    expect(old.events[1]?.eventKind).toBe("agent_message");
-  });
+  const failure = "MCP server calendar failed to start: timeout\n";
+  it.each(["codex-native", "codex-acp", "codex"])(
+    "omits saved startup failures for %s",
+    (server) => {
+      const m = new TurnMaterializer("complete", server);
+      m.apply(textChunk("agent_message_chunk", failure));
+      m.apply(textChunk("agent_message_chunk", failure));
+      m.apply(textChunk("agent_message_chunk", "Actual "));
+      m.apply({
+        sessionUpdate: "session_info_update",
+        _meta: { codex: { mcpStartupFailure: { name: "calendar", error: "timeout" } } },
+      });
+      m.apply(textChunk("agent_message_chunk", "reply"));
+      expect(m.events).toMatchObject([
+        { eventKind: "agent_message", content: [{ text: "Actual reply" }] },
+      ]);
+    },
+  );
 
   const prefix = "Warning: Falling back from WebSockets to HTTPS transport. ";
   const warnings = [
@@ -67,6 +61,9 @@ describe("Codex adapter warnings", () => {
   });
 
   it.each([
+    ["claude-acp", "", failure, null],
+    ["codex-native", "", failure, "real"],
+    ["codex-native", "The log says ", failure, null],
     ["claude-acp", "", warnings[0], null],
     ["codex-acp", "", warnings[0], "model-item"],
     ["codex-acp", "", "The log says Warning: retrying", null],

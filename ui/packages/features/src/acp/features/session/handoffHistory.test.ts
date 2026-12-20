@@ -41,6 +41,38 @@ describe("materializeConversationHistory", () => {
     expect(claude.events.slice(0, -1)).toEqual(events);
   });
 
+  it("drops legacy connector warnings without shifting replies into another turn", () => {
+    const warning = "MCP server calendar failed to start: timeout\n";
+    const events = [warning, "First", warning, "Second"].map((text) => ({
+      eventKind: "agent_message",
+      messageId: null,
+      content: [{ type: "text", text }],
+    }));
+    const turn = (startIndex: number, endIndex: number) => ({
+      startedAt: "start",
+      endedAt: "end",
+      startIndex,
+      endIndex,
+    });
+    const restored = materializeConversationHistory({
+      legs: [
+        {
+          handoffId: "handoff",
+          ordinal: 0,
+          agentServer: "codex-native",
+          targetAgentServer: "claude-acp",
+          sessionId: "source",
+          schemaVersion: 1,
+          createdAt: "end",
+          events,
+          turns: [turn(0, 0), turn(1, 2), turn(3, 3)],
+        },
+      ],
+    });
+    expect(restored.events.slice(0, -1)).toEqual([events[1], events[3]]);
+    expect(restored.turns).toEqual([turn(0, 0), turn(1, 1)]);
+  });
+
   it("joins frozen agent legs with handoff boundaries and offsets turns", () => {
     const legs: ACPNavConversationLeg[] = [
       {
