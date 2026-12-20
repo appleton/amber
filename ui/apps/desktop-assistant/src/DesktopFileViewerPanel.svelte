@@ -252,6 +252,7 @@
     const target = path;
     const write = fileWriter(target, cwd);
     const setDirty = untrack(() => onDirtyChange);
+    delete session.inactiveBufferClean;
     session.confirmClose = confirmClose;
     session.detachEditor = () => {
       ++loadVersion;
@@ -271,6 +272,36 @@
         write,
         hostEvents,
       );
+      // A last input can still be queued at unmount. Only let the LRU
+      // discard this session after a clean, synchronized response.
+      const id = session.neovimID;
+      if (!id || session.expired || session.closingWindow || session.draft) return;
+      const inactive = session.confirmClose;
+      const pending = session.pendingInput;
+      void editorWithTimeout(
+        Promise.resolve(pending).then(() =>
+          api.camberEditorWatch({ id, revision: 0, textVersion: 0 }),
+        ),
+      )
+        .then(({ state }) => {
+          if (
+            session.confirmClose !== inactive ||
+            session.neovimID !== id ||
+            session.pendingInput !== pending ||
+            !state ||
+            session.expired
+          )
+            return;
+          if (state.modified && state.contents !== undefined) {
+            session.draft = { original: session.neovimOriginal ?? "", contents: state.contents };
+            setDirty(true);
+          } else if (!state.modified && !state.error) {
+            session.inactiveBufferClean = true;
+          }
+        })
+        .catch(() => {
+          /* Keep an unreachable editor pinned for recovery. */
+        });
     };
   });
 
@@ -482,7 +513,7 @@
         await editorWithTimeout(Promise.resolve(session.pendingInput));
         if (version !== loadVersion || session.neovimID !== id) return;
         ({ state } = await editorWithTimeout(
-          api.camberEditorWatch({ id, revision: 0, textVersion: 0 }),
+          api.camberEditorWatch({ id, revision: 0, textVersion: 0, reattach: true }),
         ));
         if (!state) throw new Error("Unable to reconnect to the editor.");
       } else {

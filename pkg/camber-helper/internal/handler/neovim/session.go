@@ -134,7 +134,7 @@ func (m *Manager) Watch(ctx context.Context, params methods.NeovimWatchParams) (
 	// nvim_input acknowledges enqueueing keys. A regular (non-fast) Lua
 	// request runs on the editor loop after queued input. Long polls can
 	// continue to use the cached snapshot without another round trip.
-	if params.Revision == 0 && !s.snapshot(0).Exited {
+	if params.Revision == 0 && !params.Reattach && !s.snapshot(0).Exited {
 		syncCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 		defer cancel()
 		err = runRPC(syncCtx, func() error {

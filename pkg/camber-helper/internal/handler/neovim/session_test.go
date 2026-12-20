@@ -44,6 +44,15 @@ func TestImmediateWatchAfterInput(t *testing.T) {
 		require.NotNil(t, state.Contents)
 		require.Equal(t, strings.Repeat("x", i)+"initial\n", *state.Contents)
 	}
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "<Esc>g"}))
+	session, err := manager.get(opened.ID)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { mode, err := session.client.Mode(); return err == nil && mode.Blocking }, time.Second, 10*time.Millisecond)
+	state, err := manager.Watch(ctx, methods.NeovimWatchParams{ID: opened.ID, Reattach: true})
+	require.NoError(t, err)
+	require.NotNil(t, state)
+	require.True(t, state.Modified)
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "<Esc>"}))
 }
 
 func TestSessionEditsAndMirrorsWindowOptions(t *testing.T) {

@@ -251,7 +251,11 @@ export class DesktopSplitsCache {
           entry !== active &&
           // A live buffer can be ahead of its local mirror after unmount.
           ![...(entry.fileEdits?.values() ?? [])].some(
-            (edit) => edit.draft || edit.pendingSave || edit.pendingBackend || edit.neovimID,
+            (edit) =>
+              edit.draft ||
+              edit.pendingSave ||
+              edit.pendingBackend ||
+              (edit.neovimID && !edit.inactiveBufferClean),
           ),
       );
       if (!oldest) return;

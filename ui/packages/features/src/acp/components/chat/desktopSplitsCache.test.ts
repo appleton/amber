@@ -107,6 +107,10 @@ describe("DesktopSplitsCache", () => {
     cache.getOrCreate("third", createEntry);
     expect(cache.keys()).toEqual(["first", "third"]);
     expect(closeBackend).not.toHaveBeenCalled();
+    for (const edit of active.fileEdits.values()) edit.inactiveBufferClean = true;
+    cache.getOrCreate("fourth", createEntry);
+    expect(cache.keys()).toEqual(["fourth"]);
+    expect(closeBackend).toHaveBeenCalledOnce();
   });
 
   it("renames a draft entry without evicting it", () => {

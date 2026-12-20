@@ -600,13 +600,13 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
   let fileEditDecision:
     | Promise<{
         allow: boolean;
-        releaseEditors?: () => Promise<void>;
+        releaseEditors?: (appExit?: boolean) => Promise<void>;
       }>
     | undefined;
   function confirmFileEdits() {
     if (fileEditDecision) return fileEditDecision;
     let decision = Promise.resolve(true);
-    let releaseEditors: (() => Promise<void>) | undefined;
+    let releaseEditors: ((appExit?: boolean) => Promise<void>) | undefined;
     window.dispatchEvent(
       new CustomEvent<DesktopConfirmWindowCloseDetail>(DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT, {
         detail: {
@@ -655,15 +655,23 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       event.preventDefault();
       void requestWindowClose();
     });
-    let releaseOnExit: (() => Promise<void>) | undefined;
+    let releaseOnExit: ((appExit?: boolean) => Promise<void>) | undefined;
+    const appRoot = document.getElementById("app");
+    await shellWindow.listen("camber:cancel-app-exit", () => {
+      releaseOnExit = undefined;
+      if (appRoot) appRoot.inert = false;
+    });
     await shellWindow.listen<number>("camber:release-app-editors", async ({ payload: request }) => {
       try {
-        await releaseOnExit?.();
+        await releaseOnExit?.(true);
       } finally {
         await invoke("respond_to_desktop_exit", { request, allow: true });
       }
     });
     await shellWindow.listen<number>("camber:confirm-app-exit", async ({ payload: request }) => {
+      // Block edits while this window and the remaining windows confirm.
+      // Native save dialogs are outside this DOM tree.
+      if (appRoot) appRoot.inert = true;
       releaseOnExit = undefined;
       const allow = await confirmFileEdits()
         .then(({ allow, releaseEditors }) => {

@@ -30,11 +30,21 @@ pub async fn confirm(app: &AppHandle) -> Result<Option<MutexGuard<'_, ()>>, Stri
     for window in editor_windows(app) {
         match request_window(app, &window, CONFIRM_EXIT_EVENT, 300).await {
             Some(true) => {}
-            Some(false) => return Ok(None),
-            None => return Err("An editor window did not respond to the save prompt.".into()),
+            result => {
+                cancel_confirmation(app);
+                return if result.is_none() {
+                    Err("An editor window did not respond to the save prompt.".into())
+                } else {
+                    Ok(None)
+                };
+            }
         }
     }
     Ok(Some(exit))
+}
+
+pub fn cancel_confirmation(app: &AppHandle) {
+    let _ = app.emit("camber:cancel-app-exit", ());
 }
 
 fn editor_windows(app: &AppHandle) -> Vec<Window> {

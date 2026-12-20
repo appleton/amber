@@ -9,6 +9,7 @@ export interface NeovimWatchParams {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   id: string;
+  reattach?: boolean;
   revision: number;
   textVersion: number;
 }

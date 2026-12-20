@@ -179,6 +179,7 @@ function pruneUnusedGeneratedSchemas() {
   const neededNames = new Set<string>();
   collectNamedImports(fs.readFileSync("./src/gen/api.ts", "utf8"), "./schemas", neededNames);
   for (const file of glob.sync("../../**/*.{ts,svelte}", {
+    nodir: true,
     ignore: [
       "**/dist/**",
       "**/node_modules/**",

@@ -770,13 +770,17 @@
     if (!desktop.isDesktop) return;
     (event as CustomEvent<DesktopConfirmWindowCloseDetail>).detail.confirm(
       confirmFileEdits(),
-      releaseFileEditors,
+      (appExit) => releaseFileEditors(undefined, appExit),
     );
   }
 
-  function fileEditSessions(hostId?: string) {
+  function fileEditSessions(hostId?: string, remoteOnly = false) {
     const targets =
-      hostId === undefined ? [desktopSplitsCache, ...caches.values()] : [caches.get(hostId)];
+      hostId !== undefined
+        ? [caches.get(hostId)]
+        : remoteOnly
+          ? [...caches.values()]
+          : [desktopSplitsCache, ...caches.values()];
     return targets.flatMap(
       (cache) =>
         cache?.keys().flatMap((key) => [...(cache.get(key)?.fileEdits?.values() ?? [])]) ?? [],
@@ -792,9 +796,11 @@
     return true;
   }
 
-  async function releaseFileEditors(hostId?: string) {
+  async function releaseFileEditors(hostId?: string, appExit = false) {
+    // App shutdown stops the local helper (already stopped during updates).
+    // Only remote helpers outlive the application.
     await Promise.allSettled(
-      fileEditSessions(hostId).map(async (edit) => {
+      fileEditSessions(hostId, appExit).map(async (edit) => {
         edit.closingWindow = true;
         try {
           await edit.pendingBackend?.catch(() => {});
