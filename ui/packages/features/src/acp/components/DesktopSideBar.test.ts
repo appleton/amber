@@ -571,6 +571,22 @@ describe("federated sidebar", () => {
     };
   }
 
+  it("collapses only the selected host’s list and shows its own activity", async () => {
+    const { props, openConversation } = setup(
+      undefined,
+      conv("same", "/repo", {
+        liveStatus: { working: true, waitingForUser: false, unread: false },
+      }),
+    );
+    const remote = within(screen.getByRole("group", { name: "Server · /repo" }));
+    await fireEvent.click(remote.getByRole("button", { name: "Collapse Main checkout on Server" }));
+    expect(remote.queryByRole("listitem")).toBeNull();
+    expect(remote.getByLabelText("Workspace responding")).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Title same -/ })).toBeVisible();
+    expect(props.onSelectWorkspace).not.toHaveBeenCalled();
+    expect(openConversation).not.toHaveBeenCalled();
+  });
+
   it("uses the draft preview from the workspace's own host", () => {
     setup(undefined, conv("same", "/repo", { sessionId: undefined, title: "New conversation" }));
     const remote = screen.getByRole("button", { name: "On the server" });
@@ -705,7 +721,7 @@ describe("federated sidebar", () => {
       ["wt on Server", "⌘4"],
     ]) {
       expect(
-        within(screen.getByRole("button", { name: label })).getByTitle(shortcut),
+        within(screen.getByRole("button", { name: label }).parentElement!).getByTitle(shortcut),
       ).toBeVisible();
     }
     expect(screen.queryByTitle("⌘5")).toBeNull();
@@ -1059,6 +1075,43 @@ describe("Workspace conversation rows", () => {
     expect(screen.queryByLabelText("Workspace responding")).toBeNull();
   });
 
+  it("updates the collapsed status as conversations wait, respond, and become unread", async () => {
+    const unread = conv("a", "/repo", {
+      liveStatus: { working: false, waitingForUser: false, unread: true },
+    });
+    const working = conv("b", "/repo", {
+      liveStatus: { working: true, waitingForUser: false, unread: false },
+    });
+    const waiting = conv("c", "/repo", {
+      liveStatus: { working: true, waitingForUser: true, unread: false },
+    });
+    let repo: Parameters<NonNullable<ComponentProps<typeof Harness>["onConversationRepo"]>>[0];
+    render(Harness, {
+      props: {
+        projects: [project("/repo")],
+        conversations: [unread, working, waiting],
+        onConversationRepo: (value) => (repo = value),
+      },
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Collapse Main checkout" }));
+    expect(screen.queryByRole("listitem")).toBeNull();
+    expect(screen.getByRole("img", { name: "Waiting for your input" })).toBeVisible();
+    expect(screen.queryByRole("img", { name: "Workspace responding" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "Unread conversation" })).toBeNull();
+
+    repo!.replaceConversations([unread, working]);
+    expect(await screen.findByRole("img", { name: "Workspace responding" })).toBeVisible();
+    repo!.replaceConversations([unread]);
+    expect(await screen.findByRole("img", { name: "Unread conversation" })).toBeVisible();
+    repo!.replaceConversations([conv("a", "/repo")]);
+    await waitFor(() =>
+      expect(screen.queryByRole("img", { name: "Unread conversation" })).toBeNull(),
+    );
+    await fireEvent.click(screen.getByRole("button", { name: "Expand Main checkout" }));
+    expect(screen.getByText("Title a")).toBeVisible();
+  });
+
   it("shows activity once on the only conversation row", () => {
     render(Harness, {
       props: {
@@ -1117,6 +1170,15 @@ describe("DesktopSideBar empty states", () => {
     const card = checkout.closest(".desktop-sidebar-workspace")!;
     expect(card).toContainElement(screen.getByText("No conversations"));
     expect(card).not.toHaveTextContent("This Mac");
+    const toggle = screen.getByRole("button", { name: "Collapse Main checkout" });
+    const list = document.getElementById(toggle.getAttribute("aria-controls")!);
+    expect(list).toContainElement(screen.getByText("No conversations"));
+    await fireEvent.click(toggle);
+    expect(list).toHaveAttribute("aria-hidden", "true");
+    expect(list).toHaveProperty("inert", true);
+    await fireEvent.click(screen.getByRole("button", { name: "Expand Main checkout" }));
+    expect(list).toHaveProperty("inert", false);
+    expect(list).toHaveAttribute("aria-hidden", "false");
     expect(onActiveConversationIdChange).not.toHaveBeenCalled();
   });
 

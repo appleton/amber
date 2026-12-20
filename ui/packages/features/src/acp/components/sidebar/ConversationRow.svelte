@@ -6,7 +6,7 @@
   import type { WorkspaceHost } from "../hosts/federatedProjects";
   import HostAppIcon from "../hosts/HostAppIcon.svelte";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
-  import StreamingSequenceLoader from "../ui/StreamingSequenceLoader.svelte";
+  import ConversationStatus from "./ConversationStatus.svelte";
   import RenamableLabel from "./RenamableLabel.svelte";
   import { getAcpSidebarController } from "./SidebarController.svelte";
 
@@ -69,9 +69,6 @@
     session.updatedAt ? formatRelativeTimeWithoutAgo(session.updatedAt) : null,
   );
 
-  // Waiting for user input (elicitation / permission prompt) shows an amber dot
-  // rather than the working spinner: the agent is blocked on the user, not busy.
-  const showTimeColumnIndicator = $derived(working && !waitingForUser);
   const hasStatus = $derived(
     shortcutHint || waitingForUser || working || unread || (!desktop && updatedAtLabel),
   );
@@ -177,27 +174,9 @@
           class="text-psx-foreground-secondary text-[11px]/[16px] group-focus-within:invisible group-hover:invisible"
           aria-hidden="true"
         />
-      {:else if waitingForUser}
-        <span
-          class="flex w-4 items-center justify-center group-focus-within:invisible group-hover:invisible"
-          role="img"
-          aria-label="Waiting for your input"
-        >
-          <span class="bg-psx-warning-foreground block size-[7px] rounded-full"></span>
-        </span>
-      {:else if showTimeColumnIndicator}
-        <span
-          class="text-psx-info-foreground flex size-4 items-center justify-center group-focus-within:invisible group-hover:invisible"
-        >
-          <StreamingSequenceLoader size={16} ariaLabel="Conversation responding" />
-        </span>
-      {:else if unread}
-        <span
-          class="flex w-4 items-center justify-center group-focus-within:invisible group-hover:invisible"
-          role="img"
-          aria-label="Unread conversation"
-        >
-          <span class="block size-[7px] rounded-full" style="background: #3794ff;"></span>
+      {:else if waitingForUser || working || unread}
+        <span class="group-focus-within:invisible group-hover:invisible">
+          <ConversationStatus {waitingForUser} {working} {unread} />
         </span>
       {:else if updatedAtLabel && !desktop}
         <span

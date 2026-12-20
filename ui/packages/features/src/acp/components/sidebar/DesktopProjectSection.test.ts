@@ -139,7 +139,18 @@ describe("DesktopProjectSection", () => {
     expect(onOpenWorkspace.mock.calls).toEqual([[project.path], [worktree.path]]);
     expect(onToggleProjectCollapsed).not.toHaveBeenCalled();
 
-    expect(screen.queryByRole("button", { name: "Collapse team/feature" })).toBeNull();
+    const toggle = screen.getByRole("button", { name: "Collapse team/feature", expanded: true });
+    await fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("listitem")).toBeNull();
+    expect(onOpenWorkspace).toHaveBeenCalledTimes(2);
+    expect(onToggleProjectCollapsed).not.toHaveBeenCalled();
+
+    await fireEvent.click(screen.getByRole("button", { name: "team/feature" }));
+    expect(onOpenWorkspace).toHaveBeenLastCalledWith(worktree.path);
+    expect(screen.queryByRole("listitem")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Expand team/feature" }));
+    expect(screen.getByRole("listitem")).toHaveTextContent("Active conversation");
 
     const deleteButton = screen.getByRole("button", {
       name: "Delete workspace team/feature",
@@ -148,7 +159,7 @@ describe("DesktopProjectSection", () => {
     await fireEvent.click(deleteButton);
 
     expect(onRemoveWorktree).toHaveBeenCalledWith("/repo/worktrees/feature");
-    expect(onOpenWorkspace).toHaveBeenCalledTimes(2);
+    expect(onOpenWorkspace).toHaveBeenCalledTimes(3);
   });
 
   it("opens a hover card only for the project and dismisses it on workspace press", async () => {
