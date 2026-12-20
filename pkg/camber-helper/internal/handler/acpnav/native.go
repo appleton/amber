@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/appleton/camber/pkg/camber-helper/methods"
@@ -39,8 +40,9 @@ func (s *AssistantConfigAgentServerStore) discoverProvidersLocked(cfg *assistant
 			if explicit && next.Type == "native" && next.Command == provider && maps.Equal(next.Env, old.Env) {
 				if cfg.DefaultAgentServer == newID {
 					cfg.DefaultAgentServer = oldID
-					migrated = next
+					migrated, next = next, migrated
 				}
+				mergePreviewPreferences(&migrated, next)
 				migrated.NativePreviewAlias = true
 				delete(cfg.AgentServers, newID)
 			}
@@ -74,6 +76,26 @@ func (s *AssistantConfigAgentServerStore) discoverProvidersLocked(cfg *assistant
 		}
 	}
 	return nil
+}
+
+// Keep the selected profile on ties, but prefer explicit stars to last-used
+// values. Never import permission settings from the inactive profile.
+func mergePreviewPreferences(dst *methods.ACPAgentServerConfig, other methods.ACPAgentServerConfig) {
+	for _, id := range []string{"model", "effort", "reasoning_effort", "fast", "fast-mode", "ultracode"} {
+		value := other.DefaultConfigOptions[id]
+		pinned := slices.Contains(other.PinnedConfigOptions, id)
+		alreadyPinned := slices.Contains(dst.PinnedConfigOptions, id)
+		if value == "" || (dst.DefaultConfigOptions[id] != "" && (!pinned || alreadyPinned)) {
+			continue
+		}
+		if dst.DefaultConfigOptions == nil {
+			dst.DefaultConfigOptions = map[string]string{}
+		}
+		dst.DefaultConfigOptions[id] = value
+		if pinned && !alreadyPinned {
+			dst.PinnedConfigOptions = append(dst.PinnedConfigOptions, id)
+		}
+	}
 }
 
 func hasNativeProfile(agents methods.ACPAgentServers, provider string) bool {

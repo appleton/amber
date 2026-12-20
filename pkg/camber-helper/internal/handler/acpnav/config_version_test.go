@@ -104,3 +104,33 @@ func TestUpgradeKeepsSeparateProfiles(t *testing.T) {
 	assert.NotContains(t, visible, "codex-native")
 	assert.False(t, visible["codex-acp"].NativePreviewAlias)
 }
+
+func TestMergePreviewPreferences(t *testing.T) {
+	for _, def := range []string{"claude-native", "codex-native", "codex-acp"} {
+		t.Run(def, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "assistant-v2.json")
+			require.NoError(t, os.WriteFile(p, []byte(`{"default_agent_server":"`+def+`","agent_servers":{
+  "claude-native":{"type":"native","command":"claude"},
+  "codex-acp":{"type":"registry","default_config_options":{"model":"last","reasoning_effort":"high","fast-mode":"on"},"pinned_config_options":["reasoning_effort","fast-mode"]},
+  "codex-native":{"type":"native","command":"codex","default_config_options":{"model":"star","fast-mode":"off","mode":"agent-full-access"},"pinned_config_options":["model","fast-mode"]}
+  }}`), 0600))
+			for range 2 {
+				s := NewAssistantConfigAgentServerStore(p)
+				s.SetNativeDiscovery(func(string, map[string]string) bool { return true })
+				m, err := s.ListAgentServers(t.Context())
+				require.NoError(t, err)
+				require.NotContains(t, m, "codex-native")
+				c := m["codex-acp"]
+				assert.ElementsMatch(t, []string{"model", "reasoning_effort", "fast-mode"}, c.PinnedConfigOptions)
+				assert.Equal(t, "star", c.DefaultConfigOptions["model"])
+				assert.Equal(t, "high", c.DefaultConfigOptions["reasoning_effort"])
+				if def == "codex-native" {
+					assert.Equal(t, "off", c.DefaultConfigOptions["fast-mode"])
+				} else {
+					assert.Equal(t, "on", c.DefaultConfigOptions["fast-mode"])
+					assert.NotContains(t, c.DefaultConfigOptions, "mode")
+				}
+			}
+		})
+	}
+}
