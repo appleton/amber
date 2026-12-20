@@ -469,7 +469,10 @@ describe("New workspace host picker", () => {
 
   it("acts on This Mac even though it is the default host", async () => {
     const { button, model } = setup([], [clone]);
-    vi.mocked(model.api.transfer).mockResolvedValue({ workspacePath: "/local/wt" });
+    vi.mocked(model.api.transfer).mockResolvedValue({
+      workspacePath: "/local/wt",
+      workspaceId: "local-wt",
+    });
     await fireEvent.click(button);
     await fireEvent.click(screen.getByRole("menuitem", { name: "This Mac" }));
     await waitFor(() =>

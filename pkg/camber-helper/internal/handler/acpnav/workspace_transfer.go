@@ -547,15 +547,32 @@ WHERE imports.request_id = ?
 				case "complete":
 					// An acknowledgement can be lost and retried long after deletion
 					// or reuse of the path. The saved path alone is not an identity.
+					// Older receipts predate the import plan and can identify
+					// the main checkout itself.
+					root := plan.Root
+					if root == "" {
+						root = out.Path
+						if out.ParentPath != nil {
+							root = *out.ParentPath
+						}
+					}
+					root = cleanPath(root)
 					var exists bool
-					err = s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM projects WHERE path=? AND workspace_id=?)", out.Path, out.WorkspaceID).Scan(&exists)
+					err = s.db.QueryRowContext(ctx, `SELECT EXISTS(
+						SELECT 1 FROM projects w JOIN projects root ON root.path=COALESCE(w.parent_path,w.path)
+						WHERE w.path=? AND w.workspace_id=?
+						  AND root.path=? AND root.project_id=? AND root.is_worktree=0
+					)`, out.Path, out.WorkspaceID, root, plan.ProjectID).Scan(&exists)
 					if err != nil {
 						return methods.ACPNavProject{}, err
 					}
-					if !exists {
+					if exists {
+						err = s.verifyTransferRepository(ctx, root, out.Path)
+					}
+					if !exists || errors.Is(err, errDifferentRepository) || errors.Is(err, errNotCheckoutRoot) {
 						return methods.ACPNavProject{}, errors.New("the imported workspace was removed or replaced. Refresh projects before retrying")
 					}
-					if err := s.requireCheckoutRoot(ctx, out.Path); err != nil {
+					if err != nil {
 						return methods.ACPNavProject{}, err
 					}
 					return out, nil
@@ -614,7 +631,7 @@ WHERE imports.request_id = ?
 				return out, fmt.Errorf("project already registered at %s instead of %s. Refresh projects and choose the existing checkout", repo, requested)
 			}
 		}
-		if plan.Root != "" && plan.Root != repo {
+		if plan.Root != "" && cleanPath(plan.Root) != cleanPath(repo) {
 			return out, errors.New("destination project changed during transfer")
 		}
 		if saved == "" {
@@ -646,8 +663,9 @@ WHERE imports.request_id = ?
 			case statErr != nil:
 				return out, statErr
 			default:
-				// Only resume a checkout published by this exact interrupted import.
-				if saved == "" || !info.IsDir() || !ownsTransferRoot(repo, p.RequestID) {
+				// A new source revision has a different receipt. Reuse only
+				// an unpublished registration owned by this same project.
+				if !info.IsDir() || !s.canResumeTransferRoot(ctx, repo, p, saved != "") {
 					return out, fmt.Errorf("%s already exists. Link the existing project or choose a different folder", repo)
 				}
 			}
@@ -747,6 +765,11 @@ WHERE imports.request_id = ?
 		if err := tx.Commit(); err != nil {
 			return out, pkgerrors.WithStack(err)
 		}
+		if newRoot {
+			// The marker is only for recovery before registration, even
+			// when a newer revision completed an older interrupted push.
+			_ = os.Remove(filepath.Join(repo, ".git", "amber-import"))
+		}
 		return project, nil
 	})
 	if err != nil || strings.TrimSpace(setupScript) == "" {
@@ -781,18 +804,23 @@ WHERE imports.request_id = ?
 
 // Refuse to discover an enclosing repository if a registered checkout has
 // disappeared or been replaced by an ordinary folder.
+var (
+	errDifferentRepository = errors.New("transfer checkout belongs to another repository")
+	errNotCheckoutRoot     = errors.New("registered path is not the root of a checkout")
+)
+
 func (s *Store) requireCheckoutRoot(ctx context.Context, path string) error {
 	out, err := s.runGit(ctx, transferGitEnv(), "-C", path, "rev-parse", "--is-inside-work-tree", "--show-prefix")
 	if err != nil {
 		return err
 	}
 	if string(out) != "true\n\n" {
-		return errors.New("registered path is not the root of a checkout")
+		return errNotCheckoutRoot
 	}
 	return nil
 }
 
-func ownsTransferRoot(repo, requestID string) bool {
+func (s *Store) canResumeTransferRoot(ctx context.Context, repo string, p methods.ACPNavImportWorkspaceParams, retry bool) bool {
 	gitDir := filepath.Join(repo, ".git")
 	info, err := os.Lstat(gitDir)
 	if err != nil || !info.IsDir() {
@@ -800,11 +828,29 @@ func ownsTransferRoot(repo, requestID string) bool {
 	}
 	marker := filepath.Join(gitDir, "amber-import")
 	info, err = os.Lstat(marker)
-	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(requestID)) {
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(p.RequestID)) {
 		return false
 	}
 	id, err := os.ReadFile(marker)
-	return err == nil && string(id) == requestID
+	if err != nil || !canonicalUUID(string(id)) {
+		return false
+	}
+	if string(id) == p.RequestID {
+		return retry
+	}
+	var params string
+	if err := s.db.QueryRowContext(ctx, "SELECT params FROM workspace_imports WHERE request_id=? AND result=''", string(id)).Scan(&params); err != nil {
+		return false
+	}
+	var previous importPlan
+	if json.Unmarshal([]byte(params), &previous) != nil || previous.RequestID != string(id) ||
+		previous.ProjectID != p.ProjectID || previous.Root != repo || previous.CheckoutPath != p.CheckoutPath || previous.Commit == p.Commit {
+		return false
+	}
+	// Preserve the main checkout. Only the new linked workspace is
+	// populated at the new commit, as for an already registered project.
+	head, err := s.runGit(ctx, transferGitEnv(), "-C", repo, "rev-parse", "HEAD")
+	return err == nil && strings.TrimSpace(string(head)) == previous.Commit
 }
 
 func (s *Store) createTransferRoot(ctx context.Context, repo, commit, requestID string, checkoutCap uint64, receive receiveWorkspaceCommit) error {
@@ -927,22 +973,10 @@ func (s *Store) removeStagedTransfer(ctx context.Context, repo, path, branch, co
 // Verify the staging checkout belongs to this repository and operation before
 // recovering it or accepting a published checkout left by an earlier attempt.
 func (s *Store) verifyTransferWorktree(ctx context.Context, repo, path, branch, commit string) error {
-	env := transferGitEnv()
-	var commonDir string
-	for i, dir := range []string{repo, path} {
-		actual, err := s.runGit(ctx, env, "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
-		if err != nil {
-			return err
-		}
-		if i == 0 {
-			commonDir = cleanPath(string(actual))
-		} else if cleanPath(string(actual)) != commonDir {
-			return errors.New("transfer checkout belongs to another repository")
-		}
-	}
-	if err := s.requireCheckoutRoot(ctx, path); err != nil {
+	if err := s.verifyTransferRepository(ctx, repo, path); err != nil {
 		return err
 	}
+	env := transferGitEnv()
 	head, err := s.runGit(ctx, env, "-C", path, "rev-parse", "HEAD")
 	if err != nil {
 		return err
@@ -955,6 +989,23 @@ func (s *Store) verifyTransferWorktree(ctx context.Context, repo, path, branch, 
 		return errors.New("transfer checkout already exists with different HEAD")
 	}
 	return nil
+}
+
+func (s *Store) verifyTransferRepository(ctx context.Context, repo, path string) error {
+	env := transferGitEnv()
+	var commonDir string
+	for i, dir := range []string{repo, path} {
+		actual, err := s.runGit(ctx, env, "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+		if err != nil {
+			return err
+		}
+		if i == 0 {
+			commonDir = cleanPath(string(actual))
+		} else if cleanPath(string(actual)) != commonDir {
+			return errDifferentRepository
+		}
+	}
+	return s.requireCheckoutRoot(ctx, path)
 }
 
 // Transfers carry committed Git blobs. Suppress LFS downloads and checkout

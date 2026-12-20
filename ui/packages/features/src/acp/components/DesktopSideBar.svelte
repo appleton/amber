@@ -2086,7 +2086,7 @@
         throw new Error("The main checkout is unavailable.");
       const { model } = target;
       const path = checkoutPath({ hostId, workspace: source });
-      const { workspacePath, acknowledge } = await model.api.transfer(
+      const { workspacePath, workspaceId, acknowledge } = await model.api.transfer(
         {
           sourceHostId: sourceId,
           sourcePath: source.project.path,
@@ -2103,6 +2103,18 @@
         output: "\nRefreshing projects…\n",
       });
       await projects.refresh();
+      if (
+        !workspaceId ||
+        !projects.projects?.some(
+          (item) =>
+            item.path === workspacePath &&
+            item.workspaceId === workspaceId &&
+            !item.busy &&
+            !item.deleteRequested,
+        )
+      ) {
+        throw new Error("Could not open the imported workspace.");
+      }
       if (!creation.dismissed) {
         const id = await handleNewSession(workspacePath);
         if (id) projects.draftWorkspaceProgress.set(id, creation.completedProgress(workspacePath));

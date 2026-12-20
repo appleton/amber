@@ -50,7 +50,12 @@ export class RejectedFirstPrompt extends Error {
   }
 }
 
-type Attempt = { conversationId?: string; requestId: string; path?: string; commandId?: string };
+type Attempt = {
+  conversationId?: string;
+  requestId: string;
+  imported?: Awaited<ReturnType<FederatedWorkspaces["api"]["transfer"]>>;
+  commandId?: string;
+};
 
 /** Keep one router per source draft so retries address the same import and helper command. */
 export function createFirstPromptRouter(
@@ -65,7 +70,7 @@ export function createFirstPromptRouter(
     submission: FirstPromptSubmission,
     federation: Pick<FederatedWorkspaces, "projects" | "catalogs"> & {
       linkProjects?: FederatedWorkspaces["linkProjects"];
-      api: Pick<FederatedWorkspaces["api"], "transfer" | "open" | "verifyAgent">;
+      api: Pick<FederatedWorkspaces["api"], "transfer" | "open" | "verifyAgent" | "list">;
     },
     submitLocal: (
       path: string,
@@ -107,7 +112,24 @@ export function createFirstPromptRouter(
         afterAgentVerification?.();
       }
       attempts.set(key, attempt);
-      if (workspace && !attempt.path) {
+      if (attempt.imported) {
+        // The path can have been reused after a failed first open.
+        const imported = attempt.imported;
+        const state = await federation.api.list(hostId);
+        const destination = state.projects.find(
+          (project) =>
+            project.path === imported.workspacePath && project.workspaceId === imported.workspaceId,
+        );
+        if (!destination) {
+          imported.acknowledge?.();
+          attempts.delete(key);
+          throw new Error(
+            "The imported workspace was removed or replaced. Refresh projects before retrying.",
+          );
+        }
+        if (destination.busy || destination.deleteRequested)
+          throw new Error("The imported workspace is unavailable.");
+      } else if (workspace) {
         const { project, host } = workspace;
         const current = federation.projects
           .flatMap((group) => group.workspaces)
@@ -170,13 +192,14 @@ export function createFirstPromptRouter(
           );
           if (!imported.workspacePath?.trim())
             throw new Error("The import returned no workspace path.");
-          attempt.path = imported.workspacePath;
-          imported.acknowledge?.();
+          if (!imported.workspaceId) throw new Error("The import returned no workspace ID.");
+          attempt.imported = imported;
           if (linked) federation.linkProjects?.(current, linked);
         }
       }
       if (crossHost) onProgress?.({ ...progress, stage: "open" });
-      const workspacePath = attempt.path ?? workspace?.project.path ?? ACP_CHAT_WORKSPACE_PATH;
+      const workspacePath =
+        attempt.imported?.workspacePath ?? workspace?.project.path ?? ACP_CHAT_WORKSPACE_PATH;
       // The remote composer already owns a tab and working directory under the draft ID.
       // After an ambiguous send, a different destination must get its own command identity.
       if (!attempt.conversationId) {
@@ -203,6 +226,7 @@ export function createFirstPromptRouter(
         attempt.commandId = crypto.randomUUID();
         throw rejected;
       }
+      attempt.imported?.acknowledge?.();
     } finally {
       if (crossHost) onProgress?.(null);
       sending = false;

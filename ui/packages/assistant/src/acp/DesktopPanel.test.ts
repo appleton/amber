@@ -743,11 +743,11 @@ describe("DesktopPanel integration", () => {
         report?: (event: { stage: "transfer"; output: string }) => void,
         signal?: AbortSignal,
       ) =>
-        new Promise<{ workspacePath: string }>((resolve, reject) => {
+        new Promise<{ workspacePath: string; workspaceId: string }>((resolve, reject) => {
           signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
           checked = () => report?.({ stage: "transfer", output: "Counting objects: 123" });
           fail = reject;
-          finish = () => resolve({ workspacePath: "/remote/topic" });
+          finish = () => resolve({ workspacePath: "/remote/topic", workspaceId: "topic" });
         }),
     );
     const remoteHosts: RemoteHostsApi = {

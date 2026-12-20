@@ -161,16 +161,19 @@ export const projectWorkspaces: WorkspaceApi = {
       onProgress?.(event);
     };
     try {
-      const result = await invoke<{ workspacePath: string } | null>("transfer_git_workspace", {
-        onProgress: channel,
-        sourceHostId,
-        sourceWorkspaceId: source.workspaceId,
-        destinationHostId,
-        destinationProjectId,
-        checkoutPath,
-        expectedCommit,
-        requestId,
-      });
+      const result = await invoke<{ workspacePath: string; workspaceId: string } | null>(
+        "transfer_git_workspace",
+        {
+          onProgress: channel,
+          sourceHostId,
+          sourceWorkspaceId: source.workspaceId,
+          destinationHostId,
+          destinationProjectId,
+          checkoutPath,
+          expectedCommit,
+          requestId,
+        },
+      );
       // A successful checkout can finish just before cancellation wins the race.
       if (!result) throw signal?.reason ?? new Error("Workspace transfer cancelled.");
       if (!receipt) return result;
@@ -183,6 +186,21 @@ export const projectWorkspaces: WorkspaceApi = {
           if (localStorage.getItem(key) === requestId) localStorage.removeItem(key);
         },
       };
+    } catch (error) {
+      // Only a definitive rejection invalidates the receipt. A lost reply
+      // must still retry the original request, even across app restarts.
+      const data = error && typeof error === "object" && "data" in error ? error.data : null;
+      if (
+        receipt &&
+        data &&
+        typeof data === "object" &&
+        "reason" in data &&
+        data.reason === "staleImport" &&
+        localStorage.getItem(receipt) === requestId
+      ) {
+        localStorage.removeItem(receipt);
+      }
+      throw error;
     } finally {
       signal?.removeEventListener("abort", cancel);
       // Late channel deliveries must not restore a dismissed progress panel.

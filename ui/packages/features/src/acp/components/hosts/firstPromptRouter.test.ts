@@ -35,10 +35,10 @@ function setup(sourceHost: string, destination: string, isWorktree = false) {
   ];
   const projects = groupFederatedProjects(sourceHost === "local" ? [checkout] : [], catalogs);
   const api = {
-    transfer: vi.fn().mockResolvedValue({ workspacePath: "/imported" }),
+    transfer: vi.fn().mockResolvedValue({ workspacePath: "/imported", workspaceId: "new" }),
     verifyAgent: vi.fn(),
     open: vi.fn(),
-    list: vi.fn(),
+    list: vi.fn().mockResolvedValue({ projects: [{ path: "/imported", workspaceId: "new" }] }),
   };
   const local = vi.fn();
   const progress = vi.fn();
@@ -137,7 +137,7 @@ describe("first submission routing", () => {
 
     f.api.transfer.mockImplementationOnce(async () => {
       expect(f.api.verifyAgent).toHaveBeenCalledTimes(2);
-      return { workspacePath: "/imported" };
+      return { workspacePath: "/imported", workspaceId: "new" };
     });
     await f.send();
     expect(f.api.open).toHaveBeenCalledOnce();
@@ -185,7 +185,7 @@ describe("first submission routing", () => {
       expect(f.progress).toHaveBeenLastCalledWith(
         expect.objectContaining({ stage: "create", output: "Creating branch test" }),
       );
-      return { workspacePath: "/imported" };
+      return { workspacePath: "/imported", workspaceId: "new" };
     });
     const dispatch = to === "local" ? f.local : f.api.open;
     dispatch.mockImplementationOnce(() => {
@@ -234,4 +234,23 @@ describe("first submission routing", () => {
     expect(f.api.transfer).not.toHaveBeenCalled();
     expect(f.api.open).not.toHaveBeenCalled();
   });
+});
+
+it("never retries a prompt against a replacement at the imported path", async () => {
+  const f = setup("local", "remote");
+  const acknowledge = vi.fn();
+  f.api.transfer.mockResolvedValueOnce({
+    workspacePath: "/imported",
+    workspaceId: "new",
+    acknowledge,
+  });
+  f.api.open.mockRejectedValueOnce(new Error("disconnected"));
+  await expect(f.send()).rejects.toThrow("disconnected");
+  expect(acknowledge).not.toHaveBeenCalled();
+  f.api.list.mockResolvedValueOnce({
+    projects: [{ path: "/imported", workspaceId: "replacement" }],
+  });
+  await expect(f.send()).rejects.toThrow("removed or replaced");
+  expect(f.api.open).toHaveBeenCalledOnce();
+  expect(acknowledge).toHaveBeenCalledOnce();
 });

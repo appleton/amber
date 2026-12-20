@@ -285,6 +285,29 @@ describe("host project transfers", () => {
     expect(await attempt(head, "~/code/project", true)).not.toBe(original);
   });
 
+  it("retires only a definitively stale import receipt", async () => {
+    const mock = vi.mocked(invoke);
+    const attempt = async (error: object) => {
+      mock
+        .mockResolvedValueOnce({ projects: [checkout] })
+        .mockResolvedValueOnce({ commit: "a".repeat(40) })
+        .mockRejectedValueOnce(error);
+      await expect(
+        workspaces.transfer({
+          sourceHostId: "local",
+          destinationHostId: "remote",
+          checkoutPath: "~/code/stale",
+          sourcePath: checkout.path,
+          requestId,
+        }),
+      ).rejects.toBe(error);
+      return (mock.mock.calls.at(-1)?.[1] as { requestId: string }).requestId;
+    };
+    const id = await attempt(new Error("disconnected"));
+    expect(await attempt({ data: { reason: "staleImport" } })).toBe(id);
+    expect(await attempt(new Error("interrupted"))).not.toBe(id);
+  });
+
   it("uses a selected workspace ID even if another checkout has since taken its path", async () => {
     vi.mocked(invoke).mockResolvedValueOnce({ projects: [checkout] });
     await expect(

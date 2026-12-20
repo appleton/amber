@@ -72,6 +72,7 @@ type Report<'a> = &'a (dyn Fn(TransferProgress) + Sync);
 #[serde(rename_all = "camelCase")]
 pub struct TransferResult {
     workspace_path: String,
+    workspace_id: String,
 }
 
 pub(crate) fn is_prepare_method(method: &str) -> bool {
@@ -334,7 +335,7 @@ impl Peer {
         }
     }
 
-    fn status(self, text: &str, secrets: [&str; 2]) -> Result<Option<String>, Error> {
+    fn status(self, text: &str, secrets: [&str; 2]) -> Result<Option<TransferResult>, Error> {
         let status: Value =
             serde_json::from_str(text).map_err(|_| self.error("invalid completion status"))?;
         match (status.get("result"), status.get("error")) {
@@ -343,6 +344,12 @@ impl Peer {
                 for secret in secrets.into_iter().filter(|secret| !secret.is_empty()) {
                     message = message.replace(secret, "[redacted]");
                 }
+                const STALE_IMPORT: &str = "the imported workspace was removed or replaced. Refresh projects before retrying";
+                if matches!(self, Self::Destination) && message == STALE_IMPORT {
+                    return Err(self
+                        .error(message)
+                        .with_data(json!({"reason":"staleImport"})));
+                }
                 Err(self.error(message))
             }
             (Some(result), None) => match self {
@@ -350,11 +357,19 @@ impl Peer {
                     Ok(None)
                 }
                 Self::Source => Err(self.error("invalid completion result")),
-                Self::Destination => result["path"]
-                    .as_str()
-                    .filter(|path| !path.is_empty())
-                    .map(|path| Some(path.to_owned()))
-                    .ok_or_else(|| self.error("completed without a workspace path")),
+                Self::Destination => {
+                    let field = |key: &str| {
+                        result[key]
+                            .as_str()
+                            .filter(|s| !s.trim().is_empty())
+                            .map(str::to_owned)
+                            .ok_or_else(|| self.error(format!("completed without {key}")))
+                    };
+                    Ok(Some(TransferResult {
+                        workspace_path: field("path")?,
+                        workspace_id: field("workspaceId")?,
+                    }))
+                }
             },
             _ => Err(self.error("invalid completion status")),
         }
@@ -387,7 +402,7 @@ async fn relay(
     let destination_writer = Writer::new(destination_writer);
     let progress = Mutex::new(Instant::now());
     let transfer = async {
-        let (_, destination_path) = tokio::try_join!(
+        let (_, destination) = tokio::try_join!(
             forward(
                 Peer::Source,
                 source_reader,
@@ -407,9 +422,7 @@ async fn relay(
                 report
             ),
         )?;
-        let workspace_path = destination_path
-            .ok_or_else(|| Peer::Destination.error("completed without a workspace path"))?;
-        Ok(TransferResult { workspace_path })
+        destination.ok_or_else(|| Peer::Destination.error("completed without a workspace path"))
     };
     tokio::select! {
         result = transfer => result,
@@ -426,7 +439,7 @@ async fn forward(
     progress: &Mutex<Instant>,
     secrets: [&str; 2],
     report: Report<'_>,
-) -> Result<Option<String>, Error> {
+) -> Result<Option<TransferResult>, Error> {
     let mut eof = false;
     while let Some(message) = reader.next().await {
         match message.map_err(|_| peer.error("stream read failed"))? {
@@ -687,7 +700,7 @@ mod tests {
             .await;
             status(
                 &mut destination_server,
-                json!({"result": {"path": "/worktrees/import"}}),
+                json!({"result": {"path": "/worktrees/import", "workspaceId":"import-id"}}),
             )
             .await;
             assert_closed(&mut destination_server).await;
@@ -728,7 +741,7 @@ mod tests {
             binary(&mut destination_server, vec![]).await;
             status(
                 &mut destination_server,
-                json!({"result": {"path": "/worktrees/import"}}),
+                json!({"result": {"path": "/worktrees/import", "workspaceId":"import-id"}}),
             )
             .await;
         };
@@ -746,6 +759,19 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(result.unwrap().workspace_path, "/worktrees/import");
+    }
+
+    #[test]
+    fn identifies_stale_destination_receipts_and_requires_workspace_identity() {
+        let status = json!({"error":"the imported workspace was removed or replaced. Refresh projects before retrying"}).to_string();
+        let error = Peer::Destination.status(&status, ["", ""]).err().unwrap();
+        assert_eq!(error.to_jsonrpc_value()["data"]["reason"], "staleImport");
+        assert!(Peer::Destination
+            .status(
+                &json!({"result":{"path":"/worktrees/new"}}).to_string(),
+                ["", ""]
+            )
+            .is_err());
     }
 
     #[tokio::test]

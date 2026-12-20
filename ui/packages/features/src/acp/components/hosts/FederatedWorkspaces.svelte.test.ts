@@ -65,7 +65,7 @@ it("waits for a superseding catalog refresh before opening a successful push", a
     .mockImplementationOnce(() => new Promise((resolve) => (finishFirst = resolve)))
     .mockImplementationOnce(() => new Promise((resolve) => (finishLatest = resolve)));
   const acknowledge = vi.fn();
-  api.transfer.mockResolvedValue({ workspacePath: "/imported", acknowledge });
+  api.transfer.mockResolvedValue({ workspacePath: "/imported", workspaceId: "new", acknowledge });
   const pushing = model.startWorkspacePush("draft", "~/code/work");
   await waitFor(() => expect(api.list).toHaveBeenCalledOnce());
   const refreshing = model.refreshCatalog(first.id, { force: true });
@@ -100,7 +100,7 @@ it("keeps the import receipt while a failed refresh leaves the draft on the sour
   const workspace = model.projects[0]!.workspaces[0]!;
   model.draftTargets.set("draft", { hostId: first.id, workspace });
   const acknowledge = vi.fn();
-  api.transfer.mockResolvedValue({ workspacePath: "/imported", acknowledge });
+  api.transfer.mockResolvedValue({ workspacePath: "/imported", workspaceId: "new", acknowledge });
   api.list.mockRejectedValueOnce(new Error("Disconnected"));
   await model.startWorkspacePush("draft", "~/code/work");
   expect(model.workspacePushes.get("draft")?.error).toBeTruthy();
@@ -235,7 +235,7 @@ it("keeps a failed verification retryable and verifies before transfer and open"
   };
   api.verifyAgent.mockRejectedValueOnce(failure);
   const finishVerification = deferVerification();
-  api.transfer.mockResolvedValue({ workspacePath: "/imported" });
+  api.transfer.mockResolvedValue({ workspacePath: "/imported", workspaceId: "new" });
   const send = () => model.submitDraft("draft", prompt, submitLocal);
 
   await expect(send()).rejects.toEqual(failure);

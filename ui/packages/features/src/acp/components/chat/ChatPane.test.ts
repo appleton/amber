@@ -739,7 +739,7 @@ describe("AcpChatPane", () => {
   it("previews and changes the checkout before starting a transfer", async () => {
     const { props, api, federation } = federatedChatFixture();
     api.listAgents.mockResolvedValue({ agents: [{ id: "codex", name: "Codex" }] });
-    api.transfer.mockResolvedValue({ workspacePath: "/worktrees/new" });
+    api.transfer.mockResolvedValue({ workspacePath: "/worktrees/new", workspaceId: "new" });
     const workspace = federation.projects[0].workspaces[0];
     const draftId = federation.unboundDraftId;
     federation.draftTargets.set(draftId, { hostId: workspace.host.id, workspace });
