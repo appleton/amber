@@ -1668,7 +1668,11 @@
       "[data-desktop-tab-content-surface][data-desktop-tab-content-pane-id]",
     );
     if (event.target.closest("[inert], .desktop-tab-content-pool")) return;
-    const header = event.target.closest<HTMLElement>("[data-splits-tab-list]");
+    // Pointer focus precedes selection. An inactive tab must not briefly
+    // activate the previously selected conversation in its split.
+    const header = event.target
+      .closest('[role="tab"][aria-selected="true"]')
+      ?.closest<HTMLElement>("[data-splits-tab-list]");
     const surface =
       contentElement?.dataset.desktopTabContentSurface ??
       header?.closest<HTMLElement>("[data-desktop-surface]")?.dataset.desktopSurface;
