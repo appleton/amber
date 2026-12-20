@@ -200,7 +200,7 @@ export class DesktopSplitsCache {
     this.entriesByController.set(entry.mainController, entry);
     this.entriesByController.set(entry.rightSidebarController, entry);
     this.entriesByController.set(entry.bottomPanelController, entry);
-    this.evictOverflow(entry);
+    void this.evictOverflow(entry);
     return entry;
   }
 
@@ -229,7 +229,7 @@ export class DesktopSplitsCache {
     entry.cacheKey = stableToKey;
     this.entries.set(stableToKey, entry);
     this.touch(stableToKey, entry);
-    this.evictOverflow(entry);
+    void this.evictOverflow(entry);
     return entry;
   }
 
@@ -240,26 +240,34 @@ export class DesktopSplitsCache {
   }
 
   private touch(key: string, entry: DesktopSplitsEntry): void {
+    this.evictionGeneration++;
     this.entries.delete(key);
     this.entries.set(key, entry);
   }
 
-  private evictOverflow(active: DesktopSplitsEntry): void {
-    while (this.entries.size > this.maxEntries) {
-      const oldest = [...this.entries].find(
-        ([, entry]) =>
-          entry !== active &&
-          // A live buffer can be ahead of its local mirror after unmount.
-          ![...(entry.fileEdits?.values() ?? [])].some(
-            (edit) =>
-              edit.draft ||
-              edit.pendingSave ||
-              edit.pendingBackend ||
-              (edit.neovimID && !edit.inactiveBufferClean),
-          ),
-      );
-      if (!oldest) return;
-      const [key, entry] = oldest;
+  private evictionGeneration = 0;
+
+  private async evictOverflow(active: DesktopSplitsEntry): Promise<void> {
+    const generation = ++this.evictionGeneration;
+    if (this.entries.size <= this.maxEntries) return;
+    for (const [key, entry] of [...this.entries]) {
+      if (this.entries.size <= this.maxEntries) return;
+      if (entry === active) continue;
+      const edits = [...(entry.fileEdits?.values() ?? [])];
+      if (edits.some((edit) => edit.draft || edit.pendingSave || edit.pendingBackend)) continue;
+      const live = edits.filter((edit) => edit.neovimID);
+      if (live.length) {
+        const clean = await Promise.all(
+          live.map(async (edit) => edit.checkInactiveBuffer?.().catch(() => false)),
+        );
+        // A newer workspace selection supersedes this check.
+        if (generation !== this.evictionGeneration || entry.disposed) return;
+        if (
+          !clean.every(Boolean) ||
+          edits.some((edit) => edit.draft || edit.pendingSave || edit.pendingBackend)
+        )
+          continue;
+      }
       this.evict(key, entry, "lru");
     }
   }

@@ -96,20 +96,24 @@ describe("DesktopSplitsCache", () => {
     ]);
   });
 
-  it("keeps an unmirrored live editor when the workspace cache fills", () => {
+  it("checks the live buffer before evicting an inactive workspace", async () => {
     const cache = new DesktopSplitsCache({ maxEntries: 1 });
     const active = cache.getOrCreate("first", createEntry);
     const closeBackend = vi.fn();
+    const checkInactiveBuffer = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
     active.fileEdits = new Map([
-      [active.mainController.allTabIds[0]!, { neovimID: "live", closeBackend }],
+      [
+        active.mainController.allTabIds[0]!,
+        { neovimID: "live", closeBackend, checkInactiveBuffer },
+      ],
     ]);
     cache.getOrCreate("second", createEntry);
-    cache.getOrCreate("third", createEntry);
-    expect(cache.keys()).toEqual(["first", "third"]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(cache.keys()).toEqual(["first", "second"]);
     expect(closeBackend).not.toHaveBeenCalled();
-    for (const edit of active.fileEdits.values()) edit.inactiveBufferClean = true;
-    cache.getOrCreate("fourth", createEntry);
-    expect(cache.keys()).toEqual(["fourth"]);
+    cache.getOrCreate("third", createEntry);
+    await vi.waitFor(() => expect(cache.keys()).toEqual(["third"]));
+    expect(checkInactiveBuffer).toHaveBeenCalledTimes(2);
     expect(closeBackend).toHaveBeenCalledOnce();
   });
 

@@ -15,7 +15,7 @@ export interface DesktopFileEditSession {
   confirmClose?: () => Promise<boolean>;
   pendingInput?: Promise<void>;
   neovimID?: string;
-  inactiveBufferClean?: boolean;
+  checkInactiveBuffer?: () => Promise<boolean>;
   tabNeovim?: boolean;
   neovimOriginal?: string;
   pendingBackend?: Promise<void>;

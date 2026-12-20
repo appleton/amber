@@ -1671,7 +1671,11 @@
     // Pointer focus precedes selection. An inactive tab must not briefly
     // activate the previously selected conversation in its split.
     const header = event.target
-      .closest('[role="tab"][aria-selected="true"]')
+      .closest(
+        event.target.matches(":focus-visible")
+          ? '[role="tab"]'
+          : '[role="tab"][aria-selected="true"]',
+      )
       ?.closest<HTMLElement>("[data-splits-tab-list]");
     const surface =
       contentElement?.dataset.desktopTabContentSurface ??
