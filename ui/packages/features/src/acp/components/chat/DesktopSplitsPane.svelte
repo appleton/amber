@@ -1688,7 +1688,19 @@
     const reachedContent = event.target !== contentElement;
     if (reachedContent && tabId) {
       currentEntry.lastFocusedTab = tabId;
-      if (kind === "chat") currentEntry.lastChatTab = tabId;
+      if (kind === "chat") {
+        currentEntry.lastChatTab = tabId;
+        const descriptor = currentEntry.descriptors[tabId];
+        // Keyboard navigation bypasses the pointer handler. Update the chat
+        // here even when we suppress the controller's redundant focus request.
+        if (
+          descriptor?.kind === "chat" &&
+          descriptor.conversationId &&
+          descriptor.conversationId !== activeConversationId
+        ) {
+          onActiveConversationIdChange?.(descriptor.conversationId);
+        }
+      }
     }
 
     // DOM focus is authoritative. Programmatic focus (notably focusPrompt)
@@ -2597,73 +2609,24 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Cross-surface tab move (descriptor-based recreate)
-  // ---------------------------------------------------------------------------
-
-  /**
-   * Moves a tab from its current surface/controller to a different surface by
-   * capturing its descriptor, closing it from the source, and recreating it in
-   * the target controller.  Returns true on success.
-   *
-   * We use the descriptor-based path (rather than `moveTabFromController`)
-   * because each surface has its own SplitsView whose content pool is keyed
-   * by tab id.  Moving the Tab object across controllers would orphan the
-   * live Svelte component in the source pool without mounting a new one in the
-   * target pool.
-   */
+  // All surfaces share the keyed content pool. Transfer the tab intact, as
+  // drag and drop does, to retain the live composer, chips and pending reads.
   function moveTabToSurface(
     targetEntry: DesktopSplitsEntry,
     tabId: TabID,
     sourcePaneId: PaneID,
     targetSurface: DesktopSplitSurface,
   ): boolean {
-    const sourceCtrl = controllerForPaneId(targetEntry, sourcePaneId);
-    if (!sourceCtrl) return false;
-
-    const tab = sourceCtrl.tab(tabId);
-    if (!tab) return false;
-
-    const snapshot = closedTabSnapshot(targetEntry, sourceCtrl, tab, sourcePaneId);
-    if (!snapshot) return false;
-
+    const source = controllerForPaneId(targetEntry, sourcePaneId);
+    const target = controllerForSurface(targetEntry, targetSurface);
+    const pane = target.focusedPaneId ?? target.allPaneIds[0];
     const edit = targetEntry.fileEdits?.get(tabId);
-    if (edit && (edit.pendingSave || pendingFileCloses.has(edit))) return false;
-
-    // Keep a file's draft in the source tab until its destination exists.
-    const preserveEdit = edit?.draft || edit?.neovimID;
-    if (!preserveEdit && !sourceCtrl.closeTab(tabId, sourcePaneId, "cleanup")) return false;
-
-    // Make the target surface visible
-    if (targetSurface === "rightSidebar") {
-      setRightSidebarVisible(true);
-    } else if (targetSurface === "bottomPanel") {
-      setBottomPanelVisible(true);
-    }
-
-    const targetCtrl = controllerForSurface(targetEntry, targetSurface);
-    const tabOptions = {
-      title: snapshot.tab.title,
-      icon: snapshot.tab.icon,
-      isDirty: snapshot.tab.isDirty,
-      isClosable: snapshot.tab.isClosable,
-    };
-
-    const newTabId = createTabFromDescriptor(targetEntry, snapshot, tabOptions, (opts) =>
-      targetCtrl.createTab(opts),
-    );
-
-    if (newTabId) {
-      if (edit && preserveEdit) {
-        targetEntry.fileEdits?.set(newTabId, edit);
-        targetEntry.fileEdits?.delete(tabId);
-        targetCtrl.updateTab(newTabId, { isDirty: Boolean(edit.draft) });
-        closeApprovedFileTab(sourceCtrl, tabId, "cleanup");
-      }
-      targetCtrl.selectTab(newTabId);
-      return true;
-    }
-
-    return false;
+    if (!source || !pane || (edit && (edit.pendingSave || pendingFileCloses.has(edit))))
+      return false;
+    if (!target.moveTabFromController(source, tabId, sourcePaneId, pane)) return false;
+    if (targetSurface === "rightSidebar") setRightSidebarVisible(true);
+    if (targetSurface === "bottomPanel") setBottomPanelVisible(true);
+    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -3280,9 +3243,7 @@
 
   /**
    * Sets the appropriate pending* variable, calls createTab, then calls the
-   * per-kind descriptor setter.  Parameterising the create call lets both
-   * moveTabToSurface (direct createTab) and reopenLastClosedDesktopTab
-   * (createRestoredDesktopTab) share this dispatch.
+   * per-kind descriptor setter when reopening a closed tab.
    *
    * The pending* variables are read synchronously by didCreateTab during the
    * createTab call, so they must be set before and cleared after.

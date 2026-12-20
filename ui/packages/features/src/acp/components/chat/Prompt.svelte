@@ -732,7 +732,7 @@
 </script>
 
 <Prompt.Root
-  onInterrupt={isTurnActive ? onInterrupt : undefined}
+  onInterrupt={shortcutsActive && isTurnActive ? onInterrupt : undefined}
   value={previewingSubmission ? "" : draftPrompt}
   suggestion={remoteAgent || isTurnActive || resolvedDisabled || mediaSummary
     ? null
@@ -830,6 +830,7 @@
       />
       <Prompt.Form.Field.Root>
         <Prompt.Form.Field.Editor.Root
+          {shortcutsActive}
           id={desktopFilePromptChipTarget ? "prompt-editor" : undefined}
         >
           <Prompt.Form.Field.Editor.Suggestion />

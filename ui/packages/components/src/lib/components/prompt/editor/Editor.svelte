@@ -35,12 +35,13 @@
 
   interface Props {
     id?: string;
+    shortcutsActive?: boolean;
     plugins?: Plugin[];
     promptHistory?: string[];
     children?: Snippet;
   }
 
-  let { id, plugins, promptHistory, children }: Props = $props();
+  let { id, plugins, promptHistory, children, shortcutsActive = true }: Props = $props();
 
   const {
     editor,
@@ -212,7 +213,7 @@
   };
 
   const keydown: KeyboardEventHandler<Window> = (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!shortcutsActive || e.ctrlKey || e.metaKey || e.altKey) return;
 
     // Keystrokes inside a modal overlay (e.g. the conversation search) belong
     // to that overlay: Escape there must not interrupt the running turn.

@@ -8,6 +8,12 @@ import type { SessionEvent } from "../../types";
 import { DesktopSplitsCache } from "./desktopSplitsCache";
 import Harness from "./DesktopSplitsPane.test.svelte";
 
+const menu = vi.hoisted(() => vi.fn());
+vi.mock("./desktopContextMenu", async (original) => ({
+  ...(await original<typeof import("./desktopContextMenu")>()),
+  showDesktopContextMenu: menu,
+}));
+
 vi.mock("./ChatPane.svelte", async () => ({
   default: (await import("./DesktopSplitsPane.chat.mock.svelte")).default,
 }));
@@ -133,6 +139,52 @@ describe("DesktopSplitsPane subagent tabs", () => {
     );
     expect(controller.allTabIds).toHaveLength(2);
     expect(onNewWorkspaceDraft).not.toHaveBeenCalled();
+  });
+
+  it("moves the live composer through the tab menu without remounting it", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const view = render(Harness, { props: { events: [], splitsCache } });
+    const entry = splitsCache.get("conversation-test")!;
+    await view.rerender({ activeConversationId: "second" });
+    const id = entry.mainController.allTabIds[1]!;
+    const content = () =>
+      view.container.querySelector(
+        '[data-desktop-tab-content-tab-id="' + id + '"] [data-testid="chat-mark-read"]',
+      );
+    await waitFor(() => expect(content()).not.toBeNull());
+    const original = content();
+    menu.mockResolvedValueOnce("move-to-panel");
+    await fireEvent.contextMenu(view.container.querySelector('[data-splits-tab-id="' + id + '"]')!);
+    await waitFor(() => expect(entry.bottomPanelController.allTabIds).toContain(id));
+    expect(content()).toBe(original);
+  });
+
+  it("activates the conversation when keyboard focus enters a different split", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const onActiveConversationIdChange = vi.fn();
+    const view = render(Harness, {
+      props: { events: [], splitsCache, onActiveConversationIdChange },
+    });
+    const controller = splitsCache.get("conversation-test")!.mainController;
+    const main = controller.allPaneIds[0]!;
+    await view.rerender({ activeConversationId: "second" });
+    const second = controller.allTabIds[1]!;
+    const split = controller.splitPane({ orientation: "horizontal", withTab: false })!;
+    controller.moveTab(second, main, split);
+    await view.rerender({ activeConversationId: "conversation-test" });
+    controller.focusPane(main);
+    const chat = await waitFor(() => {
+      const target = view.container.querySelector<HTMLElement>(
+        `[data-desktop-tab-content-tab-id="${second}"] [data-testid="chat-mark-read"]`,
+      );
+      expect(target).toBeTruthy();
+      return target!;
+    });
+    onActiveConversationIdChange.mockClear();
+    chat.tabIndex = 0;
+    chat.focus();
+    expect(controller.focusedPaneId).toBe(split);
+    expect(onActiveConversationIdChange).toHaveBeenCalledWith("second");
   });
 
   it("keeps the chat as a prompt target while a file split owns keyboard focus", async () => {
