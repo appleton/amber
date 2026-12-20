@@ -4888,6 +4888,18 @@
     flex: 1 1 0;
   }
 
+  /* Let the sidebar scrollbar receive drags through the transparent shadow
+     gutter. The split stage starts at the visible panel edge. */
+  .desktop-splits-panel:not(.desktop-splits-panel--no-border) {
+    pointer-events: none;
+  }
+
+  .desktop-splits-frame :global(.splits-stage),
+  .desktop-main-panel-top-drag-region,
+  .desktop-bottom-panel-surface--visible .desktop-bottom-panel-resize-handle {
+    pointer-events: auto;
+  }
+
   .desktop-splits-panel--no-border {
     padding-left: var(--desktop-splits-panel-inset);
   }
@@ -5055,7 +5067,6 @@
   .desktop-bottom-panel-surface--visible {
     height: var(--desktop-bottom-panel-height);
     margin-top: var(--desktop-bottom-panel-surface-gap);
-    pointer-events: auto;
   }
 
   .desktop-bottom-panel-surface--resizing {

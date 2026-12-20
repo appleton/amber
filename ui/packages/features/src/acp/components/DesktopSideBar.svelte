@@ -3535,9 +3535,6 @@
   }
 
   .desktop-sidebar-scroll {
-    /* End the native scrollbar at the sidebar edge. The adjacent panel's
-       transparent shadow gutter also receives pointer events. */
-    padding-right: var(--sidebar-row-end-padding);
     scrollbar-width: thin;
 
     --sidebar-section-height: 1.5rem;
@@ -3558,15 +3555,40 @@
     mask-mode: alpha;
   }
 
-  /* Paint the entire pinned stack through both gutters. Keep the scroller
-     itself narrower so its native scrollbar stays clear of the resize handle. */
+  /* Paint the entire pinned stack through both gutters. */
   .desktop-sidebar-scroll-frame {
-    --sidebar-row-end-padding: 4px;
     --desktop-sidebar-overflow-fade-height: 20px;
     --sidebar-header-fade: linear-gradient(to bottom, var(--psx-panel), transparent);
     position: relative;
     margin-inline: calc(-1 * var(--sidebar-leading-inset)) calc(-1 * var(--sidebar-trailing-inset));
     padding-inline: var(--sidebar-leading-inset) var(--sidebar-trailing-inset);
+  }
+
+  /* Reserve the track even in short lists so rows stay aligned as they grow.
+     The two equal insets center the thumb between the row and panel edges. */
+  @supports selector(::-webkit-scrollbar) {
+    .desktop-sidebar-scroll-frame {
+      padding-inline-end: var(--sidebar-scrollbar-inset);
+    }
+
+    .desktop-sidebar-scroll {
+      padding-right: var(--sidebar-scrollbar-inset);
+      overflow-y: scroll;
+      scrollbar-width: auto;
+    }
+
+    .desktop-sidebar-scroll::-webkit-scrollbar {
+      width: var(--sidebar-scrollbar-width);
+    }
+
+    .desktop-sidebar-scroll:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--psx-foreground-primary) 28%, transparent);
+      border-radius: 9999px;
+    }
+
+    .desktop-sidebar-scroll::-webkit-scrollbar-thumb:hover {
+      background: color-mix(in srgb, var(--psx-foreground-primary) 48%, transparent);
+    }
   }
 
   .desktop-sidebar-scroll-frame[data-pinned="true"] {
@@ -3576,8 +3598,7 @@
       var(--sidebar-header-fade) left 0 top var(--sidebar-pinned-height) /
         var(--sidebar-leading-inset) var(--desktop-sidebar-overflow-fade-height) no-repeat,
       var(--sidebar-header-fade) right 0 top var(--sidebar-pinned-height) /
-        calc(var(--sidebar-trailing-inset) + var(--sidebar-row-end-padding))
-        var(--desktop-sidebar-overflow-fade-height) no-repeat;
+        var(--sidebar-trailing-inset) var(--desktop-sidebar-overflow-fade-height) no-repeat;
   }
 
   .desktop-sidebar-scroll-frame::before,

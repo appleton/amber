@@ -137,6 +137,13 @@
     min-height: 0;
     align-self: stretch;
     flex: 1 1 0;
+    /* The sidebar scroll track sits under the transparent shadow gutter. */
+    pointer-events: none;
+  }
+
+  .desktop-settings-top-drag-region,
+  .desktop-settings-frame > :global(*) {
+    pointer-events: auto;
   }
 
   .desktop-settings-top-drag-region {

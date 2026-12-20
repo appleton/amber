@@ -140,7 +140,7 @@
     data-tauri-drag-region="false"
     class={[
       "desktop-sidebar-resize-handle outline-hidden focus-visible:outline-psx-focus absolute inset-y-0 z-40 w-2 cursor-col-resize border-0 bg-transparent p-0 focus-visible:outline-2",
-      "before:absolute before:left-1/2 before:-translate-x-1/2 before:rounded-full before:bg-transparent before:transition-colors",
+      "before:absolute before:-translate-x-1/2 before:rounded-full before:bg-transparent before:transition-colors",
       resizing ? "before:bg-psx-focus" : "",
     ]}
     onmousedown={(event) => onResizeStart?.(event)}
@@ -240,6 +240,10 @@
       calc(var(--desktop-main-panel-inset, 8px) - 0.375rem)
     );
     --sidebar-trailing-inset: var(--desktop-main-panel-sidebar-gap, 8px);
+    --sidebar-scrollbar-width: 4px;
+    --sidebar-scrollbar-inset: calc(
+      (var(--sidebar-trailing-inset) - var(--sidebar-scrollbar-width)) / 2
+    );
     width: 0;
     margin: 0 0
       var(
@@ -372,8 +376,8 @@
   }
 
   .desktop-sidebar-resize-handle {
-    /* Keep the whole resize target in the gap beside the native scrollbar. */
-    right: calc(-0.5 * var(--sidebar-trailing-inset) - 0.25rem);
+    /* The resize target starts where the scrollbar ends. */
+    left: calc(100% + var(--sidebar-trailing-inset) - var(--sidebar-scrollbar-inset));
     opacity: 0;
     pointer-events: none;
   }
@@ -384,6 +388,7 @@
   }
 
   .desktop-sidebar-resize-handle::before {
+    left: var(--sidebar-scrollbar-inset);
     width: 1px;
     inset-block: 8px;
     mask-image: linear-gradient(
