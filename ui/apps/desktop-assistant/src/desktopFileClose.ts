@@ -66,13 +66,17 @@ export async function checkEditorForClose(
       Promise.resolve(pending).then(() => watch({ id, revision: 0, textVersion: 0 })),
     );
     if (id !== session.neovimID || pending !== session.pendingInput) return false;
-    if (state && !(state.exited && state.error)) return state;
+    // The user may cancel quit, then lose the host before this tab remounts.
     if (state?.modified && state.contents !== undefined) {
       session.draft = {
         original: session.draft?.original ?? session.neovimOriginal ?? "",
         contents: state.contents,
       };
+    } else if (state && !state.modified && !state.error) {
+      delete session.draft;
+      if (state.contents !== undefined) session.neovimOriginal = state.contents;
     }
+    if (state && !(state.exited && state.error)) return state;
   } catch {
     // Offline or no longer attached to this editor.
   }
@@ -108,6 +112,7 @@ export async function confirmInactiveDesktopFileClose(
     if (id) {
       const state = await checkEditorForClose(path, session, camberEditorWatch);
       if (typeof state === "boolean") return state;
+      setDirty(!!session.draft);
       if (!state.modified || state.exited) return true;
     } else if (!draft) {
       return true;

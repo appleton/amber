@@ -655,9 +655,21 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       event.preventDefault();
       void requestWindowClose();
     });
+    let releaseOnExit: (() => Promise<void>) | undefined;
+    await shellWindow.listen<number>("camber:release-app-editors", async ({ payload: request }) => {
+      try {
+        await releaseOnExit?.();
+      } finally {
+        await invoke("respond_to_desktop_exit", { request, allow: true });
+      }
+    });
     await shellWindow.listen<number>("camber:confirm-app-exit", async ({ payload: request }) => {
+      releaseOnExit = undefined;
       const allow = await confirmFileEdits()
-        .then(({ allow }) => allow)
+        .then(({ allow, releaseEditors }) => {
+          if (allow) releaseOnExit = releaseEditors;
+          return allow;
+        })
         .catch((error) => {
           console.error("Unable to confirm editor changes before exiting", error);
           return false;

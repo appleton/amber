@@ -96,6 +96,19 @@ describe("DesktopSplitsCache", () => {
     ]);
   });
 
+  it("keeps an unmirrored live editor when the workspace cache fills", () => {
+    const cache = new DesktopSplitsCache({ maxEntries: 1 });
+    const active = cache.getOrCreate("first", createEntry);
+    const closeBackend = vi.fn();
+    active.fileEdits = new Map([
+      [active.mainController.allTabIds[0]!, { neovimID: "live", closeBackend }],
+    ]);
+    cache.getOrCreate("second", createEntry);
+    cache.getOrCreate("third", createEntry);
+    expect(cache.keys()).toEqual(["first", "third"]);
+    expect(closeBackend).not.toHaveBeenCalled();
+  });
+
   it("renames a draft entry without evicting it", () => {
     const evictEntry = vi.fn();
     const cache = new DesktopSplitsCache({ onEvictEntry: evictEntry });

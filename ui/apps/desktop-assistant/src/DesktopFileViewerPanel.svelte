@@ -463,6 +463,10 @@
     return session.pendingBackend;
   }
 
+  function missingNeovimSession(error: unknown) {
+    return getUnknownErrorMessage(error).includes("neovim editor session is no longer available");
+  }
+
   async function openNeovim(initial: boolean) {
     const version = loadVersion;
     if (attemptedNeovimVersion === version || neovim) return;
@@ -517,7 +521,14 @@
       if (version === loadVersion) {
         // A temporary disconnect must not destroy an unmirrored buffer or
         // allow another editor to overwrite it.
-        if (session.neovimID && initial) throw error;
+        if (session.neovimID && initial) {
+          if (!missingNeovimSession(error)) throw error;
+          // A restarted helper cannot reattach. Leave the restored text and
+          // draft in the plain editor without opening a new clean buffer.
+          delete session.neovimID;
+          delete session.closeBackend;
+          delete session.pendingInput;
+        }
         reportNeovimError(error);
       }
     } finally {
@@ -547,9 +558,7 @@
         if (state) applyNeovimState(state);
       } catch (error) {
         if (version !== loadVersion || editSession.neovimID !== id) return;
-        if (
-          getUnknownErrorMessage(error).includes("neovim editor session is no longer available")
-        ) {
+        if (missingNeovimSession(error)) {
           reportNeovimError(error);
           // Keep the last mirrored draft available if Neovim exits.
           stopNeovim();

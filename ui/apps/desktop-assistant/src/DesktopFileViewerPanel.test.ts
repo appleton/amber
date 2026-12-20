@@ -543,3 +543,34 @@ it("recovers a failed Neovim session’s final snapshot on close and remount", a
     await next.dispose();
   }
 });
+
+it("remounts the latest inactive draft after a cancelled quit and helper restart", async () => {
+  const view = mountViewer("notes.txt", true);
+  await editor();
+  await view.dispose();
+  view.api.camberEditorWatch.mockResolvedValueOnce({
+    state: {
+      revision: 2,
+      textVersion: 2,
+      contents: "latest edit",
+      modified: true,
+      mode: "i",
+      cursor: { line: 1, byte: 0 },
+    },
+  });
+  mocks.promptSaveFile.mockResolvedValueOnce("cancel");
+  expect(await view.editSession.confirmClose?.()).toBe(false);
+  expect(view.editSession.draft?.contents).toBe("latest edit");
+  mocks.fileCodeView.mockClear();
+  const next = mountViewer("notes.txt", true, view.editSession);
+  try {
+    next.api.camberEditorWatch.mockRejectedValueOnce(
+      new Error("neovim editor session is no longer available"),
+    );
+    expect(await editor()).toMatchObject({ content: "latest edit" });
+    expect(next.editSession.neovimID).toBeUndefined();
+    expect(next.api.camberEditorOpen).not.toHaveBeenCalled();
+  } finally {
+    await next.dispose();
+  }
+});

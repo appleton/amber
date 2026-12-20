@@ -249,7 +249,10 @@ export class DesktopSplitsCache {
       const oldest = [...this.entries].find(
         ([, entry]) =>
           entry !== active &&
-          ![...(entry.fileEdits?.values() ?? [])].some((edit) => edit.draft || edit.pendingSave),
+          // A live buffer can be ahead of its local mirror after unmount.
+          ![...(entry.fileEdits?.values() ?? [])].some(
+            (edit) => edit.draft || edit.pendingSave || edit.pendingBackend || edit.neovimID,
+          ),
       );
       if (!oldest) return;
       const [key, entry] = oldest;

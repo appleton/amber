@@ -24,10 +24,21 @@ pub struct AppExitState {
 /// Ask each editor window in turn so there is only one save prompt at a time.
 /// Keep the guard through install or restart so a second exit cannot interrupt it.
 pub async fn confirm(app: &AppHandle) -> Result<Option<MutexGuard<'_, ()>>, String> {
-    let state = app.state::<AppExitState>().inner();
     let Some(exit) = try_lock_lifecycle(app) else {
         return Ok(None);
     };
+    for window in editor_windows(app) {
+        match request_window(app, &window, CONFIRM_EXIT_EVENT, 300).await {
+            Some(true) => {}
+            Some(false) => return Ok(None),
+            None => return Err("An editor window did not respond to the save prompt.".into()),
+        }
+    }
+    Ok(Some(exit))
+}
+
+fn editor_windows(app: &AppHandle) -> Vec<Window> {
+    let state = app.state::<AppExitState>();
     let registered = state.windows.lock().unwrap().clone();
     let mut windows: Vec<_> = app
         .windows()
@@ -41,30 +52,33 @@ pub async fn confirm(app: &AppHandle) -> Result<Option<MutexGuard<'_, ()>>, Stri
         )
     });
 
-    for window in windows {
-        let request = state.next_request.fetch_add(1, Ordering::Relaxed);
-        let (reply, answer) = oneshot::channel();
-        *state.reply.lock().unwrap() = Some((window.label().to_string(), request, reply));
-        let emitted = window.emit_to(
-            tauri::EventTarget::webview_window(window.label()),
-            CONFIRM_EXIT_EVENT,
-            request,
-        );
-        let answer = match emitted {
-            Ok(()) => tokio::time::timeout(Duration::from_secs(300), answer)
-                .await
-                .ok()
-                .and_then(Result::ok),
-            Err(_) => None,
-        };
-        state.reply.lock().unwrap().take();
-        match answer {
-            Some(true) => {}
-            Some(false) => return Ok(None),
-            None => return Err("An editor window did not respond to the save prompt.".into()),
-        }
-    }
-    Ok(Some(exit))
+    windows
+}
+
+async fn request_window(
+    app: &AppHandle,
+    window: &Window,
+    event: &str,
+    timeout: u64,
+) -> Option<bool> {
+    let state = app.state::<AppExitState>();
+    let request = state.next_request.fetch_add(1, Ordering::Relaxed);
+    let (reply, answer) = oneshot::channel();
+    *state.reply.lock().unwrap() = Some((window.label().to_string(), request, reply));
+    let emitted = window.emit_to(
+        tauri::EventTarget::webview_window(window.label()),
+        event,
+        request,
+    );
+    let answer = match emitted {
+        Ok(()) => tokio::time::timeout(Duration::from_secs(timeout), answer)
+            .await
+            .ok()
+            .and_then(Result::ok),
+        Err(_) => None,
+    };
+    state.reply.lock().unwrap().take();
+    answer
 }
 
 #[tauri::command]
@@ -154,6 +168,11 @@ pub fn on_exit_requested(app: &AppHandle, code: Option<i32>, api: ExitRequestApi
 }
 
 async fn finish_shutdown(app: &AppHandle) {
+    // No editor may be released until every window has approved exit and
+    // any update has succeeded. Keep the transport alive through cleanup.
+    for window in editor_windows(app) {
+        request_window(app, &window, "camber:release-app-editors", 5).await;
+    }
     app.state::<crate::remote::State>().shutdown();
     app.state::<crate::control::ControlState>().shutdown();
     app.state::<crate::helper::HelperState>().shutdown().await;
