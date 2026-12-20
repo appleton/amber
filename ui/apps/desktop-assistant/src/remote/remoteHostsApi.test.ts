@@ -133,7 +133,7 @@ describe("host project transfers", () => {
   ])("asks the native host to fetch from %s onto %s", async (sourceHostId, destinationHostId) => {
     const expectedCommit = "b".repeat(40);
     const destinationProjectId = "linked-clone";
-    const result = { workspacePath: "/worktrees/imported" };
+    const result = { workspacePath: "/worktrees/imported", workspaceId: "imported-id" };
     const onProgress = vi.fn();
     vi.mocked(invoke)
       .mockResolvedValueOnce({ projects: [checkout] })
@@ -143,19 +143,18 @@ describe("host project transfers", () => {
         channel.onmessage({ stage: "transfer", output: "Counting objects: 42" });
         return result;
       });
-    await expect(
-      workspaces.transfer(
-        {
-          sourceHostId,
-          destinationHostId,
-          destinationProjectId,
-          sourcePath: checkout.path,
-          expectedCommit,
-          requestId,
-        },
-        onProgress,
-      ),
-    ).resolves.toEqual(result);
+    const imported = await workspaces.transfer(
+      {
+        sourceHostId,
+        destinationHostId,
+        destinationProjectId,
+        sourcePath: checkout.path,
+        expectedCommit,
+        requestId,
+      },
+      onProgress,
+    );
+    expect(imported).toMatchObject(result);
     expect(onProgress).toHaveBeenCalledTimes(2);
     const { onProgress: channel } = vi.mocked(invoke).mock.calls[1][1] as {
       onProgress: Channel<unknown>;
@@ -179,6 +178,13 @@ describe("host project transfers", () => {
         },
       ],
     ]);
+    vi.mocked(invoke).mockResolvedValueOnce({ valid: false });
+    await expect(imported.verify()).resolves.toBe(false);
+    expect(invoke).toHaveBeenLastCalledWith("project_host_call", {
+      hostId: destinationHostId,
+      method: "camber/acpNav/verifyWorkspaceImport",
+      params: { ...result, requestId },
+    });
   });
 
   it("returns immediately on cancellation while waiting for the source host", async () => {

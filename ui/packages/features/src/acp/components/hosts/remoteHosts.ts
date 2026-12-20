@@ -157,7 +157,12 @@ export interface RemoteWorkspacesApi {
     input: RemoteWorkspaceTransfer,
     onProgress?: (event: WorkspaceProgressEvent) => void,
     signal?: AbortSignal,
-  ): Promise<{ workspacePath: string; workspaceId: string; acknowledge?: () => void }>;
+  ): Promise<{
+    workspacePath: string;
+    workspaceId: string;
+    verify: () => Promise<boolean>;
+    acknowledge?: () => void;
+  }>;
   open(hostId: string, target: RemoteWorkspaceTarget): Promise<void>;
 }
 

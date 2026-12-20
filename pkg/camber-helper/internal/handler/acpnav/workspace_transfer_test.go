@@ -333,7 +333,23 @@ func TestWorkspaceImportSetupConcurrentRetry(t *testing.T) {
 	assert.Equal(t, project, replay)
 	assert.Equal(t, inProgress, replay)
 	assertSetupRanOnce(t)
+	verification := methods.ACPNavVerifyWorkspaceImportParams{RequestID: params.RequestID, WorkspaceID: project.WorkspaceID, WorkspacePath: project.Path}
+	valid, err := peer.verifyWorkspaceImport(ctx, verification)
+	require.NoError(t, err)
+	require.True(t, valid)
 	require.NoError(t, os.Rename(project.Path, project.Path+".original"))
+	_, err = peer.ImportWorkspace(ctx, params)
+	require.ErrorContains(t, err, "removed or replaced")
+	require.NoError(t, os.Rename(project.Path+".original", project.Path))
+	git(destination.Path, "worktree", "move", project.Path, project.Path+".other")
+	git(destination.Path, "worktree", "add", "--detach", project.Path, params.Commit)
+	valid, err = peer.verifyWorkspaceImport(ctx, verification)
+	require.NoError(t, err)
+	assert.False(t, valid)
+	_, err = peer.ImportWorkspace(ctx, params)
+	require.ErrorContains(t, err, "removed or replaced")
+	git(destination.Path, "worktree", "remove", project.Path)
+
 	git(root, "init", project.Path)
 	replaced, err := peer.ImportWorkspace(ctx, params)
 	require.ErrorContains(t, err, "removed or replaced")
@@ -407,6 +423,9 @@ func TestWorkspaceImportSetupFailureAndInterruption(t *testing.T) {
 			assert.Equal(t, project.WorkspaceID, projectByPath(t, reopened, path).WorkspaceID)
 			assert.FileExists(t, filepath.Join(path, "installed"))
 			assertSetupRanOnce(t)
+			require.NoError(t, os.Rename(path, path+".removed"))
+			_, err = reopened.ImportWorkspace(ctx, params)
+			require.ErrorContains(t, err, "removed or replaced")
 		})
 	}
 }

@@ -472,6 +472,7 @@ describe("New workspace host picker", () => {
     vi.mocked(model.api.transfer).mockResolvedValue({
       workspacePath: "/local/wt",
       workspaceId: "local-wt",
+      verify: async () => true,
     });
     await fireEvent.click(button);
     await fireEvent.click(screen.getByRole("menuitem", { name: "This Mac" }));

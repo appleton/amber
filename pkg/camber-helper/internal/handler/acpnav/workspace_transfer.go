@@ -517,6 +517,99 @@ func validCheckoutName(name string) bool {
 		!strings.ContainsAny(name, "/\\\x00\r\n") && len(name) <= 255
 }
 
+// Recheck a receipt when the desktop retries a failed first prompt. Listing
+// projects alone cannot detect a checkout replaced outside Amber.
+func (s *Store) verifyWorkspaceImport(ctx context.Context, p methods.ACPNavVerifyWorkspaceImportParams) (bool, error) {
+	if !canonicalUUID(p.RequestID) || !canonicalUUID(p.WorkspaceID) {
+		return false, errors.New("invalid import identity")
+	}
+	var saved, result string
+	err := s.db.QueryRowContext(ctx, "SELECT params, result FROM workspace_imports WHERE request_id=? AND result<>''", p.RequestID).Scan(&saved, &result)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var plan importPlan
+	var project methods.ACPNavProject
+	if err := json.Unmarshal([]byte(saved), &plan); err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal([]byte(result), &project); err != nil {
+		return false, err
+	}
+	if project.Path != p.WorkspacePath || project.WorkspaceID != p.WorkspaceID {
+		return false, nil
+	}
+	return s.matchesWorkspaceImport(ctx, p.RequestID, plan, project)
+}
+
+func (s *Store) matchesWorkspaceImport(ctx context.Context, requestID string, plan importPlan, project methods.ACPNavProject) (bool, error) {
+	root := plan.Root
+	if root == "" {
+		// Older receipts can refer to the main checkout itself.
+		root = project.Path
+		if project.ParentPath != nil {
+			root = *project.ParentPath
+		}
+	}
+	root = cleanPath(root)
+	var exists bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM projects w JOIN projects root ON root.path=COALESCE(w.parent_path,w.path)
+		WHERE w.path=? AND w.workspace_id=?
+		  AND root.path=? AND root.project_id=? AND root.is_worktree=0
+	)`, project.Path, project.WorkspaceID, root, plan.ProjectID).Scan(&exists)
+	if err != nil || !exists {
+		return false, err
+	}
+	// Missing files are definitive. Do not discard a receipt on transient
+	// filesystem errors, a failed Git command or a cancelled request.
+	for _, path := range []string{root, project.Path} {
+		info, err := os.Lstat(filepath.Join(path, ".git"))
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if path != root && !info.Mode().IsRegular() {
+			return false, nil
+		}
+	}
+	err = s.verifyTransferRepository(ctx, root, project.Path)
+	if errors.Is(err, errDifferentRepository) || errors.Is(err, errNotCheckoutRoot) {
+		return false, nil
+	}
+	if err != nil || root == project.Path {
+		return err == nil, err
+	}
+	return s.checkImportMarker(ctx, project.Path, requestID)
+}
+
+// Git's common directory is shared by every worktree. A marker inside the
+// private Git directory survives branch changes but not worktree replacement.
+func (s *Store) importMarker(ctx context.Context, path, requestID string) (string, error) {
+	dir, err := s.runGit(ctx, transferGitEnv(), "-C", path, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(strings.TrimSpace(string(dir)), "amber-import-"+requestID), nil
+}
+
+func (s *Store) checkImportMarker(ctx context.Context, path, requestID string) (bool, error) {
+	marker, err := s.importMarker(ctx, path, requestID)
+	if err != nil {
+		return false, err
+	}
+	info, err := os.Lstat(marker)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && info.Mode().IsRegular(), err
+}
+
 func (s *Store) importWorkspace(ctx context.Context, p methods.ACPNavImportWorkspaceParams, checkoutCap uint64, requireExisting bool, receive receiveWorkspaceCommit) (methods.ACPNavProject, error) {
 	var setupScript string
 	project, err := withTransferLock(ctx, s, func(ctx context.Context) (methods.ACPNavProject, error) {
@@ -543,38 +636,17 @@ WHERE imports.request_id = ?
 				if err := json.Unmarshal([]byte(result), &out); err != nil {
 					return methods.ACPNavProject{}, err
 				}
+				// Setup failures and interruptions preserve the workspace too.
+				// Check its identity before suggesting manual recovery.
+				valid, err := s.matchesWorkspaceImport(ctx, p.RequestID, plan, out)
+				if err != nil {
+					return methods.ACPNavProject{}, err
+				}
+				if !valid {
+					return methods.ACPNavProject{}, errors.New("the imported workspace was removed or replaced. Refresh projects before retrying")
+				}
 				switch setupState {
 				case "complete":
-					// An acknowledgement can be lost and retried long after deletion
-					// or reuse of the path. The saved path alone is not an identity.
-					// Older receipts predate the import plan and can identify
-					// the main checkout itself.
-					root := plan.Root
-					if root == "" {
-						root = out.Path
-						if out.ParentPath != nil {
-							root = *out.ParentPath
-						}
-					}
-					root = cleanPath(root)
-					var exists bool
-					err = s.db.QueryRowContext(ctx, `SELECT EXISTS(
-						SELECT 1 FROM projects w JOIN projects root ON root.path=COALESCE(w.parent_path,w.path)
-						WHERE w.path=? AND w.workspace_id=?
-						  AND root.path=? AND root.project_id=? AND root.is_worktree=0
-					)`, out.Path, out.WorkspaceID, root, plan.ProjectID).Scan(&exists)
-					if err != nil {
-						return methods.ACPNavProject{}, err
-					}
-					if exists {
-						err = s.verifyTransferRepository(ctx, root, out.Path)
-					}
-					if !exists || errors.Is(err, errDifferentRepository) || errors.Is(err, errNotCheckoutRoot) {
-						return methods.ACPNavProject{}, errors.New("the imported workspace was removed or replaced. Refresh projects before retrying")
-					}
-					if err != nil {
-						return methods.ACPNavProject{}, err
-					}
 					return out, nil
 				case "failed":
 					return out, pkgerrors.Errorf("destination setup failed. Inspect and finish setup manually in the preserved workspace at %s", out.Path)
@@ -709,7 +781,7 @@ WHERE imports.request_id = ?
 		name := plan.Name
 		path := filepath.Join(dir, name)
 		reportWorkspaceProgress(ctx, "create", fmt.Sprintf("Creating branch %s at %.12s\nChecking out %s\n", plan.Branch, p.Commit, path))
-		if err = s.transferWorktree(ctx, repo, path, plan.Branch, p.Commit, checkoutCap); err != nil {
+		if err = s.transferWorktree(ctx, repo, path, plan.Branch, p.Commit, p.RequestID, checkoutCap); err != nil {
 			return out, err
 		}
 
@@ -915,11 +987,21 @@ func (s *Store) receiveCommit(ctx context.Context, repo, file, commit string, ha
 	return nil
 }
 
-func (s *Store) transferWorktree(ctx context.Context, repo, path, branch, commit string, checkoutCap uint64) error {
+func (s *Store) transferWorktree(ctx context.Context, repo, path, branch, commit, requestID string, checkoutCap uint64) error {
 	env := transferGitEnv()
 	if _, err := os.Lstat(path); err == nil {
 		// Recovery after publishing the checkout but before committing its receipt.
-		return s.verifyTransferWorktree(ctx, repo, path, branch, commit)
+		if err := s.verifyTransferWorktree(ctx, repo, path, branch, commit); err != nil {
+			return err
+		}
+		valid, err := s.checkImportMarker(ctx, path, requestID)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return errors.New("the imported workspace was removed or replaced. Refresh projects before retrying")
+		}
+		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -952,6 +1034,17 @@ func (s *Store) transferWorktree(ctx context.Context, repo, path, branch, commit
 		}
 	}()
 	if err := s.populateTransferCheckout(ctx, tmp, checkoutCap); err != nil {
+		return err
+	}
+	marker, err := s.importMarker(ctx, tmp, requestID)
+	if err != nil {
+		return err
+	}
+	file, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
 		return err
 	}
 	if out, err := s.runGit(ctx, env, "-C", repo, "worktree", "move", tmp, path); err != nil {

@@ -122,7 +122,7 @@ export class FederatedWorkspaces {
         !project.workspaceId
       )
         throw new Error("The main checkout is unavailable.");
-      const { workspacePath, workspaceId, acknowledge } = await this.api.transfer(
+      const { workspacePath, workspaceId, acknowledge, verify } = await this.api.transfer(
         {
           sourceHostId: source.host.id,
           sourcePath: project.path,
@@ -155,7 +155,7 @@ export class FederatedWorkspaces {
       if (!workspace?.host.online) throw new Error("Could not open the imported workspace.");
       const selected = this.draftTargets.get(id);
       if (selected?.hostId === hostId && selected.workspace?.key === source.key) {
-        const next = { hostId, workspace };
+        const next = { hostId, workspace, verifyImport: verify };
         this.draftWorkspaceSelections.set(id, next);
         this.draftTargets.set(id, next);
         this.transferProgress.set(id, creation.completedProgress(workspacePath));

@@ -785,6 +785,14 @@ func (s *Server) DeleteConversation(ctx context.Context, req *methods.ACPNavDele
 	return s.store.List(ctx)
 }
 
+func (s *Server) VerifyWorkspaceImport(ctx context.Context, req *methods.ACPNavVerifyWorkspaceImportParams, _ *glsp.Context) (methods.ACPNavVerifyWorkspaceImportOutput, error) {
+	if s.store == nil {
+		return methods.ACPNavVerifyWorkspaceImportOutput{}, sql.ErrConnDone
+	}
+	valid, err := s.store.verifyWorkspaceImport(ctx, *req)
+	return methods.ACPNavVerifyWorkspaceImportOutput{Valid: valid}, err
+}
+
 func (s *Server) WorkspaceRevision(ctx context.Context, req *methods.ACPNavWorkspaceRevisionParams, gCtx *glsp.Context) (methods.ACPNavWorkspaceRevisionOutput, error) {
 	if s.store == nil {
 		return methods.ACPNavWorkspaceRevisionOutput{}, sql.ErrConnDone

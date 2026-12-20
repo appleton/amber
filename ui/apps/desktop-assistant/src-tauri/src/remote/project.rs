@@ -120,6 +120,7 @@ fn authorize(label: &str, method: &str) -> Result<(), Error> {
         | "camber/acpNav/renameProject"
         | "camber/acpNav/removeWorktree"
         | "camber/acpNav/list"
+        | "camber/acpNav/verifyWorkspaceImport"
         | "camber/acpNav/workspaceRevision"
         | "camber/acpNav/workspaceBundleBase"
         | "camber/acpNav/exportWorkspace"
@@ -575,6 +576,7 @@ mod tests {
             "list",
             "listAgents",
             "verifyAgent",
+            "verifyWorkspaceImport",
             "workspaceRevision",
             "renameProject",
             "removeWorktree",

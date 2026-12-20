@@ -424,6 +424,18 @@ func (p ACPNavDidChangeParams) MethodName() string {
 	return ACPNavDidChangeMethod
 }
 
+const ACPNavVerifyWorkspaceImportMethod = acpNavMethodPrefix + "verifyWorkspaceImport"
+
+type ACPNavVerifyWorkspaceImportParams struct {
+	RequestID     string `json:"requestId"`
+	WorkspaceID   string `json:"workspaceId"`
+	WorkspacePath string `json:"workspacePath"`
+}
+
+type ACPNavVerifyWorkspaceImportOutput struct {
+	Valid bool `json:"valid"`
+}
+
 const ACPNavWorkspaceRevisionMethod = acpNavMethodPrefix + "workspaceRevision"
 
 type ACPNavWorkspaceRevisionParams struct {

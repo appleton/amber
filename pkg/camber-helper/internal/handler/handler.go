@@ -490,6 +490,7 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 		Description: "releases a name previously reserved by prepareWorktree",
 	}, handler.acpNavHandler.ReleasePreparedWorktree)
 
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavVerifyWorkspaceImportMethod, Description: "checks that an imported checkout still belongs to the original transfer"}, handler.acpNavHandler.VerifyWorkspaceImport)
 	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavWorkspaceRevisionMethod, Description: "reads the branch and committed HEAD of a registered checkout"}, handler.acpNavHandler.WorkspaceRevision)
 	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavPrepareGitSourceMethod, Description: "prepares a main checkout to serve a pinned Git revision"}, handler.acpNavHandler.PrepareGitSource)
 	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavPrepareGitDestinationMethod, Description: "prepares a project to fetch a Git revision and create a worktree"}, handler.acpNavHandler.PrepareGitDestination)

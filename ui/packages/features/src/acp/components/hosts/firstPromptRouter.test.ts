@@ -35,7 +35,11 @@ function setup(sourceHost: string, destination: string, isWorktree = false) {
   ];
   const projects = groupFederatedProjects(sourceHost === "local" ? [checkout] : [], catalogs);
   const api = {
-    transfer: vi.fn().mockResolvedValue({ workspacePath: "/imported", workspaceId: "new" }),
+    transfer: vi.fn().mockResolvedValue({
+      workspacePath: "/imported",
+      workspaceId: "new",
+      verify: async () => true,
+    }),
     verifyAgent: vi.fn(),
     open: vi.fn(),
     list: vi.fn().mockResolvedValue({ projects: [{ path: "/imported", workspaceId: "new" }] }),
@@ -45,7 +49,7 @@ function setup(sourceHost: string, destination: string, isWorktree = false) {
   const route = createFirstPromptRouter("conversation:draft", progress);
   const target = { hostId: destination, workspace: projects[0].workspaces[0] };
   const send = () => route(target, prompt, { projects, catalogs, api }, local);
-  return { send, api, local, catalogs, progress };
+  return { send, api, local, catalogs, progress, route, projects, target };
 }
 
 describe("first submission routing", () => {
@@ -137,7 +141,7 @@ describe("first submission routing", () => {
 
     f.api.transfer.mockImplementationOnce(async () => {
       expect(f.api.verifyAgent).toHaveBeenCalledTimes(2);
-      return { workspacePath: "/imported", workspaceId: "new" };
+      return { workspacePath: "/imported", workspaceId: "new", verify: async () => true };
     });
     await f.send();
     expect(f.api.open).toHaveBeenCalledOnce();
@@ -185,7 +189,7 @@ describe("first submission routing", () => {
       expect(f.progress).toHaveBeenLastCalledWith(
         expect.objectContaining({ stage: "create", output: "Creating branch test" }),
       );
-      return { workspacePath: "/imported", workspaceId: "new" };
+      return { workspacePath: "/imported", workspaceId: "new", verify: async () => true };
     });
     const dispatch = to === "local" ? f.local : f.api.open;
     dispatch.mockImplementationOnce(() => {
@@ -253,4 +257,46 @@ it("never retries a prompt against a replacement at the imported path", async ()
   await expect(f.send()).rejects.toThrow("removed or replaced");
   expect(f.api.open).toHaveBeenCalledOnce();
   expect(acknowledge).toHaveBeenCalledOnce();
+});
+
+it("checks the actual imported checkout even if the catalog still has the same ID", async () => {
+  const f = setup("local", "remote");
+  const verify = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(false);
+  const acknowledge = vi.fn();
+  f.api.transfer.mockResolvedValueOnce({
+    workspacePath: "/imported",
+    workspaceId: "new",
+    verify,
+    acknowledge,
+  });
+  f.api.open.mockRejectedValueOnce(new Error("disconnected"));
+  await expect(f.send()).rejects.toThrow("disconnected");
+  await expect(f.send()).rejects.toThrow("offline");
+  expect(acknowledge).not.toHaveBeenCalled();
+  await expect(f.send()).rejects.toThrow("removed or replaced");
+  expect(f.api.open).toHaveBeenCalledTimes(1);
+  expect(f.api.transfer).toHaveBeenCalledTimes(1);
+  expect(acknowledge).toHaveBeenCalledOnce();
+});
+
+it("retires a stale linked transfer ID while preserving it for lost replies", async () => {
+  const f = setup("local", "remote");
+  f.catalogs[0].state!.projects = [{ ...project, path: "/linked", workspaceId: "other" }];
+  const projects = groupFederatedProjects([project], f.catalogs);
+  const send = () =>
+    f.route(
+      { ...f.target, destinationProjectId: project.projectId },
+      prompt,
+      { projects, catalogs: f.catalogs, api: f.api },
+      f.local,
+    );
+  f.api.transfer
+    .mockRejectedValueOnce(new Error("reply lost"))
+    .mockRejectedValueOnce({ data: { reason: "staleImport" } });
+  await expect(send()).rejects.toThrow("reply lost");
+  await expect(send()).rejects.toMatchObject({ data: { reason: "staleImport" } });
+  await send();
+  const ids = f.api.transfer.mock.calls.map(([input]) => input.requestId);
+  expect(ids[0]).toBe(ids[1]);
+  expect(ids[2]).not.toBe(ids[0]);
 });

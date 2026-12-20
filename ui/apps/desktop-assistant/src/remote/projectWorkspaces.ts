@@ -176,12 +176,26 @@ export const projectWorkspaces: WorkspaceApi = {
       );
       // A successful checkout can finish just before cancellation wins the race.
       if (!result) throw signal?.reason ?? new Error("Workspace transfer cancelled.");
-      if (!receipt) return result;
+      // Only the adapter knows the effective ID after recovering a stored receipt.
+      const verify = async () => {
+        const { valid } = await call<{ valid: boolean }>(
+          destinationHostId,
+          "verifyWorkspaceImport",
+          {
+            requestId,
+            workspaceId: result.workspaceId,
+            workspacePath: result.workspacePath,
+          },
+        );
+        return valid;
+      };
+      if (!receipt) return { ...result, verify };
       // A catalog refresh can fail after import. Keep the same request ID until
       // the caller has adopted the workspace, even across a desktop restart.
       const key = receipt;
       return {
         ...result,
+        verify,
         acknowledge() {
           if (localStorage.getItem(key) === requestId) localStorage.removeItem(key);
         },

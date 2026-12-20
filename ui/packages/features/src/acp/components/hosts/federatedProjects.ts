@@ -55,6 +55,7 @@ export interface FederatedProjectTarget {
   chat?: false;
   checkoutPath?: string;
   destinationProjectId?: string;
+  verifyImport?: () => Promise<boolean>;
   hostId: string;
   workspace: HostedWorkspace;
 }

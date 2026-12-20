@@ -120,7 +120,7 @@ export function createFirstPromptRouter(
           (project) =>
             project.path === imported.workspacePath && project.workspaceId === imported.workspaceId,
         );
-        if (!destination) {
+        if (!destination || !(await imported.verify())) {
           imported.acknowledge?.();
           attempts.delete(key);
           throw new Error(
@@ -176,26 +176,41 @@ export function createFirstPromptRouter(
             output: "Checking main checkout " + project.path + "\n",
           };
           onProgress?.(progress);
-          const imported = await federation.api.transfer(
-            {
-              sourceHostId: host.id,
-              sourcePath: project.path,
-              sourceWorkspaceId: project.workspaceId,
-              destinationHostId: hostId,
-              ...(destinationProjectId ? { destinationProjectId } : { checkoutPath: path }),
-              requestId: attempt.requestId,
-            },
-            (event) => {
-              progress = updateWorkspaceProgress(progress, event);
-              onProgress?.(progress);
-            },
-          );
+          let imported;
+          try {
+            imported = await federation.api.transfer(
+              {
+                sourceHostId: host.id,
+                sourcePath: project.path,
+                sourceWorkspaceId: project.workspaceId,
+                destinationHostId: hostId,
+                ...(destinationProjectId ? { destinationProjectId } : { checkoutPath: path }),
+                requestId: attempt.requestId,
+              },
+              (event) => {
+                progress = updateWorkspaceProgress(progress, event);
+                onProgress?.(progress);
+              },
+            );
+          } catch (error) {
+            // Lost replies need the original ID. Only a definitive stale
+            // receipt makes it safe to start another linked checkout.
+            if (isRecord(error) && isRecord(error.data) && error.data.reason === "staleImport") {
+              attempts.delete(key);
+            }
+            throw error;
+          }
           if (!imported.workspacePath?.trim())
             throw new Error("The import returned no workspace path.");
           if (!imported.workspaceId) throw new Error("The import returned no workspace ID.");
           attempt.imported = imported;
           if (linked) federation.linkProjects?.(current, linked);
         }
+      }
+      if (target.workspace && target.verifyImport && !(await target.verifyImport())) {
+        throw new Error(
+          "The imported workspace was removed or replaced. Refresh projects before retrying.",
+        );
       }
       if (crossHost) onProgress?.({ ...progress, stage: "open" });
       const workspacePath =

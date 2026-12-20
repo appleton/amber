@@ -24,6 +24,7 @@ const hostOwnedPaths = new Set([
   "/camber/acpNav/releaseWorkspaceBundle",
   "/camber/acpNav/setFileOpener",
   "/camber/acpNav/setKeybindings",
+  "/camber/acpNav/verifyWorkspaceImport",
   "/camber/acpNav/workspaceBundleBase",
   "/camber/acpNav/workspaceRevision",
   "/camber/acpNav/writeWorkspaceBundle",
