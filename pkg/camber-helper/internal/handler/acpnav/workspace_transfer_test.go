@@ -634,7 +634,7 @@ func TestResumePublishedRootAfterSourceAdvances(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.db.Exec("INSERT INTO workspace_imports(request_id,params,result) VALUES(?,?, '')", p.RequestID, string(prior))
 	require.NoError(t, err)
-	git(repo, "commit", "--allow-empty", "-m", "next")
+	git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "next")
 	p.RequestID = uuid.NewString()
 	p.Commit = gitOutput(t, repo, "rev-parse", "HEAD")
 	foreign := p

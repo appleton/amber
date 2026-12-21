@@ -70,7 +70,7 @@ vi.mock("../../features/AgentRegistryRepository.svelte", () => ({
   getACPAgentRegistryRepo: () => mocks.registry,
 }));
 vi.mock("../../../context", () => ({
-  getContextRepoContext: () => mocks.context,
+  setPromptContextRepo: () => mocks.context,
 }));
 vi.mock("../../../keybindings", () => ({
   getKeybindingService: () => mocks.keybindings,
