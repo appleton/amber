@@ -78,7 +78,11 @@ export class ScrollManager extends SharedScrollManager {
     // Move only the bubble so the virtual row stays at its final position.
     if (prompt.animate) {
       prompt.animate = false;
-      if (!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      // A hidden WKWebView can freeze the entrance at opacity zero.
+      if (
+        !element.ownerDocument.hidden &&
+        !globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+      ) {
         element.querySelector("[data-user-message]")?.animate?.(
           [
             { opacity: 0, transform: "translateY(40px)" },
