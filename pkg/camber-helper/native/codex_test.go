@@ -508,6 +508,38 @@ func TestCodexApprovalBeforeTurnStart(t *testing.T) {
 	}
 }
 
+func TestCodexRetryKeepsTurnActiveWithoutTranscriptEvents(t *testing.T) {
+	h := &codexTestHost{}
+	turn := &codexTurn{id: "turn"}
+	s := &codexSession{host: h, id: "native", active: turn}
+	require.NoError(t, s.event(codexFrame{Method: "error", Params: json.RawMessage(`{"threadId":"native","turnId":"turn","willRetry":true,"error":{"message":"Reconnecting… 1/5"}}`)}))
+	assert.Empty(t, h.events())
+	assert.Empty(t, turn.failure)
+	assert.False(t, turn.finished)
+	require.NoError(t, s.event(codexFrame{Method: "error", Params: json.RawMessage(`{"threadId":"native","turnId":"turn","willRetry":false,"error":{"message":"Connection lost"}}`)}))
+	assert.Equal(t, "Connection lost", turn.failure)
+}
+
+func TestCodexModeDescriptions(t *testing.T) {
+	snapshot := codexConfig{mode: "permission-profile:work"}.snapshot()
+	modes := snapshot["modes"].(codexObject)["availableModes"].([]codexObject)
+	options := snapshot["configOptions"].([]codexObject)
+	require.NotEmpty(t, options)
+	choices := options[len(options)-1]["options"].([]codexObject)
+	require.Len(t, modes, 5)
+	require.Len(t, choices, len(modes))
+	for i, mode := range modes {
+		assert.Equal(t, mode["id"], choices[i]["value"])
+		if mode["id"] == "permission-profile:work" {
+			assert.NotContains(t, mode, "description")
+			assert.NotContains(t, choices[i], "description")
+			continue
+		}
+		assert.NotEmpty(t, mode["description"])
+		assert.Equal(t, mode["description"], choices[i]["description"])
+	}
+}
+
 func TestCodexConnectorStartupFailureDoesNotEnterTranscript(t *testing.T) {
 	h := &codexTestHost{}
 	s := &codexSession{host: h, id: "native"}

@@ -14,6 +14,7 @@
   import type { ACPPendingPermissionRequest } from "../../features/Session.svelte";
   import { ACP_PERMISSION_SUGGESTED_RULES_META_KEY } from "../../permissionMeta";
   import { getToolCommand, getToolCommandLabel, getToolDescription } from "../shared/toolStatus";
+  import { shortenHomeDirectoryInText, shortenHomePath } from "../../shared/paths";
   import { appState } from "../../hostAdapter";
   import { getACPContext } from "../../features/SessionRepository.svelte";
   import ToolCallContentRenderer from "../shared/ToolCallContentRenderer.svelte";
@@ -99,13 +100,49 @@
       });
     }
     if (typeof execution?.cwd === "string") {
-      entries.unshift({ label: "Working directory", detail: execution.cwd });
+      entries.unshift({ label: "Working directory", detail: displayPath(execution.cwd) });
     }
     return entries;
   });
   const reason = $derived(
-    (grant || execution) && typeof input?.reason === "string" ? input.reason : undefined,
+    (grant || execution) && typeof input?.reason === "string"
+      ? shortenHomeDirectoryInText(input.reason, $appState.homeDirectory)
+      : undefined,
   );
+
+  function displayPath(path: string) {
+    // Keep a filename containing a newline on a single line in the approval list.
+    return shortenHomePath(path, $appState.homeDirectory).replace(
+      /[\p{Cc}\p{Zl}\p{Zp}]/gu,
+      (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
+    );
+  }
+
+  function fileSystemDetail(value: unknown): string {
+    if (typeof value === "string") return displayPath(value);
+    if (Array.isArray(value) && value.length) {
+      const separator = value.every((entry) => typeof entry === "string") ? "\n" : "\n\n";
+      return value.map(fileSystemDetail).join(separator);
+    }
+    if (isRecord(value) && Object.keys(value).length) {
+      if (
+        value.type === "path" &&
+        typeof value.path === "string" &&
+        Object.keys(value).length === 2
+      ) {
+        return displayPath(value.path);
+      }
+      return Object.entries(value)
+        .map(([key, item]) => {
+          const detail = fileSystemDetail(item);
+          return detail.includes("\n")
+            ? `${key}:\n${detail.replace(/^/gm, "  ")}`
+            : `${key}: ${detail}`;
+        })
+        .join("\n");
+    }
+    return JSON.stringify(value);
+  }
 
   function permissionEntries(permissions: Record<string, unknown>) {
     return Object.entries(permissions).flatMap(([key, value]) => {
@@ -117,23 +154,15 @@
       )
         return [{ label: "Network access", detail: "Enabled" }];
       if (key === "fileSystem" && isRecord(value) && Object.keys(value).length) {
-        return Object.entries(value).map(([scope, paths]) => {
-          if (
-            (scope === "read" || scope === "write") &&
-            Array.isArray(paths) &&
-            paths.length &&
-            paths.every((path) => typeof path === "string")
-          ) {
-            return {
-              label: scope === "read" ? "Read files" : "Write files",
-              detail: paths.map((path) => JSON.stringify(path)).join("\n"),
-            };
-          }
-          return {
-            label: `File system access · ${scope}`,
-            detail: JSON.stringify(paths, null, 2),
-          };
-        });
+        return Object.entries(value).map(([scope, paths]) => ({
+          label:
+            scope === "read"
+              ? "Read files"
+              : scope === "write"
+                ? "Write files"
+                : `File system access · ${scope}`,
+          detail: fileSystemDetail(paths),
+        }));
       }
       return { label: key, detail: JSON.stringify(value, null, 2) };
     });
@@ -157,13 +186,29 @@
           getToolCommandLabel(displayToolCall) ??
           request.toolCall.title),
   );
-  let rawInput = $derived(
-    request.toolCall.rawInput == null
-      ? undefined
-      : typeof request.toolCall.rawInput === "string"
-        ? request.toolCall.rawInput
-        : JSON.stringify(request.toolCall.rawInput, null, 2),
-  );
+  let rawInput = $derived.by(() => {
+    const raw = request.toolCall.rawInput;
+    if (raw == null || typeof raw === "string") return raw;
+    // Claude file tools include the path alongside edit content. Only format
+    // path arguments, preserving the proposed content exactly as JSON.
+    if (isRecord(raw)) {
+      const fields = Object.entries(raw);
+      const isPath = (key: string) =>
+        ["file_path", "filePath", "notebook_path", "path", "cwd"].includes(key);
+      if (fields.some(([key, value]) => isPath(key) && typeof value === "string")) {
+        return fields
+          .map(([key, value]) => {
+            const detail =
+              isPath(key) && typeof value === "string"
+                ? displayPath(value)
+                : JSON.stringify(value, null, 2);
+            return `${key}: ${detail}`;
+          })
+          .join("\n");
+      }
+    }
+    return JSON.stringify(raw, null, 2);
+  });
 
   // Broader glob variants for each suggested rule (e.g. "gh pr checks 31268 *"
   // -> ["gh pr checks *", "gh pr *", "gh *"]). Amber ACP can persist the
@@ -362,7 +407,7 @@
         <span class="shrink-0">{actionLabel}</span>
         {#if headerSubject && !grant}
           <span class="bg-psx-chrome truncate rounded-sm px-1 py-0.5 font-mono">
-            {headerSubject}
+            {shortenHomeDirectoryInText(headerSubject, $appState.homeDirectory)}
           </span>
         {/if}
       </span>
@@ -373,7 +418,8 @@
     {#each permissions as entry}
       <div>
         <div class="font-medium">{entry.label}</div>
-        <pre class="select-text whitespace-pre-wrap break-all text-xs">{entry.detail}</pre>
+        <pre
+          class="select-text whitespace-pre-wrap break-all font-mono text-xs">{entry.detail}</pre>
       </div>
     {:else}
       <pre class="select-text whitespace-pre-wrap break-all text-xs">{rawInput}</pre>
@@ -425,7 +471,7 @@
     <div
       class="border-psx-border font-(family-name:--editor-font-size) block max-h-56 min-h-4 overflow-auto overscroll-contain border-t px-2.5 py-2 text-sm"
     >
-      <pre class="whitespace-pre-wrap break-all">{rawInput}</pre>
+      <pre class="whitespace-pre-wrap break-all font-mono">{rawInput}</pre>
     </div>
   {/if}
 

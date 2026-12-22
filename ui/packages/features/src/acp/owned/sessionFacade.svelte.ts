@@ -646,7 +646,6 @@ export class OwnedChatSession implements PublicSession {
           ...this.model.events,
           {
             eventKind: "handoff" as const,
-            pending: true,
             sourceAgentServer: staged.sourceAgentServer,
             sourceSessionId: staged.sourceSessionId,
             targetAgentServer: staged.targetAgentServer,

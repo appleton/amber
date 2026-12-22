@@ -236,16 +236,22 @@ func (c codexConfig) snapshot() codexObject {
 		add("fast-mode", "Speed", "speed", c.speed, speeds)
 	}
 	add("collaboration_mode", "Collaboration mode", "collaboration_mode", c.collaboration, []codexObject{codexChoice("default", "Default"), codexChoice("plan", "Plan")})
-	mode := func(id, name string) {
-		modes = append(modes, codexObject{"id": id, "name": name})
-		modeOptions = append(modeOptions, codexChoice(id, name))
+	mode := func(id, name, description string) {
+		entry := codexObject{"id": id, "name": name}
+		choice := codexChoice(id, name)
+		if description != "" {
+			entry["description"] = description
+			choice["description"] = description
+		}
+		modes = append(modes, entry)
+		modeOptions = append(modeOptions, choice)
 	}
-	mode("read-only", "Read-only")
-	mode("workspace-write", "Workspace access")
-	mode("agent", "Auto review")
-	mode("agent-full-access", "Full access")
+	mode("read-only", "Read-only", "Requires approval to edit files and access the internet.")
+	mode("workspace-write", "Workspace access", "Edit workspace files; ask before writing outside the workspace or accessing the network.")
+	mode("agent", "Auto review", "Only ask for actions detected as potentially unsafe")
+	mode("agent-full-access", "Full access", "Unrestricted access to the internet and any file on your computer")
 	if strings.HasPrefix(c.mode, "permission-profile:") {
-		mode(c.mode, strings.TrimPrefix(c.mode, "permission-profile:"))
+		mode(c.mode, strings.TrimPrefix(c.mode, "permission-profile:"), "")
 	}
 	add("mode", "Mode", "mode", c.mode, modeOptions)
 	return codexObject{"configOptions": options, "modes": codexObject{"currentModeId": c.mode, "availableModes": modes}}

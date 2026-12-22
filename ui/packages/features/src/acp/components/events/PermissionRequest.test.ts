@@ -34,17 +34,37 @@ function setEnvironment(assistantHost: string, operatingSystem?: string): void {
 describe("PermissionRequest always-allow alternatives", () => {
   afterEach(() => {
     setEnvironment("", undefined);
+    appState.update((state) => ({ ...state, homeDirectory: undefined }));
+  });
+
+  it("shortens Claude file arguments without rewriting edit contents", () => {
+    appState.update((state) => ({ ...state, homeDirectory: "/Users/test" }));
+    const request = makeRequest();
+    request.agentServer = "claude-acp";
+    request.toolCall = {
+      toolCallId: "edit",
+      title: "Edit /Users/test/qa draft",
+      kind: "edit",
+      status: "pending",
+      rawInput: { file_path: "/Users/test/qa draft", new_string: "/Users/test/literal" },
+    };
+    render(Harness, { props: { request, selectPermissionOption: vi.fn() } });
+    expect(screen.getByText("Edit ~/qa draft")).toBeInTheDocument();
+    expect(screen.getByText(/file_path:/).textContent).toBe(
+      'file_path: ~/qa draft\nnew_string: "/Users/test/literal"',
+    );
   });
 
   it("includes access details even without a matching shell event", () => {
     const request = makeRequest();
+    appState.update((state) => ({ ...state, homeDirectory: "/Users/test" }));
     request.agentServer = "custom-codex";
     request.toolCall.rawInput = {
       itemId: "tc-1",
       threadId: "native",
       turnId: "turn",
       command: "pwd",
-      cwd: "/work",
+      cwd: "/Users/test/work",
       reason: "Read the current directory",
       additionalPermissions: {
         fileSystem: { read: ["/tmp/shared"] },
@@ -56,7 +76,7 @@ describe("PermissionRequest always-allow alternatives", () => {
     const panel = screen.getByTestId("acp-permission-command");
     for (const detail of [
       "pwd",
-      "/work",
+      "~/work",
       "Read the current directory",
       "/tmp/shared",
       "new permission",
@@ -64,10 +84,13 @@ describe("PermissionRequest always-allow alternatives", () => {
       "https",
     ])
       expect(panel).toHaveTextContent(detail);
+    expect(screen.getByText("~/work").textContent).toBe("~/work");
+    expect(screen.getByText("/tmp/shared")).toHaveClass("font-mono");
   });
 
   it("shows the full Codex grant instead of treating its title as a command", () => {
     const request = makeRequest();
+    appState.update((state) => ({ ...state, homeDirectory: "/Users/test/" }));
     request.agentServer = "codex-acp";
     request.toolCall = {
       toolCallId: "item",
@@ -82,7 +105,8 @@ describe("PermissionRequest always-allow alternatives", () => {
         permissions: {
           network: { enabled: true },
           fileSystem: {
-            read: ["/tmp/qa-read"],
+            read: ["/Users/test/qa read", "/Users/test-other/qa-read"],
+            entries: [{ access: "write", path: { type: "path", path: "/Users/test/theme" } }],
             write: ["/tmp/qa-work"],
             future: { path: "/tmp/extra" },
           },
@@ -101,7 +125,9 @@ describe("PermissionRequest always-allow alternatives", () => {
     expect(grant).toHaveTextContent("Network access");
     expect(grant).toHaveTextContent("Enabled");
     expect(grant).toHaveTextContent("Read files");
-    expect(grant).toHaveTextContent("/tmp/qa-read");
+    expect(screen.getByText(/qa read/).textContent).toBe("~/qa read\n/Users/test-other/qa-read");
+    expect(grant).toHaveTextContent("access: write path: ~/theme");
+    expect(grant).not.toHaveTextContent(/"[/~]/);
     expect(grant).toHaveTextContent("Write files");
     expect(grant).toHaveTextContent("/tmp/extra");
     expect(grant).toHaveTextContent("/tmp/qa-work");
