@@ -44,7 +44,6 @@ export type ModeChange = {
 
 export type SessionHandoff = {
   eventKind: "handoff";
-  pending?: boolean;
   sourceAgentServer: string;
   sourceSessionId: string;
   targetAgentServer: string;

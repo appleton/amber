@@ -122,12 +122,13 @@ func (s *codexSession) event(f codexFrame) error {
 			return s.notify(codexObject{"sessionUpdate": "usage_update", "used": u.TotalTokens, "size": usage.ModelContextWindow})
 		}
 	case "error":
+		// The turn remains active while Codex reconnects. Only surface terminal errors.
+		if e.WillRetry {
+			return nil
+		}
 		var info struct{ Message string }
 		if err := json.Unmarshal(e.Error, &info); err != nil {
 			return err
-		}
-		if e.WillRetry {
-			return s.chunk("agent_thought_chunk", "", info.Message+"\n")
 		}
 		t.failure = info.Message
 	case "turn/completed":

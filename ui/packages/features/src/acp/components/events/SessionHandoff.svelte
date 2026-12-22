@@ -25,7 +25,7 @@
   <Tooltip
     placement="top"
     gutter={4}
-    text={`${event.pending ? "Handoff pending" : "Conversation handed off"} from ${agentName(registry, event.sourceAgentServer, $appState.userSettings.acpAgentServers)} to ${agentName(registry, event.targetAgentServer, $appState.userSettings.acpAgentServers)}`}
+    text={`Conversation handed off from ${agentName(registry, event.sourceAgentServer, $appState.userSettings.acpAgentServers)} to ${agentName(registry, event.targetAgentServer, $appState.userSettings.acpAgentServers)}`}
   >
     <div
       class="handoff-pill text-psx-foreground-secondary border-psx-border flex cursor-default items-center gap-2 rounded-full px-3 py-1 text-xs dark:border-white/20"
@@ -51,11 +51,7 @@
           )}</span
         >
       </span>
-      {#if event.pending}
-        <span>Handoff pending</span>
-      {:else}
-        <span class="sr-only">Session handed off</span>
-      {/if}
+      <span class="sr-only">Session handed off</span>
     </div>
   </Tooltip>
   <span class="handoff-divider border-psx-border flex-1 dark:border-white/20" aria-hidden="true"
