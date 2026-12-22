@@ -69,6 +69,38 @@ function mutate(mgr: ScrollManager) {
 }
 
 describe("ScrollManager", () => {
+  it.each([true, false])("animates a prompt only in a visible window (hidden %s)", (hidden) => {
+    const host = makeScrollEl({ scrollHeight: 200, clientHeight: 200 });
+    const content = document.createElement("div");
+    content.innerHTML =
+      '<div class="virtual-list"><div data-vkey="prompt"><div data-user-message></div></div></div>';
+    host.appendChild(content);
+    const row = content.querySelector("[data-vkey]")!;
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 64));
+    const animate = vi.fn();
+    content.querySelector("[data-user-message]")!.animate = animate;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+    const manager = new ScrollManager(host);
+    try {
+      const stop = manager.trackPrompt(content, "prompt", { live: true, animate: true });
+      visibility.mockReturnValue(false);
+      manager.reconcileContentSize();
+      expect(animate).toHaveBeenCalledTimes(hidden ? 0 : 1);
+      stop?.();
+    } finally {
+      manager.disconnect();
+      visibility.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("coalesces mutation and layout reconciliation into one animation frame", () => {
     const opts = { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 };
     const el = makeScrollEl(opts);
