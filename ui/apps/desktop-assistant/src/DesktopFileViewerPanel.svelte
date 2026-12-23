@@ -688,15 +688,26 @@
   async function confirmClose(): Promise<boolean> {
     try {
       await editSession.pendingSave;
+      if (editSession.confirmClose !== confirmClose) return false;
       if (editSession.expired) return await recoverRemoteDraft(path, editSession, true);
       if (editSession.neovimID) {
         const state = await checkEditorForClose(path, editSession, api.camberEditorWatch);
+        if (editSession.confirmClose !== confirmClose) return false;
         if (typeof state === "boolean") return state;
         applyNeovimState(state);
       }
-      if (!editSession.draft) return true;
+      const draft = editSession.draft;
+      if (!draft) return true;
+      const pending = editSession.pendingInput;
       const choice = await promptSaveFile(path.split(/[\\/]/).pop() || path);
-      if (choice === "save") return await saveFile();
+      if (
+        editSession.confirmClose !== confirmClose ||
+        editSession.draft !== draft ||
+        editSession.pendingInput !== pending ||
+        editSession.expired
+      )
+        return false;
+      if (choice === "save") return (await saveFile()) && editSession.confirmClose === confirmClose;
       return choice === "discard";
     } catch (error) {
       if (neovim) reportNeovimError(error);
@@ -727,9 +738,12 @@
     neovimError = undefined;
     const version = loadVersion;
     try {
-      await sendNeovimAction({ action: "save" });
+      const save = sendNeovimAction({ action: "save" });
+      const pending = editSession.pendingInput;
+      await save;
       const { state } = await api.camberEditorWatch({ id, revision: 0, textVersion: 0 });
-      if (version === loadVersion && state && editSession.neovimID === id) applyNeovimState(state);
+      if (editSession.pendingInput !== pending || editSession.neovimID !== id) return false;
+      if (version === loadVersion && state) applyNeovimState(state);
       return state !== undefined && !state.modified && !state.error;
     } catch (error) {
       if (version === loadVersion) reportNeovimError(error);

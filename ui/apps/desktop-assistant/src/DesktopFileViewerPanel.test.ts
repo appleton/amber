@@ -36,7 +36,7 @@ vi.mock("@camber/features/acp", () => ({
   DESKTOP_GIT_CHANGED_EVENT: "camber:desktop-git-changed",
   showDesktopContextMenu: mocks.showDesktopContextMenu,
 }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: mocks.ask }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: mocks.ask, message: vi.fn() }));
 vi.mock("./rpc/host", () => ({
   getDesktopSettings: mocks.getDesktopSettings,
   promptSaveFile: mocks.promptSaveFile,
@@ -234,6 +234,60 @@ it("retains the draft on a failed save and keeps the writer bound after unmount"
   }
 });
 
+function deferredWrite() {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<void>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+it("keeps a newer draft when an inactive tab finishes saving an older edit", async () => {
+  const view = mountViewer("notes.txt");
+  (await editor()).onContentChange?.("first edit");
+  await view.dispose();
+  const session = view.editSession;
+  const write = deferredWrite();
+  view.api.camberWorkspaceFilesWrite.mockReturnValueOnce(write.promise);
+  mocks.promptSaveFile.mockResolvedValueOnce("save");
+  const closing = session.confirmClose?.();
+  await vi.waitFor(() => expect(view.api.camberWorkspaceFilesWrite).toHaveBeenCalledOnce());
+  expect(session.pendingSave).toBeDefined();
+  session.draft = { original: "Remote file", contents: "second edit" };
+  write.resolve();
+  expect(await closing).toBe(false);
+  expect(session.draft).toEqual({ original: "first edit", contents: "second edit" });
+  expect(session.pendingSave).toBeUndefined();
+  expect(view.onDirtyChange).toHaveBeenLastCalledWith(true);
+});
+
+it.each([true, false])(
+  "keeps the remounted editor usable after an inactive save (success %s)",
+  async (success) => {
+    const view = mountViewer("notes.txt");
+    (await editor()).onContentChange?.("saved");
+    await view.dispose();
+    const write = deferredWrite();
+    view.api.camberWorkspaceFilesWrite.mockReturnValueOnce(write.promise);
+    mocks.promptSaveFile.mockResolvedValueOnce("save");
+    const closing = view.editSession.confirmClose?.();
+    await vi.waitFor(() => expect(view.api.camberWorkspaceFilesWrite).toHaveBeenCalledOnce());
+    const next = mountViewer("notes.txt", false, view.editSession);
+    try {
+      expect(next.rpc.getFileContents).not.toHaveBeenCalled();
+      if (success) write.resolve();
+      else write.reject(new Error("changed on disk"));
+      expect(await closing).toBe(false);
+      await vi.waitFor(() => expect(next.rpc.getFileContents).toHaveBeenCalledOnce());
+      expect(next.editSession.draft?.contents).toBe(success ? undefined : "saved");
+    } finally {
+      await next.dispose();
+    }
+  },
+);
+
 it("opens the diff for the file on its own host", async () => {
   const view = mountViewer("src/main.ts");
   const listener = vi.fn();
@@ -285,6 +339,41 @@ it("runs the Neovim session, input, save and close on the remote helper", async 
     expect(api.camberEditorClose).toHaveBeenCalledWith({ id: "remote-id" });
     expect(api.camberWorkspaceFilesWrite).not.toHaveBeenCalled();
     expect(mocks.writeTextFile).not.toHaveBeenCalled();
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("does not approve closing Neovim if input arrives during the save", async () => {
+  const view = mountViewer("notes.txt", true);
+  try {
+    const props = await editor();
+    view.api.camberEditorWatch.mockResolvedValueOnce({
+      state: {
+        revision: 2,
+        textVersion: 2,
+        contents: "first edit",
+        modified: true,
+        mode: "i",
+        cursor: { line: 1, byte: 10 },
+      },
+    });
+    mocks.promptSaveFile.mockResolvedValueOnce("save");
+    const write = deferredWrite();
+    view.api.camberEditorAction.mockReturnValueOnce(write.promise);
+    const closing = view.editSession.confirmClose?.();
+    await vi.waitFor(() =>
+      expect(view.api.camberEditorAction).toHaveBeenCalledWith({ id: "remote-id", action: "save" }),
+    );
+    props.externalEditor?.onPaste("second edit");
+    write.resolve();
+    expect(await closing).toBe(false);
+    await view.editSession.pendingInput;
+    expect(view.api.camberEditorAction).toHaveBeenLastCalledWith({
+      id: "remote-id",
+      action: "paste",
+      text: "second edit",
+    });
   } finally {
     await view.dispose();
   }

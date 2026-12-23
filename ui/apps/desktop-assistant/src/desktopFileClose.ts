@@ -104,35 +104,71 @@ export async function confirmInactiveDesktopFileClose(
   hostEvents: EventTarget,
 ): Promise<boolean> {
   const filename = path.split(/[\\/]/).pop() || path;
+  const owner = session.confirmClose;
   try {
     await session.pendingSave;
+    if (session.confirmClose !== owner) return false;
     if (session.expired) return await recoverRemoteDraft(path, session, true);
     const id = session.neovimID;
-    const draft = session.draft;
+    const pending = session.pendingInput;
     if (id) {
       const state = await checkEditorForClose(path, session, camberEditorWatch);
+      if (session.confirmClose !== owner) return false;
       if (typeof state === "boolean") return state;
       setDirty(!!session.draft);
       if (!state.modified || state.exited) return true;
-    } else if (!draft) {
+    } else if (!session.draft) {
       return true;
     }
 
+    const draft = session.draft;
+    const unchanged = () =>
+      session.confirmClose === owner &&
+      !session.expired &&
+      session.neovimID === id &&
+      session.pendingInput === pending &&
+      session.draft === draft;
     const choice = await promptSaveFile(filename);
+    if (!unchanged() || session.pendingSave) return false;
     if (choice !== "save") return choice === "discard";
-    if (id) {
-      await camberEditorAction({ id, action: "save" });
-      const { state } = await camberEditorWatch({ id, revision: 0, textVersion: 0 });
-      if (!state || state.modified || state.error) {
-        throw new Error(state?.error ?? "The file still has unsaved changes.");
+    // A remounted editor waits for pendingSave before reading the file. Only
+    // the original owner may approve closing the tab after the write.
+    async function save() {
+      if (id) {
+        await camberEditorAction({ id, action: "save" });
+        const { state } = await camberEditorWatch({ id, revision: 0, textVersion: 0 });
+        if (!state || state.modified || state.error) {
+          throw new Error(state?.error ?? "The file still has unsaved changes.");
+        }
+      } else if (draft) {
+        await writeDraft(draft.original, draft.contents);
       }
-    } else if (draft) {
-      await writeDraft(draft.original, draft.contents);
+      hostEvents.dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
+      if (session.draft !== draft) {
+        if (!id && draft) {
+          session.draft = {
+            original: draft.contents,
+            contents: session.draft?.contents ?? draft.original,
+          };
+          setDirty(true);
+        }
+        return false;
+      }
+      if (session.neovimID !== id || session.pendingInput !== pending || session.expired)
+        return false;
+      delete session.draft;
+      setDirty(false);
+      return session.confirmClose === owner;
     }
-    delete session.draft;
-    setDirty(false);
-    hostEvents.dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
-    return true;
+    const saving = save();
+    // The close request reports write errors. A viewer waiting to remount
+    // should still load the unsaved draft after a failed write.
+    session.pendingSave = saving.catch(() => false);
+    try {
+      return await saving;
+    } finally {
+      delete session.pendingSave;
+    }
   } catch (error) {
     const title = `Unable to close ${filename}`;
     const description = getUnknownErrorMessage(error);
