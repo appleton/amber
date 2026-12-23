@@ -967,6 +967,13 @@ describe("DesktopSideBar workspace conversations", () => {
       await waitFor(() => expect(archivedIds(archiveSession)).toEqual(["p", "c"]));
     });
 
+    it("does not archive a child twice when the helper already closed it", async () => {
+      const archiveSession = vi.fn(async () => ["p", "c"]);
+      render(Harness, { props: props(archiveSession) });
+      await middleClick("Title p");
+      expect(archivedIds(archiveSession)).toEqual(["p"]);
+    });
+
     it("archives sub-agents spawned after the cascade began", async () => {
       let repo: Parameters<NonNullable<ComponentProps<typeof Harness>["onConversationRepo"]>>[0];
       const archiveSession = vi.fn(async (...args: unknown[]) => {

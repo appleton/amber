@@ -1739,7 +1739,7 @@
     conversationId: string,
     sessionToCancel: ACPSession | null = null,
     selectionRollback?: SelectionRollback,
-  ): Promise<boolean> {
+  ): Promise<Set<string> | undefined> {
     conversationArchiveCountdown.cancel(conversationId);
     sidebarToasts.dismiss(conversationArchiveToastId(conversationId));
     setConversationExiting(conversationId, true);
@@ -1747,8 +1747,9 @@
       if (sessionToCancel) {
         await sessionToCancel.cancel();
       }
-      await conversations.archiveSession(workspacePath, sessionId, agentServer, conversationId);
-      return true;
+      return new Set(
+        await conversations.archiveSession(workspacePath, sessionId, agentServer, conversationId),
+      );
     } catch (error) {
       rpc.showInfoMessage(
         formatError(error, {
@@ -1757,7 +1758,7 @@
         InfoMessageType.error,
       );
       await restoreSelectionIfUnchanged(selectionRollback);
-      return false;
+      return undefined;
     } finally {
       conversationSelectionRollbacks.delete(conversationId);
       setConversationExiting(conversationId, false);
@@ -1834,7 +1835,13 @@
         (child) => !known.has(child.id) && !exitingConversationIds.has(child.id),
       );
       for (const child of spawned) setConversationExiting(child.id, true);
-      await archiveCascadedDescendants([...cascaded, ...spawned]);
+      const remaining = [...cascaded, ...spawned].filter((child) => {
+        if (!archived.has(child.id)) return true;
+        setConversationExiting(child.id, false);
+        switchToFreshDraftIfSelected(child);
+        return false;
+      });
+      await archiveCascadedDescendants(remaining);
     } else {
       for (const child of cascaded) setConversationExiting(child.id, false);
     }

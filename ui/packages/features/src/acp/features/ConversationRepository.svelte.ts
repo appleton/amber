@@ -256,23 +256,30 @@ export class ACPConversationRepositoryWriter {
       console.debug("acp: nav refresh after archive failed", error);
       return undefined;
     });
-    if (!after) {
-      const archived = new Set(ack.archivedIds ?? [id]);
-      this.setSessions(this.sessions.filter((item) => !archived.has(item.id)));
-      this.emitClosedSession({ agentServer, sessionId, conversationId: id });
-      return ack.archivedIds ?? [id];
+    // Each archived tab can have its own live session, even on another agent.
+    // Keep the pre-command bindings when the refresh fails or omits archived rows.
+    const bindings = new Map((before.conversations ?? []).map((row) => [row.id, row]));
+    for (const row of after?.conversations ?? []) bindings.set(row.id, row);
+    const archived = new Set([id, ...(ack.archivedIds ?? [])]);
+    if (!ack.archivedIds) {
+      for (const child of candidates) {
+        if (bindings.get(child.id)?.archived) archived.add(child.id);
+      }
     }
-    this.applyNavState(after);
-    const archived = new Set(
-      (after.conversations ?? []).filter((item) => item.archived).map(({ id }) => id),
-    );
-    this.emitClosedSession({ agentServer, sessionId, conversationId: id });
-    return (
-      ack.archivedIds ?? [
-        id,
-        ...candidates.filter((item) => archived.has(item.id)).map((item) => item.id),
-      ]
-    );
+    if (after) this.applyNavState(after);
+    else this.setSessions(this.sessions.filter((item) => !archived.has(item.id)));
+    for (const conversationId of archived) {
+      const row = bindings.get(conversationId);
+      this.emitClosedSession({
+        conversationId,
+        agentServer:
+          conversationId === id
+            ? agentServer
+            : normalizeAgentServerName(row?.agentServer ?? agentServer),
+        sessionId: conversationId === id ? sessionId : (row?.sessionId ?? null),
+      });
+    }
+    return [...archived];
   }
 
   /**

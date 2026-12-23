@@ -517,7 +517,10 @@ describe("owned navigation", () => {
       await repository.archiveSession(parent.cwd, "session-parent", agentServer, "parent"),
     ).toEqual(["parent", "child"]);
     expect(repository.sessions.map(({ id }) => id)).toEqual(["other"]);
-    expect(closed).toHaveBeenCalledTimes(1);
+    expect(closed.mock.calls.map(([event]) => event.detail.conversationId)).toEqual([
+      "parent",
+      "child",
+    ]);
     expect((await repository.restoreConversation(parent.cwd, restore))?.id).toBe("parent");
     await repository.deleteSession("session-parent", agentServer);
     expect(repository.sessions.map(({ id }) => id)).toEqual(["other"]);
@@ -573,7 +576,10 @@ describe("owned navigation", () => {
       "child",
     ]);
     expect(repository.sessions.map((row) => row.id)).toEqual(["other"]);
-    expect(closed).toHaveBeenCalledTimes(1);
+    expect(closed.mock.calls.map(([event]) => event.detail.conversationId)).toEqual([
+      "root",
+      "child",
+    ]);
   });
 });
 
