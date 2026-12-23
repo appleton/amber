@@ -189,13 +189,22 @@
       ? conversations.sessions.find((row) => row.id === activeConversationId)
       : undefined,
   );
+  // An open failure may be the only row in a conversation. Keep it in
+  // the transcript, without treating an unrelated agent exit as a failed draft.
+  const hasTranscriptError = $derived.by(
+    () =>
+      !readOnlyPreview &&
+      (!!chatSession.promptError || chatSession.sessionLoadState.status === "failure"),
+  );
   // A bound sidebar entry can be selected before its first slice arrives.
   // Paint its worktree footer during that interval as well as during replay.
   const hasReviewTranscript = $derived.by(
     () =>
       chatSession.events.length > 0 ||
       !!preview ||
-      (!!selectedSummary?.sessionId && !openingSession?.initialWindowPublished),
+      (!hasTranscriptError &&
+        !!selectedSummary?.sessionId &&
+        !openingSession?.initialWindowPublished),
   );
   let showGitChangesSummary = $derived.by(
     () => supportsReviewBar && hasReviewTranscript && gitChanges.isRepo,
@@ -488,6 +497,7 @@
   // ends (historyReloadPending): it simply shows its live updates.
   let isNewConversation = $derived(
     !isBlockingSessionLoading &&
+      !hasTranscriptError &&
       chatSession.events.length === 0 &&
       chatSession.pendingPermissionRequests.length === 0 &&
       !chatSession.compacting &&
@@ -1731,18 +1741,6 @@
   }
 </script>
 
-{#snippet reconnectNotice()}
-  {#if chatSession.error}
-    <AcpPromptError
-      error={chatSession.error}
-      prefix="Error"
-      buttonLabel="Reconnect"
-      isStreaming={chatSession.isPrompting}
-      onRetry={() => void chatSession.retryAfterError()}
-    />
-  {/if}
-{/snippet}
-
 <svelte:window
   onmousemove={(event) => moveDesktopTerminalResize(event)}
   onmouseup={() => stopDesktopTerminalResize()}
@@ -1788,13 +1786,6 @@
         class="relative flex h-full min-w-0 flex-col"
         data-new-conversation-view-centered={shouldCenterComposer}
       >
-        <!-- A reconnect notice can arrive independently of history. Keep it
-             accessible without moving the desktop transcript. -->
-        {#if isDesktop && !readOnlyPreview && !preview && (chatSession.events.length || chatSession.sessionLoadState.status === "failure") && chatSession.error && !chatSession.promptError}
-          <div class="absolute inset-x-4 top-2 z-10 mx-auto w-fit max-w-full" role="status">
-            {@render reconnectNotice()}
-          </div>
-        {/if}
         {#if paintedView}
           {@const view = paintedView}
           <div
@@ -1857,7 +1848,7 @@
                 <span>Loading conversation…</span>
               {/if}
             </div>
-          {:else if chatSession.events.length > 0 || (!readOnlyPreview && (chatSession.compacting || chatSession.pendingPermissionRequests.length > 0))}
+          {:else if chatSession.events.length > 0 || hasTranscriptError || (!readOnlyPreview && (chatSession.compacting || chatSession.pendingPermissionRequests.length > 0))}
             <div
               data-chat-transcript-content
               bind:this={transcriptContent}
@@ -1869,6 +1860,7 @@
               data-view-id={chatSession.conversationId}
               class={[
                 "relative mx-auto flex w-full flex-col gap-2.5",
+                hasTranscriptError && !chatSession.events.length && "min-h-full justify-end",
                 !promptKey &&
                   !scrollDetached &&
                   acp.getSessionByConversationId(activeConversationId)?.fillingInitialWindow &&
@@ -1923,8 +1915,16 @@
                     isStreaming={chatSession.isPrompting}
                     onRetry={() => void chatSession.retryLastPrompt()}
                   />
-                {:else if chatSession.error && !isDesktop}
-                  {@render reconnectNotice()}
+                {:else if chatSession.error}
+                  <div role="status">
+                    <AcpPromptError
+                      error={chatSession.error}
+                      prefix="Error"
+                      buttonLabel="Reconnect"
+                      isStreaming={chatSession.isPrompting}
+                      onRetry={() => void chatSession.retryAfterError()}
+                    />
+                  </div>
                 {/if}
                 {#if chatSession.setupStatus}
                   <div class="flex h-7 items-center">

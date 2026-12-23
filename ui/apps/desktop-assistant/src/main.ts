@@ -321,7 +321,7 @@ async function watchDesktopWindowCorners(): Promise<void> {
 export async function start({ onShellInteractive, onInitialScreenSettled }: StartOptions = {}) {
   logStartupDiagnostic("start.begin");
   const isRemote = isRemoteWindow(getCurrentWindow().label);
-  const desktopInstance = isRemote ? undefined : camberqaDesktopInstance();
+  const desktopInstance = import.meta.env.DEV && !isRemote ? camberqaDesktopInstance() : undefined;
   const onACPDebugReady =
     import.meta.env.DEV && !isRemote
       ? (await import("./camberqaBridge")).startCamberQABridge()

@@ -1681,6 +1681,45 @@ EOF
     expect(sessionRepo.retryLastPrompt).toHaveBeenCalledTimes(1);
   });
 
+  it.each([false, true])(
+    "keeps desktop reconnect in the transcript (loaded rows %s)",
+    async (loaded) => {
+      appState.update((state) => ({
+        ...state,
+        environment: { ...state.environment, assistantHost: "desktop" },
+      }));
+      const sessionRepo = makeSessionRepo({
+        isPrompting: false,
+        ...(!loaded && { events: [] }),
+        sessionLoadState: {
+          status: "failure",
+          error: new ACPError({ code: -32040, message: "FORBIDDEN" }),
+        },
+      });
+      const { container } = render(Harness, {
+        props: {
+          sessionRepo,
+          activeConversationId: sessionRepo.conversationId,
+          conversationRepo: makeConversationRepo({
+            sessions: [
+              { id: sessionRepo.conversationId, sessionId: "s-current", cwd: "/workspace" },
+            ],
+          }),
+        },
+      });
+      const transcript = container.querySelector("[data-chat-transcript-content]");
+      expect(transcript).toContainElement(await screen.findByTestId("error-message"));
+      expect(transcript).toHaveTextContent("Error: FORBIDDEN");
+      expect(screen.queryByTestId("empty-state-container")).toBeNull();
+      if (loaded) expect(transcript).toHaveTextContent("hello");
+      else expect(container.querySelector("[data-review-slot]")).toBeNull();
+      const reconnect = screen.getByRole("button", { name: "Reconnect" });
+      expect(transcript).toContainElement(reconnect);
+      await fireEvent.click(reconnect);
+      expect(sessionRepo.retryAfterError).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("renders server errors below the transcript and reconnects", async () => {
     const sessionRepo = makeSessionRepo({
       isPrompting: false,
