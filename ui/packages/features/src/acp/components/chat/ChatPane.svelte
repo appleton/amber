@@ -219,13 +219,22 @@
       ? conversations.sessions.find((row) => row.id === activeConversationId)
       : undefined,
   );
+  // An open failure may be the only row in a conversation. Keep it in
+  // the transcript, without treating an unrelated agent exit as a failed draft.
+  const hasTranscriptError = $derived.by(
+    () =>
+      !readOnlyPreview &&
+      (!!chatSession.promptError || chatSession.sessionLoadState.status === "failure"),
+  );
   // A bound sidebar entry can be selected before its first slice arrives.
   // Paint its worktree footer during that interval as well as during replay.
   const hasReviewTranscript = $derived.by(
     () =>
       chatSession.events.length > 0 ||
       !!preview ||
-      (!!selectedSummary?.sessionId && !openingSession?.initialWindowPublished),
+      (!hasTranscriptError &&
+        !!selectedSummary?.sessionId &&
+        !openingSession?.initialWindowPublished),
   );
   let showGitChangesSummary = $derived.by(
     () => supportsReviewBar && hasReviewTranscript && gitChanges.isRepo,
@@ -709,8 +718,7 @@
   // ends (historyReloadPending): it simply shows its live updates.
   let isNewConversation = $derived(
     !isBlockingSessionLoading &&
-      !sessionLoadFailed &&
-      !pendingRemotePrompt &&
+      !hasTranscriptError && !pendingRemotePrompt &&
       chatSession.events.length === 0 &&
       chatSession.pendingPermissionRequests.length === 0 &&
       !chatSession.compacting &&
@@ -2101,7 +2109,7 @@
                 <span>Loading conversation…</span>
               {/if}
             </div>
-          {:else if pendingRemotePrompt || chatSession.events.length > 0 || (!readOnlyPreview && (sessionLoadFailed || chatSession.compacting || chatSession.pendingPermissionRequests.length > 0))}
+          {:else if pendingRemotePrompt || chatSession.events.length > 0 || hasTranscriptError || (!readOnlyPreview && (chatSession.compacting || chatSession.pendingPermissionRequests.length > 0))}
             <div
               data-chat-transcript-content
               bind:this={transcriptContent}
@@ -2113,6 +2121,7 @@
               data-view-id={chatSession.conversationId}
               class={[
                 "relative mx-auto flex w-full flex-col gap-2.5",
+                hasTranscriptError && !chatSession.events.length && "min-h-full justify-end",
                 !promptKey &&
                   !scrollDetached &&
                   acp.getSessionByConversationId(activeConversationId)?.fillingInitialWindow &&

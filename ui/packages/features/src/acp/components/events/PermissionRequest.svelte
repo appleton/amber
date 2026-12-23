@@ -15,7 +15,6 @@
   import { ACP_PERMISSION_SUGGESTED_RULES_META_KEY } from "../../permissionMeta";
   import { getToolCommand, getToolCommandLabel, getToolDescription } from "../shared/toolStatus";
   import { shortenHomeDirectoryInText, shortenHomePath } from "../../shared/paths";
-  import { appState } from "../../hostAdapter";
   import { getACPContext } from "../../features/SessionRepository.svelte";
   import ToolCallContentRenderer from "../shared/ToolCallContentRenderer.svelte";
   import { getKeybindingService, matchesChord, type Platform } from "../../../keybindings";
