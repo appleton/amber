@@ -64,6 +64,27 @@ func TestCachedCommitReleasesGitSourceBeforeCheckout(t *testing.T) {
 	assert.True(t, stream.closedBeforeCheckout)
 }
 
+func TestNativeGitTransferShallowCheckout(t *testing.T) {
+	isolationEnv(t)
+	root, git := gitRepo(t, map[string]string{"file": "test"})
+	git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "second")
+	shallow := filepath.Join(t.TempDir(), "shallow")
+	git(root, "clone", "--no-local", "--depth=1", root, shallow)
+	store := isolationStore(t, shallow)
+	project := projectByPath(t, store, cleanPath(shallow))
+	params := methods.ACPNavPrepareGitSourceParams{WorkspaceID: project.WorkspaceID, RequestID: uuid.NewString()}
+	_, err := store.gitSource(t.Context(), params)
+	require.ErrorContains(t, err, "source checkout is a shallow clone")
+	assert.ErrorContains(t, err, "git fetch --unshallow")
+	err = fetchGit(t.Context(), shallow, gitOutput(t, root, "rev-parse", "HEAD^"), nil)
+	assert.ErrorContains(t, err, "destination checkout is a shallow clone")
+
+	git(shallow, "fetch", "--unshallow")
+	src, err := store.gitSource(t.Context(), params)
+	require.NoError(t, err)
+	assert.Equal(t, gitOutput(t, root, "rev-parse", "HEAD"), src.metadata.Commit)
+}
+
 func TestNativeGitTransfer(t *testing.T) {
 	isolationEnv(t)
 	t.Chdir(t.TempDir())

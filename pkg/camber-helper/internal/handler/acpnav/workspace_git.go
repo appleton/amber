@@ -92,6 +92,9 @@ func (s *Store) gitSource(ctx context.Context, p methods.ACPNavPrepareGitSourceP
 	if !ok || !split || admin != common {
 		return src, errors.New("source must be the main checkout")
 	}
+	if err := requireFullGitHistory(ctx, src.repo, "source"); err != nil {
+		return src, err
+	}
 	var workspace string
 	err = s.db.QueryRowContext(ctx, "SELECT workspace_id,commit_id FROM workspace_git_sources WHERE request_id=?", p.RequestID).Scan(&workspace, &src.metadata.Commit)
 	if err == nil {
@@ -261,7 +264,23 @@ func (src gitSource) serve(ctx context.Context, stream io.ReadWriter) (any, erro
 	return struct{}{}, err
 }
 
+// The isolated Git view shares objects but not the checkout's shallow boundary.
+// Without it, walking the transfer or negotiation refs can fail mid-pack.
+func requireFullGitHistory(ctx context.Context, repo, side string) error {
+	shallow, err := nativeGitOutput(ctx, repo, "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(shallow)) == "true" {
+		return fmt.Errorf("the %s checkout is a shallow clone. Run git fetch --unshallow in %s before retrying", side, repo)
+	}
+	return nil
+}
+
 func fetchGit(ctx context.Context, repo, commit string, stream io.ReadWriter) error {
+	if err := requireFullGitHistory(ctx, repo, "destination"); err != nil {
+		return err
+	}
 	return gitView(ctx, repo, commit, func(view, objects string) error {
 		free, err := ownedAvailableBytes(objects)
 		if err != nil {
