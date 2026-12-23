@@ -1324,6 +1324,64 @@ describe("AcpChatPane", () => {
     });
   });
 
+  it.each(["git status --porcelain", null])(
+    "shows Codex access and uses the parent command only when the requested command is absent (%s)",
+    (command) => {
+      const sessionRepo = makeSessionRepo({
+        events: [
+          {
+            eventKind: "tool_call",
+            toolCallId: "tool-1",
+            title: "make check",
+            kind: "execute",
+            status: "in_progress",
+            rawInput: { command: "make check" },
+            content: [],
+          },
+        ],
+        pendingPermissionRequests: [
+          {
+            id: "permission-1",
+            agentServer: "codex-acp",
+            sessionId: "s-current",
+            toolCall: {
+              toolCallId: "tool-1",
+              kind: "execute",
+              status: "pending",
+              title: `${command ?? "Run command"} — Check state`,
+              rawInput: {
+                threadId: "native",
+                turnId: "turn",
+                itemId: "tool-1",
+                approvalId: "child",
+                command,
+                cwd: "/tmp/work",
+                reason: "Check state",
+                additionalPermissions: {
+                  fileSystem: { write: ["/tmp/extra"] },
+                  network: { enabled: true },
+                },
+                networkApprovalContext: { host: "example.org", protocol: "https" },
+              },
+            },
+            options: [
+              { optionId: "allow-once", kind: "allow_once", name: "Allow once" },
+              { optionId: "reject", kind: "reject_once", name: "Deny" },
+            ],
+          },
+        ],
+      });
+      render(Harness, { props: { sessionRepo, conversationRepo: makeConversationRepo() } });
+      const el = screen.getByTestId("acp-permission-request");
+      if (command) expect(el).not.toHaveTextContent("make check");
+      expect(el).toHaveTextContent("Check state");
+      expect(el).toHaveTextContent("/tmp/work");
+      expect(el).toHaveTextContent(command ?? "make check");
+      expect(el).toHaveTextContent("/tmp/extra");
+      expect(el).toHaveTextContent("https://example.org");
+    },
+  );
+
   it("renders pending ACP permission requests and submits the selected option", async () => {
     const toolCallContext = {
       eventKind: "tool_call",
@@ -1622,6 +1680,45 @@ EOF
 
     expect(sessionRepo.retryLastPrompt).toHaveBeenCalledTimes(1);
   });
+
+  it.each([false, true])(
+    "keeps desktop reconnect in the transcript (loaded rows %s)",
+    async (loaded) => {
+      appState.update((state) => ({
+        ...state,
+        environment: { ...state.environment, assistantHost: "desktop" },
+      }));
+      const sessionRepo = makeSessionRepo({
+        isPrompting: false,
+        ...(!loaded && { events: [] }),
+        sessionLoadState: {
+          status: "failure",
+          error: new ACPError({ code: -32040, message: "FORBIDDEN" }),
+        },
+      });
+      const { container } = render(Harness, {
+        props: {
+          sessionRepo,
+          activeConversationId: sessionRepo.conversationId,
+          conversationRepo: makeConversationRepo({
+            sessions: [
+              { id: sessionRepo.conversationId, sessionId: "s-current", cwd: "/workspace" },
+            ],
+          }),
+        },
+      });
+      const transcript = container.querySelector("[data-chat-transcript-content]");
+      expect(transcript).toContainElement(await screen.findByTestId("error-message"));
+      expect(transcript).toHaveTextContent("Error: FORBIDDEN");
+      expect(screen.queryByTestId("empty-state-container")).toBeNull();
+      if (loaded) expect(transcript).toHaveTextContent("hello");
+      else expect(container.querySelector("[data-review-slot]")).toBeNull();
+      const reconnect = screen.getByRole("button", { name: "Reconnect" });
+      expect(transcript).toContainElement(reconnect);
+      await fireEvent.click(reconnect);
+      expect(sessionRepo.retryAfterError).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("renders server errors below the transcript and reconnects", async () => {
     const sessionRepo = makeSessionRepo({
@@ -2560,6 +2657,84 @@ EOF
     );
   });
 
+  it.each(
+    [
+      {
+        provider: "codex",
+        id: "camber-codex-device",
+        args: ["login", "--device-auth"],
+        profileVariable: "CODEX_HOME",
+      },
+      {
+        provider: "claude",
+        id: "camber-claude-account",
+        args: ["auth", "login"],
+        profileVariable: "CLAUDE_CONFIG_DIR",
+      },
+    ].flatMap((entry) => [false, true].map((merged) => ({ ...entry, merged }))),
+  )(
+    "logs in through the resolved native $provider CLI with the configured profile (merged=$merged)",
+    async ({ provider, id, args, profileVariable, merged }) => {
+      const env = { [profileVariable]: "/custom/profile" };
+      const agent = provider + "-native";
+      appState.update((s) => ({
+        ...s,
+        userSettings: {
+          ...s.userSettings,
+          acpAgentServers: {
+            [merged ? provider + "-acp" : agent]: {
+              type: "native",
+              command: provider,
+              env,
+              native_preview_alias: merged,
+            },
+          },
+        },
+      }));
+      hostMessageSender.mockImplementation(async (method: string) =>
+        method === "createAssistantTerminal"
+          ? { id: "login-tab", worktreePath: "/workspace", createdAt: "now" }
+          : undefined,
+      );
+      const sessionRepo = makeSessionRepo({
+        sessionAgentServer: agent,
+        agents: {
+          defaultAgentServer: agent,
+          authRequiredForAgent: vi.fn(() => true),
+          authMethodsForAgent: vi.fn(() => [
+            {
+              type: "terminal",
+              id,
+              name: "Provider sign-in",
+              command: "/custom path/" + provider,
+              args,
+            },
+          ]),
+        },
+      });
+      render(Harness, { props: { sessionRepo, conversationRepo: makeConversationRepo() } });
+      expect(screen.getByRole("heading", { name: /requires authentication/ })).toHaveTextContent(
+        provider === "claude" ? "Claude Code requires" : "Codex requires",
+      );
+      await fireEvent.click(screen.getByRole("button", { name: "Provider sign-in" }));
+      await waitFor(() =>
+        expect(hostMessageSender).toHaveBeenCalledWith("writeAssistantTerminal", [
+          "login-tab",
+          "'/custom path/" + provider + "' " + args.join(" ") + "\n",
+        ]),
+      );
+      expect(hostMessageSender).toHaveBeenCalledWith("createAssistantTerminal", [
+        "/workspace",
+        undefined,
+        env,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    },
+  );
+
   it("runs terminal auth through the configured agent command when available", async () => {
     const previousAppState = get(appState);
     appState.set({
@@ -2810,7 +2985,7 @@ EOF
 
     const agentMenu = screen.getByRole("menu", { name: "agent options" });
     expect(agentMenu).not.toHaveTextContent("(handoff)");
-    expect(within(agentMenu).getByText("codex-acp")).toBeInTheDocument();
+    expect(within(agentMenu).getByText("Codex")).toBeInTheDocument();
   });
 
   it("confirms an active-session handoff selected from the prompt config picker", async () => {
@@ -2846,20 +3021,20 @@ EOF
     const agentMenu = screen.getByRole("menu", { name: "agent options" });
     expect(within(agentMenu).getByText("poolside")).toBeInTheDocument();
     expect(within(agentMenu).queryByText("poolside (handoff)")).toBeNull();
-    expect(within(agentMenu).getByText("codex-acp (handoff)")).toBeInTheDocument();
+    expect(within(agentMenu).getByText("Codex (handoff)")).toBeInTheDocument();
     await fireEvent.click(
       within(agentMenu).getByRole("menuitem", {
-        name: /codex-acp/,
+        name: /Codex/,
       }),
     );
 
-    let dialog = screen.getByRole("dialog", { name: "Hand off to codex-acp?" });
-    expect(dialog).toHaveTextContent("codex-acp will take over when you send your next message.");
+    let dialog = screen.getByRole("dialog", { name: "Hand off to Codex?" });
+    expect(dialog).toHaveTextContent("Codex will take over when you send your next message.");
     expect(handoffSession).not.toHaveBeenCalled();
 
     await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Hand off to codex-acp?" })).toBeNull(),
+      expect(screen.queryByRole("dialog", { name: "Hand off to Codex?" })).toBeNull(),
     );
 
     await fireEvent.click(picker);
@@ -2870,14 +3045,14 @@ EOF
     );
     await fireEvent.click(
       within(screen.getByRole("menu", { name: "agent options" })).getByRole("menuitem", {
-        name: /codex-acp/,
+        name: /Codex/,
       }),
     );
-    dialog = screen.getByRole("dialog", { name: "Hand off to codex-acp?" });
+    dialog = screen.getByRole("dialog", { name: "Hand off to Codex?" });
     await fireEvent.click(within(dialog).getByRole("button", { name: "Hand Off" }));
 
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Hand off to codex-acp?" })).toBeNull(),
+      expect(screen.queryByRole("dialog", { name: "Hand off to Codex?" })).toBeNull(),
     );
     expect(handoffSession).toHaveBeenCalledWith("conversation-current", "codex-acp");
 

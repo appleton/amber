@@ -62,14 +62,22 @@ func (d *OwnedSessions) Open(ctx context.Context, p methods.ConversationOpen, ca
 	if err := checkOwnedSource(ctx); err != nil {
 		return methods.ConversationOpenResult{}, err
 	}
-	return d.openConversationLocked(ctx, p, caller, false)
+	return d.openConversationLocked(ctx, p, caller, openForView)
 }
 
 func (d *OwnedSessions) openLocked(ctx context.Context, p methods.ConversationOpen, caller string) (out methods.ConversationOpenResult, err error) {
-	return d.openConversationLocked(ctx, p, caller, true)
+	return d.openConversationLocked(ctx, p, caller, openForProvider)
 }
 
-func (d *OwnedSessions) openConversationLocked(ctx context.Context, p methods.ConversationOpen, caller string, requireProvider bool) (out methods.ConversationOpenResult, err error) {
+type openPurpose int
+
+const (
+	openForView openPurpose = iota
+	openForProvider
+	openForSend
+)
+
+func (d *OwnedSessions) openConversationLocked(ctx context.Context, p methods.ConversationOpen, caller string, purpose openPurpose) (out methods.ConversationOpenResult, err error) {
 	if p.ConversationID == "" || d.s.owned.ctx == nil {
 		return out, invalidOwned("missing conversation or uninitialized driver")
 	}
@@ -114,10 +122,26 @@ func (d *OwnedSessions) openConversationLocked(ctx context.Context, p methods.Co
 		if out.Binding != nil && (out.Binding.ConversationBindingIdentity != *b || out.Revision != revision) {
 			return out, acpnav.ErrOwnedImportStale
 		}
+		// Until a handoff is committed or reverted, views and sends use the
+		// frozen source. Even loading a truncated title can invalidate its head.
+		if (purpose == openForSend || purpose == openForView) && !inspect && out.Binding != nil {
+			var pending *struct {
+				Source methods.ConversationBindingIdentity
+			}
+			if err = d.s.nav.ReadControlState(ctx, "ownedHandoff/"+v.ID, &pending); err != nil {
+				return out, err
+			}
+			if pending != nil {
+				if pending.Source != *b {
+					return out, acpnav.ErrOwnedImportStale
+				}
+				return out, nil
+			}
+		}
 		// On helper restart the durable transcript and configuration are ready to
 		// view. Defer full history replay until a provider action needs the session.
 		// Codex supplies the full fallback title only in its load snapshot.
-		if !requireProvider && !inspect && out.Binding != nil && out.State.LoadState == "ready" && !needsCodexLoadTitle(v) {
+		if purpose == openForView && !inspect && out.Binding != nil && out.State.LoadState == "ready" && !needsCodexLoadTitle(v) {
 			d.mu.Lock()
 			_, previouslyOpened := d.warm[v.ID]
 			d.mu.Unlock()
@@ -156,7 +180,7 @@ func (d *OwnedSessions) openConversationLocked(ctx context.Context, p methods.Co
 // Codex resume omits the replay title. When the visible label still has the
 // truncated composer fallback, use one load instead of resume on recovery.
 func needsCodexLoadTitle(v View) bool {
-	return (v.AgentServer == "codex-acp" || v.AgentServer == "codex") && v.Nickname == "" && strings.HasSuffix(v.Title, "...") && len(utf16.Encode([]rune(v.Title))) == 80
+	return (v.AgentServer == "codex-native" || v.AgentServer == "codex-acp" || v.AgentServer == "codex") && v.Nickname == "" && strings.HasSuffix(v.Title, "...") && len(utf16.Encode([]rune(v.Title))) == 80
 }
 
 func emptyOwnedDraft(inspect bool) methods.ConversationOpenResult {
@@ -572,7 +596,7 @@ func saveOpenProjection(tx *acpnav.OwnedTx, v View, out methods.ConversationOpen
 }
 
 func isClaudeAdapter(agent string, info *acpsdk.Implementation) bool {
-	return agent == "claude-acp" || (info != nil && info.Name == "@agentclientprotocol/claude-agent-acp")
+	return agent == "claude-native" || agent == "claude-acp" || (info != nil && (info.Name == "@agentclientprotocol/claude-agent-acp" || info.Name == "amber-claude"))
 }
 
 func ownedSessionMeta(agent string, info *acpsdk.Implementation) map[string]any {

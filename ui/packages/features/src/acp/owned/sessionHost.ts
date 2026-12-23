@@ -40,7 +40,9 @@ export async function firstPrompt(
       userPrompt: settings?.settings.userPrompt,
     });
   }
-  const claude = isClaudeAgent?.(s.agentServer) ?? s.agentServer === "claude-acp";
+  const claude =
+    isClaudeAgent?.(s.agentServer) ??
+    (s.agentServer === "claude-acp" || s.agentServer === "claude-native");
   const slash =
     claude &&
     content.length === 1 &&

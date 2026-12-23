@@ -259,7 +259,7 @@ describe("SessionEventsRenderer", () => {
     expect(screen.queryByRole("button", { name: "Context compaction" })).toBeNull();
   });
 
-  it("renders a visible boundary with both ACP agent icons", () => {
+  it("renders both agents in the handoff divider", () => {
     const { container } = render(SessionEventsRendererHarness, {
       props: {
         events: [],
@@ -281,8 +281,9 @@ describe("SessionEventsRenderer", () => {
     });
 
     expect(screen.getByText("poolside")).toBeInTheDocument();
-    expect(screen.getByText("codex-acp")).toBeInTheDocument();
+    expect(screen.getByText("Codex")).toBeInTheDocument();
     expect(screen.getByText("Session handed off")).toBeInTheDocument();
+    expect(screen.queryByText("Handoff pending")).toBeNull();
     expect(container.querySelectorAll("[data-handoff-agent]")).toHaveLength(2);
     expect(
       container.querySelector('[data-handoff-agent="source"] [aria-hidden="true"]'),

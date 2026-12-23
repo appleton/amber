@@ -366,7 +366,7 @@ func (s *Service) setAgentConfigDefault(ctx context.Context, a agentConfigDefaul
 	if !saved.Applied {
 		return nil, pkgerrors.Errorf("agent %q is not configured", name)
 	}
-	cfg := saved.State.AgentServers[name]
+	cfg := saved.State.AgentServers[saved.State.AgentServers.ConfigKey(name)]
 	return map[string]any{"agentServer": name, "defaultConfigOptions": cfg.DefaultConfigOptions, "pinnedConfigOptions": cfg.PinnedConfigOptions}, nil
 }
 
@@ -391,7 +391,7 @@ func (s *Service) restartAgentServer(ctx context.Context, a agentRestartArgs, g 
 	if err != nil {
 		return nil, err
 	}
-	if _, exists := current.AgentServers[name]; !exists {
+	if _, exists := current.AgentServers[current.AgentServers.ConfigKey(name)]; !exists {
 		return nil, pkgerrors.Errorf("agent %q is not configured", name)
 	}
 	if !a.Force {

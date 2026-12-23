@@ -26,9 +26,9 @@ use tauri::{
 
 use crate::updater::DesktopUpdaterState;
 
-const ASSISTANT_CONFIG_FILE_NAME: &str = "assistant.json";
+const ASSISTANT_CONFIG_FILE_NAME: &str = "assistant-v2.json";
 const ASSISTANT_CONFIG_SCHEMA_URL: &str =
-    "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v1.json";
+    "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v2.json";
 pub const SETTINGS_CHANGED_EVENT: &str = "camber:desktop-settings-changed";
 pub const OPEN_SETTINGS_PANEL_EVENT: &str = "camber:desktop-open-settings-panel";
 pub const NEW_CONVERSATION_EVENT: &str = "camber:desktop-new-conversation";
@@ -167,6 +167,7 @@ impl DesktopSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopSettingsResponse {
+    native_providers_enabled: bool,
     theme_preference: DesktopThemePreference,
     chat_font_size: u16,
     code_font_family: String,
@@ -650,17 +651,29 @@ pub fn open_path_with_opener(
     }
 }
 
-fn assistant_config_path() -> Result<PathBuf, String> {
-    if let Ok(path) = env::var("CAMBER_ASSISTANT_CONFIG_PATH") {
-        if !path.is_empty() {
-            return Ok(PathBuf::from(path));
-        }
-    }
+fn native_providers_enabled() -> bool {
+    env::var("AMBER_NATIVE_PROVIDERS").as_deref() != Ok("0")
+}
 
-    let config_home = default_config_home()?;
-    Ok(crate::config_directory::prepare(&config_home)
-        .map_err(|err| format!("Unable to prepare config directory: {err}"))?
-        .join(ASSISTANT_CONFIG_FILE_NAME))
+fn assistant_config_path() -> Result<PathBuf, String> {
+    let original = match env::var("CAMBER_ASSISTANT_CONFIG_PATH") {
+        Ok(path) if !path.is_empty() => PathBuf::from(path),
+        _ => crate::config_directory::prepare(&default_config_home()?)
+            .map_err(|err| format!("Unable to prepare config directory: {err}"))?
+            .join("assistant.json"),
+    };
+    if original.file_name().and_then(|s| s.to_str()) != Some("assistant.json")
+        || !native_providers_enabled()
+    {
+        return Ok(original);
+    }
+    // The helper imports v1. If parsing failed, open the file to repair
+    // instead of seeding an empty v2 that would prevent a retry.
+    let current = original.with_file_name(ASSISTANT_CONFIG_FILE_NAME);
+    if original.exists() && !current.exists() {
+        return Ok(original);
+    }
+    Ok(current)
 }
 
 fn default_config_home() -> Result<PathBuf, String> {
@@ -685,9 +698,13 @@ fn ensure_assistant_config_file(path: &Path) -> Result<(), String> {
     }
     match OpenOptions::new().write(true).create_new(true).open(path) {
         Ok(mut file) => {
-            let config = format!(
-                "{{\n  \"$schema\": \"{ASSISTANT_CONFIG_SCHEMA_URL}\",\n  \"agent_servers\": {{}}\n}}\n"
-            );
+            let schema = if native_providers_enabled() {
+                ASSISTANT_CONFIG_SCHEMA_URL
+            } else {
+                "https://raw.githubusercontent.com/appleton/amber/main/schemas/assistant/v1.json"
+            };
+            let config =
+                format!("{{\n  \"$schema\": \"{schema}\",\n  \"agent_servers\": {{}}\n}}\n");
             file.write_all(config.as_bytes()).map_err(|err| {
                 // Drop the partially written file so a later attempt does not
                 // treat it as an already initialized config.
@@ -1977,6 +1994,7 @@ fn settings_response_with_openers(
     };
 
     DesktopSettingsResponse {
+        native_providers_enabled: native_providers_enabled(),
         theme_preference: settings.theme_preference,
         chat_font_size: settings.chat_font_size,
         code_font_families: code_font_families_for_setting(&settings.code_font_family),
@@ -3988,8 +4006,9 @@ mod tests {
 
     static CONFIG_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    const CONFIG_ENV_VARS: [&str; 4] = [
+    const CONFIG_ENV_VARS: [&str; 5] = [
         "CAMBER_ASSISTANT_CONFIG_PATH",
+        "AMBER_NATIVE_PROVIDERS",
         "XDG_CONFIG_HOME",
         "HOME",
         "USERPROFILE",
@@ -4039,7 +4058,23 @@ mod tests {
         let config_home = root.path().join("config");
         env::set_var("CAMBER_ASSISTANT_CONFIG_PATH", &custom);
         env::set_var("XDG_CONFIG_HOME", &config_home);
+        let current = custom.with_file_name(ASSISTANT_CONFIG_FILE_NAME);
+        assert_eq!(assistant_config_path().unwrap(), current);
+        fs::create_dir_all(custom.parent().unwrap()).unwrap();
+        fs::write(&custom, "{").unwrap();
         assert_eq!(assistant_config_path().unwrap(), custom);
+        fs::write(&current, "{}").unwrap();
+        assert_eq!(assistant_config_path().unwrap(), current);
+        env::set_var("AMBER_NATIVE_PROVIDERS", "0");
+        assert_eq!(assistant_config_path().unwrap(), custom);
+        assert!(!native_providers_enabled());
+        let fresh = root.path().join("fresh/assistant.json");
+        ensure_assistant_config_file(&fresh).unwrap();
+        assert!(fs::read_to_string(fresh)
+            .unwrap()
+            .contains("schemas/assistant/v1.json"));
+        env::remove_var("AMBER_NATIVE_PROVIDERS");
+        assert!(native_providers_enabled());
         assert!(
             !config_home.exists(),
             "explicit override must not trigger migration"
@@ -4110,6 +4145,10 @@ mod tests {
 
     #[test]
     fn ensure_assistant_config_file_seeds_valid_empty_config() {
+        let _lock = CONFIG_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let _guard = ConfigEnvGuard::clear();
         let temp_root = unique_temp_root("assistant-config-seed");
         let path = temp_root.join("poolside").join(ASSISTANT_CONFIG_FILE_NAME);
 

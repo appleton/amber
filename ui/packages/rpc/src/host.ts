@@ -151,7 +151,8 @@ export type AttachedUrl = {
 };
 
 export interface ACPAgentServerConfig {
-  type?: "custom" | "registry";
+  native_preview_alias?: boolean;
+  type?: "custom" | "registry" | "native";
   command?: string;
   args?: string[];
   env?: Record<string, string>;

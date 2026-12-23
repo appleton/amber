@@ -1,7 +1,7 @@
 import type { AgentMessage, AgentNotice, SessionEvent } from "./types";
 
 export function isCodexServer(server?: string) {
-  return server === "codex" || server === "codex-acp";
+  return server === "codex-native" || server === "codex" || server === "codex-acp";
 }
 
 export function codexResumeWarningModel(text: string) {
@@ -13,7 +13,10 @@ export function codexResumeWarningModel(text: string) {
 // codex-acp 2.6.0 sends each fallback warning as one anonymous text chunk.
 // Model output normally has an item ID. Anonymous continuations must still
 // be joined to their original message before considering a new notice.
-export function codexNotice(message: AgentMessage, agentServer?: string): AgentNotice | undefined {
+export function codexNotice(
+  message: AgentMessage,
+  agentServer?: string,
+): AgentNotice | "ignore" | undefined {
   if (
     !isCodexServer(agentServer) ||
     message.messageId != null ||
@@ -24,6 +27,8 @@ export function codexNotice(message: AgentMessage, agentServer?: string): AgentN
   const block = message.content[0];
   if (block?.type !== "text" || typeof block.text !== "string") return;
   const text = block.text;
+  // Early native previews saved startup diagnostics as anonymous messages.
+  if (/^MCP server [^\n]+? failed to start: [\s\S]*\n$/.test(text)) return "ignore";
   if (
     !/^Warning: Falling back from WebSockets to HTTPS transport\.(?: [^\n]+)?(?:\n\n)?$/.test(
       text,

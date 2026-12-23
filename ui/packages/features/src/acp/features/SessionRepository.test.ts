@@ -1031,7 +1031,7 @@ describe("first prompt and terminal events", () => {
 });
 
 it.each(["before binding", "after binding", "during draft config"])(
-  "keeps both messages when reprompting after failure %s",
+  "only sends the new prompt after failure %s",
   async (when) => {
     const f = ownedSessionFixture();
     const draft = f.repo.createSession("/repo", "codex", "a");
@@ -1065,14 +1065,18 @@ it.each(["before binding", "after binding", "during draft config"])(
       return { commandId: p.commandId, seq };
     });
     await f.scope.send("go", undefined);
-    expect(f.methods.sendBlocks.mock.calls[1]?.[0].content).toEqual([
-      textBlock("original message"),
-      textBlock("go"),
-    ]);
+    expect(f.methods.sendBlocks.mock.calls[1]?.[0]).toMatchObject({
+      text: "go",
+      content: [textBlock("go")],
+    });
     expect(draft.promptError).toBeNull();
     expect(
       draft.events.filter((e) => e.eventKind === "user_message").map((e) => e.content),
-    ).toEqual([[textBlock("original message")], [textBlock("go")]]);
+    ).toEqual(
+      when === "after binding"
+        ? [[textBlock("original message")], [textBlock("go")]]
+        : [[textBlock("go")]],
+    );
     f.repo.dispose();
   },
 );

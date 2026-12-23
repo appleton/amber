@@ -105,6 +105,17 @@ func TestOwnedSidecarTransport(t *testing.T) {
 	for name, file := range map[string]string{"CAMBER_ASSISTANT_CONFIG_PATH": "assistant.json", "CAMBER_ACP_NAV_DB_PATH": "nav.db", "CAMBER_REMOTE_ACCESS_STATE": "remote.json", "CAMBER_SHELL_ENV_CACHE_PATH": "shell.json"} {
 		t.Setenv(name, filepath.Join(root, file))
 	}
+	// Seed the agent before the first desktop startup imports assistant.json.
+	// Later launches read the migrated config, even across helper restarts.
+	fixture := filepath.Join(root, "owned-agent")
+	output, err := exec.CommandContext(ctx, "go", "build", "-tags=fts5", "-o", fixture, "../../../camber-cli/testdata/owned-agent").CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	counter := filepath.Join(root, "calls.jsonl")
+	config := transportObject{"agent_servers": transportObject{"owned-fixture": transportObject{"type": "custom", "command": fixture, "args": []string{"--counter", counter, "--history-dir", root, "--gate-dir", root}}}}
+	raw, err := json.Marshal(config)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(os.Getenv("CAMBER_ASSISTANT_CONFIG_PATH"), raw, 0600))
+
 	t.Run("default owns conversations", func(t *testing.T) {
 		p, init, err := startFramedHelper(t, ctx, transportObject{"assistantHost": "desktop"})
 		require.NoError(t, err)
@@ -138,14 +149,6 @@ func TestOwnedSidecarTransport(t *testing.T) {
 		require.Contains(t, init["capabilities"], "experimental")
 		require.NoError(t, p.conn.Call(ctx, "shutdown", nil, nil))
 	})
-	fixture := filepath.Join(root, "owned-agent")
-	output, err := exec.CommandContext(ctx, "go", "build", "-tags=fts5", "-o", fixture, "../../../camber-cli/testdata/owned-agent").CombinedOutput()
-	require.NoError(t, err, "%s", output)
-	counter := filepath.Join(root, "calls.jsonl")
-	config := transportObject{"agent_servers": transportObject{"owned-fixture": transportObject{"type": "custom", "command": fixture, "args": []string{"--counter", counter, "--history-dir", root, "--gate-dir", root}}}}
-	raw, err := json.Marshal(config)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(root, "assistant.json"), raw, 0600))
 	store, err := acpnav.OpenOwned(ctx, acpnav.DesktopStorePath(filepath.Join(root, "nav.db")))
 	require.NoError(t, err)
 	nav := acpnav.NewServer()

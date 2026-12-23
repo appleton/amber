@@ -1,7 +1,6 @@
 <script lang="ts">
   import Icon, { type IconName } from "@camber/components/icon";
   import { DEFAULT_AGENT_SERVER } from "../../agentServers";
-  import { agentServerIconUrl } from "../../localAgentIcon";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
   import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
@@ -10,7 +9,7 @@
   import { appState } from "../../hostAdapter";
   import DesktopOpenTargetControl from "./DesktopOpenTargetControl.svelte";
   import { withShortcut } from "../../../keybindings";
-  import { agentName as configuredAgentName } from "./menus/config/agentConfig";
+  import { agentIconUrl, agentName as configuredAgentName } from "./menus/config/agentConfig";
   import { supportsNativeMenus } from "./desktopContextMenu";
   import { presentNativeMenu, type MenuSpecItem } from "../ui/menuSpec";
 
@@ -54,9 +53,8 @@
   const agentServer = $derived(
     chatSession.sessionAgentServer ?? chatSession.activeAgentServer ?? DEFAULT_AGENT_SERVER,
   );
-  const agent = $derived(registry.getAgent(agentServer) ?? null);
   const activeAgentName = $derived(configuredAgentName(registry, agentServer));
-  const iconUrl = $derived(agentServerIconUrl(agentServer, agent));
+  const iconUrl = $derived(agentIconUrl(registry, agentServer));
   const desktopInstance = $derived($appState.environment.desktopInstance);
   const hasDesktopInstanceColor = $derived(Boolean(desktopInstance?.color));
   const desktopWorktreeName = $derived(

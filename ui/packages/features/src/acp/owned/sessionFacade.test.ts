@@ -1496,6 +1496,109 @@ describe("owned repository and pane", () => {
 });
 
 describe("owned session recovery and presentation", () => {
+  it.each(["retry", "new"])(
+    "keeps a rejected resume separate from the next send (%s)",
+    async (action) => {
+      const f = fixture();
+      await f.open();
+      f.methods.sendBlocks.mockRejectedValueOnce({ code: -32603, message: "no rollout found" });
+      await f.scope.send("original", undefined);
+      expect(f.scope.promptError?.prompt).toBe("original");
+      const original = f.methods.sendBlocks.mock.calls[0]![0];
+      f.methods.sendBlocks.mockImplementationOnce(async (p) => {
+        f.append("turnStarted", { turnId: "turn" });
+        const seq = f.message(p.commandId, p.text);
+        f.append("turnEnded", { turnId: "turn", status: "completed" });
+        return { seq, commandId: p.commandId };
+      });
+      if (action === "retry") await f.scope.retryLastPrompt();
+      else await f.scope.send("replacement", undefined);
+      expect(f.methods.sendBlocks).toHaveBeenCalledTimes(2);
+      const next = f.methods.sendBlocks.mock.calls[1]![0];
+      if (action === "retry") {
+        expect(next.commandId).not.toBe(original.commandId);
+        expect(next).toEqual({ ...original, commandId: next.commandId });
+      } else {
+        expect(next.text).toBe("replacement");
+        expect(JSON.stringify(next.content)).not.toContain("original");
+      }
+      expect(f.scope.promptError).toBeNull();
+      expect(f.scope.events).toHaveLength(1);
+      f.repo.dispose();
+    },
+  );
+
+  it.each([
+    { code: -32603, message: "no rollout found" },
+    { code: -32040, message: "busy", data: { reason: "BUSY" } },
+  ])("retries the displayed prompt after an earlier failed turn ($message)", async (error) => {
+    const f = fixture();
+    try {
+      f.append("turnStarted", { turnId: "turn" });
+      f.message("original", "first");
+      f.append("turnEnded", { turnId: "turn", status: "failed", detail: "first failed" });
+      await f.open();
+      f.methods.sendBlocks.mockRejectedValueOnce(error);
+      await f.scope.send("second", undefined);
+      const original = f.methods.sendBlocks.mock.calls[0]![0];
+      expect(f.scope.promptError?.prompt).toEqual("second");
+      f.methods.sendBlocks.mockImplementationOnce(async (p) => {
+        if (p.commandId === original.commandId) throw error;
+        f.append("turnStarted", { turnId: "replacement" });
+        const seq = f.message(p.commandId, p.text, "replacement");
+        f.append("turnEnded", { turnId: "replacement", status: "completed" });
+        return { seq, commandId: p.commandId };
+      });
+      await f.scope.retryLastPrompt();
+      expect(f.methods.retry).not.toHaveBeenCalled();
+      expect(f.methods.sendBlocks.mock.calls[1]?.[0].text).toEqual("second");
+      expect(f.scope.promptError).toBeNull();
+      expect(f.scope.events).toHaveLength(2);
+    } finally {
+      f.repo.dispose();
+    }
+  });
+
+  it.each(["first", "second"])(
+    "keeps Retry on the second prompt when the %s reply was lost",
+    async (lost) => {
+      const f = fixture();
+      try {
+        if (lost === "second") {
+          f.append("turnStarted", { turnId: "old" });
+          f.message("original", "first", "old");
+          f.append("turnEnded", { turnId: "old", status: "failed", detail: "first failed" });
+        }
+        await f.open();
+        f.methods.sendBlocks.mockRejectedValueOnce(new Error("connection lost"));
+        await f.scope.send(lost, undefined);
+        const rejected = { code: -32040, message: "busy", data: { reason: "BUSY" } };
+        f.methods.sendBlocks.mockRejectedValueOnce(rejected);
+        if (lost === "first") await f.scope.send("second", undefined);
+        else await f.scope.retryLastPrompt();
+        expect(f.scope.promptError?.prompt).toEqual("second");
+        const rejectedCommand = f.methods.sendBlocks.mock.calls[1]![0];
+        expect(rejectedCommand.text).toBe("second");
+        if (lost === "second")
+          expect(rejectedCommand).toEqual(f.methods.sendBlocks.mock.calls[0]![0]);
+        f.methods.sendBlocks.mockImplementationOnce(async (p) => {
+          f.append("turnStarted", { turnId: "next" });
+          const seq = f.message(p.commandId, p.text, "next");
+          f.append("turnEnded", { turnId: "next", status: "completed" });
+          return { seq, commandId: p.commandId };
+        });
+        await f.scope.retryLastPrompt();
+        expect(f.methods.retry).not.toHaveBeenCalled();
+        const retry = f.methods.sendBlocks.mock.calls[2]![0];
+        expect(retry.text).toBe("second");
+        expect(retry.commandId).not.toBe(rejectedCommand.commandId);
+        expect(f.scope.promptError).toBeNull();
+      } finally {
+        f.repo.dispose();
+      }
+    },
+  );
+
   it("retries a lost reply with the identical payload and command ID", async () => {
     const f = fixture();
     await f.open();
@@ -1533,6 +1636,60 @@ describe("owned session recovery and presentation", () => {
     expect(f.methods.subscribeV2.mock.calls.at(-1)?.[0].afterSeq).toBe(2);
     expect(f.scope.events).toHaveLength(1);
     expect(completed).not.toHaveBeenCalled();
+    f.repo.dispose();
+  });
+
+  it("switches draft effort choices with the model before first send", async () => {
+    const f = fixture();
+    const effort = (currentValue: string, extra: string) => ({
+      id: "reasoning_effort",
+      name: "Reasoning effort",
+      category: "thought_level" as const,
+      type: "select" as const,
+      currentValue,
+      options: [currentValue, extra].map((value) => ({ value, name: value })),
+    });
+    const luna = effort("medium", "low");
+    const astra = effort("high", "ultra");
+    vi.spyOn(f.repo.agents, "cachedConfigFor").mockReturnValue({
+      agentServer: "codex",
+      modes: null,
+      availableCommands: [],
+      promptCapabilities: null,
+      agentInfo: null,
+      cachedAt: "",
+      configOptions: [
+        {
+          id: "model",
+          name: "Model",
+          type: "select",
+          category: "model",
+          currentValue: "luna",
+          options: [
+            { value: "luna", name: "Luna", _meta: { "camber/modelEffort": luna } },
+            { value: "astra", name: "Astra", _meta: { "camber/modelEffort": astra } },
+            { value: "none", name: "None", _meta: { "camber/modelEffort": null } },
+          ],
+        },
+        luna,
+      ],
+    });
+    vi.spyOn(f.repo.agents, "defaultConfigOptionsFor").mockReturnValue({
+      model: "astra",
+      reasoning_effort: "ultra",
+    });
+    vi.spyOn(f.repo.agents, "recordUserConfigSelection").mockImplementation(() => {});
+    const s = f.repo.createSession("/repo", "codex", "a");
+    const selected = () => s.configOptions.find((o) => o.id === "reasoning_effort");
+    expect(selected()).toEqual({ ...astra, currentValue: "ultra" });
+    await s.setConfigOption("reasoning_effort", "high");
+    await s.setConfigOption("model", "luna");
+    expect(selected()).toEqual(luna);
+    await s.setConfigOption("model", "none");
+    expect(selected()).toBeUndefined();
+    await s.setConfigOption("model", "astra");
+    expect(selected()).toEqual({ ...astra, currentValue: "ultra" });
+    expect(f.methods.open).not.toHaveBeenCalled();
     f.repo.dispose();
   });
 
@@ -1777,39 +1934,48 @@ it("retries a temporarily unavailable payload at the same cursor", async () => {
   }
 });
 
-it("replays an uncertain uploaded send before renewing its upload and command ID", async () => {
-  const { webcrypto } = await import("node:crypto");
-  vi.stubGlobal("crypto", webcrypto);
-  const f = fixture();
-  try {
-    await f.open();
-    f.methods.beginUpload = vi.fn().mockResolvedValue({});
-    f.methods.writeUpload = vi.fn().mockResolvedValue({});
-    f.methods.finishUpload = vi
-      .fn()
-      .mockResolvedValueOnce({ handle: "old" })
-      .mockResolvedValueOnce({ handle: "new" });
-    f.methods.sendBlocks
-      .mockRejectedValueOnce(new Error("lost"))
-      .mockRejectedValueOnce({ code: -32040, data: { reason: "NOT_FOUND" } })
-      .mockImplementationOnce(async (p) => {
+it.each(["uncertain", "rejected"])(
+  "renews uploads for a %s send without duplicating delivery",
+  async (kind) => {
+    const { webcrypto } = await import("node:crypto");
+    vi.stubGlobal("crypto", webcrypto);
+    const f = fixture();
+    try {
+      await f.open();
+      f.methods.beginUpload = vi.fn().mockResolvedValue({});
+      f.methods.writeUpload = vi.fn().mockResolvedValue({});
+      f.methods.finishUpload = vi
+        .fn()
+        .mockResolvedValueOnce({ handle: "old" })
+        .mockResolvedValueOnce({ handle: "new" });
+      if (kind === "uncertain") {
+        f.methods.sendBlocks
+          .mockRejectedValueOnce(new Error("lost"))
+          .mockRejectedValueOnce({ code: -32040, data: { reason: "NOT_FOUND" } });
+      } else {
+        f.methods.sendBlocks.mockRejectedValueOnce({ code: -32603, message: "no rollout found" });
+      }
+      f.methods.sendBlocks.mockImplementationOnce(async (p) => {
         f.append("turnStarted", { turnId: "turn" });
         const seq = f.message(p.commandId, "confirmed");
         f.append("turnEnded", { turnId: "turn", status: "completed" });
         return { seq, commandId: p.commandId };
       });
-    await f.scope.send("x".repeat(290000), undefined);
-    await f.scope.retryLastPrompt();
-    const sends = f.methods.sendBlocks.mock.calls.map(([args]) => args);
-    expect(sends.map((p) => p.uploadHandle)).toEqual(["old", "old", "new"]);
-    expect(sends[1]).toEqual(sends[0]);
-    expect(sends[2]?.commandId).not.toBe(sends[0]?.commandId);
-    expect(f.scope.events).toHaveLength(1);
-  } finally {
-    f.repo.dispose();
-    vi.unstubAllGlobals();
-  }
-});
+      await f.scope.send("x".repeat(290000), undefined);
+      await f.scope.retryLastPrompt();
+      const sends = f.methods.sendBlocks.mock.calls.map(([args]) => args);
+      expect(sends.map((p) => p.uploadHandle)).toEqual(
+        kind === "uncertain" ? ["old", "old", "new"] : ["old", "new"],
+      );
+      if (kind === "uncertain") expect(sends[1]).toEqual(sends[0]);
+      expect(sends.at(-1)?.commandId).not.toBe(sends[0]?.commandId);
+      expect(f.scope.events).toHaveLength(1);
+    } finally {
+      f.repo.dispose();
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 it("clears a previous history failure after a healthy reopen at the same head", async () => {
   const f = fixture();

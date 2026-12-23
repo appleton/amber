@@ -437,7 +437,8 @@ export class SessionProjection {
         const id = "messageId" in d ? d.messageId : d.commandId;
         const content = "content" in d ? (d.content as ContentBlock[]) : textPromptContent(d.text);
         if (
-          this.binding?.agentServer === "claude-acp" &&
+          (this.binding?.agentServer === "claude-acp" ||
+            this.binding?.agentServer === "claude-native") &&
           content.length === 1 &&
           content[0]?.type === "text"
         ) {

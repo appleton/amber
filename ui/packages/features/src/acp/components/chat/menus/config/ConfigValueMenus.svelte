@@ -59,7 +59,7 @@
   const agentMenuValue = configMenuValue(AGENT_CONFIG_OPTION_ID);
 
   async function handleAgentSelect(agentServer: string): Promise<void> {
-    if (shouldResetSessionForAgentSelection(chatSession, agentServer)) {
+    if (shouldResetSessionForAgentSelection(chatSession, agentServer, agentServers.agentServers)) {
       rememberLastUsedAgent(agentServer);
       chatSession.createSession(
         chatSession.pendingSessionCwd ?? resolveSessionCwd($appState),
@@ -108,7 +108,7 @@
   }
 
   function isPinnedDefault(optionId: string, value: string): boolean {
-    const agentServer = selectedAgentServer(chatSession);
+    const agentServer = selectedAgentServer(chatSession, agentServers.agentServers);
     return (
       repo.agents.isPinnedConfigOption(agentServer, optionId) &&
       repo.agents.defaultConfigOptionsFor(agentServer)[optionId] === value
@@ -123,21 +123,25 @@
     try {
       if (pinned) {
         await repo.agents.setPinnedDefaultConfigOption(
-          selectedAgentServer(chatSession),
+          selectedAgentServer(chatSession, agentServers.agentServers),
           option.id,
           value,
         );
       } else {
-        await repo.agents.unpinDefaultConfigOption(selectedAgentServer(chatSession), option.id, {
-          // Follow-managed options (model/effort/fast and the other
-          // persistable categories) keep their value on unpin — the
-          // last-used auto-follow overwrites it. For anything else the
-          // follow never writes the key, yet applyDefaultConfigOptions would
-          // keep seeding every new session with it — an invisible default
-          // with no UI left to clear — so the unpin removes the stored value
-          // too.
-          clearValue: !shouldPersistConfigSelection(option),
-        });
+        await repo.agents.unpinDefaultConfigOption(
+          selectedAgentServer(chatSession, agentServers.agentServers),
+          option.id,
+          {
+            // Follow-managed options (model/effort/fast and the other
+            // persistable categories) keep their value on unpin — the
+            // last-used auto-follow overwrites it. For anything else the
+            // follow never writes the key, yet applyDefaultConfigOptions would
+            // keep seeding every new session with it — an invisible default
+            // with no UI left to clear — so the unpin removes the stored value
+            // too.
+            clearValue: !shouldPersistConfigSelection(option),
+          },
+        );
       }
     } catch (error) {
       console.error("Failed to update pinned ACP config option", error);
@@ -156,7 +160,8 @@
 
       <Prompt.Menu.Popup.Section>
         {#each agentServerOptions(repo) as agentServer (agentServer)}
-          {@const isSelected = agentServer === selectedAgentServer(chatSession)}
+          {@const isSelected =
+            agentServer === selectedAgentServer(chatSession, agentServers.agentServers)}
           {@const agentPinned = isPinnedDefaultAgent(agentServer)}
           {@const iconUrl = agentPickerIconUrl(registry, agentServer)}
           {#snippet agentIcon()}
@@ -169,7 +174,7 @@
           {/snippet}
           {#snippet accessories()}
             <DefaultStarButton
-              label="Use {agentName(registry, agentServer)} by default"
+              label="Use {agentName(registry, agentServer, agentServers.agentServers)} by default"
               pressed={agentPinned}
               onPress={() => void handleAgentStar(agentServer, !agentPinned)}
             />
@@ -178,7 +183,7 @@
             {/if}
           {/snippet}
           <Prompt.Menu.Popup.Item
-            title={agentName(registry, agentServer)}
+            title={agentName(registry, agentServer, agentServers.agentServers)}
             keywords={[AGENT_CONFIG_OPTION_LABEL, "agents", agentServer]}
             icon={agentIcon}
             class="group"

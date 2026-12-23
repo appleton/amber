@@ -73,6 +73,18 @@ func TestAssistantConfigAgentServerStoreSetAndList(t *testing.T) {
 	require.Contains(t, string(data), `"default_agent_server": "claude"`)
 }
 
+func TestRollbackSeedsPreviousAssistantConfigSchema(t *testing.T) {
+	t.Setenv("AMBER_NATIVE_PROVIDERS", "0")
+	path := filepath.Join(t.TempDir(), "assistant.json")
+	store := NewAssistantConfigAgentServerStore(path)
+	require.NoError(t, store.SetAgentServers(t.Context(), methods.ACPAgentServers{
+		"codex-acp": {Type: "registry"},
+	}, nil, nil))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), previousAssistantConfigSchemaURL)
+}
+
 func TestAssistantConfigAgentServerStorePinnedConfigOptionsRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "poolside", "assistant.json")

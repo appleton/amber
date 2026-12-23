@@ -52,6 +52,15 @@ describe("formatACPError", () => {
 });
 
 describe("formatACPErrorSummary", () => {
+  it.each([
+    ["<!DOCTYPE HTML PUBLIC><html><p>Error code: 400</p></html>", "server error 400"],
+    ["unexpected status 502: <HTML><title>gateway</title></HTML>", "server error 502"],
+    ["<html lang='en'>unavailable</html>", "Server returned an HTML error page"],
+  ])("summarizes %s while preserving the diagnostic", (message, summary) => {
+    const error = new ACPError({ code: -32603, message });
+    expect(formatACPErrorSummary(error)).toBe(summary);
+    expect(formatACPError(error)).toBe(message);
+  });
   it("summarizes an upstream response body the agent passed through", () => {
     const error = new ACPError({
       code: -32603,
