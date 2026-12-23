@@ -27,6 +27,7 @@
 
   interface Props extends RowOptions {
     workspace?: boolean;
+    collapsed?: boolean;
     remoteRows?: WeakMap<ACPConversationSummary, RowOptions>;
     showEmpty?: boolean;
     rowExitAnimating?: boolean;
@@ -46,6 +47,7 @@
     sessions,
     remoteRows,
     workspace = false,
+    collapsed = false,
     showEmpty = false,
     rowExitAnimating = false,
     workspacePath,
@@ -125,9 +127,9 @@
     iconSlotSize={desktop ? (rowIconSlotSize ?? 14) : rowIconSlotSize}
     compact={workspace}
     leadingPaddingClass={workspace ? "pl-0" : desktop ? "pl-3" : rowLeadingPaddingClass}
-    working={row.working}
-    waitingForUser={row.waitingForUser}
-    unread={row.unread}
+    working={!collapsed && row.working}
+    waitingForUser={!collapsed && row.waitingForUser}
+    unread={!collapsed && row.unread}
     shortcutHint={sessionShortcutHint?.(session)}
     {desktop}
     isExiting={() => isSessionExiting?.(session) === true}

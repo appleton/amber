@@ -582,6 +582,11 @@ describe("federated sidebar", () => {
     await fireEvent.click(remote.getByRole("button", { name: "Collapse Main checkout on Server" }));
     expect(remote.queryByRole("listitem")).toBeNull();
     expect(remote.getByLabelText("Workspace responding")).toBeVisible();
+    // Label queries include hidden rows. Their animation timers must be gone.
+    expect(remote.queryByLabelText("Conversation responding")).toBeNull();
+    await fireEvent.click(remote.getByRole("button", { name: "Expand Main checkout on Server" }));
+    expect(remote.getByLabelText("Conversation responding")).toBeVisible();
+    expect(remote.queryByLabelText("Workspace responding")).toBeNull();
     expect(screen.getByRole("button", { name: /^Title same -/ })).toBeVisible();
     expect(props.onSelectWorkspace).not.toHaveBeenCalled();
     expect(openConversation).not.toHaveBeenCalled();

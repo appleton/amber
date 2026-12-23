@@ -32,7 +32,13 @@
     rowExitAnimating?: boolean;
     conversations: Omit<
       ComponentProps<typeof ConversationGroup>,
-      "workspace" | "workspacePath" | "desktop" | "indent" | "showEmpty" | "rowExitAnimating"
+      | "workspace"
+      | "workspacePath"
+      | "desktop"
+      | "indent"
+      | "showEmpty"
+      | "rowExitAnimating"
+      | "collapsed"
     >;
     onOpenWorkspace: () => void;
     onNewConversation: (event: MouseEvent) => void;
@@ -274,7 +280,13 @@
         class:pointer-events-none={!sessions.length}
       >
         {#if sessions.length}
-          <ConversationGroup {...conversations} workspacePath={worktree.path} desktop workspace />
+          <ConversationGroup
+            {...conversations}
+            {collapsed}
+            workspacePath={worktree.path}
+            desktop
+            workspace
+          />
         {:else if !conversations.searchQuery.trim() && !worktreeBusy && !worktree.deleteRequested}
           <SidebarEmptyState {rowExitAnimating}>
             <span class="text-psx-foreground-tertiary flex h-5 items-center pl-6"
