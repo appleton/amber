@@ -25,6 +25,8 @@ type controlContext struct {
 	// CallerToken proves this conversation's identity to the control
 	// dispatcher. It appears only in this prompt's host context.
 	CallerToken string `json:"callerToken,omitempty"`
+	// skills is the catalog to append this turn, empty when already sent.
+	skills string
 }
 
 type controlConversationSource interface {
@@ -70,6 +72,24 @@ func (h *Handler) promptControlContext(ctx context.Context, serverName, sessionI
 	return nil
 }
 
+// unsentSkills returns the skill catalog if this session does not have it yet,
+// and records it as sent. Compaction and failed prompts forget the record.
+func (h *Handler) unsentSkills(serverName, sessionID, workspacePath string) string {
+	if h.skillCatalog == nil {
+		return ""
+	}
+	catalog := h.skillCatalog(workspacePath)
+	previous, _ := h.sentSkills.Swap(promptSessionKey{serverName, sessionID}, catalog)
+	if previous == catalog {
+		return ""
+	}
+	return catalog
+}
+
+func (h *Handler) forgetSentSkills(serverName, sessionID string) {
+	h.sentSkills.Delete(promptSessionKey{serverName, sessionID})
+}
+
 func withControlContext(prompt []acpsdk.ContentBlock, origin *controlContext, embedded bool) []acpsdk.ContentBlock {
 	if origin == nil {
 		return prompt
@@ -77,7 +97,8 @@ func withControlContext(prompt []acpsdk.ContentBlock, origin *controlContext, em
 	identity, _ := json.Marshal(origin)
 	text := "\nAmber CLI origin (the conversation running this agent, independent of UI focus):\n" +
 		string(identity) +
-		"\nUse `amber skill show` for current CLI instructions. Pass the instanceId with --instance. Use `chat subagent CONVERSATION_ID` (your conversationId as the parent) for a sub-task of your own work in your workspace; it is nested under you and archived with you. Use `chat new --workspace PATH` or `chat new --project PATH [--new-worktree NAME]` for a separate piece of work the user manages independently. For this turn, set CAMBER_CALLER_TOKEN to callerToken in the environment of the individual amber invocation for `chat subagent`, `chat new`, `chat config set`, `chat send` and `chat steer` so the desktop can verify which conversation is asking; it is required to give a sub-agent or new conversation a permission-bypass mode, and to send to or steer a conversation that is (or would resume) in one, and it records you as the origin of a `chat new` conversation. Keep the token private: do not write it to files, task text, or other conversations. Use explicit target IDs; do not infer your origin from the focused desktop conversation.\n"
+		"\nUse `amber skill show` for current CLI instructions. Pass the instanceId with --instance. Use `chat subagent CONVERSATION_ID` (your conversationId as the parent) for a sub-task of your own work in your workspace; it is nested under you and archived with you. Use `chat new --workspace PATH` or `chat new --project PATH [--new-worktree NAME]` for a separate piece of work the user manages independently. For this turn, set CAMBER_CALLER_TOKEN to callerToken in the environment of the individual amber invocation for `chat subagent`, `chat new`, `chat config set`, `chat send` and `chat steer` so the desktop can verify which conversation is asking; it is required to give a sub-agent or new conversation a permission-bypass mode, and to send to or steer a conversation that is (or would resume) in one, and it records you as the origin of a `chat new` conversation. Keep the token private: do not write it to files, task text, or other conversations. Use explicit target IDs; do not infer your origin from the focused desktop conversation.\n" +
+		origin.skills
 	out := append([]acpsdk.ContentBlock(nil), prompt...)
 	for i, block := range out {
 		if block.Resource == nil || block.Resource.Resource.TextResourceContents == nil {

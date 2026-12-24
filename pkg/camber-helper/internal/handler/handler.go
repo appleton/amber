@@ -745,6 +745,7 @@ func newHandlerBaseState() *CamberHandler {
 	})
 
 	h.acpProxyHandler.SetApprovals(approvals.NewStore())
+	h.acpProxyHandler.SetSkillCatalog(agentSkillCatalog)
 
 	// The connector store is shared on disk across helper instances, but change
 	// listeners are in-memory per client — broadcast every mutation, and watch

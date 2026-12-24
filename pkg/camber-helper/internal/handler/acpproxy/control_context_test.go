@@ -116,3 +116,29 @@ func TestControlContextCarriesResolvableCallerToken(t *testing.T) {
 	_, ok = h.ResolveCallerToken(other.CallerToken)
 	assert.True(t, ok)
 }
+
+func TestSkillCatalogSentOncePerSessionUntilItChangesOrCompacts(t *testing.T) {
+	catalog := "skills v1"
+	h := NewHandler(nil, nil, nil)
+	h.SetSkillCatalog(func(workspace string) string {
+		assert.Equal(t, "/w", workspace)
+		return catalog
+	})
+	next := func(session string) string { return h.unsentSkills("agent", session, "/w") }
+
+	assert.Equal(t, "skills v1", next("s-a"))
+	assert.Empty(t, next("s-a"))
+	assert.Equal(t, "skills v1", next("s-b"), "sessions are independent")
+
+	catalog = "skills v2"
+	assert.Equal(t, "skills v2", next("s-a"))
+	assert.Empty(t, next("s-a"))
+
+	client := &acpClient{handler: h, agentServer: "agent", notify: func(context.Context, string, any) {}}
+	require.NoError(t, client.enqueueStandardCompaction([]byte(`{"sessionId":"s-a","update":{"sessionUpdate":"compaction_update","compactionId":"c","status":"completed"}}`)))
+	assert.Equal(t, "skills v2", next("s-a"), "compaction may drop the earlier list")
+
+	out := withControlContext([]acpsdk.ContentBlock{acpsdk.TextBlock("Task")}, &controlContext{skills: catalog}, false)
+	require.Len(t, out, 2)
+	assert.Contains(t, out[1].Text.Text, "skills v2</camber-system-instructions>")
+}

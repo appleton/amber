@@ -156,6 +156,7 @@ func (c *acpClient) enqueueStandardCompaction(params json.RawMessage) error {
 		return fmt.Errorf("acpproxy: invalid compaction notification kind")
 	}
 	if c.handler != nil {
+		c.handler.forgetSentSkills(c.agentServer, notification.SessionID)
 		streamKind := ""
 		if streamText != "" {
 			streamKind = "compaction:" + update.ID
