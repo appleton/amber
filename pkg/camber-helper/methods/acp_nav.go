@@ -28,6 +28,8 @@ const (
 	ACPNavGetConversationHistoryMethod  = acpNavMethodPrefix + "getConversationHistory"
 	ACPNavListAgentServersMethod        = acpNavMethodPrefix + "listAgentServers"
 	ACPNavCheckAgentRuntimesMethod      = acpNavMethodPrefix + "checkAgentRuntimes"
+	ACPNavCheckNativeProvidersMethod    = acpNavMethodPrefix + "checkNativeProviders"
+	ACPNavInstallNativeProviderMethod   = acpNavMethodPrefix + "installNativeProvider"
 	ACPNavInstallAgentServerMethod      = acpNavMethodPrefix + "installAgentServer"
 	ACPNavSetAgentServersMethod         = acpNavMethodPrefix + "setAgentServers"
 	ACPNavGetConfigCacheMethod          = acpNavMethodPrefix + "getConfigCache"
@@ -345,6 +347,20 @@ type ACPNavAgentRuntimeStatus struct {
 	Available bool `json:"available"`
 	// Path is the resolved executable path when available.
 	Path string `json:"path,omitempty"`
+}
+
+type ACPNavCheckNativeProvidersParams struct{}
+
+type NativeProviderOffer struct {
+	Provider       string `json:"provider"`
+	AgentServer    string `json:"agentServer"`
+	Action         string `json:"action"`
+	CurrentVersion string `json:"currentVersion"`
+	Version        string `json:"version"`
+}
+
+type ACPNavNativeProvidersState struct {
+	Offers []NativeProviderOffer `json:"offers"`
 }
 
 type ACPNavInstallAgentServerParams struct {

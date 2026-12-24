@@ -11,6 +11,7 @@ import type {
   ACPNavAgentRuntimesState,
   ACPNavAgentServersState,
   ACPNavCheckAgentRuntimesParams,
+  ACPNavCheckNativeProvidersParams,
   ACPNavConfigCacheState,
   ACPNavConversationHistory,
   ACPNavCreateChatOutput,
@@ -24,6 +25,7 @@ import type {
   ACPNavListAgentServersParams,
   ACPNavListParams,
   ACPNavListProjectIconsParams,
+  ACPNavNativeProvidersState,
   ACPNavPrepareWorktreeParams,
   ACPNavProject,
   ACPNavProjectIconState,
@@ -126,6 +128,7 @@ import type {
   MCPServersUpsertOutput,
   MCPServersUpsertParams,
   MCPSettingsResponse,
+  NativeProviderOffer,
   NeovimActionParams,
   NeovimCloseParams,
   NeovimOpenOutput,
@@ -198,6 +201,17 @@ export const camberAcpNavCheckAgentRuntimes = async (
   );
 };
 /**
+ * checks for local Claude Code and Codex releases
+ */
+export const camberAcpNavCheckNativeProviders = async (
+  aCPNavCheckNativeProvidersParams: NonReadonly<ACPNavCheckNativeProvidersParams>,
+): Promise<ACPNavNativeProvidersState> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/acpNav/checkNativeProviders"),
+    aCPNavCheckNativeProvidersParams,
+  );
+};
+/**
  * creates the XDG state working directory for a chat session
  */
 export const camberAcpNavCreateChat = async (
@@ -261,6 +275,17 @@ export const camberAcpNavInstallAgentServer = async (
   return await runtime.jsonrpcCall(
     toJsonrpcMethod("/camber/acpNav/installAgentServer"),
     aCPNavInstallAgentServerParams,
+  );
+};
+/**
+ * installs a verified local CLI release requested by the desktop
+ */
+export const camberAcpNavInstallNativeProvider = async (
+  nativeProviderOffer: NonReadonly<NativeProviderOffer>,
+): Promise<ACPNavInstallAgentServerOutput> => {
+  return await runtime.jsonrpcCall(
+    toJsonrpcMethod("/camber/acpNav/installNativeProvider"),
+    nativeProviderOffer,
   );
 };
 /**

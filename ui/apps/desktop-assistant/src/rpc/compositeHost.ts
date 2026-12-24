@@ -448,6 +448,8 @@ export class CompositeHost {
         const params = (args[1] ?? {}) as Record<string, unknown>;
         if (
           name === "camber/acpNav/setAgentServers" ||
+          name === "camber/acpNav/checkNativeProviders" ||
+          name === "camber/acpNav/installNativeProvider" ||
           name === "camber/acpNav/installAgentServer"
         ) {
           throw new RemoteActionUnavailable(name);

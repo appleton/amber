@@ -4,11 +4,15 @@ import { appState } from "../hostAdapter";
 import { nativeProviders } from "../nativeProviders";
 import AgentConfigurationSection from "./AgentConfigurationSection.svelte";
 
-const { openExternalURL, recheck, refreshCachedConfig } = vi.hoisted(() => ({
-  openExternalURL: vi.fn(),
-  recheck: vi.fn(),
-  refreshCachedConfig: vi.fn(),
-}));
+const { openExternalURL, recheck, refreshCachedConfig, applyNative, nativeOffers } = vi.hoisted(
+  () => ({
+    applyNative: vi.fn(),
+    nativeOffers: [] as { provider: string; action: string; agentServer: string }[],
+    openExternalURL: vi.fn(),
+    recheck: vi.fn(),
+    refreshCachedConfig: vi.fn(),
+  }),
+);
 
 vi.mock("../hostRpc", () => ({ rpc: { openExternalURL } }));
 vi.mock("@camber/helperapi", () => ({
@@ -29,6 +33,9 @@ vi.mock("../features/AgentRegistryRepository.svelte", () => ({
 }));
 vi.mock("../features/AgentUpdateRepository.svelte", () => ({
   getACPAgentUpdateRepo: () => ({
+    nativeOffers,
+    applyNative,
+    checkNativeProviders: vi.fn(),
     refresh: vi.fn(),
     updateFor: vi.fn(),
     hasUpdate: vi.fn(),
@@ -53,6 +60,7 @@ vi.mock("../features/SessionRepository.svelte", () => ({
 
 afterEach(() => {
   cleanup();
+  nativeOffers.length = 0;
   appState.update((state) => ({
     ...state,
     environment: { ...state.environment, nativeProvidersEnabled: undefined, assistantHost: "" },
@@ -99,6 +107,18 @@ describe("Local agents", () => {
     expect(screen.queryByText("claude-acp")).toBeNull();
     expect(screen.queryByText("codex-acp")).toBeNull();
   });
+  it.each(nativeProviders)("installs $name explicitly and reloads the picker", async (provider) => {
+    appState.update((s) => ({ ...s, userSettings: { ...s.userSettings, acpAgentServers: {} } }));
+    const offer = { provider: provider.command, action: "install", agentServer: provider.id };
+    nativeOffers.push(offer);
+    render(AgentConfigurationSection);
+    const card = within(screen.getByRole("heading", { name: provider.name }).closest("article")!);
+    expect(applyNative).not.toHaveBeenCalled();
+    await fireEvent.click(card.getByRole("button", { name: "Install" }));
+    expect(applyNative).toHaveBeenCalledExactlyOnceWith(offer);
+    expect(recheck).toHaveBeenCalledOnce();
+  });
+
   it.each(nativeProviders)(
     "only offers the $name guide when its CLI is missing",
     async (provider) => {

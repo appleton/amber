@@ -102,7 +102,11 @@
     };
   }
 
-  const nativeEnabled = $derived($appState.environment.nativeProvidersEnabled !== false);
+  const nativeEnabled = $derived(
+    !remoteAgentSettings &&
+      !pendingHostAgents &&
+      $appState.environment.nativeProvidersEnabled !== false,
+  );
   let configPath = $derived(
     $appState.environment.assistantHost === "desktop"
       ? nativeEnabled
@@ -114,10 +118,7 @@
   let configuredAgentServers = $derived(
     pendingHostAgents ? {} : ($appState.userSettings.acpAgentServers ?? {}),
   );
-  let visibleAgentServers = $derived(
-    remoteAgentSettings ? configuredAgentServers : (savedAgentServers ?? configuredAgentServers),
-  );
-  let resolvedAgentServers = $derived(resolveAgentServers(visibleAgentServers));
+  let resolvedAgentServers = $derived(resolveAgentServers(configuredAgentServers));
   let configuredRegistryIds = $derived(
     new Set(
       pendingHostAgents ??
@@ -216,7 +217,10 @@
       void registry.load();
       return;
     }
-    const recheck = () => void agentServers.handleDidChange();
+    const recheck = () => {
+      void agentServers.handleDidChange();
+      if (nativeEnabled) void agentUpdates.checkNativeProviders();
+    };
     if (!remoteAgentSettings) window.addEventListener("focus", recheck);
     void loadAgentRuntimes();
     void Promise.allSettled([registry.load(), agentServers.refresh()]).then(() => {
@@ -225,10 +229,13 @@
         void (error ? onHostLoaded(error) : onHostLoaded()).catch(console.error);
       }
       agentUpdates.refresh();
+      if (nativeEnabled && !agentUpdates.nativeOffers.length)
+        void agentUpdates.checkNativeProviders();
       // So installed versions show for agents that are not currently connected.
       for (const name of Object.keys(resolvedAgentServers)) {
         if (remoteAgentSettings) void acp.agents.readOwnedAgentState(name).catch(() => {});
-        else if (resolvedAgentServers[name].type === "native") void acp.agents.refreshCachedConfig(name);
+        else if (resolvedAgentServers[name].type === "native")
+          void acp.agents.refreshCachedConfig(name);
         else void acp.agents.loadCachedConfigFromStore(name);
       }
     });
@@ -272,7 +279,6 @@
   // Mirrors the map the helper's shared install/remove operation actually
   // wrote (not the panel's snapshot) into app state.
   function applySavedAgentServers(nextAgentServers: ACPAgentServers): void {
-    if (!remoteAgentSettings) savedAgentServers = nextAgentServers;
     appState.update((state) => ({
       ...state,
       userSettings: {
@@ -293,6 +299,24 @@
       acp.agents.removeAgentServer(name),
     );
     applySavedAgentServers((removed.state.agentServers ?? {}) as ACPAgentServers);
+  }
+
+  async function installNative(provider: string) {
+    const offer = agentUpdates.nativeOffers.find(
+      (o) => o.provider === provider && o.action === "install",
+    );
+    if (!offer || isBusy) return;
+    saveError = null;
+    busyAgentId = offer.agentServer;
+    try {
+      await agentUpdates.applyNative(offer);
+      await agentServers.handleDidChange();
+      onAgentsChanged?.();
+    } catch (error) {
+      saveError = errorMessage(error, "Couldn’t install the CLI.");
+    } finally {
+      busyAgentId = null;
+    }
   }
 
   async function toggleAgent(agent: ACPRegistryAgent): Promise<void> {
@@ -625,6 +649,21 @@
                   class="text-psx-foreground-secondary ml-auto text-xs underline-offset-2 hover:underline"
                   onclick={() => rpc.openExternalURL(provider.guide)}>Setup guide</button
                 >
+                {@const install = agentUpdates.nativeOffers.find(
+                  (o) => o.provider === provider.command && o.action === "install",
+                )}
+                {#if install}
+                  <button
+                    type="button"
+                    class={primaryPillButtonClass}
+                    disabled={isBusy}
+                    onclick={() => installNative(provider.command)}
+                  >
+                    {agentUpdates.busyAgentServer === install.agentServer
+                      ? "Installing…"
+                      : "Install"}
+                  </button>
+                {/if}
               {/if}
             </div>
             <p class="text-psx-foreground-secondary mt-1.5 text-sm">

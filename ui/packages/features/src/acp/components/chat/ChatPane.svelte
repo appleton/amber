@@ -718,7 +718,8 @@
   // ends (historyReloadPending): it simply shows its live updates.
   let isNewConversation = $derived(
     !isBlockingSessionLoading &&
-      !hasTranscriptError && !pendingRemotePrompt &&
+      !hasTranscriptError &&
+      !pendingRemotePrompt &&
       chatSession.events.length === 0 &&
       chatSession.pendingPermissionRequests.length === 0 &&
       !chatSession.compacting &&

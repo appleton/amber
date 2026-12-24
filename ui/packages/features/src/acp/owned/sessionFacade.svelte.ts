@@ -797,7 +797,9 @@ export class OwnedChatSession implements PublicSession {
       // A definitive rejection can have a durable error receipt and an
       // expired upload. An explicit resend starts a fresh command for the
       // same content. Unknown delivery still replays the original receipt.
-      const cmd = routed ? {conversationId: this.conversationId, commandId: routed.commandId} : this.command();
+      const cmd = routed
+        ? { conversationId: this.conversationId, commandId: routed.commandId }
+        : this.command();
       this.echoes = [
         { eventKind: "user_message", messageId: cmd.commandId, content: displayContent },
       ];
@@ -836,7 +838,8 @@ export class OwnedChatSession implements PublicSession {
         checkDestination();
         const first = draft
           ? await firstPrompt(
-              this.services, this.services.agents,
+              this.services,
+              this.services.agents,
               this.services.isClaudeAgent,
               this,
               content,
@@ -846,7 +849,8 @@ export class OwnedChatSession implements PublicSession {
         const payload = await prepareContent(
           this.services.port,
           this.conversationId,
-          first.content,this.services.appState,
+          first.content,
+          this.services.appState,
         );
         checkDestination();
         const args = {

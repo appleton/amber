@@ -1390,6 +1390,9 @@ describe("DesktopPanel integration", () => {
       initialState: state({ assistantHost: "desktop", defaultCwd: "/" }),
     });
     await waitFor(() => expect(repositories.acpRepo.createSession).toHaveBeenCalledOnce());
+    // The desktop reuses an open empty draft. Simulate the first chat binding
+    // so this click exercises the new directory path as well.
+    repositories.acpRepo.createSession.mock.results[0].value.pendingConversationId = null;
     await fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
     await waitFor(() =>
       expect(repositories.acpRepo.createSession).toHaveBeenLastCalledWith(
@@ -5136,6 +5139,9 @@ class TestRepositories {
       setDefaultAgentServer: vi.fn().mockResolvedValue(undefined),
     };
     this.acpAgentUpdates = {
+      nativeOffers: [],
+      nativeFor: vi.fn(),
+      checkNativeProviders: vi.fn(),
       updates: [],
       busyAgentServer: null,
       stage: null,

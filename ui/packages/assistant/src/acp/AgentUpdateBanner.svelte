@@ -13,8 +13,11 @@
 
   let dismissedUpdate = $state<string | null>(null);
   let activeAgentServer = $derived(chatSession.activeAgentServer);
-  let normalizedAgentServer = $derived(normalizeAgentServerName(activeAgentServer));
-  let activeUpdate = $derived(updates.updateFor(normalizedAgentServer));
+  let native = $derived(updates.nativeFor(normalizeAgentServerName(activeAgentServer)));
+  let normalizedAgentServer = $derived(
+    native?.agentServer ?? normalizeAgentServerName(activeAgentServer),
+  );
+  let activeUpdate = $derived(native ?? updates.updateFor(normalizedAgentServer));
   let activeAgentName = $derived(
     activeUpdate?.agent.name.trim().replace(/\s+agent$/i, "") ?? "ACP",
   );
@@ -22,7 +25,11 @@
   let isUpdating = $derived(updates.busyAgentServer === normalizedAgentServer);
   let isInstall = $derived(activeUpdate?.kind === "install");
   let isRestart = $derived(activeUpdate?.kind === "restart");
-  let restartBlocked = $derived(isRestart && updates.restartBlockedFor(normalizedAgentServer));
+  let restartBlocked = $derived(
+    native
+      ? updates.nativeBlocked(native.offer)
+      : isRestart && updates.restartBlockedFor(normalizedAgentServer),
+  );
   let updateKey = $derived(
     `${normalizedAgentServer}:${activeUpdate?.kind}:${activeUpdate?.agent.version}`,
   );
@@ -35,15 +42,17 @@
   async function handleUpdate() {
     const agentServer = normalizedAgentServer;
     const agentName = activeAgentName;
+    const local = native;
     dismissedUpdate = null;
     updateFailure = null;
     try {
-      await updates.update(agentServer);
+      if (local) await updates.applyNative(local.offer);
+      else await updates.update(agentServer);
     } catch (error) {
       updateFailure = {
         agentServer,
         message:
-          updates.error ??
+          (local ? null : updates.error) ??
           extractErrorMessage(error, `The ${agentName} agent updater did not return error details`),
       };
     }
@@ -78,6 +87,11 @@
             Version {activeUpdate.agent.version} is installed. {restartBlocked
               ? "Wait for this agent’s running conversations to finish, then restart to use it."
               : "Restart the agent to use it and refresh available models."}
+          {:else if native}
+            {native.offer.currentVersion} → {native.offer.version} ·
+            {#if native.kind === "guide"}Update through your existing installation.
+            {:else if restartBlocked}Wait for this agent’s running conversations to finish.
+            {:else}This will update the CLI and restart the agent.{/if}
           {:else}
             This updates the agent used for chats on this host to version {activeUpdate.agent
               .version}.
@@ -151,7 +165,9 @@
               ? "Install agent"
               : isRestart
                 ? "Restart agent"
-                : "Update agent"}
+                : native?.kind === "guide"
+                  ? "Update guide"
+                  : "Update agent"}
       </Button>
     </div>
   </div>

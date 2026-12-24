@@ -35,6 +35,10 @@ func nativeExecutable(provider string, env []string) (string, bool) {
 			dirs = append(dirs, "/Applications/Codex.app/Contents/Resources")
 		}
 	}
+	// Prefer the user's CLI, even when it was installed after Amber's copy.
+	if root := managedRoot(provider); root != "" {
+		dirs = append(dirs, filepath.Join(root, "current", "bin"))
+	}
 	for _, dir := range dirs {
 		if !filepath.IsAbs(dir) {
 			continue

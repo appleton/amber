@@ -250,3 +250,19 @@ func TestNativeAliasClearedBeforeFilteringUnavailableProfile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "personal", both["codex-native"].Env["CODEX_HOME"])
 }
+
+func TestNativeProfilesRetainMissingPath(t *testing.T) {
+	store := NewAssistantConfigAgentServerStore(filepath.Join(t.TempDir(), "assistant-v2.json"))
+	nav := NewServer()
+	nav.SetAgentServerStore(store)
+	_, err := nav.NativeProfiles()
+	require.Error(t, err)
+	store.SetNativeDiscovery(func(string, map[string]string) bool { return false })
+	require.NoError(t, store.SetAgentServers(t.Context(), methods.ACPAgentServers{"codex-native": {Type: "native", Command: "codex", Env: map[string]string{"CODEX_PATH": "/private/missing"}}}, nil, nil))
+	available, err := nav.AgentServers(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, available)
+	raw, err := nav.NativeProfiles()
+	require.NoError(t, err)
+	assert.Equal(t, "/private/missing", raw["codex-native"].Env["CODEX_PATH"])
+}

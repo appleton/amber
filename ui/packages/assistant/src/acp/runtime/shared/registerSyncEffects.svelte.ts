@@ -36,6 +36,7 @@ export function registerSyncEffects({ repositories }: RegisterSyncEffectsOptions
           .then(() => bootDiag("boot.agentServersLoaded")),
       ]);
       repositories.acpAgentUpdates.refresh();
+      await repositories.acpAgentUpdates.checkNativeProviders();
     });
     repositories.acpAgentServers.configureSessionRepo();
     repositories.acpLocalHistoryRepo.setListSource(

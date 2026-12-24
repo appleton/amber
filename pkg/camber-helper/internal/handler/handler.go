@@ -565,6 +565,15 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 	}, handler.CheckACPNavAgentRuntimes)
 
 	registerExtensionMethodNoDeadline(handler, JSONRPCOperation{
+		Method:      methods.ACPNavCheckNativeProvidersMethod,
+		Description: "checks for local Claude Code and Codex releases",
+	}, handler.checkNativeProviders)
+	registerExtensionMethodNoDeadline(handler, JSONRPCOperation{
+		Method:      methods.ACPNavInstallNativeProviderMethod,
+		Description: "installs a verified local CLI release requested by the desktop",
+	}, handler.installNativeProvider)
+
+	registerExtensionMethodNoDeadline(handler, JSONRPCOperation{
 		Method:      methods.ACPNavInstallAgentServerMethod,
 		Description: "downloads and unpacks registry ACP agent server assets before enabling the server",
 	}, handler.InstallACPNavAgentServer)

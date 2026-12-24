@@ -7,6 +7,35 @@ import {
 import Harness from "./AgentUpdateBanner.test.svelte";
 
 describe("AgentUpdateBanner", () => {
+  it.each(["update", "guide"])(
+    "routes native %s actions without an adapter install",
+    async (action) => {
+      const updates = updateRepository();
+      const offer = {
+        action,
+        provider: "codex",
+        currentVersion: "0.179.0",
+        version: "0.180.0",
+        agentServer: "codex-native",
+      };
+      updates.nativeFor = () => ({
+        agentServer: offer.agentServer,
+        agent: { name: "Codex", version: offer.version },
+        kind: action,
+        offer,
+      });
+      updates.nativeBlocked = () => false;
+      updates.applyNative = vi.fn(async () => {});
+      render(Harness, { props: { updates } });
+      expect(screen.getByText(/0.179.0 → 0.180.0/)).toBeVisible();
+      await fireEvent.click(
+        screen.getByRole("button", { name: action === "guide" ? "Update guide" : "Update agent" }),
+      );
+      expect(updates.applyNative).toHaveBeenCalledExactlyOnceWith(offer);
+      expect(updates.update).not.toHaveBeenCalled();
+    },
+  );
+
   it("shows a later release even after the previous update was dismissed", async () => {
     const updates = new ACPAgentUpdateRepository({} as ACPAgentUpdateRepositoryOptions);
     const update = updateRepository().updateFor("poolside")!;
@@ -57,6 +86,7 @@ describe("AgentUpdateBanner", () => {
 
 function updateRepository(kind = "update"): ACPAgentUpdateRepository {
   const repository = {
+    nativeFor: vi.fn(),
     busyAgentServer: null,
     error: null as string | null,
     updateFor: vi.fn(() => ({

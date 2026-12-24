@@ -1,3 +1,4 @@
+import type { NativeProviderOffer } from "@camber/helperapi/schemas";
 import type { ACPAgentServerConfig, ACPAgentServers, HostClient } from "@camber/rpc";
 import { createContext } from "svelte";
 import { get } from "svelte/store";
@@ -11,6 +12,7 @@ import { isOlderStableVersion, versionFromConfig } from "../agentVersions";
 import { extractErrorMessage, isMethodNotFoundError } from "../errors";
 import type { AppStore } from "../hostAdapter";
 import { getHostScope, type HostScope } from "../hostScope";
+import { agentConfigKey, nativeProviders } from "../nativeProviders";
 import type { AcpAgentRegistryRepository } from "./AgentRegistryRepository.svelte";
 import type { PublicSessionRepository } from "./session/public";
 
@@ -50,6 +52,11 @@ export class ACPAgentUpdateRepository {
   busyAgentServer = $state<string | null>(null);
   stage = $state<ACPAgentUpdateStage | null>(null);
   error = $state<string | null>(null);
+  // Registry updates drive the sidebar and Settings. Native CLI releases
+  // belong only in the active chat, and never rewrite ACP configuration.
+  nativeOffers = $state.raw<NativeProviderOffer[]>([]);
+  private nativeGeneration = 0;
+  private checkingNative = false;
   private restartRetries = new Map<string, ACPAgentUpdate>();
 
   constructor(private readonly options: ACPAgentUpdateRepositoryOptions) {
@@ -59,6 +66,106 @@ export class ACPAgentUpdateRepository {
       scope.hostId === "local" ? (options.appState ?? scope.appState) : scope.appState;
     this.rpc = scope.rpc;
     this.remote = scope.hostId !== "local";
+  }
+
+  private get nativeEnabled() {
+    const env = get(this.appState).environment;
+    return (
+      !this.remote &&
+      !env.isRemote &&
+      env.assistantHost === "desktop" &&
+      env.nativeProvidersEnabled !== false
+    );
+  }
+
+  async checkNativeProviders() {
+    if (!this.nativeEnabled || this.busyAgentServer || this.checkingNative) return;
+    this.checkingNative = true;
+    const generation = ++this.nativeGeneration;
+    try {
+      const { offers } = await this.api.camberAcpNavCheckNativeProviders({});
+      if (generation !== this.nativeGeneration || !offers) return;
+      const restarts = this.nativeOffers.filter((o) => o.action === "restart");
+      this.nativeOffers = [
+        ...restarts,
+        ...offers.filter((o) => !restarts.some((r) => r.agentServer === o.agentServer)),
+      ];
+    } catch {
+      // Background checks are best-effort, including on older helpers.
+    } finally {
+      this.checkingNative = false;
+    }
+  }
+
+  nativeFor(agentServer: string) {
+    if (!this.nativeOffers.length || !this.nativeEnabled) return;
+    const servers = get(this.appState).userSettings.acpAgentServers;
+    const key = agentConfigKey(agentServer, servers);
+    const config = servers?.[key];
+    if (config?.type !== "native") return;
+    const offer = this.nativeOffers.find(
+      (o) => o.agentServer === key && o.provider === config.command && o.action !== "install",
+    );
+    const provider = nativeProviders.find((p) => p.command === offer?.provider);
+    if (!offer || !provider) return;
+    return {
+      agentServer: key,
+      agent: { name: provider.name, version: offer.version },
+      kind: offer.action,
+      offer,
+    };
+  }
+
+  nativeBlocked(offer: NativeProviderOffer) {
+    if (offer.action === "guide" || offer.action === "install") return false;
+    const servers = get(this.appState).userSettings.acpAgentServers;
+    return Object.entries(servers ?? {}).some(
+      ([id, config]) =>
+        config.type === "native" &&
+        config.command === offer.provider &&
+        (this.restartBlockedFor(id) ||
+          (config.native_preview_alias && this.restartBlockedFor(offer.provider + "-native"))),
+    );
+  }
+
+  async applyNative(offer: NativeProviderOffer) {
+    if (!this.nativeEnabled || this.busyAgentServer || !this.nativeOffers.includes(offer)) return;
+    const id = offer.agentServer;
+    const provider = nativeProviders.find((p) => p.command === offer.provider);
+    if (!provider) return;
+    if (offer.action === "guide") {
+      await this.rpc.openExternalURL(provider.guide);
+      return;
+    }
+    if (this.nativeBlocked(offer))
+      throw new Error("Wait for this agent’s running conversations to finish.");
+    ++this.nativeGeneration;
+    this.busyAgentServer = id;
+    try {
+      if (offer.action !== "restart") {
+        this.stage = "downloading";
+        const result = await this.api.camberAcpNavInstallNativeProvider(offer);
+        if (!result.installed) throw new Error("The CLI installation did not complete.");
+        if (offer.action === "install") {
+          this.nativeOffers = this.nativeOffers.filter(
+            (o) => o.provider !== offer.provider || o.action !== "install",
+          );
+          return;
+        }
+        // If work began during the download, retry only the restart.
+        this.nativeOffers = this.nativeOffers.map((o) =>
+          o === offer ? { ...offer, action: "restart" } : o,
+        );
+      }
+      if (this.nativeBlocked(offer)) return;
+      this.stage = "restarting";
+      await this.options.sessionRepo.agents.restart(id);
+      await this.options.sessionRepo.agents.refreshCachedConfig(id, "/", { fresh: true });
+      this.nativeOffers = this.nativeOffers.filter((o) => o.agentServer !== id);
+    } finally {
+      this.busyAgentServer = null;
+      this.stage = null;
+    }
   }
 
   refresh(): ACPAgentUpdate[] {

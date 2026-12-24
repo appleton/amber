@@ -2,6 +2,7 @@ package acpnav
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -184,4 +185,26 @@ func knownAdapter(provider string, cfg methods.ACPAgentServerConfig) bool {
 		return ref == "@agentclientprotocol/claude-agent-acp" || ref == "@zed-industries/claude-code-acp"
 	}
 	return false
+}
+
+// NativeProfiles includes missing CLIs. Discovery normally hides these from the
+// picker, but an installer must still respect a saved profile's explicit path.
+func (s *Server) NativeProfiles() (methods.ACPAgentServers, error) {
+	store, ok := s.agentServerStore.(*AssistantConfigAgentServerStore)
+	if !ok {
+		return nil, errors.New("native profiles unavailable")
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.nativeAvailable == nil {
+		return nil, errors.New("native discovery disabled")
+	}
+	cfg, raw, err := store.loadLocked()
+	if err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		return nil, errors.New("assistant settings unavailable")
+	}
+	return cfg.AgentServers, nil
 }

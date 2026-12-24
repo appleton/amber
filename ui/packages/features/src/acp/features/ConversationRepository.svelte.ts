@@ -54,7 +54,9 @@ export class ACPConversationRepositoryWriter {
     this.refreshState.status === "success" ? this.refreshState.value : [],
   );
 
-  constructor(private owned?: Pick<OwnedOverview, "snapshot" | "refresh">) { this.api = getHostScope().api; }
+  constructor(private owned?: Pick<OwnedOverview, "snapshot" | "refresh">) {
+    this.api = getHostScope().api;
+  }
 
   async refresh({ showLoading = true }: ACPRefreshOptions = {}): Promise<void> {
     const result = await fromPromise(

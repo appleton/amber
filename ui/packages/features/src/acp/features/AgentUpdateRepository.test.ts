@@ -1,3 +1,7 @@
+import {
+  camberAcpNavCheckNativeProviders,
+  camberAcpNavInstallNativeProvider,
+} from "@camber/helperapi";
 import type { ACPAgentServers } from "@camber/rpc";
 import { get, writable } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +12,8 @@ import { ACPAgentUpdateRepository, remoteAgentSettingsCall } from "./AgentUpdate
 import type { ACPSessionRepository } from "./SessionRepository.svelte";
 
 vi.mock("@camber/helperapi", () => ({
+  camberAcpNavCheckNativeProviders: vi.fn(async () => ({ offers: [] })),
+  camberAcpNavInstallNativeProvider: vi.fn(async () => ({ installed: true })),
   camberAcpNavInstallAgentServer: vi.fn(async () => ({ installed: true })),
 }));
 
@@ -140,6 +146,85 @@ describe("ACPAgentUpdateRepository", () => {
     remoteScope.value = undefined;
     vi.useRealTimers();
     vi.clearAllMocks();
+  });
+
+  function nativeRepo() {
+    const ctx = createRepo({
+      "codex-acp": { type: "native", command: "codex", native_preview_alias: true },
+    });
+    ctx.appStore.update((s) => ({
+      ...s,
+      environment: { ...s.environment, assistantHost: "desktop", isRemote: false },
+    }));
+    return ctx;
+  }
+  const offer = {
+    provider: "codex",
+    action: "update",
+    agentServer: "codex-acp",
+    currentVersion: "0.179.0",
+    version: "0.180.0",
+  };
+
+  it("keeps migrated native updates out of the registry and sidebar", async () => {
+    const { repo, sessionRepo } = nativeRepo();
+    vi.mocked(camberAcpNavCheckNativeProviders).mockResolvedValueOnce({ offers: [offer] });
+    await repo.checkNativeProviders();
+    expect(repo.refresh()).toEqual([]);
+    expect(repo.updates).toEqual([]);
+    expect(repo.hasUpdate("codex-acp")).toBe(false);
+    expect(repo.nativeFor("codex-native")?.offer).toEqual(offer);
+    expect(camberAcpNavInstallNativeProvider).not.toHaveBeenCalled();
+    await repo.applyNative(offer);
+    expect(camberAcpNavInstallNativeProvider).toHaveBeenCalledExactlyOnceWith(offer);
+    expect(sessionRepo.agents.restart).toHaveBeenCalledWith("codex-acp");
+    expect(sessionRepo.agents.refreshCachedConfig).toHaveBeenCalledWith("codex-acp", "/", {
+      fresh: true,
+    });
+    expect(repo.nativeFor("codex-native")).toBeUndefined();
+  });
+
+  it("refuses busy updates and retries only the restart when work starts during download", async () => {
+    const { repo, sessionRepo } = nativeRepo();
+    repo.nativeOffers = [offer];
+    const busy = vi.mocked(sessionRepo.hasActiveConversationsForAgent);
+    busy.mockImplementation((id) => id === "codex-native");
+    await expect(repo.applyNative(offer)).rejects.toThrow(/Wait/);
+    expect(camberAcpNavInstallNativeProvider).not.toHaveBeenCalled();
+    busy.mockReturnValue(false);
+    vi.mocked(camberAcpNavInstallNativeProvider).mockImplementationOnce(async () => {
+      busy.mockReturnValue(true);
+      return { installed: true };
+    });
+    await repo.applyNative(offer);
+    expect(sessionRepo.agents.restart).not.toHaveBeenCalled();
+    await repo.checkNativeProviders();
+    const restart = repo.nativeFor("codex-native")!;
+    expect(restart.kind).toBe("restart");
+    busy.mockReturnValue(false);
+    await repo.applyNative(restart.offer);
+    expect(sessionRepo.agents.restart).toHaveBeenCalledOnce();
+    expect(camberAcpNavInstallNativeProvider).toHaveBeenCalledOnce();
+  });
+
+  it("does not check or install on remote, rollback or mobile hosts", async () => {
+    const { repo, appStore } = nativeRepo();
+    repo.nativeOffers = [offer];
+    for (const env of [
+      { isRemote: true },
+      { nativeProvidersEnabled: false },
+      { assistantHost: "mobile" },
+    ]) {
+      appStore.update((s) => ({
+        ...s,
+        environment: { ...s.environment, isRemote: false, nativeProvidersEnabled: true, ...env },
+      }));
+      await repo.checkNativeProviders();
+      await repo.applyNative(offer);
+      expect(repo.nativeFor("codex-acp")).toBeUndefined();
+    }
+    expect(camberAcpNavCheckNativeProviders).not.toHaveBeenCalled();
+    expect(camberAcpNavInstallNativeProvider).not.toHaveBeenCalled();
   });
 
   it("detects registry updates for the Poolside agent", () => {

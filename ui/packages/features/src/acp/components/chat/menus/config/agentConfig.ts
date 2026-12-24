@@ -17,7 +17,8 @@ export function selectedAgentServer(scope: ACPChatSessionScope, servers?: ACPAge
 export function agentName(
   registry: AcpAgentRegistryRepository,
   agentServer: string,
-  servers?: ACPAgentServers, fallbackName?:string,
+  servers?: ACPAgentServers,
+  fallbackName?: string,
 ): string {
   const native = nativeProvider(agentServer);
   if (native) {

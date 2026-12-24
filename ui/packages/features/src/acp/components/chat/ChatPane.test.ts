@@ -2053,7 +2053,7 @@ EOF
       }
     },
   );
-  it.each([true,false])(
+  it.each([true, false])(
     "keeps desktop reconnect in the transcript (loaded rows %s)",
     async (loaded) => {
       appState.update((state) => ({

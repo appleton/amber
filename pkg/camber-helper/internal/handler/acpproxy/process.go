@@ -343,6 +343,9 @@ func (p *process) spawnAndInitializeLocked(ctx context.Context, cfg startConfig,
 	}
 	if cfg.native {
 		cfg.binary, cfg.extraArgs, err = nativeLaunch(cfg.binary, env, cfg.extraArgs)
+		if err == nil && isManagedCLI(cfg.extraArgs[2], "claude") {
+			env = append(env, "DISABLE_UPDATES=1")
+		}
 		if err != nil {
 			return err
 		}
