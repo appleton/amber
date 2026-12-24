@@ -978,6 +978,12 @@
     if (!host || !identity || !id) return;
     let active = true;
     let frame = 0;
+    let fallback: ReturnType<typeof setTimeout> | undefined;
+    const mountLiveRows = () => {
+      clearTimeout(fallback);
+      cancelAnimationFrame(frame);
+      if (active) buildLive = true;
+    };
     const show = (view?: ViewportPreview) => {
       const current = acp.previewIdentity?.(id);
       if (
@@ -991,12 +997,13 @@
       if (view.anchorOnly) return;
       preview = view;
       buildLive = false;
+      // WebKit can suspend animation frames in an occluded window. The
+      // retained transcript is inert, so never gate live links on paint alone.
+      fallback = setTimeout(mountLiveRows, 250);
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
           // Let WebKit present this frame before mounting the live row tree.
-          setTimeout(() => {
-            if (active) buildLive = true;
-          }, 0);
+          setTimeout(mountLiveRows, 0);
         });
       });
     };
@@ -1009,6 +1016,7 @@
     else untrack(() => show(result));
     return () => {
       active = false;
+      clearTimeout(fallback);
       cancelAnimationFrame(frame);
     };
   });

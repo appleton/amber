@@ -2419,6 +2419,32 @@ EOF
     forgetViewport(identity.store, identity.conversation);
     forgetViewport(nextView.store, nextView.conversation);
   });
+  it("replaces an inert transcript with live rows even when WebKit suspends frames", async () => {
+    appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
+    const repo = makeSessionRepo({ isPrompting: false, sessionLoadState: { status: "success" } });
+    const view = retainPreview(repo);
+    Object.assign(repo.getSessionByConversationId(view.conversation), { appliedSeq: view.seq });
+    const frames = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(0);
+    try {
+      const { container } = render(Harness, {
+        props: { sessionRepo: repo, conversationRepo: makeConversationRepo() },
+      });
+      expect(container.querySelector("[data-viewport-preview]")).toBeTruthy();
+      await waitFor(
+        () => {
+          expect(container.querySelector("[data-viewport-preview]")).toBeNull();
+          expect(
+            container.querySelector("[data-chat-transcript-scroller] .virtual-list__row"),
+          ).toBeTruthy();
+        },
+        { timeout: 3500 },
+      );
+    } finally {
+      frames.mockRestore();
+      forgetViewport(view.store, view.conversation);
+    }
+  });
+
   it("restores Jump to bottom when switching between detached conversations", async () => {
     appState.update((s) => ({ ...s, environment: { ...s.environment, assistantHost: "desktop" } }));
     const repo = makeSessionRepo({ sessionLoadState: { status: "success" }, isPrompting: false });
