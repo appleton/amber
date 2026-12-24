@@ -212,6 +212,49 @@ func TestClaudePermissionAndCancel(t *testing.T) {
 	assert.NotContains(t, h.transcript(), `"used":13`, "no context window was supplied for this model")
 }
 
+func TestClaudeCancelledSettingDuringTurn(t *testing.T) {
+	for _, id := range []string{"model", "effort", "mode"} {
+		t.Run(id, func(t *testing.T) {
+			t.Setenv("AMBER_FAKE_HOLD_SETTINGS", "1")
+			d, h, dir := claudeFixture(t)
+			var opened acpsdk.NewSessionResponse
+			claudeHandle(t, d, "session/new", claudeJSON{"cwd": dir}, &opened)
+			raw, err := json.Marshal(claudeJSON{"sessionId": opened.SessionId, "prompt": []claudeJSON{claudeText("await steer")}})
+			require.NoError(t, err)
+			done := make(chan claudeResult, 1)
+			go func() { r, e := d.Handle(t.Context(), "session/prompt", raw); done <- claudeResult{r, e} }()
+			require.Eventually(t, func() bool { return strings.Contains(h.transcript(), "initial") }, 5*time.Second, 5*time.Millisecond)
+
+			value := map[string]string{"model": "opus", "effort": "high", "mode": "plan"}[id]
+			request, err := json.Marshal(claudeJSON{"sessionId": opened.SessionId, "configId": id, "value": value})
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			set := make(chan error, 1)
+			go func() { _, e := d.Handle(ctx, "session/set_config_option", request); set <- e }()
+			require.Eventually(t, func() bool { return strings.Contains(claudeLog(t, dir), `"`+value+`"`) }, 5*time.Second, 5*time.Millisecond)
+			cancel()
+			require.ErrorIs(t, <-set, context.Canceled)
+			if id != "mode" {
+				claudeHandle(t, d, "_session/steering", claudeJSON{"sessionId": opened.SessionId, "prompt": []claudeJSON{claudeText("follow-up")}}, nil)
+			}
+			select {
+			case r := <-done:
+				if id == "mode" {
+					require.Error(t, r.err, "an unconfirmed permission change must stop the session")
+				} else {
+					require.NoError(t, r.err)
+					assert.Equal(t, claudeJSON{"stopReason": "end_turn"}, r.response)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("prompt hung after cancelled setting")
+			}
+			_, err = d.Handle(t.Context(), "session/prompt", raw)
+			require.ErrorIs(t, err, errSessionNotFound, "resume before using unconfirmed settings")
+		})
+	}
+}
+
 func TestClaudeSteer(t *testing.T) {
 	d, h, dir := claudeFixture(t)
 	var opened acpsdk.NewSessionResponse
@@ -405,6 +448,9 @@ func TestClaudeChild(t *testing.T) {
 			}
 			if m.Request.Subtype == "interrupt" {
 				fmt.Println(`{"type":"result","subtype":"success"}`)
+				continue
+			}
+			if m.Request.Subtype != "initialize" && os.Getenv("AMBER_FAKE_HOLD_SETTINGS") != "" {
 				continue
 			}
 			if m.Request.Subtype == "set_permission_mode" && os.Getenv("AMBER_FAKE_MODE_STATUS") != "" {

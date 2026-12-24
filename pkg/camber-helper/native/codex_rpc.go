@@ -151,21 +151,27 @@ func (r *codexRPC) call(ctx context.Context, method string, params any, out any)
 	if err != nil {
 		return err
 	}
+	var f codexFrame
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-r.done:
-		return r.err
-	case f := <-ch:
-		if f.Error != nil {
-			return f.Error
+		// The reader publishes all replies before it closes done.
+		select {
+		case f = <-ch:
+		default:
+			return r.err
 		}
-		if out == nil {
-			return nil
-		}
-		if err := json.Unmarshal(f.Result, out); err != nil {
-			return fmt.Errorf("invalid Codex %s response: %w", method, err)
-		}
+	case f = <-ch:
+	}
+	if f.Error != nil {
+		return f.Error
+	}
+	if out == nil {
 		return nil
 	}
+	if err := json.Unmarshal(f.Result, out); err != nil {
+		return fmt.Errorf("invalid Codex %s response: %w", method, err)
+	}
+	return nil
 }

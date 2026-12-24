@@ -122,7 +122,12 @@ func (s *codexSession) prompt(ctx context.Context, p codexParams) (any, error) {
 	select {
 	case end = <-t.done:
 	case <-s.rpc.done:
-		return nil, s.rpc.err
+		// A final turn/completed can already be queued when the server exits.
+		select {
+		case end = <-t.done:
+		default:
+			return nil, s.rpc.err
+		}
 	case <-ctx.Done():
 		stopCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()

@@ -270,7 +270,11 @@ func (s *claudeSession) configure(ctx context.Context, id string, raw any) (any,
 				reset = "off"
 			}
 			if err := s.applyLocked(ctx, other, reset); err != nil {
-				s.stop()
+				if other == "mode" {
+					s.stop()
+				} else {
+					s.retireAfterTurn()
+				}
 				return nil, err
 			}
 			c.values[other] = reset

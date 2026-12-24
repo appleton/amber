@@ -503,6 +503,35 @@ func TestDraftEffortFollowsSelectedModel(t *testing.T) {
 	assert.Equal(t, "medium", draftTestValues(response.ConfigOptions, nil, nil)["reasoning_effort"])
 }
 
+func TestDraftSpeedFollowsSelectedModel(t *testing.T) {
+	var response methods.ACPNewSessionOutput
+	require.NoError(t, json.Unmarshal([]byte(`{"sessionId":"target","configOptions":[
+		{"id":"model","name":"Model","type":"select","category":"model","currentValue":"a","options":[
+			{"value":"a","name":"A","_meta":{"camber/modelSpeed":null}},
+			{"value":"b","name":"B","_meta":{"camber/modelSpeed":{
+				"id":"fast-mode","name":"Speed","type":"select","category":"speed","currentValue":"off",
+				"options":[{"value":"off","name":"Standard"},{"value":"on","name":"Fast"}]
+			}}}
+		]}
+	]}`), &response))
+	defaults := map[string]string{"model": "b", "fast-mode": "on"}
+	var d OwnedSessions
+	view := View{}
+	view.ConfigOptions, view.Modes = captureConfig(&response)
+	require.NoError(t, d.prepareDraftConfig(&view, &response, defaults, Args{}))
+	saved, _, err := savedConfiguration(view.Metadata)
+	require.NoError(t, err)
+	assert.Equal(t, "b", saved.Config["model"])
+	assert.Equal(t, "on", saved.Config["fast-mode"])
+	assert.Equal(t, "off", draftTestValues(response.ConfigOptions, defaults, map[string]any{"fast-mode": "off"})["fast-mode"])
+	assert.Equal(t, "off", draftTestValues(response.ConfigOptions, map[string]string{"model": "b", "fast-mode": "ultrafast"}, nil)["fast-mode"])
+
+	// Switching back must drop the previous model's speed option.
+	switched := draftModelOptions(response.ConfigOptions, defaults, nil)
+	switched[0].Select.CurrentValue = "b"
+	assert.NotContains(t, draftTestValues(switched, defaults, map[string]any{"model": "a"}), "fast-mode")
+}
+
 func TestOwnedSettingsLiveCommands(t *testing.T) {
 	d, _, _ := settingsFixture(t)
 	ctx := t.Context()

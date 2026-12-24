@@ -44,6 +44,12 @@ func TestCodexInitializeProbeAndAuth(t *testing.T) {
 	require.Len(t, models, 2)
 	require.Contains(t, models[0].Meta, modelEffortKey)
 	assert.Nil(t, models[0].Meta[modelEffortKey])
+	require.Contains(t, models[0].Meta, "camber/modelSpeed")
+	assert.Nil(t, models[0].Meta["camber/modelSpeed"])
+	speed, ok := models[1].Meta["camber/modelSpeed"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "fast-mode", speed["id"])
+	assert.Len(t, speed["options"], 2)
 	effort, ok := models[1].Meta[modelEffortKey].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "low", effort["currentValue"])
@@ -140,6 +146,33 @@ func TestCodexThreadAndStreaming(t *testing.T) {
 	codexHandle(t, d, ctx, "session/resume", `{"sessionId":"native"}`)
 	assert.Contains(t, h.trace(t), `"method":"thread/resume"`)
 	assert.Contains(t, h.trace(t), `"excludeTurns":true`)
+}
+
+func TestCodexCompletionBeforeDisconnect(t *testing.T) {
+	// Deliver both frames and EOF before the caller resumes from Write.
+	// Repeat to exercise both ready branches of the RPC and turn selects.
+	for range 32 {
+		s := &codexSession{id: "thread"}
+		s.rpc = codexRPC{stdin: codexFinalReply{s}, pending: map[string]chan codexFrame{}, done: make(chan struct{})}
+		result, err := s.prompt(t.Context(), codexParams{Prompt: []codexBlock{{Type: "text", Text: "hello"}}})
+		require.NoError(t, err)
+		require.Equal(t, acpsdk.StopReasonEndTurn, result.(acpsdk.PromptResponse).StopReason)
+	}
+}
+
+type codexFinalReply struct{ session *codexSession }
+
+func (p codexFinalReply) Close() error { return nil }
+
+func (p codexFinalReply) Write(b []byte) (int, error) {
+	s := p.session
+	s.rpc.err = s.read(strings.NewReader(`{"id":1,"result":{"turn":{"id":"t"}}}
+{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"t","status":"completed"}}}
+`))
+	s.disconnected = true
+	s.active.cancel()
+	close(s.rpc.done)
+	return len(b), nil
 }
 
 func TestCodexResumeRefusalKeepsOriginalThread(t *testing.T) {

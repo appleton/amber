@@ -79,8 +79,7 @@ func (d *OwnedSessions) agentDefaults(ctx context.Context, name string) (map[str
 	return servers.AgentServers[servers.AgentServers.ConfigKey(name)].DefaultConfigOptions, err
 }
 
-// Native catalogs carry the effort selector for each model. Resolve the model
-// first so a saved effort isn't checked against the CLI's initial model.
+// Resolve dependent options against the draft model before checking defaults.
 func draftModelOptions(options []acpsdk.SessionConfigOption, defaults map[string]string, explicit map[string]any) []acpsdk.SessionConfigOption {
 	for _, opt := range options {
 		model := opt.Select
@@ -97,25 +96,41 @@ func draftModelOptions(options []acpsdk.SessionConfigOption, defaults map[string
 			if index < 0 {
 				continue
 			}
-			raw, ok := choices[index].Meta["camber/modelEffort"]
-			if !ok || string(model.CurrentValue) == id {
+			if string(model.CurrentValue) == id {
 				return options
 			}
-			var effort acpsdk.SessionConfigOption
-			if raw != nil {
-				data, err := json.Marshal(raw)
-				if err != nil || json.Unmarshal(data, &effort) != nil || !isDraftEffort(effort) {
-					return options
-				}
+			meta := choices[index].Meta
+			if raw, ok := meta["camber/modelEffort"]; ok {
+				options = replaceDraftOption(options, raw, isDraftEffort)
 			}
-			out := slices.DeleteFunc(slices.Clone(options), isDraftEffort)
-			if raw != nil {
-				out = append(out, effort)
+			if raw, ok := meta["camber/modelSpeed"]; ok {
+				options = replaceDraftOption(options, raw, isDraftSpeed)
 			}
-			return out
+			return options
 		}
 	}
 	return options
+}
+
+// An explicit null removes a selector. Ignore malformed or unrelated options.
+func replaceDraftOption(options []acpsdk.SessionConfigOption, raw any, matches func(acpsdk.SessionConfigOption) bool) []acpsdk.SessionConfigOption {
+	var next acpsdk.SessionConfigOption
+	if raw != nil {
+		data, err := json.Marshal(raw)
+		if err != nil || json.Unmarshal(data, &next) != nil || !matches(next) {
+			return options
+		}
+	}
+	out := slices.DeleteFunc(slices.Clone(options), matches)
+	if raw != nil {
+		out = append(out, next)
+	}
+	return out
+}
+
+func isDraftSpeed(opt acpsdk.SessionConfigOption) bool {
+	s := opt.Select
+	return s != nil && s.Id == "fast-mode" && s.Category != nil && *s.Category == "speed"
 }
 
 func isDraftEffort(opt acpsdk.SessionConfigOption) bool {

@@ -147,8 +147,7 @@ func (m codexModel) efforts() []codexObject {
 	return opts
 }
 
-func (c codexConfig) speeds() []codexObject {
-	m := c.selected()
+func (m codexModel) speeds() []codexObject {
 	tiers := map[string]bool{}
 	for _, v := range m.AdditionalSpeedTiers {
 		tiers[v] = true
@@ -188,7 +187,7 @@ func (c *codexConfig) normalize() {
 	if efforts := m.efforts(); len(efforts) > 0 && !codexContains(efforts, c.effort) {
 		c.effort = m.defaultEffort(efforts)
 	}
-	if !codexContains(c.speeds(), c.speed) {
+	if !codexContains(m.speeds(), c.speed) {
 		c.speed = "off"
 	}
 }
@@ -198,8 +197,20 @@ func (c *codexConfig) normalize() {
 var codexModelFamily = regexp.MustCompile(`^(GPT-[0-9]+(?:\.[0-9]+)*)-([A-Za-z])`)
 
 // Drafts can select a different model before a session exists. Advertise the
-// effort selector for each model, with null meaning no effort control.
+// selectors for each model, with null meaning no corresponding control.
 const modelEffortKey = "camber/modelEffort"
+const modelSpeedKey = "camber/modelSpeed"
+
+func codexSpeedOption(m codexModel, current string) codexObject {
+	choices := m.speeds()
+	if len(choices) <= 1 {
+		return nil
+	}
+	if !codexContains(choices, current) {
+		current = "off"
+	}
+	return codexObject{"type": "select", "id": "fast-mode", "category": "speed", "name": "Speed", "currentValue": current, "options": choices}
+}
 
 func codexEffortOption(m codexModel, current string) codexObject {
 	choices := m.efforts()
@@ -222,7 +233,7 @@ func (c codexConfig) snapshot() codexObject {
 	for _, m := range c.models {
 		name := codexModelFamily.ReplaceAllString(m.DisplayName, "$1 $2")
 		choice := codexChoice(m.ID, name)
-		choice["_meta"] = codexObject{modelEffortKey: codexEffortOption(m, "")}
+		choice["_meta"] = codexObject{modelEffortKey: codexEffortOption(m, ""), modelSpeedKey: codexSpeedOption(m, c.speed)}
 		if m.Description != "" {
 			choice["description"] = m.Description
 		}
@@ -232,8 +243,8 @@ func (c codexConfig) snapshot() codexObject {
 	if effort := codexEffortOption(c.selected(), c.effort); effort != nil {
 		options = append(options, effort)
 	}
-	if speeds := c.speeds(); len(speeds) > 1 {
-		add("fast-mode", "Speed", "speed", c.speed, speeds)
+	if speed := codexSpeedOption(c.selected(), c.speed); speed != nil {
+		options = append(options, speed)
 	}
 	add("collaboration_mode", "Collaboration mode", "collaboration_mode", c.collaboration, []codexObject{codexChoice("default", "Default"), codexChoice("plan", "Plan")})
 	mode := func(id, name, description string) {

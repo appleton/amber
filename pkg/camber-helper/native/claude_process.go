@@ -200,7 +200,11 @@ func (s *claudeSession) send(value any) error {
 }
 
 func (s *claudeSession) control(ctx context.Context, request claudeJSON, result any) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	const timeout = 30 * time.Second
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	id := uuid.NewString()
 	reply := make(chan claudeReply, 1)
@@ -208,10 +212,18 @@ func (s *claudeSession) control(ctx context.Context, request claudeJSON, result 
 	s.replies[id] = reply
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.replies, id); s.mu.Unlock() }()
-	// A timed-out setting may still take effect. Never continue a session
-	// with an unknown permission mode.
-	defer context.AfterFunc(ctx, s.stop)()
-	if err := s.send(claudeJSON{"type": "control_request", "request_id": id, "request": request}); err != nil {
+	// Keep startup and permission writes immediately cancellable. A caller
+	// abandoning a model change must not kill an unrelated running prompt.
+	tuning := request["subtype"] == "set_model" || request["subtype"] == "apply_flag_settings"
+	var stopWatchdog func() bool
+	if tuning {
+		stopWatchdog = time.AfterFunc(timeout, s.stop).Stop
+	} else {
+		stopWatchdog = context.AfterFunc(ctx, s.stop)
+	}
+	err := s.send(claudeJSON{"type": "control_request", "request_id": id, "request": request})
+	stopWatchdog()
+	if err != nil {
 		return err
 	}
 	select {
@@ -224,9 +236,27 @@ func (s *claudeSession) control(ctx context.Context, request claudeJSON, result 
 		}
 		return nil
 	case <-ctx.Done():
+		// A late reply could mean the CLI applied the change. Let the
+		// current turn finish, then resume with confirmed settings. Never
+		// continue with an unknown permission mode.
+		if tuning {
+			s.retireAfterTurn()
+		} else {
+			s.stop()
+		}
 		return ctx.Err()
 	case <-s.done:
 		return s.exitErr
+	}
+}
+
+func (s *claudeSession) retireAfterTurn() {
+	s.mu.Lock()
+	s.retired = true
+	idle := s.turn == nil
+	s.mu.Unlock()
+	if idle {
+		s.stop()
 	}
 }
 
@@ -253,7 +283,16 @@ func (s *claudeSession) prompt(ctx context.Context, blocks []claudeBlock, amberI
 	t := &claudeTurn{amberID: amberID, ctx: turnCtx, cancel: cancel, result: make(chan claudeResult, 1), stream: claudeStream{session: s}}
 	s.turn = t
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.turn = nil; s.mu.Unlock(); cancel() }()
+	defer func() {
+		s.mu.Lock()
+		s.turn = nil
+		retired := s.retired
+		s.mu.Unlock()
+		cancel()
+		if retired {
+			s.close()
+		}
+	}()
 	// Drain the interrupted result before accepting a new prompt. Bound
 	// blocked writes and unresponsive processes even during cancellation.
 	finished := make(chan struct{})
