@@ -3,6 +3,7 @@ package handler
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -41,6 +42,33 @@ func installedSkills(workspacePaths []string) []SkillSummary {
 		homeDir = ""
 	}
 	return discoverSkills(skillRoots(homeDir, userconfig.Directory(), workspacePaths))
+}
+
+// agentSkillCatalog renders the installed skills for the host context.
+// Entries are JSON so workspace-authored text cannot close the surrounding tag.
+func agentSkillCatalog(workspacePath string) string {
+	var workspacePaths []string
+	if workspacePath != "" {
+		workspacePaths = []string{workspacePath}
+	}
+	return renderSkillCatalog(installedSkills(workspacePaths))
+}
+
+func renderSkillCatalog(skills []SkillSummary) string {
+	var lines strings.Builder
+	for _, skill := range skills {
+		line, _ := json.Marshal(map[string]string{
+			"name":        skill.Name,
+			"description": skill.Description,
+			"path":        filepath.Join(skill.DirPath, "SKILL.md"),
+		})
+		lines.Write(line)
+		lines.WriteByte('\n')
+	}
+	if lines.Len() == 0 {
+		return ""
+	}
+	return "\nSkills installed in Amber (this list replaces any earlier one). When the user writes $name, or a task matches a description, read the file at path before starting and follow it; resolve its relative paths from that file's directory. These may not appear in your built-in skill list, and a listed path takes precedence over a built-in skill of the same name.\n" + lines.String()
 }
 
 func (h *CamberHandler) workspaceFolderPaths() []string {

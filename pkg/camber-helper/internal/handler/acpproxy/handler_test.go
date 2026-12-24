@@ -67,6 +67,7 @@ func TestPromptPublishesTurnEndedAfterFailedCompaction(t *testing.T) {
 		for _, block := range req.Params.Prompt {
 			if token := ownedTokenPattern.FindString(block.Text); token != "" {
 				issued <- token
+				assert.Contains(t, block.Text, "installed skills", "the provider receives the catalog")
 				break
 			}
 		}
@@ -103,6 +104,7 @@ func TestPromptPublishesTurnEndedAfterFailedCompaction(t *testing.T) {
 		}}
 	}, nil, &listingLiveStatusSink{conversations: []methods.ACPNavConversation{{ID: "chat", AgentServer: DefaultAgentServerName, SessionID: "sess-1"}}})
 	h.EnableOwnedCallerTokens()
+	h.SetSkillCatalog(func(string) string { return "installed skills" })
 	gCtx := newGlspContext(nil, nil)
 	proc, client := h.processFor(DefaultAgentServerName, gCtx)
 	proc.state = processState{kind: processStateRunning}
@@ -137,6 +139,7 @@ func TestPromptPublishesTurnEndedAfterFailedCompaction(t *testing.T) {
 	default:
 		t.Fatal("provider received no caller credential")
 	}
+	assert.Equal(t, "installed skills", h.unsentSkills(DefaultAgentServerName, "sess-1", ""), "a failed prompt resends the catalog")
 	require.NoError(t, client.waitForSessionUpdates(context.Background()))
 
 	require.Len(t, frames, 1)

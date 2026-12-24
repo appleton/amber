@@ -98,6 +98,11 @@ type Handler struct {
 	approvals *approvals.Store
 	// callers holds per-conversation control caller tokens (caller_token.go).
 	callers callerTokens
+	// skillCatalog renders the installed skills for the host context.
+	// Set once at wiring time.
+	skillCatalog func(workspacePath string) string
+	// sentSkills is promptSessionKey -> the catalog already in that session's context.
+	sentSkills sync.Map
 	// closed is set by Close, before it stops the processes. A session call
 	// that arrives during shutdown must not restart an agent (see
 	// processReadyForSession): nothing would stop the new subprocess, leaving
@@ -146,6 +151,11 @@ func NewHandler(cfg ConfigFn, readFile ReadFileFn, liveStatusSink LiveStatusSink
 // time, before any agent can request a permission or elicitation.
 func (h *Handler) SetApprovals(store *approvals.Store) {
 	h.approvals = store
+}
+
+// SetSkillCatalog installs the installed-skill listing sent with host context.
+func (h *Handler) SetSkillCatalog(catalog func(workspacePath string) string) {
+	h.skillCatalog = catalog
 }
 
 // ApprovalStore returns the store shared with agent permission waiters.
@@ -1086,10 +1096,14 @@ func (h *Handler) runTurn(ctx context.Context, params *methods.ACPPromptParams, 
 	origin := h.promptControlContext(ctx, serverName, string(sessionID))
 	if origin != nil {
 		defer h.expirePromptToken(origin.CallerToken)
+		origin.skills = h.unsentSkills(serverName, string(sessionID), origin.WorkspacePath)
 	}
 	req.Prompt = withControlContext(req.Prompt, origin, embeddedContext)
 
 	resp, promptErr := conn.Prompt(promptCtx, req)
+	if promptErr != nil {
+		h.forgetSentSkills(serverName, string(sessionID))
+	}
 	if proc.claudeSettlesSteeredPromptEarly() {
 		h.markPromptReturned(turn)
 		steerCompletion, waitErr := h.waitForClaudeSteeredCompletion(promptCtx, turn)
