@@ -386,6 +386,13 @@ describe("DesktopProjectSection", () => {
       expect(card).toHaveClass("desktop-sidebar-row-selected");
       expect(card).toContainElement(screen.getByText("Active conversation"));
       expect(card?.querySelector(".desktop-sidebar-row-selected")).toBeNull();
+      const current = screen
+        .getAllByTestId("acp-conversation-row")
+        .filter((button) => button.getAttribute("aria-current") === "true");
+      expect(current).toHaveLength(1);
+      expect(current[0]).toHaveTextContent(
+        selectedId === nested.id ? nested.title : "Active conversation",
+      );
     },
   );
 });
