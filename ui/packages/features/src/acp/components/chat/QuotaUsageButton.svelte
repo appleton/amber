@@ -68,7 +68,9 @@
     if (nativeOpen) void closeDesktopQuotaPopover(nativeOpen.id, rpc).catch(() => {});
   });
   let wasTurnActive = false;
-  const highestUsage = $derived(Math.max(0, ...buckets.map((bucket) => bucket.usedPercent)));
+  const lowestRemaining = $derived(
+    buckets.length ? remainingPercent(Math.max(...buckets.map((bucket) => bucket.usedPercent))) : 0,
+  );
   const resetTimeFormat = new Intl.DateTimeFormat(undefined, {
     weekday: "short",
     hour: "numeric",
@@ -204,7 +206,7 @@
     class:bg-psx-chrome-hover={Boolean(nativeOpen)}
     onclick={openNativePopover}
   >
-    <Gauge size={12} usedTokens={highestUsage} totalTokens={100} />
+    <Gauge size={12} usedTokens={lowestRemaining} totalTokens={100} />
   </button>
 {:else}
   <button
@@ -217,7 +219,7 @@
     class={buttonClass}
     class:bg-psx-chrome-hover={$open}
   >
-    <Gauge size={12} usedTokens={highestUsage} totalTokens={100} />
+    <Gauge size={12} usedTokens={lowestRemaining} totalTokens={100} />
   </button>
 {/if}
 
