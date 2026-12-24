@@ -413,6 +413,16 @@
         targetEntry.lastClosedTab = closedTab;
       }
       removeDescriptor(targetEntry, tabId);
+      const restored = controller.selectedTab(paneId)?.id;
+      if (
+        restored &&
+        targetEntry.lastFocusedTab === tabId &&
+        controller.focusedPaneId === paneId &&
+        activeDesktopController(targetEntry) === controller &&
+        (descriptor?.kind !== "chat" || targetEntry.descriptors[restored]?.kind !== "chat")
+      ) {
+        requestDesktopTabFocus(targetEntry, controller, paneId, restored);
+      }
       if (descriptor?.kind === "chat" && pendingChatClose !== targetEntry) {
         pendingChatClose = targetEntry;
         // A move between surfaces closes and recreates the tab synchronously.
@@ -437,7 +447,23 @@
                     const owner = controllerForTab(targetEntry, id);
                     return owner?.allPaneIds.some((pane) => owner.selectedTab(pane)?.id === id);
                   });
-            focusWorkspaceTab(targetEntry, selected ?? remaining[0]!);
+            const chatId = selected ?? remaining[0]!;
+            const chat = targetEntry.descriptors[chatId];
+            if (
+              sibling &&
+              !remaining.includes(sibling) &&
+              chat?.kind === "chat" &&
+              chat.conversationId
+            ) {
+              // Keep the workspace's chat binding valid without navigating
+              // away from the file or terminal restored by the close.
+              targetEntry.lastChatTab = chatId;
+              previousConversationId = chat.conversationId;
+              onActiveConversationIdChange?.(chat.conversationId);
+              schedulePersistDesktopLayout();
+            } else {
+              focusWorkspaceTab(targetEntry, chatId);
+            }
           }
         });
       }
