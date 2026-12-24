@@ -42,7 +42,8 @@ const ACPAgentServerDidExitMethod = "camber/acp/serverDidExit"
 
 type ACPAgentServerDidExitParams struct {
 	AgentServer string `json:"agentServer"`
-	Error       string `json:"error,omitempty"`
+	// Omitted for intentional stops. Clients still invalidate the old session.
+	Error string `json:"error,omitempty"`
 }
 
 type ACPAgentServerParams struct {

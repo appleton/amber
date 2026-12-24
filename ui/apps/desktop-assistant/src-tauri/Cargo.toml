@@ -30,6 +30,7 @@ strip = "debuginfo"
 
 [dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json"] }
+tokio-native-tls = "0.3"
 tokio-tungstenite = { version = "0.29", features = ["native-tls"] }
 futures-util = { version = "0.3", features = ["sink"] }
 native-tls = "0.2"
@@ -50,7 +51,7 @@ tempfile = "3"
 # webview (see src/navigation.rs). Paired with `macOSPrivateApi: true` in
 # tauri.conf.json. Note: this makes the app ineligible for the Mac App Store,
 # which is fine — it ships as a notarized DeveloperTool bundle outside the MAS.
-tauri = { version = "2", features = ["isolation", "macos-private-api"] }
+tauri = { version = "2", features = ["isolation", "macos-private-api", "unstable"] }
 # Re-verify the staged update archive before installing it (see updater.rs).
 # The same crate the updater plugin uses for its own download verification,
 # already in the dependency tree.

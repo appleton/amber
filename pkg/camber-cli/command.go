@@ -158,20 +158,20 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 	options.Flags().String("workspace", "", "Workspace path used for session-specific options")
 	projects := group("projects", "List, add and remove projects")
 	add(projects, "list", "List projects", "projects.list", cobra.NoArgs, noActionArgs)
-	worktrees := group("worktrees", "Inspect and manage project worktrees")
-	listWorktrees := add(worktrees, "list", "List project worktrees", "worktrees.list", cobra.NoArgs, func(cmd *cobra.Command, args []string) (map[string]any, error) {
+	worktrees := group("worktrees", "Inspect and manage project workspaces")
+	listWorktrees := add(worktrees, "list", "List project workspaces", "worktrees.list", cobra.NoArgs, func(cmd *cobra.Command, args []string) (map[string]any, error) {
 		return map[string]any{"projectPath": getPath(cmd, "project")}, nil
 	})
 	listWorktrees.Flags().String("project", os.Getenv("CAMBER_PROJECT_PATH"), "Project path")
-	inspectWorktree := add(worktrees, "inspect PATH", "Inspect a worktree", "worktrees.inspect", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) (map[string]any, error) {
+	inspectWorktree := add(worktrees, "inspect PATH", "Inspect a workspace", "worktrees.inspect", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) (map[string]any, error) {
 		return map[string]any{"workspacePath": absPath(args[0]), "projectPath": getPath(cmd, "project")}, nil
 	})
 	inspectWorktree.Flags().String("project", os.Getenv("CAMBER_PROJECT_PATH"), "Project path")
-	createWorktree := add(worktrees, "create NAME", "Create a project worktree", "worktrees.create", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) (map[string]any, error) {
+	createWorktree := add(worktrees, "create NAME", "Create a project workspace", "worktrees.create", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) (map[string]any, error) {
 		return map[string]any{"projectPath": getPath(cmd, "project"), "worktreeName": args[0]}, nil
 	})
 	createWorktree.Flags().String("project", os.Getenv("CAMBER_PROJECT_PATH"), "Project path")
-	removeWorktree := add(worktrees, "remove PATH", "Remove a worktree through normal application validation", "worktrees.remove", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) (map[string]any, error) {
+	removeWorktree := add(worktrees, "remove PATH", "Remove a workspace through normal application validation", "worktrees.remove", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) (map[string]any, error) {
 		return map[string]any{"projectPath": getPath(cmd, "project"), "workspacePath": absPath(args[0])}, nil
 	})
 	removeWorktree.Flags().String("project", os.Getenv("CAMBER_PROJECT_PATH"), "Project path")
@@ -265,7 +265,7 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 		subagent.Flags().String(name, "", "Not supported: use chat new")
 		_ = subagent.Flags().MarkHidden(name)
 	}
-	newChat := add(chat, "new", "Create an independent conversation in a workspace, project, or new worktree", "chat.new", cobra.NoArgs, func(cmd *cobra.Command, args []string) (map[string]any, error) {
+	newChat := add(chat, "new", "Create an independent conversation in an existing or new workspace", "chat.new", cobra.NoArgs, func(cmd *cobra.Command, args []string) (map[string]any, error) {
 		asChat, _ := cmd.Flags().GetBool("chat")
 		if asChat {
 			for _, name := range []string{"workspace", "worktree", "project", "new-worktree"} {
@@ -298,7 +298,7 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 	newChat.Flags().String("workspace", "", "Existing registered workspace path")
 	newChat.Flags().String("worktree", "", "Alias for --workspace")
 	newChat.Flags().String("project", "", "Registered project path (default $CAMBER_PROJECT_PATH with --new-worktree)")
-	newChat.Flags().String("new-worktree", "", "New worktree name, created from --project")
+	newChat.Flags().String("new-worktree", "", "New workspace name, created from --project")
 	spawn := add(chat, "spawn [PARENT]", "Legacy alias: create a child and apply configuration before its initial prompt (prefer chat subagent or chat new)", "chat.spawn", cobra.MaximumNArgs(1), func(cmd *cobra.Command, args []string) (map[string]any, error) {
 		parent := os.Getenv("CAMBER_CONVERSATION_ID")
 		if len(args) > 0 {
@@ -324,7 +324,7 @@ func NewCommandWithClient(caller Caller) *cobra.Command {
 	spawn.Flags().String("workspace", "", "Existing workspace path")
 	spawn.Flags().String("worktree", "", "Alias for --workspace")
 	spawn.Flags().String("project", os.Getenv("CAMBER_PROJECT_PATH"), "Project path")
-	spawn.Flags().String("new-worktree", "", "New worktree name")
+	spawn.Flags().String("new-worktree", "", "New workspace name")
 	for _, name := range []string{"send", "steer"} {
 		command := &cobra.Command{Use: name + " [CHAT]", Short: "Submit a prompt to an existing conversation", Args: cobra.MaximumNArgs(1)}
 		command.Flags().String("text", "", "Prompt text, @file, or @- for stdin")

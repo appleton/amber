@@ -9,6 +9,7 @@ import type { ACPNavProjectIcon } from "./aCPNavProjectIcon";
 export interface ACPNavProject {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  branch?: string;
   collapsed: boolean;
   createdAt: string;
   displayOrder: number;
@@ -19,8 +20,10 @@ export interface ACPNavProject {
   nickname?: string;
   parentPath?: string;
   path: string;
+  projectId?: string;
   setupScript?: string;
   teardownScript?: string;
   updatedAt: string;
   userPrompt?: string;
+  workspaceId?: string;
 }

@@ -3,11 +3,15 @@
   import { onMount } from "svelte";
   import { get } from "svelte/store";
   import { getContextRepoContext } from "../../../context";
-  import { appState } from "../../hostAdapter";
-  import { rpc } from "../../hostRpc";
   import { attachFilePathToContext } from "../../prompt/menus/files/fileContextAttachment";
-  import { DESKTOP_FILE_PROMPT_CHIP_EVENT } from "./desktopFilePromptChip";
+  import {
+    DESKTOP_FILE_PROMPT_CHIP_EVENT,
+    type DesktopFilePromptChipEventDetail,
+  } from "./desktopFilePromptChip";
   import { handleDesktopFilePromptChipEvent } from "./desktopFilePromptChipInserter";
+  import { getHostScope } from "../../hostScope";
+
+  const { appState, rpc, hostId } = getHostScope();
 
   interface Props {
     enabled?: boolean;
@@ -21,6 +25,8 @@
 
   onMount(() => {
     const onInsertFileChip = (event: Event) => {
+      const detail = (event as CustomEvent<DesktopFilePromptChipEventDetail>).detail;
+      if ((detail?.hostId ?? "local") !== hostId) return;
       handleDesktopFilePromptChipEvent(event, {
         enabled,
         editor: get(editor),

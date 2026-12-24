@@ -1,10 +1,10 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk";
-import { camberAcpNavGetProjectSettings } from "@camber/helperapi";
 import { get } from "svelte/store";
 import { withClaudeSessionFeatures } from "../claudePromptSuggestions";
 import { hostContextBlock } from "../features/session/hostContext";
 import type { PublicAgentRepository, PublicSession } from "../features/session/public";
-import { appState } from "../hostAdapter";
+import type { AppState } from "../hostAdapter";
+import type { HostScope } from "../hostScope";
 import {
   ACP_IDE_WORKSPACE_PATH,
   acpSessionWorkspacePath,
@@ -12,8 +12,7 @@ import {
   acpWorkspaceFolders,
 } from "../workspaceScope";
 
-export function draftScope(cwd: string, isChat: boolean) {
-  const state = get(appState);
+export function draftScope(state: AppState, cwd: string, isChat: boolean) {
   const folders = acpWorkspaceFolders(state, cwd);
   return {
     workspace: isChat ? undefined : acpSessionWorkspacePath(state, folders, cwd, isChat),
@@ -21,6 +20,7 @@ export function draftScope(cwd: string, isChat: boolean) {
   };
 }
 export async function firstPrompt(
+  { api, appState }: Pick<HostScope, "api" | "appState">,
   agents: PublicAgentRepository,
   isClaudeAgent: ((agent: string) => boolean) | undefined,
   s: PublicSession,
@@ -30,10 +30,10 @@ export async function firstPrompt(
   const state = get(appState);
   let context;
   if (agents.promptCapabilitiesFor(s.agentServer)?.embeddedContext) {
-    const project = draftScope(s.cwd, s.isChat).workspace;
+    const project = draftScope(state, s.cwd, s.isChat).workspace;
     const settings =
       state.environment.assistantHost === "desktop" && project && project !== ACP_IDE_WORKSPACE_PATH
-        ? await camberAcpNavGetProjectSettings({ path: project }).catch(() => undefined)
+        ? await api.camberAcpNavGetProjectSettings({ path: project }).catch(() => undefined)
         : undefined;
     context = hostContextBlock({
       assistantVersion: state.environment.assistantVersion,

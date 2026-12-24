@@ -14,10 +14,20 @@ const hostOwnedPaths = new Set([
   "/camber/acp/_poolside/mcp/set_input_variable",
   "/camber/acp/_poolside/mcp/set_server_disabled",
   "/camber/acp/_poolside/mcp/settings",
+  "/camber/acpNav/exportWorkspace",
   "/camber/acpNav/getFileOpener",
   "/camber/acpNav/getKeybindings",
+  "/camber/acpNav/importWorkspace",
+  "/camber/acpNav/prepareGitDestination",
+  "/camber/acpNav/prepareGitSource",
+  "/camber/acpNav/readWorkspaceBundle",
+  "/camber/acpNav/releaseWorkspaceBundle",
   "/camber/acpNav/setFileOpener",
   "/camber/acpNav/setKeybindings",
+  "/camber/acpNav/verifyWorkspaceImport",
+  "/camber/acpNav/workspaceBundleBase",
+  "/camber/acpNav/workspaceRevision",
+  "/camber/acpNav/writeWorkspaceBundle",
   "/camber/deleteMcpSecrets",
   "/camber/hello",
   "/camber/mcpOAuthCallback",
@@ -169,6 +179,7 @@ function pruneUnusedGeneratedSchemas() {
   const neededNames = new Set<string>();
   collectNamedImports(fs.readFileSync("./src/gen/api.ts", "utf8"), "./schemas", neededNames);
   for (const file of glob.sync("../../**/*.{ts,svelte}", {
+    nodir: true,
     ignore: [
       "**/dist/**",
       "**/node_modules/**",

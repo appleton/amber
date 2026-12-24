@@ -1,10 +1,12 @@
 <script lang="ts">
   import type { ResourceLink } from "@agentclientprotocol/sdk";
   import Icon from "@camber/components/icon";
-  import { appState } from "../../hostAdapter";
   import { getReadableFileInfo, shortenDirectoryPathsInText } from "../../shared/paths";
   import type { WorkspaceFolder } from "@camber/rpc";
   import { isPreviewableImagePath, isPreviewableImageUrl } from "./imagePreview";
+  import { getHostScope } from "../../hostScope";
+
+  const { appState } = getHostScope();
 
   type Props = ResourceLink & {
     type: "resource_link";

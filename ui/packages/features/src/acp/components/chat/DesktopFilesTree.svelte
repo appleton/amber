@@ -146,8 +146,7 @@
   import { getUnknownErrorMessage } from "@camber/lib/errors";
   import { basename, dirname, normalize, relative } from "@camber/lib/path";
   import { InfoMessageType } from "@camber/rpc";
-  import { appState } from "../../hostAdapter";
-  import { rpc, type RPCClient } from "../../hostRpc";
+  import type { RPCClient } from "../../hostRpc";
   import {
     performDesktopFilesTreeAction,
     type DesktopFileTreeContextMenuActionPayload,
@@ -179,6 +178,12 @@
     DesktopGitChangesState,
   } from "../../features/DesktopGitChangesState.svelte";
   import SegmentedSwitch from "../ui/SegmentedSwitch.svelte";
+  import { getHostScope } from "../../hostScope";
+  import { desktopHostEvents } from "./desktopHostEvents";
+
+  const host = getHostScope();
+  const hostEvents = desktopHostEvents(host);
+  const { appState, rpc, hostId, retainWorkspace } = host;
 
   interface DesktopSettings {
     fileOpenerId: string;
@@ -354,10 +359,11 @@
   let latestFileIconTheme: FileIconTheme | undefined;
   let entriesByRelativePath = new Map<string, DesktopFileTreeEntry>();
   const pendingContextMenuEntries = new Map<string, DesktopFileTreeEntry>();
-  const cachedState = takeCachedDesktopFileTreeState(cacheKey, rootPath);
+  const scopedCacheKey = $derived(cacheKey ? JSON.stringify([hostId, cacheKey]) : undefined);
+  const cachedState = takeCachedDesktopFileTreeState(scopedCacheKey, rootPath);
   // Durable per-worktree prefs (subview + expanded folders): survive
   // conversation switches, unlike the short-lived in-memory tab cache.
-  const storedPrefs = readDesktopFilesTreePrefs(rootPath);
+  const storedPrefs = readDesktopFilesTreePrefs(rootPath, hostId);
   if (storedPrefs) {
     viewMode = storedPrefs.viewMode;
     expandedDirectoryPaths = new Set(storedPrefs.expandedDirectoryPaths);
@@ -387,7 +393,7 @@
 
   // A pending "Stage and Commit..." request (the tab may have been created just
   // for it) opens straight into the changes view, overriding cached state.
-  const changesViewRequestedOnMount = takePendingDesktopChangesViewRequest(rootPath);
+  const changesViewRequestedOnMount = takePendingDesktopChangesViewRequest(rootPath, hostId);
   if (changesViewRequestedOnMount) {
     viewMode = "changes";
   }
@@ -451,6 +457,7 @@
   onMount(() => () => gitChanges.dispose());
   $effect(() => {
     gitChanges.setWorktreePath(canLoad ? rootPath : undefined);
+    if (canLoad && hostId !== "local") return retainWorkspace?.(rootPath);
   });
   $effect(() => {
     const git = gitChanges.status;
@@ -461,8 +468,8 @@
     // In-app git mutations (stage/commit/discard in the changes list or
     // Changes panel) invalidate both the optimistic statuses and the count.
     const onGitChanged = () => gitChanges.refreshNow();
-    window.addEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
-    return () => window.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
+    hostEvents.addEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
+    return () => hostEvents.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
   });
 
   const MODE_OPTIONS: { value: DesktopFilesTreeViewMode; label: string }[] = [
@@ -476,10 +483,14 @@
     const currentViewMode = viewMode;
     const currentExpanded = expandedDirectoryPaths;
     if (!canLoad) return;
-    writeDesktopFilesTreePrefs(rootPath, {
-      viewMode: currentViewMode,
-      expandedDirectoryPaths: Array.from(currentExpanded),
-    });
+    writeDesktopFilesTreePrefs(
+      rootPath,
+      {
+        viewMode: currentViewMode,
+        expandedDirectoryPaths: Array.from(currentExpanded),
+      },
+      hostId,
+    );
   });
 
   onMount(() => {
@@ -503,7 +514,7 @@
         currentFileOpenerId: desktopFileOpenerId,
         rpc: desktopRpc,
         openTerminal,
-        insertFileChip: requestDesktopFilePromptChip,
+        insertFileChip: (path) => requestDesktopFilePromptChip(path, hostId),
         viewDiff: openDiffForFile,
       });
     };
@@ -521,8 +532,12 @@
     const onOpenChangesView = (event: Event) => {
       const detail = (event as CustomEvent<DesktopOpenChangesViewEventDetail>).detail;
       // Requests scoped to another worktree are not for this tree.
-      if (!changesViewRequestMatches(detail?.worktreePath, rootPath)) return;
-      takePendingDesktopChangesViewRequest(rootPath);
+      if (
+        (detail?.hostId ?? "local") !== hostId ||
+        !changesViewRequestMatches(detail?.worktreePath, rootPath)
+      )
+        return;
+      takePendingDesktopChangesViewRequest(rootPath, hostId);
       const changesViewWasAlreadyActive = viewMode === "changes";
       viewMode = "changes";
       if (changesViewWasAlreadyActive && active) {
@@ -530,13 +545,16 @@
       }
     };
     window.addEventListener(DESKTOP_SETTINGS_CHANGED_EVENT, onSettingsChanged);
-    window.addEventListener(DESKTOP_FILE_TREE_CONTEXT_MENU_ACTION_EVENT, onContextMenuAction);
-    window.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
+    hostEvents.addEventListener(DESKTOP_FILE_TREE_CONTEXT_MENU_ACTION_EVENT, onContextMenuAction);
+    hostEvents.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
     window.addEventListener(DESKTOP_OPEN_CHANGES_VIEW_EVENT, onOpenChangesView);
     return () => {
       window.removeEventListener(DESKTOP_SETTINGS_CHANGED_EVENT, onSettingsChanged);
-      window.removeEventListener(DESKTOP_FILE_TREE_CONTEXT_MENU_ACTION_EVENT, onContextMenuAction);
-      window.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
+      hostEvents.removeEventListener(
+        DESKTOP_FILE_TREE_CONTEXT_MENU_ACTION_EVENT,
+        onContextMenuAction,
+      );
+      hostEvents.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
       window.removeEventListener(DESKTOP_OPEN_CHANGES_VIEW_EVENT, onOpenChangesView);
       cancelFilteredModelRefresh();
     };
@@ -612,7 +630,7 @@
 
       window.dispatchEvent(
         new CustomEvent(DESKTOP_OPEN_FILE_TAB_EVENT, {
-          detail: { path },
+          detail: { path, hostId },
         }),
       );
     } catch (error) {
@@ -762,8 +780,8 @@
       iconConfigVersion,
       disposeTimer: undefined,
     };
-    storeCachedDesktopFileTreeState(cacheKey, state);
-    scheduleCachedDesktopFileTreeDisposal(cacheKey);
+    storeCachedDesktopFileTreeState(scopedCacheKey, state);
+    scheduleCachedDesktopFileTreeDisposal(scopedCacheKey);
   }
 
   function attachFileTreeEventListeners(model: FileTree) {
@@ -1606,10 +1624,10 @@
    * preselect the given repo-relative file so its diff opens immediately.
    */
   function openDiffForFile(relativePath: string) {
-    requestDesktopChangesFileSelection(relativePath);
-    requestDesktopChangesView(rootPath);
+    requestDesktopChangesFileSelection(relativePath, hostId);
+    requestDesktopChangesView(rootPath, hostId);
     // Ask the splits pane to focus/reveal the files tab hosting the tree.
-    window.dispatchEvent(new CustomEvent(DESKTOP_OPEN_CHANGES_EVENT));
+    window.dispatchEvent(new CustomEvent(DESKTOP_OPEN_CHANGES_EVENT, { detail: { hostId } }));
   }
 
   function syncExpandedDirectory(model: FileTree, path: string) {

@@ -5,8 +5,6 @@
   import { get } from "svelte/store";
   import { getAccountQuota } from "../../accountQuota";
   import { getOptionalACPConnectionPoolContext } from "../../connectionPoolContext";
-  import { appState } from "../../hostAdapter";
-  import { rpc } from "../../hostRpc";
   import Gauge from "../ui/Gauge.svelte";
   import { supportsNativeMenus } from "./desktopContextMenu";
   import {
@@ -15,6 +13,9 @@
     updateDesktopQuotaPopover,
     type DesktopQuotaPopoverContent,
   } from "./desktopQuotaPopover";
+  import { getHostScope } from "../../hostScope";
+
+  const { appState, rpc, api } = getHostScope();
 
   interface Props {
     agentServer: string;
@@ -32,7 +33,7 @@
     "codex-acp": "https://chatgpt.com/settings/usage?tab=overview",
   };
   const usagePage = $derived(usagePages[agentServer]);
-  const quota = $derived(getAccountQuota(agentServer, connectionPool));
+  const quota = $derived(getAccountQuota(agentServer, connectionPool, api.camberAcpQuotaRead));
 
   const {
     elements: { trigger, content },
@@ -64,7 +65,7 @@
   let destroyed = false;
   onDestroy(() => {
     destroyed = true;
-    if (nativeOpen) void closeDesktopQuotaPopover(nativeOpen.id).catch(() => {});
+    if (nativeOpen) void closeDesktopQuotaPopover(nativeOpen.id, rpc).catch(() => {});
   });
   let wasTurnActive = false;
   const highestUsage = $derived(Math.max(0, ...buckets.map((bucket) => bucket.usedPercent)));
@@ -105,7 +106,7 @@
     if (!pending || pending.source !== quota || $quota === pending.initial || $quota.loading)
       return;
     const content = nativeContent($quota, pending.page);
-    void updateDesktopQuotaPopover(pending.id, content).catch(() => {
+    void updateDesktopQuotaPopover(pending.id, content, rpc).catch(() => {
       // Presentation errors are handled by the open request.
     });
   });
@@ -121,11 +122,14 @@
     nativeOpen = { id, source, initial, page };
     try {
       const { x, y, width, height } = anchor.getBoundingClientRect();
-      const selected = await showDesktopQuotaPopover({
-        id,
-        anchor: { x, y, width, height },
-        content: nativeContent(initial, page),
-      });
+      const selected = await showDesktopQuotaPopover(
+        {
+          id,
+          anchor: { x, y, width, height },
+          content: nativeContent(initial, page),
+        },
+        rpc,
+      );
       if (selected && page && !destroyed) void rpc.openExternalURL(page);
     } catch {
       if (destroyed || !anchor.isConnected) return;

@@ -2,7 +2,7 @@ import type { Tab, TabID } from "@camber/splits";
 import { subagentStatusIsRunning } from "../../subagents";
 import type { DesktopTabDescriptor } from "./desktopSplitsCache";
 
-export type DesktopSubagentTabStatusKind = "default" | "unread" | "waiting";
+export type DesktopSubagentTabStatusKind = "default" | "unread" | "working";
 
 export function matchingDesktopSubagentTabId(
   descriptors: Readonly<Record<TabID, DesktopTabDescriptor>>,
@@ -31,7 +31,7 @@ export function desktopSubagentTabStatusKind(
   status: string | undefined,
   unread: boolean,
 ): DesktopSubagentTabStatusKind {
-  if (subagentStatusIsRunning(status)) return "waiting";
+  if (subagentStatusIsRunning(status)) return "working";
   if (unread) return "unread";
   return "default";
 }

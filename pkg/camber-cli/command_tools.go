@@ -207,7 +207,7 @@ func addSkillsCommands(kit commandKit) {
 		}
 		return input, nil
 	})
-	listSkills.Flags().String("workspace", "", "Registered project or worktree to scan instead of the desktop's workspace folders")
+	listSkills.Flags().String("workspace", "", "Registered project or workspace to scan instead of the desktop's workspace folders")
 	listSkills.Flags().String("agent", "", "Also include skill commands this agent publishes")
 }
 

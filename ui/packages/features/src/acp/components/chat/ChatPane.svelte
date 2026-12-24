@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { appState, resolveSessionCwd } from "../../hostAdapter";
+  import type { FederatedComposer } from "../hosts/FederatedWorkspaces.svelte";
+  import { resolveSessionCwd } from "../../hostAdapter";
   import { toolActivityFrom } from "../SessionEventsState.svelte";
   import Prompt from "./Prompt.svelte";
   import { getACPContext } from "../../features/SessionRepository.svelte";
@@ -33,10 +34,24 @@
   import { Boundary } from "@camber/components/boundary";
   import { Spinner } from "@camber/components/spinner";
   import ChatEmptyState from "./ChatEmptyState.svelte";
-  import { onMount, tick, untrack, type Snippet } from "svelte";
+  import { onDestroy, onMount, tick, untrack, type Snippet } from "svelte";
   import { getKeybindingService } from "../../../keybindings";
   import AcpAuthRequiredPanel from "../AuthRequiredPanel.svelte";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
+  import type { WorkspaceCreation } from "../hosts/WorkspaceCreation.svelte";
+  import WorkspaceTransferStatus from "../hosts/WorkspaceTransferStatus.svelte";
+  import CheckoutDestination from "../hosts/CheckoutDestination.svelte";
+  import FederatedConversationPickers from "../hosts/FederatedConversationPickers.svelte";
+  import { isRecord } from "../../owned/wire";
+  import RemoteSignInPane from "../hosts/RemoteSignInPane.svelte";
+  import RemoteComposerAgentPicker from "../hosts/RemoteComposerAgentPicker.svelte";
+  import { selectedRemoteAgent } from "../hosts/RemoteComposerAgents.svelte";
+  import {
+    LOCAL_WORKSPACE_HOST,
+    hostStatusLabel,
+    needsWorkspacePush,
+  } from "../hosts/federatedProjects";
+  import type { FirstPromptSubmission } from "../hosts/firstPromptRouter";
   import AcpEmptyStateProjectSelector from "./EmptyStateProjectSelector.svelte";
   import AcpAddProjectDropzone from "./AddProjectDropzone.svelte";
   import AcpSetupAgentDropzone from "./SetupAgentDropzone.svelte";
@@ -64,7 +79,6 @@
   import Icon from "@camber/components/icon";
   import { InfoMessageType } from "@camber/rpc";
   import type { ACPAuthMethodTerminal } from "../../authMethods";
-  import { rpc } from "../../hostRpc";
   import {
     DESKTOP_FILE_TREE_CHANGED_EVENT,
     DESKTOP_GIT_CHANGED_EVENT,
@@ -87,13 +101,22 @@
     showDesktopRenderedImageContextMenu,
   } from "./desktopRenderedImageContextMenu";
   import { getOptionalSubagentTranscriptNavigation } from "./subagentTranscriptNavigation";
+  import { getHostScope } from "../../hostScope";
+  import { desktopHostEvents } from "./desktopHostEvents";
+
+  const host = getHostScope();
+  const hostEvents = desktopHostEvents(host);
+  const { appState, rpc, hostId } = host;
 
   interface Props {
     /** Affordances the host surface supplies around the pane; see ChatPaneChrome. */
     chrome?: ChatPaneChrome;
+    workspaceComposer?: FederatedComposer;
+    pickerDraftTargets?: FederatedComposer["federation"]["draftTargets"];
+    workspaceCreation?: WorkspaceCreation;
     onNewConversation: (cwd?: string) => string | null | void | Promise<string | null | void>;
     onAddProject: () => Promise<void> | void;
-    onShowAgentSettings: () => void;
+    onShowAgentSettings: (hostId?: string) => void;
     editorSurface?: boolean;
     promptBanners?: Snippet;
     promptCommandItems?: Snippet;
@@ -102,6 +125,8 @@
     activeConversationId?: string | null;
     onActiveConversationIdChange?: (key: string | null) => void;
     markReadWhenVisible?: boolean;
+    shortcutsActive?: boolean;
+    promptTarget?: boolean;
     /** Focus the composer when the pane opens (mobile new-conversation flow). */
     autofocusPrompt?: boolean;
     /** Transcript-only presentation for modal inspection of archived conversations. */
@@ -111,6 +136,9 @@
   let {
     chrome,
     onNewConversation,
+    workspaceComposer,
+    pickerDraftTargets,
+    workspaceCreation,
     onAddProject,
     onShowAgentSettings,
     editorSurface = false,
@@ -121,6 +149,8 @@
     activeConversationId = null,
     onActiveConversationIdChange,
     markReadWhenVisible = true,
+    shortcutsActive = true,
+    promptTarget = shortcutsActive,
     autofocusPrompt = false,
     readOnlyPreview = false,
   }: Props = $props();
@@ -227,17 +257,6 @@
   // connected surface (isRemoteWorking, e.g. the phone prompting this
   // conversation while the desktop watches).
   let isTurnActive = $derived(chatSession.isPrompting || chatSession.isRemoteWorking);
-  // The optimistic prompt is visible before the helper publishes its turn.
-  let mountWorkingIndicator = $derived(chatSession.isSending || isTurnActive);
-  let showWorkingIndicator = $derived(mountWorkingIndicator && !hasPendingPermissionRequests);
-  let streamingIndicatorIconUrl = $derived.by(() => {
-    const server = chatSession.sessionAgentServer ?? chatSession.activeAgentServer;
-    return server ? agentIconUrl(registry, server) : undefined;
-  });
-  let streamingIndicatorTint = $derived.by(() => {
-    const server = chatSession.sessionAgentServer ?? chatSession.activeAgentServer;
-    return server ? agentBrandTint(registry, server) : undefined;
-  });
   let scrollManager = $state<ScrollManager>();
   let scrollEl = $state<HTMLElement>();
   let viewportHeight = $state(0);
@@ -299,13 +318,19 @@
       rpc.showInfoMessage("No ACP events recorded yet", InfoMessageType.info);
       return;
     }
-    await saveACPTrajectory(entries, chatSession.sessionId, $appState.environment.assistantHost);
+    await saveACPTrajectory(
+      entries,
+      chatSession.sessionId,
+      $appState.environment.assistantHost,
+      rpc,
+    );
   }
   let isSessionLoading = $derived(
     chatSession.sessionLoadState.status === "loading" ||
       (activeConversationId != null && chatSession.conversationId == null),
   );
   let isBlockingSessionLoading = $derived(isSessionLoading && chatSession.events.length === 0);
+  const sessionLoadFailed = $derived(chatSession.sessionLoadState.status === "failure");
   let isSessionSetupPending = $derived(
     isSessionLoading ||
       agentServers.state.status !== "success" ||
@@ -338,10 +363,11 @@
     if (!image) return;
 
     event.preventDefault();
-    void showDesktopRenderedImageContextMenu(image, {
-      x: event.clientX,
-      y: event.clientY,
-    });
+    void showDesktopRenderedImageContextMenu(
+      image,
+      { x: event.clientX, y: event.clientY },
+      { appState, rpc, hostId },
+    );
   }
 
   function transcriptImageContextMenu(node: HTMLElement): () => void {
@@ -353,7 +379,7 @@
   // custom changes view, or VS Code's native Source Control panel.
   function openReview(): void {
     if (isDesktop) {
-      requestDesktopChangesView(terminalScopePath || undefined);
+      requestDesktopChangesView(terminalScopePath || undefined, hostId);
     } else if (isVscode || isVs) {
       rpc.revealSourceControl();
     }
@@ -365,7 +391,7 @@
     if (isDesktop) {
       window.dispatchEvent(
         new CustomEvent<DesktopOpenDiffTabEventDetail>(DESKTOP_OPEN_DIFF_TAB_EVENT, {
-          detail: { worktreePath: terminalScopePath || undefined },
+          detail: { hostId, worktreePath: terminalScopePath || undefined },
         }),
       );
     } else {
@@ -375,7 +401,10 @@
   let usesEditorSurface = $derived(isDesktop || editorSurface);
   let supportsTerminalPanel = $derived(Boolean($appState.environment.capabilities.terminalPanel));
   let usesLegacyTerminalPanel = $derived(
-    !readOnlyPreview && supportsTerminalPanel && terminalSurface === "legacy-panel",
+    !workspaceCreation &&
+      !readOnlyPreview &&
+      supportsTerminalPanel &&
+      terminalSurface === "legacy-panel",
   );
   let firstProject = $derived(
     projects.projects.find((project) => !project.isWorktree) ?? projects.projects[0],
@@ -412,13 +441,6 @@
       projectDisplayNameForPath(terminalScopePath || currentConversationCwd),
   );
   let shouldWaitForInitialProject = $derived(isDesktop && !hasLoadedProjectsOnce);
-  const initialLoadError = $derived(
-    isDesktop && shouldWaitForInitialProject && projects.refreshState.status === "failure"
-      ? "Couldn’t load your conversations."
-      : isDesktop && agentServers.state.status === "failure" && chatSession.events.length === 0
-        ? "Couldn’t load your agents."
-        : null,
-  );
   let retryingInitialLoad = $state(false);
   async function retryInitialLoad() {
     if (retryingInitialLoad) return;
@@ -465,6 +487,7 @@
   // bootstrap assigns the ID. Config probing continues with the editor mounted.
   let shouldWaitForLocalDraft = $derived(
     isDesktop &&
+      !workspaceCreation &&
       activeConversationId == null &&
       chatSession.conversationId == null &&
       !noConfiguredAgents &&
@@ -472,9 +495,207 @@
       agentServers.state.status !== "failure" &&
       !chatSession.error,
   );
-  let promptDraftKey = $derived(
-    chatSession.conversationId ?? activeConversationId ?? `new:${currentConversationCwd}`,
+  let editingCheckout = $state(false);
+  let workspaceUnavailableFor = $state<string | null>(null);
+  const federation = $derived(workspaceComposer?.federation);
+  // Without local agents the desktop has no ACP session to hold this draft.
+  const unboundDraftId = $derived(
+    isDesktop &&
+      activeConversationId === null &&
+      chatSession.conversationId === null &&
+      federation &&
+      (noConfiguredAgents || agentServers.state.status === "failure") &&
+      (federation.catalogs.length > 0 ||
+        federation.draftWorkspaceSelections.has(federation.unboundDraftId))
+      ? federation.unboundDraftId
+      : null,
   );
+  const draftId = $derived(chatSession.pendingConversationId ?? unboundDraftId);
+  let promptDraftKey = $derived(
+    JSON.stringify([
+      // A new-conversation picker draft follows the user across hosts until
+      // submission. Persisted conversations belong to their own host.
+      draftId && (pickerDraftTargets ?? federation?.draftTargets)?.get(draftId)?.hostId === hostId
+        ? LOCAL_WORKSPACE_HOST
+        : hostId,
+      workspaceCreation?.id ??
+        chatSession.conversationId ??
+        activeConversationId ??
+        unboundDraftId ??
+        `new:${currentConversationCwd}`,
+    ]),
+  );
+  const draftPush = $derived(draftId ? federation?.workspacePushes.get(draftId) : undefined);
+  const creationStatus = $derived(workspaceCreation ?? draftPush);
+  const transferProgress = $derived(
+    creationStatus?.progress ??
+      projects.workspaceCreations?.get(currentConversationCwd)?.progress ??
+      (draftId && !hasUserPrompted
+        ? (federation?.transferProgress.get(draftId) ??
+          projects.draftWorkspaceProgress?.get(draftId))
+        : undefined),
+  );
+  const workspaceTarget = $derived(draftId ? federation?.draftTargets.get(draftId) : undefined);
+  const needsPush = $derived(needsWorkspacePush(workspaceTarget));
+  const workspaceSetupPending = $derived(needsPush || !!creationStatus);
+  const pushProgress = $derived(transferProgress?.pushPath ? transferProgress : undefined);
+  const submission = $derived(draftId ? federation?.submittingDrafts.get(draftId) : undefined);
+  const submittingDraft = $derived(submission !== undefined);
+  const showWorkspacePickers = $derived(!!federation && !!draftId && chatSession.canChangeAgent);
+  const selectedHostId = $derived(
+    draftId
+      ? (federation?.draftWorkspaceSelections.get(draftId)?.hostId ?? workspaceTarget?.hostId)
+      : undefined,
+  );
+  const remoteHost = $derived(
+    showWorkspacePickers && selectedHostId !== LOCAL_WORKSPACE_HOST ? selectedHostId : undefined,
+  );
+  const remoteDestination = $derived(remoteHost !== hostId ? remoteHost : undefined);
+  // A cross-host transfer has no destination checkout yet. Never persist the
+  // draft on the source host while waiting for its first submission.
+  const ownsDraftWorkspace = $derived(
+    !remoteDestination &&
+      (!workspaceTarget?.workspace || workspaceTarget.workspace.host.id === hostId),
+  );
+  // The destination owns the real session. Render the first message here while
+  // it connects, without writing to the local draft or its conversation log.
+  // Keep the transfer steps centered until the checkout is ready.
+  const pendingRemotePrompt = $derived(
+    remoteHost &&
+      !chatSession.events.length &&
+      (workspaceTarget?.chat ||
+        workspaceTarget?.workspace?.host.id === remoteHost ||
+        transferProgress?.stage === "open")
+      ? submission
+      : undefined,
+  );
+  // The optimistic prompt is visible before the helper publishes its turn.
+  let mountWorkingIndicator = $derived(
+    !!pendingRemotePrompt || chatSession.isSending || isTurnActive,
+  );
+  let showWorkingIndicator = $derived(mountWorkingIndicator && !hasPendingPermissionRequests);
+  const workingAgent = $derived(
+    pendingRemotePrompt?.agentServer ??
+      chatSession.sessionAgentServer ??
+      chatSession.activeAgentServer,
+  );
+  const streamingIndicatorIconUrl = $derived(
+    workingAgent ? agentIconUrl(registry, workingAgent) : undefined,
+  );
+  const streamingIndicatorTint = $derived(
+    workingAgent ? agentBrandTint(registry, workingAgent) : undefined,
+  );
+  const initialLoadError = $derived(
+    isDesktop && shouldWaitForInitialProject && projects.refreshState.status === "failure"
+      ? "Couldn’t load your conversations."
+      : isDesktop &&
+          !workspaceCreation &&
+          !remoteDestination &&
+          agentServers.state.status === "failure" &&
+          chatSession.events.length === 0
+        ? "Couldn’t load your agents."
+        : null,
+  );
+  const remoteCatalog = $derived(
+    federation?.catalogs.find(({ host }) => host.id === remoteDestination),
+  );
+  const remoteOnline = $derived(remoteCatalog?.online === true && !remoteCatalog.status);
+  const remoteSelectionKey = $derived(JSON.stringify([draftId, remoteDestination]));
+  const remoteAgentList = $derived(
+    federation?.agents.listFor(remoteDestination) ?? { status: "loading" as const },
+  );
+  const destinationHasNoAgents = $derived(
+    remoteDestination
+      ? remoteOnline && remoteAgentList.status === "loaded" && remoteAgentList.agents.length === 0
+      : noConfiguredAgents,
+  );
+  const remoteAgent = $derived(
+    selectedRemoteAgent(remoteAgentList, federation?.draftAgentSelections.get(remoteSelectionKey)),
+  );
+  const readyRemoteAgent = $derived(
+    remoteOnline && remoteAgent?.authenticated !== false ? remoteAgent : undefined,
+  );
+  const remoteRouteReady = $derived(
+    !!remoteDestination &&
+      !!readyRemoteAgent &&
+      workspaceTarget?.hostId === remoteDestination &&
+      workspaceUnavailableFor !== draftId,
+  );
+
+  $effect(() => {
+    const model = federation;
+    const hostId = remoteDestination;
+    if (model && hostId && remoteOnline) {
+      untrack(() => model.agents.load(hostId, () => model.api.listAgents(hostId)));
+    }
+  });
+
+  function retryRemoteAgents() {
+    const model = federation;
+    const hostId = remoteDestination;
+    if (!hostId || !model) return;
+    if (remoteOnline) void model.agents.load(hostId, () => model.api.listAgents(hostId));
+    else if (remoteCatalog) {
+      void model.refreshCatalog(hostId, { force: true });
+    } else void model.refresh();
+  }
+
+  let paneDestroyed = false;
+  onDestroy(() => {
+    paneDestroyed = true;
+  });
+
+  async function routeFirstPrompt(submission: FirstPromptSubmission) {
+    if (
+      editingCheckout ||
+      workspaceSetupPending ||
+      !workspaceComposer ||
+      !draftId ||
+      !workspaceTarget ||
+      workspaceUnavailableFor === draftId
+    ) {
+      throw new Error("Choose an available workspace for this conversation.");
+    }
+    if (
+      remoteDestination &&
+      (!remoteRouteReady || submission.agentServer !== readyRemoteAgent?.id)
+    ) {
+      throw new Error("Choose an available agent on the destination host.");
+    }
+    if (workspaceTarget.hostId !== (remoteDestination ?? host.hostId)) {
+      throw new Error("The destination changed before the prompt could be sent.");
+    }
+    const { federation: model, submitLocal } = workspaceComposer;
+    const id = draftId;
+    const hostId = remoteDestination;
+    try {
+      await model.submitDraft(
+        id,
+        submission,
+        submitLocal,
+        () =>
+          !paneDestroyed &&
+          federation === model &&
+          draftId === id &&
+          remoteDestination === hostId &&
+          (remoteDestination
+            ? remoteRouteReady && readyRemoteAgent?.id === submission.agentServer
+            : chatSession.activeAgentServer === submission.agentServer),
+      );
+      projects.draftWorkspaceProgress?.delete(id);
+    } catch (error) {
+      if (
+        hostId &&
+        isRecord(error) &&
+        isRecord(error.data) &&
+        error.data.reason === "authenticationRequired"
+      ) {
+        model.agents.setAuthenticated(hostId, submission.agentServer, false);
+        return false as const;
+      }
+      throw error;
+    }
+  }
   // A conversation whose history the agent could not restore is empty but is
   // not new: it keeps the ordinary conversation layout, with the notice in
   // place of the transcript, rather than the "Start a new conversation" hero.
@@ -482,6 +703,8 @@
   // ends (historyReloadPending): it simply shows its live updates.
   let isNewConversation = $derived(
     !isBlockingSessionLoading &&
+      !sessionLoadFailed &&
+      !pendingRemotePrompt &&
       chatSession.events.length === 0 &&
       chatSession.pendingPermissionRequests.length === 0 &&
       !chatSession.compacting &&
@@ -495,7 +718,7 @@
     !readOnlyPreview &&
       !shouldWaitForInitialProject &&
       !shouldWaitForLocalDraft &&
-      !initialLoadError &&
+      (!initialLoadError || showWorkspacePickers) &&
       isNewConversation &&
       centerNewConversationComposer,
   );
@@ -642,6 +865,32 @@
   });
 
   let transcriptContent = $state<HTMLElement>();
+  let promptContainer = $state<HTMLElement>();
+
+  // Animate from the editor's actual position, including for multiline drafts.
+  // Only a first send moves the composer. Opening history never replays it.
+  $effect.pre(() => {
+    if (!isDesktop || !(pendingRemotePrompt || chatSession.isSending)) return;
+    const editor = promptContainer;
+    if (
+      !editor?.closest('[data-new-conversation-centered="true"]') ||
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
+    const start = editor.getBoundingClientRect().top;
+    void tick().then(() => {
+      if (!editor.isConnected || editor !== promptContainer || !transcriptContent) return;
+      for (const element of [transcriptContent, editor]) {
+        const distance = start - element.getBoundingClientRect().top;
+        if (!distance) continue;
+        element.animate(
+          [{ transform: `translateY(${distance}px)` }, { transform: "translateY(0)" }],
+          { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+        );
+      }
+    });
+  });
+
   let renderer = $state<SessionEventsRenderer>();
   let preview = $state.raw<ViewportPreview>();
   let buildLive = $state(true);
@@ -661,11 +910,19 @@
 
   function readTranscript() {
     return {
-      events: chatSession.timelineEvents,
-      items: chatSession.timelineItems,
+      events: pendingRemotePrompt
+        ? [
+            {
+              eventKind: "user_message" as const,
+              messageId: null,
+              content: pendingRemotePrompt.content,
+            },
+          ]
+        : chatSession.timelineEvents,
+      items: pendingRemotePrompt ? undefined : chatSession.timelineItems,
       expansion: chatSession.timelineExpansion,
       turns: chatSession.timelineTurns,
-      isPrompting: isTurnActive,
+      isPrompting: !!pendingRemotePrompt || isTurnActive,
       toolActivity: chatSession.toolActivity,
       workspaceFolders: currentWorkspaceProjects,
       prependedEvents: chatSession.timelinePrependCount,
@@ -816,7 +1073,7 @@
       ) < start
     )
       return;
-    return transcript.items.findLast(
+    return transcript.items?.findLast(
       (item) =>
         item.kind === "event" && item.event.eventKind === "user_message" && !item.event.steer,
     )?.id;
@@ -847,7 +1104,7 @@
       // Start measuring the authoritative rows when the head is published.
       (openingSession.initialWindowPublished ?? openingSession.appliedSeq) &&
       chatSession.events.length > 0 &&
-      chatSession.sessionLoadState.status !== "failure",
+      !sessionLoadFailed,
   );
   // Keep the already-visible excerpt through the first layout of the full
   // window. Capture it before Svelte replaces the old rows, only on publish.
@@ -1093,7 +1350,9 @@
   // Point the git working-tree tracker at the active conversation's worktree
   // on hosts that show the review bar (desktop + VS Code).
   $effect.pre(() => {
-    gitChanges.setWorktreePath(supportsReviewBar ? terminalScopePath : undefined);
+    const path = supportsReviewBar ? terminalScopePath : undefined;
+    gitChanges.setWorktreePath(path);
+    if (path && hostId !== "local") return host.retainWorkspace?.(path);
   });
 
   // Refresh git status when files change (debounced — agent edits arrive in
@@ -1112,12 +1371,12 @@
     const onGitChanged = () => gitChanges.refreshNow();
     const onWindowFocus = () => gitChanges.scheduleRefresh();
 
-    window.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
-    window.addEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
+    hostEvents.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
+    hostEvents.addEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
     window.addEventListener("focus", onWindowFocus);
     return () => {
-      window.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
-      window.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
+      hostEvents.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
+      hostEvents.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
       window.removeEventListener("focus", onWindowFocus);
     };
   });
@@ -1272,7 +1531,10 @@
   let remoteDisconnected = $derived(Boolean($appState.environment.isRemote && acp.disconnected));
 
   function onSubmit() {
-    if (isNewConversation) centerNewConversationComposer = false;
+    if (draftId) projects.draftWorkspaceProgress?.delete(draftId);
+    // A routed submission opens its conversation on the destination. The
+    // source pane still holds an empty draft when the user comes back.
+    if (isNewConversation && !workspaceTarget) centerNewConversationComposer = false;
     scrollManager?.scrollToBottom();
   }
 
@@ -1309,11 +1571,11 @@
     return resolveDesktopWorkspaceRoot(cwd);
   }
 
-  function desktopTargetKind(path: string): "project" | "worktree" {
+  function desktopTargetKind(path: string): "project" | "workspace" {
     const target = projects.projects.find(
       (project) => normalizeWorkspacePath(project.path) === normalizeWorkspacePath(path),
     );
-    return target?.isWorktree ? "worktree" : "project";
+    return target?.isWorktree ? "workspace" : "project";
   }
 
   function resolveDesktopWorkspaceRoot(cwd: string): string {
@@ -1723,18 +1985,6 @@
   }
 </script>
 
-{#snippet reconnectNotice()}
-  {#if chatSession.error}
-    <AcpPromptError
-      error={chatSession.error}
-      prefix="Error"
-      buttonLabel="Reconnect"
-      isStreaming={chatSession.isPrompting}
-      onRetry={() => void chatSession.retryAfterError()}
-    />
-  {/if}
-{/snippet}
-
 <svelte:window
   onmousemove={(event) => moveDesktopTerminalResize(event)}
   onmouseup={() => stopDesktopTerminalResize()}
@@ -1778,15 +2028,9 @@
              gives up any height. -->
       <div
         class="relative flex h-full min-w-0 flex-col"
+        class:select-none={shouldCenterComposer}
         data-new-conversation-view-centered={shouldCenterComposer}
       >
-        <!-- A reconnect notice can arrive independently of history. Keep it
-             accessible without moving the desktop transcript. -->
-        {#if isDesktop && !readOnlyPreview && !preview && (chatSession.events.length || chatSession.sessionLoadState.status === "failure") && chatSession.error && !chatSession.promptError}
-          <div class="absolute inset-x-4 top-2 z-10 mx-auto w-fit max-w-full" role="status">
-            {@render reconnectNotice()}
-          </div>
-        {/if}
         {#if paintedView}
           {@const view = paintedView}
           <div
@@ -1849,7 +2093,7 @@
                 <span>Loading conversation…</span>
               {/if}
             </div>
-          {:else if chatSession.events.length > 0 || (!readOnlyPreview && (chatSession.compacting || chatSession.pendingPermissionRequests.length > 0))}
+          {:else if pendingRemotePrompt || chatSession.events.length > 0 || (!readOnlyPreview && (sessionLoadFailed || chatSession.compacting || chatSession.pendingPermissionRequests.length > 0))}
             <div
               data-chat-transcript-content
               bind:this={transcriptContent}
@@ -1915,8 +2159,16 @@
                     isStreaming={chatSession.isPrompting}
                     onRetry={() => void chatSession.retryLastPrompt()}
                   />
-                {:else if chatSession.error && !isDesktop}
-                  {@render reconnectNotice()}
+                {:else if chatSession.error}
+                  <div role="status">
+                    <AcpPromptError
+                      error={chatSession.error}
+                      prefix="Error"
+                      buttonLabel="Reconnect"
+                      isStreaming={chatSession.isPrompting}
+                      onRetry={() => void chatSession.retryAfterError()}
+                    />
+                  </div>
                 {/if}
                 {#if chatSession.setupStatus}
                   <div class="flex h-7 items-center">
@@ -1943,7 +2195,7 @@
                   </div>
                 {/if}
                 <CompactionBanner />
-                {#each chatSession.pendingPermissionRequests as request (request.id)}
+                {#each chatSession.pendingPermissionRequests as request, index (request.id)}
                   <Boundary name={`ACPPermissionRequest:${request.id}`}>
                     {@const toolCallContext = toolCallForPermission(request.toolCall.toolCallId)}
                     {#snippet failed(_error, _reset)}
@@ -1954,7 +2206,11 @@
                       </div>
                     {/snippet}
 
-                    <PermissionRequest {request} {toolCallContext} />
+                    <PermissionRequest
+                      {request}
+                      {toolCallContext}
+                      shortcutsActive={shortcutsActive && index === 0}
+                    />
                   </Boundary>
                 {/each}
                 <AssistantLiveRegion {isTurnActive} {hasPendingPermissionRequests} />
@@ -2020,42 +2276,122 @@
               <!-- The header stays visible while the selected agent awaits
                      login: the composer is inert then, but the agent picker is
                      how the user reaches an agent they CAN use. -->
-              {#if noConfiguredAgents && isMobile}
+              {#if workspaceCreation}
+                <div
+                  class="text-psx-foreground-secondary mx-auto max-w-full break-words py-2 text-center text-xl leading-tight"
+                  data-testid="empty-state-container"
+                >
+                  Start a new conversation {#if workspaceCreation.hostName}on <span
+                      class="text-psx-foreground-primary">{workspaceCreation.hostName}</span
+                    >{/if}
+                  in
+                  <span class="text-psx-foreground-primary">{workspaceCreation.projectName}</span>
+                </div>
+              {:else if noConfiguredAgents && isMobile}
                 <p class="text-psx-foreground-secondary text-center">
                   Set up an agent in Amber on your Mac to start a conversation.
                 </p>
-              {:else if noConfiguredAgents && !showLaunchChatActions}
+              {:else if noConfiguredAgents && !showLaunchChatActions && !showWorkspacePickers}
                 <AcpSetupAgentDropzone
                   label="Set up an agent"
                   claudeIconUrl={claudeSetupIconUrl}
                   codexIconUrl={codexSetupIconUrl}
-                  onSetup={onShowAgentSettings}
+                  onSetup={() => onShowAgentSettings()}
                 />
-              {:else if isDesktop && !noConfiguredAgents}
+              {:else if isDesktop && (!noConfiguredAgents || showWorkspacePickers)}
                 <div
-                  class="mx-auto flex w-fit min-w-0 max-w-full flex-row flex-wrap items-center justify-center gap-[3px] py-2"
+                  class="mx-auto flex w-fit min-w-0 max-w-full flex-row flex-wrap items-baseline justify-center gap-[3px] py-2"
                   data-testid="empty-state-container"
                 >
                   <span class="text-psx-foreground-secondary shrink-0 text-xl leading-tight">
-                    {showHeaderProjectSelector
+                    {showHeaderProjectSelector && !showWorkspacePickers
                       ? "Start a new conversation in"
                       : "Start a new conversation"}
                   </span>
-                  {#if showHeaderProjectSelector}
-                    <div class="flex min-w-0 translate-y-px">
+                  {#if showWorkspacePickers && workspaceComposer && federation && draftId}
+                    {#key draftId}
+                      {@const id = draftId}
+                      <FederatedConversationPickers
+                        {federation}
+                        draftId={id}
+                        disabledReason={draftPush && !draftPush.error
+                          ? "Cancel the push to change the host or project."
+                          : submittingDraft
+                            ? "Sending your prompt…"
+                            : undefined}
+                        cwd={chatSession.pendingSessionCwd ?? currentConversationCwd}
+                        isChat={chatSession.isChat || (!!unboundDraftId && showLaunchChatActions)}
+                        initialTarget={federation.draftTargets.get(id)}
+                        {onAddProject}
+                        onAddHost={workspaceComposer.onAddHost}
+                        onLocalProject={(path) => chatSession.selectPendingProject(path)}
+                        onLocalChat={() => chatSession.selectPendingChat()}
+                        onPendingTarget={(target) => {
+                          if (target) federation.draftTargets.set(id, target);
+                          else federation.draftTargets.delete(id);
+                        }}
+                        onUnavailable={(unavailable) =>
+                          (workspaceUnavailableFor = unavailable ? id : null)}
+                      />
+                    {/key}
+                  {:else if showHeaderProjectSelector}
+                    <div class="flex min-w-0">
                       <AcpEmptyStateProjectSelector
                         emptyStateDesktop
                         onAddProject={() => onAddProject()}
                       />
                     </div>
                   {/if}
-                  <span class="text-psx-foreground-secondary shrink-0 text-xl leading-tight">
-                    using
-                  </span>
-                  <div class="flex min-w-0">
-                    <AcpPromptConfigControls emptyStateDesktop placement="bottom" />
-                  </div>
+                  {#if !destinationHasNoAgents && !(remoteDestination && remoteOnline && remoteAgentList.status === "loading")}
+                    <span class="text-psx-foreground-secondary shrink-0 text-xl leading-tight">
+                      using
+                    </span>
+                    {#if remoteDestination && federation}
+                      <RemoteComposerAgentPicker
+                        list={remoteAgentList}
+                        agent={remoteAgent}
+                        hostStatus={remoteOnline
+                          ? undefined
+                          : remoteCatalog
+                            ? hostStatusLabel(remoteCatalog)
+                            : "Host unavailable"}
+                        disabled={submittingDraft}
+                        onSelect={(id) =>
+                          federation.draftAgentSelections.set(remoteSelectionKey, id)}
+                        onRetry={retryRemoteAgents}
+                      />
+                    {:else}
+                      <div class="flex min-w-0">
+                        <AcpPromptConfigControls emptyStateDesktop placement="bottom" />
+                      </div>
+                    {/if}
+                  {/if}
                 </div>
+                {#if showWorkspacePickers && workspaceTarget?.workspace && federation && draftId && !submittingDraft && (pushProgress || workspaceTarget.hostId !== workspaceTarget.workspace.host.id)}
+                  {@const id = draftId}
+                  {#key JSON.stringify([id, workspaceTarget.hostId])}
+                    <CheckoutDestination
+                      draftId={id}
+                      progress={pushProgress}
+                      target={workspaceTarget}
+                      {federation}
+                      onStart={needsPush
+                        ? (path) => federation.startWorkspacePush(id, path)
+                        : undefined}
+                      disabled={workspaceUnavailableFor === id}
+                      onChange={(target) => federation.draftTargets.set(id, target)}
+                      onEditing={(value) => (editingCheckout = value)}
+                    />
+                  {/key}
+                {/if}
+                {#if destinationHasNoAgents && (remoteDestination || !showLaunchChatActions)}
+                  <AcpSetupAgentDropzone
+                    label="Set up an agent"
+                    claudeIconUrl={claudeSetupIconUrl}
+                    codexIconUrl={codexSetupIconUrl}
+                    onSetup={() => onShowAgentSettings(remoteDestination)}
+                  />
+                {/if}
               {:else if !noConfiguredAgents}
                 <div
                   class="mx-auto flex w-fit min-w-0 max-w-full flex-row flex-wrap items-center justify-center gap-[3px]"
@@ -2086,7 +2422,7 @@
                   </div>
                 </div>
               {/if}
-              {#if showLaunchChatActions}
+              {#if !workspaceCreation && !workspaceTarget?.workspace && showLaunchChatActions && !remoteDestination}
                 <div class="mx-auto flex w-full max-w-lg flex-row items-stretch gap-3">
                   <div class="flex min-w-0 flex-1">
                     <AcpAddProjectDropzone onAddProject={() => onAddProject()} />
@@ -2103,7 +2439,7 @@
                   {/if}
                 </div>
               {/if}
-              {#if inlineSetupScriptOutput}
+              {#if !workspaceCreation && !transferProgress && inlineSetupScriptOutput}
                 <div class="mx-auto w-full max-w-sm">
                   <SetupScriptToolCall
                     output={inlineSetupScriptOutput}
@@ -2111,6 +2447,28 @@
                   />
                 </div>
               {/if}
+            {/if}
+            {#if transferProgress && !pushProgress && !pendingRemotePrompt && (!creationStatus?.error || transferProgress.output)}
+              <WorkspaceTransferStatus
+                progress={transferProgress}
+                failed={!!creationStatus?.error}
+              />
+            {/if}
+            {#if workspaceCreation?.error}
+              {@const creation = workspaceCreation}
+              <div class="mx-auto flex max-w-full items-baseline gap-3 text-sm">
+                <p
+                  role="alert"
+                  class="text-psx-error-foreground max-h-28 min-w-0 overflow-y-auto break-words"
+                >
+                  {creation.error}
+                </p>
+                <button
+                  type="button"
+                  class="text-psx-foreground-secondary hover:text-psx-foreground-primary shrink-0 cursor-default"
+                  onclick={() => (creation.dismissed = true)}>Dismiss</button
+                >
+              </div>
             {/if}
             {#if scrollDetached && chatSession.events.length > 0}
               <!-- Instant, not smooth: a smooth animation spends most of its
@@ -2133,7 +2491,19 @@
                 <Icon name="chevron" size={isMobile ? 18 : 14} aria-hidden="true" />
               </button>
             {/if}
-            {#if !readOnlyPreview && !noConfiguredAgents}
+            {#if !readOnlyPreview && remoteOnline && remoteDestination && federation && remoteAgent?.authenticated === false}
+              {#key JSON.stringify([remoteSelectionKey, remoteAgent.id])}
+                <RemoteSignInPane
+                  hostId={remoteDestination}
+                  agentServer={remoteAgent.id}
+                  onSignedIn={() => {
+                    if (remoteAgent && remoteDestination)
+                      federation?.agents.setAuthenticated(remoteDestination, remoteAgent.id, true);
+                  }}
+                />
+              {/key}
+            {/if}
+            {#if !workspaceCreation && !readOnlyPreview && !noConfiguredAgents && !remoteDestination}
               {#if acp.agents.authRequiredForAgent(chatSession.activeAgentServer)}
                 <AcpAuthRequiredPanel
                   agentServer={chatSession.activeAgentServer}
@@ -2277,20 +2647,21 @@
                 {/if}
               </div>
             {/if}
-            {#if !readOnlyPreview && !noConfiguredAgents}
-              <AcpPlanModeBanner />
+            {#if !readOnlyPreview && (workspaceCreation || !destinationHasNoAgents)}
+              {#if !remoteDestination}
+                <AcpPlanModeBanner />
+              {/if}
               {#key promptDraftKey}
-                <!-- Deliberately not inert/aria-disabled as a whole: this
-                       container also holds the prompt banners (agent update,
-                       assistant.json errors), and inert is invisible, so an
-                       unauthenticated agent used to leave those banners looking
-                       enabled while silently swallowing every click (PE-2466).
-                       The composer's own disabled state does the blocking. -->
+                <!-- Only workspace setup blocks the entire box. Authentication must
+                     leave recovery actions in the prompt banners clickable. -->
                 <div
+                  inert={workspaceSetupPending}
+                  class:opacity-50={workspaceSetupPending}
                   title={remoteDisconnected
                     ? "Remote helper disconnected. Reconnect to send."
                     : undefined}
                   data-testid="prompt-interaction-container"
+                  bind:this={promptContainer}
                   class={[
                     // Own stacking context so the floating menus deep inside
                     // (e.g. the prompt popup) get compared against other
@@ -2308,29 +2679,49 @@
                   <!-- In editor-panel hosts /new must open a new panel like the header
                        button; elsewhere the prompt swaps the conversation in place. -->
                   <Prompt
+                    fileContextAvailable={ownsDraftWorkspace}
+                    persistDraftOnInput={ownsDraftWorkspace}
+                    previewingSubmission={!!pendingRemotePrompt}
                     draftKey={promptDraftKey}
                     showConfigControls={!shouldCenterComposer}
                     {onSubmit}
+                    onRouteFirstSubmit={workspaceTarget ? routeFirstPrompt : undefined}
+                    remoteAgent={remoteDestination
+                      ? { id: readyRemoteAgent?.id, name: remoteAgent?.name }
+                      : undefined}
                     {onInterrupt}
                     onNewConversation={editorSurface
                       ? () => {
                           void onNewConversation();
                         }
                       : undefined}
-                    onConfigureAgents={onShowAgentSettings}
-                    disabled={noAuthenticatedAgentAvailable || chatSession.isReadOnly}
-                    submitDisabled={remoteDisconnected ||
-                      isSessionSetupPending ||
-                      hasPendingElicitation ||
-                      noAuthenticatedAgentAvailable ||
+                    onConfigureAgents={() => onShowAgentSettings()}
+                    disabled={workspaceSetupPending ||
+                      (!remoteDestination && noAuthenticatedAgentAvailable) ||
+                      chatSession.isReadOnly ||
+                      submittingDraft}
+                    submitDisabled={workspaceSetupPending ||
+                      editingCheckout ||
+                      submittingDraft ||
+                      (!!draftId && workspaceUnavailableFor === draftId) ||
+                      remoteDisconnected ||
+                      (remoteDestination
+                        ? !remoteRouteReady
+                        : isSessionSetupPending ||
+                          hasPendingElicitation ||
+                          noAuthenticatedAgentAvailable) ||
                       chatSession.isReadOnly}
                     {promptBanners}
                     {promptCommandItems}
                     {promptMenus}
                     footerLeading={promptFooterLeading}
-                    desktopFilePromptChipTarget={markReadWhenVisible}
+                    {shortcutsActive}
+                    desktopFilePromptChipTarget={markReadWhenVisible &&
+                      promptTarget &&
+                      !workspaceSetupPending}
                     autofocus={autofocusPrompt &&
-                      !noAuthenticatedAgentAvailable &&
+                      !workspaceSetupPending &&
+                      (!!remoteDestination || !noAuthenticatedAgentAvailable) &&
                       !chatSession.isReadOnly}
                   />
                 </div>
@@ -2389,6 +2780,11 @@
   [data-acp-composer] :global(button:not(:disabled):not([data-cursor="link"])),
   [data-chat-transcript-content] :global(button:not(:disabled):not([data-cursor="link"])) {
     cursor: default;
+  }
+
+  [data-new-conversation-view-centered="true"] :global([contenteditable="true"]) {
+    -webkit-user-select: text;
+    user-select: text;
   }
 
   /* Short panes: the centered composer must not outgrow the pane, or the

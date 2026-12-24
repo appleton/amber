@@ -12,10 +12,11 @@
 
   interface Props {
     request: ACPPendingPermissionRequest;
+    shortcutsActive?: boolean;
     selectPermissionOption: (requestId: string, optionId: string, overrideRules?: string[]) => void;
   }
 
-  let { request, selectPermissionOption }: Props = $props();
+  let { shortcutsActive = true, request, selectPermissionOption }: Props = $props();
 
   _setACPContextForTests({
     selectPermissionOption,
@@ -25,4 +26,4 @@
   } as unknown as AcpAgentRegistryRepository);
 </script>
 
-<PermissionRequest {request} />
+<PermissionRequest {shortcutsActive} {request} />

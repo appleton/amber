@@ -19,7 +19,7 @@
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
   import { getACPConversationRepo } from "../../features/ConversationRepository.svelte";
   import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
-  import { appState, resolveSessionCwd } from "../../hostAdapter";
+  import { resolveSessionCwd } from "../../hostAdapter";
   import { DEFAULT_AGENT_SERVER } from "../../agentServers";
   import { enableClaudeSessionFeatures } from "../../claudePromptSuggestions";
   import { agentName as getAgentName, isClaudeAgent } from "./menus/config/agentConfig";
@@ -34,6 +34,7 @@
   import {
     AcpSlashCommand,
     bareSlashCommand,
+    legacyDeleteWorktree,
     isSlashCommandOnlyPrompt,
   } from "./menus/command/commands";
   import {
@@ -53,13 +54,12 @@
   import PastedAttachments from "./PastedAttachments.svelte";
   import DictationWaveform from "./speech/DictationWaveform.svelte";
   import SpeechButton from "./speech/SpeechButton.svelte";
-  import { voiceInputStore } from "./speech/voiceInputStore.svelte";
+  import { getVoiceInputStore } from "./speech/voiceInputStore.svelte";
   import { buildACPPromptContent } from "./promptContent";
   import { normalizeDumpEntries } from "../../debugDump";
   import { scopeTrajectoryToConversation } from "../../trajectory";
-  import { rpc } from "../../hostRpc";
-  import { getContextRepoContext } from "../../../context";
-  import { installedSkills } from "./menus/command/InstalledSkillsRepository.svelte";
+  import { setPromptContextRepo } from "../../../context";
+  import { getInstalledSkills } from "./menus/command/InstalledSkillsRepository.svelte";
   import { showDesktopContextMenu } from "./desktopContextMenu";
   import {
     buildPromptSubmitContextMenuItems,
@@ -71,7 +71,21 @@
   import { getConversationActions } from "../../conversationActions.svelte";
   import { isSkillCommand } from "./menus/command/serverCommands";
 
+  import type { FirstPromptSubmission } from "../hosts/firstPromptRouter";
+  import { extractErrorMessage } from "../../errors";
+  import { getHostScope } from "../../hostScope";
+
+  const host = getHostScope();
+  const { appState, rpc, api } = host;
+  const voiceInputStore = getVoiceInputStore(host);
+  const installedSkills = getInstalledSkills(api);
+
   interface Props extends ComponentProps<typeof Prompt.Root> {
+    previewingSubmission?: boolean;
+    onRouteFirstSubmit?: (submission: FirstPromptSubmission) => Promise<void | false>;
+    persistDraftOnInput?: boolean;
+    fileContextAvailable?: boolean;
+    remoteAgent?: { id?: string; name?: string };
     onConfigureAgents?: () => void;
     onInterrupt?: () => void;
     onNewConversation?: () => void | Promise<void>;
@@ -84,12 +98,18 @@
     promptMenus?: Snippet;
     footerLeading?: Snippet;
     desktopFilePromptChipTarget?: boolean;
+    shortcutsActive?: boolean;
     showConfigControls?: boolean;
     /** Focus the editor once it mounts (e.g. a freshly opened conversation). */
     autofocus?: boolean;
   }
 
   let {
+    previewingSubmission = false,
+    onRouteFirstSubmit,
+    persistDraftOnInput = !onRouteFirstSubmit,
+    fileContextAvailable = true,
+    remoteAgent,
     onConfigureAgents,
     onInterrupt,
     onNewConversation,
@@ -102,6 +122,7 @@
     promptMenus,
     footerLeading,
     desktopFilePromptChipTarget = true,
+    shortcutsActive = true,
     showConfigControls = true,
     autofocus = false,
     ...rest
@@ -119,7 +140,7 @@
   const acpConnectionPool = getOptionalACPConnectionPoolContext();
   const chatSession = getACPChatSessionScope();
   const conversations = getACPConversationRepo();
-  const contextRepo = getContextRepoContext();
+  const contextRepo = setPromptContextRepo();
   const registry = getACPAgentRegistryRepo();
   const keybindings = getKeybindingService();
   const isTurnActive = $derived(chatSession.isPrompting || chatSession.isRemoteWorking);
@@ -130,10 +151,16 @@
     chatSession.sessionAgentServer ?? chatSession.activeAgentServer ?? DEFAULT_AGENT_SERVER,
   );
   const currentAgentName = $derived(getAgentName(registry, currentAgentServer));
+  let routing = $state(false);
+  let routeError = $state<{ key: typeof draftKey; message: string }>();
+  const resolvedDisabled = $derived(disabled || routing);
   const resolvedSubmitDisabled = $derived(
     Boolean(
-      submitDisabled ||
-        chatSession.isSessionSetupPending ||
+      routing ||
+        submitDisabled ||
+        (remoteAgent
+          ? !remoteAgent.id || !onRouteFirstSubmit
+          : chatSession.isSessionSetupPending) ||
         (isTurnActive && !chatSession.canEnqueuePrompt),
     ),
   );
@@ -153,7 +180,7 @@
   const isDesktop = $derived($appState.environment.assistantHost === "desktop");
 
   $effect(() => {
-    if (!isTurnActive || !onInterrupt) return;
+    if (!shortcutsActive || !isTurnActive || !onInterrupt) return;
     return keybindings?.register("interrupt", onInterrupt);
   });
 
@@ -262,15 +289,64 @@
     await chatSession.send(value, undefined, newSessionMeta, activeSessionCwd, content);
   }
 
-  const submit: Prompt.PromptProps["onSubmit"] = async (value) => {
-    if (handleTypedLocalCommand(value)) return;
-    await sendPrompt(value, { sendNow: steerWithEnter });
-  };
+  function submitValue(value: string, sendNow: boolean) {
+    if (routing || resolvedSubmitDisabled) return false;
+    if (!remoteAgent && handleTypedLocalCommand(value)) return;
+    if (onRouteFirstSubmit) {
+      if (chatSession.hasSession || isTurnActive) {
+        routeError = {
+          key: draftKey,
+          message: "The draft changed before the prompt could be sent.",
+        };
+        return false;
+      }
+      const key = draftKey;
+      const editor = prompt;
+      const id = chatSession.pendingConversationId;
+      const attachments = pastedAttachments;
+      const submission: FirstPromptSubmission = {
+        text: value.trim() ? value : mediaSummary,
+        content: promptContent(value, { supportsEmbeddedContext: true, supportsImages: true }),
+        ...(remoteAgent?.id
+          ? { agentServer: remoteAgent.id, config: {} }
+          : {
+              agentServer: currentAgentServer,
+              config: Object.fromEntries(
+                chatSession.configOptions.map((option) => [option.id, option.currentValue]),
+              ),
+              mode: chatSession.draftModeId,
+            }),
+      };
+      routing = true;
+      routeError = undefined;
+      const route = onRouteFirstSubmit;
+      void (async () => {
+        try {
+          if ((await route(submission)) === false) return;
+          if (key) draftPrompts.delete(key);
+          if (pendingDraftSidebarPreview?.conversationId === id) clearDraftSidebarPreview();
+          if (id) conversations.setDraftTitle(id, "");
+          // The same tab may already have a live session when the host acknowledges the draft.
+          if (prompt === editor && key === draftKey && id === chatSession.conversationId) {
+            clearDraftSidebarPreview();
+            editor.clear();
+            contextRepo.reset();
+            attachments?.clear();
+            onSubmit?.(submission.text);
+          }
+        } catch (error) {
+          routeError = { key, message: extractErrorMessage(error, "Could not send the prompt.") };
+        } finally {
+          routing = false;
+        }
+      })();
+      return false;
+    }
+    void sendPrompt(value, { sendNow });
+  }
 
-  const submitNow: Prompt.PromptProps["onSubmitNow"] = async (value) => {
-    if (handleTypedLocalCommand(value)) return;
-    await sendPrompt(value, { sendNow: !steerWithEnter });
-  };
+  const submit = (value: string) => submitValue(value, steerWithEnter);
+  const submitNow = (value: string) => submitValue(value, !steerWithEnter);
 
   function openPromptSubmitContextMenu(event: MouseEvent): void {
     if (!supportsNativePromptSubmitContextMenu($appState.environment)) return;
@@ -283,6 +359,7 @@
         x: event.clientX,
         y: event.clientY,
       },
+      { host: { appState, rpc } },
     ).then((actionId) =>
       performPromptSubmitContextMenuAction(actionId, {
         enqueue: () => (steerWithEnter ? prompt.submitNow() : prompt.submit()),
@@ -332,7 +409,7 @@
         break;
       }
 
-      case AcpSlashCommand.deleteWorktree: {
+      case AcpSlashCommand.deleteWorkspace: {
         deleteConversationWorktree();
         break;
       }
@@ -366,7 +443,11 @@
   function handleTypedLocalCommand(value: string): boolean {
     const command = slashCommandName(value);
     // Amber's conversation commands win over a same-named config option.
-    if (command === AcpSlashCommand.archive || command === AcpSlashCommand.deleteWorktree) {
+    if (
+      command === AcpSlashCommand.archive ||
+      command === AcpSlashCommand.deleteWorkspace ||
+      command === legacyDeleteWorktree
+    ) {
       if (bareSlashCommand(value) === command && handleConversationCommand(command)) return true;
     }
     if (command === AGENT_CONFIG_OPTION_LABEL) {
@@ -408,9 +489,9 @@
     }
   }
 
-  // Where it doesn't apply, a bare /archive or /delete-worktree is still kept
+  // Where it doesn't apply, a bare /archive or /delete-workspace is still kept
   // from the agent unless the agent publishes that command itself: an agent
-  // with shell access could act on "/delete-worktree" without Amber's
+  // with shell access could act on "/delete-workspace" without Amber's
   // confirmation or conversation cleanup.
   function handleConversationCommand(command: string): boolean {
     const ran =
@@ -456,12 +537,15 @@
     )?.menus?.push(value);
   }
 
-  function promptContent(value: string): ContentBlock[] {
+  function promptContent(
+    value: string,
+    options = chatSession.promptContentOptions,
+  ): ContentBlock[] {
     return buildACPPromptContent(
       value,
       pastedAttachments?.contentBlocks() ?? [],
-      contextRepo.asPromptContentBlocks(chatSession.promptContentOptions.supportsEmbeddedContext),
-      chatSession.promptContentOptions,
+      contextRepo.asPromptContentBlocks(options.supportsEmbeddedContext),
+      options,
       mediaSummary,
     );
   }
@@ -524,7 +608,7 @@
       chatSession.sessionId,
     );
     const data = JSON.stringify(entries, null, 2);
-    await saveACPConversationDump(data, $appState.environment.assistantHost);
+    await saveACPConversationDump(data, $appState.environment.assistantHost, rpc);
   }
 
   async function loadACPConversation(): Promise<void> {
@@ -553,7 +637,9 @@
 
   let capabilities = $derived($appState.environment.capabilities);
   let supportsSymbolsMenu = $derived(
-    capabilities.fileContext && $appState.environment.assistantHost !== "desktop",
+    fileContextAvailable &&
+      capabilities.fileContext &&
+      $appState.environment.assistantHost !== "desktop",
   );
   let draftPrompt = $derived(draftKey ? (draftPrompts.get(draftKey) ?? "") : "");
 
@@ -581,6 +667,7 @@
 
   $effect(() =>
     voiceInputStore.registerSink({
+      active: () => shortcutsActive,
       onDictationStart: () => {
         dictationBase = promptValue.trimEnd();
       },
@@ -592,7 +679,8 @@
           // programmatic draft swaps). Run the draft handler ourselves so the
           // dictated text counts as composed input — otherwise the next
           // dictation would read a stale base and overwrite this one.
-          prompt?.restore(value);
+          if (shortcutsActive) prompt?.restore(value);
+          else prompt?.setValue(value);
           handleDraftPromptChange(value);
         }
       },
@@ -601,7 +689,7 @@
 
   function handleDraftPromptChange(value: string): void {
     promptValue = value;
-    if (value) {
+    if (value && persistDraftOnInput) {
       // Surface a draft in the sidebar as soon as the user starts composing, so
       // it can be left and returned to (no send required).
       chatSession.ensureDraftPersisted();
@@ -644,34 +732,41 @@
 </script>
 
 <Prompt.Root
-  onInterrupt={isTurnActive ? onInterrupt : undefined}
-  value={draftPrompt}
-  suggestion={isTurnActive || disabled || mediaSummary ? null : chatSession.promptSuggestion?.text}
+  onInterrupt={shortcutsActive && isTurnActive ? onInterrupt : undefined}
+  value={previewingSubmission ? "" : draftPrompt}
+  suggestion={remoteAgent || isTurnActive || resolvedDisabled || mediaSummary
+    ? null
+    : chatSession.promptSuggestion?.text}
   onSuggestionAccepted={() => chatSession.clearPromptSuggestion()}
   onValueChange={handleDraftPromptChange}
   onSubmit={submit}
   onSubmitNow={submitNow}
   submitDisabled={resolvedSubmitDisabled}
-  {disabled}
+  disabled={resolvedDisabled}
   bind:this={prompt}
   {...rest}
 >
-  <DesktopFilePromptChipInserter enabled={desktopFilePromptChipTarget} />
-  {@render promptBanners?.()}
-  <ConfigValueMenus {onConfigureAgents} />
+  <DesktopFilePromptChipInserter enabled={desktopFilePromptChipTarget && !routing} />
+  {#if routeError && routeError.key === draftKey}
+    <p role="alert" class="text-psx-error-foreground">{routeError.message}</p>
+  {/if}
+  {#if !remoteAgent}
+    {@render promptBanners?.()}
+    <ConfigValueMenus {onConfigureAgents} />
 
-  <Prompt.Menu.Root {...acpMenus.command}>
-    <CommandMenu
-      onCommand={handleCommand}
-      commandOnlyPrompt={isSlashCommandOnlyPrompt(promptValue)}
-      {promptCommandItems}
-      fallbackSkills={installedSkills.commands}
-    />
-  </Prompt.Menu.Root>
+    <Prompt.Menu.Root {...acpMenus.command}>
+      <CommandMenu
+        onCommand={handleCommand}
+        commandOnlyPrompt={isSlashCommandOnlyPrompt(promptValue)}
+        {promptCommandItems}
+        fallbackSkills={installedSkills.commands}
+      />
+    </Prompt.Menu.Root>
 
-  <Prompt.Menu.Root {...acpMenus.skills}>
-    <SkillsMenu fallbackSkills={installedSkills.commands} />
-  </Prompt.Menu.Root>
+    <Prompt.Menu.Root {...acpMenus.skills}>
+      <SkillsMenu fallbackSkills={installedSkills.commands} />
+    </Prompt.Menu.Root>
+  {/if}
 
   <Prompt.Menu.Root {...menus.secrets}>
     <SecretsMenu />
@@ -681,7 +776,7 @@
     <SecretEditMenu />
   </Prompt.Menu.Root>
 
-  {#if capabilities.fileContext}
+  {#if fileContextAvailable && capabilities.fileContext}
     <Prompt.Menu.Root {...menus.files}>
       <FilesMenu />
     </Prompt.Menu.Root>
@@ -699,7 +794,7 @@
 
   {@render promptMenus?.()}
 
-  {#if isMobile && (chatSession.configOptions.length > 0 || chatSession.goal)}
+  {#if !remoteAgent && isMobile && (chatSession.configOptions.length > 0 || chatSession.goal)}
     <!-- Accessory strip above the pill composer: permission mode (with the
          plan chip beside it) leading, the consolidated agent/model/options
          trigger trailing. The pill's shrunken footer (see mobile-remote
@@ -729,12 +824,22 @@
     class:dictation-transcribing={voicePhase === "transcribing"}
   >
     <Prompt.Form.Root>
-      <PastedAttachments bind:this={pastedAttachments} enabled={desktopFilePromptChipTarget} />
+      <PastedAttachments
+        bind:this={pastedAttachments}
+        enabled={desktopFilePromptChipTarget && !routing}
+      />
       <Prompt.Form.Field.Root>
-        <Prompt.Form.Field.Editor.Root id="prompt-editor">
+        <Prompt.Form.Field.Editor.Root
+          {shortcutsActive}
+          id={desktopFilePromptChipTarget ? "prompt-editor" : undefined}
+        >
           <Prompt.Form.Field.Editor.Suggestion />
           <Prompt.Form.Field.Editor.Placeholder>
-            Ask {currentAgentName} something...
+            {#if remoteAgent}
+              {remoteAgent.name ? `Ask ${remoteAgent.name} something...` : "Write a message..."}
+            {:else}
+              Ask {currentAgentName} something...
+            {/if}
           </Prompt.Form.Field.Editor.Placeholder>
         </Prompt.Form.Field.Editor.Root>
       </Prompt.Form.Field.Root>
@@ -747,24 +852,29 @@
              trigger is sized to match the mode control (h-7) so the row keeps
              an even rhythm. -->
         <div class="flex min-w-0 items-center gap-1" data-size="xs" bind:this={leadingClusterEl}>
-          <Prompt.Menu.Trigger
-            appearance="ghost"
-            value={acpMenus.command.value}
-            class="!text-psx-icon !m-0 flex !size-7 items-center justify-center rounded-md"
-          >
-            <Icon name="slash" />
-          </Prompt.Menu.Trigger>
-          {#if !isMobile}
-            <PromptModeControl />
-            <PromptModeControl kind="collaboration" />
-            <PlanModeIndicator />
-            <GoalIndicator />
+          {#if !remoteAgent}
+            <Prompt.Menu.Trigger
+              appearance="ghost"
+              value={acpMenus.command.value}
+              class="!text-psx-icon !m-0 flex !size-7 items-center justify-center rounded-md"
+            >
+              <Icon name="slash" />
+            </Prompt.Menu.Trigger>
+            {#if !isMobile}
+              <PromptModeControl />
+              <PromptModeControl kind="collaboration" />
+              <PlanModeIndicator />
+              <GoalIndicator />
+            {/if}
           {/if}
           {@render footerLeading?.()}
         </div>
 
         {#if voicePhase === "recording"}
-          <DictationWaveform />
+          <DictationWaveform
+            readLevel={() => voiceInputStore.inputLevel()}
+            readStartedAt={() => voiceInputStore.recordingStartedAt}
+          />
         {/if}
 
         <!-- Trailing cluster: agent, model, fast mode, effort, then compose
@@ -772,7 +882,7 @@
              min-w-0 lets the config trigger's label truncate on narrow
              (mobile) footers instead of pushing the send button off-screen. -->
         <div class="flex min-w-0 items-center gap-0.5" data-size="xs" bind:this={trailingClusterEl}>
-          {#if !isMobile}
+          {#if !remoteAgent && !isMobile}
             <div
               class="prompt-config-controls-visibility flex min-w-0"
               class:prompt-config-controls-hidden={!showConfigControls}
@@ -783,7 +893,7 @@
             </div>
           {/if}
           <div class="ml-1 flex shrink-0 items-center gap-1">
-            {#if currentAgentServer === "claude-acp" || currentAgentServer === "codex-acp"}
+            {#if !remoteAgent && (currentAgentServer === "claude-acp" || currentAgentServer === "codex-acp")}
               {#key currentAgentServer}
                 <QuotaUsageButton
                   agentServer={currentAgentServer}
@@ -792,7 +902,7 @@
                 />
               {/key}
             {/if}
-            <SpeechButton {disabled} />
+            <SpeechButton disabled={resolvedDisabled} {shortcutsActive} />
             {#if isTurnActive}
               {#if chatSession.canEnqueuePrompt && hasPromptContent}
                 <ActivePromptSubmit

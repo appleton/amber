@@ -12,13 +12,12 @@
 import { DESKTOP_OPEN_CHANGES_VIEW_EVENT } from "./desktopCommandPicker";
 
 export interface DesktopOpenChangesViewEventDetail {
+  hostId?: string;
   /** When set, only trees rooted at this worktree should flip. */
   worktreePath?: string;
 }
 
-let pendingChangesViewRequest = false;
-let pendingWorktreePath: string | undefined;
-let pendingSince = 0;
+const pendingByHost = new Map<string, { worktreePath?: string; since: number }>();
 
 /**
  * A pending request is only honored briefly — if no files tree mounts to
@@ -46,22 +45,19 @@ export function changesViewRequestMatches(
  * Pass the worktree path when known so only trees for that worktree flip —
  * without it, every mounted files tree switches.
  */
-export function requestDesktopChangesView(worktreePath?: string): void {
-  pendingChangesViewRequest = true;
-  pendingWorktreePath = worktreePath;
-  pendingSince = Date.now();
+export function requestDesktopChangesView(worktreePath?: string, hostId = "local"): void {
+  pendingByHost.set(hostId, { worktreePath, since: Date.now() });
   window.dispatchEvent(
     new CustomEvent<DesktopOpenChangesViewEventDetail>(DESKTOP_OPEN_CHANGES_VIEW_EVENT, {
-      detail: { worktreePath },
+      detail: { worktreePath, hostId },
     }),
   );
 }
 
 /** Consumes the pending request if it applies to `rootPath` (single-take). */
-export function takePendingDesktopChangesViewRequest(rootPath: string): boolean {
-  if (!pendingChangesViewRequest) return false;
-  if (!changesViewRequestMatches(pendingWorktreePath, rootPath)) return false;
-  pendingChangesViewRequest = false;
-  pendingWorktreePath = undefined;
-  return Date.now() - pendingSince <= PENDING_TTL_MS;
+export function takePendingDesktopChangesViewRequest(rootPath: string, hostId = "local"): boolean {
+  const pending = pendingByHost.get(hostId);
+  if (!pending || !changesViewRequestMatches(pending.worktreePath, rootPath)) return false;
+  pendingByHost.delete(hostId);
+  return Date.now() - pending.since <= PENDING_TTL_MS;
 }

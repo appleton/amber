@@ -39,13 +39,13 @@ describe("desktop animation performance invariants", () => {
   });
 
   it("only animates worktree FLIP during a committed reorder", () => {
-    const source = read("src/acp/components/sidebar/DesktopProjectSection.svelte");
+    const source = read("src/acp/components/sidebar/WorkspaceList.svelte");
     const motionItemSource = read("src/acp/components/sidebar/ReorderMotionItem.svelte");
 
     // A conversation insertion changes a worktree's height. An unconditional
     // FLIP scales every row in that worktree and makes the sidebar jump.
     expect(source).toContain("const worktreeReorderMotion = new ReorderMotion(");
-    expect(source).toContain("onReorder: handleWorktreeReorder");
+    expect(source).toContain("onReorder: (from, to) => onReorderWorktrees(workspaces, from, to)");
     expect(source).toContain("active={worktreeReorderMotion.active}");
     expect(motionItemSource).toContain('active && motion === "transform"');
     expect(source).not.toContain("animate:flip");

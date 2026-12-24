@@ -41,6 +41,8 @@ type NeovimOpenOutput struct {
 }
 
 type NeovimWatchParams struct {
+	// Reattachment must accept a cached snapshot even during a partial command.
+	Reattach    bool   `json:"reattach,omitempty"`
 	ID          string `json:"id"`
 	Revision    int    `json:"revision"`
 	TextVersion int    `json:"textVersion"`

@@ -762,7 +762,7 @@ export function createPrompt({
   );
 
   function submitTo(
-    callback: ((text: string) => void) | undefined,
+    callback: ((text: string) => unknown) | undefined,
     text?: string,
     allowClean = false,
   ): boolean {
@@ -775,7 +775,11 @@ export function createPrompt({
       const { tr, doc } = state;
       if (allowClean && doc.textContent.length > 0) return false;
       text ??= markdownSerializer.serialize(doc);
-      callback?.(text);
+      // A routed submission owns the editor until the destination acknowledges it.
+      if (callback?.(text) === false) {
+        submitted = true;
+        return false;
+      }
 
       tr.delete(0, doc.content.size);
       dispatch?.(saveDocMeta(tr));

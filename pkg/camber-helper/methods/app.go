@@ -10,6 +10,8 @@ const (
 	AppSetAgentDefaultConfigOptionMethod = appMethodPrefix + "setAgentDefaultConfigOption"
 	AppInstallAgentServerMethod          = appMethodPrefix + "installAgentServer"
 	AppRemoveAgentServerMethod           = appMethodPrefix + "removeAgentServer"
+	AppUpdateAgentServerMethod           = appMethodPrefix + "updateAgentServer"
+	AppSaveCustomAgentServerMethod       = appMethodPrefix + "saveCustomAgentServer"
 )
 
 // AppArchiveConversationParams selects the conversation to archive, as
@@ -92,6 +94,15 @@ type AppInstallAgentServerOutput struct {
 	State ACPNavAgentServersState `json:"state"`
 	// Config is the configuration that was installed.
 	Config ACPAgentServerConfig `json:"config"`
+}
+
+type AppSaveCustomAgentServerParams struct {
+	AgentServer string            `json:"agentServer"`
+	Create      bool              `json:"create"`
+	Command     *string           `json:"command,omitempty"`
+	Args        *[]string         `json:"args,omitempty"`
+	Env         map[string]string `json:"env,omitempty"`
+	UnsetEnv    []string          `json:"unsetEnv,omitempty"`
 }
 
 type AppRemoveAgentServerParams struct {

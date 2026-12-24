@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/tliron/glsp"
 
@@ -338,7 +339,7 @@ func (s *Server) RenameProject(ctx context.Context, req *methods.ACPNavRenamePro
 	if s.store == nil {
 		return methods.ACPNavState{}, sql.ErrConnDone
 	}
-	if err := s.store.RenameProject(ctx, req.Path, req.Name); err != nil {
+	if err := s.store.renameProject(ctx, req.Path, req.Name, req.BranchPrefix); err != nil {
 		return methods.ACPNavState{}, err
 	}
 	return s.notifyCurrentState(ctx, gCtx)
@@ -391,7 +392,7 @@ func (s *Server) PrepareWorktree(ctx context.Context, req *methods.ACPNavPrepare
 	if s.store == nil {
 		return methods.ACPNavProject{}, sql.ErrConnDone
 	}
-	return s.store.PrepareWorktree(ctx, req.ProjectPath)
+	return s.store.prepareWorktree(ctx, req.ProjectPath, req.BranchPrefix)
 }
 
 func (s *Server) ReleasePreparedWorktree(_ context.Context, req *methods.ACPNavReleasePreparedWorktreeParams, _ *glsp.Context) (methods.ACPNavReleasePreparedWorktreeOutput, error) {
@@ -416,17 +417,13 @@ func (s *Server) createWorktree(ctx context.Context, req *methods.ACPNavCreateWo
 	if s.store == nil {
 		return methods.ACPNavProject{}, sql.ErrConnDone
 	}
-	create := s.store.CreateWorktree
-	if isolated {
-		create = s.store.CreateWorktreeIsolated
-	}
-	project, err := create(ctx, req.ProjectPath, req.WorktreeName)
+	project, err := s.store.createWorktree(ctx, req.ProjectPath, req.WorktreeName, isolated, req.BranchPrefix)
 	if err != nil {
 		return methods.ACPNavProject{}, err
 	}
 	s.notifyProjectsChanged()
 	if !pathExists(project.Path) {
-		return methods.ACPNavProject{}, fmt.Errorf("created worktree path does not exist: %s", project.Path)
+		return methods.ACPNavProject{}, fmt.Errorf("created workspace path does not exist: %s", project.Path)
 	}
 	s.NotifyDidChange(ctx, gCtx)
 	return project, nil
@@ -695,6 +692,11 @@ func (s *Server) listWithLiveStatus(ctx context.Context) (methods.ACPNavState, e
 	if err != nil {
 		return methods.ACPNavState{}, err
 	}
+	// Include branch labels in the first snapshot, before GitHub polling starts.
+	// Keep this outside the DB query and the live status lock.
+	for i := range state.Projects {
+		state.Projects[i].Branch = checkoutBranch(state.Projects[i].Path)
+	}
 	state = s.overlayLiveStatus(state)
 	if s.ownedProjections.Load() {
 		if err := s.ownedNavStatuses(ctx, state); err != nil {
@@ -781,4 +783,68 @@ func (s *Server) DeleteConversation(ctx context.Context, req *methods.ACPNavDele
 		return methods.ACPNavState{}, err
 	}
 	return s.store.List(ctx)
+}
+
+func (s *Server) VerifyWorkspaceImport(ctx context.Context, req *methods.ACPNavVerifyWorkspaceImportParams, _ *glsp.Context) (methods.ACPNavVerifyWorkspaceImportOutput, error) {
+	if s.store == nil {
+		return methods.ACPNavVerifyWorkspaceImportOutput{}, sql.ErrConnDone
+	}
+	valid, err := s.store.verifyWorkspaceImport(ctx, *req)
+	return methods.ACPNavVerifyWorkspaceImportOutput{Valid: valid}, err
+}
+
+func (s *Server) WorkspaceRevision(ctx context.Context, req *methods.ACPNavWorkspaceRevisionParams, gCtx *glsp.Context) (methods.ACPNavWorkspaceRevisionOutput, error) {
+	if s.store == nil {
+		return methods.ACPNavWorkspaceRevisionOutput{}, sql.ErrConnDone
+	}
+	return s.store.WorkspaceRevision(ctx, *req)
+}
+
+func (s *Server) WorkspaceBundleBase(ctx context.Context, req *methods.ACPNavWorkspaceBundleBaseParams, gCtx *glsp.Context) (methods.ACPNavWorkspaceBundleBaseOutput, error) {
+	if s.store == nil {
+		return methods.ACPNavWorkspaceBundleBaseOutput{}, sql.ErrConnDone
+	}
+	return s.store.WorkspaceBundleBase(ctx, *req)
+}
+
+func (s *Server) ExportWorkspace(ctx context.Context, req *methods.ACPNavExportWorkspaceParams, gCtx *glsp.Context) (methods.ACPNavExportWorkspaceOutput, error) {
+	if s.store == nil {
+		return methods.ACPNavExportWorkspaceOutput{}, sql.ErrConnDone
+	}
+	return s.store.ExportWorkspace(ctx, *req)
+}
+
+func (s *Server) ReadWorkspaceBundle(ctx context.Context, req *methods.ACPNavReadWorkspaceBundleParams, gCtx *glsp.Context) (methods.ACPNavReadWorkspaceBundleOutput, error) {
+	if s.store == nil {
+		return methods.ACPNavReadWorkspaceBundleOutput{}, sql.ErrConnDone
+	}
+	return s.store.ReadWorkspaceBundle(ctx, *req)
+}
+
+func (s *Server) WriteWorkspaceBundle(ctx context.Context, req *methods.ACPNavWriteWorkspaceBundleParams, gCtx *glsp.Context) (methods.ACPNavWriteWorkspaceBundleOutput, error) {
+	if s.store == nil {
+		return methods.ACPNavWriteWorkspaceBundleOutput{}, sql.ErrConnDone
+	}
+	return s.store.WriteWorkspaceBundle(ctx, *req)
+}
+
+func (s *Server) ImportWorkspace(ctx context.Context, req *methods.ACPNavImportWorkspaceParams, gCtx *glsp.Context) (methods.ACPNavProject, error) {
+	if s.store == nil {
+		return methods.ACPNavProject{}, sql.ErrConnDone
+	}
+	project, err := s.store.ImportWorkspace(ctx, *req)
+	if project.Path != "" {
+		s.notifyProjectsChanged()
+		notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		s.NotifyDidChange(notifyCtx, gCtx)
+	}
+	return project, err
+}
+
+func (s *Server) ReleaseWorkspaceBundle(ctx context.Context, req *methods.ACPNavReleaseWorkspaceBundleParams, gCtx *glsp.Context) (methods.ACPNavReleaseWorkspaceBundleOutput, error) {
+	if s.store == nil {
+		return methods.ACPNavReleaseWorkspaceBundleOutput{}, sql.ErrConnDone
+	}
+	return s.store.ReleaseWorkspaceBundle(ctx, *req)
 }

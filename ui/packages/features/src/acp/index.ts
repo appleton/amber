@@ -7,6 +7,7 @@ export {
 export { camberqaSlotForWorktree, camberqaSlotMobileUrl } from "./camberqaMobile";
 export type { MobileCamberQAInstance, MobileCamberQASlot } from "./camberqaMobile";
 export { createACPChatWorkingDirectory } from "./chatWorkspaces";
+export { default as AgentConfigurationSection } from "./components/AgentConfigurationSection.svelte";
 export { default as AcpAgentConfigurationView } from "./components/AgentConfigurationView.svelte";
 export { default as AssistantTerminalView } from "./components/AssistantTerminalView.svelte";
 export { default as AcpChatPane } from "./components/chat/ChatPane.svelte";
@@ -60,6 +61,7 @@ export {
   type PerformDesktopImageContextMenuActionOptions,
 } from "./components/chat/desktopImageContextMenu";
 export {
+  readStoredDesktopLayout,
   readStoredWorktreeSetupSurface,
   terminalPlacementForWorktreeSetupSurface,
   writeStoredWorktreeSetupSurface,
@@ -83,6 +85,8 @@ export {
 export {
   DESKTOP_SPLITS_CACHE_LIMIT,
   DesktopSplitsCache,
+  desktopWorkspaceLayoutKey,
+  isWorkspaceDraft,
   terminalIdsForDesktopSplitsEntry,
   type DesktopSplitsEntry,
 } from "./components/chat/desktopSplitsCache";
@@ -101,6 +105,14 @@ export { default as AcpConnectorsView } from "./components/ConnectorsView.svelte
 export { default as DesktopSettingsView } from "./components/DesktopSettingsView.svelte";
 export { default as DesktopSideBar } from "./components/DesktopSideBar.svelte";
 export { default as AcpHandoffConfirmationProvider } from "./components/HandoffConfirmationProvider.svelte";
+export { default as FederatedConversationPickers } from "./components/hosts/FederatedConversationPickers.svelte";
+export {
+  LOCAL_WORKSPACE_HOST,
+  type FederatedConversationTarget,
+  type HostedWorkspace,
+} from "./components/hosts/federatedProjects";
+export { FederatedWorkspaces } from "./components/hosts/FederatedWorkspaces.svelte";
+export { default as HostedAgentSettings } from "./components/hosts/HostedAgentSettings.svelte";
 export { default as AcpHostsView } from "./components/hosts/HostsView.svelte";
 export type {
   RemoteHost,
@@ -112,8 +124,13 @@ export type {
   RemoteHostSetupStepStatus,
   RemoteHostTransport,
   RemoteHostsApi,
+  RemoteWorkspaceTarget,
+  RemoteWorkspaceTransfer,
+  RemoteWorkspacesApi,
   SshHostSuggestion,
 } from "./components/hosts/remoteHosts";
+export { WorkspaceCreation } from "./components/hosts/WorkspaceCreation.svelte";
+export type { WorkspaceProgressEvent } from "./components/hosts/workspaceProgress";
 export { default as IDESideBar } from "./components/IDESideBar.svelte";
 export { default as MobileConversationActions } from "./components/MobileConversationActions.svelte";
 export { default as MobileSideBar } from "./components/MobileSideBar.svelte";
@@ -121,6 +138,8 @@ export { default as ProjectSettingsView } from "./components/ProjectSettingsView
 export { default as SessionEventsRenderer } from "./components/SessionEventsRenderer.svelte";
 export { default as DesktopProjectSettingsIndex } from "./components/settings/DesktopProjectSettingsIndex.svelte";
 export { default as DesktopProjectSettingsView } from "./components/settings/DesktopProjectSettingsView.svelte";
+export { default as DesktopSettingsPane } from "./components/settings/DesktopSettingsPane.svelte";
+export { default as RemoteAgentActions } from "./components/settings/RemoteAgentActions.svelte";
 export { default as SettingsSectionCard } from "./components/settings/SettingsSection.svelte";
 export {
   DESKTOP_SETTINGS_NAV_SECTIONS,
@@ -164,8 +183,6 @@ export {
 export {
   getACPAgentServersContext,
   getACPAgentServersRepo,
-  notifyACPAgentServersDidChange,
-  onACPAgentServersDidChange,
   setACPAgentServersContext,
 } from "./features/AgentServersRepository.svelte";
 export {
@@ -315,6 +332,7 @@ export {
   countAttentionConversations,
   isACPChatConversation,
   newConversationID,
+  remoteConversationWorkspace,
 } from "./navTypes";
 export type {
   ACPConversationSummary,
@@ -352,6 +370,19 @@ export { createOwnedConnectionPoolHandle } from "./owned/debugReady";
 export { OWNED_OVERVIEW_DID_CHANGE, OwnedOverview, ownedApprovalId } from "./owned/overview";
 
 export {
+  RejectedFirstPrompt,
+  createFirstPromptRouter,
+  type FirstPromptSubmission,
+} from "./components/hosts/firstPromptRouter";
+export {
   IN_APP_FILE_OPENER_ID,
   isInAppFileOpenerId,
 } from "./components/sidebar/desktopConversationSearchFileOpen";
+export {
+  getHostScope,
+  getHostView,
+  provideHostScope,
+  setHostView,
+  type HostScope,
+  type HostViewProps,
+} from "./hostScope";

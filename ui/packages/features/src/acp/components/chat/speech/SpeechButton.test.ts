@@ -120,7 +120,9 @@ describe("SpeechButton", () => {
     expect(icon).not.toBeNull();
   });
 
-  it("starts and stops a dictation from clicks", async () => {
+  it("starts and stops a dictation from clicks", async ({ onTestFinished }) => {
+    const onDictationEnd = vi.fn();
+    onTestFinished(voiceInputStore.registerSink({ onDictationStart: vi.fn(), onDictationEnd }));
     helperApi.getState.mockResolvedValue(voiceState());
     helperApi.transcribe.mockResolvedValue({ text: "hello world" });
 
@@ -134,6 +136,7 @@ describe("SpeechButton", () => {
 
     await fireEvent.click(button);
     await waitFor(() => expect(recorder.stop).toHaveBeenCalled());
+    await waitFor(() => expect(onDictationEnd).toHaveBeenCalledWith("hello world"));
     await waitFor(() => expect(button.getAttribute("aria-pressed")).toBe("false"));
   });
 

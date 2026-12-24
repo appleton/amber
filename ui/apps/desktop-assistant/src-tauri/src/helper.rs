@@ -16,7 +16,7 @@ mod conversation_mode;
 
 use crate::file_watcher;
 use std::sync::Mutex;
-use tauri::WebviewWindow;
+use tauri::Webview;
 
 use lsp_types::{
     notification::{Exit, Initialized, Notification},
@@ -69,6 +69,11 @@ impl HelperJsonRpcError {
             code: None,
             data: None,
         }
+    }
+
+    pub(crate) fn with_data(mut self, data: Value) -> Self {
+        self.data = Some(data);
+        self
     }
 
     pub(crate) fn method_not_found() -> Self {
@@ -301,13 +306,17 @@ pub fn start_on_setup(app: &mut App) {
 #[tauri::command]
 pub async fn helper_jsonrpc(
     app_handle: AppHandle,
-    window: WebviewWindow,
+    window: Webview,
     endpoint: Option<String>,
     method: String,
     params: Value,
+    remote_session: Option<crate::remote::RemoteSessionId>,
 ) -> Result<Value, HelperJsonRpcError> {
-    if crate::remote::is_remote(window.label()) {
-        return crate::remote::request(&window, endpoint, method, params, false).await;
+    if crate::remote::git_transfer::is_prepare_method(&method) {
+        return Err(HelperJsonRpcError::method_not_found());
+    }
+    if let Some(session) = remote_session {
+        return crate::remote::request(&window, session, endpoint, method, params, false).await;
     }
     let state = app_handle.state::<HelperState>().inner().clone();
     let helper = state.helper_when_ready().await?;
@@ -372,12 +381,16 @@ pub async fn helper_jsonrpc(
 #[tauri::command]
 pub async fn helper_jsonrpc_notify(
     app_handle: AppHandle,
-    window: WebviewWindow,
+    window: Webview,
     method: String,
     params: Value,
+    remote_session: Option<crate::remote::RemoteSessionId>,
 ) -> Result<(), HelperJsonRpcError> {
-    if crate::remote::is_remote(window.label()) {
-        return crate::remote::request(&window, None, method, params, true)
+    if crate::remote::git_transfer::is_prepare_method(&method) {
+        return Err(HelperJsonRpcError::method_not_found());
+    }
+    if let Some(session) = remote_session {
+        return crate::remote::request(&window, session, None, method, params, true)
             .await
             .map(|_| ());
     }
@@ -393,13 +406,14 @@ pub async fn helper_jsonrpc_notify(
 #[tauri::command]
 pub async fn helper_jsonrpc_notification_batch_ack(
     app_handle: AppHandle,
-    window: WebviewWindow,
+    window: Webview,
     endpoint: Option<String>,
     id: u64,
     applied: Option<usize>,
+    remote_session: Option<crate::remote::RemoteSessionId>,
 ) -> Result<(), HelperJsonRpcError> {
-    if crate::remote::is_remote(window.label()) {
-        return crate::remote::ack(&window, endpoint, id, applied).await;
+    if let Some(session) = remote_session {
+        return crate::remote::ack(&window, session, endpoint, id, applied).await;
     }
     let state = app_handle.state::<HelperState>().inner().clone();
     if let Some(endpoint) = endpoint {
@@ -420,16 +434,17 @@ pub async fn helper_jsonrpc_notification_bridge_ready(
     app_handle: AppHandle,
     endpoint: Option<String>,
     channel: Option<tauri::ipc::JavaScriptChannelId>,
-    window: WebviewWindow,
+    window: Webview,
+    remote_session: Option<crate::remote::RemoteSessionId>,
 ) -> Result<Value, HelperJsonRpcError> {
-    if crate::remote::is_remote(window.label()) {
-        return crate::remote::attach(window, endpoint, channel).await;
+    if let Some(session) = remote_session {
+        return crate::remote::attach(window, session, endpoint, channel).await;
     }
     let state = app_handle.state::<HelperState>().inner().clone();
     state.mark_notification_bridge_ready().await;
     let helper = state.helper_when_ready().await?;
     if let Some(channel) = channel {
-        let target = Arc::new(channel.channel_on(window.as_ref().clone()));
+        let target = Arc::new(channel.channel_on(window.clone()));
         let id = endpoint.unwrap_or_default();
         {
             let mut windows = helper.windows.lock().unwrap();
@@ -467,7 +482,7 @@ pub async fn helper_jsonrpc_notification_bridge_ready(
     };
     if first {
         let weak = Arc::downgrade(&helper);
-        window.on_window_event(move |event| {
+        window.window().on_window_event(move |event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 if let Some(helper) = weak.upgrade() {
                     let old = helper.windows.lock().unwrap().destroy(&label);

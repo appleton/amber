@@ -1,8 +1,12 @@
 <script lang="ts">
   import { MarkdownBlock } from "@camber/components/markdown";
   import type { TextContent } from "@agentclientprotocol/sdk";
-  import { markdownHost } from "../../markdownHost";
+  import { getMarkdownHost } from "../../markdownHost";
   import { getOptionalACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
+  import { getHostScope } from "../../hostScope";
+
+  const host = getHostScope();
+  const markdownHost = getMarkdownHost(host);
 
   type Props = TextContent & {
     isUser?: boolean;

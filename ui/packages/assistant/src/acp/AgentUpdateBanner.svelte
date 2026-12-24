@@ -64,7 +64,7 @@
         <Icon name="package" size={16} class="shrink-0 text-amber-600 dark:text-amber-400/80" />
         <span class="truncate text-[13px]/tight text-psx-foreground-secondary">
           {isInstall
-            ? `${activeAgentName} agent is configured but not installed on this machine`
+            ? `${activeAgentName} agent is configured but not installed on this host`
             : isRestart
               ? `Restart required for the ${activeAgentName} agent`
               : `Update available for the ${activeAgentName} agent`}
@@ -73,13 +73,14 @@
       {#if !progress}
         <div class="mt-0.5 text-[12px]/[16px] text-psx-foreground-tertiary">
           {#if isInstall}
-            Install the local ACP agent package to use this agent on this machine.
+            Install the agent package to use it for chats on this host.
           {:else if isRestart}
             Version {activeUpdate.agent.version} is installed. {restartBlocked
               ? "Wait for this agent’s running conversations to finish, then restart to use it."
               : "Restart the agent to use it and refresh available models."}
           {:else}
-            This updates the local ACP agent used for chats, not the Amber app.
+            This updates the agent used for chats on this host to version {activeUpdate.agent
+              .version}.
           {/if}
         </div>
       {/if}
@@ -94,11 +95,11 @@
           </div>
           <div class="mb-1 text-[12px]/[16px] text-psx-foreground-tertiary">
             {#if isInstall}
-              Installing the local ACP agent package for this machine.
+              Installing the agent package on this host.
             {:else if isRestart}
               Restarting the agent and refreshing available models.
             {:else}
-              Updating the local ACP agent used for chats, not the Amber app.
+              Updating the agent on this host to version {activeUpdate.agent.version}.
             {/if}
           </div>
           <div class="h-1.5 overflow-hidden rounded-full bg-psx-chrome-hover">

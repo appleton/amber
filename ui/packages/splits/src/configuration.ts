@@ -37,6 +37,7 @@ export function normalizeSplitsConfiguration(
   return {
     allowSplits: configuration.allowSplits ?? true,
     allowCloseTabs: configuration.allowCloseTabs ?? true,
+    allowCloseLastTab: configuration.allowCloseLastTab ?? true,
     allowCloseLastPane: configuration.allowCloseLastPane ?? false,
     allowTabReordering: configuration.allowTabReordering ?? true,
     allowCrossPaneTabMove: configuration.allowCrossPaneTabMove ?? true,

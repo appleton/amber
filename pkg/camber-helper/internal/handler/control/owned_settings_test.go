@@ -641,6 +641,7 @@ func TestCreationAndDiscoveryRespectWorkspaceReservation(t *testing.T) {
 }
 
 func TestStandaloneWorktreeCreationAndRenameRespectReservation(t *testing.T) {
+	t.Setenv("HOME", resolvedTempDir(t))
 	t.Cleanup(xdg.Reload)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	xdg.Reload()

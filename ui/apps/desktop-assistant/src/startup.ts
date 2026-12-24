@@ -163,6 +163,7 @@ async function revealApp(): Promise<void> {
     void unmount(startupFrame);
     document.getElementById("desktop-startup-frame")?.remove();
     document.body.classList.remove("desktop-app-ready");
+    window.dispatchEvent(new Event("camber:startup-revealed"));
   }, STARTUP_TRANSITION_MS);
 
   clearAutoRetryCount();

@@ -31,7 +31,11 @@ const (
 	// (git restore, or deletion for untracked files).
 	GitDiscardMethod = gitMethodPrefix + "discard"
 	// GitCommitMethod commits the staged changes with a message.
-	GitCommitMethod = gitMethodPrefix + "commit"
+	GitCommitMethod       = gitMethodPrefix + "commit"
+	GitBranchesMethod     = gitMethodPrefix + "branches"
+	GitSwitchBranchMethod = gitMethodPrefix + "switchBranch"
+	// GitRenameBranchMethod renames the checked-out local branch.
+	GitRenameBranchMethod = gitMethodPrefix + "renameBranch"
 )
 
 // GitFileChange describes a single changed file in the working tree or index.
@@ -319,4 +323,52 @@ type GitCommitParams struct {
 func (p GitCommitParams) MethodName() string { return GitCommitMethod }
 func (p GitCommitParams) Description() string {
 	return "Commit the staged changes in a worktree"
+}
+
+type GitRenameBranchParams struct {
+	Path      string `json:"path"`
+	Branch    string `json:"branch"`
+	NewBranch string `json:"newBranch"`
+}
+
+func (p GitRenameBranchParams) MethodName() string { return GitRenameBranchMethod }
+func (p GitRenameBranchParams) Description() string {
+	return "Rename the checked-out local branch in a workspace"
+}
+
+type GitRenameBranchOutput struct{}
+
+type GitBranchesParams struct {
+	Path         string  `json:"path"`
+	CreatePrefix *string `json:"createPrefix,omitempty"`
+}
+
+func (GitBranchesParams) MethodName() string  { return GitBranchesMethod }
+func (GitBranchesParams) Description() string { return "List other local branches of a workspace" }
+
+type GitBranch struct {
+	Name  string `json:"name"`
+	InUse bool   `json:"inUse"`
+}
+type GitBranchesOutput struct {
+	Branches        []GitBranch `json:"branches"`
+	SuggestedBranch string      `json:"suggestedBranch,omitempty"`
+}
+
+type GitSwitchBranchParams struct {
+	Path   string `json:"path"`
+	Branch string `json:"branch,omitempty"`
+	// CreateBranch checks out the exact suggestion shown by the client.
+	CreateBranch string `json:"createBranch,omitempty"`
+	// Older clients ask the helper to generate the name at checkout time.
+	CreatePrefix *string `json:"createPrefix,omitempty"`
+}
+
+func (GitSwitchBranchParams) MethodName() string { return GitSwitchBranchMethod }
+func (GitSwitchBranchParams) Description() string {
+	return "Switch to an existing local branch or create one from HEAD"
+}
+
+type GitSwitchBranchOutput struct {
+	Branch string `json:"branch"`
 }

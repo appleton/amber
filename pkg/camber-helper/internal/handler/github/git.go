@@ -2,9 +2,11 @@ package github
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"strings"
 
+	"github.com/appleton/camber/pkg/camber-helper/internal/gitenv"
 	pkgerrors "github.com/pkg/errors"
 )
 
@@ -12,6 +14,7 @@ import (
 func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	cmd.Env = gitenv.WithoutOverrides(cmd.Environ())
 	out, err := cmd.Output()
 	if err != nil {
 		return "", pkgerrors.Wrapf(err, "git %s", strings.Join(args, " "))
@@ -22,20 +25,17 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 // currentBranch returns the checked-out branch for a worktree, or "" when
 // detached.
 func currentBranch(ctx context.Context, dir string) (string, error) {
-	branch, err := gitOutput(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD")
-	if err != nil {
-		return "", err
+	// Read the full ref so an unborn branch or a matching tag cannot change its name.
+	ref, err := gitOutput(ctx, dir, "symbolic-ref", "--quiet", "HEAD")
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return "", nil // detached HEAD
 	}
-	if branch == "HEAD" {
-		// Detached HEAD has no branch to map to a PR.
-		return "", nil
-	}
-	return branch, nil
+	return strings.TrimPrefix(ref, "refs/heads/"), err
 }
 
 // isWorkTree reports whether dir is inside a git work tree. Unlike
-// currentBranch it also holds for repos with no commits yet, where HEAD is
-// unborn and rev-parse HEAD fails.
+// currentBranch it also works when HEAD cannot be resolved.
 func isWorkTree(ctx context.Context, dir string) bool {
 	out, err := gitOutput(ctx, dir, "rev-parse", "--is-inside-work-tree")
 	return err == nil && out == "true"

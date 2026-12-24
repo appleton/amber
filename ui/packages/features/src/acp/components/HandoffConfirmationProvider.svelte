@@ -9,9 +9,11 @@
     type ACPHandoffConfirmationRequest,
   } from "../features/HandoffConfirmationContext";
   import { getACPSessionRepo } from "../features/SessionRepository.svelte";
-  import { rpc } from "../hostRpc";
   import { agentName } from "./chat/menus/config/agentConfig";
   import ConfirmationDialog from "./ui/ConfirmationDialog.svelte";
+  import { getHostScope } from "../hostScope";
+
+  const { rpc } = getHostScope();
 
   interface Props {
     children: Snippet;

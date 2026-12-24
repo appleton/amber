@@ -1,7 +1,5 @@
-// The ⌘1–9 shortcuts that jump to a conversation. Both the sidebar list and
-// the ⌘K conversation search assign these to the first
-// CONVERSATION_SHORTCUT_LIMIT rows they show, in visual order, so whichever
-// surface is on screen while ⌘ is held owns the numbering.
+// ⌘1–9 targets chats and workspaces in sidebar order. While ⌘K is
+// open the same keys target the first nine conversation search results.
 export const CONVERSATION_SHORTCUT_LIMIT = 9;
 
 // Maps a ⌘-digit keydown to its 1-based shortcut index, or undefined when the

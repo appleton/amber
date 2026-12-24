@@ -53,6 +53,7 @@ export function desktopColorTheme(theme: ResolvedDesktopTheme) {
 
 export async function applyDesktopTheme(
   themePreference: DesktopThemePreference,
+  updateWindow = true,
 ): Promise<ResolvedDesktopTheme> {
   const resolvedTheme = resolveDesktopTheme(themePreference);
 
@@ -63,7 +64,7 @@ export async function applyDesktopTheme(
   document.documentElement.style.colorScheme = resolvedTheme;
   document.body.style.colorScheme = resolvedTheme;
 
-  await applyNativeTheme(themePreference);
+  if (updateWindow) await applyNativeTheme(themePreference);
 
   return resolvedTheme;
 }
@@ -71,11 +72,12 @@ export async function applyDesktopTheme(
 export function watchDesktopTheme(
   getThemePreference: () => DesktopThemePreference,
   onResolvedThemeChange?: (theme: ResolvedDesktopTheme) => void,
+  updateWindow = true,
 ): () => void {
   const media = window.matchMedia(DARK_SCHEME_QUERY);
 
   const apply = () => {
-    void applyDesktopTheme(getThemePreference())
+    void applyDesktopTheme(getThemePreference(), updateWindow)
       .then((theme) => onResolvedThemeChange?.(theme))
       .catch((error) => console.debug("Unable to apply desktop theme", error));
   };

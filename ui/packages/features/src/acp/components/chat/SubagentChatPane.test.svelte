@@ -7,7 +7,7 @@
   } from "@camber/components/providers";
   import { vi } from "vitest";
   import { setACPAgentRegistryContext } from "../../features/AgentRegistryRepository.svelte";
-  import { setACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
+  import { _setACPContextForTests } from "../../features/SessionRepository.svelte";
   import type { SessionEvent } from "../../types";
   import SubagentChatPane from "./SubagentChatPane.svelte";
 
@@ -40,14 +40,14 @@
   };
 
   setACPAgentRegistryContext();
-  setACPChatSessionScope(repo as never, () => "conversation-test");
+  _setACPContextForTests(repo as never);
 </script>
 
 <EnvironmentProvider name="test">
   <LogProvider onError={vi.fn()} onInfo={vi.fn()}>
     <ClipboardProvider onWrite={vi.fn()}>
       <DisplayProvider>
-        <SubagentChatPane {subagentKey} />
+        <SubagentChatPane conversationId="conversation-test" {subagentKey} />
       </DisplayProvider>
     </ClipboardProvider>
   </LogProvider>

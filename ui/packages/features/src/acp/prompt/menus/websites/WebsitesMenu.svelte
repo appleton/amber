@@ -5,7 +5,9 @@
   import type { InsertChipActionProps } from "@camber/components/prompt";
   import { tick } from "svelte";
   import { getContextRepoContext } from "../../../../context";
-  import { rpc } from "../../../hostRpc";
+  import { getHostScope } from "../../../hostScope";
+
+  const { rpc } = getHostScope();
 
   let search = $state<string>("");
 

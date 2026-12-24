@@ -1,27 +1,20 @@
-import {
-  camberAcpNavGetGithubColorMode,
-  camberAcpNavSetGithubColorMode,
-  camberGithubAuthStatus,
-  camberGithubFetchImage,
-  camberGithubLinks,
-  camberGithubPrDetail,
-  camberGithubPrUrl,
-  camberGithubSetToken,
-  camberGithubWorktreeStatuses,
-  type GitHubAuthStatusOutput,
-  type GitHubLinksOutput,
-  type GitHubPRDetailOutput,
-  type GitHubPRStatus,
-  type GitHubPRUrlOutput,
-  type GitHubWorktreeStatus,
+import type {
+  GitHubAuthStatusOutput,
+  GitHubLinksOutput,
+  GitHubPRDetailOutput,
+  GitHubPRStatus,
+  GitHubPRUrlOutput,
+  GitHubWorktreeStatus,
 } from "@camber/helperapi";
 import { createContext } from "svelte";
+import { get } from "svelte/store";
 import {
   githubStatusCategory,
   type GitHubColorMode,
   type GitHubStatusCategory,
 } from "../github/githubStatus";
-import { noopWindowBinding, type WindowBindingPort } from "../windowBinding";
+import { getHostScope, type HostScope } from "../hostScope";
+import type { WindowBindingPort } from "../windowBinding";
 import {
   DESKTOP_FILE_TREE_CHANGED_EVENT,
   type DesktopFileTreeChangedEventDetail,
@@ -44,7 +37,18 @@ export type ACPGithubRepository = ACPGithubRepositoryWriter;
 // status keyed by path and exposes detail/auth passthroughs for the panel and
 // settings UI. The sidebar drives polling via start().
 export class ACPGithubRepositoryWriter {
-  constructor(private readonly windowBinding: WindowBindingPort = noopWindowBinding) {}
+  private readonly api: HostScope["api"];
+  private readonly appState: HostScope["appState"];
+
+  constructor(private readonly windowBinding?: WindowBindingPort) {
+    const { api, appState } = getHostScope();
+    this.api = api;
+    this.appState = appState;
+  }
+
+  private isRemote(): boolean {
+    return get(this.appState).environment.isRemote ?? this.windowBinding?.isRemote() ?? false;
+  }
 
   // Reassigned (not mutated in place) on each refresh so template reads react.
   private statuses = $state(new Map<string, GitHubWorktreeStatus>());
@@ -112,7 +116,7 @@ export class ACPGithubRepositoryWriter {
 
   setColorMode(mode: GitHubColorMode): void {
     this.colorMode = mode;
-    void camberAcpNavSetGithubColorMode({ colorMode: mode }).catch(() => {
+    void this.api.camberAcpNavSetGithubColorMode({ colorMode: mode }).catch(() => {
       // Best-effort persistence; the in-memory value still applies this session.
     });
   }
@@ -120,7 +124,7 @@ export class ACPGithubRepositoryWriter {
   // Loads the persisted color mode from the acpNav settings DB. Called on start.
   private async loadColorMode(): Promise<void> {
     try {
-      const result = await camberAcpNavGetGithubColorMode();
+      const result = await this.api.camberAcpNavGetGithubColorMode();
       const mode = normalizeColorMode(result.colorMode);
       if (mode) this.colorMode = mode;
     } catch {
@@ -147,7 +151,7 @@ export class ACPGithubRepositoryWriter {
     const generation = ++this.generation;
     this.inFlight = true;
     try {
-      const result = await camberGithubWorktreeStatuses({ paths: targets });
+      const result = await this.api.camberGithubWorktreeStatuses({ paths: targets });
       if (generation !== this.generation) return; // superseded by a newer refresh
       const next = new Map<string, GitHubWorktreeStatus>();
       for (const entry of result.statuses) {
@@ -198,7 +202,7 @@ export class ACPGithubRepositoryWriter {
     if (typeof window !== "undefined" && this.focusHandler === null) {
       this.focusHandler = () => void this.refresh();
       window.addEventListener("focus", this.focusHandler);
-      if (this.windowBinding.isRemote())
+      if (this.isRemote())
         window.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, this.workspaceChanged);
     }
   }
@@ -218,19 +222,19 @@ export class ACPGithubRepositoryWriter {
   }
 
   async prDetail(path: string): Promise<GitHubPRDetailOutput> {
-    return camberGithubPrDetail({ path });
+    return this.api.camberGithubPrDetail({ path });
   }
 
   // Resolves the URL to open for a worktree: the PR if it exists, otherwise the
   // create-PR page for the current branch. Empty url => no GitHub remote.
   async prUrl(path: string): Promise<GitHubPRUrlOutput> {
-    return camberGithubPrUrl({ path });
+    return this.api.camberGithubPrUrl({ path });
   }
 
   // Resolves the full set of GitHub destinations for a path (repo, pulls,
   // issues, current/new PR) for the header dropdown.
   async links(path: string): Promise<GitHubLinksOutput> {
-    return camberGithubLinks({ path });
+    return this.api.camberGithubLinks({ path });
   }
 
   // Fetches an auth-gated GitHub-hosted image as a data URI (cached), so the
@@ -241,7 +245,7 @@ export class ACPGithubRepositoryWriter {
     if (cached !== undefined) return cached;
     let dataUri = "";
     try {
-      const result = await camberGithubFetchImage({ url });
+      const result = await this.api.camberGithubFetchImage({ url });
       if (result.ok) dataUri = result.dataUri;
     } catch {
       // leave empty
@@ -251,13 +255,13 @@ export class ACPGithubRepositoryWriter {
   }
 
   async authStatus(): Promise<GitHubAuthStatusOutput> {
-    return camberGithubAuthStatus();
+    return this.api.camberGithubAuthStatus();
   }
 
   // setToken stores (or clears, when empty) the fallback token, then refreshes
   // so the icon colors reflect the new auth immediately.
   async setToken(token: string): Promise<void> {
-    await camberGithubSetToken({ token });
+    await this.api.camberGithubSetToken({ token });
     // Force past the inFlight guard so an in-progress poll can't swallow this.
     await this.refresh(undefined, { force: true });
   }

@@ -16,6 +16,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { homeDir } from "@tauri-apps/api/path";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -40,11 +41,10 @@ import {
   type ResolvedDesktopTheme,
 } from "./desktopTheme";
 import { installExternalLinkHandler } from "./externalLinks";
-import { isRemoteWindow } from "./remote/binding";
 import { tauriRemoteHostsApi } from "./remote/remoteHostsApi";
-import { remoteDragDropSubscriber } from "./rpc/clientFileImports";
 import {
   acknowledgeHelperNotificationBatch,
+  connectRemoteHost,
   createWebviewResponseSender,
   DESKTOP_BUNDLE_REPLACED_EVENT,
   DESKTOP_CHECK_FOR_UPDATES_EVENT,
@@ -81,7 +81,6 @@ import {
   MCP_OAUTH_CALLBACK_DEEP_LINK,
   openDesktopChangelog,
   refreshDesktopOpenersCache,
-  retireBridge,
   setDesktopNavigationMenuEnabled,
   takePendingUpdateAnnouncement,
   TERMINAL_DID_CLOSE_EVENT,
@@ -113,12 +112,7 @@ import { currentZoomLevel, installDesktopZoom } from "./zoom";
 
 const HELPER_JSONRPC_REQUEST_EVENT = "camber:helper-jsonrpc-request";
 const HELPER_JSONRPC_NOTIFICATION_BATCH_EVENT = "camber:helper-jsonrpc-notification-batch";
-// Star-row clicks in an open native menu. native_menu.rs emits this with
-// `emit_to`, targeted at the window that opened the menu, and
-// presentNativeMenu matches payloads to its own request by `token`. Reception
-// still goes through `currentWindow.listen`: Tauri's global `listen` observes
-// every window's targeted emissions too, so only the window-scoped listener
-// keeps another window's clicks out of this webview.
+// Native menu star clicks target the webview that owns the menu.
 const NATIVE_MENU_SET_DEFAULT_TAURI_EVENT = "native-menu:set-default";
 const DESKTOP_NOTIFICATION_CLICK_EVENT = "camber:desktop-notification-click";
 const CLICKABLE_NOTIFICATIONS_UNSUPPORTED = "CLICKABLE_NOTIFICATIONS_UNSUPPORTED";
@@ -320,12 +314,10 @@ async function watchDesktopWindowCorners(): Promise<void> {
 
 export async function start({ onShellInteractive, onInitialScreenSettled }: StartOptions = {}) {
   logStartupDiagnostic("start.begin");
-  const isRemote = isRemoteWindow(getCurrentWindow().label);
-  const desktopInstance = isRemote ? undefined : camberqaDesktopInstance();
-  const onACPDebugReady =
-    import.meta.env.DEV && !isRemote
-      ? (await import("./camberqaBridge")).startCamberQABridge()
-      : undefined;
+  const desktopInstance = camberqaDesktopInstance();
+  const onACPDebugReady = import.meta.env.DEV
+    ? (await import("./camberqaBridge")).startCamberQABridge()
+    : undefined;
 
   const target = document.getElementById("app");
 
@@ -335,19 +327,8 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
 
   const currentWindow = getCurrentWindow();
   const shellWindow = getCurrentWebviewWindow();
-  if (isRemote) {
-    await shellWindow.listen<string>("camber:remote-connection-closed", ({ payload }) =>
-      retireBridge(payload),
-    );
-  }
-  if (isRemote)
-    window.addEventListener("camber:retain-workspace-watch", (event) => {
-      const { root, signal } = (event as CustomEvent<{ root: string; signal: AbortSignal }>).detail;
-      const release = DesktopHost.remoteWorkspace?.retain(root);
-      if (release) signal.addEventListener("abort", release, { once: true });
-    });
   const localEvents = new EventTarget();
-  if (!isRemote) {
+  {
     const channel = new Channel<{ event: string; payload: unknown }>(({ event, payload }) =>
       localEvents.dispatchEvent(new CustomEvent(event, { detail: payload })),
     );
@@ -365,9 +346,9 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       return settings;
     },
     readVersion: getVersion,
-    readHomeDirectory: isRemote ? () => invoke<string>("remote_home_directory") : homeDir,
+    readHomeDirectory: homeDir,
     prepareAppearance: async (settings) => {
-      const theme = await applyDesktopTheme(settings.themePreference);
+      const theme = await applyDesktopTheme(settings.themePreference, true);
       applyDesktopFontPreferences(settings);
       applyDesktopWindowVibrancy(settings);
       logStartupDiagnostic("start.themeApplied");
@@ -405,7 +386,6 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       notifyOnApproval: true,
     },
     environment: {
-      ...(isRemote ? { isRemote: true } : {}),
       assistantEnv: import.meta.env.DEV ? ("development" as const) : ("production" as const),
       assistantHost: "desktop",
       operatingSystem: "darwin",
@@ -441,7 +421,6 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     fileIconTheme: VSCODE_FILE_ICON_THEME,
     workspaces: [],
     homeDirectory,
-    ...(isRemote ? { defaultCwd: homeDirectory } : {}),
     keybindings: {},
     isHelperSupported: true,
     isEditorFocused: isWindowFocused,
@@ -528,7 +507,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     window.dispatchEvent(
       new CustomEvent(DESKTOP_SETTINGS_CHANGED_EVENT, { detail: event.payload }),
     );
-    if (!isRemote) void desktopHost.updateHelperConfig();
+    void desktopHost.updateHelperConfig();
     void applyAndNotifyTheme(event.payload.themePreference);
   });
 
@@ -615,19 +594,19 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
   });
 
   void shellWindow.listen(DESKTOP_CHECK_FOR_UPDATES_EVENT, () => {
-    if (!isRemote) void runManualUpdateCheck(desktopHost);
+    void runManualUpdateCheck(desktopHost);
   });
 
   let fileEditDecision:
     | Promise<{
         allow: boolean;
-        releaseEditors?: () => Promise<void>;
+        releaseEditors?: (appExit?: boolean) => Promise<void>;
       }>
     | undefined;
   function confirmFileEdits() {
     if (fileEditDecision) return fileEditDecision;
     let decision = Promise.resolve(true);
-    let releaseEditors: (() => Promise<void>) | undefined;
+    let releaseEditors: ((appExit?: boolean) => Promise<void>) | undefined;
     window.dispatchEvent(
       new CustomEvent<DesktopConfirmWindowCloseDetail>(DESKTOP_CONFIRM_WINDOW_CLOSE_EVENT, {
         detail: {
@@ -670,21 +649,43 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       windowClosePending = false;
     }
   }
-  window.addEventListener(DESKTOP_CLOSE_WINDOW_EVENT, () => void requestWindowClose());
-  await currentWindow.onCloseRequested((event) => {
-    event.preventDefault();
-    void requestWindowClose();
-  });
-  await shellWindow.listen<number>("camber:confirm-app-exit", async ({ payload: request }) => {
-    const allow = await confirmFileEdits()
-      .then(({ allow }) => allow)
-      .catch((error) => {
-        console.error("Unable to confirm editor changes before exiting", error);
-        return false;
-      });
-    await invoke("respond_to_desktop_exit", { request, allow });
-  });
-  await invoke("register_desktop_exit_handler");
+  {
+    window.addEventListener(DESKTOP_CLOSE_WINDOW_EVENT, () => void requestWindowClose());
+    await currentWindow.onCloseRequested((event) => {
+      event.preventDefault();
+      void requestWindowClose();
+    });
+    let releaseOnExit: ((appExit?: boolean) => Promise<void>) | undefined;
+    const appRoot = document.getElementById("app");
+    await shellWindow.listen("camber:cancel-app-exit", () => {
+      releaseOnExit = undefined;
+      if (appRoot) appRoot.inert = false;
+    });
+    await shellWindow.listen<number>("camber:release-app-editors", async ({ payload: request }) => {
+      try {
+        await releaseOnExit?.(true);
+      } finally {
+        await invoke("respond_to_desktop_exit", { request, allow: true });
+      }
+    });
+    await shellWindow.listen<number>("camber:confirm-app-exit", async ({ payload: request }) => {
+      // Block edits while this window and the remaining windows confirm.
+      // Native save dialogs are outside this DOM tree.
+      if (appRoot) appRoot.inert = true;
+      releaseOnExit = undefined;
+      const allow = await confirmFileEdits()
+        .then(({ allow, releaseEditors }) => {
+          if (allow) releaseOnExit = releaseEditors;
+          return allow;
+        })
+        .catch((error) => {
+          console.error("Unable to confirm editor changes before exiting", error);
+          return false;
+        });
+      await invoke("respond_to_desktop_exit", { request, allow });
+    });
+    await invoke("register_desktop_exit_handler");
+  }
 
   window.addEventListener(DESKTOP_NAVIGATION_AVAILABILITY_EVENT, (event) => {
     const detail = (event as CustomEvent<{ canGoBack?: boolean; canGoForward?: boolean }>).detail;
@@ -783,7 +784,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
   // Scoped to this window: the native menu emits star clicks to the window
   // that opened it (`emit_to`), and presentNativeMenu matches them to its own
   // request by token.
-  void currentWindow.listen<NativeMenuSetDefaultPayload>(
+  void getCurrentWebview().listen<NativeMenuSetDefaultPayload>(
     NATIVE_MENU_SET_DEFAULT_TAURI_EVENT,
     (event) => {
       window.dispatchEvent(
@@ -858,8 +859,9 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       initialState,
       notifier,
       desktopFileViewerPanel: DesktopFileViewerPanel,
-      tauriDragDropSubscriber: isRemote ? remoteDragDropSubscriber : tauriDragDropSubscriber,
-      remoteHosts: isRemote ? undefined : tauriRemoteHostsApi,
+      tauriDragDropSubscriber,
+      remoteHosts: tauriRemoteHostsApi,
+      connectHost: (id: string) => connectRemoteHost(desktopHost, id),
       onShellInteractive,
       onInitialScreenSettled,
       onACPDebugReady,
@@ -870,7 +872,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
       },
       onConversationActivityChange: (active) => {
         conversationsActive = active;
-        if (!active && waitingToApply && !isRemote) void applyUpdate();
+        if (!active && waitingToApply) void applyUpdate();
       },
     },
   });
@@ -931,57 +933,54 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     }
   };
 
-  if (!isRemote) {
-    updaterStatus.subscribe((status) => {
-      switch (status.kind) {
-        case "available":
-        case "downloaded":
-        case "replaced":
-          desktopUpdate.set({
-            available: true,
-            busy: false,
-            readyToRestart: status.kind !== "available",
-            version: status.kind === "replaced" ? undefined : status.version,
-            notes: status.kind === "replaced" ? undefined : status.notes,
-            waitingForIdle: status.kind !== "available" && status.waitingForIdle,
-            applying: status.kind !== "available" && status.applying,
-            apply: status.kind === "available" ? downloadUpdate : applyUpdate,
-            openChangelog: openDesktopChangelog,
-          });
-          break;
-        default:
-          desktopUpdate.set({
-            available: false,
-            busy: status.kind === "checking" || status.kind === "downloading",
-            downloading: status.kind === "downloading",
-            progress: status.kind === "downloading" ? status.progress : undefined,
-          });
-      }
-    });
+  updaterStatus.subscribe((status) => {
+    switch (status.kind) {
+      case "available":
+      case "downloaded":
+      case "replaced":
+        desktopUpdate.set({
+          available: true,
+          busy: false,
+          readyToRestart: status.kind !== "available",
+          version: status.kind === "replaced" ? undefined : status.version,
+          notes: status.kind === "replaced" ? undefined : status.notes,
+          waitingForIdle: status.kind !== "available" && status.waitingForIdle,
+          applying: status.kind !== "available" && status.applying,
+          apply: status.kind === "available" ? downloadUpdate : applyUpdate,
+          openChangelog: openDesktopChangelog,
+        });
+        break;
+      default:
+        desktopUpdate.set({
+          available: false,
+          busy: status.kind === "checking" || status.kind === "downloading",
+          downloading: status.kind === "downloading",
+          progress: status.kind === "downloading" ? status.progress : undefined,
+        });
+    }
+  });
 
-    const refreshUpdateOffer = () =>
-      void checkForUpdate().catch((error) => console.debug("update check failed", error));
-    let updateChannel = desktopSettings.updateChannel;
-    window.addEventListener(DESKTOP_SETTINGS_CHANGED_EVENT, (event) => {
-      const { updateChannel: nextChannel } = (event as CustomEvent<DesktopSettings>).detail;
-      if (nextChannel === updateChannel) return;
-      updateChannel = nextChannel;
-      updaterStatus.update((status) =>
-        status.kind === "available" || status.kind === "checking" ? { kind: "idle" } : status,
-      );
-      // Leaving Preview for Stable performs its own check and may offer a downgrade.
-      if (nextChannel === "nightly") refreshUpdateOffer();
-    });
-    window.addEventListener(DESKTOP_STABLE_UPDATE_OFFERED_EVENT, (event) => {
-      const { version, notes } = (event as CustomEvent<{ version?: string; notes?: string }>)
-        .detail;
-      if (version) {
-        updaterStatus.set({ kind: "available", version, notes: userFacingUpdateNotes(notes) });
-      } else {
-        refreshUpdateOffer();
-      }
-    });
-  }
+  const refreshUpdateOffer = () =>
+    void checkForUpdate().catch((error) => console.debug("update check failed", error));
+  let updateChannel = desktopSettings.updateChannel;
+  window.addEventListener(DESKTOP_SETTINGS_CHANGED_EVENT, (event) => {
+    const { updateChannel: nextChannel } = (event as CustomEvent<DesktopSettings>).detail;
+    if (nextChannel === updateChannel) return;
+    updateChannel = nextChannel;
+    updaterStatus.update((status) =>
+      status.kind === "available" || status.kind === "checking" ? { kind: "idle" } : status,
+    );
+    // Leaving Preview for Stable performs its own check and may offer a downgrade.
+    if (nextChannel === "nightly") refreshUpdateOffer();
+  });
+  window.addEventListener(DESKTOP_STABLE_UPDATE_OFFERED_EVENT, (event) => {
+    const { version, notes } = (event as CustomEvent<{ version?: string; notes?: string }>).detail;
+    if (version) {
+      updaterStatus.set({ kind: "available", version, notes: userFacingUpdateNotes(notes) });
+    } else {
+      refreshUpdateOffer();
+    }
+  });
   void listen<{ downloaded: number; contentLength?: number }>(
     DESKTOP_UPDATE_PROGRESS_EVENT,
     (event) => {
@@ -1000,22 +999,21 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
   window.addEventListener(DESKTOP_BUNDLE_REPLACED_EVENT, () => {
     void refreshBundleReplacedStatus();
   });
-  if (!isRemote) startAutoUpdateLoop();
+  startAutoUpdateLoop();
 
   // Post-update toast: announce the freshly installed version once, linking to
   // the Changelog window. The host persists the announced version before
   // returning it, so a missed or dismissed toast never repeats.
-  if (!isRemote)
-    takePendingUpdateAnnouncement()
-      .then((version) => {
-        if (!version) return;
-        sidebarToasts.addActionToast(
-          `Updated to ${version}`,
-          { label: "Changelog", onClick: () => void openDesktopChangelog() },
-          { timeoutMs: 15_000 },
-        );
-      })
-      .catch((error) => console.debug("post-update announcement failed", error));
+  takePendingUpdateAnnouncement()
+    .then((version) => {
+      if (!version) return;
+      sidebarToasts.addActionToast(
+        `Updated to ${version}`,
+        { label: "Changelog", onClick: () => void openDesktopChangelog() },
+        { timeoutMs: 15_000 },
+      );
+    })
+    .catch((error) => console.debug("post-update announcement failed", error));
 
   if (import.meta.env.DEV) {
     // Dev-only helpers (tree-shaken from production) to preview the sidebar
@@ -1068,6 +1066,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
     (theme) => {
       notifyTheme(theme);
     },
+    true,
   );
 
   watchDesktopAccent();
@@ -1077,7 +1076,7 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
   logStartupDiagnostic("start.completed");
 
   async function applyAndNotifyTheme(themePreference: DesktopSettings["themePreference"]) {
-    const theme = await applyDesktopTheme(themePreference);
+    const theme = await applyDesktopTheme(themePreference, true);
     notifyTheme(theme);
   }
 

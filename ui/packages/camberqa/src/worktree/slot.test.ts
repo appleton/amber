@@ -10,7 +10,7 @@ function git(cwd: string, args: string[]): string {
 }
 
 describe("detectGitWorktreeInfo", () => {
-  test("detects a linked git worktree and derives the id from camber branch", () => {
+  test.each(["amber", "camber"])("derives a linked worktree id from a %s branch", (prefix) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "camberqa-worktree-"));
     const repo = path.join(dir, "repo");
     const worktree = path.join(dir, "worktree");
@@ -23,7 +23,7 @@ describe("detectGitWorktreeInfo", () => {
     fs.writeFileSync(path.join(repo, "README.md"), "test\n");
     git(repo, ["add", "README.md"]);
     git(repo, ["commit", "-m", "initial"]);
-    git(repo, ["worktree", "add", "-b", "camber/flashing-foil", worktree]);
+    git(repo, ["worktree", "add", "-b", `${prefix}/flashing-foil`, worktree]);
 
     expect(detectGitWorktreeInfo(worktree)).toEqual({
       id: "flashing-foil",

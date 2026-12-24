@@ -8,9 +8,29 @@ import type { DesktopFileEditSession } from "./desktopFileViewerPanel";
 
 export const DESKTOP_SPLITS_CACHE_LIMIT = 10;
 
+export function desktopWorkspaceLayoutKey(hostId: string, path: string): string {
+  return "workspace:" + JSON.stringify([hostId, path]);
+}
+
+// A restored tab may only have a navigation row. A live prompt can already
+// be running while the helper is still assigning its first session ID.
+export function isWorkspaceDraft(
+  session:
+    | { pendingConversationId: string | null; isSending: boolean; events: readonly unknown[] }
+    | null
+    | undefined,
+  row?: { sessionId: string | null },
+): boolean {
+  if (row?.sessionId) return false;
+  return session
+    ? !!session.pendingConversationId && !session.isSending && !session.events.length
+    : row?.sessionId === null;
+}
+
 export type DesktopTabDescriptor =
   | {
       kind: "chat";
+      conversationId?: string;
     }
   | {
       kind: "subagent-chat";
@@ -25,9 +45,6 @@ export type DesktopTabDescriptor =
       terminalId?: string;
       requestId: string;
       error?: string;
-    }
-  | {
-      kind: "trajectory";
     }
   | {
       kind: "files";
@@ -74,6 +91,7 @@ export interface TerminalCreateOptions {
 }
 
 export type RestorableDesktopTabDescriptor =
+  | { kind: "chat"; conversationId: string }
   | {
       kind: "subagent-chat";
       conversationId: string;
@@ -84,9 +102,6 @@ export type RestorableDesktopTabDescriptor =
       kind: "terminal";
       worktreePath: string;
       cwd?: string;
-    }
-  | {
-      kind: "trajectory";
     }
   | {
       kind: "files";
@@ -123,13 +138,13 @@ export interface DesktopSplitsEntry {
   bottomPanelController: SplitsController;
   descriptors: Record<TabID, DesktopTabDescriptor>;
   fileEdits?: Map<TabID, DesktopFileEditSession>;
+  lastChatTab?: TabID;
   lastFocusedTab?: TabID;
   subagentRevisionByTab?: Record<TabID, string>;
   unreadSubagentTabIds?: Set<TabID>;
   terminalPromises: Map<TabID, Promise<AssistantTerminalTab | undefined>>;
   lastClosedTab?: ClosedDesktopTab;
   pendingClosedTab?: ClosedDesktopTab;
-  pendingDefaultLayoutHydration?: boolean;
   disposed?: boolean;
   dispose: () => void;
 }
@@ -142,6 +157,8 @@ export interface DesktopSplitsCacheOptions {
 }
 
 export class DesktopSplitsCache {
+  // Host switches remount the pane. Remember which chat click it already handled.
+  lastConversationFocusToken = 0;
   private readonly maxEntries: number;
   private readonly onEvictEntry?: DesktopSplitsCacheOptions["onEvictEntry"];
   private readonly entries = new Map<string, DesktopSplitsEntry>();
@@ -183,7 +200,7 @@ export class DesktopSplitsCache {
     this.entriesByController.set(entry.mainController, entry);
     this.entriesByController.set(entry.rightSidebarController, entry);
     this.entriesByController.set(entry.bottomPanelController, entry);
-    this.evictOverflow(entry);
+    void this.evictOverflow(entry);
     return entry;
   }
 
@@ -212,7 +229,7 @@ export class DesktopSplitsCache {
     entry.cacheKey = stableToKey;
     this.entries.set(stableToKey, entry);
     this.touch(stableToKey, entry);
-    this.evictOverflow(entry);
+    void this.evictOverflow(entry);
     return entry;
   }
 
@@ -223,19 +240,34 @@ export class DesktopSplitsCache {
   }
 
   private touch(key: string, entry: DesktopSplitsEntry): void {
+    this.evictionGeneration++;
     this.entries.delete(key);
     this.entries.set(key, entry);
   }
 
-  private evictOverflow(active: DesktopSplitsEntry): void {
-    while (this.entries.size > this.maxEntries) {
-      const oldest = [...this.entries].find(
-        ([, entry]) =>
-          entry !== active &&
-          ![...(entry.fileEdits?.values() ?? [])].some((edit) => edit.draft || edit.pendingSave),
-      );
-      if (!oldest) return;
-      const [key, entry] = oldest;
+  private evictionGeneration = 0;
+
+  private async evictOverflow(active: DesktopSplitsEntry): Promise<void> {
+    const generation = ++this.evictionGeneration;
+    if (this.entries.size <= this.maxEntries) return;
+    for (const [key, entry] of [...this.entries]) {
+      if (this.entries.size <= this.maxEntries) return;
+      if (entry === active) continue;
+      const edits = [...(entry.fileEdits?.values() ?? [])];
+      if (edits.some((edit) => edit.draft || edit.pendingSave || edit.pendingBackend)) continue;
+      const live = edits.filter((edit) => edit.neovimID);
+      if (live.length) {
+        const clean = await Promise.all(
+          live.map(async (edit) => edit.checkInactiveBuffer?.().catch(() => false)),
+        );
+        // A newer workspace selection supersedes this check.
+        if (generation !== this.evictionGeneration || entry.disposed) return;
+        if (
+          !clean.every(Boolean) ||
+          edits.some((edit) => edit.draft || edit.pendingSave || edit.pendingBackend)
+        )
+          continue;
+      }
       this.evict(key, entry, "lru");
     }
   }

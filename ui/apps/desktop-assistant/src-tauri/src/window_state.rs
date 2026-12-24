@@ -27,7 +27,7 @@ pub fn save_on_bounds_changes<R: Runtime>(window: &WebviewWindow<R>) {
 }
 
 #[tauri::command]
-pub fn complete_desktop_window_close(window: WebviewWindow) -> Result<(), String> {
+pub fn complete_desktop_window_close(window: tauri::Window) -> Result<(), String> {
     save_bounds(window.app_handle());
     window.destroy().map_err(|error| error.to_string())
 }

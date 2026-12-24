@@ -3,7 +3,6 @@
   import Icon from "@camber/components/icon";
   import { FileCodeView } from "@camber/components/file-diff";
   import { Switch } from "@camber/components/switch";
-  import { appState } from "../../hostAdapter";
   import { normalizeAgentServerName } from "../../agentServers";
   import { getACPContext } from "../../features/SessionRepository.svelte";
   import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
@@ -11,6 +10,9 @@
   import { ACP_DEBUG_DUMP_LOADED_EVENT, type ACPDumpEntry } from "../../debugDump";
   import { buildTrajectoryRows, scopeTrajectoryToConversation } from "../../trajectory";
   import { saveACPTrajectory } from "../../dumpACPConversation";
+  import { getHostScope } from "../../hostScope";
+
+  const { appState, rpc } = getHostScope();
 
   interface Props {
     onClose?: () => void;
@@ -161,6 +163,7 @@
       scopedEntries,
       chatSession.sessionId,
       $appState.environment.assistantHost,
+      rpc,
     );
   }
 

@@ -38,6 +38,10 @@ describe("wireIconFor", () => {
     vi.unstubAllGlobals();
   });
 
+  it("passes the generic folder through for native rendering", async () => {
+    await expect(wireIconFor({ folder: true })).resolves.toEqual({ folder: true });
+  });
+
   it("rasterizes glyph names in color", async () => {
     const context = stubRasterization();
 

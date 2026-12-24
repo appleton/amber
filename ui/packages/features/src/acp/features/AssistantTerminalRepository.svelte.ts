@@ -1,6 +1,6 @@
 import type { AssistantTerminalTab, AssistantTerminalUpdate } from "@camber/rpc";
 import { createContext } from "svelte";
-import { rpc } from "../hostRpc";
+import { getHostScope } from "../hostScope";
 import { TerminalOutputStream } from "./terminalOutputStream";
 
 type NoSetters<T> = { readonly [K in keyof T]: T[K] };
@@ -87,6 +87,8 @@ function writeStoredMeasuredSize(size: AssistantTerminalSize): void {
 }
 
 export class AssistantTerminalRepositoryWriter {
+  private readonly rpc = getHostScope().rpc;
+
   readonly emitter = new EventTarget();
   tabs = $state<AssistantTerminalTab[]>([]);
   activeTabByWorktree = $state<Record<string, string>>({});
@@ -134,7 +136,7 @@ export class AssistantTerminalRepositoryWriter {
     this.creatingForWorktree.add(worktreePath);
     try {
       const size = this.lastMeasuredSize;
-      const tab = await rpc.createAssistantTerminal(
+      const tab = await this.rpc.createAssistantTerminal(
         worktreePath,
         undefined,
         undefined,
@@ -151,7 +153,7 @@ export class AssistantTerminalRepositoryWriter {
   }
 
   private async loadTabsForWorktree(worktreePath: string): Promise<AssistantTerminalTab[]> {
-    const tabs = await rpc.listAssistantTerminals(worktreePath);
+    const tabs = await this.rpc.listAssistantTerminals(worktreePath);
     const buffers = { ...this.buffers };
     const bufferStartOffsets = { ...this.bufferStartOffsets };
     for (const tab of tabs) {
@@ -184,7 +186,7 @@ export class AssistantTerminalRepositoryWriter {
     // (their tab has no pane to match yet, and non-interactive output does not
     // draw a prompt-at-the-wrong-width artifact worth clearing).
     const size = interactive ? this.lastMeasuredSize : null;
-    const tab = await rpc.createAssistantTerminal(
+    const tab = await this.rpc.createAssistantTerminal(
       worktreePath,
       command,
       env,
@@ -212,7 +214,7 @@ export class AssistantTerminalRepositoryWriter {
   }
 
   async deleteTab(id: string): Promise<void> {
-    await rpc.deleteAssistantTerminal(id);
+    await this.rpc.deleteAssistantTerminal(id);
     this.removeTab(id);
   }
 
@@ -220,7 +222,7 @@ export class AssistantTerminalRepositoryWriter {
     if (data.includes("\x03")) {
       this.finishCommandWaiter(id, undefined);
     }
-    return rpc.writeAssistantTerminal(id, data);
+    return this.rpc.writeAssistantTerminal(id, data);
   }
 
   async clear(id: string): Promise<void> {
@@ -229,7 +231,7 @@ export class AssistantTerminalRepositoryWriter {
     this.outputStreams.delete(id);
     this.buffers = { ...this.buffers, [id]: "" };
     this.bufferStartOffsets = { ...this.bufferStartOffsets, [id]: 0 };
-    await rpc.clearAssistantTerminal(id);
+    await this.rpc.clearAssistantTerminal(id);
   }
 
   resize(id: string, cols: number, rows: number): Promise<void> {
@@ -239,7 +241,7 @@ export class AssistantTerminalRepositoryWriter {
       this.lastMeasuredSize = { cols: Math.floor(cols), rows: Math.floor(rows) };
       writeStoredMeasuredSize(this.lastMeasuredSize);
     }
-    return rpc.resizeAssistantTerminal(id, cols, rows);
+    return this.rpc.resizeAssistantTerminal(id, cols, rows);
   }
 
   terminalDidOpen(tab: AssistantTerminalTab): void {
@@ -306,12 +308,12 @@ export class AssistantTerminalRepositoryWriter {
   }
 
   async closeWorktree(worktreePath: string): Promise<void> {
-    await rpc.closeAssistantTerminalsForWorktree(worktreePath);
+    await this.rpc.closeAssistantTerminalsForWorktree(worktreePath);
     this.removeTabsFor((tab) => tab.worktreePath === worktreePath);
   }
 
   async closeProject(projectPath: string): Promise<void> {
-    await rpc.closeAssistantTerminalsForProject(projectPath);
+    await this.rpc.closeAssistantTerminalsForProject(projectPath);
     const prefix = projectPath.endsWith("/") ? projectPath : `${projectPath}/`;
     this.removeTabsFor(
       (tab) => tab.worktreePath === projectPath || tab.worktreePath.startsWith(prefix),
@@ -531,7 +533,7 @@ export { getAssistantTerminalContext };
 
 export function setAssistantTerminalContext(): AssistantTerminalRepositoryWriter {
   const repo = new AssistantTerminalRepositoryWriter();
-  setCurrentAssistantTerminalRepository(repo);
+  if (getHostScope().hostId === "local") setCurrentAssistantTerminalRepository(repo);
   setAssistantTerminalRepositoryContext(repo);
   return repo;
 }
@@ -542,6 +544,7 @@ export function getAssistantTerminalRepo(): AssistantTerminalRepository {
   return getAssistantTerminalContext();
 }
 
-export function getCurrentAssistantTerminalRepo(): AssistantTerminalRepositoryWriter {
+export function getCurrentAssistantTerminalRepo(): AssistantTerminalRepository {
+  if (getHostScope().hostId !== "local") return getAssistantTerminalContext();
   return globalAssistantTerminalRepository() ?? currentAssistantTerminalRepository;
 }

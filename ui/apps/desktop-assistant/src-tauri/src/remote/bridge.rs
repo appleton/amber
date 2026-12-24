@@ -6,7 +6,7 @@ use std::{
     collections::{HashMap, VecDeque},
     time::Duration,
 };
-use tauri::{ipc::Channel, Emitter, WebviewWindow};
+use tauri::{ipc::Channel, Emitter, Webview};
 use tokio::{
     sync::{mpsc, oneshot},
     time::{sleep_until, timeout, Instant},
@@ -27,13 +27,12 @@ pub struct Bridge {
     actor: tauri::async_runtime::JoinHandle<()>,
 }
 impl Bridge {
-    pub fn start(window: WebviewWindow, name: String, ws: Socket, capability: Value) -> Self {
+    pub fn start(window: Webview, ws: Socket, capability: Value) -> Self {
         let (sender, rx) = mpsc::channel(128);
         let endpoint = Uuid::new_v4().to_string();
         let closed_endpoint = endpoint.clone();
         let actor = tauri::async_runtime::spawn(async move {
-            let channel = run(ws, rx, Duration::from_secs(12)).await;
-            let _ = window.set_title(&format!("Amber — {name} (disconnected)"));
+            let channel = run(ws, rx, Duration::from_secs(12), false).await;
             let _ = window.emit_to(
                 window.label(),
                 "camber:remote-connection-closed",
@@ -69,7 +68,7 @@ pub async fn call(
     let (tx, rx) = oneshot::channel();
     sender
         .try_send(Command::Request(method, params, (!notify).then_some(tx)))
-        .map_err(|_| Error::transport("Remote window disconnected or busy"))?;
+        .map_err(|_| Error::transport("Remote connection disconnected or busy"))?;
     if notify {
         return Ok(Value::Null);
     }
@@ -120,10 +119,11 @@ fn scoped_resync(message: &Value) -> bool {
 
 // Dispatch inbound calls and replies even while awaiting application of a batch:
 // a webview notification can make a reentrant helper request.
-async fn run(
+pub(super) async fn run(
     mut ws: Socket,
     mut commands: mpsc::Receiver<Command>,
     notification_timeout: Duration,
+    background: bool,
 ) -> Option<Channel<Value>> {
     let mut target: Option<Channel<Value>> = None;
     let mut next_id = 0u64;
@@ -136,6 +136,7 @@ async fn run(
     // connection after waking on a different network.
     let mut last_frame = Instant::now();
     let mut sequence = 0u64;
+    let mut last_request = Instant::now();
     loop {
         // An ordinary notification can wait for its own acknowledgement while
         // the webview applies a conversation batch on a separate delivery lane.
@@ -184,6 +185,9 @@ async fn run(
             }
             _ = sleep_until(deadline), if pending_ack.is_some() => break,
             _ = sleep_until(last_frame + Duration::from_secs(90)) => break,
+            // Keep a transfer socket warm between chunks. A peer that acknowledges
+            // pings but never answers a request must also release its SSH lease.
+            _ = sleep_until(last_request + Duration::from_secs(if replies.is_empty() { 60 } else { 210 })), if background => break,
             cmd = commands.recv() => match cmd {
                 None => break,
                 Some(Command::Bind(channel, ready)) => {
@@ -203,6 +207,7 @@ async fn run(
                     } else { None }
                 }
                 Some(Command::Request(method, params, reply)) => {
+                    last_request = Instant::now();
                     let mut request = json!({"jsonrpc":"2.0","method":method,"params":params});
                     if let Some(tx) = reply {
                         if replies.len() >= 1024 {
@@ -222,11 +227,13 @@ async fn run(
                 match frame {
                     Some(Ok(Message::Text(frame))) => {
                         let Ok(msg) = serde_json::from_str::<Value>(&frame) else { break };
-                        if msg["method"].is_string() && !msg["id"].is_null() && msg["method"] != "camber/conversation/didAppend" {
+                        if msg["method"].is_string() && !msg["id"].is_null() && (background || msg["method"] != "camber/conversation/didAppend") {
                             let error = json!({"jsonrpc":"2.0","id":msg["id"],"error":{"code":-32601,"message":"Method not found"}});
                             Some(Message::text(error.to_string()))
                         } else if msg["method"].is_string() {
-                            notifications.push_back((msg, frame.len()));
+                            if !background {
+                                notifications.push_back((msg, frame.len()));
+                            }
                             None
                         } else {
                             if let Some((tx, stopped)) = msg["id"].as_u64().and_then(|id| replies.remove(&id)) {
@@ -304,7 +311,7 @@ mod tests {
                 .await;
         let mut daemon = WebSocketStream::from_raw_socket(peer, Role::Server, None).await;
         let (tx, rx) = mpsc::channel(1);
-        let actor = tokio::spawn(run(ws, rx, Duration::from_secs(2)));
+        let actor = tokio::spawn(run(ws, rx, Duration::from_secs(2), false));
         for seq in 0..600 {
             daemon
                 .send(Message::text(
@@ -456,6 +463,51 @@ mod tests {
         assert_eq!(next["method"], "fixture/barrier");
         drop(tx);
         actor.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn background_list_completes_without_a_window_to_acknowledge_notifications() {
+        use tokio::net::{TcpListener, TcpStream};
+        use tokio_tungstenite::{tungstenite::protocol::Role, MaybeTlsStream, WebSocketStream};
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (peer, _) = listener.accept().await.unwrap();
+        let ws =
+            WebSocketStream::from_raw_socket(MaybeTlsStream::Plain(client), Role::Client, None)
+                .await;
+        let mut daemon = WebSocketStream::from_raw_socket(peer, Role::Server, None).await;
+        let (sender, requests) = mpsc::channel(1);
+        let worker = tokio::spawn(run(ws, requests, Duration::from_secs(12), true));
+        let call = tokio::spawn(call(sender, "camber/acpNav/list".into(), json!({}), false));
+        let frame = daemon.next().await.unwrap().unwrap();
+        let request: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+        assert_eq!(request["method"], "camber/acpNav/list");
+        // Exceed the unbound interactive window's notification backlog.
+        for _ in 0..300 {
+            daemon
+                .send(Message::text(r#"{"method":"fixture/change"}"#))
+                .await
+                .unwrap();
+        }
+        let result = json!({"projects": [{"path":"/remote/test"}]});
+        daemon
+            .send(Message::text(
+                json!({"id":request["id"], "result":result}).to_string(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            timeout(Duration::from_secs(3), call)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap(),
+            result
+        );
+        worker.await.unwrap();
     }
 
     #[test]

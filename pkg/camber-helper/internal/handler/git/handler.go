@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/appleton/camber/pkg/camber-helper/internal/handler/acpnav"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 	pkgerrors "github.com/pkg/errors"
 	"github.com/tliron/glsp"
@@ -207,6 +208,94 @@ func (s *Server) Commit(ctx context.Context, params *methods.GitCommitParams, _ 
 	return status(ctx, params.Path)
 }
 
+// Branches omits HEAD and keeps branches checked out in other worktrees visible but disabled.
+func (s *Server) Branches(ctx context.Context, params *methods.GitBranchesParams, _ *glsp.Context) (*methods.GitBranchesOutput, error) {
+	if !filepath.IsAbs(params.Path) {
+		return nil, pkgerrors.New("an absolute workspace path is required")
+	}
+	const format = "--format=%(HEAD)%09%(refname:lstrip=2)%09%(if)%(worktreepath)%(then)used%(end)"
+	out, err := gitOutput(ctx, params.Path, "for-each-ref", "--sort=refname", format, "refs/heads/")
+	if err != nil {
+		return nil, err
+	}
+	branches := []methods.GitBranch{}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) == 3 && fields[0] != "*" {
+			branches = append(branches, methods.GitBranch{Name: fields[1], InUse: fields[2] == "used"})
+		}
+	}
+	result := &methods.GitBranchesOutput{Branches: branches}
+	if params.CreatePrefix != nil {
+		result.SuggestedBranch, err = acpnav.GenerateBranchName(ctx, params.Path, *params.CreatePrefix)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+// SwitchBranch never guesses a tracking branch or forces a checkout over edits.
+func (s *Server) SwitchBranch(ctx context.Context, params *methods.GitSwitchBranchParams, _ *glsp.Context) (*methods.GitSwitchBranchOutput, error) {
+	if !filepath.IsAbs(params.Path) {
+		return nil, pkgerrors.New("an absolute workspace path is required")
+	}
+	branch := params.Branch
+	args := []string{"-c", "core.hooksPath=/dev/null", "switch", "--no-guess"}
+	switch {
+	case params.CreatePrefix != nil && params.CreateBranch == "" && branch == "":
+		name, err := acpnav.GenerateBranchName(ctx, params.Path, *params.CreatePrefix)
+		if err != nil {
+			return nil, err
+		}
+		branch = name
+		args = append(args, "-c", branch)
+	case params.CreateBranch != "" && params.CreatePrefix == nil && branch == "":
+		branch = params.CreateBranch
+		args = append(args, "-c", branch)
+	case branch != "" && params.CreateBranch == "" && params.CreatePrefix == nil:
+		args = append(args, "--", branch)
+	default:
+		return nil, pkgerrors.New("provide exactly one branch to switch to or create")
+	}
+	if err := validateBranch(ctx, params.Path, branch); err != nil {
+		return nil, err
+	}
+	if _, err := gitOutput(ctx, params.Path, args...); err != nil {
+		return nil, err
+	}
+	return &methods.GitSwitchBranchOutput{Branch: branch}, nil
+}
+
+// RenameBranch only moves the local ref the user started editing. The checkout
+// can change while the editor is open, and the sidebar's branch cache can lag.
+func (s *Server) RenameBranch(ctx context.Context, params *methods.GitRenameBranchParams, _ *glsp.Context) (*methods.GitRenameBranchOutput, error) {
+	if !filepath.IsAbs(params.Path) || params.Branch == "" {
+		return nil, pkgerrors.New("a workspace path and current branch are required")
+	}
+	head, err := gitOutput(ctx, params.Path, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil || strings.TrimSpace(head) != "refs/heads/"+params.Branch {
+		return nil, pkgerrors.New("the checked-out branch has changed or is unavailable")
+	}
+	if err := validateBranch(ctx, params.Path, params.NewBranch); err != nil {
+		return nil, err
+	}
+	if _, err := gitOutput(ctx, params.Path, "-c", "core.hooksPath=/dev/null", "branch", "-m", "--", params.Branch, params.NewBranch); err != nil {
+		return nil, err
+	}
+	return &methods.GitRenameBranchOutput{}, nil
+}
+
+func validateBranch(ctx context.Context, path, branch string) error {
+	// --branch can expand checkout shorthand such as @{-1}. Accept only
+	// literal branch names, and never force a rename over another branch.
+	name, err := gitOutput(ctx, path, "check-ref-format", "--branch", branch)
+	if err != nil || strings.TrimSpace(name) != branch {
+		return pkgerrors.Errorf("invalid Git branch name %q", branch)
+	}
+	return nil
+}
+
 // validateRepoFiles rejects path arguments that could escape the worktree or
 // be parsed as git flags.
 func validateRepoFiles(root string, files []string) error {
@@ -230,7 +319,7 @@ func validateRepoFile(root, file string) error {
 	}
 	clean := filepath.ToSlash(filepath.Clean(file))
 	if clean == ".." || strings.HasPrefix(clean, "../") {
-		return pkgerrors.Errorf("file path escapes the worktree: %q", file)
+		return pkgerrors.Errorf("file path escapes the workspace: %q", file)
 	}
 	_ = root
 	return nil

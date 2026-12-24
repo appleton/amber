@@ -24,17 +24,25 @@ interface PrefsStore {
   worktrees: Record<string, DesktopFilesTreePrefs>;
 }
 
-export function readDesktopFilesTreePrefs(rootPath: string): DesktopFilesTreePrefs | undefined {
+export function readDesktopFilesTreePrefs(
+  rootPath: string,
+  hostId = "local",
+): DesktopFilesTreePrefs | undefined {
   if (!rootPath) return undefined;
-  return readStore().worktrees[rootPath];
+  return readStore().worktrees[worktreeKey(rootPath, hostId)];
 }
 
-export function writeDesktopFilesTreePrefs(rootPath: string, prefs: DesktopFilesTreePrefs): void {
+export function writeDesktopFilesTreePrefs(
+  rootPath: string,
+  prefs: DesktopFilesTreePrefs,
+  hostId = "local",
+): void {
   if (!rootPath) return;
   const store = readStore();
+  const key = worktreeKey(rootPath, hostId);
   // Re-insert to keep insertion order as LRU order.
-  delete store.worktrees[rootPath];
-  store.worktrees[rootPath] = {
+  delete store.worktrees[key];
+  store.worktrees[key] = {
     viewMode: prefs.viewMode,
     expandedDirectoryPaths: prefs.expandedDirectoryPaths.slice(0, MAX_EXPANDED_PATHS),
   };
@@ -47,6 +55,10 @@ export function writeDesktopFilesTreePrefs(rootPath: string, prefs: DesktopFiles
   } catch {
     // Quota/serialization failures only lose a preference; ignore.
   }
+}
+
+function worktreeKey(rootPath: string, hostId: string): string {
+  return hostId === "local" ? rootPath : JSON.stringify([hostId, rootPath]);
 }
 
 function readStore(): PrefsStore {

@@ -36,6 +36,35 @@ describe("PermissionRequest always-allow alternatives", () => {
     setEnvironment("", undefined);
   });
 
+  it.each([
+    [{ key: "a", code: "KeyA", altKey: true }, "allow-once"],
+    [{ key: "Escape", code: "Escape" }, "reject-once"],
+  ] as const)("only lets the focused request consume %s", async (event, option) => {
+    const inactive = vi.fn();
+    const active = vi.fn();
+    const request = makeRequest();
+    request.options.push({ optionId: "allow-once", kind: "allow_once", name: "Allow" });
+    render(Harness, {
+      props: { request, selectPermissionOption: inactive, shortcutsActive: false },
+    });
+    render(Harness, { props: { request, selectPermissionOption: active } });
+    await fireEvent.keyDown(window, event);
+    expect(active).toHaveBeenCalledExactlyOnceWith("perm-1", option);
+    expect(inactive).not.toHaveBeenCalled();
+  });
+
+  it("leaves Escape with the sidebar rename input", async () => {
+    const selectPermissionOption = vi.fn();
+    render(Harness, { props: { request: makeRequest(), selectPermissionOption } });
+    const input = document.body.appendChild(document.createElement("input"));
+    try {
+      expect(await fireEvent.keyDown(input, { key: "Escape", code: "Escape" })).toBe(true);
+      expect(selectPermissionOption).not.toHaveBeenCalled();
+    } finally {
+      input.remove();
+    }
+  });
+
   describe("DOM fallback", () => {
     it("lists the broader glob variants and reports the selected override", async () => {
       const selectPermissionOption = vi.fn();

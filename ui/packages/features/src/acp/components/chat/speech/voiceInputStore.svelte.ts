@@ -1,15 +1,10 @@
-import {
-  camberVoiceInputCancelDownload,
-  camberVoiceInputDeleteModel,
-  camberVoiceInputDownloadModel,
-  camberVoiceInputGetState,
-  camberVoiceInputSetModel,
-  camberVoiceInputTranscribe,
-  type VoiceInputState,
-} from "@camber/helperapi";
+import type { VoiceInputState } from "@camber/helperapi";
+import * as api from "@camber/helperapi";
 import { InfoMessageType } from "@camber/rpc";
-import { currentACPHostState } from "../../../hostAdapter";
+import { get } from "svelte/store";
+import { appState } from "../../../hostAdapter";
 import { rpc } from "../../../hostRpc";
+import type { HostScope } from "../../../hostScope";
 import { SpeechRecorder } from "./recorder";
 import { pcmToWavBase64 } from "./wav";
 
@@ -22,10 +17,10 @@ export type DictationPhase = "idle" | "recording" | "transcribing";
 
 /**
  * Receives dictation output. Registered by the prompt that owns the editor the
- * text should land in; when several prompts are mounted the most recently
- * registered one wins.
+ * text should land in. Capture the focused prompt once, at activation.
  */
 export interface DictationSink {
+  active?(): boolean;
   onDictationStart(): void;
   /** Final transcript, or null when nothing usable was captured. */
   onDictationEnd(text: string | null): void;
@@ -48,9 +43,12 @@ export class VoiceInputStore {
 
   #recorder = new SpeechRecorder();
   #sinks: DictationSink[] = [];
+  #owner?: DictationSink;
   #loadPromise: Promise<void> | null = null;
   #pollTimer: ReturnType<typeof setTimeout> | null = null;
   #maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(private readonly host: HostScope = { hostId: "local", appState, rpc, api }) {}
 
   get downloading(): boolean {
     return this.state?.download?.status === "downloading";
@@ -70,7 +68,7 @@ export class VoiceInputStore {
 
   async refresh(): Promise<void> {
     try {
-      this.#apply(await camberVoiceInputGetState());
+      this.#apply(await this.host.api.camberVoiceInputGetState());
     } catch {
       // Older helpers (or remote hosts that reject the method) have no voice
       // input; treat as unsupported rather than surfacing an error.
@@ -84,7 +82,7 @@ export class VoiceInputStore {
       const index = this.#sinks.lastIndexOf(sink);
       if (index >= 0) this.#sinks.splice(index, 1);
       // The prompt that was receiving this dictation is gone; stop capturing.
-      if (this.#sinks.length === 0 && this.phase === "recording") {
+      if (this.#owner === sink && this.phase === "recording") {
         this.cancelDictation();
       }
     };
@@ -97,7 +95,10 @@ export class VoiceInputStore {
    * without walking to the desktop — so the button downloads directly.
    */
   get setupViaSettings(): boolean {
-    return currentACPHostState().environment.assistantHost === "desktop";
+    return (
+      this.host.hostId === "local" &&
+      get(this.host.appState).environment.assistantHost === "desktop"
+    );
   }
 
   /**
@@ -110,38 +111,41 @@ export class VoiceInputStore {
       await this.#finishDictation();
       return;
     }
+    const sink = this.#sinks.findLast((item) => item.active?.() ?? true);
     await this.ensureLoaded();
     if (this.availability !== "available" || !SpeechRecorder.supported()) return;
     if (!this.ready) {
       if (this.setupViaSettings) {
-        rpc.openSettings("voice");
+        this.host.rpc.openSettings("voice");
       } else {
         await this.#startModelDownload();
       }
       return;
     }
-    await this.#startDictation();
+    if (sink && this.#sinks.includes(sink) && this.phase === "idle")
+      await this.#startDictation(sink);
   }
 
   /** Settings-page actions; each returns the fresh helper state. */
   async downloadModel(modelId?: string): Promise<void> {
-    this.#apply(await camberVoiceInputDownloadModel(modelId ? { modelId } : {}));
+    this.#apply(await this.host.api.camberVoiceInputDownloadModel(modelId ? { modelId } : {}));
   }
 
   async cancelDownload(modelId?: string): Promise<void> {
-    this.#apply(await camberVoiceInputCancelDownload(modelId ? { modelId } : {}));
+    this.#apply(await this.host.api.camberVoiceInputCancelDownload(modelId ? { modelId } : {}));
   }
 
   async deleteModel(modelId: string): Promise<void> {
-    this.#apply(await camberVoiceInputDeleteModel({ modelId }));
+    this.#apply(await this.host.api.camberVoiceInputDeleteModel({ modelId }));
   }
 
   async selectModel(modelId: string): Promise<void> {
-    this.#apply(await camberVoiceInputSetModel({ modelId }));
+    this.#apply(await this.host.api.camberVoiceInputSetModel({ modelId }));
   }
 
   cancelDictation(): void {
     this.#clearDictationTimers();
+    this.#owner = undefined;
     this.#recorder.cancel();
     this.recordingStartedAt = null;
     if (this.phase === "recording") {
@@ -155,7 +159,7 @@ export class VoiceInputStore {
   }
 
   async transcribe(audioBase64: string, mimeType: string): Promise<string> {
-    const result = await camberVoiceInputTranscribe({ audio: audioBase64, mimeType });
+    const result = await this.host.api.camberVoiceInputTranscribe({ audio: audioBase64, mimeType });
     return result.text;
   }
 
@@ -164,7 +168,7 @@ export class VoiceInputStore {
     this.cancelDictation();
   }
 
-  async #startDictation(): Promise<void> {
+  async #startDictation(sink: DictationSink): Promise<void> {
     try {
       await this.#recorder.start();
     } catch (error) {
@@ -177,9 +181,14 @@ export class VoiceInputStore {
       );
       return;
     }
+    if (!this.#sinks.includes(sink)) {
+      this.#recorder.cancel();
+      return;
+    }
+    this.#owner = sink;
     this.phase = "recording";
     this.recordingStartedAt = performance.now();
-    this.#sink()?.onDictationStart();
+    sink.onDictationStart();
     this.#maxDurationTimer = setTimeout(() => void this.#finishDictation(), MAX_RECORDING_MS);
   }
 
@@ -190,20 +199,22 @@ export class VoiceInputStore {
       this.phase = "idle";
       return;
     }
+    const sink = this.#owner;
+    this.#owner = undefined;
     this.phase = "transcribing";
     try {
       const capture = await this.#recorder.stop();
       if (capture.durationMs < MIN_RECORDING_MS) {
-        this.#sink()?.onDictationEnd(null);
+        if (sink && this.#sinks.includes(sink)) sink.onDictationEnd(null);
         return;
       }
       const audio = await pcmToWavBase64(capture);
       const text = (await this.transcribe(audio, "audio/wav")).trim();
-      this.#sink()?.onDictationEnd(text || null);
+      if (sink && this.#sinks.includes(sink)) sink.onDictationEnd(text || null);
     } catch (error) {
       console.error("voice input: transcription failed", error);
       this.#toast("Transcription failed", InfoMessageType.error);
-      this.#sink()?.onDictationEnd(null);
+      if (sink && this.#sinks.includes(sink)) sink.onDictationEnd(null);
     } finally {
       this.phase = "idle";
     }
@@ -213,15 +224,11 @@ export class VoiceInputStore {
     try {
       // Progress renders on the mic button and in the voice settings section,
       // so a started download needs no toast.
-      this.#apply(await camberVoiceInputDownloadModel({}));
+      this.#apply(await this.host.api.camberVoiceInputDownloadModel({}));
     } catch (error) {
       console.error("voice input: model download failed", error);
       this.#toast("Could not start the voice model download", InfoMessageType.error);
     }
-  }
-
-  #sink(): DictationSink | undefined {
-    return this.#sinks[this.#sinks.length - 1];
   }
 
   #clearDictationTimers(): void {
@@ -257,7 +264,7 @@ export class VoiceInputStore {
 
   #toast(message: string, type: InfoMessageType): void {
     try {
-      rpc.showInfoMessage(message, type);
+      this.host.rpc.showInfoMessage(message, type);
     } catch (error) {
       console.error("voice input: failed to show message", error);
     }
@@ -280,3 +287,13 @@ export class VoiceInputStore {
 }
 
 export const voiceInputStore = new VoiceInputStore();
+const voiceInputByAPI = new WeakMap<HostScope["api"], VoiceInputStore>([[api, voiceInputStore]]);
+
+export function getVoiceInputStore(host: HostScope): VoiceInputStore {
+  let store = voiceInputByAPI.get(host.api);
+  if (!store) {
+    store = new VoiceInputStore(host);
+    voiceInputByAPI.set(host.api, store);
+  }
+  return store;
+}

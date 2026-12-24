@@ -7,6 +7,7 @@ import { isWindowsOperatingSystem } from "./pathRewrites";
 
 export interface SearchProjectFilesOptions {
   query: string;
+  searchFiles?: typeof camberSearchFiles;
   appState: Pick<AppState, "environment" | "isHelperSupported" | "workspaces">;
   activeWorkspaceCwd?: string | null;
   projects?: Array<{ path: string }>;
@@ -26,6 +27,7 @@ export function classifyFileSearchQuery(query: string, operatingSystem?: string)
 
 export async function searchProjectFiles({
   query,
+  searchFiles = camberSearchFiles,
   appState,
   activeWorkspaceCwd = null,
   projects = [],
@@ -55,7 +57,7 @@ export async function searchProjectFiles({
     workspaces: acpWorkspaceFolders(appState, workspaceRoot),
     excludeOpenFilesOutsideWorkspaces,
   };
-  const response = await camberSearchFiles(searchFilesParams);
+  const response = await searchFiles(searchFilesParams);
 
   return {
     kind: "ok",

@@ -39,7 +39,7 @@ func (s *Service) createWorktree(ctx context.Context, a Args, g *glsp.Context) (
 	if err != nil {
 		return p, err
 	}
-	if err = runWorktreeScript(ctx, p.Path, settings.Settings.SetupScript); err != nil {
+	if err = remoteterminal.RunWorktreeScript(ctx, p.Path, settings.Settings.SetupScript); err != nil {
 		return p, err
 	}
 	return p, nil
@@ -55,39 +55,7 @@ func (s *Service) checkCreatedWorktree(ctx context.Context, path string, g *glsp
 			return nil
 		}
 	}
-	return ownedError("BUSY", "Worktree was removed before setup")
-}
-
-// runWorktreeScript uses the same login shell, environment, PTY, bounded
-// output and process cleanup as the helper's existing worktree terminal path.
-func runWorktreeScript(ctx context.Context, path, script string) error {
-	if strings.TrimSpace(script) == "" {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	manager := remoteterminal.NewManager(func(string, string, any) {})
-	defer manager.Close()
-	tab, err := manager.Create("control", methods.RemoteTerminalCreateParams{Cwd: path, Command: script})
-	if err != nil {
-		return err
-	}
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		result := manager.Attach("control", []methods.RemoteTerminalAttachSession{{TerminalID: tab.ID}})
-		if len(result) > 0 && result[0].ExitCode != nil {
-			if *result[0].ExitCode != 0 {
-				return pkgerrors.Errorf("worktree script failed in %s (exit %d): %s", path, *result[0].ExitCode, strings.TrimSpace(result[0].Data))
-			}
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return pkgerrors.WithStack(ctx.Err())
-		case <-ticker.C:
-		}
-	}
+	return ownedError("BUSY", "Workspace was removed before setup")
 }
 
 func (d *OwnedSessions) removeWorktree(ctx context.Context, a Args, g *glsp.Context) (any, error) {
@@ -111,7 +79,7 @@ func (d *OwnedSessions) removeWorktree(ctx context.Context, a Args, g *glsp.Cont
 		if err != nil {
 			return methods.ACPNavState{}, err
 		}
-		if err = runWorktreeScript(ctx, path, settings.Settings.TeardownScript); err != nil {
+		if err = remoteterminal.RunWorktreeScript(ctx, path, settings.Settings.TeardownScript); err != nil {
 			return methods.ACPNavState{}, err
 		}
 		return s.nav.RemoveWorktreeSafely(ctx, path, g)
@@ -165,7 +133,7 @@ func (d *OwnedSessions) withIdleWorktree(ctx context.Context, path string, g *gl
 		}
 	}
 	if project == nil {
-		return methods.ACPNavState{}, pkgerrors.Errorf("worktree %s does not exist", path)
+		return methods.ACPNavState{}, pkgerrors.Errorf("workspace %s does not exist", path)
 	}
 	var ids []string
 	for _, c := range state.Conversations {
@@ -217,7 +185,7 @@ func (d *OwnedSessions) withIdleWorktree(ctx context.Context, path string, g *gl
 		}
 	}
 	if len(busy) != 0 {
-		return methods.ACPNavState{}, ownedError("BUSY", "Cannot remove worktree: "+strings.Join(busy, "; "))
+		return methods.ACPNavState{}, ownedError("BUSY", "Cannot remove workspace: "+strings.Join(busy, "; "))
 	}
 	state, err = remove(path, project)
 	if err != nil {
@@ -258,7 +226,7 @@ func (s *Service) reserveWorktreeConversations(ctx context.Context, ids []string
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-deadline.C:
-			return nil, ownedError("BUSY", "Cannot remove worktree: "+busy+" has an operation in progress")
+			return nil, ownedError("BUSY", "Cannot remove workspace: "+busy+" has an operation in progress")
 		case <-pending:
 		}
 	}
@@ -349,7 +317,7 @@ func (s *Service) checkRegisteredWorkspace(ctx context.Context, path string, g *
 			return nil
 		}
 	}
-	return pkgerrors.Errorf("workspace %s is not a registered project or worktree (or a subdirectory of one)", path)
+	return pkgerrors.Errorf("%s is not a registered project or workspace (or a subdirectory of one)", path)
 }
 
 // registeredRootProject requires a path that creates worktrees to be a
@@ -369,5 +337,5 @@ func (s *Service) registeredRootProject(ctx context.Context, path string, g *gls
 			return p.Path, nil
 		}
 	}
-	return "", pkgerrors.Errorf("project %s is not a registered root project; worktrees can only be created from a registered project root (see projects list)", path)
+	return "", pkgerrors.Errorf("project %s is not a registered root project; workspaces can only be created from a registered project root (see projects list)", path)
 }

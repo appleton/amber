@@ -11,12 +11,14 @@
   import { getACPProjectRepo } from "../features/ProjectRepository.svelte";
   import type { ACPSession } from "../features/Session.svelte";
   import { getACPWorktreeRepo } from "../features/WorktreeRepository";
-  import { rpc } from "../hostRpc";
   import { dedupeConversationSummaries, type ACPConversationSummary } from "../navTypes";
   import ConfirmationDialog from "./ui/ConfirmationDialog.svelte";
+  import { getHostScope } from "../hostScope";
+
+  const { rpc } = getHostScope();
 
   // Mobile counterpart of the desktop sidebar's registration for the composer's
-  // /archive and /delete-worktree. The mobile conversation list is unmounted
+  // /archive and /delete-workspace. The mobile conversation list is unmounted
   // while a chat is open, so the shell mounts this instead. Like the list's own
   // actions, archive is immediate (no undo countdown) and worktree deletion
   // asks for confirmation first.
@@ -117,7 +119,7 @@
       try {
         await live.cancel();
       } catch (error) {
-        console.error("Failed to cancel before deleting worktree", error);
+        console.error("Failed to cancel before deleting workspace", error);
       }
       return live.sessionId;
     }
@@ -150,7 +152,9 @@
         (cancelled === null || session.sessionId !== cancelled),
     );
     if (stillWorking) {
-      throw new Error("A conversation is still working in this worktree. Stop it, then try again.");
+      throw new Error(
+        "A conversation is still working in this workspace. Stop it, then try again.",
+      );
     }
     try {
       projects.setWorktreeBusy(path, "tearing_down");
@@ -159,7 +163,7 @@
       // Removal can fail after the worktree is already gone (e.g. its
       // terminal cleanup lost the connection): only offer a retry if it isn't.
       if (!(await worktreeRemoved(path))) throw error;
-      console.error("Worktree deleted, but cleanup afterwards failed", error);
+      console.error("Workspace deleted, but cleanup afterwards failed", error);
     } finally {
       projects.clearWorktreeBusy(path);
     }
@@ -217,9 +221,9 @@
 {#if deleteWorktreeTarget}
   <ConfirmationDialog
     destructive
-    title="Delete worktree?"
-    description={`Delete ${deleteWorktreeTarget.name}. This removes the worktree from disk and cannot be undone.`}
-    confirmLabel="Delete Worktree"
+    title="Delete workspace?"
+    description={`Delete ${deleteWorktreeTarget.name}. This removes the workspace from disk and cannot be undone.`}
+    confirmLabel="Delete Workspace"
     onCancel={() => (deleteWorktreeTarget = null)}
     onConfirm={async () => {
       const target = deleteWorktreeTarget;

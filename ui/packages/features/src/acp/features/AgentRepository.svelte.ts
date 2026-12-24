@@ -7,13 +7,6 @@ import type {
   SessionConfigOption,
   SessionModeState,
 } from "@agentclientprotocol/sdk";
-import {
-  camberAppInstallAgentServer,
-  camberAppRemoveAgentServer,
-  camberAppSetAgentDefaultConfigOption,
-  camberAppSetDefaultAgentServer,
-  initializeStatefulModule as initializeHelperApi,
-} from "@camber/helperapi";
 import type {
   AppRemoveAgentServerOutput,
   AppSetAgentDefaultConfigOptionParams,
@@ -31,14 +24,14 @@ import {
 } from "../agentServers";
 import { parseAuthMethods, type ACPAuthMethod } from "../authMethods";
 import { normalizeACPError, type ACPSessionRepositoryError } from "../errors";
-import { appState } from "../hostAdapter";
-import type { HelperAPIClient } from "../hostRpc";
+import type { AppStore } from "../hostAdapter";
+import { getHostScope, type HostScope } from "../hostScope";
 import {
   ownedAgentServices,
   type OwnedAgentServices,
   type OwnedAgentSnapshot,
 } from "../owned/agentServices";
-import { noopWindowBinding, type WindowBindingPort } from "../windowBinding";
+import type { WindowBindingPort } from "../windowBinding";
 import { isAuthRequiredError } from "./Session.svelte";
 import { mergeConfigSelections } from "./session/configOptions";
 import { supportsSessionSteering } from "./session/steering";
@@ -94,11 +87,21 @@ export type ACPAuthenticationProbeResult = "authenticated" | "pending" | "failed
  * calls into this class for the agent-side work.
  */
 export class ACPAgentRepository {
+  private readonly api: HostScope["api"];
+  private readonly appState: AppStore;
   constructor(
     readonly ownedServices: OwnedAgentServices = ownedAgentServices,
     readonly storeId?: string,
-    private readonly windowBinding: WindowBindingPort = noopWindowBinding,
-  ) {}
+    private readonly windowBinding?: WindowBindingPort,
+  ) {
+    const { api, appState } = getHostScope();
+    this.api = api;
+    this.appState = appState;
+  }
+
+  private isRemote(): boolean {
+    return get(this.appState).environment.isRemote ?? this.windowBinding?.isRemote() ?? false;
+  }
 
   #agentRevisions = new Map<string, { requested: number; applied: number }>();
   #ownedReady = $state.raw<Record<string, boolean>>({});
@@ -212,10 +215,7 @@ export class ACPAgentRepository {
       this.agentConfigFreshAt.delete(agent);
     } else if (state.readiness === "authenticationRequired" || state.readiness === "failed") {
       this.#markAgentConfigFailed(agent);
-      if (
-        (!quiet || this.windowBinding.isRemote()) &&
-        state.readiness === "authenticationRequired"
-      ) {
+      if ((!quiet || this.isRemote()) && state.readiness === "authenticationRequired") {
         this.markAuthRequired(agent);
         this.clearNonSessionError(agent);
       } else if (!quiet && state.error)
@@ -268,10 +268,6 @@ export class ACPAgentRepository {
   // failures, agent crash). Per-session errors live on ACPSession.promptError.
   nonSessionError = $state.raw<ACPSessionRepositoryError | null>(null);
   nonSessionErrorAgentServer = $state<string | null>(null);
-
-  setHelperApiClient(client: HelperAPIClient): void {
-    initializeHelperApi(client);
-  }
 
   getInitializeResponse(agentServer: string): InitializeResponse | null {
     return this.initializeResponses[normalizeAgentServerName(agentServer)] ?? null;
@@ -438,7 +434,7 @@ export class ACPAgentRepository {
     return (
       Boolean(this.configCacheLoadingFor[agentServer]) &&
       (!this.configCacheByAgentServer[agentServer] ||
-        (this.windowBinding.isRemote() && !this.isConnectedTo(agentServer)))
+        (this.isRemote() && !this.isConnectedTo(agentServer)))
     );
   }
 
@@ -473,7 +469,7 @@ export class ACPAgentRepository {
     const reactiveDefaults = this.defaultConfigOptionsByAgentServer[normalizedAgentServer];
     if (this.storeId || reactiveDefaults) return reactiveDefaults ?? {};
 
-    const resolved = resolveAgentServers(get(appState).userSettings.acpAgentServers);
+    const resolved = resolveAgentServers(get(this.appState).userSettings.acpAgentServers);
     return resolved[normalizedAgentServer]?.default_config_options ?? {};
   }
 
@@ -482,7 +478,7 @@ export class ACPAgentRepository {
     const reactivePinned = this.pinnedConfigOptionsByAgentServer[normalizedAgentServer];
     if (this.storeId || reactivePinned) return reactivePinned ?? [];
 
-    const resolved = resolveAgentServers(get(appState).userSettings.acpAgentServers);
+    const resolved = resolveAgentServers(get(this.appState).userSettings.acpAgentServers);
     return resolved[normalizedAgentServer]?.pinned_config_options ?? [];
   }
 
@@ -622,7 +618,7 @@ export class ACPAgentRepository {
         // mirrors then heal from the store state it returns. Explicit
         // pin/unpin writes (pinned defined) proceed regardless — they are the
         // deliberate acts the pin protects.
-        const res = await camberAppSetDefaultAgentServer({
+        const res = await this.api.camberAppSetDefaultAgentServer({
           ...(normalized === undefined ? {} : { agentServer: normalized }),
           ...(pinned === undefined ? {} : { pinned }),
         });
@@ -747,14 +743,14 @@ export class ACPAgentRepository {
       this.pinnedConfigOptionsByAgentServer = previousPinned;
     };
     try {
-      const res = await camberAppSetAgentDefaultConfigOption(params);
+      const res = await this.api.camberAppSetAgentDefaultConfigOption(params);
       if (!res.applied) {
         restore();
         return;
       }
       const savedAgentServers = (res.state.agentServers ?? {}) as ACPAgentServers;
       this.syncDefaultConfigOptions(savedAgentServers);
-      appState.update((state) => ({
+      this.appState.update((state) => ({
         ...state,
         userSettings: {
           ...state.userSettings,
@@ -772,7 +768,8 @@ export class ACPAgentRepository {
     defaultAgentServer?: string,
     defaultAgentServerPinned?: boolean,
   ): ACPAgentServerConfigurationChange {
-    if (!this.storeId) this.syncDefaultConfigOptions(get(appState).userSettings.acpAgentServers);
+    if (!this.storeId)
+      this.syncDefaultConfigOptions(get(this.appState).userSettings.acpAgentServers);
     // Only an explicit value syncs the pin mirror: most callers reconfigure
     // names/default without knowing the pin state, and must not clear it.
     if (defaultAgentServerPinned !== undefined) {
@@ -1004,9 +1001,12 @@ export class ACPAgentRepository {
    */
   async installAgentServer(
     agentServer: string,
-    config: ACPAgentServerConfig,
+    config?: ACPAgentServerConfig,
   ): Promise<ACPAgentServers> {
-    const res = await camberAppInstallAgentServer({ agentServer, config });
+    const res = await this.api.camberAppInstallAgentServer({
+      agentServer,
+      ...(config && { config }),
+    });
     const saved = (res.state.agentServers ?? {}) as ACPAgentServers;
     this.syncDefaultConfigOptions(saved);
     return saved;
@@ -1022,7 +1022,7 @@ export class ACPAgentRepository {
    * ACPConversationRepository.archiveAgentServer).
    */
   async removeAgentServer(agentServer: string): Promise<AppRemoveAgentServerOutput> {
-    const res = await camberAppRemoveAgentServer({
+    const res = await this.api.camberAppRemoveAgentServer({
       agentServer: normalizeAgentServerName(agentServer),
     });
     this.syncDefaultConfigOptions((res.state.agentServers ?? {}) as ACPAgentServers);
@@ -1066,7 +1066,7 @@ export class ACPAgentRepository {
 
     if (
       !this.configCacheByAgentServer[agentServer] ||
-      (this.windowBinding.isRemote() && !this.isConnectedTo(agentServer))
+      (this.isRemote() && !this.isConnectedTo(agentServer))
     ) {
       this.setConfigCacheLoading(agentServer, true);
     }

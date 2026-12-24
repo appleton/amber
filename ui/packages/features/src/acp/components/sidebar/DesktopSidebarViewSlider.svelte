@@ -37,18 +37,12 @@
 
 <style lang="postcss">
   .desktop-sidebar-view-slider {
-    /* 4px wider than the sidebar, with the width returned as padding: the
-       conversation list scroller extends 4px into the sidebar→panel gap so
-       the OS scrollbar paints beside the rows, and this overflow clip would
-       otherwise shave the thumb at the sidebar edge. overflow: hidden clips
-       at the padding box, so the clip edge moves out with the padding while
-       the content box — where the track and views lay out — keeps the plain
-       sidebar width, leaving the slide animation untouched. */
-    width: calc(100% + 4px);
+    /* Slide the gutters with each view so a pinned header can't peek into Settings. */
+    margin-left: calc(-1 * var(--sidebar-leading-inset));
+    width: calc(100% + var(--sidebar-leading-inset) + var(--sidebar-trailing-inset));
     height: 100%;
     min-width: 0;
     min-height: 0;
-    padding-right: 4px;
     overflow: hidden;
   }
 
@@ -63,7 +57,10 @@
   }
 
   .desktop-sidebar-view {
+    --sidebar-content-start: calc(var(--sidebar-leading-inset) + 1px);
+    --sidebar-content-end: calc(var(--sidebar-trailing-inset) + 1px);
     display: flex;
+    padding-inline: var(--sidebar-content-start) var(--sidebar-content-end);
     width: 100%;
     min-width: 0;
     min-height: 0;

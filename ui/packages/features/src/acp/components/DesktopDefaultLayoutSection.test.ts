@@ -55,7 +55,7 @@ describe("DesktopDefaultLayoutSection", () => {
 
     expect(await screen.findByLabelText("Standard layout preview")).toBeInTheDocument();
     expect(
-      screen.getByText("No default set — new conversations open a single chat panel."),
+      screen.getByText("New workspaces open with a single conversation tab."),
     ).toBeInTheDocument();
     // The standard preview renders exactly one chat tab and no clear button.
     expect(screen.getByRole("button", { name: "Show Chat preview" })).toBeInTheDocument();
@@ -84,7 +84,7 @@ describe("DesktopDefaultLayoutSection", () => {
     expect(screen.getByRole("button", { name: "Show Terminal preview" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Clear default layout" })).toBeInTheDocument();
     expect(
-      screen.queryByText("No default set — new conversations open a single chat panel."),
+      screen.queryByText("New workspaces open with a single conversation tab."),
     ).not.toBeInTheDocument();
   });
 

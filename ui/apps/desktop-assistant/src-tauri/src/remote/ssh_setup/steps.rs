@@ -20,30 +20,7 @@ const LAUNCH_AGENT: &str = include_str!(concat!(
     "/../../../../packaging/remote-helper/com.amber.helper-daemon.plist"
 ));
 const HELPER_COMMAND: &str = r#"exec "$HOME/.local/bin/amber-helper" daemon "$1" --state-dir "$2""#;
-const UPLOAD: &str = r#"
-set -eu
-umask 077
-bin="$HOME/.local/bin"
-mkdir -p "$bin"
-tmp=$(mktemp "$bin/.amber-upload.XXXXXXXX")
-trap 'rm -f "$tmp"' EXIT
-trap 'exit 1' HUP INT TERM
-cat > "$tmp"
-test -s "$tmp"
-digest=$(shasum -a 256 "$tmp")
-test "${digest%% *}" = "$2"
-chmod 0755 "$tmp"
-if [ "$1" = amber-helper ]; then
-    : > "$bin/.amber-helper-restart-required"
-fi
-mv -f "$tmp" "$bin/$1"
-"#;
-const CHECK_SIDECARS: &str = r#"
-set -eu
-helper=$(shasum -a 256 "$HOME/.local/bin/amber-helper")
-cli=$(shasum -a 256 "$HOME/.local/bin/amber")
-test "${helper%% *}" = "$1" && test "${cli%% *}" = "$2"
-"#;
+const COPY_BINARY: &str = include_str!("copy-binary.sh");
 
 type ResultStep<T> = Result<(T, StepResult), StepResult>;
 
@@ -68,7 +45,7 @@ pub(super) async fn setup(
         })
         .await?;
     events
-        .step("install", install(events.app, ssh, &inspection, platform))
+        .step("install", install(events, ssh, &inspection, platform))
         .await?;
     let state_dir = inspection.state_dir(platform);
     events.step("profile", profile(ssh, &state_dir)).await?;
@@ -136,7 +113,7 @@ fn connection_failure(target: &str, output: &Output) -> StepResult {
         return StepResult::blocked("The server’s SSH host key changed", Fix::new(
             "Verify the new SSH host key",
             "Confirm the host key with the server administrator and update your Terminal SSH trust before trying again.",
-        ).command(format!("ssh {quoted}"))).with_detail(output.detail());
+        ).terminal(format!("ssh {quoted}"))).with_detail(output.detail());
     }
     if stderr.contains("host key verification failed")
         || stderr.contains("no host key is known")
@@ -145,7 +122,7 @@ fn connection_failure(target: &str, output: &Output) -> StepResult {
         return StepResult::blocked("This server’s SSH host key is not trusted yet", Fix::new(
             "Trust the server’s SSH host key",
             "Run this in Terminal once and verify and accept the server’s host key. Then check again.",
-        ).command(format!("ssh {quoted}"))).with_detail(output.detail());
+        ).terminal(format!("ssh {quoted}"))).with_detail(output.detail());
     }
     if stderr.contains("permission denied")
         || stderr.contains("authentication failed")
@@ -155,7 +132,7 @@ fn connection_failure(target: &str, output: &Output) -> StepResult {
         return StepResult::blocked("SSH key authentication did not succeed", Fix::new(
             "Set up SSH key authentication",
             "Add your SSH key to the server from Terminal. If the key has a passphrase, load it into ssh-agent, then check again.",
-        ).command(format!("ssh-copy-id {quoted}"))).with_detail(output.detail());
+        ).terminal(format!("ssh-copy-id {quoted}"))).with_detail(output.detail());
     }
     StepResult::failed("Could not connect to the server over SSH").with_detail(output.detail())
 }
@@ -199,12 +176,12 @@ async fn inspect(ssh: &Ssh, transport: Transport) -> ResultStep<Inspection> {
 }
 
 async fn install(
-    app: &AppHandle,
+    events: &Events<'_>,
     ssh: &Ssh,
     host: &Inspection,
     platform: Platform,
 ) -> ResultStep<()> {
-    let manifest = bundled_manifest(app)?;
+    let manifest = bundled_manifest(events.app)?;
     let arch = host
         .architecture()
         .ok_or_else(|| StepResult::failed("Unknown server CPU architecture"))?;
@@ -224,7 +201,41 @@ async fn install(
         InstallPlan::AlreadyInstalled(version) => {
             StepResult::skipped(format!("Already installed (v{version})"))
         }
-        InstallPlan::CopySidecars => copy_sidecars(ssh, host, manifest.version.as_deref()).await?,
+        #[cfg(debug_assertions)]
+        InstallPlan::BuildFromSource => {
+            let target = format!("{}-{arch}", platform.asset_os());
+            let progress = |message| {
+                events.send(super::Event::Step {
+                    step: "install",
+                    result: StepResult::new(super::Status::Running, message),
+                })
+            };
+            progress(format!(
+                "Building the Amber helper and CLI for {target} on this Mac…"
+            ));
+            let build = super::local_build::build(platform, arch).await?;
+            progress(format!(
+                "Checking and copying the {target} binaries over SSH…"
+            ));
+            copy_binaries(
+                ssh,
+                host,
+                build.path().join("amber-helper"),
+                build.path().join("amber"),
+                None,
+            )
+            .await?
+        }
+        InstallPlan::CopySidecars => {
+            copy_binaries(
+                ssh,
+                host,
+                sidecar("amber-helper")?,
+                sidecar("amber")?,
+                manifest.version.as_deref(),
+            )
+            .await?
+        }
         InstallPlan::Download { helper, cli } => {
             if !host.curl {
                 let fix = match platform {
@@ -316,25 +327,24 @@ fn bundled_manifest(app: &AppHandle) -> Result<Manifest, StepResult> {
     ))
 }
 
-async fn copy_sidecars(
+async fn copy_binaries(
     ssh: &Ssh,
     host: &Inspection,
+    helper: PathBuf,
+    cli: PathBuf,
     version: Option<&str>,
 ) -> Result<StepResult, StepResult> {
-    let helper = sidecar("amber-helper")?;
-    let cli = sidecar("amber")?;
     let (helper_hash, cli_hash) = tokio::try_join!(checksum(&helper), checksum(&cli))?;
-    // Some development builds have no published version. Compare the actual
-    // bundled bytes so retries on those builds can skip the transfer too.
+    // Development builds can change without a version bump.
     if host.cli
         && ssh
-            .script(CHECK_SIDECARS, &[&helper_hash, &cli_hash], 20)
+            .script(COPY_BINARY, &["check", &helper_hash, &cli_hash], 20)
             .await
             .map_err(StepResult::failed)?
             .success
     {
         return Ok(StepResult::skipped(
-            "Bundled Amber binaries are already installed",
+            "Amber helper and CLI are already up to date",
         ));
     }
     for (name, file, hash) in [
@@ -342,19 +352,19 @@ async fn copy_sidecars(
         ("amber-helper", helper, helper_hash),
     ] {
         let output = ssh
-            .upload(UPLOAD, &[name, &hash], &file)
+            .upload(COPY_BINARY, &[name, &hash], &file)
             .await
             .map_err(StepResult::failed)?;
         if !output.success {
             return Err(
-                StepResult::failed(format!("Could not copy the bundled {name} binary"))
+                StepResult::failed(format!("Could not copy the {name} binary"))
                     .with_detail(output.detail()),
             );
         }
     }
     Ok(StepResult::done(match version {
-        Some(version) => format!("Copied bundled Amber helper and CLI (v{version})"),
-        None => "Copied bundled Amber helper and CLI".into(),
+        Some(version) => format!("Copied Amber helper and CLI (v{version})"),
+        None => "Copied Amber helper and CLI".into(),
     }))
 }
 
@@ -400,7 +410,7 @@ async fn checksum(file: &std::path::Path) -> Result<String, StepResult> {
             output.success && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
         })
         .map(str::to_owned)
-        .ok_or_else(|| StepResult::failed("Could not verify the bundled sidecar checksum"))
+        .ok_or_else(|| StepResult::failed("Could not verify the local binary checksum"))
 }
 
 async fn profile(ssh: &Ssh, state_dir: &str) -> ResultStep<()> {
@@ -564,7 +574,7 @@ async fn background_service(
         "Start Amber again after a restart",
         "This server has no systemd user service, so Amber runs as a background process. If the server restarts, set it up from Amber again or run this on the server.",
     )
-    .command(format!(
+    .copy_command(format!(
         "nohup ~/.local/bin/amber-helper daemon --state-dir {}{} >/dev/null 2>&1 &",
         shell_quote(&state_dir),
         args.iter().map(|arg| format!(" {}", shell_quote(arg))).collect::<String>(),
@@ -693,7 +703,7 @@ async fn health(
         return Err(StepResult::failed("This Mac could not verify the server over Tailscale")
             .with_detail(doctor)
             .with_fix(Fix::new("Check tailnet access from this Mac", "Make sure both machines are on the same tailnet, the server can obtain a Tailscale HTTPS certificate, and tailnet policy allows this Mac to reach port 8737.")
-                .command(format!("curl -i {}", shell_quote(&endpoint)))));
+                .local_probe(endpoint)));
     }
     Ok((
         (),
@@ -755,6 +765,45 @@ fn parse_code(stdout: &str) -> Result<&str, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn verifies_binaries_before_replacing_and_skips_matching_pairs() {
+        use std::fs;
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/bin");
+        let helper = home.path().join("helper");
+        let cli = home.path().join("cli");
+        fs::write(&helper, b"helper\0bytes").unwrap();
+        fs::write(&cli, b"cli\0bytes").unwrap();
+        let helper_hash = checksum(&helper).await.unwrap();
+        let cli_hash = checksum(&cli).await.unwrap();
+        let run = |args: &[&str], input: &std::path::Path| {
+            std::process::Command::new("/bin/sh")
+                .args(["-c", COPY_BINARY, "sh"])
+                .args(args)
+                .env("HOME", home.path())
+                .stdin(fs::File::open(input).unwrap())
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        let check = || run(&["check", &helper_hash, &cli_hash], &cli);
+        let marker = bin.join(".amber-helper-restart-required");
+        assert!(run(&["amber", &cli_hash], &cli));
+        assert!(!check());
+        assert!(!marker.exists());
+        assert!(run(&["amber-helper", &helper_hash], &helper));
+        assert!(marker.exists());
+        assert!(check());
+        fs::remove_file(&marker).unwrap();
+        assert!(!run(&["amber-helper", &helper_hash], &cli));
+        assert!(!marker.exists());
+        assert!(check());
+        fs::write(bin.join("amber"), b"old").unwrap();
+        assert!(!check());
+    }
 
     #[test]
     fn health_retries_doctor_while_the_daemon_starts() {

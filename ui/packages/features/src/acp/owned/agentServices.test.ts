@@ -1,3 +1,4 @@
+import { initializeStatefulModule as initializeHelperApi } from "@camber/helperapi";
 import type { ConversationAgentStateResult } from "@camber/helperapi/schemas";
 import { get, writable } from "svelte/store";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -377,7 +378,7 @@ it("uses the generated helper calls for a pinned default and an owned refresh", 
     }
     throw new Error(`Unexpected method ${method} with keys ${Object.keys(params).join(",")}`);
   });
-  agents.setHelperApiClient({ jsonrpcCall, jsonrpcNotify: vi.fn() });
+  initializeHelperApi({ jsonrpcCall, jsonrpcNotify: vi.fn() });
   await agents.setPinnedDefaultConfigOption("poolside", "model", "large");
   await agents.refreshCachedConfig("poolside", "/project");
   expect(agents.pinnedConfigOptionsFor("poolside")).toEqual(["model"]);

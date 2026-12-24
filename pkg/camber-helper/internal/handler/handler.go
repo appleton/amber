@@ -364,6 +364,21 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 	}, handler.gitHandler.Commit)
 
 	registerExtensionMethod(handler, JSONRPCOperation{
+		Method:      methods.GitRenameBranchParams{}.MethodName(),
+		Description: methods.GitRenameBranchParams{}.Description(),
+	}, handler.gitHandler.RenameBranch)
+
+	registerExtensionMethod(handler, JSONRPCOperation{
+		Method:      methods.GitBranchesParams{}.MethodName(),
+		Description: methods.GitBranchesParams{}.Description(),
+	}, handler.gitHandler.Branches)
+
+	registerExtensionMethod(handler, JSONRPCOperation{
+		Method:      methods.GitSwitchBranchParams{}.MethodName(),
+		Description: methods.GitSwitchBranchParams{}.Description(),
+	}, handler.gitHandler.SwitchBranch)
+
+	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.MCPServersListParams{}.MethodName(),
 		Description: "list user MCP servers",
 	}, handler.mcpServersHandler.List)
@@ -475,6 +490,22 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 		Description: "releases a name previously reserved by prepareWorktree",
 	}, handler.acpNavHandler.ReleasePreparedWorktree)
 
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavVerifyWorkspaceImportMethod, Description: "checks that an imported checkout still belongs to the original transfer"}, handler.acpNavHandler.VerifyWorkspaceImport)
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavWorkspaceRevisionMethod, Description: "reads the branch and committed HEAD of a registered checkout"}, handler.acpNavHandler.WorkspaceRevision)
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavPrepareGitSourceMethod, Description: "prepares a main checkout to serve a pinned Git revision"}, handler.acpNavHandler.PrepareGitSource)
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavPrepareGitDestinationMethod, Description: "prepares a project to fetch a Git revision and create a worktree"}, handler.acpNavHandler.PrepareGitDestination)
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavWorkspaceBundleBaseMethod, Description: "finds an available transfer base commit"}, handler.acpNavHandler.WorkspaceBundleBase)
+
+	registerExtensionMethodNoDeadline(handler, JSONRPCOperation{Method: methods.ACPNavExportWorkspaceMethod, Description: "exports the committed HEAD of a registered checkout"}, handler.acpNavHandler.ExportWorkspace)
+
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavReadWorkspaceBundleMethod, Description: "reads a chunk from a workspace bundle"}, handler.acpNavHandler.ReadWorkspaceBundle)
+
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavWriteWorkspaceBundleMethod, Description: "stores a chunk of an incoming workspace bundle"}, handler.acpNavHandler.WriteWorkspaceBundle)
+
+	registerExtensionMethodNoDeadline(handler, JSONRPCOperation{Method: methods.ACPNavImportWorkspaceMethod, Description: "creates a worktree from the transferred commit"}, handler.acpNavHandler.ImportWorkspace)
+
+	registerExtensionMethod(handler, JSONRPCOperation{Method: methods.ACPNavReleaseWorkspaceBundleMethod, Description: "releases temporary transfer data"}, handler.acpNavHandler.ReleaseWorkspaceBundle)
+
 	registerExtensionMethod(handler, JSONRPCOperation{
 		Method:      methods.ACPNavCreateWorktreeMethod,
 		Description: "creates a git worktree for an ACP project and stores it locally",
@@ -509,6 +540,14 @@ func NewWithOptions(options *ServeOptions) *CamberHandler {
 		Method:      methods.AppRemoveAgentServerMethod,
 		Description: "removes an agent as Settings > Agents does: drops it from the agent servers, then archives its conversations",
 	}, handler.appAgentServers.RemoveAgentServer)
+
+	registerUnserializedExtensionMethodUntypedNoDeadline(handler, JSONRPCOperation{
+		Method: methods.AppUpdateAgentServerMethod,
+	}, handler.updateAppAgentServer)
+
+	registerUnserializedExtensionMethodUntyped(handler, JSONRPCOperation{
+		Method: methods.AppSaveCustomAgentServerMethod,
+	}, handler.appAgentServers.SaveCustomAgentServer)
 
 	publishClientSideTypes(handler, methods.DesktopAppOpenConversationMethod, methods.DesktopAppOpenConversationParams{},
 		"asks the desktop window to focus and select a conversation")
@@ -779,6 +818,9 @@ func (h *CamberHandler) Handle(req *glsp.Context) (r any, validMethod bool, vali
 // remoteaccess server enforces its method allowlist before calling this;
 // originID keeps fan-out from echoing traffic back to the originator.
 func (h *CamberHandler) HandleRemote(originID string, req *glsp.Context) (any, bool, bool, error) {
+	if err := authorizeRemoteAgentSettings(req.Method, req.Params); err != nil {
+		return nil, true, !isInvalidParams(err), err
+	}
 	if h.daemon {
 		req.Call = daemonHostCall
 		switch req.Method {
@@ -793,7 +835,11 @@ func (h *CamberHandler) HandleRemote(originID string, req *glsp.Context) (any, b
 	if h.remoteHub != nil {
 		req.Notify = h.remoteHub.WrapNotify(originID, req.Notify)
 	}
-	return h.handleCore(req, originID)
+	result, validMethod, validParams, err := h.handleCore(req, originID)
+	if err == nil && validMethod && validParams {
+		result, err = projectRemoteAgentSettings(req.Method, result)
+	}
+	return result, validMethod, validParams, err
 }
 
 func (h *CamberHandler) handleCore(req *glsp.Context, originID string) (r any, validMethod bool, validParams bool, err error) {

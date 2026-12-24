@@ -2,14 +2,16 @@
   import Icon from "@camber/components/icon";
   import { Spinner } from "@camber/components/spinner";
   import { onDestroy, onMount } from "svelte";
+  import { hostStatusLabel, type RemoteWorkspaceCatalog } from "./federatedProjects";
   import { extractErrorMessage } from "../../errors";
   import DesktopSettingsPanelFrame from "../settings/DesktopSettingsPanelFrame.svelte";
   import SettingsSection from "../settings/SettingsSection.svelte";
   import { catalogCardClass } from "../settings/catalogCardStyles";
-  import { secondaryPillButtonClass, successPillButtonClass } from "../settings/pillButtonStyles";
+  import { secondaryPillButtonClass } from "../settings/pillButtonStyles";
   import ConfirmationDialog from "../ui/ConfirmationDialog.svelte";
   import HostAppIcon from "./HostAppIcon.svelte";
   import HostDialog from "./HostDialog.svelte";
+  import { saveProjectsFolder } from "./checkoutPath";
   import HostSettingsForm from "./HostSettingsForm.svelte";
   import HostSetupWizard from "./HostSetupWizard.svelte";
   import {
@@ -23,28 +25,35 @@
     type RemoteHostsApi,
   } from "./remoteHosts";
 
-  // Hosts is a standalone desktop destination laid out like Connectors: one
-  // full-height panel listing one host per row, each with Edit (its settings
-  // in a dialog) and Connect (a window on it), then a row that sets up a new
-  // host over SSH. File > Open Remote Server… opens this page.
   interface Props {
     api: RemoteHostsApi;
+    catalogs?: readonly (Pick<RemoteWorkspaceCatalog, "online" | "status" | "error"> & {
+      host: { id: string };
+    })[];
+    pendingReconnects?: ReadonlyMap<string, () => void>;
+    onRetryConnection?: (hostId: string) => void;
+    confirmForget?: (id: string) => Promise<boolean>;
+    onProfilesChange?: (forgottenId?: string) => void;
     // Drives the panel frame's traffic-light spacer while the sidebar is collapsed.
     sidebarCollapsed?: boolean;
   }
 
-  let { api, sidebarCollapsed = false }: Props = $props();
+  let {
+    api,
+    catalogs,
+    pendingReconnects,
+    onRetryConnection,
+    confirmForget,
+    onProfilesChange,
+    sidebarCollapsed = false,
+  }: Props = $props();
 
   // Name edits save once typing pauses; picker changes save immediately.
   const NAME_SAVE_DELAY_MS = 500;
 
   let hosts = $state<RemoteHost[]>([]);
-  // Each host's settings as they were when this page opened (or when the host
-  // was added). "Revert Changes" restores them.
-  const baselines = new Map<string, RemoteHostSettings>();
+  let finishing = $state(false);
   let saveErrors = $state<Record<string, string>>({});
-  // Bumped on revert to remount that host's form with the restored values.
-  let formRevisions = $state<Record<string, number>>({});
   const pendingSaves = new Map<
     string,
     { timer: ReturnType<typeof setTimeout>; settings: RemoteHostSettings }
@@ -58,10 +67,6 @@
   const editingHost = $derived(hosts.find((host) => host.id === editingHostId));
 
   let adding = $state(false);
-  // The host whose window is being opened from its Connect button, and the
-  // last failure to open one.
-  let connectingHostId = $state<string>();
-  let connectError = $state<{ id: string; message: string }>();
   let setupWizard = $state<HostSetupWizard>();
   // The new host's look, chosen in the wizard and previewed in the dialog header.
   let addingIcon = $state<HostIconId>(HOST_DEFAULT_ICON);
@@ -79,11 +84,7 @@
 
   async function reload() {
     try {
-      const listed = await api.list();
-      for (const host of listed) {
-        if (!baselines.has(host.id)) baselines.set(host.id, hostSettings(host));
-      }
-      hosts = listed;
+      hosts = await api.list();
       loadError = "";
     } catch (cause) {
       loadError = extractErrorMessage(cause, "Could not load remote hosts.");
@@ -94,11 +95,6 @@
 
   function sameSettings(a: RemoteHostSettings, b: RemoteHostSettings) {
     return a.name === b.name && a.icon === b.icon && a.color === b.color;
-  }
-
-  function hasChanges(host: RemoteHost) {
-    const baseline = baselines.get(host.id);
-    return baseline !== undefined && !sameSettings(hostSettings(host), baseline);
   }
 
   // Applies an edit to the panel right away, then persists it.
@@ -127,6 +123,7 @@
     const queued = (saveQueues.get(id) ?? Promise.resolve()).then(async () => {
       try {
         await api.update(id, settings);
+        onProfilesChange?.();
         if (saveErrors[id]) {
           const rest = { ...saveErrors };
           delete rest[id];
@@ -143,39 +140,40 @@
     return queued;
   }
 
-  function revertHost(id: string) {
-    const baseline = baselines.get(id);
-    if (!baseline) return;
-    editHost(id, baseline);
-    formRevisions = { ...formRevisions, [id]: (formRevisions[id] ?? 0) + 1 };
-  }
-
-  async function deleteHost(id: string) {
-    cancelPendingSave(id);
-    await saveQueues.get(id);
-    await api.forget(id);
-    hosts = hosts.filter((host) => host.id !== id);
-    if (editingHostId === id) editingHostId = undefined;
-    baselines.delete(id);
-  }
-
-  async function connect(host: RemoteHost) {
-    if (connectingHostId) return;
-    connectingHostId = host.id;
-    connectError = undefined;
+  async function finishEditing(host: RemoteHost, settings: RemoteHostSettings, folder?: string) {
+    if (finishing) return;
+    finishing = true;
     try {
-      await api.open(host.id);
-    } catch (cause) {
-      connectError = {
-        id: host.id,
-        message: extractErrorMessage(cause, `Could not connect to ${host.name}.`),
-      };
+      // Flush a pending name or queue the original values behind any autosave.
+      if (
+        pendingSaves.has(host.id) ||
+        saveErrors[host.id] ||
+        !sameSettings(hostSettings(host), settings)
+      ) {
+        editHost(host.id, settings);
+      }
+      await saveQueues.get(host.id);
+      if (!saveErrors[host.id]) {
+        if (folder !== undefined) saveProjectsFolder(host.id, folder);
+        editingHostId = undefined;
+      }
     } finally {
-      connectingHostId = undefined;
+      finishing = false;
     }
   }
 
-  function openAdding() {
+  async function deleteHost(id: string) {
+    if (confirmForget && !(await confirmForget(id))) return;
+    cancelPendingSave(id);
+    await saveQueues.get(id);
+    await api.forget(id);
+    saveProjectsFolder(id, "");
+    onProfilesChange?.(id);
+    hosts = hosts.filter((host) => host.id !== id);
+    if (editingHostId === id) editingHostId = undefined;
+  }
+
+  export function openAdding() {
     addingIcon = HOST_DEFAULT_ICON;
     addingColor = HOST_DEFAULT_COLOR;
     adding = true;
@@ -213,7 +211,7 @@
     <SettingsSection
       class="hosts-panel"
       title="Hosts"
-      subtitle="Remote machines running Amber that you can open."
+      subtitle="Amber connects to enrolled hosts automatically."
     >
       <div class="hosts-panel-scroller flex flex-col gap-3 px-5 py-4" aria-busy={!loaded}>
         {#if !loaded}
@@ -230,7 +228,7 @@
 
         <ul class="hosts-list" aria-label="Remote hosts">
           {#each hosts as host (host.id)}
-            {@const failed = connectError?.id === host.id ? connectError.message : undefined}
+            {@const catalog = catalogs?.find((item) => item.host.id === host.id)}
             <li class={hostRowClass}>
               <HostAppIcon
                 icon={hostSettings(host).icon}
@@ -238,39 +236,55 @@
                 size={32}
               />
               <span class="flex min-w-0 flex-1 flex-col">
-                <span class="text-psx-foreground-primary truncate text-[13px]/[18px] font-medium">
-                  {host.name}
-                </span>
-                {#if failed}
-                  <span
-                    class="text-psx-error-foreground mt-0.5 truncate text-[12px]/[16px]"
-                    title={failed}>{failed}</span
-                  >
-                {:else}
-                  <span
-                    class="text-psx-foreground-secondary mt-0.5 truncate font-mono text-[12px]/[16px]"
-                  >
-                    {hostConnectionLabel(host)}
+                <span class="flex min-w-0 items-center gap-1.5">
+                  <span class="text-psx-foreground-primary truncate text-[13px]/[18px] font-medium">
+                    {host.name}
                   </span>
+                  {#if catalogs}
+                    {@const status = hostStatusLabel(catalog)}
+                    <span
+                      role="img"
+                      aria-label={status}
+                      title={status}
+                      class={[
+                        "size-2 shrink-0 rounded-full",
+                        status === "Online"
+                          ? "bg-psx-diff-insert-foreground"
+                          : status === "Offline"
+                            ? "bg-psx-error-foreground"
+                            : "bg-psx-foreground-tertiary",
+                      ]}
+                    ></span>
+                  {/if}
+                </span>
+                <span
+                  class="text-psx-foreground-secondary mt-0.5 truncate font-mono text-[12px]/[16px]"
+                >
+                  {hostConnectionLabel(host)}
+                </span>
+                {#if catalog?.error}
+                  <span class="text-psx-foreground-secondary mt-0.5 break-words text-xs"
+                    >{catalog.error}</span
+                  >
                 {/if}
               </span>
+              {#if (catalog?.status === "accessFailed" || pendingReconnects?.has(host.id)) && onRetryConnection}
+                <button
+                  type="button"
+                  class={secondaryPillButtonClass}
+                  onclick={() => onRetryConnection?.(host.id)}
+                >
+                  Retry connection
+                </button>
+              {/if}
               <button
                 type="button"
                 class={secondaryPillButtonClass}
-                aria-label="Edit {host.name}"
+                aria-label="Edit host… {host.name}"
                 aria-haspopup="dialog"
                 onclick={() => (editingHostId = host.id)}
               >
-                Edit
-              </button>
-              <button
-                type="button"
-                class={successPillButtonClass}
-                aria-label="Connect to {host.name}"
-                disabled={connectingHostId !== undefined}
-                onclick={() => void connect(host)}
-              >
-                {connectingHostId === host.id ? "Connecting…" : "Connect"}
+                Edit host…
               </button>
             </li>
           {/each}
@@ -295,17 +309,20 @@
 
 {#if editingHost}
   {@const host = editingHost}
-  <HostDialog title={host.name} onClose={() => (editingHostId = undefined)}>
-    {#key formRevisions[host.id] ?? 0}
-      <HostSettingsForm
-        {host}
-        error={saveErrors[host.id]}
-        changed={hasChanges(host)}
-        onRevert={() => revertHost(host.id)}
-        onEdit={(settings, { debounce }) => editHost(host.id, settings, { debounce })}
-        onDelete={() => deleteHost(host.id)}
-      />
-    {/key}
+  <HostDialog
+    title={host.name}
+    onClose={() => {
+      if (!finishing) editingHostId = undefined;
+    }}
+  >
+    <HostSettingsForm
+      {host}
+      {finishing}
+      error={saveErrors[host.id]}
+      onFinish={(settings, folder) => finishEditing(host, settings, folder)}
+      onEdit={(settings, { debounce }) => editHost(host.id, settings, { debounce })}
+      onDelete={() => deleteHost(host.id)}
+    />
   </HostDialog>
 {/if}
 
@@ -321,8 +338,10 @@
       onCustomise={(id, settings) => api.update(id, settings)}
       setup={api.setup}
       onClose={requestCloseAdding}
-      onReady={reload}
-      onOpen={(host) => api.open(host.id)}
+      onReady={() => {
+        void reload();
+        onProfilesChange?.();
+      }}
     />
   </HostDialog>
   {#if confirmStopTarget}

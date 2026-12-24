@@ -1,21 +1,23 @@
-import {
-  camberConversationAgentRefreshConfig,
-  camberConversationAgentState,
-} from "@camber/helperapi";
 import { normalizeAgentServerName } from "../agentServers";
 import type { ACPConnectionPoolHandle } from "../connectionPoolContext";
 import type { ACPDebugAPI } from "../debugDump";
+import { getHostScope, type HostScope } from "../hostScope";
 
-const agentReadinessRequests = {
-  state: camberConversationAgentState,
-  refresh: camberConversationAgentRefreshConfig,
-};
+interface AgentReadinessRequests {
+  state: HostScope["api"]["camberConversationAgentState"];
+  refresh: HostScope["api"]["camberConversationAgentRefreshConfig"];
+}
 
 /** Connection-context compatibility for callers that only need a ready agent. */
 export function createOwnedConnectionPoolHandle(
   debug: ACPDebugAPI,
-  requests = agentReadinessRequests,
+  requests?: AgentReadinessRequests,
 ): ACPConnectionPoolHandle {
+  const { api } = getHostScope();
+  const { state: readState, refresh } = requests ?? {
+    state: api.camberConversationAgentState,
+    refresh: api.camberConversationAgentRefreshConfig,
+  };
   const pending = new Map<string, Promise<void>>();
 
   function ensureReady(agentServer: string): Promise<void> {
@@ -25,9 +27,9 @@ export function createOwnedConnectionPoolHandle(
 
     const operation = (async () => {
       const params = { agentServer: agent };
-      const state = await requests.state(params);
+      const state = await readState(params);
       if (state.readiness === "ready" || state.readiness === "authenticationRequired") return;
-      const refreshed = await requests.refresh(params);
+      const refreshed = await refresh(params);
       if (refreshed.readiness !== "ready" && refreshed.readiness !== "authenticationRequired") {
         throw new Error(refreshed.error?.message ?? "ACP agent is unavailable");
       }

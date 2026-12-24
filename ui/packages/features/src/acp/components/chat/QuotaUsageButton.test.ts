@@ -127,11 +127,15 @@ it("opens natively before a quota read completes and updates the open popover", 
 
     completeRead(usage);
     await waitFor(() =>
-      expect(updateDesktopQuotaPopover).toHaveBeenCalledExactlyOnceWith(request.id, {
-        buckets: [{ label: "Weekly limit", usedPercent: 25, valueLabel: "25% used" }],
-        message: undefined,
-        usageLinkLabel: "4 resets available",
-      }),
+      expect(updateDesktopQuotaPopover).toHaveBeenCalledExactlyOnceWith(
+        request.id,
+        {
+          buckets: [{ label: "Weekly limit", usedPercent: 25, valueLabel: "25% used" }],
+          message: undefined,
+          usageLinkLabel: "4 resets available",
+        },
+        rpc,
+      ),
     );
     expect(showDesktopQuotaPopover).toHaveBeenCalledTimes(1);
     expect(rpc.openExternalURL).not.toHaveBeenCalled();
@@ -192,7 +196,7 @@ it("closes a pending native popover when its usage button is removed", async () 
     await fireEvent.click(screen.getByRole("button", { name: "Account usage" }));
     const [request] = show.mock.lastCall!;
     view.unmount();
-    expect(close).toHaveBeenCalledExactlyOnceWith(request.id);
+    expect(close).toHaveBeenCalledExactlyOnceWith(request.id, rpc);
 
     finish(true);
     await Promise.resolve();

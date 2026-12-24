@@ -319,7 +319,8 @@
     --vscode-terminal-background: var(--vscode-editor-background);
     --vscode-terminalCursor-foreground: #005cc5;
     --vscode-terminalCursor-background: #d1d5da;
-    --vscode-terminal-selectionBackground: rgb(3 102 214 / 28%);
+    /* xterm parses translucent colors in hex or comma-separated rgba syntax. */
+    --vscode-terminal-selectionBackground: #0366d647;
     --vscode-terminal-selectionForeground: #24292e;
     --vscode-terminal-ansiBlack: #24292e;
     --vscode-terminal-ansiRed: #d73a49;
@@ -459,7 +460,7 @@
     --vscode-terminal-background: var(--vscode-editor-background);
     --vscode-terminalCursor-foreground: #c8e1ff;
     --vscode-terminalCursor-background: #24292e;
-    --vscode-terminal-selectionBackground: rgb(51 146 255 / 42%);
+    --vscode-terminal-selectionBackground: #3392ff6b;
     --vscode-terminal-selectionForeground: #e1e4e8;
     --vscode-terminal-ansiBlack: #24292e;
     --vscode-terminal-ansiRed: #f14c4c;
@@ -677,20 +678,8 @@ select:not([multiple]) {
     0 2px 8px rgb(0 0 0 / 4%), 0 1px 4px rgb(0 0 0 / 2%), 0 0.5px 2px rgb(0 0 0 / 4%);
 }
 
-/*
- * Source-list selection. The selected row had been painting the same fill as
- * hover, which left the open conversation indistinguishable from whichever row
- * the pointer happened to be over; it now takes the same blue pair the menus and
- * settings cards highlight with.
- *
- * AppKit would draw this emphasized only while the list holds key focus and drop
- * to a neutral fill otherwise. That was tried and does not transfer: selecting a
- * conversation here hands focus straight to the prompt editor, by design, so the
- * sidebar never holds focus for longer than the click and the emphasized state
- * was effectively unreachable. The selection is what the whole window is showing
- * — it earns the emphasis whether or not the list has focus.
- */
-.desktop-sidebar-panel .desktop-sidebar-row-selected {
+/* Only the active workspace keeps a highlight when the pointer leaves. */
+.desktop-sidebar-panel .desktop-sidebar-workspace.desktop-sidebar-row-selected {
   background-color: var(--psx-highlight-background);
   box-shadow: inset 0 0 0 1px var(--psx-highlight-border);
 }

@@ -1,5 +1,6 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import type { ConversationEventV2, ConversationPayloadReference } from "@camber/helperapi/schemas";
+import type { AppStore } from "../hostAdapter";
 import { sessionRow, sessionRowKinds } from "./sessionEvents";
 import { hydratePayload, PayloadReadError, type SessionTransport } from "./sessionTransport";
 import { isRecord, ownedErrorReason } from "./wire";
@@ -66,6 +67,7 @@ export class SessionStream {
       reduce(row: ConversationEventV2): void;
       prepend(): Generator<number, void, ContentBlock>;
     },
+    private readonly appState: AppStore,
   ) {}
 
   async connect(): Promise<void> {
@@ -478,6 +480,7 @@ export class SessionStream {
       event.seq,
       event.data.payloadRef as ConversationPayloadReference,
       this.pagedHistory ? (this.#id ?? undefined) : undefined,
+      this.appState,
     ).then((data) => ({ ...event, data }) as ConversationEventV2);
   }
 

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
@@ -91,4 +92,41 @@ func TestControlToolsDefaultFallsBackAfterLocalAgentRemoval(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "z", updated.DefaultAgentServer)
 	assert.False(t, updated.DefaultAgentServerPinned)
+}
+
+func TestRemoteAgentSettingsProjectPrivateConfiguration(t *testing.T) {
+	state := methods.ACPNavAgentServersState{
+		DefaultAgentServer:       "local",
+		DefaultAgentServerPinned: true,
+		AgentServers: methods.ACPAgentServers{
+			"local": {Type: "custom", Command: "private-local"},
+			"mine":  {Type: "custom", Command: "private-command", Args: []string{"private-arg"}, Env: map[string]string{"TOKEN": "private-token"}},
+			"registry": {
+				Type: "registry", Command: "npx", Args: []string{"-y", "public-package@1.2.3"}, Env: map[string]string{"TOKEN": "private-token"},
+				Binary: map[string]methods.ACPAgentServerBinaryDistribution{"linux": {
+					Archive: "https://private-user:private-password@example.com/1.2.3.tar.gz?token=private-token",
+					Cmd:     "./public-program", Env: map[string]string{"TOKEN": "private-token"},
+				}},
+			},
+		},
+	}
+	reply, err := json.Marshal(methods.AppInstallAgentServerOutput{State: state, Config: state.AgentServers["registry"]})
+	require.NoError(t, err)
+	output, err := projectRemoteAgentSettings(methods.AppInstallAgentServerMethod, json.RawMessage(reply))
+	require.NoError(t, err)
+	redacted := output.(methods.AppInstallAgentServerOutput)
+	wire, err := json.Marshal(redacted)
+	require.NoError(t, err)
+	assert.NotContains(t, string(wire), "private-")
+	assert.Contains(t, redacted.State.AgentServers, "local")
+	assert.Equal(t, "local", redacted.State.DefaultAgentServer)
+	assert.True(t, redacted.State.DefaultAgentServerPinned)
+	assert.Equal(t, []string{"-y", "public-package@1.2.3"}, redacted.Config.Args)
+	assert.Equal(t, "https://example.com/1.2.3.tar.gz", redacted.Config.Binary["linux"].Archive)
+	assert.Equal(t, "private-token", state.AgentServers["registry"].Binary["linux"].Env["TOKEN"])
+
+	assert.Error(t, authorizeRemoteAgentSettings(methods.ACPNavSetAgentServersMethod, json.RawMessage(`{}`)))
+	assert.Error(t, authorizeRemoteAgentSettings(methods.AppInstallAgentServerMethod, json.RawMessage(`{"agentServer":"mine","config":{"command":"anything"}}`)))
+	assert.NoError(t, authorizeRemoteAgentSettings(methods.ConversationAgentRestartMethod, json.RawMessage(`{"agentServer":"local"}`)))
+	assert.NoError(t, authorizeRemoteAgentSettings(methods.AppInstallAgentServerMethod, json.RawMessage(`{"agentServer":"registry"}`)))
 }

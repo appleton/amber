@@ -229,9 +229,10 @@ export function gitWorktreeId(startDir: string, root: string): string {
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();
-    const camberPrefix = "camber/";
-    if (branch.startsWith(camberPrefix)) {
-      return branch.slice(camberPrefix.length);
+    for (const prefix of ["amber/", "camber/"]) {
+      if (branch.startsWith(prefix)) {
+        return branch.slice(prefix.length);
+      }
     }
   } catch {}
 

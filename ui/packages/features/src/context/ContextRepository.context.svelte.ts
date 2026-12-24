@@ -10,6 +10,11 @@ function setContextRepoContext(
   return repo;
 }
 
+// Each composer owns its attachments. Only editor context follows the workspace.
+export function setPromptContextRepo(): ContextRepository {
+  return setContextRepoContext(new ContextRepositoryWriter(getContextRepoContext())).publicAPI();
+}
+
 function _setContextRepoContextForTests(
   repo: ContextRepositoryWriter = new ContextRepositoryWriter(),
 ): ContextRepositoryWriter {

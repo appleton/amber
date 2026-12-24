@@ -250,7 +250,7 @@
     showList();
   }
 
-  // /archive or /delete-worktree removed the open conversation: return to the
+  // /archive or /delete-workspace removed the open conversation: return to the
   // list, as the list's own archive does, rather than leave a dead chat open.
   // From the file viewer too: the router unwinds both history entries when
   // the shell jumps straight to the list.

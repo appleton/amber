@@ -23,8 +23,12 @@ const urlPattern = /(https?:\/\/(?!\s)(?:www\.)?)([^\/\s]*)?(\/[^\n]*)?$/;
 export type ContextRepository = NoSetters<ContextRepositoryWriter>;
 
 export class ContextRepositoryWriter {
-  recentFile = $state<AttachedFile | undefined>(undefined);
-  activeFiles = $state<AttachedFile[]>([]);
+  constructor(
+    private readonly workspace?: Pick<ContextRepositoryWriter, "recentFile" | "activeFiles">,
+  ) {}
+
+  recentFile: AttachedFile | undefined = $derived.by(() => this.workspace?.recentFile);
+  activeFiles: AttachedFile[] = $derived.by(() => this.workspace?.activeFiles ?? []);
   attachedFiles = $state<AttachedFile[]>([]);
   attachedUrls = $state<UrlState[]>([]);
 

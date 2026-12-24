@@ -4,6 +4,7 @@ import { bareSlashCommand, isSlashCommandOnlyPrompt } from "./commands";
 describe("bareSlashCommand", () => {
   it("returns the name of a lone slash command", () => {
     expect(bareSlashCommand("/archive")).toBe("archive");
+    expect(bareSlashCommand("  /delete-workspace \n")).toBe("delete-workspace");
     expect(bareSlashCommand("  /delete-worktree \n")).toBe("delete-worktree");
   });
 
@@ -21,6 +22,7 @@ describe("isSlashCommandOnlyPrompt", () => {
     expect(isSlashCommandOnlyPrompt("")).toBe(true);
     expect(isSlashCommandOnlyPrompt("/")).toBe(true);
     expect(isSlashCommandOnlyPrompt("/arc")).toBe(true);
+    expect(isSlashCommandOnlyPrompt(" /delete-workspace ")).toBe(true);
     expect(isSlashCommandOnlyPrompt(" /delete-worktree ")).toBe(true);
   });
 

@@ -1,13 +1,22 @@
 <script lang="ts">
-  import { Badge } from "@camber/components/badge";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
+  import { conversationProjectLabel } from "./sidebar/conversationProjectLabel";
+  import {
+    remoteConversationKey,
+    remoteNeedsAttention,
+    type RemoteConversationTarget,
+    type RemoteSearchItem,
+  } from "./sidebar/remoteConversations";
   import Icon from "@camber/components/icon";
   import { formatError } from "@camber/lib/errors";
   import { InfoMessageType } from "@camber/rpc";
   import { onDestroy, onMount, tick, type Snippet } from "svelte";
   import { appState } from "../hostAdapter";
-  import type { WorkspaceFolder } from "@camber/rpc";
   import { camberRemoteAccessStatus } from "@camber/helperapi";
   import { rpc } from "../hostRpc";
+  import { getHostScope, type HostScope } from "../hostScope";
+  import { desktopHostEvents } from "./chat/desktopHostEvents";
+  import { DESKTOP_GIT_CHANGED_EVENT } from "../features/DesktopGitChangesState.svelte";
   import {
     activeBinding,
     defaultChord,
@@ -23,7 +32,10 @@
     compareWorktreesByDisplayOrder,
     dedupeConversationSummaries,
     isACPChatConversation,
-    worktreeBlocksUI,
+    remoteConversationWorkspace,
+    navToConversationSummary,
+    sortConversationSummaries,
+    type ACPNavConversation,
     type ACPConversationSummary,
     type ACPConversationsState,
     type ACPNavProject,
@@ -40,7 +52,7 @@
   } from "../conversationActions.svelte";
   import { removeProjectFromApp } from "../features/removeProject";
   import type { ACPSession } from "../features/Session.svelte";
-  import { workspacePathFitsWorkspaceFolders } from "../workspacePaths";
+  import { ACP_CHAT_WORKSPACE_PATH } from "../workspaceScope";
   import { githubPRActionLabel } from "../github/githubStatus";
   import { setAcpSidebarController } from "./sidebar/SidebarController.svelte";
   import {
@@ -55,14 +67,32 @@
   import DesktopSidebarChrome from "./sidebar/DesktopSidebarChrome.svelte";
   import DesktopSidebarViewSlider from "./sidebar/DesktopSidebarViewSlider.svelte";
   import DesktopProjectSection from "./sidebar/DesktopProjectSection.svelte";
+  import { WorkspaceCreation } from "./hosts/WorkspaceCreation.svelte";
+  import type { FederatedWorkspaces } from "./hosts/FederatedWorkspaces.svelte";
+  import ProjectLinkDialog from "./hosts/ProjectLinkDialog.svelte";
+  import { projectLinkOptions } from "./hosts/projectLinks";
+  import HostPicker from "./hosts/HostPicker.svelte";
+  import { checkoutPath } from "./hosts/checkoutPath";
+  import { hostSettings } from "./hosts/remoteHosts";
+  import {
+    orderedWorkspaces,
+    workspaceBlocked,
+    workspaceTitle,
+    type SidebarWorkspace,
+    workspaceHeading,
+  } from "./sidebar/workspaceOrder";
+  import WorkspaceList from "./sidebar/WorkspaceList.svelte";
+  import WorkspaceRow from "./sidebar/WorkspaceRow.svelte";
+  import {
+    LOCAL_WORKSPACE_HOST,
+    type FederatedProject,
+    type HostedWorkspace,
+    type WorkspaceHost,
+  } from "./hosts/federatedProjects";
   import { suppressContextMenu } from "./sidebar/contextMenuHelpers";
   import ConversationGroup from "./sidebar/ConversationGroup.svelte";
   import SidebarEmptyState from "./sidebar/SidebarEmptyState.svelte";
-  import {
-    buildConversationTree,
-    hasAttentionDescendant,
-    sliceVisibleSessions,
-  } from "./sidebar/conversationTree";
+  import { needsAttention, sliceVisibleSessions } from "./sidebar/conversationTree";
   import ConversationPreview from "./sidebar/ConversationPreview.svelte";
   import ReorderDragPreview from "./sidebar/ReorderDragPreview.svelte";
   import { ReorderMotion } from "./sidebar/ReorderMotion.svelte";
@@ -75,7 +105,7 @@
   import ConfirmationDialog from "./ui/ConfirmationDialog.svelte";
   import ProjectIcon from "./ui/ProjectIcon.svelte";
   import { getOptionalACPConnectionPoolContext } from "../connectionPoolContext";
-  import { collectSubAgentDescendants, sharesSidebarGroup } from "../conversationDescendants";
+  import { collectSubAgentDescendants } from "../conversationDescendants";
   import ACPLogCaptureConfirmation from "./sidebar/ACPLogCaptureConfirmation.svelte";
   import { acpLogCaptureMenuAction, type ACPLogCaptureTarget } from "./sidebar/acpLogCapture";
   import SidebarNavButton from "./sidebar/SidebarNavButton.svelte";
@@ -86,9 +116,8 @@
   import {
     activeConversationSidebarSection,
     sidebarSectionToggleLabel,
-    shouldShowSidebarSectionOpenBadge,
     type DesktopSidebarSection,
-  } from "./sidebar/sidebarSectionOpenBadge";
+  } from "./sidebar/sidebarSection";
   import { shouldCreateConversationAfterWorktreeCreation } from "./sidebar/worktreeConversation";
   import {
     DESKTOP_SETTINGS_NAV_SECTIONS,
@@ -125,7 +154,28 @@
     onResizeStart?: (event: MouseEvent) => void;
     onWidthChange?: (width: number) => void;
     onNewConversation: (cwd?: string) => string | null | void | Promise<string | null | void>;
-    onNewChat?: () => string | null | void | Promise<string | null | void>;
+    federation?: {
+      projects: FederatedProject[];
+      model: FederatedWorkspaces;
+      onAddHost?: () => void;
+      showProjectSettings?: (hostId: string, path: string) => void;
+      createWorktree?: (
+        hostId: string,
+        path: string,
+        creation: WorkspaceCreation,
+      ) => void | Promise<void>;
+      chooseWorkspace: (
+        workspace: HostedWorkspace,
+        destinationHostId?: string,
+      ) => void | Promise<void>;
+      fileHostId?: string;
+      fileCwd?: string;
+      activeRemote?: { hostId: string; conversationId: string };
+      openConversation: (workspace: HostedWorkspace, conversationId: string) => Promise<void>;
+    };
+    onWorkspaceCreation?: (creation: WorkspaceCreation) => void;
+    onSelectWorkspace?: (hostId: string, path: string, conversationIds: string[]) => void;
+    onNewChat?: (hostId: string) => string | null | void | Promise<string | null | void>;
     onShowSettings: () => void;
     onShowShortcuts?: () => void;
     onShowVoice?: () => void;
@@ -138,7 +188,8 @@
     onShowRemote?: () => void;
     onShowProjectSettings: (path?: string | null) => void;
     onShowChat: () => void;
-    currentWorkspaceFolders: WorkspaceFolder[];
+    newConversationSelected?: boolean;
+    activeWorkspace?: { hostId: string; workspacePath: string };
     activeConversationId?: string | null;
     activeSession?: ACPSession | null;
     newTabAvailability?: DesktopNewTabAvailability;
@@ -149,21 +200,6 @@
 
   const DESKTOP_SIDEBAR_SECTION_ORDER_STORAGE_KEY = "camber.desktop.sidebarSectionOrder.v1";
   const DEFAULT_DESKTOP_SIDEBAR_SECTION_ORDER: DesktopSidebarSection[] = ["chats", "projects"];
-
-  const DESKTOP_SUB_AGENTS_EXPANDED_STORAGE_KEY = "camber.desktop.expandedSubAgents.v1";
-
-  // Sub-agent lists are collapsed by default, so only the expanded parents'
-  // conversation ids are stored.
-  function loadExpandedSubAgentParents(): Set<string> {
-    try {
-      const raw = globalThis.localStorage?.getItem(DESKTOP_SUB_AGENTS_EXPANDED_STORAGE_KEY);
-      const parsed: unknown = raw ? JSON.parse(raw) : [];
-      if (!Array.isArray(parsed)) return new Set();
-      return new Set(parsed.filter((id): id is string => typeof id === "string"));
-    } catch {
-      return new Set();
-    }
-  }
 
   function loadDesktopSidebarSectionOrder(): DesktopSidebarSection[] {
     try {
@@ -197,6 +233,7 @@
     onResizeStart,
     onWidthChange,
     onNewConversation,
+    federation,
     onNewChat,
     onShowSettings,
     onShowShortcuts,
@@ -208,8 +245,11 @@
     onShowArchived,
     onShowRemote,
     onShowProjectSettings,
+    onWorkspaceCreation,
+    onSelectWorkspace,
     onShowChat,
-    currentWorkspaceFolders,
+    newConversationSelected = false,
+    activeWorkspace,
     activeConversationId = null,
     activeSession = null,
     newTabAvailability,
@@ -220,6 +260,7 @@
   const agentUpdates = getACPAgentUpdateRepo();
   const acpConnectionPool = getOptionalACPConnectionPoolContext();
   const projects = getACPProjectRepo();
+  const localHost = getHostScope();
   const github = getACPGithubRepo();
   const worktrees = getACPWorktreeRepo();
   const abortControllers = new Map<string, AbortController>();
@@ -234,30 +275,105 @@
     setActiveConversationId: (id) => onActiveConversationIdChange?.(id),
     // Don't highlight the active conversation while a non-chat destination (e.g.
     // Connectors) is open — otherwise the sidebar shows two active items.
-    isChatActive: () => currentView === "chat",
+    isChatActive: () => currentView === "chat" && !federation?.activeRemote,
   });
 
   let searchQuery = $state("");
   let addingProject = $state(false);
   let sidebarScrollElement = $state<HTMLDivElement | undefined>(undefined);
+  let pinnedHeaderHeight = $state(0);
   let hasSidebarTopOverflow = $state(false);
   let hasSidebarBottomOverflow = $state(false);
   let navProjects = $state<ACPNavProject[]>([]);
   let storedSessions = $state<ACPConversationSummary[]>([]);
-  // Older daemon drafts stored the home directory as their workspace. They have
-  // no project row to render under, even though the conversation has a real cwd.
   let navSessions = $derived(
     $appState.environment.isRemote
-      ? storedSessions.map((session) =>
-          (session.workspacePath === "/" ||
-            session.workspacePath === ($appState.homeDirectory || $appState.defaultCwd)) &&
-          !navProjects.some((project) => project.path === session.cwd)
-            ? { ...session, workspacePath: "CHAT" }
-            : session,
-        )
+      ? storedSessions.map((session) => {
+          const workspacePath = remoteConversationWorkspace(
+            session,
+            navProjects,
+            $appState.homeDirectory || $appState.defaultCwd,
+          );
+          return workspacePath === session.workspacePath ? session : { ...session, workspacePath };
+        })
       : storedSessions,
   );
   let rootProjects = $state<ACPNavProject[]>([]);
+  // Only the local roots belong to the local helper's order. Save the slots
+  // occupied by remote groups separately so local order still follows the helper.
+  const remoteOrderKey = "camber.desktop.remoteProjectSlots.v1";
+  const workspaceOrderKey = "camber.desktop.workspaceSlots.v1";
+  function readSlots(storageKey: string): Map<string, number> {
+    try {
+      const entries: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+      const slots = new Map<string, number>();
+      if (Array.isArray(entries)) {
+        for (const entry of entries) {
+          if (!Array.isArray(entry)) continue;
+          const [key, index] = entry;
+          if (
+            typeof key === "string" &&
+            typeof index === "number" &&
+            Number.isInteger(index) &&
+            index >= 0
+          )
+            slots.set(key, index);
+        }
+      }
+      return slots;
+    } catch {
+      return new Map();
+    }
+  }
+  let remoteSlots = $state.raw(readSlots(remoteOrderKey));
+  let workspaceSlots = $state.raw(readSlots(workspaceOrderKey));
+  interface ProjectRow {
+    key: string;
+    project: ACPNavProject;
+    roots: ACPNavProject[];
+    group?: FederatedProject;
+    remoteRoot?: HostedWorkspace;
+  }
+  const projectRows = $derived.by(() => {
+    const groupByRoot = new Map<string, FederatedProject>();
+    for (const group of federation?.projects ?? []) {
+      for (const { host, project } of group.workspaces) {
+        if (host.id === LOCAL_WORKSPACE_HOST && !project.isWorktree) {
+          groupByRoot.set(project.path, group);
+        }
+      }
+    }
+
+    const rows: ProjectRow[] = [];
+    const rootsByGroup = new Map<FederatedProject, ACPNavProject[]>();
+    for (const root of rootProjects) {
+      const group = groupByRoot.get(root.path);
+      const groupedRoots = group && rootsByGroup.get(group);
+      if (groupedRoots) {
+        groupedRoots.push(root);
+      } else {
+        const roots = [root];
+        rows.push({ key: root.path, project: root, roots, group });
+        if (group) rootsByGroup.set(group, roots);
+      }
+    }
+    const remoteGroups = (federation?.projects ?? []).filter((group) => !group.localRootPath);
+    const slot = (group: FederatedProject) => remoteSlots.get(group.key) ?? Infinity;
+    for (const group of remoteGroups.sort((a, b) => slot(a) - slot(b))) {
+      const remoteRoot = remoteWorkspacesFor(group).find(
+        (workspace) => !workspace.project.isWorktree,
+      );
+      if (!remoteRoot) continue;
+      rows.splice(slot(group), 0, {
+        key: group.key,
+        project: remoteRoot.project,
+        remoteRoot,
+        roots: [],
+        group,
+      });
+    }
+    return rows;
+  });
   let sidebarSectionOrder = $state<DesktopSidebarSection[]>(loadDesktopSidebarSectionOrder());
   const sidebarSectionReorderMotion = new ReorderMotion(
     () => sidebarSectionOrder,
@@ -267,8 +383,8 @@
     true,
   );
   const projectReorderMotion = new ReorderMotion(
-    () => rootProjects,
-    (project) => project.path,
+    () => projectRows,
+    (row) => row.key,
     30,
   );
   let conversationSearchOpen = $state(false);
@@ -279,12 +395,20 @@
   let chatsSectionCollapsed = $state(false);
   let projectsSectionCollapsed = $state(false);
   let expandedSessionGroups = $state(new Set<string>());
-  let expandedSubAgentParents = $state(loadExpandedSubAgentParents());
   let acpLogCaptureTarget = $state<ACPLogCaptureTarget | null>(null);
-  let removeProjectTarget = $state<{ path: string; name: string } | null>(null);
-  let deleteWorktreeTarget = $state<{ path: string; name: string } | null>(null);
+  let linkGroupKey = $state<string>();
+  const linkGroup = $derived(federation?.projects.find((group) => group.key === linkGroupKey));
+  let removeProjectTarget = $state<{ path: string; name: string; remote?: HostedWorkspace } | null>(
+    null,
+  );
+  let deleteWorktreeTarget = $state<{
+    path: string;
+    name: string;
+    remote?: HostedWorkspace;
+  } | null>(null);
   let deleteConversationTarget = $state<{
     session: ACPConversationSummary;
+    host?: WorkspaceHost;
     name: string;
   } | null>(null);
   let exitingConversationIds = $state(new Set<string>());
@@ -295,6 +419,7 @@
   interface SelectionRollback {
     conversationId: string;
     replacementConversationId: string | null;
+    remote?: HostedWorkspace;
   }
   const conversationSelectionRollbacks = new Map<string, SelectionRollback>();
   const worktreeSelectionRollbacks = new Map<string, SelectionRollback>();
@@ -305,31 +430,254 @@
   );
   let isLoading = $derived(sidebar.isLoading);
   let hasAgentUpdate = $derived(agentUpdates.updates.some((update) => update.kind !== "install"));
-  const CHATS_GROUP_KEY = "CHAT";
+  const CHATS_GROUP_KEY = ACP_CHAT_WORKSPACE_PATH;
   let chatsSectionContentVisible = $derived(!chatsSectionCollapsed);
   let projectsSectionContentVisible = $derived(!projectsSectionCollapsed);
   let searching = $derived(searchQuery.trim() !== "");
-  // Spawned conversations nest under their visible parent; search stays flat.
-  // A child only nests under a parent in the same sidebar group (project,
-  // worktree or chats) whose row container is on screen; a sub-agent working
-  // in another worktree stays a normal row in that worktree.
-  let conversationTree = $derived(
-    buildConversationTree(navSessions, {
-      flat: searching,
-      canNestUnder: isParentRowRendered,
-      canNest: sharesSidebarGroup,
-    }),
-  );
-  let chatSessions = $derived(
+  let localChatSessions = $derived(
     navSessions.filter(
       (session) =>
         !exitingConversationIds.has(session.id) &&
-        !conversationTree.isNested(session.id) &&
         isACPChatConversation(session) &&
         sessionMatchesSearch(session),
     ),
   );
+  const collapsedRemote = new SvelteMap<string, boolean>();
+  const exitingRemote = new SvelteSet<string>();
+  const exitingRemoteWorktrees = new SvelteSet<string>();
+  const openingRemote = new Set<string>();
+
+  function remoteVisible(workspace: HostedWorkspace) {
+    return searching || !(collapsedRemote.get(workspace.key) ?? workspace.project.collapsed);
+  }
+
+  function setRemoteCollapsed(workspace: HostedWorkspace, collapsed: boolean) {
+    const { host, project, key } = workspace;
+    if ((collapsedRemote.get(key) ?? project.collapsed) === collapsed) return;
+    collapsedRemote.set(key, collapsed);
+    const model = federation?.model;
+    if (!model || !host.online || !model.runtimes?.has(host.id)) return;
+    void model
+      .withHost(host.id, async ({ acpProjectRepo }) => {
+        await acpProjectRepo.setProjectCollapsed(project.path, collapsed);
+        await model.refreshCatalog(host.id, { force: true });
+        if (collapsedRemote.get(key) === collapsed) collapsedRemote.delete(key);
+      })
+      .catch((error) => console.debug("Could not save workspace expansion", error));
+  }
+
+  // Unsent prompts live in the editor, outside the host's saved catalog.
+  const remoteDrafts = $derived.by(() => {
+    const drafts = new Map<string, ACPConversationSummary>();
+    for (const [hostId, runtime] of federation?.model.runtimes ?? []) {
+      for (const session of runtime.acpConversationRepo.sessions) {
+        if (session.draftPromptPresent !== undefined) {
+          drafts.set(remoteConversationKey(hostId, session.id), session);
+        }
+      }
+    }
+    return drafts;
+  });
+
+  function remoteGroup(
+    host: WorkspaceHost,
+    key: string,
+    conversations: ACPNavConversation[],
+    workspace?: HostedWorkspace,
+  ) {
+    const active = federation?.activeRemote;
+    const activeId = active?.hostId === host.id ? active.conversationId : undefined;
+    const idFor = (session: ACPConversationSummary) => remoteConversationKey(host.id, session.id);
+    const sessions = conversations
+      .map((row) => {
+        const summary = navToConversationSummary(row);
+        const draft = remoteDrafts.get(idFor(summary));
+        if (!draft) return summary;
+        return {
+          ...summary,
+          title: row.sessionId || row.nickname || draft.sessionId ? summary.title : draft.title,
+          draftPromptPresent: draft.draftPromptPresent,
+        };
+      })
+      .filter((session) => !exitingRemote.has(idFor(session)) && sessionMatchesSearch(session))
+      .sort(sortConversationSummaries);
+    const remote: RemoteConversationTarget = {
+      host,
+      activeId,
+      onOpen: (conversationId) =>
+        runRemoteAction(async () => {
+          if (!federation || !host.online || openingRemote.has(key)) return;
+          openingRemote.add(key);
+          try {
+            if (workspace) await federation.openConversation(workspace, conversationId);
+            else
+              await federation.model.api.open(host.id, {
+                workspacePath: CHATS_GROUP_KEY,
+                conversationId,
+              });
+          } finally {
+            openingRemote.delete(key);
+          }
+        }),
+    };
+    return {
+      key,
+      workspace,
+      remote,
+      sessions,
+      expanded: searching || isSessionGroupExpanded(key),
+    };
+  }
+
+  function startChat(hostId: string) {
+    chatsSectionCollapsed = false;
+    void onNewChat?.(hostId);
+  }
+
+  function openLocalWorkspace(path: string) {
+    const ids = navSessions
+      .filter(
+        (s) =>
+          !exitingConversationIds.has(s.id) &&
+          (isACPChatConversation(s) ? CHATS_GROUP_KEY : s.workspacePath || s.cwd) === path,
+      )
+      .sort(sortConversationSummaries)
+      .map((s) => s.id);
+    onSelectWorkspace?.("local", path, ids);
+  }
+
+  function openRemoteWorkspace({ host, project, conversations }: HostedWorkspace) {
+    onSelectWorkspace?.(
+      host.id,
+      project.path,
+      conversations
+        .map(navToConversationSummary)
+        .sort(sortConversationSummaries)
+        .map((s) => s.id),
+    );
+  }
+
+  const remoteChatGroups = $derived(
+    (federation?.model.catalogs ?? []).map(({ host, online, state }) => {
+      const chats = (state?.conversations ?? []).filter(
+        (session) =>
+          session.active &&
+          !session.archived &&
+          remoteConversationWorkspace(session, state?.projects ?? [], state?.homeDirectory) ===
+            ACP_CHAT_WORKSPACE_PATH,
+      );
+      return remoteGroup(
+        { id: host.id, ...hostSettings(host), online },
+        JSON.stringify([CHATS_GROUP_KEY, host.id]),
+        chats,
+      );
+    }),
+  );
+  // Helpers may use the same IDs. Keep actions bound to each row during its exit.
+  const remoteChatRows = new WeakMap<
+    ACPConversationSummary,
+    ReturnType<typeof remoteConversationProps>
+  >();
+  const chatSessions = $derived.by(() => {
+    const sessions = [...localChatSessions];
+    for (const group of remoteChatGroups) {
+      const props = remoteConversationProps(group);
+      for (const session of group.sessions) remoteChatRows.set(session, props);
+      sessions.push(...group.sessions);
+    }
+    return sessions.sort(sortConversationSummaries);
+  });
+  const chatsExpanded = $derived(searching || isSessionGroupExpanded(CHATS_GROUP_KEY));
+
+  // Keep the group available to the outgoing row until its animation finishes.
+  // Only visible rows, shortcuts and search exclude pending deletions.
+  const remoteWorkspaceGroups = $derived(
+    new Map(
+      (federation?.projects ?? []).flatMap((group) =>
+        remoteWorkspacesFor(group).map(
+          (workspace) =>
+            [
+              workspace.key,
+              remoteGroup(workspace.host, workspace.key, workspace.conversations, workspace),
+            ] as const,
+        ),
+      ),
+    ),
+  );
+  const remoteItems = $derived(
+    [...remoteChatGroups, ...remoteWorkspaceGroups.values()]
+      .filter(({ workspace }) => !workspace || !exitingRemoteWorktrees.has(workspace.key))
+      .flatMap(({ sessions, remote, workspace }) =>
+        sessions.map((session) => ({
+          session,
+          remote,
+          project: workspace && projectDisplayName(workspace.project),
+        })),
+      ),
+  );
+
+  const remoteArchive = $derived.by((): RemoteSearchItem[] => {
+    if (!conversationSearchOpen) return [];
+    return (federation?.model.catalogs ?? []).flatMap(({ host, online, state }) => {
+      if (!online || !state) return [];
+      const owner = { id: host.id, name: host.name, online };
+      return state.conversations
+        .filter((item) => item.archived)
+        .map((item) => {
+          const session = navToConversationSummary(item);
+          return {
+            session,
+            project: conversationProjectLabel(session, state.projects) ?? undefined,
+            remote: {
+              host: owner,
+              onOpen: () =>
+                mutateRemote(owner, async (core) => {
+                  await core.acpConversationRepo.restoreConversation(
+                    item.workspacePath || item.cwd,
+                    session,
+                  );
+                }),
+            },
+          };
+        });
+    });
+  });
+
+  function remoteConversationProps(group: ReturnType<typeof remoteGroup>) {
+    const { key, remote, sessions, expanded } = group;
+    const { host } = remote;
+    const idFor = (session: ACPConversationSummary) => remoteConversationKey(host.id, session.id);
+    return {
+      sessions,
+      remote,
+      expanded,
+      searchQuery,
+      visibleLimit: SESSION_VISIBLE_LIMIT,
+      sessionShortcutHint: group.workspace ? undefined : sidebarShortcutHint,
+      onToggleExpanded: () => toggleSessionsExpanded(key),
+      onSessionContextMenu: (session: ACPConversationSummary, event: MouseEvent) =>
+        openSessionContextMenu(session, event, host),
+      onArchiveSession: (session: ACPConversationSummary, event: MouseEvent) =>
+        archiveRemote(host, session, event),
+      onArchiveSessionNow: (session: ACPConversationSummary, event: MouseEvent) =>
+        archiveRemote(host, session, event, true),
+      isSessionExiting: (session: ACPConversationSummary) => exitingRemote.has(idFor(session)),
+    };
+  }
+
+  // A draft or terminal may own the visible workspace before any chat appears in the catalog.
+  const activeWorkspaceKey = $derived(
+    currentView === "chat" && activeWorkspace
+      ? JSON.stringify([activeWorkspace.hostId, activeWorkspace.workspacePath])
+      : undefined,
+  );
   let activeConversationSection = $derived.by<DesktopSidebarSection | null>(() => {
+    if (federation?.activeRemote)
+      return remoteChatGroups.some(({ sessions, remote }) =>
+        sessions.some((s) => s.id === remote.activeId),
+      )
+        ? "chats"
+        : "projects";
     return activeConversationSidebarSection(
       navSessions,
       (session) => sidebar.rowState(session).selected,
@@ -337,17 +685,6 @@
         activeSession?.conversationId === session.id ? activeSession.isChat : undefined,
     );
   });
-  let chatsSectionShowsOpen = $derived(
-    shouldShowSidebarSectionOpenBadge("chats", chatsSectionCollapsed, activeConversationSection),
-  );
-  let projectsSectionShowsOpen = $derived(
-    shouldShowSidebarSectionOpenBadge(
-      "projects",
-      projectsSectionCollapsed,
-      activeConversationSection,
-    ),
-  );
-
   // GitHub status polling: a stable key over the visible project/worktree paths
   // so we only re-fetch when the set of paths changes (not on every busy/order
   // mutation of navProjects). github.start() additionally polls on an interval
@@ -374,6 +711,31 @@
     $appState.environment.desktopInstance?.color?.trim() || undefined,
   );
 
+  function updatePinnedHeaders(element: HTMLDivElement) {
+    // WebKit lacks scroll-state(stuck). Walk the visible stack from the top
+    // so a project can take over the fade from its section when it pins.
+    const pinned: HTMLElement[] = [];
+    const start = element.getBoundingClientRect().top;
+    let edge = start;
+    if (element.scrollTop > 0 && element.dataset.reordering !== "true") {
+      const headers = element.querySelectorAll<HTMLElement>(
+        "[data-sidebar-section-header], [data-sidebar-project-header]",
+      );
+      for (const header of headers) {
+        const { top, bottom } = header.getBoundingClientRect();
+        if (top > edge + 0.5) break;
+        if (bottom <= edge) continue;
+        pinned.push(header);
+        edge = bottom;
+      }
+    }
+    for (const header of element.querySelectorAll<HTMLElement>("[data-sidebar-pinned]")) {
+      if (!pinned.includes(header)) delete header.dataset.sidebarPinned;
+    }
+    for (const header of pinned) header.toggleAttribute("data-sidebar-pinned", true);
+    pinnedHeaderHeight = edge - start;
+  }
+
   function updateSidebarOverflow(element = sidebarScrollElement): void {
     if (!element) {
       hasSidebarTopOverflow = false;
@@ -383,6 +745,7 @@
 
     const nextTopOverflow = element.scrollTop > 1;
     const nextBottomOverflow = element.scrollHeight - element.scrollTop - element.clientHeight > 1;
+    updatePinnedHeaders(element);
     if (hasSidebarTopOverflow !== nextTopOverflow) hasSidebarTopOverflow = nextTopOverflow;
     if (hasSidebarBottomOverflow !== nextBottomOverflow) {
       hasSidebarBottomOverflow = nextBottomOverflow;
@@ -392,6 +755,8 @@
   function observeSidebarOverflow(element: HTMLDivElement) {
     updateSidebarOverflow(element);
 
+    const onScroll = () => updateSidebarOverflow(element);
+    element.addEventListener("scroll", onScroll);
     let animationFrame: number | undefined;
     const scheduleOverflowUpdate = () => {
       if (animationFrame !== undefined) return;
@@ -425,11 +790,17 @@
       syncObservedChildren();
       scheduleOverflowUpdate();
     });
-    mutationObserver.observe(element, { childList: true, subtree: true, characterData: true });
+    mutationObserver.observe(element, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributeFilter: ["data-reordering"],
+    });
 
     return {
       destroy() {
         if (animationFrame !== undefined) cancelAnimationFrame(animationFrame);
+        element.removeEventListener("scroll", onScroll);
         mutationObserver.disconnect();
         resizeObserver.disconnect();
       },
@@ -437,105 +808,75 @@
   }
 
   // True while ⌘ is the only modifier held with the window focused;
-  // conversation rows then show their ⌘1–9 hint in place of the spinner /
-  // time-ago column, and the nav buttons show their shortcut pills. The reveal
-  // is delayed so typed chords like ⌘V don't flash the hints, and adding a
-  // second modifier (⌘⇧…) hides them until the hold is back to just ⌘.
+  // chats and workspace headings show ⌘1–9 hints and the nav buttons
+  // show their shortcut pills. Delay the reveal so typed chords like ⌘V
+  // don't flash hints. A second modifier hides them until only ⌘ is held.
   let conversationShortcutHintsVisible = $state(false);
   const heldModifierHint = new HeldModifierHint((visible) => {
     conversationShortcutHintsVisible = visible;
   });
 
-  // The conversation rows currently visible in the sidebar, in visual order.
-  // Mirrors the render rules: collapsed projects hide their sessions and
-  // worktrees, collapsed worktrees hide their sessions, and each group is
-  // truncated to SESSION_VISIBLE_LIMIT unless expanded (search expands all).
-  let conversationShortcutSessions = $derived.by(() => {
-    const ordered: ACPConversationSummary[] = [];
-    const appendVisibleSessions = (workspacePath: string) => {
-      const sessions = sessionsFor(workspacePath);
-      const expanded = searching || isSessionGroupExpanded(workspacePath);
-      ordered.push(...withExpandedSubAgents(visibleTopLevelSessions(sessions, expanded)));
-    };
+  // A standalone chat and a workspace each take one slot in sidebar order.
+  // Chat objects distinguish identical conversation IDs on different hosts.
+  const sidebarShortcuts = $derived.by(() => {
+    const ordered: { key: ACPConversationSummary | string; open: () => void }[] = [];
+
+    function appendChats() {
+      const visible = chatsExpanded
+        ? chatSessions
+        : sliceVisibleSessions(chatSessions, SESSION_VISIBLE_LIMIT, (session) => {
+            const remote = remoteChatRows.get(session)?.remote;
+            return remote
+              ? remoteNeedsAttention(session, remote.activeId)
+              : needsAttention(sidebar.rowState(session));
+          });
+      for (const session of visible) {
+        if (ordered.length >= CONVERSATION_SHORTCUT_LIMIT) break;
+        const remote = remoteChatRows.get(session)?.remote;
+        if (remote && !remote.host.online) continue;
+        ordered.push({
+          key: session,
+          open: () => (remote ? remote.onOpen(session.id) : sidebar.openSession(session)),
+        });
+      }
+    }
+
+    function appendWorkspaces(rows: SidebarWorkspace[]) {
+      for (const { key, project, remote } of rows) {
+        if (ordered.length >= CONVERSATION_SHORTCUT_LIMIT) break;
+        if (workspaceBlocked(project) || (remote && !remote.host.online)) continue;
+        ordered.push({
+          key,
+          open: () => (remote ? openRemoteWorkspace(remote) : openLocalWorkspace(project.path)),
+        });
+      }
+    }
 
     for (const section of sidebarSectionOrder) {
       if (ordered.length >= CONVERSATION_SHORTCUT_LIMIT) break;
       if (section === "chats") {
-        if (chatsSectionContentVisible) {
-          const chatsExpanded = searching || isSessionGroupExpanded(CHATS_GROUP_KEY);
-          ordered.push(
-            ...withExpandedSubAgents(visibleTopLevelSessions(chatSessions, chatsExpanded)),
-          );
-        }
+        if (chatsSectionContentVisible) appendChats();
       } else if (projectsSectionContentVisible) {
-        for (const project of rootProjects) {
+        for (const { roots, group, remoteRoot } of projectRows) {
           if (ordered.length >= CONVERSATION_SHORTCUT_LIMIT) break;
-          if (!shouldShowProjectContent(project)) continue;
-          appendVisibleSessions(project.path);
-          for (const worktree of worktreesFor(project.path)) {
-            if (searching || worktree.collapsed !== true) appendVisibleSessions(worktree.path);
+          if (remoteRoot && !remoteVisible(remoteRoot)) continue;
+          const remotes = group ? visibleRemoteWorkspacesFor(group) : [];
+          for (const project of remoteRoot ? [remoteRoot.project] : roots) {
+            if (!remoteRoot && !shouldShowProjectContent(project)) continue;
+            appendWorkspaces(workspacesFor(project, roots.length > 1 ? [] : remotes, remoteRoot));
           }
+          if (roots.length > 1) appendWorkspaces(workspacesFor(undefined, remotes));
         }
       }
     }
-    return ordered.slice(0, CONVERSATION_SHORTCUT_LIMIT);
+    return ordered;
   });
 
-  // Expanded parents are followed by their visible nested rows, as rendered.
-  function withExpandedSubAgents(sessions: ACPConversationSummary[]): ACPConversationSummary[] {
-    return sessions.flatMap((session) => [
-      session,
-      ...(isSubAgentsExpanded(session) ? visibleSubAgents(session) : []),
-    ]);
-  }
-
-  // Mirrors ConversationGroup's truncation: parents hiding a running, waiting,
-  // unread or open sub-agent stay visible past the limit.
-  function visibleTopLevelSessions(
-    sessions: ACPConversationSummary[],
-    expanded: boolean,
-  ): ACPConversationSummary[] {
-    if (expanded) return sessions;
-    return sliceVisibleSessions(sessions, SESSION_VISIBLE_LIMIT, (session) =>
-      hasAttentionDescendant(visibleSubAgents(session), (child) => sidebar.rowState(child)),
-    );
-  }
-
-  // Whether a conversation's own row is rendered right now, i.e. whether its
-  // sub-agents can nest beneath it. Reads only section/collapse state, never
-  // the tree, so it cannot cycle.
-  function isParentRowRendered(parent: ACPConversationSummary): boolean {
-    if (exitingConversationIds.has(parent.id)) return false;
-    if (isACPChatConversation(parent)) return chatsSectionContentVisible;
-    if (!projectsSectionContentVisible) return false;
-    const owner = navProjects.find((candidate) => candidate.path === parent.cwd);
-    if (!owner) return false;
-    if (!owner.isWorktree) {
-      return (
-        rootProjects.some((root) => root.path === owner.path) && shouldShowProjectContent(owner)
-      );
-    }
-    if (exitingWorktreePaths.has(owner.path)) return false;
-    const root = rootProjects.find((candidate) => candidate.path === owner.parentPath);
-    return !!root && shouldShowProjectContent(root) && (searching || owner.collapsed !== true);
-  }
-
-  let conversationShortcutIndexByKey = $derived(
-    new Map(
-      conversationShortcutSessions.map((session, index) => [
-        sidebar.reviewSessionKey(session),
-        index + 1,
-      ]),
-    ),
-  );
-
-  function sessionShortcutHint(session: ACPConversationSummary): string | undefined {
-    // While the ⌘K search is open it owns the ⌘1–9 numbering, so the sidebar
-    // list (dimmed behind the overlay) hides its own hints to avoid two
-    // competing sets of numbers.
+  function sidebarShortcutHint(key: ACPConversationSummary | string): string | undefined {
+    // The ⌘K search owns the numbering while open.
     if (!conversationShortcutHintsVisible || conversationSearchOpen) return undefined;
-    const index = conversationShortcutIndexByKey.get(sidebar.reviewSessionKey(session));
-    return index === undefined ? undefined : conversationShortcutLabel(index);
+    const index = sidebarShortcuts.findIndex((target) => target.key === key);
+    return index < 0 ? undefined : conversationShortcutLabel(index + 1);
   }
 
   function handleWindowKeyDown(event: KeyboardEvent) {
@@ -550,12 +891,11 @@
       !event.shiftKey
     ) {
       const shortcutIndex = conversationShortcutIndexFromKeyboardEvent(event);
-      const session =
-        shortcutIndex === undefined ? undefined : conversationShortcutSessions[shortcutIndex - 1];
-      if (session) {
+      const target = shortcutIndex === undefined ? undefined : sidebarShortcuts[shortcutIndex - 1];
+      if (target) {
         event.preventDefault();
         event.stopPropagation();
-        void sidebar.openSession(session);
+        target.open();
         return;
       }
     }
@@ -725,7 +1065,9 @@
     sidebar.destroy();
     heldModifierHint.destroy();
     conversationArchiveCountdown.destroy();
+    for (const key of exitingRemote) sidebarToasts.dismiss(conversationArchiveToastId(key));
     worktreeRemovalCountdown.destroy();
+    for (const key of exitingRemoteWorktrees) sidebarToasts.dismiss(worktreeDeleteToastId(key));
     for (const conversationId of exitingConversationIds) {
       sidebarToasts.dismiss(conversationArchiveToastId(conversationId));
     }
@@ -744,10 +1086,6 @@
 
   function activeSessionWorkspaceCwd(session: ACPSession | null): string | null {
     return session?.sessionInfo?.cwd ?? session?.pendingCwd ?? session?.cwd ?? null;
-  }
-
-  function isCurrentWorkspace(path: string): boolean {
-    return workspacePathFitsWorkspaceFolders(path, currentWorkspaceFolders);
   }
 
   function isProjectCollapsed(project: ACPNavProject): boolean {
@@ -784,9 +1122,11 @@
   function sessionsFor(workspacePath: string) {
     return navSessions.filter((session) => {
       if (exitingConversationIds.has(session.id)) return false;
-      if (conversationTree.isNested(session.id)) return false;
-      if (session.cwd !== workspacePath) return false;
-      if ($appState.environment.isRemote && isACPChatConversation(session)) return false;
+      if (
+        (session.workspacePath || session.cwd) !== workspacePath ||
+        isACPChatConversation(session)
+      )
+        return false;
       return sessionMatchesSearch(session);
     });
   }
@@ -803,6 +1143,7 @@
   function hasSearchResults(): boolean {
     return (
       chatSessions.length > 0 ||
+      remoteItems.length > 0 ||
       rootProjects.some((project) => {
         if (sessionsFor(project.path).length > 0) return true;
         return worktreesFor(project.path).some((worktree) => sessionsFor(worktree.path).length > 0);
@@ -813,6 +1154,14 @@
   async function handleNewSession(cwd?: string, event?: Event): Promise<string | null> {
     projectsSectionCollapsed = false;
     return await sidebar.newConversation(cwd, event);
+  }
+
+  function remoteWorkspacesFor(project: FederatedProject) {
+    return project.workspaces.filter(({ host }) => host.id !== LOCAL_WORKSPACE_HOST);
+  }
+
+  function visibleRemoteWorkspacesFor(project: FederatedProject) {
+    return remoteWorkspacesFor(project).filter(({ key }) => !exitingRemoteWorktrees.has(key));
   }
 
   function shouldInterruptSelectedSession(sessionId: string | null, agentServer: string): boolean {
@@ -828,17 +1177,13 @@
       currentSession && isACPChatConversation(currentSession)
         ? navSessions.filter(
             (session) =>
-              (session.id === conversationId ||
-                (!exitingConversationIds.has(session.id) &&
-                  !conversationTree.isNested(session.id))) &&
+              (session.id === conversationId || !exitingConversationIds.has(session.id)) &&
               isACPChatConversation(session) &&
               sessionMatchesSearch(session),
           )
         : navSessions.filter(
             (session) =>
-              (session.id === conversationId ||
-                (!exitingConversationIds.has(session.id) &&
-                  !conversationTree.isNested(session.id))) &&
+              (session.id === conversationId || !exitingConversationIds.has(session.id)) &&
               session.cwd === workspacePath &&
               sessionMatchesSearch(session),
           );
@@ -855,8 +1200,6 @@
     try {
       await projects.renameProject(path, name);
     } catch (error) {
-      // Renaming a worktree also renames its git branch, which can fail; the
-      // inline rename otherwise only logs, so tell the user the name was kept.
       rpc.showInfoMessage(
         formatError(error, { prefix: "Failed to rename" }),
         InfoMessageType.error,
@@ -916,8 +1259,15 @@
     // Let the replacement draft propagate back through the parent before
     // deciding whether the user has navigated somewhere else in the meantime.
     await tick();
-    if (activeConversationId !== rollback.replacementConversationId) return;
-    onActiveConversationIdChange?.(rollback.conversationId);
+    if (federation?.activeRemote || activeConversationId !== rollback.replacementConversationId)
+      return;
+    if (rollback.remote) {
+      if (currentView !== "chat") return;
+      const workspace = rollback.remote;
+      await runRemoteAction(async () => {
+        await federation?.openConversation(workspace, rollback.conversationId);
+      });
+    } else onActiveConversationIdChange?.(rollback.conversationId);
   }
 
   async function performRemoveWorktree(
@@ -925,11 +1275,7 @@
     sessionToCancel: ACPSession | null = null,
     selectionRollback?: SelectionRollback,
   ) {
-    worktreeRemovalCountdown.cancel(path);
     setWorktreeExiting(path, true);
-    sidebarToasts.updateProgressToast(worktreeDeleteToastId(path), "Running teardown script", {
-      kind: "indeterminate",
-    });
     const busy = projects.getWorktreeBusy(path);
     if (busy === "creating" || busy === "running_setup") {
       projects.requestDelete(path);
@@ -956,7 +1302,7 @@
       }
       await worktrees.removeWorktree(path);
     } catch (error) {
-      console.error("Failed to delete worktree", error);
+      console.error("Failed to delete workspace", error);
       setWorktreeExiting(path, false);
       sidebarToasts.showProgressError(worktreeDeleteToastId(path), "Error running teardown script");
       worktreeSelectionRollbacks.delete(path);
@@ -979,55 +1325,103 @@
     } catch (error) {
       // The worktree is already gone, so keep its optimistic row hidden and
       // let the next project notification reconcile the stale sidebar data.
-      console.error("Failed to refresh after deleting worktree", error);
+      console.error("Failed to refresh after deleting workspace", error);
     }
   }
 
-  function handleRemoveWorktree(path: string) {
-    const activeWorktreeSession = selectedSessionInWorkspace(path);
-    const sessionToCancel =
-      activeWorktreeSession &&
-      shouldInterruptSelectedSession(
-        activeWorktreeSession.sessionId,
-        getSessionAgentServer(activeWorktreeSession),
+  function handleRemoveWorktree(path: string, remote?: HostedWorkspace) {
+    const key = remote?.key ?? path;
+    if (remote) {
+      if (
+        !remote.host.online ||
+        !remote.project.isWorktree ||
+        !canDeleteWorktree(remote.project) ||
+        exitingRemoteWorktrees.has(key)
       )
+        return;
+      exitingRemoteWorktrees.add(key);
+      rowExitAnimation.hold();
+    } else {
+      if (exitingWorktreePaths.has(path)) return;
+      setWorktreeExiting(path, true);
+    }
+    const active = federation?.activeRemote;
+    const localSession = remote ? undefined : selectedSessionInWorkspace(path);
+    const activeWorktreeSession = remote
+      ? remote.conversations.find(
+          (session) => active?.hostId === remote.host.id && active.conversationId === session.id,
+        )
+      : localSession;
+    const sessionToCancel =
+      localSession &&
+      shouldInterruptSelectedSession(localSession.sessionId, getSessionAgentServer(localSession))
         ? activeSession
         : null;
-    setWorktreeExiting(path, true);
     if (activeWorktreeSession) {
       // Deselecting uses the stable root-project default, so the replacement
       // draft cannot be created inside the worktree that is pending deletion.
       const replacementConversationId = onActiveConversationIdChange?.(null);
       if (replacementConversationId !== undefined) {
-        worktreeSelectionRollbacks.set(path, {
+        worktreeSelectionRollbacks.set(key, {
           conversationId: activeWorktreeSession.id,
           replacementConversationId,
+          remote,
         });
       }
     }
     sidebarToasts.addProgressToast(
-      worktreeDeleteToastId(path),
-      "Deleting worktree...",
+      worktreeDeleteToastId(key),
+      "Deleting workspace...",
       { kind: "countdown", durationMs: UNDO_COUNTDOWN_SECONDS * 1000 },
-      { label: "Cancel", onClick: () => undoRemoveWorktree(path) },
+      { label: "Cancel", onClick: () => undoRemoveWorktree(key, remote) },
     );
-    const selectionRollback = worktreeSelectionRollbacks.get(path);
-    worktreeRemovalCountdown.start(
-      path,
-      () => void performRemoveWorktree(path, sessionToCancel, selectionRollback),
-    );
+    worktreeRemovalCountdown.start(key, () => {
+      sidebarToasts.updateProgressToast(worktreeDeleteToastId(key), "Running teardown script", {
+        kind: "indeterminate",
+      });
+      const rollback = worktreeSelectionRollbacks.get(key);
+      if (remote) void performRemoteWorktreeRemoval(remote, rollback);
+      else void performRemoveWorktree(path, sessionToCancel, rollback);
+    });
   }
 
-  function undoRemoveWorktree(path: string) {
-    worktreeRemovalCountdown.cancel(path);
-    sidebarToasts.dismiss(worktreeDeleteToastId(path));
-    setWorktreeExiting(path, false);
-    const selectionRollback = worktreeSelectionRollbacks.get(path);
-    worktreeSelectionRollbacks.delete(path);
+  async function performRemoteWorktreeRemoval(
+    workspace: HostedWorkspace,
+    rollback?: SelectionRollback,
+  ) {
+    const { key, host, conversations } = workspace;
+    const toastId = worktreeDeleteToastId(key);
+    try {
+      if (!federation) throw new Error("Remote host unavailable.");
+      await federation.model.editWorkspace(workspace, { remove: true });
+      sidebarToasts.dismiss(toastId);
+      leaveRemoteIfSelected(
+        host,
+        conversations.map((session) => session.id),
+      );
+    } catch (error) {
+      sidebarToasts.showProgressError(
+        toastId,
+        formatError(error, { prefix: "Could not delete workspace" }),
+      );
+      void restoreSelectionIfUnchanged(rollback);
+    } finally {
+      exitingRemoteWorktrees.delete(key);
+      worktreeSelectionRollbacks.delete(key);
+    }
+  }
+
+  function undoRemoveWorktree(key: string, remote?: HostedWorkspace) {
+    worktreeRemovalCountdown.cancel(key);
+    sidebarToasts.dismiss(worktreeDeleteToastId(key));
+    if (remote) exitingRemoteWorktrees.delete(key);
+    else setWorktreeExiting(key, false);
+    const selectionRollback = worktreeSelectionRollbacks.get(key);
+    worktreeSelectionRollbacks.delete(key);
     void restoreSelectionIfUnchanged(selectionRollback);
   }
 
-  async function handleAddWorktree(project: { path: string }) {
+  async function handleAddWorktree(project: { path: string }, creation: WorkspaceCreation) {
     let pendingPath = "";
     let controller: AbortController | undefined;
     let firstConversationId: string | null = null;
@@ -1037,10 +1431,10 @@
       await expandCollapsedWorkspace(project.path);
       const prepared = await worktrees.prepareWorktree(project.path);
       if (!prepared) return;
-      pendingPath = projects.addPendingWorktree(prepared, "creating");
+      pendingPath = projects.addPendingWorktree(prepared, "creating", creation);
       controller = new AbortController();
       abortControllers.set(pendingPath, controller);
-      if (!isLoading) {
+      if (!isLoading && !creation.dismissed) {
         firstConversationId = await handleNewSession(prepared.path);
         const firstConversation = firstConversationId
           ? conversations.sessions.find((session) => session.id === firstConversationId)
@@ -1060,7 +1454,7 @@
         prepared,
         (kind) => projects.setWorktreeBusy(prepared.path, kind),
         controller.signal,
-        { terminalLayoutKey: firstConversationId },
+        { onProgress: creation.report },
       );
       await projects.refresh();
       await conversations.refresh();
@@ -1075,22 +1469,30 @@
       }
       if (
         createdPath &&
+        (!creation.dismissed ||
+          (firstConversationId && activeConversationId === firstConversationId)) &&
         shouldCreateConversationAfterWorktreeCreation({
           createdPath,
           firstConversationPath,
           isLoading,
         })
       ) {
-        await onNewConversation(createdPath);
+        firstConversationId = (await onNewConversation(createdPath)) ?? null;
+      }
+      if (createdPath && firstConversationId) {
+        projects.draftWorkspaceProgress.set(
+          firstConversationId,
+          creation.completedProgress(createdPath),
+        );
       }
     } catch (error) {
-      console.error("Failed to create ACP worktree", error);
+      console.error("Failed to create ACP workspace", error);
       const deletionRequested = Boolean(pendingPath && projects.isDeleteRequested(pendingPath));
       if (pendingPath) {
         try {
           await worktrees.discardPreparedWorktree(pendingPath);
         } catch (discardError) {
-          console.error("Failed to discard prepared worktree", discardError);
+          console.error("Failed to discard prepared workspace", discardError);
         }
         await projects.refresh();
         await conversations.refresh();
@@ -1102,12 +1504,16 @@
           "Error running teardown script",
         );
       } else {
-        rpc.showInfoMessage(
-          formatError(error, {
-            prefix: "Failed to create worktree",
-          }),
-          InfoMessageType.error,
-        );
+        if (
+          firstConversationId &&
+          activeConversationId === firstConversationId &&
+          currentView === "chat" &&
+          !federation?.activeRemote
+        ) {
+          creation.dismissed = false;
+          onWorkspaceCreation?.(creation);
+        }
+        throw error;
       }
     } finally {
       if (pendingPath) {
@@ -1160,62 +1566,6 @@
     return expandedSessionGroups.has(workspacePath);
   }
 
-  function descendantsFor(session: ACPConversationSummary): readonly ACPConversationSummary[] {
-    return conversationTree.descendantsOf(session.id);
-  }
-
-  function visibleSubAgents(session: ACPConversationSummary): ACPConversationSummary[] {
-    return conversationTree
-      .descendantsOf(session.id)
-      .filter((child) => !exitingConversationIds.has(child.id));
-  }
-
-  // The open conversation, when it is a nested sub-agent: its top ancestor is
-  // shown expanded for this session (never persisted) so the selected row is
-  // visible. An explicit collapse sticks until the selection changes.
-  let activeNestedParentId = $derived.by(() => {
-    if (!activeConversationId || !conversationTree.isNested(activeConversationId)) return null;
-    const parentId = conversationTree.topAncestorOf(activeConversationId)?.id ?? null;
-    if (
-      parentId &&
-      sessionCollapsedParent?.conversationId === activeConversationId &&
-      sessionCollapsedParent.parentId === parentId
-    ) {
-      return null;
-    }
-    return parentId;
-  });
-  let sessionCollapsedParent = $state<{ conversationId: string; parentId: string } | null>(null);
-
-  function isSubAgentsExpanded(session: ACPConversationSummary): boolean {
-    return expandedSubAgentParents.has(session.id) || activeNestedParentId === session.id;
-  }
-
-  function toggleSubAgents(session: ACPConversationSummary) {
-    const wasExpanded = isSubAgentsExpanded(session);
-    if (wasExpanded && activeNestedParentId === session.id && activeConversationId) {
-      sessionCollapsedParent = { conversationId: activeConversationId, parentId: session.id };
-    } else if (!wasExpanded) {
-      sessionCollapsedParent = null;
-    }
-    const updated = new Set(expandedSubAgentParents);
-    if (wasExpanded) updated.delete(session.id);
-    else updated.add(session.id);
-    // Forget parents that no longer exist so the stored list cannot grow forever.
-    const known = new Set(navSessions.map((candidate) => candidate.id));
-    for (const id of updated) if (!known.has(id)) updated.delete(id);
-    expandedSubAgentParents = updated;
-    try {
-      globalThis.localStorage?.setItem(
-        DESKTOP_SUB_AGENTS_EXPANDED_STORAGE_KEY,
-        JSON.stringify([...updated]),
-      );
-    } catch {
-      // Persistence is best-effort.
-    }
-  }
-
-  // A sub-agent living in a different worktree/project than its parent says where.
   function toggleChatsSectionCollapsed() {
     chatsSectionCollapsed = !chatsSectionCollapsed;
   }
@@ -1265,12 +1615,24 @@
     // `previous` is the pre-drop order; it doubles as the revert target and as
     // the source for reconciling any background changes that arrived mid-drag.
     const previous = rootProjectsFromNav();
-    const next = moveItem(rootProjects, from, to);
+    const rows = moveItem(projectRows, from, to);
+    const next = rows.flatMap(({ roots }) => roots);
+    const previousSlots = remoteSlots;
+    remoteSlots = new Map(
+      rows.flatMap(({ remoteRoot, key }, index) => (remoteRoot ? [[key, index] as const] : [])),
+    );
     rootProjects = next;
     try {
-      await projects.reorderProjects(next.map((project) => project.path));
+      if (next.some((project, index) => project.path !== previous[index]?.path))
+        await projects.reorderProjects(next.map((project) => project.path));
+      try {
+        localStorage.setItem(remoteOrderKey, JSON.stringify([...remoteSlots]));
+      } catch {
+        // The order remains available in this window.
+      }
     } catch (error) {
       rootProjects = previous;
+      remoteSlots = previousSlots;
       rpc.showInfoMessage(
         formatError(error, {
           prefix: "Failed to reorder projects",
@@ -1280,27 +1642,72 @@
     }
   }
 
-  async function handleReorderWorktrees(parentPath: string, from: number, to: number) {
-    const next = moveItem(worktreesFor(parentPath), from, to);
+  function workspaceLabel(project: ACPNavProject, remote?: HostedWorkspace) {
+    const status = remote
+      ? federation?.model.statusFor(remote.host.id, project.path)
+      : github.worktreeStatusFor(project.path);
+    return (
+      sidebar.branchChange(project.path, remote?.host.id)?.name ?? workspaceTitle(project, status)
+    );
+  }
+
+  function workspacesFor(
+    project: ACPNavProject | undefined,
+    remotes: HostedWorkspace[],
+    remoteRoot?: HostedWorkspace,
+  ): SidebarWorkspace[] {
+    return orderedWorkspaces(
+      project && !remoteRoot ? [project, ...worktreesFor(project.path)] : [],
+      remotes,
+      workspaceSlots,
+    );
+  }
+
+  function workspacePreviewTitle({ project, remote }: SidebarWorkspace) {
+    return workspaceHeading(workspaceLabel(project, remote), remote?.host.name);
+  }
+
+  async function handleReorderWorktrees(rows: SidebarWorkspace[], from: number, to: number) {
+    const moved = moveItem(rows, from, to);
+    const previousSlots = workspaceSlots;
+    const slots = new Map(previousSlots);
+    moved.forEach((row, index) => {
+      if (row.remote || !row.project.isWorktree) slots.set(row.key, index);
+    });
+    workspaceSlots = slots;
+    const next = moved.flatMap(({ project, remote }) =>
+      !remote && project.isWorktree ? [project] : [],
+    );
+    const parentPath = next[0]?.parentPath;
+    const previousWorktrees = parentPath ? worktreesFor(parentPath) : [];
+    const changed = next.some((row, index) => row.path !== previousWorktrees[index]?.path);
     const previous = navProjects;
     // Optimistically apply the new order by stamping display_order; worktreesFor
     // re-sorts by it. The server notification reconciles the canonical state.
     const orderByPath = new Map(next.map((worktree, index) => [worktree.path, index]));
-    navProjects = navProjects.map((project) =>
-      orderByPath.has(project.path)
-        ? { ...project, displayOrder: orderByPath.get(project.path) ?? project.displayOrder }
-        : project,
-    );
-    try {
-      await projects.reorderWorktrees(
-        parentPath,
-        next.map((worktree) => worktree.path),
+    if (changed)
+      navProjects = navProjects.map((project) =>
+        orderByPath.has(project.path)
+          ? { ...project, displayOrder: orderByPath.get(project.path) ?? project.displayOrder }
+          : project,
       );
+    try {
+      if (changed && parentPath)
+        await projects.reorderWorktrees(
+          parentPath,
+          next.map((worktree) => worktree.path),
+        );
+      try {
+        localStorage.setItem(workspaceOrderKey, JSON.stringify([...slots]));
+      } catch {
+        // The order remains available in this window.
+      }
     } catch (error) {
+      workspaceSlots = previousSlots;
       navProjects = previous;
       rpc.showInfoMessage(
         formatError(error, {
-          prefix: "Failed to reorder worktrees",
+          prefix: "Failed to reorder workspaces",
         }),
         InfoMessageType.error,
       );
@@ -1332,7 +1739,7 @@
     conversationId: string,
     sessionToCancel: ACPSession | null = null,
     selectionRollback?: SelectionRollback,
-  ): Promise<boolean> {
+  ): Promise<Set<string> | undefined> {
     conversationArchiveCountdown.cancel(conversationId);
     sidebarToasts.dismiss(conversationArchiveToastId(conversationId));
     setConversationExiting(conversationId, true);
@@ -1340,8 +1747,9 @@
       if (sessionToCancel) {
         await sessionToCancel.cancel();
       }
-      await conversations.archiveSession(workspacePath, sessionId, agentServer, conversationId);
-      return true;
+      return new Set(
+        await conversations.archiveSession(workspacePath, sessionId, agentServer, conversationId),
+      );
     } catch (error) {
       rpc.showInfoMessage(
         formatError(error, {
@@ -1350,7 +1758,7 @@
         InfoMessageType.error,
       );
       await restoreSelectionIfUnchanged(selectionRollback);
-      return false;
+      return undefined;
     } finally {
       conversationSelectionRollbacks.delete(conversationId);
       setConversationExiting(conversationId, false);
@@ -1371,10 +1779,7 @@
   const cascadedArchives = new Map<string, ACPConversationSummary[]>();
 
   function beginCascade(session: ACPConversationSummary): ACPConversationSummary[] {
-    // Parent links over every current conversation, not the rendered tree:
-    // search, collapsed containers and flattened grandchildren must not hide any.
-    // Only descendants that render as its sub-agents (same project, worktree or
-    // Chats group) go with it; one working in another worktree stays.
+    // Archive linked conversations in the same workspace even when search hides them.
     const descendants = collectSubAgentDescendants(
       navSessions.filter((item) => !exitingConversationIds.has(item.id)),
       session.id,
@@ -1430,7 +1835,13 @@
         (child) => !known.has(child.id) && !exitingConversationIds.has(child.id),
       );
       for (const child of spawned) setConversationExiting(child.id, true);
-      await archiveCascadedDescendants([...cascaded, ...spawned]);
+      const remaining = [...cascaded, ...spawned].filter((child) => {
+        if (!archived.has(child.id)) return true;
+        setConversationExiting(child.id, false);
+        switchToFreshDraftIfSelected(child);
+        return false;
+      });
+      await archiveCascadedDescendants(remaining);
     } else {
       for (const child of cascaded) setConversationExiting(child.id, false);
     }
@@ -1453,7 +1864,7 @@
     sidebarToasts.addProgressToast(
       conversationArchiveToastId(session.id),
       cascaded.length > 0
-        ? `Archiving conversation and ${cascaded.length} sub-agent${cascaded.length === 1 ? "" : "s"}...`
+        ? `Archiving ${cascaded.length + 1} conversations...`
         : "Archiving conversation...",
       { kind: "countdown", durationMs: UNDO_COUNTDOWN_SECONDS * 1000 },
       { label: "Cancel", onClick: () => undoArchiveSession(session.id) },
@@ -1529,18 +1940,28 @@
     }
   }
 
-  /**
-   * Converts sidebar menu items into system-menu items and a
-   * callback map keyed by id.  Disabled items produce `enabled: false`.
-   */
-  function actionsToSystemMenu(actions: ContextMenuItem[]): {
-    items: DesktopSystemContextMenuItem[];
-    callbacks: Map<string, () => void | Promise<void>>;
-  } {
+  type SidebarMenuItem =
+    | ContextMenuItem
+    | {
+        kind: "submenu";
+        name: string;
+        disabled: boolean;
+        items: ContextMenuItem[];
+      };
+
+  function actionsToSystemMenu(actions: SidebarMenuItem[]) {
     const callbacks = new Map<string, () => void | Promise<void>>();
-    const items = actions.map((action, i): DesktopSystemContextMenuItem => {
+    function convert(action: SidebarMenuItem): DesktopSystemContextMenuItem {
       if (action.kind === "separator") return { kind: "separator" };
-      const id = String(i);
+      if (action.kind === "submenu") {
+        return {
+          kind: "submenu",
+          label: action.name,
+          enabled: !action.disabled,
+          items: action.items.map(convert),
+        };
+      }
+      const id = String(callbacks.size);
       callbacks.set(id, action.callback);
       return {
         kind: "action",
@@ -1549,8 +1970,8 @@
         enabled: !action.disabled,
         accelerator: action.accelerator,
       };
-    });
-    return { items, callbacks };
+    }
+    return { items: actions.map(convert), callbacks };
   }
 
   function nativeMenuAccelerator(commandId: CommandId): string | undefined {
@@ -1560,7 +1981,9 @@
     return chord ? chordToNativeAccelerator(chord) : undefined;
   }
 
-  function openContextMenu(event: MouseEvent, actions: ContextMenuItem[]) {
+  let menuRequest = 0;
+  function openContextMenu(event: MouseEvent, actions: SidebarMenuItem[]) {
+    menuRequest++;
     event.preventDefault();
     event.stopPropagation();
     window.getSelection()?.removeAllRanges();
@@ -1572,9 +1995,152 @@
     });
   }
 
-  function projectMenuActions(project: ACPNavProject): ContextMenuItem[] {
+  function projectLinkActions(group?: FederatedProject): ContextMenuAction[] {
+    if (!group || !federation) return [];
+    const { model } = federation;
+    const { eligibleSources, groupLinks } = projectLinkOptions(
+      group,
+      model.projects,
+      model.projectLinks,
+    );
+    if (!eligibleSources.length && !groupLinks.length) return [];
+    return [
+      {
+        name: sidebarOpensViewLabel("Manage Clone Links"),
+        icon: "link",
+        callback: () => {
+          linkGroupKey = group.key;
+        },
+      },
+    ];
+  }
+
+  function openProjectLinkMenu(group: FederatedProject, event: MouseEvent) {
+    const actions = projectLinkActions(group);
+    if (actions.length) openContextMenu(event, actions);
+  }
+
+  function chooseRemote(workspace: HostedWorkspace) {
+    setRemoteCollapsed(workspace, false);
+    return federation?.chooseWorkspace(workspace);
+  }
+
+  async function addWorktreeOnHost(
+    project: ACPNavProject,
+    hostId: string,
+    remote?: HostedWorkspace,
+  ) {
+    const sourceId = remote?.host.id ?? LOCAL_WORKSPACE_HOST;
+    const target = federation;
+    const local = hostId === LOCAL_WORKSPACE_HOST;
+    const catalog = target?.model.catalogs.find((c) => c.host.id === hostId);
+    const group = target?.projects.find((group) =>
+      group.workspaces.some((w) => w.host.id === sourceId && w.project.path === project.path),
+    );
+    const destination =
+      sourceId === hostId
+        ? remote
+        : group?.workspaces.find((w) => w.host.id === hostId && !w.project.isWorktree);
+    const source = group?.workspaces.find(
+      (w) => w.host.id === sourceId && w.project.path === project.path,
+    );
+    // A first push belongs to the ordinary editable draft, including its pickers.
+    if (!local && !destination && source && target && catalog?.online) {
+      await target.chooseWorkspace(source, hostId);
+      return;
+    }
+    const creation = new WorkspaceCreation(
+      projectDisplayName(project),
+      local ? (target?.model.catalogs.length ? "This Mac" : undefined) : catalog?.host.name,
+    );
+    onWorkspaceCreation?.(creation);
+    try {
+      if (!local && !catalog?.online) throw new Error("The selected host is offline.");
+      const checkout = destination?.project ?? project;
+      const transferring = sourceId !== hostId && !destination;
+      creation.prepare(
+        checkout.path,
+        !transferring && !!checkout.setupScript?.trim(),
+        transferring ? "pull" : undefined,
+      );
+      if (remote) setRemoteCollapsed(remote, false);
+      if (
+        destination &&
+        (!destination.host.online ||
+          destination.project.busy ||
+          destination.project.deleteRequested)
+      )
+        throw new Error("The selected checkout is unavailable.");
+      if (local && (sourceId === hostId || destination)) {
+        await handleAddWorktree(destination?.project ?? project, creation);
+        return;
+      }
+      if (!target) throw new Error("The selected host is unavailable.");
+      if (destination) {
+        if (!remote) await expandCollapsedWorkspace(project.path);
+        if (creation.dismissed) return;
+        if (!target.createWorktree) throw new Error("Could not create the workspace.");
+        setRemoteCollapsed(destination, false);
+        await target.createWorktree(hostId, destination.project.path, creation);
+        return;
+      }
+
+      // Only a pull into this Mac still needs a temporary creation tab.
+      if (
+        !local ||
+        !source?.host.online ||
+        source.project.isWorktree ||
+        source.project.busy ||
+        source.project.deleteRequested
+      )
+        throw new Error("The main checkout is unavailable.");
+      const { model } = target;
+      const path = checkoutPath({ hostId, workspace: source });
+      const { workspacePath, workspaceId, acknowledge } = await model.api.transfer(
+        {
+          sourceHostId: sourceId,
+          sourcePath: source.project.path,
+          sourceWorkspaceId: source.project.workspaceId,
+          destinationHostId: hostId,
+          checkoutPath: path,
+          requestId: creation.id,
+        },
+        creation.report,
+      );
+      if (!workspacePath?.trim()) throw new Error("The import returned no workspace path.");
+      creation.report({
+        stage: creation.progress.stage === "setup" ? "setup" : "create",
+        output: "\nRefreshing projects…\n",
+      });
+      await projects.refresh();
+      if (
+        !workspaceId ||
+        !projects.projects?.some(
+          (item) =>
+            item.path === workspacePath &&
+            item.workspaceId === workspaceId &&
+            !item.busy &&
+            !item.deleteRequested,
+        )
+      ) {
+        throw new Error("Could not open the imported workspace.");
+      }
+      if (!creation.dismissed) {
+        const id = await handleNewSession(workspacePath);
+        if (id) projects.draftWorkspaceProgress.set(id, creation.completedProgress(workspacePath));
+      }
+      acknowledge?.();
+    } catch (error) {
+      creation.error = formatError(error, { prefix: "Failed to create workspace" });
+    } finally {
+      if (!creation.error) creation.dismissed = true;
+    }
+  }
+
+  function projectMenuActions(project: ACPNavProject, remote?: HostedWorkspace): ContextMenuItem[] {
+    const offline = !!remote && !remote.host.online;
     const openActions: ContextMenuAction[] = [];
-    if (canOpenWorkspace) {
+    if (!remote && canOpenWorkspace) {
       openActions.push({
         name: "Open Project",
         icon: "export",
@@ -1583,7 +2149,7 @@
       });
     }
 
-    if (canAddFolderToWorkspace) {
+    if (!remote && canAddFolderToWorkspace) {
       openActions.push({
         name: "Add Project to Workspace",
         icon: "files",
@@ -1591,7 +2157,7 @@
       });
     }
 
-    if (github.supportedFor(project.path)) {
+    if (!remote && github.supportedFor(project.path)) {
       openActions.push({
         name: "View GitHub Repository",
         icon: "github",
@@ -1599,22 +2165,28 @@
       });
     }
 
+    const group = remote
+      ? federation?.projects.find((group) => group.workspaces.some((w) => w.key === remote.key))
+      : projectRows.find(({ roots }) => roots.some((root) => root.path === project.path))?.group;
     return [
       {
         name: "New Conversation",
         icon: "new",
         accelerator: nativeMenuAccelerator("newConversation"),
-        disabled: sidebar.isLoading,
+        disabled: remote ? offline : sidebar.isLoading,
         callback: async () => {
-          await handleNewSession(project.path);
+          if (remote) chooseRemote(remote);
+          else await handleNewSession(project.path);
         },
       },
       {
-        name: "New Worktree",
+        name: "New Workspace",
         icon: "git-branch",
         accelerator: nativeMenuAccelerator("newWorktree"),
-        disabled: github.isRepoFor(project.path) === false,
-        callback: () => handleAddWorktree(project),
+        disabled: remote
+          ? offline || !federation?.createWorktree
+          : github.isRepoFor(project.path) === false,
+        callback: () => addWorktreeOnHost(project, remote?.host.id ?? LOCAL_WORKSPACE_HOST, remote),
       },
       { kind: "separator" },
       ...openActions,
@@ -1633,30 +2205,47 @@
       {
         name: sidebarInlineRenameLabel("Project"),
         icon: "pencil",
+        disabled: offline,
         callback: () => {
-          sidebar.beginRename({ kind: "project", path: project.path }, (name) =>
-            handleRenameProject(project.path, name),
+          sidebar.beginRename(
+            { kind: "project", path: project.path, hostId: remote?.host.id },
+            (name) =>
+              remote
+                ? mutateRemote(remote.host, (core) =>
+                    core.acpProjectRepo.renameProject(project.path, name),
+                  )
+                : handleRenameProject(project.path, name),
           );
         },
       },
+      ...projectLinkActions(group),
       {
         name: sidebarOpensViewLabel("Project Settings"),
         icon: "gear",
-        callback: () => handleProjectSettings(project.path),
+        disabled: remote ? offline || !federation?.showProjectSettings : false,
+        callback: () =>
+          remote
+            ? federation?.showProjectSettings?.(remote.host.id, project.path)
+            : handleProjectSettings(project.path),
       },
       { kind: "separator" },
       {
         name: sidebarOpensViewLabel("Delete Project"),
         icon: "trash",
+        disabled: offline,
         callback: () => {
-          removeProjectTarget = { path: project.path, name: projectDisplayName(project) };
+          removeProjectTarget = { remote, path: project.path, name: projectDisplayName(project) };
         },
       },
     ];
   }
 
-  function openProjectContextMenu(project: ACPNavProject, event: MouseEvent) {
-    openContextMenu(event, projectMenuActions(project));
+  function openProjectContextMenu(
+    project: ACPNavProject,
+    event: MouseEvent,
+    remote?: HostedWorkspace,
+  ) {
+    openContextMenu(event, projectMenuActions(project, remote));
   }
 
   function canDeleteWorktree(worktree: ACPNavProject): boolean {
@@ -1668,8 +2257,8 @@
     );
   }
 
-  function requestDeleteWorktree(worktree: ACPNavProject) {
-    deleteWorktreeTarget = { path: worktree.path, name: projectDisplayName(worktree) };
+  function requestDeleteWorktree(worktree: ACPNavProject, remote?: HostedWorkspace) {
+    deleteWorktreeTarget = { path: worktree.path, name: workspaceLabel(worktree, remote), remote };
   }
 
   function archivableSession(conversationId: string): ACPConversationSummary | undefined {
@@ -1677,11 +2266,52 @@
     return navSessions.find((candidate) => candidate.id === conversationId);
   }
 
-  // The chat composer's /archive and /delete-worktree run these same flows.
+  // The chat composer's /archive and /delete-workspace run these same flows.
   // The progress toasts (including the archive's undo) live in the sidebar, so
   // it opens first if it was collapsed.
-  onMount(() =>
-    registerConversationActions({
+  $effect(() => {
+    // The composer defers dispatch until after clearing its draft. Capture the
+    // host here so switching tabs cannot redirect the deferred command.
+    const active = federation?.activeRemote;
+    if (active) {
+      const item = remoteItems.find(
+        ({ remote, session }) =>
+          remote.host.id === active.hostId &&
+          session.id === active.conversationId &&
+          remote.host.online,
+      );
+      const workspace =
+        item && isWorktreeConversation(item.session)
+          ? federation?.projects
+              .flatMap((group) => group.workspaces)
+              .find(
+                (w) =>
+                  w.host.id === active.hostId &&
+                  w.project.isWorktree &&
+                  w.project.path === item.session.cwd &&
+                  canDeleteWorktree(w.project),
+              )
+          : undefined;
+      return registerConversationActions({
+        canArchive: (id) => item?.session.id === id,
+        archiveConversation: (id) => {
+          if (!item || item.session.id !== id) return false;
+          if (collapsed) onCollapsedChange(false);
+          archiveRemote(item.remote.host, item.session);
+          return true;
+        },
+        worktreeFor: (id) =>
+          workspace && active.conversationId === id
+            ? { path: workspace.project.path, name: workspaceLabel(workspace.project, workspace) }
+            : null,
+        deleteWorktree: (path) => {
+          if (workspace?.project.path !== path || exitingRemoteWorktrees.has(workspace.key)) return;
+          if (collapsed) onCollapsedChange(false);
+          requestDeleteWorktree(workspace.project, workspace);
+        },
+      });
+    }
+    return registerConversationActions({
       canArchive: (conversationId) => archivableSession(conversationId) !== undefined,
       archiveConversation: (conversationId) => {
         const session = archivableSession(conversationId);
@@ -1699,7 +2329,7 @@
         );
         if (!worktree || exitingWorktreePaths.has(worktree.path)) return null;
         if (!canDeleteWorktree(worktree)) return null;
-        return { path: worktree.path, name: projectDisplayName(worktree) };
+        return { path: worktree.path, name: workspaceLabel(worktree) };
       },
       deleteWorktree: (path) => {
         const worktree = navProjects.find((project) => project.isWorktree && project.path === path);
@@ -1707,39 +2337,194 @@
         if (collapsed) onCollapsedChange(false);
         requestDeleteWorktree(worktree);
       },
-    }),
-  );
+    });
+  });
 
-  function openWorktreeContextMenu(worktree: ACPNavProject, event: MouseEvent) {
-    const blocked =
-      worktree.deleteRequested === true ||
-      (worktree.busy !== undefined && worktreeBlocksUI(worktree.busy));
-    const canDelete = canDeleteWorktree(worktree);
-    const actions: ContextMenuItem[] = [
+  async function runRemoteAction(action: () => Promise<void>) {
+    try {
+      await action();
+    } catch (error) {
+      rpc.showInfoMessage(
+        formatError(error, { prefix: "Workspace action failed" }),
+        InfoMessageType.error,
+      );
+    }
+  }
+
+  // Keep the confirmed name until the status poll catches up, including on
+  // remote hosts where the catalog and Git status arrive separately.
+  $effect(() => {
+    for (const [key, change] of sidebar.branchChanges) {
+      if (!("confirmedAgainst" in change)) continue;
+      const status = change.hostId
+        ? federation?.model.statusFor(change.hostId, change.path)
+        : github.worktreeStatusFor(change.path);
+      if (status && status !== change.confirmedAgainst) sidebar.branchChanges.delete(key);
+    }
+  });
+
+  async function changeBranch(
+    path: string,
+    name: string | undefined,
+    remote: HostedWorkspace | undefined,
+    change: (host: HostScope) => Promise<void | { branch: string }>,
+  ) {
+    const hostId = remote?.host.id;
+    const key = JSON.stringify([hostId, path]);
+    const pending = name ? { path, hostId, name } : undefined;
+    if (pending) sidebar.branchChanges.set(key, pending);
+
+    function rollback() {
+      if (pending && sidebar.branchChanges.get(key) === pending) sidebar.branchChanges.delete(key);
+    }
+
+    async function apply(host: HostScope) {
+      try {
+        const result = await change(host);
+        const branch = result?.branch ?? name;
+        if (branch) {
+          const confirmedAgainst = hostId
+            ? federation?.model.statusFor(hostId, path)
+            : github.worktreeStatusFor(path);
+          sidebar.branchChanges.set(key, { path, hostId, name: branch, confirmedAgainst });
+        }
+        desktopHostEvents(host).dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
+      } catch (error) {
+        rollback();
+        throw error;
+      }
+    }
+    if (remote) {
+      // The connection can fail before apply is called.
+      return mutateRemote(remote.host, (core) => apply(core.host)).finally(rollback);
+    }
+    try {
+      await apply(localHost);
+    } catch (error) {
+      rpc.showInfoMessage(
+        formatError(error, { prefix: "Failed to change branch" }),
+        InfoMessageType.error,
+      );
+    } finally {
+      await github.refresh(undefined, { force: true });
+    }
+  }
+
+  function beginBranchRename(path: string, branch: string, remote?: HostedWorkspace) {
+    sidebar.closeConversationPreview();
+    sidebar.beginRename({ kind: "branch", path, branch, hostId: remote?.host.id }, (newBranch) =>
+      changeBranch(path, newBranch, remote, (host) =>
+        host.api.camberGitRenameBranch({ path, branch, newBranch }),
+      ),
+    );
+  }
+
+  async function branchMenuItems(
+    path: string,
+    remote?: HostedWorkspace,
+  ): Promise<ContextMenuItem[]> {
+    const items: ContextMenuItem[] = [];
+    const prefix = (
+      await localHost.api.camberAcpNavGetWorktreeBranchPrefix().catch(() => undefined)
+    )?.prefix;
+    let suggestedBranch: string | undefined;
+    try {
+      const result = remote
+        ? await federation?.model.withHost(remote.host.id, (core) =>
+            core.host.api.camberGitBranches({ path, createPrefix: prefix }),
+          )
+        : await localHost.api.camberGitBranches({ path, createPrefix: prefix });
+      suggestedBranch = result?.suggestedBranch;
+      for (const { name, inUse } of result?.branches ?? []) {
+        items.push({
+          name: inUse ? `${name} (checked out in another workspace)` : name,
+          icon: "git-branch",
+          disabled: inUse,
+          callback: () =>
+            changeBranch(path, name, remote, (host) =>
+              host.api.camberGitSwitchBranch({ path, branch: name }),
+            ),
+        });
+      }
+    } catch (error) {
+      console.debug("Unable to list workspace branches", error);
+      items.push({
+        name: "Unable to load branches",
+        icon: "git-branch",
+        disabled: true,
+        callback: () => {},
+      });
+    }
+    if (items.length) items.push({ kind: "separator" });
+    items.push({
+      name: "New Branch…",
+      icon: "new",
+      callback: () =>
+        changeBranch(path, suggestedBranch, remote, async (host) => {
+          if (suggestedBranch)
+            return host.api.camberGitSwitchBranch({ path, createBranch: suggestedBranch });
+          // Older helpers generate the name during checkout.
+          const createPrefix =
+            prefix ?? (await localHost.api.camberAcpNavGetWorktreeBranchPrefix()).prefix;
+          return host.api.camberGitSwitchBranch({ path, createPrefix });
+        }),
+    });
+    return items;
+  }
+
+  async function openWorktreeContextMenu(
+    worktree: ACPNavProject,
+    event: MouseEvent,
+    remote?: HostedWorkspace,
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    const request = ++menuRequest;
+    const model = federation?.model;
+    const offline = !!remote && !remote.host.online;
+    const status = remote
+      ? model?.statusFor(remote.host.id, worktree.path)
+      : github.worktreeStatusFor(worktree.path);
+    const change = sidebar.branchChange(worktree.path, remote?.host.id);
+    const pending = change && !("confirmedAgainst" in change);
+    const currentBranch = change?.name ?? status?.branch ?? worktree.branch;
+    const blocked = offline || workspaceBlocked(worktree);
+    const canDelete = !offline && worktree.isWorktree && canDeleteWorktree(worktree);
+    const canSwitch = !pending && !blocked && !worktree.busy && status?.isRepo !== false;
+    const branches = canSwitch ? await branchMenuItems(worktree.path, remote) : [];
+    if (request !== menuRequest) return;
+    const actions: SidebarMenuItem[] = [
       {
         name: "New Conversation",
         icon: "new",
         accelerator: nativeMenuAccelerator("newConversation"),
         disabled: sidebar.isLoading || blocked,
         callback: async () => {
-          await handleNewSession(worktree.path);
+          if (remote) chooseRemote(remote);
+          else await handleNewSession(worktree.path);
         },
       },
     ];
 
-    if (github.supportedFor(worktree.path)) {
+    if (!change && status?.supported) {
       actions.push({
-        name: githubPRActionLabel(github.statusFor(worktree.path)),
+        name: githubPRActionLabel(status.status),
         icon: "git-branch",
         disabled: blocked,
-        callback: () => handleOpenGithubPullRequest(worktree.path),
+        callback: () => {
+          if (!remote) return handleOpenGithubPullRequest(worktree.path);
+          return runRemoteAction(async () => {
+            const result = await model?.api.prUrl?.(remote.host.id, worktree.path);
+            if (result?.url && /^https?:\/\//i.test(result.url)) rpc.openExternalURL(result.url);
+          });
+        },
       });
     }
 
     actions.push(
       { kind: "separator" },
       {
-        name: "Copy Worktree Path",
+        name: "Copy Workspace Path",
         icon: "copy",
         // The directory does not exist yet while the worktree is being created.
         disabled: worktree.busy === "creating",
@@ -1750,7 +2535,17 @@
         icon: "copy",
         disabled: blocked,
         callback: async () => {
-          let branch = github.branchFor(worktree.path);
+          if (remote) {
+            return runRemoteAction(async () => {
+              const branch =
+                currentBranch ||
+                (
+                  await model?.api.worktreeStatuses?.(remote.host.id, [worktree.path])
+                )?.statuses.find((item) => item.path === worktree.path)?.branch;
+              if (branch) rpc.writeToClipboard(branch);
+            });
+          }
+          let branch = currentBranch || github.branchFor(worktree.path);
           if (!branch) {
             await github.refresh(undefined, { force: true });
             branch = github.branchFor(worktree.path);
@@ -1760,27 +2555,21 @@
       },
       { kind: "separator" },
       {
-        name: sidebarInlineRenameLabel("Worktree"),
+        name: sidebarInlineRenameLabel("Branch"),
         icon: "pencil",
-        // Stays available while the worktree is still being created; the
-        // repository applies the name once the server row exists.
-        disabled:
-          worktree.deleteRequested === true ||
-          worktree.busy === "tearing_down" ||
-          worktree.busy === "deleting",
+        disabled: !!pending || blocked || !!worktree.busy || !currentBranch,
         callback: () => {
-          sidebar.beginRename({ kind: "worktree", path: worktree.path }, (name) =>
-            handleRenameProject(worktree.path, name),
-          );
+          if (currentBranch) beginBranchRename(worktree.path, currentBranch, remote);
         },
       },
+      { kind: "submenu", name: "Switch Branch", disabled: !canSwitch, items: branches },
       { kind: "separator" },
       {
-        name: sidebarOpensViewLabel("Delete Worktree"),
+        name: sidebarOpensViewLabel("Delete Workspace"),
         icon: "trash",
         disabled: !canDelete,
         callback: () => {
-          requestDeleteWorktree(worktree);
+          requestDeleteWorktree(worktree, remote);
         },
       },
     );
@@ -1788,27 +2577,111 @@
     openContextMenu(event, actions);
   }
 
-  function openSessionContextMenu(session: ACPConversationSummary, event: MouseEvent) {
-    const canDelete = !session.sessionId || sidebar.canDeleteSession(session);
+  type RemoteMutation = Parameters<FederatedWorkspaces["withHost"]>[1];
+
+  function mutateRemote(host: WorkspaceHost, change: RemoteMutation) {
+    const model = federation?.model;
+    return runRemoteAction(async () => {
+      if (!model || host.id === LOCAL_WORKSPACE_HOST) throw new Error("Remote host unavailable.");
+      await model.withHost(host.id, async (core) => {
+        if (core.host.hostId !== host.id) throw new Error("Remote host mismatch.");
+        try {
+          await change(core);
+        } finally {
+          await model.refreshCatalog(host.id, { force: true });
+        }
+      });
+    });
+  }
+
+  function leaveRemoteIfSelected(host: WorkspaceHost, ids: string[]) {
+    const active = federation?.activeRemote;
+    if (active?.hostId === host.id && ids.includes(active.conversationId)) onShowChat();
+  }
+
+  function archiveRemote(
+    host: WorkspaceHost,
+    session: ACPConversationSummary,
+    event?: MouseEvent,
+    immediate = false,
+  ) {
+    event?.preventDefault();
+    event?.stopPropagation();
+    const key = remoteConversationKey(host.id, session.id);
+    if (!host.online || exitingRemote.has(key)) return;
+    const visible = remoteItems
+      .filter((item) => item.remote.host.id === host.id)
+      .map((item) => item.session);
+    const children = collectSubAgentDescendants(visible, session.id);
+    const keys = [key, ...children.map((child) => remoteConversationKey(host.id, child.id))];
+    for (const id of keys) exitingRemote.add(id);
+    const toastId = conversationArchiveToastId(key);
+    function cancel() {
+      conversationArchiveCountdown.cancel(key);
+      sidebarToasts.dismiss(toastId);
+      for (const id of keys) exitingRemote.delete(id);
+    }
+    function archive() {
+      sidebarToasts.dismiss(toastId);
+      void mutateRemote(host, async (core) => {
+        const ids = await core.acpConversationRepo.archiveSession(
+          session.workspacePath || session.cwd,
+          session.sessionId,
+          session.agentServer,
+          session.id,
+        );
+        leaveRemoteIfSelected(host, ids);
+      }).finally(cancel);
+    }
+    if (immediate) return archive();
+    sidebarToasts.addProgressToast(
+      toastId,
+      children.length
+        ? `Archiving ${children.length + 1} conversations...`
+        : "Archiving conversation...",
+      { kind: "countdown", durationMs: UNDO_COUNTDOWN_SECONDS * 1000 },
+      { label: "Cancel", onClick: cancel },
+    );
+    conversationArchiveCountdown.start(key, archive);
+  }
+
+  function openSessionContextMenu(
+    session: ACPConversationSummary,
+    event: MouseEvent,
+    host?: WorkspaceHost,
+  ) {
+    const canDelete = host ? host.online : !session.sessionId || sidebar.canDeleteSession(session);
     openContextMenu(event, [
       {
         name: sidebarInlineRenameLabel("Conversation"),
         icon: "pencil",
+        disabled: host && !host.online,
         callback: () => {
-          sidebar.beginRename({ kind: "conversation", id: session.id }, async (name) => {
-            await conversations.renameConversation(session.id, name);
-          });
+          sidebar.beginRename(
+            { kind: "conversation", id: session.id, hostId: host?.id },
+            async (name) => {
+              if (host)
+                return mutateRemote(host, async (core) => {
+                  await core.acpConversationRepo.renameConversation(session.id, name);
+                });
+              await conversations.renameConversation(session.id, name);
+            },
+          );
         },
       },
-      acpLogCaptureMenuAction(
-        acpConnectionPool?.debug?.capture,
-        {
-          agentServer: getSessionAgentServer(session),
-          conversationId: session.id,
-          sessionId: session.sessionId,
-        },
-        (target) => (acpLogCaptureTarget = target),
-      ),
+      ...(host
+        ? []
+        : [
+            acpLogCaptureMenuAction(
+              acpConnectionPool?.debug?.capture,
+              {
+                agentServer: getSessionAgentServer(session),
+                conversationId: session.id,
+                sessionId: session.sessionId,
+              },
+              (target) => (acpLogCaptureTarget = target),
+            ),
+          ]),
       { kind: "separator" },
       {
         name: "Copy Session ID",
@@ -1822,7 +2695,9 @@
       {
         name: "Archive Conversation",
         icon: "archive",
-        callback: () => handleArchiveSession(session, event),
+        disabled: host && !host.online,
+        callback: () =>
+          host ? archiveRemote(host, session, event) : handleArchiveSession(session, event),
       },
       {
         name: sidebarOpensViewLabel("Delete Conversation"),
@@ -1830,6 +2705,7 @@
         disabled: !canDelete,
         callback: () => {
           deleteConversationTarget = {
+            host,
             session,
             name: session.title || "Untitled Conversation",
           };
@@ -1899,6 +2775,74 @@
   }
 </script>
 
+{#snippet remoteRow(workspace: HostedWorkspace)}
+  {#if federation}
+    {@const { project, host } = workspace}
+    <div role="group" aria-label={`${host.name} · ${project.path}`}>
+      <WorkspaceRow
+        worktree={project}
+        {host}
+        model={federation.model}
+        active={workspace.key === activeWorkspaceKey}
+        shortcutHint={sidebarShortcutHint(workspace.key)}
+        onOpenWorkspace={() => openRemoteWorkspace(workspace)}
+        onNewConversation={() => chooseRemote(workspace)}
+        oncontextmenu={(event) => openWorktreeContextMenu(project, event, workspace)}
+        onRemoveWorktree={() => handleRemoveWorktree(project.path, workspace)}
+        conversations={remoteConversationProps(remoteWorkspaceGroups.get(workspace.key)!)}
+      />
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet checkout(
+  project: ACPNavProject,
+  nestedCheckout: boolean,
+  remotes: HostedWorkspace[] = [],
+  remote?: HostedWorkspace,
+)}
+  <DesktopProjectSection
+    {project}
+    host={remote?.host}
+    canCreateRemoteWorktree={!!federation?.createWorktree}
+    {activeWorkspaceKey}
+    projectSessions={remote ? [] : sessionsFor(project.path)}
+    workspaces={workspacesFor(project, remotes, remote)}
+    {workspacePreviewTitle}
+    {searchQuery}
+    sessionVisibleLimit={SESSION_VISIBLE_LIMIT}
+    projectContentVisible={remote ? remoteVisible(remote) : shouldShowProjectContent(project)}
+    projectCollapsed={remote ? !remoteVisible(remote) : isProjectCollapsed(project)}
+    projectSessionsExpanded={searchQuery.trim() !== "" || isSessionGroupExpanded(project.path)}
+    {sessionsFor}
+    {isSessionGroupExpanded}
+    onToggleProjectCollapsed={remote
+      ? () => setRemoteCollapsed(remote, remoteVisible(remote))
+      : toggleProjectCollapsed}
+    onToggleSessionsExpanded={toggleSessionsExpanded}
+    worktreeHosts={federation?.model.catalogs}
+    onAddHost={federation?.onAddHost}
+    onAddWorktree={(root, hostId) => addWorktreeOnHost(root, hostId, remote)}
+    onNewConversation={remote ? () => chooseRemote(remote) : handleNewSession}
+    remoteWorkspace={remoteRow}
+    isWorkspaceExiting={(row) =>
+      row.remote ? exitingRemoteWorktrees.has(row.key) : exitingWorktreePaths.has(row.project.path)}
+    {nestedCheckout}
+    onOpenWorkspace={openLocalWorkspace}
+    onRemoveWorktree={handleRemoveWorktree}
+    onArchiveSession={handleArchiveSession}
+    onArchiveSessionNow={handleArchiveSessionNow}
+    onProjectContextMenu={(project, event) => openProjectContextMenu(project, event, remote)}
+    onWorktreeContextMenu={openWorktreeContextMenu}
+    onSessionContextMenu={openSessionContextMenu}
+    {isSessionExiting}
+    {rowExitAnimating}
+    workspaceShortcutHint={sidebarShortcutHint}
+    onReorderWorktrees={handleReorderWorktrees}
+    onWorktreeDragActiveChange={(active) => (worktreeDragActive = active)}
+  />
+{/snippet}
+
 <svelte:window
   onkeydowncapture={handleWindowKeyDown}
   onkeyupcapture={handleWindowKeyUp}
@@ -1915,10 +2859,17 @@
   openToken={conversationSearchOpenToken}
   shortcutHintsVisible={conversationShortcutHintsVisible}
   sessions={navSessions}
+  {remoteItems}
+  {remoteArchive}
   projects={navProjects}
   excludedConversationIds={[...exitingConversationIds]}
   {activeConversationId}
-  activeWorkspaceCwd={activeSessionWorkspaceCwd(activeSession)}
+  fileHost={federation?.fileHostId
+    ? (federation.model.runtimes.get(federation.fileHostId)?.host ?? null)
+    : undefined}
+  activeWorkspaceCwd={federation?.fileHostId
+    ? federation.fileCwd
+    : activeSessionWorkspaceCwd(activeSession)}
   {newTabAvailability}
 />
 
@@ -1966,6 +2917,7 @@
         <SidebarNavButton
           icon="new"
           label="New conversation"
+          selected={newConversationSelected}
           title={withShortcut("New conversation", "newConversation")}
           shortcutHint={conversationShortcutHintsVisible
             ? (shortcutHint("newConversation") ?? undefined)
@@ -2020,18 +2972,20 @@
 
       <div
         class="desktop-sidebar-scroll-frame min-h-0 flex-1"
+        style:--sidebar-pinned-height={`${pinnedHeaderHeight}px`}
+        data-pinned={pinnedHeaderHeight > 0}
         data-overflow-top={hasSidebarTopOverflow}
         data-overflow-bottom={hasSidebarBottomOverflow}
       >
         <div
           use:observeSidebarOverflow
           bind:this={sidebarScrollElement}
-          class="desktop-sidebar-scroll h-full overflow-y-auto pb-1.5 pl-1.5 pt-1"
-          data-overflow-top={hasSidebarTopOverflow}
+          class="desktop-sidebar-scroll h-full overflow-y-auto pb-1.5 pl-1.5"
+          data-reordering={sidebarSectionReorderMotion.active || projectReorderMotion.active}
           data-overflow-bottom={hasSidebarBottomOverflow}
-          onscroll={(event) => updateSidebarOverflow(event.currentTarget)}
         >
           <div
+            class="pt-1"
             use:reorderable={{
               handleSelector: "[data-sidebar-section-reorder-handle]",
               itemSelector: "[data-sidebar-section-reorder-item]",
@@ -2053,7 +3007,10 @@
                   motion="section"
                 >
                   {#if section === "chats"}
-                    <div class="group/section flex h-6 items-center gap-1 px-1 pr-1 pt-0.5">
+                    <div
+                      data-sidebar-section-header
+                      class="group/section flex h-[var(--sidebar-section-height)] items-center gap-1 px-1 pr-1 pt-0.5"
+                    >
                       <button
                         type="button"
                         data-sidebar-section-reorder-handle
@@ -2061,7 +3018,7 @@
                         aria-label={sidebarSectionToggleLabel(
                           "chats",
                           chatsSectionCollapsed,
-                          chatsSectionShowsOpen,
+                          activeConversationSection,
                         )}
                         aria-expanded={chatsSectionContentVisible}
                         onclick={toggleChatsSectionCollapsed}
@@ -2078,28 +3035,32 @@
                           <Icon name="chevron" size={12} />
                         </span>
                       </button>
-                      {#if chatsSectionShowsOpen}
-                        <Badge
-                          intent="emphasis"
-                          radius="full"
-                          size="xs"
-                          class="mr-1 shrink-0 px-1.5 pb-0.5 text-xs"
-                        >
-                          Open
-                        </Badge>
+                      {#if federation?.model.catalogs.length && federation.onAddHost}
+                        <HostPicker
+                          catalogs={federation.model.catalogs}
+                          value={LOCAL_WORKSPACE_HOST}
+                          label="New chat"
+                          actionButton={{
+                            icon: "new",
+                            title: "New chat",
+                            class:
+                              "text-psx-icon outline-hidden hover:bg-psx-menu-hover-background focus-visible:outline-psx-focus ml-auto flex size-5 shrink-0 cursor-default items-center justify-center rounded-[6px] focus-visible:outline-2 disabled:opacity-50",
+                          }}
+                          disabled={isLoading || !onNewChat}
+                          onAddHost={federation.onAddHost}
+                          onchange={startChat}
+                        />
+                      {:else}
+                        <SidebarIconButton
+                          icon="new"
+                          label="New chat"
+                          size={13}
+                          buttonSize="size-5"
+                          class="ml-auto"
+                          disabled={isLoading || !onNewChat}
+                          onclick={() => startChat(LOCAL_WORKSPACE_HOST)}
+                        />
                       {/if}
-                      <SidebarIconButton
-                        icon="new"
-                        label="New chat"
-                        size={13}
-                        buttonSize="size-5"
-                        class="ml-auto"
-                        disabled={isLoading || !onNewChat}
-                        onclick={() => {
-                          chatsSectionCollapsed = false;
-                          void onNewChat?.();
-                        }}
-                      />
                     </div>
 
                     <div
@@ -2113,7 +3074,7 @@
                       aria-hidden={!chatsSectionContentVisible}
                     >
                       <div class="min-h-0 overflow-hidden">
-                        {#if chatSessions.length === 0 && searchQuery.trim() === "" && conversations.refreshState.status === "success"}
+                        {#if chatSessions.length === 0 && !searching && conversations.refreshState.status === "success"}
                           <SidebarEmptyState {rowExitAnimating}>
                             <div class="pb-1 pl-1 pt-0.5">
                               <div
@@ -2126,11 +3087,11 @@
                         {:else if chatSessions.length > 0}
                           <div class="pb-1 pl-1 pt-0.5">
                             <ConversationGroup
+                              remoteRows={remoteChatRows}
                               sessions={chatSessions}
                               workspacePath={CHATS_GROUP_KEY}
                               {searchQuery}
-                              expanded={searchQuery.trim() !== "" ||
-                                isSessionGroupExpanded(CHATS_GROUP_KEY)}
+                              expanded={chatsExpanded}
                               visibleLimit={SESSION_VISIBLE_LIMIT}
                               rowIconSlotSize={16}
                               rowLeadingPaddingClass="pl-1"
@@ -2140,24 +3101,23 @@
                               onArchiveSessionNow={handleArchiveSessionNow}
                               onSessionContextMenu={openSessionContextMenu}
                               {isSessionExiting}
-                              {sessionShortcutHint}
-                              {descendantsFor}
-                              {isSubAgentsExpanded}
-                              onToggleSubAgents={toggleSubAgents}
+                              sessionShortcutHint={sidebarShortcutHint}
                             />
                           </div>
                         {/if}
                       </div>
                     </div>
                   {:else}
-                    <div data-sidebar-section-motion-piece>
+                    <div data-sidebar-section-header data-sidebar-section-motion-piece>
                       <ReorderMotionItem
                         active={sidebarSectionReorderMotion.active}
                         source={false}
                         style={sectionMotionStyle}
                         motion="section"
                       >
-                        <div class="group/section flex h-6 items-center gap-1 px-1 pr-1 pt-0.5">
+                        <div
+                          class="group/section flex h-[var(--sidebar-section-height)] items-center gap-1 px-1 pr-1 pt-0.5"
+                        >
                           <button
                             type="button"
                             data-sidebar-section-reorder-handle
@@ -2165,7 +3125,7 @@
                             aria-label={sidebarSectionToggleLabel(
                               "projects",
                               projectsSectionCollapsed,
-                              projectsSectionShowsOpen,
+                              activeConversationSection,
                             )}
                             aria-expanded={projectsSectionContentVisible}
                             onclick={toggleProjectsSectionCollapsed}
@@ -2182,16 +3142,6 @@
                               <Icon name="chevron" size={12} />
                             </span>
                           </button>
-                          {#if projectsSectionShowsOpen}
-                            <Badge
-                              intent="emphasis"
-                              radius="full"
-                              size="xs"
-                              class="mr-1 shrink-0 px-1.5 pb-0.5 text-xs"
-                            >
-                              Open
-                            </Badge>
-                          {/if}
                           <SidebarIconButton
                             icon="folder-plus"
                             label="Add project"
@@ -2221,7 +3171,7 @@
                           "min-h-0",
                           sidebarSectionReorderMotion.active
                             ? "overflow-visible"
-                            : "overflow-hidden",
+                            : "overflow-y-clip",
                         ]}
                       >
                         {#if projects.refreshState.status === "failure"}
@@ -2242,7 +3192,7 @@
                             </ReorderMotionItem>
                           </div>
                         {:else}
-                          {#if rootProjects.length === 0 && !isLoading}
+                          {#if rootProjects.length === 0 && !federation?.projects.length && !isLoading}
                             <div data-sidebar-section-motion-piece>
                               <ReorderMotionItem
                                 active={sidebarSectionReorderMotion.active}
@@ -2300,8 +3250,11 @@
                                 projectReorderMotion.handleTargetChange(target),
                             }}
                           >
-                            {#each rootProjects as project (project.path)}
-                              {@const projectSessions = sessionsFor(project.path)}
+                            {#each projectRows as row (row.key)}
+                              {@const { project, roots, group: federatedProject, remoteRoot } = row}
+                              {@const remoteWorkspaces = federatedProject
+                                ? visibleRemoteWorkspacesFor(federatedProject)
+                                : []}
                               <div
                                 data-reorderable-item
                                 aria-label={projectDisplayName(project)}
@@ -2309,8 +3262,8 @@
                               >
                                 <ReorderMotionItem
                                   active={projectReorderMotion.active}
-                                  source={projectReorderMotion.isSource(project)}
-                                  style={projectReorderMotion.contentStyle(project)}
+                                  source={projectReorderMotion.isSource(row)}
+                                  style={projectReorderMotion.contentStyle(row)}
                                 >
                                   <div data-sidebar-section-motion-piece>
                                     <ReorderMotionItem
@@ -2319,40 +3272,61 @@
                                       style={sectionMotionStyle}
                                       motion="section"
                                     >
-                                      <DesktopProjectSection
-                                        {project}
-                                        {projectSessions}
-                                        worktrees={worktreesFor(project.path)}
-                                        {searchQuery}
-                                        sessionVisibleLimit={SESSION_VISIBLE_LIMIT}
-                                        projectContentVisible={shouldShowProjectContent(project)}
-                                        projectCollapsed={isProjectCollapsed(project)}
-                                        projectSessionsExpanded={searchQuery.trim() !== "" ||
-                                          isSessionGroupExpanded(project.path)}
-                                        {canOpenWorkspace}
-                                        {isCurrentWorkspace}
-                                        {sessionsFor}
-                                        {isSessionGroupExpanded}
-                                        onToggleProjectCollapsed={toggleProjectCollapsed}
-                                        onToggleSessionsExpanded={toggleSessionsExpanded}
-                                        onAddWorktree={handleAddWorktree}
-                                        onOpenWorkspace={handleOpenWorkspace}
-                                        onRemoveWorktree={handleRemoveWorktree}
-                                        onArchiveSession={handleArchiveSession}
-                                        onArchiveSessionNow={handleArchiveSessionNow}
-                                        onProjectContextMenu={openProjectContextMenu}
-                                        onWorktreeContextMenu={openWorktreeContextMenu}
-                                        onSessionContextMenu={openSessionContextMenu}
-                                        {isSessionExiting}
-                                        {rowExitAnimating}
-                                        {sessionShortcutHint}
-                                        {descendantsFor}
-                                        {isSubAgentsExpanded}
-                                        onToggleSubAgents={toggleSubAgents}
-                                        onReorderWorktrees={handleReorderWorktrees}
-                                        onWorktreeDragActiveChange={(active) =>
-                                          (worktreeDragActive = active)}
-                                      />
+                                      {#if remoteRoot}
+                                        {@render checkout(
+                                          project,
+                                          false,
+                                          remoteWorkspaces,
+                                          remoteRoot,
+                                        )}
+                                      {:else if roots.length === 1}
+                                        {@render checkout(project, false, remoteWorkspaces)}
+                                      {:else}
+                                        <section
+                                          role="group"
+                                          aria-label={`Linked project ${projectDisplayName(project)}`}
+                                        >
+                                          <div
+                                            role="presentation"
+                                            data-reorderable-handle
+                                            data-sidebar-project-header
+                                            oncontextmenu={(event) =>
+                                              federatedProject &&
+                                              openProjectLinkMenu(federatedProject, event)}
+                                            class="flex min-w-0 cursor-grab items-center gap-2 px-2 py-1 text-[13px]/[16px] active:cursor-grabbing"
+                                          >
+                                            <span
+                                              class="text-psx-foreground-secondary flex size-4 shrink-0 items-center justify-center"
+                                            >
+                                              <ProjectIcon dataUrl={project.icon?.dataUrl} />
+                                            </span>
+                                            <span class="truncate"
+                                              >{projectDisplayName(project)}</span
+                                            >
+                                          </div>
+                                          {#each roots as root (root.path)}
+                                            {@render checkout(root, true)}
+                                          {/each}
+                                          {#if remoteWorkspaces.length}
+                                            <WorkspaceList
+                                              workspaces={workspacesFor(
+                                                undefined,
+                                                remoteWorkspaces,
+                                              )}
+                                              previewTitle={workspacePreviewTitle}
+                                              onReorderWorktrees={handleReorderWorktrees}
+                                              onWorktreeDragActiveChange={(active) =>
+                                                (worktreeDragActive = active)}
+                                              isExiting={(row) =>
+                                                exitingRemoteWorktrees.has(row.key)}
+                                            >
+                                              {#snippet children(row)}
+                                                {#if row.remote}{@render remoteRow(row.remote)}{/if}
+                                              {/snippet}
+                                            </WorkspaceList>
+                                          {/if}
+                                        </section>
+                                      {/if}
                                     </ReorderMotionItem>
                                   </div>
                                 </ReorderMotionItem>
@@ -2400,9 +3374,12 @@
           <span
             class="text-psx-foreground-secondary inline-flex size-4 shrink-0 items-center justify-center"
           >
-            <ProjectIcon dataUrl={preview.item.icon?.dataUrl} expanded={!preview.item.collapsed} />
+            <ProjectIcon
+              dataUrl={preview.item.project.icon?.dataUrl}
+              expanded={!preview.item.project.collapsed}
+            />
           </span>
-          <span class="min-w-0 truncate">{projectDisplayName(preview.item)}</span>
+          <span class="min-w-0 truncate">{projectDisplayName(preview.item.project)}</span>
         </ReorderDragPreview>
       {/if}
 
@@ -2461,7 +3438,7 @@
   </DesktopSidebarViewSlider>
 {/snippet}
 
-<ConversationPreview />
+<ConversationPreview model={federation?.model} />
 
 {#if acpLogCaptureTarget}
   <ACPLogCaptureConfirmation
@@ -2470,17 +3447,36 @@
   />
 {/if}
 
+{#if linkGroup && federation}
+  <ProjectLinkDialog
+    group={linkGroup}
+    model={federation.model}
+    onClose={() => (linkGroupKey = undefined)}
+  />
+{/if}
+
 {#if removeProjectTarget}
   <ConfirmationDialog
     destructive
     title="Delete project?"
-    description={`Delete ${removeProjectTarget.name} from Amber. Existing files on disk will not be deleted.`}
+    description={`Delete ${removeProjectTarget.name}${removeProjectTarget.remote ? " on " + removeProjectTarget.remote.host.name : ""} from Amber. Existing files on disk will not be deleted.`}
     confirmLabel="Delete Project"
     onCancel={() => (removeProjectTarget = null)}
     onConfirm={async () => {
       const target = removeProjectTarget;
       if (!target) return;
-      await handleRemoveProject(target.path);
+      if (target.remote) {
+        await mutateRemote(target.remote.host, async (core) => {
+          await removeProjectFromApp(
+            {
+              projects: core.acpProjectRepo,
+              worktrees: core.acpWorktreeRepo,
+              conversations: core.acpConversationRepo,
+            },
+            target.path,
+          );
+        });
+      } else await handleRemoveProject(target.path);
       removeProjectTarget = null;
     }}
   />
@@ -2489,14 +3485,14 @@
 {#if deleteWorktreeTarget}
   <ConfirmationDialog
     destructive
-    title="Delete worktree?"
-    description={`Delete ${deleteWorktreeTarget.name}. This removes the worktree from disk and cannot be undone.`}
-    confirmLabel="Delete Worktree"
+    title="Delete workspace?"
+    description={`Delete ${deleteWorktreeTarget.name}${deleteWorktreeTarget.remote ? " on " + deleteWorktreeTarget.remote.host.name : ""}. This removes the workspace from disk and cannot be undone.`}
+    confirmLabel="Delete Workspace"
     onCancel={() => (deleteWorktreeTarget = null)}
     onConfirm={() => {
       const target = deleteWorktreeTarget;
       if (!target) return;
-      handleRemoveWorktree(target.path);
+      handleRemoveWorktree(target.path, target.remote);
       deleteWorktreeTarget = null;
     }}
   />
@@ -2506,15 +3502,24 @@
   <ConfirmationDialog
     destructive
     title="Delete Conversation?"
-    description={isACPChatConversation(deleteConversationTarget.session)
-      ? "This removes the conversation and any associated files and cannot be undone."
-      : "This removes the conversation and cannot be undone."}
+    description={deleteConversationTarget.host
+      ? `Delete ${deleteConversationTarget.name} on ${deleteConversationTarget.host.name}. This cannot be undone.`
+      : isACPChatConversation(deleteConversationTarget.session)
+        ? "This removes the conversation and any associated files and cannot be undone."
+        : "This removes the conversation and cannot be undone."}
     confirmLabel="Delete Conversation"
     onCancel={() => (deleteConversationTarget = null)}
     onConfirm={async () => {
       const target = deleteConversationTarget;
       if (!target) return;
-      await handleDeleteSession(target.session);
+      const { host, session } = target;
+      if (host) {
+        await mutateRemote(host, async ({ acpConversationRepo: repo }) => {
+          await repo.deleteConversation(session.id, session.sessionId, session.agentServer);
+          if (repo.deleteState.status === "failure") throw repo.deleteState.error;
+          leaveRemoteIfSelected(host, [session.id]);
+        });
+      } else await handleDeleteSession(session);
       deleteConversationTarget = null;
     }}
   />
@@ -2539,31 +3544,21 @@
   }
 
   .desktop-sidebar-scroll {
-    /* Native overlay scrollbars always paint at the container's right edge, so
-       extend the scroller 4px into the sidebar→panel gap and pad the content
-       back out of it: the 8px of padding returns that 4px extension plus the
-       4px of right padding the outermost wrappers inside gave up. Rows and
-       text keep their exact geometry while the OS thumb paints beside them,
-       in the gap. The sidebar chrome widens its clip and nudges the resize
-       handle outward to match (DesktopSidebarChrome.svelte). */
-    margin-right: -4px;
-    padding-right: 8px;
-
-    --desktop-sidebar-overflow-fade-height: 20px;
-    --desktop-sidebar-overflow-mask-top: #000;
+    /* Offset the native thumb within the clipped sidebar without moving the rows. */
+    --scrollbar-offset: 1px;
+    margin-inline-end: calc(-1 * var(--scrollbar-offset));
+    padding-inline-end: calc(var(--sidebar-content-end) + var(--scrollbar-offset));
+    --sidebar-section-height: 1.5rem;
+    scroll-padding-top: calc(var(--sidebar-section-height) + 2rem);
     --desktop-sidebar-overflow-mask-bottom: #000;
 
     -webkit-mask-image: linear-gradient(
       to bottom,
-      var(--desktop-sidebar-overflow-mask-top) 0,
-      #000 var(--desktop-sidebar-overflow-fade-height),
       #000 calc(100% - var(--desktop-sidebar-overflow-fade-height)),
       var(--desktop-sidebar-overflow-mask-bottom) 100%
     );
     mask-image: linear-gradient(
       to bottom,
-      var(--desktop-sidebar-overflow-mask-top) 0,
-      #000 var(--desktop-sidebar-overflow-fade-height),
       #000 calc(100% - var(--desktop-sidebar-overflow-fade-height)),
       var(--desktop-sidebar-overflow-mask-bottom) 100%
     );
@@ -2571,8 +3566,23 @@
     mask-mode: alpha;
   }
 
+  /* Paint the entire pinned stack through both gutters. */
   .desktop-sidebar-scroll-frame {
+    --desktop-sidebar-overflow-fade-height: 20px;
+    --sidebar-header-fade: linear-gradient(to bottom, var(--psx-panel), transparent);
     position: relative;
+    margin-inline: calc(-1 * var(--sidebar-content-start)) calc(-1 * var(--sidebar-content-end));
+    padding-inline-start: var(--sidebar-content-start);
+  }
+
+  .desktop-sidebar-scroll-frame[data-pinned="true"] {
+    /* Paint the fade behind the scrollbar and in the outer gutters. */
+    background:
+      linear-gradient(var(--psx-panel) 0 0) top / 100% var(--sidebar-pinned-height) no-repeat,
+      var(--sidebar-header-fade) left 0 top var(--sidebar-pinned-height) /
+        var(--sidebar-content-start) var(--desktop-sidebar-overflow-fade-height) no-repeat,
+      var(--sidebar-header-fade) right 0 top var(--sidebar-pinned-height) /
+        var(--sidebar-content-end) var(--desktop-sidebar-overflow-fade-height) no-repeat;
   }
 
   .desktop-sidebar-scroll-frame::before,
@@ -2606,8 +3616,57 @@
     opacity: 1;
   }
 
-  .desktop-sidebar-scroll[data-overflow-top="true"] {
-    --desktop-sidebar-overflow-mask-top: transparent;
+  /* Each sticky title is bounded by its own section or project. Let the
+     reorder animation position the whole group during a drag. */
+  .desktop-sidebar-scroll:not([data-reordering="true"]) [data-sidebar-section-header] {
+    --sidebar-pin-top: 0px;
+    position: sticky;
+    top: var(--sidebar-pin-top);
+    z-index: 30;
+  }
+
+  .desktop-sidebar-scroll:not([data-reordering="true"]) :global([data-sidebar-project-header]) {
+    --sidebar-pin-top: var(--sidebar-section-height);
+    position: sticky;
+    top: var(--sidebar-pin-top);
+    z-index: 20;
+  }
+
+  .desktop-sidebar-scroll:not([data-reordering="true"]) :global([data-sidebar-pinned])::before {
+    position: absolute;
+    inset: 0 0 0 -6px;
+    z-index: -1;
+    content: "";
+    pointer-events: none;
+    background: var(--psx-panel);
+  }
+
+  /* As the next title pushes this one up, the pinned stack shrinks. Grow
+     the fade down from the clipping edge by the distance already hidden. */
+  .desktop-sidebar-scroll:not([data-reordering="true"]) :global([data-sidebar-pinned])::after {
+    --hidden: max(0px, 100% + var(--sidebar-pin-top) - var(--sidebar-pinned-height));
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+      to bottom,
+      var(--psx-panel) var(--hidden),
+      transparent calc(2 * var(--hidden))
+    );
+  }
+
+  /* Keep the fade inside the scrollport so the native thumb paints above it. */
+  .desktop-sidebar-scroll-frame[data-pinned="true"] .desktop-sidebar-scroll::before {
+    content: "";
+    display: block;
+    position: sticky;
+    top: var(--sidebar-pinned-height);
+    z-index: 31;
+    height: var(--desktop-sidebar-overflow-fade-height);
+    margin: 0 0 calc(-1 * var(--desktop-sidebar-overflow-fade-height)) -6px;
+    pointer-events: none;
+    background: var(--sidebar-header-fade);
   }
 
   .desktop-sidebar-scroll[data-overflow-bottom="true"] {

@@ -101,8 +101,8 @@ const GROUPS = [
       },
       {
         id: "newWorktree",
-        title: "New Worktree",
-        description: "Create a worktree for the current project.",
+        title: "New Workspace",
+        description: "Create a workspace for the current project.",
         hosts: ["desktop"],
         defaults: { desktop: "mod+shift+w" },
       },

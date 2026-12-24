@@ -14,6 +14,47 @@ import (
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 )
 
+func TestImmediateWatchAfterInput(t *testing.T) {
+	if _, err := Executable(); err != nil {
+		t.Skip("nvim is not installed")
+	}
+	root := t.TempDir()
+	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"} {
+		t.Setenv(key, root)
+	}
+	t.Setenv("VIMINIT", "")
+	t.Setenv("EXINIT", "")
+	path := filepath.Join(root, "example.txt")
+	require.NoError(t, os.WriteFile(path, []byte("initial\n"), 0600))
+	manager := NewManager()
+	t.Cleanup(manager.CloseAll)
+	ctx := context.Background()
+	opened, err := manager.Open(ctx, methods.NeovimOpenParams{Path: path})
+	require.NoError(t, err)
+	for i := 1; i <= 20; i++ {
+		keys := "x"
+		if i == 1 {
+			keys = "ix"
+		}
+		require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: keys}))
+		state, err := manager.Watch(ctx, methods.NeovimWatchParams{ID: opened.ID})
+		require.NoError(t, err)
+		require.NotNil(t, state)
+		require.True(t, state.Modified)
+		require.NotNil(t, state.Contents)
+		require.Equal(t, strings.Repeat("x", i)+"initial\n", *state.Contents)
+	}
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "<Esc>g"}))
+	session, err := manager.get(opened.ID)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { mode, err := session.client.Mode(); return err == nil && mode.Blocking }, time.Second, 10*time.Millisecond)
+	state, err := manager.Watch(ctx, methods.NeovimWatchParams{ID: opened.ID, Reattach: true})
+	require.NoError(t, err)
+	require.NotNil(t, state)
+	require.True(t, state.Modified)
+	require.NoError(t, manager.Action(ctx, methods.NeovimActionParams{ID: opened.ID, Action: "input", Text: "<Esc>"}))
+}
+
 func TestSessionEditsAndMirrorsWindowOptions(t *testing.T) {
 	if _, err := Executable(); err != nil {
 		t.Skip("nvim is not installed")

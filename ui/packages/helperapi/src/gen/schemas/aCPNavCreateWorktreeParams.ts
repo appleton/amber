@@ -8,6 +8,7 @@
 export interface ACPNavCreateWorktreeParams {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  branchPrefix?: string;
   projectPath: string;
   worktreeName: string;
 }

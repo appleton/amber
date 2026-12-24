@@ -510,6 +510,7 @@ pub async fn install_staged_desktop_update(
     .and_then(|result| result);
 
     if let Err(err) = installed {
+        crate::app_exit::cancel_confirmation(&app_handle);
         return Err(recover_helper_after_install_failure(&app_handle, err).await);
     }
 

@@ -1,9 +1,17 @@
 import type { IconName } from "@camber/components/icon";
+import type {
+  GitHubPRDetailOutput,
+  GitHubPRUrlOutput,
+  GitHubWorktreeStatusesOutput,
+} from "@camber/helperapi";
+
+import type { ACPNavState } from "../../navTypes";
+import type { WorkspaceProgressEvent } from "./workspaceProgress";
 
 export type RemoteHostTransport = "tailscale" | "ssh";
 
 // Remote hosts are enrolled camber-helper instances on other machines. The
-// enrolment credentials live in the desktop host (Keychain), so the shared UI
+// enrolment credentials live in the desktop host, so the shared UI
 // only sees this narrow API, injected by the desktop app.
 export interface RemoteHost {
   id: string;
@@ -41,6 +49,8 @@ export interface RemoteHostSetupFix {
   title: string;
   text: string;
   command?: string;
+  /** Reference command for later use, never offered to the setup runner. */
+  copyCommand?: string;
   url?: string;
 }
 
@@ -90,14 +100,75 @@ export interface RemoteHostSetupApi {
     transport: RemoteHostTransport,
   ): Promise<string>;
   cancel(setupId: string): Promise<void>;
+  /** Execute the fix offered for this step on its original setup target. */
+  runFix?(
+    setupId: string,
+    step: RemoteHostSetupStepId,
+    onOutput: (chunk: string) => void,
+  ): Promise<void>;
   /** Returns an unsubscribe function. */
   subscribe(listener: (event: RemoteHostSetupEvent) => void): () => void;
 }
 
+export interface RemoteWorkspaceTarget {
+  firstPrompt?: import("./firstPromptRouter").FirstPromptSubmission;
+  workspacePath: string;
+  conversationId?: string;
+  newChat?: boolean;
+}
+
+export interface RemoteWorkspaceTransfer {
+  sourceHostId: string;
+  sourcePath: string;
+  sourceWorkspaceId?: string;
+  expectedCommit?: string;
+  destinationHostId: string;
+  /** Existing linked project on the destination host to reuse during import. */
+  destinationProjectId?: string;
+  checkoutPath?: string;
+  requestId: string;
+}
+
+export interface RemoteAgentCatalog {
+  agents: { id: string; name: string; authenticated?: boolean }[];
+  defaultAgentServer?: string;
+}
+
+export interface RemoteWorkspaceState extends ACPNavState {
+  homeDirectory?: string;
+}
+
+export interface RemoteWorkspacesApi {
+  list(
+    hostId: string,
+    options?: { requestKeychainAccess?: boolean },
+  ): Promise<RemoteWorkspaceState>;
+  listFolders?(hostId: string, root: string): Promise<{ path: string; name: string }[]>;
+  worktreeStatuses?(hostId: string, paths: string[]): Promise<GitHubWorktreeStatusesOutput>;
+  prDetail?(hostId: string, path: string): Promise<GitHubPRDetailOutput>;
+  prUrl?(hostId: string, path: string): Promise<GitHubPRUrlOutput>;
+  renameProject?(hostId: string, path: string, name: string): Promise<void>;
+  removeWorktree?(hostId: string, path: string): Promise<void>;
+  listAgents(hostId: string): Promise<RemoteAgentCatalog>;
+  /** Probes only the selected remote agent before dispatching a first prompt. */
+  verifyAgent(hostId: string, agentServer: string): Promise<void>;
+  revision?(hostId: string, workspaceId: string): Promise<{ branch?: string; commit: string }>;
+  transfer(
+    input: RemoteWorkspaceTransfer,
+    onProgress?: (event: WorkspaceProgressEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<{
+    workspacePath: string;
+    workspaceId: string;
+    verify: () => Promise<boolean>;
+    acknowledge?: () => void;
+  }>;
+  open(hostId: string, target: RemoteWorkspaceTarget): Promise<void>;
+}
+
 export interface RemoteHostsApi {
+  workspaces?: Omit<RemoteWorkspacesApi, "open">;
   list(): Promise<RemoteHost[]>;
-  /** Opens a window connected to the host. */
-  open(id: string): Promise<void>;
   /** Removes the saved profile and its device credential. */
   forget(id: string): Promise<void>;
   update(id: string, settings: RemoteHostSettings): Promise<RemoteHost>;

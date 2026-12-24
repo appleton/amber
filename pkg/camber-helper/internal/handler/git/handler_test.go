@@ -43,6 +43,107 @@ func writeFile(t *testing.T, dir, name, contents string) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o644))
 }
 
+func TestBranchOperationsIgnoreInheritedRepository(t *testing.T) {
+	ctx := t.Context()
+	server := NewServer()
+	target, other := newTestRepo(t), newTestRepo(t)
+	for _, repo := range []string{target, other} {
+		runGitT(t, repo, "branch", "next")
+	}
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	_, err := server.SwitchBranch(ctx, &methods.GitSwitchBranchParams{Path: target, Branch: "next"}, nil)
+	require.NoError(t, err)
+	_, err = server.RenameBranch(ctx, &methods.GitRenameBranchParams{Path: target, Branch: "next", NewBranch: "renamed"}, nil)
+	require.NoError(t, err)
+	for repo, branch := range map[string]string{target: "renamed", other: "main"} {
+		head, err := os.ReadFile(filepath.Join(repo, ".git", "HEAD"))
+		require.NoError(t, err)
+		assert.Equal(t, "ref: refs/heads/"+branch, strings.TrimSpace(string(head)))
+	}
+}
+
+func TestSwitchBranch(t *testing.T) {
+	ctx := context.Background()
+	server := NewServer()
+	repo := newTestRepo(t)
+	runGitT(t, repo, "branch", "team/other")
+	runGitT(t, repo, "worktree", "add", "-b", "busy", filepath.Join(t.TempDir(), "linked"))
+	runGitT(t, repo, "update-ref", "refs/remotes/origin/remote-only", "HEAD")
+	writeFile(t, repo, "tracked.txt", "committed")
+	runGitT(t, repo, "commit", "-am", "edit")
+	list, err := server.Branches(ctx, &methods.GitBranchesParams{Path: repo}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []methods.GitBranch{{Name: "busy", InUse: true}, {Name: "team/other"}}, list.Branches)
+	switchTo := func(branch string) error {
+		_, err := server.SwitchBranch(ctx, &methods.GitSwitchBranchParams{Path: repo, Branch: branch}, nil)
+		return err
+	}
+	require.NoError(t, switchTo("team/other"))
+	writeFile(t, repo, "tracked.txt", "unsaved")
+	for _, branch := range []string{"main", "busy", "remote-only", "@{-1}", "--detach", ""} {
+		assert.Error(t, switchTo(branch), branch)
+	}
+	current, err := gitOutput(ctx, repo, "branch", "--show-current")
+	require.NoError(t, err)
+	assert.Equal(t, "team/other", strings.TrimSpace(current))
+	prefix := "desktop/"
+	menu, err := server.Branches(ctx, &methods.GitBranchesParams{Path: repo, CreatePrefix: &prefix}, nil)
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(menu.SuggestedBranch, prefix))
+	create := &methods.GitSwitchBranchParams{Path: repo, CreateBranch: menu.SuggestedBranch}
+	result, err := server.SwitchBranch(ctx, create, nil)
+	require.NoError(t, err)
+	assert.Equal(t, menu.SuggestedBranch, result.Branch)
+	_, err = server.SwitchBranch(ctx, create, nil)
+	assert.Error(t, err, "never overwrite a branch claimed after opening the menu")
+	for _, prefix := range []string{"team/", ""} {
+		result, err := server.SwitchBranch(ctx, &methods.GitSwitchBranchParams{Path: repo, CreatePrefix: &prefix}, nil)
+		require.NoError(t, err)
+		assert.Regexp(t, "^"+prefix+"[a-z]+-[a-z]+(-[0-9]+)?$", result.Branch)
+		current, err := gitOutput(ctx, repo, "branch", "--show-current")
+		require.NoError(t, err)
+		assert.Equal(t, result.Branch, strings.TrimSpace(current))
+	}
+	data, err := os.ReadFile(filepath.Join(repo, "tracked.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "unsaved", string(data))
+}
+
+func TestRenameBranch(t *testing.T) {
+	server := NewServer()
+	ctx := context.Background()
+	root := newTestRepo(t)
+	linked := filepath.Join(t.TempDir(), "linked")
+	runGitT(t, root, "worktree", "add", "-b", "team/old", linked)
+	writeFile(t, linked, "tracked.txt", "in progress")
+	rename := func(from, to string) error {
+		t.Helper()
+		_, err := server.RenameBranch(ctx, &methods.GitRenameBranchParams{Path: linked, Branch: from, NewBranch: to}, nil)
+		return err
+	}
+	require.NoError(t, rename("team/old", "Team/New-Name"))
+	for _, tc := range []struct{ from, to string }{
+		{"team/old", "stale"},
+		{"Team/New-Name", "main"},
+		{"Team/New-Name", "not valid"},
+		{"Team/New-Name", "-M"},
+		{"Team/New-Name", "@{-1}"},
+	} {
+		assert.Error(t, rename(tc.from, tc.to), "%s to %s", tc.from, tc.to)
+	}
+	for path, want := range map[string]string{root: "main", linked: "Team/New-Name"} {
+		branch, err := gitOutput(ctx, path, "branch", "--show-current")
+		require.NoError(t, err)
+		assert.Equal(t, want, strings.TrimSpace(branch))
+	}
+	data, err := os.ReadFile(filepath.Join(linked, "tracked.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "in progress", string(data))
+	runGitT(t, linked, "switch", "--detach")
+	assert.Error(t, rename("Team/New-Name", "detached"))
+}
+
 func TestStatusNotARepo(t *testing.T) {
 	server := NewServer()
 	out, err := server.Status(context.Background(), &methods.GitStatusParams{Path: t.TempDir()}, nil)

@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from "@camber/components/icon";
   import {
-    appState,
+    getHostScope,
     canOpenAssistantConfigFile,
     extractErrorMessage,
     getACPAgentServersRepo,
@@ -10,6 +10,8 @@
   import { isFailure, isLoading } from "@camber/lib/async-state";
   import Button from "../lib/ui/AmberButton.svelte";
 
+  const host = getHostScope();
+  const { appState } = host;
   const agentServers = getACPAgentServersRepo();
 
   let dismissedError = $state<string | null>(null);
@@ -36,7 +38,7 @@
   async function handleOpenFile() {
     actionError = null;
     try {
-      await openAssistantConfigFile();
+      await openAssistantConfigFile(host);
     } catch (error) {
       actionError = extractErrorMessage(error, "Couldn’t open assistant.json");
     }

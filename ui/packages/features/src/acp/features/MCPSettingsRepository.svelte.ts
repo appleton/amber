@@ -4,7 +4,7 @@ import type {
   MCPServerInputs,
 } from "@camber/helperapi/schemas";
 import { extractErrorMessage, isMethodNotFoundError } from "../errors";
-import { rpc as acpHostRpc } from "../hostRpc";
+import { getHostScope } from "../hostScope";
 import type { OwnedAgentServices } from "../owned/agentServices";
 import { getACPActiveAgentServer } from "./activeAgent.svelte";
 import type { PublicSessionRepository } from "./session/public";
@@ -18,10 +18,6 @@ const ACP_MCP_SETTINGS_CAPABILITY = "camber/mcp_settings";
 // all the agent's own set_server_disabled does).
 const MCP_SET_POOL_SERVER_DISABLED_METHOD = "camber/mcpServers/setPoolServerDisabled";
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
-
-const rawACPHostRpc = acpHostRpc as unknown as {
-  jsonrpc(method: string, params: Record<string, unknown>): Promise<unknown>;
-};
 
 export type MCPServerStatus = "ready" | "needs_setup";
 
@@ -44,6 +40,10 @@ export interface ACPMCPActiveSession {
 }
 
 export class ACPMCPSettingsRepositoryWriter {
+  private readonly rpc = getHostScope().rpc as unknown as {
+    jsonrpc(method: string, params: Record<string, unknown>): Promise<unknown>;
+  };
+
   readonly #acp: Pick<PublicSessionRepository, "agents" | "getSessionById">;
   #activeSessionResolver: () => ACPMCPActiveSession | null = () => null;
 
@@ -219,7 +219,7 @@ export class ACPMCPSettingsRepositoryWriter {
     this.disabledState = { ...this.disabledState, [serverName]: disabled };
     try {
       // Persist globally so new sessions in every workspace inherit the choice.
-      await rawACPHostRpc.jsonrpc(MCP_SET_POOL_SERVER_DISABLED_METHOD, {
+      await this.rpc.jsonrpc(MCP_SET_POOL_SERVER_DISABLED_METHOD, {
         serverName,
         disabled,
       });
@@ -239,7 +239,7 @@ export class ACPMCPSettingsRepositoryWriter {
       if (globalStateChanged) {
         // Best-effort compensation keeps future sessions aligned with the UI
         // when the live session rejects its update.
-        await rawACPHostRpc
+        await this.rpc
           .jsonrpc(MCP_SET_POOL_SERVER_DISABLED_METHOD, {
             serverName,
             disabled: originalState,

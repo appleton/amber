@@ -2,7 +2,6 @@
   import Icon from "@camber/components/icon";
   import { Spinner } from "@camber/components/spinner";
   import Tooltip from "../../ui/Tooltip.svelte";
-  import { rpc } from "../../../hostRpc";
   import ToolFooter from "../../shared/ToolFooter.svelte";
   import ToolRoot from "../../shared/ToolRoot.svelte";
   import { imageFilePathFromUri } from "../../../shared/imagePreview";
@@ -12,6 +11,9 @@
     getImageGenerationPrompt,
     isImageGenerationPending,
   } from "./imageGenerationTool";
+  import { getHostScope } from "../../../hostScope";
+
+  const { rpc } = getHostScope();
 
   interface Props {
     event: ToolCall;

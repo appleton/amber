@@ -2,7 +2,9 @@ import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { waiting } from "@camber/lib/async-state";
 import { createContext } from "svelte";
 import { DEFAULT_AGENT_SERVER } from "../agentServers";
+import { createACPChatWorkingDirectory } from "../chatWorkspaces";
 import { SessionEventsState, type ToolActivityMode } from "../components/SessionEventsState.svelte";
+import { getHostScope } from "../hostScope";
 import type { ACPConversationSummary } from "../navTypes";
 import { buildSubagentTranscriptIndex } from "../subagents";
 import type { ACPConversationRepository } from "./ConversationRepository.svelte";
@@ -29,6 +31,7 @@ export type ACPChatSessionScope = NoSetters<ACPChatSessionScopeWriter>;
  * selection. The scope is the chat subtree's active-session boundary.
  */
 export class ACPChatSessionScopeWriter {
+  private readonly host = getHostScope();
   constructor(
     private readonly repo: ACPSessionRepository,
     private readonly getActiveConversationId?: () => string | null,
@@ -335,6 +338,9 @@ export class ACPChatSessionScopeWriter {
       ? [...session.pendingPermissionRequests, ...unbound]
       : session.pendingPermissionRequests;
   }
+  get draftModeId() {
+    return this.session?.modes?.currentModeId;
+  }
   get configOptions() {
     return this.session?.configOptions ?? [];
   }
@@ -388,6 +394,20 @@ export class ACPChatSessionScopeWriter {
 
   consumePromptFocusRequest(): boolean {
     return this.session?.consumePromptFocusRequest() ?? false;
+  }
+
+  selectPendingProject(path: string) {
+    const id = this.pendingConversationId;
+    if (id && (path !== this.pendingSessionCwd || this.isChat))
+      this.createSession(path, this.selectedAgentServer, id, { isChat: false });
+  }
+
+  async selectPendingChat() {
+    const id = this.pendingConversationId;
+    if (!id || this.isChat) return;
+    const cwd = await createACPChatWorkingDirectory(id, this.host.api.camberAcpNavCreateChat);
+    if (this.pendingConversationId === id)
+      this.createSession(cwd, this.selectedAgentServer, id, { isChat: true });
   }
 
   createSession(

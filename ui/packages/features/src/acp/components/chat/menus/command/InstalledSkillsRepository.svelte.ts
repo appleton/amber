@@ -1,5 +1,6 @@
 import type { AvailableCommand } from "@agentclientprotocol/sdk";
 import { camberListSkills } from "@camber/helperapi";
+import type { HostScope } from "../../../../hostScope";
 import { installedSkillsAsCommands } from "./serverCommands";
 
 type ListSkills = typeof camberListSkills;
@@ -30,4 +31,13 @@ export class InstalledSkillsRepository {
   }
 }
 
-export const installedSkills = new InstalledSkillsRepository();
+const skillsByAPI = new WeakMap<HostScope["api"], InstalledSkillsRepository>();
+
+export function getInstalledSkills(api: HostScope["api"]): InstalledSkillsRepository {
+  let repository = skillsByAPI.get(api);
+  if (!repository) {
+    repository = new InstalledSkillsRepository((input) => api.camberListSkills(input));
+    skillsByAPI.set(api, repository);
+  }
+  return repository;
+}

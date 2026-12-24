@@ -270,6 +270,44 @@ describe("ACPConversationRepositoryWriter", () => {
     );
   });
 
+  it.each(["receipt", "failed refresh", "legacy receipt"])(
+    "closes each archived session once with its own binding (%s)",
+    async (scenario) => {
+      const parent = navConversation("parent", "echo", "s-parent");
+      const child = { ...navConversation("child", "other", "s-child"), parentId: parent.id };
+      const sibling = navConversation("unrelated", "echo", "s-other");
+      const before = { projects: [], conversations: [parent, child, sibling] };
+      const jsonrpcCall = vi
+        .fn()
+        .mockResolvedValueOnce(before)
+        .mockResolvedValueOnce(
+          scenario === "legacy receipt" ? {} : { archivedIds: ["parent", "child", "child"] },
+        );
+      if (scenario === "failed refresh") jsonrpcCall.mockRejectedValueOnce(new Error("offline"));
+      else
+        jsonrpcCall.mockResolvedValueOnce({
+          projects: [],
+          conversations: [{ ...parent, archived: true }, { ...child, archived: true }, sibling],
+        });
+      initializeHelperApi({ jsonrpcCall, jsonrpcNotify: vi.fn() });
+      const repo = new ACPConversationRepositoryWriter();
+      repo.replaceConversations(before.conversations);
+      const closed: unknown[] = [];
+      repo.emitter.addEventListener(ACP_SESSION_CLOSE_EVENT, (event) => {
+        closed.push((event as CustomEvent).detail);
+      });
+      expect(await repo.archiveSession("/repo", "s-parent", "echo", "parent")).toEqual([
+        "parent",
+        "child",
+      ]);
+      expect(closed).toEqual([
+        { conversationId: "parent", agentServer: "echo", sessionId: "s-parent" },
+        { conversationId: "child", agentServer: "other", sessionId: "s-child" },
+      ]);
+      expect(repo.sessions.map((session) => session.id)).toEqual(["unrelated"]);
+    },
+  );
+
   it("archives through the helper's shared app archive, which closes the session", async () => {
     const jsonrpcCall = vi.fn().mockImplementation(emptyHelperResponse);
     initializeHelperApi({

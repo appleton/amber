@@ -106,6 +106,14 @@ local function snapshot(full)
   }
 end
 
+-- A revision-zero watch is a synchronization point, including after nvim_input.
+-- Wait for the helper to publish the complete buffer before answering the RPC.
+_G.camber_editor_sync = function()
+  local state = snapshot(true)
+  if state.error then error(state.error) end
+  vim.rpcrequest(channel, "camber_editor_state", state)
+end
+
 local scheduled = false
 local function notify()
   if scheduled then return end

@@ -4,4 +4,5 @@ export {
   _setContextRepoContextForTests,
   getContextRepoContext,
   setContextRepoContext,
+  setPromptContextRepo,
 } from "./ContextRepository.context.svelte";

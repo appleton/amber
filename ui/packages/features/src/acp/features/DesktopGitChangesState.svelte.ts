@@ -1,4 +1,5 @@
-import { camberGitStatus, type GitStatusOutput } from "@camber/helperapi";
+import type { GitStatusOutput } from "@camber/helperapi";
+import { getHostScope, type HostScope } from "../hostScope";
 
 /**
  * Event-driven git working-tree tracker for the desktop conversation footer.
@@ -45,15 +46,22 @@ export function retainWorkspaceWatch(root?: string | null) {
 }
 
 // Pane instances share the last completed read within the same ACP host.
-const recentByHost = new WeakMap<object, Map<string, GitStatusOutput>>();
+const recentByHost = new WeakMap<HostScope["api"], WeakMap<object, Map<string, GitStatusOutput>>>();
 
 export class DesktopGitChangesState {
+  private readonly api: HostScope["api"];
+  private readonly hostId: string;
   private readonly recent?: Map<string, GitStatusOutput>;
 
-  constructor(host?: object) {
-    if (host) {
-      this.recent = recentByHost.get(host) ?? new Map();
-      recentByHost.set(host, this.recent);
+  constructor(owner?: object) {
+    const { api, hostId } = getHostScope();
+    this.api = api;
+    this.hostId = hostId;
+    if (owner) {
+      const recentByOwner = recentByHost.get(api) ?? new WeakMap();
+      this.recent = recentByOwner.get(owner) ?? new Map();
+      recentByOwner.set(owner, this.recent);
+      recentByHost.set(api, recentByOwner);
     }
   }
 
@@ -119,7 +127,7 @@ export class DesktopGitChangesState {
     const next = path || undefined;
     if (next === this.worktreePath) return;
     this.releaseWatch?.();
-    this.releaseWatch = retainWorkspaceWatch(next);
+    this.releaseWatch = this.hostId === "local" ? retainWorkspaceWatch(next) : undefined;
     this.worktreePath = next;
     this.current = next ? this.recent?.get(next) : undefined;
     this.cancelScheduledRefresh();
@@ -156,7 +164,8 @@ export class DesktopGitChangesState {
     const path = this.worktreePath;
     if (!path) return;
     const token = ++this.refreshToken;
-    void camberGitStatus({ path })
+    void this.api
+      .camberGitStatus({ path })
       .then((git) => {
         if (token !== this.refreshToken || path !== this.worktreePath) return;
         this.current = git;

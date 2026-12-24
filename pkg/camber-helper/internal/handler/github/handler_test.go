@@ -97,6 +97,9 @@ func TestWorktreeStatusesIncludesBranchWithoutGitHubRemote(t *testing.T) {
 	dir := t.TempDir()
 	command := exec.CommandContext(ctx, "git", "init", "-b", "feature/local-only", dir)
 	require.NoError(t, command.Run())
+	branch, err := currentBranch(ctx, dir)
+	require.NoError(t, err)
+	assert.Equal(t, "feature/local-only", branch)
 	command = exec.CommandContext(
 		ctx,
 		"git",
@@ -112,6 +115,8 @@ func TestWorktreeStatusesIncludesBranchWithoutGitHubRemote(t *testing.T) {
 		"initial",
 	)
 	require.NoError(t, command.Run())
+	require.NoError(t, exec.CommandContext(ctx, "git", "-C", dir, "tag", "feature/local-only").Run())
+	t.Setenv("GIT_DIR", t.TempDir())
 
 	s := NewServerWithDeps(&fakeDoer{}, &fakeStore{})
 	result, err := s.WorktreeStatuses(ctx, &methods.GitHubWorktreeStatusesParams{

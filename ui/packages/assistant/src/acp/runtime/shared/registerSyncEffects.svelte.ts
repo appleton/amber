@@ -1,6 +1,6 @@
 import {
   AggregatedSessionListSource,
-  appState,
+  getHostScope,
   refreshACPNavState,
   wireACPSessionSync,
 } from "@camber/features/acp";
@@ -22,6 +22,7 @@ function bootDiag(event: string): void {
 
 // Wires ACP history/session sync, local history source, nav polling, and initial refreshes.
 export function registerSyncEffects({ repositories }: RegisterSyncEffectsOptions) {
+  const { appState } = getHostScope();
   let stopACPSessionSync = () => {};
   let stopACPNavPoll = () => {};
   let stopAgentUpdates = () => {};

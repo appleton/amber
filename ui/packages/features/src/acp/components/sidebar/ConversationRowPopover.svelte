@@ -1,4 +1,6 @@
 <script lang="ts">
+  import type { WorkspaceHost } from "../hosts/federatedProjects";
+  import { remoteConversationKey } from "./remoteConversations";
   import { onDestroy } from "svelte";
   import { cubicIn } from "svelte/easing";
   import { fly } from "svelte/transition";
@@ -12,6 +14,7 @@
   import { rowExitDurationMs } from "./rowExitTransition";
 
   interface Props {
+    compact?: boolean;
     session: ACPConversationSummary;
     agentName: string;
     iconUrl?: string;
@@ -26,6 +29,9 @@
     unread?: boolean;
     shortcutHint?: string;
     desktop?: boolean;
+    host?: WorkspaceHost;
+    showHostIcon?: boolean;
+    disabled?: boolean;
     // Read when the row leaves the list, so the exit animation is reserved for
     // rows the user archived rather than rows a search or collapse filtered out.
     isExiting?: () => boolean;
@@ -36,6 +42,7 @@
   }
 
   let {
+    compact = false,
     session,
     agentName,
     iconUrl,
@@ -50,6 +57,9 @@
     unread = false,
     shortcutHint,
     desktop = false,
+    host,
+    showHostIcon = false,
+    disabled = false,
     isExiting,
     onOpen,
     onArchive,
@@ -58,7 +68,9 @@
   }: Props = $props();
 
   const sidebar = getAcpSidebarController();
-  const reviewKey = $derived(sidebar.reviewSessionKey(session));
+  const reviewKey = $derived(
+    host ? remoteConversationKey(host.id, session.id) : sidebar.reviewSessionKey(session),
+  );
   let rowElement = $state<HTMLDivElement | null>(null);
 
   // Svelte evaluates transition params when the outro starts, so this reads
@@ -92,11 +104,12 @@
   }
 
   function previewTarget(): SidebarConversationPreviewTarget | null {
-    if (!rowElement) return null;
+    if (!rowElement || !reviewKey) return null;
     return {
       kind: "conversation",
       key: reviewKey,
       anchor: rowElement,
+      host,
       session,
       agentName,
       iconUrl,
@@ -113,6 +126,7 @@
 
   function handleContextMenu(event: MouseEvent) {
     sidebar.closeConversationPreview();
+    event.stopPropagation();
     onContextMenu?.(event);
   }
 
@@ -122,7 +136,7 @@
   });
 
   onDestroy(() => {
-    if (rowElement) sidebar.unmountConversationPreviewRow(reviewKey, rowElement);
+    if (rowElement && reviewKey) sidebar.unmountConversationPreviewRow(reviewKey, rowElement);
   });
 </script>
 
@@ -133,19 +147,23 @@
   onoutrostart={handleOutroStart}
   onoutroend={handleOutroEnd}
   onpointerenter={handlePointerEnter}
-  onpointerleave={() => sidebar.leaveConversationPreview(reviewKey)}
-  onpointerdown={() => sidebar.cancelConversationPreviewOpen(reviewKey)}
+  onpointerleave={() => reviewKey && sidebar.leaveConversationPreview(reviewKey)}
+  onpointerdown={() => reviewKey && sidebar.cancelConversationPreviewOpen(reviewKey)}
   class={[
-    "outline-hidden hover:bg-psx-menu-hover-background group relative flex w-full min-w-0 items-center rounded-[6px]",
-    // Source-list selection, styled in the desktop stylesheet off this class
-    // rather than here: the fill and its ring are desktop-only — see app.css.
-    selected && desktop ? "desktop-sidebar-row-selected" : "",
+    "outline-hidden group relative flex w-full min-w-0 items-center rounded-[6px]",
+    !compact && "hover:bg-psx-menu-hover-background",
+    showHostIcon && disabled && "opacity-50",
+    selected && desktop && !compact ? "desktop-sidebar-row-selected" : "",
     "text-psx-foreground-primary",
   ]}
 >
   <ConversationRow
+    {compact}
     {session}
     {agentName}
+    {host}
+    {showHostIcon}
+    {disabled}
     {iconUrl}
     {iconClass}
     {titleClass}

@@ -1,7 +1,11 @@
 <script lang="ts">
   import { MarkdownBlock } from "@camber/components/markdown";
   import { getACPGithubRepo } from "../../features/GithubRepository.svelte";
-  import { markdownHost } from "../../markdownHost";
+  import { getMarkdownHost } from "../../markdownHost";
+  import { getHostScope } from "../../hostScope";
+
+  const host = getHostScope();
+  const markdownHost = getMarkdownHost(host);
 
   interface Props {
     content: string;

@@ -1,12 +1,15 @@
 <script lang="ts">
+  import { untrack } from "svelte";
+
   interface Props {
+    value?: string;
     onValueChange?: (value: string) => void;
-    onSubmit?: (value: string) => void;
-    onSubmitNow?: (value: string) => void;
+    onSubmit?: (value: string) => unknown;
+    onSubmitNow?: (value: string) => unknown;
   }
 
-  let { onValueChange, onSubmit, onSubmitNow }: Props = $props();
-  let value = $state("");
+  let { value: draftValue = "", onValueChange, onSubmit, onSubmitNow }: Props = $props();
+  let value = $state(untrack(() => draftValue));
 
   export function focus(): boolean {
     return true;
@@ -21,7 +24,11 @@
   };
 
   function submit(callback = onSubmit): void {
-    callback?.(value);
+    if (callback?.(value) === false) return;
+    clear();
+  }
+
+  export function clear() {
     value = "";
     onValueChange?.("");
   }

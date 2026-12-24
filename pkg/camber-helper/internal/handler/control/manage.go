@@ -75,14 +75,14 @@ func init() {
 		Run:         addProject,
 	})
 	registerAction("projects.remove", RegisteredAction{
-		Summary:     "Remove a registered root project as the desktop sidebar does: unregister it and its worktrees, drop their conversations from navigation and close the project's desktop terminals. Files on disk and agent sessions are left alone. Needs a desktop window, and the callerToken of a conversation that is live in a permission-bypass mode.",
+		Summary:     "Remove a registered root project as the desktop sidebar does: unregister it and its workspaces, drop their conversations from navigation and close the project's desktop terminals. Files on disk and agent sessions are left alone. Needs a desktop window, and the callerToken of a conversation that is live in a permission-bypass mode.",
 		InputSchema: objectSchema(map[string]any{"projectPath": projectPath}, "projectPath"),
 		Run:         removeProject,
 	})
 	registerAction("worktrees.rename", RegisteredAction{
-		Summary: "Rename a registered worktree's display name as the desktop does; its directory is unchanged. A helper-created, unpublished branch is renamed to follow it (prefix + slug of the name), run without repository hooks.",
+		Summary: "Rename a registered workspace's display name as the desktop does; its directory is unchanged. A helper-created, unpublished branch is renamed to follow it (prefix + slug of the name), run without repository hooks.",
 		InputSchema: objectSchema(map[string]any{
-			"workspacePath": map[string]any{"type": "string", "description": "Absolute worktree path"},
+			"workspacePath": map[string]any{"type": "string", "description": "Absolute workspace path"},
 			"name":          map[string]any{"type": "string", "description": "New display name"},
 		}, "workspacePath", "name"),
 		Run: renameWorktree,
@@ -296,7 +296,7 @@ func renameWorktree(ctx context.Context, s *Service, raw json.RawMessage, _ stri
 		}
 		return p, nil
 	}
-	return nil, pkgerrors.Errorf("worktree %s is not registered (see worktrees list)", path)
+	return nil, pkgerrors.Errorf("workspace %s is not registered (see worktrees list)", path)
 }
 
 // app returns the conversation-management operations shared with the desktop.

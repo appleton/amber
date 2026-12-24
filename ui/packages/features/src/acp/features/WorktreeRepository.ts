@@ -1,18 +1,17 @@
-import {
-  camberAcpNavCreateWorktree,
-  camberAcpNavGetProjectSettings,
-  camberAcpNavList,
-  camberAcpNavPrepareWorktree,
-  camberAcpNavReleasePreparedWorktree,
-  camberAcpNavRemoveWorktree,
-} from "@camber/helperapi";
 import { createContext } from "svelte";
+import type { WorkspaceProgressEvent } from "../components/hosts/workspaceProgress";
+import { getHostScope, type HostScope } from "../hostScope";
 import type { ACPNavProject, WorktreeBusyKind } from "../navTypes";
 import type {
   AssistantTerminalPlacement,
   AssistantTerminalRepository,
 } from "./AssistantTerminalRepository.svelte";
 import type { AcpSetupScriptOutputRepository } from "./SetupScriptOutputRepository.svelte";
+
+interface WorkspaceRunOptions {
+  terminalLayoutKey?: string | null;
+  onProgress?: (event: WorkspaceProgressEvent) => void;
+}
 
 export interface ACPWorktreeCommandRunner {
   createTab(path: string, command: string): Promise<void>;
@@ -22,7 +21,7 @@ export interface ACPWorktreeCommandRunner {
     path: string,
     command: string,
     signal?: AbortSignal,
-    options?: { terminalLayoutKey?: string | null },
+    options?: WorkspaceRunOptions,
   ): Promise<void>;
   runTeardown(path: string, command: string, signal?: AbortSignal): Promise<void>;
 }
@@ -41,6 +40,7 @@ export function createAssistantTerminalCommandRunner(
   setupScriptOutputs?: AcpSetupScriptOutputRepository,
   options: AssistantTerminalCommandRunnerOptions = {},
 ): ACPWorktreeCommandRunner {
+  const { hostId } = getHostScope();
   return {
     createTab: async (path, command) => {
       await assistantTerminals.createTab(path, command);
@@ -54,7 +54,23 @@ export function createAssistantTerminalCommandRunner(
       await assistantTerminals.closeWorktree(path);
     },
     runSetup: async (path, command, signal, runOptions) => {
-      const setupInVisibleTerminal = options.setupInVisibleTerminal === true;
+      // The creation page owns the live log. Avoid opening a second terminal panel.
+      if (runOptions?.onProgress) {
+        const report = runOptions.onProgress;
+        const code = await assistantTerminals.runCommandAndWait(path, command, signal, {
+          onOutput: (output) => report({ stage: "setup", output }),
+        });
+        if (!signal?.aborted && code !== 0) {
+          throw new Error(
+            code === undefined
+              ? "Setup script did not start."
+              : "Setup script exited with code " + code + ".",
+          );
+        }
+        return;
+      }
+      // Federated worktree actions can run in a host runtime with no terminal pane.
+      const setupInVisibleTerminal = hostId === "local" && options.setupInVisibleTerminal === true;
       setupScriptOutputs?.start(path, command, {
         surface: setupInVisibleTerminal ? "terminal" : "inline",
       });
@@ -105,14 +121,6 @@ export function createAssistantTerminalCommandRunner(
   };
 }
 
-const noopWorktreeCommandRunner: ACPWorktreeCommandRunner = {
-  createTab: async () => {},
-  closeProject: async () => {},
-  closeWorktree: async () => {},
-  runSetup: async () => {},
-  runTeardown: async () => {},
-};
-
 export type WorktreeStatusCallback = (kind: WorktreeBusyKind) => void;
 
 export interface ACPWorktreeRepository {
@@ -122,7 +130,7 @@ export interface ACPWorktreeRepository {
     prepared: ACPNavProject,
     onStatus?: WorktreeStatusCallback,
     deleteSignal?: AbortSignal,
-    options?: { terminalLayoutKey?: string | null },
+    options?: WorkspaceRunOptions,
   ): Promise<ACPNavProject | undefined>;
   closeProject(path: string): Promise<void>;
   discardPreparedWorktree(path: string): Promise<void>;
@@ -131,11 +139,20 @@ export interface ACPWorktreeRepository {
 
 export class ACPWorktreeRepositoryWriter implements ACPWorktreeRepository {
   constructor(
-    private readonly commandRunner: ACPWorktreeCommandRunner = noopWorktreeCommandRunner,
-  ) {}
+    private readonly commandRunner?: ACPWorktreeCommandRunner,
+    private readonly host: HostScope = getHostScope(),
+  ) {
+    if (!commandRunner && host.hostId !== "local") {
+      throw new Error("Remote workspace repositories require a host command runner.");
+    }
+  }
+
+  private get api() {
+    return this.host.api;
+  }
 
   async prepareWorktree(projectPath: string): Promise<ACPNavProject | undefined> {
-    return await camberAcpNavPrepareWorktree({ projectPath });
+    return await this.api.camberAcpNavPrepareWorktree({ projectPath });
   }
 
   async createWorktree(
@@ -143,11 +160,15 @@ export class ACPWorktreeRepositoryWriter implements ACPWorktreeRepository {
     prepared: ACPNavProject,
     onStatus?: WorktreeStatusCallback,
     deleteSignal?: AbortSignal,
-    options?: { terminalLayoutKey?: string | null },
+    options?: WorkspaceRunOptions,
   ): Promise<ACPNavProject | undefined> {
     if (deleteSignal?.aborted) return undefined;
 
-    const created = await camberAcpNavCreateWorktree({
+    options?.onProgress?.({
+      stage: "create",
+      output: "Creating workspace " + prepared.name + "\nChecking out " + prepared.path + "\n",
+    });
+    const created = await this.api.camberAcpNavCreateWorktree({
       projectPath,
       worktreeName: prepared.name,
     });
@@ -156,7 +177,7 @@ export class ACPWorktreeRepositoryWriter implements ACPWorktreeRepository {
       return undefined;
     }
 
-    const setupScript = created ? await projectSetupScript(projectPath) : "";
+    const setupScript = created ? await projectSetupScript(this.api, projectPath) : "";
     if (deleteSignal?.aborted) {
       if (created) await this.removeWorktree(created.path, onStatus);
       return undefined;
@@ -164,13 +185,11 @@ export class ACPWorktreeRepositoryWriter implements ACPWorktreeRepository {
 
     if (created && setupScript) {
       onStatus?.("running_setup");
-      const setupOptions = options?.terminalLayoutKey
-        ? { terminalLayoutKey: options.terminalLayoutKey }
-        : undefined;
-      if (setupOptions) {
-        await this.commandRunner.runSetup(created.path, setupScript, deleteSignal, setupOptions);
+      options?.onProgress?.({ stage: "setup", output: "Running setup in " + created.path + "\n" });
+      if (options) {
+        await this.commandRunner?.runSetup(created.path, setupScript, deleteSignal, options);
       } else {
-        await this.commandRunner.runSetup(created.path, setupScript, deleteSignal);
+        await this.commandRunner?.runSetup(created.path, setupScript, deleteSignal);
       }
       if (deleteSignal?.aborted) {
         await this.removeWorktree(created.path, onStatus);
@@ -182,33 +201,34 @@ export class ACPWorktreeRepositoryWriter implements ACPWorktreeRepository {
 
   async removeWorktree(path: string, onStatus?: WorktreeStatusCallback): Promise<void> {
     onStatus?.("tearing_down");
-    await this.commandRunner.closeWorktree(path);
-    const teardownScript = await worktreeTeardownScript(path);
+    await this.commandRunner?.closeWorktree(path);
+    const teardownScript = await worktreeTeardownScript(this.api, path);
     if (teardownScript) {
-      await this.commandRunner.runTeardown(path, teardownScript);
+      await this.commandRunner?.runTeardown(path, teardownScript);
     }
     onStatus?.("deleting");
-    await camberAcpNavRemoveWorktree({ path });
-    await this.commandRunner.closeWorktree(path);
+    await this.api.camberAcpNavRemoveWorktree({ path });
+    await this.commandRunner?.closeWorktree(path);
   }
 
   // Releases a reservation from prepareWorktree without invoking the
   // (non-idempotent) removeWorktree path — used when the user-facing create
   // flow fails before git worktree add ran.
   async discardPreparedWorktree(path: string): Promise<void> {
-    await camberAcpNavReleasePreparedWorktree({ path });
-    await this.commandRunner.closeWorktree(path);
+    await this.api.camberAcpNavReleasePreparedWorktree({ path });
+    await this.commandRunner?.closeWorktree(path);
   }
 
-  closeProject(path: string): Promise<void> {
-    return this.commandRunner.closeProject(path);
+  async closeProject(path: string): Promise<void> {
+    await this.commandRunner?.closeProject(path);
   }
 }
 
 export function createACPWorktreeRepository(
   commandRunner?: ACPWorktreeCommandRunner,
+  host?: HostScope,
 ): ACPWorktreeRepositoryWriter {
-  return new ACPWorktreeRepositoryWriter(commandRunner);
+  return new ACPWorktreeRepositoryWriter(commandRunner, host);
 }
 
 const [getACPWorktreeContext, setACPWorktreeRepositoryContext] =
@@ -229,12 +249,12 @@ export function getACPWorktreeRepo(): ACPWorktreeRepository {
   return getACPWorktreeContext();
 }
 
-async function projectSetupScript(path: string): Promise<string> {
-  return (await camberAcpNavGetProjectSettings({ path })).settings?.setupScript?.trim() ?? "";
+async function projectSetupScript(api: HostScope["api"], path: string): Promise<string> {
+  return (await api.camberAcpNavGetProjectSettings({ path })).settings?.setupScript?.trim() ?? "";
 }
 
-async function worktreeTeardownScript(path: string): Promise<string> {
-  const projects = (await camberAcpNavList({})).projects ?? [];
+async function worktreeTeardownScript(api: HostScope["api"], path: string): Promise<string> {
+  const projects = (await api.camberAcpNavList({})).projects ?? [];
   const worktree = projects.find((project) => project.path === path);
   return worktree?.parentPath
     ? (projects.find((project) => project.path === worktree.parentPath)?.teardownScript?.trim() ??

@@ -80,7 +80,7 @@
 
   let sheet = $state<{ title: string; subtitle?: string; actions: MobileSheetItem[] } | null>(null);
   let renameTarget = $state<
-    | { kind: "project" | "worktree"; path: string; name: string }
+    | { kind: "project" | "workspace"; path: string; name: string }
     | { kind: "conversation"; id: string; name: string }
     | null
   >(null);
@@ -139,7 +139,7 @@
         },
       },
       {
-        name: "New Worktree",
+        name: "New Workspace",
         icon: "git-branch",
         callback: () => addWorktree(project),
       },
@@ -200,7 +200,7 @@
     const slot = camberqaSlotForWorktree(worktree, camberqa);
     if (slot) {
       actions.push({
-        name: "Open Worktree's Mobile App",
+        name: "Open Workspace's Mobile App",
         icon: "remote-access",
         callback: () => {
           // The handoff hash carries this origin's device token so the
@@ -216,16 +216,16 @@
     actions.push(
       { kind: "separator" },
       {
-        name: sidebarRenameLabel("Worktree"),
+        name: sidebarRenameLabel("Workspace"),
         icon: "pencil",
         disabled: blocked,
         callback: () => {
-          renameTarget = { kind: "worktree", path: worktree.path, name: displayName(worktree) };
+          renameTarget = { kind: "workspace", path: worktree.path, name: displayName(worktree) };
         },
       },
       { kind: "separator" },
       {
-        name: sidebarOpensViewLabel("Delete Worktree"),
+        name: sidebarOpensViewLabel("Delete Workspace"),
         icon: "trash",
         danger: true,
         disabled: !canDelete,
@@ -326,7 +326,7 @@
       if (hadActiveConversation) onActiveConversationIdChange(null);
     } catch (error) {
       rpc.showInfoMessage(
-        formatError(error, { prefix: "Failed to delete worktree" }),
+        formatError(error, { prefix: "Failed to delete workspace" }),
         InfoMessageType.error,
       );
     } finally {
@@ -360,13 +360,13 @@
         try {
           await worktrees.discardPreparedWorktree(pendingPath);
         } catch (discardError) {
-          console.error("Failed to discard prepared worktree", discardError);
+          console.error("Failed to discard prepared workspace", discardError);
         }
         await projects.refresh();
         await conversations.refresh();
       }
       rpc.showInfoMessage(
-        formatError(error, { prefix: "Failed to create worktree" }),
+        formatError(error, { prefix: "Failed to create workspace" }),
         InfoMessageType.error,
       );
     } finally {
@@ -715,9 +715,9 @@
 {#if deleteWorktreeTarget}
   <ConfirmationDialog
     destructive
-    title="Delete worktree?"
-    description={`Delete ${deleteWorktreeTarget.name}. This removes the worktree from disk and cannot be undone.`}
-    confirmLabel="Delete Worktree"
+    title="Delete workspace?"
+    description={`Delete ${deleteWorktreeTarget.name}. This removes the workspace from disk and cannot be undone.`}
+    confirmLabel="Delete Workspace"
     onCancel={() => (deleteWorktreeTarget = null)}
     onConfirm={async () => {
       const target = deleteWorktreeTarget;

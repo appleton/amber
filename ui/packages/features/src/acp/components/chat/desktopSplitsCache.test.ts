@@ -96,6 +96,27 @@ describe("DesktopSplitsCache", () => {
     ]);
   });
 
+  it("checks the live buffer before evicting an inactive workspace", async () => {
+    const cache = new DesktopSplitsCache({ maxEntries: 1 });
+    const active = cache.getOrCreate("first", createEntry);
+    const closeBackend = vi.fn();
+    const checkInactiveBuffer = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    active.fileEdits = new Map([
+      [
+        active.mainController.allTabIds[0]!,
+        { neovimID: "live", closeBackend, checkInactiveBuffer },
+      ],
+    ]);
+    cache.getOrCreate("second", createEntry);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(cache.keys()).toEqual(["first", "second"]);
+    expect(closeBackend).not.toHaveBeenCalled();
+    cache.getOrCreate("third", createEntry);
+    await vi.waitFor(() => expect(cache.keys()).toEqual(["third"]));
+    expect(checkInactiveBuffer).toHaveBeenCalledTimes(2);
+    expect(closeBackend).toHaveBeenCalledOnce();
+  });
+
   it("renames a draft entry without evicting it", () => {
     const evictEntry = vi.fn();
     const cache = new DesktopSplitsCache({ onEvictEntry: evictEntry });

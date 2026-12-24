@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/appleton/camber/pkg/camber-helper/internal/gitenv"
 	"github.com/appleton/camber/pkg/camber-helper/methods"
 	pkgerrors "github.com/pkg/errors"
 )
@@ -97,7 +98,7 @@ func ReadCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 // plumbing instead. Mutating commands still take their mandatory locks and
 // are unaffected.
 func gitEnv() []string {
-	return append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	return append(gitenv.WithoutOverrides(os.Environ()), "GIT_OPTIONAL_LOCKS=0")
 }
 
 // status assembles the full GitStatusOutput for a worktree path.

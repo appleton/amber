@@ -32,7 +32,9 @@
   import { getToolIcon } from "./toolIcon";
   import { getToolPath, getWrittenFileDiff } from "./toolPaths";
   import { isPermissionDeniedToolCall } from "./toolStatus";
-  import { appState } from "../../hostAdapter";
+  import { getHostScope } from "../../hostScope";
+
+  const { appState } = getHostScope();
 
   interface Props {
     tool: ToolCall;

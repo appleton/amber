@@ -871,9 +871,9 @@ async function collectProjects(mgr: CamberQATarget): Promise<ProjectInfo[]> {
         expanded = true;
       }
       const path = header.getAttribute("title") ?? "";
-      // Skip sections that don't look like project sections (no "Add worktree for ...")
+      // Skip sections that don't look like project sections (no "Add workspace for ...")
       const addWorktreeBtn = section.querySelector<HTMLButtonElement>(
-        `button[aria-label^="Add worktree for "]`,
+        `button[aria-label^="Add workspace for "]`,
       );
       if (!addWorktreeBtn) continue;
 
@@ -915,7 +915,7 @@ async function handleListProjects(mgr: CamberQATarget): Promise<string> {
   return projects
     .map(
       (p) =>
-        `${p.expanded ? "▼" : "▶"} ${p.name}  (${p.worktrees.length} worktree${p.worktrees.length === 1 ? "" : "s"})`,
+        `${p.expanded ? "▼" : "▶"} ${p.name}  (${p.worktrees.length} workspace${p.worktrees.length === 1 ? "" : "s"})`,
     )
     .join("\n");
 }
@@ -933,7 +933,7 @@ async function handleListWorktrees(args: string[], mgr: CamberQATarget): Promise
   for (const p of filtered) {
     lines.push(p.name);
     if (p.worktrees.length === 0) {
-      lines.push("  (no worktrees)");
+      lines.push("  (no workspaces)");
     } else {
       for (const wt of p.worktrees) lines.push(`  ${wt.name}`);
     }
@@ -1034,7 +1034,7 @@ async function handleCreateWorktree(args: string[], mgr: CamberQATarget): Promis
       ?.worktrees.map((w) => w.name) ?? [],
   );
   await frame
-    .getByRole("button", { name: `Add worktree for ${target.name}`, exact: true })
+    .getByRole("button", { name: `Add workspace for ${target.name}`, exact: true })
     .click({ timeout: 5000 });
 
   // The worktree name is server-assigned. Wait for it to appear in the project's worktree list.
@@ -1045,13 +1045,13 @@ async function handleCreateWorktree(args: string[], mgr: CamberQATarget): Promis
     if (refreshed) {
       const newWorktree = refreshed.worktrees.find((w) => !before.has(w.name));
       if (newWorktree) {
-        return `Created worktree: ${newWorktree.name} (project: ${target.name})`;
+        return `Created workspace: ${newWorktree.name} (project: ${target.name})`;
       }
     }
     await sleep(300);
   }
   throw new Error(
-    `createWorktree clicked but no new worktree appeared in "${target.name}" within 15s`,
+    `createWorktree clicked but no new workspace appeared in "${target.name}" within 15s`,
   );
 }
 
@@ -1072,11 +1072,11 @@ function findWorktree(projects: ProjectInfo[], needle: string): WorktreeMatch {
     }
   }
   if (matches.length === 0) {
-    throw new Error(`No worktree matching "${needle}"`);
+    throw new Error(`No workspace matching "${needle}"`);
   }
   if (matches.length > 1) {
     throw new Error(
-      `"${needle}" matches multiple worktrees: ${matches.map((m) => `${m.project.name}/${m.name}`).join(", ")}`,
+      `"${needle}" matches multiple workspaces: ${matches.map((m) => `${m.project.name}/${m.name}`).join(", ")}`,
     );
   }
   return matches[0];
@@ -1094,14 +1094,14 @@ async function handleRemoveWorktree(args: string[], mgr: CamberQATarget): Promis
     await sleep(200);
   }
   const deleteButton = frame.getByRole("button", {
-    name: `Delete worktree ${target.name}`,
+    name: `Delete workspace ${target.name}`,
     exact: true,
   });
   await deleteButton.scrollIntoViewIfNeeded({ timeout: 5000 });
   await deleteButton.hover({ timeout: 5000, force: true });
   await deleteButton.click({ timeout: 5000, force: true });
   await sleep(5500);
-  return `Removed worktree: ${target.name} (project: ${target.project.name})`;
+  return `Removed workspace: ${target.name} (project: ${target.project.name})`;
 }
 
 async function handleOpenWorktree(args: string[], mgr: CamberQATarget): Promise<string> {
@@ -1119,7 +1119,7 @@ async function handleOpenWorktree(args: string[], mgr: CamberQATarget): Promise<
   const button = frame.locator(`button[title="${target.path}"]`).first();
   await button.click({ timeout: 5000 });
   await sleep(500);
-  return `Opened worktree: ${target.name} (project: ${target.project.name})`;
+  return `Opened workspace: ${target.name} (project: ${target.project.name})`;
 }
 
 async function handleGetConfigs(mgr: CamberQATarget): Promise<string> {

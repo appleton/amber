@@ -13,12 +13,15 @@
   import type { ACPPendingPermissionRequest } from "../../features/Session.svelte";
   import { ACP_PERMISSION_SUGGESTED_RULES_META_KEY } from "../../permissionMeta";
   import { getToolCommand, getToolCommandLabel, getToolDescription } from "../shared/toolStatus";
-  import { appState } from "../../hostAdapter";
   import { getACPContext } from "../../features/SessionRepository.svelte";
   import ToolCallContentRenderer from "../shared/ToolCallContentRenderer.svelte";
   import { getKeybindingService, matchesChord, type Platform } from "../../../keybindings";
   import { supportsNativeMenus } from "../chat/desktopContextMenu";
   import { presentNativeMenu, type MenuSpecItem } from "../ui/menuSpec";
+  import { getHostScope } from "../../hostScope";
+
+  const host = getHostScope();
+  const { appState } = host;
 
   // Approve/Reject chords come from the shared keybindings registry so they're listed
   // in settings and (on desktop) user-configurable. This component owns the dispatch on
@@ -47,15 +50,18 @@
 
   interface Props {
     request: ACPPendingPermissionRequest;
+    shortcutsActive?: boolean;
     toolCallContext?: ToolCall;
   }
 
-  let { request, toolCallContext }: Props = $props();
+  let { shortcutsActive = true, request, toolCallContext }: Props = $props();
 
   const acp = getACPContext();
   const registry = getACPAgentRegistryRepo();
   // Keyboard hints are noise on a touch surface with no hardware keyboard.
-  const showKeyHints = $derived($appState.environment.assistantHost !== "mobile");
+  const showKeyHints = $derived(
+    shortcutsActive && $appState.environment.assistantHost !== "mobile",
+  );
   const currentAgentServer = request.agentServer ?? DEFAULT_AGENT_SERVER;
   const currentAgentName = $derived(getAgentName(registry, currentAgentServer));
 
@@ -129,11 +135,15 @@
     const rect = alternativesTriggerButton.getBoundingClientRect();
     nativeAlternativesOpen = true;
     try {
-      const variant = await presentNativeMenu(alternativesMenuItems, {
-        x: rect.right,
-        y: rect.bottom + 4,
-        align: "end",
-      });
+      const variant = await presentNativeMenu(
+        alternativesMenuItems,
+        {
+          x: rect.right,
+          y: rect.bottom + 4,
+          align: "end",
+        },
+        { host },
+      );
       if (variant !== undefined) selectOption(optionId, overrideRulesForVariant(variant));
     } finally {
       nativeAlternativesOpen = false;
@@ -219,7 +229,15 @@
   function handleKeydown(e: KeyboardEvent): void {
     // Keystrokes inside a modal overlay (e.g. the conversation search) belong
     // to that overlay: Escape there closes it, it must not reject the request.
-    if (insideModalOverlay(e.target)) return;
+    if (!shortcutsActive || e.defaultPrevented || e.repeat || insideModalOverlay(e.target)) return;
+
+    // Window capture runs before a sidebar rename can handle Escape.
+    if (
+      e.target instanceof Element &&
+      e.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])') &&
+      !e.target.closest("#prompt-editor")
+    )
+      return;
 
     if (denyShortcutOption && matchesChord(e, rejectChord, platform)) {
       e.preventDefault();
@@ -230,6 +248,7 @@
 
     if (allowShortcutOption && matchesChord(e, approveChord, platform)) {
       e.preventDefault();
+      e.stopImmediatePropagation();
       selectOption(allowShortcutOption.optionId);
       return;
     }

@@ -7,10 +7,10 @@ describe("sidebar menu labels", () => {
   });
 
   it("names the kind of thing being renamed", () => {
-    expect(sidebarRenameLabel("Worktree")).toBe("Rename Worktree...");
+    expect(sidebarRenameLabel("Workspace")).toBe("Rename Workspace...");
   });
 
   it("leaves the ellipsis off in-place renames", () => {
-    expect(sidebarInlineRenameLabel("Worktree")).toBe("Rename Worktree");
+    expect(sidebarInlineRenameLabel("Workspace")).toBe("Rename Workspace");
   });
 });

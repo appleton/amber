@@ -12,11 +12,13 @@ export function startHostSetup(
   onError: (cause: unknown) => void,
 ): HostSetupAttempt {
   let listening = true;
+  let hasCommands = false;
   let unsubscribe: (() => void) | undefined;
   let setupId: string | undefined;
   const buffered: RemoteHostSetupEvent[] = [];
 
   function stopListening() {
+    if (!listening) return;
     listening = false;
     unsubscribe?.();
     buffered.length = 0;
@@ -29,6 +31,7 @@ export function startHostSetup(
       return;
     }
     if (event.setupId !== setupId) return;
+    if (event.kind === "step" && event.fix?.command) hasCommands = true;
     // A failed or blocked step also ends the native attempt.
     if (event.kind !== "step" || event.status === "failed" || event.status === "blocked") {
       stopListening();
@@ -49,7 +52,10 @@ export function startHostSetup(
 
   return {
     async cancel() {
-      if (!listening) return;
+      // The progress stream ends on a blocked step, but its command may
+      // still be running. Release any retained fixes when the wizard closes.
+      if (!listening && !hasCommands) return;
+      hasCommands = false;
       stopListening();
       // A dismissal can happen before the native command returns its ID.
       await started;

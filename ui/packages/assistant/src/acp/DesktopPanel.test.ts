@@ -20,6 +20,7 @@ import {
   type ACPNavProject,
   type DesktopConfirmWindowCloseDetail,
   type DesktopFileViewerPanelProps,
+  type RemoteHostsApi,
 } from "@camber/features/acp";
 import { setContextRepoContext } from "@camber/features/context";
 import { setElicitationContext } from "@camber/features/elicitation";
@@ -30,10 +31,12 @@ import { tick, type Component } from "svelte";
 import { get } from "svelte/store";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  readStoredDesktopLayout,
   writeStoredDefaultDesktopLayout,
   type PersistedDesktopLayout,
 } from "../../../features/src/acp/components/chat/desktopLayoutPersistence";
 import FileEditorMock from "../../../features/src/acp/components/chat/DesktopSplitsPane.file.mock.svelte";
+import { PROJECT_LINKS_KEY } from "../../../features/src/acp/components/hosts/projectLinks";
 import { _setACPAgentServersContextForTests } from "../../../features/src/acp/features/AgentServersRepository.svelte";
 import { _setACPAgentUpdateContextForTests } from "../../../features/src/acp/features/AgentUpdateRepository.svelte";
 import { _setACPConversationContextForTests } from "../../../features/src/acp/features/ConversationRepository.svelte";
@@ -42,6 +45,7 @@ import { _setACPProjectContextForTests } from "../../../features/src/acp/feature
 import { _setACPContextForTests } from "../../../features/src/acp/features/SessionRepository.svelte";
 import { _setACPWorktreeContextForTests } from "../../../features/src/acp/features/WorktreeRepository";
 import { appState, type DesktopInstanceInfo } from "../lib/store";
+import type { DesktopWorkspaceTarget } from "./runtime/DesktopRuntime.svelte";
 import type { Repositories } from "./runtime/shared/Repositories.svelte";
 
 vi.mock("./AgentUpdateBanner.svelte", async () => ({
@@ -110,11 +114,964 @@ describe("DesktopPanel integration", () => {
       jsonrpcCall: vi
         .fn()
         .mockImplementation(async (method: string) =>
-          method === "camber/acpNav/createChat" ? { path: "/state/camber/chat" } : {},
+          method === "camber/acpNav/createChat"
+            ? { path: "/state/camber/chat" }
+            : method === "camber/acpNav/getWorktreeBranchPrefix"
+              ? { prefix: "desktop/" }
+              : {},
         ),
       jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
     });
     window.localStorage.clear();
+  });
+
+  async function renderLinkedProjects() {
+    const localPath = "/tmp/main/repo";
+    const remotePath = localPath;
+    const repositories = new TestRepositories({
+      projects: [project(localPath, { projectId: "shared-project" })],
+    });
+    const remoteHosts = {
+      list: vi.fn(async () => [
+        { id: "build", name: "Build Mac", transport: "ssh" as const, url: "https://build.test" },
+        { id: "other", name: "Other Mac", transport: "ssh" as const, url: "https://other.test" },
+      ]),
+      forget: vi.fn(),
+      update: vi.fn(),
+      setup: { listSshHosts: vi.fn(), start: vi.fn(), cancel: vi.fn(), subscribe: vi.fn() },
+      workspaces: {
+        list: vi.fn(async (hostId: string) => ({
+          homeDirectory: hostId === "build" ? "/tmp/main" : "/other",
+          projects: [
+            project(remotePath, {
+              collapsed:
+                hostId === "build" && remote.acpProjectRepo.projects[0]?.collapsed === true,
+              projectId: hostId === "build" ? "shared-project" : "separate-clone",
+              workspaceId: hostId + "-workspace",
+            }),
+          ],
+          conversations: [
+            {
+              id: "same-chat-id",
+              workspacePath: remotePath,
+              cwd: remotePath + "/src",
+              agentServer: "poolside",
+              title: hostId === "build" ? "Build discussion" : "Other discussion",
+              active: true,
+              archived: false,
+              workingDirectories: [remotePath],
+            },
+          ],
+        })),
+        worktreeStatuses: vi.fn().mockImplementation(async (hostId: string) => ({
+          statuses: [
+            {
+              path: remotePath,
+              supported: true,
+              branch: `${hostId}/branch`,
+              status: {
+                state: "open",
+                number: 42,
+                title: "Build the project",
+                commentCount: 0,
+                checks: { status: "success", total: 0 },
+              },
+            },
+          ],
+        })),
+        prDetail: vi.fn(),
+        verifyAgent: vi.fn().mockResolvedValue(undefined),
+        listAgents: vi.fn(async () => ({ agents: [{ id: "codex", name: "Codex" }] })),
+        transfer: vi.fn(),
+      },
+    } satisfies RemoteHostsApi;
+
+    const remote = new TestRepositories({
+      projects: [project(remotePath)],
+      conversations: [
+        conversationSummary("same-chat-id", remotePath, "Build discussion", {
+          workspacePath: remotePath,
+        }),
+      ],
+    });
+    const dispose = vi.fn();
+    const other = new TestRepositories({ projects: [project(remotePath)] });
+    other.acpRepo.agents.agentServerNames = [];
+    const storeChanged = new AbortController();
+    let initial = true;
+    const connectHost = vi.fn(async (id: string) => {
+      const connection = testConnection(id === "build" ? remote : other, dispose);
+      if (id !== "build" || !initial) return connection;
+      initial = false;
+      return { ...connection, storeChanged: storeChanged.signal };
+    });
+    await renderDesktopPanel({
+      connectHost,
+      repositories,
+      remoteHosts,
+      initialState: state({ assistantHost: "desktop", defaultCwd: localPath }),
+    });
+
+    const linkedProject = within(await screen.findByRole("group", { name: "repo" }));
+    await linkedProject.findByRole("button", { name: "Build discussion" });
+    const remoteGroup = within(
+      await linkedProject.findByRole("group", { name: `Build Mac · ${remotePath}` }),
+    );
+    return {
+      localPath,
+      remotePath,
+      repositories,
+      remoteHosts,
+      remote,
+      dispose,
+      storeChanged,
+      connectHost,
+      linkedProject,
+      remoteGroup,
+    };
+  }
+
+  it("shows remote PR status and routes branch actions to the selected workspace", async () => {
+    const { remotePath, remoteHosts, linkedProject, remoteGroup } = await renderLinkedProjects();
+    const workspaceTitle = await remoteGroup.findByText("build/branch");
+    const prDot = await remoteGroup.findByLabelText(/PR #42 open/);
+    const header = workspaceTitle.closest('[role="presentation"]')!;
+    await fireEvent.pointerEnter(header, { pointerType: "mouse", buttons: 0 });
+    await fireEvent.pointerEnter(prDot.parentElement!, { pointerType: "mouse", buttons: 0 });
+    expect(screen.queryByRole("dialog", { name: "Workspace details" })).toBeNull();
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(remoteHosts.workspaces.prDetail).not.toHaveBeenCalled();
+    await selectFromNativeContextMenu(workspaceTitle, "Copy Workspace Path", (items) =>
+      expectNativeMenuSection(items, ["Copy Workspace Path", "Copy Branch Name"]),
+    );
+    expect(hostMessageSender).toHaveBeenCalledWith("writeToClipboard", [remotePath]);
+    await selectFromNativeContextMenu(workspaceTitle, "Copy Branch Name");
+    expect(hostMessageSender).toHaveBeenCalledWith("writeToClipboard", ["build/branch"]);
+    await selectFromNativeContextMenu(workspaceTitle, "Rename Branch");
+    const input = await remoteGroup.findByRole("textbox", { name: "Rename branch" });
+    expect(input).toHaveValue("build/branch");
+    await fireEvent.input(input, { target: { value: "build/renamed" } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(hostMessageSender).toHaveBeenCalledWith("jsonrpc", [
+        "camber/git/renameBranch",
+        { path: remotePath, branch: "build/branch", newBranch: "build/renamed" },
+      ]),
+    );
+    await selectFromNativeContextMenu(await remoteGroup.findByText("build/branch"), "New Branch…");
+    expect(hostMessageSender).toHaveBeenCalledWith("jsonrpc", [
+      "camber/git/branches",
+      { path: remotePath, createPrefix: "desktop/" },
+    ]);
+    await waitFor(() =>
+      expect(hostMessageSender).toHaveBeenCalledWith("jsonrpc", [
+        "camber/git/switchBranch",
+        { path: remotePath, createPrefix: "desktop/" },
+      ]),
+    );
+    expect(linkedProject.getByRole("button", { name: "Build discussion" })).toBeVisible();
+  });
+
+  it("opens local chat and project drafts without a transfer or dialog", async () => {
+    const { localPath, repositories, remoteHosts, connectHost, linkedProject } =
+      await renderLinkedProjects();
+    await fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "This Mac" }));
+    await waitFor(() =>
+      expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
+        "/state/camber/chat",
+        "poolside",
+        expect.stringMatching(/^conversation:/),
+        { isChat: true },
+      ),
+    );
+    expect(screen.queryByRole("dialog", { name: "New conversation" })).toBeNull();
+
+    await fireEvent.click(linkedProject.getByRole("button", { name: "New conversation in repo" }));
+    expect(screen.queryByRole("dialog", { name: "New conversation" })).toBeNull();
+    await waitFor(() =>
+      expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(localPath, "poolside", null),
+    );
+    expect(remoteHosts.workspaces.transfer).not.toHaveBeenCalled();
+    expect(connectHost).toHaveBeenCalledWith("other");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "New conversation" })).toBeNull(),
+    );
+  });
+
+  it("replaces only the expired host runtime when its store changes", async () => {
+    const { connectHost, dispose, storeChanged, linkedProject } = await renderLinkedProjects();
+    await waitFor(() => expect(connectHost).toHaveBeenCalledTimes(2));
+    storeChanged.abort();
+    await waitFor(() => expect(connectHost).toHaveBeenCalledTimes(3));
+    expect(connectHost).toHaveBeenLastCalledWith("build");
+    expect(dispose).toHaveBeenCalledOnce();
+    await fireEvent.click(await linkedProject.findByRole("button", { name: "Build discussion" }));
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent("same-chat-id"));
+  });
+
+  it("opens the linked host's conversation and reuses its existing workspace draft", async () => {
+    const { remotePath, repositories, remote, dispose, connectHost, linkedProject, remoteGroup } =
+      await renderLinkedProjects();
+    const remoteChat = await linkedProject.findByRole("button", { name: "Build discussion" });
+    expect(await screen.findByRole("button", { name: "Other discussion" })).toBeInTheDocument();
+    expect(linkedProject.queryByRole("button", { name: "Other discussion" })).toBeNull();
+    await fireEvent.click(remoteChat);
+    expect(connectHost).toHaveBeenCalledWith("build");
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent("same-chat-id"));
+    expect(activePromptKey()?.textContent).toBe(JSON.stringify(["build", "same-chat-id"]));
+    expect(remote.acpRepo.loadSessionRecord).toHaveBeenCalledOnce();
+    expect(repositories.acpRepo.loadSessionRecord).not.toHaveBeenCalled();
+    expect(get(acpAppState).environment.isRemote).toBeFalsy();
+    expect(remoteChat).toBeVisible();
+    await fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Host: / })).toHaveTextContent("Build Mac"),
+    );
+    expect(dispose).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(remote.acpRepo.createSession).toHaveBeenCalledWith(
+        remotePath,
+        "poolside",
+        expect.stringMatching(/^conversation:/),
+        { isChat: false },
+      ),
+    );
+
+    const remoteDraft = activePromptKey()!.textContent!;
+    const newConversation = screen.getByRole("button", { name: "New conversation" });
+    expect(newConversation).not.toHaveAttribute("aria-current");
+    expect(remoteGroup.getByRole("button", { name: "build/branch on Build Mac" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    await fireEvent.click(remoteChat);
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent("same-chat-id"));
+    expect(newConversation).not.toHaveAttribute("aria-current");
+    await fireEvent.click(await screen.findByRole("tab", { name: "New conversation" }));
+    await waitFor(() => expect(activePromptKey()?.textContent).toBe(remoteDraft));
+    await fireEvent.click(remoteChat);
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent("same-chat-id"));
+    remote.acpRepo.createSession.mockClear();
+    await fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent(remoteDraft));
+    expect(remote.acpRepo.createSession).not.toHaveBeenCalled();
+  });
+
+  it("links another clone, sets up its agent and restores the project after unlinking", async () => {
+    const { localPath, remotePath, remoteHosts, connectHost, linkedProject } =
+      await renderLinkedProjects();
+    expect(screen.queryByRole("button", { name: /Manage clone links for/ })).toBeNull();
+    await selectFromNativeClickMenu(
+      linkedProject.getByRole("button", { name: "More actions for repo" }),
+      "Manage Clone Links...",
+    );
+    const linkDialog = within(await screen.findByRole("dialog", { name: "Project clone links" }));
+    const clonePicker = linkDialog.getByRole("combobox", { name: "Clone on another host" });
+    const cloneOption = within(clonePicker).getByRole("option", {
+      name: `repo · Other Mac · ${remotePath}`,
+    });
+    expect(within(clonePicker).getAllByRole("option")).toHaveLength(2);
+    expect(linkDialog.getByRole("button", { name: "Link Projects" })).toBeDisabled();
+    await fireEvent.change(clonePicker, {
+      target: { value: (cloneOption as HTMLOptionElement).value },
+    });
+    await fireEvent.click(linkDialog.getByRole("button", { name: "Link Projects" }));
+    expect(
+      await linkedProject.findByRole("button", { name: "Other discussion" }),
+    ).toBeInTheDocument();
+
+    remoteHosts.workspaces.listAgents.mockResolvedValue({ agents: [] });
+    await fireEvent.click(
+      linkedProject.getByRole("button", { name: "New conversation in other/branch on Other Mac" }),
+    );
+    expect(screen.queryByRole("dialog", { name: "New conversation" })).toBeNull();
+    const hostPicker = () => screen.getByRole("button", { name: /^Host: / });
+    await waitFor(() => expect(hostPicker()).toHaveTextContent("Other Mac"));
+    await fireEvent.click(await screen.findByRole("button", { name: "Set up an agent" }));
+    expect(await screen.findByRole("button", { name: /^Agent settings host: / })).toHaveTextContent(
+      "Other Mac",
+    );
+    expect(connectHost).toHaveBeenCalledWith("other");
+    remoteHosts.workspaces.listAgents.mockResolvedValue({
+      agents: [{ id: "codex", name: "Codex" }],
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Back to draft" }));
+    await waitFor(() => expect(hostPicker()).toHaveTextContent("Other Mac"));
+    expect(await screen.findByRole("button", { name: "Agent" })).toHaveTextContent("Codex");
+    await fireEvent.click(hostPicker());
+    await fireEvent.click(screen.getByRole("menuitem", { name: "This Mac" }));
+    expect(hostPicker()).toHaveTextContent("This Mac");
+    expect(remoteHosts.workspaces.transfer).not.toHaveBeenCalled();
+    await selectFromNativeClickMenu(
+      linkedProject.getByRole("button", { name: "More actions for repo" }),
+      "Manage Clone Links...",
+    );
+    const unlinkDialog = within(await screen.findByRole("dialog", { name: "Project clone links" }));
+    await fireEvent.click(unlinkDialog.getByRole("button", { name: /^Unlink / }));
+    await waitFor(() =>
+      expect(linkedProject.queryByRole("button", { name: "Other discussion" })).toBeNull(),
+    );
+    await selectFromNativeClickMenu(
+      linkedProject.getByRole("button", { name: "More actions for repo" }),
+      "Project Settings...",
+    );
+    const settingsHeader = within((await screen.findByText("~/repo")).closest("header")!);
+    expect(settingsHeader.getByText(localPath)).toBeVisible();
+    expect(settingsHeader.getByText("Build Mac")).toBeVisible();
+    expect(settingsHeader.queryByText("Other Mac")).toBeNull();
+  });
+
+  it("uses the selected host for the archived chat list and read-only preview", async () => {
+    const repositories = new TestRepositories({ projects: [project("/local")] });
+    const remote = new TestRepositories({
+      projects: [project("/remote/tools")],
+      localHistory: [conversationSummary("remote-history", "/remote/tools", "Archived on Build")],
+    });
+    const remoteHosts: RemoteHostsApi = {
+      list: vi.fn(async () => [
+        { id: "build", name: "Build Mac", transport: "ssh" as const, url: "https://build.test" },
+      ]),
+      forget: vi.fn(),
+      update: vi.fn(),
+      setup: { listSshHosts: vi.fn(), start: vi.fn(), cancel: vi.fn(), subscribe: vi.fn() },
+      workspaces: {
+        list: vi.fn(async () => ({
+          projects: [project("/remote/tools", { projectId: "tools", workspaceId: "main" })],
+          conversations: [],
+        })),
+        listAgents: vi.fn(async () => ({ agents: [{ id: "remote-only", name: "Remote only" }] })),
+        verifyAgent: vi.fn(),
+        transfer: vi.fn(),
+      },
+    };
+    await renderDesktopPanel({
+      repositories,
+      remoteHosts,
+      connectHost: async () => testConnection(remote),
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/local" }),
+    });
+    await openArchivedChats();
+    const picker = await screen.findByRole("button", { name: /^Archived chats host:/ });
+    await fireEvent.click(picker);
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Build Mac" }));
+    const archived = await screen.findByText("Archived on Build");
+    await fireEvent.click(archived);
+    expect(await screen.findByRole("dialog")).toBeVisible();
+    expect(repositories.acpRepo.loadSessionRecord).not.toHaveBeenCalled();
+    expect(remote.acpConversationRepo.restoreConversation).not.toHaveBeenCalled();
+  });
+
+  it("starts a sidebar draft on its host when this Mac has no agents", async () => {
+    const repositories = new TestRepositories();
+    repositories.acpRepo.agents.agentServerNames = [];
+    const remoteHosts: RemoteHostsApi = {
+      list: vi.fn(async () => [
+        { id: "build", name: "Build Mac", transport: "ssh" as const, url: "https://build.test" },
+      ]),
+      forget: vi.fn(),
+      update: vi.fn(),
+      setup: { listSshHosts: vi.fn(), start: vi.fn(), cancel: vi.fn(), subscribe: vi.fn() },
+      workspaces: {
+        list: vi.fn(async () => ({
+          projects: [project("/remote/tools", { projectId: "tools", workspaceId: "main" })],
+          conversations: [],
+        })),
+        listAgents: vi.fn(async () => ({ agents: [{ id: "remote-only", name: "Remote only" }] })),
+        verifyAgent: vi.fn(),
+        transfer: vi.fn(),
+      },
+    };
+    await renderDesktopPanel({
+      repositories,
+      remoteHosts,
+      initialState: state({ assistantHost: "desktop", defaultCwd: "" }),
+    });
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /^New conversation in tools/ }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Host: / })).toHaveTextContent("Build Mac"),
+    );
+    expect(await screen.findByRole("button", { name: "Agent" })).toHaveTextContent("Remote only");
+    expect(repositories.acpRepo.createSession).not.toHaveBeenCalled();
+  });
+
+  it("opens the remote launch conversation once both navigation repositories hydrate", async () => {
+    const workspacePath = "/remote/worktrees/feature";
+    const selected = conversationSummary("remote-launch", workspacePath, "Remote launch", {
+      workspacePath,
+    });
+    const projects = [project(workspacePath)];
+    const repositories = new TestRepositories({ projects, conversations: [selected] });
+    repositories.acpProjectRepo.refreshState = { status: "loading" };
+    repositories.acpConversationRepo.refreshState = { status: "loading" };
+    const onInitialScreenSettled = vi.fn();
+    const takeInitialWorkspaceTarget = vi.fn().mockResolvedValue({
+      workspacePath,
+      conversationId: selected.id,
+    });
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/remote", isRemote: true }),
+      takeInitialWorkspaceTarget,
+      onInitialScreenSettled,
+    });
+    expect(activePromptKey()?.textContent).not.toBe(selected.id);
+
+    repositories.acpProjectRepo.refreshState = success(projects);
+    await tick();
+    expect(activePromptKey()?.textContent).not.toBe(selected.id);
+
+    repositories.acpConversationRepo.refreshState = success([selected]);
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent(selected.id));
+    expect(takeInitialWorkspaceTarget).toHaveBeenCalledExactlyOnceWith();
+    expect(repositories.acpRepo.loadSessionRecord).toHaveBeenCalledExactlyOnceWith(
+      selected.sessionId,
+      workspacePath,
+      expect.objectContaining({ conversationId: selected.id }),
+      selected.agentServer,
+      {},
+    );
+    await waitFor(() => expect(onInitialScreenSettled).toHaveBeenCalledOnce());
+    expect(repositories.acpRepo.createSession).not.toHaveBeenCalled();
+  });
+
+  it("restores a remote draft with its existing conversation ID and agent", async () => {
+    const workspacePath = "/remote/repo";
+    const draft = conversationSummary("existing-draft", workspacePath, "Draft", {
+      workspacePath,
+      sessionId: null,
+    });
+    const repositories = new TestRepositories({
+      projects: [project(workspacePath)],
+      conversations: [draft],
+    });
+    const acknowledge = vi.fn();
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/remote", isRemote: true }),
+      takeInitialWorkspaceTarget: async () => ({
+        workspacePath,
+        conversationId: draft.id,
+        acknowledge,
+      }),
+    });
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledExactlyOnceWith());
+    expect(repositories.acpRepo.createSession).toHaveBeenCalledExactlyOnceWith(
+      workspacePath,
+      draft.agentServer,
+      draft.id,
+      { isPendingConversationPersisted: true },
+    );
+    expect(repositories.acpRepo.loadSessionRecord).not.toHaveBeenCalled();
+  });
+
+  it("clears the remote npx warning while agent settings stays open after installation", async () => {
+    const registry = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({
+        agents: [
+          {
+            id: "claude-acp",
+            name: "Claude",
+            version: "1",
+            description: "Claude",
+            distribution: { npx: { package: "claude-acp" } },
+          },
+        ],
+      }),
+    );
+    const check = vi
+      .fn()
+      .mockResolvedValueOnce({ npx: { available: false } })
+      .mockResolvedValue({ npx: { available: true } });
+    initializeHelperApi({
+      jsonrpcCall: vi.fn(async (method: string) =>
+        method === "camber/acpNav/checkAgentRuntimes" ? check() : {},
+      ),
+      jsonrpcNotify: vi.fn(),
+    });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const { default: Settings } = await import("./test/AgentSettings.svelte");
+      const repos = new TestRepositories();
+      render(Settings, { provide: () => repos.provide() });
+      expect(await screen.findByText(/npx was not found/)).toBeVisible();
+      await vi.advanceTimersByTimeAsync(5000);
+      await waitFor(() => expect(screen.queryByText(/npx was not found/)).toBeNull());
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(check).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      registry.mockRestore();
+    }
+  });
+
+  it("creates a remote launch draft in the exact worktree and reveals it", async () => {
+    const parentPath = "/remote/project";
+    const workspacePath = "/remote/worktrees/feature";
+    const repositories = new TestRepositories({
+      projects: [
+        project(parentPath, { collapsed: true }),
+        project(workspacePath, { isWorktree: true, parentPath, collapsed: true }),
+      ],
+    });
+    const takeInitialWorkspaceTarget = vi.fn().mockResolvedValue({ workspacePath, newChat: true });
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/remote", isRemote: true }),
+      takeInitialWorkspaceTarget,
+    });
+    await waitFor(() => {
+      expect(repositories.acpRepo.createSession).toHaveBeenCalledExactlyOnceWith(
+        workspacePath,
+        "poolside",
+        null,
+      );
+      expect(repositories.acpProjectRepo.setProjectCollapsed.mock.calls).toEqual([
+        [parentPath, false],
+        [workspacePath, false],
+      ]);
+    });
+    expect(takeInitialWorkspaceTarget).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["workspace removed", false, "/remote/target", "workspace is no longer registered"],
+    ["conversation rehomed", true, "/remote/other", "conversation is no longer in this workspace"],
+  ])(
+    "shows a remote launch error when the %s",
+    async (_, workspaceExists, currentPath, message) => {
+      const workspacePath = "/remote/target";
+      const conversationId = "stale-remote-chat";
+      const repositories = new TestRepositories({
+        projects: [project("/remote/other"), ...(workspaceExists ? [project(workspacePath)] : [])],
+        conversations: [
+          conversationSummary(conversationId, workspacePath, "Stale conversation", {
+            workspacePath: currentPath,
+          }),
+        ],
+      });
+      await renderDesktopPanel({
+        repositories,
+        initialState: state({ assistantHost: "desktop", defaultCwd: "/remote", isRemote: true }),
+        takeInitialWorkspaceTarget: vi.fn().mockResolvedValue({ workspacePath, conversationId }),
+      });
+      expect(await screen.findByRole("alert")).toHaveTextContent(message);
+      expect(activePromptKey()).not.toHaveTextContent(conversationId);
+      await fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  it("lands a workspace-only remote launch in that workspace without persisting a draft", async () => {
+    const workspacePath = "/remote/target-project";
+    const repositories = new TestRepositories({
+      projects: [project("/remote/first-project"), project(workspacePath)],
+    });
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/remote", isRemote: true }),
+      takeInitialWorkspaceTarget: vi.fn().mockResolvedValue({ workspacePath }),
+    });
+    await waitFor(() =>
+      expect(repositories.acpRepo.createSession).toHaveBeenCalledExactlyOnceWith(
+        workspacePath,
+        "poolside",
+        null,
+      ),
+    );
+    const session = repositories.acpRepo.createSession.mock.results[0].value;
+    expect(session.persistPendingConversation).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("keeps ordinary launch behavior (remote=%s)", async (isRemote) => {
+    const workspacePath = "/default-project";
+    const repositories = new TestRepositories({ projects: [project(workspacePath)] });
+    const takeInitialWorkspaceTarget = vi.fn().mockResolvedValue(null);
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: "/home", isRemote }),
+      takeInitialWorkspaceTarget,
+    });
+    await waitFor(() => expect(repositories.acpRepo.createSession).toHaveBeenCalled());
+    expect(takeInitialWorkspaceTarget).toHaveBeenCalledTimes(isRemote ? 1 : 0);
+    expect(repositories.acpProjectRepo.setProjectCollapsed).not.toHaveBeenCalled();
+  });
+
+  it("keeps the workspace selected before and after a draft appears in its conversation list", async () => {
+    const path = "/tmp/repo";
+    const repositories = new TestRepositories({ projects: [project(path)] });
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: path }),
+    });
+    const newConversation = screen.getByRole("button", { name: "New conversation" });
+    const workspace = await screen.findByRole("button", { name: "Main checkout" });
+    await fireEvent.click(newConversation);
+    await waitFor(() => expect(workspace).toHaveAttribute("aria-current", "true"));
+    expect(newConversation).not.toHaveAttribute("aria-current");
+    expect(screen.getByText("No conversations")).toBeVisible();
+    const id = activePromptKey()!.textContent!;
+    const repo = repositories.acpConversationRepo;
+    repo.setDraftTitle(id, "Hello there");
+    repo.applyNavState({
+      conversations: [
+        { id, cwd: path, workspacePath: path, agentServer: "poolside", active: true },
+      ],
+    });
+    expect(await screen.findByTestId("acp-conversation-row")).toHaveTextContent("Hello there");
+    expect(newConversation).not.toHaveAttribute("aria-current");
+    expect(workspace).toHaveAttribute("aria-current", "true");
+    repo.setDraftTitle(id, "");
+    await tick();
+    expect(workspace).toHaveAttribute("aria-current", "true");
+  });
+
+  async function previewSidebarPush() {
+    const path = "/tmp/repo";
+    const repositories = new TestRepositories({
+      projects: [project(path, { projectId: "local", workspaceId: "main" })],
+      conversations: [conversationSummary("old", path, "Existing conversation")],
+    });
+    let checked!: () => void;
+    let fail!: (error: Error) => void;
+    let finish!: () => void;
+    const transfer = vi.fn(
+      (
+        _input: { requestId: string },
+        report?: (event: { stage: "transfer"; output: string }) => void,
+        signal?: AbortSignal,
+      ) =>
+        new Promise<{ workspacePath: string; workspaceId: string; verify: () => Promise<boolean> }>(
+          (resolve, reject) => {
+            signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+            checked = () => report?.({ stage: "transfer", output: "Counting objects: 123" });
+            fail = reject;
+            finish = () =>
+              resolve({
+                workspacePath: "/remote/topic",
+                workspaceId: "topic",
+                verify: async () => true,
+              });
+          },
+        ),
+    );
+    const remoteHosts: RemoteHostsApi = {
+      list: vi.fn(async () => [
+        { id: "remote", name: "Build Mac", transport: "ssh" as const, url: "https://build.test" },
+      ]),
+      forget: vi.fn(),
+      update: vi.fn(),
+      setup: { listSshHosts: vi.fn(), start: vi.fn(), cancel: vi.fn(), subscribe: vi.fn() },
+      workspaces: {
+        list: vi.fn(async () => ({ projects: [], conversations: [] })),
+        verifyAgent: vi.fn(),
+        listAgents: vi.fn(async () => ({ agents: [{ id: "codex", name: "Codex" }] })),
+        transfer,
+      },
+    };
+    await renderDesktopPanel({
+      repositories,
+      remoteHosts,
+      initialState: state({ assistantHost: "desktop", defaultCwd: path }),
+    });
+    await waitFor(() => expect(remoteHosts.workspaces!.list).toHaveBeenCalled());
+    await fireEvent.click(screen.getByRole("button", { name: "Add workspace for repo" }));
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Build Mac" }));
+    expect(await screen.findByRole("button", { name: "~/projects/repo" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Push workspace to host" })).toBeVisible();
+    expect(screen.getByRole("group", { name: "Push workspace to Build Mac" })).toHaveTextContent(
+      "Create ~/projects/repo and push the latest commit from your local repo.",
+    );
+    expect(screen.queryByText("Pushing project")).toBeNull();
+    expect(transfer).not.toHaveBeenCalled();
+    return {
+      checked: () => checked(),
+      fail: (error: Error) => fail(error),
+      finish: () => finish(),
+      list: remoteHosts.workspaces!.list,
+      transfer,
+    };
+  }
+
+  it("opens the regular host and project pickers above setup without a cancel action", async () => {
+    const { transfer } = await previewSidebarPush();
+    expect(screen.getByRole("button", { name: /^Host: / })).toHaveTextContent("Build Mac");
+    expect(screen.getByTestId("empty-state-container")).toHaveTextContent(
+      "Start a new conversation",
+    );
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(transfer).not.toHaveBeenCalled();
+  });
+
+  it("leaves an unconfirmed push behind when navigating to a conversation", async () => {
+    const { transfer } = await previewSidebarPush();
+    await fireEvent.click(await screen.findByText("Existing conversation"));
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent("old"));
+    expect(screen.queryByRole("button", { name: "Push" })).toBeNull();
+    expect(transfer).not.toHaveBeenCalled();
+  });
+
+  async function startSidebarPush() {
+    const preview = await previewSidebarPush();
+    const card = screen.getByRole("group", { name: "Push workspace to Build Mac" });
+    await fireEvent.click(screen.getByRole("button", { name: "Push" }));
+    await waitFor(() => expect(preview.transfer).toHaveBeenCalledOnce());
+    expect(preview.transfer.mock.calls[0]![0]).toMatchObject({ checkoutPath: "~/projects/repo" });
+    return { ...preview, card, requestId: preview.transfer.mock.calls[0]![0].requestId };
+  }
+
+  it("keeps the steps and cancel action inside the original push card", async () => {
+    const { card, checked, transfer } = await startSidebarPush();
+    expect(within(card).getByRole("heading", { name: "Pushing…" })).toBeVisible();
+    expect(within(card).getByText("~/projects/repo").parentElement).toHaveTextContent(
+      /^~\/projects\/repo$/,
+    );
+    const host = () => screen.getByRole("button", { name: /^Host: / });
+    const project = () =>
+      screen.getByRole("button", { name: /^Change chat, project, or workspace/ });
+    expect(host()).toBeDisabled();
+    expect(project()).toBeDisabled();
+    await fireEvent.pointerEnter(host().closest("[data-melt-tooltip-trigger]")!);
+    expect(await screen.findByText("Cancel the push to change the host or project.")).toBeVisible();
+    expect(within(card).getByText("Preparing")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "~/projects/repo" })).toBeNull();
+    checked();
+    expect(await within(card).findByText("Counting objects: 123")).toBeVisible();
+    expect(screen.getAllByText("Pushing project")).toHaveLength(1);
+    await fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
+    expect(transfer.mock.calls[0]![2]?.aborted).toBe(true);
+    expect(await within(card).findByRole("button", { name: "Push" })).toBeEnabled();
+    expect(host()).toBeEnabled();
+    expect(project()).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "~/projects/repo" })).toBeEnabled();
+    checked();
+    await tick();
+    expect(screen.queryByText("Pushing project")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByTestId("prompt-interaction-container")).toHaveProperty("inert", true);
+  });
+
+  it("opens the new conversation page during a sidebar push and reports failures inline", async () => {
+    const { checked, fail, requestId, card } = await startSidebarPush();
+    const tab = await screen.findByRole("tab", { name: "New conversation" });
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: /^Host: / })).toHaveTextContent("Build Mac");
+    expect(screen.getByText("Step 1 of 3. Preparing.")).toBeVisible();
+    expect(screen.getByTestId("prompt-interaction-container")).toHaveProperty("inert", true);
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    checked();
+    expect(await screen.findByText("Step 2 of 3. Pushing project.")).toBeVisible();
+    expect(screen.getByText("Counting objects: 123")).toBeVisible();
+    expect(screen.queryByText("Transferring project…")).toBeNull();
+    fail(new Error("Disk full"));
+    const error = await screen.findByRole("alert");
+    expect(error).toHaveTextContent("Disk full");
+    expect(card).toContainElement(error);
+    expect(error.closest("[data-acp-composer]")).not.toBeNull();
+    expect(error.closest('[data-desktop-tab-content-surface="main"]')).not.toBeNull();
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Counting objects: 123")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    await fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/Disk full/)).toBeNull();
+    expect(screen.getByTestId("prompt-interaction-container")).toHaveProperty("inert", true);
+    expect(screen.getByRole("button", { name: "Push" })).toBeEnabled();
+    expect(readStoredDesktopLayout(requestId)).toBeUndefined();
+  });
+
+  it("keeps the only workspace creation tab open on a native close command", async () => {
+    const { checked, fail } = await startSidebarPush();
+    checked();
+    await screen.findByText("Step 2 of 3. Pushing project.");
+    expect(screen.queryByRole("button", { name: "Close New conversation" })).toBeNull();
+    const close = new CustomEvent("camber:desktop-close-tab", { cancelable: true });
+    window.dispatchEvent(close);
+    expect(close.defaultPrevented).toBe(true);
+    fail(new Error("Upload failed"));
+    await screen.findByText(/Upload failed/);
+    await fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.getAllByRole("tab", { name: "New conversation" })).toHaveLength(1);
+  });
+
+  it("keeps completed setup output in the local draft until its first prompt", async () => {
+    const path = "/tmp/repo";
+    const workspace = project("/tmp/topic", { isWorktree: true, parentPath: path });
+    const repositories = new TestRepositories({
+      projects: [project(path, { setupScript: "echo ready" })],
+    });
+    repositories.acpWorktreeRepo.prepareWorktree.mockResolvedValue(workspace);
+    repositories.acpWorktreeRepo.createWorktree.mockImplementation(
+      async (
+        _path: string,
+        _prepared: ACPNavProject,
+        _status: unknown,
+        _signal: unknown,
+        options: { onProgress: (event: { stage: "setup"; output: string }) => void },
+      ) => {
+        options.onProgress({ stage: "setup", output: "Setup succeeded\n" });
+        await repositories.acpProjectRepo.upsertProject(workspace);
+        return workspace;
+      },
+    );
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: path }),
+    });
+    await fireEvent.click(await screen.findByRole("button", { name: "Add workspace for repo" }));
+    await screen.findByText("Workspace ready.");
+    expect(screen.getByRole("region", { name: "Running setup script output" })).toHaveTextContent(
+      "Setup succeeded",
+    );
+    expect(screen.queryByText("Pushing project")).toBeNull();
+    const submit = screen.getByRole("button", { name: "Submit" });
+    expect(submit).toBeEnabled();
+    await fireEvent.click(submit);
+    expect(screen.queryByText("Running setup script")).toBeNull();
+  });
+
+  it("keeps completed push output in a single draft on the destination host", async () => {
+    const { checked, finish, list, requestId, card } = await startSidebarPush();
+    checked();
+    await screen.findByText("Step 2 of 3. Pushing project.");
+    vi.mocked(list).mockResolvedValue({
+      projects: [
+        project("/remote/repo", { projectId: "local", workspaceId: "remote-main" }),
+        project("/remote/topic", {
+          projectId: "local",
+          workspaceId: "topic",
+          isWorktree: true,
+          parentPath: "/remote/repo",
+        }),
+      ],
+      conversations: [],
+    });
+    finish();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Host: / })).toHaveTextContent("Build Mac"),
+    );
+    expect(screen.getAllByRole("tab", { name: "New conversation" })).toHaveLength(1);
+    expect(screen.getByText("Pushing project")).toBeVisible();
+    expect(await within(card).findByText("Workspace ready.")).toBeInTheDocument();
+    expect(card).toHaveTextContent("Pushed to ~/projects/repo");
+    expect(within(card).queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Creating workspace output" })).toHaveTextContent(
+      "Workspace ready at /remote/topic",
+    );
+    expect(readStoredDesktopLayout(requestId)).toBeUndefined();
+  });
+
+  it("keeps a conversation selected when a sidebar push finishes in the background", async () => {
+    const { checked, finish, list } = await startSidebarPush();
+    checked();
+    await fireEvent.click(await screen.findByText("Existing conversation"));
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent("old"));
+    vi.mocked(list).mockClear();
+    finish();
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    expect(activePromptKey()).toHaveTextContent("old");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps transitively linked local checkouts and their actions in one sidebar group", async () => {
+    const firstPath = "/tmp/first/repo";
+    const secondPath = "/tmp/second/repo";
+    const worktreePath = "/tmp/second/topic";
+    const repositories = new TestRepositories({
+      projects: [
+        project(firstPath, { projectId: "first" }),
+        project("/tmp/unlinked"),
+        project(secondPath, { projectId: "second" }),
+        project(worktreePath, {
+          projectId: "second",
+          isWorktree: true,
+          parentPath: secondPath,
+        }),
+      ],
+      conversations: [
+        conversationSummary("first-chat", firstPath, "First checkout chat"),
+        conversationSummary("second-chat", secondPath, "Second checkout chat"),
+        conversationSummary("topic-chat", worktreePath, "Topic worktree chat"),
+      ],
+    });
+    localStorage.setItem(
+      PROJECT_LINKS_KEY,
+      JSON.stringify([
+        ["first", "bridge"],
+        ["bridge", "second"],
+      ]),
+    );
+    const reorderProjects = vi.fn().mockResolvedValue(undefined);
+    repositories.acpProjectRepo.reorderProjects = reorderProjects;
+    const remoteHosts = {
+      list: vi.fn(async () => [
+        { id: "remote", name: "Build Mac", transport: "ssh" as const, url: "https://build.test" },
+      ]),
+      forget: vi.fn(),
+      update: vi.fn(),
+      setup: { listSshHosts: vi.fn(), start: vi.fn(), cancel: vi.fn(), subscribe: vi.fn() },
+      workspaces: {
+        list: vi.fn(async () => ({
+          projects: [project("/srv/repo", { projectId: "bridge" })],
+          conversations: [],
+        })),
+        verifyAgent: vi.fn().mockResolvedValue(undefined),
+        listAgents: vi.fn(async () => ({ agents: [{ id: "codex", name: "Codex" }] })),
+        transfer: vi.fn(),
+      },
+    } satisfies RemoteHostsApi;
+
+    await renderDesktopPanel({
+      repositories,
+      remoteHosts,
+      initialState: state({ assistantHost: "desktop", defaultCwd: firstPath }),
+    });
+
+    const group = within(await screen.findByRole("group", { name: "Linked project repo" }));
+    const first = within(group.getByRole("group", { name: `repo · ${firstPath}` }));
+    const second = within(group.getByRole("group", { name: `repo · ${secondPath}` }));
+    expect(screen.getAllByRole("group", { name: /^Linked project/ })).toHaveLength(1);
+    expect(screen.getByRole("group", { name: "unlinked" })).toBeInTheDocument();
+    expect(first.getByRole("button", { name: /^First checkout chat/ })).toBeInTheDocument();
+    expect(second.getByRole("button", { name: /^Second checkout chat/ })).toBeInTheDocument();
+    expect(second.getByRole("button", { name: /^Topic worktree chat/ })).toBeInTheDocument();
+    expect(group.queryByRole("group", { name: "unlinked" })).toBeNull();
+    expect(await group.findAllByRole("group", { name: "Build Mac · /srv/repo" })).toHaveLength(1);
+
+    await fireEvent.click(second.getByRole("button", { name: "Add workspace for repo" }));
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "This Mac" }));
+    await waitFor(() =>
+      expect(repositories.acpWorktreeRepo.prepareWorktree).toHaveBeenCalledWith(secondPath),
+    );
+
+    await fireEvent.click(second.getByRole("button", { name: "New conversation in topic" }));
+    expect(screen.queryByRole("dialog", { name: "New conversation" })).toBeNull();
+    await waitFor(() =>
+      expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
+        worktreePath,
+        "poolside",
+        null,
+      ),
+    );
+
+    const groupElement = screen.getByRole("group", { name: "Linked project repo" });
+    const groupHandle = groupElement.querySelector<HTMLElement>("[data-reorderable-handle]")!;
+    const unlinked = screen.getByRole("group", { name: "unlinked" });
+    mockVerticalRects([
+      groupElement.closest<HTMLElement>("[data-reorderable-item]")!,
+      unlinked.closest<HTMLElement>("[data-reorderable-item]")!,
+    ]);
+    dispatchPointer(groupHandle, "pointerdown", { clientX: 10, clientY: 10 });
+    dispatchPointer(window, "pointermove", { clientX: 10, clientY: 50 });
+    dispatchPointer(window, "pointerup", { clientX: 10, clientY: 50 });
+    await waitFor(() =>
+      expect(reorderProjects).toHaveBeenCalledExactlyOnceWith([
+        "/tmp/unlinked",
+        firstPath,
+        secondPath,
+      ]),
+    );
   });
 
   it("signals an interactive shell while agent configuration is still pending", async () => {
@@ -170,9 +1127,7 @@ describe("DesktopPanel integration", () => {
       desktopFileViewerPanel: FileEditorMock,
     });
     await fireEvent.click(await screen.findByText("Review"));
-    await waitFor(() =>
-      expect(screen.getByTestId("prompt-session-key")).toHaveTextContent("review"),
-    );
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent("review"));
     window.dispatchEvent(
       new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/tmp/draft.txt" } }),
     );
@@ -205,6 +1160,34 @@ describe("DesktopPanel integration", () => {
     }
   });
 
+  it("returns to the same unsent draft from the tab bar and Cmd+N", async () => {
+    const cwd = "/tmp/project-a";
+    const repositories = new TestRepositories({
+      projects: [project(cwd)],
+      conversations: [conversationSummary("old-session", cwd, "Old conversation")],
+    });
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: cwd }),
+    });
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent("conversation-local"));
+    const editor = screen.getByRole("textbox", { name: "Prompt" });
+    editor.textContent = "Unsent text";
+    repositories.acpRepo.createSession.mockClear();
+    for (const event of [
+      new CustomEvent("camber:desktop-new-tab", { detail: { kind: "chat" } }),
+      new CustomEvent("camber:desktop-new-conversation"),
+    ]) {
+      await fireEvent.click((await screen.findAllByText("Old conversation"))[0]!);
+      await waitFor(() => expect(activePromptKey()).toHaveTextContent("old-session"));
+      window.dispatchEvent(event);
+      await waitFor(() => expect(activePromptKey()).toHaveTextContent("conversation-local"));
+      expect(screen.getByRole("textbox", { name: "Prompt" })).toBe(editor);
+      expect(editor).toHaveTextContent("Unsent text");
+      expect(repositories.acpRepo.createSession).not.toHaveBeenCalled();
+    }
+  });
+
   it("keeps the new draft selected when an older sidebar history load completes", async () => {
     const repositories = new TestRepositories({
       projects: [project("/tmp/project-a")],
@@ -231,9 +1214,7 @@ describe("DesktopPanel integration", () => {
 
     // Native New Conversation / Cmd+N bypasses the sidebar's createSession path.
     window.dispatchEvent(new CustomEvent("camber:desktop-new-conversation"));
-    await waitFor(() =>
-      expect(screen.getByTestId("prompt-session-key")).toHaveTextContent("conversation-local"),
-    );
+    await waitFor(() => expect(activePromptKey()).toHaveTextContent("conversation-local"));
     const editor = screen.getByRole("textbox", { name: "Prompt" });
     editor.textContent = "Keep this new draft";
     editor.focus();
@@ -242,7 +1223,7 @@ describe("DesktopPanel integration", () => {
     await tick();
     await tick();
 
-    expect(screen.getByTestId("prompt-session-key")).toHaveTextContent("conversation-local");
+    expect(activePromptKey()).toHaveTextContent("conversation-local");
     expect(screen.getByRole("textbox", { name: "Prompt" })).toBe(editor);
     expect(editor).toHaveTextContent("Keep this new draft");
     expect(editor).toHaveFocus();
@@ -289,9 +1270,7 @@ describe("DesktopPanel integration", () => {
         await waitFor(() => expect(repositories.acpAgentServers.refresh).toHaveBeenCalled());
       }
       await fireEvent.click(await screen.findByText("Selected later"));
-      await waitFor(() =>
-        expect(screen.getByTestId("prompt-session-key")).toHaveTextContent("selected-later"),
-      );
+      await waitFor(() => expect(activePromptKey()).toHaveTextContent("selected-later"));
       const editor = screen.getByRole("textbox", { name: "Prompt" });
       editor.textContent = "Keep typing in this conversation";
       editor.focus();
@@ -302,7 +1281,7 @@ describe("DesktopPanel integration", () => {
       await tick();
 
       expect(repositories.acpRepo.createSession).toHaveBeenCalledTimes(createdBeforeCompletion);
-      expect(screen.getByTestId("prompt-session-key")).toHaveTextContent("selected-later");
+      expect(activePromptKey()).toHaveTextContent("selected-later");
       expect(screen.getByRole("textbox", { name: "Prompt" })).toBe(editor);
       expect(editor).toHaveTextContent("Keep typing in this conversation");
       expect(editor).toHaveFocus();
@@ -548,8 +1527,8 @@ describe("DesktopPanel integration", () => {
       "aria-expanded",
       "false",
     );
-    expect(collapsedProject.queryByText("No conversations")).toBeNull();
-    expect(screen.getAllByText("No conversations")).toHaveLength(1);
+    expect(collapsedProject.queryByRole("button", { name: "Main checkout" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Main checkout" })).toHaveLength(1);
   });
 
   it("lists standalone chats in a sidebar section separate from projects", async () => {
@@ -800,7 +1779,7 @@ describe("DesktopPanel integration", () => {
 
     await fireEvent.click(
       await screen.findByRole("button", {
-        name: "Change chat, project, or worktree — current: project-a",
+        name: "Change chat, project, or workspace — current: project-a",
       }),
     );
 
@@ -812,7 +1791,7 @@ describe("DesktopPanel integration", () => {
     expect(items[1]).toHaveTextContent("project-a");
   });
 
-  it("toggles a worktree's conversation list on desktop", async () => {
+  it("highlights the workspace when opening the conversation on its third line", async () => {
     const repositories = new TestRepositories({
       projects: [
         project("/tmp/project-a"),
@@ -835,17 +1814,66 @@ describe("DesktopPanel integration", () => {
 
     expect(await screen.findByText("Worktree chat")).toBeInTheDocument();
 
-    await fireEvent.click(await screen.findByRole("button", { name: "Collapse worktree" }));
-
-    expect(repositories.acpProjectRepo.setProjectCollapsed).toHaveBeenCalledWith(
-      "/tmp/project-a/worktree",
-      true,
+    await fireEvent.click(screen.getByText("Worktree chat"));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "worktree" })).toHaveAttribute(
+        "aria-current",
+        "true",
+      ),
     );
-    // The chevron flips to the expand affordance once the list is collapsed.
-    expect(await screen.findByRole("button", { name: "Expand worktree" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Main checkout" })).not.toHaveAttribute(
+      "aria-current",
+    );
   });
 
-  it("toggles a worktree's conversation list by clicking the worktree row on desktop", async () => {
+  it("restores the last panel from the workspace heading and focuses a clicked chat", async () => {
+    const root = "/tmp/project-a";
+    const path = root + "/feature";
+    const repositories = new TestRepositories({
+      projects: [project(root), project(path, { isWorktree: true, parentPath: root })],
+      conversations: [
+        conversationSummary("main", root, "Main chat"),
+        conversationSummary("one", path, "First chat"),
+        conversationSummary("two", path, "Second chat"),
+      ],
+    });
+    await renderDesktopPanel({
+      repositories,
+      initialState: state({ assistantHost: "desktop", defaultCwd: root }),
+      desktopFileViewerPanel: FileEditorMock,
+    });
+    const clickRow = async (name: RegExp) => {
+      await fireEvent.click(await screen.findByRole("button", { name }));
+    };
+    const selected = (name: string) =>
+      waitFor(() => {
+        expect(screen.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
+        expect(screen.getByRole("button", { current: true })).toHaveAccessibleName(
+          name === "Main chat" ? "Main checkout" : "feature",
+        );
+      });
+
+    await clickRow(/^First chat/);
+    await selected("First chat");
+    window.dispatchEvent(
+      new CustomEvent("camber:desktop-open-file-tab", { detail: { path: path + "/example.ts" } }),
+    );
+    await selected("example.ts");
+    await clickRow(/^Main chat/);
+    await selected("Main chat");
+    await clickRow(/^feature$/);
+    await selected("example.ts");
+    await clickRow(/^First chat/);
+    await selected("First chat");
+    await clickRow(/^Main chat/);
+    await selected("Main chat");
+    await clickRow(/^Second chat/);
+    await selected("Second chat");
+    expect(screen.getAllByRole("tab", { name: "First chat" })).toHaveLength(1);
+    expect(screen.getByRole("tab", { name: "example.ts" })).toBeInTheDocument();
+  });
+
+  it("opens the most recent chat by clicking the workspace row on desktop", async () => {
     const repositories = new TestRepositories({
       projects: [
         project("/tmp/project-a"),
@@ -861,8 +1889,6 @@ describe("DesktopPanel integration", () => {
       ],
     });
 
-    // Desktop cannot open workspaces, so the worktree row falls through to toggling
-    // its conversation list — the whole name/icon is the collapse target.
     const desktopState = state({ assistantHost: "desktop", defaultCwd: "/tmp/project-a" });
     await renderDesktopPanel({
       repositories,
@@ -877,10 +1903,12 @@ describe("DesktopPanel integration", () => {
 
     expect(await screen.findByText("Worktree chat")).toBeInTheDocument();
 
-    // Click the worktree row (its name), not the chevron.
     await fireEvent.click(await screen.findByRole("button", { name: "worktree" }));
-
-    expect(repositories.acpProjectRepo.setProjectCollapsed).toHaveBeenCalledWith(
+    expect(await screen.findByRole("tab", { name: "Worktree chat" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(repositories.acpProjectRepo.setProjectCollapsed).not.toHaveBeenCalledWith(
       "/tmp/project-a/worktree",
       true,
     );
@@ -963,8 +1991,8 @@ describe("DesktopPanel integration", () => {
     expect(hostMessageSender).toHaveBeenCalledWith("writeToClipboard", ["desktop-session"]);
 
     const worktree = screen.getByRole("button", { name: "worktree" });
-    await selectFromNativeContextMenu(worktree, "Copy Worktree Path", (items) =>
-      expectNativeMenuSection(items, ["Copy Worktree Path", "Copy Branch Name"]),
+    await selectFromNativeContextMenu(worktree, "Copy Workspace Path", (items) =>
+      expectNativeMenuSection(items, ["Copy Workspace Path", "Copy Branch Name"]),
     );
     expect(hostMessageSender).toHaveBeenCalledWith("writeToClipboard", [worktreePath]);
 
@@ -1119,7 +2147,7 @@ describe("DesktopPanel integration", () => {
     });
 
     await fireEvent.click(
-      await screen.findByRole("button", { name: "Add worktree for project-b" }),
+      await screen.findByRole("button", { name: "Add workspace for project-b" }),
     );
 
     await waitFor(() =>
@@ -1607,7 +2635,7 @@ Workspace: \`/tmp/project-a\`
   });
 
   it.each(["composer", "terminal"] as const)(
-    "restores the %s on sidebar return and window refocus with a visible terminal",
+    "keeps the shared terminal when opening a second chat from the %s",
     async (target) => {
       hostMessageSender.mockImplementation(async (method: string) => {
         if (method === "createAssistantTerminal") {
@@ -1636,9 +2664,7 @@ Workspace: \`/tmp/project-a\`
       const input = () => (target === "composer" ? composer() : terminal());
 
       await fireEvent.click(await screen.findByText("First conversation"));
-      await waitFor(() =>
-        expect(screen.getByTestId("prompt-session-key")).toHaveTextContent("first"),
-      );
+      await waitFor(() => expect(activePromptKey()).toHaveTextContent("first"));
       await fireEvent.click(screen.getByRole("button", { name: "Show panel" }));
       await waitFor(() => expect(terminal()).toHaveFocus());
 
@@ -1646,17 +2672,16 @@ Workspace: \`/tmp/project-a\`
       originalInput.focus();
       await fireEvent.input(originalInput, { data: "a", inputType: "insertText" });
       await fireEvent.click(screen.getByText("Second conversation"));
-      await waitFor(() =>
-        expect(screen.getByTestId("prompt-session-key")).toHaveTextContent("second"),
-      );
-      expect(terminal()).toBeNull();
+      await waitFor(() => expect(activePromptKey()).toHaveTextContent("second"));
+      expect(terminal()).toBeInTheDocument();
 
-      await fireEvent.click(screen.getByText("First conversation"));
+      await fireEvent.click(screen.getByRole("tab", { name: "First conversation" }));
       await waitFor(() => {
         expect(terminal()).toBeInTheDocument();
-        expect(input()).toHaveFocus();
+        expect(composer()).toHaveFocus();
       });
 
+      input()!.focus();
       appState.update((current) => ({ ...current, isEditorFocused: false }));
       input()!.blur();
       await tick();
@@ -1684,7 +2709,18 @@ Workspace: \`/tmp/project-a\`
       new CustomEvent("camber:desktop-new-tab", { detail: { kind: "terminal" } }),
     );
     await screen.findByRole("tab", { name: "Terminal" });
-    await fireEvent.click(screen.getByRole("tab", { name: /^Chatting with/ }));
+    expect(screen.getByRole("button", { name: "Main checkout" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    const newConversation = screen.getByRole("button", { name: "New conversation" });
+    await waitFor(() => expect(newConversation).not.toHaveAttribute("aria-current"));
+    await fireEvent.click(screen.getByRole("tab", { name: "New conversation" }));
+    expect(newConversation).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("button", { name: "Main checkout" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
     const composer = screen.getByRole("textbox", { name: "Prompt" });
     await waitFor(() => expect(composer).toHaveFocus());
 
@@ -1701,7 +2737,7 @@ Workspace: \`/tmp/project-a\`
     await fireEvent.click(screen.getByRole("tab", { name: "/tmp/project-a" }));
     const terminal = () => document.querySelector(".xterm-helper-textarea");
     await waitFor(() => expect(terminal()).toHaveFocus());
-    await fireEvent.click(screen.getByRole("tab", { name: /^Chatting with/ }));
+    await fireEvent.click(screen.getByRole("tab", { name: "New conversation" }));
     await waitFor(() => expect(composer).toHaveFocus());
     await fireEvent.click(screen.getByRole("tab", { name: "/tmp/project-a" }));
     await waitFor(() => expect(terminal()).toHaveFocus());
@@ -1812,10 +2848,12 @@ Workspace: \`/tmp/project-a\`
       return input!;
     });
     expect(terminalInput).not.toHaveFocus();
-    // Hydration rebuilds the main surface, so the exact element the user was
-    // in no longer exists — focus must land on the recreated prompt, not in
-    // the terminal and not on <body>.
-    expect(document.querySelector('[data-testid="prompt-input"]')).toHaveFocus();
+    // A layout already hydrated on workspace entry retains its focused control.
+    expect(
+      chatControl.isConnected
+        ? chatControl
+        : document.querySelector('[data-testid="prompt-input"]'),
+    ).toHaveFocus();
   });
 
   it("opens the next new tab where the user was, not where the setup terminal went", async () => {
@@ -3008,8 +4046,8 @@ Workspace: \`/tmp/project-a\`
 
     vi.useFakeTimers();
     try {
-      await fireEvent.click(screen.getByRole("button", { name: "Delete worktree worktree" }));
-      expect(screen.getByText("Deleting worktree...")).toBeInTheDocument();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete workspace worktree" }));
+      expect(screen.getByText("Deleting workspace...")).toBeInTheDocument();
       expect(repositories.acpRepo.createSession).toHaveBeenCalledWith(
         "/tmp/project-a",
         "poolside",
@@ -3072,8 +4110,8 @@ Workspace: \`/tmp/project-a\`
 
     vi.useFakeTimers();
     try {
-      await fireEvent.click(screen.getByRole("button", { name: "Delete worktree worktree" }));
-      await fireEvent.click(screen.getByRole("button", { name: "Cancel deleting worktree..." }));
+      await fireEvent.click(screen.getByRole("button", { name: "Delete workspace worktree" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel deleting workspace..." }));
       await tick();
       await vi.advanceTimersByTimeAsync(3000);
     } finally {
@@ -3114,7 +4152,7 @@ Workspace: \`/tmp/project-a\`
 
     vi.useFakeTimers();
     try {
-      await fireEvent.click(screen.getByRole("button", { name: "Delete worktree worktree" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Delete workspace worktree" }));
       await vi.advanceTimersByTimeAsync(3000);
     } finally {
       vi.useRealTimers();
@@ -3168,7 +4206,7 @@ Workspace: \`/tmp/project-a\`
 
     vi.useFakeTimers();
     try {
-      await fireEvent.click(screen.getByRole("button", { name: "Delete worktree worktree" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Delete workspace worktree" }));
       await vi.advanceTimersByTimeAsync(3000);
     } finally {
       vi.useRealTimers();
@@ -3274,19 +4312,17 @@ Workspace: \`/tmp/project-a\`
     );
     await fireEvent.click(screen.getByRole("button", { name: "Hide settings for Project Alpha" }));
     expectSettingsHeader("Projects");
-    expect(screen.getByRole("button", { name: "Show settings for Project Alpha" })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
+    expect(
+      await screen.findByRole("button", { name: "Show settings for Project Alpha" }),
+    ).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("button", { name: "Hide settings for project-b" })).toHaveAttribute(
       "aria-expanded",
       "true",
     );
     await fireEvent.click(screen.getByRole("button", { name: "Show settings for Project Alpha" }));
-    expect(screen.getByRole("button", { name: "Hide settings for Project Alpha" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
+    expect(
+      await screen.findByRole("button", { name: "Hide settings for Project Alpha" }),
+    ).toHaveAttribute("aria-expanded", "true");
     expect(screen.getAllByRole("textbox", { name: "Project Guidelines for Agent" })).toHaveLength(
       2,
     );
@@ -3320,7 +4356,7 @@ Workspace: \`/tmp/project-a\`
       "Project Settings...",
       (items) => {
         expect(systemMenuAction(items, "New Conversation")?.accelerator).toBe("Cmd+N");
-        expect(systemMenuAction(items, "New Worktree")?.accelerator).toBe("Cmd+Shift+W");
+        expect(systemMenuAction(items, "New Workspace")?.accelerator).toBe("Cmd+Shift+W");
         expect(systemMenuAction(items, "Open Project")?.accelerator).toBe("Cmd+Shift+I");
       },
     );
@@ -3451,6 +4487,137 @@ Workspace: \`/tmp/project-a\`
     );
     expect(repositories.acpWorktreeRepo.closeProject).toHaveBeenCalledWith("/tmp/project-a");
     expect(repositories.acpConversationRepo.refresh).toHaveBeenCalled();
+  });
+
+  it("switches local branches and creates a generated branch in the same workspace", async () => {
+    const path = "/tmp/project-a";
+    let branch = "main";
+    let finishSwitch!: () => void;
+    const jsonrpcCall = vi.fn().mockImplementation(async (method, params) => {
+      if (method === "camber/github/worktreeStatuses") {
+        return {
+          configured: false,
+          statuses: [{ path, branch, isRepo: true, supported: false, status: { state: "none" } }],
+        };
+      }
+      if (method === "camber/git/branches")
+        return {
+          suggestedBranch: "happy-hatch",
+          branches: [
+            { name: "busy", inUse: true },
+            { name: branch === "main" ? "team/topic" : "main", inUse: false },
+          ],
+        };
+      if (method === "camber/acpNav/getWorktreeBranchPrefix") return { prefix: "" };
+      if (method === "camber/git/switchBranch") {
+        await new Promise<void>((resolve) => {
+          finishSwitch = resolve;
+        });
+        branch = params.branch ?? params.createBranch;
+        return { branch };
+      }
+      return {};
+    });
+    initializeHelperApi({ jsonrpcCall, jsonrpcNotify: vi.fn() });
+    await renderDesktopPanel({
+      repositories: new TestRepositories({ projects: [project(path)] }),
+      initialState: state({ assistantHost: "desktop", defaultCwd: path }),
+    });
+    await selectFromNativeContextMenu(
+      await screen.findByRole("button", { name: "main" }),
+      "team/topic",
+      (items) => {
+        expect(items).toContainEqual({
+          kind: "submenu",
+          label: "Switch Branch",
+          enabled: true,
+          items: [
+            expect.objectContaining({
+              label: "busy (checked out in another workspace)",
+              enabled: false,
+            }),
+            expect.objectContaining({ label: "team/topic", enabled: true }),
+            { kind: "separator" },
+            expect.objectContaining({ label: "New Branch…", enabled: true }),
+          ],
+        });
+      },
+    );
+    expect(await screen.findByRole("button", { name: "team/topic" })).toBeVisible();
+    expect(branch).toBe("main");
+    finishSwitch();
+    await waitFor(() => expect(branch).toBe("team/topic"));
+    await selectFromNativeContextMenu(
+      await screen.findByRole("button", { name: "team/topic" }),
+      "New Branch…",
+    );
+    expect(await screen.findByRole("button", { name: "happy-hatch" })).toBeVisible();
+    expect(jsonrpcCall).toHaveBeenCalledWith("camber/git/switchBranch", {
+      path,
+      branch: "team/topic",
+    });
+    expect(jsonrpcCall).toHaveBeenCalledWith("camber/git/switchBranch", {
+      path,
+      createBranch: "happy-hatch",
+    });
+    expect(branch).toBe("team/topic");
+    finishSwitch();
+    await waitFor(() => expect(branch).toBe("happy-hatch"));
+  });
+
+  it("edits the checked-out branch inline and refreshes its heading after rename", async () => {
+    const path = "/tmp/project-a";
+    let branch = "team/old";
+    let failRename!: (error: Error) => void;
+    const jsonrpcCall = vi.fn().mockImplementation(async (method, params) => {
+      if (method === "camber/github/worktreeStatuses") {
+        return {
+          configured: false,
+          statuses: [{ path, branch, isRepo: true, supported: false, status: { state: "none" } }],
+        };
+      }
+      if (method === "camber/git/renameBranch") {
+        if (params.newBranch === "taken")
+          return new Promise((_, reject) => {
+            failRename = reject;
+          });
+        branch = params.newBranch;
+      }
+      return {};
+    });
+    initializeHelperApi({ jsonrpcCall, jsonrpcNotify: vi.fn() });
+    await renderDesktopPanel({
+      repositories: new TestRepositories({ projects: [project(path)] }),
+      initialState: state({ assistantHost: "desktop", defaultCwd: path }),
+    });
+    const edit = async () => {
+      await selectFromNativeContextMenu(
+        await screen.findByRole("button", { name: "team/old" }),
+        "Rename Branch",
+      );
+      return screen.findByRole("textbox", { name: "Rename branch" });
+    };
+    const cancelled = await edit();
+    expect(cancelled).toHaveValue(branch);
+    await fireEvent.input(cancelled, { target: { value: "discard" } });
+    await fireEvent.keyDown(cancelled, { key: "Escape" });
+    expect(jsonrpcCall).not.toHaveBeenCalledWith("camber/git/renameBranch", expect.anything());
+    const rejected = await edit();
+    await fireEvent.input(rejected, { target: { value: "taken" } });
+    await fireEvent.blur(rejected);
+    expect(await screen.findByRole("button", { name: "taken" })).toBeVisible();
+    failRename(new Error("Branch already exists"));
+    const input = await edit();
+    await fireEvent.input(input, { target: { value: "team/new" } });
+    await fireEvent.blur(input);
+    await waitFor(() =>
+      expect(jsonrpcCall).toHaveBeenCalledWith("camber/git/renameBranch", {
+        path,
+        branch: "team/old",
+        newBranch: "team/new",
+      }),
+    );
+    expect(await screen.findByRole("button", { name: "team/new" })).toBeVisible();
   });
 
   it("renames a project inline from the sidebar and confirms delete in a dialog", async () => {
@@ -3614,7 +4781,7 @@ Workspace: \`/tmp/project-a\`
       expect(restoredFilesTab).toHaveAttribute("aria-selected", "true");
 
       navigationAvailability.mockClear();
-      const chatTab = screen.getByRole("tab", { name: "Chatting with poolside" });
+      const chatTab = screen.getByRole("tab", { name: "New conversation" });
       await fireEvent.click(chatTab);
       await waitFor(() => expect(chatTab).toHaveAttribute("aria-selected", "true"));
       await waitFor(() => expect(navigationAvailability).toHaveBeenCalled());
@@ -3650,7 +4817,10 @@ type SystemMenuAction = {
   accelerator?: string;
 };
 
-type SystemMenuItem = SystemMenuAction | { kind: "separator" };
+type SystemMenuItem =
+  | SystemMenuAction
+  | { kind: "separator" }
+  | { kind: "submenu"; label: string; enabled: boolean; items: SystemMenuItem[] };
 
 async function selectFromSystemMenu(
   openMenu: () => void | Promise<unknown>,
@@ -3728,9 +4898,14 @@ async function selectFromNativeClickMenu(
 }
 
 function systemMenuAction(items: SystemMenuItem[], label: string): SystemMenuAction | undefined {
-  return items.find(
-    (item): item is SystemMenuAction => item.kind === "action" && item.label === label,
-  );
+  for (const item of items) {
+    if (item.kind === "action" && item.label === label) return item;
+    if (item.kind === "submenu" && item.enabled) {
+      const child = systemMenuAction(item.items, label);
+      if (child) return child;
+    }
+  }
+  return undefined;
 }
 
 function expectNativeMenuSection(items: SystemMenuItem[], labels: string[]) {
@@ -3833,12 +5008,18 @@ async function renderDesktopPanel({
   onShellInteractive,
   onInitialScreenSettled,
   desktopFileViewerPanel,
+  remoteHosts,
+  connectHost,
+  takeInitialWorkspaceTarget,
 }: {
   repositories: TestRepositories;
   initialState: ReturnType<typeof state>;
   onShellInteractive?: () => void;
   onInitialScreenSettled?: () => void;
   desktopFileViewerPanel?: Component<DesktopFileViewerPanelProps>;
+  remoteHosts?: RemoteHostsApi;
+  connectHost?: import("./runtime/hostConnection").ConnectHost;
+  takeInitialWorkspaceTarget?: () => Promise<DesktopWorkspaceTarget | null>;
 }) {
   const { default: DesktopPanel } = await import("./DesktopPanel.svelte");
   return render(DesktopPanel, {
@@ -3847,12 +5028,28 @@ async function renderDesktopPanel({
       onShellInteractive,
       onInitialScreenSettled,
       desktopFileViewerPanel,
+      remoteHosts,
+      connectHost,
+      takeInitialWorkspaceTarget,
       repositories: () => repositories.provide(),
       skipCoreEffects: true,
       rpcHostRequestHandler: hostMessageSender,
       rpcWebViewResponseHandler: vi.fn(),
     },
   });
+}
+
+function testConnection(repositories: TestRepositories, dispose = vi.fn()) {
+  return {
+    homeDirectory: "/remote",
+    webviewRpcListener: new EventTarget(),
+    composite: { retain: () => () => {} },
+    dispose,
+    rpcHostRequestHandler: hostMessageSender,
+    rpcWebViewResponseHandler: vi.fn(),
+    repositories: () => repositories.provide(),
+    skipCoreEffects: true,
+  };
 }
 
 class TestRepositories {
@@ -4259,6 +5456,12 @@ function project(path: string, overrides: Partial<ACPNavProject> = {}): ACPNavPr
     updatedAt: "2026-05-11T00:00:00Z",
     ...overrides,
   };
+}
+
+function activePromptKey() {
+  return document.querySelector<HTMLElement>(
+    '[data-desktop-chat-active="true"] [data-testid="prompt-session-key"]',
+  );
 }
 
 function conversationSummary(

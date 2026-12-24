@@ -5,8 +5,11 @@ export enum AcpSlashCommand {
   plan = "plan",
   secrets = "secrets",
   archive = "archive",
-  deleteWorktree = "delete-worktree",
+  deleteWorkspace = "delete-workspace",
 }
+
+// Continue handling the original spelling locally so it cannot fall through to the agent.
+export const legacyDeleteWorktree = "delete-worktree";
 
 /** The command name when `value` is a lone slash command with no arguments. */
 export function bareSlashCommand(value: string): string | null {
