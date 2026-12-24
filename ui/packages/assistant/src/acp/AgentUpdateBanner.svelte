@@ -23,6 +23,7 @@
   );
   let progress = $derived(updates.progressFor(normalizedAgentServer));
   let isUpdating = $derived(updates.busyAgentServer === normalizedAgentServer);
+  let anotherAgentUpdating = $derived(updates.busyAgentServer != null && !isUpdating);
   let isInstall = $derived(activeUpdate?.kind === "install");
   let isRestart = $derived(activeUpdate?.kind === "restart");
   let restartBlocked = $derived(
@@ -66,17 +67,21 @@
 
 {#if shouldShow && activeUpdate}
   <div
-    class="mb-2 flex w-full items-center justify-between gap-2 rounded-[10px] border border-psx-border bg-psx-chrome px-2 py-1.5"
+    class="mb-2 grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 rounded-[10px] border border-psx-border bg-psx-chrome px-2 py-1.5"
   >
-    <div class="min-w-0 flex-1">
+    <div class={progress ? "contents" : "min-w-0"}>
       <div class="flex min-w-0 items-center gap-1.5">
         <Icon name="package" size={16} class="shrink-0 text-amber-600 dark:text-amber-400/80" />
         <span class="truncate text-[13px]/tight text-psx-foreground-secondary">
-          {isInstall
-            ? `${activeAgentName} agent is configured but not installed on this host`
-            : isRestart
-              ? `Restart required for the ${activeAgentName} agent`
-              : `Update available for the ${activeAgentName} agent`}
+          {#if anotherAgentUpdating}
+            Agent is updating
+          {:else if isInstall}
+            {activeAgentName} agent is configured but not installed on this host
+          {:else if isRestart}
+            Restart required for the {activeAgentName} agent
+          {:else}
+            Update available for the {activeAgentName} agent
+          {/if}
         </span>
       </div>
       {#if !progress}
@@ -97,16 +102,14 @@
               .version}.
           {/if}
         </div>
-      {/if}
-
-      {#if progress}
-        <div class="mt-1.5">
-          <div
-            class="mb-1 flex items-center justify-between text-[11px] text-psx-foreground-tertiary"
-          >
-            <span>{progress.label}</span>
-            <span>{progress.width}</span>
-          </div>
+      {:else}
+        <div
+          class="col-start-1 flex items-center justify-between text-[11px] text-psx-foreground-tertiary"
+        >
+          <span>{progress.label}</span>
+          <span>{progress.width}</span>
+        </div>
+        <div class="col-start-1">
           <div class="mb-1 text-[12px]/[16px] text-psx-foreground-tertiary">
             {#if isInstall}
               Installing the agent package on this host.
@@ -128,25 +131,25 @@
       {#if updateError}
         <div
           role="alert"
-          class="mt-1.5 flex min-w-0 items-start gap-1 text-[12px]/[16px] text-psx-error-foreground"
+          class="mt-1.5 min-w-0 text-left text-[12px]/[16px] text-psx-error-foreground"
           title={updateError}
         >
-          <Icon name="alert" size={14} class="mt-px shrink-0 self-start" />
-          <div class="min-w-0">
-            <div>
+          <div class="flex items-start gap-1">
+            <Icon name="alert" size={14} class="mt-px shrink-0" />
+            <div class="min-w-0">
               Couldn’t {isRestart ? "restart" : "update"} the {activeAgentName} agent{isRestart
                 ? "."
                 : ` to version ${activeUpdate.agent.version}.`}
             </div>
-            <div class="line-clamp-2 break-words text-psx-foreground-tertiary">
-              {updateError}
-            </div>
+          </div>
+          <div class="line-clamp-2 break-words text-psx-foreground-tertiary">
+            {updateError}
           </div>
         </div>
       {/if}
     </div>
 
-    <div class="flex shrink-0 items-center gap-1">
+    <div class="col-start-2 flex items-center gap-1" class:row-start-2={!!progress}>
       {#if !isUpdating}
         <Button appearance="ghost" size="small" onclick={handleDismiss}>Dismiss</Button>
       {/if}

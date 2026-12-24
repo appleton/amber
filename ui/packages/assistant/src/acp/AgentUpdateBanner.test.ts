@@ -47,6 +47,20 @@ describe("AgentUpdateBanner", () => {
     expect(await screen.findByRole("button", { name: "Update agent" })).toBeVisible();
   });
 
+  it("explains why updating is disabled until another agent finishes", async () => {
+    const updates = new ACPAgentUpdateRepository({} as ACPAgentUpdateRepositoryOptions);
+    updates.updates = [updateRepository().updateFor("poolside")!];
+    updates.busyAgentServer = "another-agent";
+    render(Harness, { props: { updates } });
+    expect(screen.getByText("Agent is updating")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Update agent" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeEnabled();
+
+    updates.busyAgentServer = null;
+    expect(await screen.findByText("Update available for the Amber agent")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Update agent" })).toBeEnabled();
+  });
+
   it("offers a restart for an update that is already installed", async () => {
     const updates = updateRepository("restart");
     vi.mocked(updates.update).mockResolvedValueOnce(undefined);
