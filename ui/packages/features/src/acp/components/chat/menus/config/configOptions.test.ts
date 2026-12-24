@@ -11,6 +11,7 @@ import {
   isFastConfigOption,
   modeAppearance,
   modeIconClass,
+  optionGroups,
   orderClaudeModelValues,
   promptConfigKind,
   splitClaudeModelValues,
@@ -490,6 +491,50 @@ describe("configValueAppearance", () => {
 });
 
 describe("effortBars", () => {
+  it("capitalizes effort labels even when the provider has no matching scale", () => {
+    const choices = values("low", "medium", "high");
+    const option = selectWith("reasoning_effort", "thought_level", "medium", choices);
+    expect(effortBars(option)).toBeNull();
+    expect(effortValueName(option)).toBe("Medium");
+    expect(effortValueName(option, "auto")).toBe("Auto");
+    expect(effortValueName(option, "xhigh")).toBe("Extra High");
+    expect(optionGroups(option)[0]?.options.map((entry) => entry.name)).toEqual([
+      "Low",
+      "Medium",
+      "High",
+    ]);
+    expect(choices).toEqual(values("low", "medium", "high"));
+    expect(optionGroups(selectWith("model", "model", "medium", choices))[0]?.options).toEqual(
+      choices,
+    );
+  });
+
+  it("capitalizes grouped effort names while preserving custom casing and ids", () => {
+    const option = {
+      ...select("effort"),
+      options: [
+        {
+          group: "custom",
+          name: "Custom",
+          options: [
+            { value: "a", name: " deep AI " },
+            { value: "b", name: "GPU" },
+          ],
+        },
+      ],
+    } as SessionConfigOption;
+    expect(effortValueName(option)).toBe("Deep AI");
+    expect(optionGroups(option)).toEqual([
+      {
+        name: "Custom",
+        options: [
+          { value: "a", name: "Deep AI" },
+          { value: "b", name: "GPU" },
+        ],
+      },
+    ]);
+  });
+
   it("separates the default entry as auto and keeps magnitudes as bars", () => {
     const option = selectWith(
       "effort",
@@ -543,6 +588,8 @@ describe("effortBars", () => {
       values("default", "xhigh", "high", "medium", "low", "minimal", "none"),
     );
     const bars = effortBars(option);
+    expect(bars?.auto?.name).toBe("Default");
+    expect(bars?.levels.find((level) => level.value === "minimal")?.name).toBe("Minimal");
     expect(bars?.levels.map((l) => l.value)).toEqual([
       "none",
       "minimal",

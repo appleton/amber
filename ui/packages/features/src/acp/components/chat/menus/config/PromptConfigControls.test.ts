@@ -570,6 +570,38 @@ describe("PromptConfigControls native menu", () => {
     expect(session.setConfigOption).not.toHaveBeenCalled();
   });
 
+  it("capitalizes the trigger and native effort menu for shorter model ranges", async () => {
+    const { repo, session } = makeRepo({
+      configOptions: [
+        modelOption(),
+        {
+          id: "reasoning_effort",
+          name: "Effort",
+          type: "select",
+          currentValue: "medium",
+          options: ["low", "medium", "high"].map((value) => ({ value, name: value })),
+        },
+      ],
+    });
+    mockPresentNativeMenu.mockResolvedValue("effort:high");
+    render(Harness, { props: { repo, registry: claudeRegistry } });
+    expect(trigger().textContent).toContain("Medium");
+    await fireEvent.click(trigger());
+    expect(
+      lastSpec().find((item) => item.kind === "submenu" && item.label === "Effort"),
+    ).toMatchObject({
+      detail: "Medium",
+      items: [
+        { id: "effort:low", label: "Low" },
+        { id: "effort:medium", label: "Medium", checked: true },
+        { id: "effort:high", label: "High" },
+      ],
+    });
+    await waitFor(() =>
+      expect(session.setConfigOption).toHaveBeenCalledExactlyOnceWith("reasoning_effort", "high"),
+    );
+  });
+
   it("dispatches an effort selection to setConfigOption", async () => {
     const { repo, session } = makeRepo({
       configOptions: [modelOption(), fastOption(), effortOption()],

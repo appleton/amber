@@ -438,17 +438,33 @@ export function effortValueName(option: SessionConfigOption, value?: string): st
   );
 }
 
+// Providers can use lowercase wire values as labels, even on models with
+// too few levels for effortBars to supply its own names.
+function effortDisplayName(value: string, name?: string): string {
+  const label = name?.trim() || value.trim();
+  if (value === "xhigh" && label === "xhigh") return "Extra High";
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
 export function optionGroups(option: SessionConfigOption): SelectOptionGroup[] {
   if (option.type !== "select") return [];
   if (option.options.length === 0) return [];
+  const isEffort = promptConfigKind(option) === "effort";
+  function displayOptions(options: SessionConfigSelectOption[]) {
+    if (!isEffort) return options;
+    return options.map((entry) => ({
+      ...entry,
+      name: effortDisplayName(entry.value, entry.name),
+    }));
+  }
   const first = option.options[0];
   if (isSelectGroup(first)) {
     return (option.options as SessionConfigSelectGroup[]).map((group) => ({
       name: group.name,
-      options: group.options,
+      options: displayOptions(group.options),
     }));
   }
-  return [{ options: option.options as SessionConfigSelectOption[] }];
+  return [{ options: displayOptions(option.options as SessionConfigSelectOption[]) }];
 }
 
 export function selectedValueName(option: SessionConfigOption): string {
@@ -460,7 +476,9 @@ export function selectValueName(option: SessionConfigOption, value: string): str
   const selected = optionGroups(option)
     .flatMap((group) => group.options)
     .find((candidate) => candidate.value === value);
-  return selected?.name ?? value;
+  return (
+    selected?.name ?? (promptConfigKind(option) === "effort" ? effortDisplayName(value) : value)
+  );
 }
 
 function isSelectGroup(
