@@ -39,7 +39,7 @@
 
   interface Props {
     draftIds?: string[];
-    layoutKey?: string;
+    workspace?: { layoutKey: string };
     activeConversationId?: string;
     conversationFocusToken?: number;
     onActiveConversationIdChange?: (id: string | null) => void;
@@ -58,7 +58,7 @@
     title,
     showFiles = false,
     remote,
-    layoutKey = "conversation-test",
+    workspace = { layoutKey: "conversation-test" },
     activeConversationId = "conversation-test",
     conversationFocusToken,
     onActiveConversationIdChange,
@@ -142,7 +142,7 @@
       <ClipboardProvider onWrite={vi.fn()}>
         <DisplayProvider>
           <DesktopSplitsPane
-            {layoutKey}
+            layoutKey={workspace.layoutKey}
             desktopFileViewerPanel={FileViewer}
             {splitsCache}
             rightSidebarVisible={showFiles}

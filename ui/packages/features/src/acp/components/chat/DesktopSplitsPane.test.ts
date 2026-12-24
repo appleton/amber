@@ -384,6 +384,33 @@ describe("DesktopSplitsPane subagent tabs", () => {
     );
   });
 
+  it("keeps the image selected across workspace refreshes until the chat is explicitly requested", async () => {
+    const splitsCache = new DesktopSplitsCache();
+    const workspace = { layoutKey: "conversation-test" };
+    const view = render(Harness, { props: { events: [], splitsCache, workspace } });
+    window.dispatchEvent(
+      new CustomEvent("camber:desktop-open-file-tab", { detail: { path: "/workspace/image.png" } }),
+    );
+    const image = await screen.findByRole("tab", { name: "image.png" });
+    expect(image).toHaveAttribute("aria-selected", "true");
+
+    for (const events of [
+      claudeEvents("in_progress"),
+      claudeEvents("in_progress", true),
+      claudeEvents("completed"),
+    ]) {
+      await view.rerender({ workspace: { ...workspace }, events });
+      expect(image).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByTestId("chat-mark-read")).toHaveAttribute("data-mark-read", "false");
+    }
+
+    await view.rerender({ conversationFocusToken: 1 });
+    expect(screen.getByRole("tab", { name: "New conversation" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
   it("returns keyboard focus to the file viewer after switching conversations", async () => {
     const previous = get(appState);
     try {
@@ -399,9 +426,9 @@ describe("DesktopSplitsPane subagent tabs", () => {
       const viewer = await screen.findByText("/workspace/main.ts");
       viewer.focus();
       expect(viewer).toHaveFocus();
-      await view.rerender({ layoutKey: "another-conversation" });
+      await view.rerender({ workspace: { layoutKey: "another-conversation" } });
       await waitFor(() => expect(screen.queryByText("/workspace/main.ts")).toBeNull());
-      await view.rerender({ layoutKey: "conversation-test" });
+      await view.rerender({ workspace: { layoutKey: "conversation-test" } });
       await waitFor(() => expect(screen.getByText("/workspace/main.ts")).toHaveFocus());
     } finally {
       appState.set(previous);

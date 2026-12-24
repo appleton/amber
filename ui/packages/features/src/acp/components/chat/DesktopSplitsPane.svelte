@@ -3720,16 +3720,25 @@
   }
 
   let previousTarget: DesktopSplitsEntry | undefined;
+  let previousConversationId: string | null = null;
   $effect(() => {
     const target = entry;
     const id = activeConversationId;
     const key = layoutKey;
     const token = conversationFocusToken;
-    if (!target || !id || target.cacheKey !== key) return;
+    if (!target || target.cacheKey !== key) return;
+    if (!id) {
+      previousConversationId = null;
+      return;
+    }
     untrack(() => {
       const switched = previousTarget !== target;
       const requested = splitsCache.lastConversationFocusToken !== token;
+      // The workspace key reads the conversation list. Refreshing it during
+      // a turn can rerun this effect while the user is viewing another tab.
+      if (!switched && !requested && previousConversationId === id) return;
       previousTarget = target;
+      previousConversationId = id;
       splitsCache.lastConversationFocusToken = token;
       const tab = chatTabFor(target, id);
       if (

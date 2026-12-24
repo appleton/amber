@@ -399,6 +399,9 @@ export class DesktopRuntime {
         const conversationId = (event as CustomEvent<{ conversationId?: string }>).detail
           ?.conversationId;
         if (!conversationId) return;
+        // A notification click or "chat open" can target the active chat
+        // while the user is looking at a file in the same workspace.
+        this.conversationFocusToken++;
         this.openConversation(conversationId);
       };
       const handleDebugDumpLoaded = (event: Event) => {
