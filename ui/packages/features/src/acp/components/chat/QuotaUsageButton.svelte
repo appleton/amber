@@ -148,10 +148,11 @@
     return {
       buckets: (snapshot.buckets ?? []).map((bucket) => {
         const reset = formatReset(bucket.resetsAt);
+        const remaining = remainingPercent(bucket.usedPercent);
         return {
           label: bucket.label,
-          usedPercent: bucket.usedPercent,
-          valueLabel: `${percentFormat.format(bucket.usedPercent / 100)} used`,
+          remainingPercent: remaining,
+          valueLabel: `${percentFormat.format(remaining / 100)} remaining`,
           resetLabel: reset ? `Resets ${reset}` : undefined,
         };
       }),
@@ -171,6 +172,10 @@
       return snapshot.loading ? "Loading usage…" : "Account usage is unavailable.";
     }
     return snapshot.unavailable ? "Couldn’t refresh usage." : undefined;
+  }
+
+  function remainingPercent(usedPercent: number): number {
+    return 100 - Math.max(0, Math.min(100, usedPercent));
   }
 
   function formatReset(reset: string | undefined): string | null {
@@ -227,23 +232,24 @@
     <h2 class="text-psx-foreground-primary text-xs font-medium">Account usage</h2>
     {#each buckets as bucket}
       {@const reset = formatReset(bucket.resetsAt)}
-      {@const percent = Math.max(0, Math.min(100, bucket.usedPercent))}
+      {@const remaining = remainingPercent(bucket.usedPercent)}
       <div class="flex flex-col gap-1.5">
         <div class="flex items-baseline justify-between gap-2 text-xs">
           <span class="text-psx-foreground-primary">{bucket.label}</span>
           <span class="text-psx-foreground-secondary shrink-0 tabular-nums">
-            {percentFormat.format(bucket.usedPercent / 100)} used
+            {percentFormat.format(remaining / 100)} remaining
           </span>
         </div>
         <div
           role="progressbar"
           aria-label={bucket.label}
-          aria-valuenow={percent}
+          aria-valuenow={remaining}
+          aria-valuetext={`${percentFormat.format(remaining / 100)} remaining`}
           class="bg-psx-foreground-secondary/15 h-1 overflow-hidden rounded-full"
         >
           <div
             class="h-full rounded-full bg-[var(--psx-accent,#007aff)]"
-            style:width={`${percent}%`}
+            style:width={`${remaining}%`}
           ></div>
         </div>
         {#if reset}

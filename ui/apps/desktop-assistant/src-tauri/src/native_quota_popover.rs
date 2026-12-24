@@ -36,7 +36,7 @@ struct AnchorRect {
 #[serde(rename_all = "camelCase")]
 struct QuotaBucket {
     label: String,
-    used_percent: f64,
+    remaining_percent: f64,
     value_label: String,
     reset_label: Option<String>,
 }
@@ -539,14 +539,14 @@ mod macos {
 
         for bucket in &content.buckets {
             let name = label(&bucket.label, 12.0, mtm);
-            name.setFrame(rect(PADDING, top - 16.0, inner_width - 66.0, 16.0));
+            name.setFrame(rect(PADDING, top - 16.0, inner_width - 100.0, 16.0));
             panel.addSubview(&name);
 
-            let used = label(&bucket.value_label, 11.0, mtm);
-            used.setAlignment(NSTextAlignment::Right);
-            used.setTextColor(Some(&NSColor::secondaryLabelColor()));
-            used.setFrame(rect(WIDTH - PADDING - 64.0, top - 16.0, 64.0, 16.0));
-            panel.addSubview(&used);
+            let remaining = label(&bucket.value_label, 11.0, mtm);
+            remaining.setAlignment(NSTextAlignment::Right);
+            remaining.setTextColor(Some(&NSColor::secondaryLabelColor()));
+            remaining.setFrame(rect(WIDTH - PADDING - 98.0, top - 16.0, 98.0, 16.0));
+            panel.addSubview(&remaining);
 
             let progress = NSProgressIndicator::initWithFrame(
                 NSProgressIndicator::alloc(mtm),
@@ -557,7 +557,7 @@ mod macos {
             progress.setIndeterminate(false);
             progress.setMinValue(0.0);
             progress.setMaxValue(100.0);
-            progress.setDoubleValue(bucket.used_percent.clamp(0.0, 100.0));
+            progress.setDoubleValue(bucket.remaining_percent.clamp(0.0, 100.0));
             panel.addSubview(&progress);
 
             if let Some(reset_label) = &bucket.reset_label {

@@ -24,6 +24,7 @@ it("opens the account usage popover on click and shows each bucket", async () =>
     buckets: [
       { label: "5-hour limit", usedPercent: 0 },
       { label: "Weekly · Fable", usedPercent: 57.5 },
+      { label: "Monthly limit", usedPercent: 100 },
     ],
   });
   render(QuotaUsageButton, { agentServer: "claude-acp", hasSession: false, turnActive: false });
@@ -36,12 +37,16 @@ it("opens the account usage popover on click and shows each bucket", async () =>
 
   expect(await screen.findByRole("progressbar", { name: "5-hour limit" })).toHaveAttribute(
     "aria-valuenow",
-    "0",
+    "100",
   );
   expect(button).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByRole("progressbar", { name: "Weekly · Fable" })).toHaveAttribute(
     "aria-valuenow",
-    "57.5",
+    "42.5",
+  );
+  expect(screen.getByRole("progressbar", { name: "Monthly limit" })).toHaveAttribute(
+    "aria-valuetext",
+    "0% remaining",
   );
   expect(camberAcpQuotaRead).toHaveBeenCalledWith({ agentServer: "claude-acp" });
 
@@ -130,7 +135,7 @@ it("opens natively before a quota read completes and updates the open popover", 
       expect(updateDesktopQuotaPopover).toHaveBeenCalledExactlyOnceWith(
         request.id,
         {
-          buckets: [{ label: "Weekly limit", usedPercent: 25, valueLabel: "25% used" }],
+          buckets: [{ label: "Weekly limit", remainingPercent: 75, valueLabel: "75% remaining" }],
           message: undefined,
           usageLinkLabel: "4 resets available",
         },
