@@ -1,11 +1,24 @@
 <script lang="ts">
-  import StreamingSequenceLoader from "../ui/StreamingSequenceLoader.svelte";
-  import type { FederatedComposer } from "../hosts/FederatedWorkspaces.svelte";
-  import type { WorkspaceCreation } from "../hosts/WorkspaceCreation.svelte";
-  import Icon, { type IconName } from "@camber/components/icon";
+  import EmptyPane from "./EmptyPane.svelte";
+  import FrameActions from "./FrameActions.svelte";
+  import Icon from "@camber/components/icon";
+  import RegistryAgentIcon from "../../RegistryAgentIcon.svelte";
+  import StreamingSequenceLoader from "../../ui/StreamingSequenceLoader.svelte";
+  import { agentPickerIconProps, agentPickerIconUrl } from "../menus/config/agentConfig";
+  import { getACPAgentRegistryRepo } from "../../../features/AgentRegistryRepository.svelte";
+  import AssistantTerminalView from "../../AssistantTerminalView.svelte";
+
+  import { DesktopTabFocus, type DesktopTabFocusRequest } from "./DesktopTabFocus.svelte";
+  import { DesktopTabs } from "./DesktopTabs.svelte";
+  import { desktopTerminalTabs, terminalDisplayTitle } from "./desktopTerminalTabs";
+  import { DesktopFileContext } from "./DesktopFileContext.svelte";
+  import { normalizeWorkspacePath } from "../../../prompt/menus/files/fileSearch";
+  import type { FederatedComposer } from "../../hosts/FederatedWorkspaces.svelte";
+  import type { WorkspaceCreation } from "../../hosts/WorkspaceCreation.svelte";
+  import type { DesktopNewTabAction } from "./EmptyPane.svelte";
   import { getUnknownErrorMessage } from "@camber/lib/errors";
   import { basename } from "@camber/lib/path";
-  import { InfoMessageType, type AssistantTerminalTab, type AttachedFile } from "@camber/rpc";
+  import { InfoMessageType, type AssistantTerminalTab } from "@camber/rpc";
   import {
     SplitsController,
     SplitsView,
@@ -18,47 +31,35 @@
     type TabID,
   } from "@camber/splits";
   import { onDestroy, tick, untrack, type Component, type Snippet } from "svelte";
-  import { ACP_CHAT_WORKSPACE_PATH } from "../../workspaceScope";
-  import { remoteConversationWorkspace } from "../../navTypes";
-  import { DEFAULT_AGENT_SERVER } from "../../agentServers";
-  import { agentPickerIconProps, agentPickerIconUrl } from "./menus/config/agentConfig";
-  import { desktopPanelCorners } from "../../desktopPanelCorners";
-  import { desktopUpdate } from "../../desktopUpdate";
-  import { getContextRepoContext } from "../../../context";
-  import { shortcutHint } from "../../../keybindings";
-  import { getACPAgentRegistryRepo } from "../../features/AgentRegistryRepository.svelte";
+  import { ACP_CHAT_WORKSPACE_PATH } from "../../../workspaceScope";
+  import { remoteConversationWorkspace } from "../../../navTypes";
+  import { DEFAULT_AGENT_SERVER } from "../../../agentServers";
+  import { desktopPanelCorners } from "../../../desktopPanelCorners";
+  import { desktopUpdate } from "../../../desktopUpdate";
+  import { getContextRepoContext } from "../../../../context";
   import {
     ACPChatSessionScopeWriter,
     setACPChatSessionScope,
-  } from "../../features/ChatSessionScope.svelte";
-  import { getACPConversationRepo } from "../../features/ConversationRepository.svelte";
-  import { getACPContext } from "../../features/SessionRepository.svelte";
-  import { getACPProjectRepo } from "../../features/ProjectRepository.svelte";
-  import {
-    DESKTOP_FILE_TREE_CHANGED_EVENT,
-    DESKTOP_GIT_CHANGED_EVENT,
-    DesktopGitChangesState,
-    type DesktopFileTreeChangedEventDetail,
-  } from "../../features/DesktopGitChangesState.svelte";
+  } from "../../../features/ChatSessionScope.svelte";
+  import { getACPConversationRepo } from "../../../features/ConversationRepository.svelte";
+  import { getACPContext } from "../../../features/SessionRepository.svelte";
+  import { getACPProjectRepo } from "../../../features/ProjectRepository.svelte";
+  import { DesktopGitChangesState } from "../../../features/DesktopGitChangesState.svelte";
   import {
     getCurrentAssistantTerminalRepo,
     type AssistantTerminalCommandMode,
     type AssistantTerminalPlacement,
-  } from "../../features/AssistantTerminalRepository.svelte";
-  import { toolActivityFrom } from "../SessionEventsState.svelte";
-  import AssistantTerminalView from "../AssistantTerminalView.svelte";
-  import RegistryAgentIcon from "../RegistryAgentIcon.svelte";
-  import AcpChatPane from "./ChatPane.svelte";
-  import SubagentChatPane from "./SubagentChatPane.svelte";
-  import DesktopFilesTree from "./DesktopFilesTree.svelte";
-  import DesktopDiffPanel from "./DesktopDiffPanel.svelte";
-  import DesktopGithubControl from "./DesktopGithubControl.svelte";
-  import DesktopGitHubPanel from "./DesktopGitHubPanel.svelte";
+  } from "../../../features/AssistantTerminalRepository.svelte";
+  import { toolActivityFrom } from "../../SessionEventsState.svelte";
+  import AcpChatPane from "../ChatPane.svelte";
+  import SubagentChatPane from "../SubagentChatPane.svelte";
+  import DesktopFilesTree from "../DesktopFilesTree.svelte";
+  import DesktopDiffPanel from "../DesktopDiffPanel.svelte";
+  import DesktopGitHubPanel from "../DesktopGitHubPanel.svelte";
   import type {
     DesktopFileEditSession,
     DesktopFileViewerPanelProps,
-  } from "./desktopFileViewerPanel";
-  import DesktopOpenTargetControl from "./DesktopOpenTargetControl.svelte";
+  } from "../desktopFileViewerPanel";
   import {
     DESKTOP_NEW_TAB_EVENT,
     DESKTOP_OPEN_CHANGES_EVENT,
@@ -72,18 +73,20 @@
     type DesktopOpenDiffTabEventDetail,
     type DesktopOpenFileTabEventDetail,
     gitViewDisabledReason,
-  } from "./desktopCommandPicker";
+  } from "../desktopCommandPicker";
   import type {
     DesktopSplitNavigationLocation,
     DesktopSplitNavigationRequest,
-  } from "./desktopNavigation";
+  } from "../desktopNavigation";
   import {
     desktopChatLiveStatusForSession,
     desktopChatTabStatusKind,
-  } from "./desktopChatTabStatus";
-  import { defaultTabForDesktopAuxiliarySurface } from "./desktopAuxiliarySurfaceDefault";
+  } from "../desktopChatTabStatus";
+  import { defaultTabForDesktopAuxiliarySurface } from "../desktopAuxiliarySurfaceDefault";
   import {
+    allDesktopTabIds,
     type ClosedDesktopTab,
+    controllerForTab,
     desktopWorkspaceLayoutKey,
     isWorkspaceDraft,
     type DesktopSplitsCache,
@@ -105,34 +108,34 @@
     restorableTerminalCwd,
     shouldApplyStoredDefaultDesktopLayout,
     writeStoredDefaultDesktopLayout,
-    writeStoredDesktopLayout,
+    DesktopLayoutWriter,
     type PersistedDesktopLayout,
     type PersistedDesktopTabDescriptor,
   } from "./desktopLayoutPersistence";
-  import { readDesktopFilesTreePrefs, writeDesktopFilesTreePrefs } from "./desktopFilesTreePrefs";
+  import { readDesktopFilesTreePrefs, writeDesktopFilesTreePrefs } from "../desktopFilesTreePrefs";
   import {
     requestDesktopChangesView,
     type DesktopOpenChangesViewEventDetail,
-  } from "./desktopChangesViewRequest";
-  import { showDesktopContextMenu } from "./desktopContextMenu";
-  import { buildTabContextMenuItems } from "./desktopTabContextMenu";
+  } from "../desktopChangesViewRequest";
+  import { showDesktopContextMenu } from "../desktopContextMenu";
+  import { buildTabContextMenuItems } from "../desktopTabContextMenu";
   import {
     DesktopSurfaceFocusHistory,
     type DesktopAuxiliarySurface,
   } from "./desktopSurfaceFocusHistory";
-  import { setSubagentTranscriptNavigation } from "./subagentTranscriptNavigation";
+  import { setSubagentTranscriptNavigation } from "../subagentTranscriptNavigation";
   import {
     subagentProvidesTranscript,
     subagentTranscriptRevision,
     type SubagentReference,
-  } from "../../subagents";
+  } from "../../../subagents";
   import {
     desktopSubagentTabOptions,
     desktopSubagentTabStatusKind,
     matchingDesktopSubagentTabId,
-  } from "./desktopSubagentTabs";
-  import { getHostScope } from "../../hostScope";
-  import { desktopHostEvents } from "./desktopHostEvents";
+  } from "../desktopSubagentTabs";
+  import { getHostScope } from "../../../hostScope";
+  import { desktopHostEvents } from "../desktopHostEvents";
 
   const host = getHostScope();
   const hostEvents = desktopHostEvents(host);
@@ -145,7 +148,17 @@
   const DESKTOP_SPLIT_RIGHT_EVENT = "camber:desktop-split-right";
   const DESKTOP_SPLIT_DOWN_EVENT = "camber:desktop-split-down";
   const DESKTOP_SAVE_LAYOUT_AS_DEFAULT_EVENT = "camber:desktop-save-layout-as-default";
-  const DESKTOP_LAYOUT_PERSIST_DELAY_MS = 150;
+
+  interface AuxiliaryPanel {
+    visible?: boolean;
+    size?: number;
+    minSize?: number;
+    maxSize?: number;
+    resizing?: boolean;
+    onVisibleChange?: (visible: boolean) => void;
+    onResizeStart?: (event: MouseEvent) => void;
+    onSizeChange?: (size: number) => void;
+  }
 
   interface Props {
     layoutKey: string;
@@ -153,23 +166,9 @@
     terminalWorktreePath: string;
     sidebarCollapsed?: boolean;
     desktopSidebarWidth?: number;
-    rightSidebarVisible?: boolean;
-    rightSidebarWidth?: number;
-    rightSidebarMinWidth?: number;
-    rightSidebarMaxWidth?: number;
-    rightSidebarResizing?: boolean;
-    bottomPanelVisible?: boolean;
-    bottomPanelHeight?: number;
-    bottomPanelMinHeight?: number;
-    bottomPanelMaxHeight?: number;
-    bottomPanelResizing?: boolean;
+    rightSidebar?: AuxiliaryPanel;
+    bottomPanel?: AuxiliaryPanel;
     onExpandSidebar?: () => void;
-    onRightSidebarVisibleChange?: (visible: boolean) => void;
-    onRightSidebarResizeStart?: (event: MouseEvent) => void;
-    onRightSidebarWidthChange?: (width: number) => void;
-    onBottomPanelVisibleChange?: (visible: boolean) => void;
-    onBottomPanelResizeStart?: (event: MouseEvent) => void;
-    onBottomPanelHeightChange?: (height: number) => void;
     workspaceComposer?: FederatedComposer;
     pickerDraftTargets?: FederatedComposer["federation"]["draftTargets"];
     workspaceCreation?: WorkspaceCreation;
@@ -191,52 +190,12 @@
     onNavigationChange?: (location: DesktopSplitNavigationLocation) => void;
   }
 
-  interface DesktopTabFocusRequest {
-    surface: DesktopSplitSurface;
-    paneId: PaneID;
-    tabId: TabID;
-    token: number;
-  }
+  type DiffTab = Extract<DesktopTabDescriptor, { kind: "diff" }>;
+  type ViewTab = Exclude<DesktopTabDescriptor, { kind: "chat" | "terminal" }>;
 
-  interface FilesCreateOptions {
-    rootPath: string;
-  }
-
-  interface GithubCreateOptions {
-    worktreePath: string;
-  }
-
-  interface FileCreateOptions {
-    path: string;
-    cwd?: string;
-    line?: number;
-    column?: number;
-    openToken: number;
-  }
-
-  interface DiffCreateOptions {
-    worktreePath: string;
-    relativePath?: string;
-    openToken: number;
-  }
-
-  interface DiffOpenRequest extends DiffCreateOptions {
+  interface DiffOpenRequest extends DiffTab {
     entry: DesktopSplitsEntry;
     tabId: TabID;
-  }
-
-  interface SubagentCreateOptions {
-    conversationId: string;
-    subagentKey: string;
-    title: string;
-  }
-
-  interface DesktopNewTabAction {
-    label: string;
-    icon: IconName;
-    disabled?: boolean;
-    disabledReason?: string;
-    onSelect: () => void;
   }
 
   interface VisibleDesktopTab {
@@ -246,39 +205,15 @@
     tab: Tab;
   }
 
-  type DesktopFileTabDescriptor = Extract<DesktopTabDescriptor, { kind: "file" }>;
-  type DesktopDiffTabDescriptor = Extract<DesktopTabDescriptor, { kind: "diff" }>;
-
-  interface VisibleDesktopFileTab {
-    surface: DesktopSplitSurface;
-    paneId: PaneID;
-    tabId: TabID;
-    descriptor: DesktopFileTabDescriptor;
-  }
-
   let {
     layoutKey,
     splitsCache,
     terminalWorktreePath,
     sidebarCollapsed = false,
     desktopSidebarWidth = 260,
-    rightSidebarVisible = false,
-    rightSidebarWidth = 360,
-    rightSidebarMinWidth = 280,
-    rightSidebarMaxWidth = 720,
-    rightSidebarResizing = false,
-    bottomPanelVisible = false,
-    bottomPanelHeight = 280,
-    bottomPanelMinHeight = 180,
-    bottomPanelMaxHeight = 640,
-    bottomPanelResizing = false,
+    rightSidebar,
+    bottomPanel,
     onExpandSidebar,
-    onRightSidebarVisibleChange,
-    onRightSidebarResizeStart,
-    onRightSidebarWidthChange,
-    onBottomPanelVisibleChange,
-    onBottomPanelResizeStart,
-    onBottomPanelHeightChange,
     onNewConversation,
     workspaceComposer,
     pickerDraftTargets,
@@ -300,9 +235,26 @@
     onNavigationChange,
   }: Props = $props();
 
+  const right = $derived({
+    visible: false,
+    resizing: false,
+    size: 360,
+    minSize: 280,
+    maxSize: 720,
+    ...rightSidebar,
+  });
+  const bottom = $derived({
+    visible: false,
+    resizing: false,
+    size: 280,
+    minSize: 180,
+    maxSize: 640,
+    ...bottomPanel,
+  });
+
   const acp = getACPContext();
-  const registry = getACPAgentRegistryRepo();
   const projects = getACPProjectRepo();
+  const agentRegistry = getACPAgentRegistryRepo();
   const conversations = getACPConversationRepo();
   const desktopChatSession = setACPChatSessionScope(
     acp,
@@ -331,7 +283,13 @@
     return sources;
   });
   const assistantTerminals = getCurrentAssistantTerminalRepo();
-  const contextRepo = getContextRepoContext();
+  const tabs = new DesktopTabs(schedulePersistDesktopLayout);
+  const { createTerminalForTab, deleteTerminal } = desktopTerminalTabs(
+    assistantTerminals,
+    () => terminalWorktreePath,
+    tabs.set.bind(tabs),
+  );
+  const fileContext = new DesktopFileContext(getContextRepoContext());
   const disposeVisibleTerminalOpener =
     assistantTerminals.setVisibleTerminalOpener(openExternalTerminal);
   const approvedFileCloses = new Set<TabID>();
@@ -368,37 +326,25 @@
     didCreateTab(controller, tab, paneId) {
       const targetEntry = splitsCache.entryForController(controller);
       if (!targetEntry || targetEntry.descriptors[tab.id]) return;
-      if (pendingChatId) {
-        setDescriptor(targetEntry, tab.id, { kind: "chat", conversationId: pendingChatId });
-        return;
-      }
-      if (pendingFilesCreateOptions) {
-        createFilesForTab(targetEntry, controller, tab, pendingFilesCreateOptions);
-        return;
-      }
-      if (pendingFileCreateOptions) {
-        createFileForTab(targetEntry, controller, tab, pendingFileCreateOptions);
-        return;
-      }
-      if (pendingGithubCreateOptions) {
-        createGithubForTab(targetEntry, controller, tab, pendingGithubCreateOptions);
-        return;
-      }
-      if (pendingDiffCreateOptions) {
-        createDiffForTab(targetEntry, controller, tab, pendingDiffCreateOptions);
-        return;
-      }
-      if (pendingSubagentCreateOptions) {
-        setSubagentDescriptorForTab(targetEntry, tab.id, pendingSubagentCreateOptions);
-        controller.updateTab(tab.id, desktopSubagentTabOptions(pendingSubagentCreateOptions.title));
-        return;
-      }
-      const options = pendingTerminalCreateOptions ?? {
-        worktreePath: terminalWorktreePath,
-      };
-      void createTerminalForTab(targetEntry, controller, tab, options);
-      if (!pendingTerminalCreateOptions) {
-        controller.selectTab(tab.id);
+      const pending = tabs.pending;
+      switch (pending?.kind) {
+        case "chat":
+          tabs.set(targetEntry, tab.id, pending);
+          return;
+        case "files":
+        case "file":
+        case "github":
+        case "diff":
+        case "subagent-chat":
+          return setViewTab(targetEntry, controller, tab.id, pending);
+        default:
+          void createTerminalForTab(
+            targetEntry,
+            controller,
+            tab,
+            pending ?? { worktreePath: terminalWorktreePath },
+          );
+          if (!pending) controller.selectTab(tab.id);
       }
     },
     didCloseTab(controller, tabId, paneId) {
@@ -411,8 +357,12 @@
       if (closedTab) {
         targetEntry.lastClosedTab = closedTab;
       }
-      removeDescriptor(targetEntry, tabId);
-      if (descriptor?.kind === "chat" && pendingChatClose !== targetEntry) {
+      tabs.remove(targetEntry, tabId);
+      if (
+        descriptor?.kind === "chat" &&
+        !closingRemovedWorkspaceTabs &&
+        pendingChatClose !== targetEntry
+      ) {
         pendingChatClose = targetEntry;
         // A move between surfaces closes and recreates the tab synchronously.
         queueMicrotask(() => {
@@ -446,13 +396,14 @@
       if (descriptor?.kind === "file") {
         void targetEntry.fileEdits?.get(tabId)?.closeBackend?.();
         targetEntry.fileEdits?.delete(tabId);
-        removeDesktopFileViewOrder(tabId);
+        fileContext.remove(tabId);
       }
       if (descriptor?.kind === "subagent-chat") {
-        removeSubagentTabState(targetEntry, tabId);
+        targetEntry.unreadSubagentTabIds?.delete(tabId);
+        delete targetEntry.subagentRevisionByTab?.[tabId];
       }
       collapseEmptySideSurfaceForController(targetEntry, controller);
-      invalidateDesktopFileContext();
+      fileContext.invalidate();
       reportFocusedControllerNavigation(controller);
     },
     didMoveTab(controller, _tab, sourcePaneId) {
@@ -468,11 +419,11 @@
         assistantTerminals.selectTab(descriptor.terminalId);
       }
       if (descriptor?.kind === "file") {
-        markDesktopFileViewed(tab.id);
+        fileContext.view(tab.id);
       } else if (targetEntry && descriptor?.kind === "subagent-chat") {
         markSubagentTabRead(targetEntry, tab.id);
       } else {
-        invalidateDesktopFileContext();
+        fileContext.invalidate();
       }
       if (targetEntry) {
         requestDesktopTabFocus(targetEntry, controller, paneId, tab.id);
@@ -485,9 +436,9 @@
       const selectedTab = controller.selectedTab(paneId);
       const descriptor = selectedTab ? targetEntry?.descriptors[selectedTab.id] : undefined;
       if (descriptor?.kind === "file" && selectedTab) {
-        markDesktopFileViewed(selectedTab.id);
+        fileContext.view(selectedTab.id);
       } else {
-        invalidateDesktopFileContext();
+        fileContext.invalidate();
       }
       if (targetEntry && selectedTab) {
         requestDesktopTabFocus(targetEntry, controller, paneId, selectedTab.id);
@@ -539,10 +490,7 @@
 
   onDestroy(disposeVisibleTerminalOpener);
   onDestroy(() => {
-    if (desktopLayoutPersistTimer) {
-      clearTimeout(desktopLayoutPersistTimer);
-      if (entry) persistDesktopLayout(entry);
-    }
+    layoutWriter.flush();
     if (paneShapeAnimatingTimer) {
       clearTimeout(paneShapeAnimatingTimer);
     }
@@ -647,12 +595,12 @@
   }
 
   $effect(() => {
-    rightSidebarVisible;
-    bottomPanelVisible;
+    right.visible;
+    bottom.visible;
     sidebarCollapsed;
     desktopSidebarWidth;
-    rightSidebarWidth;
-    bottomPanelHeight;
+    right.size;
+    bottom.size;
     animatePaneShapesUntilGeometrySettles();
   });
 
@@ -662,50 +610,34 @@
   // that takes closed panels out of layout in the first place. A surface that
   // is opening has already flipped visible, so it still tracks; one that is
   // closing stops early, which is invisible because it is on its way out.
-  const paneShapesAnimating = $derived(
-    panelGeometryAnimating || rightSidebarResizing || bottomPanelResizing,
-  );
+  const paneShapesAnimating = $derived(panelGeometryAnimating || right.resizing || bottom.resizing);
 
   let entry = $state.raw<DesktopSplitsEntry>();
-  let descriptors = $state<Record<TabID, DesktopTabDescriptor>>({});
+  const layoutWriter = new DesktopLayoutWriter(captureCurrentDesktopLayout);
+  let descriptors = $derived(tabs.descriptors);
   let mainTopLeftPaneId = $state<PaneID | undefined>();
   let mainTopRightPaneId = $state<PaneID | undefined>();
   let rightSidebarTopRightPaneId = $state<PaneID | undefined>();
   let desktopSplitsFrameElement = $state<HTMLElement>();
-  let desktopTabFocusToken = 0;
   let lastAppliedNavigationRequestToken: number | undefined;
-  let suppressNextDesktopTabFocusRequest = false;
-  // Surfaces that became visible during background work (applyingDesktopTabFocus
-  // with takeFocus false); consumed by handleDesktopSurfaceVisibilityChange so
-  // opening them does not take focus.
-  const surfacesRevealedWithoutFocus = new Set<DesktopAuxiliarySurface>();
-  let desktopTabFocusRequest = $state<DesktopTabFocusRequest>();
   const windowFocused = $derived($appState.isEditorFocused);
-  let activeSurface = $state<DesktopSplitSurface>("main");
+  let tabFocusToken = 0;
+  const tabFocus = new DesktopTabFocus(isDesktopAuxiliarySurfaceVisible, (surface) => {
+    if (surface === "main") focusMainDesktopSurface();
+    else focusDesktopSurface(surface);
+  });
   let desktopSurfaceFocusHistory = untrack(
     () =>
       new DesktopSurfaceFocusHistory({
-        rightSidebar: rightSidebarVisible,
-        bottomPanel: bottomPanelVisible,
+        rightSidebar: right.visible,
+        bottomPanel: bottom.visible,
       }),
   );
-  let pendingTerminalCreateOptions: TerminalCreateOptions | undefined;
-  let pendingFilesCreateOptions: FilesCreateOptions | undefined;
-  let pendingFileCreateOptions: FileCreateOptions | undefined;
-  let pendingGithubCreateOptions: GithubCreateOptions | undefined;
-  let pendingDiffCreateOptions: DiffCreateOptions | undefined;
-  let pendingChatId: string | undefined;
   let pendingChatClose: DesktopSplitsEntry | undefined;
-  let pendingSubagentCreateOptions: SubagentCreateOptions | undefined;
   let diffOpenRequest = $state.raw<DiffOpenRequest>();
   let fileOpenToken = 0;
   let diffOpenToken = 0;
-  let desktopFileContextRevision = $state(0);
-  let desktopFileViewCounter = 0;
-  let desktopFileViewOrder = $state<Record<TabID, number>>({});
-  let desktopFileContextByPath = $state<Record<string, AttachedFile>>({});
-  let desktopLayoutPersistTimer: ReturnType<typeof setTimeout> | undefined;
-  let unreadSubagentTabIds = $state<ReadonlySet<TabID>>(new Set());
+
   const gitViewAvailability = new DesktopGitChangesState(acp);
   onDestroy(() => gitViewAvailability.dispose());
   let activeSession = $derived(acp.getSessionByConversationId(activeConversationId));
@@ -818,9 +750,6 @@
   let desktopOpenTargetKind = $derived(desktopTargetKind(terminalWorktreePath));
   let desktopCodeFontFamily = $derived($appState.environment.desktopCodeFontFamily);
   let desktopCodeFontSize = $derived($appState.environment.desktopCodeFontSize);
-  const desktopFrameActionButtonClass =
-    "outline-hidden focus-visible:outline-psx-focus text-psx-icon hover:bg-psx-menu-hover-background flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[6px] focus-visible:outline-2";
-
   $effect(() => {
     gitViewAvailability.setWorktreePath(githubWorktreePath || undefined);
     if (githubWorktreePath && hostId !== "local") {
@@ -834,11 +763,7 @@
     if (!currentEntry) return;
 
     const previousRevisions = currentEntry.subagentRevisionByTab ?? {};
-    const previousUnread = currentEntry.unreadSubagentTabIds ?? new Set<TabID>();
     const nextRevisions: Record<TabID, string> = {};
-    const nextUnread = new Set(
-      [...previousUnread].filter((tabId) => currentDescriptors[tabId]?.kind === "subagent-chat"),
-    );
 
     for (const [tabId, descriptor] of Object.entries(currentDescriptors)) {
       if (descriptor.kind !== "subagent-chat") continue;
@@ -848,38 +773,55 @@
       );
       nextRevisions[tabId] = revision;
       const previousRevision = previousRevisions[tabId];
-      if (
-        previousRevision !== undefined &&
-        previousRevision !== revision &&
-        !isSubagentTabRead(currentEntry, tabId)
-      ) {
-        nextUnread.add(tabId);
-      }
-      if (isSubagentTabRead(currentEntry, tabId)) {
-        nextUnread.delete(tabId);
-      }
+      const changed = previousRevision !== undefined && previousRevision !== revision;
+      const read = isSubagentTabRead(currentEntry, tabId);
+      // Untracked so updating the reactive set cannot rerun this effect.
+      untrack(() => {
+        if (read) currentEntry.unreadSubagentTabIds?.delete(tabId);
+        else if (changed) currentEntry.unreadSubagentTabIds?.add(tabId);
+      });
     }
 
     currentEntry.subagentRevisionByTab = nextRevisions;
-    currentEntry.unreadSubagentTabIds = nextUnread;
-    unreadSubagentTabIds = nextUnread;
   });
 
+  $effect(() => gitViewAvailability.listen(hostEvents));
+
+  let previousProjectLayouts = new Set<string>();
+  let closingRemovedWorkspaceTabs = false;
   $effect(() => {
-    const onGitChanged = () => gitViewAvailability.refreshNow();
-    const onFileTreeChanged = (event: Event) => {
-      const detail = (event as CustomEvent<DesktopFileTreeChangedEventDetail>).detail;
-      if (gitViewAvailability.affectsWorktree(detail)) gitViewAvailability.scheduleRefresh();
-    };
-    const onFocus = () => gitViewAvailability.refreshNow();
-    hostEvents.addEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
-    hostEvents.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
-    window.addEventListener("focus", onFocus);
-    return () => {
-      hostEvents.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
-      hostEvents.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
-      window.removeEventListener("focus", onFocus);
-    };
+    const snapshot = projects.refreshState;
+    if (snapshot.status !== "success") return;
+    const projectLayouts = new Set(
+      snapshot.value.map(({ path }) => desktopWorkspaceLayoutKey(hostId, path)),
+    );
+    const removed = [...previousProjectLayouts].filter((key) => !projectLayouts.has(key));
+    previousProjectLayouts = projectLayouts;
+    untrack(() => {
+      let clearSelection = false;
+      closingRemovedWorkspaceTabs = true;
+      try {
+        for (const key of removed) {
+          const target = splitsCache.get(key);
+          if (!target) continue;
+          for (const [tabId, descriptor] of Object.entries(target.descriptors)) {
+            if (descriptor.kind !== "chat" && descriptor.kind !== "subagent-chat") continue;
+            const closed = controllerForTab(target, tabId)?.closeTab(tabId, undefined, "cleanup");
+            if (
+              closed &&
+              descriptor.conversationId &&
+              descriptor.conversationId === activeConversationId
+            ) {
+              clearSelection = true;
+            }
+          }
+          persistDesktopLayout(target);
+        }
+      } finally {
+        closingRemovedWorkspaceTabs = false;
+      }
+      if (clearSelection) onActiveConversationIdChange?.(null);
+    });
   });
 
   $effect(() => {
@@ -889,14 +831,14 @@
       const nextEntry = entryForLayout(key);
       if (entry === nextEntry) return;
       entry = nextEntry;
-      descriptors = nextEntry.descriptors;
-      desktopTabFocusRequest = undefined;
-      surfacesRevealedWithoutFocus.clear();
+      tabs.activate(nextEntry);
+      tabFocus.request = undefined;
+      tabFocus.revealedWithoutFocus.clear();
       // Panel visibility belongs to the incoming layout. Only toggles within
       // that layout should run the panel's open and close focus behavior.
       desktopSurfaceFocusHistory = new DesktopSurfaceFocusHistory({
-        rightSidebar: rightSidebarVisible,
-        bottomPanel: bottomPanelVisible,
+        rightSidebar: right.visible,
+        bottomPanel: bottom.visible,
       });
       const focused = document.activeElement;
       if (
@@ -914,7 +856,7 @@
       if (focused) {
         if (entry) restoreConversationFocusAfterTick(entry, null);
       } else {
-        desktopTabFocusRequest = undefined;
+        tabFocus.request = undefined;
       }
     });
   });
@@ -946,6 +888,9 @@
     pooledPlacementSignature = primed.signature;
     selectionSignature = primed.selection;
     const handlePublish = () => {
+      mainTopLeftPaneId = topLeftPaneIdForController(currentEntry.mainController);
+      mainTopRightPaneId = topRightPaneIdForController(currentEntry.mainController);
+      rightSidebarTopRightPaneId = topRightPaneIdForController(currentEntry.rightSidebarController);
       const { signature, selection } = readPooledPlacements(currentEntry);
       if (signature !== pooledPlacementSignature) {
         pooledPlacementSignature = signature;
@@ -974,9 +919,9 @@
   });
 
   $effect(() => {
-    rightSidebarVisible;
-    bottomPanelVisible;
-    activeSurface;
+    right.visible;
+    bottom.visible;
+    tabFocus.surface;
     schedulePersistDesktopLayout();
   });
 
@@ -1022,33 +967,11 @@
         controllerForTab(currentEntry, tabId)?.closeTab(tabId, undefined, "cleanup");
       }
     }
+    syncTerminalTabTitles(currentEntry, assistantTerminals.tabs);
   });
 
   $effect(() => {
-    const currentEntry = entry;
-    const terminals = assistantTerminals.tabs;
-    if (!currentEntry) return;
-
-    syncTerminalTabTitles(currentEntry, terminals);
-  });
-
-  $effect(() => {
-    const currentEntry = entry;
-    const currentDescriptors = descriptors;
-    const fileContexts = desktopFileContextByPath;
-    const fileViewOrder = desktopFileViewOrder;
-    const contextRevision = desktopFileContextRevision;
-    const rightVisible = rightSidebarVisible;
-    const bottomVisible = bottomPanelVisible;
-    syncDesktopVisibleFileContext({
-      currentEntry,
-      currentDescriptors,
-      fileContexts,
-      fileViewOrder,
-      contextRevision,
-      rightVisible,
-      bottomVisible,
-    });
+    fileContext.sync(entry, descriptors, right.visible, bottom.visible);
   });
 
   $effect(() => {
@@ -1075,41 +998,18 @@
   });
 
   $effect(() => {
-    if (!rightSidebarVisible && activeSurface === "rightSidebar") {
-      activeSurface = "main";
+    if (!right.visible && tabFocus.surface === "rightSidebar") {
+      tabFocus.surface = "main";
       reportFocusedControllerNavigation(entry?.mainController);
     }
-    if (!bottomPanelVisible && activeSurface === "bottomPanel") {
-      activeSurface = "main";
+    if (!bottom.visible && tabFocus.surface === "bottomPanel") {
+      tabFocus.surface = "main";
       reportFocusedControllerNavigation(entry?.mainController);
     }
   });
 
   $effect(() => {
-    const currentEntry = entry;
-    if (!currentEntry) {
-      mainTopLeftPaneId = undefined;
-      mainTopRightPaneId = undefined;
-      rightSidebarTopRightPaneId = undefined;
-      return;
-    }
-
-    const syncTopPanes = () => {
-      mainTopLeftPaneId = topLeftPaneIdForController(currentEntry.mainController);
-      mainTopRightPaneId = topRightPaneIdForController(currentEntry.mainController);
-      rightSidebarTopRightPaneId = topRightPaneIdForController(currentEntry.rightSidebarController);
-    };
-
-    const unsubscribeMain = currentEntry.mainController.subscribe(syncTopPanes);
-    const unsubscribeRightSidebar = currentEntry.rightSidebarController.subscribe(syncTopPanes);
-    return () => {
-      unsubscribeMain();
-      unsubscribeRightSidebar();
-    };
-  });
-
-  $effect(() => {
-    const request = desktopTabFocusRequest;
+    const request = tabFocus.request;
     if (!request) return;
     void tick().then(() => focusRequestedDesktopTab(request));
   });
@@ -1121,7 +1021,7 @@
       if (event.target instanceof Node && frame.contains(event.target)) {
         handleDesktopSplitsFocusIn(event);
       } else {
-        desktopTabFocusRequest = undefined;
+        tabFocus.request = undefined;
       }
     };
     document.addEventListener("focusin", onFocusIn);
@@ -1132,69 +1032,48 @@
     entry;
     filesRootPath;
     terminalWorktreePath;
-    const visible = rightSidebarVisible;
+    const visible = right.visible;
     untrack(() => handleDesktopSurfaceVisibilityChange("rightSidebar", visible));
   });
 
   $effect(() => {
     entry;
-    const visible = bottomPanelVisible;
+    const visible = bottom.visible;
     untrack(() => handleDesktopSurfaceVisibilityChange("bottomPanel", visible));
   });
 
-  $effect(() => {
-    window.addEventListener("keydown", handleDesktopTabKeydown, true);
-    window.addEventListener(DESKTOP_CLOSE_TAB_EVENT, handleDesktopCloseTabEvent);
-    return () => {
-      window.removeEventListener("keydown", handleDesktopTabKeydown, true);
-      window.removeEventListener(DESKTOP_CLOSE_TAB_EVENT, handleDesktopCloseTabEvent);
-    };
-  });
+  const claimEvent = (run: () => boolean) => (event: Event) => {
+    if (run()) event.preventDefault();
+  };
 
   $effect(() => {
-    if (workspaceCreation) return;
-    window.addEventListener(DESKTOP_NEW_TAB_EVENT, handleDesktopNewTabEvent);
-    window.addEventListener(DESKTOP_OPEN_CHANGES_EVENT, handleDesktopOpenChangesEvent);
-    window.addEventListener(DESKTOP_OPEN_CHANGES_VIEW_EVENT, handleDesktopOpenChangesViewEvent);
-    window.addEventListener(DESKTOP_REOPEN_CLOSED_TAB_EVENT, handleDesktopReopenClosedTabEvent);
-    window.addEventListener(DESKTOP_OPEN_FILE_TAB_EVENT, handleDesktopOpenFileTabEvent);
-    host.events?.addEventListener(DESKTOP_OPEN_FILE_TAB_EVENT, handleDesktopOpenFileTabEvent);
-    window.addEventListener(DESKTOP_OPEN_DIFF_TAB_EVENT, handleDesktopOpenDiffTabEvent);
-    window.addEventListener(DESKTOP_SPLIT_RIGHT_EVENT, handleDesktopSplitRightEvent);
-    window.addEventListener(DESKTOP_SPLIT_DOWN_EVENT, handleDesktopSplitDownEvent);
-    window.addEventListener(DESKTOP_SELECT_PREVIOUS_TAB_EVENT, handleDesktopSelectPreviousTabEvent);
-    window.addEventListener(DESKTOP_SELECT_NEXT_TAB_EVENT, handleDesktopSelectNextTabEvent);
-    window.addEventListener(
-      DESKTOP_SAVE_LAYOUT_AS_DEFAULT_EVENT,
-      handleDesktopSaveLayoutAsDefaultEvent,
-    );
-
-    return () => {
-      window.removeEventListener(DESKTOP_NEW_TAB_EVENT, handleDesktopNewTabEvent);
-      window.removeEventListener(DESKTOP_OPEN_CHANGES_EVENT, handleDesktopOpenChangesEvent);
-      window.removeEventListener(
-        DESKTOP_OPEN_CHANGES_VIEW_EVENT,
-        handleDesktopOpenChangesViewEvent,
-      );
-      window.removeEventListener(
-        DESKTOP_REOPEN_CLOSED_TAB_EVENT,
-        handleDesktopReopenClosedTabEvent,
-      );
-      window.removeEventListener(DESKTOP_OPEN_FILE_TAB_EVENT, handleDesktopOpenFileTabEvent);
-      host.events?.removeEventListener(DESKTOP_OPEN_FILE_TAB_EVENT, handleDesktopOpenFileTabEvent);
-      window.removeEventListener(DESKTOP_OPEN_DIFF_TAB_EVENT, handleDesktopOpenDiffTabEvent);
-      window.removeEventListener(DESKTOP_SPLIT_RIGHT_EVENT, handleDesktopSplitRightEvent);
-      window.removeEventListener(DESKTOP_SPLIT_DOWN_EVENT, handleDesktopSplitDownEvent);
-      window.removeEventListener(
-        DESKTOP_SELECT_PREVIOUS_TAB_EVENT,
-        handleDesktopSelectPreviousTabEvent,
-      );
-      window.removeEventListener(DESKTOP_SELECT_NEXT_TAB_EVENT, handleDesktopSelectNextTabEvent);
-      window.removeEventListener(
-        DESKTOP_SAVE_LAYOUT_AS_DEFAULT_EVENT,
-        handleDesktopSaveLayoutAsDefaultEvent,
-      );
-    };
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    window.addEventListener("keydown", handleDesktopTabKeydown, { capture: true, signal });
+    window.addEventListener(DESKTOP_CLOSE_TAB_EVENT, claimEvent(closeActiveDesktopTab), { signal });
+    if (!workspaceCreation) {
+      const handlers = {
+        [DESKTOP_NEW_TAB_EVENT]: handleDesktopNewTabEvent,
+        // Legacy "open changes" requests go to the file tree's changes view.
+        [DESKTOP_OPEN_CHANGES_EVENT]: handleDesktopOpenChangesViewEvent,
+        [DESKTOP_OPEN_CHANGES_VIEW_EVENT]: handleDesktopOpenChangesViewEvent,
+        [DESKTOP_OPEN_FILE_TAB_EVENT]: handleDesktopOpenFileTabEvent,
+        [DESKTOP_OPEN_DIFF_TAB_EVENT]: handleDesktopOpenDiffTabEvent,
+        [DESKTOP_REOPEN_CLOSED_TAB_EVENT]: claimEvent(reopenLastClosedDesktopTab),
+        [DESKTOP_SPLIT_RIGHT_EVENT]: claimEvent(() => createDesktopTerminalSplit("horizontal")),
+        [DESKTOP_SPLIT_DOWN_EVENT]: claimEvent(() => createDesktopTerminalSplit("vertical")),
+        [DESKTOP_SELECT_PREVIOUS_TAB_EVENT]: claimEvent(selectPreviousDesktopTab),
+        [DESKTOP_SELECT_NEXT_TAB_EVENT]: claimEvent(selectNextDesktopTab),
+        [DESKTOP_SAVE_LAYOUT_AS_DEFAULT_EVENT]: claimEvent(saveCurrentDesktopLayoutAsDefault),
+      };
+      for (const [name, handler] of Object.entries(handlers)) {
+        window.addEventListener(name, handler, { signal });
+      }
+      host.events?.addEventListener(DESKTOP_OPEN_FILE_TAB_EVENT, handleDesktopOpenFileTabEvent, {
+        signal,
+      });
+    }
+    return () => listeners.abort();
   });
 
   function controllerForSurface(
@@ -1235,13 +1114,13 @@
       .panes.find((candidate) => candidate.paneId === location.paneId);
     if (!pane || (location.tabId && !pane.tabIds.includes(location.tabId))) return;
 
-    if (location.surface === "rightSidebar" && !rightSidebarVisible) {
+    if (location.surface === "rightSidebar" && !right.visible) {
       setRightSidebarVisible(true);
-    } else if (location.surface === "bottomPanel" && !bottomPanelVisible) {
+    } else if (location.surface === "bottomPanel" && !bottom.visible) {
       setBottomPanelVisible(true);
     }
 
-    activeSurface = location.surface;
+    tabFocus.surface = location.surface;
     if (!location.tabId) {
       controller.focusPane(location.paneId);
       return;
@@ -1268,21 +1147,11 @@
     return undefined;
   }
 
-  function controllerForTab(
-    targetEntry: DesktopSplitsEntry,
-    tabId: TabID,
-  ): SplitsController | undefined {
-    if (targetEntry.mainController.tab(tabId)) return targetEntry.mainController;
-    if (targetEntry.rightSidebarController.tab(tabId)) return targetEntry.rightSidebarController;
-    if (targetEntry.bottomPanelController.tab(tabId)) return targetEntry.bottomPanelController;
-    return undefined;
-  }
-
   function activeDesktopController(targetEntry: DesktopSplitsEntry): SplitsController {
-    if (activeSurface === "rightSidebar" && rightSidebarVisible) {
+    if (tabFocus.surface === "rightSidebar" && right.visible) {
       return targetEntry.rightSidebarController;
     }
-    if (activeSurface === "bottomPanel" && bottomPanelVisible) {
+    if (tabFocus.surface === "bottomPanel" && bottom.visible) {
       return targetEntry.bottomPanelController;
     }
     return targetEntry.mainController;
@@ -1298,153 +1167,6 @@
     return { surface, paneId };
   }
 
-  function syncDesktopVisibleFileContext({
-    currentEntry,
-    currentDescriptors,
-    fileContexts,
-    fileViewOrder,
-    contextRevision,
-    rightVisible,
-    bottomVisible,
-  }: {
-    currentEntry: DesktopSplitsEntry | undefined;
-    currentDescriptors: Record<TabID, DesktopTabDescriptor>;
-    fileContexts: Record<string, AttachedFile>;
-    fileViewOrder: Record<TabID, number>;
-    contextRevision: number;
-    rightVisible: boolean;
-    bottomVisible: boolean;
-  }) {
-    void contextRevision;
-
-    if (!currentEntry) {
-      contextRepo.setActiveFiles([]);
-      contextRepo.clearRecentFile();
-      return;
-    }
-
-    const visibleFileTabs = visibleDesktopFileTabs(
-      currentEntry,
-      currentDescriptors,
-      rightVisible,
-      bottomVisible,
-    );
-    const activeFiles = visibleFileTabs.map(({ descriptor }) =>
-      desktopContextFileForDescriptor(descriptor, fileContexts),
-    );
-    contextRepo.setActiveFiles(activeFiles);
-
-    const recentFileTab = mostRecentVisibleDesktopFileTab(visibleFileTabs, fileViewOrder);
-    if (!recentFileTab) {
-      contextRepo.clearRecentFile();
-      return;
-    }
-
-    contextRepo.setRecentFile(
-      desktopContextFileForDescriptor(recentFileTab.descriptor, fileContexts),
-    );
-  }
-
-  function visibleDesktopFileTabs(
-    targetEntry: DesktopSplitsEntry,
-    currentDescriptors: Record<TabID, DesktopTabDescriptor>,
-    rightVisible: boolean,
-    bottomVisible: boolean,
-  ): VisibleDesktopFileTab[] {
-    return [
-      ...visibleDesktopFileTabsForSurface("main", targetEntry.mainController, currentDescriptors),
-      ...(rightVisible
-        ? visibleDesktopFileTabsForSurface(
-            "rightSidebar",
-            targetEntry.rightSidebarController,
-            currentDescriptors,
-          )
-        : []),
-      ...(bottomVisible
-        ? visibleDesktopFileTabsForSurface(
-            "bottomPanel",
-            targetEntry.bottomPanelController,
-            currentDescriptors,
-          )
-        : []),
-    ];
-  }
-
-  function visibleDesktopFileTabsForSurface(
-    surface: DesktopSplitSurface,
-    controller: SplitsController,
-    currentDescriptors: Record<TabID, DesktopTabDescriptor>,
-  ): VisibleDesktopFileTab[] {
-    return controller.layoutSnapshot().panes.flatMap((pane) => {
-      const tabId = pane.selectedTabId;
-      const descriptor = tabId ? currentDescriptors[tabId] : undefined;
-      if (!tabId || descriptor?.kind !== "file") return [];
-      return [{ surface, paneId: pane.paneId, tabId, descriptor }];
-    });
-  }
-
-  function desktopContextFileForDescriptor(
-    descriptor: DesktopFileTabDescriptor,
-    fileContexts: Record<string, AttachedFile>,
-  ): AttachedFile {
-    const contextFile = fileContexts[normalizeWorkspacePath(descriptor.path)];
-    return {
-      ...contextFile,
-      path: contextFile?.path || descriptor.path,
-    };
-  }
-
-  function mostRecentVisibleDesktopFileTab(
-    visibleFileTabs: VisibleDesktopFileTab[],
-    fileViewOrder: Record<TabID, number>,
-  ): VisibleDesktopFileTab | undefined {
-    return visibleFileTabs.reduce<VisibleDesktopFileTab | undefined>((best, candidate) => {
-      if (!best) return candidate;
-      return (fileViewOrder[candidate.tabId] ?? 0) >= (fileViewOrder[best.tabId] ?? 0)
-        ? candidate
-        : best;
-    }, undefined);
-  }
-
-  function handleDesktopFileContextChange(tabId: TabID, file: AttachedFile) {
-    const descriptor = descriptors[tabId];
-    if (descriptor?.kind !== "file") return;
-    const path = file.path || descriptor.path;
-    desktopFileContextByPath = {
-      ...desktopFileContextByPath,
-      [normalizeWorkspacePath(path)]: {
-        ...file,
-        path,
-      },
-    };
-    invalidateDesktopFileContext();
-  }
-
-  function markDesktopFileViewed(tabId: TabID) {
-    desktopFileViewOrder = {
-      ...desktopFileViewOrder,
-      [tabId]: ++desktopFileViewCounter,
-    };
-    invalidateDesktopFileContext();
-  }
-
-  function removeDesktopFileViewOrder(tabId: TabID) {
-    const { [tabId]: _removed, ...nextFileViewOrder } = desktopFileViewOrder;
-    desktopFileViewOrder = nextFileViewOrder;
-  }
-
-  function invalidateDesktopFileContext() {
-    desktopFileContextRevision += 1;
-  }
-
-  function allDesktopTabIds(targetEntry: DesktopSplitsEntry): TabID[] {
-    return [
-      ...targetEntry.mainController.allTabIds,
-      ...targetEntry.rightSidebarController.allTabIds,
-      ...targetEntry.bottomPanelController.allTabIds,
-    ];
-  }
-
   function setActiveSurfaceForController(
     targetEntry: DesktopSplitsEntry | undefined,
     controller: SplitsController,
@@ -1452,13 +1174,13 @@
     if (!targetEntry) return;
     const surface = surfaceForController(targetEntry, controller);
     if (surface) {
-      activeSurface = surface;
+      tabFocus.surface = surface;
     }
   }
 
   function setActiveDesktopSurface(surface: DesktopSplitSurface) {
-    if (activeSurface !== surface) {
-      activeSurface = surface;
+    if (tabFocus.surface !== surface) {
+      tabFocus.surface = surface;
     }
   }
 
@@ -1488,33 +1210,33 @@
     if (controller.allTabIds.length > 0) return;
 
     const surface = surfaceForController(targetEntry, controller);
-    if (surface === "rightSidebar" && rightSidebarVisible) {
+    if (surface === "rightSidebar" && right.visible) {
       setRightSidebarVisible(false);
-    } else if (surface === "bottomPanel" && bottomPanelVisible) {
+    } else if (surface === "bottomPanel" && bottom.visible) {
       setBottomPanelVisible(false);
     }
   }
 
   function setRightSidebarVisible(visible: boolean) {
-    onRightSidebarVisibleChange?.(visible);
-    if (!visible && activeSurface === "rightSidebar") {
-      activeSurface = "main";
+    right.onVisibleChange?.(visible);
+    if (!visible && tabFocus.surface === "rightSidebar") {
+      tabFocus.surface = "main";
     }
   }
 
   function toggleRightSidebar() {
-    setRightSidebarVisible(!rightSidebarVisible);
+    setRightSidebarVisible(!right.visible);
   }
 
   function setBottomPanelVisible(visible: boolean) {
-    onBottomPanelVisibleChange?.(visible);
-    if (!visible && activeSurface === "bottomPanel") {
-      activeSurface = "main";
+    bottom.onVisibleChange?.(visible);
+    if (!visible && tabFocus.surface === "bottomPanel") {
+      tabFocus.surface = "main";
     }
   }
 
   function toggleBottomPanel() {
-    setBottomPanelVisible(!bottomPanelVisible);
+    setBottomPanelVisible(!bottom.visible);
   }
 
   function initializeEmptyDesktopAuxiliarySurface(
@@ -1531,7 +1253,7 @@
       Boolean(readStoredDefaultDesktopLayout()),
     );
     if (defaultTab === "terminal") {
-      applyingDesktopTabFocus(takeFocus, () =>
+      tabFocus.apply(takeFocus, () =>
         createTerminalTab(controller, { worktreePath: terminalWorktreePath }),
       );
       return;
@@ -1539,9 +1261,7 @@
     if (defaultTab === "files") {
       const rootPath = filesRootPath || terminalWorktreePath;
       if (rootPath) {
-        applyingDesktopTabFocus(takeFocus, () =>
-          createFilesTab(currentEntry, controller, { rootPath }),
-        );
+        tabFocus.apply(takeFocus, () => openTab(controller, { kind: "files", rootPath }));
       }
     }
   }
@@ -1559,12 +1279,12 @@
       visible,
       document.activeElement,
     );
-    const takeFocus = change.kind === "opened" && !surfacesRevealedWithoutFocus.delete(surface);
+    const takeFocus = change.kind === "opened" && !tabFocus.revealedWithoutFocus.delete(surface);
     if (visible) initializeEmptyDesktopAuxiliarySurface(surface, takeFocus);
     if (takeFocus) {
       focusDesktopSurface(surface);
     } else if (change.kind === "closed") {
-      surfacesRevealedWithoutFocus.delete(surface);
+      tabFocus.revealedWithoutFocus.delete(surface);
       const currentEntry = entry;
       void tick().then(() => {
         if (entry === currentEntry) restoreDesktopSurfaceFocus(change.restoreFocusTo);
@@ -1576,7 +1296,7 @@
     const currentEntry = entry;
     if (!currentEntry) return;
 
-    activeSurface = surface;
+    tabFocus.surface = surface;
     const controller = controllerForSurface(currentEntry, surface);
     const paneId = controller.focusedPaneId ?? controller.layoutSnapshot().panes[0]?.paneId;
     const selectedTab = paneId ? controller.selectedTab(paneId) : undefined;
@@ -1603,7 +1323,7 @@
     const currentEntry = entry;
     if (!currentEntry) return;
 
-    activeSurface = "main";
+    tabFocus.surface = "main";
     const controller = currentEntry.mainController;
     const paneId = controller.focusedPaneId ?? controller.layoutSnapshot().panes[0]?.paneId;
     const selectedTab = paneId ? controller.selectedTab(paneId) : undefined;
@@ -1620,7 +1340,7 @@
       if (
         entry !== targetEntry ||
         !desktopSplitsFrameElement?.isConnected ||
-        desktopTabFocusRequest ||
+        tabFocus.request ||
         !windowFocused
       )
         return;
@@ -1720,21 +1440,16 @@
     // unless focus just landed on the wrapper of the requested tab. A view
     // that's still mounting uses the token to finish that hand-off.
     if (!contentElement || reachedContent || !focusLandedInRequestedDesktopTab(contentElement)) {
-      desktopTabFocusRequest = undefined;
+      tabFocus.request = undefined;
     }
-    activeSurface = surface;
+    tabFocus.surface = surface;
     if (controller.focusedPaneId === paneId) return;
 
-    suppressNextDesktopTabFocusRequest = true;
-    try {
-      controller.focusPane(paneId);
-    } finally {
-      suppressNextDesktopTabFocusRequest = false;
-    }
+    tabFocus.suppress(() => controller.focusPane(paneId));
   }
 
   function focusLandedInRequestedDesktopTab(contentElement: HTMLElement): boolean {
-    const request = desktopTabFocusRequest;
+    const request = tabFocus.request;
     return (
       request !== undefined &&
       contentElement.dataset.desktopTabContentSurface === request.surface &&
@@ -1751,40 +1466,20 @@
     );
   }
 
-  function sidebarShortcutTitle(label: string): string {
-    const hint = shortcutHint("toggleRightPanel");
-    return hint ? `${label} ${hint}` : label;
-  }
-
-  function panelShortcutTitle(label: string): string {
-    const hint = shortcutHint("toggleBottomPanel");
-    return hint ? `${label} ${hint}` : label;
-  }
-
-  function handleRightSidebarResizeKeydown(event: KeyboardEvent) {
-    if (!onRightSidebarWidthChange) return;
-
+  function resizePanel(event: KeyboardEvent, surface: DesktopAuxiliarySurface) {
+    const horizontal = surface === "rightSidebar";
+    const panel = horizontal ? right : bottom;
+    if (!panel.onSizeChange) return;
+    const increase = event.key === (horizontal ? "ArrowLeft" : "ArrowUp");
+    const decrease = event.key === (horizontal ? "ArrowRight" : "ArrowDown");
+    if (!increase && !decrease) return;
+    event.preventDefault();
     const step = event.shiftKey ? 32 : 16;
-    if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      onRightSidebarWidthChange(Math.min(rightSidebarWidth + step, rightSidebarMaxWidth));
-    } else if (event.key === "ArrowRight") {
-      event.preventDefault();
-      onRightSidebarWidthChange(Math.max(rightSidebarWidth - step, rightSidebarMinWidth));
-    }
-  }
-
-  function handleBottomPanelResizeKeydown(event: KeyboardEvent) {
-    if (!onBottomPanelHeightChange) return;
-
-    const step = event.shiftKey ? 32 : 16;
-    if (event.key === "ArrowUp") {
-      event.preventDefault();
-      onBottomPanelHeightChange(Math.min(bottomPanelHeight + step, bottomPanelMaxHeight));
-    } else if (event.key === "ArrowDown") {
-      event.preventDefault();
-      onBottomPanelHeightChange(Math.max(bottomPanelHeight - step, bottomPanelMinHeight));
-    }
+    panel.onSizeChange(
+      increase
+        ? Math.min(panel.size + step, panel.maxSize)
+        : Math.max(panel.size - step, panel.minSize),
+    );
   }
 
   function syncTerminalTabTitles(
@@ -1947,7 +1642,7 @@
     }
     ensureRestoredChatTab(targetEntry);
     applyPersistedDesktopPanelState(targetEntry, layout);
-    syncDescriptors(targetEntry);
+    tabs.changed(targetEntry);
     return true;
   }
 
@@ -2012,7 +1707,7 @@
   ) {
     switch (descriptor.kind) {
       case "chat":
-        setDescriptor(targetEntry, tab.id, {
+        tabs.set(targetEntry, tab.id, {
           kind: "chat",
           conversationId:
             descriptor.conversationId ??
@@ -2026,12 +1721,7 @@
         });
         return;
       case "subagent-chat":
-        setSubagentDescriptorForTab(targetEntry, tab.id, descriptor);
-        controller.updateTab(tab.id, {
-          ...desktopSubagentTabOptions(descriptor.title),
-          isDirty: false,
-          isClosable: true,
-        });
+        setViewTab(targetEntry, controller, tab.id, descriptor, { isDirty: false });
         return;
       case "terminal": {
         // Anchoring wins over the persisted (foreign) worktree for default-layout
@@ -2064,8 +1754,7 @@
           ($appState.environment.isRemote && descriptor.rootPath === "/" && filesRootPath
             ? filesRootPath
             : descriptor.rootPath || filesRootPath);
-        setFilesDescriptorForTab(targetEntry, tab.id, { rootPath });
-        controller.updateTab(tab.id, filesTabOptions(rootPath));
+        setViewTab(targetEntry, controller, tab.id, { kind: "files", rootPath });
         // A layout saved while the tree showed its changes view restores in
         // changes mode — but only when no per-worktree pref exists yet. The
         // pref is written on every subview toggle while layouts are only
@@ -2087,23 +1776,21 @@
         return;
       }
       case "github":
-        setGithubDescriptorForTab(
-          targetEntry,
-          tab.id,
-          terminalWorktreeAnchor || descriptor.worktreePath || githubWorktreePath,
-        );
-        controller.updateTab(tab.id, githubTabOptions());
+        setViewTab(targetEntry, controller, tab.id, {
+          kind: "github",
+          worktreePath: terminalWorktreeAnchor || descriptor.worktreePath || githubWorktreePath,
+        });
         return;
       case "file": {
-        const options = {
+        const file: ViewTab = {
+          kind: "file",
           path: descriptor.path,
           cwd: descriptor.cwd,
           line: descriptor.line,
           column: descriptor.column,
           openToken: ++fileOpenToken,
         };
-        setFileDescriptorForTab(targetEntry, tab.id, options);
-        controller.updateTab(tab.id, { ...fileViewerTabOptions(descriptor.path), isDirty: false });
+        setViewTab(targetEntry, controller, tab.id, file, { isDirty: false });
         return;
       }
       case "diff":
@@ -2112,11 +1799,11 @@
         // jumping to whichever file was last targeted. Like the github
         // fallback above, an empty persisted path (shape-only default
         // layouts) anchors to the current worktree.
-        setDiffDescriptorForTab(targetEntry, tab.id, {
+        setViewTab(targetEntry, controller, tab.id, {
+          kind: "diff",
           worktreePath: terminalWorktreeAnchor || descriptor.worktreePath || githubWorktreePath,
           openToken: ++diffOpenToken,
         });
-        controller.updateTab(tab.id, diffTabOptions());
         return;
     }
   }
@@ -2139,7 +1826,7 @@
       targetEntry.mainController.delegate = previousDelegate;
     }
     if (tabId) {
-      setDescriptor(targetEntry, tabId, {
+      tabs.set(targetEntry, tabId, {
         kind: "chat",
         conversationId: activeConversationId ?? undefined,
       });
@@ -2150,11 +1837,11 @@
     targetEntry: DesktopSplitsEntry,
     layout: PersistedDesktopLayout,
   ) {
-    if (layout.rightSidebarVisible && !rightSidebarVisible) {
-      surfacesRevealedWithoutFocus.add("rightSidebar");
+    if (layout.rightSidebarVisible && !right.visible) {
+      tabFocus.revealedWithoutFocus.add("rightSidebar");
     }
-    if (layout.bottomPanelVisible && !bottomPanelVisible) {
-      surfacesRevealedWithoutFocus.add("bottomPanel");
+    if (layout.bottomPanelVisible && !bottom.visible) {
+      tabFocus.revealedWithoutFocus.add("bottomPanel");
     }
     setRightSidebarVisible(layout.rightSidebarVisible);
     setBottomPanelVisible(layout.bottomPanelVisible);
@@ -2163,15 +1850,15 @@
       layout.rightSidebarVisible &&
       targetEntry.rightSidebarController.allTabIds.length > 0
     ) {
-      activeSurface = "rightSidebar";
+      tabFocus.surface = "rightSidebar";
     } else if (
       layout.activeSurface === "bottomPanel" &&
       layout.bottomPanelVisible &&
       targetEntry.bottomPanelController.allTabIds.length > 0
     ) {
-      activeSurface = "bottomPanel";
+      tabFocus.surface = "bottomPanel";
     } else {
-      activeSurface = "main";
+      tabFocus.surface = "main";
     }
   }
 
@@ -2250,15 +1937,6 @@
     }
   }
 
-  // Legacy "open changes" requests (e.g. Review Diff... in the file tree menu)
-  // route to the file tree's changes view — the standalone Changes panel has
-  // been removed in favor of it.
-  function handleDesktopOpenChangesEvent(event: Event) {
-    const detail = (event as CustomEvent<DesktopOpenChangesViewEventDetail>).detail;
-    if ((detail?.hostId ?? "local") !== hostId) return;
-    handleDesktopOpenChangesViewEvent(event);
-  }
-
   // Focuses (or creates) the files sidebar tab so the tree — which listens
   // for the same event / pending request — can flip into its changes view.
   // An existing tree is used wherever it lives; when none exists a new one
@@ -2279,9 +1957,9 @@
       // Reveal whichever hidden surface hosts the tab — selecting a tab in a
       // hidden panel would otherwise be a silent no-op.
       const surface = controller ? surfaceForController(currentEntry, controller) : undefined;
-      if (surface === "rightSidebar" && !rightSidebarVisible) {
+      if (surface === "rightSidebar" && !right.visible) {
         setRightSidebarVisible(true);
-      } else if (surface === "bottomPanel" && !bottomPanelVisible) {
+      } else if (surface === "bottomPanel" && !bottom.visible) {
         setBottomPanelVisible(true);
       }
       event.preventDefault();
@@ -2290,28 +1968,23 @@
 
     if (!filesRootPath) return;
     const sidebarController = currentEntry.rightSidebarController;
-    if (createFilesTab(currentEntry, sidebarController, { rootPath: filesRootPath })) {
-      if (!rightSidebarVisible) {
+    if (openTab(sidebarController, { kind: "files", rootPath: filesRootPath })) {
+      if (!right.visible) {
         setRightSidebarVisible(true);
       }
-      activeSurface = "rightSidebar";
+      tabFocus.surface = "rightSidebar";
       event.preventDefault();
     }
   }
 
   function openDesktopNewTabPicker(surface: DesktopSplitSurface, paneId: PaneID) {
     const currentEntry = entry;
-    desktopTabFocusRequest = undefined;
+    tabFocus.request = undefined;
     if (currentEntry) {
-      activeSurface = surface;
+      tabFocus.surface = surface;
       const controller = controllerForSurface(currentEntry, surface);
       if (controller.focusedPaneId !== paneId) {
-        suppressNextDesktopTabFocusRequest = true;
-        try {
-          controller.focusPane(paneId);
-        } finally {
-          suppressNextDesktopTabFocusRequest = false;
-        }
+        tabFocus.suppress(() => controller.focusPane(paneId));
       }
     }
 
@@ -2329,7 +2002,7 @@
     const target = activeDesktopPaneTarget(currentEntry);
     if (!target) return false;
 
-    activeSurface = target.surface;
+    tabFocus.surface = target.surface;
     const controller = controllerForSurface(currentEntry, target.surface);
     controller.focusPane(target.paneId);
 
@@ -2338,7 +2011,7 @@
         newWorkspaceChat();
         return true;
       case "files":
-        return createDesktopFilesTab(target.surface, target.paneId);
+        return openDesktopTab("files", target.surface, target.paneId);
       case "diff":
         if (diffViewDisabledReason) return false;
         return openDesktopDiffTab(
@@ -2354,10 +2027,10 @@
         requestDesktopChangesView(filesRootPath || undefined, hostId);
         return true;
       case "github":
-        return createDesktopGithubTab(target.surface, target.paneId);
+        return openDesktopTab("github", target.surface, target.paneId);
       case "terminal":
       default:
-        return createDesktopTerminalTab(target.surface, target.paneId);
+        return openDesktopTab("terminal", target.surface, target.paneId);
     }
   }
 
@@ -2385,34 +2058,13 @@
     const target = activeDesktopPaneTarget(currentEntry);
     if (!target) return;
     const controller = controllerForSurface(currentEntry, target.surface);
-    const options: SubagentCreateOptions = {
+    const descriptor: ViewTab = {
+      kind: "subagent-chat",
       conversationId,
       subagentKey: reference.key,
       title: reference.title,
     };
-    pendingSubagentCreateOptions = options;
-    try {
-      const tabId = controller.createTab({
-        ...desktopSubagentTabOptions(reference.title),
-        inPane: target.paneId,
-      });
-      if (!tabId) return;
-      controller.selectTab(tabId);
-      revealDesktopSurface(target.surface);
-    } finally {
-      pendingSubagentCreateOptions = undefined;
-    }
-  }
-
-  function setSubagentDescriptorForTab(
-    targetEntry: DesktopSplitsEntry,
-    tabId: TabID,
-    options: SubagentCreateOptions,
-  ): void {
-    setDescriptor(targetEntry, tabId, {
-      kind: "subagent-chat",
-      ...options,
-    });
+    if (openTab(controller, descriptor, target.paneId)) revealDesktopSurface(target.surface);
   }
 
   function isSubagentTabRead(targetEntry: DesktopSplitsEntry, tabId: TabID): boolean {
@@ -2429,38 +2081,7 @@
   }
 
   function markSubagentTabRead(targetEntry: DesktopSplitsEntry, tabId: TabID): void {
-    if (!isSubagentTabRead(targetEntry, tabId)) return;
-    const unread = targetEntry.unreadSubagentTabIds;
-    if (!unread?.has(tabId)) return;
-    const next = new Set(unread);
-    next.delete(tabId);
-    targetEntry.unreadSubagentTabIds = next;
-    if (targetEntry === entry) unreadSubagentTabIds = next;
-  }
-
-  function removeSubagentTabState(targetEntry: DesktopSplitsEntry, tabId: TabID): void {
-    if (targetEntry.unreadSubagentTabIds?.has(tabId)) {
-      const nextUnread = new Set(targetEntry.unreadSubagentTabIds);
-      nextUnread.delete(tabId);
-      targetEntry.unreadSubagentTabIds = nextUnread;
-      if (targetEntry === entry) unreadSubagentTabIds = nextUnread;
-    }
-    if (targetEntry.subagentRevisionByTab?.[tabId] !== undefined) {
-      const { [tabId]: _removed, ...nextRevisions } = targetEntry.subagentRevisionByTab;
-      targetEntry.subagentRevisionByTab = nextRevisions;
-    }
-  }
-
-  function handleDesktopCloseTabEvent(event: Event) {
-    if (closeActiveDesktopTab()) {
-      event.preventDefault();
-    }
-  }
-
-  function handleDesktopReopenClosedTabEvent(event: Event) {
-    if (reopenLastClosedDesktopTab()) {
-      event.preventDefault();
-    }
+    if (isSubagentTabRead(targetEntry, tabId)) targetEntry.unreadSubagentTabIds?.delete(tabId);
   }
 
   function handleDesktopOpenFileTabEvent(event: Event) {
@@ -2469,36 +2090,6 @@
       (event.currentTarget === host.events || (detail?.hostId ?? "local") === hostId) &&
       openDesktopFileTab(detail)
     ) {
-      event.preventDefault();
-    }
-  }
-
-  function handleDesktopSplitRightEvent(event: Event) {
-    if (createDesktopTerminalSplit("horizontal")) {
-      event.preventDefault();
-    }
-  }
-
-  function handleDesktopSplitDownEvent(event: Event) {
-    if (createDesktopTerminalSplit("vertical")) {
-      event.preventDefault();
-    }
-  }
-
-  function handleDesktopSelectPreviousTabEvent(event: Event) {
-    if (selectPreviousDesktopTab()) {
-      event.preventDefault();
-    }
-  }
-
-  function handleDesktopSelectNextTabEvent(event: Event) {
-    if (selectNextDesktopTab()) {
-      event.preventDefault();
-    }
-  }
-
-  function handleDesktopSaveLayoutAsDefaultEvent(event: Event) {
-    if (saveCurrentDesktopLayoutAsDefault()) {
       event.preventDefault();
     }
   }
@@ -2761,8 +2352,7 @@
     options: TerminalCreateOptions,
     sourcePaneId?: PaneID,
   ): TabID | undefined {
-    pendingTerminalCreateOptions = options;
-    try {
+    return tabs.creating({ kind: "terminal", ...options }, () => {
       const paneId = controller.splitPane({
         paneId: sourcePaneId,
         orientation,
@@ -2778,19 +2368,71 @@
         controller.selectTab(selectedTab.id);
       }
       return selectedTab?.id;
-    } finally {
-      pendingTerminalCreateOptions = undefined;
-    }
+    });
   }
 
-  function createDesktopTerminalTab(
-    surface: DesktopSplitSurface = activeSurface,
-    paneId?: PaneID,
+  function openDesktopTab(
+    kind: "files" | "github" | "terminal",
+    surface: DesktopSplitSurface,
+    paneId: PaneID,
   ): boolean {
-    const currentEntry = entry;
-    if (!currentEntry) return false;
-    const controller = controllerForSurface(currentEntry, surface);
-    return Boolean(createTerminalTab(controller, { worktreePath: terminalWorktreePath }, paneId));
+    if (!entry) return false;
+    const controller = controllerForSurface(entry, surface);
+    if (kind === "terminal") {
+      return Boolean(createTerminalTab(controller, { worktreePath: terminalWorktreePath }, paneId));
+    }
+    if (kind === "files") {
+      return Boolean(
+        filesRootPath && openTab(controller, { kind, rootPath: filesRootPath }, paneId),
+      );
+    }
+    // githubWorktreePath works without a loaded ACP session.
+    return Boolean(
+      githubWorktreePath && openTab(controller, { kind, worktreePath: githubWorktreePath }, paneId),
+    );
+  }
+
+  // The pending descriptor lets didCreateTab set up the new tab instead of
+  // falling through to its terminal default.
+  function openTab(
+    controller: SplitsController,
+    descriptor: ViewTab,
+    paneId?: PaneID,
+  ): TabID | undefined {
+    return tabs.creating(descriptor, () => {
+      const tabId = controller.createTab({ ...tabOptions(descriptor), inPane: paneId });
+      if (tabId) controller.selectTab(tabId);
+      return tabId;
+    });
+  }
+
+  function setViewTab(
+    targetEntry: DesktopSplitsEntry,
+    controller: SplitsController,
+    tabId: TabID,
+    descriptor: ViewTab,
+    options?: Pick<Tab, "isDirty">,
+  ) {
+    tabs.set(targetEntry, tabId, descriptor);
+    controller.updateTab(tabId, { ...tabOptions(descriptor), ...options });
+  }
+
+  function tabOptions(descriptor: ViewTab): Pick<Tab, "title" | "icon"> {
+    switch (descriptor.kind) {
+      case "files":
+        return {
+          title: basename(descriptor.rootPath) || descriptor.rootPath || "Files",
+          icon: "folder-open",
+        };
+      case "file":
+        return { title: basename(descriptor.path) || descriptor.path || "File", icon: "file" };
+      case "github":
+        return { title: "GitHub", icon: "github" };
+      case "diff":
+        return { title: "Review Diff", icon: "diff" };
+      case "subagent-chat":
+        return desktopSubagentTabOptions(descriptor.title);
+    }
   }
 
   function createTerminalTab(
@@ -2798,16 +2440,13 @@
     options: TerminalCreateOptions,
     paneId?: PaneID,
   ): TabID | undefined {
-    pendingTerminalCreateOptions = options;
-    try {
+    return tabs.creating({ kind: "terminal", ...options }, () => {
       const tabId = controller.createTab("Terminal", { icon: null, inPane: paneId });
       if (tabId) {
         controller.selectTab(tabId);
       }
       return tabId;
-    } finally {
-      pendingTerminalCreateOptions = undefined;
-    }
+    });
   }
 
   function openTerminalFromFilesTree(
@@ -2825,121 +2464,6 @@
     if (!tabId) {
       throw new Error("Terminal tab could not be created.");
     }
-  }
-
-  function createDesktopFilesTab(
-    surface: DesktopSplitSurface = activeSurface,
-    paneId?: PaneID,
-  ): boolean {
-    const currentEntry = entry;
-    if (!currentEntry || !filesRootPath) return false;
-    const controller = controllerForSurface(currentEntry, surface);
-    return Boolean(createFilesTab(currentEntry, controller, { rootPath: filesRootPath }, paneId));
-  }
-
-  function createFilesTab(
-    targetEntry: DesktopSplitsEntry,
-    controller: SplitsController,
-    options: FilesCreateOptions,
-    paneId?: PaneID,
-  ): TabID | undefined {
-    pendingFilesCreateOptions = options;
-    try {
-      const tabId = controller.createTab({ ...filesTabOptions(options.rootPath), inPane: paneId });
-      if (tabId) {
-        setFilesDescriptorForTab(targetEntry, tabId, options);
-        controller.selectTab(tabId);
-      }
-      return tabId;
-    } finally {
-      pendingFilesCreateOptions = undefined;
-    }
-  }
-
-  function createFilesForTab(
-    targetEntry: DesktopSplitsEntry,
-    controller: SplitsController,
-    tab: Tab,
-    options: FilesCreateOptions,
-  ) {
-    setFilesDescriptorForTab(targetEntry, tab.id, options);
-    controller.updateTab(tab.id, filesTabOptions(options.rootPath));
-  }
-
-  function setFilesDescriptorForTab(
-    targetEntry: DesktopSplitsEntry,
-    tabId: TabID,
-    options: FilesCreateOptions,
-  ) {
-    setDescriptor(targetEntry, tabId, {
-      kind: "files",
-      rootPath: options.rootPath,
-    });
-  }
-
-  function filesTabOptions(rootPath: string): Pick<Tab, "title" | "icon"> {
-    return {
-      title: fileTabTitle(rootPath),
-      icon: "folder-open",
-    };
-  }
-
-  function githubTabOptions(): Pick<Tab, "title" | "icon"> {
-    return { title: "GitHub", icon: "github" };
-  }
-
-  function setGithubDescriptorForTab(
-    targetEntry: DesktopSplitsEntry,
-    tabId: TabID,
-    worktreePath: string,
-  ) {
-    setDescriptor(targetEntry, tabId, { kind: "github", worktreePath });
-  }
-
-  // Opens the GitHub PR panel for the active worktree. Uses githubWorktreePath
-  // (not filesRootPath) so it works without a loaded ACP session.
-  function createDesktopGithubTab(
-    surface: DesktopSplitSurface = activeSurface,
-    paneId?: PaneID,
-  ): boolean {
-    const currentEntry = entry;
-    if (!currentEntry || !githubWorktreePath) return false;
-    const controller = controllerForSurface(currentEntry, surface);
-    return Boolean(
-      createGithubTab(currentEntry, controller, { worktreePath: githubWorktreePath }, paneId),
-    );
-  }
-
-  // Mirrors createFilesTab: the pending marker lets didCreateTab route the new
-  // tab to GitHub instead of falling through to its terminal default (which
-  // would mislabel the tab "Terminal" and spawn a stray terminal).
-  function createGithubTab(
-    targetEntry: DesktopSplitsEntry,
-    controller: SplitsController,
-    options: GithubCreateOptions,
-    paneId?: PaneID,
-  ): TabID | undefined {
-    pendingGithubCreateOptions = options;
-    try {
-      const tabId = controller.createTab({ ...githubTabOptions(), inPane: paneId });
-      if (tabId) {
-        setGithubDescriptorForTab(targetEntry, tabId, options.worktreePath);
-        controller.selectTab(tabId);
-      }
-      return tabId;
-    } finally {
-      pendingGithubCreateOptions = undefined;
-    }
-  }
-
-  function createGithubForTab(
-    targetEntry: DesktopSplitsEntry,
-    controller: SplitsController,
-    tab: Tab,
-    options: GithubCreateOptions,
-  ) {
-    setGithubDescriptorForTab(targetEntry, tab.id, options.worktreePath);
-    controller.updateTab(tab.id, githubTabOptions());
   }
 
   function updateGithubTabTitle(tabId: TabID, title: string): void {
@@ -2976,12 +2500,7 @@
         hostId,
       );
     }
-    setFilesDescriptorForTab(targetEntry, tab.id, { rootPath });
-    controller.updateTab(tab.id, filesTabOptions(rootPath));
-  }
-
-  function fileTabTitle(rootPath: string): string {
-    return basename(rootPath) || rootPath || "Files";
+    setViewTab(targetEntry, controller, tab.id, { kind: "files", rootPath });
   }
 
   function openDesktopFileTab(detail: DesktopOpenFileTabEventDetail | undefined): boolean {
@@ -2989,9 +2508,10 @@
     const path = detail?.path?.trim();
     if (!currentEntry || !path) return false;
 
-    activeSurface = "main";
+    tabFocus.surface = "main";
     const controller = currentEntry.mainController;
-    const options: FileCreateOptions = {
+    const descriptor: ViewTab = {
+      kind: "file",
       path,
       cwd: filesRootPath,
       line: detail?.line,
@@ -3001,13 +2521,12 @@
 
     const existingTabId = fileTabIdForPath(currentEntry, controller, path);
     if (existingTabId) {
-      setFileDescriptorForTab(currentEntry, existingTabId, options);
-      controller.updateTab(existingTabId, fileViewerTabOptions(path));
+      setViewTab(currentEntry, controller, existingTabId, descriptor);
       controller.selectTab(existingTabId);
       return true;
     }
 
-    return Boolean(createFileTab(currentEntry, controller, options));
+    return Boolean(openTab(controller, descriptor));
   }
 
   function fileTabIdForPath(
@@ -3022,68 +2541,10 @@
     });
   }
 
-  function createFileTab(
-    targetEntry: DesktopSplitsEntry,
-    controller: SplitsController,
-    options: FileCreateOptions,
-    paneId?: PaneID,
-  ): TabID | undefined {
-    pendingFileCreateOptions = options;
-    try {
-      const tabId = controller.createTab({ ...fileViewerTabOptions(options.path), inPane: paneId });
-      if (tabId) {
-        setFileDescriptorForTab(targetEntry, tabId, options);
-        controller.selectTab(tabId);
-      }
-      return tabId;
-    } finally {
-      pendingFileCreateOptions = undefined;
-    }
-  }
-
-  function createFileForTab(
-    targetEntry: DesktopSplitsEntry,
-    controller: SplitsController,
-    tab: Tab,
-    options: FileCreateOptions,
-  ) {
-    setFileDescriptorForTab(targetEntry, tab.id, options);
-    controller.updateTab(tab.id, fileViewerTabOptions(options.path));
-  }
-
-  function setFileDescriptorForTab(
-    targetEntry: DesktopSplitsEntry,
-    tabId: TabID,
-    options: FileCreateOptions,
-  ) {
-    setDescriptor(targetEntry, tabId, {
-      kind: "file",
-      path: options.path,
-      cwd: options.cwd,
-      line: options.line,
-      column: options.column,
-      openToken: options.openToken,
-    });
-  }
-
-  function fileViewerTabOptions(path: string): Pick<Tab, "title" | "icon"> {
-    return {
-      title: basename(path) || path || "File",
-      icon: "file",
-    };
-  }
-
   // --- Singleton Diff tab -------------------------------------------------
   // At most one diff tab exists per layout. It always shows the diff for all
   // changed files in the worktree; opening a diff focuses the existing tab
   // and scrolls the requested file into view.
-
-  function diffTabOptions(): Pick<Tab, "title" | "icon"> {
-    return {
-      title: "Review Diff",
-      icon: "diff",
-    };
-  }
 
   function diffTabIdForEntry(targetEntry: DesktopSplitsEntry): TabID | undefined {
     return Object.entries(targetEntry.descriptors).find(
@@ -3091,26 +2552,10 @@
     )?.[0];
   }
 
-  function setDiffDescriptorForTab(
-    targetEntry: DesktopSplitsEntry,
-    tabId: TabID,
-    options: DiffCreateOptions,
-  ) {
-    setDescriptor(targetEntry, tabId, {
-      kind: "diff",
-      worktreePath: options.worktreePath,
-      relativePath: options.relativePath,
-      openToken: options.openToken,
-    });
-  }
-
   // Tolerates an undefined descriptor: the tab-content snippet re-evaluates
   // this while a stale tab's content is being torn down, after its descriptor
   // is already gone.
-  function diffRequestForTab(
-    tabId: TabID,
-    descriptor: DesktopDiffTabDescriptor | undefined,
-  ): DiffCreateOptions | undefined {
+  function diffRequestForTab(tabId: TabID, descriptor: DiffTab | undefined): DiffTab | undefined {
     const request = diffOpenRequest;
     if (!request || request.entry !== entry || request.tabId !== tabId) return descriptor;
     return request;
@@ -3126,7 +2571,8 @@
     const relativePath = detail?.relativePath?.trim();
     if (!currentEntry || !worktreePath || diffViewDisabledReason) return false;
 
-    const options: DiffCreateOptions = {
+    const descriptor: DiffTab = {
+      kind: "diff",
       worktreePath,
       relativePath: relativePath || undefined,
       openToken: ++diffOpenToken,
@@ -3139,56 +2585,32 @@
       if (!controller) return false;
       const surface = surfaceForController(currentEntry, controller);
       if (surface) {
-        activeSurface = surface;
+        tabFocus.surface = surface;
         revealDesktopSurface(surface);
       }
       const existingDescriptor = currentEntry.descriptors[existingTabId];
       if (
         existingDescriptor?.kind === "diff" &&
         normalizeWorkspacePath(existingDescriptor.worktreePath) ===
-          normalizeWorkspacePath(options.worktreePath)
+          normalizeWorkspacePath(descriptor.worktreePath)
       ) {
         // Keep the mounted full diff intact. Only the target path/token need
         // to change, which lets DesktopDiffPanel animate to the requested file.
-        diffOpenRequest = { entry: currentEntry, tabId: existingTabId, ...options };
+        diffOpenRequest = { entry: currentEntry, tabId: existingTabId, ...descriptor };
       } else {
         diffOpenRequest = undefined;
-        setDiffDescriptorForTab(currentEntry, existingTabId, options);
+        tabs.set(currentEntry, existingTabId, descriptor);
       }
-      const tab = controller.tab(existingTabId);
-      const tabOptions = diffTabOptions();
-      if (tab?.title !== tabOptions.title || tab.icon !== tabOptions.icon) {
-        controller.updateTab(existingTabId, tabOptions);
-      }
+      controller.updateTab(existingTabId, tabOptions(descriptor));
       controller.selectTab(existingTabId);
       return true;
     }
 
     diffOpenRequest = undefined;
-    activeSurface = targetSurface;
+    tabFocus.surface = targetSurface;
     revealDesktopSurface(targetSurface);
     const controller = controllerForSurface(currentEntry, targetSurface);
-    pendingDiffCreateOptions = options;
-    try {
-      const tabId = controller.createTab({ ...diffTabOptions(), inPane: paneId });
-      if (tabId) {
-        setDiffDescriptorForTab(currentEntry, tabId, options);
-        controller.selectTab(tabId);
-      }
-      return Boolean(tabId);
-    } finally {
-      pendingDiffCreateOptions = undefined;
-    }
-  }
-
-  function createDiffForTab(
-    targetEntry: DesktopSplitsEntry,
-    controller: SplitsController,
-    tab: Tab,
-    options: DiffCreateOptions,
-  ) {
-    setDiffDescriptorForTab(targetEntry, tab.id, options);
-    controller.updateTab(tab.id, diffTabOptions());
+    return Boolean(openTab(controller, descriptor, paneId));
   }
 
   function handleDesktopOpenDiffTabEvent(event: Event) {
@@ -3233,14 +2655,13 @@
     }
     const controller = controllerForSurface(currentEntry, closedTab.surface);
 
-    const tabOptions = {
-      title: closedTab.tab.title,
-      icon: closedTab.tab.icon,
-      isDirty: closedTab.tab.isDirty,
-      isClosable: closedTab.tab.isClosable,
-    };
-    const tabId = createTabFromDescriptor(currentEntry, closedTab, tabOptions, (opts) =>
-      createRestoredDesktopTab(controller, closedTab, opts),
+    const descriptor = closedTab.descriptor;
+    const pending =
+      descriptor.kind === "file" ? { ...descriptor, openToken: ++fileOpenToken } : descriptor;
+    const options =
+      descriptor.kind === "file" ? { ...closedTab.tab, isDirty: false } : closedTab.tab;
+    const tabId = tabs.creating(pending, () =>
+      createRestoredDesktopTab(controller, closedTab, options),
     );
 
     if (!tabId) {
@@ -3250,90 +2671,6 @@
 
     controller.selectTab(tabId);
     return true;
-  }
-
-  /**
-   * Sets the appropriate pending* variable, calls createTab, then calls the
-   * per-kind descriptor setter when reopening a closed tab.
-   *
-   * The pending* variables are read synchronously by didCreateTab during the
-   * createTab call, so they must be set before and cleared after.
-   */
-  function createTabFromDescriptor(
-    targetEntry: DesktopSplitsEntry,
-    closedTab: ClosedDesktopTab,
-    tabOptions: Pick<Tab, "title" | "icon" | "isDirty" | "isClosable">,
-    createTab: (opts: Pick<Tab, "title" | "icon" | "isDirty" | "isClosable">) => TabID | undefined,
-  ): TabID | undefined {
-    if (closedTab.descriptor.kind === "chat") {
-      pendingChatId = closedTab.descriptor.conversationId;
-      try {
-        return createTab(tabOptions);
-      } finally {
-        pendingChatId = undefined;
-      }
-    }
-    if (closedTab.descriptor.kind === "terminal") {
-      pendingTerminalCreateOptions = terminalCreateOptionsForClosedTab(closedTab);
-      try {
-        return createTab(tabOptions);
-      } finally {
-        pendingTerminalCreateOptions = undefined;
-      }
-    } else if (closedTab.descriptor.kind === "subagent-chat") {
-      pendingSubagentCreateOptions = closedTab.descriptor;
-      try {
-        const tabId = createTab(tabOptions);
-        if (tabId) {
-          setSubagentDescriptorForTab(targetEntry, tabId, closedTab.descriptor);
-        }
-        return tabId;
-      } finally {
-        pendingSubagentCreateOptions = undefined;
-      }
-    } else if (closedTab.descriptor.kind === "files") {
-      const opts = { rootPath: closedTab.descriptor.rootPath };
-      pendingFilesCreateOptions = opts;
-      try {
-        const tabId = createTab(tabOptions);
-        if (tabId) {
-          setFilesDescriptorForTab(targetEntry, tabId, opts);
-        }
-        return tabId;
-      } finally {
-        pendingFilesCreateOptions = undefined;
-      }
-    } else if (closedTab.descriptor.kind === "github") {
-      const opts = { worktreePath: closedTab.descriptor.worktreePath };
-      pendingGithubCreateOptions = opts;
-      try {
-        const tabId = createTab(tabOptions);
-        if (tabId) {
-          setGithubDescriptorForTab(targetEntry, tabId, opts.worktreePath);
-        }
-        return tabId;
-      } finally {
-        pendingGithubCreateOptions = undefined;
-      }
-    } else if (closedTab.descriptor.kind === "file") {
-      const opts = {
-        path: closedTab.descriptor.path,
-        cwd: closedTab.descriptor.cwd,
-        line: closedTab.descriptor.line,
-        column: closedTab.descriptor.column,
-        openToken: ++fileOpenToken,
-      };
-      pendingFileCreateOptions = opts;
-      try {
-        const tabId = createTab({ ...tabOptions, isDirty: false });
-        if (tabId) {
-          setFileDescriptorForTab(targetEntry, tabId, opts);
-        }
-        return tabId;
-      } finally {
-        pendingFileCreateOptions = undefined;
-      }
-    }
   }
 
   function createRestoredDesktopTab(
@@ -3415,7 +2752,7 @@
     paneId: PaneID,
     tabId: TabID,
   ) {
-    if (suppressNextDesktopTabFocusRequest) return;
+    if (tabFocus.suppressed) return;
 
     const surface = surfaceForController(targetEntry, controller);
     if (!surface || entry !== targetEntry) return;
@@ -3427,83 +2764,13 @@
         onActiveConversationIdChange?.(descriptor.conversationId);
     }
     schedulePersistDesktopLayout();
-    desktopTabFocusRequest = {
-      surface,
-      paneId,
-      tabId,
-      token: ++desktopTabFocusToken,
-    };
-  }
-
-  // Runs `apply` as background work when `takeFocus` is false: focus requests
-  // raised inside the span are suppressed, `activeSurface` is pinned back to
-  // where the user was, and any auxiliary surface the work made visible —
-  // through revealDesktopSurface, layout hydration, or anything else — is
-  // marked so the visibility effect does not focus it as it opens. The sweep
-  // at the end of the span is what makes the policy complete: focus paths fire
-  // from effects observing state the span mutated, so guarding the individual
-  // mutation sites (a previous approach) missed the ones that were already
-  // satisfied — e.g. a hydration opening the sidebar just before a reveal.
-  // Restores rather than clears, so nesting stays honest.
-  function applyingDesktopTabFocus<T>(takeFocus: boolean, apply: () => T): T {
-    if (takeFocus) return apply();
-
-    const previousSuppress = suppressNextDesktopTabFocusRequest;
-    suppressNextDesktopTabFocusRequest = true;
-    const previousActiveSurface = activeSurface;
-    const heldDomFocus =
-      document.activeElement !== null && document.activeElement !== document.body;
-    const hiddenSurfaces = (["rightSidebar", "bottomPanel"] as const).filter(
-      (surface) => !isDesktopAuxiliarySurfaceVisible(surface),
-    );
-    try {
-      return apply();
-    } finally {
-      suppressNextDesktopTabFocusRequest = previousSuppress;
-      activeSurface = previousActiveSurface;
-      for (const surface of hiddenSurfaces) {
-        if (isDesktopAuxiliarySurfaceVisible(surface)) {
-          surfacesRevealedWithoutFocus.add(surface);
-        }
-      }
-      // Not disturbing focus also means repairing it: a default-layout
-      // hydration inside the span rebuilds every surface's tabs, unmounting
-      // the element the user was typing into (usually the prompt) and
-      // dropping DOM focus to <body>. The unmount lands at Svelte's flush,
-      // after this synchronous span, so the check waits for tick. Repair by
-      // focusing the surface the user was on — its recreated selected tab,
-      // prompt included. If the user's element survived (or they moved
-      // somewhere new in the meantime), focus is claimed and this is a no-op.
-      if (heldDomFocus) {
-        void tick().then(() => {
-          const active = document.activeElement;
-          if (active && active !== document.body) return;
-          if (previousActiveSurface === "main") {
-            focusMainDesktopSurface();
-          } else {
-            focusDesktopSurface(previousActiveSurface);
-          }
-        });
-      }
-    }
-  }
-
-  function focusTokenForDesktopTab(
-    surface: DesktopSplitSurface,
-    paneId: PaneID,
-    tabId: TabID,
-  ): number {
-    return desktopTabFocusRequest?.surface === surface &&
-      desktopTabFocusRequest.paneId === paneId &&
-      desktopTabFocusRequest.tabId === tabId
-      ? desktopTabFocusRequest.token
-      : 0;
+    tabFocus.request = { surface, paneId, tabId, token: ++tabFocusToken };
   }
 
   function isFocusedDesktopPane(surface: DesktopSplitSurface, paneId: PaneID): boolean {
     selectionRevision;
     return (
-      surface === activeSurface &&
+      surface === tabFocus.surface &&
       !!entry &&
       controllerForSurface(entry, surface).focusedPaneId === paneId
     );
@@ -3539,9 +2806,9 @@
   }
 
   function focusRequestedDesktopTab(request: DesktopTabFocusRequest) {
-    if (desktopTabFocusRequest?.token !== request.token) return;
-    if (request.surface === "rightSidebar" && !rightSidebarVisible) return;
-    if (request.surface === "bottomPanel" && !bottomPanelVisible) return;
+    if (tabFocus.request?.token !== request.token) return;
+    if (request.surface === "rightSidebar" && !right.visible) return;
+    if (request.surface === "bottomPanel" && !bottom.visible) return;
 
     const contentElement = desktopTabContentElement(request);
     if (!contentElement || contentElement.closest("[inert], .desktop-tab-content-pool")) return;
@@ -3587,7 +2854,7 @@
     const target = tabs[targetIndex];
     if (!target) return false;
 
-    activeSurface = target.surface;
+    tabFocus.surface = target.surface;
     return selectVisibleDesktopTab(targetEntry, target);
   }
 
@@ -3640,8 +2907,8 @@
   function visibleDesktopSurfaces(): DesktopSplitSurface[] {
     return [
       "main",
-      ...(rightSidebarVisible ? (["rightSidebar"] as const) : []),
-      ...(bottomPanelVisible ? (["bottomPanel"] as const) : []),
+      ...(right.visible ? (["rightSidebar"] as const) : []),
+      ...(bottom.visible ? (["bottomPanel"] as const) : []),
     ];
   }
 
@@ -3701,19 +2968,16 @@
           const d = target.descriptors[key];
           return d?.kind === "chat" && !d.conversationId;
         });
-      if (tabId) setDescriptor(target, tabId, { kind: "chat", conversationId: id });
+      if (tabId) tabs.set(target, tabId, { kind: "chat", conversationId: id });
       else {
-        pendingChatId = id;
-        try {
-          tabId = target.mainController.createTab({
+        tabId = tabs.creating({ kind: "chat", conversationId: id }, () =>
+          target.mainController.createTab({
             title: chatTitle(id),
             icon: "agent",
             isClosable: true,
             inPane: target.mainController.allPaneIds[0],
-          });
-        } finally {
-          pendingChatId = undefined;
-        }
+          }),
+        );
       }
     }
     if (tabId) focusWorkspaceTab(target, tabId);
@@ -3748,7 +3012,7 @@
 
   function handleChatActiveConversationIdChange(tabId: TabID, conversationId: string | null) {
     if (entry && conversationId && !chatTabFor(entry, conversationId)) {
-      setDescriptor(entry, tabId, { kind: "chat", conversationId });
+      tabs.set(entry, tabId, { kind: "chat", conversationId });
     }
     onActiveConversationIdChange?.(conversationId);
   }
@@ -3836,16 +3100,6 @@
     };
   }
 
-  function terminalCreateOptionsForClosedTab(closedTab: ClosedDesktopTab): TerminalCreateOptions {
-    if (closedTab.descriptor.kind !== "terminal") {
-      return { worktreePath: terminalWorktreePath };
-    }
-    return {
-      worktreePath: closedTab.descriptor.worktreePath || terminalWorktreePath,
-      cwd: closedTab.descriptor.cwd,
-    };
-  }
-
   async function openExternalTerminal(
     worktreePath: string,
     options: {
@@ -3874,7 +3128,7 @@
     // Creating or selecting a tab normally asks for focus (didSelectTab); a
     // background open only wants the tab on screen.
     const takeFocus = options.focus !== false;
-    const tabId = applyingDesktopTabFocus(takeFocus, () => {
+    const tabId = tabFocus.apply(takeFocus, () => {
       const controller = surface
         ? controllerForSurface(targetEntry, surface)
         : activeDesktopController(targetEntry);
@@ -3950,162 +3204,19 @@
     } else if (surface === "bottomPanel") {
       setBottomPanelVisible(true);
     }
-    activeSurface = surface;
+    tabFocus.surface = surface;
   }
 
   function isDesktopAuxiliarySurfaceVisible(surface: DesktopAuxiliarySurface): boolean {
-    return surface === "rightSidebar" ? rightSidebarVisible : bottomPanelVisible;
-  }
-
-  function createTerminalForTab(
-    targetEntry: DesktopSplitsEntry,
-    controller: SplitsController,
-    tab: Tab,
-    options: TerminalCreateOptions,
-  ): Promise<AssistantTerminalTab | undefined> {
-    const requestId = crypto.randomUUID();
-    const worktreePath = options.worktreePath || terminalWorktreePath;
-    setDescriptor(targetEntry, tab.id, {
-      kind: "terminal",
-      worktreePath,
-      status: "pending",
-      requestId,
-    });
-    controller.updateTab(tab.id, {
-      title: "Terminal",
-      icon: null,
-    });
-
-    const promise = (async () => {
-      if (targetEntry.disposed) {
-        return undefined;
-      }
-
-      if (!worktreePath) {
-        setTerminalFailed(targetEntry, tab.id, requestId, "No workspace is available.");
-        return undefined;
-      }
-
-      try {
-        const terminal = await assistantTerminals.createTab(
-          worktreePath,
-          options.command,
-          options.env,
-          options.commandMode,
-          options.cwd,
-        );
-        if (!terminal) {
-          setTerminalFailed(targetEntry, tab.id, requestId, "Terminal could not be created.");
-          return undefined;
-        }
-
-        if (targetEntry.disposed) {
-          await deleteTerminal(terminal.id);
-          return undefined;
-        }
-
-        const currentDescriptor = targetEntry.descriptors[tab.id];
-        if (currentDescriptor?.kind !== "terminal" || currentDescriptor.requestId !== requestId) {
-          await deleteTerminal(terminal.id);
-          return undefined;
-        }
-
-        setDescriptor(targetEntry, tab.id, {
-          kind: "terminal",
-          worktreePath: terminal.worktreePath,
-          status: "ready",
-          terminalId: terminal.id,
-          requestId,
-        });
-        controllerForTab(targetEntry, tab.id)?.updateTab(tab.id, {
-          title: terminalDisplayTitle(terminal),
-          icon: null,
-        });
-        // Any focus request belongs to the action that opened the tab.
-        // The user may have moved to a different tab while the shell started.
-        return terminal;
-      } catch (error) {
-        setTerminalFailed(targetEntry, tab.id, requestId, getUnknownErrorMessage(error));
-        return undefined;
-      }
-    })();
-
-    targetEntry.terminalPromises.set(tab.id, promise);
-    void promise.finally(() => targetEntry.terminalPromises.delete(tab.id));
-    return promise;
-  }
-
-  function setTerminalFailed(
-    targetEntry: DesktopSplitsEntry,
-    tabId: TabID,
-    requestId: string,
-    error: string,
-  ) {
-    if (targetEntry.disposed) return;
-    const descriptor = targetEntry.descriptors[tabId];
-    if (descriptor?.kind !== "terminal" || descriptor.requestId !== requestId) return;
-    setDescriptor(targetEntry, tabId, {
-      ...descriptor,
-      status: "failed",
-      error,
-    });
-    controllerForTab(targetEntry, tabId)?.updateTab(tabId, {
-      title: "Terminal failed",
-      icon: null,
-    });
-  }
-
-  function setDescriptor(
-    targetEntry: DesktopSplitsEntry,
-    tabId: TabID,
-    descriptor: DesktopTabDescriptor,
-  ) {
-    if (targetEntry.disposed) return;
-    targetEntry.descriptors = {
-      ...targetEntry.descriptors,
-      [tabId]: descriptor,
-    };
-    syncDescriptors(targetEntry);
-  }
-
-  function removeDescriptor(targetEntry: DesktopSplitsEntry, tabId: TabID) {
-    if (targetEntry.disposed) return;
-    const { [tabId]: _removed, ...nextDescriptors } = targetEntry.descriptors;
-    targetEntry.descriptors = nextDescriptors;
-    syncDescriptors(targetEntry);
-  }
-
-  function syncDescriptors(targetEntry: DesktopSplitsEntry) {
-    if (entry === targetEntry) {
-      descriptors = targetEntry.descriptors;
-    }
-    schedulePersistDesktopLayout();
+    return surface === "rightSidebar" ? right.visible : bottom.visible;
   }
 
   function schedulePersistDesktopLayout() {
-    const currentEntry = entry;
-    if (!currentEntry || currentEntry.disposed) return;
-
-    if (desktopLayoutPersistTimer) {
-      clearTimeout(desktopLayoutPersistTimer);
-    }
-    desktopLayoutPersistTimer = setTimeout(() => {
-      desktopLayoutPersistTimer = undefined;
-      if (entry !== currentEntry || currentEntry.disposed) return;
-      persistDesktopLayout(currentEntry);
-    }, DESKTOP_LAYOUT_PERSIST_DELAY_MS);
+    if (entry && !workspaceCreation) layoutWriter.schedule(entry);
   }
 
-  function persistDesktopLayout(targetEntry: DesktopSplitsEntry) {
-    if (workspaceCreation || targetEntry.disposed) return;
-
-    try {
-      const layout = captureCurrentDesktopLayout(targetEntry);
-      if (!layout) return;
-      writeStoredDesktopLayout(targetEntry.cacheKey, layout);
-    } catch (error) {
-      console.debug("Unable to persist desktop layout", error);
-    }
+  function persistDesktopLayout(target: DesktopSplitsEntry) {
+    if (!workspaceCreation) layoutWriter.save(target);
   }
 
   function captureCurrentDesktopLayout(
@@ -4113,9 +3224,9 @@
     { shapeOnly = false }: { shapeOnly?: boolean } = {},
   ): PersistedDesktopLayout | undefined {
     return captureDesktopSplitsLayout(targetEntry, {
-      rightSidebarVisible,
-      bottomPanelVisible,
-      activeSurface,
+      rightSidebarVisible: right.visible,
+      bottomPanelVisible: bottom.visible,
+      activeSurface: tabFocus.surface,
       // The default layout is a template reused across worktrees; persisting a
       // terminal's worktree/cwd there would leak one conversation's paths into
       // every other. Conversation layouts keep their own paths.
@@ -4146,55 +3257,11 @@
     }
   }
 
-  async function deleteTerminal(terminalId: string) {
-    try {
-      await assistantTerminals.deleteTab(terminalId);
-    } catch (error) {
-      console.debug("Unable to delete assistant terminal", error);
-    }
-  }
-
   function desktopTargetKind(path: string): "project" | "workspace" {
     const target = projects.projects.find(
       (project) => normalizeWorkspacePath(project.path) === normalizeWorkspacePath(path),
     );
     return target?.isWorktree ? "workspace" : "project";
-  }
-
-  function normalizeWorkspacePath(path: string): string {
-    let normalized = path.trim().replace(/\\/g, "/").replace(/\/+/g, "/");
-    if (normalized.length > 1) {
-      normalized = normalized.replace(/\/+$/g, "");
-    }
-    if (/^[A-Z]:\//.test(normalized)) {
-      normalized = normalized[0].toLowerCase() + normalized.slice(1);
-    }
-    return normalized;
-  }
-
-  function formatTerminalCwdTitle(path: string | undefined): string {
-    if (!path) return "Terminal";
-
-    const normalized = normalizeWorkspacePath(path);
-    if (!normalized) return "Terminal";
-
-    const homePath = inferHomePath(normalized);
-    if (!homePath) return normalized;
-    if (normalized === homePath) return "~";
-
-    return `~/${normalized.slice(homePath.length).replace(/^\/+/, "")}`;
-  }
-
-  function terminalDisplayTitle(terminal: AssistantTerminalTab): string {
-    return formatTerminalCwdTitle(terminal.cwd || terminal.worktreePath || terminal.title);
-  }
-
-  function inferHomePath(path: string): string | null {
-    const posixHome = path.match(/^\/(?:Users|home)\/[^/]+(?=\/|$)/);
-    if (posixHome) return posixHome[0];
-
-    const windowsHome = path.match(/^[a-z]:\/Users\/[^/]+(?=\/|$)/i);
-    return windowsHome?.[0] ?? null;
   }
 
   function topRightPaneIdForController(controller: SplitsController): PaneID | undefined {
@@ -4252,14 +3319,14 @@
       {
         label: "Terminal",
         icon: "terminal",
-        onSelect: () => createDesktopTerminalTab(surface, paneId),
+        onSelect: () => openDesktopTab("terminal", surface, paneId),
       },
       {
         label: "Files",
         icon: "folder-open",
         disabled: !filesRootPath,
         disabledReason: "No working directory",
-        onSelect: () => createDesktopFilesTab(surface, paneId),
+        onSelect: () => openDesktopTab("files", surface, paneId),
       },
       {
         label: "Review Diff",
@@ -4276,8 +3343,8 @@
         disabled: !githubWorktreePath,
         disabledReason: "No working directory",
         onSelect: () => {
-          activeSurface = surface;
-          createDesktopGithubTab(surface, paneId);
+          tabFocus.surface = surface;
+          openDesktopTab("github", surface, paneId);
         },
       },
     ];
@@ -4288,10 +3355,10 @@
   {@const descriptor = descriptors[tab.id]}
   {#if descriptor?.kind === "chat" || descriptor?.kind === "subagent-chat"}
     {@const agent = chatAgent(descriptor.conversationId)}
-    {@const iconProps = agentPickerIconProps(registry, agent)}
+    {@const iconProps = agentPickerIconProps(agentRegistry, agent)}
     <span class="desktop-chat-tab-icon" aria-hidden="true">
       <RegistryAgentIcon
-        iconUrl={agentPickerIconUrl(registry, agent)}
+        iconUrl={agentPickerIconUrl(agentRegistry, agent)}
         size={14}
         {...iconProps}
         class={iconProps.class}
@@ -4327,7 +3394,7 @@
             transcriptSources
               .get(descriptor.conversationId)!
               .subagents.referenceForKey(descriptor.subagentKey)?.status,
-            unreadSubagentTabIds.has(tab.id),
+            entry?.unreadSubagentTabIds?.has(tab.id) ?? false,
           )
         : "default"}
   {#if status !== "default"}
@@ -4373,85 +3440,14 @@
 {#snippet desktopEmptyPane(surface: DesktopSplitSurface, paneId: PaneID)}
   {@const actions = desktopNewTabActions(surface, paneId)}
   {#if isDesktopSurfaceEmpty(surface)}
-    <div class="desktop-empty-pane" aria-label="Open tab">
-      <div class="desktop-empty-pane-content">
-        <div class="desktop-empty-pane-title">Create new tab</div>
-        <div class="desktop-empty-pane-actions">
-          {#each actions as action (action.label)}
-            <button
-              type="button"
-              class="desktop-empty-pane-button"
-              data-tauri-drag-region="false"
-              disabled={action.disabled}
-              aria-disabled={action.disabled}
-              title={action.disabled ? action.disabledReason : undefined}
-              onclick={() => {
-                if (action.disabled) return;
-                action.onSelect();
-              }}
-            >
-              <Icon name={action.icon} size={15} aria-hidden="true" />
-              <span>{action.label}</span>
-            </button>
-          {/each}
-        </div>
-      </div>
-    </div>
+    <EmptyPane {actions} />
   {/if}
 {/snippet}
 
-{#snippet rightSidebarToggleButton(visible: boolean)}
-  <button
-    type="button"
-    aria-label={visible ? "Hide secondary sidebar" : "Show secondary sidebar"}
-    title={sidebarShortcutTitle(visible ? "Hide secondary sidebar" : "Show secondary sidebar")}
-    class={desktopFrameActionButtonClass}
-    data-tauri-drag-region="false"
-    onpointerdown={() => captureFocusBeforeDesktopSurfaceToggle("rightSidebar")}
-    onclick={toggleRightSidebar}
-  >
-    <Icon
-      name={visible ? "sidebar-right-open" : "sidebar-right-closed"}
-      size={16}
-      aria-hidden="true"
-    />
-  </button>
-{/snippet}
-
-{#snippet bottomPanelToggleButton(visible: boolean)}
-  <button
-    type="button"
-    aria-label={visible ? "Hide panel" : "Show panel"}
-    title={panelShortcutTitle(visible ? "Hide panel" : "Show panel")}
-    class={desktopFrameActionButtonClass}
-    data-tauri-drag-region="false"
-    onpointerdown={() => captureFocusBeforeDesktopSurfaceToggle("bottomPanel")}
-    onclick={toggleBottomPanel}
-  >
-    <Icon
-      name={visible ? "panel-bottom-open" : "panel-bottom-closed"}
-      size={16}
-      aria-hidden="true"
-    />
-  </button>
-{/snippet}
-
-{#snippet desktopUtilityTabBarActions()}
-  <!-- Unlike AcpConversationHeader, the tab strip is never painted with the
-       desktop instance color, so the controls keep their themed tone (the
-       white-on-color treatment would be invisible on the light theme). -->
-  <DesktopGithubControl compact targetPath={terminalWorktreePath} />
-  <DesktopOpenTargetControl
-    compact
-    targetKind={desktopOpenTargetKind}
-    targetPath={terminalWorktreePath}
-  />
-{/snippet}
-
 {#snippet desktopTabBarActions(surface: DesktopSplitSurface, paneId: PaneID)}
-  {#if surface === "main" && paneId === mainTopRightPaneId && !rightSidebarVisible}
+  {#if surface === "main" && paneId === mainTopRightPaneId && !right.visible}
     <div class="desktop-frame-actions-spacer" aria-hidden="true"></div>
-  {:else if surface === "rightSidebar" && paneId === rightSidebarTopRightPaneId && rightSidebarVisible}
+  {:else if surface === "rightSidebar" && paneId === rightSidebarTopRightPaneId && right.visible}
     <div class="desktop-frame-actions-spacer" aria-hidden="true"></div>
   {/if}
 {/snippet}
@@ -4462,7 +3458,7 @@
        before the branch unmounts, so every deref below must stay undefined-safe
        even inside a kind-narrowed branch. -->
   {@const descriptor = descriptors[tabId]}
-  {@const focusToken = focusTokenForDesktopTab(surface, paneId, tabId)}
+  {@const focusToken = tabFocus.tokenFor(surface, paneId, tabId)}
   {@const isSelected = isSelectedDesktopTab(surface, paneId, tabId)}
   <div
     class="desktop-tab-content"
@@ -4513,15 +3509,15 @@
       />
     {:else if descriptor?.kind === "terminal"}
       <div class="desktop-terminal-split-content">
-        {#if descriptor?.status === "failed"}
+        {#if descriptor.status === "failed"}
           <div class="desktop-terminal-message">
             <div>Terminal could not open.</div>
-            {#if descriptor?.error}
-              <div class="desktop-terminal-error">{descriptor?.error}</div>
+            {#if descriptor.error}
+              <div class="desktop-terminal-error">{descriptor.error}</div>
             {/if}
           </div>
         {:else}
-          <AssistantTerminalView terminalId={descriptor?.terminalId} {focusToken} />
+          <AssistantTerminalView terminalId={descriptor.terminalId} {focusToken} />
         {/if}
       </div>
     {:else if descriptor?.kind === "files"}
@@ -4530,8 +3526,8 @@
         rootPath={descriptor?.rootPath ?? ""}
         active={isSelected &&
           (surface === "main" ||
-            (surface === "rightSidebar" && rightSidebarVisible) ||
-            (surface === "bottomPanel" && bottomPanelVisible))}
+            (surface === "rightSidebar" && right.visible) ||
+            (surface === "bottomPanel" && bottom.visible))}
         openTerminal={(cwd) => openTerminalFromFilesTree(surface, paneId, cwd)}
       />
     {:else if descriptor?.kind === "github"}
@@ -4560,8 +3556,8 @@
           {focusToken}
           active={isSelected &&
             (surface === "main" ||
-              (surface === "rightSidebar" && rightSidebarVisible) ||
-              (surface === "bottomPanel" && bottomPanelVisible))}
+              (surface === "rightSidebar" && right.visible) ||
+              (surface === "bottomPanel" && bottom.visible))}
           initialCodeFontFamily={desktopCodeFontFamily}
           initialCodeFontSize={desktopCodeFontSize}
           editSession={fileEditSession(targetEntry, tabId)}
@@ -4571,7 +3567,7 @@
             const controller = controllerForTab(targetEntry, tabId);
             if (controller) closeApprovedFileTab(controller, tabId, "cleanup");
           }}
-          onFileContextChange={(file) => handleDesktopFileContextChange(tabId, file)}
+          onFileContextChange={(file) => fileContext.update(descriptors[tabId], file)}
         />
       {:else}
         <div class="desktop-terminal-message">File viewer is unavailable.</div>
@@ -4605,23 +3601,23 @@
         <div
           class={[
             "desktop-splits-layout",
-            rightSidebarVisible ? "" : "desktop-splits-layout--right-hidden",
+            right.visible ? "" : "desktop-splits-layout--right-hidden",
           ]}
         >
           <div class="desktop-splits-main-stack">
             <div
               class="desktop-splits-main-surface"
               data-desktop-surface="main"
-              data-desktop-surface-active={activeSurface === "main" ? "true" : undefined}
+              data-desktop-surface-active={tabFocus.surface === "main" ? "true" : undefined}
               onfocusin={() => setActiveDesktopSurface("main")}
               onpointerdowncapture={() => setActiveDesktopSurface("main")}
             >
               <SplitsView
                 controller={entry.mainController}
-                bottomLeftRadius={sidebarCollapsed && !bottomPanelVisible
+                bottomLeftRadius={sidebarCollapsed && !bottom.visible
                   ? $desktopPanelCorners.bottomLeft
                   : undefined}
-                bottomRightRadius={!rightSidebarVisible && !bottomPanelVisible
+                bottomRightRadius={!right.visible && !bottom.visible
                   ? $desktopPanelCorners.bottomRight
                   : undefined}
                 style="--splits-tab-action-icon-size: 12px; --splits-tab-close-size: 16px;"
@@ -4675,49 +3671,49 @@
             <div
               class={[
                 "desktop-bottom-panel-surface",
-                bottomPanelVisible ? "desktop-bottom-panel-surface--visible" : "",
-                bottomPanelResizing ? "desktop-bottom-panel-surface--resizing" : "",
+                bottom.visible ? "desktop-bottom-panel-surface--visible" : "",
+                bottom.resizing ? "desktop-bottom-panel-surface--resizing" : "",
               ]}
-              style:--desktop-bottom-panel-height={`${bottomPanelHeight}px`}
+              style:--desktop-bottom-panel-height={`${bottom.size}px`}
               data-desktop-surface="bottomPanel"
-              data-desktop-surface-active={activeSurface === "bottomPanel" ? "true" : undefined}
+              data-desktop-surface-active={tabFocus.surface === "bottomPanel" ? "true" : undefined}
               onfocusin={() => setActiveDesktopSurface("bottomPanel")}
               onpointerdowncapture={() => setActiveDesktopSurface("bottomPanel")}
               tabindex="-1"
-              aria-hidden={bottomPanelVisible ? undefined : "true"}
-              inert={!bottomPanelVisible}
+              aria-hidden={bottom.visible ? undefined : "true"}
+              inert={!bottom.visible}
             >
               <div
                 role="slider"
                 aria-label="Resize panel"
                 aria-orientation="vertical"
-                aria-valuemin={bottomPanelMinHeight}
-                aria-valuemax={bottomPanelMaxHeight}
-                aria-valuenow={bottomPanelHeight}
-                tabindex={bottomPanelVisible ? 0 : -1}
+                aria-valuemin={bottom.minSize}
+                aria-valuemax={bottom.maxSize}
+                aria-valuenow={bottom.size}
+                tabindex={bottom.visible ? 0 : -1}
                 data-tauri-drag-region="false"
                 class={[
                   "desktop-bottom-panel-resize-handle",
-                  bottomPanelResizing ? "desktop-bottom-panel-resize-handle--active" : "",
+                  bottom.resizing ? "desktop-bottom-panel-resize-handle--active" : "",
                 ]}
-                onmousedown={(event) => onBottomPanelResizeStart?.(event)}
-                onkeydown={handleBottomPanelResizeKeydown}
+                onmousedown={(event) => bottom.onResizeStart?.(event)}
+                onkeydown={(event) => resizePanel(event, "bottomPanel")}
               ></div>
 
               <div class="desktop-bottom-panel-clip">
                 <div class="desktop-bottom-panel-content">
                   <SplitsView
                     controller={entry.bottomPanelController}
-                    bottomLeftRadius={sidebarCollapsed && bottomPanelVisible
+                    bottomLeftRadius={sidebarCollapsed && bottom.visible
                       ? $desktopPanelCorners.bottomLeft
                       : undefined}
-                    bottomRightRadius={!rightSidebarVisible && bottomPanelVisible
+                    bottomRightRadius={!right.visible && bottom.visible
                       ? $desktopPanelCorners.bottomRight
                       : undefined}
                     style="--splits-tab-action-icon-size: 12px; --splits-tab-close-size: 16px;"
                     tabBarWindowDrag
                     usePaneShape
-                    paneShapeAnimating={paneShapesAnimating && bottomPanelVisible}
+                    paneShapeAnimating={paneShapesAnimating && bottom.visible}
                     onTabContextMenu={handleTabContextMenu}
                   >
                     {#snippet tabIcon(tab)}
@@ -4755,46 +3751,44 @@
           <div
             class={[
               "desktop-right-sidebar-surface",
-              rightSidebarVisible ? "desktop-right-sidebar-surface--visible" : "",
-              rightSidebarResizing ? "desktop-right-sidebar-surface--resizing" : "",
+              right.visible ? "desktop-right-sidebar-surface--visible" : "",
+              right.resizing ? "desktop-right-sidebar-surface--resizing" : "",
             ]}
-            style:--desktop-right-sidebar-width={`${rightSidebarWidth}px`}
+            style:--desktop-right-sidebar-width={`${right.size}px`}
             data-desktop-surface="rightSidebar"
-            data-desktop-surface-active={activeSurface === "rightSidebar" ? "true" : undefined}
+            data-desktop-surface-active={tabFocus.surface === "rightSidebar" ? "true" : undefined}
             onfocusin={() => setActiveDesktopSurface("rightSidebar")}
             onpointerdowncapture={() => setActiveDesktopSurface("rightSidebar")}
             tabindex="-1"
-            aria-hidden={rightSidebarVisible ? undefined : "true"}
-            inert={!rightSidebarVisible}
+            aria-hidden={right.visible ? undefined : "true"}
+            inert={!right.visible}
           >
             <div
               role="slider"
               aria-label="Resize right sidebar"
               aria-orientation="vertical"
-              aria-valuemin={rightSidebarMinWidth}
-              aria-valuemax={rightSidebarMaxWidth}
-              aria-valuenow={rightSidebarWidth}
-              tabindex={rightSidebarVisible ? 0 : -1}
+              aria-valuemin={right.minSize}
+              aria-valuemax={right.maxSize}
+              aria-valuenow={right.size}
+              tabindex={right.visible ? 0 : -1}
               data-tauri-drag-region="false"
               class={[
                 "desktop-right-sidebar-resize-handle",
-                rightSidebarResizing ? "desktop-right-sidebar-resize-handle--active" : "",
+                right.resizing ? "desktop-right-sidebar-resize-handle--active" : "",
               ]}
-              onmousedown={(event) => onRightSidebarResizeStart?.(event)}
-              onkeydown={handleRightSidebarResizeKeydown}
+              onmousedown={(event) => right.onResizeStart?.(event)}
+              onkeydown={(event) => resizePanel(event, "rightSidebar")}
             ></div>
 
             <div class="desktop-right-sidebar-clip">
               <div class="desktop-right-sidebar-content">
                 <SplitsView
                   controller={entry.rightSidebarController}
-                  bottomRightRadius={rightSidebarVisible
-                    ? $desktopPanelCorners.bottomRight
-                    : undefined}
+                  bottomRightRadius={right.visible ? $desktopPanelCorners.bottomRight : undefined}
                   style="--splits-tab-action-icon-size: 12px; --splits-tab-close-size: 16px;"
                   tabBarWindowDrag
                   usePaneShape
-                  paneShapeAnimating={paneShapesAnimating && rightSidebarVisible}
+                  paneShapeAnimating={paneShapesAnimating && right.visible}
                   onTabContextMenu={handleTabContextMenu}
                 >
                   {#snippet tabIcon(tab)}
@@ -4826,11 +3820,15 @@
           </div>
         </div>
       {/key}
-      <div class="desktop-frame-actions" data-tauri-drag-region="false">
-        {@render desktopUtilityTabBarActions()}
-        {@render bottomPanelToggleButton(bottomPanelVisible)}
-        {@render rightSidebarToggleButton(rightSidebarVisible)}
-      </div>
+      <FrameActions
+        {terminalWorktreePath}
+        {desktopOpenTargetKind}
+        bottomVisible={bottom.visible}
+        rightVisible={right.visible}
+        {captureFocusBeforeDesktopSurfaceToggle}
+        {toggleRightSidebar}
+        {toggleBottomPanel}
+      />
     {/if}
   </div>
 </div>
@@ -4974,60 +3972,11 @@
     background: var(--psx-panel);
   }
 
-  .desktop-frame-actions {
-    position: absolute;
-    top: calc(var(--desktop-splits-shadow-gutter) + 6px);
-    right: calc(var(--desktop-splits-shadow-gutter) + 8px);
-    z-index: 60;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    pointer-events: none;
-  }
-
-  .desktop-frame-actions :global(button) {
-    pointer-events: auto;
-    /* Match the left sidebar toggle: native arrow cursor, not a pointer. */
-    cursor: default;
-  }
-
   .desktop-frame-actions-spacer {
     width: var(--desktop-frame-actions-width);
     height: 22px;
     flex: 0 0 var(--desktop-frame-actions-width);
     pointer-events: none;
-  }
-
-  .desktop-new-tab-button-frame {
-    position: relative;
-    flex: 0 0 var(--splits-tab-action-button-size);
-    align-self: center;
-    margin: 0 4px;
-  }
-
-  .desktop-new-tab-button {
-    position: relative;
-    display: inline-flex;
-    width: var(--splits-tab-action-button-size);
-    height: var(--splits-tab-action-button-size);
-    align-items: center;
-    justify-content: center;
-    border: 0;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--splits-muted-foreground);
-    cursor: pointer;
-    transform: translate(-1.5px, 1.5px);
-  }
-
-  .desktop-new-tab-button:hover {
-    background: var(--splits-tab-hover-background);
-    color: var(--splits-foreground);
-  }
-
-  .desktop-new-tab-button:focus-visible {
-    outline: 2px solid var(--splits-focus-ring);
-    outline-offset: 1px;
   }
 
   .desktop-splits-layout {
@@ -5200,127 +4149,6 @@
   .desktop-bottom-panel-resize-handle:focus-visible::before,
   .desktop-bottom-panel-resize-handle--active::before {
     background: var(--psx-focus);
-  }
-
-  .desktop-empty-pane {
-    --desktop-empty-pane-action-width: 210px;
-    --desktop-empty-pane-action-rows: 5;
-    --desktop-empty-pane-actions-width: min(100%, var(--desktop-empty-pane-action-width));
-
-    box-sizing: border-box;
-    container-type: size;
-    display: flex;
-    height: 100%;
-    min-width: 0;
-    min-height: 0;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    padding: 16px;
-
-    /* Negative margin to account for blank tabs above */
-    margin-top: -17px;
-  }
-
-  .desktop-empty-pane-content {
-    display: flex;
-    width: var(--desktop-empty-pane-actions-width);
-    max-width: 100%;
-    max-height: 100%;
-    min-width: 0;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: center;
-    gap: 10px;
-  }
-
-  .desktop-empty-pane-title {
-    width: 100%;
-    color: var(--psx-foreground-secondary);
-    font-size: 12px;
-    font-weight: 600;
-    line-height: 16px;
-    text-align: left;
-  }
-
-  .desktop-empty-pane-actions {
-    display: grid;
-    width: 100%;
-    max-width: 100%;
-    min-width: 0;
-    grid-auto-columns: minmax(0, min(var(--desktop-empty-pane-action-width), 100%));
-    grid-auto-flow: column;
-    grid-template-rows: repeat(var(--desktop-empty-pane-action-rows), 34px);
-    gap: 8px 10px;
-  }
-
-  @container (max-height: 227px) and (min-width: 430px) {
-    .desktop-empty-pane-content {
-      --desktop-empty-pane-actions-width: min(
-        100%,
-        calc(var(--desktop-empty-pane-action-width) * 2 + 10px)
-      );
-    }
-
-    .desktop-empty-pane-actions {
-      --desktop-empty-pane-action-rows: 3;
-    }
-  }
-
-  @container (max-height: 143px) and (min-width: 650px) {
-    .desktop-empty-pane-content {
-      --desktop-empty-pane-actions-width: min(
-        100%,
-        calc(var(--desktop-empty-pane-action-width) * 3 + 20px)
-      );
-    }
-
-    .desktop-empty-pane-actions {
-      --desktop-empty-pane-action-rows: 2;
-    }
-  }
-
-  .desktop-empty-pane-button {
-    display: inline-flex;
-    box-sizing: border-box;
-    height: 34px;
-    width: 100%;
-    max-width: 100%;
-    min-width: 0;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 10px;
-    border: 1px solid color-mix(in srgb, var(--psx-border) 78%, transparent);
-    border-radius: 6px;
-    padding: 0 14px;
-    background: color-mix(in srgb, var(--psx-panel) 98%, var(--psx-foreground-primary));
-    color: var(--psx-foreground-secondary);
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 1;
-    cursor: pointer;
-  }
-
-  .desktop-empty-pane-button span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .desktop-empty-pane-button:hover:not(:disabled) {
-    background: var(--psx-menu-hover-background);
-    color: var(--psx-foreground-primary);
-  }
-
-  .desktop-empty-pane-button:focus-visible {
-    outline: 2px solid var(--psx-focus);
-    outline-offset: 2px;
-  }
-
-  .desktop-empty-pane-button:disabled {
-    opacity: 0.45;
-    cursor: default;
   }
 
   .desktop-right-sidebar-surface {
@@ -5626,30 +4454,6 @@
     min-width: 0;
   }
 
-  .desktop-chat-tab-icon {
-    display: inline-flex;
-    width: 14px;
-    height: 14px;
-    flex: 0 0 auto;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .desktop-chat-tab-status {
-    display: inline-flex;
-    width: var(--splits-tab-close-size);
-    height: var(--splits-tab-close-size);
-    flex: 0 0 auto;
-    align-items: center;
-    justify-content: center;
-    transform: translateX(2px);
-    pointer-events: none;
-  }
-
-  :global(.splits-tab:has(.splits-close):is(:hover, :focus-visible)) .desktop-chat-tab-status {
-    display: none;
-  }
-
   .desktop-tab-content {
     width: 100%;
     height: 100%;
@@ -5674,6 +4478,62 @@
     /* Fade the content as a group, including canvas-rendered terminals. The
        pane's matching fill underneath keeps the tab/content join seamless. */
     opacity: var(--desktop-splits-pane-content-opacity, 1);
+  }
+
+  .desktop-new-tab-button-frame {
+    position: relative;
+    flex: 0 0 var(--splits-tab-action-button-size);
+    align-self: center;
+    margin: 0 4px;
+  }
+
+  .desktop-new-tab-button {
+    position: relative;
+    display: inline-flex;
+    width: var(--splits-tab-action-button-size);
+    height: var(--splits-tab-action-button-size);
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--splits-muted-foreground);
+    cursor: pointer;
+    transform: translate(-1.5px, 1.5px);
+  }
+
+  .desktop-new-tab-button:hover {
+    background: var(--splits-tab-hover-background);
+    color: var(--splits-foreground);
+  }
+
+  .desktop-new-tab-button:focus-visible {
+    outline: 2px solid var(--splits-focus-ring);
+    outline-offset: 1px;
+  }
+
+  .desktop-chat-tab-icon {
+    display: inline-flex;
+    width: 14px;
+    height: 14px;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .desktop-chat-tab-status {
+    display: inline-flex;
+    width: var(--splits-tab-close-size);
+    height: var(--splits-tab-close-size);
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    transform: translateX(2px);
+    pointer-events: none;
+  }
+
+  :global(.splits-tab:has(.splits-close):is(:hover, :focus-visible)) .desktop-chat-tab-status {
+    display: none;
   }
 
   .desktop-terminal-split-content {

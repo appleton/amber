@@ -125,7 +125,10 @@ describe("desktop tab content pool", () => {
     // registering the effect as a dependent. Without both, the effect reads and
     // writes the counter in its own body and Svelte aborts the app with
     // effect_update_depth_exceeded.
-    const source = readFileSync("src/acp/components/chat/DesktopSplitsPane.svelte", "utf-8");
+    const source = readFileSync(
+      "src/acp/components/chat/DesktopSplitsPane/DesktopSplitsPane.svelte",
+      "utf-8",
+    );
 
     expect(source).toContain("const primed = readPooledPlacements(currentEntry);");
     expect(source).toContain("pooledPlacementSignature = primed.signature;");

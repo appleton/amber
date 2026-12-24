@@ -1,6 +1,6 @@
 import type { Tab, TabID } from "@camber/splits";
 import { subagentStatusIsRunning } from "../../subagents";
-import type { DesktopTabDescriptor } from "./desktopSplitsCache";
+import type { DesktopTabDescriptor } from "./DesktopSplitsPane/desktopSplitsCache";
 
 export type DesktopSubagentTabStatusKind = "default" | "unread" | "working";
 

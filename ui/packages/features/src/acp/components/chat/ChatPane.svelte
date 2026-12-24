@@ -79,12 +79,7 @@
   import Icon from "@camber/components/icon";
   import { InfoMessageType } from "@camber/rpc";
   import type { ACPAuthMethodTerminal } from "../../authMethods";
-  import {
-    DESKTOP_FILE_TREE_CHANGED_EVENT,
-    DESKTOP_GIT_CHANGED_EVENT,
-    DesktopGitChangesState,
-    type DesktopFileTreeChangedEventDetail,
-  } from "../../features/DesktopGitChangesState.svelte";
+  import { DesktopGitChangesState } from "../../features/DesktopGitChangesState.svelte";
   import { requestDesktopChangesView } from "./desktopChangesViewRequest";
   import {
     DESKTOP_OPEN_DIFF_TAB_EVENT,
@@ -1361,24 +1356,7 @@
   // events never fire off desktop; VS Code relies on window focus and
   // turn-completion refreshes.
   $effect(() => {
-    if (!supportsReviewBar) return;
-
-    const onFileTreeChanged = (event: Event) => {
-      const detail = (event as CustomEvent<DesktopFileTreeChangedEventDetail>).detail;
-      if (!gitChanges.affectsWorktree(detail)) return;
-      gitChanges.scheduleRefresh();
-    };
-    const onGitChanged = () => gitChanges.refreshNow();
-    const onWindowFocus = () => gitChanges.scheduleRefresh();
-
-    hostEvents.addEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
-    hostEvents.addEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
-    window.addEventListener("focus", onWindowFocus);
-    return () => {
-      hostEvents.removeEventListener(DESKTOP_FILE_TREE_CHANGED_EVENT, onFileTreeChanged);
-      hostEvents.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
-      window.removeEventListener("focus", onWindowFocus);
-    };
+    if (supportsReviewBar) return gitChanges.listen(hostEvents, () => gitChanges.scheduleRefresh());
   });
 
   // Refresh when a turn finishes: the file watcher usually catches edits

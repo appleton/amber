@@ -15,8 +15,8 @@
     type DesktopWorktreeSetupSurface,
     type PersistedDesktopLayout,
     type PersistedDesktopTabDescriptor,
-  } from "./chat/desktopLayoutPersistence";
-  import type { DesktopSplitSurface } from "./chat/desktopSplitsCache";
+  } from "./chat/DesktopSplitsPane/desktopLayoutPersistence";
+  import type { DesktopSplitSurface } from "./chat/DesktopSplitsPane/desktopSplitsCache";
   import RegistryAgentIcon from "./RegistryAgentIcon.svelte";
   import SettingsSection from "./settings/SettingsSection.svelte";
 

@@ -160,6 +160,23 @@ export class DesktopGitChangesState {
     });
   }
 
+  /** Refreshes on git, file-tree and window-focus events until the returned cleanup runs. */
+  listen(events: EventTarget, onFocus = () => this.refreshNow()): () => void {
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    events.addEventListener(DESKTOP_GIT_CHANGED_EVENT, () => this.refreshNow(), { signal });
+    events.addEventListener(
+      DESKTOP_FILE_TREE_CHANGED_EVENT,
+      (event) => {
+        const { detail } = event as CustomEvent<DesktopFileTreeChangedEventDetail>;
+        if (this.affectsWorktree(detail)) this.scheduleRefresh();
+      },
+      { signal },
+    );
+    window.addEventListener("focus", onFocus, { signal });
+    return () => listeners.abort();
+  }
+
   refreshNow(): void {
     const path = this.worktreePath;
     if (!path) return;

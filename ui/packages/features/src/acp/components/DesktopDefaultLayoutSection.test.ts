@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   readStoredApplyDefaultDesktopLayoutToChats,
   type PersistedDesktopLayout,
-} from "./chat/desktopLayoutPersistence";
+} from "./chat/DesktopSplitsPane/desktopLayoutPersistence";
 import DesktopDefaultLayoutSection from "./DesktopDefaultLayoutSection.svelte";
 
 const DESKTOP_LAYOUT_STORAGE_KEY = "camber.desktop.layouts.v1";

@@ -8,30 +8,30 @@
     setThemeContext,
   } from "@camber/components/providers";
   import { vi } from "vitest";
-  import { _setContextRepoContextForTests } from "../../../context";
+  import { _setContextRepoContextForTests } from "../../../../context";
   import {
     _setACPAgentRegistryContextForTests,
     type AcpAgentRegistryRepository,
-  } from "../../features/AgentRegistryRepository.svelte";
-  import { setAssistantTerminalContext } from "../../features/AssistantTerminalRepository.svelte";
+  } from "../../../features/AgentRegistryRepository.svelte";
+  import { setAssistantTerminalContext } from "../../../features/AssistantTerminalRepository.svelte";
   import {
     _setACPConversationContextForTests,
     type ACPConversationRepository,
-  } from "../../features/ConversationRepository.svelte";
+  } from "../../../features/ConversationRepository.svelte";
   import {
     _setACPProjectContextForTests,
     type ACPProjectRepository,
-  } from "../../features/ProjectRepository.svelte";
-  import { setACPGithubContext } from "../../features/GithubRepository.svelte";
+  } from "../../../features/ProjectRepository.svelte";
+  import { setACPGithubContext } from "../../../features/GithubRepository.svelte";
   import {
     _setACPContextForTests,
     type ACPSessionRepository,
-  } from "../../features/SessionRepository.svelte";
-  import type { ACPRegistryAgent } from "../../agentRegistry";
-  import { provideHostScope } from "../../hostScope";
-  import type { AppStore } from "../../hostAdapter";
-  import type { HostMessageSender } from "../../hostRpc";
-  import type { SessionEvent } from "../../types";
+  } from "../../../features/SessionRepository.svelte";
+  import type { ACPRegistryAgent } from "../../../agentRegistry";
+  import { provideHostScope } from "../../../hostScope";
+  import type { AppStore } from "../../../hostAdapter";
+  import type { HostMessageSender } from "../../../hostRpc";
+  import type { SessionEvent } from "../../../types";
   import DesktopSplitsPane from "./DesktopSplitsPane.svelte";
   import type { DesktopSplitsCache } from "./desktopSplitsCache";
 
@@ -126,7 +126,10 @@
 
   _setACPContextForTests(sessionRepo);
   _setACPConversationContextForTests({ sessions: [] } as unknown as ACPConversationRepository);
-  _setACPProjectContextForTests({ projects: [] } as unknown as ACPProjectRepository);
+  _setACPProjectContextForTests({
+    projects: [],
+    refreshState: { status: "success", value: [] },
+  } as unknown as ACPProjectRepository);
   _setACPAgentRegistryContextForTests({
     getAgent: (id: string) => (id === "claude-acp" ? claudeAgent : undefined),
   } as unknown as AcpAgentRegistryRepository);
@@ -145,7 +148,7 @@
             {layoutKey}
             desktopFileViewerPanel={FileViewer}
             {splitsCache}
-            rightSidebarVisible={showFiles}
+            rightSidebar={{ visible: showFiles }}
             terminalWorktreePath="/workspace"
             {activeConversationId}
             {conversationFocusToken}
