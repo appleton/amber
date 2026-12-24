@@ -167,8 +167,10 @@ function createMarkdownHost(host: HostScope): MarkdownHostAdapter {
     openImageFile(svgContent, filename) {
       return rpc.openImageFile(svgContent, filename);
     },
-    getImageFileData(path) {
-      return rpc.getImageFileData(path);
+    getImageFileData(path, inlinePreview) {
+      return inlinePreview
+        ? rpc.getImageFileData(path, undefined, true)
+        : rpc.getImageFileData(path);
     },
     get readVisualizationFile() {
       // IDE native bridges and their read limits need separate verification

@@ -46,7 +46,7 @@ export interface MarkdownHostAdapter {
     position: { x: number; y: number };
   }) => void | Promise<void>;
   openImageFile?: (svgContent: string, filename?: string) => void | Promise<void>;
-  getImageFileData?: (path: string) => Promise<ImageFileData | undefined>;
+  getImageFileData?: (path: string, inlinePreview?: boolean) => Promise<ImageFileData | undefined>;
   /** Opt in only after verifying native bridge isolation and bounded local reads. */
   readVisualizationFile?: (path: string) => Promise<string | undefined>;
   openTerminal?: (command: string) => void | Promise<void>;

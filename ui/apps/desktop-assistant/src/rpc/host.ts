@@ -396,8 +396,12 @@ export class DesktopHost {
     return { path: file.path, content: file.contents };
   }
 
-  async getImageFileData(path: string): Promise<ImageFileData | undefined> {
-    return await invokeGetImageFileData(path);
+  async getImageFileData(
+    path: string,
+    _root?: string,
+    inlinePreview?: boolean,
+  ): Promise<ImageFileData | undefined> {
+    return await invokeGetImageFileData(path, inlinePreview);
   }
 
   async getPromptContext(): Promise<unknown[]> {
@@ -1387,8 +1391,11 @@ async function invokeOpenFile(path: string, line?: number, column?: number): Pro
   await invoke("open_file", { path, line, column });
 }
 
-async function invokeGetImageFileData(path: string): Promise<ImageFileData | undefined> {
-  return (await invoke("get_image_file_data", { path })) ?? undefined;
+async function invokeGetImageFileData(
+  path: string,
+  inlinePreview = false,
+): Promise<ImageFileData | undefined> {
+  return (await invoke("get_image_file_data", { path, inlinePreview })) ?? undefined;
 }
 
 // Reads one required string field of a camber/desktopApp/* request.

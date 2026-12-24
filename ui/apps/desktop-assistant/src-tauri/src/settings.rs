@@ -77,6 +77,7 @@ pub const NAVIGATE_FORWARD_MENU_ID: &str = "camber-navigate-forward";
 const SETTINGS_FILE_NAME: &str = "settings.json";
 const MAX_TEXT_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_VIDEO_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_INLINE_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_PREVIEW_BYTES: u64 = 64 * 1024 * 1024;
 // Matches VS Code's binary sniff window: NUL bytes past this offset can occur
 // in legitimate source files (e.g. NUL used as a string-literal separator).
@@ -889,13 +890,25 @@ pub fn list_directory_subtree(
 }
 
 #[tauri::command]
-pub fn get_image_file_data(path: String) -> Result<Option<ImageFileData>, String> {
+pub async fn get_image_file_data(
+    path: String,
+    inline_preview: Option<bool>,
+) -> Result<Option<ImageFileData>, String> {
     let mime_type = match image_mime_type(&path) {
         Some(mime_type) => mime_type,
         None => return Ok(None),
     };
     let file_path = validate_existing_file_path(&path)?;
-    let bytes = fs::read(&file_path).map_err(|err| err.to_string())?;
+    let bytes = if inline_preview.unwrap_or(false) {
+        if !file_path.is_absolute() {
+            return Err("Inline image paths must be absolute.".into());
+        }
+        read_preview_bytes(file_path, MAX_INLINE_IMAGE_BYTES, "Image").await?
+    } else {
+        tokio::fs::read(file_path)
+            .await
+            .map_err(|err| err.to_string())?
+    };
 
     Ok(Some(ImageFileData {
         data: STANDARD.encode(bytes),
@@ -3134,6 +3147,32 @@ mod tests {
             validate_file_path("file:///tmp/camber.txt").unwrap(),
             PathBuf::from("/tmp/camber.txt")
         );
+    }
+
+    #[tokio::test]
+    async fn inline_image_preview_is_bounded_and_preserves_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Sidebar indicators.png");
+        let path = file.to_string_lossy().into_owned();
+        fs::write(&file, b"png").unwrap();
+        let image = get_image_file_data(path.clone(), Some(true))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(image.mime_type, "image/png");
+        assert_eq!(image.path, path);
+        assert_eq!(image.data, "cG5n");
+        fs::File::create(&file)
+            .unwrap()
+            .set_len(MAX_INLINE_IMAGE_BYTES + 1)
+            .unwrap();
+        assert!(
+            matches!(get_image_file_data(path,Some(true)).await, Err(e) if e.contains("too large"))
+        );
+        assert!(get_image_file_data("/tmp/not-image.txt".into(), Some(true))
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[test]

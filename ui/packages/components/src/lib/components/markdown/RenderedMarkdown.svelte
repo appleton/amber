@@ -16,6 +16,8 @@
   import { encodeMarkdownHtmlEntries, sanitizeMarkdownHtml } from "./markdownUtils.js";
   import ChipNode from "../prompt/editor/chip/ChipNode.svelte";
   import FileChip from "./FileChip.svelte";
+  import InlineFileImage from "./InlineFileImage.svelte";
+  import { isPreviewableImagePath } from "../assistant-ui/imagePreview.js";
   import Visualization from "./Visualization.svelte";
   import { visualizationExtension, type VisualizationReference } from "./visualization.js";
   import { fileCitationExtension } from "./fileCitation.js";
@@ -23,6 +25,7 @@
   import {
     decodeFilePathTarget,
     isFilePath,
+    localFileLinkTarget,
     FILE_PATH_REGEX,
     parseFilePathWithLine,
     stripMatchingQuotes,
@@ -151,6 +154,16 @@
 
   const PROCESSED_CLASS = "camber-colorized";
 
+  function desktopFilePath(path: string): string | undefined {
+    if (path.startsWith("/")) return path;
+    if (path.startsWith("~/")) {
+      const home = get(host.state).homeDirectory;
+      return home ? home + path.slice(1) : undefined;
+    }
+    const roots = visualizationBasePath ? [{ path: visualizationBasePath }] : workspaces;
+    return roots.length ? toAbsolutePosixPath(path, roots) : undefined;
+  }
+
   // Detect file-path references in the rendered markdown and replace them with
   // FileChip components. Handles two DOM shapes:
   //   - <code>foo/bar.ts</code>: replace the whole element
@@ -205,21 +218,13 @@
     // bundles, moved files or protected folders. Keep the chip and let the
     // viewer report read errors on click. Inferred paths still need a match.
     const state = get(host.state);
-    const linkRoots = visualizationBasePath ? [{ path: visualizationBasePath }] : workspaces;
     for (const hit of linkHits) {
       const explicit =
         state.environment.assistantHost === "desktop" &&
         hit.element.hasAttribute("data-local-file-link");
-      const path =
-        explicit && hit.path.startsWith("~/") && state.homeDirectory
-          ? state.homeDirectory + hit.path.slice(1)
-          : hit.path;
       const absolutePath =
-        explicit && (path.startsWith("/") || linkRoots.length)
-          ? path.startsWith("/")
-            ? path
-            : toAbsolutePosixPath(path, linkRoots)
-          : await fileExistsCache.resolve(path, workspaces);
+        (explicit ? desktopFilePath(hit.path) : undefined) ??
+        (await fileExistsCache.resolve(hit.path, workspaces));
       if (signal.aborted) return;
       if (!absolutePath) continue;
 
@@ -298,6 +303,9 @@
     }
   }
 
+  // Only the Markdown renderer can register automatic local image reads.
+  // Never trust data attributes or src values supplied by raw HTML.
+  const imageReferences = new Map<string, string>();
   const visualizationReferences = new Map<string, VisualizationReference>();
   const visualizationsEnabled = $derived(allowVisualizations && !encodeHtmlEntities);
   const md = $derived.by(() => {
@@ -322,6 +330,21 @@
     r.code = ({ text, lang }) => {
       return `<div data-code="${encodeURIComponent(text)}" data-lang="${lang || ""}"></div>`;
     };
+
+    if (
+      visualizationsEnabled &&
+      get(host.state).environment.assistantHost === "desktop" &&
+      host.getImageFileData
+    ) {
+      const renderImage = r.image;
+      r.image = function (token) {
+        const path = localFileLinkTarget(token.href);
+        if (!path || !isPreviewableImagePath(path)) return renderImage.call(this, token);
+        const id = crypto.randomUUID();
+        imageReferences.set(id, path);
+        return `<span data-local-image="${id}">${escape(token.text)}</span>`;
+      };
+    }
 
     r.link = function (token) {
       const href = token.href ?? "";
@@ -507,10 +530,14 @@
       // References receive fresh, unguessable IDs for each parse. Raw HTML data
       // attributes cannot authorize file reads, and IDs must never be cached.
       visualizationReferences.clear();
+      imageReferences.clear();
       const cacheHtml =
         !streaming &&
         cacheCodeHighlighting &&
-        !(visualizationsEnabled && processedContent.includes("visualize"));
+        !(
+          visualizationsEnabled &&
+          (processedContent.includes("visualize") || processedContent.includes("!["))
+        );
       let html = cacheHtml ? getCachedMarkdownHtml(cacheVariant, processedContent) : undefined;
 
       if (html === undefined) {
@@ -569,6 +596,24 @@
 
       await applyFilePathProcessing(node, signal);
       throwIfAborted(signal);
+
+      if (imageReferences.size) {
+        for (const element of node.querySelectorAll<HTMLElement>("[data-local-image]")) {
+          const target = imageReferences.get(element.dataset.localImage ?? "");
+          const path = target && desktopFilePath(target);
+          if (!path) continue;
+          const alt = element.textContent ?? "";
+          element.replaceChildren();
+          mountedComponents.set(
+            element,
+            mount(InlineFileImage, {
+              target: element,
+              props: { path, alt, host, linked: !!element.closest("a") },
+              context,
+            }),
+          );
+        }
+      }
 
       highlightBareSlashTokens(node, currentKnownCommands, "command");
       highlightBareSlashTokens(node, currentKnownSkills, "skill");

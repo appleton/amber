@@ -5,6 +5,7 @@ import { markdownHost } from "./markdownHost";
 
 const rpc = vi.hoisted(() => ({
   openFile: vi.fn(),
+  getImageFileData: vi.fn(),
   openPathWithOpener: vi.fn(),
   showDesktopFileTreeContextMenu: vi.fn(),
   revealPathInFinder: vi.fn(),
@@ -59,6 +60,13 @@ describe("Markdown host file opening", () => {
     expect(rpc.revealPathInFinder).not.toHaveBeenCalled();
     reveal(requestId);
     expect(rpc.revealPathInFinder).toHaveBeenCalledExactlyOnceWith(path);
+  });
+
+  it("requests a bounded read for automatic inline previews only", async () => {
+    await markdownHost.getImageFileData?.("/tmp/chart.png", true);
+    expect(rpc.getImageFileData).toHaveBeenCalledWith("/tmp/chart.png", undefined, true);
+    await markdownHost.getImageFileData?.("/tmp/chart.png");
+    expect(rpc.getImageFileData).toHaveBeenLastCalledWith("/tmp/chart.png");
   });
 
   it("previews local HTML links but opens line references as source", async () => {
