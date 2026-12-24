@@ -429,6 +429,14 @@ func (s *Server) createWorktree(ctx context.Context, req *methods.ACPNavCreateWo
 	return project, nil
 }
 
+// ProjectConversationIDs lists the conversation rows that RemoveProject would delete.
+func (s *Server) ProjectConversationIDs(ctx context.Context, path string) ([]string, error) {
+	if s.store == nil {
+		return nil, sql.ErrConnDone
+	}
+	return s.store.ProjectConversationIDs(ctx, path)
+}
+
 func (s *Server) RemoveProject(ctx context.Context, req *methods.ACPNavRemoveProjectParams, gCtx *glsp.Context) (methods.ACPNavState, error) {
 	if s.store == nil {
 		return methods.ACPNavState{}, sql.ErrConnDone

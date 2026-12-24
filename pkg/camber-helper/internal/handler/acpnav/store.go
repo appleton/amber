@@ -1856,6 +1856,29 @@ func resolveConversationID(ctx context.Context, tx *sql.Tx, c *methods.ACPNavCon
 	return nil
 }
 
+const projectConversationsWhere = `WHERE workspace_path = ?
+   OR workspace_path IN (SELECT path FROM projects WHERE parent_path = ?)`
+
+// ProjectConversationIDs lists the conversation rows that RemoveProject would delete.
+func (s *Store) ProjectConversationIDs(ctx context.Context, path string) ([]string, error) {
+	path = cleanPath(path)
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM conversations `+projectConversationsWhere, path, path)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func (s *Store) RemoveProject(ctx context.Context, path string) error {
 	path = cleanPath(path)
 	if path == "" {
@@ -1867,11 +1890,7 @@ func (s *Store) RemoveProject(ctx context.Context, path string) error {
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, `
-DELETE FROM conversations
-WHERE workspace_path = ?
-   OR workspace_path IN (SELECT path FROM projects WHERE parent_path = ?)
-`, path, path); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM conversations `+projectConversationsWhere, path, path); err != nil {
 		return fmt.Errorf("deleting conversations for project: %w", err)
 	}
 

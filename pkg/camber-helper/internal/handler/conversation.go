@@ -600,7 +600,7 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 			return nil, conversationError(methods.ConversationReasonBusy)
 		}
 		defer mode.admissions.Unlock()
-		if !interactiveRemoval && sessions.HasLiveTurns() {
+		if (cliParams.Command == "agents.edit" || cliParams.Command == "agents.remove") && sessions.HasLiveTurns() {
 			return nil, conversationError(methods.ConversationReasonBusy)
 		}
 	} else if r.Method == methods.ACPNavRemoveWorktreeMethod || cliParams.Command == "worktrees.remove" {
@@ -618,14 +618,11 @@ func (h *CamberHandler) dispatchDesktopCommand(ctx context.Context, sessions *co
 			return nil, conversationError(methods.ConversationReasonForbidden)
 		}
 		if r.Method == methods.ACPNavRemoveProjectMethod {
-			if sessions.HasLiveTurns() {
-				return nil, conversationError(methods.ConversationReasonBusy)
-			}
 			p, err := decodeDesktop[methods.ACPNavRemoveProjectParams](r.Params)
 			if err != nil {
 				return nil, err
 			}
-			return marshalOwnedResult(h.acpNavHandler.RemoveProject(ctx, &p, host))
+			return marshalOwnedResult(h.removeIdleProject(ctx, sessions, &p, host))
 		}
 		p, err := decodeDesktop[methods.ACPNavRemoveWorktreeParams](r.Params)
 		if err != nil {

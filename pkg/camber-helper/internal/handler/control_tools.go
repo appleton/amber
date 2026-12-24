@@ -99,7 +99,7 @@ func (h *CamberHandler) prepareCLIHostCall(ctx context.Context, d *control.Owned
 			if !ok {
 				return conversationError(methods.ConversationReasonForbidden)
 			}
-			navState, err = h.acpNavHandler.RemoveProject(ctx, &methods.ACPNavRemoveProjectParams{Path: target.Path}, host)
+			navState, err = h.removeIdleProject(ctx, d, &methods.ACPNavRemoveProjectParams{Path: target.Path}, host)
 		}
 		return err
 	})
@@ -114,6 +114,19 @@ func (h *CamberHandler) prepareCLIHostCall(ctx context.Context, d *control.Owned
 	}
 	callback.Result = result
 	return json.Marshal(callback)
+}
+
+// removeIdleProject runs with exclusive admissions held so a new turn cannot
+// start between checking the project's conversations and deleting their rows.
+func (h *CamberHandler) removeIdleProject(ctx context.Context, d *control.OwnedSettings, p *methods.ACPNavRemoveProjectParams, host *glsp.Context) (methods.ACPNavState, error) {
+	busy, err := d.HasLiveProjectTurns(ctx, p.Path)
+	if err != nil {
+		return methods.ACPNavState{}, err
+	}
+	if busy {
+		return methods.ACPNavState{}, conversationError(methods.ConversationReasonBusy)
+	}
+	return h.acpNavHandler.RemoveProject(ctx, p, host)
 }
 
 func (m *desktopConversations) completeCLIHostCall(ctx context.Context, req *glsp.Context, forward ownedwriter.Request, command string, raw json.RawMessage) (json.RawMessage, error) {
