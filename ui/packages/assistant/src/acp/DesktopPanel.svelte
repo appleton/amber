@@ -1104,16 +1104,26 @@
           terminalWorktreePath={view.terminalWorktreePath}
           sidebarCollapsed={desktop.sidebarCollapsed}
           desktopSidebarWidth={desktop.desktopSidebarWidth}
-          rightSidebarVisible={desktop.desktopRightSidebarVisible}
-          rightSidebarWidth={desktop.desktopRightSidebarWidth}
-          rightSidebarMinWidth={desktop.DESKTOP_RIGHT_SIDEBAR_MIN_WIDTH}
-          rightSidebarMaxWidth={desktop.DESKTOP_RIGHT_SIDEBAR_MAX_WIDTH}
-          rightSidebarResizing={desktop.desktopRightSidebarResizing}
-          bottomPanelVisible={desktop.desktopBottomPanelVisible}
-          bottomPanelHeight={desktop.desktopBottomPanelHeight}
-          bottomPanelMinHeight={desktop.DESKTOP_BOTTOM_PANEL_MIN_HEIGHT}
-          bottomPanelMaxHeight={desktop.DESKTOP_BOTTOM_PANEL_MAX_HEIGHT}
-          bottomPanelResizing={desktop.desktopBottomPanelResizing}
+          rightSidebar={{
+            visible: desktop.desktopRightSidebarVisible,
+            size: desktop.desktopRightSidebarWidth,
+            minSize: desktop.DESKTOP_RIGHT_SIDEBAR_MIN_WIDTH,
+            maxSize: desktop.DESKTOP_RIGHT_SIDEBAR_MAX_WIDTH,
+            resizing: desktop.desktopRightSidebarResizing,
+            onVisibleChange: desktop.setDesktopRightSidebarVisible,
+            onResizeStart: desktop.startDesktopRightSidebarResize,
+            onSizeChange: desktop.setDesktopRightSidebarWidth,
+          }}
+          bottomPanel={{
+            visible: desktop.desktopBottomPanelVisible,
+            size: desktop.desktopBottomPanelHeight,
+            minSize: desktop.DESKTOP_BOTTOM_PANEL_MIN_HEIGHT,
+            maxSize: desktop.DESKTOP_BOTTOM_PANEL_MAX_HEIGHT,
+            resizing: desktop.desktopBottomPanelResizing,
+            onVisibleChange: desktop.setDesktopBottomPanelVisible,
+            onResizeStart: desktop.startDesktopBottomPanelResize,
+            onSizeChange: desktop.setDesktopBottomPanelHeight,
+          }}
           {desktopFileViewerPanel}
           activeConversationId={view.activeConversationId}
           conversationFocusToken={view.conversationFocusToken}
@@ -1143,12 +1153,6 @@
           navigationRequest={splitNavigationRequest}
           onNavigationChange={handleSplitNavigationChange}
           onExpandSidebar={desktop.expandSidebar}
-          onRightSidebarVisibleChange={desktop.setDesktopRightSidebarVisible}
-          onRightSidebarResizeStart={desktop.startDesktopRightSidebarResize}
-          onRightSidebarWidthChange={desktop.setDesktopRightSidebarWidth}
-          onBottomPanelVisibleChange={desktop.setDesktopBottomPanelVisible}
-          onBottomPanelResizeStart={desktop.startDesktopBottomPanelResize}
-          onBottomPanelHeightChange={desktop.setDesktopBottomPanelHeight}
           onNewConversation={newWorkspaceConversation}
           pickerDraftTargets={federation?.draftTargets}
           workspaceComposer={(view === desktop || draft) && federation

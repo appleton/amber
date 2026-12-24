@@ -2,19 +2,19 @@ import { initializeStatefulModule as initializeHelperApi } from "@camber/helpera
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { get, writable } from "svelte/store";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { appState } from "../../hostAdapter";
-import { initializeStatefulModule } from "../../hostRpc";
-import type { SessionEvent } from "../../types";
+import { appState } from "../../../hostAdapter";
+import { initializeStatefulModule } from "../../../hostRpc";
+import type { SessionEvent } from "../../../types";
 import { DesktopSplitsCache } from "./desktopSplitsCache";
 import Harness from "./DesktopSplitsPane.test.svelte";
 
 const menu = vi.hoisted(() => vi.fn());
-vi.mock("./desktopContextMenu", async (original) => ({
-  ...(await original<typeof import("./desktopContextMenu")>()),
+vi.mock("../desktopContextMenu", async (original) => ({
+  ...(await original<typeof import("../desktopContextMenu")>()),
   showDesktopContextMenu: menu,
 }));
 
-vi.mock("./ChatPane.svelte", async () => ({
+vi.mock("../ChatPane.svelte", async () => ({
   default: (await import("./DesktopSplitsPane.chat.mock.svelte")).default,
 }));
 
@@ -460,6 +460,69 @@ describe("DesktopSplitsPane subagent tabs", () => {
     await waitFor(() => expect(screen.queryByText("/workspace/main.ts")).toBeNull());
     expect(edit.confirmClose).toHaveBeenCalledTimes(2);
     expect(entry.lastClosedTab?.tab.isDirty).toBe(false);
+  });
+
+  it.each([
+    ["files", "workspace", "folder-open", { kind: "files", rootPath: "/workspace" }],
+    ["github", "GitHub", "github", { kind: "github", worktreePath: "/workspace" }],
+  ])("opens a %s tab without starting a terminal", async (kind, title, icon, descriptor) => {
+    const splitsCache = new DesktopSplitsCache();
+    render(Harness, { props: { events: [], splitsCache } });
+    const entry = splitsCache.get("conversation-test")!;
+    const controller = entry.mainController;
+    window.dispatchEvent(new CustomEvent("camber:desktop-new-tab", { detail: { kind } }));
+
+    expect(controller.allTabIds).toHaveLength(2);
+    const tab = controller.selectedTab(controller.focusedPaneId!)!;
+    expect(tab).toMatchObject({ title, icon });
+    expect(entry.descriptors[tab.id]).toEqual(descriptor);
+    expect(entry.terminalPromises.size).toBe(0);
+  });
+
+  it("reuses the diff tab and keeps its descriptor when another file is requested", async () => {
+    initializeHelperApi({
+      jsonrpcCall: vi.fn().mockResolvedValue({
+        isRepo: true,
+        branch: "main",
+        staged: [],
+        unstaged: [],
+        untracked: [],
+        files: [],
+      }),
+      jsonrpcNotify: vi.fn().mockResolvedValue(undefined),
+    });
+    const splitsCache = new DesktopSplitsCache();
+    render(Harness, { props: { events: [], splitsCache } });
+    const entry = splitsCache.get("conversation-test")!;
+    const controller = entry.mainController;
+    const openDiff = (relativePath: string, worktreePath = "/workspace") =>
+      window.dispatchEvent(
+        new CustomEvent("camber:desktop-open-diff-tab", { detail: { worktreePath, relativePath } }),
+      );
+    await waitFor(() => {
+      openDiff("a.ts");
+      expect(controller.allTabIds).toHaveLength(2);
+    });
+    const tab = controller.selectedTab(controller.focusedPaneId!)!;
+    expect(tab).toMatchObject({ title: "Review Diff", icon: "diff" });
+    const descriptor = entry.descriptors[tab.id];
+    expect(descriptor).toMatchObject({
+      kind: "diff",
+      worktreePath: "/workspace",
+      relativePath: "a.ts",
+    });
+
+    openDiff("b.ts");
+    expect(controller.allTabIds).toHaveLength(2);
+    expect(entry.descriptors[tab.id]).toBe(descriptor);
+
+    openDiff("c.ts", "/other");
+    expect(controller.allTabIds).toHaveLength(2);
+    expect(entry.descriptors[tab.id]).toMatchObject({
+      worktreePath: "/other",
+      relativePath: "c.ts",
+    });
+    expect(entry.terminalPromises.size).toBe(0);
   });
 
   it("creates, deduplicates, updates, closes, and reopens a Claude transcript tab", async () => {

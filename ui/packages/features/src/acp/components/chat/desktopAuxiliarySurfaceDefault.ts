@@ -1,4 +1,4 @@
-import type { DesktopAuxiliarySurface } from "./desktopSurfaceFocusHistory";
+import type { DesktopAuxiliarySurface } from "./DesktopSplitsPane/desktopSurfaceFocusHistory";
 
 export type DesktopAuxiliarySurfaceDefault = "terminal" | "files";
 

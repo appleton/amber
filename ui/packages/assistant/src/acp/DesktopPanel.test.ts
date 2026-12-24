@@ -34,8 +34,8 @@ import {
   readStoredDesktopLayout,
   writeStoredDefaultDesktopLayout,
   type PersistedDesktopLayout,
-} from "../../../features/src/acp/components/chat/desktopLayoutPersistence";
-import FileEditorMock from "../../../features/src/acp/components/chat/DesktopSplitsPane.file.mock.svelte";
+} from "../../../features/src/acp/components/chat/DesktopSplitsPane/desktopLayoutPersistence";
+import FileEditorMock from "../../../features/src/acp/components/chat/DesktopSplitsPane/DesktopSplitsPane.file.mock.svelte";
 import { PROJECT_LINKS_KEY } from "../../../features/src/acp/components/hosts/projectLinks";
 import { _setACPAgentServersContextForTests } from "../../../features/src/acp/features/AgentServersRepository.svelte";
 import { _setACPAgentUpdateContextForTests } from "../../../features/src/acp/features/AgentUpdateRepository.svelte";
@@ -4620,16 +4620,33 @@ Workspace: \`/tmp/project-a\`
     expect(await screen.findByRole("button", { name: "team/new" })).toBeVisible();
   });
 
-  it("renames a project inline from the sidebar and confirms delete in a dialog", async () => {
+  it("renames a project inline from the sidebar and confirms delete in a dialog", async ({
+    onTestFinished,
+  }) => {
+    Object.defineProperty(Element.prototype, "getAnimations", {
+      configurable: true,
+      value: () => [],
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(Element.prototype, "getAnimations");
+    });
     const repositories = new TestRepositories({
       projects: [project("/tmp/project-a")],
-      conversations: [conversationSummary("s-current", "/tmp/project-a", "Current conversation")],
+      conversations: [
+        conversationSummary("s-current", "/tmp/project-a", "Current conversation"),
+        conversationSummary("s-other", "/tmp/project-a", "Other conversation"),
+      ],
     });
 
     await renderDesktopPanel({
       repositories,
       initialState: state({ assistantHost: "desktop", defaultCwd: "/tmp/project-a" }),
     });
+
+    for (const name of ["Other conversation", "Current conversation"]) {
+      await fireEvent.click(await screen.findByText(name));
+      expect(await screen.findByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
+    }
 
     await openProjectContextMenu("project-a", "Rename Project");
 
@@ -4651,9 +4668,11 @@ Workspace: \`/tmp/project-a\`
     const dialog = within(screen.getByRole("dialog", { name: "Delete project?" }));
     await fireEvent.click(dialog.getByRole("button", { name: "Delete Project" }));
 
-    await waitFor(() =>
-      expect(repositories.acpProjectRepo.removeProject).toHaveBeenCalledWith("/tmp/project-a"),
-    );
+    await waitFor(() => {
+      expect(repositories.acpProjectRepo.removeProject).toHaveBeenCalledWith("/tmp/project-a");
+      expect(screen.queryByRole("tab", { name: "Current conversation" })).toBeNull();
+      expect(screen.queryByRole("tab", { name: "Other conversation" })).toBeNull();
+    });
   });
 
   it("expands the hidden sidebar when desktop settings are opened from the host event", async () => {

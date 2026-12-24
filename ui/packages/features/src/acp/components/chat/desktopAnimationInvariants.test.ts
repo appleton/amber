@@ -12,7 +12,7 @@ function read(packageRelativePath: string): string {
 
 describe("desktop animation performance invariants", () => {
   it("keeps pane SVGs tracking while panel geometry animates", () => {
-    const source = read("src/acp/components/chat/DesktopSplitsPane.svelte");
+    const source = read("src/acp/components/chat/DesktopSplitsPane/DesktopSplitsPane.svelte");
 
     expect(source).toContain("animatePaneShapesUntilGeometrySettles");
     expect(source).toContain("paneShapeAnimating={paneShapesAnimating}");

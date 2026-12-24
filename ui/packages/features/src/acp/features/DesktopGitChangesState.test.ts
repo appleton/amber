@@ -1,6 +1,10 @@
 import { camberGitStatus, type GitStatusOutput } from "@camber/helperapi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DesktopGitChangesState } from "./DesktopGitChangesState.svelte";
+import {
+  DESKTOP_FILE_TREE_CHANGED_EVENT,
+  DESKTOP_GIT_CHANGED_EVENT,
+  DesktopGitChangesState,
+} from "./DesktopGitChangesState.svelte";
 
 vi.mock("@camber/helperapi", () => ({
   camberGitStatus: vi.fn(),
@@ -169,6 +173,37 @@ describe("DesktopGitChangesState", () => {
     await flushMicrotasks();
     expect(state.status).toBeUndefined();
     expect(state.changedFileCount).toBe(0);
+  });
+
+  it("refreshes on host events and focus until it stops listening", async () => {
+    mockGitStatus.mockResolvedValue(gitStatus());
+    state.setWorktreePath("/repo");
+    await flushMicrotasks();
+    mockGitStatus.mockClear();
+    const events = new EventTarget();
+    const stop = state.listen(events);
+    const changeFile = (path: string) =>
+      events.dispatchEvent(
+        new CustomEvent(DESKTOP_FILE_TREE_CHANGED_EVENT, { detail: { changes: [{ path }] } }),
+      );
+
+    events.dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
+    window.dispatchEvent(new Event("focus"));
+    expect(mockGitStatus).toHaveBeenCalledTimes(2);
+
+    changeFile("/other/a.ts");
+    vi.advanceTimersByTime(750);
+    expect(mockGitStatus).toHaveBeenCalledTimes(2);
+    changeFile("/repo/a.ts");
+    vi.advanceTimersByTime(750);
+    expect(mockGitStatus).toHaveBeenCalledTimes(3);
+
+    stop();
+    events.dispatchEvent(new CustomEvent(DESKTOP_GIT_CHANGED_EVENT));
+    window.dispatchEvent(new Event("focus"));
+    changeFile("/repo/a.ts");
+    vi.advanceTimersByTime(750);
+    expect(mockGitStatus).toHaveBeenCalledTimes(3);
   });
 
   describe("affectsWorktree", () => {

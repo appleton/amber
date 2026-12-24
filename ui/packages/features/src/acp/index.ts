@@ -60,13 +60,6 @@ export {
   type DesktopImageData,
   type PerformDesktopImageContextMenuActionOptions,
 } from "./components/chat/desktopImageContextMenu";
-export {
-  readStoredDesktopLayout,
-  readStoredWorktreeSetupSurface,
-  terminalPlacementForWorktreeSetupSurface,
-  writeStoredWorktreeSetupSurface,
-  type DesktopWorktreeSetupSurface,
-} from "./components/chat/desktopLayoutPersistence";
 export type {
   DesktopSplitNavigationLocation,
   DesktopSplitNavigationRequest,
@@ -83,14 +76,21 @@ export {
   type DesktopRenderedImageTarget,
 } from "./components/chat/desktopRenderedImageContextMenu";
 export {
+  readStoredDesktopLayout,
+  readStoredWorktreeSetupSurface,
+  terminalPlacementForWorktreeSetupSurface,
+  writeStoredWorktreeSetupSurface,
+  type DesktopWorktreeSetupSurface,
+} from "./components/chat/DesktopSplitsPane/desktopLayoutPersistence";
+export {
   DESKTOP_SPLITS_CACHE_LIMIT,
   DesktopSplitsCache,
   desktopWorkspaceLayoutKey,
   isWorkspaceDraft,
   terminalIdsForDesktopSplitsEntry,
   type DesktopSplitsEntry,
-} from "./components/chat/desktopSplitsCache";
-export { default as AcpDesktopSplitsPane } from "./components/chat/DesktopSplitsPane.svelte";
+} from "./components/chat/DesktopSplitsPane/desktopSplitsCache";
+export { default as AcpDesktopSplitsPane } from "./components/chat/DesktopSplitsPane/DesktopSplitsPane.svelte";
 export type { DesktopSystemContextMenuRequest } from "./components/chat/desktopSystemContextMenu";
 export { default as ElicitationPrompt } from "./components/chat/elicitation/ElicitationPrompt.svelte";
 export {

@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { getACPChatSessionScope } from "../../features/ChatSessionScope.svelte";
-  import type { ToolCall } from "../../types";
-  import SubagentToolCall from "../events/tool/SubagentToolCall.svelte";
+  import { getACPChatSessionScope } from "../../../features/ChatSessionScope.svelte";
+  import type { ToolCall } from "../../../types";
+  import SubagentToolCall from "../../events/tool/SubagentToolCall.svelte";
 
   interface Props {
     markReadWhenVisible?: boolean;

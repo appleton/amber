@@ -1,10 +1,11 @@
 import type { AssistantTerminalTab } from "@camber/rpc";
 import type { PaneID, PixelRect, SplitsController, Tab, TabID } from "@camber/splits";
+import { SvelteSet } from "svelte/reactivity";
 import type {
   AssistantTerminalCommandMode,
   AssistantTerminalPlacement,
-} from "../../features/AssistantTerminalRepository.svelte";
-import type { DesktopFileEditSession } from "./desktopFileViewerPanel";
+} from "../../../features/AssistantTerminalRepository.svelte";
+import type { DesktopFileEditSession } from "../desktopFileViewerPanel";
 
 export const DESKTOP_SPLITS_CACHE_LIMIT = 10;
 
@@ -141,7 +142,7 @@ export interface DesktopSplitsEntry {
   lastChatTab?: TabID;
   lastFocusedTab?: TabID;
   subagentRevisionByTab?: Record<TabID, string>;
-  unreadSubagentTabIds?: Set<TabID>;
+  unreadSubagentTabIds?: SvelteSet<TabID>;
   terminalPromises: Map<TabID, Promise<AssistantTerminalTab | undefined>>;
   lastClosedTab?: ClosedDesktopTab;
   pendingClosedTab?: ClosedDesktopTab;
@@ -196,6 +197,7 @@ export class DesktopSplitsCache {
     const entry = createEntry(stableKey);
     entry.cacheKey = stableKey;
     entry.disposed = false;
+    entry.unreadSubagentTabIds ??= new SvelteSet();
     this.entries.set(stableKey, entry);
     this.entriesByController.set(entry.mainController, entry);
     this.entriesByController.set(entry.rightSidebarController, entry);
@@ -286,6 +288,24 @@ export class DesktopSplitsCache {
     entry.dispose();
     this.onEvictEntry?.(entry, reason);
   }
+}
+
+export function controllerForTab(
+  targetEntry: DesktopSplitsEntry,
+  tabId: TabID,
+): SplitsController | undefined {
+  if (targetEntry.mainController.tab(tabId)) return targetEntry.mainController;
+  if (targetEntry.rightSidebarController.tab(tabId)) return targetEntry.rightSidebarController;
+  if (targetEntry.bottomPanelController.tab(tabId)) return targetEntry.bottomPanelController;
+  return undefined;
+}
+
+export function allDesktopTabIds(targetEntry: DesktopSplitsEntry): TabID[] {
+  return [
+    ...targetEntry.mainController.allTabIds,
+    ...targetEntry.rightSidebarController.allTabIds,
+    ...targetEntry.bottomPanelController.allTabIds,
+  ];
 }
 
 export function terminalIdsForDesktopSplitsEntry(entry: DesktopSplitsEntry): string[] {

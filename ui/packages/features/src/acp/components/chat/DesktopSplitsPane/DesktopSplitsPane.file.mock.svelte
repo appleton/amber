@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import type { DesktopFileViewerPanelProps } from "./desktopFileViewerPanel";
+  import type { DesktopFileViewerPanelProps } from "../desktopFileViewerPanel";
   let { path, focusToken, editSession, onDirtyChange }: DesktopFileViewerPanelProps = $props();
   let viewer: HTMLDivElement;
   $effect(() => {

@@ -1,7 +1,7 @@
 import type { SerializedSplitsState, SplitNode, TabID } from "@camber/splits";
-import type { AssistantTerminalPlacement } from "../../features/AssistantTerminalRepository.svelte";
-import { subagentKeyProvidesTranscript } from "../../subagents";
-import { readDesktopFilesTreePrefs } from "./desktopFilesTreePrefs";
+import type { AssistantTerminalPlacement } from "../../../features/AssistantTerminalRepository.svelte";
+import { subagentKeyProvidesTranscript } from "../../../subagents";
+import { readDesktopFilesTreePrefs } from "../desktopFilesTreePrefs";
 import {
   stableDesktopSplitsKey,
   type DesktopSplitsEntry,
@@ -615,4 +615,39 @@ function emptyDesktopLayoutStore(): PersistedDesktopLayoutStore {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// One pending save per mounted pane. Switching workspaces flushes the outgoing entry.
+export class DesktopLayoutWriter {
+  private timer?: ReturnType<typeof setTimeout>;
+  private pending?: DesktopSplitsEntry;
+
+  constructor(
+    private readonly capture: (entry: DesktopSplitsEntry) => PersistedDesktopLayout | undefined,
+  ) {}
+
+  schedule(entry: DesktopSplitsEntry) {
+    if (entry.disposed) return;
+    clearTimeout(this.timer);
+    this.pending = entry;
+    this.timer = setTimeout(() => this.flush(), 150);
+  }
+
+  flush() {
+    if (this.pending) this.save(this.pending);
+  }
+
+  save(entry: DesktopSplitsEntry) {
+    if (this.pending === entry) {
+      clearTimeout(this.timer);
+      this.pending = undefined;
+    }
+    if (entry.disposed) return;
+    try {
+      const layout = this.capture(entry);
+      if (layout) writeStoredDesktopLayout(entry.cacheKey, layout);
+    } catch (error) {
+      console.debug("Unable to persist desktop layout", error);
+    }
+  }
 }

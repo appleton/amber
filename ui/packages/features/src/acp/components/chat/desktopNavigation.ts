@@ -1,5 +1,5 @@
 import type { PaneID, TabID } from "@camber/splits";
-import type { DesktopSplitSurface } from "./desktopSplitsCache";
+import type { DesktopSplitSurface } from "./DesktopSplitsPane/desktopSplitsCache";
 
 export interface DesktopSplitNavigationLocation {
   layoutKey: string;
