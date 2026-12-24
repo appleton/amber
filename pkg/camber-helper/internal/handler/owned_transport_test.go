@@ -694,8 +694,7 @@ else:
 		out, err := exec.CommandContext(ctx, cli, append([]string{"--json"}, args...)...).CombinedOutput()
 		return string(out), err
 	}
-	// Test the permission check while the daemon is idle. Project removal reports
-	// BUSY before checking the caller if another conversation has a live turn.
+	// Project removal requires permission to change the project registration.
 	refusal, e := runCLI("projects", "remove", root)
 	require.Error(t, e)
 	require.Contains(t, refusal, "PERMISSION_ESCALATION")

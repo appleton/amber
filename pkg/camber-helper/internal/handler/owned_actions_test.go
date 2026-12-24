@@ -605,6 +605,18 @@ func TestOwnedWorktreeRemoval(t *testing.T) {
 	var card methods.ConversationApprovalRequested
 	require.NoError(t, json.Unmarshal(data, &card))
 
+	// The active child worktree protects its parent project, while an
+	// unrelated project can be removed with the turn still running.
+	unrelated := filepath.Join(root, "unrelated-project")
+	require.NoError(t, os.Mkdir(unrelated, 0700))
+	require.NoError(t, helper.conn.Call(ctx, methods.ACPNavUpsertProjectMethod, methods.ACPNavUpsertProjectParams{Path: unrelated}, nil))
+	require.ErrorContains(t, helper.conn.Call(ctx, methods.ACPNavRemoveProjectMethod, methods.ACPNavRemoveProjectParams{Path: repo}, nil), "BUSY")
+	var nav methods.ACPNavState
+	require.NoError(t, helper.conn.Call(ctx, methods.ACPNavRemoveProjectMethod, methods.ACPNavRemoveProjectParams{Path: unrelated}, &nav))
+	for _, project := range nav.Projects {
+		require.NotEqual(t, unrelated, project.Path)
+	}
+
 	// Keep the provider waiting for user input while removing another worktree.
 	authGate := filepath.Join(root, "authenticate.hold")
 	require.NoError(t, os.WriteFile(authGate, nil, 0600))
