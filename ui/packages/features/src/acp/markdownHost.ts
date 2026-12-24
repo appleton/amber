@@ -86,15 +86,25 @@ function createMarkdownHost(host: HostScope): MarkdownHostAdapter {
         );
       }
 
-      // The built-in viewer handles text and images. Let the system PDF viewer
-      // open document citations instead of trying to read a PDF as UTF-8 text.
-      if (/\.pdf$/i.test(path)) {
+      // The native PDF renderer is available on macOS. Never send a remote
+      // path to the local machine's system viewer.
+      if (
+        hostId === "local" &&
+        /\.pdf$/i.test(path) &&
+        get(appState).environment.operatingSystem !== "darwin"
+      ) {
         return desktopRpc.openPathWithOpener(path, "default", line, column);
       }
 
       window.dispatchEvent(
         new CustomEvent(DESKTOP_OPEN_FILE_TAB_EVENT, {
-          detail: { path, line, column, ...(hostId === "local" ? {} : { hostId }) },
+          detail: {
+            path,
+            line,
+            column,
+            ...(hostId === "local" && !line && /\.html?$/i.test(path) && { previewHtml: true }),
+            ...(hostId === "local" ? {} : { hostId }),
+          },
           cancelable: true,
         }),
       );

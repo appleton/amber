@@ -103,6 +103,39 @@ describe("Markdown file citations", () => {
 
 describe("Local file links in assistant replies", () => {
   it.each([
+    [
+      "file:///Users/example/Desktop/Amber%20Tabs%20Test.app",
+      "/Users/example/Desktop/Amber Tabs Test.app",
+    ],
+    ["file://localhost/tmp/My%20Gallery.html?download=1", "/tmp/My Gallery.html"],
+    ["file:/tmp/screenshot%20%23%201.png", "/tmp/screenshot # 1.png"],
+    ["sandbox:/tmp/notes%2520draft", "/tmp/notes%20draft"],
+    ["/tmp/attachment", "/tmp/attachment"],
+    ["docs/Makefile", "/repo/docs/Makefile"],
+    ["~/Desktop/image.png", "/Users/example/Desktop/image.png"],
+  ])(
+    "keeps an explicit desktop link actionable even if the file check fails: %s",
+    async (target, path) => {
+      const host = createHost(false);
+      host.state = readable({
+        userSettings: {},
+        environment: { assistantHost: "desktop" },
+        homeDirectory: "/Users/example",
+        workspaces: [{ path: "/repo" }],
+      });
+      host.showFileContextMenu = vi.fn();
+      render(MarkdownBlock, { content: `**[View this](${target})**`, host });
+      const chip = await screen.findByRole("button", { name: "Open file View this" });
+      await userEvent.click(chip);
+      expect(host.openFile).toHaveBeenCalledWith(path, undefined, undefined, {
+        preferredEditor: false,
+      });
+      await userEvent.pointer({ keys: "[MouseRight]", target: chip });
+      expect(host.showFileContextMenu).toHaveBeenCalledWith(expect.objectContaining({ path }));
+    },
+  );
+
+  it.each([
     '<a href="/repo/demo%20page.html"><strong>Preview</strong></a>',
     '<a href="file:///repo/demo%20page.html">Preview</a>',
     "[Preview](file:///repo/demo%20page.html)",
@@ -116,6 +149,19 @@ describe("Local file links in assistant replies", () => {
     render(MarkdownBlock, { content, host });
     await userEvent.click(await screen.findByRole("button", { name: "Open file Preview" }));
     expect(host.openFile).toHaveBeenCalledWith("/repo/demo page.html", undefined, undefined, {
+      preferredEditor: false,
+    });
+  });
+
+  it("resolves relative links from the conversation's working directory", async () => {
+    const host = createHost(false);
+    render(MarkdownBlock, {
+      content: "[Source](src/main.ts#L42C3)",
+      visualizationBasePath: "/worktree",
+      host,
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Open file Source" }));
+    expect(host.openFile).toHaveBeenCalledWith("/worktree/src/main.ts", 42, 3, {
       preferredEditor: false,
     });
   });

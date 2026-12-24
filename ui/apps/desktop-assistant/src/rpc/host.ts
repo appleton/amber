@@ -1356,6 +1356,17 @@ export async function readVideoFile(path: string): Promise<ArrayBuffer> {
   return invoke("read_video_file", { path });
 }
 
+export async function readPdfPage(
+  path: string,
+  page: number,
+): Promise<{ data: string; pages: number }> {
+  return invoke("read_pdf_page", { path, page });
+}
+
+export async function readFilePreview(path: string): Promise<ArrayBuffer> {
+  return invoke("read_file_preview", { path });
+}
+
 async function openExternalUrl(url: string): Promise<void> {
   await invoke("open_external_url", { url });
 }

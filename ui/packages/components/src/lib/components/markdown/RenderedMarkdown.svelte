@@ -19,6 +19,7 @@
   import Visualization from "./Visualization.svelte";
   import { visualizationExtension, type VisualizationReference } from "./visualization.js";
   import { fileCitationExtension } from "./fileCitation.js";
+  import { toAbsolutePosixPath } from "./paths.js";
   import {
     decodeFilePathTarget,
     isFilePath,
@@ -200,9 +201,25 @@
       }
     }
 
-    // Markdown links whose target is a file path.
+    // Desktop links are explicit navigation requests. A stat can fail for
+    // bundles, moved files or protected folders. Keep the chip and let the
+    // viewer report read errors on click. Inferred paths still need a match.
+    const state = get(host.state);
+    const linkRoots = visualizationBasePath ? [{ path: visualizationBasePath }] : workspaces;
     for (const hit of linkHits) {
-      const absolutePath = await fileExistsCache.resolve(hit.path, workspaces);
+      const explicit =
+        state.environment.assistantHost === "desktop" &&
+        hit.element.hasAttribute("data-local-file-link");
+      const path =
+        explicit && hit.path.startsWith("~/") && state.homeDirectory
+          ? state.homeDirectory + hit.path.slice(1)
+          : hit.path;
+      const absolutePath =
+        explicit && (path.startsWith("/") || linkRoots.length)
+          ? path.startsWith("/")
+            ? path
+            : toAbsolutePosixPath(path, linkRoots)
+          : await fileExistsCache.resolve(path, workspaces);
       if (signal.aborted) return;
       if (!absolutePath) continue;
 

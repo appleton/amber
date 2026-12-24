@@ -77,6 +77,7 @@ pub const NAVIGATE_FORWARD_MENU_ID: &str = "camber-navigate-forward";
 const SETTINGS_FILE_NAME: &str = "settings.json";
 const MAX_TEXT_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_VIDEO_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_PREVIEW_BYTES: u64 = 64 * 1024 * 1024;
 // Matches VS Code's binary sniff window: NUL bytes past this offset can occur
 // in legitimate source files (e.g. NUL used as a string-literal separator).
 const BINARY_SNIFF_BYTES: usize = 512;
@@ -903,10 +904,115 @@ pub fn get_image_file_data(path: String) -> Result<Option<ImageFileData>, String
     }))
 }
 
+#[derive(Serialize)]
+pub struct PdfPage {
+    data: String,
+    pages: usize,
+}
+
+#[tauri::command]
+pub async fn read_pdf_page(path: String, page: usize) -> Result<PdfPage, String> {
+    let path = validate_existing_file_path(&path)?;
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+    {
+        return Err("Expected a PDF file.".into());
+    }
+    let bytes = read_preview_bytes(path, MAX_PREVIEW_BYTES, "Document").await?;
+    tauri::async_runtime::spawn_blocking(move || render_pdf_page(&bytes, page))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(not(target_os = "macos"))]
+fn render_pdf_page(_: &[u8], _: usize) -> Result<PdfPage, String> {
+    Err("PDF preview requires macOS.".into())
+}
+
+// Only the requested page crosses IPC. Keep PDF actions and document scripts
+// out of the webview and bound the bitmap even for unusual page dimensions.
+#[cfg(target_os = "macos")]
+fn render_pdf_page(bytes: &[u8], page: usize) -> Result<PdfPage, String> {
+    use objc2::AllocAnyThread;
+    use objc2_app_kit::{
+        NSBitmapImageFileType, NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext,
+        NSPDFImageRep,
+    };
+    use objc2_foundation::{NSData, NSDictionary, NSPoint, NSRect, NSSize};
+    objc2::rc::autoreleasepool(|_| {
+        let failure = "Unable to preview this PDF page.";
+        let pdf = NSPDFImageRep::imageRepWithData(&NSData::with_bytes(bytes)).ok_or(failure)?;
+        let pages = usize::try_from(pdf.pageCount()).map_err(|_| failure)?;
+        if page == 0 || page > pages {
+            return Err(failure.to_string());
+        }
+        pdf.setCurrentPage((page - 1) as isize);
+        let size = pdf.bounds().size;
+        if !(size.width.is_finite()
+            && size.height.is_finite()
+            && size.width > 0.
+            && size.height > 0.)
+        {
+            return Err(failure.to_string());
+        }
+        let longest = size.width.max(size.height);
+        let pixels = |n: f64| ((n / longest * 2048.).round() as isize).max(1);
+        let (w, h) = (pixels(size.width), pixels(size.height));
+        // SAFETY: AppKit owns the buffer (null planes), dimensions are bounded
+        // and the RGBA format uses AppKit's default row stride.
+        let bitmap = unsafe {
+            NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+                NSBitmapImageRep::alloc(), std::ptr::null_mut(), w, h, 8, 4, true, false, NSDeviceRGBColorSpace, 0, 0)
+        }.ok_or(failure)?;
+        let context =
+            NSGraphicsContext::graphicsContextWithBitmapImageRep(&bitmap).ok_or(failure)?;
+        NSGraphicsContext::saveGraphicsState_class();
+        NSGraphicsContext::setCurrentContext(Some(&context));
+        let drawn = pdf.drawInRect(NSRect::new(NSPoint::ZERO, NSSize::new(w as f64, h as f64)));
+        NSGraphicsContext::restoreGraphicsState_class();
+        if !drawn {
+            return Err(failure.to_string());
+        }
+        // SAFETY: PNG accepts the empty default properties dictionary.
+        let data = unsafe {
+            bitmap.representationUsingType_properties(
+                NSBitmapImageFileType::PNG,
+                &NSDictionary::new(),
+            )
+        }
+        .ok_or(failure)?;
+        Ok(PdfPage {
+            data: STANDARD.encode(data.to_vec()),
+            pages,
+        })
+    })
+}
+
+#[tauri::command]
+pub async fn read_file_preview(path: String) -> Result<tauri::ipc::Response, String> {
+    let path = validate_file_path(&path)?;
+    let extension = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    if extension.eq_ignore_ascii_case("app") && path.is_dir() {
+        // An application bundle is a directory. Never launch it or read its executable.
+        return Ok(tauri::ipc::Response::new(Vec::<u8>::new()));
+    }
+    if !matches!(extension.to_ascii_lowercase().as_str(), "html" | "htm") {
+        return Err("Unsupported preview type.".to_string());
+    }
+    if !path.is_file() {
+        return Err("Cannot open this file. Check its location and permissions.".to_string());
+    }
+    read_preview_bytes(path, MAX_PREVIEW_BYTES, "Document")
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
 #[tauri::command]
 pub async fn read_video_file(path: String) -> Result<tauri::ipc::Response, String> {
-    use tokio::io::AsyncReadExt;
-
     let path = validate_existing_file_path(&path)?;
     let extension = path
         .extension()
@@ -919,30 +1025,37 @@ pub async fn read_video_file(path: String) -> Result<tauri::ipc::Response, Strin
         return Err("Unsupported video file type.".to_string());
     }
 
-    // The webview holds the whole clip in a Blob. Bound the read even if a
-    // screen recording is still growing after we check its size.
+    read_preview_bytes(path, MAX_VIDEO_FILE_BYTES, "Video")
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+async fn read_preview_bytes(path: PathBuf, limit: u64, kind: &str) -> Result<Vec<u8>, String> {
+    use tokio::io::AsyncReadExt;
+
+    // Bound the read even if the file is still growing after the metadata check.
     let file = tokio::fs::File::open(path)
         .await
         .map_err(|err| err.to_string())?;
     let size = file.metadata().await.map_err(|err| err.to_string())?.len();
     let too_large = || {
         format!(
-            "Video is too large to preview in Amber (max {} MiB).",
-            MAX_VIDEO_FILE_BYTES / 1024 / 1024
+            "{kind} is too large to preview in Amber (max {} MiB).",
+            limit / 1024 / 1024
         )
     };
-    if size > MAX_VIDEO_FILE_BYTES {
+    if size > limit {
         return Err(too_large());
     }
     let mut bytes = Vec::with_capacity(size as usize);
-    file.take(MAX_VIDEO_FILE_BYTES + 1)
+    file.take(limit + 1)
         .read_to_end(&mut bytes)
         .await
         .map_err(|err| err.to_string())?;
-    if bytes.len() as u64 > MAX_VIDEO_FILE_BYTES {
+    if bytes.len() as u64 > limit {
         return Err(too_large());
     }
-    Ok(tauri::ipc::Response::new(bytes))
+    Ok(bytes)
 }
 
 pub fn build_menu<R: Runtime>(app_handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
@@ -3031,6 +3144,59 @@ mod tests {
             Some("image/svg+xml")
         );
         assert_eq!(image_mime_type("/tmp/camber.txt"), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pdf_preview_renders_only_valid_pages() {
+        let mut pdf = String::from("%PDF-1.4\n");
+        let mut offsets = String::from("xref\n0 5\n0000000000 65535 f \n");
+        for (i, obj) in [
+            "/Type /Catalog /Pages 2 0 R",
+            "/Type /Pages /Kids [3 0 R] /Count 1",
+            "/Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] /Resources << >> /Contents 4 0 R",
+        ]
+        .iter()
+        .enumerate()
+        {
+            offsets.push_str(&format!("{:010} 00000 n \n", pdf.len()));
+            pdf.push_str(&format!("{} 0 obj << {obj} >> endobj\n", i + 1));
+        }
+        offsets.push_str(&format!("{:010} 00000 n \n", pdf.len()));
+        pdf.push_str("4 0 obj << /Length 15 >>\nstream\n0 0 50 50 re f\nendstream\nendobj\n");
+        pdf.push_str(&format!(
+            "{offsets}trailer << /Root 1 0 R /Size 5 >>\nstartxref\n{}\n%%EOF\n",
+            pdf.len()
+        ));
+        let page = render_pdf_page(pdf.as_bytes(), 1).unwrap();
+        assert_eq!(page.pages, 1);
+        assert!(page.data.starts_with("iVBOR"));
+        assert!(render_pdf_page(pdf.as_bytes(), 2).is_err());
+    }
+
+    #[tokio::test]
+    async fn document_preview_bounds_reads_and_never_opens_bundle_contents() {
+        use tauri::ipc::IpcResponse;
+
+        let temp = tempfile::tempdir().unwrap();
+        let bundle = temp.path().join("Amber Test.app");
+        fs::create_dir(&bundle).unwrap();
+        let result = read_file_preview(bundle.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        let bytes: Vec<u8> = result.body().unwrap().deserialize().unwrap();
+        assert!(bytes.is_empty());
+        let file = tempfile::Builder::new().suffix(".HTML").tempfile().unwrap();
+        let path = file.path().to_string_lossy().into_owned();
+        file.as_file().set_len(MAX_PREVIEW_BYTES + 1).unwrap();
+        assert!(matches!(read_file_preview(path.clone()).await, Err(e) if e.contains("too large")));
+        fs::write(&path, "<p>Hello</p>").unwrap();
+        let result = read_file_preview(path).await.unwrap();
+        let bytes: Vec<u8> = result.body().unwrap().deserialize().unwrap();
+        assert_eq!(bytes, b"<p>Hello</p>");
+        assert!(read_file_preview("https://example.org/gallery.html".into())
+            .await
+            .is_err());
     }
 
     #[tokio::test]

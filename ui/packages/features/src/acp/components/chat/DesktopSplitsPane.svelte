@@ -208,6 +208,7 @@
 
   interface FileCreateOptions {
     path: string;
+    previewHtml?: boolean;
     cwd?: string;
     line?: number;
     column?: number;
@@ -2993,6 +2994,7 @@
     const controller = currentEntry.mainController;
     const options: FileCreateOptions = {
       path,
+      previewHtml: detail?.previewHtml,
       cwd: filesRootPath,
       line: detail?.line,
       column: detail?.column,
@@ -3001,6 +3003,17 @@
 
     const existingTabId = fileTabIdForPath(currentEntry, controller, path);
     if (existingTabId) {
+      // A link to an open document must never replace an editor with unsaved changes.
+      const edit = currentEntry.fileEdits?.get(existingTabId);
+      if (
+        edit?.draft ||
+        edit?.pendingSave ||
+        edit?.neovimID ||
+        edit?.pendingBackend ||
+        edit?.pendingInput
+      ) {
+        options.previewHtml = false;
+      }
       setFileDescriptorForTab(currentEntry, existingTabId, options);
       controller.updateTab(existingTabId, fileViewerTabOptions(path));
       controller.selectTab(existingTabId);
@@ -3059,6 +3072,7 @@
     setDescriptor(targetEntry, tabId, {
       kind: "file",
       path: options.path,
+      previewHtml: options.previewHtml,
       cwd: options.cwd,
       line: options.line,
       column: options.column,
@@ -4500,8 +4514,8 @@
         {promptCommandItems}
         {promptMenus}
         {promptFooterLeading}
-        activeConversationId={descriptor.conversationId ?? null}
-        shortcutsActive={(descriptor.conversationId ?? null) === activeConversationId &&
+        activeConversationId={descriptor?.conversationId ?? null}
+        shortcutsActive={(descriptor?.conversationId ?? null) === activeConversationId &&
           isSelected &&
           isFocusedDesktopPane(surface, paneId)}
         markReadWhenVisible={isSelected &&
@@ -4510,7 +4524,7 @@
         {onNewConversation}
         {workspaceComposer}
         {pickerDraftTargets}
-        promptTarget={(descriptor.conversationId ?? null) === activeConversationId && isSelected}
+        promptTarget={(descriptor?.conversationId ?? null) === activeConversationId && isSelected}
         {workspaceCreation}
         {onAddProject}
         {onShowAgentSettings}
@@ -4562,6 +4576,7 @@
         {@const DesktopFileViewerPanel = desktopFileViewerPanel}
         <DesktopFileViewerPanel
           path={descriptor?.path ?? ""}
+          previewHtml={descriptor?.previewHtml}
           cwd={descriptor?.cwd}
           line={descriptor?.line}
           column={descriptor?.column}

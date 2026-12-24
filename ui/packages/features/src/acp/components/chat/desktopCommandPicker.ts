@@ -53,6 +53,7 @@ export interface DesktopOpenConversationSearchEventDetail {
 
 export interface DesktopOpenFileTabEventDetail {
   hostId?: string;
+  previewHtml?: boolean;
   path?: string;
   line?: number;
   column?: number;

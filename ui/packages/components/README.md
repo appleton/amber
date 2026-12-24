@@ -30,8 +30,8 @@ source visible with an error, and open streaming fences remain code until closed
 
 Codex `:codex-file-citation{path="..." purpose="source"}` references render as
 inline file chips using the filename as their label and the full path on hover.
-They use the existing host file-opening behavior; desktop PDF links open in the
-system viewer. Missing files retain a readable filename and path tooltip. User
+They use the host file-opening behavior. On macOS, Amber opens PDF links in a
+viewer tab. Missing files retain a readable filename and path tooltip. User
 messages, code examples, and malformed references remain literal.
 
 ## Codex visualizations

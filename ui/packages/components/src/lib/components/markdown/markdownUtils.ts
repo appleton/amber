@@ -22,11 +22,16 @@ function createFileLinkSanitizer() {
   const sanitizer = DOMPurify(window);
   sanitizer.addHook("beforeSanitizeAttributes", (node) => {
     if (!(node instanceof HTMLAnchorElement)) return;
+    // Only a validated href may opt into direct desktop navigation.
+    node.removeAttribute("data-local-file-link");
     const href = node.getAttribute("href");
     if (!href) return;
+    node.removeAttribute("data-file-link-target");
+    node.removeAttribute("data-file-link-literal");
     const target = localFileLinkTarget(href);
     if (!target) return;
     node.removeAttribute("href");
+    node.setAttribute("data-local-file-link", "");
     node.dataset["fileLinkTarget"] = encodeURIComponent(target);
   });
   return sanitizer;

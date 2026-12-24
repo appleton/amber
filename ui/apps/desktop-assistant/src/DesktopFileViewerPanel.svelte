@@ -27,6 +27,7 @@
   import type { AttachedFile, ImageFileData } from "@camber/rpc";
   import { onMount, tick, untrack } from "svelte";
   import { derived, get } from "svelte/store";
+  import { htmlFilePreview } from "./htmlFilePreview";
 
   import {
     checkEditorForClose,
@@ -47,6 +48,8 @@
     openPathWithOpener,
     promptSaveFile,
     readTextFile,
+    readFilePreview,
+    readPdfPage,
     readVideoFile,
     revealPathInFinder,
     writeImageDataToPasteboard,
@@ -59,6 +62,7 @@
 
   let {
     path: sourcePath,
+    previewHtml = false,
     cwd,
     line,
     openToken,
@@ -94,7 +98,10 @@
   };
 
   type LoadState = "idle" | "loading" | "ready" | "error";
-  type ViewerMode = "text" | "image" | "video";
+  type ViewerMode = "text" | "image" | "video" | "application" | "html" | "pdf";
+  let pdfPage = $state(1);
+  let pdfPages = $state(0);
+  let htmlPreview = $state("");
 
   const DEFAULT_CODE_FONT_FAMILY = "Menlo";
   const DEFAULT_CODE_FONT_SIZE = 13;
@@ -235,7 +242,8 @@
   $effect(() => {
     const nextPath = path;
     const root = cwd;
-    untrack(() => void loadFile(nextPath, root));
+    const preview = previewHtml;
+    untrack(() => void loadFile(nextPath, root, preview));
     return () => {
       ++loadVersion;
       releaseVideo();
@@ -350,11 +358,12 @@
     return () => hostEvents.removeEventListener(DESKTOP_GIT_CHANGED_EVENT, onGitChanged);
   });
 
-  async function loadFile(nextPath: string, root?: string) {
+  async function loadFile(nextPath: string, root: string | undefined, preview: boolean, page = 1) {
     const version = ++loadVersion;
     loadState = "loading";
     previewMarkdown = false;
     previewContents = "";
+    htmlPreview = "";
     textRendered = false;
     renderError = "";
     errorMessage = "";
@@ -381,6 +390,29 @@
     }
 
     try {
+      if (!isRemote && /\.pdf$/i.test(nextPath)) {
+        const result = await readPdfPage(nextPath, page);
+        if (version !== loadVersion) return;
+        pdfPage = page;
+        pdfPages = result.pages;
+        imageSrc = "data:image/png;base64," + result.data;
+        viewerMode = "pdf";
+        loadState = "ready";
+        return;
+      }
+      const bundle = /\.app$/i.test(nextPath);
+      if (!isRemote && (bundle || (preview && /\.html?$/i.test(nextPath)))) {
+        const bytes = await readFilePreview(nextPath);
+        if (version !== loadVersion) return;
+        if (bundle) {
+          viewerMode = "application";
+        } else {
+          htmlPreview = htmlFilePreview(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+          viewerMode = "html";
+        }
+        loadState = "ready";
+        return;
+      }
       const videoType = videoMimeType(nextPath);
       if (videoType) {
         if (isRemote) throw new Error("Video preview is unavailable on remote hosts.");
@@ -897,7 +929,8 @@
     if (isRemote) return;
     externalOpenError = "";
     try {
-      await openPathWithOpener(path, "default");
+      if (/\.app$/i.test(path)) await revealPathInFinder(path);
+      else await openPathWithOpener(path, "default");
     } catch (error) {
       externalOpenError = getUnknownErrorMessage(error);
     }
@@ -1026,6 +1059,25 @@
       <Icon type="file" name={path} fallback="file" size={16} aria-hidden="true" />
       <span>{displayPath}</span>
     </div>
+    {#if viewerMode === "pdf" && pdfPages > 1 && loadState !== "error"}
+      <button
+        type="button"
+        class="desktop-file-viewer-action"
+        aria-label="Previous page"
+        disabled={pdfPage <= 1 || loadState !== "ready"}
+        onclick={() => void loadFile(path, cwd, false, pdfPage - 1)}
+        ><Icon name="arrow-left" size={14} /></button
+      >
+      <span class="text-xs tabular-nums">{pdfPage} / {pdfPages}</span>
+      <button
+        type="button"
+        class="desktop-file-viewer-action"
+        aria-label="Next page"
+        disabled={pdfPage >= pdfPages || loadState !== "ready"}
+        onclick={() => void loadFile(path, cwd, false, pdfPage + 1)}
+        ><Icon name="arrow-right" size={14} /></button
+      >
+    {/if}
     {#if remoteNeovimAvailable && loadState === "ready" && viewerMode === "text"}
       <button
         type="button"
@@ -1065,7 +1117,7 @@
         <Icon name="diff" size={14} aria-hidden="true" />
       </button>
     </Tooltip>
-    {#if !isRemote}
+    {#if !isRemote && !/\.app$/i.test(path)}
       <Tooltip text="Open in external editor" placement="bottom" gutter={6} openDelay={300}>
         <button
           type="button"
@@ -1106,6 +1158,27 @@
           <MarkdownBlock content={neovim ? neovimContents : previewContents} host={previewHost} />
         </div>
       {/if}
+    {:else if loadState === "ready" && viewerMode === "application"}
+      <div class="desktop-file-viewer-message flex-col gap-2">
+        <Icon type="file" name={path} fallback="file" size={48} aria-hidden="true" />
+        <strong>{path.split("/").at(-1)}</strong>
+        <span class="font-mono text-xs">{path}</span>
+        <button type="button" class="text-psx-link" onclick={openInExternalEditor}
+          >Reveal in Finder</button
+        >
+      </div>
+    {:else if loadState === "ready" && viewerMode === "html"}
+      <iframe
+        title={displayPath}
+        sandbox="allow-scripts"
+        referrerpolicy="no-referrer"
+        srcdoc={htmlPreview}
+        class="h-full w-full border-0 bg-white"
+      ></iframe>
+    {:else if loadState === "ready" && viewerMode === "pdf"}
+      <div class="desktop-file-viewer-media-frame">
+        <img class="bg-white" src={imageSrc} alt={displayPath + ", page " + pdfPage} />
+      </div>
     {:else if loadState === "ready" && viewerMode === "image"}
       <div class="desktop-file-viewer-media-frame">
         <img

@@ -56,6 +56,7 @@ export type DesktopTabDescriptor =
     }
   | {
       kind: "file";
+      previewHtml?: boolean;
       path: string;
       cwd?: string;
       line?: number;

@@ -12,6 +12,7 @@ export interface MarkdownWorkspaceFolder {
 }
 
 export interface MarkdownHostState {
+  homeDirectory?: string;
   userSettings: {
     showMermaidDiagrams?: boolean;
     wrapLines?: boolean;
