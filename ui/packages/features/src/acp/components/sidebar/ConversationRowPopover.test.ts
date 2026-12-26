@@ -51,24 +51,6 @@ describe("ConversationRowPopover", () => {
     vi.clearAllMocks();
   });
 
-  it("marks only the current desktop conversation, independently of activity", async () => {
-    const props = {
-      session,
-      agentName: "Amber",
-      onOpen: vi.fn(),
-      desktop: true,
-      waitingForUser: true,
-    };
-    const { rerender } = render(ConversationRowPopover, { props });
-    const button = screen.getByTestId("acp-conversation-row");
-    expect(button).not.toHaveAttribute("aria-current");
-    await rerender({ ...props, selected: true });
-    expect(button).toHaveAttribute("aria-current", "true");
-    expect(screen.getByRole("img", { name: "Waiting for your input" })).toBeInTheDocument();
-    await rerender({ ...props, selected: false });
-    expect(button).not.toHaveAttribute("aria-current");
-  });
-
   it("closes the open hover popover before opening the context menu", async () => {
     const onContextMenu = vi.fn();
 

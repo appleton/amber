@@ -20,7 +20,6 @@
     iconSlotSize?: number;
     leadingPaddingClass?: string;
     compact?: boolean;
-    current?: boolean;
     desktop?: boolean;
     host?: WorkspaceHost;
     showHostIcon?: boolean;
@@ -46,7 +45,6 @@
     iconSlotSize = iconSize,
     leadingPaddingClass = "pl-2",
     compact = false,
-    current = false,
     desktop = false,
     host,
     showHostIcon = false,
@@ -89,15 +87,6 @@
     leadingPaddingClass,
   ]}
 >
-  {#if current}
-    <span
-      aria-hidden="true"
-      class={[
-        "pointer-events-none absolute top-1/2 h-3.5 w-[3px] -translate-y-1/2 rounded-full bg-[var(--psx-accent)]",
-        compact ? "-left-[7px]" : "left-[5px]",
-      ]}
-    ></span>
-  {/if}
   {#snippet agentIconSlot()}
     <span
       class="sidebar-agent-icon-slot"
@@ -130,7 +119,6 @@
     <button
       type="button"
       data-testid="acp-conversation-row"
-      aria-current={current ? "true" : undefined}
       class={[
         "outline-hidden focus-visible:outline-psx-focus flex min-w-0 flex-1 select-none items-center gap-2 rounded-[6px] text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-2",
         compact ? "h-5 cursor-default" : "py-1.5",
@@ -153,8 +141,7 @@
       <span
         class={[
           "flex min-w-0 flex-1 items-center gap-1",
-          compact ? "text-[12px]/[16px]" : desktop ? "text-[13px]/[16px]" : "text-sm",
-          current && "font-[550]",
+          desktop ? "text-[13px]/[16px]" : "text-sm",
           working && !waitingForUser && !desktop && !titleClass && "font-semibold",
           isDraft && "text-psx-foreground-secondary",
           titleClass,

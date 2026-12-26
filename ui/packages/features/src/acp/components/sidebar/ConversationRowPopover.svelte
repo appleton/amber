@@ -162,7 +162,6 @@
 >
   <ConversationRow
     {compact}
-    current={desktop && selected}
     {session}
     {agentName}
     {host}
