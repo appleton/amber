@@ -266,7 +266,7 @@ function codeFontFamilyCssValue(fontFamily: string): string {
 
 const rpcWebViewResponseHandler = createWebviewResponseSender();
 
-function camberqaDesktopInstance(): DesktopInstanceInfo | undefined {
+function amberqaDesktopInstance(): DesktopInstanceInfo | undefined {
   const params = new URLSearchParams(window.location.search);
   const color =
     params.get("camberqaColor") ?? (import.meta.env.VITE_CAMBERQA_COLOR as string | undefined);
@@ -314,9 +314,9 @@ async function watchDesktopWindowCorners(): Promise<void> {
 
 export async function start({ onShellInteractive, onInitialScreenSettled }: StartOptions = {}) {
   logStartupDiagnostic("start.begin");
-  const desktopInstance = import.meta.env.DEV ? camberqaDesktopInstance() : undefined;
+  const desktopInstance = import.meta.env.DEV ? amberqaDesktopInstance() : undefined;
   const onACPDebugReady = import.meta.env.DEV
-    ? (await import("./camberqaBridge")).startCamberQABridge()
+    ? (await import("./amberqaBridge")).startAmberQABridge()
     : undefined;
 
   const target = document.getElementById("app");
@@ -412,8 +412,8 @@ export async function start({ onShellInteractive, onInitialScreenSettled }: Star
         terminalPanel: true,
         openWorkspace: false,
         addFolderToWorkspace: false,
-        // CamberQA bridge flows that click through a confirmation disable
-        // this per-flow (withDomConfirmationDialogs in camberqaBridge.ts) —
+        // AmberQA bridge flows that click through a confirmation disable
+        // this per-flow (withDomConfirmationDialogs in amberqaBridge.ts) —
         // native dialogs are invisible to the bridge.
         nativeConfirmDialog: true,
       },

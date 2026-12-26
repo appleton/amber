@@ -10,7 +10,7 @@ on:
     paths:
       - "pkg/**"
       - "cmd/**"
-      - "ui/packages/camberqa/scripts/owned-parity/cases/**"
+      - "ui/packages/amberqa/scripts/owned-parity/cases/**"
       - ".golangci.yml"
       - "scripts/build-helper.sh"
       - "scripts/build-linux-helper-runtime.sh"
@@ -333,7 +333,7 @@ jobs:
         env:
           CAMBER_FIXTURE_HELPER_TEST: "1"
         run: |
-          node --test ui/packages/camberqa/scripts/owned-parity/cases/suite.test.mjs
+          node --test ui/packages/amberqa/scripts/owned-parity/cases/suite.test.mjs
           export CAMBER_HELPER_BIN="$RUNNER_TEMP/amber-helper"
           scripts/build-helper.sh "$CAMBER_HELPER_BIN" 0.0.0
           otool -l "$CAMBER_HELPER_BIN" | grep -E 'minos 14\.4(\.0)?$'

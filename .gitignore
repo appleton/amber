@@ -99,4 +99,5 @@ license-check-output/
 coverage.out
 /.codex
 
+.amber/settings.local.yaml
 .camber/settings.local.yaml

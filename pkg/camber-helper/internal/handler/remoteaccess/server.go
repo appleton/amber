@@ -819,7 +819,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	if homeDirectory, err := os.UserHomeDir(); err == nil && homeDirectory != "" {
 		body["homeDirectory"] = homeDirectory
 	}
-	// CamberQA worktree development only: advertise this helper's worktree
+	// AmberQA worktree development only: advertise this helper's worktree
 	// identity and the other live slots so the mobile app can offer jumping
 	// to another worktree's mobile surface.
 	if !s.opts.Daemon {
@@ -1193,7 +1193,7 @@ func (h *connHandler) namespaceCancelParams(raw json.RawMessage) (json.RawMessag
 // worktree instances each get their own port so several desktops can enable
 // remote access at once: CAMBER_REMOTE_PORT wins, else the port derives
 // from CAMBER_WORKTREE_SLOT the same way portsForSlot does in
-// ui/packages/camberqa/src/worktree/shared.ts (base + slot*10). Packaged
+// ui/packages/amberqa/src/worktree/shared.ts (base + slot*10). Packaged
 // builds have neither variable and keep DefaultPort.
 func defaultPort() int {
 	if v := os.Getenv("CAMBER_REMOTE_PORT"); v != "" {

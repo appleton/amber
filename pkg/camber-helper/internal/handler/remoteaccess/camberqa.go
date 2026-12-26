@@ -9,16 +9,16 @@ import (
 	"syscall"
 )
 
-// CamberQA worktree development support: when this helper is spawned by a
-// `camberqa worktree up` instance, /api/me advertises which worktree slot
+// AmberQA worktree development support: when this helper is spawned by a
+// `amberqa desktop up` instance, /api/me advertises which worktree slot
 // serves this app and which other slots are live, so the mobile app can offer
 // jumping straight to another worktree's mobile surface. Constants mirror
-// ui/packages/camberqa/src/worktree/shared.ts (portsForSlot, SLOT_COLORS)
+// ui/packages/amberqa/src/worktree/shared.ts (portsForSlot, SLOT_COLORS)
 // and slot.ts (SLOT_DIR, lock file shape).
 
 const camberqaSlotDir = "/tmp/camber-worktree-slots"
 
-// camberqaSlotColors mirrors SLOT_COLORS in camberqa's worktree/shared.ts.
+// camberqaSlotColors mirrors SLOT_COLORS in amberqa's worktree/shared.ts.
 var camberqaSlotColors = []string{
 	"#2563eb",
 	"#16a34a",
@@ -65,8 +65,8 @@ func camberqaSlotColor(slot int) string {
 	return camberqaSlotColors[(slot-1)%len(camberqaSlotColors)]
 }
 
-// detectCamberQAInstance reports this helper's camberqa worktree identity,
-// or nil when the helper was not launched by `camberqa worktree up` (the
+// detectCamberQAInstance reports this helper's AmberQA worktree identity,
+// or nil when the helper was not launched by `amberqa desktop up` (the
 // CAMBER_WORKTREE_ID env is the launch marker; production helpers never
 // have it).
 func detectCamberQAInstance() *camberqaInstance {

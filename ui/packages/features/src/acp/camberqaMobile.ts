@@ -1,5 +1,5 @@
-// CamberQA worktree development support for the mobile remote app. When the
-// serving helper was launched by `camberqa worktree up`, /api/me reports the
+// AmberQA worktree development support for the mobile remote app. When the
+// serving helper was launched by `amberqa desktop up`, /api/me reports the
 // helper's worktree identity and the other live worktree slots on the same
 // machine (see pkg/camber-helper/internal/handler/remoteaccess/camberqa.go).
 // The mobile shell shows the worktree name (with its slot colour) in place of
@@ -28,7 +28,7 @@ export interface MobileCamberQAInstance {
 
 export interface MobileCamberQASlot {
   readonly slot: number;
-  /** Worktree id (matches ACPNavProject.name for camberqa worktrees). */
+  /** Worktree id (matches ACPNavProject.name for AmberQA worktrees). */
   readonly id: string;
   /** The slot's remote-access port — swap it into the current origin to
    * reach that worktree's mobile app. */
@@ -37,7 +37,7 @@ export interface MobileCamberQASlot {
 
 /**
  * The live slot serving the given worktree project, or null when the project
- * is not a camberqa worktree with a running mobile surface — or when it is
+ * is not an AmberQA worktree with a running mobile surface — or when it is
  * the slot already serving this app (jumping to yourself is noise).
  */
 export function camberqaSlotForWorktree(
@@ -55,7 +55,7 @@ export function camberqaSlotForWorktree(
  * the slot's remote-access port, path reset to "/" (deep routes are
  * per-instance state and would not resolve on the target). The phone reaches
  * every slot's helper the same way (Tailscale hostname, same TLS story), only
- * the port differs (portsForSlot in ui/packages/camberqa/src/worktree/shared.ts).
+ * the port differs (portsForSlot in ui/packages/amberqa/src/worktree/shared.ts).
  * IPv6 literals are fine: Location.hostname keeps the brackets ("[::1]") per
  * the WHATWG URL standard.
  */
