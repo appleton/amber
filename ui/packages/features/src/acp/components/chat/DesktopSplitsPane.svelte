@@ -85,6 +85,7 @@
   import {
     type ClosedDesktopTab,
     desktopWorkspaceLayoutKey,
+    isDesktopChatLayoutKey,
     isWorkspaceDraft,
     type DesktopSplitsCache,
     type DesktopSplitsEntry,
@@ -774,8 +775,7 @@
         continue;
       if (!row || acp.getSessionByConversationId(row.id)) continue;
       untrack(() => {
-        const isChat =
-          current.cacheKey === desktopWorkspaceLayoutKey(hostId, ACP_CHAT_WORKSPACE_PATH);
+        const isChat = isDesktopChatLayoutKey(current.cacheKey);
         if (row.sessionId) {
           void acp
             .loadSessionRecord(
@@ -807,7 +807,7 @@
             $appState.homeDirectory || $appState.defaultCwd,
           )
         : (row?.workspacePath ?? (session?.isChat ? ACP_CHAT_WORKSPACE_PATH : session?.pendingCwd));
-    if (path) return desktopWorkspaceLayoutKey(hostId, path) === key;
+    if (path) return desktopWorkspaceLayoutKey(hostId, path, id) === key;
     return !!row || !!session || conversations.refreshState?.status === "loading";
   }
 
@@ -1000,10 +1000,15 @@
     };
   });
 
+  // On a switch the props already describe the incoming layout when we save
+  // the outgoing one. Keep the panel state that was rendered with its tabs.
+  function currentPanelState() {
+    return { rightSidebarVisible, bottomPanelVisible, activeSurface };
+  }
+  let renderedPanelState = untrack(currentPanelState);
   $effect(() => {
-    rightSidebarVisible;
-    bottomPanelVisible;
-    activeSurface;
+    if (entry?.cacheKey !== layoutKey) return;
+    renderedPanelState = currentPanelState();
     schedulePersistDesktopLayout();
   });
 
@@ -1910,9 +1915,7 @@
     const saved = readStoredDesktopLayout(key);
     const layout =
       saved ??
-      (shouldApplyStoredDefaultDesktopLayout(
-        key === desktopWorkspaceLayoutKey(hostId, ACP_CHAT_WORKSPACE_PATH),
-      )
+      (shouldApplyStoredDefaultDesktopLayout(isDesktopChatLayoutKey(key))
         ? readStoredDefaultDesktopLayout()
         : undefined);
     if (!layout) return undefined;
@@ -4162,9 +4165,7 @@
     { shapeOnly = false }: { shapeOnly?: boolean } = {},
   ): PersistedDesktopLayout | undefined {
     return captureDesktopSplitsLayout(targetEntry, {
-      rightSidebarVisible,
-      bottomPanelVisible,
-      activeSurface,
+      ...(targetEntry.cacheKey === layoutKey ? currentPanelState() : renderedPanelState),
       // The default layout is a template reused across worktrees; persisting a
       // terminal's worktree/cwd there would leak one conversation's paths into
       // every other. Conversation layouts keep their own paths.

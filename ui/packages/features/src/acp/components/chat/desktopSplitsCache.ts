@@ -4,12 +4,25 @@ import type {
   AssistantTerminalCommandMode,
   AssistantTerminalPlacement,
 } from "../../features/AssistantTerminalRepository.svelte";
+import { ACP_CHAT_WORKSPACE_PATH } from "../../workspaceScope";
 import type { DesktopFileEditSession } from "./desktopFileViewerPanel";
 
 export const DESKTOP_SPLITS_CACHE_LIMIT = 10;
+const CHAT_LAYOUT_PREFIX = "chat:";
 
-export function desktopWorkspaceLayoutKey(hostId: string, path: string): string {
+export function desktopWorkspaceLayoutKey(
+  hostId: string,
+  path: string,
+  conversationId: string | null,
+): string {
+  // CHAT groups standalone conversations in the sidebar. Each owns its own layout.
+  if (path === ACP_CHAT_WORKSPACE_PATH)
+    return CHAT_LAYOUT_PREFIX + JSON.stringify([hostId, conversationId]);
   return "workspace:" + JSON.stringify([hostId, path]);
+}
+
+export function isDesktopChatLayoutKey(key: string): boolean {
+  return key.startsWith(CHAT_LAYOUT_PREFIX);
 }
 
 // A restored tab may only have a navigation row. A live prompt can already

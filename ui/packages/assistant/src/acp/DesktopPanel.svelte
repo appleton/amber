@@ -335,7 +335,7 @@
 
   async function selectWorkspace(hostId: string, path: string, ids: string[]) {
     if (workspaceCreation) workspaceCreation.dismissed = true;
-    const key = desktopWorkspaceLayoutKey(hostId, path);
+    const key = desktopWorkspaceLayoutKey(hostId, path, ids[0] ?? null);
     const local = hostId === "local";
     const view = local ? desktop : views.get(hostId);
     if (
@@ -617,7 +617,11 @@
       desktop.view === "chat" &&
       activeSplitNavigation?.layoutKey ===
         (remoteSelection
-          ? desktopWorkspaceLayoutKey(remoteSelection.hostId, remoteSelection.workspacePath)
+          ? desktopWorkspaceLayoutKey(
+              remoteSelection.hostId,
+              remoteSelection.workspacePath,
+              remoteSelection.conversationId,
+            )
           : desktop.visibleWorkspace.workspaceLayoutKey)
         ? activeSplitNavigation
         : undefined;
