@@ -293,13 +293,20 @@ describe("ACP Prompt submission", () => {
   });
 
   it("previews the submitted project prompt even before the draft debounce fires", async () => {
+    // The session serializes sends on a promise, so the editor clears before isSending changes.
+    mocks.chatSession.send.mockImplementationOnce(async () => {
+      await Promise.resolve();
+      mocks.chatSession.pendingConversationId = null;
+      return "session-1";
+    });
     render(Prompt, { props: { draftKey: "quick-submit" } });
     await fireEvent.input(screen.getByTestId("prompt-input"), {
       target: { value: "Pasted prompt" },
     });
     await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 
-    expect(mocks.conversations.setDraftTitle).toHaveBeenCalledWith(
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.conversations.setDraftTitle).toHaveBeenCalledExactlyOnceWith(
       "conversation-1",
       "Pasted prompt",
     );

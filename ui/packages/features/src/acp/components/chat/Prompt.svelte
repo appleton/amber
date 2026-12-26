@@ -198,6 +198,7 @@
   const MAX_CONFIG_HIDDEN = 1;
   const CLUSTER_MIN_GAP = 12;
   const DRAFT_SIDEBAR_PREVIEW_DEBOUNCE_MS = 1000;
+  let submittedDraftId: string | null = null;
   let draftSidebarPreviewTimer: ReturnType<typeof setTimeout> | undefined;
   let pendingDraftSidebarPreview:
     | {
@@ -260,14 +261,14 @@
     const content = promptContent(value);
     if (!value.trim()) value = mediaSummary;
     clearDraftSidebarPreview();
-    const conversationId = chatSession.pendingConversationId ?? chatSession.conversationId;
+    submittedDraftId = chatSession.pendingConversationId;
+    const conversationId = submittedDraftId ?? chatSession.conversationId;
     if (conversationId) {
       // Projects preview the first prompt, Chats the latest. A quick paste-and-send
       // can beat the debounced preview, so use the final text on submission.
-      if (chatSession.pendingConversationId || chatSession.isChat) {
+      if (submittedDraftId || chatSession.isChat) {
         conversations.setDraftTitle(conversationId, value);
       }
-      // The editor clears after submit starts, when isSending suppresses draft updates.
       conversations.setDraftPromptPresence(conversationId, false);
     }
     contextRepo.reset();
@@ -697,15 +698,15 @@
       // it can be left and returned to (no send required).
       chatSession.ensureDraftPersisted();
     }
-    // Mirror the composed text as the draft's sidebar title (front-end only),
-    // reverting to "New conversation" when the draft is emptied. Skip while a
-    // send is in flight so a just-sent conversation isn't reset before the agent
-    // retitles it.
+    // The editor clears synchronously, before the queued send sets isSending.
+    // Only a user edit should schedule a new preview for the submitted draft.
     const draftConversationId = chatSession.pendingConversationId;
-    if (draftConversationId && !chatSession.isSending) {
-      scheduleDraftSidebarPreview(draftConversationId, value, { updateTitle: true });
-    } else if (chatSession.conversationId && !chatSession.isSending) {
-      scheduleDraftSidebarPreview(chatSession.conversationId, value, { updateTitle: false });
+    const submitClear =
+      !value && submittedDraftId !== null && submittedDraftId === draftConversationId;
+    submittedDraftId = null;
+    const conversationId = draftConversationId ?? chatSession.conversationId;
+    if (conversationId && !submitClear && !chatSession.isSending) {
+      scheduleDraftSidebarPreview(conversationId, value, { updateTitle: !!draftConversationId });
     }
     if (!draftKey) return;
     if (value) {
