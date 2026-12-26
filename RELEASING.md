@@ -76,7 +76,7 @@ For development, `CAMBER_DESKTOP_LOCAL_HELPER=1` builds the helper locally;
 
 Publish the protocol-v2 helper with its matched embedded mobile UI first.
 The desktop workflow packages the app and CLI against the selected helper. Run the
-[headless release smoke](ui/packages/camberqa/README.md#headless-conversation-checks)
+[headless release smoke](ui/packages/amberqa/README.md#headless-conversation-checks)
 against the bundled helper. Verify desktop and paired mobile with the matched
 runtime and rehearse upgrade on a copy of a populated navigation database.
 See [Desktop upgrade and cleanup](docs/thick-helper/README.md#desktop-upgrade-and-cleanup)

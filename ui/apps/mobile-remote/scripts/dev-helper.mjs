@@ -14,7 +14,7 @@
 //                                    remote port + 1 so a test helper never
 //                                    squats the port the worktree's desktop
 //                                    instance uses (CAMBER_REMOTE_PORT is
-//                                    exported by `camberqa worktree env` and
+//                                    exported by `amberqa desktop env` and
 //                                    points at the desktop's server, so it is
 //                                    deliberately NOT used here).
 //   CAMBER_REMOTE_STATIC           path to built mobile UI (default ../dist if built)

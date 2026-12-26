@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import base, { mergeConfigs } from "@camber/vite-config";
 import { defineConfig, type Plugin } from "vite";
 
-// Mirror camberqa's portsForSlot (ui/packages/camberqa/src/worktree/shared.ts)
+// Mirror amberqa's portsForSlot (ui/packages/amberqa/src/worktree/shared.ts)
 // so each worktree's dev server and helper get distinct ports.
 const slot = Number(process.env.CAMBER_WORKTREE_SLOT ?? "0") || 0;
 const devPort = 5179 + slot * 10;

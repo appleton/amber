@@ -28,8 +28,10 @@ while the repository is still named `camber`, set
   preferences. OAuth clients with a registered `camber://oauth/callback` and
   existing `camber://` context resources keep those addresses.
 - The Go module path `github.com/appleton/camber`, private package scope
-  `@camber`, `pkg/camber-helper`, `camberqa`, and `CAMBER_*` environment variables
-  are stable developer and runtime interfaces.
+  `@camber`, `pkg/camber-helper`, and `CAMBER_*` environment variables remain stable.
+- The QA tool and skill are now `amberqa`. [Rerun the installer](coding-with-agents.md#install-amberqa)
+  to update existing links. AmberQA keeps the `CAMBERQA_*` environment variables,
+  bridge messages, and state paths so it can still reach running sessions.
 - Original Poolside copyright notices, LICENSE, NOTICE, and origin attribution.
 - The upstream `poolside` ACP registry entry, `pool` executable, upstream model
   IDs (`poolside/Laguna-*`), download URLs, provider account descriptions, and the `POOLSIDE_STANDALONE_*` /
@@ -139,9 +141,10 @@ encode the legacy alias so older desktops can still use them after downgrade.
 The agent-menu option ID is `__amber-agent-server__`; colorized Markdown badges
 use `amber-colorized` and still accept the legacy CSS class.
 
-Workspace skills also load from `.amber/skills`, with precedence over
-`.poolside/skills` and `.camber/skills`. Source-controlled project directories
-are not renamed. User config skills move with the config root, while shared
+This repository keeps its workspace skills in `.amber/skills`. Amber also reads
+`.poolside/skills` and `.camber/skills` for compatibility. Skills in `.amber/skills`
+take precedence when names overlap. The app leaves source-controlled project
+directories in place. User config skills move with the config root, while shared
 `~/.agents/skills` keeps its existing location.
 
 ## Publishing

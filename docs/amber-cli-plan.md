@@ -75,7 +75,7 @@ unsupported grants disabled until runtime tests pass.
 
 **Product contract**
 
-- Work with the installed release app, without a source checkout, Node.js, a development server, or Camberqa.
+- Work with the installed release app, without a source checkout, Node.js, a development server, or AmberQA.
 - Control the actual desktop instance, including its visible navigation and layout. Explicitly distinguish changing application data from showing it in a window.
 - Support every desktop workflow: chat, projects, worktrees, files, Git, terminals, layouts, settings, agents, models, connectors, permissions, and app lifecycle.
 - Give agents stable IDs, structured output, command discovery, observable completion, and recoverable failures.
@@ -89,7 +89,7 @@ Start with the supported macOS desktop distribution. Keep transport boundaries p
 
 | Source | Reuse and limitation |
 | --- | --- |
-| [`camberqaBridge.ts`](../ui/apps/desktop-assistant/src/camberqaBridge.ts) | Existing automation coverage and workflow examples. Many operations depend on DOM selectors, displayed labels, and polling; the bridge requires launch configuration. |
+| [`amberqaBridge.ts`](../ui/apps/desktop-assistant/src/amberqaBridge.ts) | Existing automation coverage and workflow examples. Many operations depend on DOM selectors, displayed labels, and polling; the bridge requires launch configuration. |
 | [`DesktopRuntime.svelte.ts`](../ui/packages/assistant/src/acp/runtime/DesktopRuntime.svelte.ts) | Live navigation, project and conversation workflows, sidebar and panel behavior. Extract reusable actions where handlers currently assume interactive UI. |
 | [`commands.ts`](../ui/packages/features/src/keybindings/commands.ts) | Stable shortcut IDs and descriptive metadata. It explicitly leaves behavior to component registration, so it is a starting inventory rather than a complete application API. |
 | [`rpc/host.ts`](../ui/apps/desktop-assistant/src/rpc/host.ts) | Desktop settings, terminals, file operations, native dialogs, helper calls, and host/webview integration. |
@@ -97,7 +97,7 @@ Start with the supported macOS desktop distribution. Keep transport boundaries p
 | [`methods/`](../pkg/camber-helper/methods) | Existing schemas and operations for conversations, approvals, Git, agents, models, voice, MCP, and remote access. |
 | [`remote-client`](../ui/packages/remote-client/README.md) | Precedent for shared helper operations, notification routing, and session resynchronization. A helper connection alone cannot express all desktop window state. |
 
-Camberqa remains the UI testing and development tool. Reuse its test scenarios and useful inspection utilities. Product operations should call shared application actions; generic clicking is not the completion criterion for semantic CLI coverage.
+AmberQA remains the UI testing and development tool. Reuse its test scenarios and useful inspection utilities. Product operations should call shared application actions; generic clicking is not the completion criterion for semantic CLI coverage.
 
 **Rex pattern to adopt**
 
@@ -645,14 +645,14 @@ Phases 2–3 produce an early useful CLI. The full request is complete only afte
 | `ui/apps/desktop-assistant/src-tauri/src/control/` | Local endpoint, instance identity, native command routing, webview bridge |
 | `ui/apps/desktop-assistant/src/control/` | Live desktop adapter and command registration |
 | Existing assistant/features/runtime modules | Extracted domain actions called by UI and CLI |
-| `.camber/skills/amber/SKILL.md` | Canonical tiny skill stub, shipped after bootstrap is functional |
+| `.amber/skills/amber/SKILL.md` | Canonical tiny skill stub, shipped after bootstrap is functional |
 
 Confirm package boundaries during the vertical slice. Avoid introducing a second application state store in the CLI or control package.
 
 **Verification and acceptance**
 
 - For every parity row, test the semantic result and its observable desktop state. Tests should compare behavior through the shared action, UI, and CLI where relevant.
-- Use Camberqa for real desktop verification and before/after screenshots when UI integration changes. Include native menu, picker replacement, and hidden/background conversation cases.
+- Use AmberQA for real desktop verification and before/after screenshots when UI integration changes. Include native menu, picker replacement, and hidden/background conversation cases.
 - Exercise multiple release/dev instances, multiple windows, stale inherited context, focus changes, duplicate requests, lost responses, helper restart, webview reload, app upgrade, and event replay gaps.
 - Verify streaming and repeated polling reconstruct the same ordered response and final state, including text revisions, tools, artifacts, Unicode, pending interactions, and failure/cancellation. Include turns started in the UI, queued turns, concurrent background chats, and a response that finishes before the reader attaches.
 - Test immediate empty polls, normal long-poll expiry, request deadline failure, pagination at a terminal boundary, poll-to-stream cursor handoff, slow readers, reconnects, expired cursors, and snapshot-to-live races. Assert that stream EOF never masquerades as successful turn completion.

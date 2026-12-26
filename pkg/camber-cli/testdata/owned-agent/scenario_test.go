@@ -58,7 +58,7 @@ func TestFixtureHelperScenarios(t *testing.T) {
 	}
 	// The JS driver shares the JSON cases with the fixture executable and runs
 	// the real stdio helper. Failure output includes the fixture evidence path.
-	runner := filepath.Join("..", "..", "..", "..", "ui", "packages", "camberqa",
+	runner := filepath.Join("..", "..", "..", "..", "ui", "packages", "amberqa",
 		"scripts", "owned-parity", "cases", "headless.mjs")
 	out, err := exec.CommandContext(t.Context(), "node", runner).CombinedOutput()
 	t.Log(string(out))

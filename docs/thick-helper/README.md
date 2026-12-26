@@ -126,5 +126,5 @@ go test -tags=fts5,integration -count=1 ./pkg/camber-helper/internal/handler/...
 CAMBER_FIXTURE_HELPER_TEST=1 go test -tags=fts5 -count=1 -v ./pkg/camber-helper/internal/handler/ownedwriter ./pkg/camber-cli/testdata/owned-agent
 ```
 
-The [CamberQA README](../../ui/packages/camberqa/README.md#headless-conversation-checks)
+The [AmberQA README](../../ui/packages/amberqa/README.md#headless-conversation-checks)
 lists the fixture runner and release smoke for targeted checks.

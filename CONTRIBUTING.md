@@ -15,7 +15,7 @@ conversations must be resolved.
 - **[`docs/getting-started.md`](./docs/getting-started.md)**: Choose or
   configure an agent and start using the assistant.
 - **[`docs/coding-with-agents.md`](./docs/coding-with-agents.md)**: Work on
-  Amber with coding agents, including camberqa, parallel
+  Amber with coding agents, including amberqa, parallel
   worktrees, snapshots, and screenshots.
 
 Before opening a large PR, read the relevant scoped

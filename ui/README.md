@@ -19,7 +19,7 @@ shared chat shell.
 | `@camber/components` | Pure UI components, no state                            |
 | `@camber/helperapi`  | Generated bindings for the local helper                 |
 | `@camber/rpc`        | Host ↔ webview RPC contracts                           |
-| `@camber/camberqa`  | Playwright-driven UI automation                         |
+| `@camber/amberqa`  | Playwright-driven UI automation                         |
 
 ## Setup
 
@@ -45,7 +45,7 @@ While iterating, scope commands to one package:
 pnpm -F @camber/desktop-assistant test:unit
 pnpm -F @camber/assistant test:unit
 pnpm -F @camber/desktop-assistant dev
-pnpm -F @camber/camberqa start
+pnpm -F @camber/amberqa start
 ```
 
 ## Generated code
