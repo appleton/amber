@@ -139,9 +139,10 @@ encode the legacy alias so older desktops can still use them after downgrade.
 The agent-menu option ID is `__amber-agent-server__`; colorized Markdown badges
 use `amber-colorized` and still accept the legacy CSS class.
 
-Workspace skills also load from `.amber/skills`, with precedence over
-`.poolside/skills` and `.camber/skills`. Source-controlled project directories
-are not renamed. User config skills move with the config root, while shared
+This repository keeps its workspace skills in `.amber/skills`. Amber also reads
+`.poolside/skills` and `.camber/skills` for compatibility. Skills in `.amber/skills`
+take precedence when names overlap. The app leaves source-controlled project
+directories in place. User config skills move with the config root, while shared
 `~/.agents/skills` keeps its existing location.
 
 ## Publishing

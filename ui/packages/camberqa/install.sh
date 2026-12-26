@@ -4,7 +4,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../../" && pwd)"
-SKILL_SRC="$REPO_ROOT/.camber/skills/camberqa"
+SKILL_SRC="$REPO_ROOT/.amber/skills/camberqa"
 CLI_BIN="$SCRIPT_DIR/camberqa.sh"
 
 if [ ! -f "$SKILL_SRC/SKILL.md" ]; then

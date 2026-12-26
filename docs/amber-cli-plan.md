@@ -645,7 +645,7 @@ Phases 2–3 produce an early useful CLI. The full request is complete only afte
 | `ui/apps/desktop-assistant/src-tauri/src/control/` | Local endpoint, instance identity, native command routing, webview bridge |
 | `ui/apps/desktop-assistant/src/control/` | Live desktop adapter and command registration |
 | Existing assistant/features/runtime modules | Extracted domain actions called by UI and CLI |
-| `.camber/skills/amber/SKILL.md` | Canonical tiny skill stub, shipped after bootstrap is functional |
+| `.amber/skills/amber/SKILL.md` | Canonical tiny skill stub, shipped after bootstrap is functional |
 
 Confirm package boundaries during the vertical slice. Avoid introducing a second application state store in the CLI or control package.
 

@@ -73,7 +73,7 @@ Use TCP mode with the bundled `lsp-send.sh` relay script. The script holds a per
 
 1. Start the helper in TCP mode with `shell` (mode: background).
 2. Start the relay script with `shell` (interactive: true, mode: background):
-   `bash .camber/skills/camber-helper/scripts/lsp-send.sh 127.0.0.1 <port>`
+   `bash .amber/skills/camber-helper/scripts/lsp-send.sh 127.0.0.1 <port>`
 3. Send the `initialize` request via `shell_send` — just the raw JSON body, terminated by `\n`.
 4. Read the response with `shell_tail`.
 5. Send the `initialized` notification via `shell_send` (no `id` field).
@@ -86,7 +86,7 @@ Example — start the helper and relay:
 CGO_ENABLED=1 go run -tags=fts5 ./cmd/amber-helper/... --stdin=false --port 9999
 
 # Terminal 2 (interactive background): start the relay
-bash .camber/skills/camber-helper/scripts/lsp-send.sh 127.0.0.1 9999
+bash .amber/skills/camber-helper/scripts/lsp-send.sh 127.0.0.1 9999
 ```
 
 Send `initialize` via `shell_send` (just the JSON, the relay adds framing):

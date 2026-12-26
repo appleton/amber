@@ -37,6 +37,9 @@ From your local clone:
 ui/packages/camberqa/install.sh
 ```
 
+If you installed camberqa before the move to `.amber/skills`, rerun the
+installer to refresh your skill symlinks.
+
 That script:
 
 - Symlinks the `camberqa` CLI into `~/.local/bin/`.
@@ -127,7 +130,19 @@ camberqa sendMessage "trigger the bug" -- waitForMessageCount 1 30000
 camberqa screenshot --webview -o /tmp/after.png
 ```
 
-Both PNGs become evidence in the PR description.
+Upload both PNGs directly to the PR description. Use `--attach` once per file
+when creating the PR, or edit the existing PR from its branch.
+
+```sh
+# New PR
+gh pr create --attach /tmp/before.png --attach /tmp/after.png
+
+# Existing PR
+gh pr edit --attach /tmp/before.png --attach /tmp/after.png
+```
+
+Never commit QA screenshots or push `evidence/*` branches. If the upload
+fails, keep the screenshots local and report the failure.
 
 ## Driving the chat
 
@@ -237,6 +252,6 @@ camberqa manage restart camberqa-s<slot>
 
 ## Pointers
 
-- CamberQA skill spec: [`.camber/skills/camberqa/SKILL.md`](../.camber/skills/camberqa/SKILL.md)
+- CamberQA skill spec: [`.amber/skills/camberqa/SKILL.md`](../.amber/skills/camberqa/SKILL.md)
 - CamberQA package: [`ui/packages/camberqa/`](../ui/packages/camberqa/)
 - The bigger picture for coding agents: [`AGENTS.md`](../AGENTS.md)

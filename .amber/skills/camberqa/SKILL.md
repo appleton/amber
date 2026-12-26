@@ -28,6 +28,7 @@ autonomous agents to recover crashed services without user intervention.
   1. Reproduce in camberqa and take a **before** screenshot.
   2. Apply the fix.
   3. Reproduce again and take an **after** screenshot.
+  4. When opening or updating a PR, attach both screenshots with `gh pr create --attach` or `gh pr edit --attach`. Never commit QA screenshots or push evidence branches.
 - Prefer `camberqa component @ref` over source grep when tracing UI ownership. It shows the Svelte component chain and file paths for an element selected from `snapshot`.
 
 ## Commonly Managed Services
