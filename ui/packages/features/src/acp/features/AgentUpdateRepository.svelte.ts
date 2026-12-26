@@ -157,10 +157,23 @@ export class ACPAgentUpdateRepository {
           o === offer ? { ...offer, action: "restart" } : o,
         );
       }
-      if (this.nativeBlocked(offer)) return;
       this.stage = "restarting";
-      await this.options.sessionRepo.agents.restart(id);
-      await this.options.sessionRepo.agents.refreshCachedConfig(id, "/", { fresh: true });
+      // A merged preview profile shares a CLI and settings, but the helper
+      // still owns a separate process under each conversation's original ID.
+      const { agents } = this.options.sessionRepo;
+      const belongsToProfile = (processId: string) =>
+        agentConfigKey(processId, get(this.appState).userSettings.acpAgentServers) === id;
+      const restarted: string[] = [];
+      for (const processId of new Set([id, provider.id])) {
+        if (!belongsToProfile(processId)) continue;
+        if (this.nativeBlocked(offer)) return;
+        await agents.restart(processId);
+        restarted.push(processId);
+      }
+      for (const processId of restarted) {
+        if (belongsToProfile(processId))
+          await agents.refreshCachedConfig(processId, "/", { fresh: true });
+      }
       this.nativeOffers = this.nativeOffers.filter((o) => o.agentServer !== id);
     } finally {
       this.busyAgentServer = null;
