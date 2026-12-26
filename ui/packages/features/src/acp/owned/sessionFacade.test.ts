@@ -1133,22 +1133,92 @@ describe("owned repository and pane", () => {
     f.repo.dispose();
   });
 
-  it("checks the previous directory when the first save response was lost", async () => {
+  it.each([false, true])(
+    "keeps explicit selections when moving a draft (saved %s)",
+    async (saved) => {
+      const f = fixture();
+      vi.spyOn(f.repo.agents, "cachedConfigFor").mockReturnValue({
+        agentServer: "codex-acp",
+        modes: null,
+        availableCommands: [],
+        promptCapabilities: null,
+        agentInfo: null,
+        cachedAt: "",
+        configOptions: [
+          {
+            id: "mode",
+            name: "Mode",
+            type: "select",
+            category: "mode",
+            currentValue: "workspace-write",
+            options: [
+              { value: "workspace-write", name: "Workspace access" },
+              { value: "read-only", name: "Read-only" },
+            ],
+          },
+        ],
+      });
+      const s = f.repo.createSession("/chat", "codex-acp", "a", { isChat: true });
+      if (saved) await s.open();
+      await f.scope.setConfigOption("mode", "read-only");
+      f.scope.selectPendingProject("/repo");
+      if (!saved) expect(f.methods.open).not.toHaveBeenCalled();
+      const moved = f.repo.getSessionByConversationId("a")!;
+      await moved.open();
+      expect(moved.configOptions[0]).toMatchObject({ currentValue: "read-only" });
+      f.methods.sendBlocks.mockImplementationOnce(async (p) => {
+        f.append("turnStarted", { turnId: "turn" });
+        const seq = f.message(p.commandId, p.text);
+        f.append("turnEnded", { turnId: "turn", status: "completed" });
+        return { seq, commandId: p.commandId };
+      });
+      await f.scope.send("test", undefined);
+      expect(f.methods.sendBlocks.mock.calls[0]![0]).toMatchObject({
+        cwd: "/repo",
+        draftConfig: { selections: { mode: "read-only" } },
+      });
+      f.repo.dispose();
+    },
+  );
+
+  it("keeps a modes-only agent's draft selection across moves", async () => {
     const f = fixture();
-    f.methods.open
-      .mockRejectedValueOnce(new Error("lost response"))
-      .mockRejectedValueOnce({ code: -32040, data: { reason: "ID_CONFLICT" } });
-    f.repo.createSession("/first", "codex", "a").persistPendingConversation();
-    f.scope.selectPendingProject("/second");
-    await f.repo.getSessionByConversationId("a")!.open();
-    expect(f.methods.open.mock.calls[1]?.[0]).not.toHaveProperty("expectedDraftCwd");
-    expect(f.methods.open.mock.lastCall?.[0]).toMatchObject({
-      conversationId: "a",
-      expectedDraftCwd: "/first",
-      cwd: "/second",
+    const s = f.repo.createSession("/chat", "local", "a", { isChat: true });
+    await s.setMode("plan");
+    f.scope.selectPendingProject("/repo");
+    f.scope.selectPendingProject("/other");
+    f.methods.sendBlocks.mockImplementationOnce(async (p) => {
+      f.append("turnStarted", { turnId: "turn" });
+      const seq = f.message(p.commandId, p.text);
+      f.append("turnEnded", { turnId: "turn", status: "completed" });
+      return { seq, commandId: p.commandId };
     });
+    await f.scope.send("test", undefined);
+    expect(f.methods.sendBlocks.mock.calls[0]![0].draftConfig?.modeId).toBe("plan");
     f.repo.dispose();
   });
+
+  it.each([false, true])(
+    "checks the previous directory after a lost first save response (already settled %s)",
+    async (settled) => {
+      const f = fixture();
+      f.methods.open
+        .mockRejectedValueOnce(new Error("lost response"))
+        .mockRejectedValueOnce({ code: -32040, data: { reason: "ID_CONFLICT" } });
+      const draft = f.repo.createSession("/first", "codex", "a");
+      draft.persistPendingConversation();
+      if (settled) await expect(draft.open()).rejects.toThrow("lost response");
+      f.scope.selectPendingProject("/second");
+      await f.repo.getSessionByConversationId("a")!.open();
+      expect(f.methods.open.mock.calls[1]?.[0]).not.toHaveProperty("expectedDraftCwd");
+      expect(f.methods.open.mock.lastCall?.[0]).toMatchObject({
+        conversationId: "a",
+        expectedDraftCwd: "/first",
+        cwd: "/second",
+      });
+      f.repo.dispose();
+    },
+  );
 
   it("does not move a saved draft when restoring a stale sidebar row", async () => {
     const f = fixture();

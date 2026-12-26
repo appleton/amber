@@ -139,9 +139,8 @@ export class OwnedSessionRepository implements PublicSessionRepository {
       this.recency.set(id, ++this.sequence);
       return old;
     }
-    const switchAgent = old?.persistenceStarted && old.agentServer !== agent;
-    const switchDirectory = move && old.persistenceStarted;
-    const previousOpen = switchAgent || switchDirectory ? old.open() : null;
+    const switchAgent = old && old.agentServer !== agent;
+    const previousOpen = switchAgent || move ? old.draftSaveResult() : undefined;
     const s = new OwnedChatSession(
       this.services,
       {
@@ -149,19 +148,15 @@ export class OwnedSessionRepository implements PublicSessionRepository {
         intent: "draft",
         agentServer: agent,
         cwd: cwd || "/",
-        ...(switchAgent ? { expectedDraftAgentServer: old.agentServer } : {}),
-        ...(switchDirectory ? { expectedDraftCwd: old.cwd } : {}),
+        ...(previousOpen && switchAgent ? { expectedDraftAgentServer: old.agentServer } : {}),
+        ...(previousOpen && move ? { expectedDraftCwd: old.cwd } : {}),
       },
       options.isChat ?? old?.isChat,
     );
+    if (move && !switchAgent) s.copyDraftSelectionsFrom(old);
     this.register(s);
     if (previousOpen) {
-      s.predecessor = previousOpen
-        .then(
-          () => true,
-          () => false,
-        )
-        .finally(() => old?.close());
+      s.predecessor = previousOpen.finally(() => old?.close());
       s.persistPendingConversation();
     } else {
       old?.close();

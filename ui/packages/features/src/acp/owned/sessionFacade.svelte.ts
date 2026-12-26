@@ -508,6 +508,21 @@ export class OwnedChatSession implements PublicSession {
   get persistenceStarted() {
     return this.persisted || !!this.openTask;
   }
+  // A failed save may already have committed. Preserve that distinction
+  // from a draft that has never been sent to the helper.
+  draftSaveResult(): Promise<boolean> | undefined {
+    if (this.openTask)
+      return this.openTask.then(
+        () => true,
+        () => false,
+      );
+    if (this.persisted) return Promise.resolve(true);
+    if (this.openError || this.retryingOpen) return Promise.resolve(false);
+  }
+  copyDraftSelectionsFrom(previous: OwnedChatSession) {
+    for (const [key, value] of previous.selected) this.selected.set(key, value);
+    this.selectedMode = previous.selectedMode;
+  }
   persistPendingConversation() {
     if (this.persistenceStarted) return;
     void this.open().catch(() => {});
