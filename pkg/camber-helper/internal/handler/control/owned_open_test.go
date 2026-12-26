@@ -216,6 +216,50 @@ func TestOwnedOpenDraftAndInspect(t *testing.T) {
 	_, err = d.Open(ctx, p, "")
 	require.ErrorIs(t, err, acpnav.ErrOwnedNotFound)
 }
+func TestOwnedMoveDraft(t *testing.T) {
+	d, _, db := openFixture(t)
+	ctx := t.Context()
+	agent, project, chat := "fixture-agent", "/project", "/chats/draft"
+	draft := methods.ConversationOpen{
+		ConversationID: "moving-draft", Intent: "draft", AgentServer: &agent,
+		Cwd: &project, Workspace: &project, WorkingDirectories: []string{project},
+	}
+	move := draft
+	move.ExpectedDraftCwd, move.Cwd, move.Workspace, move.WorkingDirectories = &project, &chat, nil, []string{chat}
+	_, err := d.Open(ctx, move, "")
+	require.ErrorIs(t, err, acpnav.ErrOwnedImportStale)
+	_, err = d.Open(ctx, draft, "")
+	require.NoError(t, err)
+	_, err = db.Exec("UPDATE conversations SET title='My draft' WHERE id=?", draft.ConversationID)
+	require.NoError(t, err)
+
+	for range 2 {
+		_, err = d.Open(ctx, move, "")
+		require.NoError(t, err, "a lost move response can be retried")
+	}
+	_, err = d.Open(ctx, draft, "")
+	require.ErrorIs(t, err, acpnav.ErrOwnedBindingConflict, "a stale open cannot move it back")
+	stale := draft
+	stale.ExpectedDraftCwd = &project
+	_, err = d.Open(ctx, stale, "")
+	require.ErrorIs(t, err, acpnav.ErrOwnedImportStale)
+
+	reopen := move
+	reopen.ExpectedDraftCwd = nil
+	_, err = d.Open(ctx, reopen, "")
+	require.NoError(t, err)
+	require.NoError(t, d.withSendSession(ctx, draft.ConversationID, "", func(v View, _ *methods.ConversationContentBlock) error {
+		assert.Equal(t, chatWorkspacePath, v.WorkspacePath)
+		assert.Equal(t, chat, v.Cwd)
+		assert.Equal(t, []string{chat}, v.WorkingDirectories)
+		assert.Equal(t, "My draft", v.Title)
+		return nil
+	}))
+	draft.ExpectedDraftCwd = &chat
+	_, err = d.Open(ctx, draft, "")
+	require.ErrorIs(t, err, acpnav.ErrOwnedImportStale, "a bound session cannot move")
+}
+
 func TestOwnedDraftRejectsDeletedID(t *testing.T) {
 	d, _, _ := openFixture(t)
 	ctx := t.Context()

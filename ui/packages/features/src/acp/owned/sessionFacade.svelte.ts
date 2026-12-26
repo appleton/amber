@@ -134,9 +134,10 @@ export class OwnedChatSession implements PublicSession {
   private retryingOpen = $state(false);
   private busyRetry?: ReturnType<typeof setTimeout>;
   private expectedAgent?: string;
+  private expectedCwd?: string;
   constructor(
     readonly services: SessionServices,
-    input: ConversationOpen & { expectedDraftAgentServer?: string },
+    input: ConversationOpen,
     isChat = false,
   ) {
     this.conversationId = input.conversationId;
@@ -145,6 +146,7 @@ export class OwnedChatSession implements PublicSession {
     this.draftCwd = input.cwd ?? "/";
     this.isChat = isChat;
     this.expectedAgent = input.expectedDraftAgentServer;
+    this.expectedCwd = input.expectedDraftCwd;
     this.stream = new SessionStream(
       services.port,
       input.conversationId,
@@ -424,22 +426,26 @@ export class OwnedChatSession implements PublicSession {
     };
     if (draft) {
       params.agentServer = this.draftAgent;
-      if (this.expectedAgent && !this.precedingOpenFailed)
-        params.expectedDraftAgentServer = this.expectedAgent;
-      else {
+      if (!this.expectedAgent || this.precedingOpenFailed) {
         params.cwd = this.draftCwd;
         Object.assign(params, draftScope(get(this.services.appState), this.cwd, this.isChat));
+      }
+      if (!this.precedingOpenFailed) {
+        if (this.expectedAgent) params.expectedDraftAgentServer = this.expectedAgent;
+        if (this.expectedCwd) params.expectedDraftCwd = this.expectedCwd;
       }
     }
     const reply = await this.services.port.methods.open(params).catch(async (error) => {
       // A lost response may have left the old draft in storage. Creation is
-      // guarded by the helper, then switching compares the original agent.
+      // guarded by the helper, then switching compares the original agent or directory.
       if (
         !this.precedingOpenFailed ||
-        !this.expectedAgent ||
+        (!this.expectedAgent && !this.expectedCwd) ||
         ownedErrorReason(error) !== "ID_CONFLICT"
       )
         throw error;
+      if (this.expectedCwd)
+        return this.services.port.methods.open({ ...params, expectedDraftCwd: this.expectedCwd });
       return this.services.port.methods.open({
         conversationId: this.conversationId,
         intent: "draft",
@@ -449,6 +455,7 @@ export class OwnedChatSession implements PublicSession {
     });
     this.precedingOpenFailed = false;
     this.expectedAgent = undefined;
+    this.expectedCwd = undefined;
     if (this.closed) throw new Error("Session closed");
     if (draft)
       await this.services.debug?.prepareConversation(this.agentServer, this.conversationId);

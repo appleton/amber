@@ -171,7 +171,7 @@ export interface PublicSessionRepository {
     cwd: string,
     agentServer: string,
     conversationId?: string | null,
-    options?: { isChat?: boolean; isPendingConversationPersisted?: boolean },
+    options?: { isChat?: boolean; isPendingConversationPersisted?: boolean; moveDraft?: boolean },
   ): PublicSession;
   handoffSession(conversationId: string, targetAgentServer: string): Promise<PublicSession>;
   loadSessionRecord(

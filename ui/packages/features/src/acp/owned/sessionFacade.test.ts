@@ -1105,6 +1105,65 @@ describe("owned repository and pane", () => {
     f.repo.dispose();
   });
 
+  it("moves the same draft after its first save finishes, then reopens normally", async () => {
+    const f = fixture();
+    const save = deferred<void>();
+    const open = f.methods.open.getMockImplementation()!;
+    f.methods.open.mockImplementationOnce(async (p) => {
+      await save.promise;
+      return open(p);
+    });
+    f.repo.createSession("/chat", "codex", "a", { isChat: true });
+    f.scope.ensureDraftPersisted();
+    f.scope.selectPendingProject("/repo");
+    const moved = f.repo.getSessionByConversationId("a")!;
+    await vi.waitFor(() => expect(f.methods.open).toHaveBeenCalledOnce());
+    save.resolve();
+    await moved.open();
+    expect(f.methods.open).toHaveBeenCalledTimes(2);
+    expect(f.methods.open.mock.lastCall?.[0]).toMatchObject({
+      conversationId: "a",
+      cwd: "/repo",
+      expectedDraftCwd: "/chat",
+      agentServer: "codex",
+    });
+    expect(moved.isChat).toBe(false);
+    await moved.reopen();
+    expect(f.methods.open.mock.lastCall?.[0]).not.toHaveProperty("expectedDraftCwd");
+    f.repo.dispose();
+  });
+
+  it("checks the previous directory when the first save response was lost", async () => {
+    const f = fixture();
+    f.methods.open
+      .mockRejectedValueOnce(new Error("lost response"))
+      .mockRejectedValueOnce({ code: -32040, data: { reason: "ID_CONFLICT" } });
+    f.repo.createSession("/first", "codex", "a").persistPendingConversation();
+    f.scope.selectPendingProject("/second");
+    await f.repo.getSessionByConversationId("a")!.open();
+    expect(f.methods.open.mock.calls[1]?.[0]).not.toHaveProperty("expectedDraftCwd");
+    expect(f.methods.open.mock.lastCall?.[0]).toMatchObject({
+      conversationId: "a",
+      expectedDraftCwd: "/first",
+      cwd: "/second",
+    });
+    f.repo.dispose();
+  });
+
+  it("does not move a saved draft when restoring a stale sidebar row", async () => {
+    const f = fixture();
+    f.repo.createSession("/first", "codex", "a");
+    f.scope.selectPendingProject("/repo");
+    expect(f.methods.open).not.toHaveBeenCalled();
+    await f.repo.getSessionByConversationId("a")!.open();
+    const restored = f.repo.createSession("/first", "codex", "a", {
+      isPendingConversationPersisted: true,
+    });
+    await restored.open();
+    expect(f.methods.open.mock.lastCall?.[0]).not.toHaveProperty("expectedDraftCwd");
+    f.repo.dispose();
+  });
+
   it("switches the agent of a persisted draft without sending creation fields or replaying the switch", async () => {
     const f = fixture();
     await f.repo.createSession("/repo", "codex", "a").open();

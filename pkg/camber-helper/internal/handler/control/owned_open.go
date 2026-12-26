@@ -87,6 +87,9 @@ func (d *OwnedSessions) openConversationLocked(ctx context.Context, p methods.Co
 	if p.Intent != "view" && p.Intent != "draft" && p.Intent != "inspect" {
 		return out, invalidOwned("unknown open intent")
 	}
+	if p.ExpectedDraftCwd != nil && (p.Intent != "draft" || p.Cwd == nil || p.ExpectedDraftAgentServer != nil || p.Setup != nil) {
+		return out, invalidOwned("invalid draft directory change")
+	}
 	if p.ExpectedDraftAgentServer != nil {
 		if p.Intent != "draft" || p.AgentServer == nil || p.Setup != nil || p.Workspace != nil || p.Cwd != nil || p.WorkingDirectories != nil {
 			return out, invalidOwned("draft switch requires only expected and target agents")
@@ -252,6 +255,8 @@ func (d *OwnedSessions) openDraftLocked(ctx context.Context, p methods.Conversat
 	if err != nil {
 		return out, err
 	}
+	expectedCwd := p.ExpectedDraftCwd
+	p.ExpectedDraftCwd = nil // A move precondition is not part of the saved draft.
 	for _, c := range state.Conversations {
 		if c.ID != p.ConversationID {
 			continue
@@ -259,6 +264,18 @@ func (d *OwnedSessions) openDraftLocked(ctx context.Context, p methods.Conversat
 		var original *methods.ConversationOpen
 		if err := d.s.nav.ReadControlState(ctx, "ownedDraft/"+c.ID, &original); err != nil {
 			return out, err
+		}
+		if expectedCwd != nil {
+			if c.Archived || c.SessionID != "" || c.AgentServer != *p.AgentServer || original == nil || original.Setup != nil {
+				return out, acpnav.ErrOwnedImportStale
+			}
+			if reflect.DeepEqual(*original, p) {
+				return out, nil // The move committed but its response was lost.
+			}
+			if c.Cwd != *expectedCwd {
+				return out, acpnav.ErrOwnedImportStale
+			}
+			return out, d.writeDraftLocked(ctx, p, expectedCwd)
 		}
 		if c.Archived || (original != nil && !reflect.DeepEqual(*original, p)) {
 			return out, acpnav.ErrOwnedBindingConflict
@@ -288,6 +305,13 @@ func (d *OwnedSessions) openDraftLocked(ctx context.Context, p methods.Conversat
 		}
 		return out, err
 	}
+	if expectedCwd != nil {
+		return out, acpnav.ErrOwnedImportStale
+	}
+	return out, d.writeDraftLocked(ctx, p, nil)
+}
+
+func (d *OwnedSessions) writeDraftLocked(ctx context.Context, p methods.ConversationOpen, expectedCwd *string) error {
 	cwd, workspace := "", ""
 	if p.Workspace != nil {
 		workspace = *p.Workspace
@@ -301,13 +325,14 @@ func (d *OwnedSessions) openDraftLocked(ctx context.Context, p methods.Conversat
 		workspace = chatWorkspacePath
 	}
 	if cwd == "" && workspace == chatWorkspacePath {
+		var err error
 		cwd, err = d.s.chatDirectory(ctx, p.ConversationID, d.s.owned.g)
 		if err != nil {
-			return out, err
+			return err
 		}
 	}
 	if !filepath.IsAbs(cwd) {
-		return out, invalidOwned("draft needs an absolute working directory")
+		return invalidOwned("draft needs an absolute working directory")
 	}
 	dirs := p.WorkingDirectories
 	if len(dirs) == 0 {
@@ -315,15 +340,23 @@ func (d *OwnedSessions) openDraftLocked(ctx context.Context, p methods.Conversat
 	}
 	release, err := d.s.admitWorkspaceBinding(append([]string{workspace, cwd}, dirs...)...)
 	if err != nil {
-		return out, err
+		return err
 	}
 	defer release()
 	raw, err := json.Marshal(dirs)
 	if err != nil {
-		return out, err
+		return err
 	}
 	err = d.s.nav.WriteOwnedBinding(ctx, p.ConversationID, func(tx *acpnav.OwnedTx, db *sql.Tx) error {
 		now := d.now().UTC().Format(time.RFC3339Nano)
+		if expectedCwd != nil {
+			res, err := db.ExecContext(ctx, `UPDATE conversations SET workspace_path=?,cwd=?,working_directories_json=?,updated_at=?,touched_at=?
+ WHERE id=? AND cwd=? AND agent_server=? AND session_id IS NULL AND archived=0`, workspace, cwd, string(raw), now, now, p.ConversationID, *expectedCwd, *p.AgentServer)
+			if err := oneOwnedRow(res, err); err != nil {
+				return err
+			}
+			return tx.SetControlRecord("ownedDraft/"+p.ConversationID, p)
+		}
 		res, err := db.ExecContext(ctx, `INSERT INTO conversations(id,workspace_path,agent_server,cwd,created_at,touched_at,updated_at,working_directories_json,title)
   SELECT ?,?,?,?,?,?,?,?,'New conversation' WHERE NOT EXISTS(SELECT 1 FROM metadata WHERE key='control/ownedDelete/'||?) ON CONFLICT(id) DO NOTHING`, p.ConversationID, workspace, *p.AgentServer, cwd, now, now, now, string(raw), p.ConversationID)
 		if err = oneOwnedRow(res, err); errors.Is(err, acpnav.ErrOwnedImportStale) {
@@ -339,7 +372,7 @@ func (d *OwnedSessions) openDraftLocked(ctx context.Context, p methods.Conversat
 	if err == nil {
 		d.s.nav.NotifyDidChange(ctx, d.s.owned.g)
 	}
-	return out, err
+	return err
 }
 
 type ownedLoader interface {

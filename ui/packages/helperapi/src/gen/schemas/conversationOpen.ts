@@ -20,6 +20,8 @@ export interface ConversationOpen {
   discoveredSessionId?: string;
   /** @minLength 1 */
   expectedDraftAgentServer?: string;
+  /** @minLength 1 */
+  expectedDraftCwd?: string;
   intent: ConversationOpenIntent;
   setup?: ConversationDraftSetup;
   workingDirectories?: string[];

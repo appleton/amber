@@ -92,6 +92,8 @@ type ConversationOpen struct {
 	DiscoveredSessionID *string `json:"discoveredSessionId,omitempty" minLength:"1"`
 	// ExpectedDraftAgentServer requests an explicit compare-and-set agent switch on a persisted draft.
 	ExpectedDraftAgentServer *string `json:"expectedDraftAgentServer,omitempty" minLength:"1"`
+	// ExpectedDraftCwd moves an unsent draft only if it is still in this directory.
+	ExpectedDraftCwd *string `json:"expectedDraftCwd,omitempty" minLength:"1"`
 
 	ConversationID     string                  `json:"conversationId" minLength:"1"`
 	Intent             string                  `json:"intent" enum:"view,draft,inspect"`

@@ -182,6 +182,9 @@ func matchesConversationVariant(r huma.Registry, variants []*huma.Schema, v any)
 func validateConversationSemantics(dst any) error {
 	switch p := dst.(type) {
 	case *ConversationOpen:
+		if p.ExpectedDraftCwd != nil && (p.Intent != "draft" || p.Cwd == nil || p.ExpectedDraftAgentServer != nil || p.Setup != nil) {
+			return errors.New("invalid draft directory change")
+		}
 		if p.DiscoveredSessionID != nil {
 			if p.Intent != "inspect" || p.AgentServer == nil || p.Workspace == nil || p.Setup != nil || p.WorkingDirectories != nil || p.ExpectedDraftAgentServer != nil {
 				return errors.New("invalid discovered history inspection")

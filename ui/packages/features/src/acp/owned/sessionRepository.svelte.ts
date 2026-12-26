@@ -117,12 +117,22 @@ export class OwnedSessionRepository implements PublicSessionRepository {
     cwd: string,
     agent: string,
     id: string | null = null,
-    options: { isChat?: boolean; isPendingConversationPersisted?: boolean } = {},
+    options: {
+      isChat?: boolean;
+      isPendingConversationPersisted?: boolean;
+      moveDraft?: boolean;
+    } = {},
   ) {
     id ??= newConversationID();
     agent = normalizeAgentServerName(agent);
     const old = this.sessions.get(id);
-    if (old && (old.sessionId || (old.agentServer === agent && old.cwd === (cwd || "/")))) {
+    // Only an explicit picker change can move a draft. Restoring a stale tab
+    // or sidebar row must never overwrite another window's selection.
+    const move = old && options.moveDraft && (old.cwd !== cwd || old.isChat !== options.isChat);
+    if (
+      old &&
+      (old.sessionId || (!move && old.agentServer === agent && old.cwd === (cwd || "/")))
+    ) {
       if (options.isChat !== undefined) old.isChat = options.isChat;
       if (options.isPendingConversationPersisted && !old.sessionId)
         old.persistPendingConversation();
@@ -130,7 +140,8 @@ export class OwnedSessionRepository implements PublicSessionRepository {
       return old;
     }
     const switchAgent = old?.persistenceStarted && old.agentServer !== agent;
-    const previousOpen = switchAgent ? old.open() : null;
+    const switchDirectory = move && old.persistenceStarted;
+    const previousOpen = switchAgent || switchDirectory ? old.open() : null;
     const s = new OwnedChatSession(
       this.services,
       {
@@ -139,6 +150,7 @@ export class OwnedSessionRepository implements PublicSessionRepository {
         agentServer: agent,
         cwd: cwd || "/",
         ...(switchAgent ? { expectedDraftAgentServer: old.agentServer } : {}),
+        ...(switchDirectory ? { expectedDraftCwd: old.cwd } : {}),
       },
       options.isChat ?? old?.isChat,
     );
